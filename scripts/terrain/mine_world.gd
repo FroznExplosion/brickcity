@@ -6344,6 +6344,15 @@ func _run_ocean_gate() -> void:
 		view.arms.visible = false
 	_hud.visible = false
 	await _shot(dev + "ocean_above.png")
+	# On the open sea, low: real pieces round the eye, the sheet drawing
+	# their look past them (Docs/MineOcean.md 2.5) -- no ring where it hands over.
+	_fly_to(dm + Vector3(0, 2.0, 0), Vector3(1, 0, 0.3))
+	walker.pitch = -0.2
+	await _frames(90)
+	await _shot(dev + "ocean_surface.png")
+	walker.pitch = -0.6
+	await _frames(20)
+	await _shot(dev + "ocean_surface_down.png")
 	var env: Environment = _rig.env
 	var shades := []
 	for want in [5.0, 30.0, 60.0]:

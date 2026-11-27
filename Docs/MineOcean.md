@@ -30,6 +30,7 @@ look from inside it, and things to do in it.
 | 3 | Currents: fast water paths through the deep that carry swimmers | built |
 | 4 | Underwater villages: dry domes, flooding when broken | open |
 | 5 | Later: caustics on the floor, light shafts, sea life, boats that dive | open |
+| 2.5 | The sheet draws the brick look; real pieces only round the eye | built |
 
 ### 2.1 Stage 1 -- the deep floor
 
@@ -81,6 +82,20 @@ Fast water paths through the deep (`scripts/water/mine_currents.gd`,
   flow (`Pawn.water_flow`) -- swimmers are carried, and steer out of it.
 * **Look**: streaks drifting along the path near the eye.
 * Regions round the player (two each way) are worked out as the player moves.
+
+### 2.5 The sheet in bricks (the sea's GPU cost)
+
+The sea's cost was its real brick pieces (`--gate=gpu`, 2026-11-27: the 1x1
+tier 1.1-1.3 ms, the 2x2 tier 0.5-1.0, the sheet 0.2-0.3, at 1280x720
+x0.75). Past a few metres a piece's sides are a pixel and its look is three
+things: one flat tint per stud (the wave's at its middle), the print lines on
+its top, the grid between studs. The sheet now draws those itself
+(`water.gdshader sheet_bricks`): the stud's tint from the tint's slope across
+the triangle (screen derivatives -- no extra wave sums), the print loops from
+its place in the stud, the grid as before. So the real pieces reach only
+`SEA_FINE_M` = `SEA_NEAR_M` = 8 m (mine_water.gd; no 2x2 tier), where a
+piece's sides still show. `--sea-tiers=12,24 --sheet-smooth` is the look
+before, for comparing.
 
 ### 2.4 Stage 4 -- villages (open)
 
