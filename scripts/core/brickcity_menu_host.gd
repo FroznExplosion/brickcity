@@ -127,6 +127,8 @@ func _apply_setting(id: StringName, value: Variant) -> void:
 			PlayerCamera.invert_y = MENU_SETTINGS.truthy(value)
 		&"stick_sensitivity":
 			PlayerCamera.stick_mult = float(value)
+		&"pad_vibration":
+			InputDefaults.vibration = MENU_SETTINGS.truthy(value)
 		&"toggle_sprint":
 			PlayerController.toggle_sprint = MENU_SETTINGS.truthy(value)
 		&"toggle_aim":
@@ -238,6 +240,9 @@ func _setting_defs() -> Array:
 		{"id": &"stick_sensitivity", "tab": "controls", "type": MENU_SETTINGS.T_SLIDER,
 			"label": "Stick Look Sensitivity", "default": 1.0, "min": 0.25, "max": 3.0, "step": 0.05,
 			"suffix": "x", "hint": "How fast the right stick turns the view (a controller)."},
+		{"id": &"pad_vibration", "tab": "controls", "type": MENU_SETTINGS.T_BOOL,
+			"label": "Controller Vibration", "default": true,
+			"hint": "The controller buzzes on a shot, a blocked hit, a hard landing."},
 		{"id": &"dev_mode", "tab": "gameplay", "type": MENU_SETTINGS.T_BOOL, "label": "Developer Mode",
 			"default": true, "hint": "The developer keys and tools (spawning, debug views, the terrain "
 			+ "and disaster tools), and a Developer tab here with buttons and their key bindings."},

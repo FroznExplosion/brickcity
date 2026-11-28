@@ -58,6 +58,84 @@ static func table() -> Dictionary:
 	}
 
 
+## The player used the pad last (a button, or a stick or trigger pushed past
+## half) -- false again on a key, a click or a real mouse move. The HUD's hints
+## and the rumble follow it (note_event, from PlayerCamera and PadCursor).
+static var pad_last := false
+## Options: Controller Vibration.
+static var vibration := true
+
+
+## Watch one event for the device in use.
+static func note_event(e: InputEvent) -> void:
+	if e is InputEventJoypadButton:
+		pad_last = true
+	elif e is InputEventJoypadMotion:
+		if absf((e as InputEventJoypadMotion).axis_value) > 0.5:
+			pad_last = true
+	elif e is InputEventKey or e is InputEventMouseButton:
+		if e.device != 77:          # PadCursor's own clicks
+			pad_last = false
+	elif e is InputEventMouseMotion and e.device != 77:
+		if (e as InputEventMouseMotion).relative.length() > 3.0:
+			pad_last = false
+
+
+## A buzz on the pad in use: `weak` / `strong` motors 0..1 for `seconds`
+## (a shot, a blocked hit, a hard landing). Only with the pad played last and
+## Controller Vibration on.
+static func rumble(weak: float, strong: float, seconds: float) -> void:
+	if not vibration or not pad_last:
+		return
+	var pads := Input.get_connected_joypads()
+	if pads.is_empty():
+		return
+	Input.start_joy_vibration(int(pads[0]), clampf(weak, 0.0, 1.0), clampf(strong, 0.0, 1.0), seconds)
+
+
+## What to press for `action` on the device in use: its own binding (so a
+## rebinding shows), "LB", "E", "LMB"; "" if it has none there.
+static func prompt(action: StringName) -> String:
+	if not InputMap.has_action(action):
+		return ""
+	for e in InputMap.action_get_events(action):
+		if is_pad(e) == pad_last:
+			return pad_name(e) if pad_last else key_name(e)
+	return ""
+
+
+## A hold action's prompt: its own binding, else "hold" and the tap-or-hold
+## button it rides on (the pad's LB for the off-hand).
+static func prompt_hold(hold_action: StringName) -> String:
+	var own := prompt(hold_action)
+	if own != "":
+		return own
+	for a in HOLD_ACTIONS:
+		if HOLD_ACTIONS[a] == hold_action:
+			var base := prompt(a)
+			return ("hold " + base) if base != "" else ""
+	return ""
+
+
+## A short name for a keyboard / mouse binding: "E", "Shift", "LMB", "Wheel Up".
+static func key_name(e: InputEvent) -> String:
+	if e is InputEventKey:
+		var k := e as InputEventKey
+		var code := k.physical_keycode if k.physical_keycode != 0 else k.keycode
+		if k.physical_keycode != 0 and DisplayServer.get_name() != "headless":
+			code = DisplayServer.keyboard_get_keycode_from_physical(code)
+		return OS.get_keycode_string(code)
+	if e is InputEventMouseButton:
+		match (e as InputEventMouseButton).button_index:
+			MOUSE_BUTTON_LEFT: return "LMB"
+			MOUSE_BUTTON_RIGHT: return "RMB"
+			MOUSE_BUTTON_MIDDLE: return "MMB"
+			MOUSE_BUTTON_WHEEL_UP: return "Wheel Up"
+			MOUSE_BUTTON_WHEEL_DOWN: return "Wheel Down"
+		return "Mouse %d" % (e as InputEventMouseButton).button_index
+	return ""
+
+
 ## The actions MineBuilder treats as tap-or-hold (Docs/Inventory.md round
 ## four): a tap on release, a hold (Inventory.HOLD_MS) the action named.
 const HOLD_ACTIONS := {&"hotbar_prev": &"offhand_up", &"hotbar_next": &"quick_slot", &"bar_swap": &"offhand_slot"}
