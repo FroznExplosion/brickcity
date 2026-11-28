@@ -1324,3 +1324,78 @@ changed and Apply clicked; the radii, the overlay, the cave light, the far
 ground's level (its tier swapped in at Low, ~42k triangles) and the cave
 fade follow; more tiles stream in at radius 6; no player file written; the
 overlay comes back on. Saves `mine_view_menu.png`.
+
+## 23. An edit rebuilds a few cells, not the tile (plan, 2026-11-28)
+
+The user, comparing with block games that break hundreds of blocks a second:
+note the Teardown idea -- **an edit writes a few cells, and only what reads
+those cells is done again.** Teardown keeps each object's voxels in a volume
+and an edit writes a few bytes of it; nothing else is rebuilt. Here the data
+already is per cell (the bond's cells, GenStore's kept cells, sky and block
+light in the cells); what is not is everything DERIVED from it, which is done
+again for the whole 32x32-stud tile on any edit (section 21: mesh, sky light,
+collider, studs, overlay list).
+
+**Not the cost: bricks across cells.** The choice is not "Minecraft's whole
+cells, tiles as half slabs" against "bricks across cells and tiles sharing
+them, slower". `bond_rect` answers a cell's brick in O(1) from absolute
+coordinates; a brick spanning cells costs nothing. The plate Y unit (Terrain
+17.3) is 3x the cells, but 3x of a few cells is still a few cells. What costs
+is the unit done again per edit: ~130k plate cells a tile against a block
+game's 4,096 a section. Brick-tall cells with a 1-3 plate fill (a slab) would
+cut the cells to a third; kept as an option, not planned -- the gain is in
+the rebuild unit.
+
+**The refactor: resident cells, dirty regions, everything derived kept per
+region.** Each step is measurable alone. Numbers are guesses until measured.
+
+1. **Collider by region.** One static body per 8x8 (or 16x16) studs of a
+   tile, not one per tile. Jolt keeps a body's shapes as one compound and
+   rebuilds it on any change (`terrain_tile.gd` add_collision: 670 boxes
+   24.9 ms added in the space, 0.77 ms before it), so the body is the unit an
+   edit pays for. An edit then re-merges 10-30 boxes, not 200-300, and the
+   hole can be walked into a frame after it is drawn.
+2. **Incremental light.** Sky light in the columns under the edit and one
+   light radius round them (a flood fill out from the change, as block
+   games do), not the tile's pass (3.4-6.5 ms a tile, section 18 and
+   BrickOverlay.md). Output must equal the full pass byte for byte.
+3. **Mesh by section, drawn by tile.** Faces are made and kept per section
+   (16x16 studs by a height band); an edit remakes one or two sections'
+   faces and the tile's arrays are spliced from the kept sections and
+   uploaded (~1,200 vertices: cheap). The tile stays the draw unit: Godot's
+   renderer has no multi-draw indirect, and sections as meshes of their own
+   would multiply the ~300 near draws (section 9). Studs, scatter and the
+   overlay list go the same way (kept per section).
+4. **Shots find the cell on the grid.** A DDA walk through the cells in C++
+   from the muzzle gives the cell hit, and `bond_rect` / the packed top give
+   its brick, in the shot's own frame: no physics ray against a collider
+   that may be a frame old, no worker frame for `find_brick`.
+5. **Glue in C++.** The streamer's swap, generation bookkeeping and the
+   overlay fill are GDScript on the main thread; the terrain's main-thread
+   parts are 1.0-1.4 ms a frame (section 9). In C++ beside the store, with
+   one call a frame.
+
+Guessed result: a brick's worker time ~10 ms -> ~1 ms, the hole drawn in 1-2
+frames (35 ms mean now, `--gate=breaklag --burst --burst-every=1`), a blast
+of hundreds of bricks paid per section touched. The overlay already hides a
+shot brick in the frame it is hit (BrickOverlay.md 5), so a single shot
+looks instant today; this is for throughput, worker heat on the APU, and the
+collider.
+
+**The gate for every step:** incremental output == a full rebuild of the
+tile, byte for byte (`terrain_audit_probe`'s kept == fresh pattern), at
+section and region edges. Section 17's seam history says those edges are
+where it will go wrong.
+
+**Where Godot is the bottleneck, and where it is not.**
+- Breaking: not Godot. The whole-tile rebuild is our algorithm.
+- Jolt's compound rebuild: Godot's physics integration makes the body the
+  unit of change (item 1). There is no voxel or grid shape in
+  PhysicsServer3D, so the ground is boxes.
+- The frame: the GPU (12.5 of 16.6 ms, section 9). Part Godot's renderer (no
+  GPU-driven culling; shadow cascades draw the geometry again), most our own
+  shading, shadows, trees, the sea and the far tier (section 17).
+- Nodes and GDScript: node churn (a far tier's `queue_free` up to ~65 ms,
+  fixed 2026-11-27 by freeing 12 a frame) and script time (4.4 ms of all
+  scripts on foot, `--gate=cpu`). Servers and pools instead of nodes, and C++
+  for per-frame bookkeeping (item 5).
