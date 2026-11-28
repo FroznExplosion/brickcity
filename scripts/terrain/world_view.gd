@@ -19,7 +19,7 @@ const DEFAULTS := {
 	"cave_tiles": 4,        ## how far caves (the deep tier) are drawn
 	"far_tiles": 64,        ## how far the far rings reach (tiles)
 	"chamfer": true,        ## real bevelled bricks near the eye (the overlay)
-	"far_detail": 0,        ## Distant Ground Detail: 0 High, 1 Medium, 2 Low
+	"far_detail": 1,        ## Distant Ground Detail: 0 High, 1 Medium (default: half the far GPU cost of High, 2026-11-28), 2 Low
 	"cave_light": 0.015,    ## the least light a closed cave gets (0 = black)
 	"cave_fade": true,      ## caves fade to black where their drawing ends
 }
