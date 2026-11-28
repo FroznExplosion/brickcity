@@ -51,6 +51,8 @@ var enabled := true
 var count := 0
 var inside := 0
 var seen := 0
+## Of them, left out as turned away from the eye (BrickTerrain.set_overlay_facing).
+var away := 0
 var far_m := 0.0
 var fills := 0
 var fill_ms := 0.0
@@ -218,6 +220,7 @@ func fill(eye: Vector3, fwd: Vector3, cam: Camera3D) -> void:
 	count = int(r.count)
 	inside = int(r.inside)
 	seen = int(r.seen)
+	away = int(r.get("away", 0))
 	far_m = float(r.far_m)
 	var buf: PackedFloat32Array = r.buffer
 	if count > _cap or count < _cap - 4 * CAP_STEP:
@@ -271,8 +274,8 @@ func _sync(delta: float) -> void:
 
 
 func readout() -> String:
-	return "overlay bricks %d of %d in reach (%d read, %d lists), to %.1f m, fill %.2f ms (worst %.2f)" \
-			% [count, inside, seen, lists, far_m, fill_ms, worst_fill_ms]
+	return "overlay bricks %d of %d in reach (%d turned away, %d read, %d lists), to %.1f m, fill %.2f ms (worst %.2f)" \
+			% [count, inside, away, seen, lists, far_m, fill_ms, worst_fill_ms]
 
 
 # ---------------------------------------------------------------------------

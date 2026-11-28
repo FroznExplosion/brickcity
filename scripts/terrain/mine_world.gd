@@ -498,6 +498,8 @@ func generate(s: Dictionary) -> void:
 	var near := int(WorldView.get_value("detail_tiles"))
 	# Real bevels near the camera (Chamfered brick edges): the brick overlay.
 	_overlay_on = bool(WorldView.get_value("chamfer"))
+	# -- --no-overlay-facing: the overlay keeps bricks turned away (A/B).
+	BrickTerrain.set_overlay_facing(not "--no-overlay-facing" in OS.get_cmdline_user_args())
 	TerrainCoarse.detail = int(WorldView.get_value("far_detail"))
 	_apply_cave_light()
 	# The solid behind the overlay's bricks, baked inside the ground, so a
@@ -521,6 +523,13 @@ func generate(s: Dictionary) -> void:
 	# the "fuzzy, blurry bricks" (Docs/MineWorld.md 11). Trees, the player and
 	# debris still cast onto it; underground the sun fades instead (_day_night).
 	_streamer.shadow_radius = -1
+	# Grass and pebbles only on tiles whose centre can come within their
+	# draw range (TerrainTile.SCATTER_RANGE + RANGE_FADE): the outer ring of
+	# the near square made scatter nobody could see.
+	var tile_m := float(BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
+	_streamer.scatter_radius = floori((TerrainTile.SCATTER_RANGE + TerrainTile.RANGE_FADE) / tile_m)
+	print("[mine] scatter on tiles within %d of the camera's (%.1f m tiles, drawn to %.0f m)" % [
+			_streamer.scatter_radius, tile_m, TerrainTile.SCATTER_RANGE + TerrainTile.RANGE_FADE])
 	# Its overlay is this world's own (`bricks`: deep sections too, shots).
 	_streamer.auto_overlay = false
 	add_child(_streamer)
@@ -4447,6 +4456,8 @@ func _gpu_measure() -> Dictionary:
 
 
 func _gpu_line(label: String, m: Dictionary, base: Dictionary) -> String:
+	if bricks != null and "--gpu-overlay" in OS.get_cmdline_user_args():
+		label += " [%d bricks]" % bricks.count
 	var d := ""
 	if not base.is_empty():
 		d = "  dGPU %+6.2f  dframe %+6.2f" % [float(m.gpu) - float(base.gpu), float(m.frame) - float(base.frame)]
@@ -4689,6 +4700,23 @@ func _gpu_toggles() -> Array:
 		# The brick overlay (Docs/BrickOverlay.md 5): its boxes and the sunken
 		# flat ground, against the flat ground alone.
 		t.append(["brick overlay off", func(): bricks.set_enabled(false), func(): bricks.set_enabled(true)])
+		var r0 := bricks.range_m
+		var c0 := bricks.cone_margin_deg
+		t.append(["overlay range %.0f -> 8 m" % r0, func():
+			bricks.range_m = 8.0
+			bricks.refresh(), func():
+			bricks.range_m = r0
+			bricks.refresh()])
+		t.append(["overlay facing cull off", func():
+			BrickTerrain.set_overlay_facing(false)
+			bricks.refresh(), func():
+			BrickTerrain.set_overlay_facing(true)
+			bricks.refresh()])
+		t.append(["overlay cone margin %.0f -> 4 deg" % c0, func():
+			bricks.cone_margin_deg = 4.0
+			bricks.refresh(), func():
+			bricks.cone_margin_deg = c0
+			bricks.refresh()])
 		t.append(["behind faces hidden", func(): _gpu_hide(_gpu_behind()), _gpu_back])
 	t.append(["far tier hidden", func(): _gpu_hide([_far]), _gpu_back])
 	# The far tier's shading against its draws (MineWorld.md 21, item 6): the
@@ -4965,6 +4993,9 @@ func _run_breakwater_gate() -> void:
 ## trees) and what each tier did in the window.
 var _stop_pc := 0
 var _stop_pc0 := -1
+var _stop_overlay_most := 0
+var _stop_overlay_sum := 0
+var _stop_overlay_n := 0
 var _stop_slow_notes: Array[String] = []
 
 
@@ -5055,6 +5086,13 @@ func _run_stop_gate() -> void:
 			pc += RenderingServer.get_rendering_info(info)
 		var pc_new := pc - _stop_pc
 		_stop_pc = pc
+		if bricks != null:
+			_stop_overlay_most = maxi(_stop_overlay_most, bricks.count)
+			_stop_overlay_sum += bricks.count
+			_stop_overlay_n += 1
+		if water.last_us > 5000 and clock.last_ms <= 25.0:
+			_stop_slow_notes.append("%.0f ms (not slow): water %.1f ms: %s" % [clock.last_ms,
+					water.last_us / 1000.0, water.last_parts])
 		if _stop_pc0 < 0:
 			_stop_pc0 = pc - pc_new
 		if clock.last_ms > 25.0:
@@ -5082,6 +5120,10 @@ func _run_stop_gate() -> void:
 	for l in _stop_slow_notes:
 		print("[mine-stop] slow frame " + l)
 	print("[mine-stop] pipelines compiled while moving: %d" % (_stop_pc - _stop_pc0))
+	print("[mine-stop] overlay bricks while moving: mean %.0f, most %d (cap %d), facing cull %s; %s" % [
+			float(_stop_overlay_sum) / maxf(1.0, _stop_overlay_n), _stop_overlay_most,
+			bricks.max_bricks if bricks != null else 0, BrickTerrain.get_overlay_facing(),
+			bricks.readout() if bricks != null else ""])
 	if _reanchors > 0:
 		print("[mine-stop] moving: far rings re-anchored %d times, the last %.1f ms (%s)" % [_reanchors,
 				_last_reanchor_ms, _reanchor_parts])

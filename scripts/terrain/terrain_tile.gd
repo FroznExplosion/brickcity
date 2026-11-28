@@ -206,9 +206,8 @@ func add_instances() -> void:
 	# sometimes took 12 ms (Docs/MineWorld.md 9).
 	_add_studs(_near)
 	_apply_near()
-	_add_instances("Tufts", PieceMeshes.tuft(), _data["tufts"], SCATTER_RANGE,
-			tuft_material())
-	_add_instances("Pebbles", PieceMeshes.pebble(), _data["pebbles"], SCATTER_RANGE)
+	if _scatter:
+		_add_scatter()
 	# Bricks poking out of curved ground (Terrain.md 18.7): further than the
 	# scatter, because a brick is big enough to be missed when it goes.
 	_add_instances("Bricks", PieceMeshes.chamfered_box(Vector3(
@@ -293,6 +292,33 @@ func has_collision() -> bool:
 ## Set by the streamer from the tile's ring round the camera; a whole-tile
 ## switch a tile or more away, where a 13 mm bevel is a
 ## pixel or two, so it does not read as a pop.
+## Grass and pebbles: drawn only within SCATTER_RANGE (+ RANGE_FADE) of the
+## tile's centre, so a tile further out than that never shows them. The
+## streamer says which tiles are close enough (scatter_radius); the others
+## make no nodes for them -- the mine world's outer ring was ~40% of its
+## tiles, every one uploading scatter nobody could see (2026-11-28).
+var _scatter := true
+
+
+func set_scatter(on: bool) -> void:
+	if on == _scatter:
+		return
+	_scatter = on
+	if on and _instances_done:
+		_add_scatter()
+	for c in get_children():
+		if c is MultiMeshInstance3D and (c.name == "Tufts" or c.name == "Pebbles"):
+			(c as Node3D).visible = on
+
+
+func _add_scatter() -> void:
+	if _data.is_empty() or has_node(^"Tufts"):
+		return
+	_add_instances("Tufts", PieceMeshes.tuft(), _data["tufts"], SCATTER_RANGE,
+			tuft_material())
+	_add_instances("Pebbles", PieceMeshes.pebble(), _data["pebbles"], SCATTER_RANGE)
+
+
 func set_near(on: bool) -> void:
 	if on == _near:
 		return
