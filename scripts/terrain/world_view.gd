@@ -29,7 +29,7 @@ const RANGES := {
 	"detail_tiles": [2, 8],
 	"cave_tiles": [2, 8],
 	"far_tiles": [16, 192],
-	"far_detail": [0, 2],
+	"far_detail": [0, 3],   # 3: Off (MineWorld.ground_off)
 	"cave_light": [0.0, 0.15],
 }
 
