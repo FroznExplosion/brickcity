@@ -210,6 +210,7 @@ func _report(when: String) -> void:
 	print("[mem] %-14s %6d %8d %9.2f %8d %9.2f %9.2f %7d" % ["TOTAL", tot.nodes, tot.meshes,
 			tot.mesh_b / 1e6, tot.mm_inst, tot.mm_b / 1e6, tot.cpu_b / 1e6, tot.shapes])
 	print("[mem] shapes ~%.2f MB (at ~%d B a box, estimated)" % [tot.shapes * BOX_SHAPE_BYTES / 1e6, BOX_SHAPE_BYTES])
+	_tile_keys()
 	var s = _world._streamer
 	if s != null:
 		print("[mem] streamer: %d tiles resident (near_radius %d, keep_radius %d)" % [s.tile_count(), s.near_radius, s.keep_radius])
@@ -244,6 +245,28 @@ func _report(when: String) -> void:
 		var parts: PackedStringArray = str(out[0]).strip_edges().split(" ")
 		if parts.size() == 2:
 			print("[mem] process: private %.0f MB, working set %.0f MB" % [int(parts[0]) / 1e6, int(parts[1]) / 1e6])
+
+
+## What the near tiles keep of their bake on the CPU (TerrainTile._data), by
+## key, biggest first: the keys left after upload are what each tile needs
+## again (studs for the ring switch, scatter, boxes for the next collider).
+func _tile_keys() -> void:
+	var per := {}
+	var tiles := 0
+	for t in _world.find_children("*", "", true, false):
+		if not t is TerrainTile:
+			continue
+		tiles += 1
+		var d: Dictionary = t.get("_data")
+		for k in d:
+			per[k] = int(per.get(k, 0)) + _bytes(d[k])
+	var keys := per.keys()
+	keys.sort_custom(func(a, b): return per[a] > per[b])
+	var parts := PackedStringArray()
+	for k in keys:
+		if per[k] >= 100000:
+			parts.append("%s %.1f" % [k, per[k] / 1e6])
+	print("[mem] tiles' kept bake (%d tiles), MB by key: %s" % [tiles, ", ".join(parts)])
 
 
 func _walk(n: Node, r: Dictionary) -> void:

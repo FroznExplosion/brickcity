@@ -67,6 +67,11 @@ var _quad: QuadMesh = null
 ## Vector2i -> {near: MMI, far: MMI}: each square's two MultiMeshes. Which
 ## copies a square holds is the C++ set's business.
 var _chunks := {}
+## A SHADOW STAND-IN for the far tier (set before the first `add`): a plain
+## mesh drawn into the sun's shadow only, with the same transforms as the far
+## copies. For a far tier whose own shadows are off (`far_shadows` false):
+## a card is cut out by alpha in every cascade, a box is not. null: none.
+var shadow_proxy: Mesh = null
 ## Wind sway for the up-close copies (WeatherFx.sway_tree): (height, lean,
 ## Hz), 0 height for none. Set before the first add().
 var sway := Vector3.ZERO
@@ -269,6 +274,11 @@ func _chunk(key: Vector2i) -> Dictionary:
 	if not _far_shadows:
 		(c.far as MultiMeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(c.far)
+	if shadow_proxy != null:
+		c.shade = _make_mmi(shadow_proxy, null)
+		(c.shade as MultiMeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		(c.shade as MultiMeshInstance3D).name = "ShadowProxy"
+		add_child(c.shade)
 	_chunks[key] = c
 	if _card_mat != null:
 		_dress_far(c)
@@ -454,6 +464,10 @@ func _apply(r: Dictionary) -> void:
 	var far_mmi: MultiMeshInstance3D = c.far
 	_fill(far_mmi.multimesh, r.far, r.n_far)
 	far_mmi.visible = int(r.n_far) > 0
+	if c.get("shade") != null:
+		var sh: MultiMeshInstance3D = c.shade
+		_fill(sh.multimesh, r.far, r.n_far)
+		sh.visible = int(r.n_far) > 0
 	if _card_mat != null and r.has_far:
 		# The cards' own bounds: every far copy's origin, grown by what a
 		# card can reach round it (the bake's centre is inside that,

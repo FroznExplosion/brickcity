@@ -1304,7 +1304,7 @@ Apply leaves the world as it was, **Defaults** fills the defaults in.
 | Full detail radius (tiles) | `detail_tiles` | 4 | streamer `near_radius`/`keep_radius`, the water's sim radius |
 | Cave view distance (tiles) | `cave_tiles` | 4 | the deep tier's radius, up, down |
 | Far view distance (tiles) | `far_tiles` | 64 | the far tier laid out again on the workers and swapped in; the cameras' far plane |
-| Distant ground detail | `far_detail` | High | `TerrainCoarse.detail` (21, item 6): the tier laid out again |
+| Distant ground detail | `far_detail` | Medium (High until 2026-11-28: Medium halves the far tier's GPU cost, 1.13 -> 0.67 ms on foot, 2.27 -> 1.09 from 25 m up, terrain_plain 1080p) | `TerrainCoarse.detail` (21, item 6): the tier laid out again. **Off** (3, 2026-11-28, for weaker PCs): the far tier hidden, the camera's far plane at the full-detail edge, a sky-coloured distance fog (`MineWorld.ground_off`, `_view_fog`); 25 m up 12.3 -> 5.6 ms GPU, on foot no change. `-- --ground-off` for a run |
 | Real brick edges near you | `chamfer` | on | the brick overlay and its behind faces on or off |
 | Darkest cave light | `cave_light` | 0.015 | `sky_light_floor` on the ground and its studs, and the exposure's floor |
 | Fade caves to black at the view's end | `cave_fade` | on | `_cave_fog` |

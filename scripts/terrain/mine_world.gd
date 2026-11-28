@@ -344,6 +344,9 @@ func _ready() -> void:
 	# How the world is drawn (Docs/MineWorld.md 22): the player's, or the
 	# defaults for a gate; the old world settings seed it the first time.
 	WorldView.load_for(_gate, start)
+	# -- --ground-off: Distant Ground Off for this run (in memory, never saved).
+	if "--ground-off" in OS.get_cmdline_user_args():
+		WorldView.values["far_detail"] = 3
 	generate(start)
 	if _gate:
 		if _water_gate:
@@ -524,7 +527,7 @@ func generate(s: Dictionary) -> void:
 	_overlay_on = bool(WorldView.get_value("chamfer"))
 	# -- --no-overlay-facing: the overlay keeps bricks turned away (A/B).
 	BrickTerrain.set_overlay_facing(not "--no-overlay-facing" in OS.get_cmdline_user_args())
-	TerrainCoarse.detail = int(WorldView.get_value("far_detail"))
+	TerrainCoarse.detail = mini(int(WorldView.get_value("far_detail")), 2)
 	_apply_cave_light()
 	# The solid behind the overlay's bricks, baked inside the ground, so a
 	# shot brick's hole shows real bricks the frame it is hit
@@ -578,6 +581,7 @@ func generate(s: Dictionary) -> void:
 	_far = _new_far(_tile_of(feet))
 	_far.build(_far_tiles(), _mat, Rect2i(), _streamer.align)
 	_far.cover(_streamer)
+	_far.visible = not ground_off()
 
 	_place_player(feet)
 	_trees = TerrainTrees.new()
@@ -679,7 +683,32 @@ func _new_far(tile: Vector2i) -> TerrainCoarse:
 
 
 func _far_tiles() -> int:
+	# Distant Ground Off: the tier is kept (hidden, the least reach) so
+	# switching it back on is the usual re-lay, nothing new.
+	if ground_off():
+		return int(WorldView.RANGES.far_tiles[0])
 	return int(WorldView.get_value("far_tiles"))
+
+
+## DISTANT GROUND OFF (World view, Distant ground detail "Off"; for weaker
+## PCs): no far tier drawn, the camera's far plane at the full-detail ground's
+## edge (so the tree cards and sea past it go too), and a fog the sky's
+## colour closing the view there (`_cave_fog`).
+static func ground_off() -> bool:
+	return int(WorldView.get_value("far_detail")) >= 3
+
+
+## Where the full-detail ground surely reaches from the eye: its square's
+## near radius in tiles (the eye anywhere in the middle tile).
+func _detail_reach_m() -> float:
+	return float(WorldView.get_value("detail_tiles")) * float(BrickTerrain.get_tile_studs()) \
+			* BrickWorld.get_stud_metres()
+
+
+func _camera_far() -> float:
+	if ground_off():
+		return _detail_reach_m() * 1.15 + 4.0
+	return _far_tiles() * BrickTerrain.get_tile_studs() * BrickWorld.get_stud_metres() + 300.0
 
 
 func _tile_of(p: Vector3) -> Vector2i:
@@ -765,7 +794,7 @@ func _tree_variant_at(x: int, z: int, roll: float) -> int:
 # The player (FpsRig: planet.tscn's own)
 
 func _place_player(feet: Vector3) -> void:
-	var far := _far_tiles() * BrickTerrain.get_tile_studs() * BrickWorld.get_stud_metres() + 300.0
+	var far := _camera_far()
 	if pawn == null:
 		walker = PlanetWalker.new()
 		walker.name = "Walker"
@@ -1573,7 +1602,7 @@ func _follow_far(eye: Vector3) -> void:
 	if _far_next.refining():
 		return
 	var t1 := Time.get_ticks_usec()
-	_far_next.visible = true
+	_far_next.visible = not ground_off()
 	var t2 := Time.get_ticks_usec()
 	remove_child(_far)
 	var t3 := Time.get_ticks_usec()
@@ -1755,6 +1784,9 @@ func _held_light(k: float, delta: float) -> void:
 ## ending where the drawn caves may end, by how dark the eye's cell is: none
 ## in the open, full in a closed cave. Under water or lava their own fog.
 var _cave_fog_on := false
+## Who laid the fog last: "" none, "cave", "view" (Distant Ground Off), or
+## "water" (under water or lava: theirs; laid again on the way out).
+var _fog_state := ""
 
 
 func _cave_fog() -> void:
@@ -1763,14 +1795,23 @@ func _cave_fog() -> void:
 	var env: Environment = _rig.env
 	if water != null and int(water.get("_under_mode")) != 0:
 		_cave_fog_on = false
+		if _fog_state == "view":
+			env.fog_aerial_perspective = 0.0   # the water's fog is its own colour
+		_fog_state = "water"
 		return
 	var k := clampf((1.0 - _cave_light) * 1.25 - 0.1, 0.0, 1.0) \
 			if _deep.active and bool(WorldView.get_value("cave_fade")) else 0.0
 	if k <= 0.01:
-		if _cave_fog_on:
+		_cave_fog_on = false
+		if ground_off():
+			if _fog_state != "view":
+				_view_fog(env)
+				_fog_state = "view"
+		elif _fog_state != "":
 			env.fog_enabled = false
-			_cave_fog_on = false
+			_fog_state = ""
 		return
+	_fog_state = "cave"
 	# The nearest place the drawn caves may end: across (tiles) or up/down
 	# (sections, on their own grid: at least `down` whole sections below).
 	var across := float(_deep.radius) * float(BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
@@ -1788,6 +1829,24 @@ func _cave_fog() -> void:
 	env.fog_sun_scatter = 0.0
 	env.fog_aerial_perspective = 0.0
 	_cave_fog_on = true
+
+
+## Distant Ground Off's fog: by distance, the sky's own colour (aerial
+## perspective 1: it is taken from the sky's radiance, so it follows the day),
+## solid by the full-detail ground's edge.
+func _view_fog(env: Environment) -> void:
+	var reach := _detail_reach_m()
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_light_color = Color(0.75, 0.82, 0.9)
+	env.fog_light_energy = 1.0
+	env.fog_density = 1.0
+	env.fog_depth_begin = reach * 0.45
+	env.fog_depth_end = reach * 0.98
+	env.fog_depth_curve = 1.0
+	env.fog_sky_affect = 0.0
+	env.fog_sun_scatter = 0.0
+	env.fog_aerial_perspective = 1.0
 
 
 ## A level's brightness before the floor (0 at level 0, 1 at 15).
@@ -1899,12 +1958,15 @@ func apply_view() -> void:
 		BrickTerrain.set_behind_faces(on and not ("--no-behind" in OS.get_cmdline_user_args()))
 		if bricks != null:
 			bricks.set_enabled(on)
-	TerrainCoarse.detail = int(WorldView.get_value("far_detail"))
-	var far := _far_tiles() * BrickTerrain.get_tile_studs() * BrickWorld.get_stud_metres() + 300.0
+	TerrainCoarse.detail = mini(int(WorldView.get_value("far_detail")), 2)
+	var far := _camera_far()
 	if walker != null:
 		walker.camera.far = far
 	if cam != null:
 		cam.far = far
+	if _far != null:
+		_far.visible = not ground_off()
+	_fog_state = ""   # the view fog laid again (its reach may have changed)
 	_apply_cave_light()
 
 
@@ -4747,12 +4809,30 @@ func _gpu_toggles() -> Array:
 			func(): sun.directional_shadow_mode = mode0])
 	t.append(["trees cast no shadow", func(): _gpu_shadows_off([_trees]), _gpu_back])
 	t.append(["tree cards cast no shadow", func(): _gpu_shadows_off(_gpu_tree_tier("far")), _gpu_back])
+	t.append(["tree box shadows off", func(): _gpu_hide(_trees.find_children("ShadowProxy", "", true, false)), _gpu_back])
 	t.append(["near trees cast no shadow", func(): _gpu_shadows_off(_gpu_tree_tier("near")), _gpu_back])
 	t.append(["day/night not written (held)", func(): sky_hold = true, func(): sky_hold = false])
 	var rad0 := sky.radiance_size
 	t.append(["sky radiance -> 32", func(): sky.radiance_size = Sky.RADIANCE_SIZE_32, func(): sky.radiance_size = rad0])
 	var glow0 := _rig.env.glow_enabled
 	t.append(["glow off", func(): _rig.env.glow_enabled = false, func(): _rig.env.glow_enabled = glow0])
+	# The screen effects one by one (the ladder takes them off together).
+	var env := _rig.env
+	for k in ["ssao_enabled", "ssil_enabled", "ssr_enabled", "sdfgi_enabled", "fog_enabled",
+			"volumetric_fog_enabled"]:
+		if bool(env.get(k)):
+			var key: String = k
+			t.append([key.trim_suffix("_enabled") + " off", func(): env.set(key, false),
+					func(): env.set(key, true)])
+	var msaa0 := vp.msaa_3d
+	if msaa0 != Viewport.MSAA_DISABLED:
+		t.append(["MSAA off", func(): vp.msaa_3d = Viewport.MSAA_DISABLED, func(): vp.msaa_3d = msaa0])
+	var saa0 := vp.screen_space_aa
+	if saa0 != Viewport.SCREEN_SPACE_AA_DISABLED:
+		t.append(["FXAA off", func(): vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED,
+				func(): vp.screen_space_aa = saa0])
+	if vp.use_taa:
+		t.append(["TAA off", func(): vp.use_taa = false, func(): vp.use_taa = true])
 	t.append(["trees hidden", func(): _gpu_hide([_trees]), _gpu_back])
 	t.append(["tree cards hidden", func(): _gpu_hide(_gpu_tree_tier("far")), _gpu_back])
 	t.append(["near trees hidden", func(): _gpu_hide(_gpu_tree_tier("near")), _gpu_back])
@@ -4884,13 +4964,14 @@ func _run_gpu_gate() -> void:
 		var look := Camera3D.new()
 		add_child(look)
 		look.attributes = get_viewport().get_camera_3d().attributes
-		look.far = 3000.0
+		look.far = _camera_far() if ground_off() else 3000.0
 		look.global_position = eye_g + Vector3(0, 14, 0)
 		look.look_at(eye_g + Vector3(60, -6, 25))
 		look.current = true
 		await _frames(30)
 		await RenderingServer.frame_post_draw
-		get_viewport().get_texture().get_image().save_png(UserPaths.DEV + "mine_far_detail_%d.png" % TerrainCoarse.detail)
+		get_viewport().get_texture().get_image().save_png(UserPaths.DEV + ("mine_far_detail_off.png" if ground_off()
+				else "mine_far_detail_%d.png" % TerrainCoarse.detail))
 		get_tree().quit()
 		return
 		var hist := {}
