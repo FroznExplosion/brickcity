@@ -344,13 +344,13 @@ vertex value is a fixed-order weighted mean of the 8 cells round a point
 half a cell out (opaque left out; all 8 opaque: the nearest cell's sky
 only). So removal + re-add gives the same levels as a full fill. What the
 update must match, because the full pass reads it differently by place:
-- **Opacity is judged two ways.** Inside a tile's sample (+MARGIN) from its
-  per-plate `vox`; outside, from the generator one `biome_cell` a course
-  plus per-plate edits. A course the generator's top (`bound_p`) cuts is
-  part air in the sample (open) and may be solid to `biome_cell` (opaque).
-  Two tiles reading the same cell from either side can disagree. The kept
-  grid must take ONE rule (the live cells, per plate) for every cell, and
-  the full pass changed to it in the same step, so both equal it.
+- **Opacity is read two ways, with one answer.** Inside a tile's sample
+  (+MARGIN) from its per-plate `vox`; outside, from the generator one
+  `biome_cell` a course plus per-plate edits (or the live cells since step
+  2). They agree: the generator's top (`bound_p`) always ends a course
+  ((n + 1) * 3 - 1, terrain_biomes.cpp), so no course is part air in one and
+  solid in the other (checked 2026-11-28 while building step 2; live ==
+  noise + edits over 16 M cells). The kept grid reads the live cells.
 - **The sky floor too**: a surface tile starts a column's scan at its
   sample's `tp`, outside its sample at `surface_plate`, a deep section scans
   up to the generator's bound or the highest edit near. One rule, from the

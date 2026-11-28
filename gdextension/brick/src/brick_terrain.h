@@ -354,6 +354,17 @@ struct Field {
 /// a function, and only the difference from it is written down.
 int64_t pack_cell(int x, int yp, int z);
 int edit_at(int64_t key);          ///< -1 when there is no edit
+/// A column's LIVE cells (Docs/HandoffEditCells.md step 2): the kept cells of
+/// the tile that owns it, edits written in; plates [y0, y0 + n), the plate
+/// yp at vox[base + stride * (yp - y0)]. Empty if that tile is not kept.
+struct LiveColumn {
+    std::shared_ptr<const std::vector<uint8_t>> vox;
+    int y0 = 0, n = 0;
+    size_t base = 0, stride = 0;
+    bool has(int yp) const { return vox && yp >= y0 && yp < y0 + n; }
+    uint8_t at(int yp) const { return (*vox)[base + stride * (size_t)(yp - y0)]; }
+};
+bool live_column(int x, int z, LiveColumn &out);
 /// Cell (x, course, z) BUILT by an edit: a solid edit on one of its plates
 /// (filled in, a landed pile), not ground as generated. The pattern library's
 /// bricks are the generated ground's; built ground takes the old pattern
@@ -963,6 +974,16 @@ public:
     /// region and an edit rebuilds only the regions whose boxes changed.
     static void set_collider_region(int studs);
     static int get_collider_region();
+    /// LIVE CELLS (Docs/HandoffEditCells.md step 2): each sampled tile and
+    /// deep section keeps its cells WITH the edits written in (the writers
+    /// write them, copy-on-write, published at the end of each writer call),
+    /// and a sample is a copy of them: no edit-table lookup a plate. On by
+    /// default; off = every sample from the generated cells plus the edits.
+    static void set_live_cells(bool on);
+    static bool get_live_cells();
+    /// A kept tile (sy = INT_MIN) or section against the same built afresh
+    /// from the noise and the edit table: {kept, cells, differ}.
+    static Dictionary live_audit(int tx, int tz, int sy);
     /// Boxes [from, to) of `boxes` (six floats each: centre, size) added to
     /// `body` in one call, shapes shared by size (main thread only).
     static int add_boxes(RID body, const PackedFloat32Array &boxes, int from, int to);

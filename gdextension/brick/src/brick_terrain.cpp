@@ -693,6 +693,12 @@ static bool g_flat_mode = false;
 
 int Field::solid_at(int x, int yp, int z) const {
     if (biomes_on()) {
+        // The live cells (step 2), where the column's tile is kept: the same
+        // answer as the generator and the edit table, read once.
+        LiveColumn lc;
+        if (live_column(x, z, lc) && lc.has(yp)) {
+            return lc.at(yp);
+        }
         if (!edits_empty()) {
             const int e = edit_at(pack_cell(x, yp, z));
             if (e >= 0) {
@@ -1008,6 +1014,8 @@ uint32_t field_serial() {
     return g_field_serial.load(std::memory_order_acquire);
 }
 
+static void live_write(int x, int yp, int z, int material);
+
 void set_edit(int x, int yp, int z, int material) {
     bump_tiles_near(x, z);
     // Any other edit to a placed brick's cell makes it ground again (a
@@ -1040,6 +1048,8 @@ void set_edit(int x, int yp, int z, int material) {
     // above but sampled before the write must not keep what it packed under
     // the new version (packed_tile, the collapse's top course).
     bump_tiles_near(x, z);
+    // The kept live cells of every tile and section that holds it.
+    live_write(x, yp, z, material);
 }
 
 int highest_edit_near(int tx, int tz) {
@@ -1200,7 +1210,231 @@ void gen_keep(GenStore &st, uint64_t k, uint32_t field, std::shared_ptr<const Ge
     }
     st.tiles[k] = GenStore::Entry{ field, ++st.clock, std::move(gen) };
 }
+
+// --- live cells (Docs/HandoffEditCells.md step 2) ----------------------------
+//
+// A tile's (or a deep section's) cells as they are NOW, edits written in, in
+// a sample's layout (SPAN x plates x SPAN, the margin included), so a sample
+// is a copy and a reader never looks a plate up in the edit table. The main
+// thread's writers (set_edit, from clear_runs, fill_box, carve, set_edits)
+// write every kept tile and section whose span holds the cell: the first
+// write of a writer call copies the cells (copy-on-write), the copy is
+// published at the end of the call (LiveBatch), and the tile's version is
+// bumped once more after it, so a worker holds one consistent state and
+// never keeps a bake made from cells older than the version it read.
+// A cell outside a kept tile's plates is not written: a sample that needs
+// more plates than are kept (a pit dug under a tile, a block placed over
+// every top) builds the cells again from the generated ones and the edit
+// table and keeps those.
+struct LiveCells {
+    int tx = 0, tz = 0;
+    int lo = 0, hi = 0, deep = 0;   ///< sample_tile's bounds (a section: hi = its top)
+    int gy0 = 0, gys = 0;           ///< the plates `vox` holds
+    std::shared_ptr<const std::vector<uint8_t>> vox;
+    std::shared_ptr<const std::vector<int16_t>> top;   ///< generated top a column (tiles)
+};
+struct LiveStore {
+    std::mutex lock;
+    struct Entry {
+        uint32_t field = 0;
+        uint64_t used = 0;
+        LiveCells cells;
+    };
+    std::unordered_map<uint64_t, Entry> tiles;
+    uint64_t clock = 0;
+    int64_t hits = 0, made = 0, writes = 0, copies = 0, refused = 0;
+};
+LiveStore g_live, g_live_sec;
+/// Kept a store: the tiles and sections round the eye (dug or streamed),
+/// least recently used out. ~190 KB a tile, ~130 KB a section.
+constexpr size_t LIVE_MAX = 64;
+std::atomic<bool> g_live_on{ true };
+
+uint64_t sec_key(int tx, int sy, int tz) {
+    return (uint64_t)tile_key(tx, tz) * 0x9E3779B97F4A7C15ULL ^ (uint64_t)(uint32_t)sy;
+}
+
+bool live_find(LiveStore &st, uint64_t k, uint32_t field, LiveCells &out) {
+    if (!g_live_on.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lk(st.lock);
+    auto it = st.tiles.find(k);
+    if (it == st.tiles.end()) {
+        return false;
+    }
+    if (it->second.field != field) {
+        st.tiles.erase(it);   // another field's: never right again
+        return false;
+    }
+    if (!it->second.cells.vox) {
+        return false;   // taken by a writer this moment
+    }
+    it->second.used = ++st.clock;
+    ++st.hits;
+    out = it->second.cells;
+    return true;
+}
+
 } // namespace
+
+bool live_column(int x, int z, LiveColumn &out) {
+    if (!g_live_on.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    const int tx = floor_div(x, TILE), tz = floor_div(z, TILE);
+    const uint32_t field = field_serial();
+    LiveStore &st = g_live;
+    {
+        std::lock_guard<std::mutex> lk(st.lock);
+        auto it = st.tiles.find((uint64_t)tile_key(tx, tz));
+        if (it == st.tiles.end() || it->second.field != field || !it->second.cells.vox) {
+            return false;
+        }
+        out.vox = it->second.cells.vox;
+        out.y0 = it->second.cells.gy0;
+        out.n = it->second.cells.gys;
+    }
+    const int lx = x - tx * TILE, lz = z - tz * TILE;
+    out.stride = SPAN;
+    out.base = (size_t)(lx + MARGIN) + (size_t)SPAN * (size_t)out.n * (size_t)(lz + MARGIN);
+    return true;
+}
+
+namespace {
+/// Keep `cells` -- made from the generated cells and the edit table under
+/// version `ver0` of tile (tx, tz) -- unless an edit landed since (checked
+/// under the lock the writers take too: either the writer finds it kept and
+/// writes it, or this sees the writer's version and keeps nothing).
+void live_keep(LiveStore &st, uint64_t k, uint32_t field, uint64_t ver0, LiveCells cells) {
+    if (!g_live_on.load(std::memory_order_relaxed)) {
+        return;
+    }
+    std::lock_guard<std::mutex> lk(st.lock);
+    if (tile_version(cells.tx, cells.tz) != ver0) {
+        ++st.refused;
+        return;
+    }
+    if (st.tiles.size() >= LIVE_MAX && st.tiles.find(k) == st.tiles.end()) {
+        std::vector<uint64_t> used;
+        used.reserve(st.tiles.size());
+        for (const auto &e : st.tiles) {
+            used.push_back(e.second.used);
+        }
+        const size_t q = used.size() / 4;
+        std::nth_element(used.begin(), used.begin() + q, used.end());
+        const uint64_t cut = used[q];
+        for (auto it = st.tiles.begin(); it != st.tiles.end();) {
+            it = it->second.used <= cut ? st.tiles.erase(it) : std::next(it);
+        }
+    }
+    ++st.made;
+    st.tiles[k] = LiveStore::Entry{ field, ++st.clock, std::move(cells) };
+}
+
+/// The main thread's copies of this writer call, not yet published.
+struct LivePend {
+    std::shared_ptr<std::vector<uint8_t>> vox;
+    int gy0 = 0, gys = 0, tx = 0, tz = 0;
+};
+thread_local int t_live_depth = 0;
+thread_local std::map<std::pair<LiveStore *, uint64_t>, LivePend> t_live_pend;
+/// Samples that must not read or keep live cells (live_audit's fresh one).
+thread_local bool t_no_live = false;
+
+void live_publish() {
+    for (auto &kv : t_live_pend) {
+        LiveStore &st = *kv.first.first;
+        LivePend &p = kv.second;
+        {
+            std::lock_guard<std::mutex> lk(st.lock);
+            auto it = st.tiles.find(kv.first.second);
+            if (it != st.tiles.end()) {
+                it->second.cells.vox = std::move(p.vox);
+            }
+        }
+        // After the cells: a reader that read the version before this saw
+        // the old cells and must not keep what it made under the new one.
+        g_tile_serial[tile_serial_slot(p.tx, p.tz)].fetch_add(1, std::memory_order_acq_rel);
+    }
+    t_live_pend.clear();
+}
+
+void live_write_store(LiveStore &st, uint64_t k, int tx, int tz, int lx, int lz, int yp, int material) {
+    const auto pk = std::make_pair(&st, k);
+    auto it = t_live_pend.find(pk);
+    if (it == t_live_pend.end()) {
+        LivePend p;
+        {
+            std::lock_guard<std::mutex> lk(st.lock);
+            auto e = st.tiles.find(k);
+            if (e == st.tiles.end()) {
+                return;
+            }
+            LiveCells &c = e->second.cells;
+            if (!c.vox || yp < c.gy0 || yp >= c.gy0 + c.gys) {
+                return;   // not a plate it holds (a sample needing it builds anew)
+            }
+            if (c.vox.use_count() == 1) {
+                // Nobody else holds them (a worker takes the pointer under
+                // this lock): taken over, written in place, put back at the
+                // publish. Meanwhile a sample finds none and builds anew --
+                // and keeps nothing, the version having moved on.
+                p.vox = std::const_pointer_cast<std::vector<uint8_t>>(std::move(c.vox));
+                c.vox.reset();
+            } else {
+                p.vox = std::make_shared<std::vector<uint8_t>>(*c.vox);
+                ++st.copies;
+            }
+            p.gy0 = c.gy0;
+            p.gys = c.gys;
+            p.tx = tx;
+            p.tz = tz;
+        }
+        it = t_live_pend.emplace(pk, std::move(p)).first;
+    }
+    LivePend &p = it->second;
+    if (yp < p.gy0 || yp >= p.gy0 + p.gys) {
+        return;
+    }
+    (*p.vox)[(size_t)(lx + MARGIN) + SPAN * ((size_t)(yp - p.gy0) + (size_t)p.gys * (lz + MARGIN))] =
+            (uint8_t)material;
+    ++st.writes;
+}
+} // namespace
+
+/// One writer call's live copies, published when it ends (nested calls
+/// publish with the outermost).
+struct LiveBatch {
+    LiveBatch() { ++t_live_depth; }
+    ~LiveBatch() {
+        if (--t_live_depth == 0) {
+            live_publish();
+        }
+    }
+};
+
+static void live_write(int x, int yp, int z, int material) {
+    if (!g_live_on.load(std::memory_order_relaxed)) {
+        return;
+    }
+    LiveBatch batch;
+    const int ctx = floor_div(x, TILE), ctz = floor_div(z, TILE);
+    const int sy = floor_div(yp, DEEP_SECTION_PLATES);
+    for (int dtz = -1; dtz <= 1; ++dtz) {
+        for (int dtx = -1; dtx <= 1; ++dtx) {
+            const int tx = ctx + dtx, tz = ctz + dtz;
+            const int lx = x - tx * TILE, lz = z - tz * TILE;
+            if (lx < -MARGIN || lz < -MARGIN || lx >= TILE + MARGIN || lz >= TILE + MARGIN) {
+                continue;
+            }
+            live_write_store(g_live, (uint64_t)tile_key(tx, tz), tx, tz, lx, lz, yp, material);
+            for (int s = sy - 1; s <= sy + 1; ++s) {
+                live_write_store(g_live_sec, sec_key(tx, s, tz), tx, tz, lx, lz, yp, material);
+            }
+        }
+    }
+}
 
 /// The edits over a sample's generated cells, from the deepest edit of its
 /// tile and the neighbours (the margin reaches into them) up: under it
@@ -1243,10 +1477,18 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
     std::vector<BColumn> bcols;
     int deep = 1000000;
     // The field's serial: configure, the generator and its params bump it.
-    const uint32_t field = (uint32_t)(tile_version(tx, tz) >> 32);
+    const uint64_t ver0 = tile_version(tx, tz);
+    const uint32_t field = (uint32_t)(ver0 >> 32);
     const uint64_t gkey = (uint64_t)tile_key(tx, tz);
-    std::shared_ptr<const GenTile> gen = biomes ? gen_find(g_gen, gkey, field) : nullptr;
-    if (gen) {
+    // The live cells (step 2): the cells as they are now, edits written in.
+    LiveCells live;
+    const bool have_live = biomes && !t_no_live && live_find(g_live, gkey, field, live);
+    std::shared_ptr<const GenTile> gen = (biomes && !have_live) ? gen_find(g_gen, gkey, field) : nullptr;
+    if (have_live) {
+        hi = live.hi;
+        lo = live.lo;
+        deep = live.deep;
+    } else if (gen) {
         hi = gen->hi;
         lo = gen->lo;
         deep = gen->deep;
@@ -1307,6 +1549,34 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
     // cave test and the edit lookup remain per cell.
     const bool no_edits = edits_empty() || g_flat_mode;
     out.gtp.assign(SPAN * SPAN, (int16_t)(out.y0 - 1));
+    // Live cells holding every plate of this sample: a copy, and done.
+    if (have_live && live.gy0 <= out.y0 && live.gy0 + live.gys >= out.y0 + out.ysize) {
+        const std::vector<uint8_t> &lv = *live.vox;
+        for (int lz = 0; lz < SPAN; ++lz) {
+            std::memcpy(&out.vox[(size_t)SPAN * (size_t)out.ysize * lz],
+                    &lv[(size_t)SPAN * ((out.y0 - live.gy0) + (size_t)live.gys * lz)],
+                    (size_t)SPAN * out.ysize);
+        }
+        const std::vector<int16_t> &lt = *live.top;
+        for (int i = 0; i < SPAN * SPAN; ++i) {
+            out.gtp[i] = lt[i] >= out.y0 ? lt[i] : (int16_t)(out.y0 - 1);
+        }
+        gen = nullptr;
+        bcols.clear();
+    } else if (have_live) {
+        // Not enough plates kept: built again from the generated cells.
+        gen = gen_find(g_gen, gkey, field);
+        if (!gen || out.y0 < gen->gy0) {
+            gen = nullptr;
+            bcols.resize((size_t)SPAN * SPAN);
+            for (int lz = -MARGIN; lz < TILE + MARGIN; ++lz) {
+                for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
+                    bcols[TileSample::idx(lx, lz)] = biome_column(f.seed, gx0 + lx, gz0 + lz);
+                }
+            }
+        }
+    }
+    const bool from_live = have_live && live.gy0 <= out.y0 && live.gy0 + live.gys >= out.y0 + out.ysize;
     // The kept cells reach as deep as this sample's, or they are made again
     // (a pit dug past them, the deep tier off).
     if (gen && out.y0 < gen->gy0) {
@@ -1332,7 +1602,7 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
             out.gtp[i] = gen->top[i] >= out.y0 ? gen->top[i] : (int16_t)(out.y0 - 1);
         }
     }
-    if (biomes && !gen) {
+    if (biomes && !gen && !from_live) {
         for (int lz = -MARGIN; lz < TILE + MARGIN; ++lz) {
             for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
                 const int gx = gx0 + lx, gz = gz0 + lz;
@@ -1368,8 +1638,21 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
         made->top = out.gtp;
         gen_keep(g_gen, gkey, field, std::move(made));
     }
-    if (biomes && !no_edits) {
+    if (biomes && !no_edits && !from_live) {
         apply_edits(out);
+    }
+    if (biomes && !from_live && !t_no_live) {
+        LiveCells made;
+        made.tx = tx;
+        made.tz = tz;
+        made.lo = lo;
+        made.hi = hi;
+        made.deep = deep;
+        made.gy0 = out.y0;
+        made.gys = out.ysize;
+        made.vox = std::make_shared<std::vector<uint8_t>>(out.vox);
+        made.top = std::make_shared<const std::vector<int16_t>>(out.gtp);
+        live_keep(g_live, gkey, field, ver0, std::move(made));
     }
     for (int lz = -MARGIN; lz < TILE + MARGIN && !biomes; ++lz) {
         for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
@@ -3082,6 +3365,14 @@ int BrickTerrain::surface_plate(int x, int z) {
 /// a worker: the edit tables are read lock-free (edit_lock).
 void terrain_column_solid(int x, int z, int y0, int n, uint8_t *out) {
     if (biomes_on()) {
+        // The live cells (step 2) when they hold every plate asked.
+        LiveColumn lc;
+        if (live_column(x, z, lc) && lc.has(y0) && lc.has(y0 + n - 1)) {
+            for (int i = 0; i < n; ++i) {
+                out[i] = lc.at(y0 + i) != MAT_AIR ? 1 : 0;
+            }
+            return;
+        }
         const BColumn c = biome_column(g_field.seed, x, z);
         const bool any_edits = !edits_empty();
         int last_b = INT_MIN;
@@ -3123,7 +3414,23 @@ int BrickTerrain::solid_at(int x, int yp, int z) { return g_field.solid_at(x, yp
 
 int BrickTerrain::get_edit_count() { return (int)edit_count(); }
 
-void BrickTerrain::clear_terrain_edits() { clear_edits(); }
+void BrickTerrain::clear_terrain_edits() {
+    clear_edits();
+    for (LiveStore *st : { &g_live, &g_live_sec }) {
+        std::lock_guard<std::mutex> lk(st->lock);
+        st->tiles.clear();
+    }
+}
+
+void BrickTerrain::set_live_cells(bool on) {
+    g_live_on.store(on, std::memory_order_relaxed);
+    for (LiveStore *st : { &g_live, &g_live_sec }) {
+        std::lock_guard<std::mutex> lk(st->lock);
+        st->tiles.clear();
+    }
+}
+
+bool BrickTerrain::get_live_cells() { return g_live_on.load(std::memory_order_relaxed); }
 
 void BrickTerrain::set_flat_mode(bool on) { g_flat_mode = on; }
 
@@ -3247,6 +3554,7 @@ bool BrickTerrain::get_overlay_facing() { return g_overlay_facing.load(std::memo
 bool BrickTerrain::get_flat_mode() { return g_flat_mode; }
 
 Dictionary BrickTerrain::carve(Vector3 world_point, double radius_m) {
+    LiveBatch live_batch;   // live cells published at the end (step 2)
     Dictionary out;
     const double r = std::max(radius_m, (double)STUD_M * 0.5);
     const int cx = (int)std::floor(world_point.x / STUD_M);
@@ -3351,6 +3659,7 @@ PackedByteArray BrickTerrain::get_edits() {
 }
 
 int BrickTerrain::set_edits(const PackedByteArray &bytes) {
+    LiveBatch live_batch;   // live cells published at the end (step 2)
     const int64_t n = bytes.size() / 13;
     const uint8_t *r = bytes.ptr();
     for (int64_t k = 0; k < n; ++k) {
@@ -3474,6 +3783,7 @@ int BrickTerrain::set_placed(const PackedInt32Array &cells) {
 }
 
 Dictionary BrickTerrain::fill_box(Vector3i lo, Vector3i hi, int material, bool only_air) {
+    LiveBatch live_batch;   // live cells published at the end (step 2)
     Dictionary out;
     const int mat = clamp_material(material);
     std::set<std::pair<int, int>> touched;
@@ -3755,6 +4065,28 @@ Dictionary BrickTerrain::get_tile_pack_stats(bool reset) {
             g_gen.made = 0;
         }
     }
+    for (int w = 0; w < 2; ++w) {
+        LiveStore &st = w == 0 ? g_live : g_live_sec;
+        const String p = String(w == 0 ? "live_" : "live_sec_");
+        std::lock_guard<std::mutex> llk(st.lock);
+        int64_t bytes = 0;
+        for (const auto &e : st.tiles) {
+            bytes += e.second.cells.vox ? (int64_t)e.second.cells.vox->size() : 0;
+            if (e.second.cells.top) {
+                bytes += (int64_t)e.second.cells.top->size() * 2;
+            }
+        }
+        d[p + String("kept")] = (int64_t)st.tiles.size();
+        d[p + String("bytes")] = bytes;
+        d[p + String("hits")] = st.hits;
+        d[p + String("made")] = st.made;
+        d[p + String("copies")] = st.copies;
+        d[p + String("writes")] = st.writes;
+        d[p + String("refused")] = st.refused;
+        if (reset) {
+            st.hits = st.made = st.copies = st.writes = st.refused = 0;
+        }
+    }
     {
         std::lock_guard<std::mutex> glk(g_gen_sec.lock);
         d["gen_sec_hits"] = g_gen_sec.hits;
@@ -3768,6 +4100,64 @@ Dictionary BrickTerrain::get_tile_pack_stats(bool reset) {
         g_packs.hits = 0;
         g_packs.packs = 0;
     }
+    return d;
+}
+
+static bool sample_section(int tx, int sy, int tz, TileSample &out);
+
+Dictionary BrickTerrain::live_audit(int tx, int tz, int sy) {
+    Dictionary d;
+    const bool section = sy != INT_MIN;
+    LiveStore &st = section ? g_live_sec : g_live;
+    const uint64_t k = section ? sec_key(tx, sy, tz) : (uint64_t)tile_key(tx, tz);
+    LiveCells live;
+    bool kept = false;
+    {
+        std::lock_guard<std::mutex> lk(st.lock);
+        auto it = st.tiles.find(k);
+        if (it != st.tiles.end() && it->second.field == field_serial() && it->second.cells.vox) {
+            live = it->second.cells;
+            kept = true;
+        }
+    }
+    d["kept"] = kept;
+    d["cells"] = 0;
+    d["differ"] = 0;
+    if (!kept) {
+        return d;
+    }
+    // Afresh: the generated cells (kept or from the noise) and the edit table.
+    TileSample s;
+    t_no_live = true;
+    if (section) {
+        sample_section(tx, sy, tz, s);
+    } else {
+        sample_tile(g_field, tx, tz, s);
+    }
+    t_no_live = false;
+    const int y0 = std::max(s.y0, live.gy0), y1 = std::min(s.y0 + s.ysize, live.gy0 + live.gys);
+    int64_t cells = 0, differ = 0;
+    Array examples;
+    const std::vector<uint8_t> &lv = *live.vox;
+    for (int lz = -MARGIN; lz < TILE + MARGIN; ++lz) {
+        for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
+            for (int yp = y0; yp < y1; ++yp) {
+                const uint8_t a = lv[(size_t)(lx + MARGIN) + SPAN * ((size_t)(yp - live.gy0) + (size_t)live.gys * (lz + MARGIN))];
+                const uint8_t b = s.vox[s.vidx(lx, yp, lz)];
+                ++cells;
+                if (a != b) {
+                    ++differ;
+                    if (examples.size() < 4) {
+                        examples.push_back(Vector4i(tx * TILE + lx, yp, tz * TILE + lz, a * 256 + b));
+                    }
+                }
+            }
+        }
+    }
+    d["cells"] = cells;
+    d["differ"] = differ;
+    d["examples"] = examples;
+    d["plates"] = Vector2i(y0, y1);
     return d;
 }
 
@@ -3850,6 +4240,7 @@ Dictionary BrickTerrain::find_bricks(Vector3i lo, Vector3i hi) {
 }
 
 Dictionary BrickTerrain::clear_runs(const PackedInt32Array &runs) {
+    LiveBatch live_batch;   // live cells published at the end (step 2)
     Dictionary out;
     std::set<std::pair<int, int>> touched;
     int removed = 0;
@@ -6099,12 +6490,17 @@ static bool sample_section(int tx, int sy, int tz, TileSample &out) {
     }
     // The kept cells (see GenTile): the section's plates are the
     // generator's alone, so a kept one is always the whole of it.
-    const uint32_t field = (uint32_t)(tile_version(tx, tz) >> 32);
-    const uint64_t gkey = (uint64_t)tile_key(tx, tz) * 0x9E3779B97F4A7C15ULL ^ (uint64_t)(uint32_t)sy;
-    std::shared_ptr<const GenTile> gen = gen_find(g_gen_sec, gkey, field);
+    const uint64_t ver0 = tile_version(tx, tz);
+    const uint32_t field = (uint32_t)(ver0 >> 32);
+    const uint64_t gkey = sec_key(tx, sy, tz);
+    LiveCells live;
+    const bool have_live = !t_no_live && live_find(g_live_sec, gkey, field, live);
+    std::shared_ptr<const GenTile> gen = have_live ? nullptr : gen_find(g_gen_sec, gkey, field);
     std::vector<BColumn> bcols;
     int top;
-    if (gen) {
+    if (have_live) {
+        top = live.hi;
+    } else if (gen) {
         top = gen->hi;
     } else {
         span_columns(tx, tz, bcols);
@@ -6121,7 +6517,16 @@ static bool sample_section(int tx, int sy, int tz, TileSample &out) {
     out.ysize = hi - lo + 2;
     const bool no_edits = edits_empty();
     const int gx0 = tx * TILE, gz0 = tz * TILE;
-    if (gen) {
+    // A section's plates never depend on edits: kept live cells are all of it.
+    const bool from_live = have_live && live.gy0 == out.y0 && live.gys == out.ysize;
+    if (from_live) {
+        out.vox = *live.vox;
+    } else if (have_live) {
+        span_columns(tx, tz, bcols);
+        gen = nullptr;
+    }
+    if (from_live) {
+    } else if (gen) {
         out.vox = gen->vox;
     } else {
         out.vox.assign((size_t)SPAN * out.ysize * SPAN, (uint8_t)MAT_AIR);
@@ -6152,8 +6557,18 @@ static bool sample_section(int tx, int sy, int tz, TileSample &out) {
         made->vox = out.vox;
         gen_keep(g_gen_sec, gkey, field, std::move(made));
     }
-    if (!no_edits) {
+    if (!no_edits && !from_live) {
         apply_edits(out);
+    }
+    if (!from_live && !t_no_live) {
+        LiveCells made;
+        made.tx = tx;
+        made.tz = tz;
+        made.hi = top;
+        made.gy0 = out.y0;
+        made.gys = out.ysize;
+        made.vox = std::make_shared<std::vector<uint8_t>>(out.vox);
+        live_keep(g_live_sec, gkey, field, ver0, std::move(made));
     }
     // Open air: every side of a section is open to its neighbours,
     // conservatively (only a pocket entirely inside it is sealed).
@@ -9263,6 +9678,9 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_collider_region"), &BrickTerrain::get_collider_region);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("add_boxes", "body", "boxes", "from", "to"), &BrickTerrain::add_boxes);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("free_box_shapes"), &BrickTerrain::free_box_shapes);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_live_cells", "on"), &BrickTerrain::set_live_cells);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_live_cells"), &BrickTerrain::get_live_cells);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("live_audit", "tx", "tz", "sy"), &BrickTerrain::live_audit);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_behind_centre", "tile_plate"), &BrickTerrain::set_behind_centre);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("behind_wanted", "tx", "sy", "tz"), &BrickTerrain::behind_wanted);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("fill_box", "lo", "hi", "material", "only_air"),

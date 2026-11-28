@@ -91,16 +91,19 @@ func _run() -> void:
 	_behind_at(centre)
 	var cells_a_brick := _single(centre)
 	_kept_colliders("single")
+	_live_check("single")
 	BrickTerrain.clear_terrain_edits()
 	_clear_bodies()
 	_behind_at(centre + Vector2i(0, 3))
 	_blast(centre + Vector2i(0, 3), cells_a_brick)
 	_kept_colliders("blast")
+	_live_check("blast")
 	BrickTerrain.clear_terrain_edits()
 	_clear_bodies()
 	_behind_at(centre + Vector2i(0, -4))
 	_sustained(centre + Vector2i(0, -4))
 	_kept_colliders("sustained")
+	_live_check("sustained")
 	BrickTerrain.clear_terrain_edits()
 	_clear_bodies()
 	BrickTerrain.set_collider_region(0)
@@ -287,6 +290,48 @@ func _kept_colliders(label: String) -> void:
 	print("[bench] %s: kept colliders == fresh: %d of %d regions differ %s" % [label, differ, regions, examples])
 	_expect(differ == 0 and regions > 0, "%s: every region body holds a fresh build's boxes (%d of %d differ)"
 			% [label, differ, regions])
+
+
+## LIVE == FRESH (step 2): every kept tile and section round the load's
+## tiles, cell by cell, against the same built afresh from the noise and the
+## edit table (BrickTerrain.live_audit); and what the store holds.
+func _live_check(label: String) -> void:
+	var st: Dictionary = BrickTerrain.get_tile_pack_stats(false)
+	print("[bench] %s: live cells %d tiles %.1f MB, %d sections %.1f MB; %d made, %d copies, %d writes, %d refused, %d hits"
+			% [label, int(st.get("live_kept", 0)), float(st.get("live_bytes", 0)) / 1048576.0,
+			int(st.get("live_sec_kept", 0)), float(st.get("live_sec_bytes", 0)) / 1048576.0,
+			int(st.get("live_made", 0)), int(st.get("live_copies", 0)), int(st.get("live_writes", 0)),
+			int(st.get("live_refused", 0)), int(st.get("live_hits", 0))])
+	if not check:
+		return
+	var kept := 0
+	var cells := 0
+	var differ := 0
+	var ex: Array = []
+	var seen := {}
+	for t in tiles_n:
+		for dz in range(-1, 2):
+			for dx in range(-1, 2):
+				var c: Vector2i = t + Vector2i(dx, dz)
+				if seen.has(c):
+					continue
+				seen[c] = true
+				var keys: Array = [-2147483648]
+				var top := BrickTerrain.surface_plate(c.x * tile + 16, c.y * tile + 16)
+				for k in _sections_under(c, top - 2 * sec_plates, top + 20):
+					keys.append(k.y)
+				for sy in keys:
+					var a: Dictionary = BrickTerrain.live_audit(c.x, c.y, sy)
+					if not bool(a.kept):
+						continue
+					kept += 1
+					cells += int(a.cells)
+					differ += int(a.differ)
+					if int(a.differ) > 0 and ex.size() < 4:
+						ex.append("%s sy %d: %d differ %s" % [c, sy, int(a.differ), a.examples])
+	print("[bench] %s: live cells == fresh: %d kept tiles/sections, %d cells, %d differ %s" % [label, kept, cells, differ, ex])
+	_expect(kept > 0 and differ == 0, "%s: kept live cells equal the noise plus the edits (%d of %d cells differ)"
+			% [label, differ, cells])
 
 
 ## Box lists equal: positions exactly, sizes to the shared shape's 1 mm.
