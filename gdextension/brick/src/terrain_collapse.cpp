@@ -59,11 +59,18 @@ struct Sampler {
     int x = 0, z = 0;
     BColumn col;
 
+    /// The column's live cells (Docs/HandoffEditCells.md step 2), if kept.
+    LiveColumn live;
+    bool col_made = false;
+
     void column(int cx, int cz) {
         x = cx;
         z = cz;
-        if (biomes) {
+        col_made = false;
+        live = LiveColumn();
+        if (biomes && !live_column(cx, cz, live)) {
             col = biome_column(seed, cx, cz);
+            col_made = true;
         }
     }
 
@@ -77,6 +84,19 @@ struct Sampler {
                 }
             }
             return MAT_AIR;
+        }
+        if (live.has(yb * PPB) && live.has(yb * PPB + PPB - 1)) {
+            for (int p = 0; p < PPB; ++p) {
+                const int m = live.at(yb * PPB + p);
+                if (m != MAT_AIR) {
+                    return m;
+                }
+            }
+            return MAT_AIR;
+        }
+        if (!col_made) {
+            const_cast<Sampler *>(this)->col = biome_column(seed, x, z);
+            const_cast<Sampler *>(this)->col_made = true;
         }
         int g = -1;
         for (int p = 0; p < PPB; ++p) {

@@ -221,6 +221,11 @@ func _report(when: String) -> void:
 	print("[mem] C++ packed tiles: %d kept, %.2f MB (%d pieces, %d B a piece)" % [m.packs_kept,
 			m.packs_bytes / 1e6, m.packs_pieces, m.piece_bytes])
 	print("[mem] C++ edit table: %d edits, %.3f MB (tables kept for readers included)" % [m.edits, m.edits_bytes / 1e6])
+	# The live cells (Docs/HandoffEditCells.md step 2): tiles' and deep
+	# sections' cells with the edits written in, 64 of each at most.
+	var lv: Dictionary = BrickTerrain.get_tile_pack_stats(false)
+	print("[mem] C++ live cells: %d tiles %.2f MB, %d sections %.2f MB" % [int(lv.get("live_kept", 0)),
+			float(lv.get("live_bytes", 0)) / 1e6, int(lv.get("live_sec_kept", 0)), float(lv.get("live_sec_bytes", 0)) / 1e6])
 	var f: Dictionary = BrickFluid.memory_stats()
 	print("[mem] C++ water: %d sections, %.2f MB (%d ever written, %d wet; %d evicted so far; %d parked, %.3f MB)" % [f.sections,
 			f.bytes / 1e6, f.written, f.wet, int(BrickFluid.stats().get("evicted", 0)), int(f.get("parked", 0)),

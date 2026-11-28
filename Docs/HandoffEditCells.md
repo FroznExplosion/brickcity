@@ -296,6 +296,60 @@ per-plate hash lookups, no generator for kept tiles.
 - The far tier (`_far.field_changed_soon` from `_flush_edits`) samples the
   edited tiles again: it reads the live cells too (note 3).
 
+**DONE 2026-11-28 (branch edit-cells), simpler than the "How" above:**
+- **The live copy is per tile in a sample's own layout** (SPAN x plates x
+  SPAN, margin included; `LiveCells` / `g_live`, sections `g_live_sec`), not
+  per region: a sample is then one copy of rows. Kept: every tile and
+  section a sample made, 64 of each, least recently used out (the
+  generated-cell store stays beside it, 64 each, for tiles that left).
+- **Writers**: `set_edit` writes every kept tile and section whose span
+  holds the cell (`live_write`; the surface tile's plates and the sections
+  whose plates or guard plates hold it). The first write of a writer call
+  takes the cells over if no worker holds them (use_count 1 under the
+  store's lock: written in place) or copies them (0 copies in the bench);
+  `LiveBatch` (clear_runs, fill_box, carve, set_edits) publishes at the end
+  and bumps the tile's version once more after, so a worker never keeps a
+  bake made from cells older than the version it read. A worker keeps cells
+  it made only if the tile's version did not move meanwhile (checked under
+  the lock the writers take).
+- **Range**: a cell outside a kept tile's plates is not written; a sample
+  needing more plates than are kept (a pit under the tile with the deep
+  tier off, a block over every top) builds them again from the generated
+  cells and the edit table, and keeps those.
+- **Readers**: `sample_tile` / `sample_section` (so build_tile,
+  build_section, find_brick, find_bricks, packed tops for the collapse,
+  sky light inside the sample); `Field::solid_at` (BrickTerrain.solid_at,
+  clear_runs, fill_box), the collapse survey's `Sampler`, TerrainNav's
+  `terrain_column_solid` (via `live_column`, exact, generator fallback).
+  NOT moved: `surface_plate` and the water's `sample_column` (they need the
+  column's generated values anyway: its floor, generated top and masks);
+  the far tier reads `surface_plate`, so it stays as it was.
+- `BrickTerrain.set_live_cells(false)` is the A/B (bench `--no-live`);
+  `live_audit(tx, tz, sy)` compares a kept tile or section with the same
+  built afresh.
+- Checks: the bench's `--check`: live == noise + edit table, every cell of
+  every kept tile and section round each load (16.9 M cells, 0 differ);
+  terrain_audit_probe (its kept-cells check now counts live hits too:
+  sections are served from live cells, not the generated store), mine_world,
+  terrain_collapse, fluid (79/79), terrain_nav probes; `--gate`,
+  `--gate=handover` (0 gaps, 0 drawn twice), `--gate=collapse` (survey worst
+  7.3 ms, was 11.2). terrain_probe: its two known failures.
+
+| bench `--quick`, from cool | live off | live on |
+|---|---|---|
+| sample, single brick's tiles | 0.43 ms | 0.28 ms |
+| sample, the blast's | 0.39 ms | 0.20 ms |
+| sample, 300/s (dug tiles) | 0.76 ms | 0.54 ms |
+| find_brick | 1.01 ms | 0.76 ms |
+| blast: find_bricks / clear_runs (main) | 1.37 / 2.04 ms | 0.99 / 1.91 ms |
+| collapse survey, the blast | 3.45 ms | 1.86 ms |
+
+Memory (`--gate=mem`, its new "live cells" line): 50 tiles 10.3 MB at
+spawn; 54 tiles 14.2 MB after the 480 m flight; 53 tiles 14.6 MB + 51
+sections 6.3 MB 25 m underground: ~21 MB at most (64 + 64 kept). Hole
+drawn unchanged (breaklag `--burst --burst-every=1`: 34 / 48 ms, the plain
+scene 35 / 49): the bake and the swap decide it (steps 4, 5).
+
 **Checks.** terrain_audit_probe (kept == fresh, now live == generator + edit
 table for every cell after random edits), terrain_probe, mine_world_probe,
 terrain_collapse_probe, fluid_probe, `--gate=handover`. Report sample ms
@@ -344,13 +398,13 @@ vertex value is a fixed-order weighted mean of the 8 cells round a point
 half a cell out (opaque left out; all 8 opaque: the nearest cell's sky
 only). So removal + re-add gives the same levels as a full fill. What the
 update must match, because the full pass reads it differently by place:
-- **Opacity is judged two ways.** Inside a tile's sample (+MARGIN) from its
-  per-plate `vox`; outside, from the generator one `biome_cell` a course
-  plus per-plate edits. A course the generator's top (`bound_p`) cuts is
-  part air in the sample (open) and may be solid to `biome_cell` (opaque).
-  Two tiles reading the same cell from either side can disagree. The kept
-  grid must take ONE rule (the live cells, per plate) for every cell, and
-  the full pass changed to it in the same step, so both equal it.
+- **Opacity is read two ways, with one answer.** Inside a tile's sample
+  (+MARGIN) from its per-plate `vox`; outside, from the generator one
+  `biome_cell` a course plus per-plate edits (or the live cells since step
+  2). They agree: the generator's top (`bound_p`) always ends a course
+  ((n + 1) * 3 - 1, terrain_biomes.cpp), so no course is part air in one and
+  solid in the other (checked 2026-11-28 while building step 2; live ==
+  noise + edits over 16 M cells). The kept grid reads the live cells.
 - **The sky floor too**: a surface tile starts a column's scan at its
   sample's `tp`, outside its sample at `surface_plate`, a deep section scans
   up to the generator's bound or the highest edit near. One rule, from the
