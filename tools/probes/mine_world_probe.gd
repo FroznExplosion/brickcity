@@ -36,6 +36,11 @@ var _names: PackedStringArray
 
 func _initialize() -> void:
 	preload("res://scripts/terrain/worldgen_presets.gd").apply_fitted_flag()
+	# `--collider-region=N`: boxes merged per 8 or 16-stud region
+	# (Docs/HandoffEditCells.md step 1), as the mine world has them.
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--collider-region="):
+			BrickTerrain.set_collider_region(int(a.get_slice("=", 1)))
 	BrickTerrain.configure(424242)
 	_names = BrickTerrain.material_names()
 	var classic_before := _classic_sample()

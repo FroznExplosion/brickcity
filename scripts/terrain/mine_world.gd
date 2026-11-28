@@ -250,6 +250,14 @@ func _ready() -> void:
 	# Light in the cells (Docs/MineWorld.md 18): the bake spreads the sky's
 	# light into caves and the ground's shader draws it per pixel.
 	BrickTerrain.set_sky_light(_sky_light_on)
+	# One static body a 16 x 16-stud collider region, not one a tile: an edit
+	# rebuilds only the regions whose boxes changed (Docs/HandoffEditCells.md
+	# step 1). `-- --collider-region=N`: 8, 16, or 32 (one body a tile, A/B).
+	var coll_r := 16
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--collider-region="):
+			coll_r = int(arg.get_slice("=", 1))
+	BrickTerrain.set_collider_region(coll_r)
 
 	_rig = LightRig.new()
 	_rig.build_day(self, Vector3(-40, -30, 0), LightRig.SUN_ENERGY, DRY_AMBIENT)
@@ -432,6 +440,7 @@ func _exit_tree() -> void:
 	BrickTerrain.set_bond_top(false)
 	BrickTerrain.set_sky_light(false)
 	BrickTerrain.set_behind_faces(false)
+	BrickTerrain.set_collider_region(0)
 
 
 # ---------------------------------------------------------------------------
