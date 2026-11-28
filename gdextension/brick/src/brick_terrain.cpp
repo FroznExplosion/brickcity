@@ -5926,7 +5926,7 @@ static bool cave_open_columns(const TileSample &s, bool section, std::vector<uin
 /// its own columns and the cells one stud round them.
 static int add_cave_boxes_rect(const TileSample &s, PackedFloat32Array &boxes, bool section,
         const std::vector<int16_t> *cov, const std::vector<uint8_t> &col_open,
-        int rx, int rz, int rw, int rd) {
+        std::vector<uint8_t> &want, int rx, int rz, int rw, int rd) {
     int cave_boxes = 0;
     const int lo = s.lo_owned();
     const int hi = s.hi_owned();
@@ -5934,8 +5934,12 @@ static int add_cave_boxes_rect(const TileSample &s, PackedFloat32Array &boxes, b
     const int CS = TILE + 2;
     const int rx1 = rx + rw, rz1 = rz + rd;
     {
-        // 0 = not wanted, 1 = wanted, 2 = in a box already.
-        std::vector<uint8_t> want((size_t)TILE * ny * TILE, 0);
+        // 0 = not wanted, 1 = wanted, 2 = in a box already. One buffer for
+        // all of a bake's regions (they never overlap, and each reads and
+        // writes only its own columns): made once, zeroed once.
+        if (want.size() != (size_t)TILE * ny * TILE) {
+            want.assign((size_t)TILE * ny * TILE, 0);
+        }
         auto widx = [&](int lx, int yp, int lz) -> size_t {
             return (size_t)lx + TILE * ((size_t)(yp - s.y0) + (size_t)ny * lz);
         };
@@ -6046,11 +6050,12 @@ static int add_section_boxes(const TileSample &s, PackedFloat32Array &boxes, Pac
     const bool any = cave_open_columns(s, true, col_open);
     const int R = coll_region();
     int n = 0;
+    std::vector<uint8_t> want;
     for (int rz = 0; rz < TILE; rz += R) {
         for (int rx = 0; rx < TILE; rx += R) {
             regions.push_back((int32_t)(boxes.size() / 6));
             if (any) {
-                n += add_cave_boxes_rect(s, boxes, true, nullptr, col_open, rx, rz, R, R);
+                n += add_cave_boxes_rect(s, boxes, true, nullptr, col_open, want, rx, rz, R, R);
             }
         }
     }
@@ -7837,12 +7842,13 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
         std::vector<uint8_t> col_open;
         const bool any_open = cave_open_columns(s, false, col_open);
         const int R = coll_region();
+        std::vector<uint8_t> want;
         for (int rz = 0; rz < TILE; rz += R) {
             for (int rx = 0; rx < TILE; rx += R) {
                 box_regions.push_back((int32_t)(boxes.size() / 6));
                 greedy(rx, rz, R, R, top_rect);
                 if (any_open) {
-                    cave_boxes += add_cave_boxes_rect(s, boxes, false, &cov, col_open, rx, rz, R, R);
+                    cave_boxes += add_cave_boxes_rect(s, boxes, false, &cov, col_open, want, rx, rz, R, R);
                 }
             }
         }

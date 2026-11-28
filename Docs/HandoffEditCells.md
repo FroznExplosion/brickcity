@@ -221,6 +221,52 @@ from flight), `--gate=deep` and MineWorld.md 13's cave floors, collapse
 pieces landing (`--gate=collapse`). Report: total boxes (5.7k after the A0
 flight) and the edit's collider time before and after.
 
+**DONE 2026-11-28 (branch edit-cells).**
+- `build_tile` / `build_section` merge boxes per region (`greedy` over the
+  region's rect, `add_cave_boxes_rect` likewise; one scratch buffer a bake)
+  and return `box_regions` (each region's first box, then the end) and
+  `box_region_studs`. `BrickTerrain.set_collider_region(8 | 16)`; anything
+  else is the whole tile: the old boxes byte for byte (40 tiles + 80
+  sections hashed against main's DLL). Mine world: 16;
+  `-- --collider-region=N` for A/B (32 = one body a tile).
+- `TerrainTile`: one static body a region (`_bodies`; `_body` = the first,
+  for the planet passes), its boxes in one call (`BrickTerrain.add_boxes`,
+  shapes shared by size, freed with the last tile: `free_box_shapes`). An
+  edit's rebuild `adopt_from(old)`: regions whose boxes are the same keep
+  the old tile's bodies, taken at the swap (`take_adopted`, in
+  `TerrainStreamer._swap_now` and `terrain_deep._swap_now`); no body is
+  ever taken before the swap, so a stale refresh thrown away frees only its
+  own. Each region's body goes into the space when its boxes are on
+  (`shapes_per_frame` stops between regions).
+- Checks: the bench's `--check` reads every live body back, shape by shape,
+  against a fresh `build_tile` after random edits (0 of 172 regions
+  differ); terrain_audit_probe at 16 and 8 (`--collider-region=N`: no open
+  air in a box, every exposed cell collided -- the region edges' seam
+  check); mine_world_probe at 16 (cave floors 444/444, deep 636/636);
+  terrain_collapse_probe; `--gate` (landed 0.05 m, flicker 0/300; rapid
+  fire worst 23.3 ms, the same as at 32 -- one 105 ms frame in a first run
+  did not come back), `--gate=deep` (192 frames, standing),
+  `--gate=collapse` (16/16), `--gate=handover` (0 gaps, 0 drawn twice).
+
+| bench `--quick`, each run from cool | 32 (before) | **16** | 8 |
+|---|---|---|---|
+| boxes, 40 tiles + 80 sections | 4,981 | 5,365 (+8 %) | 6,282 (+26 %) |
+| bodies a tile | 1 | 4 | 16 |
+| single brick: boxes re-added a rebuilt tile | 150 | 48 | 19 |
+| single brick: collider, main, a rebuilt tile | 0.26 ms | 0.23 ms | 0.24 ms |
+| blast: boxes re-added a tile (4 tiles) | 86 | 31 | 42 |
+| 300/s: boxes re-added a tile | 392 | 142 | 54 |
+| 300/s: collider, main, a rebuilt tile | 0.57 ms | 0.41 ms | 0.34 ms |
+| 300/s: main a frame (clear + colliders) | 3.2 ms | 2.3 ms | 2.0 ms |
+
+16 chosen: 8 saves 0.07 ms a rebuilt tile more for four times the bodies
+(~3,800 in the near ring, each paid for by the physics step) and 15 % more
+boxes. The collider was already cheap per tile (the old body was built off
+the space too); what this step buys is a third of the boxes re-added and
+the hole collided as soon as its region's ~50 boxes are in. The rest of an
+edit's main-thread collider time is fixed per tile (the old tile's nodes
+freed, the new tile's): it goes with step 5 (no new node per edit).
+
 ### Step 2 -- live cells: the edited ground kept in memory
 
 **What.** TerrainRegions.md stage A's second half. GenStore keeps each tile's
