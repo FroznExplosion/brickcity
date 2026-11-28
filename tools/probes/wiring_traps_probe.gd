@@ -37,6 +37,11 @@ extends SceneTree
 ##   counter    N = 3 by default: the third turn-on at its back pulses 15 out
 ##              of its front for 5 ticks; its right side resets the count;
 ##              RMB steps N; count and N saved.
+## The comparator (Docs/MineWiring.md 31):
+##   compare    a light sensor at its back: 15 >= 8 on, 5 off; RMB 9,
+##              shift + RMB 8 again, round 1 <-> 15; with a lever at its left
+##              (15) it compares against it: back 8 off, back 15 on; the
+##              number over it follows; its threshold is saved.
 
 var _pass := 0
 var _fail := 0
@@ -97,6 +102,7 @@ func _init() -> void:
 	_release(_w)
 	_alarm(_w)
 	_sensors(_w)
+	_comparator(_w)
 	_save(_w)
 	_items()
 	WiringTraps.edit_fn = Callable()
@@ -437,6 +443,69 @@ func _sensors(w: MineWiring) -> void:
 	w2.queue_free()
 
 
+func _comparator(w: MineWiring) -> void:
+	print("comparator")
+	w.clear()
+	_extra.clear()
+	_holes.clear()
+	_bodies = []
+	_sky = 15
+	_day = 1.0
+	WiringTraps.light_fn = func(_p: Vector3) -> int: return _sky
+	WiringTraps.day_fn = func() -> float: return _day
+	var cp := Vector3i(0, 0, 0)
+	_ok("a comparator is placed facing +x, threshold 8", w.place_device(cp, &"comparator", false, false, 0)
+			and int(w.devices[cp].setting) == 8)
+	var ls := Vector3i(-1, 0, 0)
+	w.place_device(ls, &"light_sensor")
+	_ticks(w, 3)
+	_ok("a light sensor at its back reads 15: on", w.output_of(cp) == 15)
+	_sky = 5
+	_ticks(w, 12)
+	_ok("it reads 5, under 8: off", w.output_of(cp) == 0)
+	_sky = 8
+	_ticks(w, 12)
+	_ok("it reads 8, its threshold: on", w.output_of(cp) == 15)
+	w.use_device(cp)
+	_ticks(w, 2)
+	_ok("RMB: threshold 9 -- 8 is under it: off", int(w.devices[cp].setting) == 9 and w.output_of(cp) == 0)
+	w.use_device(cp, "use2")
+	_ticks(w, 2)
+	_ok("shift + RMB: 8 again -- on", int(w.devices[cp].setting) == 8 and w.output_of(cp) == 15)
+	_ok("the readout says what it needs", w.readout({"device": cp}).contains("needs 8"))
+	var lab := (w.devices[cp].node as Node3D).get_node_or_null("Threshold") as Label3D
+	_ok("the number over it shows 8", lab != null and lab.text == "8")
+	w.devices[cp].setting = 1
+	w.use_device(cp, "use2")
+	_ok("round: 1 down is 15", int(w.devices[cp].setting) == 15)
+	w.devices[cp].setting = 15
+	w.use_device(cp)
+	_ok("and 15 up is 1", int(w.devices[cp].setting) == 1)
+	w.devices[cp].setting = 8
+	# A lever at its left: it compares the back against the side.
+	var lv := Vector3i(0, 0, -1)
+	w.place_device(lv, &"lever")
+	_lever(w, lv, true)
+	_ticks(w, 3)
+	_ok("a lever (15) at its left: the back's 8 is under it -- off", w.output_of(cp) == 0
+			and w.readout({"device": cp}).contains("against its side: 15"))
+	_sky = 15
+	_ticks(w, 12)
+	_ok("the back reads 15 too: on", w.output_of(cp) == 15)
+	_lever(w, lv, false)
+	_sky = 0
+	_ticks(w, 12)
+	_ok("nothing at the back: off, whatever the side", w.output_of(cp) == 0)
+	w.devices[cp].setting = 11
+	var saved: Variant = JSON.parse_string(JSON.stringify(w.to_save()))
+	var w2 := MineWiring.new()
+	w2.solid_fn = _solid
+	root.add_child(w2)
+	w2.restore(saved)
+	_ok("its threshold (11) is saved", w2.devices.has(cp) and int(w2.devices[cp].setting) == 11)
+	w2.queue_free()
+
+
 func _save(w: MineWiring) -> void:
 	print("save")
 	w.clear()
@@ -471,7 +540,7 @@ func _items() -> void:
 	_ok("arrows are items of kind arrow, with a model", ItemCatalog.kind(&"arrow") == "arrow"
 			and am != null and am.get_child(0).get_child_count() >= 3)
 	am.free()
-	for id in [&"dispenser", &"dropper", &"release_brick", &"alarm", &"motion_sensor", &"light_sensor", &"fluid_sensor", &"counter"]:
+	for id in [&"dispenser", &"dropper", &"release_brick", &"alarm", &"motion_sensor", &"light_sensor", &"fluid_sensor", &"counter", &"comparator"]:
 		_ok("%s is a device item" % id, ItemCatalog.has(id) and ItemCatalog.kind(id) == "device")
 		var m := ItemIcons._model(ItemCatalog.get_def(id))
 		_ok("%s has a model of its own" % id, m != null and m.get_child(0).get_child_count() >= 2)

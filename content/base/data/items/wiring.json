@@ -68,6 +68,8 @@
 			"description": "Gives the water or lava in the stud in front of it as a level (5 a tile). Right-click: any, water only, lava only. Placed facing away from you." },
 		"counter": { "name": "Counter", "kind": "device", "model": "gate", "max_stack": 64, "hand": "any", "colour": "#8cd147", "glyph": "#",
 			"description": "Counts its back turning on; at the count (right-click: 2 to 10) its front gives a short pulse and it starts again. Its right side sets it back to 0." },
+		"comparator": { "name": "Comparator", "kind": "device", "model": "gate", "max_stack": 64, "hand": "any", "colour": "#e6d94d", "glyph": ">",
+			"description": "Its front turns on while the level at its back is at least its number (1-15, shown over it): right-click +1, shift + right-click -1. With something at its left or right it compares its back against that side instead. Placed facing away from you." },
 		"redstone_ore": { "name": "Wire ore",
 			"description": "Ore with copper-red veins: what wire is made from." }
 	}
