@@ -108,8 +108,15 @@ func use_default_settings() -> void:
 		var id: StringName = (def as Dictionary)["id"]
 		settings.set_value(id, settings.default_of(id), false)
 	# And the keys the project ships with, once MenuSettings has applied the
-	# user's rebinding (a deferred call of its own, queued before this one).
-	InputMap.load_from_project_settings.call_deferred()
+	# user's rebinding (a deferred call of its own, queued before this one) --
+	# with the game's own defaults made in code after them (InputDefaults: the
+	# pad's events and the mine world's actions, which the project file has not).
+	_project_keys.call_deferred()
+
+
+func _project_keys() -> void:
+	InputMap.load_from_project_settings()
+	InputDefaults.apply()
 
 
 func _process(_delta: float) -> void:

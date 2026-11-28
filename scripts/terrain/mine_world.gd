@@ -1754,16 +1754,22 @@ static func sky_brightness(level: float) -> float:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _gate or not (event is InputEventKey and event.pressed and not event.echo):
+	if _gate or event.is_echo():
+		return
+	# Fly / walk and the world menu are actions (F / B, M / Menu; rebindable,
+	# Docs/Controller.md); the rest of these are developer keys.
+	if InputMap.has_action(&"fly") and event.is_action_pressed(&"fly"):
+		if _menu == null:
+			set_on_foot(not on_foot)
+			get_viewport().set_input_as_handled()
+		return
+	if InputMap.has_action(&"world_menu") and event.is_action_pressed(&"world_menu"):
+		toggle_menu()
+		get_viewport().set_input_as_handled()
+		return
+	if not (event is InputEventKey and event.pressed):
 		return
 	match (event as InputEventKey).keycode:
-		KEY_F:
-			if _menu == null:
-				set_on_foot(not on_foot)
-				get_viewport().set_input_as_handled()
-		KEY_M:
-			toggle_menu()
-			get_viewport().set_input_as_handled()
 		KEY_F3:
 			_show_readout = not _show_readout
 			_update_hud()
