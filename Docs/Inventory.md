@@ -374,12 +374,13 @@ a layout, not a rule.
   kept, so going back to a one-handed item brings the off-hand back up.
   `Inventory.offhand()` is the off-hand in use: null while down, empty or
   lowered.
-- **What may go where** (the user, 2026-11-26): the hotbars and the
-  quick slot (an extra hotbar slot) take anything. The off-hand takes
-  anything but a two-handed item (`hand: "two"`: every gun but pistol and
-  revolver) -- placeables (blocks, devices, chests), food, one-handed guns,
-  shields (`off`, none yet), tools. `right` and `off` no longer limit a
-  slot; they say how an item is meant to be held. RMB with a non-gun in the
+- **What may go where** (the user, 2026-11-26, sharpened 2026-11-28): the
+  hotbars and the quick slot (an extra hotbar slot) take anything. The
+  off-hand takes what is used with the LEFT trigger only -- placed things
+  (blocks, wiring, chests, stations, backpacks, fences, seeds), shields,
+  food, one-handed guns -- the catalog's `offhand` (ItemCatalog.OFFHAND_KINDS,
+  Docs/Controller.md 4); not pickaxes, grenades, buckets and fluids, farm
+  tools, the wrench, materials, two-handed guns. RMB with a non-gun in the
   off-hand, up, is its place/pour (`place_target` on the off-hand).
 - **The quick slot** (`Inventory.quick`, one slot, saved; area `quick`):
   B pulls it out (pad: hold RB) -- it is the main hand until put away:

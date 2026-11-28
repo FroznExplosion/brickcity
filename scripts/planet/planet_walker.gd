@@ -120,6 +120,20 @@ func _unhandled_input(event: InputEvent) -> void:
 			velocity = Vector3.ZERO
 
 
+## The right stick turns the flight too (Docs/Controller.md), like the mouse.
+func _process(delta: float) -> void:
+	if scripted or process_mode == Node.PROCESS_MODE_DISABLED:
+		return
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not PlayerCamera.hands_off:
+		return
+	var v := InputDefaults.look_vector()
+	if v == Vector2.ZERO:
+		return
+	var k := PlayerCamera.STICK_RATE * delta * PlayerCamera.stick_mult
+	_turn -= v.x * k
+	pitch = clampf(pitch - v.y * k * (-1.0 if PlayerCamera.invert_y else 1.0), -1.5, 1.5)
+
+
 func _physics_process(delta: float) -> void:
 	floating = not flying and not Gravity.pulls_at(global_position)
 	# The body's own up: turned toward the down here, a tick's worth at most --

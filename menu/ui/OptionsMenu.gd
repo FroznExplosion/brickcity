@@ -124,7 +124,7 @@ func _build_keybinds(page: VBoxContainer) -> void:
 	page.add_child(head)
 
 	var note := Label.new()
-	note.text = "Click a binding, then press the key or button. Right-click a binding to clear it."
+	note.text = "First column: keyboard and mouse. Second: controller. Click one, then press the key or button; right-click to clear it."
 	MenuFit.fit_label(note)
 	note.add_theme_color_override("font_color", MenuTheme.text_dim)
 	note.add_theme_font_size_override("font_size", MenuTheme.font_size(0.82))
