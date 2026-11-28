@@ -132,6 +132,10 @@ var _shadow_centre := Vector2i(1 << 30, 0)
 var _finish_pending := true
 ## Tiles within this ring SHOW their detailed version (bevelled studs).
 @export var near_show_radius := 1
+## Tiles (Chebyshev, from the camera's) that get grass and pebbles
+## (TerrainTile.set_scatter); -1: every tile. Past it a tile's scatter would
+## be past its own visibility range anyway.
+var scatter_radius := -1
 var _near_centre := Vector2i(1 << 30, 0)
 ## The centre pinned tiles were last shown or hidden for.
 var _shown_centre := Vector2i(1 << 30, 0)
@@ -263,6 +267,7 @@ func follow(camera_xz: Vector2) -> void:
 		for c in _tiles:
 			(_tiles[c] as TerrainTile).set_near(absi(c.x - cx) <= near_show_radius
 					and absi(c.y - cz) <= near_show_radius)
+			(_tiles[c] as TerrainTile).set_scatter(_scatter_at(c))
 	if _shadow_centre != _centre:
 		_shadow_centre = _centre
 		for c in _tiles:
@@ -497,6 +502,7 @@ func _swap_now(c: Vector2i) -> void:
 		return
 	tile.set_near(absi(c.x - _centre.x) <= near_show_radius
 			and absi(c.y - _centre.y) <= near_show_radius)
+	tile.set_scatter(_scatter_at(c))
 	old.recycle()
 	tile.add_instances()
 	tile.visible = old.visible
@@ -582,6 +588,11 @@ func worst_phase_ms() -> float:
 
 func tile_count() -> int:
 	return _tiles.size()
+
+
+func _scatter_at(c: Vector2i) -> bool:
+	return scatter_radius < 0 or (absi(c.x - _centre.x) <= scatter_radius
+			and absi(c.y - _centre.y) <= scatter_radius)
 
 
 ## Tiles near the camera drawn but not whole (TerrainTile.is_whole): what
@@ -801,6 +812,7 @@ func _land_slots(slots: Array[int], t0: int) -> bool:
 		tile.phases = true          # surface now, the rest on later frames
 		add_child(tile)
 		tile.build(c.x, c.y, _material, data)
+		tile.set_scatter(_scatter_at(c))
 		var near := absi(c.x - _centre.x) <= near_show_radius and absi(c.y - _centre.y) <= near_show_radius
 		if old != null:
 			# A REFRESH (an edit): made hidden and finished over the next

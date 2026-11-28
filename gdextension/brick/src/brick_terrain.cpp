@@ -1758,6 +1758,7 @@ static const int LADDER_COUNT = (int)(sizeof(LADDER) / sizeof(LADDER[0]));
 /// How many brick pieces carry a second course — a tile or a plate laid on
 /// their studs. Runtime so a scene can turn it off and compare.
 static float g_overlay_chance = OVERLAY_CHANCE;
+static std::atomic<bool> g_overlay_facing{ true };
 
 
 /// A slope piece's top height at `s` studs from its back edge, in metres.
@@ -3185,6 +3186,9 @@ void BrickTerrain::set_overlay_chance(double c) {
 }
 
 double BrickTerrain::get_overlay_chance() { return (double)g_overlay_chance; }
+
+void BrickTerrain::set_overlay_facing(bool on) { g_overlay_facing.store(on, std::memory_order_relaxed); }
+bool BrickTerrain::get_overlay_facing() { return g_overlay_facing.load(std::memory_order_relaxed); }
 bool BrickTerrain::get_flat_mode() { return g_flat_mode; }
 
 Dictionary BrickTerrain::carve(Vector3 world_point, double radius_m) {
@@ -7063,6 +7067,8 @@ Dictionary BrickTerrain::overlay_pick(const Array &lists, Vector3 eye, Vector3 f
     const float ch = (float)cos_half;
     const Vector3 f = forward.length_squared() > 1e-12f ? forward.normalized() : Vector3(0, 0, -1);
     int64_t seen = 0;
+    int64_t away = 0;
+    const bool facing = g_overlay_facing.load(std::memory_order_relaxed);
     // The arrays stay referenced by `lists` for the call: pointers into them hold.
     for (int64_t li = 0; li < lists.size(); ++li) {
         const Variant &v = lists[li];
@@ -7133,6 +7139,32 @@ Dictionary BrickTerrain::overlay_pick(const Array &lists, Vector3 eye, Vector3 f
                     (int)b[16] });
         }
     }
+    // FACING (the user, 2026-11-28: real bricks only where they are seen): a
+    // brick whose drawn faces (4 bits a face, +x -x +y -y +z -z; merged over
+    // every list it is in) all turn away from the eye is not seen from here
+    // -- a cave wall from behind, a passage past the rock. A brick with no
+    // face counted (a surface piece's side, drawn whole) stays.
+    if (facing) {
+        size_t w = 0;
+        for (size_t i = 0; i < cands.size(); ++i) {
+            const Cand &c = cands[i];
+            bool keep = c.drawn == 0;
+            if (!keep) {
+                const float *b = c.b;
+                const bool vis[6] = { eye.x > b[3], eye.x < b[0], eye.y > b[4], eye.y < b[1],
+                        eye.z > b[5], eye.z < b[2] };
+                for (int fc = 0; fc < 6 && !keep; ++fc) {
+                    keep = vis[fc] && ((c.drawn >> (4 * fc)) & 15) != 0;
+                }
+            }
+            if (keep) {
+                cands[w++] = c;
+            } else {
+                ++away;
+            }
+        }
+        cands.resize(w);
+    }
     const int64_t total = (int64_t)cands.size();
     const int64_t take = std::min<int64_t>(total, std::max(0, max_bricks));
     float far_m = r;
@@ -7162,6 +7194,7 @@ Dictionary BrickTerrain::overlay_pick(const Array &lists, Vector3 eye, Vector3 f
     out["count"] = take;
     out["far_m"] = far_m;
     out["seen"] = seen;
+    out["away"] = away;
     out["inside"] = total;
     return out;
 }
@@ -8991,6 +9024,10 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::surface_raw);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_overlay_chance", "chance"),
         &BrickTerrain::set_overlay_chance);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_overlay_facing", "on"),
+        &BrickTerrain::set_overlay_facing);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_overlay_facing"),
+        &BrickTerrain::get_overlay_facing);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_overlay_chance"),
         &BrickTerrain::get_overlay_chance);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_flat_mode"),
