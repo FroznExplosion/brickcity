@@ -82,6 +82,10 @@ static func setting_defs() -> Array: return host()._setting_defs()
 static func extra_option_tabs() -> Array: return host()._extra_option_tabs()
 static func action_label(action: StringName) -> String: return host()._action_label(action)
 static func hidden_actions() -> PackedStringArray: return host()._hidden_actions()
+## Put the game's own default bindings into the InputMap (actions made in code, a gamepad's
+## events). Called by MenuSettings before it takes its snapshot of the defaults, so "Reset to
+## Defaults" restores these too.
+static func register_actions() -> void: host()._register_actions()
 
 
 # =====================================================================
@@ -170,5 +174,9 @@ func _action_label(_action: StringName) -> String:
 
 ## Actions to keep OUT of the rebinding list even though they are not `ui_*` — debug toggles,
 ## internal aliases.
+func _register_actions() -> void:
+	pass
+
+
 func _hidden_actions() -> PackedStringArray:
 	return PackedStringArray()

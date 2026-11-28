@@ -57,6 +57,11 @@ const STREAM_CELL := 128
 ## near range). Set before the first trees are placed. The near brick trees
 ## were half the mine world's GPU at 45 m (Docs/MineWorld.md 17); it sets 25.
 var near_m := 45.0
+## Do the cards (past near_m) cast the sun's shadow? Off: a card is a quad cut
+## out by alpha, and drawn into every cascade it was ~0.6-1.5 ms of GPU at
+## 1080p (the mine world's --gate=gpu, 2026-11-28) for shadows 25-120 m away.
+## The real brick trees near the eye keep theirs. -- --card-shadows: on.
+static var card_shadows := false
 const STREAM_BUDGET_US := 2500
 ## A set's squares refilled at most this a frame; the rest the frames after.
 const SETS_BUDGET_US := 2000
@@ -330,7 +335,8 @@ func _place(spots: Array) -> Array:
 				s.sway = WeatherFx.sway_tree(tree_mesh.get_aabb().end.y)
 			s.snowcap = 1.0   # snow on the crowns
 			s.set_chunk(chunk_metres)
-			s.setup(tree_mesh, material, near_m)
+			s.setup(tree_mesh, material, near_m, 3000.0,
+					card_shadows or "--card-shadows" in OS.get_cmdline_user_args())
 			_sets[key] = s
 		var cell: Vector3i = spot.cell
 		var xf := Trees.placement(cell, variant)

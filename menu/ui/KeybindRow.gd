@@ -7,6 +7,11 @@ extends VBoxContainer
 ## knows, it maps cleanly onto "keyboard binding + gamepad binding", and it makes the row a
 ## fixed width, which is what lets the controls tab obey the same no-overflow rule as the rest.
 ##
+## The slots are by FAMILY, not by position (Docs/Controller.md): slot 0 is the action's first
+## keyboard / mouse binding, slot 1 its first gamepad binding, wherever they sit in its event
+## list -- so an action with two keys still shows its pad button. A slot only takes a press of
+## its own family (a key in slot 1 is ignored while capturing, and the other way).
+##
 ## Keys are stored by PHYSICAL keycode. A binding made on AZERTY then stays under the same
 ## finger on QWERTY, which is what a player means by "W is forward".
 
@@ -86,10 +91,30 @@ func refresh() -> void:
 	var events := MenuSettings.events_for(action)
 	for i in SLOTS:
 		var text := "—"
-		if i < events.size() and events[i] != null:
-			text = describe_event(events[i])
+		var at := _event_index(i)
+		if at >= 0:
+			text = describe_event(events[at])
 		_slots[i].text = text
 	_reset.visible = not _matches_default()
+
+
+## An Xbox name for a gamepad event (PadNames, which the game shares).
+static func pad_name(e: InputEvent) -> String:
+	return PadNames.of(e)
+
+
+static func _is_pad(e: InputEvent) -> bool:
+	return e is InputEventJoypadButton or e is InputEventJoypadMotion
+
+
+## Where slot `slot`'s binding is in the action's events: the first keyboard / mouse one
+## (slot 0) or the first gamepad one (slot 1); -1 if it has none.
+func _event_index(slot: int) -> int:
+	var events := MenuSettings.events_for(action)
+	for i in events.size():
+		if events[i] != null and _is_pad(events[i]) == (slot == 1):
+			return i
+	return -1
 
 
 func _matches_default() -> bool:
@@ -127,11 +152,9 @@ static func describe_event(e: InputEvent) -> String:
 			MOUSE_BUTTON_WHEEL_UP: return "Wheel Up"
 			MOUSE_BUTTON_WHEEL_DOWN: return "Wheel Down"
 			_: return "Mouse %d" % mb.button_index
-	if e is InputEventJoypadButton:
-		return "Pad %d" % (e as InputEventJoypadButton).button_index
-	if e is InputEventJoypadMotion:
-		var jm := e as InputEventJoypadMotion
-		return "Axis %d%s" % [jm.axis, "+" if jm.axis_value > 0.0 else "-"]
+	if _is_pad(e):
+		# Xbox names (A, LB, RT, Left Stick Up ...), Docs/Controller.md.
+		return pad_name(e)
 	return e.as_text()
 
 
@@ -146,7 +169,8 @@ func _begin_capture(slot: int) -> void:
 	var screen := _owning_screen()
 	if screen != null:
 		_modal = MenuModal.prompt(screen, "Bind “%s”" % MenuSettings.action_label(action),
-				"Press a key, mouse button or gamepad button.\nEscape cancels.")
+				("Press a key or mouse button." if slot == 0 else "Press a controller button, trigger or stick.")
+				+ "\nEscape cancels.")
 		_modal.cancelled.connect(_cancel_capture)
 
 
@@ -161,7 +185,9 @@ func _slot_gui_input(event: InputEvent, slot: int) -> void:
 	# Right-click clears a slot without opening the capture prompt.
 	if event is InputEventMouseButton and event.pressed \
 			and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT:
-		MenuSettings.unbind(action, slot)
+		var at := _event_index(slot)
+		if at >= 0:
+			MenuSettings.unbind(action, at)
 		refresh()
 		rebound.emit(action)
 		accept_event()
@@ -180,6 +206,10 @@ func _input(event: InputEvent) -> void:
 		return
 	var clean := _normalise(event)
 	if clean == null:
+		return
+	# Only its own family: the keyboard / mouse slot ignores the pad, the pad slot the keys.
+	if _is_pad(clean) != (_capturing == 1):
+		get_viewport().set_input_as_handled()
 		return
 	get_viewport().set_input_as_handled()
 	var slot := _capturing
@@ -227,8 +257,11 @@ func _normalise(event: InputEvent) -> InputEvent:
 
 func _apply_binding(slot: int, event: InputEvent) -> void:
 	var clashes := MenuSettings.conflicts_for(action, event)
+	var at := _event_index(slot)
+	if at < 0:
+		at = MenuSettings.events_for(action).size()
 	if clashes.is_empty():
-		MenuSettings.rebind(action, event, slot)
+		MenuSettings.rebind(action, event, at)
 		refresh()
 		rebound.emit(action)
 		return
@@ -245,7 +278,7 @@ func _apply_binding(slot: int, event: InputEvent) -> void:
 	m.confirmed.connect(func() -> void:
 		for c in clashes:
 			MenuSettings.unbind_event(c, event)
-		MenuSettings.rebind(action, event, slot)
+		MenuSettings.rebind(action, event, at)
 		refresh()
 		rebound.emit(action))
 	m.cancelled.connect(refresh)

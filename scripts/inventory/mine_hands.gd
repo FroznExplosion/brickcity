@@ -44,6 +44,8 @@ var _off_view: Node3D
 var _off_kick := 0.0
 ## RMB down, from its events (Input's polled state may lag a synthesised one).
 var _rmb_down := false
+## Whether the last `aim` event came from the pad (no mouse to take).
+var _aim_pad := false
 ## The shield in the off-hand in use, its model, and whether it is raised.
 var shield_held: ItemStack = null
 var blocking := false
@@ -258,8 +260,7 @@ func _process(delta: float) -> void:
 	var down := false
 	if off_held != null and off_gun.gun != null:
 		var free: bool = host.get("_menu") == null and not host.inventory_open()
-		var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or PlayerCamera.hands_off
-		down = free and captured and (_rmb_down or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))
+		down = free and _aim_held()
 		if off_gun.ammo <= 0 and not off_gun.is_reloading():
 			off_gun.reload()
 	off_gun.set_trigger(down)
@@ -288,9 +289,7 @@ func _step_shield(delta: float) -> void:
 			_shield_node.set_meta(&"view_holds", {"grip": ItemIcons.SHIELD_GRIP})
 			_shield_view.add_child(_shield_node)
 	var free: bool = host.get("_menu") == null and not host.inventory_open()
-	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or PlayerCamera.hands_off
-	blocking = sh != null and free and captured \
-			and (_rmb_down or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))
+	blocking = sh != null and free and _aim_held()
 	_raise = move_toward(_raise, 1.0 if blocking else 0.0, delta / SHIELD_RAISE)
 	var k := _raise * _raise * (3.0 - 2.0 * _raise)
 	_shield_view.visible = sh != null
@@ -377,12 +376,21 @@ func _wear_shield(n: int) -> void:
 	inv.changed.emit()
 
 
+## The off-hand's trigger: the `aim` action -- right mouse or LT
+## (Docs/Controller.md) -- held, by the pad, or by the mouse once it is taken.
+func _aim_held() -> bool:
+	if not (_rmb_down or Input.is_action_pressed(&"aim")):
+		return false
+	return _aim_pad or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or PlayerCamera.hands_off
+
+
 func _input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT:
-		_rmb_down = event.pressed
-	# R reloads the off-hand gun too (the main gun's reload is the pawn's).
-	if off_held != null and event is InputEventKey and event.pressed and not event.echo \
-			and (event as InputEventKey).keycode == KEY_R:
+	if InputMap.has_action(&"aim") and event.is_action(&"aim"):
+		_rmb_down = event.is_action_pressed(&"aim")
+		_aim_pad = InputDefaults.is_pad(event)
+	# Reload reloads the off-hand gun too (the main gun's reload is the pawn's).
+	if off_held != null and not event.is_echo() and InputMap.has_action(&"reload") \
+			and event.is_action_pressed(&"reload"):
 		off_gun.reload()
 
 

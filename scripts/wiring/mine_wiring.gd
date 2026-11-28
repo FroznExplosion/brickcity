@@ -133,6 +133,8 @@ const DEVICES := {
 	&"light_sensor": {"kind": "light", "plates": 1, "omni": true},
 	&"fluid_sensor": {"kind": "fluidsense", "plates": 3, "facing": true, "omni": true},
 	&"counter": {"kind": "gate", "op": "counter", "plates": 3, "facing": true, "colour": Color(0.55, 0.82, 0.28)},
+	# The comparator (section 31): wiring_traps.gd.
+	&"comparator": {"kind": "gate", "op": "compare", "plates": 3, "facing": true, "colour": Color(0.9, 0.85, 0.3)},
 	# Stage 7 (section 20): scripts/wiring/wiring_links.gd. A receiver drives
 	# every side (omni); a transmitter drives nothing.
 	&"wire_transmitter": {"kind": "transmitter", "plates": 3},
@@ -736,6 +738,8 @@ func use_device(c: Vector3i, how := "use") -> bool:
 						d.setting = PULSE_LENGTHS[(i + 1) % PULSE_LENGTHS.size()]
 					"counter":
 						d.setting = WiringTraps.next_count(int(d.setting))
+					"compare":
+						d.setting = WiringTraps.next_threshold(int(d.setting), how == "use2")
 					"sequence":
 						d.setting = (int(d.setting) + 1) % PROGRAMS.size()
 						d.erase("program")
@@ -1347,6 +1351,8 @@ func _gate_next(c: Vector3i, d: Dictionary) -> int:
 			return out
 		"counter":
 			return WiringTraps.counter_next(d, int(b[0]) > 0, int(r[0]) > 0)
+		"compare":
+			return WiringTraps.compare_next(d, b, l, r)
 	return 0
 
 
@@ -2813,6 +2819,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			glow.emission_energy_multiplier = 0.0
 			var lamp := _add_box(turn, Vector3(_stud * 0.3, _plate * 0.4, _stud * 0.3), Vector3(0, _plate * 2.8, 0), glow)
 			lamp.name = "Glow"
+			if str(def.get("op", "")) == "compare":
+				WiringTraps.add_threshold_label(root, _plate)
 	return root
 
 
@@ -3041,6 +3049,7 @@ func _show_device(c: Vector3i) -> void:
 				var g := turn.get_node_or_null("Glow") as MeshInstance3D
 				if g != null:
 					set_glow(g, 3.0 if int(d.out) > 0 else 0.0)
+			WiringTraps.show_threshold(d, node)
 
 
 # ---------------------------------------------------------------------------

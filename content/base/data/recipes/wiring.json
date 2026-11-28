@@ -14,6 +14,7 @@
 		{ "name": "Latch", "inputs": { "#stone": 3, "cable": 3, "iron_ingot": 1 }, "station": "workbench", "output": "latch", "category": "items" },
 		{ "name": "Delay", "inputs": { "#stone": 3, "cable": 3, "wood": 3 }, "station": "workbench", "output": "delay", "category": "items" },
 		{ "name": "Pulse", "inputs": { "#stone": 3, "cable": 3, "glass": 3 }, "station": "workbench", "output": "pulse", "category": "items" },
+		{ "name": "Comparator", "inputs": { "#stone": 3, "cable": 3, "glass": 3 }, "station": "workbench", "output": "comparator", "category": "items" },
 		{ "name": "Counter", "inputs": { "#stone": 3, "cable": 3, "gold_ingot": 1 }, "station": "workbench", "output": "counter", "category": "items" },
 		{ "name": "Sequencer", "inputs": { "#stone": 3, "cable": 4, "gold_ingot": 1 }, "station": "workbench", "output": "sequencer", "category": "items" },
 		{ "name": "Number display", "inputs": { "#stone": 6, "glass": 3, "cable": 3 }, "station": "workbench", "output": "number_display", "category": "items" },

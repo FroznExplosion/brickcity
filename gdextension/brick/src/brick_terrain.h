@@ -961,6 +961,10 @@ public:
     static bool behind_wanted(int tx, int sy, int tz);
     static bool get_flat_mode();
     static void set_overlay_chance(double chance);
+    /// overlay_pick leaves out a brick whose drawn faces all turn away from
+    /// the eye (a cave wall seen from behind, a passage past the rock).
+    static void set_overlay_facing(bool on);
+    static bool get_overlay_facing();
     static double get_overlay_chance();
 
     static void clear_terrain_edits();
