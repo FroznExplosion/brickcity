@@ -467,6 +467,12 @@ static uint64_t sculpt_gen_now() {
 /// Set while reading the field as generated (BrickTerrain::generated_plate).
 /// Per thread, so a worker building a tile is not affected.
 static thread_local bool t_bare_field = false;
+// The last packed_tile's sample time on this thread (terrain_edit_bench_probe:
+// build_tile's stage_ms, Docs/HandoffEditCells.md step 0).
+static thread_local double t_sample_ms = 0.0;
+static double ms_since(uint64_t t) {
+    return (double)(Time::get_singleton()->get_ticks_usec() - t) / 1000.0;
+}
 
 static float sculpt_plates(int x, int z) {
     if (t_bare_field || !g_sculpt_any.load(std::memory_order_acquire)) {
@@ -3563,7 +3569,9 @@ std::shared_ptr<const brick::TilePack> brick::packed_tile(int tx, int tz, TileSa
     // The version BEFORE sampling: an edit landing after it changes it, and
     // the tops are then not kept.
     const uint64_t ver = tile_version(tx, tz);
+    const uint64_t ts = Time::get_singleton()->get_ticks_usec();
     sample_tile(g_field, tx, tz, s);
+    t_sample_ms = ms_since(ts);
     const uint64_t k = (uint64_t)tile_key(tx, tz);
     {
         std::lock_guard<std::mutex> lk(g_packs.lock);
@@ -7330,6 +7338,11 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
     const std::shared_ptr<const brick::TilePack> packed = brick::packed_tile(tx, tz, s);
     const std::vector<Piece> &pieces = packed->pieces;
     const std::vector<int32_t> &owner = packed->owner;
+    // Each stage's ms (terrain_edit_bench_probe; Docs/HandoffEditCells.md 0).
+    Dictionary stage_ms;
+    stage_ms["sample"] = t_sample_ms;
+    stage_ms["pack"] = ms_since(t0) - t_sample_ms;
+    uint64_t ts = Time::get_singleton()->get_ticks_usec();
 
     MeshBuf m;
     PackedFloat32Array boxes;
@@ -7676,6 +7689,8 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
         });
     });
 
+    stage_ms["tops"] = ms_since(ts);
+    ts = Time::get_singleton()->get_ticks_usec();
     // --- cave colliders -----------------------------------------------------
     //
     // The boxes above follow each column's TOP and reach a brick (or the
@@ -8104,12 +8119,18 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
     // that makes the world volumetric rather than a skin.
     PackedFloat32Array cave_studs;
     int cave_stud_count = 0;
+    stage_ms["caves_pieces"] = ms_since(ts);
+    ts = Time::get_singleton()->get_ticks_usec();
     mask_faces(m, s, owner, pieces, g_field.seed, cave_studs, cave_stud_count);
+    stage_ms["faces"] = ms_since(ts);
+    ts = Time::get_singleton()->get_ticks_usec();
     std::vector<uint8_t> behind;
     const bool behind_baked = behind_tile(tx, tz) && t_bricks != nullptr;
     if (behind_baked) {
         behind_faces(m, s, !pieces.empty(), behind);
     }
+    stage_ms["behind"] = ms_since(ts);
+    ts = Time::get_singleton()->get_ticks_usec();
     struct BehindReset { ~BehindReset() { t_behind = nullptr; } } behind_reset;
 
     // --- scatter (section 8), then studs (section 7.2 tier 0) -------------
@@ -8389,8 +8410,12 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
 
     studs.append_array(cave_studs);
     stud_count += cave_stud_count;
+    stage_ms["studs_scatter"] = ms_since(ts);
+    ts = Time::get_singleton()->get_ticks_usec();
     Dictionary sky;
     sky_light_pass(m, s, true, sky, &studs);
+    stage_ms["light"] = ms_since(ts);
+    ts = Time::get_singleton()->get_ticks_usec();
     t_behind = nullptr;
     const Array glass_mesh = split_glass(m);
     const Array behind_mesh = split_behind(m);
@@ -8447,6 +8472,8 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
     out["owned_cells"] = owned_cells;
     out["stud_count"] = stud_count;
     out["scatter_count"] = scatter_count;
+    stage_ms["arrays_overlay"] = ms_since(ts);
+    out["stage_ms"] = stage_ms;
     out["build_ms"] = (double)(Time::get_singleton()->get_ticks_usec() - t0) / 1000.0;
     return out;
 }

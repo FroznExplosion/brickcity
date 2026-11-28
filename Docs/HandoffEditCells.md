@@ -79,6 +79,58 @@ studs from a tile edge, compare the neighbour's light with a fresh bake). If
 real, step 4 fixes it properly; a stop-gap is marking tiles within 16 studs
 when the sky pass is on.
 
+## Notes folded in (the breaks / frame-cost terrain chat, 2026-11-28)
+
+Each note is also written into the step it belongs to, below.
+
+1. **The falling-ground handover rides on tile swaps** (plan it before step
+   5). A falling piece and the rebuilt ground show in the same frame, no gap,
+   nothing drawn twice, through generations: `GroundCollapse._wait` /
+   `_release`; `MineWorld.hold_ground` / `ground_ready` / `swap_ground` /
+   `unhold_ground`; `TerrainStreamer.hold_tiles` / `tiles_ready` /
+   `_tile_ready` / `swap_ready` / `drawn_gen`; terrain_deep.gd's `hold_box` /
+   `ready_box` / `_sec_ready`. Also reading `drawn_gen`: the overlay's
+   instant holes (`TerrainBricks._release_holes`, `MineWorld._hole_wait`),
+   `--gate=breaklag`, `--gate=multibreak`. Fragile: on 2026-11-27 groups
+   loosed by one break waited on each other's holds and all ran out
+   `WAIT_MAX_MS` (2 s); the fix (`_release` lets ready groups go together,
+   holds keyed by a Dictionary of owners) must survive.
+2. **Light must be order-free** for removal + re-add to equal a full fill
+   byte for byte (read before step 4). Read 2026-11-28, see step 4.
+3. **The far tier reads edits** (`_flush_edits` -> `_far.field_changed_soon`):
+   onto the kept cells in step 2, batched per frame in step 6.
+4. **Every listener of `terrain_edited` needs a place in the new flow**:
+   `MineSkyLit.dirty_box` (step 4's grid feeds it), `_deep.refresh_box`,
+   `water.terrain_changed`, `MineBuildings.after_edit`, `collapse.queue`,
+   wiring, chests, drops, farming, mobs. `--gate=multibreak` (edit_log_on)
+   times each per edit: step 6's "measure first".
+5. **Instant-hide holes stay until step 5** (`TerrainBricks.hide_cells`, 32
+   holes, `overlay_hole_lo/hi[32]` in terrain.gdshader and
+   printed_core.gdshaderinc; called from `_land_breaks`, `hide_cleared`,
+   `MineBuilder._land_picks`, the hand-block break). When step 5 draws the
+   real hole in the shot's frame or the next, remove them and the arrays in
+   the same change, saying why.
+6. **Re-measure step 0, not the doc's numbers**: scripts ~3.1 ms on foot (the
+   mine world's own ~0.6, the far tier ~0.07; the rest mostly PlayerKit,
+   ElementalManager, PlayerView -- weapons area). The far tier's re-anchor
+   swap is 0.5 ms (layouts cached in `TerrainCoarse._layouts`, builds freed
+   24 a frame in `free_some`). **Never free terrain arrays or meshes on a
+   worker** (it crashed the engine at exit). Tools: `--gate=cpu
+   --cpu-ladder`, `--gate=gpu --gpu-ladder --gpu-user-settings
+   --gpu-size=WxH`, `--gate=multibreak [--multibreak-shots]`, `--gate=stop`
+   ([far-hitch] lines).
+7. **terrain_probe fails two checks on main already**: "turning it off gives
+   the packer its cells back" and "every cell has exactly one top surface"
+   (tile 1,1: 993 of 1024). In step 0's baseline; fix them if step 2 or 5
+   shows the cause.
+8. **Region size**: 16 x 16 expected to beat 8 x 8 (8 x 8 is ~3,800 static
+   bodies in the near ring, and Jolt pays per body). Measure both; ask the
+   user if close.
+9. **Files**: the other terrain chat stays out of brick_terrain.*,
+   mine_world.gd, terrain_streamer.gd, terrain_bricks.gd, terrain_deep.gd,
+   terrain_tile.gd, ground_collapse.gd while this runs; it may work on trees,
+   first-draw spikes and scripts/water/. Merge main before each step.
+
 ## The steps
 
 Order: 0, then 1 (smallest, independent, the clearest Godot win), 2 (every
@@ -159,6 +211,9 @@ per-plate hash lookups, no generator for kept tiles.
   water's `sample_column` (TerrainRegions 7, W1). Each one keeps its generator
   fallback for cells outside the store.
 
+- The far tier (`_far.field_changed_soon` from `_flush_edits`) samples the
+  edited tiles again: it reads the live cells too (note 3).
+
 **Checks.** terrain_audit_probe (kept == fresh, now live == generator + edit
 table for every cell after random edits), terrain_probe, mine_world_probe,
 terrain_collapse_probe, fluid_probe, `--gate=handover`. Report sample ms
@@ -192,6 +247,37 @@ way block games do: a removal pass (cells whose light came through what
 changed go dark, as a BFS outward) and a re-add pass (relight from the
 boundary and the sky), only over the cells the change can reach (15 steps).
 The bake reads the kept grid instead of running `sky_light_pass`'s fill.
+
+**Is the rule order-free? (read 2026-11-28, note 2).** Yes, at the cell
+level. `SkyGrid::fill` is a bucketed breadth-first fill from level 15 down,
+skipping entries "raised since queued": each cell ends at the max over sky
+cells of 15 minus the path length through open cells (1 at least where
+reached, 0 unreached or opaque). Sky cells are a column's cells from its sky
+floor up (the first opaque cell from the column's top down); a cell is
+opaque only when all its plates are solid (glass is open). `fill_block`
+(lava) is the same rule from lava seeds, through sky cells too. No
+smoothing, no clamps, no cave-mouth or water cases in the cells (water is
+not opaque; the darkest-cave floor is the shader's `sky_light_floor`). The
+vertex value is a fixed-order weighted mean of the 8 cells round a point
+half a cell out (opaque left out; all 8 opaque: the nearest cell's sky
+only). So removal + re-add gives the same levels as a full fill. What the
+update must match, because the full pass reads it differently by place:
+- **Opacity is judged two ways.** Inside a tile's sample (+MARGIN) from its
+  per-plate `vox`; outside, from the generator one `biome_cell` a course
+  plus per-plate edits. A course the generator's top (`bound_p`) cuts is
+  part air in the sample (open) and may be solid to `biome_cell` (opaque).
+  Two tiles reading the same cell from either side can disagree. The kept
+  grid must take ONE rule (the live cells, per plate) for every cell, and
+  the full pass changed to it in the same step, so both equal it.
+- **The sky floor too**: a surface tile starts a column's scan at its
+  sample's `tp`, outside its sample at `surface_plate`, a deep section scans
+  up to the generator's bound or the highest edit near. One rule, from the
+  live cells.
+- **Block light reads the water's lava list**, not the terrain cells: its
+  update is driven by `lava_relit`, not by edits.
+- The overlay bricks' face corners take the nearest DRAWN cell's light and
+  an undrawn face the brightest drawn one: functions of the mesh and the
+  grid, redone with the region's mesh (step 5), not by the light update.
 
 **How.**
 - Exact seams come for free if the grid is global (by light cell, kept per
@@ -242,6 +328,16 @@ a fixed order, and uploaded.
   them unchanged.
 - The kept per-tile `_data` Dictionary (35-74 MB, A0) is replaced by the
   kept region arrays in C++; GDScript gets only what it uploads.
+- **The handover replacement (note 1), planned before this step starts**: a
+  drawn generation kept per tile (or region) and set the frame its upload
+  is made; a falling piece holds the regions it was cleared from (owners in
+  a Dictionary, as now) and `_release` keeps letting ready groups go
+  together. The overlay's holes and breaklag / multibreak read the same
+  drawn generation. Gates: `--gate=handover` (0 gaps, 0 drawn twice),
+  `--gate=collapse`, `--gate=multibreak` (Mega Pickaxe and grenade under
+  ~160 ms, no 2 s cases).
+- The instant-hide holes (note 5) and their 32-slot arrays go in this step
+  once the real hole is drawn in the shot's frame or the next.
 
 **Checks.** The bench's `--check`: region-joined tile == fresh build_tile,
 byte for byte, after random edits. terrain_bricks_probe, terrain_audit_probe,
@@ -258,8 +354,9 @@ all of the frame's edits; the per-frame bookkeeping in C++.
 - `terrain_edited` today calls ~10 listeners per edit (farming, mobs, water,
   buildings, chests, wiring, drops, sky_lit, deep, collapse). Gather a frame's
   edits into one list of boxes (and dirty regions) and call each listener
-  once with the list. Measure first: the bench's 300-a-second run with
-  `edit_log_on` gives each listener's ms.
+  once with the list. Measure first: `--gate=multibreak` (edit_log_on)
+  gives each listener's ms per edit. Every listener keeps a place (note 4),
+  the far tier's `field_changed_soon` included (note 3).
 - The streamer's per-edit bookkeeping (`refresh`, `_gen`, batches, swaps) and
   TerrainBricks' fill move to C++ beside the store, with one call a frame
   (EngineChoice.md: "a brick engine inside Godot"). Do this only for what
