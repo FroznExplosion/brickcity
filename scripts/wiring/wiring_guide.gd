@@ -7,7 +7,7 @@ extends RefCounted
 ## so the guide and the items never say different things. Docs/MineWiring.md.
 
 const HOW := [
-	"1  GET THE PARTS: in creative, E > the Creative tab (search \"wire\", \"gate\", \"sensor\"...). There are no recipes for them yet.",
+	"1  GET THE PARTS: WIRE ORE (copper-red veins in stone) smelts in a furnace into 16 wire. Every part is made from wire with stone, wood, glass or ingots -- most at a workbench (lever, button and pressure tile by hand); the recipe book shows them. Glass is smelted sand. In creative: E > the Creative tab.",
 	"2  WIRE: right-click the top of the ground to lay a wire tile. Wires that touch -- side by side, or up or down a step of one brick -- are ONE circuit, and the whole circuit is on or off at once. There is no fading over distance and no need for repeaters.",
 	"3  POWER: a part that gives power (a lever, a button, a sensor...) powers the wires and the parts right beside it. A part that uses power (a lamp, a door, a shooter...) works while a powered wire or part touches it. Parts never join circuits: two runs on either side of a lamp stay two circuits.",
 	"4  LEVELS: power is a level from 0 to 15. Switches give 15; the light and fluid sensors give a level in between. Anything above 0 counts as on.",

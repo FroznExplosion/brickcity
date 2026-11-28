@@ -25,6 +25,8 @@ extends SceneTree
 ##   save       a dispenser's slots and a let-go release brick come back.
 ##   items      the four are device items with models; the wiring guide lists
 ##              every device and every part in it is an item.
+##   recipes    every part in the guide has a recipe (wire from smelting wire
+##              ore), all read, none replaced by another of the same name.
 ## Sensors and the counter (Docs/MineWiring.md 28):
 ##   motion     a body in front within its reach: 15 (and lights a lamp beside
 ##              it); behind it, beside the box, past its reach or past a wall:
@@ -493,3 +495,26 @@ func _items() -> void:
 		return c)
 	_ok("the guide page builds: a row per part (%d rows)" % page.get_child_count(), page.get_child_count() > listed.size())
 	page.free()
+	# Recipes (Docs/MineWiring.md 30): every wiring part can be made in survival.
+	RecipeBook.load_all(true)
+	Smelting.load_all(true)
+	var made := {}
+	for r in RecipeBook.all():
+		made[StringName(str(r.output))] = r
+	var no_recipe: Array = []
+	for id in listed:
+		if id != &"cable" and not made.has(id):
+			no_recipe.append(id)
+	_ok("every part in the guide has a crafting recipe (missing: %s)" % [no_recipe], no_recipe.is_empty())
+	var sm := Smelting.recipe_of(&"redstone_ore")
+	_ok("wire ore smelts into wire (%s)" % [sm], not sm.is_empty() and sm.output == &"cable" and int(sm.count) >= 8)
+	var raw = JSON.parse_string(FileAccess.get_file_as_string("res://content/base/data/recipes/wiring.json"))
+	var lost: Array = []
+	for e in raw.recipes:
+		var got := RecipeBook.by_name(str(e.name))
+		if got.is_empty() or String(got.output) != str(e.output):
+			lost.append(e.name)
+	_ok("every wiring recipe is read and none is replaced by another of its name (%s)" % [lost], lost.is_empty())
+	_ok("the lever, button and pressure tile are made by hand; the rest at a workbench",
+			str(made[&"lever"].station) == "" and str(made[&"button"].station) == ""
+			and str(made[&"pressure_tile"].station) == "" and str(made[&"dispenser"].station) == "workbench")
