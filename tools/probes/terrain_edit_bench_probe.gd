@@ -79,6 +79,9 @@ func _run() -> void:
 		if a.begins_with("--region="):
 			region = int(a.get_slice("=", 1))
 	BrickTerrain.set_collider_region(region)
+	# `--no-live`: every sample from the generated cells and the edit table
+	# (Docs/HandoffEditCells.md step 2's A/B).
+	BrickTerrain.set_live_cells(not ("--no-live" in args))
 	_setup()
 	space = root.get_world_3d().space
 	var centre := _pick_area()
@@ -107,6 +110,7 @@ func _run() -> void:
 	BrickTerrain.clear_terrain_edits()
 	_clear_bodies()
 	BrickTerrain.set_collider_region(0)
+	BrickTerrain.set_live_cells(true)
 	TerrainFit.set_enabled(false)
 	BrickTerrain.set_behind_faces(false)
 	BrickTerrain.set_sky_light(false)

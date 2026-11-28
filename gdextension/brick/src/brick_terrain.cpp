@@ -1429,8 +1429,11 @@ static void live_write(int x, int yp, int z, int material) {
                 continue;
             }
             live_write_store(g_live, (uint64_t)tile_key(tx, tz), tx, tz, lx, lz, yp, material);
+            // A section holds its plates and one guard plate each side.
             for (int s = sy - 1; s <= sy + 1; ++s) {
-                live_write_store(g_live_sec, sec_key(tx, s, tz), tx, tz, lx, lz, yp, material);
+                if (yp >= s * DEEP_SECTION_PLATES - 1 && yp <= (s + 1) * DEEP_SECTION_PLATES) {
+                    live_write_store(g_live_sec, sec_key(tx, s, tz), tx, tz, lx, lz, yp, material);
+                }
             }
         }
     }
