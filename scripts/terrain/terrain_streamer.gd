@@ -133,7 +133,7 @@ var _finish_pending := true
 ## Tiles within this ring SHOW their detailed version (bevelled studs).
 @export var near_show_radius := 1
 ## Tiles (Chebyshev, from the camera's) that get grass and pebbles
-## (TerrainTile.set_scatter); -1: every tile. Past it a tile's scatter would
+## (TerrainTile.set_scatter); -1: every tile, -2: none. Past it a tile's scatter would
 ## be past its own visibility range anyway.
 var scatter_radius := -1
 var _near_centre := Vector2i(1 << 30, 0)
@@ -591,6 +591,8 @@ func tile_count() -> int:
 
 
 func _scatter_at(c: Vector2i) -> bool:
+	if scatter_radius < -1:
+		return false          # none at all (the plain terrain)
 	return scatter_radius < 0 or (absi(c.x - _centre.x) <= scatter_radius
 			and absi(c.y - _centre.y) <= scatter_radius)
 

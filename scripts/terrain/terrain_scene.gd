@@ -16,12 +16,17 @@ const Bench := preload("res://scripts/terrain/terrain_bench.gd")
 
 
 var _world: Node3D = null
+## THE PLAIN TERRAIN (scenes/terrain_plain.tscn, or -- --plain): the mine
+## world with only its ground -- see MineWorld.plain.
+@export var plain := false
 
 
 func _ready() -> void:
 	var bench := "--bench" in OS.get_cmdline_user_args()
 	var node: Node3D = (Bench.new() as Node3D) if bench else (MineWorld.new() as Node3D)
 	node.name = "Bench" if bench else "MineWorld"
+	if not bench and (plain or "--plain" in OS.get_cmdline_user_args()):
+		node.set("plain", true)
 	add_child(node)
 	if not bench:
 		_world = node
