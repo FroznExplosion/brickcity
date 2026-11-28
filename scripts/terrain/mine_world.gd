@@ -41,6 +41,18 @@ const REANCHOR_TILES := 16
 const DRY_AMBIENT := 0.6
 
 var settings: Dictionary = {}
+## THE PLAIN TERRAIN (the user, 2026-11-28: "the terrain test got too bloated
+## before specific systems actually worked"): the ground alone, to dial in
+## the base terrain and its destruction. Set by scenes/terrain_plain.tscn
+## (TerrainScene.plain) or -- --plain, before _ready. KEPT: the ground (near
+## tiles, brick overlay, behind faces, deep tier, far tier), the cells' sky
+## light, breaking (guns, pickaxes, blocks), the collapse and its pieces,
+## the HUD. OFF: trees, grass and pebbles, water and the sea, creatures,
+## farming, wiring, chests, dropped items, stamped buildings and towns,
+## survival, day and night (the sun held at noon) and the sun's shadows.
+## Its saves are its own (user://dev/mine_plain/), never the player's world.
+## Every --gate runs here too: terrain_plain.tscn -- --gate=multibreak.
+var plain := false
 var spawn_xz := Vector2.ZERO
 
 var _mat: ShaderMaterial = null
@@ -318,6 +330,9 @@ func _ready() -> void:
 			for p in Presets.list():
 				if str(p.name).to_lower() == arg.split("=")[1].to_lower():
 					start = Presets.load_settings(p.path)
+	if plain:
+		start["towns"] = false
+		_plain_setup()
 	# How the world is drawn (Docs/MineWorld.md 22): the player's, or the
 	# defaults for a gate; the old world settings seed it the first time.
 	WorldView.load_for(_gate, start)
@@ -527,7 +542,7 @@ func generate(s: Dictionary) -> void:
 	# draw range (TerrainTile.SCATTER_RANGE + RANGE_FADE): the outer ring of
 	# the near square made scatter nobody could see.
 	var tile_m := float(BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
-	_streamer.scatter_radius = floori((TerrainTile.SCATTER_RANGE + TerrainTile.RANGE_FADE) / tile_m)
+	_streamer.scatter_radius = -2 if plain else floori((TerrainTile.SCATTER_RANGE + TerrainTile.RANGE_FADE) / tile_m)
 	print("[mine] scatter on tiles within %d of the camera's (%.1f m tiles, drawn to %.0f m)" % [
 			_streamer.scatter_radius, tile_m, TerrainTile.SCATTER_RANGE + TerrainTile.RANGE_FADE])
 	# Its overlay is this world's own (`bricks`: deep sections too, shots).
@@ -705,7 +720,23 @@ func _cache_tree_rules() -> void:
 		_tree_variants.append(Presets.BIOME_VARIANTS.get(n, []))
 
 
+## The plain terrain (`plain`): everything but the ground paused or hidden,
+## the sun held at noon without shadows. The nodes stay (the edit path and
+## the builder call them), they only do nothing.
+func _plain_setup() -> void:
+	print("[mine] PLAIN TERRAIN: ground, breaking and collapse only (scenes/terrain_plain.tscn)")
+	for n in [farming, mobs, wiring, chests, drops, buildings_far, survival_rules, water]:
+		if n != null:
+			(n as Node).process_mode = Node.PROCESS_MODE_DISABLED
+			if n is Node3D:
+				(n as Node3D).visible = false
+	_rig.sun.shadow_enabled = false
+	_time = 0.42
+
+
 func _tree_chance_at(x: int, z: int) -> float:
+	if plain:
+		return 0.0
 	# Not in a lake (Docs/MineWater.md 14.8).
 	if BrickFluid.lake_top(x, z) != -2147483648:
 		return 0.0
@@ -1562,12 +1593,13 @@ func _follow_far(eye: Vector3) -> void:
 ## (_eye_lights); `--no-sky-light`: the old single factor from the eye's
 ## depth.
 func _day_night(delta: float, eye: Vector3) -> void:
-	# The world clock runs whatever the sky does; a gate sets it itself.
-	if not _gate:
+	# The world clock runs whatever the sky does; a gate sets it itself (and
+	# the plain terrain holds it at noon).
+	if not _gate and not plain:
 		world_time += delta
 	if sky_hold:
 		return
-	if not _gate:
+	if not _gate and not plain:
 		_time = fposmod(world_time / DAY_SECONDS, 1.0)
 	var a := (_time - 0.25) * TAU
 	var to_sun := Vector3(cos(a), sin(a), 0.35).normalized()
@@ -2168,7 +2200,9 @@ func pause_closed() -> void:
 # Saving the world's changes
 
 func _save_dir() -> String:
-	return (UserPaths.DEV + "mine_saves/") if _gate else (UserPaths.SAVES + "mine_world/")
+	if _gate:
+		return UserPaths.DEV + "mine_saves/"
+	return (UserPaths.DEV + "mine_plain/") if plain else (UserPaths.SAVES + "mine_world/")
 
 
 ## One file per seed AND generator settings: an edit means nothing against
@@ -2449,7 +2483,9 @@ const GATE_CHARACTER := UserPaths.DEV + "character_gate.json"
 
 
 func character_path() -> String:
-	return GATE_CHARACTER if _gate else CharacterSave.PATH
+	if _gate:
+		return GATE_CHARACTER
+	return (UserPaths.DEV + "character_plain.json") if plain else CharacterSave.PATH
 
 
 ## The inventory into the character file: read it, change only `items`,
