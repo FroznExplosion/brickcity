@@ -97,6 +97,7 @@ func setup(p_host: Node, p_gun: GunController, p_view: PlayerView, p_library: Gu
 	add_child(off_gun)
 	off_gun.fired.connect(func(info: Dictionary) -> void:
 		_off_kick = 1.0
+		InputDefaults.rumble(0.25, 0.1, 0.06)
 		var kit: PlayerKit = host.get("kit")
 		if kit != null and kit.feedback != null:
 			kit.feedback.on_player_shot(info))
@@ -356,6 +357,7 @@ func _play_block() -> void:
 		_block_snd.bus = &"Master"
 		add_child(_block_snd)
 	_block_snd.play()
+	InputDefaults.rumble(0.3, 0.55, 0.12)
 
 
 ## `n` more wear on the shield; worn out, it breaks (gone from the off-hand).

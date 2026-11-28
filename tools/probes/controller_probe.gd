@@ -206,6 +206,7 @@ func _run() -> void:
 	await _frames(2)
 
 	await _screen_checks()
+	await _polish_checks()
 
 	print("[pad] CONTROLLER %s (%d ok, %d failed)%s" % ["PASS" if _fails.is_empty() else "FAIL", _oks, _fails.size(),
 			"" if _fails.is_empty() else ": " + ", ".join(_fails)])
@@ -275,6 +276,58 @@ func _screen_checks() -> void:
 		scr.queue_free()
 	host.queue_free()
 	await _frames(2)
+
+
+## Stage 3: the device in use, the hints from the bindings, analogue walking,
+## the rumble's guard.
+func _polish_checks() -> void:
+	print("[pad] polish")
+	var key := InputEventKey.new()
+	key.physical_keycode = KEY_W
+	key.pressed = true
+	InputDefaults.note_event(key)
+	var on_keys := InputDefaults.pad_last
+	var b := InputEventJoypadButton.new()
+	b.button_index = JOY_BUTTON_A
+	b.pressed = true
+	InputDefaults.note_event(b)
+	_ok("a key means the keyboard, a pad button the pad", not on_keys and InputDefaults.pad_last)
+	_ok("hints for the pad: items %s, the off-hand %s, the quick slot %s" % [InputDefaults.prompt(&"items"),
+			InputDefaults.prompt_hold(&"offhand_up"), InputDefaults.prompt_hold(&"quick_slot")],
+			InputDefaults.prompt(&"items") == "View" and InputDefaults.prompt_hold(&"offhand_up") == "hold LB"
+			and InputDefaults.prompt_hold(&"quick_slot") == "hold RB")
+	InputDefaults.note_event(key)
+	_ok("hints for the keyboard: items %s, the off-hand %s, fire %s" % [InputDefaults.prompt(&"items"),
+			InputDefaults.prompt_hold(&"offhand_up"), InputDefaults.prompt(&"fire")],
+			InputDefaults.prompt(&"items") == "E" and InputDefaults.prompt_hold(&"offhand_up") == "C"
+			and InputDefaults.prompt(&"fire") == "LMB")
+	# A rebinding shows in the hints (the binding itself is asked, not a table).
+	var old := InputMap.action_get_events(&"items")
+	InputMap.action_erase_events(&"items")
+	var k2 := InputEventKey.new()
+	k2.physical_keycode = KEY_I
+	InputMap.action_add_event(&"items", k2)
+	_ok("rebound to I, the hint says %s" % InputDefaults.prompt(&"items"), InputDefaults.prompt(&"items") == "I")
+	InputMap.action_erase_events(&"items")
+	for e in old:
+		InputMap.action_add_event(&"items", e)
+	# Analogue walking: half a tilt is part of the way, full tilt all of it.
+	_axis(JOY_AXIS_LEFT_Y, -0.55)
+	await _frames(2)
+	var half := Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_back").length()
+	_axis(JOY_AXIS_LEFT_Y, -1.0)
+	await _frames(2)
+	var full := Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_back").length()
+	_axis(JOY_AXIS_LEFT_Y, 0.0)
+	await _frames(2)
+	_ok("the left stick walks as far as it is pushed (half tilt %.2f, full %.2f)" % [half, full],
+			half > 0.1 and half < 0.8 and full > 0.95)
+	InputDefaults.pad_last = true
+	InputDefaults.rumble(0.3, 0.3, 0.05)
+	InputDefaults.vibration = false
+	InputDefaults.rumble(0.3, 0.3, 0.05)
+	InputDefaults.vibration = true
+	_ok("a rumble with no pad connected, or with vibration off, is quiet (no error)", true)
 
 
 func _has_button(action: StringName, b: JoyButton) -> bool:

@@ -802,9 +802,7 @@ func _place_player(feet: Vector3) -> void:
 			_inv_dirty = true
 		hands.set_inventory(builder.inv)
 		if kit.hud != null:
-			kit.hud.hint_lines = PackedStringArray([
-				"WASD move · SHIFT sprint · SPACE jump · F fly · LMB fire / break · RMB aim / place · R reload",
-				"1-9 / wheel: the hand (a gun, a block, a tool) · X other hotbar · C off-hand up/down (RMB uses it) · B quick slot · Z block size · E items · M world"])
+			refresh_hints()
 		FpsRig.face(cam, pawn, Vector3.FORWARD)
 	walker.camera.far = far
 	cam.far = far
@@ -2189,6 +2187,25 @@ func pause_allowed() -> bool:
 
 
 ## Entries this scene adds to the pause menu.
+## The HUD's two lines of controls, from the bindings and the device in use
+## (InputDefaults.prompt; Docs/Controller.md 3): the keys, or the pad's buttons
+## once the pad is played. MineBuilder calls it again when the device changes.
+func refresh_hints() -> void:
+	if kit == null or kit.hud == null:
+		return
+	var P := func(a: StringName) -> String: return InputDefaults.prompt(a)
+	var move := "Left Stick" if InputDefaults.pad_last else "WASD"
+	kit.hud.hint_lines = PackedStringArray([
+		"%s move · %s sprint · %s jump · %s fly · %s fire / break · %s aim / place · %s reload" % [move,
+				P.call(&"sprint"), P.call(&"jump"), P.call(&"fly"), P.call(&"fire"), P.call(&"aim"), P.call(&"reload")],
+		"%s / %s: the hand · %s other hotbar · %s off-hand up/down · %s quick slot · %s block shape · %s items · %s %s" % [
+				P.call(&"hotbar_prev"), P.call(&"hotbar_next"), P.call(&"bar_swap"),
+				InputDefaults.prompt_hold(&"offhand_up"), InputDefaults.prompt_hold(&"quick_slot"),
+				P.call(&"shape_next"), P.call(&"items"),
+				P.call(&"pause") if InputDefaults.pad_last else P.call(&"world_menu"),
+				"pause" if InputDefaults.pad_last else "world"]])
+
+
 func pause_menu_entries() -> Array:
 	return [{"label": "World generation...", "tooltip": "Change how the world is generated (M).",
 		"action": func() -> void:

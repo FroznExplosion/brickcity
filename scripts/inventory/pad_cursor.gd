@@ -62,6 +62,7 @@ func place(p: Vector2) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	InputDefaults.note_event(event)
 	if event is InputEventMouseMotion and event.device != PAD_DEVICE:
 		if active:
 			active = false

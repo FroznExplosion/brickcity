@@ -86,8 +86,20 @@ so they can be rebound apart.
      "World generation..." in the pause menu; M still opens it).
    - Rebinding with the pad: the A that opens the capture prompt is not
      taken as the binding (KeybindRow skips the first 250 ms).
-3. **Polish**: analogue walking (stick tilt = speed), rumble on a shot or a
-   blocked hit, the HUD's key hints in pad buttons when the pad was used last.
+3. **Polish** -- BUILT 2026-11-28 (controller_probe 32).
+   - Analogue walking: PlayerController takes the left stick as a vector
+     (`Input.get_vector`, the deadzone applied), so a small tilt walks
+     slowly; the keys are full speed as before.
+   - The device in use: `InputDefaults.pad_last`, set by every event
+     (`note_event`, from PlayerCamera and PadCursor): a pad button or a stick
+     past half is the pad, a key, a click or a real mouse move the keyboard.
+   - The HUD's hints (the hotbar caption, the mine world's two lines) are
+     built from the BINDINGS for the device in use (`InputDefaults.prompt`,
+     `prompt_hold` for "hold LB"), so a rebinding shows, and they switch the
+     moment the other device is used.
+   - Rumble (`InputDefaults.rumble`): a shot (by the gun's kick), the off-hand
+     pistol, a blocked hit, a hard landing -- only with the pad played last
+     and Options > Controls > Controller Vibration on.
 
 ## 4. The off-hand rule (2026-11-28)
 
@@ -127,5 +139,5 @@ set it. `Inventory.slot_accepts` asks it.
   like a click: PlayerController only acts with the mouse taken.
 - Controls tab: column 1 keyboard / mouse, column 2 controller (KeybindRow
   by family), Xbox names from PadNames (menu/core/PadNames.gd).
-- Not yet: analogue walking (the stick is full speed past the deadzone), the
-  debug free camera (DebugCamera) has no stick look.
+- Not yet: the debug free camera (DebugCamera) has no stick look; nothing has
+  been tried with a real pad (every check uses synthetic events).
