@@ -47,6 +47,11 @@ extends RefCounted
 ##   counter        a gate: its back turning on counts; at N (RMB: 2-10) it
 ##                  gives COUNTER_PULSE ticks of 15 out of its front and starts
 ##                  again. Its right side turning on sets it back to 0.
+##   comparator     a gate: its front gives 15 while the level at its back is
+##                  at least its threshold (1-15, RMB +1, shift + RMB -1, the
+##                  number on top). With a wire or part at its left or right it
+##                  compares the back against that side instead: on while the
+##                  back is above 0 and at least the side's level (section 31).
 ##   alarm          powered: a siren, a turning red light, and every hostile
 ##                  creature within ALARM_REACH is called to it (MineMobs.alarm),
 ##                  again every ALARM_AGAIN ticks while it stays on.
@@ -183,6 +188,8 @@ static func on_place(w, c: Vector3i, d: Dictionary, force: bool) -> void:
 		d["count"] = 0
 		if int(d.setting) < 2:
 			d.setting = 3
+	if d.item == &"comparator" and int(d.setting) < 1:
+		d.setting = 8
 	if is_terrain(d.item) and not force:
 		d["pending"] = true
 		w.trap_edits.append([c, c + Vector3i(0, 2, 0), release_material(), c])
@@ -670,6 +677,48 @@ static func counter_next(d: Dictionary, back: bool, right: bool) -> int:
 	return out
 
 
+## A comparator's next output (MineWiring._gate_next): `b`, `l`, `r` are
+## [level, present] at its back, left and right.
+static func compare_next(d: Dictionary, b: Array, l: Array, r: Array) -> int:
+	var back := int(b[0])
+	if bool(l[1]) or bool(r[1]):
+		var side := maxi(int(l[0]) if bool(l[1]) else 0, int(r[0]) if bool(r[1]) else 0)
+		return LEVEL if back > 0 and back >= side else 0
+	return LEVEL if back >= clampi(int(d.setting), 1, LEVEL) else 0
+
+
+## A comparator's threshold on RMB (+1) or shift + RMB (-1), round 1..15.
+static func next_threshold(t: int, down: bool) -> int:
+	var v := clampi(t, 1, LEVEL) + (-1 if down else 1)
+	if v > LEVEL:
+		return 1
+	if v < 1:
+		return LEVEL
+	return v
+
+
+## The comparator's threshold, a small number over it (seen from any side).
+static func add_threshold_label(root: Node3D, plate: float) -> void:
+	var lab := Label3D.new()
+	lab.name = "Threshold"
+	lab.text = "8"
+	lab.pixel_size = 0.003
+	lab.font_size = 48
+	lab.outline_size = 8
+	lab.modulate = Color(1.0, 0.92, 0.4)
+	lab.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lab.position = Vector3(0, plate * 3.6, 0)
+	root.add_child(lab)
+
+
+static func show_threshold(d: Dictionary, node: Node3D) -> void:
+	if d.item != &"comparator":
+		return
+	var lab := node.get_node_or_null("Threshold") as Label3D
+	if lab != null:
+		lab.text = str(clampi(int(d.setting), 1, LEVEL))
+
+
 ## The counter's next N on RMB: 2..10, round again.
 static func next_count(n: int) -> int:
 	return 2 if n >= 10 or n < 2 else n + 1
@@ -927,6 +976,15 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 			out.append("watches %s (RMB)" % FLUID_NAMES[clampi(int(d.setting), 0, 2)])
 	if d.item == &"counter":
 		out.append("count %d of %d (RMB)" % [int(d.get("count", 0)), int(d.setting)])
+	if d.item == &"comparator":
+		var f := clampi(int(d.facing), 0, 3)
+		var right := SIDES[w.right_of(f)]
+		var l: Array = w.side_input(c, -right)
+		var r: Array = w.side_input(c, right)
+		if bool(l[1]) or bool(r[1]):
+			out.append("against its side: %d" % maxi(int(l[0]), int(r[0])))
+		else:
+			out.append("needs %d (RMB +1, shift + RMB -1)" % clampi(int(d.setting), 1, LEVEL))
 	return out
 
 

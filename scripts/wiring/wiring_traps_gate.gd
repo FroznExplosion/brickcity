@@ -34,7 +34,9 @@ extends RefCounted
 ##             arrow shooter beside it; a light sensor reads >= 12 at noon on
 ##             a number display, less under a roof, 0 at midnight; water poured
 ##             in front of a fluid sensor lights its lamp; a button pressed 3
-##             times through a counter flashes its lamp on the third only.
+##             times through a counter flashes its lamp on the third only;
+##             a comparator behind a light sensor lights its lamp at noon,
+##             set to 15 by RMB it shows 15, and at sunrise it goes dark.
 ##   save      generated again: the gun still in the dispenser, the release
 ##             bricks holding, the alarm there.
 ##   pictures  user://dev/wiring_traps.png, wiring_bridge.png,
@@ -378,6 +380,31 @@ func run(gate) -> void:
 		for i in 30:   # the button is on for a second: let it go off
 			await w._frames(2)
 	g.check("the button pressed 3 times through a counter: its lamp flashes on the third only (%s)" % lit, lit == "001")
+	# Comparator (section 31): a light sensor at its back, a lamp at its front.
+	var cls := Vector3i(x0 + 4, y, zs + 4)
+	var cmp := Vector3i(x0 + 5, y, zs + 4)
+	var cmplamp := Vector3i(x0 + 6, y, zs + 4)
+	wr.place_device(cls, &"light_sensor")
+	wr.place_device(cmp, &"comparator", false, false, 0)
+	wr.place_device(cmplamp, &"lamp")
+	await w._frames(20)
+	g.check("comparator: noon light (%d) over its 8 -- the lamp lit" % wr.output_of(cls), wr.output_of(cls) >= 8 and wr.is_lit(cmplamp))
+	for k in 7:
+		wr.use_device(cmp)
+	await w._frames(14)
+	var clab := (wr.devices[cmp].node as Node3D).get_node_or_null("Threshold") as Label3D
+	g.check("RMB x7: it needs 15, its number says so; noon's 15 still lights it", int(wr.devices[cmp].setting) == 15
+			and clab != null and clab.text == "15" and (wr.is_lit(cmplamp) == (wr.output_of(cls) >= 15)))
+	var t1: float = w._time
+	w._time = 0.27
+	var dark_at := -1
+	for i in 40:
+		await w._frames(3)
+		if not wr.is_lit(cmplamp):
+			dark_at = wr.output_of(cls)
+			break
+	g.check("just after sunrise the light sensor reads %d, under 15: the lamp dark" % dark_at, dark_at >= 0 and dark_at < 15)
+	w._time = t1
 	await g._picture(Vector3((x0 + 6) * stud, y * plate, (zs + 2) * stud), Vector3(-2.5, 2.8, -4.0), "wiring_sensors.png")
 
 	# --- release bricks under a bridge, a trip string on the way to it

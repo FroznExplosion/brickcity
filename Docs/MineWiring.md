@@ -1247,6 +1247,31 @@ another of its name, the three hand recipes have no station);
 `inventory_probe` 164 ok, `inventory_layout_probe` 33 ok, `farm_probe` 208 ok
 (the recipe book and furnace with the new tables).
 
+## 31. The comparator, built (2026-11-28)
+
+The user picked it next: the light and fluid sensors give levels (section 28)
+but every part read "above 0" as on, so a lamp lit at the faintest dusk and an
+alarm at the first drop of water. A gate (`comparator`, op `compare`, in
+`wiring_traps.gd` with one hook each in `_gate_next` and the RMB step):
+
+- **Alone**: its front gives 15 while the level at its BACK is at least its
+  threshold, 1-15 (default 8). RMB +1, shift + RMB -1 (the builder's "use2",
+  stage 7), round. The threshold floats over it as a number (a billboard
+  Label3D) and is in the wrench readout ("needs 8").
+- **Against a side**: with a wire or a part at its left or right, it compares
+  the back against the higher of those instead: on while the back is above 0
+  and at least the side's level -- two sensors against each other, or a
+  number set by another circuit. The readout says "against its side: n".
+- One tick, like every gate; its threshold is its `setting` (saved).
+- Recipe: stone 3 + wire 3 + glass 3 at a workbench. In the guide's Logic
+  group with a tip (a daylight-only door; an alarm at two tiles deep).
+
+Tests: `wiring_traps_probe` 113 ok (15 over 8 on, 5 off, 8 on its threshold;
+RMB 9 off, shift + RMB 8 on; round 1 <-> 15; the readout and the floating
+number; a lever's 15 at its left against a back of 8 off, of 15 on; nothing at
+the back off; saved). `--gate=wiring`: a light sensor -> comparator -> lamp,
+lit at noon, RMB x7 to 15 shown over it, dark just after sunrise.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,
