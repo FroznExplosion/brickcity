@@ -1338,8 +1338,9 @@ collider, studs, overlay list).
 
 **Not the cost: bricks across cells.** The choice is not "Minecraft's whole
 cells, tiles as half slabs" against "bricks across cells and tiles sharing
-them, slower". `bond_rect` answers a cell's brick in O(1) from absolute
-coordinates; a brick spanning cells costs nothing. The plate Y unit (Terrain
+them, slower". A cell's brick is answered in O(1) from absolute coordinates
+(`PatternView::brick`, the pattern library, TerrainRegions.md 13; `bond_rect`
+before it); a brick spanning cells costs nothing. The plate Y unit (Terrain
 17.3) is 3x the cells, but 3x of a few cells is still a few cells. What costs
 is the unit done again per edit: ~130k plate cells a tile against a block
 game's 4,096 a section. Brick-tall cells with a 1-3 plate fill (a slab) would
@@ -1348,6 +1349,9 @@ the rebuild unit.
 
 **The refactor: resident cells, dirty regions, everything derived kept per
 region.** Each step is measurable alone. Numbers are guesses until measured.
+The full plan, for a chat with Godot, is **Docs/HandoffEditCells.md** (the
+user, 2026-11-28: do all the steps); it continues TerrainRegions.md stages A
+(the live half) and C (C1, C3).
 
 1. **Collider by region.** One static body per 8x8 (or 16x16) studs of a
    tile, not one per tile. Jolt keeps a body's shapes as one compound and
