@@ -73,6 +73,7 @@ func _set_captured(on: bool) -> void:
 ## happens to sit there -- a HUD panel, at some window size -- would otherwise
 ## take every motion event first, and looking around simply stopped.
 func _input(event: InputEvent) -> void:
+	InputDefaults.note_event(event)
 	if event is InputEventMouseMotion and _captured:
 		var k := LOOK_SENSITIVITY * look_scale * look_mult
 		var d := Vector2(-event.relative.x * k, -event.relative.y * k * (-1.0 if invert_y else 1.0))

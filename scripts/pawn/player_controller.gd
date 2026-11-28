@@ -122,13 +122,12 @@ func _process(delta: float) -> void:
 		var basis := Basis(Vector3.UP, it.look_yaw)
 		if Gravity.planet != null:
 			basis = pawn.body.global_transform.basis.orthonormalized() * basis
-		var wish := Vector3.ZERO
-		var forward := _down(&"move_forward")
-		if forward: wish -= basis.z
-		if _down(&"move_back"): wish += basis.z
-		if _down(&"move_left"): wish -= basis.x
-		if _down(&"move_right"): wish += basis.x
-		it.move = wish.normalized() if wish != Vector3.ZERO else Vector3.ZERO
+		# The left stick walks as far as it is pushed (a little: slowly), the
+		# keys at full (Docs/Controller.md 3); get_vector applies the deadzone.
+		var mv := Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_back")
+		var forward := mv.y < -0.5
+		var wish := basis.x * mv.x + basis.z * mv.y
+		it.move = wish.limit_length(1.0)
 		var trigger := _down(&"fire") and not hold_fire
 		it.aim = (_aim_on if toggle_aim else _down(&"aim")) and not hold_fire and not hold_aim
 		# A sprint is forwards, and the trigger or the sights end it -- a toggled one

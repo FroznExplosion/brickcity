@@ -101,6 +101,8 @@ const MAX_PICK_JOBS := 2
 var _hold_place := 0.0
 ## RMB held down: place_target is repeating (a lever is turned once a press).
 var rmb_repeat := false
+## Whether the hints show the pad's buttons (InputDefaults.pad_last when drawn).
+var _pad_shown := false
 ## The tap-or-hold actions held now: action -> [down ms, hold done].
 var _hold_down := {}
 ## Each action's held state from its events (_edge), and whether the pad holds it.
@@ -415,6 +417,13 @@ func _process(delta: float) -> void:
 	_land_picks()
 	if host == null:
 		return
+	# The device changed (a key after the pad, or the pad after the keys):
+	# the hints say the other's buttons.
+	if InputDefaults.pad_last != _pad_shown:
+		_pad_shown = InputDefaults.pad_last
+		_refresh_bar()
+		if host.has_method(&"refresh_hints"):
+			host.refresh_hints()
 	_holds()
 	if offhand_builds():
 		if not active:
@@ -1296,7 +1305,12 @@ func _refresh_bar() -> void:
 	if off != null:
 		off_txt = "   |   off: %s%s" % [ItemCatalog.label(off),
 				" (lowered)" if inv.offhand_lowered() else ("" if inv.offhand_up else " (down)")]
-	var keys := "1-9 / wheel hand  X bar  C off-hand  B quick  E items"
+	var P := func(a: StringName) -> String: return InputDefaults.prompt(a)
+	var keys := "%s/%s hand  %s bar  %s off-hand  %s quick  %s items" % [P.call(&"hotbar_prev"),
+			P.call(&"hotbar_next"), P.call(&"bar_swap"), InputDefaults.prompt_hold(&"offhand_up"),
+			InputDefaults.prompt_hold(&"quick_slot"), P.call(&"items")]
+	if not InputDefaults.pad_last:
+		keys = "1-9 / " + keys
 	if hand_kind() == "block":
 		var d := hand_def()
 		var dd := dims()
@@ -1308,7 +1322,8 @@ func _refresh_bar() -> void:
 			what += " (%s)" % (mn[lm] if lm < mn.size() else BrickWorld.get_material_colour_name(0, BrickTerrain.material_filament_index(lm)))
 		what += "  -  %s%s, %d cells" % [SHAPES[size_i][0], " turned" if turned and dd.x != dd.z else "",
 				dd.x * dd.y * dd.z]
-		keys = "Z shape  R turn  V colour  " + keys
+		keys = "%s shape  %s turn  %s colour  " % [P.call(&"shape_next"), P.call(&"shape_turn"),
+				P.call(&"colour_next")] + keys
 	_hud.caption = "%s%s%s   (%s)" % [what, off_txt, "" if inv.creative else "  [survival]", keys]
 	_hud.redraw()
 
