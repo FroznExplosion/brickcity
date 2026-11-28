@@ -4753,6 +4753,23 @@ func _gpu_toggles() -> Array:
 	t.append(["sky radiance -> 32", func(): sky.radiance_size = Sky.RADIANCE_SIZE_32, func(): sky.radiance_size = rad0])
 	var glow0 := _rig.env.glow_enabled
 	t.append(["glow off", func(): _rig.env.glow_enabled = false, func(): _rig.env.glow_enabled = glow0])
+	# The screen effects one by one (the ladder takes them off together).
+	var env := _rig.env
+	for k in ["ssao_enabled", "ssil_enabled", "ssr_enabled", "sdfgi_enabled", "fog_enabled",
+			"volumetric_fog_enabled"]:
+		if bool(env.get(k)):
+			var key: String = k
+			t.append([key.trim_suffix("_enabled") + " off", func(): env.set(key, false),
+					func(): env.set(key, true)])
+	var msaa0 := vp.msaa_3d
+	if msaa0 != Viewport.MSAA_DISABLED:
+		t.append(["MSAA off", func(): vp.msaa_3d = Viewport.MSAA_DISABLED, func(): vp.msaa_3d = msaa0])
+	var saa0 := vp.screen_space_aa
+	if saa0 != Viewport.SCREEN_SPACE_AA_DISABLED:
+		t.append(["FXAA off", func(): vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED,
+				func(): vp.screen_space_aa = saa0])
+	if vp.use_taa:
+		t.append(["TAA off", func(): vp.use_taa = false, func(): vp.use_taa = true])
 	t.append(["trees hidden", func(): _gpu_hide([_trees]), _gpu_back])
 	t.append(["tree cards hidden", func(): _gpu_hide(_gpu_tree_tier("far")), _gpu_back])
 	t.append(["near trees hidden", func(): _gpu_hide(_gpu_tree_tier("near")), _gpu_back])

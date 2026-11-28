@@ -176,6 +176,10 @@ func build(tile_x: int, tile_z: int, material: Material,
 
 	_material = material
 	_far_surface = _add_surface(data["mesh"], material, 0.0, 0.0)
+	# On the GPU now; nothing reads the arrays again. Kept, they were the
+	# biggest part of what every resident tile held on the CPU
+	# (terrain_mem_probe, 2026-11-28).
+	data.erase("mesh")
 	# The solid behind the overlay's bricks (BrickTerrain.set_behind_faces,
 	# Docs/BrickOverlay.md 6b): its own node, drawn only near the eye (the
 	# shader keeps it within the overlay's 12 m reach; past BEHIND_RANGE from
@@ -201,6 +205,7 @@ func build(tile_x: int, tile_z: int, material: Material,
 			gs.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	data.erase("glass_mesh")
 	overlay = data.get("overlay_bricks", PackedFloat32Array())
+	data.erase("overlay_bricks")   # kept once, as `overlay`
 	overlay_version += 1
 	_data = data
 	if phases:
@@ -237,6 +242,7 @@ func add_instances() -> void:
 			BrickWorld.get_stud_metres(), BrickTerrain.get_brick_metres(),
 			BrickWorld.get_stud_metres())), _data.get("bricks", PackedFloat32Array()),
 			BRICK_RANGE)
+	_data.erase("bricks")   # instanced once, never again
 
 
 ## The collider: 200-300 merged boxes through the physics server.
