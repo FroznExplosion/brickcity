@@ -48,7 +48,7 @@ already decided (Docs/Inventory.md round four).
 | D-pad down | throw a grenade | G |
 | D-pad right | pick the block looked at | middle mouse |
 | View | inventory | E / Tab |
-| Menu | world menu | M |
+| Menu | pause menu (World generation... is in it) | Escape (world menu: M) |
 
 A tap acts on release and a hold (350 ms) does the hold action, never both
 (round four). The hold actions have keyboard keys of their own (C, B, X held)
@@ -69,10 +69,23 @@ so they can be rebound apart.
      Sensitivity" setting; invert Y and the deadzone apply.
    - KeybindRow shows Xbox names (A, LB, RT, Left Stick Up, D-pad Left ...).
    - The off-hand rule (section 4).
-2. **Menus with the pad**: the inventory screen gets a pad cursor (left
-   stick moves it; A take/put, X one/half, Y move to the other side, B
-   close, LB/RB change tab); the options menu by focus (the `ui_*` actions
-   already include the d-pad and A/B).
+2. **Menus with the pad** -- BUILT 2026-11-28 (controller_probe 26).
+   - The inventory screen has a pad pointer (`PadCursor`,
+     scripts/inventory/pad_cursor.gd): the left stick moves it (slower over
+     a slot), the d-pad jumps to the nearest slot / tab / button that way,
+     A left-clicks (held: a drag that spreads a stack; twice at one spot:
+     gather), X right-clicks, Y shift-clicks (to the other side), the right
+     stick scrolls; B puts a held stack back, else closes; View or Menu
+     close; LB / RB step the book's tabs. Its clicks are real mouse events
+     at the pointer (device PAD_DEVICE), so every rule of the screen works
+     unchanged; a real mouse moving hides the pointer. The OS cursor is
+     never moved.
+   - Every other menu (pause, options, the world menu) by focus: Godot's
+     `ui_up/down/left/right` already had the d-pad and left stick; A is now
+     `ui_accept`, B `ui_cancel`, the Menu button `pause` (the world menu is
+     "World generation..." in the pause menu; M still opens it).
+   - Rebinding with the pad: the A that opens the capture prompt is not
+     taken as the binding (KeybindRow skips the first 250 ms).
 3. **Polish**: analogue walking (stick tilt = speed), rumble on a shot or a
    blocked hit, the HUD's key hints in pad buttons when the pad was used last.
 
@@ -112,9 +125,7 @@ set it. `Inventory.slot_accepts` asks it.
   `InputDefaults.HOLD_ACTIONS` are the tap-or-hold three.
 - A pad button during play takes the mouse (PlayerCamera._unhandled_input),
   like a click: PlayerController only acts with the mouse taken.
-- The inventory screen takes the pad's buttons (B / View close it) until
-  stage 2 gives it a cursor.
 - Controls tab: column 1 keyboard / mouse, column 2 controller (KeybindRow
   by family), Xbox names from PadNames (menu/core/PadNames.gd).
 - Not yet: analogue walking (the stick is full speed past the deadzone), the
-  debug free camera (DebugCamera) has no stick look, the menus.
+  debug free camera (DebugCamera) has no stick look.

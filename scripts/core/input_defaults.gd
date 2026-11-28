@@ -46,7 +46,14 @@ static func table() -> Dictionary:
 		&"colour_next": [_key(KEY_V), _button(JOY_BUTTON_DPAD_LEFT)],
 		&"pick_block": [_mouse(MOUSE_BUTTON_MIDDLE), _button(JOY_BUTTON_DPAD_RIGHT)],
 		&"fly": [_key(KEY_F), _button(JOY_BUTTON_B)],
-		&"world_menu": [_key(KEY_M), _button(JOY_BUTTON_START)],
+		# The world menu is in the pause menu too ("World generation..."); the
+		# pad's Menu button is the pause menu, as on any console.
+		&"world_menu": [_key(KEY_M), null],
+		&"pause": [null, _button(JOY_BUTTON_START)],
+		# Menus: A takes, B goes back (the d-pad and left stick already move
+		# the focus in Godot's own ui_ actions).
+		&"ui_accept": [null, _button(JOY_BUTTON_A)],
+		&"ui_cancel": [null, _button(JOY_BUTTON_B)],
 		&"items": [_key(KEY_E), _button(JOY_BUTTON_BACK)],
 	}
 
