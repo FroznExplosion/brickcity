@@ -23,6 +23,7 @@ var _label: Label
 var _slots: Array[Button] = []
 var _reset: Button
 var _capturing := -1          ## slot index being captured, -1 = idle
+var _capture_ms := 0          ## when the capture began (the opening press is skipped)
 var _modal: MenuModal = null
 var _narrow := false
 
@@ -165,6 +166,7 @@ func _begin_capture(slot: int) -> void:
 	if _capturing >= 0:
 		return
 	_capturing = slot
+	_capture_ms = Time.get_ticks_msec()
 	set_process_input(true)
 	var screen := _owning_screen()
 	if screen != null:
@@ -198,6 +200,9 @@ func _input(event: InputEvent) -> void:
 	if _capturing < 0:
 		return
 	if event.is_echo() or not event.is_pressed():
+		return
+	# The press that opened the prompt (a pad's A on the focused slot) is not the binding.
+	if Time.get_ticks_msec() - _capture_ms < 250:
 		return
 	if event is InputEventKey and (event as InputEventKey).keycode == KEY_ESCAPE:
 		_close_modal()
