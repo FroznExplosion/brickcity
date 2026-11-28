@@ -69,17 +69,19 @@ func _initialize() -> void:
 	var centre := _pick_area()
 	print("[bench] stud %.3f m, plate %.3f m, tile %d studs, section %d plates; area tile %s"
 			% [stud, plate, tile, sec_plates, centre])
-	BrickTerrain.set_behind_centre(Vector3i(centre.x, BrickTerrain.surface_plate(
-			centre.x * tile + 16, centre.y * tile + 16), centre.y))
+	_behind_at(centre + Vector2i(4, 0))
 	_light_reach(centre + Vector2i(4, 0))
 	BrickTerrain.clear_terrain_edits()
 	_clear_bodies()
+	_behind_at(centre)
 	var cells_a_brick := _single(centre)
 	BrickTerrain.clear_terrain_edits()
 	_clear_bodies()
+	_behind_at(centre + Vector2i(0, 3))
 	_blast(centre + Vector2i(0, 3), cells_a_brick)
 	BrickTerrain.clear_terrain_edits()
 	_clear_bodies()
+	_behind_at(centre + Vector2i(0, -4))
 	_sustained(centre + Vector2i(0, -4))
 	BrickTerrain.clear_terrain_edits()
 	_clear_bodies()
@@ -94,6 +96,13 @@ func _initialize() -> void:
 	BrickTerrain.set_coarse_smooth_step(8)
 	print("[bench] %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
 	quit(1 if failures > 0 else 0)
+
+
+## Behind faces round tile `t`, as MineWorld._behind_follow keeps them round
+## the eye (tiles within 2 get them).
+func _behind_at(t: Vector2i) -> void:
+	BrickTerrain.set_behind_centre(Vector3i(t.x, BrickTerrain.surface_plate(
+			t.x * tile + 16, t.y * tile + 16), t.y))
 
 
 ## As MineWorld._ready and _start_world set the terrain up.

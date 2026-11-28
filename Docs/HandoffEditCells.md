@@ -156,6 +156,42 @@ summary after each windowed run):
 
 Report the table to the user before step 1.
 
+**Step 0 measured (2026-11-28, editor closed, each windowed run from under
+80 C, one at a time; free RAM fell to ~200 MB in the breaklag runs).**
+`terrain_edit_bench_probe` (pattern library on, sky light, deep tier,
+behind faces round each load's area):
+
+| load | worker | main thread |
+|---|---|---|
+| single brick (60, ~20 plate cells a brick, 1.45 tiles named) | 21 ms an edit (worst 106); build_tile 14 ms: behind 4.8, light 3.3, faces 2.7, caves+pieces 1.0, sample 0.8 | clear_runs 0.02 ms; collider 0.29 ms a tile (boxes added 0.13, into the space 0.08, old freed 0.05); ~177 boxes a tile |
+| blast, ~224 bricks (4,497 cells), 4 tiles | 27 ms (find_bricks 1.1, 4 bakes 5.8 each, survey 2.6) | 2.5 ms (clear 1.8, colliders 0.6) |
+| 300 bricks/s for 10 s, 3 x 3 tiles (5.2 bakes a frame) | 189 ms a frame = ~11 cores; build_tile 34 ms in the dug crater (behind 11.4, light 10.5, faces 6.4; ~566 boxes a tile) | 3.9 ms a frame mean, 8.7 worst (colliders 0.72 ms a tile) |
+
+The sustained load reached 99 C in its last ~15 s (held back): its late
+frames are slowed. `terrain_cost_probe` (old pattern, flat tiles):
+build_tile after an edit 2.0 ms, find_brick 0.2, survey 0.4.
+
+Windowed:
+
+| gate | result |
+|---|---|
+| breaklag --burst --burst-every=1 | trigger to hole drawn mean 34, worst 48 ms; 26/30 hidden the frame shot |
+| breaklag --burst --burst-every=6 | mean 33, worst 35 ms; 30/30 hidden |
+| breaklag --streaming | 1 brick 27 ms (worst 46, bake 24); 3 bricks 43 (worst 50) |
+| multibreak | shot 48 ms, pickaxe 68, hand block 35, grenade 56 / 49, mega pickaxe 97 (8 edits, 16 tiles); terrain_edited's listeners < 1 ms an edit all together (flush 0.1-0.8); no frame over 25 ms |
+| cpu --cpu-ladder | process+scripts+step 2.31 -> 0.37 ms all paused; the biggest drops PlayerKit 0.73, MineWorld 0.62, Player 0.46, Water 0.45, Mobs 0.41; Streamer, Deep, Bricks, Far each ~0.1-0.2; GPU 7.9 ms on foot |
+
+The light-reach bug is REAL: a 2 x 2 shaft 8 studs from a tile edge into a
+sealed tunnel named only its own tile; the neighbour's light went stale (146
+CUSTOM0 values, geometry the same). Single surface shots never left a
+neighbour stale (`--check`: 0 of 24). terrain_probe fails its two known
+checks (note 7). Not run yet: `--gate=stop`, `--gate=gpu --gpu-ladder`.
+
+What it says: a tile rebuild's cost is behind faces, light and faces, not
+sampling (under 1 ms now); colliders are cheap per tile on the main thread
+(0.3-0.7 ms) but the edit's real worker bill is the whole-tile bake, which
+grows with the tile's holes (14 -> 34 ms). Listeners are not the cost.
+
 ### Step 1 -- colliders by region
 
 **What.** One static body per **16 x 16-stud region** of a tile (4 a tile)
