@@ -19,9 +19,12 @@ extends SceneTree
 ##                 once (what the streamer asks for if every frame's bake ran).
 ##
 ## Each load times, on this one thread, what the game runs:
-##   on the MAIN thread: clear_runs, and each rebuilt tile's collider (a static
-##     body made, its boxes added, put in the space, the old one freed --
-##     TerrainTile.add_collision's calls);
+##   on the MAIN thread: clear_runs, and each rebuilt tile's collider through
+##     the real TerrainTile path (Docs/HandoffEditCells.md step 1): the new
+##     tile adopt_from the old, add_collision builds a body for each collider
+##     region whose boxes changed, take_adopted takes the rest, the old tile
+##     freed. `--region=N` (8, 16 -- the mine world's -- or 32, one body a
+##     tile as before step 1);
 ##   on WORKERS: find_brick / find_bricks, build_tile split into its stages
 ##     (build_tile's stage_ms: sample, pack, tops, caves_pieces, faces, behind,
 ##     studs_scatter, light, arrays_overlay), build_section, the collapse
@@ -40,7 +43,9 @@ extends SceneTree
 ##
 ## `--check`: the same comparison after every single-brick edit, for the 3 x 3
 ## tiles round it and their sections (any tile or section changed but not
-## named is a fail). Later steps add their incremental == full checks here.
+## named is a fail). And after each load, KEPT == FRESH for the colliders
+## (step 1): every live tile's region bodies, read back shape by shape from
+## the physics server, equal a fresh build_tile's boxes region by region.
 
 const Presets := preload("res://scripts/terrain/worldgen_presets.gd")
 
@@ -55,38 +60,50 @@ var plate := 0.0
 var tile := 32
 var sec_plates := 96
 var space: RID
-var bodies := {}          # tile Vector2i -> body RID
-var shapes := {}          # box size -> shape RID
+var tiles_n := {}         # tile Vector2i -> TerrainTile (its region bodies)
+var mat := StandardMaterial3D.new()
+var region := 16
 var _rng := RandomNumberGenerator.new()
 
 
 func _initialize() -> void:
+	# Deferred: tiles go into the tree (root is in it only from the first frame).
+	_run.call_deferred()
+
+
+func _run() -> void:
 	var args := OS.get_cmdline_user_args()
 	check = "--check" in args
 	quick = "--quick" in args
+	for a in args:
+		if a.begins_with("--region="):
+			region = int(a.get_slice("=", 1))
+	BrickTerrain.set_collider_region(region)
 	_setup()
 	space = root.get_world_3d().space
 	var centre := _pick_area()
-	print("[bench] stud %.3f m, plate %.3f m, tile %d studs, section %d plates; area tile %s"
-			% [stud, plate, tile, sec_plates, centre])
+	print("[bench] stud %.3f m, plate %.3f m, tile %d studs, section %d plates; area tile %s; collider regions %d studs"
+			% [stud, plate, tile, sec_plates, centre, BrickTerrain.get_collider_region()])
 	_behind_at(centre + Vector2i(4, 0))
 	_light_reach(centre + Vector2i(4, 0))
 	BrickTerrain.clear_terrain_edits()
 	_clear_bodies()
 	_behind_at(centre)
 	var cells_a_brick := _single(centre)
+	_kept_colliders("single")
 	BrickTerrain.clear_terrain_edits()
 	_clear_bodies()
 	_behind_at(centre + Vector2i(0, 3))
 	_blast(centre + Vector2i(0, 3), cells_a_brick)
+	_kept_colliders("blast")
 	BrickTerrain.clear_terrain_edits()
 	_clear_bodies()
 	_behind_at(centre + Vector2i(0, -4))
 	_sustained(centre + Vector2i(0, -4))
+	_kept_colliders("sustained")
 	BrickTerrain.clear_terrain_edits()
 	_clear_bodies()
-	for k in shapes:
-		PhysicsServer3D.free_rid(shapes[k])
+	BrickTerrain.set_collider_region(0)
 	TerrainFit.set_enabled(false)
 	BrickTerrain.set_behind_faces(false)
 	BrickTerrain.set_sky_light(false)
@@ -201,49 +218,86 @@ func _top_section(t: Vector2i) -> int:
 	return floori(float(BrickTerrain.deep_top(t.x, t.y) - 1) / sec_plates)
 
 
-## A tile's collider as TerrainTile.add_collision makes it: a static body, its
-## boxes added off the space, then put in; the old body freed.
-func _collide(t: Vector2i, d: Dictionary, sums: Dictionary) -> void:
-	var boxes: PackedFloat32Array = d.get("boxes", PackedFloat32Array())
+## A tile's collider through TerrainTile, as the streamer runs an edit's
+## rebuild: the new tile takes over the old one's unchanged region bodies,
+## builds the rest, the old tile goes. Only the collider calls are timed.
+func _collide(t: Vector2i, d: Dictionary, sums: Dictionary) -> float:
+	var old: TerrainTile = tiles_n.get(t)
+	var tile := TerrainTile.new()
+	tile.phases = true
+	root.add_child(tile)
+	tile.build(t.x, t.y, mat, d.duplicate())
+	var b0 := TerrainTile.bodies_built
+	var a0 := TerrainTile.bodies_adopted
+	var x0 := TerrainTile.boxes_added
 	var t0 := Time.get_ticks_usec()
-	if bodies.has(t):
-		PhysicsServer3D.free_rid(bodies[t])
-		bodies.erase(t)
-	var t_free := _ms(t0)
-	t0 = Time.get_ticks_usec()
-	var body := PhysicsServer3D.body_create()
-	PhysicsServer3D.body_set_mode(body, PhysicsServer3D.BODY_MODE_STATIC)
-	PhysicsServer3D.body_set_collision_layer(body, 1)
-	PhysicsServer3D.body_set_collision_mask(body, 1)
-	PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_TRANSFORM,
-			Transform3D(Basis(), Vector3(t.x * tile * stud, 0.0, t.y * tile * stud)))
-	@warning_ignore("integer_division")
-	var n := boxes.size() / 6
-	for i in n:
-		var o := i * 6
-		var size := Vector3(boxes[o + 3], boxes[o + 4], boxes[o + 5])
-		var key := size.snapped(Vector3(0.001, 0.001, 0.001))
-		if not shapes.has(key):
-			var rid := PhysicsServer3D.box_shape_create()
-			PhysicsServer3D.shape_set_data(rid, size * 0.5)
-			shapes[key] = rid
-		PhysicsServer3D.body_add_shape(body, shapes[key],
-				Transform3D(Basis(), Vector3(boxes[o], boxes[o + 1], boxes[o + 2])))
+	if old != null:
+		tile.adopt_from(old)
+	tile.add_collision()
+	if old != null:
+		tile.take_adopted(old)
 	var t_add := _ms(t0)
 	t0 = Time.get_ticks_usec()
-	PhysicsServer3D.body_set_space(body, space)
-	var t_space := _ms(t0)
-	bodies[t] = body
-	_add(sums, "collider: boxes added (GDScript)", t_add)
-	_add(sums, "collider: put in the space (Jolt)", t_space)
-	_add(sums, "collider: old body freed", t_free)
-	_add(sums, "collider: all", t_add + t_space + t_free)
+	if old != null:
+		old.free()
+	var t_free := _ms(t0)
+	tiles_n[t] = tile
+	_add(sums, "collider: bodies built a tile", float(TerrainTile.bodies_built - b0))
+	_add(sums, "collider: bodies kept a tile", float(TerrainTile.bodies_adopted - a0))
+	_add(sums, "collider: boxes added a tile", float(TerrainTile.boxes_added - x0))
+	_add(sums, "collider: built and taken", t_add)
+	_add(sums, "collider: old tile freed (its nodes too)", t_free)
+	_add(sums, "collider: all", t_add + t_free)
+	return t_add + t_free
 
 
 func _clear_bodies() -> void:
-	for t in bodies:
-		PhysicsServer3D.free_rid(bodies[t])
-	bodies.clear()
+	for t in tiles_n:
+		(tiles_n[t] as TerrainTile).free()
+	tiles_n.clear()
+
+
+## KEPT == FRESH (step 1): every live tile's region bodies, read back from the
+## physics server, against a fresh build_tile, region by region, box by box.
+func _kept_colliders(label: String) -> void:
+	if not check:
+		return
+	var differ := 0
+	var regions := 0
+	var examples: Array[String] = []
+	for t in tiles_n:
+		var tile: TerrainTile = tiles_n[t]
+		var d: Dictionary = BrickTerrain.build_tile(t.x, t.y)
+		var boxes: PackedFloat32Array = d.get("boxes", PackedFloat32Array())
+		var regs: PackedInt32Array = d.get("box_regions", PackedInt32Array())
+		for r in regs.size() - 1:
+			regions += 1
+			var want := boxes.slice(regs[r] * 6, regs[r + 1] * 6)
+			var have := PackedFloat32Array()
+			if r < tile._bodies.size() and tile._bodies[r].is_valid():
+				var body := tile._bodies[r]
+				for i in PhysicsServer3D.body_get_shape_count(body):
+					var o: Vector3 = PhysicsServer3D.body_get_shape_transform(body, i).origin
+					var h: Vector3 = PhysicsServer3D.shape_get_data(PhysicsServer3D.body_get_shape(body, i))
+					have.append_array([o.x, o.y, o.z, h.x * 2.0, h.y * 2.0, h.z * 2.0])
+			if not _boxes_same(have, want):
+				differ += 1
+				if examples.size() < 4:
+					examples.append("%s r%d: %d boxes held, %d fresh" % [t, r, have.size() / 6, want.size() / 6])
+	print("[bench] %s: kept colliders == fresh: %d of %d regions differ %s" % [label, differ, regions, examples])
+	_expect(differ == 0 and regions > 0, "%s: every region body holds a fresh build's boxes (%d of %d differ)"
+			% [label, differ, regions])
+
+
+## Box lists equal: positions exactly, sizes to the shared shape's 1 mm.
+func _boxes_same(a: PackedFloat32Array, b: PackedFloat32Array) -> bool:
+	if a.size() != b.size():
+		return false
+	for i in a.size():
+		var tol := 0.0006 if i % 6 >= 3 else 0.0
+		if absf(a[i] - b[i]) > tol:
+			return false
+	return true
 
 
 func _survey(res: Dictionary, sums: Dictionary) -> void:
@@ -297,6 +351,11 @@ func _single(centre: Vector2i) -> float:
 	var stale_light := 0
 	var stale_secs := 0
 	var kept := {}   # tile / section -> its bytes as last built
+	# The tiles drawn and collided before the first shot, as in play.
+	for dz in range(-2, 2):
+		for dx in range(-3, 3):
+			var w: Vector2i = centre + Vector2i(dx, dz)
+			_collide(w, BrickTerrain.build_tile(w.x, w.y), {})
 	for i in shots:
 		var t := centre + Vector2i(i % 4 - 2, (i / 4) % 3 - 1)
 		# Places inside the tile and on its edges (a brick at an edge names
@@ -378,9 +437,7 @@ func _blast(corner_tile: Vector2i, cells_a_brick: float) -> void:
 		var t1 := Time.get_ticks_usec()
 		var d := _bake(c, sums)
 		w += _ms(t1)
-		var c0 := Time.get_ticks_usec()
-		_collide(c, d, sums)
-		main += _ms(c0)
+		main += _collide(c, d, sums)
 	var secs: Array[Vector3i] = []
 	if res.has("box_lo"):
 		secs = _box_sections(res.box_lo, res.box_hi)
@@ -444,9 +501,7 @@ func _sustained(centre: Vector2i) -> void:
 			var t0 := Time.get_ticks_usec()
 			var d := _bake(c, sums)
 			work += _ms(t0)
-			t0 = Time.get_ticks_usec()
-			_collide(c, d, sums)
-			main += _ms(t0)
+			main += _collide(c, d, sums)
 			tiles_built += 1
 		if any:
 			for k in _box_sections(lo, hi):

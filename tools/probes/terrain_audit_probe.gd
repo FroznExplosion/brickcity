@@ -31,6 +31,12 @@ var failures := 0
 
 func _initialize() -> void:
 	preload("res://scripts/terrain/worldgen_presets.gd").apply_fitted_flag()
+	# Collider regions (Docs/HandoffEditCells.md step 1): `--collider-region=N`
+	# (8, 16) checks the boxes merged per region, their edges included.
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--collider-region="):
+			BrickTerrain.set_collider_region(int(a.get_slice("=", 1)))
+			print("[audit] collider regions %d studs" % BrickTerrain.get_collider_region())
 	BrickTerrain.configure(424242)
 	BrickTerrain.set_generator(1)
 	BrickTerrain.reset_gen_params()
@@ -55,6 +61,7 @@ func _initialize() -> void:
 	BrickTerrain.set_generator(0)
 	BrickTerrain.set_bond_top(false)
 	BrickTerrain.set_coarse_smooth_step(8)
+	BrickTerrain.set_collider_region(0)
 	print("[audit] %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
 	quit(1 if failures > 0 else 0)
 

@@ -374,6 +374,13 @@ a fixed order, and uploaded.
   ~160 ms, no 2 s cases).
 - The instant-hide holes (note 5) and their 32-slot arrays go in this step
   once the real hole is drawn in the shot's frame or the next.
+- Keep two rules from main 0e51eae3 when scatter and the overlay list go per
+  region: `BrickTerrain.overlay_pick` drops bricks whose drawn faces all face
+  away from the eye (after the lists are merged; `set_overlay_facing`,
+  `--no-overlay-facing` for A/B, the result's `away`), and tufts and pebbles
+  only on tiles within `TerrainStreamer.scatter_radius` (3) of the camera's
+  (`TerrainTile.set_scatter`, applied in follow's near loop, on swap and
+  after `tile.build`).
 
 **Checks.** The bench's `--check`: region-joined tile == fresh build_tile,
 byte for byte, after random edits. terrain_bricks_probe, terrain_audit_probe,
@@ -393,6 +400,8 @@ all of the frame's edits; the per-frame bookkeeping in C++.
   once with the list. Measure first: `--gate=multibreak` (edit_log_on)
   gives each listener's ms per edit. Every listener keeps a place (note 4),
   the far tier's `field_changed_soon` included (note 3).
+- The overlay's fill reads ~35k entries in caves (1.35 ms main thread, the
+  terrain chat 2026-11-28): to C++ or a worker here.
 - The streamer's per-edit bookkeeping (`refresh`, `_gen`, batches, swaps) and
   TerrainBricks' fill move to C++ beside the store, with one call a frame
   (EngineChoice.md: "a brick engine inside Godot"). Do this only for what

@@ -10,6 +10,7 @@
 #include <mutex>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/mesh.hpp>
+#include <godot_cpp/classes/physics_server3d.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/packed_color_array.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
@@ -1104,6 +1105,13 @@ bool g_bond_top = false;
 static std::atomic<bool> g_sky_light{ false };
 /// Bake behind faces (BrickTerrain.set_behind_faces; the mine world).
 static std::atomic<bool> g_behind_faces{ false };
+/// Collider region size in studs (BrickTerrain.set_collider_region); 0 = the
+/// whole tile.
+static std::atomic<int> g_coll_region{ 0 };
+static int coll_region() {
+    const int r = g_coll_region.load(std::memory_order_relaxed);
+    return (r == 8 || r == 16) ? r : TILE;
+}
 /// ...only round the eye (set_behind_centre): they are drawn only within the
 /// overlay's 12 m, and every tile and section carrying them was ~200 MB more
 /// (the machine paged: --gate=deep's worst frame 82 -> 1538 ms). Tiles within
@@ -3125,6 +3133,47 @@ void BrickTerrain::set_behind_faces(bool on) {
 }
 
 bool BrickTerrain::get_behind_faces() { return g_behind_faces.load(std::memory_order_relaxed); }
+
+void BrickTerrain::set_collider_region(int studs) {
+    g_coll_region.store(studs, std::memory_order_relaxed);
+}
+
+int BrickTerrain::get_collider_region() { return coll_region(); }
+
+// Shared box shapes by size (mm), as TerrainTile._box_shape keeps them.
+static std::unordered_map<uint64_t, RID> g_box_shapes;
+
+int BrickTerrain::add_boxes(RID body, const PackedFloat32Array &boxes, int from, int to) {
+    PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+    const int n = (int)(boxes.size() / 6);
+    from = std::max(0, from);
+    to = std::min(n, to);
+    const float *b = boxes.ptr();
+    for (int i = from; i < to; ++i) {
+        const float *o = b + (size_t)i * 6;
+        const int64_t kx = (int64_t)std::lround(o[3] * 1000.0f);
+        const int64_t ky = (int64_t)std::lround(o[4] * 1000.0f);
+        const int64_t kz = (int64_t)std::lround(o[5] * 1000.0f);
+        const uint64_t key = ((uint64_t)(kx & 0x1FFFFF) << 42) | ((uint64_t)(ky & 0x1FFFFF) << 21)
+                | (uint64_t)(kz & 0x1FFFFF);
+        auto it = g_box_shapes.find(key);
+        if (it == g_box_shapes.end()) {
+            const RID rid = ps->box_shape_create();
+            ps->shape_set_data(rid, Vector3(o[3], o[4], o[5]) * 0.5f);
+            it = g_box_shapes.emplace(key, rid).first;
+        }
+        ps->body_add_shape(body, it->second, Transform3D(Basis(), Vector3(o[0], o[1], o[2])));
+    }
+    return std::max(0, to - from);
+}
+
+void BrickTerrain::free_box_shapes() {
+    PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+    for (auto &kv : g_box_shapes) {
+        ps->free_rid(kv.second);
+    }
+    g_box_shapes.clear();
+}
 
 void BrickTerrain::set_behind_centre(Vector3i tile_plate) {
     g_behind_cx.store(tile_plate.x, std::memory_order_relaxed);
@@ -5843,14 +5892,13 @@ static void emit_slope(MeshBuf &m, const TileSample &s, const Piece &p, const Co
 // boxes that may grow through any cell that is not open air. A surface tile
 // leaves out what its column-top boxes cover; a deep `section` collides all it
 // owns. Returns how many boxes it added.
-static int add_cave_boxes(const TileSample &s, PackedFloat32Array &boxes, bool section,
-        const std::vector<int16_t> *cov) {
-    int cave_boxes = 0;
-    const int lo = s.lo_owned();
+/// Which columns (-1 .. TILE) have open air: add_cave_boxes looks only near
+/// them. True if any has.
+static bool cave_open_columns(const TileSample &s, bool section, std::vector<uint8_t> &col_open) {
     const int hi = s.hi_owned();
-    const int ny = s.ysize;
+    const int lo = s.lo_owned();
     const int CS = TILE + 2;   // columns -1 .. TILE
-    std::vector<uint8_t> col_open((size_t)CS * CS, 0);
+    col_open.assign((size_t)CS * CS, 0);
     bool any = false;
     for (int lz = -1; lz <= TILE; ++lz) {
         for (int lx = -1; lx <= TILE; ++lx) {
@@ -5869,15 +5917,31 @@ static int add_cave_boxes(const TileSample &s, PackedFloat32Array &boxes, bool s
             }
         }
     }
-    if (any) {
+    return any;
+}
+
+/// The cave boxes of the columns rx..rx+rw-1, rz..rz+rd-1 (a collider region,
+/// Docs/HandoffEditCells.md step 1): merged inside that rect only, so the
+/// whole tile is its regions' boxes in order and a region's depend only on
+/// its own columns and the cells one stud round them.
+static int add_cave_boxes_rect(const TileSample &s, PackedFloat32Array &boxes, bool section,
+        const std::vector<int16_t> *cov, const std::vector<uint8_t> &col_open,
+        int rx, int rz, int rw, int rd) {
+    int cave_boxes = 0;
+    const int lo = s.lo_owned();
+    const int hi = s.hi_owned();
+    const int ny = s.ysize;
+    const int CS = TILE + 2;
+    const int rx1 = rx + rw, rz1 = rz + rd;
+    {
         // 0 = not wanted, 1 = wanted, 2 = in a box already.
         std::vector<uint8_t> want((size_t)TILE * ny * TILE, 0);
         auto widx = [&](int lx, int yp, int lz) -> size_t {
             return (size_t)lx + TILE * ((size_t)(yp - s.y0) + (size_t)ny * lz);
         };
         int ylo = INT_MAX, yhi = INT_MIN;
-        for (int lz = 0; lz < TILE; ++lz) {
-            for (int lx = 0; lx < TILE; ++lx) {
+        for (int lz = rz; lz < rz1; ++lz) {
+            for (int lx = rx; lx < rx1; ++lx) {
                 bool near_open = false;
                 for (int dz = -1; dz <= 1 && !near_open; ++dz) {
                     for (int dx = -1; dx <= 1; ++dx) {
@@ -5920,17 +5984,17 @@ static int add_cave_boxes(const TileSample &s, PackedFloat32Array &boxes, bool s
             return !s.open[s.vidx(lx, yp, lz)];
         };
         for (int yp = ylo; yp <= yhi; ++yp) {
-            for (int lz = 0; lz < TILE; ++lz) {
-                for (int lx = 0; lx < TILE; ++lx) {
+            for (int lz = rz; lz < rz1; ++lz) {
+                for (int lx = rx; lx < rx1; ++lx) {
                     if (!seed_cell(lx, yp, lz)) {
                         continue;
                     }
                     int w = 1;
-                    while (lx + w < TILE && free_cell(lx + w, yp, lz)) {
+                    while (lx + w < rx1 && free_cell(lx + w, yp, lz)) {
                         ++w;
                     }
                     int d = 1;
-                    for (; lz + d < TILE; ++d) {
+                    for (; lz + d < rz1; ++d) {
                         bool ok = true;
                         for (int k = 0; k < w && ok; ++k) {
                             ok = free_cell(lx + k, yp, lz + d);
@@ -5973,6 +6037,25 @@ static int add_cave_boxes(const TileSample &s, PackedFloat32Array &boxes, bool s
         }
     }
     return cave_boxes;
+}
+
+/// A deep section's colliders, region by region; `regions` gets each
+/// region's first box and, last, the end.
+static int add_section_boxes(const TileSample &s, PackedFloat32Array &boxes, PackedInt32Array &regions) {
+    std::vector<uint8_t> col_open;
+    const bool any = cave_open_columns(s, true, col_open);
+    const int R = coll_region();
+    int n = 0;
+    for (int rz = 0; rz < TILE; rz += R) {
+        for (int rx = 0; rx < TILE; rx += R) {
+            regions.push_back((int32_t)(boxes.size() / 6));
+            if (any) {
+                n += add_cave_boxes_rect(s, boxes, true, nullptr, col_open, rx, rz, R, R);
+            }
+        }
+    }
+    regions.push_back((int32_t)(boxes.size() / 6));
+    return n;
 }
 
 // --- the deep tier (Docs/MineWorld.md 16) ------------------------------------------
@@ -7306,6 +7389,7 @@ Dictionary BrickTerrain::build_section(int tx, int sy, int tz) {
     TileSample s;
     MeshBuf m;
     PackedFloat32Array boxes;
+    PackedInt32Array box_regions;
     int cave_boxes = 0;
     PackedFloat32Array studs;
     int stud_count = 0;
@@ -7318,7 +7402,7 @@ Dictionary BrickTerrain::build_section(int tx, int sy, int tz) {
             behind_faces(m, s, false, behind);
             out["behind_baked"] = true;
         }
-        cave_boxes = add_cave_boxes(s, boxes, true, nullptr);
+        cave_boxes = add_section_boxes(s, boxes, box_regions);
         sky_light_pass(m, s, false, out, &studs);
         t_behind = nullptr;
         out["glass_mesh"] = split_glass(m);
@@ -7352,6 +7436,8 @@ Dictionary BrickTerrain::build_section(int tx, int sy, int tz) {
     out["brick_count"] = 0;
     out["boxes"] = boxes;
     out["box_count"] = boxes.size() / 6;
+    out["box_regions"] = box_regions;
+    out["box_region_studs"] = coll_region();
     out["cave_box_count"] = cave_boxes;
     out["piece_count"] = 0;
     out["triangle_count"] = m.indices.size() / 3;
@@ -7695,7 +7781,7 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
             }
         }
     };
-    greedy(0, 0, TILE, TILE, [&](int x0, int z0, int w, int d) {
+    auto top_rect = [&](int x0, int z0, int w, int d) {
         const float t = ctop[(size_t)x0 + TILE * z0];
         const float bottom = t - box_depth(x0, z0, w, d, t);
         bool through_air = false;
@@ -7720,7 +7806,7 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
         greedy(x0, z0, w, d, [&](int ax, int az, int aw, int ad) {
             emit_box(ax, az, aw, ad, t, key[(size_t)ax + TILE * az]);
         });
-    });
+    };
 
     stage_ms["tops"] = ms_since(ts);
     ts = Time::get_singleton()->get_ticks_usec();
@@ -7741,7 +7827,27 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
     //
     // Cheap where there are no caves: a column only looks at its cells when
     // it, or a neighbour, has open air under its top.
-    int cave_boxes = add_cave_boxes(s, boxes, false, &cov);
+    // REGION BY REGION (Docs/HandoffEditCells.md step 1): each region's top
+    // boxes, then its cave boxes, merged inside it only; `box_regions` says
+    // where each region's boxes start. One region (the default) is the tile
+    // as it always was.
+    PackedInt32Array box_regions;
+    int cave_boxes = 0;
+    {
+        std::vector<uint8_t> col_open;
+        const bool any_open = cave_open_columns(s, false, col_open);
+        const int R = coll_region();
+        for (int rz = 0; rz < TILE; rz += R) {
+            for (int rx = 0; rx < TILE; rx += R) {
+                box_regions.push_back((int32_t)(boxes.size() / 6));
+                greedy(rx, rz, R, R, top_rect);
+                if (any_open) {
+                    cave_boxes += add_cave_boxes_rect(s, boxes, false, &cov, col_open, rx, rz, R, R);
+                }
+            }
+        }
+        box_regions.push_back((int32_t)(boxes.size() / 6));
+    }
 
     int curve_cells = 0;
     if (g_smooth_terrain) {
@@ -8487,6 +8593,8 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
     out["brick_count"] = brick_count;
     out["boxes"] = boxes;
     out["box_count"] = boxes.size() / 6;
+    out["box_regions"] = box_regions;
+    out["box_region_studs"] = coll_region();
     out["cave_box_count"] = cave_boxes;
     out["piece_count"] = (int)pieces.size();
     out["triangle_count"] = m.indices.size() / 3;
@@ -9145,6 +9253,10 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_edits", "bytes"), &BrickTerrain::set_edits);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_behind_faces", "on"), &BrickTerrain::set_behind_faces);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_behind_faces"), &BrickTerrain::get_behind_faces);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_collider_region", "studs"), &BrickTerrain::set_collider_region);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_collider_region"), &BrickTerrain::get_collider_region);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("add_boxes", "body", "boxes", "from", "to"), &BrickTerrain::add_boxes);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("free_box_shapes"), &BrickTerrain::free_box_shapes);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_behind_centre", "tile_plate"), &BrickTerrain::set_behind_centre);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("behind_wanted", "tx", "sy", "tz"), &BrickTerrain::behind_wanted);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("fill_box", "lo", "hi", "material", "only_air"),

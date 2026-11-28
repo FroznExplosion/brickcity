@@ -210,6 +210,10 @@ func _land(t0: int) -> void:
 				(_swaps[k] as TerrainTile).queue_free()
 			if tile != null:
 				tile.visible = false
+				# Unchanged collider regions keep the old section's bodies
+				# (Docs/HandoffEditCells.md 1), taken at the swap.
+				if _secs.get(k) != null:
+					tile.adopt_from(_secs[k])
 				if _near(k):
 					tile.add_collision()
 			_swaps[k] = tile
@@ -429,6 +433,8 @@ func _swap_now(k: Vector3i) -> void:
 	drawn_gen[k] = int(_swap_gen.get(k, 0))
 	_swap_gen.erase(k)
 	var old = _secs.get(k)
+	if tile != null and old != null:
+		(tile as TerrainTile).take_adopted(old)
 	if old != null:
 		(old as TerrainTile).recycle()
 		(old as TerrainTile).queue_free()

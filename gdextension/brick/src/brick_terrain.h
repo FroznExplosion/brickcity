@@ -4,6 +4,7 @@
 #include <shared_mutex>
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/array.hpp>
+#include <godot_cpp/variant/rid.hpp>
 #include <godot_cpp/variant/color.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
@@ -955,6 +956,18 @@ public:
     /// Bake the faces behind the overlay's bricks (Docs/BrickOverlay.md 6b).
     static void set_behind_faces(bool on);
     static bool get_behind_faces();
+    /// COLLIDER REGIONS (Docs/HandoffEditCells.md step 1): boxes are merged
+    /// inside squares of this many studs of a tile (8, 16; anything else = the
+    /// whole tile, one region), and build_tile / build_section say where each
+    /// region's boxes start (`box_regions`), so a tile is one static body a
+    /// region and an edit rebuilds only the regions whose boxes changed.
+    static void set_collider_region(int studs);
+    static int get_collider_region();
+    /// Boxes [from, to) of `boxes` (six floats each: centre, size) added to
+    /// `body` in one call, shapes shared by size (main thread only).
+    static int add_boxes(RID body, const PackedFloat32Array &boxes, int from, int to);
+    /// The shared box shapes freed (the last terrain tile leaving).
+    static void free_box_shapes();
     /// Behind faces only round the eye: its tile (x, z) and plate (y).
     static void set_behind_centre(Vector3i tile_plate);
     /// Would a bake now give this tile (sy = INT_MIN) or section behind faces?

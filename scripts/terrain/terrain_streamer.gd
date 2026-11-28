@@ -504,6 +504,7 @@ func _swap_now(c: Vector2i) -> void:
 			and absi(c.y - _centre.y) <= near_show_radius)
 	tile.set_scatter(_scatter_at(c))
 	old.recycle()
+	tile.take_adopted(old)
 	tile.add_instances()
 	tile.visible = old.visible
 	old.queue_free()
@@ -818,6 +819,9 @@ func _land_slots(slots: Array[int], t0: int) -> bool:
 			# A REFRESH (an edit): made hidden and finished over the next
 			# frames, the old tile drawn and collided with till the swap.
 			tile.visible = false
+			# Its collider regions whose boxes did not change keep the old
+			# tile's bodies, taken at the swap (Docs/HandoffEditCells.md 1).
+			tile.adopt_from(old)
 			if _swaps.has(c):
 				# Edited again before the last one swapped: that one is stale.
 				var stale: TerrainTile = _swaps[c].tile
