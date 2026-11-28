@@ -156,6 +156,19 @@ steps, tools/probes/vram_baseline_probe.gd):
 - Left: ~264 MB the engine holds for any 3D window, ~35 MB of game textures
   the counter sees (impostors 50 MB, grid light 16 MB counted elsewhere).
 
+**Done 2026-11-28 (the tiles' kept bake):** measured again, the near tiles
+held 90-107 MB of their bake on the CPU (more than A0's 35-74: the overlay's
+bricks and the behind faces came since), most of it the surface's mesh arrays,
+already on the GPU and never read again. `TerrainTile.build` now drops `mesh`
+and `overlay_bricks` (kept once, as `overlay`), `add_instances` drops `bricks`.
+--gate=mem: 107 -> 21 MB after the flight, 90 -> 19 MB underground; Godot
+static 609 -> 508 MB. Left per tile: studs (both sets, for the ring switch),
+collider boxes (the next bake adopts unchanged regions), scatter. The probe
+prints it by key ("tiles' kept bake").
+Water since W3: 88 MB / 987 sections after the second leg (W3: 51 MB / 566);
+the growth is `BrickFluid.set_keep_inland` (inland water kept out to the far
+detail's reach to be drawn far), bounded by that reach, ~90 KB a section.
+
 ## 3. Stage B -- bricks fitted per region, regions offset every course
 
 ### 3.1 The rule
