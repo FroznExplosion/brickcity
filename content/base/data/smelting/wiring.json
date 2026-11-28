@@ -1,0 +1,5 @@
+{
+	"smelting": [
+		{ "name": "Wire", "input": "redstone_ore", "take": 12, "output": "cable", "count": 16, "time": 5 }
+	]
+}

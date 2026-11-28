@@ -1217,6 +1217,36 @@ is an item, the page builds); `inventory_layout_probe` 33 ok (the Wiring tab
 keeps the screen's size at 1280x720, 800x450, 640x400); `--gate=wiring`
 opens E > Wiring: pictures `user://dev/wiring_guide.png`, `wiring_guide_2.png`.
 
+## 30. Recipes for the wiring (2026-11-28)
+
+The user picked recipes next, so survival can wire (until now every part came
+from the creative catalog). Data only: `content/base/data/recipes/wiring.json`
+and `content/base/data/smelting/wiring.json` (both folders are read whole
+through ContentPacks, so the files just add).
+
+- **Wire**: wire ore (the generated `MAT_REDSTONE`; breaking it gives the
+  `redstone_ore` block item) smelts in a furnace, a 2x2 brick (12 cells) into
+  16 wire.
+- **By hand** (2x2 grid): lever (wood 3 + stone 3 + wire), button (stone 3 +
+  wire), pressure tile (stone 6 + wire). The first trap needs no workbench.
+- **At a workbench**, everything else, from wire with stone, wood, glass
+  (smelted sand), iron and gold ingots; the cleverer the part, the dearer:
+  gates 2-4 wire; latch, delay, pulse a material more; counter, sequencer,
+  motion sensor and the wireless pair a gold ingot; piston wood + stone + an
+  iron ingot, sticky piston = piston + 12 leaves (sap); shooter stone + wood +
+  2 iron ingots; arrows 8 for wood 3 + an iron ingot; trip hooks come as a
+  pair, gate tiles as 4, release bricks as 2, wire brick as 12 cells; the
+  wrench is 2 iron ingots. Material counts are plate cells (3 = one 1x1 brick).
+- The numbers are a first pass, not balanced against play: change them in
+  the file (or the in-game recipe editor) freely.
+- The guide's first line now says where parts come from (section 29).
+
+Tests: `wiring_traps_probe` 97 ok (every part in the guide has a recipe, wire
+ore smelts into wire, every wiring recipe is read and none is replaced by
+another of its name, the three hand recipes have no station);
+`inventory_probe` 164 ok, `inventory_layout_probe` 33 ok, `farm_probe` 208 ok
+(the recipe book and furnace with the new tables).
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,
