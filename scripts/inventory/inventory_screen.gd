@@ -97,6 +97,7 @@ var _unit := 2.0
 var _font := 14
 ## Where the last mouse motion sent to the screen was (not the OS pointer).
 var _mouse_at := Vector2(-1, -1)
+var _pad_cursor: PadCursor
 
 var _row: HBoxContainer
 var _left_col: VBoxContainer
@@ -198,6 +199,16 @@ func _build_content() -> void:
 	_cursor = CursorView.new()
 	_cursor.inv = inv
 	add_child(_cursor)
+	# A controller's pointer (Docs/Controller.md stage 2): the left stick, the
+	# d-pad from slot to slot, A / X / Y click; B, View and the bumpers here.
+	_pad_cursor = PadCursor.new()
+	_pad_cursor.name = "PadCursor"
+	_pad_cursor.targets = _pad_targets
+	_pad_cursor.start = func() -> Vector2:
+		var h := _slot_for(inv.main_addr())
+		return h.get_global_rect().get_center() if h != null else get_viewport_rect().get_center()
+	_pad_cursor.pad_button.connect(_on_pad_button)
+	add_child(_pad_cursor)
 	inv.changed.connect(_refresh)
 	show_page("recipes")
 
@@ -1125,6 +1136,55 @@ func _creative_press(s: InvSlot, button: int, shift: bool) -> void:
 		inv.changed.emit()
 
 
+## What the pad's d-pad jumps between: every slot and recipe cell shown,
+## the tabs, the buttons.
+func _pad_targets() -> Array:
+	var out: Array = []
+	for n in find_children("*", "Control", true, false):
+		var c := n as Control
+		if c == _pad_cursor or c == _cursor or not c.is_visible_in_tree():
+			continue
+		if c is InvSlot or c is BaseButton or c is McStyle.Tab:
+			out.append(c)
+	return out
+
+
+## The slot showing address `a`, or null.
+func _slot_for(a: Dictionary) -> InvSlot:
+	for s in _slots:
+		if not s.addr.is_empty() and s.addr.area == a.area and int(s.addr.index) == int(a.index):
+			return s
+	return null
+
+
+## The pad's own buttons: B back (the held stack home first, Minecraft's),
+## View or Menu close, LB / RB the book's tabs.
+func _on_pad_button(b: int) -> void:
+	match b:
+		JOY_BUTTON_B:
+			if inv.cursor != null:
+				inv.return_cursor()
+			else:
+				close_screen()
+		JOY_BUTTON_BACK, JOY_BUTTON_START:
+			close_screen()
+		JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER:
+			_step_tab(-1 if b == JOY_BUTTON_LEFT_SHOULDER else 1)
+
+
+## The book's tab before / after the one shown (the visible ones, in order).
+func _step_tab(step: int) -> void:
+	var keys: Array = []
+	for k in _tabs:
+		if (_tabs[k] as Control).visible:
+			keys.append(k)
+	if keys.is_empty():
+		return
+	var now: String = page if page != "recipes" else book_tab
+	var i := keys.find(now)
+	_on_left_tab(keys[posmod((i if i >= 0 else 0) + step, keys.size())])
+
+
 func _slot_at(pos: Vector2) -> InvSlot:
 	for s in _slots:
 		if s.is_visible_in_tree() and s.get_global_rect().has_point(pos):
@@ -1152,15 +1212,6 @@ func _input(event: InputEvent) -> void:
 			fo.release_focus()
 		if not mb.pressed and inv.is_dragging():
 			inv.finish_drag()
-		return
-	# A controller (Docs/Controller.md stage 1): B or View closes the screen;
-	# its other buttons stay here, never reaching the game behind (stage 2
-	# gives the pad a cursor in the screen).
-	if event is InputEventJoypadButton:
-		get_viewport().set_input_as_handled()
-		var jb := event as InputEventJoypadButton
-		if jb.pressed and jb.button_index in [JOY_BUTTON_B, JOY_BUTTON_BACK]:
-			close_screen()
 		return
 	if not (event is InputEventKey):
 		return
@@ -1318,6 +1369,8 @@ func _on_relayout(vp_size: Vector2) -> void:
 	_set_slot_size()
 	if _cursor != null:
 		_cursor.size = Vector2(_slot_px, _slot_px)
+	if _pad_cursor != null:
+		_pad_cursor.slot_px = _slot_px
 	# The panels' columns at their fixed size (the tabs over them included);
 	# the contents never push them bigger on a normal page.
 	var col_h := roundf((h_slots - 0.25) * _slot_px)

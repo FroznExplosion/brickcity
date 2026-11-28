@@ -11,6 +11,11 @@ extends SceneTree
 ##              Y tap = the other hotbar; a trigger pulled in many steps is ONE
 ##              press and one let-go (_edge).
 ##   look       the right stick turns the player's camera; at rest it does not.
+##   screen     stage 2: the inventory screen with the pad (PadCursor) -- A on
+##              the hand's slot picks its stack up, the d-pad jumps to the next
+##              slot, A puts it there; Y sends a stack to the other side; B with
+##              a stack held puts it back, B again closes; RB / LB step the
+##              book's tabs. Menus: A is ui_accept, B ui_cancel, Menu pauses.
 ##
 ## Headless; prints CONTROLLER PASS/FAIL.
 
@@ -25,6 +30,17 @@ func _ok(what: String, cond: bool) -> void:
 	else:
 		_fails.append(what)
 		print("  FAIL ", what)
+
+
+## What InventoryScreen asks of its host.
+class _ScreenHost extends Node:
+	var closed := 0
+	func stations_near() -> Array:
+		return []
+	func drop_from_player(_s) -> void:
+		pass
+	func inventory_closed() -> void:
+		closed += 1
 
 
 ## What MineBuilder asks of the mine world, and no more.
@@ -189,9 +205,83 @@ func _run() -> void:
 	cam.queue_free()
 	await _frames(2)
 
+	await _screen_checks()
+
 	print("[pad] CONTROLLER %s (%d ok, %d failed)%s" % ["PASS" if _fails.is_empty() else "FAIL", _oks, _fails.size(),
 			"" if _fails.is_empty() else ": " + ", ".join(_fails)])
 	quit(0 if _fails.is_empty() else 1)
+
+
+func _screen_checks() -> void:
+	print("[pad] screen")
+	_ok("menus: A is ui_accept, B ui_cancel, Menu is pause", _has_button(&"ui_accept", JOY_BUTTON_A)
+			and _has_button(&"ui_cancel", JOY_BUTTON_B) and _has_button(&"pause", JOY_BUTTON_START))
+	RecipeBook.load_all()
+	# Headless the window is a few pixels; the screen needs a real one to lay out.
+	root.size = Vector2i(1280, 720)
+	await _frames(2)
+	print("  (window %s)" % root.get_visible_rect().size)
+	var host := _ScreenHost.new()
+	root.add_child(host)
+	var inv := Inventory.new()
+	inv.seed_default()
+	inv.creative = true
+	inv.active_hotbar = 0
+	inv.select_slot(0)
+	var scr := InventoryScreen.new()
+	scr.setup(inv, host)
+	root.add_child(scr)
+	await _frames(6)
+	var pad: PadCursor = scr.get("_pad_cursor")
+	_ok("the screen has a pad pointer", pad != null)
+	if pad == null:
+		return
+	var held0: ItemStack = inv.hotbars[0][0]
+	await _tap(JOY_BUTTON_A)
+	await _frames(3)
+	_ok("A on the hand's slot picks its stack up (%s)" % (inv.cursor.id if inv.cursor != null else "nothing"),
+			pad.active and inv.cursor != null and inv.cursor == held0 and inv.hotbars[0][0] == null)
+	var p0 := pad.pos
+	await _tap(JOY_BUTTON_DPAD_RIGHT)
+	await _frames(3)
+	_ok("D-pad right: the pointer jumps to the next slot (%.0f -> %.0f px)" % [p0.x, pad.pos.x], pad.pos.x > p0.x + 4.0)
+	var there: ItemStack = inv.hotbars[0][1]
+	await _tap(JOY_BUTTON_A)
+	await _frames(3)
+	_ok("A there: the stack put down, what was there now held", inv.hotbars[0][1] == held0 and inv.cursor == there)
+	await _tap(JOY_BUTTON_B)
+	await _frames(3)
+	_ok("B with a stack held puts it back, the screen stays", inv.cursor == null and scr.is_inside_tree() and host.closed == 0)
+	var tab0: String = scr.page + "/" + scr.book_tab
+	await _tap(JOY_BUTTON_RIGHT_SHOULDER)
+	await _frames(3)
+	var tab1: String = scr.page + "/" + scr.book_tab
+	_ok("RB: the next book tab (%s -> %s)" % [tab0, tab1], tab1 != tab0)
+	await _tap(JOY_BUTTON_LEFT_SHOULDER)
+	await _frames(3)
+	_ok("LB: back to the tab before", scr.page + "/" + scr.book_tab == tab0)
+	# Y: the hand's stack to the other side (the storage).
+	var hand: ItemStack = inv.hotbars[0][1]
+	var h := scr.call("_slot_for", Inventory.addr(&"hotbar_0", 1)) as InvSlot
+	pad.place(h.get_global_rect().get_center())
+	await _tap(JOY_BUTTON_Y)
+	await _frames(3)
+	_ok("Y on a slot: its stack to the other side (the storage)", hand != null and inv.hotbars[0][1] == null
+			and inv.main.has(hand))
+	await _tap(JOY_BUTTON_B)
+	await _frames(3)
+	_ok("B with nothing held closes the screen", host.closed == 1)
+	if is_instance_valid(scr):
+		scr.queue_free()
+	host.queue_free()
+	await _frames(2)
+
+
+func _has_button(action: StringName, b: JoyButton) -> bool:
+	for e in InputMap.action_get_events(action):
+		if e is InputEventJoypadButton and (e as InputEventJoypadButton).button_index == b:
+			return true
+	return false
 
 
 func _has_axis(action: StringName, axis: JoyAxis) -> bool:
