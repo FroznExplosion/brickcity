@@ -208,7 +208,8 @@ static func _fit_backpack(s: ItemStack) -> void:
 
 
 ## May `s` go in slot `a`? Storage, the hotbars and the quick slot take
-## anything; the off-hand anything but a two-handed item (`hand: "two"`);
+## anything; the off-hand the catalog's `offhand` items (left-trigger things: placed,
+## shields, food, one-handed guns -- Docs/Controller.md 4);
 ## the backpack slot backpacks; a furnace its own rules.
 func slot_accepts(a: Dictionary, s: ItemStack) -> bool:
 	if s == null:
@@ -230,7 +231,9 @@ func slot_accepts(a: Dictionary, s: ItemStack) -> bool:
 	# two-handed item -- blocks and other placeables, food, one-handed guns,
 	# shields, tools.
 	if a.area == &"offhand":
-		return d.hand != "two"
+		# Left-trigger things only (Docs/Controller.md 4): placed, shields,
+		# food, one-handed guns -- the catalog's `offhand`.
+		return bool(d.get("offhand", false)) and d.hand != "two"
 	return true
 
 

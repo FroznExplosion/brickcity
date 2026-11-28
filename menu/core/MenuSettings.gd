@@ -193,6 +193,9 @@ var _fps_label: Label = null
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_ensure_buses()
+	# The game's own defaults first (actions made in code, gamepad events), so the snapshot
+	# below -- what Reset restores -- has them.
+	MenuHost.register_actions()
 	_capture_default_events()
 	_build_def_index()
 	_load()

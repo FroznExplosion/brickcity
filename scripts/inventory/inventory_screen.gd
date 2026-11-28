@@ -1153,6 +1153,15 @@ func _input(event: InputEvent) -> void:
 		if not mb.pressed and inv.is_dragging():
 			inv.finish_drag()
 		return
+	# A controller (Docs/Controller.md stage 1): B or View closes the screen;
+	# its other buttons stay here, never reaching the game behind (stage 2
+	# gives the pad a cursor in the screen).
+	if event is InputEventJoypadButton:
+		get_viewport().set_input_as_handled()
+		var jb := event as InputEventJoypadButton
+		if jb.pressed and jb.button_index in [JOY_BUTTON_B, JOY_BUTTON_BACK]:
+			close_screen()
+		return
 	if not (event is InputEventKey):
 		return
 	var k := event as InputEventKey
