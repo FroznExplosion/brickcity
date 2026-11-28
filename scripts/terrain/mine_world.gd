@@ -4716,7 +4716,19 @@ func _gpu_toggles() -> Array:
 func _gpu_view(view_name: String) -> void:
 	print("[gpu] --- view: %s ---" % view_name)
 	var first := true
+	# -- --gpu-rows=a,b: only the rows whose label holds one of these.
+	var only := PackedStringArray()
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--gpu-rows="):
+			only = arg.get_slice("=", 1).split(",")
 	for row in _gpu_toggles():
+		if not only.is_empty():
+			var keep := false
+			for w in only:
+				if str(row[0]).contains(w):
+					keep = true
+			if not keep:
+				continue
 		var base := await _gpu_measure()
 		if first:
 			first = false
@@ -4945,6 +4957,11 @@ func _run_breakwater_gate() -> void:
 ## in quarter-second windows: the worst and mean frame, the GPU's worst, the
 ## main thread's parts (FrameClock), the mine world's own (near, deep, far,
 ## trees) and what each tier did in the window.
+var _stop_pc := 0
+var _stop_pc0 := -1
+var _stop_slow_notes: Array[String] = []
+
+
 func _run_stop_gate() -> void:
 	await _frames(60)
 	var clock := FrameClock.new()
@@ -5022,6 +5039,22 @@ func _run_stop_gate() -> void:
 			var gy := _ground_m(floori(tp.x / stud), floori(tp.z / stud))
 			walker.global_position.y = gy + 1.7
 		await get_tree().process_frame
+		# Pipelines compiled this frame (a gate's read; never in play).
+		var pc := 0
+		for info in [RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_CANVAS,
+				RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_MESH,
+				RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_SURFACE,
+				RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW,
+				RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION]:
+			pc += RenderingServer.get_rendering_info(info)
+		var pc_new := pc - _stop_pc
+		_stop_pc = pc
+		if _stop_pc0 < 0:
+			_stop_pc0 = pc - pc_new
+		if clock.last_ms > 25.0:
+			_stop_slow_notes.append("%.0f ms: draw %.0f, %d pipelines compiled, %d tiles built so far%s" % [
+					clock.last_ms, float(clock.last.get("draw", 0.0)), pc_new, _streamer.built_count(),
+					"; water %.0f ms: %s" % [water.last_us / 1000.0, water.last_parts] if water.last_us > 5000 else ""])
 		if clock.last_ms > 33.3:
 			mv_slow += 1
 			mv_worst.append([clock.last_ms, float(clock.last.get("process", 0.0)), float(clock.last.get("draw", 0.0)),
@@ -5040,6 +5073,9 @@ func _run_stop_gate() -> void:
 	print("[mine-stop] moving: near tier %s" % _streamer.report())
 	for l in far_hitch_log:
 		print(l)
+	for l in _stop_slow_notes:
+		print("[mine-stop] slow frame " + l)
+	print("[mine-stop] pipelines compiled while moving: %d" % (_stop_pc - _stop_pc0))
 	if _reanchors > 0:
 		print("[mine-stop] moving: far rings re-anchored %d times, the last %.1f ms (%s)" % [_reanchors,
 				_last_reanchor_ms, _reanchor_parts])
