@@ -31,6 +31,10 @@ static var look_mult := 1.0
 ## The player's aim assist (AimAssist), when on foot: it slows the look over a target.
 var assist: AimAssist
 static var invert_y := false
+## The right stick's look speed (Options: Stick Look Sensitivity), and its
+## turn at full tilt, radians a second (Docs/Controller.md).
+static var stick_mult := 1.0
+const STICK_RATE := 3.2
 ## Lean, radians: the tilt of a wall-run. Kept through mouse-look, which would
 ## otherwise level it on the next motion event.
 var roll := 0.0
@@ -69,12 +73,28 @@ func _set_captured(on: bool) -> void:
 ## happens to sit there -- a HUD panel, at some window size -- would otherwise
 ## take every motion event first, and looking around simply stopped.
 func _input(event: InputEvent) -> void:
+	InputDefaults.note_event(event)
 	if event is InputEventMouseMotion and _captured:
 		var k := LOOK_SENSITIVITY * look_scale * look_mult
 		var d := Vector2(-event.relative.x * k, -event.relative.y * k * (-1.0 if invert_y else 1.0))
 		if assist != null and is_instance_valid(assist):
 			d = assist.filter_look(d)
 		add_look(d.x, d.y)
+
+
+## The right stick (InputDefaults.look_vector): looking, the pad's way, at
+## the same speed whatever the frame rate; the aim slows it like the mouse.
+func _process(delta: float) -> void:
+	if not _captured or not current:
+		return
+	var v := InputDefaults.look_vector()
+	if v == Vector2.ZERO:
+		return
+	var k := STICK_RATE * delta * look_scale * stick_mult
+	var d := Vector2(-v.x * k, -v.y * k * (-1.0 if invert_y else 1.0))
+	if assist != null and is_instance_valid(assist):
+		d = assist.filter_look(d)
+	add_look(d.x, d.y)
 
 
 ## The frame the look is measured in (Docs/Planets.md 11.7): the identity in
@@ -132,6 +152,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	# the menu still open.
 	if event is InputEventMouseButton and event.pressed and not _captured and click_captures \
 			and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		_set_captured(true)
+	elif event is InputEventJoypadButton and event.pressed and not _captured and click_captures:
+		# A controller button is a click too (Docs/Controller.md): playing with
+		# the pad takes the mouse out of the way, and the game's input goes live.
+		# Unhandled only: a menu open has the pad's buttons first.
 		_set_captured(true)
 	elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
 		# Where the pause menu opens, Escape is its key (MenuManager frees the

@@ -39,9 +39,10 @@ func _build_content() -> void:
 			"How far caves are drawn underground, past which they fade to black.")
 	_int(p, "Far view distance (tiles of far rings)", "far_tiles",
 			"How far the distant ground reaches. Laid out again on Apply, in the background.")
-	_pick(p, "Distant ground detail", "far_detail", ["High", "Medium", "Low"],
+	_pick(p, "Distant ground detail", "far_detail", ["High", "Medium", "Low", "Off"],
 			"How finely the ground past the nearby bricks is shaped. Medium and Low draw a "
-			+ "quarter and a sixteenth of its triangles (about 0.7 ms less GPU at Low).")
+			+ "quarter and a sixteenth of its triangles (Medium about half High's GPU). "
+			+ "Off: nothing past the full detail radius, which fog closes -- for weaker PCs.")
 
 	_section(p, "Bricks")
 	_check(p, "Real brick edges near you", "chamfer",

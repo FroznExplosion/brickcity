@@ -4,6 +4,7 @@
 #include <shared_mutex>
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/array.hpp>
+#include <godot_cpp/variant/rid.hpp>
 #include <godot_cpp/variant/color.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
@@ -153,6 +154,11 @@ enum Material {
     /// passes it (the sky and block light fills), the overlay lays no brick
     /// of it, and the terrain shader draws it see-through (TERRAIN_GLASS).
     MAT_GLASS,
+    /// A WIRE BRICK (Docs/MineWiring.md 20): a placed brick that carries the
+    /// wiring's signal through itself (the wiring keeps its nets; the copper
+    /// stripe and its glow are the wiring's drawing). Solid and studded like
+    /// any brick; only the wiring treats it differently.
+    MAT_WIRE_BRICK,
     MATERIAL_COUNT
 };
 
@@ -239,6 +245,7 @@ inline int material_filament(int m) {
         case MAT_FARMLAND: return FIL_BROWN;      // dirt's; the shader furrows it
         case MAT_WET_FARMLAND: return FIL_BROWN;  // and darkens the wet one
         case MAT_GLASS: return 44;         // sky blue
+        case MAT_WIRE_BRICK: return FIL_DARK_GREY;   // the stripe is the wiring's
         default: return FIL_GREY;
     }
 }
@@ -347,6 +354,21 @@ struct Field {
 /// a function, and only the difference from it is written down.
 int64_t pack_cell(int x, int yp, int z);
 int edit_at(int64_t key);          ///< -1 when there is no edit
+/// A column's LIVE cells (Docs/HandoffEditCells.md step 2): the kept cells of
+/// the tile that owns it, edits written in; plates [y0, y0 + n), the plate
+/// yp at vox[base + stride * (yp - y0)]. Empty if that tile is not kept.
+struct LiveColumn {
+    std::shared_ptr<const std::vector<uint8_t>> vox;
+    int y0 = 0, n = 0;
+    size_t base = 0, stride = 0;
+    bool has(int yp) const { return vox && yp >= y0 && yp < y0 + n; }
+    uint8_t at(int yp) const { return (*vox)[base + stride * (size_t)(yp - y0)]; }
+};
+bool live_column(int x, int z, LiveColumn &out);
+/// ...and do they reach over everything solid in it (no block placed above them)?
+bool live_reaches_top(const LiveColumn &lc, int x, int z);
+/// The same in deep section `sy` of the column's tile (Docs/MineWorld.md 16).
+bool live_column_section(int x, int sy, int z, LiveColumn &out);
 /// Cell (x, course, z) BUILT by an edit: a solid edit on one of its plates
 /// (filled in, a landed pile), not ground as generated. The pattern library's
 /// bricks are the generated ground's; built ground takes the old pattern
@@ -651,6 +673,13 @@ struct TileTops {
 /// and top bricks (the collapse's survey, rain, the pickaxe): a kept tile
 /// costs a lookup; one not kept is sampled and packed (~8 ms).
 std::shared_ptr<const TileTops> packed_tops(int tx, int tz, bool *packed = nullptr);
+/// From a sample already taken (`ver`: the tile's version read before it):
+/// the pack kept as packed_tile keeps it, `tops_out` its tops; and the tops
+/// alone, kept or packed from `s` -- a find samples its tile once, not twice
+/// (Docs/HandoffEditCells.md step 3).
+std::shared_ptr<const TilePack> pack_sampled(int tx, int tz, const TileSample &s, uint64_t ver,
+        std::shared_ptr<const TileTops> *tops_out);
+std::shared_ptr<const TileTops> packed_tops_sampled(int tx, int tz, const TileSample &s, uint64_t ver);
 
 /// SKY LIGHT for a mesh drawn over the cells but not baked by the terrain
 /// (the water, BrickFluid mesh_tile; Docs/MineWorld.md 19): each vertex's
@@ -949,12 +978,53 @@ public:
     /// Bake the faces behind the overlay's bricks (Docs/BrickOverlay.md 6b).
     static void set_behind_faces(bool on);
     static bool get_behind_faces();
+    /// COLLIDER REGIONS (Docs/HandoffEditCells.md step 1): boxes are merged
+    /// inside squares of this many studs of a tile (8, 16; anything else = the
+    /// whole tile, one region), and build_tile / build_section say where each
+    /// region's boxes start (`box_regions`), so a tile is one static body a
+    /// region and an edit rebuilds only the regions whose boxes changed.
+    static void set_collider_region(int studs);
+    static int get_collider_region();
+    /// LIVE CELLS (Docs/HandoffEditCells.md step 2): each sampled tile and
+    /// deep section keeps its cells WITH the edits written in (the writers
+    /// write them, copy-on-write, published at the end of each writer call),
+    /// and a sample is a copy of them: no edit-table lookup a plate. On by
+    /// default; off = every sample from the generated cells plus the edits.
+    static void set_live_cells(bool on);
+    static bool get_live_cells();
+    /// A kept tile (sy = INT_MIN) or section against the same built afresh
+    /// from the noise and the edit table: {kept, cells, differ}.
+    static Dictionary live_audit(int tx, int tz, int sy);
+    /// KEPT LIGHT (Docs/HandoffEditCells.md step 4): sky light by light cell
+    /// (stud x course), kept in 32 x 32 x 32 chunks; a bake reads it instead
+    /// of filling its own grid, and an edit updates it near the change
+    /// (light removed and re-added over the cells it can reach) and names
+    /// every tile whose light changed. Off = every bake fills its own grid.
+    static void set_kept_light(bool on);
+    static bool get_kept_light();
+    /// The kept light is kept round this tile (the eye's; within LIGHT_RING
+    /// tiles), as behind faces are: bakes there read it, bakes past it fill
+    /// their own grid as before. Never set: everywhere.
+    static void set_light_centre(Vector2i tile);
+    /// Every kept chunk against the same filled afresh: {chunks, cells, differ}.
+    static Dictionary light_audit();
+    /// find_brick from a known solid cell: the same brick, the same runs.
+    static Dictionary find_brick_cell(Vector3i cell);
+    /// Boxes [from, to) of `boxes` (six floats each: centre, size) added to
+    /// `body` in one call, shapes shared by size (main thread only).
+    static int add_boxes(RID body, const PackedFloat32Array &boxes, int from, int to);
+    /// The shared box shapes freed (the last terrain tile leaving).
+    static void free_box_shapes();
     /// Behind faces only round the eye: its tile (x, z) and plate (y).
     static void set_behind_centre(Vector3i tile_plate);
     /// Would a bake now give this tile (sy = INT_MIN) or section behind faces?
     static bool behind_wanted(int tx, int sy, int tz);
     static bool get_flat_mode();
     static void set_overlay_chance(double chance);
+    /// overlay_pick leaves out a brick whose drawn faces all turn away from
+    /// the eye (a cave wall seen from behind, a passage past the rock).
+    static void set_overlay_facing(bool on);
+    static bool get_overlay_facing();
     static double get_overlay_chance();
 
     static void clear_terrain_edits();

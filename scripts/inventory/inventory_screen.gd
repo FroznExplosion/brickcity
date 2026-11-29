@@ -11,7 +11,8 @@ extends MenuScreen
 ##     red cannot. Click one to pick it. The Creative tab (creative only)
 ##     shows every item instead; the Spawn tab (creative only) one spawn
 ##     item per creature (Docs/MineCreatures.md 12); the Farming tab the
-##     farming guide.
+##     farming guide; the Wiring tab the wiring guide (WiringGuide,
+##     Docs/MineWiring.md 29).
 ##   right
 ##     tabs: the recipe book on/off, this screen, close (X)
 ##     "Crafting" (the inventory), "Crafting Table", "Furnace" or another
@@ -57,17 +58,20 @@ const MAX_SLOT := 52.0
 const BOOK_COLS := 7
 ## The off-hand / quick slot column beside the hotbars, with its gap, in slots.
 const HAND_COL := 1.3
+## A tab's width, in slots (the tab rows over the panels).
+const TAB_W := 1.05
 const TAB_ICONS := {
 	"construction": [&"stone", &"sandstone", &"soil"],
 	"equipment": [&"pickaxe", &"mega_pickaxe", &"bucket"],
 	"items": [&"chest", &"workbench"],
 	"nature": [&"wheat", &"wheat_seeds", &"leaves"],
 	"farming": [&"hoe", &"wheat_seeds"],
+	"wiring": [&"lever", &"cable"],
 	"spawn": [&"spawn_pig", &"spawn_zombie"],
 }
 const TAB_NAMES := {
 	"construction": "Construction", "equipment": "Equipment", "items": "Items", "nature": "Nature",
-	"all": "All recipes (search)", "creative": "Creative: every item", "spawn": "Creative: spawn creatures", "farming": "Farming guide",
+	"all": "All recipes (search)", "creative": "Creative: every item", "spawn": "Creative: spawn creatures", "farming": "Farming guide", "wiring": "Wiring guide",
 	"editor": "Recipe editor (creative): make and change recipes",
 }
 
@@ -93,6 +97,7 @@ var _unit := 2.0
 var _font := 14
 ## Where the last mouse motion sent to the screen was (not the OS pointer).
 var _mouse_at := Vector2(-1, -1)
+var _pad_cursor: PadCursor
 
 var _row: HBoxContainer
 var _left_col: VBoxContainer
@@ -111,6 +116,7 @@ var _creative_grid: GridContainer
 var _spawn_scroll: ScrollContainer
 var _spawn_grid: GridContainer
 var _farm_scroll: ScrollContainer
+var _wire_scroll: ScrollContainer
 
 var _right_col: VBoxContainer
 var _right: McStyle.Box
@@ -124,6 +130,7 @@ var _chest_grid: GridContainer
 var _craft_box: VBoxContainer
 ## The recipe editor (Docs/Inventory.md 16.3), on the Editor tab (creative).
 var _editor: RecipeEditorPanel
+var _editor_scroll: ScrollContainer
 var _furnace_box: VBoxContainer
 var _fire: FireView
 var _farrow: ArrowView
@@ -192,6 +199,16 @@ func _build_content() -> void:
 	_cursor = CursorView.new()
 	_cursor.inv = inv
 	add_child(_cursor)
+	# A controller's pointer (Docs/Controller.md stage 2): the left stick, the
+	# d-pad from slot to slot, A / X / Y click; B, View and the bumpers here.
+	_pad_cursor = PadCursor.new()
+	_pad_cursor.name = "PadCursor"
+	_pad_cursor.targets = _pad_targets
+	_pad_cursor.start = func() -> Vector2:
+		var h := _slot_for(inv.main_addr())
+		return h.get_global_rect().get_center() if h != null else get_viewport_rect().get_center()
+	_pad_cursor.pad_button.connect(_on_pad_button)
+	add_child(_pad_cursor)
 	inv.changed.connect(_refresh)
 	show_page("recipes")
 
@@ -205,7 +222,7 @@ func _build_left() -> void:
 	_row.add_child(_left_col)
 	_left_tabs = HBoxContainer.new()
 	_left_col.add_child(_left_tabs)
-	for key in RecipeBook.CATEGORIES + ["creative", "spawn", "farming", "editor", "", "all"]:
+	for key in RecipeBook.CATEGORIES + ["creative", "spawn", "farming", "wiring", "editor", "", "all"]:
 		if key == "":
 			var gap := Control.new()
 			gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -271,6 +288,10 @@ func _build_left() -> void:
 	guide.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_farm_scroll = _scroll(guide)
 	v.add_child(_farm_scroll)
+	var wguide := WiringGuide.build(_show_slot)
+	wguide.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_wire_scroll = _scroll(wguide)
+	v.add_child(_wire_scroll)
 
 
 func _build_right() -> void:
@@ -326,7 +347,16 @@ func _build_right() -> void:
 	_editor.saved.connect(func(_n: String) -> void:
 		_book_names = []
 		_rebuild_left(true))
-	v.add_child(_editor)
+	# In a scroll the height of the crafting area: the editor is taller than
+	# that, and the screen keeps one size (_on_relayout).
+	_editor_scroll = ScrollContainer.new()
+	_editor_scroll.name = "EditorScroll"
+	_editor_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_editor_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_editor_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_editor.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_editor_scroll.add_child(_editor)
+	v.add_child(_editor_scroll)
 
 	# A furnace, Minecraft's: input over the flame over the fuel; the arrow; the output.
 	_furnace_box = VBoxContainer.new()
@@ -542,6 +572,8 @@ func show_page(p: String) -> void:
 			page = "spawn" if inv.creative else "recipes"
 		"farming":
 			page = "farming"
+		"wiring":
+			page = "wiring"
 		"editor":
 			page = "editor" if inv.creative else "recipes"
 		_:
@@ -555,7 +587,7 @@ func show_page(p: String) -> void:
 
 
 func _on_left_tab(key: String) -> void:
-	if key == "creative" or key == "spawn" or key == "farming" or key == "editor":
+	if key == "creative" or key == "spawn" or key == "farming" or key == "wiring" or key == "editor":
 		show_page(key)
 		return
 	book_tab = key
@@ -578,7 +610,8 @@ func _rebuild_left(force := false) -> void:
 	_creative_scroll.visible = page == "creative" or page == "editor"
 	_spawn_scroll.visible = page == "spawn"
 	_farm_scroll.visible = page == "farming"
-	_search_row.visible = page != "farming"
+	_wire_scroll.visible = page == "wiring"
+	_search_row.visible = page != "farming" and page != "wiring"
 	_toggle.visible = page == "recipes"
 	match page:
 		"creative", "editor":
@@ -597,6 +630,9 @@ func _rebuild_left(force := false) -> void:
 			return
 		"farming":
 			_book_title.text = "Farming guide"
+			return
+		"wiring":
+			_book_title.text = "Wiring guide"
 			return
 	if _furnace_mode():
 		_book_title.text = "Smeltable" if craftable_only else "Smelting recipes"
@@ -878,6 +914,7 @@ func _refresh() -> void:
 	_chest_box.visible = chest
 	_furnace_box.visible = furnace
 	_editor.visible = editing
+	_editor_scroll.visible = editing
 	_craft_box.visible = not chest and not furnace and not editing
 	_left_col.visible = book_open and not chest
 	_book_btn.visible = not chest
@@ -1099,6 +1136,55 @@ func _creative_press(s: InvSlot, button: int, shift: bool) -> void:
 		inv.changed.emit()
 
 
+## What the pad's d-pad jumps between: every slot and recipe cell shown,
+## the tabs, the buttons.
+func _pad_targets() -> Array:
+	var out: Array = []
+	for n in find_children("*", "Control", true, false):
+		var c := n as Control
+		if c == _pad_cursor or c == _cursor or not c.is_visible_in_tree():
+			continue
+		if c is InvSlot or c is BaseButton or c is McStyle.Tab:
+			out.append(c)
+	return out
+
+
+## The slot showing address `a`, or null.
+func _slot_for(a: Dictionary) -> InvSlot:
+	for s in _slots:
+		if not s.addr.is_empty() and s.addr.area == a.area and int(s.addr.index) == int(a.index):
+			return s
+	return null
+
+
+## The pad's own buttons: B back (the held stack home first, Minecraft's),
+## View or Menu close, LB / RB the book's tabs.
+func _on_pad_button(b: int) -> void:
+	match b:
+		JOY_BUTTON_B:
+			if inv.cursor != null:
+				inv.return_cursor()
+			else:
+				close_screen()
+		JOY_BUTTON_BACK, JOY_BUTTON_START:
+			close_screen()
+		JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER:
+			_step_tab(-1 if b == JOY_BUTTON_LEFT_SHOULDER else 1)
+
+
+## The book's tab before / after the one shown (the visible ones, in order).
+func _step_tab(step: int) -> void:
+	var keys: Array = []
+	for k in _tabs:
+		if (_tabs[k] as Control).visible:
+			keys.append(k)
+	if keys.is_empty():
+		return
+	var now: String = page if page != "recipes" else book_tab
+	var i := keys.find(now)
+	_on_left_tab(keys[posmod((i if i >= 0 else 0) + step, keys.size())])
+
+
 func _slot_at(pos: Vector2) -> InvSlot:
 	for s in _slots:
 		if s.is_visible_in_tree() and s.get_global_rect().has_point(pos):
@@ -1204,27 +1290,29 @@ func _on_back() -> bool:
 func _on_relayout(vp_size: Vector2) -> void:
 	if _right == null or inv == null:
 		return
-	var furnace := _furnace_mode()
-	var chest := not inv.chest_key.is_empty() and not furnace
-	var book := book_open and not chest
+	# ONE size for the screen, Minecraft's way (the user, 2026-11-27): the
+	# slots and both panels come from the window alone -- its size after the
+	# Interface Scale setting (MenuSettings sets the window's content scale)
+	# -- measured against the biggest layout there is: the book shown with
+	# every tab, a 4x4 crafting grid, a full 27-slot backpack. What a page
+	# shows never changes it (a tab, a station, the book on or off, a chest,
+	# a smaller backpack); the contents sit in the room the panels have, and
+	# the recipe editor, taller than that, shrinks its own cells to fit.
+	# inventory_layout_probe checks it.
 	var pad_f := 0.36
-	# Widths in slots: the right panel 9 + padding; the book 7 + its scroll bar.
-	var w_slots := 9.0 + pad_f * 2.0 + 0.2 + 2.0 * HAND_COL
-	if book:
-		w_slots += BOOK_COLS + 0.5 + pad_f * 2.0 + 0.3
-	# Heights in slots: tabs, padding, the top section, titles and notes,
-	# the storage rows, the gap, two hotbars.
-	var store_rows := ceilf(maxf(_storage_n, 0) / 9.0) if _storage_n > 0 else 0.8
-	var top := float(_grid_n())
-	if page == "editor":
-		top = RecipeBook.MAX_GRID + 3.5
+	var tabs := 0
+	for t in _left_tabs.get_children():
+		if t is McStyle.Tab:
+			tabs += 1
+	var right_w := 9.0 + pad_f * 2.0 + 0.2 + 2.0 * HAND_COL
+	var left_w := maxf(BOOK_COLS + 0.5 + pad_f * 2.0 + 0.3, tabs * (TAB_W + 0.08))
+	var w_slots := right_w + left_w
+	# Heights in slots: tabs, padding, the top section (the biggest grid),
+	# titles and notes, the storage rows (a full backpack), the gap, two
+	# hotbars, and a little room.
+	var top := float(RecipeBook.MAX_GRID)
 	var text_rows := 4.0
-	if chest:
-		top = ceilf(inv.area_size(&"chest") / 9.0)
-		text_rows = 2.0
-	elif furnace:
-		top = 3.0
-		text_rows = 2.0
+	var store_rows := ceilf(float(Inventory.MAIN_SIZE) / 9.0)
 	var h_slots := 0.95 + pad_f * 2.0 + top + text_rows * 0.62 + store_rows + 0.3 + 2.1 + 0.25
 	var avail_h := vp_size.y - 2.0 * MenuFit.page_padding(vp_size) - 8.0
 	var by_w := (available_width(vp_size) - 4.0) / w_slots
@@ -1241,7 +1329,7 @@ func _on_relayout(vp_size: Vector2) -> void:
 		(b as McStyle.Box).set_pad(pad)
 		(b as Control).queue_redraw()
 	_row.add_theme_constant_override("separation", int(roundf(_slot_px * 0.3)))
-	var tab := Vector2(roundf(_slot_px * 1.05), roundf(_slot_px * 0.95))
+	var tab := Vector2(roundf(_slot_px * TAB_W), roundf(_slot_px * 0.95))
 	for t in _tabs.values() + [_book_btn, _here_tab, _close]:
 		(t as McStyle.Tab).custom_minimum_size = tab
 		(t as McStyle.Tab).unit = _unit
@@ -1256,7 +1344,7 @@ func _on_relayout(vp_size: Vector2) -> void:
 		bar_w = maxf(vb.get_combined_minimum_size().x, 10.0)
 	var book_w := BOOK_COLS * _slot_px + bar_w + 2.0
 	# At least three rows; it stretches to the inventory panel's height.
-	for sc in [_book_scroll, _creative_scroll, _spawn_scroll, _farm_scroll]:
+	for sc in [_book_scroll, _creative_scroll, _spawn_scroll, _farm_scroll, _wire_scroll]:
 		(sc as ScrollContainer).custom_minimum_size = Vector2(book_w, _slot_px * 3.0)
 	_mid.custom_minimum_size = Vector2(roundf(_slot_px * (1.9 if station == &"furnace" else 1.4)), _slot_px)
 	_result.custom_minimum_size = Vector2(roundf(_slot_px * 1.35), roundf(_slot_px * 1.35))
@@ -1265,7 +1353,13 @@ func _on_relayout(vp_size: Vector2) -> void:
 	_farrow.custom_minimum_size = Vector2(roundf(_slot_px * 1.6), _slot_px)
 	(_right.find_child("Balance", true, false) as Control).custom_minimum_size.x = _slot_px
 	_hotbar_gap.custom_minimum_size.y = roundf(_slot_px * 0.2)
-	_editor.resize_slots(_slot_px, _unit)
+	# The recipe editor (its grid, the result, the palette's buttons) is
+	# taller than the crafting area it stands in: its cells shrink to fit.
+	var ed_k := (top + text_rows * 0.62) / (RecipeBook.MAX_GRID + 3.5 + text_rows * 0.62)
+	_editor.resize_slots(floorf(_slot_px * ed_k), _unit)
+	# Its room: what the fixed panel has left over the inventory (it fills
+	# that and scrolls; at least two rows).
+	_editor_scroll.custom_minimum_size = Vector2(9.0 * _slot_px, roundf(2.0 * _slot_px))
 	for g in _hand_gaps:
 		g.custom_minimum_size.x = roundf(_slot_px * (HAND_COL - 1.0))
 	for g in _hand_pads:
@@ -1275,6 +1369,15 @@ func _on_relayout(vp_size: Vector2) -> void:
 	_set_slot_size()
 	if _cursor != null:
 		_cursor.size = Vector2(_slot_px, _slot_px)
+	if _pad_cursor != null:
+		_pad_cursor.slot_px = _slot_px
+	# The panels' columns at their fixed size (the tabs over them included);
+	# the contents never push them bigger on a normal page.
+	var col_h := roundf((h_slots - 0.25) * _slot_px)
+	_right_col.custom_minimum_size = Vector2(roundf(right_w * _slot_px), col_h)
+	_left_col.custom_minimum_size = Vector2(roundf(left_w * _slot_px), col_h)
+	_right.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_left.size_flags_vertical = Control.SIZE_EXPAND_FILL
 
 
 func _set_slot_size() -> void:
@@ -1288,8 +1391,10 @@ func _set_slot_size() -> void:
 		for c in _book_grid.get_children() + _ingredients.get_children():
 			(c as InvSlot).custom_minimum_size = sz
 			(c as InvSlot).unit = _unit
-	if _farm_scroll != null:
-		for c in _farm_scroll.find_children("*", "InvSlot", true, false):
+	for gs in [_farm_scroll, _wire_scroll]:
+		if gs == null:
+			continue
+		for c in (gs as ScrollContainer).find_children("*", "InvSlot", true, false):
 			(c as InvSlot).custom_minimum_size = sz
 			(c as InvSlot).unit = _unit
 

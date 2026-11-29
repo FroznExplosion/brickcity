@@ -213,7 +213,9 @@ func handle_input(event: InputEvent) -> void:
 				return
 	# The mech's one button (AI.md 2.1): on foot, F -- a tap toggles FOLLOW and
 	# HOLD, held while aiming sends it to attack where the crosshair is.
-	if event is InputEventKey and not event.echo and event.is_action(&"mech_order") \
+	# Any binding of it, a pad button too (Docs/Controller.md 7).
+	if not event.is_echo() and (event is InputEventKey or event is InputEventJoypadButton) \
+			and event.is_action(&"mech_order") \
 			and host._mech_cmd != null and host._player.is_possessing():
 		if event.pressed:
 			host._mech_cmd.press(host.ai_services.now())

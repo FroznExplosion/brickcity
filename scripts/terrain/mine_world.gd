@@ -41,6 +41,18 @@ const REANCHOR_TILES := 16
 const DRY_AMBIENT := 0.6
 
 var settings: Dictionary = {}
+## THE PLAIN TERRAIN (the user, 2026-11-28: "the terrain test got too bloated
+## before specific systems actually worked"): the ground alone, to dial in
+## the base terrain and its destruction. Set by scenes/terrain_plain.tscn
+## (TerrainScene.plain) or -- --plain, before _ready. KEPT: the ground (near
+## tiles, brick overlay, behind faces, deep tier, far tier), the cells' sky
+## light, breaking (guns, pickaxes, blocks), the collapse and its pieces,
+## the HUD. OFF: trees, grass and pebbles, water and the sea, creatures,
+## farming, wiring, chests, dropped items, stamped buildings and towns,
+## survival, day and night (the sun held at noon) and the sun's shadows.
+## Its saves are its own (user://dev/mine_plain/), never the player's world.
+## Every --gate runs here too: terrain_plain.tscn -- --gate=multibreak.
+var plain := false
 var spawn_xz := Vector2.ZERO
 
 var _mat: ShaderMaterial = null
@@ -50,6 +62,8 @@ var _far: TerrainCoarse = null
 var _far_next: TerrainCoarse = null
 var _trees: TerrainTrees = null
 const TREE_NEAR_M := 25.0
+## The band the tree cards dither in over, before their reach (LOD 1's edge).
+const TREE_FADE_M := 30.0
 ## The underground under the surface tiles (Docs/MineWorld.md 16).
 var _deep: TerrainDeep = null
 var _rig: LightRig = null
@@ -84,6 +98,13 @@ var water: Node3D = null
 ## (Docs/WhereWorkRuns.md); the main thread only clears the cells it found.
 var _break_jobs: Array = []
 const MAX_BREAK_JOBS := 12
+## A shot's (and the pickaxe's) brick found on the main thread, in its own
+## frame, from the live cells (Docs/HandoffEditCells.md step 3); `-- --find-
+## on-worker` = the old worker job (A/B).
+var find_on_main := not ("--find-on-worker" in OS.get_cmdline_user_args())
+## Shots that found their brick on the main thread, and their worst ms.
+var main_finds := 0
+var main_find_worst_ms := 0.0
 ## --gate=breaklag: each shot's time and when its brick was found and cleared.
 var break_log: Array = []
 var _menu_cam_captured := false
@@ -198,6 +219,9 @@ var _tree_variants: Array = []
 
 
 func _ready() -> void:
+	# LB is the hotbar and B fly here: the grapple's and melee's pad buttons
+	# are muted (their keys still work; Docs/Controller.md 7).
+	InputDefaults.pad_muted = [&"grapple", &"melee"] as Array[StringName]
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--gate"):
 			_gate = true
@@ -238,10 +262,18 @@ func _ready() -> void:
 	# Light in the cells (Docs/MineWorld.md 18): the bake spreads the sky's
 	# light into caves and the ground's shader draws it per pixel.
 	BrickTerrain.set_sky_light(_sky_light_on)
+	# One static body a 16 x 16-stud collider region, not one a tile: an edit
+	# rebuilds only the regions whose boxes changed (Docs/HandoffEditCells.md
+	# step 1). `-- --collider-region=N`: 8, 16, or 32 (one body a tile, A/B).
+	var coll_r := 16
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--collider-region="):
+			coll_r = int(arg.get_slice("=", 1))
+	BrickTerrain.set_collider_region(coll_r)
 
 	_rig = LightRig.new()
 	_rig.build_day(self, Vector3(-40, -30, 0), LightRig.SUN_ENERGY, DRY_AMBIENT)
-	_rig.sun.directional_shadow_max_distance = 120.0
+	_rig.sun.directional_shadow_max_distance = SUN_SHADOW_M
 	# Two cascades, the first 12 m (a tenth): fine shadows round the player,
 	# the rest soft. Four cost 1.1-1.4 ms more of GPU for cascades nobody
 	# could tell apart (--gate=gpu, 2026-11-20, Docs/MineWorld.md 17).
@@ -318,9 +350,15 @@ func _ready() -> void:
 			for p in Presets.list():
 				if str(p.name).to_lower() == arg.split("=")[1].to_lower():
 					start = Presets.load_settings(p.path)
+	if plain:
+		start["towns"] = false
+		_plain_setup()
 	# How the world is drawn (Docs/MineWorld.md 22): the player's, or the
 	# defaults for a gate; the old world settings seed it the first time.
 	WorldView.load_for(_gate, start)
+	# -- --ground-off: Distant Ground Off for this run (in memory, never saved).
+	if "--ground-off" in OS.get_cmdline_user_args():
+		WorldView.values["far_detail"] = 3
 	generate(start)
 	if _gate:
 		if _water_gate:
@@ -369,6 +407,10 @@ func _ready() -> void:
 			_run_breaklag_gate()
 		elif "--gate=mega" in OS.get_cmdline_user_args():
 			_run_mega_gate()
+		elif "--gate=multibreak" in OS.get_cmdline_user_args():
+			_run_multibreak_gate()
+		elif "--gate=cpu" in OS.get_cmdline_user_args():
+			_run_cpu_gate()
 		elif "--gate=shift" in OS.get_cmdline_user_args():
 			_run_shift_gate()
 		elif "--gate=deep" in OS.get_cmdline_user_args():
@@ -398,7 +440,13 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	InputDefaults.pad_muted = [] as Array[StringName]
 	save_edits(true)
+	for old in _far_dying:
+		if is_instance_valid(old):
+			old.free()
+	_far_dying.clear()
+	TerrainCoarse._graveyard.clear()
 	# Every other scene expects the classic field.
 	_teardown()
 	BrickTerrain.set_generator(0)
@@ -408,6 +456,7 @@ func _exit_tree() -> void:
 	BrickTerrain.set_bond_top(false)
 	BrickTerrain.set_sky_light(false)
 	BrickTerrain.set_behind_faces(false)
+	BrickTerrain.set_collider_region(0)
 
 
 # ---------------------------------------------------------------------------
@@ -440,10 +489,14 @@ func generate(s: Dictionary) -> void:
 	# The ground's brick fill (Docs/TerrainRegions.md 11). Stage B: held, not
 	# drawn yet; region_fit_probe reads the same settings.
 	var fill: Dictionary = settings.get("bricks", Presets.DEFAULT_BRICKS)
-	TerrainFit.configure(fill)
-	# The game's ground bricks from the fit (Docs/TerrainRegions.md 12): the
-	# preset's "fitted", or --fitted for a gate. Off: the old pattern.
+	# The fill's calibration kept with the world (Docs/TerrainRegions.md 13.2):
+	# ~1.5 s the first time a world is made, none after.
+	var kept := _load_brick_calibration(fill)
+	TerrainFit.configure(fill if kept.is_empty() else fill.merged({"calibrated": kept}, true))
+	# The game's ground bricks from the pattern library (Docs/TerrainRegions.md
+	# 13): the preset's "fitted", or --fitted for a gate. Off: the old pattern.
 	TerrainFit.set_enabled(bool(fill.get("fitted", false)) or "--fitted" in OS.get_cmdline_user_args())
+	_save_brick_calibration(fill)
 	# Before anything bakes: the tiles are made from the field WITH them.
 	var loaded := _load_edits()
 	_load_pieces()
@@ -485,7 +538,9 @@ func generate(s: Dictionary) -> void:
 	var near := int(WorldView.get_value("detail_tiles"))
 	# Real bevels near the camera (Chamfered brick edges): the brick overlay.
 	_overlay_on = bool(WorldView.get_value("chamfer"))
-	TerrainCoarse.detail = int(WorldView.get_value("far_detail"))
+	# -- --no-overlay-facing: the overlay keeps bricks turned away (A/B).
+	BrickTerrain.set_overlay_facing(not "--no-overlay-facing" in OS.get_cmdline_user_args())
+	TerrainCoarse.detail = mini(int(WorldView.get_value("far_detail")), 2)
 	_apply_cave_light()
 	# The solid behind the overlay's bricks, baked inside the ground, so a
 	# shot brick's hole shows real bricks the frame it is hit
@@ -508,6 +563,13 @@ func generate(s: Dictionary) -> void:
 	# the "fuzzy, blurry bricks" (Docs/MineWorld.md 11). Trees, the player and
 	# debris still cast onto it; underground the sun fades instead (_day_night).
 	_streamer.shadow_radius = -1
+	# Grass and pebbles only on tiles whose centre can come within their
+	# draw range (TerrainTile.SCATTER_RANGE + RANGE_FADE): the outer ring of
+	# the near square made scatter nobody could see.
+	var tile_m := float(BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
+	_streamer.scatter_radius = -2 if plain else floori((TerrainTile.SCATTER_RANGE + TerrainTile.RANGE_FADE) / tile_m)
+	print("[mine] scatter on tiles within %d of the camera's (%.1f m tiles, drawn to %.0f m)" % [
+			_streamer.scatter_radius, tile_m, TerrainTile.SCATTER_RANGE + TerrainTile.RANGE_FADE])
 	# Its overlay is this world's own (`bricks`: deep sections too, shots).
 	_streamer.auto_overlay = false
 	add_child(_streamer)
@@ -532,6 +594,8 @@ func generate(s: Dictionary) -> void:
 	_far = _new_far(_tile_of(feet))
 	_far.build(_far_tiles(), _mat, Rect2i(), _streamer.align)
 	_far.cover(_streamer)
+	_far.visible = not ground_off()
+	_apply_shadow_reach()
 
 	_place_player(feet)
 	_trees = TerrainTrees.new()
@@ -544,7 +608,20 @@ func generate(s: Dictionary) -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--tree-near="):
 			_trees.near_m = float(arg.split("=")[1])
-	_trees.stream(int(settings.seed), _tree_chance_at, _tree_variant_at, 420.0)
+	# Trees only over the ground's LOD 0-1 (the detail and the far tier's
+	# first ring, TerrainCoarse.FIRST tiles, ~180 m), dithered in over the
+	# last TREE_FADE_M like the scatter, and streamed only that far (the
+	# user, 2026-11-28; was cards to 3 km, streamed to 420 m).
+	# -- --tree-reach=M for another reach.
+	var tree_reach := float(TerrainCoarse.FIRST * BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--tree-reach="):
+			tree_reach = float(arg.split("=")[1])
+	_trees.cull_m = tree_reach
+	_trees.cull_fade_m = TREE_FADE_M
+	# A cell is kept by its middle: half its diagonal past the reach.
+	_trees.stream(int(settings.seed), _tree_chance_at, _tree_variant_at,
+			tree_reach + float(TerrainTrees.STREAM_CELL) * BrickWorld.get_stud_metres() * 0.71)
 	_trees.solid_m = 64.0   # trunks the player and rounds meet
 	# The trees this world's player cut down stay down (Docs/Inventory.md 13).
 	_trees.set_felled(_felled_load)
@@ -633,7 +710,42 @@ func _new_far(tile: Vector2i) -> TerrainCoarse:
 
 
 func _far_tiles() -> int:
+	# Distant Ground Off: the tier is kept (hidden, the least reach) so
+	# switching it back on is the usual re-lay, nothing new.
+	if ground_off():
+		return int(WorldView.RANGES.far_tiles[0])
 	return int(WorldView.get_value("far_tiles"))
+
+
+## DISTANT GROUND OFF (World view, Distant ground detail "Off"; for weaker
+## PCs): no far tier drawn, the camera's far plane at the full-detail ground's
+## edge (so the tree cards and sea past it go too), and a fog the sky's
+## colour closing the view there (`_cave_fog`).
+static func ground_off() -> bool:
+	return int(WorldView.get_value("far_detail")) >= 3
+
+
+## Where the full-detail ground surely reaches from the eye: its square's
+## near radius in tiles (the eye anywhere in the middle tile).
+func _detail_reach_m() -> float:
+	return float(WorldView.get_value("detail_tiles")) * float(BrickTerrain.get_tile_studs()) \
+			* BrickWorld.get_stud_metres()
+
+
+## How far the sun's shadow map reaches: SUN_SHADOW_M, or with Distant
+## Ground Off no further than the fog lets anything be seen.
+const SUN_SHADOW_M := 120.0
+
+
+func _apply_shadow_reach() -> void:
+	if _rig != null and _rig.sun != null:
+		_rig.sun.directional_shadow_max_distance = minf(SUN_SHADOW_M, _detail_reach_m() * 1.1) 				if ground_off() else SUN_SHADOW_M
+
+
+func _camera_far() -> float:
+	if ground_off():
+		return _detail_reach_m() * 1.15 + 4.0
+	return _far_tiles() * BrickTerrain.get_tile_studs() * BrickWorld.get_stud_metres() + 300.0
 
 
 func _tile_of(p: Vector3) -> Vector2i:
@@ -683,7 +795,23 @@ func _cache_tree_rules() -> void:
 		_tree_variants.append(Presets.BIOME_VARIANTS.get(n, []))
 
 
+## The plain terrain (`plain`): everything but the ground paused or hidden,
+## the sun held at noon without shadows. The nodes stay (the edit path and
+## the builder call them), they only do nothing.
+func _plain_setup() -> void:
+	print("[mine] PLAIN TERRAIN: ground, breaking and collapse only (scenes/terrain_plain.tscn)")
+	for n in [farming, mobs, wiring, chests, drops, buildings_far, survival_rules, water]:
+		if n != null:
+			(n as Node).process_mode = Node.PROCESS_MODE_DISABLED
+			if n is Node3D:
+				(n as Node3D).visible = false
+	_rig.sun.shadow_enabled = false
+	_time = 0.42
+
+
 func _tree_chance_at(x: int, z: int) -> float:
+	if plain:
+		return 0.0
 	# Not in a lake (Docs/MineWater.md 14.8).
 	if BrickFluid.lake_top(x, z) != -2147483648:
 		return 0.0
@@ -703,7 +831,7 @@ func _tree_variant_at(x: int, z: int, roll: float) -> int:
 # The player (FpsRig: planet.tscn's own)
 
 func _place_player(feet: Vector3) -> void:
-	var far := _far_tiles() * BrickTerrain.get_tile_studs() * BrickWorld.get_stud_metres() + 300.0
+	var far := _camera_far()
 	if pawn == null:
 		walker = PlanetWalker.new()
 		walker.name = "Walker"
@@ -740,9 +868,7 @@ func _place_player(feet: Vector3) -> void:
 			_inv_dirty = true
 		hands.set_inventory(builder.inv)
 		if kit.hud != null:
-			kit.hud.hint_lines = PackedStringArray([
-				"WASD move · SHIFT sprint · SPACE jump · F fly · LMB fire / break · RMB aim / place · R reload",
-				"1-9 / wheel: the hand (a gun, a block, a tool) · X other hotbar · C off-hand up/down (RMB uses it) · B quick slot · Z block size · E items · M world"])
+			refresh_hints()
 		FpsRig.face(cam, pawn, Vector3.FORWARD)
 	walker.camera.far = far
 	cam.far = far
@@ -938,6 +1064,21 @@ func _mine(point: Vector3, dir: Vector3, _info) -> void:
 		# back, the same frame).
 		_break_from_box(hole, bricks.hole_box(hole))
 		return
+	if find_on_main:
+		# The brick found now, from the live cells (step 3): a walk through the
+		# cells from just before the physics hit, so a collider a frame old
+		# (a brick already cleared, its box not rebuilt yet) does not make the
+		# shot miss -- the walk goes on to the cell really there.
+		var f0 := Time.get_ticks_usec()
+		var ldir := (global_transform.basis.inverse() * dir).normalized()
+		var hit: Dictionary = BrickTerrain.ray_cell(at - ldir * 0.3, ldir, 3.0)
+		var found: Dictionary = BrickTerrain.find_brick_cell(hit.cell) if hit.has("cell") \
+				else BrickTerrain.find_brick(at, n)
+		var f1 := Time.get_ticks_usec()
+		main_finds += 1
+		main_find_worst_ms = maxf(main_find_worst_ms, (f1 - f0) / 1000.0)
+		_land_break_job([-1, [found, f0, f1], at - dir * 0.6, f0, hole])
+		return
 	# High priority: at low, the shot waited behind every streaming bake
 	# (all high) before it knew what it hit (Docs/MineWorld.md 21).
 	var task := WorkerThreadPool.add_task(
@@ -959,42 +1100,56 @@ func _land_breaks() -> void:
 			continue
 		WorkerThreadPool.wait_for_task_completion(job[0])
 		_break_jobs.remove_at(i)
-		var found: Dictionary = job[1][0]
-		var hole: int = job[4]
-		var runs: PackedInt32Array = found.get("runs", PackedInt32Array())
-		if runs.is_empty():
-			if hole >= 0:
-				bricks.drop_hole(hole)
-			continue
-		var res: Dictionary = BrickTerrain.clear_runs(runs)
-		if int(res.get("removed", 0)) == 0:
-			if hole >= 0:
-				bricks.drop_hole(hole)
-			continue
-		var logged := {}
-		if _streamer != null and _streamer.log_latency:
-			logged = {"shot": job[3], "found": Time.get_ticks_usec()}
-			var h: Array = job[1]
-			if h.size() >= 3:
-				logged["find_start"] = h[1]
-				logged["find_end"] = h[2]
-			break_log.append(logged)
-		# What a shot destroys is gone (the user, 2026-11-20): no brick thrown.
-		# What it leaves hanging falls -- the collapse, from terrain_edited.
-		terrain_edited(res)
+		_land_break_job(job)
+
+
+## One shot's find landed (a worker's, or found on the main thread with task
+## -1, Docs/HandoffEditCells.md step 3): its cells cleared and hidden, the
+## world told.
+func _land_break_job(job: Array) -> void:
+	var found: Dictionary = job[1][0]
+	var hole: int = job[4]
+	var runs: PackedInt32Array = found.get("runs", PackedInt32Array())
+	if runs.is_empty():
 		if hole >= 0:
-			_hole_wait(hole, res)
-			if not logged.is_empty():
-				logged["hidden"] = int(job[3])
+			bricks.drop_hole(hole)
+		return
+	var res: Dictionary = BrickTerrain.clear_runs(runs)
+	if int(res.get("removed", 0)) == 0:
+		if hole >= 0:
+			bricks.drop_hole(hole)
+		return
+	# Several bricks (a blast): every cleared cell goes now, as one shot's
+	# brick does (TerrainBricks.hide_cells).
+	var many: Array[int] = []
+	if hole < 0 and bricks != null and _overlay_on:
+		many = bricks.hide_cells(runs)
+	var logged := {}
+	if _streamer != null and _streamer.log_latency:
+		logged = {"shot": job[3], "found": Time.get_ticks_usec()}
+		var h: Array = job[1]
+		if h.size() >= 3:
+			logged["find_start"] = h[1]
+			logged["find_end"] = h[2]
+		break_log.append(logged)
+	# What a shot destroys is gone (the user, 2026-11-20): no brick thrown.
+	# What it leaves hanging falls -- the collapse, from terrain_edited.
+	terrain_edited(res)
+	for id in many:
+		_hole_wait(id, res)
+	if hole >= 0:
+		_hole_wait(hole, res)
 		if not logged.is_empty():
-			# The generation each tile must be drawn at for the hole to show.
-			var want := {}
-			var tl: PackedInt32Array = res["tiles"]
-			for k in range(0, tl.size(), 2):
-				var c := Vector2i(tl[k], tl[k + 1])
-				if _streamer.has_tile(c):
-					want[c] = int(_streamer._gen.get(c, 0))
-			logged["want"] = want
+			logged["hidden"] = int(job[3])
+	if not logged.is_empty():
+		# The generation each tile must be drawn at for the hole to show.
+		var want := {}
+		var tl: PackedInt32Array = res["tiles"]
+		for k in range(0, tl.size(), 2):
+			var c := Vector2i(tl[k], tl[k + 1])
+			if _streamer.has_tile(c):
+				want[c] = int(_streamer._gen.get(c, 0))
+		logged["want"] = want
 
 
 ## A shot brick of the overlay, cleared at once: its box as clear_runs' runs
@@ -1033,6 +1188,15 @@ func _break_from_box(hole: int, box: AABB) -> void:
 
 ## A hidden brick's hole stays till the tiles and sections the edit rebuilt
 ## are drawn at the generations it set (TerrainBricks.hole_wait).
+## A break that cleared `runs` itself (a pickaxe, a block by hand): its cells
+## hidden at once and kept so till the rebuilt tiles are drawn.
+func hide_cleared(runs: PackedInt32Array, res: Dictionary) -> void:
+	if bricks == null or not _overlay_on:
+		return
+	for id in bricks.hide_cells(runs):
+		_hole_wait(id, res)
+
+
 func _hole_wait(hole: int, res: Dictionary) -> void:
 	var want := {}
 	var tl: PackedInt32Array = res["tiles"]
@@ -1060,14 +1224,30 @@ func _wait_breaks() -> void:
 
 ## The field changed (a shot, a block broken or placed): rebake the tiles it
 ## names behind the old ones, and the far blocks over them.
+## --gate=multibreak: each edit's time and its parts' ms (only while on).
+var edit_log_on := false
+var edit_log: Array = []
+
+
 func terrain_edited(res: Dictionary) -> void:
+	var t0 := Time.get_ticks_usec()
+	var parts := {}
+	var tick := func(k: String) -> void:
+		if edit_log_on:
+			var now := Time.get_ticks_usec()
+			parts[k] = (now - t0) / 1000.0 - float(parts.get("_sum", 0.0))
+			parts["_sum"] = (now - t0) / 1000.0
 	if farming != null:
 		farming.terrain_changed()     # fields: a wall built or broken
+	tick.call("farming")
 	if mobs != null:
 		mobs.terrain_edited(res)      # the creatures' nav forgets that box
+	tick.call("mobs")
 	water.terrain_changed(res)
+	tick.call("water")
 	# A stamped building undermined on one side tips (Docs/TerrainBuildings.md 4b).
 	MineBuildings.after_edit(self, res)
+	tick.call("buildings")
 	if chests != null:
 		chests.check()
 	if wiring != null:
@@ -1077,13 +1257,30 @@ func terrain_edited(res: Dictionary) -> void:
 			wiring.check()
 	if drops != null:
 		drops.wake()
+	tick.call("chests_wiring_drops")
 	if sky_lit != null and res.has("box_lo"):
 		sky_lit.dirty_box(res.box_lo, res.box_hi)
+	# Where the edit changed the light (the kept light's update, Docs/
+	# HandoffEditCells.md step 4): things there take it again.
+	if sky_lit != null and res.has("light_lo"):
+		sky_lit.dirty_box(res.light_lo, res.light_hi)
+	tick.call("sky_lit")
 	if _deep != null and res.has("box_lo"):
 		_deep.refresh_box(res.box_lo, res.box_hi)
+	# ...and the deep sections whose cells' light it changed.
+	if _deep != null and res.has("light_lo"):
+		_deep.refresh_box(res.light_lo, res.light_hi)
+	tick.call("deep")
 	if collapse != null and not bool(res.get("anchored", false)):
 		collapse.queue(res)
+	tick.call("collapse")
 	var tiles: PackedInt32Array = res["tiles"]
+	if edit_log_on:
+		var st := get_stack()
+		var who := ""
+		for fr in range(1, mini(4, st.size())):
+			who += "%s:%d<" % [str(st[fr].source).get_file().get_basename(), int(st[fr].line)]
+		edit_log.append({"t": t0, "res": res, "parts": parts, "who": who})
 	if tiles.is_empty():
 		return
 	var lo := Vector2i(1 << 30, 1 << 30)
@@ -1096,6 +1293,22 @@ func terrain_edited(res: Dictionary) -> void:
 	_pending_tiles = rect if not _pending_tiles.has_area() else _pending_tiles.merge(rect)
 	if not _coalesce or _refresh_in <= 0.0:
 		_flush_edits()
+	if edit_log_on:
+		var e: Dictionary = edit_log[-1]
+		e.parts["flush"] = (Time.get_ticks_usec() - t0) / 1000.0 - float(e.parts.get("_sum", 0.0))
+		e.parts.erase("_sum")
+		var want := {}
+		for i in range(0, tiles.size(), 2):
+			var c := Vector2i(tiles[i], tiles[i + 1])
+			if _streamer.has_tile(c):
+				want[c] = int(_streamer._gen.get(c, 0))
+		e["want"] = want
+		var deep := {}
+		if _deep != null and res.has("box_lo"):
+			for k in _deep._box_keys(res.box_lo, res.box_hi):
+				if _deep._secs.has(k) and _deep._secs[k] != null:
+					deep[k] = int(_deep._gen.get(k, 0))
+		e["deep"] = deep
 
 
 ## No tile over `rect` (tiles) waits to be rebuilt: what fell from it is drawn
@@ -1393,23 +1606,58 @@ func _process(delta: float) -> void:
 ## An endless world: when the player is REANCHOR_TILES from where the far
 ## rings were laid out, bake a new set round them on the workers, swap it in
 ## when it is done, and drop the old.
+## A gate's notes on the far tier's re-anchors (printed by the gate, not here:
+## a console print is milliseconds on Windows).
+var far_hitch_log: Array[String] = []
+
+
+## Old far tiers, out of the tree, freed FAR_FREE_PER_FRAME nodes a frame.
+var _far_dying: Array[Node] = []
+const FAR_FREE_PER_FRAME := 12
+
+
+func _free_old_far() -> void:
+	TerrainCoarse.free_some()
+	var n := FAR_FREE_PER_FRAME
+	while n > 0 and not _far_dying.is_empty():
+		var old: Node = _far_dying[0]
+		if not is_instance_valid(old):
+			_far_dying.pop_front()
+			continue
+		if old.get_child_count() == 0:
+			old.free()
+			_far_dying.pop_front()
+			continue
+		old.get_child(old.get_child_count() - 1).free()
+		n -= 1
+
+
 func _follow_far(eye: Vector3) -> void:
+	_free_old_far()
 	var t := _tile_of(eye)
 	if _far_next == null:
 		var d := t - _far.anchor
 		# Re-laid as well when Distant Ground Detail changed (TerrainCoarse.detail).
 		if maxi(absi(d.x), absi(d.y)) >= REANCHOR_TILES or _far.built_detail != TerrainCoarse.detail \
 				or _far._reach_tiles != _far_tiles():
+			var bb := Time.get_ticks_usec()
 			_far_next = _new_far(t)
+			var bn := Time.get_ticks_usec()
 			_far_next.hold = fast_hold
 			_far_next.visible = false
 			if not _far_next.build_begin(_far_tiles(), _mat, Rect2i(), _streamer.align):
 				_far_next.queue_free()
 				_far_next = null
+			if _gate and (Time.get_ticks_usec() - bb) > 4000:
+				far_hitch_log.append("[far-hitch] begin %.1f ms (new tier %.1f, build_begin %.1f)" % [
+						(Time.get_ticks_usec() - bb) / 1000.0, (bn - bb) / 1000.0, (Time.get_ticks_usec() - bn) / 1000.0])
 		return
 	# A slice a frame: the new tier is hidden until it is all in.
 	var b0 := Time.get_ticks_usec()
-	if not _far_next.build_poll(2.0):
+	var polled := _far_next.build_poll(2.0)
+	if _gate and (Time.get_ticks_usec() - b0) > 4000:
+		far_hitch_log.append("[far-hitch] poll %.1f ms:%s" % [(Time.get_ticks_usec() - b0) / 1000.0, _far_next.last_poll_note])
+	if not polled:
 		return
 	# Its splits round the detail land while it is still hidden, one call a
 	# frame that never waits. The swap's `cover(_streamer)` waited for them:
@@ -1420,11 +1668,15 @@ func _follow_far(eye: Vector3) -> void:
 	if _far_next.refining():
 		return
 	var t1 := Time.get_ticks_usec()
-	_far_next.visible = true
+	_far_next.visible = not ground_off()
 	var t2 := Time.get_ticks_usec()
 	remove_child(_far)
 	var t3 := Time.get_ticks_usec()
-	_far.queue_free()
+	var fr0 := Time.get_ticks_usec()
+	# Freed a few blocks a frame (_free_old_far): all at once it was 2-3 ms,
+	# and queue_free put it, and more, at the end of the swap's frame.
+	_far_dying.append(_far)
+	var fr1 := Time.get_ticks_usec()
 	_far = _far_next
 	_far.hold = fast_hold
 	_far_next = null
@@ -1432,6 +1684,9 @@ func _follow_far(eye: Vector3) -> void:
 	_last_reanchor_ms = float(Time.get_ticks_usec() - t0) / 1000.0
 	_reanchor_parts = "last poll %.1f, cover %.1f, show %.1f, remove %.1f ms" % [(t0 - b0) / 1000.0,
 			(t1 - t0) / 1000.0, (t2 - t1) / 1000.0, (t3 - t2) / 1000.0]
+	if _gate:
+		far_hitch_log.append("[far-hitch] swap frame: %s, free %.1f, all %.1f ms" % [_reanchor_parts,
+				(fr1 - fr0) / 1000.0, (Time.get_ticks_usec() - b0) / 1000.0])
 
 
 ## The sun goes round once a DAY_SECONDS; the sky, the ambient and the eye's
@@ -1440,12 +1695,13 @@ func _follow_far(eye: Vector3) -> void:
 ## (_eye_lights); `--no-sky-light`: the old single factor from the eye's
 ## depth.
 func _day_night(delta: float, eye: Vector3) -> void:
-	# The world clock runs whatever the sky does; a gate sets it itself.
-	if not _gate:
+	# The world clock runs whatever the sky does; a gate sets it itself (and
+	# the plain terrain holds it at noon).
+	if not _gate and not plain:
 		world_time += delta
 	if sky_hold:
 		return
-	if not _gate:
+	if not _gate and not plain:
 		_time = fposmod(world_time / DAY_SECONDS, 1.0)
 	var a := (_time - 0.25) * TAU
 	var to_sun := Vector3(cos(a), sin(a), 0.35).normalized()
@@ -1594,6 +1850,9 @@ func _held_light(k: float, delta: float) -> void:
 ## ending where the drawn caves may end, by how dark the eye's cell is: none
 ## in the open, full in a closed cave. Under water or lava their own fog.
 var _cave_fog_on := false
+## Who laid the fog last: "" none, "cave", "view" (Distant Ground Off), or
+## "water" (under water or lava: theirs; laid again on the way out).
+var _fog_state := ""
 
 
 func _cave_fog() -> void:
@@ -1602,14 +1861,23 @@ func _cave_fog() -> void:
 	var env: Environment = _rig.env
 	if water != null and int(water.get("_under_mode")) != 0:
 		_cave_fog_on = false
+		if _fog_state == "view":
+			env.fog_aerial_perspective = 0.0   # the water's fog is its own colour
+		_fog_state = "water"
 		return
 	var k := clampf((1.0 - _cave_light) * 1.25 - 0.1, 0.0, 1.0) \
 			if _deep.active and bool(WorldView.get_value("cave_fade")) else 0.0
 	if k <= 0.01:
-		if _cave_fog_on:
+		_cave_fog_on = false
+		if ground_off():
+			if _fog_state != "view":
+				_view_fog(env)
+				_fog_state = "view"
+		elif _fog_state != "":
 			env.fog_enabled = false
-			_cave_fog_on = false
+			_fog_state = ""
 		return
+	_fog_state = "cave"
 	# The nearest place the drawn caves may end: across (tiles) or up/down
 	# (sections, on their own grid: at least `down` whole sections below).
 	var across := float(_deep.radius) * float(BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
@@ -1629,6 +1897,24 @@ func _cave_fog() -> void:
 	_cave_fog_on = true
 
 
+## Distant Ground Off's fog: by distance, the sky's own colour (aerial
+## perspective 1: it is taken from the sky's radiance, so it follows the day),
+## solid by the full-detail ground's edge.
+func _view_fog(env: Environment) -> void:
+	var reach := _detail_reach_m()
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_light_color = Color(0.75, 0.82, 0.9)
+	env.fog_light_energy = 1.0
+	env.fog_density = 1.0
+	env.fog_depth_begin = reach * 0.45
+	env.fog_depth_end = reach * 0.98
+	env.fog_depth_curve = 1.0
+	env.fog_sky_affect = 0.0
+	env.fog_sun_scatter = 0.0
+	env.fog_aerial_perspective = 1.0
+
+
 ## A level's brightness before the floor (0 at level 0, 1 at 15).
 static func _sky_raw(level: float) -> float:
 	var k0 := pow(SKY_LIGHT_CURVE, 15.0)
@@ -1641,16 +1927,22 @@ static func sky_brightness(level: float) -> float:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _gate or not (event is InputEventKey and event.pressed and not event.echo):
+	if _gate or event.is_echo():
+		return
+	# Fly / walk and the world menu are actions (F / B, M / Menu; rebindable,
+	# Docs/Controller.md); the rest of these are developer keys.
+	if InputMap.has_action(&"fly") and event.is_action_pressed(&"fly"):
+		if _menu == null:
+			set_on_foot(not on_foot)
+			get_viewport().set_input_as_handled()
+		return
+	if InputMap.has_action(&"world_menu") and event.is_action_pressed(&"world_menu"):
+		toggle_menu()
+		get_viewport().set_input_as_handled()
+		return
+	if not (event is InputEventKey and event.pressed):
 		return
 	match (event as InputEventKey).keycode:
-		KEY_F:
-			if _menu == null:
-				set_on_foot(not on_foot)
-				get_viewport().set_input_as_handled()
-		KEY_M:
-			toggle_menu()
-			get_viewport().set_input_as_handled()
 		KEY_F3:
 			_show_readout = not _show_readout
 			_update_hud()
@@ -1732,12 +2024,16 @@ func apply_view() -> void:
 		BrickTerrain.set_behind_faces(on and not ("--no-behind" in OS.get_cmdline_user_args()))
 		if bricks != null:
 			bricks.set_enabled(on)
-	TerrainCoarse.detail = int(WorldView.get_value("far_detail"))
-	var far := _far_tiles() * BrickTerrain.get_tile_studs() * BrickWorld.get_stud_metres() + 300.0
+	TerrainCoarse.detail = mini(int(WorldView.get_value("far_detail")), 2)
+	var far := _camera_far()
 	if walker != null:
 		walker.camera.far = far
 	if cam != null:
 		cam.far = far
+	if _far != null:
+		_far.visible = not ground_off()
+	_apply_shadow_reach()
+	_fog_state = ""   # the view fog laid again (its reach may have changed)
 	_apply_cave_light()
 
 
@@ -1820,7 +2116,22 @@ func inventory_closed() -> void:
 
 
 func inventory_open() -> bool:
-	return _inv_screen != null
+	return _inv_screen != null or (seq_panel != null and is_instance_valid(seq_panel))
+
+
+## RMB on a sequencer: its program editor (Docs/MineWiring.md 25).
+var seq_panel: SequencerPanel = null
+
+
+func open_sequencer(c: Vector3i) -> void:
+	if wiring == null or not wiring.devices.has(c) or _menu != null or inventory_open():
+		return
+	seq_panel = SequencerPanel.open_on(self, wiring, c)
+
+
+func sequencer_closed(p: SequencerPanel) -> void:
+	if seq_panel == p:
+		seq_panel = null
 
 
 ## RMB on a chest: its slots borrowed by the inventory, the screen open on it.
@@ -2005,6 +2316,25 @@ func pause_allowed() -> bool:
 
 
 ## Entries this scene adds to the pause menu.
+## The HUD's two lines of controls, from the bindings and the device in use
+## (InputDefaults.prompt; Docs/Controller.md 3): the keys, or the pad's buttons
+## once the pad is played. MineBuilder calls it again when the device changes.
+func refresh_hints() -> void:
+	if kit == null or kit.hud == null:
+		return
+	var P := func(a: StringName) -> String: return InputDefaults.prompt(a)
+	var move := "Left Stick" if InputDefaults.pad_last else "WASD"
+	kit.hud.hint_lines = PackedStringArray([
+		"%s move · %s sprint · %s jump · %s fly · %s fire / break · %s aim / place · %s reload" % [move,
+				P.call(&"sprint"), P.call(&"jump"), P.call(&"fly"), P.call(&"fire"), P.call(&"aim"), P.call(&"reload")],
+		"%s / %s: the hand · %s other hotbar · %s off-hand up/down · %s quick slot · %s block shape · %s items · %s %s" % [
+				P.call(&"hotbar_prev"), P.call(&"hotbar_next"), P.call(&"bar_swap"),
+				InputDefaults.prompt_hold(&"offhand_up"), InputDefaults.prompt_hold(&"quick_slot"),
+				P.call(&"shape_next"), P.call(&"items"),
+				P.call(&"pause") if InputDefaults.pad_last else P.call(&"world_menu"),
+				"pause" if InputDefaults.pad_last else "world"]])
+
+
 func pause_menu_entries() -> Array:
 	return [{"label": "World generation...", "tooltip": "Change how the world is generated (M).",
 		"action": func() -> void:
@@ -2025,7 +2355,9 @@ func pause_closed() -> void:
 # Saving the world's changes
 
 func _save_dir() -> String:
-	return (UserPaths.DEV + "mine_saves/") if _gate else (UserPaths.SAVES + "mine_world/")
+	if _gate:
+		return UserPaths.DEV + "mine_saves/"
+	return (UserPaths.DEV + "mine_plain/") if plain else (UserPaths.SAVES + "mine_world/")
 
 
 ## One file per seed AND generator settings: an edit means nothing against
@@ -2033,6 +2365,40 @@ func _save_dir() -> String:
 func save_path() -> String:
 	var key := "%s|%d" % [JSON.stringify(settings.get("gen", {}), "", true), int(settings.get("seed", 0))]
 	return _save_dir() + "%d_%08x.edits" % [int(settings.get("seed", 0)), key.hash() & 0xffffffff]
+
+
+## The brick fill's calibration file: per seed, generator AND fill settings
+## (a calibration means nothing for other ground or other shares).
+func _brick_calibration_path(fill: Dictionary) -> String:
+	var f := fill.duplicate(true)
+	f.erase("fitted")
+	f.erase("calibrated")
+	var key := "%s|%d|%s" % [JSON.stringify(settings.get("gen", {}), "", true), int(settings.get("seed", 0)),
+			JSON.stringify(f, "", true)]
+	return _save_dir() + "%d_%08x.bricks" % [int(settings.get("seed", 0)), key.hash() & 0xffffffff]
+
+
+func _load_brick_calibration(fill: Dictionary) -> Dictionary:
+	var path := _brick_calibration_path(fill)
+	if not FileAccess.file_exists(path):
+		return {}
+	var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	return d if d is Dictionary else {}
+
+
+## A calibration just made (not one applied from the file) written beside the
+## world's edits; TerrainFit says which (its "kept").
+func _save_brick_calibration(fill: Dictionary) -> void:
+	var cal: Dictionary = TerrainFit.get_calibration()
+	if cal.has("library_ms"):
+		print("[mine] ground bricks: calibration %s (%.0f ms), library %.0f ms" % [
+				"kept" if bool(cal.get("kept", false)) else "made", float(cal.get("calibration_ms", 0.0)), float(cal.library_ms)])
+	if not cal.has("scales") or bool(cal.get("kept", false)):
+		return
+	DirAccess.make_dir_recursive_absolute(_save_dir())
+	var f := FileAccess.open(_brick_calibration_path(fill), FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify({"scales": cal.scales, "version": cal.version}))
 
 
 func _load_edits() -> int:
@@ -2272,7 +2638,9 @@ const GATE_CHARACTER := UserPaths.DEV + "character_gate.json"
 
 
 func character_path() -> String:
-	return GATE_CHARACTER if _gate else CharacterSave.PATH
+	if _gate:
+		return GATE_CHARACTER
+	return (UserPaths.DEV + "character_plain.json") if plain else CharacterSave.PATH
 
 
 ## The inventory into the character file: read it, change only `items`,
@@ -4241,6 +4609,10 @@ func _breaklag_burst(e: Vector3, stud: float) -> void:
 			hidden += 1
 	print("[breaklag] burst: %d of %d hidden by the brick overlay the frame they were shot (%s)" % [hidden,
 			break_log.size(), bricks.readout() if bricks != null and _overlay_on else "overlay off"])
+	# The rest found their brick on the main thread in the shot's frame
+	# (Docs/HandoffEditCells.md step 3), or on a worker with --find-on-worker.
+	print("[breaklag] burst: %d found on the main thread (worst %.2f ms), %d on a worker" % [main_finds,
+			main_find_worst_ms, 0 if find_on_main else break_log.size() - hidden])
 	# Where each shot's time went: queued for a worker, finding, waiting to
 	# be landed, then the tile.
 	var parts: Array[String] = []
@@ -4279,6 +4651,8 @@ func _gpu_measure() -> Dictionary:
 
 
 func _gpu_line(label: String, m: Dictionary, base: Dictionary) -> String:
+	if bricks != null and "--gpu-overlay" in OS.get_cmdline_user_args():
+		label += " [%d bricks]" % bricks.count
 	var d := ""
 	if not base.is_empty():
 		d = "  dGPU %+6.2f  dframe %+6.2f" % [float(m.gpu) - float(base.gpu), float(m.frame) - float(base.frame)]
@@ -4290,7 +4664,8 @@ func _gpu_line(label: String, m: Dictionary, base: Dictionary) -> String:
 func _gpu_hide(nodes: Array) -> void:
 	for n in nodes:
 		if n != null and is_instance_valid(n):
-			_gpu_saved[n] = (n as Node3D).visible
+			if not _gpu_saved.has(n):
+				_gpu_saved[n] = (n as Node3D).visible
 			(n as Node3D).visible = false
 
 
@@ -4302,7 +4677,8 @@ func _gpu_shadows_off(roots: Array) -> void:
 		if r is GeometryInstance3D:
 			list.append(r)
 		for g in list:
-			_gpu_saved[g] = (g as GeometryInstance3D).cast_shadow
+			if not _gpu_saved_sh.has(g):
+				_gpu_saved_sh[g] = (g as GeometryInstance3D).cast_shadow
 			(g as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
@@ -4336,14 +4712,117 @@ func _gpu_sea_cull(on: bool) -> void:
 
 func _gpu_back() -> void:
 	for n in _gpu_saved:
-		if not is_instance_valid(n):
-			continue
-		var v = _gpu_saved[n]
-		if v is bool:
-			(n as Node3D).visible = v
-		else:
-			(n as GeometryInstance3D).cast_shadow = v
+		if is_instance_valid(n):
+			(n as Node3D).visible = _gpu_saved[n]
 	_gpu_saved.clear()
+	for g in _gpu_saved_sh:
+		if is_instance_valid(g):
+			(g as GeometryInstance3D).cast_shadow = _gpu_saved_sh[g]
+	_gpu_saved_sh.clear()
+
+
+var _gpu_saved_sh := {}
+
+
+## -- --gate=gpu --gpu-ladder: STRIPPED STEP BY STEP (the user, 2026-11-27:
+## "disable a lot of things ... to see what really is the cost"). Each step
+## is switched off ON TOP of the ones before, measured, and kept off: the
+## last row is the sky alone. Each row: the frame left, and what that step
+## took (against the row before). Then all back, and the render scale rows
+## (FSR upscaling) with everything on.
+func _gpu_ladder(view_name: String) -> void:
+	print("[gpu] --- ladder: %s ---" % view_name)
+	var vp := get_viewport()
+	var env := _rig.env
+	var sun := _rig.sun
+	var undo: Array[Callable] = []
+	var env0 := {}
+	for k in ["glow_enabled", "ssao_enabled", "ssil_enabled", "ssr_enabled", "sdfgi_enabled",
+			"fog_enabled", "volumetric_fog_enabled"]:
+		env0[k] = env.get(k)
+	var aa0 := [vp.msaa_3d, vp.screen_space_aa, vp.use_taa]
+	var steps: Array = [
+		["post off (glow SSAO SSIL SSR SDFGI fog)", func():
+			for k in env0:
+				env.set(k, false)],
+		["anti-aliasing off (MSAA FXAA TAA)", func():
+			vp.msaa_3d = Viewport.MSAA_DISABLED
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+			vp.use_taa = false],
+		["day/night not written (held)", func(): sky_hold = true],
+		["sun shadows off", func(): sun.shadow_enabled = false],
+		["other lights off (lamps, lava, torch)", func():
+			var ls: Array = []
+			for l in get_tree().root.find_children("*", "Light3D", true, false):
+				if l != sun:
+					ls.append(l)
+			_gpu_hide(ls)],
+		["water hidden", func(): _gpu_hide([water])],
+		["trees hidden", func(): _gpu_hide([_trees])],
+		["far tier (LOD 1+) hidden", func(): _gpu_hide([_far])],
+		["deep tier hidden", func(): _gpu_hide([_deep])],
+		["behind faces hidden", func(): _gpu_hide(_gpu_behind())],
+		["brick overlay off", func():
+			if bricks != null:
+				bricks.set_enabled(false)],
+		["studs/tufts/pebbles hidden", func(): _gpu_hide(_gpu_instances())],
+		["near tiles hidden (sky only)", func(): _gpu_hide([_streamer])],
+	]
+	var prev := await _gpu_measure()
+	print(_gpu_line("everything on", prev, {}))
+	var first: Dictionary = prev
+	for st in steps:
+		(st[1] as Callable).call()
+		var m := await _gpu_measure()
+		print(_gpu_line("- " + str(st[0]), m, prev))
+		prev = m
+	print("[gpu] ladder: everything on %.2f ms GPU, sky only %.2f (frame %.2f -> %.2f)" % [
+			float(first.gpu), float(prev.gpu), float(first.frame), float(prev.frame)])
+	# All back.
+	for k in env0:
+		env.set(k, env0[k])
+	vp.msaa_3d = aa0[0]
+	vp.screen_space_aa = aa0[1]
+	vp.use_taa = aa0[2]
+	sky_hold = false
+	sun.shadow_enabled = true
+	if bricks != null:
+		bricks.set_enabled(true)
+	_gpu_back()
+	await _frames(30)
+	var scale0 := vp.scaling_3d_scale
+	var mode0 := vp.scaling_3d_mode
+	var base := await _gpu_measure()
+	print(_gpu_line("all back (scale %.2f)" % scale0, base, {}))
+	for sc in [0.85, 0.75, 0.67, 0.5]:
+		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR
+		vp.scaling_3d_scale = sc
+		var m := await _gpu_measure()
+		print(_gpu_line("render scale %.2f (FSR 1)" % sc, m, base))
+	vp.scaling_3d_mode = mode0
+	vp.scaling_3d_scale = scale0
+	await _frames(10)
+	# The shadow filter (Shadow Quality) and the sky's own shader, all else on.
+	var ms_node := get_node_or_null(^"/root/MenuSettings")
+	if ms_node != null:
+		var q0: int = int(ms_node.get_value(&"shadow_quality"))
+		base = await _gpu_measure()
+		print(_gpu_line("all on, shadow quality %d" % q0, base, {}))
+		for q in [1, 3]:
+			if q == q0:
+				continue
+			ms_node.set_value(&"shadow_quality", q, false)     # in memory: never saved
+			await _frames(10)
+			var m := await _gpu_measure()
+			print(_gpu_line("shadow quality %d" % q, m, base))
+		ms_node.set_value(&"shadow_quality", q0, false)
+		await _frames(10)
+	var bg0 := env.background_mode
+	base = await _gpu_measure()
+	env.background_mode = Environment.BG_COLOR
+	var msky := await _gpu_measure()
+	env.background_mode = bg0
+	print(_gpu_line("sky shader -> plain colour", msky, base))
 
 
 ## Every instance node (studs, tufts, pebbles, bricks) of the near tiles.
@@ -4399,14 +4878,53 @@ func _gpu_toggles() -> Array:
 			func(): sun.directional_shadow_max_distance = dist0])
 	t.append(["sun shadow splits -> 2", func(): sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS,
 			func(): sun.directional_shadow_mode = mode0])
+	# Shadow Quality's two halves apart: the soft filter (taps per lit pixel)
+	# and the atlas (its size and depth bits). Put back by the menu's own
+	# apply at the player's level (never saved).
+	var ms_node := get_node_or_null(^"/root/MenuSettings")
+	if ms_node != null:
+		var q0 := int(ms_node.get_value(&"shadow_quality"))
+		var back := func(): ms_node._apply_shadows(q0)
+		t.append(["shadow filter -> hard", func():
+				RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_HARD), back])
+		t.append(["shadow filter -> very low", func():
+				RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW), back])
+		t.append(["shadow atlas -> 2048", func():
+				RenderingServer.directional_shadow_atlas_set_size(2048, true), back])
+	var split0 := sun.directional_shadow_split_1
+	t.append(["shadow first split %.2f -> 0.05" % split0, func(): sun.directional_shadow_split_1 = 0.05,
+			func(): sun.directional_shadow_split_1 = split0])
+	t.append(["sun shadow %.0f -> 80 m" % dist0, func(): sun.directional_shadow_max_distance = 80.0,
+			func(): sun.directional_shadow_max_distance = dist0])
+	t.append(["sun shadow 1 split (PSSM off)", func(): sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL,
+			func(): sun.directional_shadow_mode = mode0])
+	t.append(["player and held items cast no shadow", func(): _gpu_shadows_off([walker, pawn, cam]), _gpu_back])
 	t.append(["trees cast no shadow", func(): _gpu_shadows_off([_trees]), _gpu_back])
 	t.append(["tree cards cast no shadow", func(): _gpu_shadows_off(_gpu_tree_tier("far")), _gpu_back])
+	t.append(["tree box shadows off", func(): _gpu_hide(_trees.find_children("ShadowProxy", "", true, false)), _gpu_back])
 	t.append(["near trees cast no shadow", func(): _gpu_shadows_off(_gpu_tree_tier("near")), _gpu_back])
 	t.append(["day/night not written (held)", func(): sky_hold = true, func(): sky_hold = false])
 	var rad0 := sky.radiance_size
 	t.append(["sky radiance -> 32", func(): sky.radiance_size = Sky.RADIANCE_SIZE_32, func(): sky.radiance_size = rad0])
 	var glow0 := _rig.env.glow_enabled
 	t.append(["glow off", func(): _rig.env.glow_enabled = false, func(): _rig.env.glow_enabled = glow0])
+	# The screen effects one by one (the ladder takes them off together).
+	var env := _rig.env
+	for k in ["ssao_enabled", "ssil_enabled", "ssr_enabled", "sdfgi_enabled", "fog_enabled",
+			"volumetric_fog_enabled"]:
+		if bool(env.get(k)):
+			var key: String = k
+			t.append([key.trim_suffix("_enabled") + " off", func(): env.set(key, false),
+					func(): env.set(key, true)])
+	var msaa0 := vp.msaa_3d
+	if msaa0 != Viewport.MSAA_DISABLED:
+		t.append(["MSAA off", func(): vp.msaa_3d = Viewport.MSAA_DISABLED, func(): vp.msaa_3d = msaa0])
+	var saa0 := vp.screen_space_aa
+	if saa0 != Viewport.SCREEN_SPACE_AA_DISABLED:
+		t.append(["FXAA off", func(): vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED,
+				func(): vp.screen_space_aa = saa0])
+	if vp.use_taa:
+		t.append(["TAA off", func(): vp.use_taa = false, func(): vp.use_taa = true])
 	t.append(["trees hidden", func(): _gpu_hide([_trees]), _gpu_back])
 	t.append(["tree cards hidden", func(): _gpu_hide(_gpu_tree_tier("far")), _gpu_back])
 	t.append(["near trees hidden", func(): _gpu_hide(_gpu_tree_tier("near")), _gpu_back])
@@ -4416,6 +4934,23 @@ func _gpu_toggles() -> Array:
 		# The brick overlay (Docs/BrickOverlay.md 5): its boxes and the sunken
 		# flat ground, against the flat ground alone.
 		t.append(["brick overlay off", func(): bricks.set_enabled(false), func(): bricks.set_enabled(true)])
+		var r0 := bricks.range_m
+		var c0 := bricks.cone_margin_deg
+		t.append(["overlay range %.0f -> 8 m" % r0, func():
+			bricks.range_m = 8.0
+			bricks.refresh(), func():
+			bricks.range_m = r0
+			bricks.refresh()])
+		t.append(["overlay facing cull off", func():
+			BrickTerrain.set_overlay_facing(false)
+			bricks.refresh(), func():
+			BrickTerrain.set_overlay_facing(true)
+			bricks.refresh()])
+		t.append(["overlay cone margin %.0f -> 4 deg" % c0, func():
+			bricks.cone_margin_deg = 4.0
+			bricks.refresh(), func():
+			bricks.cone_margin_deg = c0
+			bricks.refresh()])
 		t.append(["behind faces hidden", func(): _gpu_hide(_gpu_behind()), _gpu_back])
 	t.append(["far tier hidden", func(): _gpu_hide([_far]), _gpu_back])
 	# The far tier's shading against its draws (MineWorld.md 21, item 6): the
@@ -4449,7 +4984,19 @@ func _gpu_toggles() -> Array:
 func _gpu_view(view_name: String) -> void:
 	print("[gpu] --- view: %s ---" % view_name)
 	var first := true
+	# -- --gpu-rows=a,b: only the rows whose label holds one of these.
+	var only := PackedStringArray()
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--gpu-rows="):
+			only = arg.get_slice("=", 1).split(",")
 	for row in _gpu_toggles():
+		if not only.is_empty():
+			var keep := false
+			for w in only:
+				if str(row[0]).contains(w):
+					keep = true
+			if not keep:
+				continue
 		var base := await _gpu_measure()
 		if first:
 			first = false
@@ -4475,8 +5022,28 @@ func _run_gpu_gate() -> void:
 	_time = 0.42
 	var menu_settings := get_node_or_null(^"/root/MenuSettings")
 	if menu_settings != null:
+		# -- --gpu-user-settings: the player's own video settings (render
+		# scale, anti-aliasing, shadows, near detail ...) read from their
+		# settings.cfg, in memory only -- never saved. Not the window or the
+		# frame cap: the pass runs flat out at --gpu-size.
+		if "--gpu-user-settings" in OS.get_cmdline_user_args():
+			var cfg := ConfigFile.new()
+			if cfg.load("user://settings.cfg") == OK and cfg.has_section("video"):
+				var used := PackedStringArray()
+				for key in cfg.get_section_keys("video"):
+					if key in ["display_mode", "resolution", "monitor", "vsync", "max_fps"]:
+						continue
+					menu_settings.set_value(StringName(key), cfg.get_value("video", key), false)
+					used.append("%s=%s" % [key, str(cfg.get_value("video", key))])
+				print("[gpu] the player's video settings: %s" % ", ".join(used))
 		menu_settings.set_value(&"vsync", 0, false)      # in memory: never saved
 		menu_settings.set_value(&"max_fps", 0, false)
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--gpu-size="):
+			var wh := arg.get_slice("=", 1).split("x")
+			if wh.size() == 2:
+				get_window().size = Vector2i(int(wh[0]), int(wh[1]))
+				await _frames(30)
 	var vp := get_viewport()
 	var size := vp.get_visible_rect().size
 	print("[gpu] trees: real bricks to %.0f m, cards past it" % _trees.near_m)
@@ -4489,13 +5056,14 @@ func _run_gpu_gate() -> void:
 		var look := Camera3D.new()
 		add_child(look)
 		look.attributes = get_viewport().get_camera_3d().attributes
-		look.far = 3000.0
+		look.far = _camera_far() if ground_off() else 3000.0
 		look.global_position = eye_g + Vector3(0, 14, 0)
 		look.look_at(eye_g + Vector3(60, -6, 25))
 		look.current = true
 		await _frames(30)
 		await RenderingServer.frame_post_draw
-		get_viewport().get_texture().get_image().save_png(UserPaths.DEV + "mine_far_detail_%d.png" % TerrainCoarse.detail)
+		get_viewport().get_texture().get_image().save_png(UserPaths.DEV + ("mine_far_detail_off.png" if ground_off()
+				else "mine_far_detail_%d.png" % TerrainCoarse.detail))
 		get_tree().quit()
 		return
 		var hist := {}
@@ -4523,13 +5091,19 @@ func _run_gpu_gate() -> void:
 	await _frames(180)
 	var tag := "near%d" % roundi(_trees.near_m)
 	await _shot(UserPaths.DEV + "mine_gpu_ground_%s.png" % tag)
-	await _gpu_view("on foot, along the ground")
+	if "--gpu-ladder" in OS.get_cmdline_user_args():
+		await _gpu_ladder("on foot, along the ground")
+	else:
+		await _gpu_view("on foot, along the ground")
 	# 2: over the land to the horizon.
 	_fly_to(e + Vector3(0, 25.0, 0), Vector3(1, 0, 0.3).normalized())
 	walker.pitch = -0.12
 	await _frames(240)
 	await _shot(UserPaths.DEV + "mine_gpu_up_%s.png" % tag)
-	await _gpu_view("25 m up, to the horizon")
+	if "--gpu-ladder" in OS.get_cmdline_user_args():
+		await _gpu_ladder("25 m up, to the horizon")
+	else:
+		await _gpu_view("25 m up, to the horizon")
 	print("[gpu] sky writes %d over the pass (LightRig.sky_writes)" % _rig.sky_writes)
 	if menu_settings != null:
 		menu_settings.set_value(&"vsync", menu_settings.default_of(&"vsync"), false)
@@ -4652,6 +5226,14 @@ func _run_breakwater_gate() -> void:
 ## in quarter-second windows: the worst and mean frame, the GPU's worst, the
 ## main thread's parts (FrameClock), the mine world's own (near, deep, far,
 ## trees) and what each tier did in the window.
+var _stop_pc := 0
+var _stop_pc0 := -1
+var _stop_overlay_most := 0
+var _stop_overlay_sum := 0
+var _stop_overlay_n := 0
+var _stop_slow_notes: Array[String] = []
+
+
 func _run_stop_gate() -> void:
 	await _frames(60)
 	var clock := FrameClock.new()
@@ -4729,6 +5311,29 @@ func _run_stop_gate() -> void:
 			var gy := _ground_m(floori(tp.x / stud), floori(tp.z / stud))
 			walker.global_position.y = gy + 1.7
 		await get_tree().process_frame
+		# Pipelines compiled this frame (a gate's read; never in play).
+		var pc := 0
+		for info in [RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_CANVAS,
+				RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_MESH,
+				RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_SURFACE,
+				RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW,
+				RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION]:
+			pc += RenderingServer.get_rendering_info(info)
+		var pc_new := pc - _stop_pc
+		_stop_pc = pc
+		if bricks != null:
+			_stop_overlay_most = maxi(_stop_overlay_most, bricks.count)
+			_stop_overlay_sum += bricks.count
+			_stop_overlay_n += 1
+		if water.last_us > 5000 and clock.last_ms <= 25.0:
+			_stop_slow_notes.append("%.0f ms (not slow): water %.1f ms: %s" % [clock.last_ms,
+					water.last_us / 1000.0, water.last_parts])
+		if _stop_pc0 < 0:
+			_stop_pc0 = pc - pc_new
+		if clock.last_ms > 25.0:
+			_stop_slow_notes.append("%.0f ms: draw %.0f, %d pipelines compiled, %d tiles built so far%s" % [
+					clock.last_ms, float(clock.last.get("draw", 0.0)), pc_new, _streamer.built_count(),
+					"; water %.0f ms: %s" % [water.last_us / 1000.0, water.last_parts] if water.last_us > 5000 else ""])
 		if clock.last_ms > 33.3:
 			mv_slow += 1
 			mv_worst.append([clock.last_ms, float(clock.last.get("process", 0.0)), float(clock.last.get("draw", 0.0)),
@@ -4745,6 +5350,15 @@ func _run_stop_gate() -> void:
 	print("[mine-stop] moving: %d frames over 33 ms; the worst (ms, process, draw, near, far, deep, scripts, step, trees, water, collapse, reanchor, pre, post, all of the mine's _process): %s" % [
 			mv_slow, mv_worst.slice(0, 6).map(func(r: Array) -> String: return "%.0f/%.0f/%.0f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f" % r)])
 	print("[mine-stop] moving: near tier %s" % _streamer.report())
+	for l in far_hitch_log:
+		print(l)
+	for l in _stop_slow_notes:
+		print("[mine-stop] slow frame " + l)
+	print("[mine-stop] pipelines compiled while moving: %d" % (_stop_pc - _stop_pc0))
+	print("[mine-stop] overlay bricks while moving: mean %.0f, most %d (cap %d), facing cull %s; %s" % [
+			float(_stop_overlay_sum) / maxf(1.0, _stop_overlay_n), _stop_overlay_most,
+			bricks.max_bricks if bricks != null else 0, BrickTerrain.get_overlay_facing(),
+			bricks.readout() if bricks != null else ""])
 	if _reanchors > 0:
 		print("[mine-stop] moving: far rings re-anchored %d times, the last %.1f ms (%s)" % [_reanchors,
 				_last_reanchor_ms, _reanchor_parts])
@@ -6949,6 +7563,249 @@ func _pond_units(o: Vector2i, w: int) -> int:
 ## at it, place a pillar, break a block out of it, picture it.
 ## -- --gate=mega: the Mega Pickaxe against the pickaxe, looking down at flat
 ## ground: the plate cells one break clears, and the hold repeat of each.
+## -- --gate=multibreak: MANY BRICKS BROKEN AT ONCE against one (the user,
+## 2026-11-27: one brick at a time is near instant, several at once lag from
+## when they should go to when they do). Each way of breaking, on fresh ground
+## a tile apart, timed from the trigger to: the edit landing in the field
+## (terrain_edited; its parts' ms), every tile and deep section it changed
+## DRAWN at the generation it set (the hole seen), and the frames meanwhile
+## (worst, and over 25 ms). A report, not checks.
+func _run_multibreak_gate() -> void:
+	await _frames(60)
+	set_on_foot(false)
+	await _frames(30)
+	var stud := BrickWorld.get_stud_metres()
+	var e0 := _eye()
+	var c0 := Vector2i(floori(e0.x / stud), floori(e0.z / stud))
+	var tile := BrickTerrain.get_tile_studs()
+	edit_log_on = true
+	var ways := ["shot", "pickaxe", "hand_block", "mega_pickaxe", "grenade", "grenade", "mega_pickaxe"]
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--ways="):
+			ways = Array(arg.get_slice("=", 1).split(","))
+	var k := 0
+	var summary: Array[String] = []
+	for way in ways:
+		k += 1
+		# Fresh ground, a tile and a half on each time (mid tile: one tile's edit).
+		var c := c0 + Vector2i(k * tile + tile / 2, tile / 2)
+		var g := _ground_m(c.x, c.y)
+		_fly_to(Vector3((c.x + 0.5) * stud, g + 2.0, (c.y + 0.5) * stud), Vector3(0, 0, -1))
+		walker.pitch = -1.45
+		# Let streaming round the new spot settle: the edit must not wait
+		# behind first bakes (that is a different lag, the flight gate's).
+		for f in 600:
+			await get_tree().process_frame
+			if f > 60 and _streamer._tasks.is_empty() and _streamer._swaps.is_empty() and _streamer._dirty.is_empty():
+				break
+		await _frames(20)
+		if "--multibreak-shots" in OS.get_cmdline_user_args():
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png(UserPaths.DEV + "multibreak_%d_%s_before.png" % [k, way])
+		edit_log.clear()
+		var edits0 := BrickTerrain.get_edit_count()
+		var t0 := Time.get_ticks_usec()
+		var ok := false
+		match way:
+			"shot":
+				_mine(Vector3((c.x + 0.5) * stud, g - 0.05, (c.y + 0.5) * stud), Vector3.DOWN, null)
+				ok = true
+			"grenade":
+				blast(to_global(Vector3((c.x + 0.5) * stud, g, (c.y + 0.5) * stud)), 1.2)
+				ok = true
+			"mega_hold", "pick_hold":
+				# Held down: a break every _break_repeat for a second (below).
+				builder.set_active(true)
+				builder.select(&"mega_pickaxe" if way == "mega_hold" else &"pickaxe")
+				ok = true
+			"hand_block":
+				builder.set_active(true)
+				builder.update_target()
+				var id := ItemCatalog.block_item(int(builder.target.get("material", 0)))
+				builder.select(id if id != &"" else &"dirt")
+				builder.update_target()
+				ok = builder.break_target()
+			_:
+				builder.set_active(true)
+				builder.select(StringName(way))
+				builder.update_target()
+				var tk := str(builder.target.keys())
+				ok = builder.break_target()
+				print("[multibreak]    %s: hand %s, target %s, log %s" % [way, builder.hand_kind(), tk,
+						builder.log_blocks.slice(-1)])
+		var landed := -1.0
+		var seen := -1.0
+		var worst := 0.0
+		var slow := 0
+		var frames := 0
+		var last := Time.get_ticks_usec()
+		var held := 0
+		var hid_boxes := 0
+		for f in 300:
+			if way.ends_with("_hold") and (Time.get_ticks_usec() - t0) < 1000000 					and (Time.get_ticks_usec() - t0) / 1000000.0 >= held * builder._break_repeat():
+				builder.update_target()
+				if builder.break_target():
+					held += 1
+			await get_tree().process_frame
+			var now := Time.get_ticks_usec()
+			var ms := (now - last) / 1000.0
+			last = now
+			frames += 1
+			worst = maxf(worst, ms)
+			if ms > 25.0:
+				slow += 1
+			if landed < 0.0 and not edit_log.is_empty():
+				landed = (int(edit_log[0].t) - t0) / 1000.0
+				hid_boxes = bricks.holes.size() if bricks != null else 0
+				if "--multibreak-shots" in OS.get_cmdline_user_args():
+					# The frame it landed (the tile not yet rebuilt): what is seen.
+					await RenderingServer.frame_post_draw
+					get_viewport().get_texture().get_image().save_png(UserPaths.DEV + "multibreak_%d_%s_landed.png" % [k, way])
+			if landed >= 0.0 and seen < 0.0 and (not way.ends_with("_hold") or now - t0 > 1000000):
+				var all := true
+				for ed: Dictionary in edit_log:
+					for cc in ed.get("want", {}):
+						if int(_streamer.drawn_gen.get(cc, -1)) < int(ed.want[cc]):
+							all = false
+					for dk in ed.get("deep", {}):
+						if int(_deep.drawn_gen.get(dk, -1)) < int(ed.deep[dk]):
+							all = false
+				if all:
+					seen = (now - t0) / 1000.0
+					if "--multibreak-shots" in OS.get_cmdline_user_args():
+						await _frames(3)
+						await RenderingServer.frame_post_draw
+						get_viewport().get_texture().get_image().save_png(UserPaths.DEV + "multibreak_%d_%s_drawn.png" % [k, way])
+			if seen >= 0.0 and f > int(seen / 16.0) + 30:
+				break
+		builder.set_active(false)
+		if held > 0:
+			print("[multibreak]    %s: %d breaks in the second held (hole drawn = the LAST one's, from the first)" % [way, held])
+		var cells := BrickTerrain.get_edit_count() - edits0
+		var tiles_n := 0
+		var deep_n := 0
+		var parts := {}
+		for ed: Dictionary in edit_log:
+			tiles_n += (ed.get("want", {}) as Dictionary).size()
+			deep_n += (ed.get("deep", {}) as Dictionary).size()
+			for p in ed.parts:
+				parts[p] = float(parts.get(p, 0.0)) + float(ed.parts[p])
+		var pp: Array[String] = []
+		for p in parts:
+			if float(parts[p]) >= 0.05:
+				pp.append("%s %.1f" % [p, parts[p]])
+		var line := "%-13s ok %s, %d edit(s), %d field edits, %d tile(s) %d deep: landed %.0f ms, hole drawn %.0f ms; frames %d, worst %.1f ms, %d over 25 | terrain_edited: %s" % [
+				way, ok, edit_log.size(), cells, tiles_n, deep_n, landed, seen, frames, worst, slow,
+				", ".join(pp) if not pp.is_empty() else "-"]
+		print("[multibreak] " + line)
+		print("[multibreak]    hidden at once (overlay holes when it landed): %d" % hid_boxes)
+		if slow > 0:
+			print("[multibreak]    slowest: %s" % _slow_last)
+		for ed: Dictionary in edit_log:
+			var dr := -1.0
+			print("[multibreak]    edit +%.0f ms, %d tiles, by %s" % [(int(ed.t) - t0) / 1000.0,
+					(ed.get("want", {}) as Dictionary).size(), ed.who])
+		summary.append(line)
+		if collapse != null:
+			for f in 120:
+				if not collapse.busy():
+					break
+				await get_tree().process_frame
+	edit_log_on = false
+	print("[multibreak] done")
+	get_tree().quit()
+
+
+## -- --gate=cpu: WHERE THE MAIN THREAD'S IDLE TIME GOES (the user,
+## 2026-11-27: ~3 ms of "process" a frame standing still, left even with every
+## drawn thing hidden). Flat out (vsync off, in memory), on foot, still: each
+## node under the root and under the mine world is paused in turn
+## (PROCESS_MODE_DISABLED: its _process, _physics_process and its children's)
+## and the frame's parts read against a baseline just before. A report.
+func _run_cpu_gate() -> void:
+	await _frames(60)
+	var menu_settings := get_node_or_null(^"/root/MenuSettings")
+	if menu_settings != null:
+		menu_settings.set_value(&"vsync", 0, false)      # in memory: never saved
+		menu_settings.set_value(&"max_fps", 0, false)
+	set_on_foot(true)
+	await _frames(240)
+	var measure := func() -> Dictionary:
+		await _frames(15)
+		var clock := FrameClock.new()
+		add_child(clock)
+		await _frames(240)
+		var n := maxf(float(clock.frames), 1.0)
+		var out := {"frame": clock.all_ms / n}
+		for k in ["scripts", "step", "process", "draw", "gpu"]:
+			out[k] = float(clock.all.get(k, 0.0)) / n
+		clock.queue_free()
+		return out
+	var line := func(label: String, m: Dictionary, b: Dictionary) -> String:
+		var d := ""
+		if not b.is_empty():
+			d = "  d: process %+5.2f scripts %+5.2f step %+5.2f frame %+5.2f" % [
+				float(m.process) - float(b.process), float(m.scripts) - float(b.scripts),
+				float(m.step) - float(b.step), float(m.frame) - float(b.frame)]
+		return "[cpu] %-40s frame %6.2f process %5.2f scripts %5.2f step %5.2f draw %5.2f gpu %5.2f%s" % [
+				label, m.frame, m.process, m.scripts, m.step, m.draw, m.gpu, d]
+	var base: Dictionary = await measure.call()
+	print(line.call("baseline (on foot, still)", base, {}))
+	var cands: Array[Node] = []
+	for c in get_tree().root.get_children():
+		if c != self and not self.is_ancestor_of(c) and not c.is_ancestor_of(self):
+			cands.append(c)
+	for c in get_children():
+		if c is FrameClock:
+			continue
+		cands.append(c)
+	var rows: Array = []
+	if "--cpu-ladder" in OS.get_cmdline_user_args():
+		# Cumulative: each stays paused; the last row is the engine alone
+		# (the mine world's own _process too, then).
+		var prev := base
+		cands.append(self)
+		for c in cands:
+			if not is_instance_valid(c) or c.process_mode == Node.PROCESS_MODE_DISABLED:
+				continue
+			if c == self:
+				# Its children are paused already; its own _process off.
+				set_process(false)
+				set_physics_process(false)
+			else:
+				c.process_mode = Node.PROCESS_MODE_DISABLED
+			var m: Dictionary = await measure.call()
+			print(line.call("+ paused " + str(c.name), m, prev))
+			prev = m
+		print("[cpu] ladder: process+scripts+step %.2f -> %.2f ms with every script paused" % [
+				float(base.process) + float(base.scripts) + float(base.step),
+				float(prev.process) + float(prev.scripts) + float(prev.step)])
+		get_tree().quit()
+		return
+	for c in cands:
+		if not is_instance_valid(c) or c.process_mode == Node.PROCESS_MODE_DISABLED:
+			continue
+		var b: Dictionary = await measure.call()
+		var pm := c.process_mode
+		c.process_mode = Node.PROCESS_MODE_DISABLED
+		var m: Dictionary = await measure.call()
+		if is_instance_valid(c):
+			c.process_mode = pm
+		var dp := float(m.process) + float(m.scripts) + float(m.step) - float(b.process) - float(b.scripts) - float(b.step)
+		rows.append([dp, "%s (%s, %d nodes)" % [c.name, c.get_class() if c.get_script() == null else str(c.get_script().resource_path).get_file(), c.get_child_count()]])
+		print(line.call("paused " + str(c.name), m, b))
+	rows.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	print("[cpu] biggest (main-thread ms saved when paused):")
+	for r in rows.slice(0, 15):
+		print("[cpu]   %+6.2f  %s" % [r[0], r[1]])
+	# The mine world's own _process parts, as the F3 readout times them.
+	print("[cpu] mine world parts last frame: %s" % str(_ptimes))
+	print("[cpu] nodes in the tree: %d, physics bodies: %d" % [get_tree().get_node_count(),
+			int(Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS))])
+	print("[cpu] done")
+	get_tree().quit()
+
+
 func _run_mega_gate() -> void:
 	await _frames(30)
 	set_on_foot(false)
@@ -8122,11 +8979,13 @@ func _run_seams_gate() -> void:
 var _behind_at := Vector3i(1 << 30, 0, 0)
 
 func _behind_follow(eye: Vector3) -> void:
-	if not BrickTerrain.get_behind_faces():
-		return
 	var stud := BrickWorld.get_stud_metres()
 	var span := BrickTerrain.get_tile_studs() * stud
 	var c := Vector3i(floori(eye.x / span), floori(eye.y / BrickWorld.get_plate_metres()), floori(eye.z / span))
+	# The kept light round the eye too (Docs/HandoffEditCells.md step 4).
+	BrickTerrain.set_light_centre(Vector2i(c.x, c.z))
+	if not BrickTerrain.get_behind_faces():
+		return
 	BrickTerrain.set_behind_centre(c)
 	if c.x == _behind_at.x and c.z == _behind_at.z and absi(c.y - _behind_at.y) < 32:
 		return

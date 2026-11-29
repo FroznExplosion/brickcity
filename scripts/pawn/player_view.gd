@@ -955,6 +955,9 @@ func _carry_magazine(held: GunInstance, p: float, hand: Transform3D, g: Transfor
 
 
 func _on_fired(info: Dictionary) -> void:
+	# A buzz in the hands, heavier for a heavier kick (Docs/Controller.md 3).
+	var kk := float(_feel()[0]) if gun != null and gun.gun != null else 1.0
+	InputDefaults.rumble(0.25 * kk, 0.15 * kk, 0.07)
 	# What the round does to whoever it hit: a flinch, or up close a stumble
 	# (HitReaction) -- and a stumble lands in the hands too.
 	if gun.aim != null and HitReaction.hit(gun.gun, gun.aim.global_position, info) > 0.0:
@@ -993,6 +996,8 @@ func _kick_kind() -> float:
 
 
 func _on_landed() -> void:
+	if pawn != null and pawn.last_fall > 4.0:
+		InputDefaults.rumble(0.2, minf(pawn.last_fall / 12.0, 0.8), 0.12)
 	var drop := pawn.last_fall
 	if drop < 0.2:
 		return

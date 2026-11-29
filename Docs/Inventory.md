@@ -374,12 +374,13 @@ a layout, not a rule.
   kept, so going back to a one-handed item brings the off-hand back up.
   `Inventory.offhand()` is the off-hand in use: null while down, empty or
   lowered.
-- **What may go where** (the user, 2026-11-26): the hotbars and the
-  quick slot (an extra hotbar slot) take anything. The off-hand takes
-  anything but a two-handed item (`hand: "two"`: every gun but pistol and
-  revolver) -- placeables (blocks, devices, chests), food, one-handed guns,
-  shields (`off`, none yet), tools. `right` and `off` no longer limit a
-  slot; they say how an item is meant to be held. RMB with a non-gun in the
+- **What may go where** (the user, 2026-11-26, sharpened 2026-11-28): the
+  hotbars and the quick slot (an extra hotbar slot) take anything. The
+  off-hand takes what is used with the LEFT trigger only -- placed things
+  (blocks, wiring, chests, stations, backpacks, fences, seeds), shields,
+  food, one-handed guns -- the catalog's `offhand` (ItemCatalog.OFFHAND_KINDS,
+  Docs/Controller.md 4); not pickaxes, grenades, buckets and fluids, farm
+  tools, the wrench, materials, two-handed guns. RMB with a non-gun in the
   off-hand, up, is its place/pour (`place_target` on the off-hand).
 - **The quick slot** (`Inventory.quick`, one slot, saved; area `quick`):
   B pulls it out (pad: hold RB) -- it is the main hand until put away:
@@ -583,6 +584,15 @@ quick slot right of hotbar 1 (framed while it is out); the storage is padded
 to stay over the hotbars. C / B over a slot remain shortcuts
 (`Inventory.swap_slots`). Crafting and pickups still never put anything there
 by themselves. Still no armour and no player figure.
+
+**One size** (the user, 2026-11-27: Minecraft's menus are fixed to the
+screen). The slot size and both panels come from the window alone -- its
+size after the Interface Scale setting -- measured against the biggest
+layout (the book with every tab, a 4x4 grid, a full 27-slot backpack). No
+page changes them: a tab, a station, the book on or off, a chest, a smaller
+backpack. The recipe editor, taller than its room, scrolls inside it.
+`tools/probes/inventory_layout_probe.gd` (headless) checks every page and
+station at 1280x720, 800x450 and 640x400.
 
 **Not done (Minecraft has it):** 3x3 shapes, the result onto the cursor.
 Furnaces smelt over time since section 15.

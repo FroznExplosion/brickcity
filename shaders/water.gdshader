@@ -117,6 +117,11 @@ uniform bool sheet_mode = false;
 // it close up, the grid between -- so real pieces are needed only right
 // round the camera. From the screen derivatives: no extra wave sums.
 uniform bool sheet_bricks = false;
+// Seen only from above (WaterShaders.set_cull_back): the faces turned away
+// are dropped here, first thing. A uniform, not a cull_back shader variant:
+// swapping the shader when the eye crossed the sea line compiled it on the
+// main thread, a 56 ms frame (--gate=stop --walk, 2026-11-28).
+uniform bool cull_back_faces = false;
 // L in heightfield_test: tint by LOD level (0 = studded tier, 1+ = sheet rings).
 uniform bool lod_debug = false;
 // How far a studded tile's top leans toward the wave: 0 flat bricks, 1 a
@@ -515,6 +520,9 @@ vec3 lod_colour(float lod) {
 }
 
 void fragment() {
+    if (cull_back_faces && !FRONT_FACING) {
+        discard;
+    }
     if (pool_mask_size > 0.0) {
         vec3 wp = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
         vec3 wn = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz;

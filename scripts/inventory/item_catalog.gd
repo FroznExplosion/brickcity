@@ -13,12 +13,20 @@ extends RefCounted
 ##   fluid (1 water, 2 lava, 0 none), fluid_kind ("source" / "still").
 
 const KINDS := ["block", "fluid", "bucket", "source_bucket", "chest", "station", "tool", "backpack", "gun", "grenade",
-		"hoe", "seed", "scythe", "can", "fertiliser", "wire", "device", "wrench", "fence", "shield", "spawner", "misc"]
+		"hoe", "seed", "scythe", "can", "fertiliser", "wire", "device", "wrench", "fence", "shield", "spawner", "arrow",
+		"food", "misc"]
 ## Which hand an item may be in (zylanntest's HandUse). Since 2026-11-26
 ## only "two" limits a slot: a two-handed item never goes in the off-hand
 ## (Inventory.slot_accepts); "right" and "off" say how an item is meant to
 ## be held (a shield "off"), every hand slot takes them.
 const HANDS := ["any", "right", "off", "two"]
+## What may go in the OFF-HAND (Docs/Controller.md 4, the user 2026-11-28):
+## what is used with the left trigger only -- placed things, shields, food --
+## and one-handed guns (set where the gun items are made); not tools used with
+## the right trigger, grenades, buckets and fluids, farm tools, the wrench,
+## plain materials, spawners, two-handed guns. An item table may set `offhand`.
+const OFFHAND_KINDS := ["block", "device", "wire", "chest", "station", "backpack", "seed", "fertiliser",
+		"fence", "shield", "food"]
 ## The gun classes held in one hand (PlayerView.ONE_HAND draws them so).
 const ONE_HANDED_GUNS: Array[StringName] = [&"pistol", &"revolver"]
 ## Tilled soil is made with a hoe, never laid; breaking it gives soil
@@ -64,7 +72,7 @@ static func load_all(force := false) -> void:
 	for cid in WeaponClass.gun_ids():
 		var one := ONE_HANDED_GUNS.has(StringName(cid))
 		_add({"id": gun_id(StringName(cid)), "name": String(cid).capitalize(), "kind": "gun", "max_stack": 1,
-				"hand": "any" if one else "two", "colour": Color(0.62, 0.64, 0.7), "glyph": "G",
+				"hand": "any" if one else "two", "offhand": one, "colour": Color(0.62, 0.64, 0.7), "glyph": "G",
 				"description": ("A one-handed gun. In the hand: LMB fires, RMB aims, R reloads. In the off-hand, up (C): RMB fires it."
 						if one else "A two-handed gun: the off-hand goes down while it is held. LMB fires, RMB aims, R reloads.")})
 	for path in ContentPacks.files("data/items"):
@@ -175,6 +183,8 @@ static func _complete(e: Dictionary) -> Dictionary:
 	}
 	if not KINDS.has(out.kind):
 		out.kind = "misc"
+	# The off-hand: by kind (OFFHAND_KINDS) unless the table says.
+	out["offhand"] = bool(e.get("offhand", OFFHAND_KINDS.has(out.kind)))
 	if not HANDS.has(out.hand):
 		out.hand = "any"
 	var c = e.get("colour", Color(0.8, 0.8, 0.8))

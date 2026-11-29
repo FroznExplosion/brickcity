@@ -57,6 +57,21 @@ const STREAM_CELL := 128
 ## near range). Set before the first trees are placed. The near brick trees
 ## were half the mine world's GPU at 45 m (Docs/MineWorld.md 17); it sets 25.
 var near_m := 45.0
+## Do the cards (past near_m) cast the sun's shadow? Off: a card is a quad cut
+## out by alpha, and drawn into every cascade it was ~0.6-1.5 ms of GPU at
+## 1080p (the mine world's --gate=gpu, 2026-11-28) for shadows 25-120 m away.
+## The real brick trees near the eye keep theirs. -- --card-shadows: on.
+static var card_shadows := false
+## ...but they cast a BOX's instead (ImpostorLod.shadow_proxy): a trunk and a
+## crown sized from the tree's bounds, shadow only, no alpha -- the far
+## trees' shadows back for a fraction of the cards' cost.
+## -- --no-box-shadows: none.
+static var box_shadows := true
+## Where the cards end (ImpostorLod's cull range), and the band before it
+## they dither away over -- in, walking towards them (set before the first
+## trees are placed). The mine world: the far tier's first ring (LOD 1).
+var cull_m := 3000.0
+var cull_fade_m := 0.0
 const STREAM_BUDGET_US := 2500
 ## A set's squares refilled at most this a frame; the rest the frames after.
 const SETS_BUDGET_US := 2000
@@ -330,7 +345,13 @@ func _place(spots: Array) -> Array:
 				s.sway = WeatherFx.sway_tree(tree_mesh.get_aabb().end.y)
 			s.snowcap = 1.0   # snow on the crowns
 			s.set_chunk(chunk_metres)
-			s.setup(tree_mesh, material, near_m)
+			var cards_cast := card_shadows or "--card-shadows" in OS.get_cmdline_user_args()
+			if not cards_cast and box_shadows and tree_mesh != null \
+					and not "--no-box-shadows" in OS.get_cmdline_user_args():
+				s.shadow_proxy = shadow_box(tree_mesh.get_aabb())
+			s.setup(tree_mesh, material, near_m, cull_m, cards_cast)
+			if cull_fade_m > 0.0:
+				s.set_cull_fade(cull_fade_m)
 			_sets[key] = s
 		var cell: Vector3i = spot.cell
 		var xf := Trees.placement(cell, variant)
@@ -347,6 +368,39 @@ func _place(spots: Array) -> Array:
 
 ## The rows that may stand near `p` (this node's frame): the streamed cells
 ## round it, or every placed tree.
+## A tree's shadow stand-in from its bounds: a trunk box up the middle to
+## where the crown starts, and a crown box a little inside the bounds (a
+## crown is rounder than its box). 24 triangles.
+static func shadow_box(b: AABB) -> Mesh:
+	var crown_lo := b.position.y + b.size.y * CROWN_FROM
+	var mid := b.get_center()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var tw := maxf(minf(b.size.x, b.size.z) * 0.14, 0.15)
+	_box(st, Vector3(mid.x - tw * 0.5, b.position.y, mid.z - tw * 0.5),
+			Vector3(mid.x + tw * 0.5, crown_lo, mid.z + tw * 0.5))
+	var inset := Vector3(b.size.x, 0.0, b.size.z) * 0.08
+	_box(st, Vector3(b.position.x, crown_lo, b.position.z) + inset, b.end - inset)
+	return st.commit()
+
+
+## Where a tree's crown starts, as a share of its height.
+const CROWN_FROM := 0.35
+
+
+static func _box(st: SurfaceTool, lo: Vector3, hi: Vector3) -> void:
+	var p := [Vector3(lo.x, lo.y, lo.z), Vector3(hi.x, lo.y, lo.z), Vector3(hi.x, lo.y, hi.z),
+			Vector3(lo.x, lo.y, hi.z), Vector3(lo.x, hi.y, lo.z), Vector3(hi.x, hi.y, lo.z),
+			Vector3(hi.x, hi.y, hi.z), Vector3(lo.x, hi.y, hi.z)]
+	for f in [[0, 1, 2, 3], [7, 6, 5, 4], [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]]:
+		st.add_vertex(p[f[0]])
+		st.add_vertex(p[f[1]])
+		st.add_vertex(p[f[2]])
+		st.add_vertex(p[f[0]])
+		st.add_vertex(p[f[2]])
+		st.add_vertex(p[f[3]])
+
+
 func _rows_near(p: Vector3) -> Array:
 	if not streaming:
 		return _placed

@@ -13,7 +13,7 @@ extends SceneTree
 ##             of its kind) and never past the max.
 ##   clicks    left/right/shift/double click and the drags do what
 ##             Minecraft's do (zylanntest's rules, Docs/Inventory.md 3.2).
-##   hands     the off-hand takes one-handed items (blocks, pistols), in use
+##   hands     the off-hand takes left-trigger items (blocks, shields, pistols), in use
 ##             only while up (round four); pickups never fill it; 1-9/wheel/X
 ##             choose the hand; pick finds a block or (creative) makes one;
 ##             survival uses stacks up, creative never does.
@@ -278,11 +278,20 @@ func _hands() -> void:
 	_ok("... it goes in the quick slot, an extra hotbar slot", inv.slot_accepts(A(&"quick", 0), inv.cursor))
 	inv.cursor = ItemStack.make(&"grenade", 1)
 	inv.left_click(A(&"offhand", 0))
-	_ok("a grenade does (anything but two-handed, 2026-11-26)", inv.offhands[0] != null and inv.cursor == null)
+	_ok("a grenade does not: thrown with the right trigger (2026-11-28)", inv.offhands[0] == null and inv.cursor != null)
+	inv.cursor = null
 	inv.offhands[0] = null
+	_ok("a pickaxe does not either (the right trigger breaks); a chest and a seed do",
+			not inv.slot_accepts(A(&"offhand", 0), ItemStack.make(&"pickaxe", 1))
+			and inv.slot_accepts(A(&"offhand", 0), ItemStack.make(&"chest", 1))
+			and inv.slot_accepts(A(&"offhand", 0), ItemStack.make(&"wheat_seeds", 1)))
+	_ok("... and all of those go in a hotbar (the right hand takes everything)",
+			inv.slot_accepts(A(&"hotbar_0", 0), ItemStack.make(&"pickaxe", 1))
+			and inv.slot_accepts(A(&"hotbar_0", 0), ItemStack.make(&"grenade", 1)))
 	_ok("a pistol may go in the off-hand", inv.slot_accepts(A(&"offhand", 0),
 			ItemStack.make(ItemCatalog.gun_id(&"pistol"), 1)))
-	_ok("every two-handed gun is refused there, every other item taken", _offhand_rule_holds(inv))
+	_ok("the off-hand takes exactly the catalog's left-trigger items (offhand), the quick slot all",
+			_offhand_rule_holds(inv))
 	var shd := ItemCatalog.get_def(&"shield")
 	_ok("a shield: an off-hand item that wears out", shd.get("kind", "") == "shield" and shd.get("hand", "") == "off"
 			and int(shd.get("durability", 0)) > 0 and inv.slot_accepts(A(&"offhand", 1), ItemStack.make(&"shield", 1)))
@@ -861,13 +870,15 @@ func _placed_backpacks() -> void:
 	back.free()
 
 
-## Every item in the catalog: the off-hand refuses it exactly when it is
-## two-handed (the user's rule, 2026-11-26); the quick slot takes them all.
+## Every item in the catalog: the off-hand takes it exactly when the catalog
+## marks it `offhand` and it is not two-handed (the user's rule, 2026-11-28:
+## left-trigger things); the quick slot takes them all.
 func _offhand_rule_holds(inv: Inventory) -> bool:
 	for id in ItemCatalog.ids():
 		var st := ItemStack.make(id, 1)
-		var two: bool = ItemCatalog.get_def(id).hand == "two"
-		if inv.slot_accepts(A(&"offhand", 0), st) == two:
+		var d := ItemCatalog.get_def(id)
+		var ok: bool = bool(d.get("offhand", false)) and d.hand != "two"
+		if inv.slot_accepts(A(&"offhand", 0), st) != ok:
 			print("  off-hand rule broken by ", id)
 			return false
 		if not inv.slot_accepts(A(&"quick", 0), st):

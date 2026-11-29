@@ -210,6 +210,10 @@ func _land(t0: int) -> void:
 				(_swaps[k] as TerrainTile).queue_free()
 			if tile != null:
 				tile.visible = false
+				# Unchanged collider regions keep the old section's bodies
+				# (Docs/HandoffEditCells.md 1), taken at the swap.
+				if _secs.get(k) != null:
+					tile.adopt_from(_secs[k])
 				if _near(k):
 					tile.add_collision()
 			_swaps[k] = tile
@@ -370,7 +374,7 @@ func _held(k: Vector3i, who = null) -> bool:
 	if h == null:
 		return false
 	for o in h:
-		if o != who:
+		if not TerrainStreamer._owns(o, who):
 			return true
 	return false
 
@@ -383,8 +387,8 @@ func _sec_ready(k: Vector3i, who = null) -> bool:
 		return true
 	if _held(k, who):
 		return false
-	if who != null and _holds.has(k) and (_holds[k] as Dictionary).has(who):
-		var need := int(_holds[k][who])
+	var need := TerrainStreamer._own_need(_holds.get(k), who)
+	if need >= 0:
 		if int(drawn_gen.get(k, -1)) >= need:
 			return true
 		return _swaps.has(k) and int(_swap_gen.get(k, -1)) >= need
@@ -429,6 +433,8 @@ func _swap_now(k: Vector3i) -> void:
 	drawn_gen[k] = int(_swap_gen.get(k, 0))
 	_swap_gen.erase(k)
 	var old = _secs.get(k)
+	if tile != null and old != null:
+		(tile as TerrainTile).take_adopted(old)
 	if old != null:
 		(old as TerrainTile).recycle()
 		(old as TerrainTile).queue_free()

@@ -12,8 +12,9 @@ extends SceneTree
 ##              held on, nothing more; from its front, nothing; a grenade is
 ##              thrown 17 studs out onto the ground, or short of a wall; a
 ##              bucket pours a brick in front (3 tiles out of 9); a gun stays
-##              in its slot; an empty one fires nothing; other things drop.
-##   dropper    drops even a grenade; RMB opens its slots.
+##              in its slot; an arrow is shot, one a turn-on; an empty one
+##              fires nothing; other things are launched (items still).
+##   dropper    drops even a grenade or an arrow (never shoots); RMB opens its slots.
 ##   release    sits on the brick courses (snap); laid into the ground (its
 ##              cells solid, one edit); powered it lets go (cells air) and
 ##              stays let go RELEASE_HOLD ticks after the power goes, then
@@ -22,7 +23,25 @@ extends SceneTree
 ##   alarm      powered it sounds and calls once, again every ALARM_AGAIN
 ##              ticks while on, quiet when the power goes.
 ##   save       a dispenser's slots and a let-go release brick come back.
-##   items      the four are device items with models.
+##   items      the four are device items with models; the wiring guide lists
+##              every device and every part in it is an item.
+##   recipes    every part in the guide has a recipe (wire from smelting wire
+##              ore), all read, none replaced by another of the same name.
+## Sensors and the counter (Docs/MineWiring.md 28):
+##   motion     a body in front within its reach: 15 (and lights a lamp beside
+##              it); behind it, beside the box, past its reach or past a wall:
+##              nothing; RMB's longer reach sees farther; it holds 5 ticks.
+##   light      sky x daylight (15 open at noon, 0 at night, 8 half-roofed);
+##              RMB makes it a night sensor (15 minus).
+##   fluid      water 2 tiles in front: 10; watching lava only: 0; lava 3: 15.
+##   counter    N = 3 by default: the third turn-on at its back pulses 15 out
+##              of its front for 5 ticks; its right side resets the count;
+##              RMB steps N; count and N saved.
+## The comparator (Docs/MineWiring.md 31):
+##   compare    a light sensor at its back: 15 >= 8 on, 5 off; RMB 9,
+##              shift + RMB 8 again, round 1 <-> 15; with a lever at its left
+##              (15) it compares against it: back 8 off, back 15 on; the
+##              number over it follows; its threshold is saved.
 
 var _pass := 0
 var _fail := 0
@@ -31,6 +50,9 @@ var _holes := {}
 var _bodies: Array = []
 var _edits: Array = []
 var _w: MineWiring = null
+var _sky := 15
+var _day := 1.0
+var _fluid := {}
 
 
 func _ok(what: String, cond: bool, detail: String = "") -> void:
@@ -79,9 +101,14 @@ func _init() -> void:
 	_dropper(_w)
 	_release(_w)
 	_alarm(_w)
+	_sensors(_w)
+	_comparator(_w)
 	_save(_w)
 	_items()
 	WiringTraps.edit_fn = Callable()
+	WiringTraps.light_fn = Callable()
+	WiringTraps.day_fn = Callable()
+	WiringTraps.fluid_fn = Callable()
 	_w.queue_free()
 	print("WIRING-TRAPS-PROBE %s (%d ok, %d fail)" % ["PASS" if _fail == 0 else "FAIL", _pass, _fail])
 	quit(0 if _fail == 0 else 1)
@@ -129,7 +156,7 @@ func _dispenser(w: MineWiring) -> void:
 	_ticks(w, 2)
 	_lever(w, lv, true)
 	_ticks(w, 2)
-	_ok("then the next slot's: a wire is dropped (%s)" % d.last, str(d.last) == "drop cable" and d.slots[2].count == 2)
+	_ok("then the next slot's: a wire is LAUNCHED, an item still (%s)" % d.last, str(d.last) == "launch cable" and d.slots[2].count == 2)
 	_lever(w, lv, false)
 	_ticks(w, 2)
 	# From the front: nothing.
@@ -141,8 +168,16 @@ func _dispenser(w: MineWiring) -> void:
 	_ok("a lever at its FRONT fires nothing", int(d.fired) == 3)
 	w.remove_device(front, false)
 	w.place_device(lv, &"lever")
-	# A bucket: a brick of water in front.
+	# Arrows: shot, one used a turn-on.
 	d.slots[2] = null
+	d.slots[1] = ItemStack.make(&"arrow", 3)
+	_lever(w, lv, true)
+	_ticks(w, 2)
+	_ok("arrows: one shot (%s), 2 left" % d.last, str(d.last) == "arrow arrow" and d.slots[1].count == 2)
+	_lever(w, lv, false)
+	_ticks(w, 2)
+	d.slots[1] = null
+	# A bucket: a brick of water in front.
 	d.slots[1] = ItemStack.make(&"bucket", 1, {"tiles": 9})
 	_lever(w, lv, true)
 	_ticks(w, 2)
@@ -186,6 +221,12 @@ func _dropper(w: MineWiring) -> void:
 	_lever(w, Vector3i(1, 0, 0), true)
 	_ticks(w, 2)
 	_ok("a dropper drops even a grenade (%s)" % d.get("last", ""), str(d.get("last", "")) == "drop grenade" and d.slots[4] == null)
+	d.slots[5] = ItemStack.make(&"arrow", 1)
+	_lever(w, Vector3i(1, 0, 0), false)
+	_ticks(w, 2)
+	_lever(w, Vector3i(1, 0, 0), true)
+	_ticks(w, 2)
+	_ok("and an arrow as a pickup, not shot (%s)" % d.get("last", ""), str(d.get("last", "")) == "drop arrow")
 	_ok("RMB opens its slots", w.use_device(c) and int(d.get("opened", 0)) == 1)
 
 
@@ -270,6 +311,201 @@ func _alarm(w: MineWiring) -> void:
 	_ok("and calls no more", int(d.calls) == 2)
 
 
+func _feet(x: float, z: float) -> Vector3:
+	return Vector3((x + 0.5) * 0.35, 0.0, (z + 0.5) * 0.35)
+
+
+func _sensors(w: MineWiring) -> void:
+	print("sensors")
+	w.clear()
+	_extra.clear()
+	_holes.clear()
+	_bodies = []
+	# Motion sensor at the origin facing +x, a lamp beside it.
+	var m := Vector3i(0, 0, 0)
+	_ok("a motion sensor is placed facing +x", w.place_device(m, &"motion_sensor", false, false, 0))
+	var lamp := Vector3i(0, 0, 1)
+	w.place_device(lamp, &"lamp")
+	_ticks(w, 3)
+	_ok("nobody there: 0", w.output_of(m) == 0)
+	_bodies = [_feet(3, 0)]
+	_ticks(w, 2)
+	_ok("someone 3 studs in front: 15", w.output_of(m) == 15)
+	_ticks(w, 1)
+	_ok("and the lamp beside it lights", w.is_lit(lamp))
+	_bodies = [_feet(-3, 0)]
+	_ticks(w, 4)
+	_ok("still on for its hold after they leave", w.output_of(m) == 15)
+	_ticks(w, 4)
+	_ok("someone BEHIND it: nothing (after the hold)", w.output_of(m) == 0)
+	_bodies = [_feet(3, 3)]
+	_ticks(w, 3)
+	_ok("someone 3 studs to the side of the box: nothing", w.output_of(m) == 0)
+	_bodies = [_feet(8, 0)]
+	_ticks(w, 3)
+	_ok("someone 8 studs out, past its reach of 6: nothing", w.output_of(m) == 0)
+	w.use_device(m)
+	_ticks(w, 2)
+	_ok("RMB: reach 10 -- now it sees them", w.output_of(m) == 15 and w.readout({"device": m}).contains("reach 10"))
+	_extra[Vector3i(4, 1, 0)] = true
+	_extra[Vector3i(4, 2, 0)] = true
+	_ticks(w, 8)
+	_ok("a wall at 4 studs: they are hidden", w.output_of(m) == 0)
+	_bodies = [_feet(2, 0)]
+	_ticks(w, 2)
+	_ok("this side of the wall: seen", w.output_of(m) == 15)
+	_extra.clear()
+	_bodies = []
+	# Light sensor.
+	WiringTraps.light_fn = func(_p: Vector3) -> int: return _sky
+	WiringTraps.day_fn = func() -> float: return _day
+	var l := Vector3i(6, 0, 0)
+	_ok("a light sensor is placed (a plate)", w.place_device(l, &"light_sensor"))
+	_ticks(w, 2)
+	_ok("open sky at noon: 15", w.output_of(l) == 15)
+	_day = 0.0
+	_ticks(w, 11)
+	_ok("night: 0", w.output_of(l) == 0)
+	_day = 1.0
+	_sky = 8
+	_ticks(w, 11)
+	_ok("half roofed by day: 8", w.output_of(l) == 8)
+	w.use_device(l)
+	_ticks(w, 2)
+	_ok("RMB: a night sensor -- 7", w.output_of(l) == 7 and w.readout({"device": l}).contains("night"))
+	# Fluid sensor.
+	WiringTraps.fluid_fn = func(cell: Vector3i) -> Dictionary: return _fluid.get(cell, {})
+	var fs := Vector3i(10, 0, 0)
+	_ok("a fluid sensor is placed facing +x", w.place_device(fs, &"fluid_sensor", false, false, 0))
+	_ticks(w, 2)
+	_ok("dry: 0", w.output_of(fs) == 0)
+	_fluid[Vector3i(11, 0, 0)] = {"fluid": 1, "amount": 2}
+	_ticks(w, 6)
+	_ok("water 2 tiles deep in front: 10", w.output_of(fs) == 10)
+	w.use_device(fs)
+	_ticks(w, 2)
+	_ok("RMB: water only -- still 10", w.output_of(fs) == 10)
+	w.use_device(fs)
+	_ticks(w, 2)
+	_ok("RMB: lava only -- 0", w.output_of(fs) == 0)
+	_fluid[Vector3i(11, 0, 0)] = {"fluid": 2, "amount": 3}
+	_ticks(w, 6)
+	_ok("lava 3 tiles: 15", w.output_of(fs) == 15)
+	# Counter: a lever at its back, a reset lever at its right (+z for +x).
+	var ct := Vector3i(20, 0, 0)
+	_ok("a counter is placed facing +x, N = 3", w.place_device(ct, &"counter", false, false, 0)
+			and int(w.devices[ct].setting) == 3)
+	var back := Vector3i(19, 0, 0)
+	var rst := Vector3i(20, 0, 1)
+	w.place_device(back, &"lever")
+	w.place_device(rst, &"lever")
+	_ticks(w, 2)
+	var outs := ""
+	for k in 3:
+		_lever(w, back, true)
+		_ticks(w, 2)
+		outs += str(w.output_of(ct) / 15)
+		_lever(w, back, false)
+		_ticks(w, 2)
+	_ok("turn-ons 1, 2 nothing; the third pulses 15 (%s)" % outs, outs == "001")
+	var held := 0
+	for k in 8:
+		if w.output_of(ct) == 15:
+			held += 1
+		_ticks(w, 1)
+	_ok("the pulse is short (%d ticks seen after) and over" % held, held <= WiringTraps.COUNTER_PULSE and w.output_of(ct) == 0)
+	_lever(w, back, true)
+	_ticks(w, 2)
+	_lever(w, back, false)
+	_ticks(w, 2)
+	_ok("one more: count 1", int(w.devices[ct].count) == 1)
+	_lever(w, rst, true)
+	_ticks(w, 2)
+	_lever(w, rst, false)
+	_ticks(w, 2)
+	_ok("its right side sets it back to 0", int(w.devices[ct].count) == 0)
+	w.use_device(ct)
+	_ok("RMB: N = 4, the readout says so", int(w.devices[ct].setting) == 4
+			and w.readout({"device": ct}).contains("count 0 of 4"))
+	_lever(w, back, true)
+	_ticks(w, 2)
+	_lever(w, back, false)
+	_ticks(w, 2)
+	var saved: Variant = JSON.parse_string(JSON.stringify(w.to_save()))
+	var w2 := MineWiring.new()
+	w2.solid_fn = _solid
+	root.add_child(w2)
+	w2.restore(saved)
+	var d2: Dictionary = w2.devices.get(ct, {})
+	_ok("the counter's count (1) and N (4) come back; the sensors' settings too", not d2.is_empty()
+			and int(d2.get("count", -1)) == 1 and int(d2.setting) == 4
+			and int(w2.devices[m].setting) == 1 and int(w2.devices[l].setting) == 1 and int(w2.devices[fs].setting) == 2)
+	w2.queue_free()
+
+
+func _comparator(w: MineWiring) -> void:
+	print("comparator")
+	w.clear()
+	_extra.clear()
+	_holes.clear()
+	_bodies = []
+	_sky = 15
+	_day = 1.0
+	WiringTraps.light_fn = func(_p: Vector3) -> int: return _sky
+	WiringTraps.day_fn = func() -> float: return _day
+	var cp := Vector3i(0, 0, 0)
+	_ok("a comparator is placed facing +x, threshold 8", w.place_device(cp, &"comparator", false, false, 0)
+			and int(w.devices[cp].setting) == 8)
+	var ls := Vector3i(-1, 0, 0)
+	w.place_device(ls, &"light_sensor")
+	_ticks(w, 3)
+	_ok("a light sensor at its back reads 15: on", w.output_of(cp) == 15)
+	_sky = 5
+	_ticks(w, 12)
+	_ok("it reads 5, under 8: off", w.output_of(cp) == 0)
+	_sky = 8
+	_ticks(w, 12)
+	_ok("it reads 8, its threshold: on", w.output_of(cp) == 15)
+	w.use_device(cp)
+	_ticks(w, 2)
+	_ok("RMB: threshold 9 -- 8 is under it: off", int(w.devices[cp].setting) == 9 and w.output_of(cp) == 0)
+	w.use_device(cp, "use2")
+	_ticks(w, 2)
+	_ok("shift + RMB: 8 again -- on", int(w.devices[cp].setting) == 8 and w.output_of(cp) == 15)
+	_ok("the readout says what it needs", w.readout({"device": cp}).contains("needs 8"))
+	var lab := (w.devices[cp].node as Node3D).get_node_or_null("Threshold") as Label3D
+	_ok("the number over it shows 8", lab != null and lab.text == "8")
+	w.devices[cp].setting = 1
+	w.use_device(cp, "use2")
+	_ok("round: 1 down is 15", int(w.devices[cp].setting) == 15)
+	w.devices[cp].setting = 15
+	w.use_device(cp)
+	_ok("and 15 up is 1", int(w.devices[cp].setting) == 1)
+	w.devices[cp].setting = 8
+	# A lever at its left: it compares the back against the side.
+	var lv := Vector3i(0, 0, -1)
+	w.place_device(lv, &"lever")
+	_lever(w, lv, true)
+	_ticks(w, 3)
+	_ok("a lever (15) at its left: the back's 8 is under it -- off", w.output_of(cp) == 0
+			and w.readout({"device": cp}).contains("against its side: 15"))
+	_sky = 15
+	_ticks(w, 12)
+	_ok("the back reads 15 too: on", w.output_of(cp) == 15)
+	_lever(w, lv, false)
+	_sky = 0
+	_ticks(w, 12)
+	_ok("nothing at the back: off, whatever the side", w.output_of(cp) == 0)
+	w.devices[cp].setting = 11
+	var saved: Variant = JSON.parse_string(JSON.stringify(w.to_save()))
+	var w2 := MineWiring.new()
+	w2.solid_fn = _solid
+	root.add_child(w2)
+	w2.restore(saved)
+	_ok("its threshold (11) is saved", w2.devices.has(cp) and int(w2.devices[cp].setting) == 11)
+	w2.queue_free()
+
+
 func _save(w: MineWiring) -> void:
 	print("save")
 	w.clear()
@@ -299,9 +535,55 @@ func _save(w: MineWiring) -> void:
 
 func _items() -> void:
 	print("items")
-	for id in [&"dispenser", &"dropper", &"release_brick", &"alarm"]:
+	_ok("the dispenser is called Shooter in game", str(ItemCatalog.get_def(&"dispenser").name) == "Shooter")
+	var am := ItemIcons._model(ItemCatalog.get_def(&"arrow"))
+	_ok("arrows are items of kind arrow, with a model", ItemCatalog.kind(&"arrow") == "arrow"
+			and am != null and am.get_child(0).get_child_count() >= 3)
+	am.free()
+	for id in [&"dispenser", &"dropper", &"release_brick", &"alarm", &"motion_sensor", &"light_sensor", &"fluid_sensor", &"counter", &"comparator"]:
 		_ok("%s is a device item" % id, ItemCatalog.has(id) and ItemCatalog.kind(id) == "device")
 		var m := ItemIcons._model(ItemCatalog.get_def(id))
 		_ok("%s has a model of its own" % id, m != null and m.get_child(0).get_child_count() >= 2)
 		m.free()
 	_ok("named Release brick in game", str(ItemCatalog.get_def(&"release_brick").name) == "Release brick")
+	# The wiring guide (Docs/MineWiring.md 29): every device in it, every part an item.
+	var listed := WiringGuide.part_ids()
+	var missing: Array = []
+	for id in MineWiring.DEVICES:
+		if not listed.has(id):
+			missing.append(id)
+	_ok("the wiring guide lists every wiring device (missing: %s)" % [missing], missing.is_empty())
+	var not_items: Array = []
+	for id in listed:
+		if not ItemCatalog.has(id):
+			not_items.append(id)
+	_ok("every part the guide lists is an item (%s)" % [not_items], not_items.is_empty())
+	var page := WiringGuide.build(func(id: StringName, _n: int) -> Control:
+		var c := Control.new()
+		c.set_meta(&"item", id)
+		return c)
+	_ok("the guide page builds: a row per part (%d rows)" % page.get_child_count(), page.get_child_count() > listed.size())
+	page.free()
+	# Recipes (Docs/MineWiring.md 30): every wiring part can be made in survival.
+	RecipeBook.load_all(true)
+	Smelting.load_all(true)
+	var made := {}
+	for r in RecipeBook.all():
+		made[StringName(str(r.output))] = r
+	var no_recipe: Array = []
+	for id in listed:
+		if id != &"cable" and not made.has(id):
+			no_recipe.append(id)
+	_ok("every part in the guide has a crafting recipe (missing: %s)" % [no_recipe], no_recipe.is_empty())
+	var sm := Smelting.recipe_of(&"redstone_ore")
+	_ok("wire ore smelts into wire (%s)" % [sm], not sm.is_empty() and sm.output == &"cable" and int(sm.count) >= 8)
+	var raw = JSON.parse_string(FileAccess.get_file_as_string("res://content/base/data/recipes/wiring.json"))
+	var lost: Array = []
+	for e in raw.recipes:
+		var got := RecipeBook.by_name(str(e.name))
+		if got.is_empty() or String(got.output) != str(e.output):
+			lost.append(e.name)
+	_ok("every wiring recipe is read and none is replaced by another of its name (%s)" % [lost], lost.is_empty())
+	_ok("the lever, button and pressure tile are made by hand; the rest at a workbench",
+			str(made[&"lever"].station) == "" and str(made[&"button"].station) == ""
+			and str(made[&"pressure_tile"].station) == "" and str(made[&"dispenser"].station) == "workbench")

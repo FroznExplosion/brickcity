@@ -17,8 +17,9 @@ extends SceneTree
 ##     inside a box, or a walker falls through ground that is drawn.
 ##   * both again with the deep tier on (tiles over their floor, then the
 ##     sections under them), and after shots have broken bricks.
-##   * kept generated cells (Docs/MineWorld.md 21, item 1): a tile built from
-##     the kept noise is the same, byte for byte, as one built from the noise
+##   * kept generated cells (Docs/MineWorld.md 21, item 1) and live cells
+##     (Docs/HandoffEditCells.md step 2): a tile built from the kept cells
+##     is the same, byte for byte, as one built from the noise
 ##     afresh -- after shots, a pit dug under the kept cells (deep tier off)
 ##     and a block placed above every column.
 ##   * studs (Docs/MineWorld.md 20): the surface keeps a mix of studded and
@@ -31,6 +32,12 @@ var failures := 0
 
 func _initialize() -> void:
 	preload("res://scripts/terrain/worldgen_presets.gd").apply_fitted_flag()
+	# Collider regions (Docs/HandoffEditCells.md step 1): `--collider-region=N`
+	# (8, 16) checks the boxes merged per region, their edges included.
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--collider-region="):
+			BrickTerrain.set_collider_region(int(a.get_slice("=", 1)))
+			print("[audit] collider regions %d studs" % BrickTerrain.get_collider_region())
 	BrickTerrain.configure(424242)
 	BrickTerrain.set_generator(1)
 	BrickTerrain.reset_gen_params()
@@ -55,6 +62,7 @@ func _initialize() -> void:
 	BrickTerrain.set_generator(0)
 	BrickTerrain.set_bond_top(false)
 	BrickTerrain.set_coarse_smooth_step(8)
+	BrickTerrain.set_collider_region(0)
 	print("[audit] %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
 	quit(1 if failures > 0 else 0)
 
@@ -182,8 +190,12 @@ func _kept_same(label: String, deep: bool) -> void:
 		var d: Dictionary = BrickTerrain.build_tile(k.x, k.y) if k is Vector2i 				else BrickTerrain.build_section(k.x, k.y, k.z)
 		if _bytes(d) != warm[k]:
 			differ += 1
-	var hits := int(stats.get("gen_hits", 0)) + int(stats.get("gen_sec_hits", 0))
-	_expect(differ == 0 and int(stats.get("gen_hits", 0)) > 0 and (not deep or int(stats.get("gen_sec_hits", 0)) > 0),
+	# Kept cells are the live cells first (Docs/HandoffEditCells.md step 2),
+	# the generated ones when a tile is not kept live.
+	var tile_hits := int(stats.get("gen_hits", 0)) + int(stats.get("live_hits", 0))
+	var sec_hits := int(stats.get("gen_sec_hits", 0)) + int(stats.get("live_sec_hits", 0))
+	var hits := tile_hits + sec_hits
+	_expect(differ == 0 and tile_hits > 0 and (not deep or sec_hits > 0),
 			"%s: %d of %d tiles and sections differ built from kept cells (%d kept-cell hits)"
 			% [label, differ, warm.size(), hits])
 

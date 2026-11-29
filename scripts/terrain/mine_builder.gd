@@ -5,28 +5,29 @@ extends Node3D
 ## with whatever the inventory puts in the hand.
 ##
 ##   (the selected slot is in the hands: a gun fires, anything else builds)
-##   LMB      break the block looked at (held: keeps breaking); a bucket
+##   Every control is an ACTION (Docs/Controller.md), bound to a key or mouse
+##   button and an Xbox button and changeable in Options > Controls; the
+##   defaults are named here (pad in brackets):
+##   LMB [RT] break the block looked at (held: keeps breaking); a bucket
 ##            scoops, a test fluid takes the fluid looked at
-##   RMB      use the item in hand: place its block on the face looked at
+##   RMB [LT] use the item in hand: place its block on the face looked at
 ##            (held: repeats), pour a fluid
-##   MMB      pick the block looked at into the hand
+##   MMB [D-pad right] pick the block looked at into the hand
 ##   farming (Docs/MineFarming.md, MineFarming): a hoe's RMB tills soil, a
 ##            seed's RMB plants on tilled soil, RMB on a ripe crop harvests,
 ##            LMB on a crop harvests or pulls it. Hold RMB with a hoe, seeds,
 ##            a scythe or a watering can and let go elsewhere: the whole
 ##            rectangle between (MineFarming.area). A scythe's click: 3 x 3.
 ##            LMB with a watering can on water fills it.
-##   1-9, wheel   a slot of the active hotbar
-##   X        tap: the other hotbar; held: the other off-hand slot
-##   C        the off-hand up or down: up, RMB uses the off-hand item (lays
+##   1-9, wheel [LB/RB tap]   a slot of the active hotbar
+##   X [Y]    tap: the other hotbar; held: the other off-hand slot
+##   C [LB held] the off-hand up or down: up, RMB uses the off-hand item (lays
 ##            its block, fires its pistol) instead of the main hand's
-##   B        the quick slot out as the main hand; B, X, the wheel: away
-##   pad      LB/RB tap: the slot before/after (or the quick slot away);
-##            LB held: off-hand up/down; RB held: the quick slot; Y tap:
-##            the other hotbar; Y held: the other off-hand slot
+##   B [RB held] the quick slot out as the main hand; B, X, the wheel: away
 ##            (Docs/Inventory.md round four)
-##   Z        block size: 2x2, 1x1 or 4x4 studs, one brick tall
-##   E, Tab   the inventory screen (host.toggle_inventory; InventoryScreen)
+##   Z [D-pad up] block shape; R [X] turn it; V [D-pad left] its colour
+##   G [D-pad down] throw a grenade
+##   E, Tab [View] the inventory screen (host.toggle_inventory; InventoryScreen)
 ##
 ## The guns are the arsenal's and stay there: with the items in hand the gun
 ## neither fires nor aims (PlayerController.hold_fire) and is put away, and
@@ -100,12 +101,13 @@ const MAX_PICK_JOBS := 2
 var _hold_place := 0.0
 ## RMB held down: place_target is repeating (a lever is turned once a press).
 var rmb_repeat := false
-## X: when it went down (ms), or -1; and whether this hold already swapped the off-hand.
-var _x_down := -1
-var _x_held_used := false
-## The pad's tap-or-hold buttons (LB, RB, Y): button -> [down ms, hold done].
-var _pad_down := {}
-const PAD_TAP_HOLD := [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER, JOY_BUTTON_Y]
+## Whether the hints show the pad's buttons (InputDefaults.pad_last when drawn).
+var _pad_shown := false
+## The tap-or-hold actions held now: action -> [down ms, hold done].
+var _hold_down := {}
+## Each action's held state from its events (_edge), and whether the pad holds it.
+var _down := {}
+var _from_pad := {}
 ## RMB held with a block in the off-hand, up: repeating like the main hand's.
 var _hold_off := 0.0
 ## A gate that tests the keys the player's way (--gate=inventory) turns this on.
@@ -201,7 +203,6 @@ func set_active(on: bool) -> void:
 	if not on:
 		_outline.visible = false
 		target = {}
-		_x_down = -1
 	var player: PlayerController = host.player
 	if player != null:
 		player.hold_fire = on
@@ -253,35 +254,20 @@ func step_slot(step: int) -> void:
 		inv.scroll(step)
 
 
-## The pad's LB, RB and Y: a tap on release, a hold (Inventory.HOLD_MS) in
-## _pad_holds -- never both.
-func _pad_button(e: InputEventJoypadButton) -> void:
-	if not PAD_TAP_HOLD.has(e.button_index):
-		return
-	if e.pressed:
-		_pad_down[e.button_index] = [Time.get_ticks_msec(), false]
-	else:
-		var d = _pad_down.get(e.button_index)
-		_pad_down.erase(e.button_index)
-		if d != null and not d[1]:
-			match e.button_index:
-				JOY_BUTTON_LEFT_SHOULDER: step_slot(-1)
-				JOY_BUTTON_RIGHT_SHOULDER: step_slot(1)
-				JOY_BUTTON_Y: bar_tap()
-	get_viewport().set_input_as_handled()
-
-
-func _pad_holds() -> void:
+## A tap-or-hold action held past Inventory.HOLD_MS: its hold action, once
+## (InputDefaults.HOLD_ACTIONS): LB / the wheel's back -- the off-hand up or
+## down; RB -- the quick slot; Y / X -- the other off-hand slot.
+func _holds() -> void:
 	var now := Time.get_ticks_msec()
-	for b in _pad_down:
-		var d: Array = _pad_down[b]
+	for a in _hold_down:
+		var d: Array = _hold_down[a]
 		if d[1] or now - int(d[0]) < Inventory.HOLD_MS:
 			continue
 		d[1] = true
-		match b:
-			JOY_BUTTON_LEFT_SHOULDER: inv.toggle_offhand_up()
-			JOY_BUTTON_RIGHT_SHOULDER: inv.toggle_quick()
-			JOY_BUTTON_Y: inv.toggle_offhand()
+		match InputDefaults.HOLD_ACTIONS[a]:
+			&"offhand_up": inv.toggle_offhand_up()
+			&"quick_slot": inv.toggle_quick()
+			&"offhand_slot": inv.toggle_offhand()
 
 
 # ---------------------------------------------------------------------------
@@ -293,114 +279,156 @@ func _input(event: InputEvent) -> void:
 	# A gate drives the hands itself; it may send the keys it tests (gate_keys).
 	if host.get("_gate") and not gate_keys:
 		return
-	if event is InputEventKey and not event.echo:
-		var k := (event as InputEventKey).keycode
-		# No B any more: what is in the selected slot is in the hands, a gun
-		# or anything else (MineHands). The hotbar keys work either way.
-		if k == KEY_X:
-			if event.pressed:
-				_x_down = Time.get_ticks_msec()
-				_x_held_used = false
-			else:
-				if _x_down >= 0 and not _x_held_used:
-					bar_tap()
-				_x_down = -1
-			get_viewport().set_input_as_handled()
-		elif event.pressed and k == KEY_C:
-			inv.toggle_offhand_up()
-			get_viewport().set_input_as_handled()
-		elif event.pressed and k == KEY_B:
-			inv.toggle_quick()
-			get_viewport().set_input_as_handled()
-		elif event.pressed and k == KEY_G:
-			host.throw_grenade()          # whatever is in the hand (Docs/Inventory.md 10)
-			get_viewport().set_input_as_handled()
-		elif event.pressed and (k == KEY_E or k == KEY_TAB):
-			host.toggle_inventory()
-			get_viewport().set_input_as_handled()
-		elif event.pressed and k == KEY_Z:
-			size_i = (size_i + 1) % SHAPES.size()
-			_refresh_bar()
-			get_viewport().set_input_as_handled()
-		elif event.pressed and k == KEY_R and active and hand_kind() == "block":
-			turned = not turned          # with a gun R is the gun's reload
-			_refresh_bar()
-			get_viewport().set_input_as_handled()
-		elif event.pressed and k == KEY_V and active and hand_kind() == "block":
-			var d := hand_def()
-			_colour[d.id] = int(_colour.get(d.id, 0)) + 1
-			_refresh_bar()
-			get_viewport().set_input_as_handled()
-		elif event.pressed and BAR_KEYS.has(k):
-			inv.select_slot(BAR_KEYS.find(k))
-			get_viewport().set_input_as_handled()
+	if event.is_echo():
 		return
-	if event is InputEventJoypadButton:
-		_pad_button(event as InputEventJoypadButton)
+	# Actions, not keys (Docs/Controller.md): each bound to a key or mouse
+	# button and an Xbox button, all of them changeable in Controls. A mouse
+	# event before the mouse is taken is the camera's (the click that takes it).
+	var is_mouse := event is InputEventMouseButton
+	if is_mouse and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not PlayerCamera.hands_off:
 		return
-	if not (event is InputEventMouseButton):
-		return
-	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not PlayerCamera.hands_off:
-		return            # a click that captures the mouse is the camera's
-	var mb := event as InputEventMouseButton
-	if not mb.pressed:
-		if mb.button_index == MOUSE_BUTTON_RIGHT and not farm_from.is_empty():
-			farm_drag_end()
-			get_viewport().set_input_as_handled()
-		return
-	# The wheel walks the hotbar whatever is in the hand (Shift + wheel: left
-	# to the flight's speed).
-	if mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and not mb.shift_pressed:
-		step_slot(-1 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else 1)
+	if is_mouse and (event as InputEventMouseButton).shift_pressed \
+			and (event as InputEventMouseButton).button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		return            # Shift + wheel: the flight's speed
+	# Tap or hold (round four): a tap on release, a hold its hold action.
+	for a in InputDefaults.HOLD_ACTIONS:
+		var e := _edge(event, a)
+		if e == 0:
+			continue
+		if e > 0:
+			_hold_down[a] = [Time.get_ticks_msec(), false]
+		else:
+			var d = _hold_down.get(a)
+			_hold_down.erase(a)
+			if d != null and not d[1]:
+				_tap(a)
 		get_viewport().set_input_as_handled()
 		return
-	# The off-hand up with something in it: RMB is its (round four). A gun
-	# there fires from MineHands (it reads the button); anything else is laid
+	if event is InputEventKey and event.pressed:
+		var k := (event as InputEventKey).keycode
+		if BAR_KEYS.has(k):
+			inv.select_slot(BAR_KEYS.find(k))
+			get_viewport().set_input_as_handled()
+			return
+		if k == KEY_TAB:
+			host.toggle_inventory()      # Tab too, as before (items is E / View)
+			get_viewport().set_input_as_handled()
+			return
+	if _edge(event, &"offhand_up") > 0:
+		inv.toggle_offhand_up()
+	elif _edge(event, &"quick_slot") > 0:
+		inv.toggle_quick()
+	elif _edge(event, &"grenade") > 0:
+		host.throw_grenade()             # whatever is in the hand (Docs/Inventory.md 10)
+	elif _edge(event, &"items") > 0:
+		host.toggle_inventory()
+	elif _edge(event, &"shape_next") > 0:
+		size_i = (size_i + 1) % SHAPES.size()
+		_refresh_bar()
+	elif active and hand_kind() == "block" and _edge(event, &"shape_turn") > 0:
+		turned = not turned              # with a gun it is the gun's reload
+		_refresh_bar()
+	elif active and hand_kind() == "block" and _edge(event, &"colour_next") > 0:
+		var d := hand_def()
+		_colour[d.id] = int(_colour.get(d.id, 0)) + 1
+		_refresh_bar()
+	elif active and _edge(event, &"pick_block") > 0:
+		pick_target()
+	elif _hands_event(event):
+		pass
+	else:
+		return
+	get_viewport().set_input_as_handled()
+
+
+## `fire` (the main hand: break) and `aim` (place, the off-hand). True if
+## the event was theirs and used.
+func _hands_event(event: InputEvent) -> bool:
+	var f := _edge(event, &"fire")
+	var p := _edge(event, &"aim")
+	if p < 0 and not farm_from.is_empty():
+		farm_drag_end()
+		return true
+	if f <= 0 and p <= 0:
+		return false
+	# The off-hand up with something in it: the left trigger / RMB is its
+	# (round four). A gun there fires from MineHands; anything else is laid
 	# from the off-hand here.
-	if mb.button_index == MOUSE_BUTTON_RIGHT and inv.offhand() != null:
+	if p > 0 and inv.offhand() != null:
 		if offhand_builds():
 			with_offhand(func() -> void:
 				update_target()
 				place_target())
 			_hold_off = REPEAT * 1.5
-			get_viewport().set_input_as_handled()
-		return
+			return true
+		return false
 	if not active:
-		return            # a gun: the clicks are the gun's
-	if mb.button_index == MOUSE_BUTTON_LEFT and hand_kind() == "grenade":
+		return false                     # a gun: the triggers are the gun's
+	if f > 0 and hand_kind() == "grenade":
 		host.throw_grenade()
-		get_viewport().set_input_as_handled()
-		return
-	match mb.button_index:
-		MOUSE_BUTTON_LEFT:
-			break_target()
-			_hold_break = _break_repeat() * 1.5
-		MOUSE_BUTTON_RIGHT:
-			if FARM_DRAG.has(hand_kind()) and host.farming != null:
-				farm_drag_begin()
-			else:
-				place_target()
-				_hold_place = REPEAT * 1.5
-		MOUSE_BUTTON_MIDDLE:
-			pick_target()
-		_:
-			return
-	get_viewport().set_input_as_handled()
+		return true
+	if f > 0:
+		break_target()
+		_hold_break = _break_repeat() * 1.5
+		return true
+	if FARM_DRAG.has(hand_kind()) and host.farming != null:
+		farm_drag_begin()
+	else:
+		place_target()
+		_hold_place = REPEAT * 1.5
+	return true
+
+
+## An action's press (+1) or let-go (-1) in `event`, else 0 -- once each:
+## a trigger sends a stream of motion while held, a key its echoes.
+## `_down[action]` is whether it is held, `_from_pad` whether by the pad.
+func _edge(event: InputEvent, action: StringName) -> int:
+	if not InputMap.has_action(action) or not event.is_action(action):
+		return 0
+	var now := event.is_action_pressed(action)
+	var was := bool(_down.get(action, false))
+	if now == was:
+		return 0
+	_down[action] = now
+	_from_pad[action] = InputDefaults.is_pad(event)
+	return 1 if now else -1
+
+
+## Held now, and by a hand that counts: the pad always; a mouse button only
+## with the mouse taken (else it is the click that takes it).
+func held(action: StringName) -> bool:
+	# The engine's live state too: a let-go while the inventory had the keys
+	# never reached _edge.
+	if not bool(_down.get(action, false)) or not Input.is_action_pressed(action):
+		return false
+	return bool(_from_pad.get(action, false)) or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED \
+			or PlayerCamera.hands_off
+
+
+## A tap of a tap-or-hold action.
+func _tap(action: StringName) -> void:
+	match action:
+		&"hotbar_prev": step_slot(-1)
+		&"hotbar_next": step_slot(1)
+		&"bar_swap": bar_tap()
 
 
 func _process(delta: float) -> void:
 	_land_picks()
 	if host == null:
 		return
-	if _x_down >= 0 and not _x_held_used and Time.get_ticks_msec() - _x_down >= Inventory.HOLD_MS:
-		_x_held_used = true
-		inv.toggle_offhand()
-	_pad_holds()
-	var captured0 := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or PlayerCamera.hands_off
+	# The device changed (a key after the pad, or the pad after the keys):
+	# the hints say the other's buttons.
+	if InputDefaults.pad_last != _pad_shown:
+		_pad_shown = InputDefaults.pad_last
+		_refresh_bar()
+		if host.has_method(&"refresh_hints"):
+			host.refresh_hints()
+	_holds()
 	if offhand_builds():
 		if not active:
-			update_target()
-		if captured0 and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and not host.inventory_open():
+			_frame_target()
+		if held(&"aim") and not host.inventory_open():
 			_hold_off -= delta
 			if _hold_off <= 0.0:
 				with_offhand(place_target)
@@ -411,15 +439,13 @@ func _process(delta: float) -> void:
 		if host.wiring != null:
 			host.wiring.show_wrench(false, {})
 		return
-	update_target()
-	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
-	if captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+	_frame_target()
+	if held(&"fire"):
 		_hold_break -= delta
 		if _hold_break <= 0.0:
 			break_target()
 			_hold_break = _break_repeat()
-	if captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and farm_from.is_empty() \
-			and inv.offhand() == null:
+	if held(&"aim") and farm_from.is_empty() and inv.offhand() == null:
 		_hold_place -= delta
 		if _hold_place <= 0.0:
 			place_target()
@@ -434,6 +460,26 @@ func _process(delta: float) -> void:
 
 # ---------------------------------------------------------------------------
 # The block looked at
+
+## The frame's look: update_target only when the eye moved or turned, the
+## field was edited, or TARGET_REFRESH_FRAMES went by (a piece falling into
+## view, a device switched). Its five rays every frame were ~0.6 ms standing
+## still (--gate=cpu, 2026-11-27). Breaking and placing call update_target.
+const TARGET_REFRESH_FRAMES := 6
+var _look_key: Array = []
+var _look_age := 0
+
+
+func _frame_target() -> void:
+	var c: Camera3D = host._eye_camera()
+	var key := [c.global_transform, BrickTerrain.get_edit_count(), farm_from.is_empty()]
+	_look_age += 1
+	if key == _look_key and _look_age < TARGET_REFRESH_FRAMES:
+		return
+	_look_key = key
+	_look_age = 0
+	update_target()
+
 
 func update_target() -> void:
 	var c: Camera3D = host._eye_camera()
@@ -716,6 +762,12 @@ func break_target() -> bool:
 	log_blocks.append("break %s" % _block_of(target.cell))
 	var at := _cell_lo(_block_of(target.cell)) + _block_size_m() * 0.5
 	host.terrain_edited(res)
+	# Its cells go now (as a pickaxe's bricks do): the box, a column each.
+	var box_runs := PackedInt32Array()
+	for z in range(c[0].z, c[1].z + 1):
+		for x in range(c[0].x, c[1].x + 1):
+			box_runs.append_array([x, z, c[0].y, c[1].y])
+	host.hide_cleared(box_runs, res)
 	MineRain.melt(material, c[0], c[1])
 	if host.farming != null:
 		host.farming.cells_changed(c[0], c[1])
@@ -749,12 +801,31 @@ func _find_seeds(material: int, at: Vector3) -> void:
 ## tree comes down. Survival: its trunk as wood, its canopy as leaves, in
 ## plate cells (Trees.yield_cells); what does not fit drops where it stood.
 func _fell(cell: Vector2i, at: Vector3) -> bool:
+	# A fruit tree with ripe fruit is shaken, not felled (HandoffFarming.md 7.1).
+	if host.farming != null and host.farming.shake_tree(cell):
+		target = {}
+		log_blocks.append("shake tree %s" % cell)
+		return true
 	var got: Dictionary = host.fell_tree(cell)
 	target = {}
 	if got.is_empty():
 		return false
 	broken += 1
 	log_blocks.append("fell tree %s" % cell)
+	var fruit_sap: StringName = host.farming.tree_felled(cell) if host.farming != null else &""
+	if not inv.creative and fruit_sap != &"":
+		# A fruit tree: wood and leaves as any tree, and always its sapling.
+		for k in ["wood", "leaves"]:
+			var id := StringName(k)
+			if int(got.get(k, 0)) > 0 and ItemCatalog.has(id):
+				var left := inv.add_item(ItemStack.make(id, int(got[k])))
+				if left != null:
+					host.drops.spawn(left, at)
+		var left3 := inv.add_item(ItemStack.make(fruit_sap, 1))
+		if left3 != null:
+			host.drops.spawn(left3, at)
+		log_blocks.append("found %s" % fruit_sap)
+		return true
 	if not inv.creative:
 		for k in ["wood", "leaves"]:
 			var id := StringName(k)
@@ -769,6 +840,14 @@ func _fell(cell: Vector2i, at: Vector3) -> bool:
 			if left2 != null:
 				host.drops.spawn(left2, at)
 			log_blocks.append("found %s" % sap)
+		# Now and then a fruit sapling of its kind (HandoffFarming.md 7.1).
+		var fruits := MineFarming.fruit_saplings_of(int(got.get("variant", -1)))
+		if not fruits.is_empty() and randf() < MineFarming.FRUIT_SAPLING_CHANCE:
+			var fs: StringName = fruits[randi() % fruits.size()]
+			var left4 := inv.add_item(ItemStack.make(fs, 1))
+			if left4 != null:
+				host.drops.spawn(left4, at)
+			log_blocks.append("found %s" % fs)
 	return true
 
 
@@ -791,6 +870,13 @@ func _pick(material: int) -> bool:
 	else:
 		var point: Vector3 = target.position
 		var n := Vector3(target.get("normal", Vector3i.UP))
+		if host != null and host.find_on_main and target.has("cell"):
+			# Found now, from the live cells (Docs/HandoffEditCells.md step
+			# 3): the cell the target's walk stopped in.
+			holder[0] = BrickTerrain.find_brick_cell(target.cell)
+			target = {}
+			_land_pick_job([-1, holder, material])
+			return true
 		task = WorkerThreadPool.add_task(func() -> void:
 				holder[0] = BrickTerrain.find_brick(point, n), true, "pickaxe")
 	_pick_jobs.append([task, holder, material])
@@ -808,21 +894,28 @@ func _land_picks() -> void:
 			continue
 		WorkerThreadPool.wait_for_task_completion(int(job[0]))
 		_pick_jobs.remove_at(i)
-		var runs: PackedInt32Array = (job[1][0] as Dictionary).get("runs", PackedInt32Array())
-		if runs.is_empty() or host == null:
-			continue
-		var res: Dictionary = BrickTerrain.clear_runs(runs)
-		var removed := int(res.get("removed", 0))
-		if removed == 0:
-			continue
-		broken += 1
-		log_blocks.append("pick %d plates" % removed)
-		host.terrain_edited(res)
-		if res.has("box_lo"):
-			MineRain.melt(int(job[2]), res.box_lo, res.box_hi)
-		var id := ItemCatalog.block_item(int(job[2]))
-		if not inv.creative and id != &"":
-			inv.add_item(ItemStack.make(id, removed))
+		_land_pick_job(job)
+
+
+## One pickaxe break's find landed (a worker's, or found on the main thread:
+## task -1): its cells cleared, the world told, the blocks given.
+func _land_pick_job(job: Array) -> void:
+	var runs: PackedInt32Array = (job[1][0] as Dictionary).get("runs", PackedInt32Array())
+	if runs.is_empty() or host == null:
+		return
+	var res: Dictionary = BrickTerrain.clear_runs(runs)
+	var removed := int(res.get("removed", 0))
+	if removed == 0:
+		return
+	broken += 1
+	log_blocks.append("pick %d plates" % removed)
+	host.terrain_edited(res)
+	host.hide_cleared(runs, res)
+	if res.has("box_lo"):
+		MineRain.melt(int(job[2]), res.box_lo, res.box_hi)
+	var id := ItemCatalog.block_item(int(job[2]))
+	if not inv.creative and id != &"":
+		inv.add_item(ItemStack.make(id, removed))
 
 
 func _exit_tree() -> void:
@@ -857,6 +950,11 @@ func place_target() -> bool:
 			return false
 		var dev: Vector3i = target.device
 		var used := false
+		if hand_kind() != "wrench" and host.wiring.devices[dev].item == &"sequencer" 				and host.has_method("open_sequencer"):
+			# Its program editor (Docs/MineWiring.md 25); the wrench still turns it.
+			host.open_sequencer(dev)
+			target = {}
+			return true
 		if hand_kind() == "wrench" and Input.is_key_pressed(KEY_SHIFT):
 			var it: StringName = host.wiring.devices[dev].item
 			used = host.wiring.remove_device(dev, false)
@@ -864,7 +962,9 @@ func place_target() -> bool:
 				inv.add_item(ItemStack.make(it, 1))
 				inv.changed.emit()
 		else:
-			used = host.wiring.use_device(dev, "turn" if hand_kind() == "wrench" else "use")
+			# Shift + RMB: a wire link's second antenna colour (stage 7).
+			used = host.wiring.use_device(dev, "turn" if hand_kind() == "wrench"
+					else ("use2" if Input.is_key_pressed(KEY_SHIFT) else "use"))
 		if used:
 			log_blocks.append("use device %s" % dev)
 		target = {}
@@ -1218,7 +1318,12 @@ func _refresh_bar() -> void:
 	if off != null:
 		off_txt = "   |   off: %s%s" % [ItemCatalog.label(off),
 				" (lowered)" if inv.offhand_lowered() else ("" if inv.offhand_up else " (down)")]
-	var keys := "1-9 / wheel hand  X bar  C off-hand  B quick  E items"
+	var P := func(a: StringName) -> String: return InputDefaults.prompt(a)
+	var keys := "%s/%s hand  %s bar  %s off-hand  %s quick  %s items" % [P.call(&"hotbar_prev"),
+			P.call(&"hotbar_next"), P.call(&"bar_swap"), InputDefaults.prompt_hold(&"offhand_up"),
+			InputDefaults.prompt_hold(&"quick_slot"), P.call(&"items")]
+	if not InputDefaults.pad_last:
+		keys = "1-9 / " + keys
 	if hand_kind() == "block":
 		var d := hand_def()
 		var dd := dims()
@@ -1230,7 +1335,8 @@ func _refresh_bar() -> void:
 			what += " (%s)" % (mn[lm] if lm < mn.size() else BrickWorld.get_material_colour_name(0, BrickTerrain.material_filament_index(lm)))
 		what += "  -  %s%s, %d cells" % [SHAPES[size_i][0], " turned" if turned and dd.x != dd.z else "",
 				dd.x * dd.y * dd.z]
-		keys = "Z shape  R turn  V colour  " + keys
+		keys = "%s shape  %s turn  %s colour  " % [P.call(&"shape_next"), P.call(&"shape_turn"),
+				P.call(&"colour_next")] + keys
 	_hud.caption = "%s%s%s   (%s)" % [what, off_txt, "" if inv.creative else "  [survival]", keys]
 	_hud.redraw()
 

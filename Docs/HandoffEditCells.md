@@ -1,0 +1,691 @@
+# Handoff: an edit rebuilds a few cells, not the tile
+
+From a cloud chat with no Godot (2026-11-28), to a chat with the project and
+Godot. Area: **Terrain and water** (CLAUDE.md Areas table). Code references are
+as of main `3fc4440`; line numbers drift, names do not.
+
+## Where the work is
+
+- Branch **`claude/cool-babbage-du3yze`** on GitHub (FroznExplosion/brickcity):
+  **docs only, no code**. This file, and Docs/MineWorld.md section 23 (the
+  short version and the Godot notes). Not merged into main.
+- To start: your own worktree (CLAUDE.md), `git fetch origin
+  claude/cool-babbage-du3yze` and merge it (docs only, nothing can break).
+- Read first, in this order: MineWorld.md **23** (why), **21** (what a break
+  costs, the budget), **9** (the edit hitch, the swap, breaklag); 
+  TerrainRegions.md **2** (stage A: ground kept in memory, A0's memory table),
+  **4** (stage C: the hole in the shot's frame), **10** (GDScript or C++),
+  **11** (the user's decisions), **13** (the pattern library, the brick rule
+  in use now); BrickOverlay.md **5** (how a shot brick is hidden today);
+  EngineChoice.md (why the game stays on Godot).
+
+## What the user wants
+
+- Breaking close to a block game's: hundreds of bricks a second, each hole
+  drawn at once, no frame paid for it. The model is **Teardown's: an edit
+  writes a few cells, and only what reads those cells is done again.**
+- **All the steps below** (the user, 2026-11-28). They keep everything the
+  world has now: the stud x plate grid (tiles live in it), bricks across
+  cells and chunk edges, the pattern library, the stress rules, the overlay.
+  This is not a move to brick-tall cells or slabs (MineWorld.md 23 says why
+  that is not where the cost is).
+
+## The one rule for every step
+
+**Incremental == full, byte for byte.** Every derived thing (cells, colliders,
+light, mesh, studs, overlay list) keeps its full rebuild as the reference: new
+ground streaming in always takes it, and a probe compares the incremental
+result with a fresh full build after random edit sequences (the
+`terrain_audit_probe` "kept == fresh" pattern). The easiest way to get there:
+make the FULL build itself the sum of the small units (a tile = its regions,
+built in a fixed order), so both paths are one code path.
+
+Section 17 of Terrain.md is the warning: almost every bug in this terrain was
+at an edge where two separately built things meet. Every new unit edge
+(region, section) needs its seam check (mine_world_probe's seams: 0 vertices
+differ).
+
+Each step goes in behind a switch (A/B with the old path) until its gates
+pass, then becomes the default; the old path and the checks only it needed
+are removed in a later commit that says why (CLAUDE.md pruning rule).
+
+## Where things stand
+
+What one shot at the ground does now, and the unit each part works on:
+
+| part | where | unit | cost (docs) |
+|---|---|---|---|
+| overlay brick hidden, cells cleared | `mine_world.gd` shot (~940), `_break_from_box` (~1022), `TerrainBricks.hide_at` | one brick | same frame, main |
+| brick found (not an overlay brick: slopes, curves, far) | `BrickTerrain.find_brick` (brick_terrain.cpp ~3465) on a worker | samples the tile | 0.2 ms + a worker frame |
+| cells cleared | `clear_runs` (~3791): `set_edit` per plate into the sparse edit table | cells | 0.02 ms |
+| tiles marked | `clear_runs`' `touched`: tiles within `MARGIN` (2 studs) | 1-4 tiles | |
+| every listener told | `MineWorld.terrain_edited` (~1097): farming, mobs, water, buildings, chests, wiring, drops, sky_lit, deep, collapse, then `_flush_edits` | per edit call | not measured as a group |
+| tile resampled | `sample_tile` (~1210): GenStore copy (64 tiles kept, ~180 KB each), then `apply_edits` (~1194): **a hash lookup per plate cell** from the deepest edit near up, ~36 x 36 x up to ~140 | whole tile + margin | part of the ~5 ms rebuild |
+| packer, mesh | `packed_tile`, `build_tile` (~7323), `mask_faces` (~4543, `face_band`) | whole tile | rebuild ~5 ms total (MineWorld.md 21 status) |
+| studs, scatter, overlay list | `build_tile` (~8115-8422) | whole tile | in the rebuild |
+| sky + block light | `sky_light_pass` (~6561): a full BFS over the tile + 17 studs, NOT kept between bakes | whole tile + 17 | 3.4-6.5 ms a tile |
+| collider | `TerrainTile.add_collision` (terrain_tile.gd ~226): ONE static body a tile, 200-300 merged boxes, staged over frames, then `body_set_space` | whole tile | Jolt rebuilds a body's compound on any change: 670 boxes 24.9 ms in the space, 0.77 ms before it |
+| swap | `TerrainStreamer` (`_gen`, batches, `_swap_step`): new tile node hidden, finished a step a frame, swapped with the old | whole tile | worst step 1.1-1.5 ms; hole drawn 32-36 ms (breaklag --burst, TerrainRegions 13) |
+| deep sections (caves) | `terrain_deep.gd`, `build_section` (~7259) | 32 x 96 plates x 32 | same shape as tiles |
+| collapse survey | `TerrainCollapse.survey`, a worker | edit box + 10 studs | 0.5 ms; samples the generator column by column |
+
+**Suspected bug, check first (step 0):** light reaches 15 studs, but an edit
+marks only the tiles within 2 studs (`clear_runs`' `touched`), and
+`TerrainStreamer.refresh` rebakes only those. A shaft opened 3-15 studs from a
+tile edge should leave the neighbour tile's light stale until something else
+rebakes it. MineWorld.md 18 says "rebakes the edited tile and its neighbours";
+the code read here does not show it. Confirm with a probe (open a shaft 8
+studs from a tile edge, compare the neighbour's light with a fresh bake). If
+real, step 4 fixes it properly; a stop-gap is marking tiles within 16 studs
+when the sky pass is on.
+
+## Notes folded in (the breaks / frame-cost terrain chat, 2026-11-28)
+
+Each note is also written into the step it belongs to, below.
+
+1. **The falling-ground handover rides on tile swaps** (plan it before step
+   5). A falling piece and the rebuilt ground show in the same frame, no gap,
+   nothing drawn twice, through generations: `GroundCollapse._wait` /
+   `_release`; `MineWorld.hold_ground` / `ground_ready` / `swap_ground` /
+   `unhold_ground`; `TerrainStreamer.hold_tiles` / `tiles_ready` /
+   `_tile_ready` / `swap_ready` / `drawn_gen`; terrain_deep.gd's `hold_box` /
+   `ready_box` / `_sec_ready`. Also reading `drawn_gen`: the overlay's
+   instant holes (`TerrainBricks._release_holes`, `MineWorld._hole_wait`),
+   `--gate=breaklag`, `--gate=multibreak`. Fragile: on 2026-11-27 groups
+   loosed by one break waited on each other's holds and all ran out
+   `WAIT_MAX_MS` (2 s); the fix (`_release` lets ready groups go together,
+   holds keyed by a Dictionary of owners) must survive.
+2. **Light must be order-free** for removal + re-add to equal a full fill
+   byte for byte (read before step 4). Read 2026-11-28, see step 4.
+3. **The far tier reads edits** (`_flush_edits` -> `_far.field_changed_soon`):
+   onto the kept cells in step 2, batched per frame in step 6.
+4. **Every listener of `terrain_edited` needs a place in the new flow**:
+   `MineSkyLit.dirty_box` (step 4's grid feeds it), `_deep.refresh_box`,
+   `water.terrain_changed`, `MineBuildings.after_edit`, `collapse.queue`,
+   wiring, chests, drops, farming, mobs. `--gate=multibreak` (edit_log_on)
+   times each per edit: step 6's "measure first".
+5. **Instant-hide holes stay until step 5** (`TerrainBricks.hide_cells`, 32
+   holes, `overlay_hole_lo/hi[32]` in terrain.gdshader and
+   printed_core.gdshaderinc; called from `_land_breaks`, `hide_cleared`,
+   `MineBuilder._land_picks`, the hand-block break). When step 5 draws the
+   real hole in the shot's frame or the next, remove them and the arrays in
+   the same change, saying why.
+6. **Re-measure step 0, not the doc's numbers**: scripts ~3.1 ms on foot (the
+   mine world's own ~0.6, the far tier ~0.07; the rest mostly PlayerKit,
+   ElementalManager, PlayerView -- weapons area). The far tier's re-anchor
+   swap is 0.5 ms (layouts cached in `TerrainCoarse._layouts`, builds freed
+   24 a frame in `free_some`). **Never free terrain arrays or meshes on a
+   worker** (it crashed the engine at exit). Tools: `--gate=cpu
+   --cpu-ladder`, `--gate=gpu --gpu-ladder --gpu-user-settings
+   --gpu-size=WxH`, `--gate=multibreak [--multibreak-shots]`, `--gate=stop`
+   ([far-hitch] lines).
+7. **terrain_probe fails two checks on main already**: "turning it off gives
+   the packer its cells back" and "every cell has exactly one top surface"
+   (tile 1,1: 993 of 1024). In step 0's baseline; fix them if step 2 or 5
+   shows the cause.
+8. **Region size**: 16 x 16 expected to beat 8 x 8 (8 x 8 is ~3,800 static
+   bodies in the near ring, and Jolt pays per body). Measure both; ask the
+   user if close.
+9. **Files**: the other terrain chat stays out of brick_terrain.*,
+   mine_world.gd, terrain_streamer.gd, terrain_bricks.gd, terrain_deep.gd,
+   terrain_tile.gd, ground_collapse.gd while this runs; it may work on trees,
+   first-draw spikes and scripts/water/. Merge main before each step.
+
+## The steps
+
+Order: 0, then 1 (smallest, independent, the clearest Godot win), 2 (every
+later step reads it), 3, 4, 5, 6, 7, 8. Merge each into main when its gates
+pass (CLAUDE.md: small and often).
+
+### Step 0 -- the baseline and the bench
+
+Before changing anything, numbers to beat (editor closed, quiet machine, heat
+summary after each windowed run):
+
+- `terrain_cost_probe` (headless): each step of a break alone.
+- `-- --gate=breaklag --burst --burst-every=1` and `=6`: trigger to hole
+  drawn, mean and worst; `--streaming` too.
+- **New: `tools/probes/terrain_edit_bench_probe.gd`** (headless): a scripted
+  stream of edits on a fixed seed -- single bricks, a 200-brick blast across
+  4 tiles, 300 bricks a second for 10 s -- timing each stage on the worker
+  (sample, pack, mesh, light, studs, overlay, colliders) and the main-thread
+  parts (`terrain_edited`'s listeners, the swap). This is the probe every
+  later step reports against; give it a `--check` mode that runs the
+  incremental == full comparisons the steps add.
+- The light-reach check above.
+
+Report the table to the user before step 1.
+
+**Step 0 measured (2026-11-28, editor closed, each windowed run from under
+80 C, one at a time; free RAM fell to ~200 MB in the breaklag runs).**
+`terrain_edit_bench_probe` (pattern library on, sky light, deep tier,
+behind faces round each load's area):
+
+| load | worker | main thread |
+|---|---|---|
+| single brick (60, ~20 plate cells a brick, 1.45 tiles named) | 21 ms an edit (worst 106); build_tile 14 ms: behind 4.8, light 3.3, faces 2.7, caves+pieces 1.0, sample 0.8 | clear_runs 0.02 ms; collider 0.29 ms a tile (boxes added 0.13, into the space 0.08, old freed 0.05); ~177 boxes a tile |
+| blast, ~224 bricks (4,497 cells), 4 tiles | 27 ms (find_bricks 1.1, 4 bakes 5.8 each, survey 2.6) | 2.5 ms (clear 1.8, colliders 0.6) |
+| 300 bricks/s for 10 s, 3 x 3 tiles (5.2 bakes a frame) | 189 ms a frame = ~11 cores; build_tile 34 ms in the dug crater (behind 11.4, light 10.5, faces 6.4; ~566 boxes a tile) | 3.9 ms a frame mean, 8.7 worst (colliders 0.72 ms a tile) |
+
+The sustained load reached 99 C in its last ~15 s (held back): its late
+frames are slowed. `terrain_cost_probe` (old pattern, flat tiles):
+build_tile after an edit 2.0 ms, find_brick 0.2, survey 0.4.
+
+Windowed:
+
+| gate | result |
+|---|---|
+| breaklag --burst --burst-every=1 | trigger to hole drawn mean 34, worst 48 ms; 26/30 hidden the frame shot |
+| breaklag --burst --burst-every=6 | mean 33, worst 35 ms; 30/30 hidden |
+| breaklag --streaming | 1 brick 27 ms (worst 46, bake 24); 3 bricks 43 (worst 50) |
+| multibreak | shot 48 ms, pickaxe 68, hand block 35, grenade 56 / 49, mega pickaxe 97 (8 edits, 16 tiles); terrain_edited's listeners < 1 ms an edit all together (flush 0.1-0.8); no frame over 25 ms |
+| cpu --cpu-ladder | process+scripts+step 2.31 -> 0.37 ms all paused; the biggest drops PlayerKit 0.73, MineWorld 0.62, Player 0.46, Water 0.45, Mobs 0.41; Streamer, Deep, Bricks, Far each ~0.1-0.2; GPU 7.9 ms on foot |
+
+The light-reach bug is REAL: a 2 x 2 shaft 8 studs from a tile edge into a
+sealed tunnel named only its own tile; the neighbour's light went stale (146
+CUSTOM0 values, geometry the same). Single surface shots never left a
+neighbour stale (`--check`: 0 of 24). terrain_probe fails its two known
+checks (note 7). Not run yet: `--gate=stop`, `--gate=gpu --gpu-ladder`.
+
+What it says: a tile rebuild's cost is behind faces, light and faces, not
+sampling (under 1 ms now); colliders are cheap per tile on the main thread
+(0.3-0.7 ms) but the edit's real worker bill is the whole-tile bake, which
+grows with the tile's holes (14 -> 34 ms). Listeners are not the cost.
+
+### Step 1 -- colliders by region
+
+**What.** One static body per **16 x 16-stud region** of a tile (4 a tile)
+instead of one a tile; boxes are merged inside a region only. An edit rebuilds
+the bodies of the regions its box touches (plus 1 stud: box merging reads a
+neighbour column). Try 8 x 8 as well (16 a tile) and pick from the numbers.
+
+**Why.** Jolt keeps a body's shapes as one compound and rebuilds all of it on
+any change (the comment in `add_collision`), so the body is what an edit pays
+for. A region body is ~50-75 boxes, not 200-300.
+
+**How.**
+- `build_tile` returns boxes grouped by region (an offset list, or one
+  PackedFloat32Array a region). Full build = all regions, so the merge must
+  be deterministic per region and never cross its edge.
+- A new body is built off the space and put in with `body_set_space` in the
+  same physics frame the old one leaves: never a frame with neither (the
+  player falls through) or both (doubled contacts are harmless, but check
+  pieces resting there).
+- The boxes go in from C++ in one call (TerrainRegions 10 item 4): a static
+  `BrickTerrain.add_boxes(body_rid, boxes, shape_cache)` or similar, so a
+  region is not 50-75 GDScript `body_add_shape` calls.
+- Deep sections: the same, by 16 x 16 studs x the section's plates.
+
+**Checks.** mine_world_probe (collision checks), `--gate` (walk, shoot, land
+from flight), `--gate=deep` and MineWorld.md 13's cave floors, collapse
+pieces landing (`--gate=collapse`). Report: total boxes (5.7k after the A0
+flight) and the edit's collider time before and after.
+
+**DONE 2026-11-28 (branch edit-cells).**
+- `build_tile` / `build_section` merge boxes per region (`greedy` over the
+  region's rect, `add_cave_boxes_rect` likewise; one scratch buffer a bake)
+  and return `box_regions` (each region's first box, then the end) and
+  `box_region_studs`. `BrickTerrain.set_collider_region(8 | 16)`; anything
+  else is the whole tile: the old boxes byte for byte (40 tiles + 80
+  sections hashed against main's DLL). Mine world: 16;
+  `-- --collider-region=N` for A/B (32 = one body a tile).
+- `TerrainTile`: one static body a region (`_bodies`; `_body` = the first,
+  for the planet passes), its boxes in one call (`BrickTerrain.add_boxes`,
+  shapes shared by size, freed with the last tile: `free_box_shapes`). An
+  edit's rebuild `adopt_from(old)`: regions whose boxes are the same keep
+  the old tile's bodies, taken at the swap (`take_adopted`, in
+  `TerrainStreamer._swap_now` and `terrain_deep._swap_now`); no body is
+  ever taken before the swap, so a stale refresh thrown away frees only its
+  own. Each region's body goes into the space when its boxes are on
+  (`shapes_per_frame` stops between regions).
+- Checks: the bench's `--check` reads every live body back, shape by shape,
+  against a fresh `build_tile` after random edits (0 of 172 regions
+  differ); terrain_audit_probe at 16 and 8 (`--collider-region=N`: no open
+  air in a box, every exposed cell collided -- the region edges' seam
+  check); mine_world_probe at 16 (cave floors 444/444, deep 636/636);
+  terrain_collapse_probe; `--gate` (landed 0.05 m, flicker 0/300; rapid
+  fire worst 23.3 ms, the same as at 32 -- one 105 ms frame in a first run
+  did not come back), `--gate=deep` (192 frames, standing),
+  `--gate=collapse` (16/16), `--gate=handover` (0 gaps, 0 drawn twice).
+
+| bench `--quick`, each run from cool | 32 (before) | **16** | 8 |
+|---|---|---|---|
+| boxes, 40 tiles + 80 sections | 4,981 | 5,365 (+8 %) | 6,282 (+26 %) |
+| bodies a tile | 1 | 4 | 16 |
+| single brick: boxes re-added a rebuilt tile | 150 | 48 | 19 |
+| single brick: collider, main, a rebuilt tile | 0.26 ms | 0.23 ms | 0.24 ms |
+| blast: boxes re-added a tile (4 tiles) | 86 | 31 | 42 |
+| 300/s: boxes re-added a tile | 392 | 142 | 54 |
+| 300/s: collider, main, a rebuilt tile | 0.57 ms | 0.41 ms | 0.34 ms |
+| 300/s: main a frame (clear + colliders) | 3.2 ms | 2.3 ms | 2.0 ms |
+
+16 chosen: 8 saves 0.07 ms a rebuilt tile more for four times the bodies
+(~3,800 in the near ring, each paid for by the physics step) and 15 % more
+boxes. The collider was already cheap per tile (the old body was built off
+the space too); what this step buys is a third of the boxes re-added and
+the hole collided as soon as its region's ~50 boxes are in. The rest of an
+edit's main-thread collider time is fixed per tile (the old tile's nodes
+freed, the new tile's): it goes with step 5 (no new node per edit).
+
+### Step 2 -- live cells: the edited ground kept in memory
+
+**What.** TerrainRegions.md stage A's second half. GenStore keeps each tile's
+GENERATED cells; keep a **live** copy with the edits written in, updated by
+the writers (`clear_runs`, `fill_box`, `set_edit` and their callers) on the
+main thread. `sample_tile` becomes a copy of live cells: no `apply_edits`, no
+per-plate hash lookups, no generator for kept tiles.
+
+**How.**
+- The live copy is split into the step-1 regions (16 x 16 studs x the tile's
+  plates), each a `shared_ptr<const ...>`: a writer copies the region it
+  changes, writes it, and swaps the pointer (copy-on-write); a worker bake
+  holds the pointers it started with and sees one consistent state. The
+  region's version number goes up on each write; bakes know what they read.
+- The edit table stays: it is what is saved, and what rebuilds a tile that
+  left the store.
+- Which tiles are kept: every drawn near tile and deep section, or only
+  edited ones plus a radius round the player. A0 measured byte-per-plate at
+  ~180 KB a tile (~43 MB for ~240 tiles) and a run form at ~39 KB. Start with
+  bytes (fastest to read and write) for the near ring, measure with
+  `--gate=mem`, and ask the user before going over ~50 MB.
+- Readers moved to it: `find_brick`, `find_bricks`, `solid_at` /
+  `surface_plate` near the player, `sky_light_at`, the collapse survey, the
+  water's `sample_column` (TerrainRegions 7, W1). Each one keeps its generator
+  fallback for cells outside the store.
+
+- The far tier (`_far.field_changed_soon` from `_flush_edits`) samples the
+  edited tiles again: it reads the live cells too (note 3).
+
+**DONE 2026-11-28 (branch edit-cells), simpler than the "How" above:**
+- **The live copy is per tile in a sample's own layout** (SPAN x plates x
+  SPAN, margin included; `LiveCells` / `g_live`, sections `g_live_sec`), not
+  per region: a sample is then one copy of rows. Kept: every tile and
+  section a sample made, 64 of each, least recently used out (the
+  generated-cell store stays beside it, 64 each, for tiles that left).
+- **Writers**: `set_edit` writes every kept tile and section whose span
+  holds the cell (`live_write`; the surface tile's plates and the sections
+  whose plates or guard plates hold it). The first write of a writer call
+  takes the cells over if no worker holds them (use_count 1 under the
+  store's lock: written in place) or copies them (0 copies in the bench);
+  `LiveBatch` (clear_runs, fill_box, carve, set_edits) publishes at the end
+  and bumps the tile's version once more after, so a worker never keeps a
+  bake made from cells older than the version it read. A worker keeps cells
+  it made only if the tile's version did not move meanwhile (checked under
+  the lock the writers take).
+- **Range**: a cell outside a kept tile's plates is not written; a sample
+  needing more plates than are kept (a pit under the tile with the deep
+  tier off, a block over every top) builds them again from the generated
+  cells and the edit table, and keeps those.
+- **Readers**: `sample_tile` / `sample_section` (so build_tile,
+  build_section, find_brick, find_bricks, packed tops for the collapse,
+  sky light inside the sample); `Field::solid_at` (BrickTerrain.solid_at,
+  clear_runs, fill_box), the collapse survey's `Sampler`, TerrainNav's
+  `terrain_column_solid` (via `live_column`, exact, generator fallback).
+  NOT moved: `surface_plate` and the water's `sample_column` (they need the
+  column's generated values anyway: its floor, generated top and masks);
+  the far tier reads `surface_plate`, so it stays as it was.
+- `BrickTerrain.set_live_cells(false)` is the A/B (bench `--no-live`);
+  `live_audit(tx, tz, sy)` compares a kept tile or section with the same
+  built afresh.
+- Checks: the bench's `--check`: live == noise + edit table, every cell of
+  every kept tile and section round each load (16.9 M cells, 0 differ);
+  terrain_audit_probe (its kept-cells check now counts live hits too:
+  sections are served from live cells, not the generated store), mine_world,
+  terrain_collapse, fluid (79/79), terrain_nav probes; `--gate`,
+  `--gate=handover` (0 gaps, 0 drawn twice), `--gate=collapse` (survey worst
+  7.3 ms, was 11.2). terrain_probe: its two known failures.
+
+| bench `--quick`, from cool | live off | live on |
+|---|---|---|
+| sample, single brick's tiles | 0.43 ms | 0.28 ms |
+| sample, the blast's | 0.39 ms | 0.20 ms |
+| sample, 300/s (dug tiles) | 0.76 ms | 0.54 ms |
+| find_brick | 1.01 ms | 0.76 ms |
+| blast: find_bricks / clear_runs (main) | 1.37 / 2.04 ms | 0.99 / 1.91 ms |
+| collapse survey, the blast | 3.45 ms | 1.86 ms |
+
+Memory (`--gate=mem`, its new "live cells" line): 50 tiles 10.3 MB at
+spawn; 54 tiles 14.2 MB after the 480 m flight; 53 tiles 14.6 MB + 51
+sections 6.3 MB 25 m underground: ~21 MB at most (64 + 64 kept). Hole
+drawn unchanged (breaklag `--burst --burst-every=1`: 34 / 48 ms, the plain
+scene 35 / 49): the bake and the swap decide it (steps 4, 5).
+
+**Checks.** terrain_audit_probe (kept == fresh, now live == generator + edit
+table for every cell after random edits), terrain_probe, mine_world_probe,
+terrain_collapse_probe, fluid_probe, `--gate=handover`. Report sample ms
+before and after, and memory.
+
+### Step 3 -- the shot finds its cell on the grid
+
+**What.** TerrainRegions.md C1. A C++ walk through the live cells along the
+shot (a 3D DDA, stud x plate steps) gives the first solid cell; the brick is
+`PatternView::brick` (TerrainRegions 13) below the top course, the packed
+piece on it. On the main thread, in the shot's frame, for every kind of
+ground -- also slopes, ramps and curved ground, which today still wait for a
+worker (MineWorldNext.md 11).
+
+**How.** `BrickTerrain.ray_cell(origin, dir, max_m)` -> cell, face normal,
+distance; `find_brick` from that cell without sampling the tile (the cut
+brick's split reads only its own cells, so it is local). The physics ray
+still decides what was hit first (a mob, a piece, a building): the shot
+compares its distance with `ray_cell`'s. The guns' own ray belongs to the
+Weapons area; the mine world's shot path (`mine_world.gd`) is ours.
+
+**Checks.** breaklag --burst (every kind of ground: add a shot at a slope and
+at curved ground), mine_world_probe's break checks, the pickaxe. Done when no
+terrain shot uses a worker to find its brick.
+
+**DONE 2026-11-28 (branch edit-cells).**
+- The grid walk already existed: `BrickTerrain.ray_cell(from, dir, max)`
+  (the build-mode target's); since step 2 it reads the live cells. It now
+  also returns `distance`.
+- `BrickTerrain.find_brick_cell(cell)`: find_brick from a known solid cell
+  (find_brick finds the cell, then calls it). Its tile sample skips the
+  open-air flood fill (`t_sample_lite`: only the mesher and colliders read
+  `open`), and a stale pack is packed from that same sample
+  (`brick::pack_sampled` / `packed_tops_sampled`) instead of sampling the
+  tile a second time. Same runs and debris, byte for byte, over 800 shots
+  (cold tiles, and warm tiles with an edit after each shot) against step
+  2's DLL. A find after an edit: 0.95 -> 0.24 ms (warm); the bench's
+  single shots 0.26-0.76 -> 0.08 ms.
+- `MineWorld._mine`: a shot not taken by the overlay (`hide_at`) walks
+  `ray_cell` from 0.3 m before the physics hit (3 m), finds its brick on the
+  main thread and lands it at once (`_land_break_job`, split out of
+  `_land_breaks`): a collider a frame old no longer makes it miss.
+  `MineBuilder._pick` (one brick): `find_brick_cell(target.cell)` and
+  `_land_pick_job` at once. `-- --find-on-worker` = the old worker jobs
+  (A/B). Not moved: a blast's and the Mega Pickaxe's `find_bricks` (not
+  shots; ~1 ms each, workers).
+- Slopes and curved ground: not in the mine world (`set_slope_pieces`,
+  `set_smooth_terrain` off), so there is nothing to shoot there; the find is
+  the same code for them.
+- breaklag `--burst --burst-every=1`: mean 34 -> 32 ms, worst 48 -> 35 ms
+  (the 4 shots the overlay did not take waited 12-13 ms for a worker; now
+  found in 0.56 ms worst, landed in the shot's frame). `--gate=multibreak`
+  (holes 35-84 ms, no 2 s case, no frame over 25 ms), `--gate`,
+  `--gate=collapse` pass; terrain_audit, mine_world, terrain_collapse
+  probes; the bench's checks.
+
+### Step 4 -- light kept and updated, not baked again
+
+**What.** The light grid (one byte a light cell, stud x course, sky and block
+levels) is **kept** per tile with the live cells, and an edit updates it the
+way block games do: a removal pass (cells whose light came through what
+changed go dark, as a BFS outward) and a re-add pass (relight from the
+boundary and the sky), only over the cells the change can reach (15 steps).
+The bake reads the kept grid instead of running `sky_light_pass`'s fill.
+
+**Is the rule order-free? (read 2026-11-28, note 2).** Yes, at the cell
+level. `SkyGrid::fill` is a bucketed breadth-first fill from level 15 down,
+skipping entries "raised since queued": each cell ends at the max over sky
+cells of 15 minus the path length through open cells (1 at least where
+reached, 0 unreached or opaque). Sky cells are a column's cells from its sky
+floor up (the first opaque cell from the column's top down); a cell is
+opaque only when all its plates are solid (glass is open). `fill_block`
+(lava) is the same rule from lava seeds, through sky cells too. No
+smoothing, no clamps, no cave-mouth or water cases in the cells (water is
+not opaque; the darkest-cave floor is the shader's `sky_light_floor`). The
+vertex value is a fixed-order weighted mean of the 8 cells round a point
+half a cell out (opaque left out; all 8 opaque: the nearest cell's sky
+only). So removal + re-add gives the same levels as a full fill. What the
+update must match, because the full pass reads it differently by place:
+- **Opacity is read two ways, with one answer.** Inside a tile's sample
+  (+MARGIN) from its per-plate `vox`; outside, from the generator one
+  `biome_cell` a course plus per-plate edits (or the live cells since step
+  2). They agree: the generator's top (`bound_p`) always ends a course
+  ((n + 1) * 3 - 1, terrain_biomes.cpp), so no course is part air in one and
+  solid in the other (checked 2026-11-28 while building step 2; live ==
+  noise + edits over 16 M cells). The kept grid reads the live cells.
+- **The sky floor too**: a surface tile starts a column's scan at its
+  sample's `tp`, outside its sample at `surface_plate`, a deep section scans
+  up to the generator's bound or the highest edit near. One rule, from the
+  live cells.
+- **Block light reads the water's lava list**, not the terrain cells: its
+  update is driven by `lava_relit`, not by edits.
+- The overlay bricks' face corners take the nearest DRAWN cell's light and
+  an undrawn face the brightest drawn one: functions of the mesh and the
+  grid, redone with the region's mesh (step 5), not by the light update.
+
+**How.**
+- Exact seams come for free if the grid is global (by light cell, kept per
+  region), not per tile with a 17-stud pad as now: two tiles read the same
+  cells.
+- The update returns which light cells changed; the vertices that read them
+  (a vertex reads the 8 cells round a point half a cell out) are in a known
+  set of regions. Those regions' meshes need new CUSTOM0.a only, not new
+  geometry: with kept vertex arrays (step 5) a light-only change rewrites the
+  bytes and uploads. Check whether
+  `RenderingServer.mesh_surface_update_attribute_region` fits (CUSTOM0 is in
+  the attribute stream): no new mesh, no node, no swap.
+- Lava's block light (`lava_relit`, `_flush_lava_light`) takes the same path;
+  it rebakes whole tiles today.
+- The studs' and things' light (`MineSkyLit`, MineWorld.md 19) reads the
+  same grid.
+
+**DONE 2026-11-29 (branch edit-cells).**
+- **The store** (`g_lstore`): light cells (stud x course) in 32 x 32 x 32
+  chunks, 0..15 or 255 opaque; a chunk all one value (all sky, all rock) is
+  one byte. A fresh chunk is SkyGrid's exact fill over it (`light_chunk_
+  fresh`). SkyGrid reads opacity and sky floors from the live cells (the
+  tile's, then its deep section's), the generator only past them.
+- **Where it is kept**: round the eye (`set_light_centre`, within 2 tiles,
+  the mine world's `_behind_follow` sets it) and only for tiles with an edit
+  near (`deepest_edit_near`): ground never edited is lit by each bake's own
+  fill as before, so streaming pays nothing more. (Making a chunk costs
+  ~3.5 ms, more than the old per-tile fill: keeping it everywhere slowed new
+  ground 2.5x, and mine_world_probe's pass-cost check caught it.)
+- **The bake** (`sky_light_pass`, `KeptLight`): reads the kept cells; the
+  grid is made only for lava's block light. Byte for byte the old fill (90
+  tiles and sections A/B).
+- **The edit** (main thread, in the writer call): `set_edit` notes each
+  course and its column's floor before it changes (`light_note`); after
+  the cells publish, `light_update` sets every cell whose state changed
+  (opacity; sky between a column's old and new floor), removes light that
+  came through what darkened, relights from what still lights it and from
+  the sky, and spreads (the fill's buckets). Every tile whose vertices read
+  a changed cell (3 studs past its edge) is added to the writer's `tiles`;
+  the plates to `light_lo` / `light_hi`, which the mine world refreshes in
+  the deep tier and hands to MineSkyLit. A chunk it needs not kept: the
+  changed cells are named, and the whole reach (15 + 3) only if light can
+  spread (a changed cell or its neighbour open air under its column's sky
+  floor); a shot into open ground names nothing more.
+- **The light-reach bug is gone**: the shaft names the neighbour tile (0
+  stale). Found and fixed on the way: blocks placed over a kept tile's
+  plates are not in its live cells, so the live sky-floor shortcut must not
+  be trusted there (`live_reaches_top`); `--gate=mouth`'s tunnel read 15
+  inside before the fix, 12 / 8 / 4 / 0 after.
+- `BrickTerrain.set_kept_light(false)` = the old fill (bench `--old-light`);
+  `light_audit()` compares every kept chunk with a fill from the generator
+  and the edit table ALONE (no live cells: an independent answer).
+- Checks: the bench's `--check` (kept light == independent fill after
+  shots, placed slabs, the blast and 300/s: 9.5 M cells, 0 differ; no tile
+  or section changed unnamed); terrain_audit, mine_world (pass 7.3 ms a
+  tile, under its 8), terrain_collapse, fluid, terrain_bricks probes;
+  `--gate=cave`, `--gate=mouth`, `--gate=skylit` (PASS), `--gate=deep`,
+  `--gate=seams` (0 px on and off). (`--gate=cave`'s walker settles 0.34 m
+  over its floor at both collider region 16 and 32: not this work's.)
+
+| bench `--quick`, from cool | old fill | kept |
+|---|---|---|
+| light stage, single brick's rebuilds | 3.00 ms | 2.34 ms |
+| light stage, the blast's | 1.42 ms | 1.06 ms |
+| light stage, 300/s (dug crater) | 8.70 ms | 7.72 ms |
+| tiles rebuilt, 300/s | 651 | 706 (+ those whose light changed: they went stale before) |
+| an edit's light update (main) | -- | 0.23-0.56 ms worst |
+| a blast's clear_runs (main) | 1.83 ms | 1.25-1.56 ms (cell reads in a writer call now see its own copy) |
+
+What is left of the light stage is the blend per vertex: step 5 (kept
+vertex arrays) lets a light-only change rewrite CUSTOM0 without a bake.
+
+**Checks.** A new `--check` in the bench: after random edits, the kept grid
+== a fresh full fill, every cell. mine_world_probe seams (0 of 378 / 0 of
+76), `--gate=cave`, `--gate=mouth`, `--gate=skylit`, `--gate=deep` pictures
+against step 0's. The light-reach bug from step 0 is gone.
+
+### Step 5 -- mesh made by region, drawn by tile
+
+**What.** TerrainRegions.md C3, generalised. The tile's faces, studs, scatter
+and overlay bricks are made and **kept per region** (16 x 16 studs; a height
+band too if a region's cost is still high in tall tiles). An edit remakes the
+regions its box touches (+1 stud: faces read a neighbour cell, the packer
+reads `MARGIN`); the tile's arrays are those regions' arrays put together, in
+a fixed order, and uploaded.
+
+**How.**
+- The tile stays the DRAW unit: Godot's renderer has no multi-draw
+  indirect, so regions as their own meshes would multiply the ~300 near
+  draws (MineWorld.md 9). Joining ~1,200 vertices and uploading them is
+  cheap.
+- Make `build_tile` itself build by region (full = all four), so incremental
+  and full cannot differ. Pieces and bricks across a region edge: the same
+  rule as across a tile edge now -- each region draws its part, the UV is the
+  place in the WHOLE brick (TerrainBond.md 1), hashes by the brick's corner.
+- Reuse the tile's mesh RID (`RenderingServer.mesh_clear` +
+  `mesh_add_surface`) and its MeshInstance instead of a new ArrayMesh and a
+  new node per edit; the new-tile-node swap (`_swaps`, `_swap_step`) is then
+  only for streaming, and an edit's change is one upload in one frame.
+- Studs, tufts, pebbles: kept per region; the tile's MultiMesh buffer is
+  joined the same way (`multimesh_set_buffer`, one call).
+- The overlay brick list (`overlay_bricks`) per region; `overlay_pick` reads
+  them unchanged.
+- The kept per-tile `_data` Dictionary (35-74 MB, A0) is replaced by the
+  kept region arrays in C++; GDScript gets only what it uploads.
+- **The handover replacement (note 1), planned before this step starts**: a
+  drawn generation kept per tile (or region) and set the frame its upload
+  is made; a falling piece holds the regions it was cleared from (owners in
+  a Dictionary, as now) and `_release` keeps letting ready groups go
+  together. The overlay's holes and breaklag / multibreak read the same
+  drawn generation. Gates: `--gate=handover` (0 gaps, 0 drawn twice),
+  `--gate=collapse`, `--gate=multibreak` (Mega Pickaxe and grenade under
+  ~160 ms, no 2 s cases).
+- The instant-hide holes (note 5) and their 32-slot arrays go in this step
+  once the real hole is drawn in the shot's frame or the next.
+- Keep two rules from main 0e51eae3 when scatter and the overlay list go per
+  region: `BrickTerrain.overlay_pick` drops bricks whose drawn faces all face
+  away from the eye (after the lists are merged; `set_overlay_facing`,
+  `--no-overlay-facing` for A/B, the result's `away`), and tufts and pebbles
+  only on tiles within `TerrainStreamer.scatter_radius` (3) of the camera's
+  (`TerrainTile.set_scatter`, applied in follow's near loop, on swap and
+  after `tile.build`).
+
+**Plan for the chat that builds step 5 (written by the steps 0-4 chat,
+2026-11-29).** Land it in four parts, each merged on its own, each behind a
+switch, each checked by the bench's `--check` (add: region-joined == fresh
+`build_tile`, every byte of mesh, studs, scatter, overlay, glass, behind).
+- **5a, the bake by region (C++ only, the biggest worker win).** Make
+  `build_tile` emit per collider region (16 x 16, `coll_region()`, as step 1
+  did for boxes): the top pieces' faces, `mask_faces`, `behind_faces`, studs
+  and scatter, and the overlay list each into the region's own buffers,
+  joined in a fixed order. Full == regions joined, one code path. Then KEEP
+  each region's output (a C++ store by tile and region, like `g_live`) with
+  the version of the cells it read (the region + 1 stud for faces, + MARGIN
+  for the packer), and on a rebuild remake only regions whose inputs
+  changed. Watch: `pack_tile` is tile-wide (greedy); check whether a change
+  in one region can change pieces in another (with `set_bond_top` the top
+  course is the pattern's bricks and a cut brick reads only its own cells,
+  so it should be local: prove it with the check, or keep the pack tile-wide
+  and diff its pieces per region). Bench today, a rebuild: 12-14 ms single,
+  32 ms in a dug crater (faces 6, behind 11, light 8, the rest small); the
+  target is <= 1-2 ms of worker time a brick.
+- **5b, one upload, no new node (GDScript, the latency win).** An edit's
+  rebuild reuses the tile's mesh RID (`mesh_clear` + `mesh_add_surface`) and
+  its MultiMeshes (`multimesh_set_buffer`), in one frame; the new-node swap
+  (`_swaps`, `_swap_step`) stays for streaming only. Colliders already swap
+  per region (step 1). Plan the handover FIRST (note 1 above): a tile's
+  drawn generation set the frame its upload is made; falling pieces hold
+  tiles by generation exactly as `hold_tiles` / `tiles_ready` / `drawn_gen`
+  do now (same Dictionary of owners, same `_release` letting ready groups go
+  together). Gates: `--gate=handover`, `--gate=collapse`, `--gate=multibreak`
+  (no 2 s case), breaklag (target: the shot's frame or the next).
+- **5c, light-only rewrites.** Step 4's update names tiles whose light
+  changed; most of them have no geometry change. Keep each region's vertex
+  positions and normals (CPU side, no read-back) and rewrite only CUSTOM0's
+  light bytes from the kept light (`KeptLight`), uploaded with
+  `RenderingServer.mesh_surface_update_attribute_region` (CUSTOM0 is in the
+  attribute stream); studs' custom data the same through their buffer.
+- **5d, prune.** When 5b draws the real hole in the shot's frame or the
+  next, remove the instant-hide holes (`TerrainBricks.hide_cells`, the
+  32-slot `overlay_hole_lo/hi` in terrain.gdshader and printed_core) in the
+  same change, saying why (note 5).
+Keep from main 0e51eae3: overlay facing (`set_overlay_facing`) and
+`scatter_radius` (above). What the tools give you: the bench
+(`terrain_edit_bench_probe`, `--check --quick` ~1 min, `--region`, `--no-
+live`, `--old-light`), `live_audit`, `light_audit`, `TerrainTile.bodies_*`
+counters.
+
+**Checks.** The bench's `--check`: region-joined tile == fresh build_tile,
+byte for byte, after random edits. terrain_bricks_probe, terrain_audit_probe,
+mine_world_probe (seams, bond, the 157-of-157 pieces kept), `--gate=bricks`,
+`--gate=seams` (0 px), `--gate=handover` (0 gaps, 0 drawn twice),
+`--gate` (bare_near_tiles 0 of 300). Report rebuild ms per edit, upload ms.
+
+### Step 6 -- one edit batch a frame; the glue in C++
+
+**What.** Everything that runs per edit on the main thread, once a frame for
+all of the frame's edits; the per-frame bookkeeping in C++.
+
+**How.**
+- `terrain_edited` today calls ~10 listeners per edit (farming, mobs, water,
+  buildings, chests, wiring, drops, sky_lit, deep, collapse). Gather a frame's
+  edits into one list of boxes (and dirty regions) and call each listener
+  once with the list. Measure first: `--gate=multibreak` (edit_log_on)
+  gives each listener's ms per edit. Every listener keeps a place (note 4),
+  the far tier's `field_changed_soon` included (note 3).
+- The overlay's fill reads ~35k entries in caves (1.35 ms main thread, the
+  terrain chat 2026-11-28): to C++ or a worker here.
+- The streamer's per-edit bookkeeping (`refresh`, `_gen`, batches, swaps) and
+  TerrainBricks' fill move to C++ beside the store, with one call a frame
+  (EngineChoice.md: "a brick engine inside Godot"). Do this only for what
+  `--gate=cpu` shows costs (scripts are 4.4 ms of an on-foot frame, all of
+  them; the terrain's 1.0-1.4 ms).
+
+**Checks.** `--gate=cpu` before and after; every gate of steps 1-5 again.
+
+### Step 7 -- the deep tier the same way
+
+Deep sections (`build_section`, `terrain_deep.gd`) take steps 1, 2, 4 and 5
+with the same region size in X and Z and a height band of the section
+(96 plates = 32 courses; try 16-course bands). Checks: `--gate=deep`,
+`--gate=handover`, `--gate=cave`, mine_world_probe's tile-section seams.
+
+### Step 8 -- the final numbers
+
+The bench and breaklag against step 0, and the targets:
+
+| | now (docs) | target |
+|---|---|---|
+| worker time a brick | ~10 ms (5 rebuild + light + colliders) | <= 1-2 ms |
+| hole drawn, any ground | 32-36 ms (overlay bricks: the same frame) | the shot's frame or the next |
+| collider changed | 2+ frames after the bake | the frame after the hole |
+| a 200-brick blast over 4 tiles | not measured | <= 10 ms of worker time, no frame over idle worst + 2 ms |
+| 300 bricks a second for 10 s | not measured | the MineWorld.md 21 budget: terrain main <= 1.5 ms mean, <= 3 ms any frame; workers <= 2-3 cores |
+
+These are guesses until step 0 and each step measure them.
+
+## Rules to keep (CLAUDE.md)
+
+Own worktree; godot-cpp junction removed FIRST before `git worktree remove`;
+`override.cfg` from `tools/test_window.cfg` in the worktree (never main);
+launch from Bash; one windowed pass at a time, heat summary after each
+(`python tools/heat_sum.py`); timing only with the editor closed (check
+first, skip and come back if open); no renderer read-backs during play (keep
+the arrays on the CPU side -- this plan keeps more of them, which is the
+point); no waiting on workers (check `is_task_completed`); merge small and
+often; stage only your own files.
+
+## Ideas kept, not in this plan
+
+- **Brick-tall cells with a 1-3 plate fill** (slabs): a third of the cells.
+  Not where the cost is once edits are incremental (MineWorld.md 23).
+- **A course grid per object** (the user, 2026-11-28: "a building up one or
+  two tiles"). Bricks in generated ground stay on the world's course grid
+  (TerrainRegions 11). A building or a placed structure could be its own
+  object with its own course origin, 0, 1 or 2 plates up from the world's,
+  like the city's chunks and Teardown's per-object volumes: it is meshed,
+  lit and collided as its own thing and joins the ground by its bottom
+  studs or sockets (the stud model, TerrainRegions 11). Three WORLD grids
+  would make every reader (mesher, light, collision, water, collapse) merge
+  three grids per cell and settle which one owns a space; a grid per object
+  costs only where it is used. Build mode / city area's design, not terrain
+  generation's.
+- **A brick id per cell, stored** (TerrainRegions 9).

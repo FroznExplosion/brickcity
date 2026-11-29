@@ -62,8 +62,30 @@ var build_ms := 0.0
 ## Cells drawn as curved ground rather than packed into pieces (§18.5).
 var curve_cells := 0
 
-## The tile's collider, owned directly rather than through nodes.
-var _body := RID()
+## The tile's collider, owned directly rather than through nodes: ONE STATIC
+## BODY A COLLIDER REGION (Docs/HandoffEditCells.md step 1). Jolt rebuilds a
+## body's whole compound on any change, so the body is what an edit pays for:
+## build_tile merges boxes inside each region only (`box_regions`), and a tile
+## rebuilt by an edit takes over the old tile's bodies of every region whose
+## boxes did not change (adopt_from, take_adopted). One region (the default,
+## BrickTerrain.set_collider_region) is one body, as it always was.
+var _bodies: Array[RID] = []
+## The first region's body (one region: the tile's body), for callers that
+## knew one body a tile (planet passes, ground_tools_probe).
+var _body: RID:
+	get:
+		return _bodies[0] if not _bodies.is_empty() else RID()
+## The tile this one replaces (an edit's rebuild): its unchanged regions'
+## bodies are taken at the swap, not built again.
+var _adopt_src: TerrainTile = null
+## Regions planned to be taken from `_adopt_src` (region -> true).
+var _adopt := {}
+## Collider regions this call has built so far.
+var _coll_r := 0
+## Bodies built and taken, for the bench and gates.
+static var bodies_built := 0
+static var bodies_adopted := 0
+static var boxes_added := 0
 
 ## THE BRICK OVERLAY (Docs/BrickOverlay.md): the bake's `overlay_bricks`
 ## (17 floats a brick, terrain frame; brick_terrain.cpp bricks_floats), for
@@ -96,6 +118,7 @@ func rebuild(material: Material) -> void:
 	_instances_done = false
 	_collision_done = false
 	_coll_i = 0
+	_coll_r = 0
 	recycle()
 	for child in get_children():
 		remove_child(child)
@@ -153,6 +176,10 @@ func build(tile_x: int, tile_z: int, material: Material,
 
 	_material = material
 	_far_surface = _add_surface(data["mesh"], material, 0.0, 0.0)
+	# On the GPU now; nothing reads the arrays again. Kept, they were the
+	# biggest part of what every resident tile held on the CPU
+	# (terrain_mem_probe, 2026-11-28).
+	data.erase("mesh")
 	# The solid behind the overlay's bricks (BrickTerrain.set_behind_faces,
 	# Docs/BrickOverlay.md 6b): its own node, drawn only near the eye (the
 	# shader keeps it within the overlay's 12 m reach; past BEHIND_RANGE from
@@ -178,6 +205,7 @@ func build(tile_x: int, tile_z: int, material: Material,
 			gs.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	data.erase("glass_mesh")
 	overlay = data.get("overlay_bricks", PackedFloat32Array())
+	data.erase("overlay_bricks")   # kept once, as `overlay`
 	overlay_version += 1
 	_data = data
 	if phases:
@@ -206,15 +234,15 @@ func add_instances() -> void:
 	# sometimes took 12 ms (Docs/MineWorld.md 9).
 	_add_studs(_near)
 	_apply_near()
-	_add_instances("Tufts", PieceMeshes.tuft(), _data["tufts"], SCATTER_RANGE,
-			tuft_material())
-	_add_instances("Pebbles", PieceMeshes.pebble(), _data["pebbles"], SCATTER_RANGE)
+	if _scatter:
+		_add_scatter()
 	# Bricks poking out of curved ground (Terrain.md 18.7): further than the
 	# scatter, because a brick is big enough to be missed when it goes.
 	_add_instances("Bricks", PieceMeshes.chamfered_box(Vector3(
 			BrickWorld.get_stud_metres(), BrickTerrain.get_brick_metres(),
 			BrickWorld.get_stud_metres())), _data.get("bricks", PackedFloat32Array()),
 			BRICK_RANGE)
+	_data.erase("bricks")   # instanced once, never again
 
 
 ## The collider: 200-300 merged boxes through the physics server.
@@ -236,31 +264,110 @@ func add_collision(max_shapes := 0) -> bool:
 	if n == 0:
 		_collision_done = true
 		return true
-	# The body joins the physics space only once every box is on it. Added to
-	# a body already IN the space, Jolt rebuilds the whole compound shape on
-	# each box: 670 boxes measured 24.9 ms a tile that way, 0.77 ms added
-	# first and put in the space after -- 32x. That rebuild was the dip while
-	# sculpting (a refreshed tile adds all of them at once) and the "coll"
-	# worst-tile spikes while walking.
-	if not _body.is_valid():
-		_body = PhysicsServer3D.body_create()
-		set_notify_transform(true)
-		PhysicsServer3D.body_set_mode(_body, PhysicsServer3D.BODY_MODE_STATIC)
-		PhysicsServer3D.body_set_collision_layer(_body, Layers.WORLD)
-		PhysicsServer3D.body_set_collision_mask(_body, Layers.STRUCTURE_MASK)
-		PhysicsServer3D.body_set_state(_body, PhysicsServer3D.BODY_STATE_TRANSFORM,
-				global_transform)
-	var stop := n if max_shapes <= 0 else mini(n, _coll_i + max_shapes)
-	while _coll_i < stop:
-		var o := _coll_i * 6
-		PhysicsServer3D.body_add_shape(_body,
-			_box_shape(Vector3(boxes[o + 3], boxes[o + 4], boxes[o + 5])),
-			Transform3D(Basis(), Vector3(boxes[o], boxes[o + 1], boxes[o + 2])))
-		_coll_i += 1
-	if _coll_i >= n:
-		PhysicsServer3D.body_set_space(_body, get_world_3d().space)
-		_collision_done = true
-	return _collision_done
+	var regs := _regions()
+	var nr := regs.size() - 1
+	if _bodies.size() != nr:
+		_bodies.resize(nr)
+	if _coll_r == 0:
+		_plan_adopt(boxes, regs)
+	# Each region's body joins the physics space only once every box is on
+	# it. Added to a body already IN the space, Jolt rebuilds the whole
+	# compound shape on each box: 670 boxes measured 24.9 ms a tile that way,
+	# 0.77 ms added first and put in the space after -- 32x. A region's boxes
+	# go in in one C++ call (BrickTerrain.add_boxes); `max_shapes` stops
+	# between regions (at least one a call).
+	var done := 0
+	while _coll_r < nr:
+		var a := regs[_coll_r]
+		var b := regs[_coll_r + 1]
+		if b <= a or _adopt.has(_coll_r):
+			_coll_r += 1
+			continue
+		if max_shapes > 0 and done > 0 and done + (b - a) > max_shapes:
+			return false
+		_bodies[_coll_r] = _region_body(boxes, a, b)
+		done += b - a
+		_coll_r += 1
+	_collision_done = true
+	return true
+
+
+## Each region's first box, then the end (one region if the bake has none).
+func _regions() -> PackedInt32Array:
+	var regs: PackedInt32Array = _data.get("box_regions", PackedInt32Array())
+	if regs.size() < 2:
+		@warning_ignore("integer_division")
+		regs = PackedInt32Array([0, (_data["boxes"] as PackedFloat32Array).size() / 6])
+	return regs
+
+
+## A static body with boxes [a, b), put in the space.
+func _region_body(boxes: PackedFloat32Array, a: int, b: int) -> RID:
+	var body := PhysicsServer3D.body_create()
+	set_notify_transform(true)
+	PhysicsServer3D.body_set_mode(body, PhysicsServer3D.BODY_MODE_STATIC)
+	PhysicsServer3D.body_set_collision_layer(body, Layers.WORLD)
+	PhysicsServer3D.body_set_collision_mask(body, Layers.STRUCTURE_MASK)
+	PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_TRANSFORM, global_transform)
+	BrickTerrain.add_boxes(body, boxes, a, b)
+	PhysicsServer3D.body_set_space(body, get_world_3d().space)
+	bodies_built += 1
+	boxes_added += b - a
+	return body
+
+
+## This tile replaces `old` (an edit's rebuild, not yet swapped in): the
+## regions whose boxes are the same in both keep old's bodies (take_adopted at
+## the swap). Call before add_collision.
+func adopt_from(old: TerrainTile) -> void:
+	_adopt_src = old
+
+
+func _plan_adopt(boxes: PackedFloat32Array, regs: PackedInt32Array) -> void:
+	_adopt.clear()
+	var old := _adopt_src
+	if old == null or not is_instance_valid(old) or not old._collision_done or old._data.is_empty():
+		return
+	if int(old._data.get("box_region_studs", 0)) != int(_data.get("box_region_studs", 0)):
+		return
+	var oregs := old._regions()
+	if oregs.size() != regs.size():
+		return
+	var ob: PackedFloat32Array = old._data["boxes"]
+	for r in regs.size() - 1:
+		var a := regs[r]
+		var b := regs[r + 1]
+		var oa := oregs[r]
+		var obb := oregs[r + 1]
+		if b - a != obb - oa:
+			continue
+		if b == a:
+			_adopt[r] = true
+			continue
+		if r >= old._bodies.size() or not old._bodies[r].is_valid():
+			continue
+		if boxes.slice(a * 6, b * 6) == ob.slice(oa * 6, obb * 6):
+			_adopt[r] = true
+
+
+## At the swap: take `old`'s bodies of the regions planned (adopt_from). A
+## body old no longer has is built here instead.
+func take_adopted(old: TerrainTile) -> void:
+	if _adopt.is_empty():
+		return
+	var regs := _regions()
+	var boxes: PackedFloat32Array = _data["boxes"]
+	for r in _adopt:
+		if regs[r + 1] <= regs[r]:
+			continue
+		if old != null and is_instance_valid(old) and r < old._bodies.size() and old._bodies[r].is_valid():
+			_bodies[r] = old._bodies[r]
+			old._bodies[r] = RID()
+			bodies_adopted += 1
+		else:
+			_bodies[r] = _region_body(boxes, regs[r], regs[r + 1])
+	_adopt.clear()
+	_adopt_src = null
 
 
 ## Whether this tile's ground casts into the sun's shadow map.
@@ -293,6 +400,33 @@ func has_collision() -> bool:
 ## Set by the streamer from the tile's ring round the camera; a whole-tile
 ## switch a tile or more away, where a 13 mm bevel is a
 ## pixel or two, so it does not read as a pop.
+## Grass and pebbles: drawn only within SCATTER_RANGE (+ RANGE_FADE) of the
+## tile's centre, so a tile further out than that never shows them. The
+## streamer says which tiles are close enough (scatter_radius); the others
+## make no nodes for them -- the mine world's outer ring was ~40% of its
+## tiles, every one uploading scatter nobody could see (2026-11-28).
+var _scatter := true
+
+
+func set_scatter(on: bool) -> void:
+	if on == _scatter:
+		return
+	_scatter = on
+	if on and _instances_done:
+		_add_scatter()
+	for c in get_children():
+		if c is MultiMeshInstance3D and (c.name == "Tufts" or c.name == "Pebbles"):
+			(c as Node3D).visible = on
+
+
+func _add_scatter() -> void:
+	if _data.is_empty() or has_node(^"Tufts"):
+		return
+	_add_instances("Tufts", PieceMeshes.tuft(), _data["tufts"], SCATTER_RANGE,
+			tuft_material())
+	_add_instances("Pebbles", PieceMeshes.pebble(), _data["pebbles"], SCATTER_RANGE)
+
+
 func set_near(on: bool) -> void:
 	if on == _near:
 		return
@@ -708,42 +842,26 @@ static func _box_shape(size: Vector3) -> RID:
 	return _box_shapes[key]
 
 
-func _add_collision(boxes: PackedFloat32Array) -> void:
-	_free_body()
-	@warning_ignore("integer_division")
-	var n := boxes.size() / 6
-	if n == 0:
-		return
-	_body = PhysicsServer3D.body_create()
-	set_notify_transform(true)
-	PhysicsServer3D.body_set_mode(_body, PhysicsServer3D.BODY_MODE_STATIC)
-	PhysicsServer3D.body_set_collision_layer(_body, Layers.WORLD)
-	PhysicsServer3D.body_set_collision_mask(_body, Layers.STRUCTURE_MASK)
-	PhysicsServer3D.body_set_state(_body, PhysicsServer3D.BODY_STATE_TRANSFORM,
-			global_transform)
-	for i in n:
-		var o := i * 6
-		PhysicsServer3D.body_add_shape(_body,
-			_box_shape(Vector3(boxes[o + 3], boxes[o + 4], boxes[o + 5])),
-			Transform3D(Basis(), Vector3(boxes[o], boxes[o + 1], boxes[o + 2])))
-	# Into the space last: see add_collision.
-	PhysicsServer3D.body_set_space(_body, get_world_3d().space)
-
-
 ## The collider has no node: when the tile is moved (an origin shift moves
 ## its streamer, Docs/MineWorld.md 15) the body is moved with it.
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_VISIBILITY_CHANGED:
 		overlay_version += 1
-	if what == NOTIFICATION_TRANSFORM_CHANGED and _body.is_valid():
-		PhysicsServer3D.body_set_state(_body, PhysicsServer3D.BODY_STATE_TRANSFORM,
-				global_transform)
+	if what == NOTIFICATION_TRANSFORM_CHANGED:
+		for body in _bodies:
+			if body.is_valid():
+				PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_TRANSFORM,
+						global_transform)
 
 
 func _free_body() -> void:
-	if _body.is_valid():
-		PhysicsServer3D.free_rid(_body)
-		_body = RID()
+	for body in _bodies:
+		if body.is_valid():
+			PhysicsServer3D.free_rid(body)
+	_bodies.clear()
+	_adopt.clear()
+	_adopt_src = null
+	_coll_r = 0
 
 
 func _enter_tree() -> void:
@@ -762,4 +880,5 @@ func _exit_tree() -> void:
 		for rid in _box_shapes.values():
 			PhysicsServer3D.free_rid(rid)
 		_box_shapes.clear()
+		BrickTerrain.free_box_shapes()
 		clear_pool()

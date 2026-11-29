@@ -10,6 +10,7 @@
 #include <mutex>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/mesh.hpp>
+#include <godot_cpp/classes/physics_server3d.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/packed_color_array.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
@@ -22,6 +23,7 @@
 #include <functional>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <set>
 #include <climits>
 
@@ -467,6 +469,15 @@ static uint64_t sculpt_gen_now() {
 /// Set while reading the field as generated (BrickTerrain::generated_plate).
 /// Per thread, so a worker building a tile is not affected.
 static thread_local bool t_bare_field = false;
+// The last packed_tile's sample time on this thread (terrain_edit_bench_probe:
+// build_tile's stage_ms, Docs/HandoffEditCells.md step 0).
+static thread_local double t_sample_ms = 0.0;
+/// A sample for finding a brick (find_brick): no open-air flood fill, which
+/// only the mesher and the colliders read.
+static thread_local bool t_sample_lite = false;
+static double ms_since(uint64_t t) {
+    return (double)(Time::get_singleton()->get_ticks_usec() - t) / 1000.0;
+}
 
 static float sculpt_plates(int x, int z) {
     if (t_bare_field || !g_sculpt_any.load(std::memory_order_acquire)) {
@@ -686,6 +697,12 @@ static bool g_flat_mode = false;
 
 int Field::solid_at(int x, int yp, int z) const {
     if (biomes_on()) {
+        // The live cells (step 2), where the column's tile is kept: the same
+        // answer as the generator and the edit table, read once.
+        LiveColumn lc;
+        if (live_column(x, z, lc) && lc.has(yp)) {
+            return lc.at(yp);
+        }
         if (!edits_empty()) {
             const int e = edit_at(pack_cell(x, yp, z));
             if (e >= 0) {
@@ -1001,7 +1018,14 @@ uint32_t field_serial() {
     return g_field_serial.load(std::memory_order_acquire);
 }
 
+static void live_write(int x, int yp, int z, int material);
+static void light_note(int x, int yp, int z);
+static void light_flush_into(std::set<std::pair<int, int>> &touched, Dictionary &out);
+
 void set_edit(int x, int yp, int z, int material) {
+    // Before anything changes: the kept light's note of the cell, and of its
+    // column's sky floor as it was (Docs/HandoffEditCells.md step 4).
+    light_note(x, yp, z);
     bump_tiles_near(x, z);
     // Any other edit to a placed brick's cell makes it ground again (a
     // placement marks it after its fill_box: BrickTerrain::mark_placed).
@@ -1033,6 +1057,8 @@ void set_edit(int x, int yp, int z, int material) {
     // above but sampled before the write must not keep what it packed under
     // the new version (packed_tile, the collapse's top course).
     bump_tiles_near(x, z);
+    // The kept live cells of every tile and section that holds it.
+    live_write(x, yp, z, material);
 }
 
 int highest_edit_near(int tx, int tz) {
@@ -1098,6 +1124,13 @@ bool g_bond_top = false;
 static std::atomic<bool> g_sky_light{ false };
 /// Bake behind faces (BrickTerrain.set_behind_faces; the mine world).
 static std::atomic<bool> g_behind_faces{ false };
+/// Collider region size in studs (BrickTerrain.set_collider_region); 0 = the
+/// whole tile.
+static std::atomic<int> g_coll_region{ 0 };
+static int coll_region() {
+    const int r = g_coll_region.load(std::memory_order_relaxed);
+    return (r == 8 || r == 16) ? r : TILE;
+}
 /// ...only round the eye (set_behind_centre): they are drawn only within the
 /// overlay's 12 m, and every tile and section carrying them was ~200 MB more
 /// (the machine paged: --gate=deep's worst frame 82 -> 1538 ms). Tiles within
@@ -1186,7 +1219,296 @@ void gen_keep(GenStore &st, uint64_t k, uint32_t field, std::shared_ptr<const Ge
     }
     st.tiles[k] = GenStore::Entry{ field, ++st.clock, std::move(gen) };
 }
+
+// --- live cells (Docs/HandoffEditCells.md step 2) ----------------------------
+//
+// A tile's (or a deep section's) cells as they are NOW, edits written in, in
+// a sample's layout (SPAN x plates x SPAN, the margin included), so a sample
+// is a copy and a reader never looks a plate up in the edit table. The main
+// thread's writers (set_edit, from clear_runs, fill_box, carve, set_edits)
+// write every kept tile and section whose span holds the cell: the first
+// write of a writer call copies the cells (copy-on-write), the copy is
+// published at the end of the call (LiveBatch), and the tile's version is
+// bumped once more after it, so a worker holds one consistent state and
+// never keeps a bake made from cells older than the version it read.
+// A cell outside a kept tile's plates is not written: a sample that needs
+// more plates than are kept (a pit dug under a tile, a block placed over
+// every top) builds the cells again from the generated ones and the edit
+// table and keeps those.
+struct LiveCells {
+    int tx = 0, tz = 0;
+    int lo = 0, hi = 0, deep = 0;   ///< sample_tile's bounds (a section: hi = its top)
+    int gy0 = 0, gys = 0;           ///< the plates `vox` holds
+    std::shared_ptr<const std::vector<uint8_t>> vox;
+    std::shared_ptr<const std::vector<int16_t>> top;   ///< generated top a column (tiles)
+};
+struct LiveStore {
+    std::mutex lock;
+    struct Entry {
+        uint32_t field = 0;
+        uint64_t used = 0;
+        LiveCells cells;
+    };
+    std::unordered_map<uint64_t, Entry> tiles;
+    uint64_t clock = 0;
+    int64_t hits = 0, made = 0, writes = 0, copies = 0, refused = 0;
+};
+LiveStore g_live, g_live_sec;
+/// Kept a store: the tiles and sections round the eye (dug or streamed),
+/// least recently used out. ~190 KB a tile, ~130 KB a section.
+constexpr size_t LIVE_MAX = 64;
+std::atomic<bool> g_live_on{ true };
+/// Kept light (step 4): BrickTerrain.set_kept_light.
+std::atomic<bool> g_kept_light{ true };
+/// ...round this tile (set_light_centre; INT_MIN: everywhere).
+std::atomic<int> g_light_cx{ INT_MIN }, g_light_cz{ 0 };
+constexpr int LIGHT_RING = 2;
+bool light_ring(int tx, int tz) {
+    const int cx = g_light_cx.load(std::memory_order_relaxed);
+    return cx == INT_MIN || (std::abs(tx - cx) <= LIGHT_RING
+            && std::abs(tz - g_light_cz.load(std::memory_order_relaxed)) <= LIGHT_RING);
+}
+
+uint64_t sec_key(int tx, int sy, int tz) {
+    return (uint64_t)tile_key(tx, tz) * 0x9E3779B97F4A7C15ULL ^ (uint64_t)(uint32_t)sy;
+}
+
+bool live_find(LiveStore &st, uint64_t k, uint32_t field, LiveCells &out) {
+    if (!g_live_on.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lk(st.lock);
+    auto it = st.tiles.find(k);
+    if (it == st.tiles.end()) {
+        return false;
+    }
+    if (it->second.field != field) {
+        st.tiles.erase(it);   // another field's: never right again
+        return false;
+    }
+    if (!it->second.cells.vox) {
+        return false;   // taken by a writer this moment
+    }
+    it->second.used = ++st.clock;
+    ++st.hits;
+    out = it->second.cells;
+    return true;
+}
+
+/// The main thread's copies of this writer call, not yet published.
+struct LivePend {
+    std::shared_ptr<std::vector<uint8_t>> vox;
+    int gy0 = 0, gys = 0, tx = 0, tz = 0;
+};
+thread_local int t_live_depth = 0;
+thread_local std::map<std::pair<LiveStore *, uint64_t>, LivePend> t_live_pend;
 } // namespace
+
+bool live_column(int x, int z, LiveColumn &out) {
+    if (!g_live_on.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    const int tx = floor_div(x, TILE), tz = floor_div(z, TILE);
+    const uint32_t field = field_serial();
+    LiveStore &st = g_live;
+    const uint64_t k = (uint64_t)tile_key(tx, tz);
+    {
+        std::lock_guard<std::mutex> lk(st.lock);
+        auto it = st.tiles.find(k);
+        if (it == st.tiles.end() || it->second.field != field) {
+            return false;
+        }
+        if (it->second.cells.vox) {
+            out.vox = it->second.cells.vox;
+            out.y0 = it->second.cells.gy0;
+            out.n = it->second.cells.gys;
+        } else {
+            // Taken by this thread's writer call (written in place till its
+            // publish): its copy is the cells as they are now.
+            auto pi = t_live_pend.find(std::make_pair(&st, k));
+            if (pi == t_live_pend.end()) {
+                return false;
+            }
+            out.vox = pi->second.vox;
+            out.y0 = pi->second.gy0;
+            out.n = pi->second.gys;
+        }
+    }
+    const int lx = x - tx * TILE, lz = z - tz * TILE;
+    out.stride = SPAN;
+    out.base = (size_t)(lx + MARGIN) + (size_t)SPAN * (size_t)out.n * (size_t)(lz + MARGIN);
+    return true;
+}
+
+/// Do `lc`'s plates reach over everything solid in column (x, z)? A block
+/// placed over the plates a tile kept is not in them (a sample needing it
+/// builds anew); the column's top is then not the live cells' to say.
+bool live_reaches_top(const LiveColumn &lc, int x, int z) {
+    const int placed = highest_edit_near(floor_div(x, TILE), floor_div(z, TILE));
+    return placed == INT_MIN || placed + PLATES_PER_CELL < lc.y0 + lc.n;
+}
+
+/// A column's live cells in deep section `sy` of its tile (step 2), if kept.
+bool live_column_section(int x, int sy, int z, LiveColumn &out) {
+    if (!g_live_on.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    const int tx = floor_div(x, TILE), tz = floor_div(z, TILE);
+    const uint32_t field = field_serial();
+    {
+        std::lock_guard<std::mutex> lk(g_live_sec.lock);
+        auto it = g_live_sec.tiles.find(sec_key(tx, sy, tz));
+        if (it == g_live_sec.tiles.end() || it->second.field != field || !it->second.cells.vox) {
+            return false;
+        }
+        out.vox = it->second.cells.vox;
+        out.y0 = it->second.cells.gy0;
+        out.n = it->second.cells.gys;
+    }
+    const int lx = x - tx * TILE, lz = z - tz * TILE;
+    out.stride = SPAN;
+    out.base = (size_t)(lx + MARGIN) + (size_t)SPAN * (size_t)out.n * (size_t)(lz + MARGIN);
+    return true;
+}
+
+namespace {
+/// Keep `cells` -- made from the generated cells and the edit table under
+/// version `ver0` of tile (tx, tz) -- unless an edit landed since (checked
+/// under the lock the writers take too: either the writer finds it kept and
+/// writes it, or this sees the writer's version and keeps nothing).
+void live_keep(LiveStore &st, uint64_t k, uint32_t field, uint64_t ver0, LiveCells cells) {
+    if (!g_live_on.load(std::memory_order_relaxed)) {
+        return;
+    }
+    std::lock_guard<std::mutex> lk(st.lock);
+    if (tile_version(cells.tx, cells.tz) != ver0) {
+        ++st.refused;
+        return;
+    }
+    if (st.tiles.size() >= LIVE_MAX && st.tiles.find(k) == st.tiles.end()) {
+        std::vector<uint64_t> used;
+        used.reserve(st.tiles.size());
+        for (const auto &e : st.tiles) {
+            used.push_back(e.second.used);
+        }
+        const size_t q = used.size() / 4;
+        std::nth_element(used.begin(), used.begin() + q, used.end());
+        const uint64_t cut = used[q];
+        for (auto it = st.tiles.begin(); it != st.tiles.end();) {
+            it = it->second.used <= cut ? st.tiles.erase(it) : std::next(it);
+        }
+    }
+    ++st.made;
+    st.tiles[k] = LiveStore::Entry{ field, ++st.clock, std::move(cells) };
+}
+
+/// Samples that must not read or keep live cells (live_audit's fresh one).
+thread_local bool t_no_live = false;
+
+void live_publish() {
+    for (auto &kv : t_live_pend) {
+        LiveStore &st = *kv.first.first;
+        LivePend &p = kv.second;
+        {
+            std::lock_guard<std::mutex> lk(st.lock);
+            auto it = st.tiles.find(kv.first.second);
+            if (it != st.tiles.end()) {
+                it->second.cells.vox = std::move(p.vox);
+            }
+        }
+        // After the cells: a reader that read the version before this saw
+        // the old cells and must not keep what it made under the new one.
+        g_tile_serial[tile_serial_slot(p.tx, p.tz)].fetch_add(1, std::memory_order_acq_rel);
+    }
+    t_live_pend.clear();
+}
+
+void live_write_store(LiveStore &st, uint64_t k, int tx, int tz, int lx, int lz, int yp, int material) {
+    const auto pk = std::make_pair(&st, k);
+    auto it = t_live_pend.find(pk);
+    if (it == t_live_pend.end()) {
+        LivePend p;
+        {
+            std::lock_guard<std::mutex> lk(st.lock);
+            auto e = st.tiles.find(k);
+            if (e == st.tiles.end()) {
+                return;
+            }
+            LiveCells &c = e->second.cells;
+            if (!c.vox || yp < c.gy0 || yp >= c.gy0 + c.gys) {
+                return;   // not a plate it holds (a sample needing it builds anew)
+            }
+            if (c.vox.use_count() == 1) {
+                // Nobody else holds them (a worker takes the pointer under
+                // this lock): taken over, written in place, put back at the
+                // publish. Meanwhile a sample finds none and builds anew --
+                // and keeps nothing, the version having moved on.
+                p.vox = std::const_pointer_cast<std::vector<uint8_t>>(std::move(c.vox));
+                c.vox.reset();
+            } else {
+                p.vox = std::make_shared<std::vector<uint8_t>>(*c.vox);
+                ++st.copies;
+            }
+            p.gy0 = c.gy0;
+            p.gys = c.gys;
+            p.tx = tx;
+            p.tz = tz;
+        }
+        it = t_live_pend.emplace(pk, std::move(p)).first;
+    }
+    LivePend &p = it->second;
+    if (yp < p.gy0 || yp >= p.gy0 + p.gys) {
+        return;
+    }
+    (*p.vox)[(size_t)(lx + MARGIN) + SPAN * ((size_t)(yp - p.gy0) + (size_t)p.gys * (lz + MARGIN))] =
+            (uint8_t)material;
+    ++st.writes;
+}
+} // namespace
+
+static void light_update_any();
+
+/// One writer call's live copies, published when it ends (nested calls
+/// publish with the outermost); the kept light updated after them.
+struct LiveBatch {
+    LiveBatch() { ++t_live_depth; }
+    ~LiveBatch() {
+        if (--t_live_depth == 0) {
+            live_publish();
+            light_update_any();
+        }
+    }
+};
+
+/// A writer's cells published now (before it reports its tiles).
+static void live_publish_now() {
+    live_publish();
+}
+
+static void live_write(int x, int yp, int z, int material) {
+    if (!g_live_on.load(std::memory_order_relaxed)) {
+        return;
+    }
+    LiveBatch batch;
+    const int ctx = floor_div(x, TILE), ctz = floor_div(z, TILE);
+    const int sy = floor_div(yp, DEEP_SECTION_PLATES);
+    for (int dtz = -1; dtz <= 1; ++dtz) {
+        for (int dtx = -1; dtx <= 1; ++dtx) {
+            const int tx = ctx + dtx, tz = ctz + dtz;
+            const int lx = x - tx * TILE, lz = z - tz * TILE;
+            if (lx < -MARGIN || lz < -MARGIN || lx >= TILE + MARGIN || lz >= TILE + MARGIN) {
+                continue;
+            }
+            live_write_store(g_live, (uint64_t)tile_key(tx, tz), tx, tz, lx, lz, yp, material);
+            // A section holds its plates and one guard plate each side.
+            for (int s = sy - 1; s <= sy + 1; ++s) {
+                if (yp >= s * DEEP_SECTION_PLATES - 1 && yp <= (s + 1) * DEEP_SECTION_PLATES) {
+                    live_write_store(g_live_sec, sec_key(tx, s, tz), tx, tz, lx, lz, yp, material);
+                }
+            }
+        }
+    }
+}
 
 /// The edits over a sample's generated cells, from the deepest edit of its
 /// tile and the neighbours (the margin reaches into them) up: under it
@@ -1229,10 +1551,18 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
     std::vector<BColumn> bcols;
     int deep = 1000000;
     // The field's serial: configure, the generator and its params bump it.
-    const uint32_t field = (uint32_t)(tile_version(tx, tz) >> 32);
+    const uint64_t ver0 = tile_version(tx, tz);
+    const uint32_t field = (uint32_t)(ver0 >> 32);
     const uint64_t gkey = (uint64_t)tile_key(tx, tz);
-    std::shared_ptr<const GenTile> gen = biomes ? gen_find(g_gen, gkey, field) : nullptr;
-    if (gen) {
+    // The live cells (step 2): the cells as they are now, edits written in.
+    LiveCells live;
+    const bool have_live = biomes && !t_no_live && live_find(g_live, gkey, field, live);
+    std::shared_ptr<const GenTile> gen = (biomes && !have_live) ? gen_find(g_gen, gkey, field) : nullptr;
+    if (have_live) {
+        hi = live.hi;
+        lo = live.lo;
+        deep = live.deep;
+    } else if (gen) {
         hi = gen->hi;
         lo = gen->lo;
         deep = gen->deep;
@@ -1293,6 +1623,34 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
     // cave test and the edit lookup remain per cell.
     const bool no_edits = edits_empty() || g_flat_mode;
     out.gtp.assign(SPAN * SPAN, (int16_t)(out.y0 - 1));
+    // Live cells holding every plate of this sample: a copy, and done.
+    if (have_live && live.gy0 <= out.y0 && live.gy0 + live.gys >= out.y0 + out.ysize) {
+        const std::vector<uint8_t> &lv = *live.vox;
+        for (int lz = 0; lz < SPAN; ++lz) {
+            std::memcpy(&out.vox[(size_t)SPAN * (size_t)out.ysize * lz],
+                    &lv[(size_t)SPAN * ((out.y0 - live.gy0) + (size_t)live.gys * lz)],
+                    (size_t)SPAN * out.ysize);
+        }
+        const std::vector<int16_t> &lt = *live.top;
+        for (int i = 0; i < SPAN * SPAN; ++i) {
+            out.gtp[i] = lt[i] >= out.y0 ? lt[i] : (int16_t)(out.y0 - 1);
+        }
+        gen = nullptr;
+        bcols.clear();
+    } else if (have_live) {
+        // Not enough plates kept: built again from the generated cells.
+        gen = gen_find(g_gen, gkey, field);
+        if (!gen || out.y0 < gen->gy0) {
+            gen = nullptr;
+            bcols.resize((size_t)SPAN * SPAN);
+            for (int lz = -MARGIN; lz < TILE + MARGIN; ++lz) {
+                for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
+                    bcols[TileSample::idx(lx, lz)] = biome_column(f.seed, gx0 + lx, gz0 + lz);
+                }
+            }
+        }
+    }
+    const bool from_live = have_live && live.gy0 <= out.y0 && live.gy0 + live.gys >= out.y0 + out.ysize;
     // The kept cells reach as deep as this sample's, or they are made again
     // (a pit dug past them, the deep tier off).
     if (gen && out.y0 < gen->gy0) {
@@ -1318,7 +1676,7 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
             out.gtp[i] = gen->top[i] >= out.y0 ? gen->top[i] : (int16_t)(out.y0 - 1);
         }
     }
-    if (biomes && !gen) {
+    if (biomes && !gen && !from_live) {
         for (int lz = -MARGIN; lz < TILE + MARGIN; ++lz) {
             for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
                 const int gx = gx0 + lx, gz = gz0 + lz;
@@ -1354,8 +1712,21 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
         made->top = out.gtp;
         gen_keep(g_gen, gkey, field, std::move(made));
     }
-    if (biomes && !no_edits) {
+    if (biomes && !no_edits && !from_live) {
         apply_edits(out);
+    }
+    if (biomes && !from_live && !t_no_live) {
+        LiveCells made;
+        made.tx = tx;
+        made.tz = tz;
+        made.lo = lo;
+        made.hi = hi;
+        made.deep = deep;
+        made.gy0 = out.y0;
+        made.gys = out.ysize;
+        made.vox = std::make_shared<std::vector<uint8_t>>(out.vox);
+        made.top = std::make_shared<const std::vector<int16_t>>(out.gtp);
+        live_keep(g_live, gkey, field, ver0, std::move(made));
     }
     for (int lz = -MARGIN; lz < TILE + MARGIN && !biomes; ++lz) {
         for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
@@ -1400,7 +1771,7 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
     // It is not a heuristic. Blast into a sealed chamber and the fill reruns
     // on the rebuild, the chamber becomes reachable, and its walls appear.
     out.open.assign((size_t)SPAN * out.ysize * SPAN, 0);
-    {
+    if (!t_sample_lite) {
         std::vector<int> stack;
         stack.reserve(4096);
         auto push = [&](int lx, int yp, int lz) {
@@ -1758,6 +2129,7 @@ static const int LADDER_COUNT = (int)(sizeof(LADDER) / sizeof(LADDER[0]));
 /// How many brick pieces carry a second course — a tile or a plate laid on
 /// their studs. Runtime so a scene can turn it off and compare.
 static float g_overlay_chance = OVERLAY_CHANCE;
+static std::atomic<bool> g_overlay_facing{ true };
 
 
 /// A slope piece's top height at `s` studs from its back edge, in metres.
@@ -2998,7 +3370,7 @@ PackedStringArray BrickTerrain::material_names() {
             "copper ore", "gold ore", "redstone ore", "lapis ore", "diamond ore", "podzol",
             "dry grass", "lush grass", "cold grass", "dark grass", "granite", "diorite", "ice", "obsidian",
             "wood", "leaves", "pale wood", "birch wood", "light leaves",
-            "autumn leaves", "red leaves", "farmland", "wet farmland", "glass" }) {
+            "autumn leaves", "red leaves", "farmland", "wet farmland", "glass", "wire brick" }) {
         out.push_back(n);
     }
     return out;
@@ -3067,6 +3439,14 @@ int BrickTerrain::surface_plate(int x, int z) {
 /// a worker: the edit tables are read lock-free (edit_lock).
 void terrain_column_solid(int x, int z, int y0, int n, uint8_t *out) {
     if (biomes_on()) {
+        // The live cells (step 2) when they hold every plate asked.
+        LiveColumn lc;
+        if (live_column(x, z, lc) && lc.has(y0) && lc.has(y0 + n - 1)) {
+            for (int i = 0; i < n; ++i) {
+                out[i] = lc.at(y0 + i) != MAT_AIR ? 1 : 0;
+            }
+            return;
+        }
         const BColumn c = biome_column(g_field.seed, x, z);
         const bool any_edits = !edits_empty();
         int last_b = INT_MIN;
@@ -3108,7 +3488,39 @@ int BrickTerrain::solid_at(int x, int yp, int z) { return g_field.solid_at(x, yp
 
 int BrickTerrain::get_edit_count() { return (int)edit_count(); }
 
-void BrickTerrain::clear_terrain_edits() { clear_edits(); }
+static void light_store_clear();
+static void light_stats_into(Dictionary &d, bool reset);
+
+void BrickTerrain::clear_terrain_edits() {
+    clear_edits();
+    light_store_clear();
+    for (LiveStore *st : { &g_live, &g_live_sec }) {
+        std::lock_guard<std::mutex> lk(st->lock);
+        st->tiles.clear();
+    }
+}
+
+void BrickTerrain::set_live_cells(bool on) {
+    g_live_on.store(on, std::memory_order_relaxed);
+    for (LiveStore *st : { &g_live, &g_live_sec }) {
+        std::lock_guard<std::mutex> lk(st->lock);
+        st->tiles.clear();
+    }
+}
+
+bool BrickTerrain::get_live_cells() { return g_live_on.load(std::memory_order_relaxed); }
+
+void BrickTerrain::set_kept_light(bool on) {
+    g_kept_light.store(on, std::memory_order_relaxed);
+    light_store_clear();
+}
+
+bool BrickTerrain::get_kept_light() { return g_kept_light.load(std::memory_order_relaxed); }
+
+void BrickTerrain::set_light_centre(Vector2i tile) {
+    g_light_cz.store(tile.y, std::memory_order_relaxed);
+    g_light_cx.store(tile.x, std::memory_order_relaxed);
+}
 
 void BrickTerrain::set_flat_mode(bool on) { g_flat_mode = on; }
 
@@ -3118,6 +3530,47 @@ void BrickTerrain::set_behind_faces(bool on) {
 }
 
 bool BrickTerrain::get_behind_faces() { return g_behind_faces.load(std::memory_order_relaxed); }
+
+void BrickTerrain::set_collider_region(int studs) {
+    g_coll_region.store(studs, std::memory_order_relaxed);
+}
+
+int BrickTerrain::get_collider_region() { return coll_region(); }
+
+// Shared box shapes by size (mm), as TerrainTile._box_shape keeps them.
+static std::unordered_map<uint64_t, RID> g_box_shapes;
+
+int BrickTerrain::add_boxes(RID body, const PackedFloat32Array &boxes, int from, int to) {
+    PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+    const int n = (int)(boxes.size() / 6);
+    from = std::max(0, from);
+    to = std::min(n, to);
+    const float *b = boxes.ptr();
+    for (int i = from; i < to; ++i) {
+        const float *o = b + (size_t)i * 6;
+        const int64_t kx = (int64_t)std::lround(o[3] * 1000.0f);
+        const int64_t ky = (int64_t)std::lround(o[4] * 1000.0f);
+        const int64_t kz = (int64_t)std::lround(o[5] * 1000.0f);
+        const uint64_t key = ((uint64_t)(kx & 0x1FFFFF) << 42) | ((uint64_t)(ky & 0x1FFFFF) << 21)
+                | (uint64_t)(kz & 0x1FFFFF);
+        auto it = g_box_shapes.find(key);
+        if (it == g_box_shapes.end()) {
+            const RID rid = ps->box_shape_create();
+            ps->shape_set_data(rid, Vector3(o[3], o[4], o[5]) * 0.5f);
+            it = g_box_shapes.emplace(key, rid).first;
+        }
+        ps->body_add_shape(body, it->second, Transform3D(Basis(), Vector3(o[0], o[1], o[2])));
+    }
+    return std::max(0, to - from);
+}
+
+void BrickTerrain::free_box_shapes() {
+    PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+    for (auto &kv : g_box_shapes) {
+        ps->free_rid(kv.second);
+    }
+    g_box_shapes.clear();
+}
 
 void BrickTerrain::set_behind_centre(Vector3i tile_plate) {
     g_behind_cx.store(tile_plate.x, std::memory_order_relaxed);
@@ -3185,9 +3638,13 @@ void BrickTerrain::set_overlay_chance(double c) {
 }
 
 double BrickTerrain::get_overlay_chance() { return (double)g_overlay_chance; }
+
+void BrickTerrain::set_overlay_facing(bool on) { g_overlay_facing.store(on, std::memory_order_relaxed); }
+bool BrickTerrain::get_overlay_facing() { return g_overlay_facing.load(std::memory_order_relaxed); }
 bool BrickTerrain::get_flat_mode() { return g_flat_mode; }
 
 Dictionary BrickTerrain::carve(Vector3 world_point, double radius_m) {
+    LiveBatch live_batch;   // live cells published at the end (step 2)
     Dictionary out;
     const double r = std::max(radius_m, (double)STUD_M * 0.5);
     const int cx = (int)std::floor(world_point.x / STUD_M);
@@ -3250,6 +3707,9 @@ Dictionary BrickTerrain::carve(Vector3 world_point, double radius_m) {
         }
     }
 
+    // The kept light updated; the tiles whose light changed named too
+    // (Docs/HandoffEditCells.md step 4).
+    light_flush_into(touched, out);
     PackedInt32Array tiles;
     for (const auto &t : touched) {
         tiles.push_back(t.first);
@@ -3292,6 +3752,7 @@ PackedByteArray BrickTerrain::get_edits() {
 }
 
 int BrickTerrain::set_edits(const PackedByteArray &bytes) {
+    LiveBatch live_batch;   // live cells published at the end (step 2)
     const int64_t n = bytes.size() / 13;
     const uint8_t *r = bytes.ptr();
     for (int64_t k = 0; k < n; ++k) {
@@ -3415,6 +3876,7 @@ int BrickTerrain::set_placed(const PackedInt32Array &cells) {
 }
 
 Dictionary BrickTerrain::fill_box(Vector3i lo, Vector3i hi, int material, bool only_air) {
+    LiveBatch live_batch;   // live cells published at the end (step 2)
     Dictionary out;
     const int mat = clamp_material(material);
     std::set<std::pair<int, int>> touched;
@@ -3446,6 +3908,9 @@ Dictionary BrickTerrain::fill_box(Vector3i lo, Vector3i hi, int material, bool o
             }
         }
     }
+    // The kept light updated; the tiles whose light changed named too
+    // (Docs/HandoffEditCells.md step 4).
+    light_flush_into(touched, out);
     PackedInt32Array tiles;
     for (const auto &t : touched) {
         tiles.push_back(t.first);
@@ -3484,13 +3949,34 @@ Dictionary BrickTerrain::find_brick(Vector3 point, Vector3 normal) {
     if (!found) {
         return out;
     }
+    return find_brick_cell(Vector3i(x, yp, z));
+}
+
+Dictionary BrickTerrain::find_brick_cell(Vector3i cell) {
+    Dictionary out;
+    PackedInt32Array runs;
+    PackedFloat32Array debris;
+    out["runs"] = runs;
+    out["debris"] = debris;
+    const int x = cell.x, yp = cell.y, z = cell.z;
+    {
+        const int m = g_field.solid_at(x, yp, z);
+        if (m == MAT_AIR || m == MAT_BEDROCK) {
+            return out;
+        }
+    }
     const int tx = floor_div(x, TILE), tz = floor_div(z, TILE);
     const int lx = x - tx * TILE, lz = z - tz * TILE;
-    // The tile sampled (its kept cells plus the edits) and its kept tops:
-    // the packs are no longer kept (Docs/TerrainRegions.md 12.5).
+    // The tile sampled (its live cells, step 2) without the open-air fill a
+    // brick's shape never reads, and its kept tops: the packs are no longer
+    // kept (Docs/TerrainRegions.md 12.5).
+    // Its tops: kept, or packed from this very sample (not a second one).
+    const uint64_t ver = tile_version(tx, tz);
     TileSample s;
+    t_sample_lite = true;
     sample_tile(g_field, tx, tz, s);
-    const std::shared_ptr<const brick::TileTops> tops = brick::packed_tops(tx, tz);
+    t_sample_lite = false;
+    const std::shared_ptr<const brick::TileTops> tops = brick::packed_tops_sampled(tx, tz, s, ver);
 
     const int col_top = s.tp[TileSample::idx(lx, lz)];
     const int course = floor_div(col_top, PLATES_PER_CELL) * PLATES_PER_CELL;
@@ -3563,7 +4049,18 @@ std::shared_ptr<const brick::TilePack> brick::packed_tile(int tx, int tz, TileSa
     // The version BEFORE sampling: an edit landing after it changes it, and
     // the tops are then not kept.
     const uint64_t ver = tile_version(tx, tz);
+    const uint64_t ts = Time::get_singleton()->get_ticks_usec();
     sample_tile(g_field, tx, tz, s);
+    t_sample_ms = ms_since(ts);
+    return pack_sampled(tx, tz, s, ver, nullptr);
+}
+
+/// The pack of tile (tx, tz) from a sample already taken (`ver`: the tile's
+/// version read before it was sampled); kept as packed_tile keeps it.
+/// `tops_out` gets its tops. The packer reads cells and tops only, so a
+/// find's sample (no open-air fill) packs the same.
+std::shared_ptr<const brick::TilePack> brick::pack_sampled(int tx, int tz, const TileSample &s, uint64_t ver,
+        std::shared_ptr<const TileTops> *tops_out) {
     const uint64_t k = (uint64_t)tile_key(tx, tz);
     {
         std::lock_guard<std::mutex> lk(g_packs.lock);
@@ -3571,6 +4068,9 @@ std::shared_ptr<const brick::TilePack> brick::packed_tile(int tx, int tz, TileSa
         if (it != g_packs.tiles.end() && it->second.version == ver && it->second.full) {
             it->second.used = ++g_packs.clock;
             ++g_packs.hits;
+            if (tops_out) {
+                *tops_out = it->second.pack;
+            }
             return it->second.full;
         }
     }
@@ -3597,6 +4097,9 @@ std::shared_ptr<const brick::TilePack> brick::packed_tile(int tx, int tz, TileSa
         r[1] = (int8_t)p.brick_z();
         r[2] = (int8_t)std::max(1, std::min(127, p.brick_sx()));
         r[3] = (int8_t)std::max(1, std::min(127, p.brick_sz()));
+    }
+    if (tops_out) {
+        *tops_out = tops;
     }
     std::lock_guard<std::mutex> lk(g_packs.lock);
     ++g_packs.packs;
@@ -3678,6 +4181,23 @@ std::shared_ptr<const brick::TileTops> brick::packed_tops(int tx, int tz, bool *
     return t;
 }
 
+/// packed_tops for a tile just sampled (`ver` read before): kept, or packed
+/// from `s` -- not sampled a second time.
+std::shared_ptr<const brick::TileTops> brick::packed_tops_sampled(int tx, int tz, const TileSample &s, uint64_t ver) {
+    {
+        std::lock_guard<std::mutex> lk(g_packs.lock);
+        auto it = g_packs.tiles.find((uint64_t)tile_key(tx, tz));
+        if (it != g_packs.tiles.end() && it->second.version == ver) {
+            it->second.used = ++g_packs.clock;
+            ++g_packs.hits;
+            return it->second.pack;
+        }
+    }
+    std::shared_ptr<const TileTops> tops;
+    pack_sampled(tx, tz, s, ver, &tops);
+    return tops;
+}
+
 Dictionary BrickTerrain::get_tile_pack_stats(bool reset) {
     std::lock_guard<std::mutex> lk(g_packs.lock);
     Dictionary d;
@@ -3694,6 +4214,29 @@ Dictionary BrickTerrain::get_tile_pack_stats(bool reset) {
             g_gen.made = 0;
         }
     }
+    light_stats_into(d, reset);
+    for (int w = 0; w < 2; ++w) {
+        LiveStore &st = w == 0 ? g_live : g_live_sec;
+        const String p = String(w == 0 ? "live_" : "live_sec_");
+        std::lock_guard<std::mutex> llk(st.lock);
+        int64_t bytes = 0;
+        for (const auto &e : st.tiles) {
+            bytes += e.second.cells.vox ? (int64_t)e.second.cells.vox->size() : 0;
+            if (e.second.cells.top) {
+                bytes += (int64_t)e.second.cells.top->size() * 2;
+            }
+        }
+        d[p + String("kept")] = (int64_t)st.tiles.size();
+        d[p + String("bytes")] = bytes;
+        d[p + String("hits")] = st.hits;
+        d[p + String("made")] = st.made;
+        d[p + String("copies")] = st.copies;
+        d[p + String("writes")] = st.writes;
+        d[p + String("refused")] = st.refused;
+        if (reset) {
+            st.hits = st.made = st.copies = st.writes = st.refused = 0;
+        }
+    }
     {
         std::lock_guard<std::mutex> glk(g_gen_sec.lock);
         d["gen_sec_hits"] = g_gen_sec.hits;
@@ -3707,6 +4250,64 @@ Dictionary BrickTerrain::get_tile_pack_stats(bool reset) {
         g_packs.hits = 0;
         g_packs.packs = 0;
     }
+    return d;
+}
+
+static bool sample_section(int tx, int sy, int tz, TileSample &out);
+
+Dictionary BrickTerrain::live_audit(int tx, int tz, int sy) {
+    Dictionary d;
+    const bool section = sy != INT_MIN;
+    LiveStore &st = section ? g_live_sec : g_live;
+    const uint64_t k = section ? sec_key(tx, sy, tz) : (uint64_t)tile_key(tx, tz);
+    LiveCells live;
+    bool kept = false;
+    {
+        std::lock_guard<std::mutex> lk(st.lock);
+        auto it = st.tiles.find(k);
+        if (it != st.tiles.end() && it->second.field == field_serial() && it->second.cells.vox) {
+            live = it->second.cells;
+            kept = true;
+        }
+    }
+    d["kept"] = kept;
+    d["cells"] = 0;
+    d["differ"] = 0;
+    if (!kept) {
+        return d;
+    }
+    // Afresh: the generated cells (kept or from the noise) and the edit table.
+    TileSample s;
+    t_no_live = true;
+    if (section) {
+        sample_section(tx, sy, tz, s);
+    } else {
+        sample_tile(g_field, tx, tz, s);
+    }
+    t_no_live = false;
+    const int y0 = std::max(s.y0, live.gy0), y1 = std::min(s.y0 + s.ysize, live.gy0 + live.gys);
+    int64_t cells = 0, differ = 0;
+    Array examples;
+    const std::vector<uint8_t> &lv = *live.vox;
+    for (int lz = -MARGIN; lz < TILE + MARGIN; ++lz) {
+        for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
+            for (int yp = y0; yp < y1; ++yp) {
+                const uint8_t a = lv[(size_t)(lx + MARGIN) + SPAN * ((size_t)(yp - live.gy0) + (size_t)live.gys * (lz + MARGIN))];
+                const uint8_t b = s.vox[s.vidx(lx, yp, lz)];
+                ++cells;
+                if (a != b) {
+                    ++differ;
+                    if (examples.size() < 4) {
+                        examples.push_back(Vector4i(tx * TILE + lx, yp, tz * TILE + lz, a * 256 + b));
+                    }
+                }
+            }
+        }
+    }
+    d["cells"] = cells;
+    d["differ"] = differ;
+    d["examples"] = examples;
+    d["plates"] = Vector2i(y0, y1);
     return d;
 }
 
@@ -3789,6 +4390,7 @@ Dictionary BrickTerrain::find_bricks(Vector3i lo, Vector3i hi) {
 }
 
 Dictionary BrickTerrain::clear_runs(const PackedInt32Array &runs) {
+    LiveBatch live_batch;   // live cells published at the end (step 2)
     Dictionary out;
     std::set<std::pair<int, int>> touched;
     int removed = 0;
@@ -3811,6 +4413,9 @@ Dictionary BrickTerrain::clear_runs(const PackedInt32Array &runs) {
             }
         }
     }
+    // The kept light updated; the tiles whose light changed named too
+    // (Docs/HandoffEditCells.md step 4).
+    light_flush_into(touched, out);
     PackedInt32Array tiles;
     if (removed > 0) {
         for (const auto &t : touched) {
@@ -3878,6 +4483,7 @@ Dictionary BrickTerrain::ray_cell(Vector3 from, Vector3 dir, double max_metres) 
             out["normal"] = n;
             out["material"] = m;
             out["position"] = from + d * (real_t)t;
+            out["distance"] = t;   // metres along `dir` (step 3: a shot compares it)
             return out;
         }
         int a = 0;
@@ -5831,14 +6437,13 @@ static void emit_slope(MeshBuf &m, const TileSample &s, const Piece &p, const Co
 // boxes that may grow through any cell that is not open air. A surface tile
 // leaves out what its column-top boxes cover; a deep `section` collides all it
 // owns. Returns how many boxes it added.
-static int add_cave_boxes(const TileSample &s, PackedFloat32Array &boxes, bool section,
-        const std::vector<int16_t> *cov) {
-    int cave_boxes = 0;
-    const int lo = s.lo_owned();
+/// Which columns (-1 .. TILE) have open air: add_cave_boxes looks only near
+/// them. True if any has.
+static bool cave_open_columns(const TileSample &s, bool section, std::vector<uint8_t> &col_open) {
     const int hi = s.hi_owned();
-    const int ny = s.ysize;
+    const int lo = s.lo_owned();
     const int CS = TILE + 2;   // columns -1 .. TILE
-    std::vector<uint8_t> col_open((size_t)CS * CS, 0);
+    col_open.assign((size_t)CS * CS, 0);
     bool any = false;
     for (int lz = -1; lz <= TILE; ++lz) {
         for (int lx = -1; lx <= TILE; ++lx) {
@@ -5857,15 +6462,35 @@ static int add_cave_boxes(const TileSample &s, PackedFloat32Array &boxes, bool s
             }
         }
     }
-    if (any) {
-        // 0 = not wanted, 1 = wanted, 2 = in a box already.
-        std::vector<uint8_t> want((size_t)TILE * ny * TILE, 0);
+    return any;
+}
+
+/// The cave boxes of the columns rx..rx+rw-1, rz..rz+rd-1 (a collider region,
+/// Docs/HandoffEditCells.md step 1): merged inside that rect only, so the
+/// whole tile is its regions' boxes in order and a region's depend only on
+/// its own columns and the cells one stud round them.
+static int add_cave_boxes_rect(const TileSample &s, PackedFloat32Array &boxes, bool section,
+        const std::vector<int16_t> *cov, const std::vector<uint8_t> &col_open,
+        std::vector<uint8_t> &want, int rx, int rz, int rw, int rd) {
+    int cave_boxes = 0;
+    const int lo = s.lo_owned();
+    const int hi = s.hi_owned();
+    const int ny = s.ysize;
+    const int CS = TILE + 2;
+    const int rx1 = rx + rw, rz1 = rz + rd;
+    {
+        // 0 = not wanted, 1 = wanted, 2 = in a box already. One buffer for
+        // all of a bake's regions (they never overlap, and each reads and
+        // writes only its own columns): made once, zeroed once.
+        if (want.size() != (size_t)TILE * ny * TILE) {
+            want.assign((size_t)TILE * ny * TILE, 0);
+        }
         auto widx = [&](int lx, int yp, int lz) -> size_t {
             return (size_t)lx + TILE * ((size_t)(yp - s.y0) + (size_t)ny * lz);
         };
         int ylo = INT_MAX, yhi = INT_MIN;
-        for (int lz = 0; lz < TILE; ++lz) {
-            for (int lx = 0; lx < TILE; ++lx) {
+        for (int lz = rz; lz < rz1; ++lz) {
+            for (int lx = rx; lx < rx1; ++lx) {
                 bool near_open = false;
                 for (int dz = -1; dz <= 1 && !near_open; ++dz) {
                     for (int dx = -1; dx <= 1; ++dx) {
@@ -5908,17 +6533,17 @@ static int add_cave_boxes(const TileSample &s, PackedFloat32Array &boxes, bool s
             return !s.open[s.vidx(lx, yp, lz)];
         };
         for (int yp = ylo; yp <= yhi; ++yp) {
-            for (int lz = 0; lz < TILE; ++lz) {
-                for (int lx = 0; lx < TILE; ++lx) {
+            for (int lz = rz; lz < rz1; ++lz) {
+                for (int lx = rx; lx < rx1; ++lx) {
                     if (!seed_cell(lx, yp, lz)) {
                         continue;
                     }
                     int w = 1;
-                    while (lx + w < TILE && free_cell(lx + w, yp, lz)) {
+                    while (lx + w < rx1 && free_cell(lx + w, yp, lz)) {
                         ++w;
                     }
                     int d = 1;
-                    for (; lz + d < TILE; ++d) {
+                    for (; lz + d < rz1; ++d) {
                         bool ok = true;
                         for (int k = 0; k < w && ok; ++k) {
                             ok = free_cell(lx + k, yp, lz + d);
@@ -5963,6 +6588,26 @@ static int add_cave_boxes(const TileSample &s, PackedFloat32Array &boxes, bool s
     return cave_boxes;
 }
 
+/// A deep section's colliders, region by region; `regions` gets each
+/// region's first box and, last, the end.
+static int add_section_boxes(const TileSample &s, PackedFloat32Array &boxes, PackedInt32Array &regions) {
+    std::vector<uint8_t> col_open;
+    const bool any = cave_open_columns(s, true, col_open);
+    const int R = coll_region();
+    int n = 0;
+    std::vector<uint8_t> want;
+    for (int rz = 0; rz < TILE; rz += R) {
+        for (int rx = 0; rx < TILE; rx += R) {
+            regions.push_back((int32_t)(boxes.size() / 6));
+            if (any) {
+                n += add_cave_boxes_rect(s, boxes, true, nullptr, col_open, want, rx, rz, R, R);
+            }
+        }
+    }
+    regions.push_back((int32_t)(boxes.size() / 6));
+    return n;
+}
+
 // --- the deep tier (Docs/MineWorld.md 16) ------------------------------------------
 
 void BrickTerrain::set_deep_tier(bool on) { g_deep_tier = on; }
@@ -5999,12 +6644,17 @@ static bool sample_section(int tx, int sy, int tz, TileSample &out) {
     }
     // The kept cells (see GenTile): the section's plates are the
     // generator's alone, so a kept one is always the whole of it.
-    const uint32_t field = (uint32_t)(tile_version(tx, tz) >> 32);
-    const uint64_t gkey = (uint64_t)tile_key(tx, tz) * 0x9E3779B97F4A7C15ULL ^ (uint64_t)(uint32_t)sy;
-    std::shared_ptr<const GenTile> gen = gen_find(g_gen_sec, gkey, field);
+    const uint64_t ver0 = tile_version(tx, tz);
+    const uint32_t field = (uint32_t)(ver0 >> 32);
+    const uint64_t gkey = sec_key(tx, sy, tz);
+    LiveCells live;
+    const bool have_live = !t_no_live && live_find(g_live_sec, gkey, field, live);
+    std::shared_ptr<const GenTile> gen = have_live ? nullptr : gen_find(g_gen_sec, gkey, field);
     std::vector<BColumn> bcols;
     int top;
-    if (gen) {
+    if (have_live) {
+        top = live.hi;
+    } else if (gen) {
         top = gen->hi;
     } else {
         span_columns(tx, tz, bcols);
@@ -6021,7 +6671,16 @@ static bool sample_section(int tx, int sy, int tz, TileSample &out) {
     out.ysize = hi - lo + 2;
     const bool no_edits = edits_empty();
     const int gx0 = tx * TILE, gz0 = tz * TILE;
-    if (gen) {
+    // A section's plates never depend on edits: kept live cells are all of it.
+    const bool from_live = have_live && live.gy0 == out.y0 && live.gys == out.ysize;
+    if (from_live) {
+        out.vox = *live.vox;
+    } else if (have_live) {
+        span_columns(tx, tz, bcols);
+        gen = nullptr;
+    }
+    if (from_live) {
+    } else if (gen) {
         out.vox = gen->vox;
     } else {
         out.vox.assign((size_t)SPAN * out.ysize * SPAN, (uint8_t)MAT_AIR);
@@ -6052,8 +6711,18 @@ static bool sample_section(int tx, int sy, int tz, TileSample &out) {
         made->vox = out.vox;
         gen_keep(g_gen_sec, gkey, field, std::move(made));
     }
-    if (!no_edits) {
+    if (!no_edits && !from_live) {
         apply_edits(out);
+    }
+    if (!from_live && !t_no_live) {
+        LiveCells made;
+        made.tx = tx;
+        made.tz = tz;
+        made.hi = top;
+        made.gy0 = out.y0;
+        made.gys = out.ysize;
+        made.vox = std::make_shared<std::vector<uint8_t>>(out.vox);
+        live_keep(g_live_sec, gkey, field, ver0, std::move(made));
     }
     // Open air: every side of a section is open to its neighbours,
     // conservatively (only a pocket entirely inside it is sealed).
@@ -6236,6 +6905,9 @@ namespace {
 
 /// Levels 15 (open sky) to 0: a step to a neighbour cell costs one.
 constexpr int SKY_MAX = 15;
+/// A fill from the generator and the edit table only, never the live cells
+/// (light_audit's independent reference, Docs/HandoffEditCells.md step 4).
+thread_local bool t_sky_no_live = false;
 /// Cells past what a pass reads that its fill covers: light at a cell depends
 /// only on cells within SKY_MAX steps, plus one for the eight-cell blend.
 constexpr int SKY_PAD = SKY_MAX + 2;
@@ -6260,6 +6932,14 @@ struct SkyGrid {
     std::vector<int32_t> floors;  ///< per column: sky floor course, INT_MIN unknown
     std::vector<BColumn> cols;
     std::vector<uint8_t> col_done;
+    /// The live cells' columns (Docs/HandoffEditCells.md step 2): opacity and
+    /// sky floors read from them where the column's tile is kept -- the same
+    /// answer as the generator plus the edits, without either.
+    std::vector<LiveColumn> lcols;
+    std::vector<uint8_t> lstate;   ///< 0 not asked, 1 kept, 2 not kept
+    /// ...and in the deep sections: the last section asked a column.
+    std::vector<LiveColumn> scols;
+    std::vector<int32_t> ssy;      ///< its section, INT_MIN none asked
     bool biomes = false;
     bool any_edits = false;
     int64_t cells_filled = 0;
@@ -6277,6 +6957,45 @@ struct SkyGrid {
             col_done.assign((size_t)nx * nz, 0);
         }
         any_edits = !edits_empty();
+        lcols.assign((size_t)nx * nz, LiveColumn());
+        lstate.assign((size_t)nx * nz, 0);
+        scols.assign((size_t)nx * nz, LiveColumn());
+        ssy.assign((size_t)nx * nz, INT_MIN);
+    }
+
+    /// Plate yp of the column from the live cells (the tile's, else its deep
+    /// section's): the material, or -1 when neither holds it.
+    int live_plate(int x, int yp, int z) {
+        if (t_sky_no_live) {
+            return -1;
+        }
+        if (const LiveColumn *lc = live_col(x, z)) {
+            if (lc->has(yp)) {
+                return lc->at(yp);
+            }
+        }
+        if (!in_cols(x, z)) {
+            return -1;
+        }
+        const size_t k = ki(x, z);
+        const int sy = floor_div(yp, DEEP_SECTION_PLATES);
+        if (ssy[k] != sy) {
+            ssy[k] = sy;
+            scols[k] = LiveColumn();
+            live_column_section(x, sy, z, scols[k]);
+        }
+        return scols[k].has(yp) ? scols[k].at(yp) : -1;
+    }
+
+    const LiveColumn *live_col(int x, int z) {
+        if (!in_cols(x, z) || t_sky_no_live) {
+            return nullptr;
+        }
+        const size_t k = ki(x, z);
+        if (lstate[k] == 0) {
+            lstate[k] = live_column(x, z, lcols[k]) ? 1 : 2;
+        }
+        return lstate[k] == 1 ? &lcols[k] : nullptr;
     }
 
     int c1() const { return c0 + nc - 1; }
@@ -6319,6 +7038,27 @@ struct SkyGrid {
                 }
             }
             return true;
+        }
+        {
+            int known = 0;
+            bool all = true;
+            for (int p = 0; p < PLATES_PER_CELL; ++p) {
+                const int v = live_plate(x, yp0 + p, z);
+                if (v < 0) {
+                    break;
+                }
+                ++known;
+                if (v == MAT_AIR || material_is_glass(v)) {
+                    all = false;
+                    break;
+                }
+            }
+            if (!all) {
+                return false;
+            }
+            if (known == PLATES_PER_CELL) {
+                return true;
+            }
         }
         if (biomes) {
             // One generator cell a course (biome_cell is per brick); edits per plate.
@@ -6368,6 +7108,22 @@ struct SkyGrid {
     int floor_raw(int x, int z) {
         int top_c;
         int lx, lz;
+        const LiveColumn *lc = nullptr;
+        if (!(surface && sample_has(x, z, lx, lz))) {
+            lc = live_col(x, z);
+        }
+        if (lc != nullptr && live_reaches_top(*lc, x, z)) {
+            // The live column holds every solid plate of it (its plates reach
+            // past the top of anything there): the highest opaque course in
+            // it, else (open to below its plates) the generator's way.
+            const int hi_c = floor_div(lc->y0 + lc->n, PLATES_PER_CELL) - 1;
+            const int lo_c = floor_div(lc->y0 + PLATES_PER_CELL - 1, PLATES_PER_CELL);
+            for (int c = hi_c; c >= lo_c; --c) {
+                if (opaque(x, c, z)) {
+                    return c + 1;
+                }
+            }
+        }
         if (surface && sample_has(x, z, lx, lz)) {
             top_c = floor_div(s->tp[TileSample::idx(lx, lz)], PLATES_PER_CELL);
         } else if (!surface && biomes) {
@@ -6550,6 +7306,606 @@ struct SkyGrid {
     }
 };
 
+
+// --- kept light (Docs/HandoffEditCells.md step 4) ---------------------------------
+//
+// Sky light by light cell, kept: 32 x 32 columns x 32 courses a chunk (a
+// tile's footprint), each cell 0..15 or LIGHT_OPAQUE; a chunk all one value
+// (all sky above the ground, all rock under it) is kept as that value alone.
+// A fresh chunk is SkyGrid's exact fill over it; a bake reads the chunks its
+// vertices need (making the missing ones), and a writer call updates the kept
+// chunks near what it changed (light removed and re-added, as block games do)
+// and names every tile and section that reads a changed cell.
+constexpr int LC = 32;
+constexpr uint8_t LIGHT_OPAQUE = 255;
+struct LightChunk {
+    std::shared_ptr<const std::vector<uint8_t>> v;   ///< LC^3, x fastest, then z, then course; null: all `fill`
+    uint8_t fill = 0;
+    uint8_t at(int i) const { return v ? (*v)[(size_t)i] : fill; }
+};
+struct LightStore {
+    std::mutex lock;
+    struct Entry {
+        uint32_t field = 0;
+        uint64_t used = 0;
+        LightChunk c;
+    };
+    std::unordered_map<uint64_t, Entry> chunks;
+    uint64_t clock = 0, epoch = 0;
+    int64_t made = 0, hits = 0, refused = 0, updates = 0, quiet = 0, fallbacks = 0, changed = 0;
+    double update_worst_ms = 0.0;
+};
+LightStore g_lstore;
+/// Kept chunks at most (most are one value: a few bytes).
+constexpr size_t LIGHT_MAX = 4096;
+
+inline uint64_t lchunk_key(int cx, int cy, int cz) {
+    return ((uint64_t)(cx & 0x1FFFFF) << 42) | ((uint64_t)(cy & 0x1FFFFF) << 21) | (uint64_t)(cz & 0x1FFFFF);
+}
+inline int lidx(int x, int c, int z) {
+    return (x - floor_div(x, LC) * LC) + LC * ((z - floor_div(z, LC) * LC) + LC * (c - floor_div(c, LC) * LC));
+}
+
+/// A chunk filled afresh from the cells (live where kept): SkyGrid's exact
+/// fill over it, seeds from SKY_MAX round it.
+LightChunk light_chunk_fresh(int cx, int cy, int cz) {
+    SkyGrid g;
+    g.init(cx * LC - SKY_PAD, cz * LC - SKY_PAD, cy * LC - SKY_PAD, LC + 2 * SKY_PAD, LC + 2 * SKY_PAD,
+            LC + 2 * SKY_PAD);
+    const Vector3i lo(cx * LC, cy * LC, cz * LC), hi(lo.x + LC - 1, lo.y + LC - 1, lo.z + LC - 1);
+    g.fill(lo, hi);
+    auto v = std::make_shared<std::vector<uint8_t>>((size_t)LC * LC * LC);
+    std::vector<uint8_t> &out_v = *v;
+    // Column by column: its sky floor once (every cell at or over it is sky,
+    // 15 -- none of them opaque), the cells under it opaque or their level.
+    for (int z = 0; z < LC; ++z) {
+        for (int x = 0; x < LC; ++x) {
+            const int ax = lo.x + x, az = lo.z + z;
+            const int f = g.sky_floor(ax, az);
+            const LiveColumn *lcol = g.live_col(ax, az);
+            for (int c = 0; c < LC; ++c) {
+                const int ac = lo.y + c;
+                const size_t i = (size_t)x + LC * ((size_t)z + LC * (size_t)c);
+                if (ac >= f) {
+                    out_v[i] = (uint8_t)SKY_MAX;
+                    continue;
+                }
+                bool opq;
+                const int yp0 = ac * PLATES_PER_CELL;
+                if (lcol != nullptr && yp0 >= lcol->y0 && yp0 + PLATES_PER_CELL - 1 < lcol->y0 + lcol->n) {
+                    opq = true;
+                    for (int p = 0; p < PLATES_PER_CELL && opq; ++p) {
+                        const uint8_t m = lcol->at(yp0 + p);
+                        opq = m != MAT_AIR && !material_is_glass(m);
+                    }
+                } else {
+                    opq = g.opaque(ax, ac, az);   // the grid's (deep live cells, else generator)
+                }
+                out_v[i] = opq ? LIGHT_OPAQUE : g.level[g.ci(ax, ac, az)];
+            }
+        }
+    }
+    bool uniform = true;
+    const uint8_t first = out_v[0];
+    for (size_t i = 1; i < out_v.size(); ++i) {
+        if (out_v[i] != first) {
+            uniform = false;
+            break;
+        }
+    }
+    LightChunk out;
+    if (uniform) {
+        out.fill = first;
+    } else {
+        out.v = std::move(v);
+    }
+    return out;
+}
+
+/// The kept chunk, or one made now (kept unless an edit's update ran
+/// meanwhile: the store's epoch).
+LightChunk light_chunk(int cx, int cy, int cz) {
+    const uint64_t k = lchunk_key(cx, cy, cz);
+    const uint32_t field = field_serial();
+    uint64_t e0;
+    {
+        std::lock_guard<std::mutex> lk(g_lstore.lock);
+        auto it = g_lstore.chunks.find(k);
+        if (it != g_lstore.chunks.end()) {
+            if (it->second.field == field) {
+                it->second.used = ++g_lstore.clock;
+                ++g_lstore.hits;
+                return it->second.c;
+            }
+            g_lstore.chunks.erase(it);
+        }
+        e0 = g_lstore.epoch;
+    }
+    LightChunk made = light_chunk_fresh(cx, cy, cz);
+    std::lock_guard<std::mutex> lk(g_lstore.lock);
+    if (g_lstore.epoch != e0 || field_serial() != field) {
+        ++g_lstore.refused;
+        return made;
+    }
+    if (g_lstore.chunks.size() >= LIGHT_MAX) {
+        std::vector<uint64_t> used;
+        used.reserve(g_lstore.chunks.size());
+        for (const auto &e : g_lstore.chunks) {
+            used.push_back(e.second.used);
+        }
+        const size_t q = used.size() / 4;
+        std::nth_element(used.begin(), used.begin() + q, used.end());
+        const uint64_t cut = used[q];
+        for (auto it = g_lstore.chunks.begin(); it != g_lstore.chunks.end();) {
+            it = it->second.used <= cut ? g_lstore.chunks.erase(it) : std::next(it);
+        }
+    }
+    ++g_lstore.made;
+    g_lstore.chunks[k] = LightStore::Entry{ field, ++g_lstore.clock, made };
+    return made;
+}
+
+
+/// A cell's opacity now (all its plates solid, none glass): the live cells,
+/// else the generator and the edits.
+bool cell_opaque_now(int x, int c, int z) {
+    for (int p = 0; p < PLATES_PER_CELL; ++p) {
+        const int m = g_field.solid_at(x, c * PLATES_PER_CELL + p, z);
+        if (m == MAT_AIR || material_is_glass(m)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// A column's sky floor now: one over its highest opaque course.
+int floor_now(int x, int z) {
+    LiveColumn lc;
+    if (live_column(x, z, lc) && live_reaches_top(lc, x, z)) {
+        const int hi_c = floor_div(lc.y0 + lc.n, PLATES_PER_CELL) - 1;
+        const int lo_c = floor_div(lc.y0 + PLATES_PER_CELL - 1, PLATES_PER_CELL);
+        for (int c = hi_c; c >= lo_c; --c) {
+            bool all = true;
+            for (int p = 0; p < PLATES_PER_CELL && all; ++p) {
+                const uint8_t m = lc.at(c * PLATES_PER_CELL + p);
+                all = m != MAT_AIR && !material_is_glass(m);
+            }
+            if (all) {
+                return c + 1;
+            }
+        }
+    }
+    int c = floor_div(BrickTerrain::surface_plate(x, z), PLATES_PER_CELL);
+    const int stop = floor_div(biome_bedrock_plate(), PLATES_PER_CELL) - 1;
+    while (c > stop && !cell_opaque_now(x, c, z)) {
+        --c;
+    }
+    return c + 1;
+}
+
+/// One writer call's cells, noted before they change.
+struct LightNote {
+    std::unordered_map<int64_t, int> old_floor;   ///< column (pack_cell(x, 0, z)) -> its floor before
+    std::unordered_set<int64_t> courses;          ///< pack_cell(x, course, z)
+    std::unordered_map<int64_t, bool> old_opaque; ///< each course's opacity before
+};
+thread_local LightNote t_ln;
+/// What the last update named: tiles, and the plates whose light changed.
+thread_local std::set<std::pair<int, int>> t_light_tiles;
+thread_local Vector3i t_light_lo, t_light_hi;
+thread_local bool t_light_box = false;
+
+void light_name_cell(int x, int c, int z) {
+    // A tile's bake reads the 8 cells round a point half a cell out of each
+    // vertex: a cell past its edge (two at the far side), three for behind
+    // faces (their point walks into the sample's margin). Overlay bricks'
+    // faces are read only where the tile drew them.
+    constexpr int READ = 3;
+    for (int tz = floor_div(z - READ, TILE); tz <= floor_div(z + READ, TILE); ++tz) {
+        for (int tx = floor_div(x - READ, TILE); tx <= floor_div(x + READ, TILE); ++tx) {
+            t_light_tiles.insert({ tx, tz });
+        }
+    }
+    const Vector3i lo(x, c * PLATES_PER_CELL, z), hi(x, c * PLATES_PER_CELL + PLATES_PER_CELL - 1, z);
+    if (!t_light_box) {
+        t_light_lo = lo;
+        t_light_hi = hi;
+        t_light_box = true;
+    } else {
+        t_light_lo = Vector3i(std::min(t_light_lo.x, lo.x), std::min(t_light_lo.y, lo.y), std::min(t_light_lo.z, lo.z));
+        t_light_hi = Vector3i(std::max(t_light_hi.x, hi.x), std::max(t_light_hi.y, hi.y), std::max(t_light_hi.z, hi.z));
+    }
+}
+
+/// The kept chunks an update reads and changes: copies made on first write,
+/// put in the store when it ends (the store's lock held all the while).
+struct LightWork {
+    std::unordered_map<uint64_t, std::shared_ptr<std::vector<uint8_t>>> w;
+    bool missing = false;
+    int64_t changed = 0;
+    int last_cx = INT_MIN, last_cy = INT_MIN, last_cz = INT_MIN;
+    const LightChunk *last_base = nullptr;
+    std::vector<uint8_t> *last_w = nullptr;
+    bool seek(int x, int c, int z) {
+        const int cx = x >> 5, cy = c >> 5, cz = z >> 5;
+        if (cx == last_cx && cy == last_cy && cz == last_cz) {
+            return last_base != nullptr || last_w != nullptr;
+        }
+        last_cx = cx;
+        last_cy = cy;
+        last_cz = cz;
+        last_base = nullptr;
+        last_w = nullptr;
+        const uint64_t k = lchunk_key(cx, cy, cz);
+        auto wi = w.find(k);
+        if (wi != w.end()) {
+            last_w = wi->second.get();
+            return true;
+        }
+        auto it = g_lstore.chunks.find(k);
+        if (it == g_lstore.chunks.end() || it->second.field != field_serial()) {
+            return false;
+        }
+        last_base = &it->second.c;
+        return true;
+    }
+    int get(int x, int c, int z) {
+        if (!seek(x, c, z)) {
+            missing = true;
+            return -1;
+        }
+        const int i = (x & 31) + LC * ((z & 31) + LC * (c & 31));
+        return last_w != nullptr ? (*last_w)[(size_t)i] : last_base->at(i);
+    }
+    void set(int x, int c, int z, int v) {
+        const int cur = get(x, c, z);
+        if (cur < 0 || cur == v) {
+            return;
+        }
+        if (last_w == nullptr) {
+            const uint64_t k = lchunk_key(x >> 5, c >> 5, z >> 5);
+            auto copy = std::make_shared<std::vector<uint8_t>>((size_t)LC * LC * LC);
+            for (int i = 0; i < LC * LC * LC; ++i) {
+                (*copy)[(size_t)i] = last_base->at(i);
+            }
+            last_w = copy.get();
+            w[k] = std::move(copy);
+            last_base = nullptr;
+        }
+        (*last_w)[(size_t)((x & 31) + LC * ((z & 31) + LC * (c & 31)))] = (uint8_t)v;
+        ++changed;
+        light_name_cell(x, c, z);
+    }
+};
+
+/// The kept light after one writer call (main thread, its cells published):
+/// every cell whose state changed (opacity; sky, between a column's old and
+/// new floor) set, light removed where it darkened and added back from what
+/// still lights it, then spread -- the fill's rule, so the result equals a
+/// fresh fill. A kept chunk it needs missing (an edit far from the eye):
+/// the chunks round the edit dropped and every tile within reach named.
+void light_update() {
+    if (t_ln.courses.empty()) {
+        return;
+    }
+    const uint64_t u0 = Time::get_singleton()->get_ticks_usec();
+    LightNote note;
+    std::swap(note, t_ln);
+    // Edited columns: their courses' range, old and new floors.
+    struct Col { int x, z, lo, hi, fo, fn; };
+    std::unordered_map<int64_t, Col> cols;
+    for (int64_t ck : note.courses) {
+        const int x = (int)((ck >> 42) & 0x1FFFFF), c = (int)((ck >> 21) & 0x1FFFFF), z = (int)(ck & 0x1FFFFF);
+        const int sx = x >= (1 << 20) ? x - (1 << 21) : x, sc = c >= (1 << 20) ? c - (1 << 21) : c;
+        const int sz = z >= (1 << 20) ? z - (1 << 21) : z;
+        const int64_t col = pack_cell(sx, 0, sz);
+        auto it = cols.find(col);
+        if (it == cols.end()) {
+            const auto of = note.old_floor.find(col);
+            cols[col] = Col{ sx, sz, sc, sc, of != note.old_floor.end() ? of->second : INT_MIN, 0 };
+        } else {
+            it->second.lo = std::min(it->second.lo, sc);
+            it->second.hi = std::max(it->second.hi, sc);
+        }
+    }
+    for (auto &kv : cols) {
+        kv.second.fn = floor_now(kv.second.x, kv.second.z);
+    }
+    auto is_edited = [&](int x, int c, int z) { return note.courses.count(pack_cell(x, c, z)) > 0; };
+
+    std::lock_guard<std::mutex> lk(g_lstore.lock);
+    ++g_lstore.epoch;
+    ++g_lstore.updates;
+    LightWork W;
+    std::vector<std::array<int, 4>> rem;
+    std::vector<std::array<int, 3>> add, relight;
+    bool ok = true;
+    // 1. Every cell whose state changed: from the top edited course of each
+    // column down past both floors.
+    for (auto &kv : cols) {
+        const Col &cl = kv.second;
+        const int lowest = std::min(std::min(cl.lo, cl.fn), cl.fo == INT_MIN ? cl.lo : cl.fo);
+        // The column's live cells once (a lock a column, not a plate).
+        LiveColumn lcol;
+        const bool have_lcol = live_column(cl.x, cl.z, lcol);
+        auto opaque_now = [&](int c) -> bool {
+            const int yp0 = c * PLATES_PER_CELL;
+            if (have_lcol && lcol.has(yp0) && lcol.has(yp0 + PLATES_PER_CELL - 1)) {
+                for (int p = 0; p < PLATES_PER_CELL; ++p) {
+                    const uint8_t m = lcol.at(yp0 + p);
+                    if (m == MAT_AIR || material_is_glass(m)) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            return cell_opaque_now(cl.x, c, cl.z);
+        };
+        for (int c = std::max(cl.hi, std::max(cl.fn, cl.fo)); c >= lowest - 1 && ok; --c) {
+            const int ov = W.get(cl.x, c, cl.z);
+            if (ov < 0) {
+                ok = false;
+                break;
+            }
+            const bool oopq = ov == LIGHT_OPAQUE, osky = ov == SKY_MAX;
+            const bool nopq = is_edited(cl.x, c, cl.z) ? opaque_now(c) : oopq;
+            const bool nsky = !nopq && c >= cl.fn;
+            if (nopq == oopq && nsky == osky) {
+                continue;
+            }
+            if (nopq) {
+                W.set(cl.x, c, cl.z, LIGHT_OPAQUE);
+                if (ov > 0 && ov <= SKY_MAX) {
+                    rem.push_back({ cl.x, c, cl.z, ov });
+                }
+            } else if (nsky) {
+                W.set(cl.x, c, cl.z, SKY_MAX);
+                add.push_back({ cl.x, c, cl.z });
+            } else {
+                W.set(cl.x, c, cl.z, 0);
+                if (ov > 0 && ov <= SKY_MAX) {
+                    rem.push_back({ cl.x, c, cl.z, ov });
+                }
+                relight.push_back({ cl.x, c, cl.z });
+            }
+        }
+        if (!ok) {
+            break;
+        }
+    }
+    static const int NX[6] = { -1, 1, 0, 0, 0, 0 };
+    static const int NY[6] = { 0, 0, -1, 1, 0, 0 };
+    static const int NZ[6] = { 0, 0, 0, 0, -1, 1 };
+    // 2. Light that came through what darkened goes; what lit it from
+    // elsewhere is where it comes back from.
+    for (size_t i = 0; i < rem.size() && ok; ++i) {
+        const auto r = rem[i];
+        for (int k = 0; k < 6; ++k) {
+            const int x = r[0] + NX[k], c = r[1] + NY[k], z = r[2] + NZ[k];
+            const int nv = W.get(x, c, z);
+            if (nv < 0) {
+                ok = false;
+                break;
+            }
+            if (nv == LIGHT_OPAQUE) {
+                continue;
+            }
+            if (nv == SKY_MAX) {
+                add.push_back({ x, c, z });
+                continue;
+            }
+            if (nv != 0 && nv < r[3]) {
+                W.set(x, c, z, 0);
+                rem.push_back({ x, c, z, nv });
+            } else if (nv >= r[3]) {
+                add.push_back({ x, c, z });
+            }
+        }
+    }
+    // 3. Cells opened in the dark take their brightest neighbour less one.
+    for (size_t i = 0; i < relight.size() && ok; ++i) {
+        const auto r = relight[i];
+        int best = 0;
+        for (int k = 0; k < 6; ++k) {
+            const int nv = W.get(r[0] + NX[k], r[1] + NY[k], r[2] + NZ[k]);
+            if (nv < 0) {
+                ok = false;
+                break;
+            }
+            if (nv != LIGHT_OPAQUE) {
+                best = std::max(best, nv - 1);
+            }
+        }
+        if (ok && best > 0) {
+            W.set(r[0], r[1], r[2], best);
+            add.push_back({ r[0], r[1], r[2] });
+        }
+    }
+    // 4. Spread, brightest first (the fill's buckets).
+    if (ok) {
+        std::vector<std::array<int, 3>> bucket[SKY_MAX + 1];
+        for (const auto &a : add) {
+            const int v = W.get(a[0], a[1], a[2]);
+            if (v >= 2 && v <= SKY_MAX) {
+                bucket[v].push_back(a);
+            }
+        }
+        for (int L = SKY_MAX; L >= 2 && ok; --L) {
+            for (size_t i = 0; i < bucket[L].size() && ok; ++i) {
+                const auto a = bucket[L][i];
+                if (W.get(a[0], a[1], a[2]) != L) {
+                    continue;
+                }
+                for (int k = 0; k < 6; ++k) {
+                    const int x = a[0] + NX[k], c = a[1] + NY[k], z = a[2] + NZ[k];
+                    const int nv = W.get(x, c, z);
+                    if (nv < 0) {
+                        ok = false;
+                        break;
+                    }
+                    if (nv == LIGHT_OPAQUE || nv == SKY_MAX || nv >= L - 1) {
+                        continue;
+                    }
+                    W.set(x, c, z, L - 1);
+                    bucket[L - 1].push_back({ x, c, z });
+                }
+            }
+        }
+    }
+    if (ok) {
+        for (auto &kv : W.w) {
+            auto it = g_lstore.chunks.find(kv.first);
+            if (it == g_lstore.chunks.end()) {
+                continue;
+            }
+            const std::vector<uint8_t> &v = *kv.second;
+            bool uniform = true;
+            for (size_t i = 1; i < v.size() && uniform; ++i) {
+                uniform = v[i] == v[0];
+            }
+            LightChunk lc;
+            if (uniform) {
+                lc.fill = v[0];
+            } else {
+                lc.v = kv.second;
+            }
+            it->second.c = lc;
+        }
+        g_lstore.changed += W.changed;
+        if (W.changed == 0) {
+            ++g_lstore.quiet;
+        }
+    } else {
+        // A chunk it needed is not kept (ground never edited, or far from
+        // the eye: lit by each bake's own fill). Every cell whose state
+        // changed is named (its tiles and sections); the whole reach only if
+        // light can spread from the change -- a changed cell, or a neighbour
+        // of one, open air under its column's sky floor (a cave, an
+        // overhang). A shot into open ground spreads nothing.
+        ++g_lstore.fallbacks;
+        std::unordered_map<int64_t, int> floors;
+        auto floor_of = [&](int x, int z) {
+            const int64_t k = pack_cell(x, 0, z);
+            auto it = floors.find(k);
+            if (it != floors.end()) {
+                return it->second;
+            }
+            const auto c = cols.find(k);
+            const int f = c != cols.end() ? c->second.fn : floor_now(x, z);
+            floors[k] = f;
+            return f;
+        };
+        auto dark_open = [&](int x, int c, int z) {
+            return c < floor_of(x, z) && !cell_opaque_now(x, c, z);
+        };
+        bool spread = false;
+        int x0 = INT_MAX, x1 = INT_MIN, z0 = INT_MAX, z1 = INT_MIN, c0 = INT_MAX, c1 = INT_MIN;
+        auto changed_cell = [&](int x, int c, int z, bool was_dark_open, bool now_dark_open) {
+            light_name_cell(x, c, z);
+            x0 = std::min(x0, x); x1 = std::max(x1, x);
+            z0 = std::min(z0, z); z1 = std::max(z1, z);
+            c0 = std::min(c0, c); c1 = std::max(c1, c);
+            if (spread) {
+                return;
+            }
+            if (was_dark_open || now_dark_open) {
+                spread = true;
+                return;
+            }
+            for (int k = 0; k < 6 && !spread; ++k) {
+                spread = dark_open(x + NX[k], c + NY[k], z + NZ[k]);
+            }
+        };
+        for (const auto &kv : cols) {
+            const Col &cl = kv.second;
+            const int fo = cl.fo == INT_MIN ? cl.fn : cl.fo;
+            for (int c = std::min(fo, cl.fn); c < std::max(fo, cl.fn); ++c) {
+                // Sky in one and not the other (opacity unchanged there, or
+                // an edited course, also seen below).
+                const bool opq = cell_opaque_now(cl.x, c, cl.z);
+                changed_cell(cl.x, c, cl.z, !opq && c < fo, !opq && c < cl.fn);
+            }
+        }
+        for (int64_t ck : note.courses) {
+            const int ux = (int)((ck >> 42) & 0x1FFFFF), uc = (int)((ck >> 21) & 0x1FFFFF), uz = (int)(ck & 0x1FFFFF);
+            const int x = ux >= (1 << 20) ? ux - (1 << 21) : ux, c = uc >= (1 << 20) ? uc - (1 << 21) : uc;
+            const int z = uz >= (1 << 20) ? uz - (1 << 21) : uz;
+            const auto oo = note.old_opaque.find(ck);
+            const bool was = oo != note.old_opaque.end() ? oo->second : true;
+            const bool now = cell_opaque_now(x, c, z);
+            if (was == now) {
+                continue;
+            }
+            const Col &cl = cols[pack_cell(x, 0, z)];
+            const int fo = cl.fo == INT_MIN ? cl.fn : cl.fo;
+            changed_cell(x, c, z, !was && c < fo, !now && c < cl.fn);
+        }
+        if (x0 <= x1) {
+            x0 -= SKY_MAX + 1;
+            x1 += SKY_MAX + 1;
+            z0 -= SKY_MAX + 1;
+            z1 += SKY_MAX + 1;
+            c0 -= SKY_MAX + 1;
+            c1 += SKY_MAX + 1;
+            // Kept chunks it can reach are stale now: dropped.
+            for (auto it = g_lstore.chunks.begin(); it != g_lstore.chunks.end();) {
+                auto unpack = [&](int sh) {
+                    int v = (int)((it->first >> sh) & 0x1FFFFF);
+                    return v >= (1 << 20) ? v - (1 << 21) : v;
+                };
+                const int cx = unpack(42), cy = unpack(21), cz = unpack(0);
+                const bool hit = cx * LC <= x1 && cx * LC + LC - 1 >= x0 && cz * LC <= z1 && cz * LC + LC - 1 >= z0
+                        && cy * LC <= c1 && cy * LC + LC - 1 >= c0;
+                it = hit ? g_lstore.chunks.erase(it) : std::next(it);
+            }
+            if (spread) {
+                light_name_cell(x0, c0, z0);
+                light_name_cell(x1, c1, z1);
+                for (int z = z0; z <= z1; z += TILE / 2) {
+                    for (int x = x0; x <= x1; x += TILE / 2) {
+                        light_name_cell(x, c0, z);
+                    }
+                }
+            }
+        }
+    }
+    g_lstore.update_worst_ms = std::max(g_lstore.update_worst_ms, ms_since(u0));
+}
+
+/// A bake's view of the kept light: chunks fetched (or made) as cells are
+/// asked for, value(x, c, z) as the fill would give it.
+struct KeptLight {
+    std::unordered_map<uint64_t, LightChunk> ch;
+    int lcx = INT_MIN, lcy = INT_MIN, lcz = INT_MIN;
+    const LightChunk *last = nullptr;
+    /// The last cell asked (a blend asks a cell opaque?, sky?, level? in turn).
+    int qx = INT_MIN, qc = INT_MIN, qz = INT_MIN;
+    uint8_t qv = 0;
+    static_assert(LC == 32, "shifts below assume 32-cell chunks");
+    uint8_t at(int x, int c, int z) {
+        if (x == qx && c == qc && z == qz) {
+            return qv;
+        }
+        const int cx = x >> 5, cy = c >> 5, cz = z >> 5;   // floor_div by 32
+        if (cx != lcx || cy != lcy || cz != lcz) {
+            const uint64_t k = lchunk_key(cx, cy, cz);
+            auto it = ch.find(k);
+            if (it == ch.end()) {
+                it = ch.emplace(k, light_chunk(cx, cy, cz)).first;
+            }
+            lcx = cx;
+            lcy = cy;
+            lcz = cz;
+            last = &it->second;
+        }
+        qx = x;
+        qc = c;
+        qz = z;
+        qv = last->at((x & 31) + LC * ((z & 31) + LC * (c & 31)));
+        return qv;
+    }
+};
+
 } // namespace
 
 /// Each vertex's sky light into CUSTOM0.a (Docs/MineWorld.md 18): the light
@@ -6577,8 +7933,34 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
     g.s = &s;
     g.surface = surface;
     const int cl = (int)std::floor(ymin / BRICK_M) - 1, ch = (int)std::floor(ymax / BRICK_M) + 1;
-    g.init(gx0 - 1 - SKY_PAD, gz0 - 1 - SKY_PAD, cl - SKY_PAD, TILE + 2 + 2 * SKY_PAD,
-            TILE + 2 + 2 * SKY_PAD, ch - cl + 1 + 2 * SKY_PAD);
+    // The kept light (step 4) when on: read, not filled; the grid only for
+    // block light (lava), made then.
+    // ...round the eye, and only where something was edited: ground that was
+    // never edited is lit as always (streaming pays nothing more); the first
+    // edit near it keeps its light from then on.
+    const bool kept = g_kept_light.load(std::memory_order_relaxed) && light_ring(s.tx, s.tz)
+            && deepest_edit_near(s.tx, s.tz) != INT_MAX;
+    bool grid_made = false;
+    auto make_grid = [&]() {
+        if (!grid_made) {
+            g.init(gx0 - 1 - SKY_PAD, gz0 - 1 - SKY_PAD, cl - SKY_PAD, TILE + 2 + 2 * SKY_PAD,
+                    TILE + 2 + 2 * SKY_PAD, ch - cl + 1 + 2 * SKY_PAD);
+            grid_made = true;
+        }
+    };
+    if (!kept) {
+        make_grid();
+    }
+    KeptLight kl;
+    auto OPQ = [&](int x, int c, int z) -> bool {
+        return kept ? kl.at(x, c, z) == LIGHT_OPAQUE : (g.opaque(x, c, z) && !g.sky(x, c, z));
+    };
+    auto SKY = [&](int x, int c, int z) -> bool {
+        return kept ? kl.at(x, c, z) == SKY_MAX : g.sky(x, c, z);
+    };
+    auto LIT = [&](int x, int c, int z) -> int {
+        return kept ? (int)kl.at(x, c, z) : g.light(x, c, z);
+    };
 
     // A stud is a point facing up at its foot (12 floats of transform, its
     // origin at 3, 7, 11).
@@ -6726,12 +8108,12 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
         }
         for (int k = 0; k < 8; ++k) {
             const int x = ix + (k & 1), c = iy + ((k >> 1) & 1), z = iz + ((k >> 2) & 1);
-            if (g.opaque(x, c, z) && !g.sky(x, c, z)) {
+            if (OPQ(x, c, z)) {
                 continue;
             }
             blo = Vector3i(std::min(blo.x, x), std::min(blo.y, c), std::min(blo.z, z));
             bhi = Vector3i(std::max(bhi.x, x), std::max(bhi.y, c), std::max(bhi.z, z));
-            if (g.sky(x, c, z)) {
+            if (SKY(x, c, z)) {
                 continue;
             }
             dark = true;
@@ -6739,7 +8121,7 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
             hi = Vector3i(std::max(hi.x, x), std::max(hi.y, c), std::max(hi.z, z));
         }
     }
-    if (dark) {
+    if (dark && !kept) {
         g.fill(lo, hi);
     }
     // BLOCK LIGHT: the water's lava cells that could reach the box (any
@@ -6747,6 +8129,7 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
     const uint64_t tb = Time::get_singleton()->get_ticks_usec();
     int seeds = 0;
     if (blo.x <= bhi.x && BrickFluid::lava_total() > 0) {
+        make_grid();
         std::vector<int32_t> lava;
         const Vector3i qlo(std::max(g.x0, blo.x - SKY_MAX), std::max(g.c0, blo.y - SKY_MAX), std::max(g.z0, blo.z - SKY_MAX));
         const Vector3i qhi(std::min(g.x0 + g.nx - 1, bhi.x + SKY_MAX), std::min(g.c1(), bhi.y + SKY_MAX),
@@ -6766,12 +8149,12 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
         float sum = 0.0f, wsum = 0.0f;
         for (int k = 0; k < 8; ++k) {
             const int x = ix + (k & 1), c = iy + ((k >> 1) & 1), z = iz + ((k >> 2) & 1);
-            if (g.opaque(x, c, z) && !g.sky(x, c, z)) {
+            if (OPQ(x, c, z)) {
                 continue;
             }
             const float w = ((k & 1) ? fx : 1.0f - fx) * (((k >> 1) & 1) ? fy : 1.0f - fy)
                     * (((k >> 2) & 1) ? fz : 1.0f - fz);
-            sum += w * (float)g.light(x, c, z);
+            sum += w * (float)LIT(x, c, z);
             wsum += w;
         }
         float lv = 0.0f;
@@ -6781,7 +8164,7 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
             // All eight opaque (a face inside a part-filled course): the
             // nearest cell's own answer.
             const int x = ix + (fx > 0.5f), c = iy + (fy > 0.5f), z = iz + (fz > 0.5f);
-            lv = g.sky(x, c, z) ? (float)SKY_MAX : 0.0f;
+            lv = SKY(x, c, z) ? (float)SKY_MAX : 0.0f;
         }
         cu[(size_t)i * 4 + 3] = (uint8_t)std::lround(std::clamp(lv / (float)SKY_MAX, 0.0f, 1.0f) * 255.0f);
         if (!lit) {
@@ -6793,7 +8176,7 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
         float bs = 0.0f, bw = 0.0f;
         for (int k = 0; k < 8; ++k) {
             const int x = ix + (k & 1), c = iy + ((k >> 1) & 1), z = iz + ((k >> 2) & 1);
-            if (g.opaque(x, c, z) && !g.sky(x, c, z)) {
+            if (OPQ(x, c, z)) {
                 continue;
             }
             const float w = ((k & 1) ? fx : 1.0f - fx) * (((k >> 1) & 1) ? fy : 1.0f - fy)
@@ -6812,12 +8195,12 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
         float sum = 0.0f, wsum = 0.0f, bs = 0.0f;
         for (int c8 = 0; c8 < 8; ++c8) {
             const int x = ix + (c8 & 1), c = iy + ((c8 >> 1) & 1), z = iz + ((c8 >> 2) & 1);
-            if (g.opaque(x, c, z) && !g.sky(x, c, z)) {
+            if (OPQ(x, c, z)) {
                 continue;
             }
             const float w = ((c8 & 1) ? fx : 1.0f - fx) * (((c8 >> 1) & 1) ? fy : 1.0f - fy)
                     * (((c8 >> 2) & 1) ? fz : 1.0f - fz);
-            sum += w * (float)g.light(x, c, z);
+            sum += w * (float)LIT(x, c, z);
             if (lit) {
                 bs += w * (float)g.block_light(x, c, z);
             }
@@ -6835,12 +8218,12 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
         float sum = 0.0f, wsum = 0.0f, bs = 0.0f;
         for (int c8 = 0; c8 < 8; ++c8) {
             const int x = ix + (c8 & 1), c = iy + ((c8 >> 1) & 1), z = iz + ((c8 >> 2) & 1);
-            if (g.opaque(x, c, z) && !g.sky(x, c, z)) {
+            if (OPQ(x, c, z)) {
                 continue;
             }
             const float w = ((c8 & 1) ? fx : 1.0f - fx) * (((c8 >> 1) & 1) ? fy : 1.0f - fy)
                     * (((c8 >> 2) & 1) ? fz : 1.0f - fz);
-            sum += w * (float)g.light(x, c, z);
+            sum += w * (float)LIT(x, c, z);
             if (lit) {
                 bs += w * (float)g.block_light(x, c, z);
             }
@@ -6879,15 +8262,134 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
         }
     }
     out["sky_ms"] = (double)(Time::get_singleton()->get_ticks_usec() - t0) / 1000.0;
-    out["sky_filled"] = g.cells_filled;
+    out["sky_filled"] = grid_made ? g.cells_filled : 0;
     out["sky_dark"] = dark;
+    out["sky_kept"] = kept;
     out["block_ms"] = block_ms;
     out["block_seeds"] = seeds;
-    out["block_filled"] = g.block_filled;
+    out["block_filled"] = grid_made ? g.block_filled : 0;
     // The plates the light grid covers: lava outside them cannot change
     // this mesh's light (mine_world.gd skips relighting the tile then).
-    out["light_lo"] = g.c0 * PLATES_PER_CELL;
-    out["light_hi"] = (g.c1() + 1) * PLATES_PER_CELL - 1;
+    out["light_lo"] = (cl - SKY_PAD) * PLATES_PER_CELL;
+    out["light_hi"] = (ch + SKY_PAD + 1) * PLATES_PER_CELL - 1;
+}
+
+namespace brick {
+static void light_note(int x, int yp, int z) {
+    if (!g_kept_light.load(std::memory_order_relaxed) || !g_sky_light.load(std::memory_order_relaxed)) {
+        return;
+    }
+    const int c = floor_div(yp, PLATES_PER_CELL);
+    const int64_t ck = pack_cell(x, c, z);
+    if (t_ln.courses.insert(ck).second) {
+        t_ln.old_opaque[ck] = cell_opaque_now(x, c, z);
+    }
+    const int64_t col = pack_cell(x, 0, z);
+    if (t_ln.old_floor.find(col) == t_ln.old_floor.end()) {
+        t_ln.old_floor[col] = floor_now(x, z);
+    }
+}
+
+/// The light's part of a writer call, before it says which tiles changed:
+/// its cells published (live cells), the kept light updated, the tiles whose
+/// light changed added to `touched` and the plates to `out` (light_lo/hi).
+static void light_flush_into(std::set<std::pair<int, int>> &touched, Dictionary &out) {
+    live_publish_now();
+    light_update();
+    for (const auto &t : t_light_tiles) {
+        touched.insert(t);
+    }
+    if (t_light_box) {
+        out["light_lo"] = t_light_lo;
+        out["light_hi"] = t_light_hi;
+    }
+    t_light_tiles.clear();
+    t_light_box = false;
+}
+} // namespace brick
+
+namespace brick {
+static void light_update_any() {
+    light_update();
+    t_light_tiles.clear();
+    t_light_box = false;
+}
+} // namespace brick
+
+static void light_store_clear() {
+    std::lock_guard<std::mutex> lk(g_lstore.lock);
+    g_lstore.chunks.clear();
+    ++g_lstore.epoch;
+    t_ln = LightNote();
+}
+
+static void light_stats_into(Dictionary &d, bool reset) {
+    {
+        std::lock_guard<std::mutex> llk(g_lstore.lock);
+        int64_t arrays = 0;
+        for (const auto &e : g_lstore.chunks) {
+            arrays += e.second.c.v ? 1 : 0;
+        }
+        d["light_chunks"] = (int64_t)g_lstore.chunks.size();
+        d["light_arrays"] = arrays;
+        d["light_bytes"] = arrays * (int64_t)(LC * LC * LC);
+        d["light_made"] = g_lstore.made;
+        d["light_hits"] = g_lstore.hits;
+        d["light_refused"] = g_lstore.refused;
+        d["light_updates"] = g_lstore.updates;
+        d["light_quiet"] = g_lstore.quiet;
+        d["light_fallbacks"] = g_lstore.fallbacks;
+        d["light_changed"] = g_lstore.changed;
+        d["light_update_worst_ms"] = g_lstore.update_worst_ms;
+        if (reset) {
+            g_lstore.made = g_lstore.hits = g_lstore.refused = g_lstore.updates = 0;
+            g_lstore.quiet = g_lstore.fallbacks = g_lstore.changed = 0;
+            g_lstore.update_worst_ms = 0.0;
+        }
+    }
+}
+
+Dictionary BrickTerrain::light_audit() {
+    std::vector<std::pair<uint64_t, LightChunk>> kept;
+    {
+        std::lock_guard<std::mutex> lk(g_lstore.lock);
+        for (const auto &e : g_lstore.chunks) {
+            if (e.second.field == field_serial()) {
+                kept.push_back({ e.first, e.second.c });
+            }
+        }
+    }
+    auto unpack = [](uint64_t k, int sh) {
+        int v = (int)((k >> sh) & 0x1FFFFF);
+        return v >= (1 << 20) ? v - (1 << 21) : v;
+    };
+    int64_t cells = 0, differ = 0;
+    Array examples;
+    for (const auto &kc : kept) {
+        const int cx = unpack(kc.first, 42), cy = unpack(kc.first, 21), cz = unpack(kc.first, 0);
+        // Afresh, and from the generator and the edit table alone (not the
+        // live cells the kept light and the bakes read): an independent answer.
+        t_sky_no_live = true;
+        const LightChunk fresh = light_chunk_fresh(cx, cy, cz);
+        t_sky_no_live = false;
+        for (int i = 0; i < LC * LC * LC; ++i) {
+            ++cells;
+            if (fresh.at(i) != kc.second.at(i)) {
+                ++differ;
+                if (examples.size() < 6) {
+                    const int x = i % LC, z = (i / LC) % LC, c = i / (LC * LC);
+                    examples.push_back(Vector4i(cx * LC + x, cy * LC + c, cz * LC + z,
+                            (int)kc.second.at(i) * 256 + (int)fresh.at(i)));
+                }
+            }
+        }
+    }
+    Dictionary d;
+    d["chunks"] = (int64_t)kept.size();
+    d["cells"] = cells;
+    d["differ"] = differ;
+    d["examples"] = examples;
+    return d;
 }
 
 void brick::sky_levels_into(const PackedVector3Array &verts, const PackedVector3Array &norms,
@@ -7063,6 +8565,8 @@ Dictionary BrickTerrain::overlay_pick(const Array &lists, Vector3 eye, Vector3 f
     const float ch = (float)cos_half;
     const Vector3 f = forward.length_squared() > 1e-12f ? forward.normalized() : Vector3(0, 0, -1);
     int64_t seen = 0;
+    int64_t away = 0;
+    const bool facing = g_overlay_facing.load(std::memory_order_relaxed);
     // The arrays stay referenced by `lists` for the call: pointers into them hold.
     for (int64_t li = 0; li < lists.size(); ++li) {
         const Variant &v = lists[li];
@@ -7133,6 +8637,32 @@ Dictionary BrickTerrain::overlay_pick(const Array &lists, Vector3 eye, Vector3 f
                     (int)b[16] });
         }
     }
+    // FACING (the user, 2026-11-28: real bricks only where they are seen): a
+    // brick whose drawn faces (4 bits a face, +x -x +y -y +z -z; merged over
+    // every list it is in) all turn away from the eye is not seen from here
+    // -- a cave wall from behind, a passage past the rock. A brick with no
+    // face counted (a surface piece's side, drawn whole) stays.
+    if (facing) {
+        size_t w = 0;
+        for (size_t i = 0; i < cands.size(); ++i) {
+            const Cand &c = cands[i];
+            bool keep = c.drawn == 0;
+            if (!keep) {
+                const float *b = c.b;
+                const bool vis[6] = { eye.x > b[3], eye.x < b[0], eye.y > b[4], eye.y < b[1],
+                        eye.z > b[5], eye.z < b[2] };
+                for (int fc = 0; fc < 6 && !keep; ++fc) {
+                    keep = vis[fc] && ((c.drawn >> (4 * fc)) & 15) != 0;
+                }
+            }
+            if (keep) {
+                cands[w++] = c;
+            } else {
+                ++away;
+            }
+        }
+        cands.resize(w);
+    }
     const int64_t total = (int64_t)cands.size();
     const int64_t take = std::min<int64_t>(total, std::max(0, max_bricks));
     float far_m = r;
@@ -7162,6 +8692,7 @@ Dictionary BrickTerrain::overlay_pick(const Array &lists, Vector3 eye, Vector3 f
     out["count"] = take;
     out["far_m"] = far_m;
     out["seen"] = seen;
+    out["away"] = away;
     out["inside"] = total;
     return out;
 }
@@ -7265,6 +8796,7 @@ Dictionary BrickTerrain::build_section(int tx, int sy, int tz) {
     TileSample s;
     MeshBuf m;
     PackedFloat32Array boxes;
+    PackedInt32Array box_regions;
     int cave_boxes = 0;
     PackedFloat32Array studs;
     int stud_count = 0;
@@ -7277,7 +8809,7 @@ Dictionary BrickTerrain::build_section(int tx, int sy, int tz) {
             behind_faces(m, s, false, behind);
             out["behind_baked"] = true;
         }
-        cave_boxes = add_cave_boxes(s, boxes, true, nullptr);
+        cave_boxes = add_section_boxes(s, boxes, box_regions);
         sky_light_pass(m, s, false, out, &studs);
         t_behind = nullptr;
         out["glass_mesh"] = split_glass(m);
@@ -7311,6 +8843,8 @@ Dictionary BrickTerrain::build_section(int tx, int sy, int tz) {
     out["brick_count"] = 0;
     out["boxes"] = boxes;
     out["box_count"] = boxes.size() / 6;
+    out["box_regions"] = box_regions;
+    out["box_region_studs"] = coll_region();
     out["cave_box_count"] = cave_boxes;
     out["piece_count"] = 0;
     out["triangle_count"] = m.indices.size() / 3;
@@ -7330,6 +8864,11 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
     const std::shared_ptr<const brick::TilePack> packed = brick::packed_tile(tx, tz, s);
     const std::vector<Piece> &pieces = packed->pieces;
     const std::vector<int32_t> &owner = packed->owner;
+    // Each stage's ms (terrain_edit_bench_probe; Docs/HandoffEditCells.md 0).
+    Dictionary stage_ms;
+    stage_ms["sample"] = t_sample_ms;
+    stage_ms["pack"] = ms_since(t0) - t_sample_ms;
+    uint64_t ts = Time::get_singleton()->get_ticks_usec();
 
     MeshBuf m;
     PackedFloat32Array boxes;
@@ -7649,7 +9188,7 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
             }
         }
     };
-    greedy(0, 0, TILE, TILE, [&](int x0, int z0, int w, int d) {
+    auto top_rect = [&](int x0, int z0, int w, int d) {
         const float t = ctop[(size_t)x0 + TILE * z0];
         const float bottom = t - box_depth(x0, z0, w, d, t);
         bool through_air = false;
@@ -7674,8 +9213,10 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
         greedy(x0, z0, w, d, [&](int ax, int az, int aw, int ad) {
             emit_box(ax, az, aw, ad, t, key[(size_t)ax + TILE * az]);
         });
-    });
+    };
 
+    stage_ms["tops"] = ms_since(ts);
+    ts = Time::get_singleton()->get_ticks_usec();
     // --- cave colliders -----------------------------------------------------
     //
     // The boxes above follow each column's TOP and reach a brick (or the
@@ -7693,7 +9234,28 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
     //
     // Cheap where there are no caves: a column only looks at its cells when
     // it, or a neighbour, has open air under its top.
-    int cave_boxes = add_cave_boxes(s, boxes, false, &cov);
+    // REGION BY REGION (Docs/HandoffEditCells.md step 1): each region's top
+    // boxes, then its cave boxes, merged inside it only; `box_regions` says
+    // where each region's boxes start. One region (the default) is the tile
+    // as it always was.
+    PackedInt32Array box_regions;
+    int cave_boxes = 0;
+    {
+        std::vector<uint8_t> col_open;
+        const bool any_open = cave_open_columns(s, false, col_open);
+        const int R = coll_region();
+        std::vector<uint8_t> want;
+        for (int rz = 0; rz < TILE; rz += R) {
+            for (int rx = 0; rx < TILE; rx += R) {
+                box_regions.push_back((int32_t)(boxes.size() / 6));
+                greedy(rx, rz, R, R, top_rect);
+                if (any_open) {
+                    cave_boxes += add_cave_boxes_rect(s, boxes, false, &cov, col_open, want, rx, rz, R, R);
+                }
+            }
+        }
+        box_regions.push_back((int32_t)(boxes.size() / 6));
+    }
 
     int curve_cells = 0;
     if (g_smooth_terrain) {
@@ -8104,12 +9666,18 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
     // that makes the world volumetric rather than a skin.
     PackedFloat32Array cave_studs;
     int cave_stud_count = 0;
+    stage_ms["caves_pieces"] = ms_since(ts);
+    ts = Time::get_singleton()->get_ticks_usec();
     mask_faces(m, s, owner, pieces, g_field.seed, cave_studs, cave_stud_count);
+    stage_ms["faces"] = ms_since(ts);
+    ts = Time::get_singleton()->get_ticks_usec();
     std::vector<uint8_t> behind;
     const bool behind_baked = behind_tile(tx, tz) && t_bricks != nullptr;
     if (behind_baked) {
         behind_faces(m, s, !pieces.empty(), behind);
     }
+    stage_ms["behind"] = ms_since(ts);
+    ts = Time::get_singleton()->get_ticks_usec();
     struct BehindReset { ~BehindReset() { t_behind = nullptr; } } behind_reset;
 
     // --- scatter (section 8), then studs (section 7.2 tier 0) -------------
@@ -8389,8 +9957,12 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
 
     studs.append_array(cave_studs);
     stud_count += cave_stud_count;
+    stage_ms["studs_scatter"] = ms_since(ts);
+    ts = Time::get_singleton()->get_ticks_usec();
     Dictionary sky;
     sky_light_pass(m, s, true, sky, &studs);
+    stage_ms["light"] = ms_since(ts);
+    ts = Time::get_singleton()->get_ticks_usec();
     t_behind = nullptr;
     const Array glass_mesh = split_glass(m);
     const Array behind_mesh = split_behind(m);
@@ -8429,6 +10001,8 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
     out["brick_count"] = brick_count;
     out["boxes"] = boxes;
     out["box_count"] = boxes.size() / 6;
+    out["box_regions"] = box_regions;
+    out["box_region_studs"] = coll_region();
     out["cave_box_count"] = cave_boxes;
     out["piece_count"] = (int)pieces.size();
     out["triangle_count"] = m.indices.size() / 3;
@@ -8447,6 +10021,8 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
     out["owned_cells"] = owned_cells;
     out["stud_count"] = stud_count;
     out["scatter_count"] = scatter_count;
+    stage_ms["arrays_overlay"] = ms_since(ts);
+    out["stage_ms"] = stage_ms;
     out["build_ms"] = (double)(Time::get_singleton()->get_ticks_usec() - t0) / 1000.0;
     return out;
 }
@@ -8991,6 +10567,10 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::surface_raw);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_overlay_chance", "chance"),
         &BrickTerrain::set_overlay_chance);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_overlay_facing", "on"),
+        &BrickTerrain::set_overlay_facing);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_overlay_facing"),
+        &BrickTerrain::get_overlay_facing);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_overlay_chance"),
         &BrickTerrain::get_overlay_chance);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_flat_mode"),
@@ -9081,6 +10661,18 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_edits", "bytes"), &BrickTerrain::set_edits);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_behind_faces", "on"), &BrickTerrain::set_behind_faces);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_behind_faces"), &BrickTerrain::get_behind_faces);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_collider_region", "studs"), &BrickTerrain::set_collider_region);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_collider_region"), &BrickTerrain::get_collider_region);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("add_boxes", "body", "boxes", "from", "to"), &BrickTerrain::add_boxes);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("free_box_shapes"), &BrickTerrain::free_box_shapes);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_live_cells", "on"), &BrickTerrain::set_live_cells);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_live_cells"), &BrickTerrain::get_live_cells);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("live_audit", "tx", "tz", "sy"), &BrickTerrain::live_audit);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_kept_light", "on"), &BrickTerrain::set_kept_light);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_kept_light"), &BrickTerrain::get_kept_light);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_light_centre", "tile"), &BrickTerrain::set_light_centre);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("light_audit"), &BrickTerrain::light_audit);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("find_brick_cell", "cell"), &BrickTerrain::find_brick_cell);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_behind_centre", "tile_plate"), &BrickTerrain::set_behind_centre);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("behind_wanted", "tx", "sy", "tz"), &BrickTerrain::behind_wanted);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("fill_box", "lo", "hi", "material", "only_air"),
@@ -9117,6 +10709,7 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_integer_constant("BrickTerrain", "Material", "MAT_ROAD", MAT_ROAD);
     ClassDB::bind_integer_constant("BrickTerrain", "Material", "MAT_FARMLAND", MAT_FARMLAND);
     ClassDB::bind_integer_constant("BrickTerrain", "Material", "MAT_WET_FARMLAND", MAT_WET_FARMLAND);
+    ClassDB::bind_integer_constant("BrickTerrain", "Material", "MAT_WIRE_BRICK", MAT_WIRE_BRICK);
     ClassDB::bind_integer_constant("BrickTerrain", "PieceKind", "PIECE_BRICK", PIECE_BRICK);
     ClassDB::bind_integer_constant("BrickTerrain", "PieceKind", "PIECE_TILE", PIECE_TILE);
     ClassDB::bind_integer_constant("BrickTerrain", "PieceKind", "PIECE_RAMP", PIECE_RAMP);

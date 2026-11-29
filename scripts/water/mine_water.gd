@@ -299,6 +299,7 @@ func _clock() -> float:
 ## The last frame's _process, microseconds (the mine world's --gate=stop and
 ## its F3 slow-frame line).
 var last_us := 0
+var last_parts := ""
 
 
 func _process(delta: float) -> void:
@@ -316,20 +317,31 @@ func _process_body(delta: float) -> void:
 	if host == null:
 		return
 	var eye: Vector3 = host._eye()
+	var u0 := Time.get_ticks_usec()
 	BrickFluid.set_centre(eye, sim_radius_m)
 	if not manual and BrickFluid.update(delta):
 		apply(BrickFluid.take())
+	var u1 := Time.get_ticks_usec()
 	_lod_in -= delta
 	if _lod_in <= 0.0:
 		_lod_in = LOD_EVERY
 		_check_lod(eye)
 		_prime_near(eye)
+	var u2 := Time.get_ticks_usec()
 	if sea != null:
 		sea.follow(eye, delta)
+	var u3 := Time.get_ticks_usec()
+	if sea != null:
 		_follow_field(delta)
+	var u4 := Time.get_ticks_usec()
 	_swap_some()
+	var u5 := Time.get_ticks_usec()
 	_copy_sea_waves(delta)
 	_underwater(eye)
+	var u6 := Time.get_ticks_usec()
+	# The last frame's parts, ms (a gate's slow-frame note; CPU clocks only).
+	last_parts = "fluid %.1f lod %.1f sea %.1f field %.1f swap %.1f waves %.1f" % [(u1 - u0) / 1000.0,
+			(u2 - u1) / 1000.0, (u3 - u2) / 1000.0, (u4 - u3) / 1000.0, (u5 - u4) / 1000.0, (u6 - u5) / 1000.0]
 	if dive != null:
 		var rig = host.get("_rig")
 		dive.frame(delta, eye, _under_mode == 1, rig.env if rig != null else null, _dry_ambient)

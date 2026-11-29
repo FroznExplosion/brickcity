@@ -132,6 +132,10 @@ var _shadow_centre := Vector2i(1 << 30, 0)
 var _finish_pending := true
 ## Tiles within this ring SHOW their detailed version (bevelled studs).
 @export var near_show_radius := 1
+## Tiles (Chebyshev, from the camera's) that get grass and pebbles
+## (TerrainTile.set_scatter); -1: every tile, -2: none. Past it a tile's scatter would
+## be past its own visibility range anyway.
+var scatter_radius := -1
 var _near_centre := Vector2i(1 << 30, 0)
 ## The centre pinned tiles were last shown or hidden for.
 var _shown_centre := Vector2i(1 << 30, 0)
@@ -263,6 +267,7 @@ func follow(camera_xz: Vector2) -> void:
 		for c in _tiles:
 			(_tiles[c] as TerrainTile).set_near(absi(c.x - cx) <= near_show_radius
 					and absi(c.y - cz) <= near_show_radius)
+			(_tiles[c] as TerrainTile).set_scatter(_scatter_at(c))
 	if _shadow_centre != _centre:
 		_shadow_centre = _centre
 		for c in _tiles:
@@ -296,6 +301,11 @@ func settle(camera_xz: Vector2, rounds := 4000) -> void:
 ## tile stays on screen, a new one bakes behind it, and it is swapped in
 ## when ready. A bake already in flight over the rectangle read the field
 ## BEFORE the edit, so its result is thrown away and it bakes again.
+## Bumped whenever a tile joins or leaves the resident set (the far tier's
+## cover skips its walk while it is unchanged).
+var tiles_version := 0
+
+
 func refresh(rect: Rect2i) -> void:
 	var batch := {"tiles": {}, "since": 0}
 	for c in _tiles:
@@ -385,9 +395,30 @@ func _held(c: Vector2i, who = null) -> bool:
 	if h == null:
 		return false
 	for o in h:
-		if o != who:
+		if not _owns(o, who):
 			return true
 	return false
+
+
+## `who`: one owner, or a Dictionary of owners (several falling things let go
+## together, GroundCollapse._release: each held tiles the others needed, and
+## all of them waited out WAIT_MAX_MS, the hole with them).
+static func _owns(o, who) -> bool:
+	return who.has(o) if who is Dictionary else o == who
+
+
+## The newest generation `who`'s holds on it wait for (-1: none of its own).
+static func _own_need(h, who) -> int:
+	if h == null or who == null:
+		return -1
+	var need := -1
+	if who is Dictionary:
+		for o in h:
+			if who.has(o):
+				need = maxi(need, int(h[o]))
+	elif (h as Dictionary).has(who):
+		need = int(h[who])
+	return need
 
 
 ## Ready to swap: not held by others, and its waiting refresh built and
@@ -402,8 +433,8 @@ func _tile_ready(c: Vector2i, who = null) -> bool:
 		return true
 	if _held(c, who):
 		return false
-	if who != null and _holds.has(c) and (_holds[c] as Dictionary).has(who):
-		var need := int(_holds[c][who])
+	var need := _own_need(_holds.get(c), who)
+	if need >= 0:
 		if int(drawn_gen.get(c, -1)) >= need:
 			return true
 		return _swaps.has(c) and int(_swaps[c].step) == SWAP_READY and int(_swaps[c].get("gen", -1)) >= need
@@ -471,11 +502,14 @@ func _swap_now(c: Vector2i) -> void:
 		return
 	tile.set_near(absi(c.x - _centre.x) <= near_show_radius
 			and absi(c.y - _centre.y) <= near_show_radius)
+	tile.set_scatter(_scatter_at(c))
 	old.recycle()
+	tile.take_adopted(old)
 	tile.add_instances()
 	tile.visible = old.visible
 	old.queue_free()
 	_tiles[c] = tile
+	tiles_version += 1
 	drawn_gen[c] = int(job.get("gen", 0))
 	_built += 1
 	if log_latency and _stamps.has(c):
@@ -502,6 +536,7 @@ func invalidate(rect: Rect2i) -> void:
 	for c in gone:
 		var tile: TerrainTile = _tiles[c]
 		_tiles.erase(c)
+		tiles_version += 1
 		_drop_swap(c)
 		_dirty.erase(c)
 		_batch_of.erase(c)
@@ -554,6 +589,13 @@ func worst_phase_ms() -> float:
 
 func tile_count() -> int:
 	return _tiles.size()
+
+
+func _scatter_at(c: Vector2i) -> bool:
+	if scatter_radius < -1:
+		return false          # none at all (the plain terrain)
+	return scatter_radius < 0 or (absi(c.x - _centre.x) <= scatter_radius
+			and absi(c.y - _centre.y) <= scatter_radius)
 
 
 ## Tiles near the camera drawn but not whole (TerrainTile.is_whole): what
@@ -773,11 +815,15 @@ func _land_slots(slots: Array[int], t0: int) -> bool:
 		tile.phases = true          # surface now, the rest on later frames
 		add_child(tile)
 		tile.build(c.x, c.y, _material, data)
+		tile.set_scatter(_scatter_at(c))
 		var near := absi(c.x - _centre.x) <= near_show_radius and absi(c.y - _centre.y) <= near_show_radius
 		if old != null:
 			# A REFRESH (an edit): made hidden and finished over the next
 			# frames, the old tile drawn and collided with till the swap.
 			tile.visible = false
+			# Its collider regions whose boxes did not change keep the old
+			# tile's bodies, taken at the swap (Docs/HandoffEditCells.md 1).
+			tile.adopt_from(old)
 			if _swaps.has(c):
 				# Edited again before the last one swapped: that one is stale.
 				var stale: TerrainTile = _swaps[c].tile
@@ -798,6 +844,7 @@ func _land_slots(slots: Array[int], t0: int) -> bool:
 		if pinned.has_area():
 			tile.visible = _shown(c, _keep_rect(_centre.x, _centre.y))
 		_tiles[c] = tile
+		tiles_version += 1
 		drawn_gen[c] = gen
 		_built += 1
 		_finish_pending = true
@@ -939,6 +986,7 @@ func _drop(cx: int, cz: int) -> void:
 	for c in gone:
 		var tile: TerrainTile = _tiles[c]
 		_tiles.erase(c)
+		tiles_version += 1
 		_drop_swap(c)
 		_dirty.erase(c)
 		_batch_of.erase(c)
