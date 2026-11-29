@@ -51,6 +51,7 @@ var blocker_hits := 0.0
 var core_hits := 0.0
 var spawned := 0
 var rounds_cleared := 0
+var guns_dropped := 0
 
 var _gate := false
 var _building := false
@@ -360,12 +361,44 @@ func _wire_blocker(b: TDBlocker) -> void:
 
 func _wire_turret(t: TDTurret) -> void:
 	_wire_blocker(t)
+	t.destroyed.connect(_drop_gun.bind(t))
 	t.damage_sink = _turret_damage.bind(t)
 	t.fired.connect(func(target: Node3D, _amount: float) -> void:
 		turret_shots += 1
 		if t.head != null and is_instance_valid(target):
 			_tracer(t.head.global_position + Vector3.UP * float(t.get_meta(&"muzzle", 0.3)),
 					target.global_position, t.has_meta(&"splash")))
+
+
+## A fallen turret's gun comes off whole and tumbles: a loose rigid piece, gone
+## with the rest of the rubble.
+func _drop_gun(t: TDTurret) -> void:
+	var head := t.head
+	if head == null or not is_instance_valid(head):
+		return
+	var at := head.global_transform
+	var piece := RigidBody3D.new()
+	piece.name = "FallenGun"
+	piece.collision_layer = Layers.DEBRIS
+	piece.collision_mask = Layers.WORLD | Layers.STRUCTURE | Layers.DEBRIS
+	piece.mass = 4.0
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.7, 0.45, 0.9)
+	shape.shape = box
+	shape.position.y = 0.22
+	piece.add_child(shape)
+	t.head = null
+	head.get_parent().remove_child(head)
+	piece.add_child(head)
+	head.transform = Transform3D.IDENTITY
+	add_child(piece)
+	piece.global_transform = at
+	var push := Vector3(_rng.randf_range(-1.0, 1.0), 0.0, _rng.randf_range(-1.0, 1.0)).normalized()
+	piece.linear_velocity = push * 1.5 + Vector3.UP * 1.0
+	piece.angular_velocity = Vector3(_rng.randf_range(-3, 3), _rng.randf_range(-2, 2), _rng.randf_range(-3, 3))
+	guns_dropped += 1
+	get_tree().create_timer(DefenseBricks.RUBBLE_SECONDS).timeout.connect(piece.queue_free)
 
 
 ## A level makes a tower better at its own job: harder hitting, farther seeing,
@@ -668,6 +701,25 @@ func _update_hud() -> void:
 ## wall and hit it. Then two blasters go up behind the wall: they shoot, they
 ## kill, kills pay, and the round ends (cleared, or the wall broke and the core
 ## was hit). Last, the player's own gun: a zombie shot by it dies.
+## `-- --gate --shot`: a picture into user://dev/defense_<name>.png (a window
+## only; headless draws nothing). A screenshot is a read-back, which a test may do.
+func _shot(name: String) -> void:
+	if not "--shot" in OS.get_cmdline_user_args() or DisplayServer.get_name() == "headless":
+		return
+	await RenderingServer.frame_post_draw
+	var path := UserPaths.DEV + "defense_%s.png" % name
+	get_viewport().get_texture().get_image().save_png(path)
+	print("[defense] shot ", ProjectSettings.globalize_path(path))
+
+
+## Stand the player `back` metres behind `at` along `dir`, looking at it.
+func _stand_watching(at: Vector3, dir: Vector3, back: float, up := 1.5) -> void:
+	pawn.place(at - dir * back + Vector3.UP * 0.05)
+	for i in 3:
+		await get_tree().physics_frame
+	FpsRig.face(cam, pawn, (at + Vector3.UP * 0.6 - (cam.global_position + Vector3.UP * (up - 1.5))).normalized())
+
+
 func _run_gate() -> void:
 	var tally := [0, 0]
 	var check := func(what: String, cond: bool) -> void:
@@ -685,7 +737,8 @@ func _run_gate() -> void:
 	builder.set_balance(TDBuilder.MAIN, 1000.0)
 	builder.select(0)
 	builder.place(wall_at)
-	builder.aim_pending(side)
+	# Facing down the lane, at what comes: the wall stands across it.
+	builder.aim_pending(-ahead)
 	var wall := builder.confirm()
 	check.call("a wall is built on the north lane", wall != null)
 	for id in DefenseBuilds.IDS:
@@ -702,6 +755,10 @@ func _run_gate() -> void:
 	var across := PhysicsRayQueryParameters3D.create(wall_at + side * -0.0 - ahead * 2.0 + Vector3.UP * 0.6,
 			wall_at + ahead * 2.0 + Vector3.UP * 0.6, Layers.STRUCTURE)
 	check.call("the wall's bricks are solid", not get_world_3d().direct_space_state.intersect_ray(across).is_empty())
+	await _stand_watching(core.global_position, Vector3(0, 0, -1), -9.0)
+	await _shot("core")
+	await _stand_watching(wall_at, ahead, -7.0)
+	await _shot("wall")
 	director.start()
 	director.begin()
 	var cleared := [false]
@@ -711,6 +768,7 @@ func _run_gate() -> void:
 		await get_tree().physics_frame
 		frames += 1
 	check.call("zombies came out of the gate (%d)" % spawned, spawned > 0)
+	await _shot("zombies_at_wall")
 	check.call("they walked the lane, stopped at the wall and hit it (%.0f, %.0f s)"
 			% [blocker_hits, frames / 60.0], blocker_hits > 0.0)
 	# Blasters behind the wall, either side of the lane.
@@ -718,6 +776,9 @@ func _run_gate() -> void:
 	var t1 := builder.place(wall_at + side * 3.0 + ahead * 2.5)
 	var t2 := builder.place(wall_at - side * 3.0 + ahead * 2.5)
 	check.call("two blasters are built behind it", t1 != null and t2 != null)
+	for i in 30:
+		await get_tree().physics_frame
+	await _shot("blasters")
 	frames = 0
 	while frames < 60 * 120 and not cleared[0] and not _over:
 		await get_tree().physics_frame
@@ -733,8 +794,13 @@ func _run_gate() -> void:
 		var before_share := wall_bricks.standing_share()
 		wall.take_damage(wall.health() * 0.5)
 		await get_tree().physics_frame
+		for i in 20:
+			await get_tree().physics_frame
+		var share := wall_bricks.standing_share()
 		check.call("half its health off, the wall loses bricks (%.2f -> %.2f)"
-				% [before_share, wall_bricks.standing_share()], wall_bricks.standing_share() < before_share)
+				% [before_share, share], share < before_share)
+		check.call("...and still stands (%.2f of its bricks)" % share,
+				is_instance_valid(wall) and not wall.is_destroyed() and share > wall_bricks.dead_share)
 	# A blaster's top course knocked off: the gun has nothing to stand on -- dead.
 	var t2b := t2.get_node_or_null(^"Bricks") as DefenseBuild if t2 != null else null
 	if t2b != null and not t2b.laid.is_empty():
@@ -742,6 +808,7 @@ func _run_gate() -> void:
 		bricks.hit(t2b, top, 0.3)
 		for i in 30:
 			await get_tree().physics_frame
+	await _shot("blaster_topless")
 	check.call("a blaster with its top course gone is destroyed", t2 == null or not is_instance_valid(t2)
 			or t2.is_destroyed())
 	# A blaster beaten down: it falls, in pieces, and leaves the field.
@@ -750,14 +817,17 @@ func _run_gate() -> void:
 		t1.take_damage(t1.health() + 1.0)
 	for i in 90:
 		await get_tree().physics_frame
+	await _shot("blaster_fallen")
 	check.call("a blaster beaten down comes down in pieces (%d pieces, %d bricks)"
 			% [bricks.pieces_made - pieces_before, bricks.bricks_fallen],
 			bricks.pieces_made > pieces_before)
 	check.call("...and is off the field", not is_instance_valid(t1) or not field.blockers().has(t1))
+	check.call("fallen turrets' guns come off (%d)" % guns_dropped, guns_dropped >= 2)
 	# The player's own gun on a zombie: through the Pawn's HealthPool like any soldier.
 	var body := DefenseEnemy.make_body(_holder, &"walker")
 	add_child(body)
 	var e := body.get_node(^"DefenseEnemy") as DefenseEnemy
+	pawn.place(PLAYER_START)
 	e.pawn.place(PLAYER_START + Vector3(0.0, 0.0, -4.0))
 	var down := [false]
 	e.died.connect(func(_x: DefenseEnemy) -> void: down[0] = true)
