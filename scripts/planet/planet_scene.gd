@@ -745,9 +745,47 @@ func _through_airlock() -> void:
 			_face(Gravity.flat(outward, up).normalized())
 
 
+## The ship's and the map's actions (Docs/Controller.md 7) as the keys
+## _ship_key knows, so a rebinding or a pad button counts; a raw key the
+## actions do not cover (J, N, U in the maps) as itself.
+const SHIP_KEYS := {&"board": KEY_E, &"star_map": KEY_M, &"gravity_gen": KEY_G, &"autopilot": KEY_H}
+
+
+## The pause menu's entries of this scene: the star map (M, and the pad's
+## way to it: Menu, then this).
+func pause_menu_entries() -> Array:
+	if ship == null or system == null:
+		return []
+	return [{"label": "Star map...", "tooltip": "The systems you can jump to (M).",
+		"action": func() -> void:
+			MenuManager.close_pause()
+			open_map()}]
+
+
+func _ship_key_of(event: InputEvent) -> Key:
+	if event.is_echo() or not event.is_pressed():
+		return KEY_NONE
+	if universes.visible or map.visible:
+		if event.is_action_pressed(&"ui_up"): return KEY_UP
+		if event.is_action_pressed(&"ui_down"): return KEY_DOWN
+		if event.is_action_pressed(&"ui_accept"): return KEY_ENTER
+		if event.is_action_pressed(&"ui_cancel"): return KEY_ESCAPE
+		if event is InputEventJoypadButton:
+			match (event as InputEventJoypadButton).button_index:
+				JOY_BUTTON_Y: return KEY_U          # the universes (U)
+				JOY_BUTTON_X: return KEY_N          # a new universe (N)
+	for a in SHIP_KEYS:
+		if InputMap.has_action(a) and event.is_action_pressed(a):
+			return SHIP_KEYS[a]
+	if event is InputEventKey:
+		return (event as InputEventKey).keycode
+	return KEY_NONE
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if ship != null and not _gate:
-		if event is InputEventKey and event.pressed and not event.echo and _ship_key(event.keycode):
+		var k := _ship_key_of(event)
+		if k != KEY_NONE and _ship_key(k):
 			get_viewport().set_input_as_handled()
 			return
 		if piloting and event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -755,7 +793,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 	if pawn == null or _gate:
 		return
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F:
+	# The free flight: F (the keyboard's `fly`; its pad button is melee here).
+	if event is InputEventKey and event.pressed and not event.echo and InputMap.has_action(&"fly") \
+			and event.is_action_pressed(&"fly"):
 		_set_on_foot(not on_foot)
 		get_viewport().set_input_as_handled()
 
@@ -887,16 +927,20 @@ func unboard() -> void:
 		_stepping_out = Time.get_ticks_msec()
 
 
-## The pilot's keys and mouse: W/S ahead and back, A/D aside, Space/Ctrl up and
-## down, the mouse to turn, Z/C to roll, Shift to cruise.
+## The pilot's actions (Docs/Controller.md 7; W/S A/D, Space/Ctrl, Z/C, Shift,
+## the mouse -- or the left stick, A / the right stick's click, LB / RB, the
+## left stick's click, the right stick): ahead and back, aside, up and down,
+## turn, roll, cruise. The sticks give part thrust for part tilt.
 func _pilot_input() -> void:
-	ship.thrust = Vector3(float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
-			float(Input.is_key_pressed(KEY_SPACE)) - float(Input.is_key_pressed(KEY_CTRL)),
-			float(Input.is_key_pressed(KEY_W)) - float(Input.is_key_pressed(KEY_S)))
-	ship.steer = Vector3(clampf(-_mouse_steer.x * 0.05, -1.0, 1.0), clampf(-_mouse_steer.y * 0.05, -1.0, 1.0),
-			float(Input.is_key_pressed(KEY_C)) - float(Input.is_key_pressed(KEY_Z)))
+	ship.thrust = Vector3(Input.get_axis(&"move_left", &"move_right"),
+			Input.get_action_strength(&"jump") - Input.get_action_strength(&"crouch"),
+			Input.get_axis(&"move_back", &"move_forward"))
+	var look := InputDefaults.look_vector() * 1.6
+	ship.steer = Vector3(clampf(-_mouse_steer.x * 0.05 - look.x, -1.0, 1.0),
+			clampf(-_mouse_steer.y * 0.05 - look.y * (-1.0 if PlayerCamera.invert_y else 1.0), -1.0, 1.0),
+			Input.get_axis(&"roll_left", &"roll_right"))
 	_mouse_steer = Vector2.ZERO
-	ship.boost = Input.is_key_pressed(KEY_SHIFT)
+	ship.boost = Input.is_action_pressed(&"sprint")
 
 
 ## Cameras reach this far; what is further is drawn nearer (PlanetSystem's

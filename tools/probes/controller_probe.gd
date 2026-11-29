@@ -322,6 +322,35 @@ func _polish_checks() -> void:
 	await _frames(2)
 	_ok("the left stick walks as far as it is pushed (half tilt %.2f, full %.2f)" % [half, full],
 			half > 0.1 and half < 0.8 and full > 0.95)
+	# The shooter's buttons (Docs/Controller.md 7) and the mine world's mute.
+	_ok("the shooter's pad: Y swap, RB ordnance, LB grapple, B melee, D-pad up get in, D-pad right mech order",
+			_has_button(&"swap_weapon", JOY_BUTTON_Y) and _has_button(&"ordnance", JOY_BUTTON_RIGHT_SHOULDER)
+			and _has_button(&"grapple", JOY_BUTTON_LEFT_SHOULDER) and _has_button(&"melee", JOY_BUTTON_B)
+			and _has_button(&"use_vehicle", JOY_BUTTON_DPAD_UP) and _has_button(&"mech_order", JOY_BUTTON_DPAD_RIGHT))
+	_ok("the ship's pad: LB / RB roll, D-pad up board, D-pad right autopilot", _has_button(&"roll_left", JOY_BUTTON_LEFT_SHOULDER)
+			and _has_button(&"roll_right", JOY_BUTTON_RIGHT_SHOULDER) and _has_button(&"board", JOY_BUTTON_DPAD_UP)
+			and _has_button(&"autopilot", JOY_BUTTON_DPAD_RIGHT))
+	InputDefaults.pad_muted = [&"grapple", &"melee"] as Array[StringName]
+	var lbe := InputEventJoypadButton.new()
+	lbe.button_index = JOY_BUTTON_LEFT_SHOULDER
+	lbe.pressed = true
+	var qk := InputEventKey.new()
+	qk.physical_keycode = KEY_Q
+	qk.pressed = true
+	_button(JOY_BUTTON_LEFT_SHOULDER, true)
+	await _frames(2)
+	var muted_down := InputDefaults.down(&"grapple")
+	_button(JOY_BUTTON_LEFT_SHOULDER, false)
+	await _frames(2)
+	_ok("muted (the mine world): LB does not grapple, Q's press still would", InputDefaults.muted(lbe, &"grapple")
+			and not InputDefaults.muted(qk, &"grapple") and not muted_down)
+	InputDefaults.pad_muted = [] as Array[StringName]
+	_button(JOY_BUTTON_LEFT_SHOULDER, true)
+	await _frames(2)
+	var free_down := InputDefaults.down(&"grapple")
+	_button(JOY_BUTTON_LEFT_SHOULDER, false)
+	await _frames(2)
+	_ok("not muted (the city): LB grapples", free_down)
 	InputDefaults.pad_last = true
 	InputDefaults.rumble(0.3, 0.3, 0.05)
 	InputDefaults.vibration = false
