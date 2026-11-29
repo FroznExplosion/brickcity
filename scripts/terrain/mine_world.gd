@@ -270,7 +270,7 @@ func _ready() -> void:
 
 	_rig = LightRig.new()
 	_rig.build_day(self, Vector3(-40, -30, 0), LightRig.SUN_ENERGY, DRY_AMBIENT)
-	_rig.sun.directional_shadow_max_distance = 120.0
+	_rig.sun.directional_shadow_max_distance = SUN_SHADOW_M
 	# Two cascades, the first 12 m (a tenth): fine shadows round the player,
 	# the rest soft. Four cost 1.1-1.4 ms more of GPU for cascades nobody
 	# could tell apart (--gate=gpu, 2026-11-20, Docs/MineWorld.md 17).
@@ -591,6 +591,7 @@ func generate(s: Dictionary) -> void:
 	_far.build(_far_tiles(), _mat, Rect2i(), _streamer.align)
 	_far.cover(_streamer)
 	_far.visible = not ground_off()
+	_apply_shadow_reach()
 
 	_place_player(feet)
 	_trees = TerrainTrees.new()
@@ -725,6 +726,16 @@ static func ground_off() -> bool:
 func _detail_reach_m() -> float:
 	return float(WorldView.get_value("detail_tiles")) * float(BrickTerrain.get_tile_studs()) \
 			* BrickWorld.get_stud_metres()
+
+
+## How far the sun's shadow map reaches: SUN_SHADOW_M, or with Distant
+## Ground Off no further than the fog lets anything be seen.
+const SUN_SHADOW_M := 120.0
+
+
+func _apply_shadow_reach() -> void:
+	if _rig != null and _rig.sun != null:
+		_rig.sun.directional_shadow_max_distance = minf(SUN_SHADOW_M, _detail_reach_m() * 1.1) 				if ground_off() else SUN_SHADOW_M
 
 
 func _camera_far() -> float:
@@ -2010,6 +2021,7 @@ func apply_view() -> void:
 		cam.far = far
 	if _far != null:
 		_far.visible = not ground_off()
+	_apply_shadow_reach()
 	_fog_state = ""   # the view fog laid again (its reach may have changed)
 	_apply_cave_light()
 
@@ -4855,6 +4867,27 @@ func _gpu_toggles() -> Array:
 			func(): sun.directional_shadow_max_distance = dist0])
 	t.append(["sun shadow splits -> 2", func(): sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS,
 			func(): sun.directional_shadow_mode = mode0])
+	# Shadow Quality's two halves apart: the soft filter (taps per lit pixel)
+	# and the atlas (its size and depth bits). Put back by the menu's own
+	# apply at the player's level (never saved).
+	var ms_node := get_node_or_null(^"/root/MenuSettings")
+	if ms_node != null:
+		var q0 := int(ms_node.get_value(&"shadow_quality"))
+		var back := func(): ms_node._apply_shadows(q0)
+		t.append(["shadow filter -> hard", func():
+				RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_HARD), back])
+		t.append(["shadow filter -> very low", func():
+				RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW), back])
+		t.append(["shadow atlas -> 2048", func():
+				RenderingServer.directional_shadow_atlas_set_size(2048, true), back])
+	var split0 := sun.directional_shadow_split_1
+	t.append(["shadow first split %.2f -> 0.05" % split0, func(): sun.directional_shadow_split_1 = 0.05,
+			func(): sun.directional_shadow_split_1 = split0])
+	t.append(["sun shadow %.0f -> 80 m" % dist0, func(): sun.directional_shadow_max_distance = 80.0,
+			func(): sun.directional_shadow_max_distance = dist0])
+	t.append(["sun shadow 1 split (PSSM off)", func(): sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL,
+			func(): sun.directional_shadow_mode = mode0])
+	t.append(["player and held items cast no shadow", func(): _gpu_shadows_off([walker, pawn, cam]), _gpu_back])
 	t.append(["trees cast no shadow", func(): _gpu_shadows_off([_trees]), _gpu_back])
 	t.append(["tree cards cast no shadow", func(): _gpu_shadows_off(_gpu_tree_tier("far")), _gpu_back])
 	t.append(["tree box shadows off", func(): _gpu_hide(_trees.find_children("ShadowProxy", "", true, false)), _gpu_back])
