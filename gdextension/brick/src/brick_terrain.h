@@ -1092,6 +1092,16 @@ public:
     ///   boxes         PackedFloat32Array, 6 floats a box: centre then size
     ///   piece_count, triangle_count, stud_count, scatter_count, build_ms
     static Dictionary build_tile(int tx, int tz);
+    /// build_tile with no kept region used or kept (Docs/HandoffEditCells.md
+    /// 5a: the bench's region-joined == fresh check).
+    static Dictionary build_tile_uncached(int tx, int tz);
+    /// Step 5a: bake by region and keep the regions round the eye (16: the
+    /// pattern library's squares; 0: the whole tile, as before).
+    static void set_mesh_region(int studs);
+    static int get_mesh_region();
+    static void clear_region_cache();
+    /// Frees what the module keeps in Godot types (its uninitialize).
+    static void release_caches();
     /// THE DEEP TIER (Docs/MineWorld.md 16). On: a surface tile's mask stops
     /// at a fixed plate (deep_top) and everything under it is drawn by
     /// sections, `build_section`, on an absolute grid of DEEP_SECTION_PLATES.

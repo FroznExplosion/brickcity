@@ -70,6 +70,7 @@ void uninitialize_brick_module(ModuleInitializationLevel p_level) {
     if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
         return;
     }
+    BrickTerrain::release_caches();
 }
 
 extern "C" {

@@ -117,6 +117,11 @@ bool PatternView::rect(int x, int course, int z, const G &group, BondRect &out) 
 
 /// The game's ground bricks come from the fit (TerrainFit.set_enabled).
 bool fit_enabled();
+/// The pattern library's square (studs) and how far odd courses' squares
+/// are shifted; -1 without a library (Docs/HandoffEditCells.md 5a: a tile's
+/// mesh regions are these squares, so no pattern brick crosses one).
+int fit_square();
+int fit_square_offset();
 
 /// THE TOP COURSE's bricks (Docs/TerrainRegions.md 12.3): the surface's
 /// pieces cut by the fit, not the old pattern. A cell's brick is fitted in

@@ -613,6 +613,60 @@ Keep from main 0e51eae3: overlay facing (`set_overlay_facing`) and
 live`, `--old-light`), `live_audit`, `light_audit`, `TerrainTile.bodies_*`
 counters.
 
+**5a DONE 2026-11-29 (branch edit-cells), behind `set_mesh_region(16)`, off
+by default.**
+- **Always on, byte for byte the old output** (`terrain_hash_probe`: every
+  key of 20 tiles and their sections after a fixed edit script, saved with
+  the old DLL and compared): each column's band (`ColBands`: where its cells
+  can meet open air) bounds mask_faces' mask pass and exposed_brick_cells;
+  the kept light skips sky_light_pass's bounds pass (no lava); one BondView
+  and rect memo per bake (`t_view`). Crater rebuild 34 -> 26 ms, light 8.8 ->
+  4.3 ms there.
+- **The regions** are the pattern library's squares, not the collider's:
+  even courses' 16 x 16 squares (4), odd courses' shifted by the library's
+  offset (9, cut at the tile). No pattern brick crosses one, so a region's
+  faces read only cells within 2 studs of it. `build_tile` bakes every
+  region (curves, pieces by origin, mask_faces with `t_rgn`, the behind
+  mask, scatter and studs held in their region, glass and behind split) and
+  joins them in order; the overlay notes are logged per region and replayed
+  in order; one sky_light_pass lights the regions that need it (`LightSegs`).
+  With regions off it is one region, and the output is the old bytes.
+- **Kept regions** (`RegionCache`, the light ring's 25 tiles): a region is
+  used again when the hash of what it reads is the same (`region_geo_hash`:
+  the sample's arrays over the region + 2 studs over the plates where those
+  columns meet open air and their behind cells', the pieces there and the
+  columns round each, the next tiles' edge serials for odd squares cut by
+  the tile edge, fill / placed serials). Its light is used again while the
+  light's change log (`light_log_*`, written by light_update) has nothing
+  over the cells its vertices read and the behind cells its behind vertices
+  walked through are the same.
+- **What region mode changes in the picture**: faces are cut at region edges
+  (UV is still the place in the whole brick); a behind face is keyed by its
+  own brick only (it may span two bricks in front: its light is per vertex);
+  scatter is not placed across a region edge; a tall brick's side is cut at
+  its course.
+- Checks: the bench `--check --mesh-region=16`: 770 rebuilds from kept
+  regions == `build_tile_uncached`, every key (0 differ; the check found two
+  misses on the way: the odd edge squares' reads into the next tile, and
+  behind cells made by air outside the region's band). Every earlier check
+  0. terrain_audit, terrain_bricks, terrain_collapse, mine_world probes pass
+  (regions off); terrain_probe its two known failures.
+
+| bench `--quick`, worker ms a tile rebuild | before | regions off | regions on |
+|---|---|---|---|
+| single brick | 12.5 | 12.7 (noise) | 11.0 |
+| blast | 13.9 | 14.7 | 13.1 |
+| 300/s, dug crater | 34.0 | 26.2 | 20.3 |
+| regions baked / relit of 13 (single, 300/s) | | | 4.1 / 7.8, 5.9 / 9.6 |
+| kept regions | | | 25 tiles, 44.6 MB |
+
+Not the 1-2 ms target. What is left a rebuild: light ~4 ms (the overlay
+bricks' light every rebuild, regions relit by any light change near, and
+the first edit in an area making its light chunks, 30-50 ms worst), the
+behind cells tile-wide (1.2-2.4 ms), the edge serials (any edit within 10
+studs of a tile edge dirties the next tile's odd edge regions). Not run yet
+with regions on: the windowed gates.
+
 **Checks.** The bench's `--check`: region-joined tile == fresh build_tile,
 byte for byte, after random edits. terrain_bricks_probe, terrain_audit_probe,
 mine_world_probe (seams, bond, the 157-of-157 pieces kept), `--gate=bricks`,

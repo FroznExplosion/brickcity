@@ -2005,6 +2005,16 @@ bool brick::fit_enabled() {
     return g_world != nullptr && g_world->enabled && world_params() != nullptr;
 }
 
+int brick::fit_square() {
+    return fit_enabled() && world_library() ? SQ : -1;
+}
+
+int brick::fit_square_offset() {
+    if (!fit_enabled()) return -1;
+    const std::shared_ptr<const PatternLib> L = world_library();
+    return L ? L->offset : -1;
+}
+
 Dictionary TerrainFit::brick_at(int x, int course, int z) {
     brick::FitBrick b;
     Dictionary d;
