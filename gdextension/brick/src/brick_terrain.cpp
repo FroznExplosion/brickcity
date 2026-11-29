@@ -1340,6 +1340,14 @@ bool live_column(int x, int z, LiveColumn &out) {
     return true;
 }
 
+/// Do `lc`'s plates reach over everything solid in column (x, z)? A block
+/// placed over the plates a tile kept is not in them (a sample needing it
+/// builds anew); the column's top is then not the live cells' to say.
+bool live_reaches_top(const LiveColumn &lc, int x, int z) {
+    const int placed = highest_edit_near(floor_div(x, TILE), floor_div(z, TILE));
+    return placed == INT_MIN || placed + PLATES_PER_CELL < lc.y0 + lc.n;
+}
+
 /// A column's live cells in deep section `sy` of its tile (step 2), if kept.
 bool live_column_section(int x, int sy, int z, LiveColumn &out) {
     if (!g_live_on.load(std::memory_order_relaxed)) {
@@ -6897,6 +6905,9 @@ namespace {
 
 /// Levels 15 (open sky) to 0: a step to a neighbour cell costs one.
 constexpr int SKY_MAX = 15;
+/// A fill from the generator and the edit table only, never the live cells
+/// (light_audit's independent reference, Docs/HandoffEditCells.md step 4).
+thread_local bool t_sky_no_live = false;
 /// Cells past what a pass reads that its fill covers: light at a cell depends
 /// only on cells within SKY_MAX steps, plus one for the eight-cell blend.
 constexpr int SKY_PAD = SKY_MAX + 2;
@@ -6955,6 +6966,9 @@ struct SkyGrid {
     /// Plate yp of the column from the live cells (the tile's, else its deep
     /// section's): the material, or -1 when neither holds it.
     int live_plate(int x, int yp, int z) {
+        if (t_sky_no_live) {
+            return -1;
+        }
         if (const LiveColumn *lc = live_col(x, z)) {
             if (lc->has(yp)) {
                 return lc->at(yp);
@@ -6974,7 +6988,7 @@ struct SkyGrid {
     }
 
     const LiveColumn *live_col(int x, int z) {
-        if (!in_cols(x, z)) {
+        if (!in_cols(x, z) || t_sky_no_live) {
             return nullptr;
         }
         const size_t k = ki(x, z);
@@ -7098,7 +7112,7 @@ struct SkyGrid {
         if (!(surface && sample_has(x, z, lx, lz))) {
             lc = live_col(x, z);
         }
-        if (lc != nullptr) {
+        if (lc != nullptr && live_reaches_top(*lc, x, z)) {
             // The live column holds every solid plate of it (its plates reach
             // past the top of anything there): the highest opaque course in
             // it, else (open to below its plates) the generator's way.
@@ -7447,7 +7461,7 @@ bool cell_opaque_now(int x, int c, int z) {
 /// A column's sky floor now: one over its highest opaque course.
 int floor_now(int x, int z) {
     LiveColumn lc;
-    if (live_column(x, z, lc)) {
+    if (live_column(x, z, lc) && live_reaches_top(lc, x, z)) {
         const int hi_c = floor_div(lc.y0 + lc.n, PLATES_PER_CELL) - 1;
         const int lo_c = floor_div(lc.y0 + PLATES_PER_CELL - 1, PLATES_PER_CELL);
         for (int c = hi_c; c >= lo_c; --c) {
@@ -8353,7 +8367,11 @@ Dictionary BrickTerrain::light_audit() {
     Array examples;
     for (const auto &kc : kept) {
         const int cx = unpack(kc.first, 42), cy = unpack(kc.first, 21), cz = unpack(kc.first, 0);
+        // Afresh, and from the generator and the edit table alone (not the
+        // live cells the kept light and the bakes read): an independent answer.
+        t_sky_no_live = true;
         const LightChunk fresh = light_chunk_fresh(cx, cy, cz);
+        t_sky_no_live = false;
         for (int i = 0; i < LC * LC * LC; ++i) {
             ++cells;
             if (fresh.at(i) != kc.second.at(i)) {

@@ -429,6 +429,18 @@ func _single(centre: Vector2i) -> float:
 			_warm_ring(t, kept)
 		var res := _shoot(x, z)
 		_add(sums, "find_brick", float(res.find_ms))
+		if check and i % 6 == 3:
+			# Placed ground too (--check): a floating slab two courses over the
+			# ground, shading what is under it -- the light's update and the
+			# live cells' range both have to follow a block placed above.
+			var top := BrickTerrain.surface_plate(x, z)
+			var slab: Dictionary = BrickTerrain.fill_box(Vector3i(x - 2, top + 7, z - 2), Vector3i(x + 2, top + 9, z + 2), 2, true)
+			for c in _named(slab):
+				_collide(c, _bake(c, sums), sums)
+				kept[c] = _bytes(BrickTerrain.build_tile(c.x, c.y))
+			if slab.has("light_lo"):
+				for k in _box_sections(slab.light_lo, slab.light_hi):
+					kept[k] = _bytes(BrickTerrain.build_section(k.x, k.y, k.z))
 		if int(res.get("removed", 0)) == 0:
 			continue
 		hits += 1

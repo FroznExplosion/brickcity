@@ -365,6 +365,8 @@ struct LiveColumn {
     uint8_t at(int yp) const { return (*vox)[base + stride * (size_t)(yp - y0)]; }
 };
 bool live_column(int x, int z, LiveColumn &out);
+/// ...and do they reach over everything solid in it (no block placed above them)?
+bool live_reaches_top(const LiveColumn &lc, int x, int z);
 /// The same in deep section `sy` of the column's tile (Docs/MineWorld.md 16).
 bool live_column_section(int x, int sy, int z, LiveColumn &out);
 /// Cell (x, course, z) BUILT by an edit: a solid edit on one of its plates
