@@ -68,18 +68,16 @@ R restart after a loss or a win. While building, the gun does not fire.
 
 Round 1 down the north lane at a wall built across it: zombies come out and stop
 at the wall and hit it. Two blasters go up behind the wall: they fire, kill,
-kills pay, the round ends. Then the player's own gun kills a zombie. 13 checks.
-Headless works.
+kills pay, the round ends. The bricks (section 6): the builds are the shipped
+files, laid and solid; half a wall's health takes bricks out; a blaster with its
+top course gone is destroyed; one beaten down falls in pieces and leaves the
+field. Then the player's own gun kills a zombie. 24 checks. Headless works.
 
 ## 4. Next
 
 In rough order; nothing here is started.
 
-1. **Towers are brick builds that break.** Today a tower is a block-out
-   (`DefenseLooks`) with a float health. Make each one a real build
-   (`content/base/builds/`) whose `TDDamageable` delegates to the bricks: hits
-   knock bricks off, it falls the way buildings do (Docs/BrickFailure.md), and
-   rubble stays on the lane. The workshop can then make new towers.
+1. **Towers are brick builds that break** -- built, section 6.
 2. **The wave editor in the scene** (`WaveConfigMenu`, `LaneAuthor`): author
    lanes and rounds in game, saved as `user://library/defense/<slug>/level.json`;
    ship levels as `content/base/defense/<slug>/level.json`.
@@ -92,3 +90,64 @@ In rough order; nothing here is started.
 
 Not yet looked at in a window (2026-11-28: the machine was held back by heat and
 another chat's windowed gate).
+
+## 6. Brick towers
+
+Walls, towers and the core are real bricks: builds in the content pack, laid
+into the scene's own `BrickWorld`, that lose bricks where they are hit and fall
+the way any brick structure does (stress, then whatever no longer reaches the
+ground leaves as a rigid piece).
+
+**Where the builds are.** `content/base/builds/defense/<id>.json` (`wall`,
+`blaster`, `cannon`, `core`), ordinary `BuildRecipe` buildings, so the building
+workshop opens and edits them. Read in this order: the player's own
+(`user://library/builds/defense/<id>.json`), a content pack's (a mod over the
+game, `ContentPacks.resolve`), else `DefenseBuilds`' recipe in code.
+`tools/make/make_defense_builds.gd` writes the shipped ones. A build's origin is
+the middle of its footprint on the ground.
+
+**`DefenseBricks`** (one per scene): the `BrickWorld`, its palette, the brick
+material, every laid build and every falling piece. Per physics tick it runs one
+collapse step for each build that was hit (`solve_stress`,
+`find_detached_groups`, at most a few pieces split off a tick), keeps pieces'
+chunks in step with their bodies, freezes settled ones and clears rubble after
+`RUBBLE_SECONDS` (a cap on how many pieces stand at once, oldest first).
+
+**`DefenseBuild`** (a child of the TD blocker / turret / objective): the bricks
+of one build, and the module's health delegate -- it has `apply_impact`,
+`is_dead`, `total_current` and `died`, so `TDDamageable` hands it every swing.
+Health stays a number (the module's threat forecast and the HUD read it), and
+the bricks follow the number: as health falls, bricks are knocked out until the
+standing share matches it, each knock at the attacker's chest height on the side
+it stands. A build dies when its health is gone, when fewer than `dead_share`
+of its bricks stand, or (a turret) when its top course is gone -- the gun has
+nothing to stand on. Dead, its bottom course is cut and the rest comes down as
+pieces. An upgrade raises its health, not its bricks.
+
+**The turret's gun is not bricks.** A head that turns cannot be part of a
+static chunk; it stays the block-out head (`DefenseLooks`) on top of the brick
+column, and falls with the column's top course.
+
+**Placing.** The preview while placing is still the block-out (cheap, see-through).
+Bricks are laid when the build is bought.
+
+**Not yet**: the player's shots do not break their own towers (on purpose);
+rubble does not block the lane for pathing (zombies walk round or over it as
+pawns do); a build cannot be repaired (TDRepair skips a delegate).
+
+### State (2026-11-29)
+
+Built and merged: `DefenseBricks`, `DefenseBuild`, `DefenseBuilds`, the four
+shipped builds, `tools/make/make_defense_builds.gd`; gate 24/24, td_probe 611.
+
+Open, in order:
+
+1. **Walls fall too fast.** The gate measured half a wall's health leaving 20%
+   of its bricks standing (the aim was 75%): a knock at chest height drops the
+   courses above it, and those count as lost. So a wall dies (`dead_share`
+   0.45) at about half health. Either knock higher first, count only bricks
+   knocked out (not fallen) toward the target, or lower `dead_share`. Tune it
+   by playing.
+2. **Not yet seen in a window.** Brick look, the gun heads' height on the
+   columns, rubble on the lanes: all unchecked by eye.
+3. The turret's gun head vanishes with the turret rather than falling.

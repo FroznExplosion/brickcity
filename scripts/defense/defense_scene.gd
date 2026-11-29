@@ -35,6 +35,7 @@ var lanes: LaneView
 var builder: TDBuilder
 var director: TDWaveDirector
 var core: TDObjective
+var bricks: DefenseBricks
 var services: AIServices
 var cam: PlayerCamera
 var pawn: Pawn
@@ -129,6 +130,8 @@ func _build_world() -> void:
 	_holder = Node3D.new()
 	_holder.name = "Holder"
 	add_child(_holder)
+	bricks = DefenseBricks.new()
+	add_child(bricks)
 
 
 ## One stud seen from above, for the baseplate: a ring of shade round a disc.
@@ -223,9 +226,7 @@ func _build_core() -> void:
 	core.max_health = CORE_HEALTH
 	core.attack_radius = 2.9
 	core.critical = true
-	core.add_child(DefenseLooks.core())
-	core.add_child(_solid(Vector3(10, 8, 10) * DefenseLooks.STUD * Vector3(1, 0.0, 1)
-			+ Vector3(0, 3.6, 0)))
+	core.add_child(DefenseBuild.make(bricks, &"core", CORE_HEALTH))
 	field.add_child(core)
 	core.global_position = graph.node_position(graph.find_node_by_id("core"))
 	core.damaged.connect(func(amount: float, left: float) -> void:
@@ -235,18 +236,15 @@ func _build_core() -> void:
 	core.destroyed.connect(_on_lost)
 
 
-## A box the player stands against and shoots into (a tower is not a ghost).
-static func _solid(size: Vector3) -> StaticBody3D:
-	var b := StaticBody3D.new()
-	b.collision_layer = Layers.FIXTURE
-	b.collision_mask = 0
-	var s := CollisionShape3D.new()
-	var bs := BoxShape3D.new()
-	bs.size = size
-	s.shape = bs
-	s.position.y = size.y * 0.5
-	b.add_child(s)
-	return b
+## A turret's gun on top of its brick column: the block-out head, which turns
+## (a static chunk cannot), at the height of the build's top.
+func _gun_on_top(t: TDTurret, id: StringName, look: Node3D, head: Node3D) -> void:
+	look.remove_child(head)
+	look.free()
+	var r := DefenseBricks.recipe(id)
+	head.position = Vector3.UP * (r.chunk_dims().y * BrickWorld.get_plate_metres() if r != null else 2.0)
+	t.add_child(head)
+	t.head = head
 
 
 # --------------------------------------------------------------------------- building
@@ -304,9 +302,10 @@ func _make_wall(preview: bool) -> Node3D:
 	b.radius = 1.6
 	b.stop_gap = 0.9
 	b.footprint = Vector2(1.4, 0.35)
-	b.add_child(DefenseLooks.barricade(preview))
-	if not preview:
-		b.add_child(_solid(Vector3(8 * DefenseLooks.STUD, 3 * DefenseLooks.BRICK, 2 * DefenseLooks.STUD)))
+	if preview:
+		b.add_child(DefenseLooks.barricade(true))
+	else:
+		b.add_child(DefenseBuild.make(bricks, &"wall", b.max_health))
 		_wire_blocker(b)
 	return b
 
@@ -321,10 +320,11 @@ func _make_blaster(preview: bool) -> Node3D:
 	t.fire_damage = 9.0
 	t.fire_interval = 0.22
 	var parts := DefenseLooks.blaster(preview)
-	t.add_child(parts[0])
-	if not preview:
-		t.head = parts[1]
-		t.add_child(_solid(Vector3(4, 0, 4) * DefenseLooks.STUD + Vector3(0, 1.6, 0)))
+	if preview:
+		t.add_child(parts[0])
+	else:
+		_gun_on_top(t, &"blaster", parts[0], parts[1])
+		t.add_child(DefenseBuild.make(bricks, &"blaster", t.max_health))
 		t.set_meta(&"muzzle", 0.35)
 		_wire_turret(t)
 	return t
@@ -341,10 +341,11 @@ func _make_cannon(preview: bool) -> Node3D:
 	t.fire_interval = 1.6
 	t.set_meta(&"splash", 2.2)
 	var parts := DefenseLooks.cannon(preview)
-	t.add_child(parts[0])
-	if not preview:
-		t.head = parts[1]
-		t.add_child(_solid(Vector3(6, 0, 6) * DefenseLooks.STUD + Vector3(0, 1.7, 0)))
+	if preview:
+		t.add_child(parts[0])
+	else:
+		_gun_on_top(t, &"cannon", parts[0], parts[1])
+		t.add_child(DefenseBuild.make(bricks, &"cannon", t.max_health))
 		t.set_meta(&"muzzle", 0.45)
 		_wire_turret(t)
 	return t
@@ -378,9 +379,10 @@ func _apply_level(item: TDBlocker, level: int) -> void:
 			t.set_meta(&"base_range", t.fire_range)
 		t.fire_damage = float(t.get_meta(&"base_damage")) * k
 		t.fire_range = float(t.get_meta(&"base_range")) + (level - 1) * 1.5
-	var was := item.max_health
-	item.max_health = was * 1.25
-	item.repair(item.max_health - was)
+	var b := item.get_node_or_null(^"Bricks") as DefenseBuild
+	if b != null:
+		b.scale_health(1.25)
+		item.refresh_delegate_max()
 
 
 ## THE SEAM: a turret's shot is damage to the pawn's HealthPool, as the player's
@@ -652,7 +654,7 @@ func _update_hud() -> void:
 			else ("%d left to come, %d on the field" % [director.left_to_release(), field.live_agent_count()])
 	_hud.text = "Round %d / %d   %s\nCore %d / %d\nBricks %d    Kills %d\n%s" % [
 		mini(director.index + 1, director.round_count()), director.round_count(), phase,
-		roundi(core.health()), roundi(core.max_health), roundi(builder.balance()), kills,
+		roundi(core.health()), roundi(core.total_max()), roundi(builder.balance()), kills,
 		"[B] build  [U] upgrade  [Enter] send wave" if not _building
 				else "BUILD: %s %d  [LMB] place [RMB] scrap [B] next" % [
 					builder.selected().get("name", ""), roundi(builder.selected().get("cost", 0.0))]]
@@ -686,6 +688,20 @@ func _run_gate() -> void:
 	builder.aim_pending(side)
 	var wall := builder.confirm()
 	check.call("a wall is built on the north lane", wall != null)
+	for id in DefenseBuilds.IDS:
+		check.call("the %s is the shipped build (content/base/builds/defense)" % id,
+				FileAccess.file_exists("res://content/base/builds/defense/%s.json" % id))
+	await get_tree().physics_frame
+	var wall_bricks := wall.get_node_or_null(^"Bricks") as DefenseBuild if wall != null else null
+	check.call("the wall is bricks, laid (%d)" % (bricks.world.get_alive_block_count(int(wall_bricks.laid.chunk))
+			if wall_bricks != null and not wall_bricks.laid.is_empty() else 0),
+			wall_bricks != null and not wall_bricks.laid.is_empty() and wall.has_delegate())
+	check.call("the core is bricks, its health the delegate's (%d)" % roundi(core.total_max()),
+			core.has_delegate() and is_equal_approx(core.total_max(), CORE_HEALTH))
+	# The player cannot walk through a wall: a ray along the ground meets its bricks.
+	var across := PhysicsRayQueryParameters3D.create(wall_at + side * -0.0 - ahead * 2.0 + Vector3.UP * 0.6,
+			wall_at + ahead * 2.0 + Vector3.UP * 0.6, Layers.STRUCTURE)
+	check.call("the wall's bricks are solid", not get_world_3d().direct_space_state.intersect_ray(across).is_empty())
 	director.start()
 	director.begin()
 	var cleared := [false]
@@ -712,6 +728,32 @@ func _run_gate() -> void:
 	check.call("round 1 ended (cleared %s, core hit %.0f, %.0f s)" % [cleared[0], core_hits, frames / 60.0],
 			cleared[0] or core_hits > 0.0)
 	check.call("kills paid bricks (%d kills)" % kills, kills > 0)
+	# Bricks follow health: knock the wall half down, and bricks come out of it.
+	if wall != null and is_instance_valid(wall) and not wall.is_destroyed():
+		var before_share := wall_bricks.standing_share()
+		wall.take_damage(wall.health() * 0.5)
+		await get_tree().physics_frame
+		check.call("half its health off, the wall loses bricks (%.2f -> %.2f)"
+				% [before_share, wall_bricks.standing_share()], wall_bricks.standing_share() < before_share)
+	# A blaster's top course knocked off: the gun has nothing to stand on -- dead.
+	var t2b := t2.get_node_or_null(^"Bricks") as DefenseBuild if t2 != null else null
+	if t2b != null and not t2b.laid.is_empty():
+		var top := t2.global_position + Vector3.UP * (float((t2b.laid.dims as Vector3i).y) - 1.5) 				* BrickWorld.get_plate_metres()
+		bricks.hit(t2b, top, 0.3)
+		for i in 30:
+			await get_tree().physics_frame
+	check.call("a blaster with its top course gone is destroyed", t2 == null or not is_instance_valid(t2)
+			or t2.is_destroyed())
+	# A blaster beaten down: it falls, in pieces, and leaves the field.
+	var pieces_before := bricks.pieces_made
+	if t1 != null and is_instance_valid(t1):
+		t1.take_damage(t1.health() + 1.0)
+	for i in 90:
+		await get_tree().physics_frame
+	check.call("a blaster beaten down comes down in pieces (%d pieces, %d bricks)"
+			% [bricks.pieces_made - pieces_before, bricks.bricks_fallen],
+			bricks.pieces_made > pieces_before)
+	check.call("...and is off the field", not is_instance_valid(t1) or not field.blockers().has(t1))
 	# The player's own gun on a zombie: through the Pawn's HealthPool like any soldier.
 	var body := DefenseEnemy.make_body(_holder, &"walker")
 	add_child(body)
