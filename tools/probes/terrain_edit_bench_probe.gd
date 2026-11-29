@@ -414,7 +414,7 @@ func _single(centre: Vector2i) -> float:
 		if check:
 			_warm_ring(t, kept)
 		var res := _shoot(x, z)
-		_add(sums, "find_brick (worker)", float(res.find_ms))
+		_add(sums, "find_brick", float(res.find_ms))
 		if int(res.get("removed", 0)) == 0:
 			continue
 		hits += 1

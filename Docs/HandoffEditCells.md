@@ -375,6 +375,37 @@ Weapons area; the mine world's shot path (`mine_world.gd`) is ours.
 at curved ground), mine_world_probe's break checks, the pickaxe. Done when no
 terrain shot uses a worker to find its brick.
 
+**DONE 2026-11-28 (branch edit-cells).**
+- The grid walk already existed: `BrickTerrain.ray_cell(from, dir, max)`
+  (the build-mode target's); since step 2 it reads the live cells. It now
+  also returns `distance`.
+- `BrickTerrain.find_brick_cell(cell)`: find_brick from a known solid cell
+  (find_brick finds the cell, then calls it). Its tile sample skips the
+  open-air flood fill (`t_sample_lite`: only the mesher and colliders read
+  `open`), and a stale pack is packed from that same sample
+  (`brick::pack_sampled` / `packed_tops_sampled`) instead of sampling the
+  tile a second time. Same runs and debris, byte for byte, over 800 shots
+  (cold tiles, and warm tiles with an edit after each shot) against step
+  2's DLL. A find after an edit: 0.95 -> 0.24 ms (warm); the bench's
+  single shots 0.26-0.76 -> 0.08 ms.
+- `MineWorld._mine`: a shot not taken by the overlay (`hide_at`) walks
+  `ray_cell` from 0.3 m before the physics hit (3 m), finds its brick on the
+  main thread and lands it at once (`_land_break_job`, split out of
+  `_land_breaks`): a collider a frame old no longer makes it miss.
+  `MineBuilder._pick` (one brick): `find_brick_cell(target.cell)` and
+  `_land_pick_job` at once. `-- --find-on-worker` = the old worker jobs
+  (A/B). Not moved: a blast's and the Mega Pickaxe's `find_bricks` (not
+  shots; ~1 ms each, workers).
+- Slopes and curved ground: not in the mine world (`set_slope_pieces`,
+  `set_smooth_terrain` off), so there is nothing to shoot there; the find is
+  the same code for them.
+- breaklag `--burst --burst-every=1`: mean 34 -> 32 ms, worst 48 -> 35 ms
+  (the 4 shots the overlay did not take waited 12-13 ms for a worker; now
+  found in 0.56 ms worst, landed in the shot's frame). `--gate=multibreak`
+  (holes 35-84 ms, no 2 s case, no frame over 25 ms), `--gate`,
+  `--gate=collapse` pass; terrain_audit, mine_world, terrain_collapse
+  probes; the bench's checks.
+
 ### Step 4 -- light kept and updated, not baked again
 
 **What.** The light grid (one byte a light cell, stud x course, sky and block
