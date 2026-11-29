@@ -49,7 +49,7 @@ extends SceneTree
 
 const Presets := preload("res://scripts/terrain/worldgen_presets.gd")
 
-const STAGES := ["sample", "pack", "tops", "caves_pieces", "faces", "behind",
+const STAGES := ["sample", "pack", "tops", "caves_pieces", "faces", "faces_a", "faces_b", "behind", "behind_cells", "behind_a", "behind_b",
 		"studs_scatter", "light", "arrays_overlay"]
 
 var failures := 0
@@ -63,6 +63,10 @@ var space: RID
 var tiles_n := {}         # tile Vector2i -> TerrainTile (its region bodies)
 var mat := StandardMaterial3D.new()
 var region := 16
+var mesh_region := 0
+var region_checks := 0
+var region_differ := 0
+var region_examples: Array[String] = []
 var _rng := RandomNumberGenerator.new()
 
 
@@ -78,7 +82,11 @@ func _run() -> void:
 	for a in args:
 		if a.begins_with("--region="):
 			region = int(a.get_slice("=", 1))
+		elif a.begins_with("--mesh-region="):
+			mesh_region = int(a.get_slice("=", 1))
 	BrickTerrain.set_collider_region(region)
+	# `--mesh-region=16`: step 5a's bake by region, kept regions reused.
+	BrickTerrain.set_mesh_region(mesh_region)
 	# `--no-live`: every sample from the generated cells and the edit table
 	# (Docs/HandoffEditCells.md step 2's A/B).
 	BrickTerrain.set_live_cells(not ("--no-live" in args))
@@ -121,6 +129,17 @@ func _run() -> void:
 	BrickTerrain.set_generator(0)
 	BrickTerrain.set_bond_top(false)
 	BrickTerrain.set_coarse_smooth_step(8)
+	if check and mesh_region > 0:
+		print("[bench] region-joined == fresh: %d rebuilds compared, %d differ %s" % [region_checks, region_differ,
+				region_examples])
+		_expect(region_checks > 0 and region_differ == 0,
+				"every rebuild from kept regions equals a fresh build_tile, every key (%d of %d differ)"
+				% [region_differ, region_checks])
+	var rs: Dictionary = BrickTerrain.get_tile_pack_stats(false)
+	if mesh_region > 0:
+		print("[bench] kept regions: %d tiles, %d regions, %.1f MB" % [int(rs.get("region_tiles", 0)),
+				int(rs.get("region_kept_regions", 0)), float(rs.get("region_bytes", 0)) / 1048576.0])
+	BrickTerrain.set_mesh_region(0)
 	print("[bench] %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
 	quit(1 if failures > 0 else 0)
 
@@ -200,7 +219,50 @@ func _bake(t: Vector2i, sums: Dictionary) -> Dictionary:
 	for k in STAGES:
 		_add(sums, "  " + k, float(st.get(k, 0.0)))
 	_add(sums, "  boxes a tile", float(int(d.get("box_count", 0))))
+	if mesh_region > 0:
+		_add(sums, "  regions baked a tile", float(int(d.get("regions_baked", 0))))
+		_add(sums, "  regions relit a tile", float(int(d.get("regions_relit", 0))))
+		if check:
+			_region_check(t, d)
 	return d
+
+
+## REGION-JOINED == FRESH (step 5a): a rebuild made from kept regions against
+## build_tile with nothing kept, every key but timings and the light pass's
+## own counts.
+const DIAG := ["stage_ms", "sky_filled", "block_filled", "block_seeds", "mesh_regions", "regions_baked",
+		"regions_kept", "regions_relit"]
+func _region_check(t: Vector2i, d: Dictionary) -> void:
+	var f: Dictionary = BrickTerrain.build_tile_uncached(t.x, t.y)
+	region_checks += 1
+	var bad: Array[String] = []
+	var keys := d.keys()
+	for k in f.keys():
+		if not keys.has(k):
+			keys.append(k)
+	for k in keys:
+		if str(k).ends_with("_ms") or DIAG.has(k):
+			continue
+		if not d.has(k) or not f.has(k) or var_to_bytes(d[k]) != var_to_bytes(f[k]):
+			var what := str(k)
+			if d.get(k) is Array and f.get(k) is Array and (d[k] as Array).size() == Mesh.ARRAY_MAX 					and (f[k] as Array).size() == Mesh.ARRAY_MAX:
+				var parts: Array[String] = []
+				for ai in Mesh.ARRAY_MAX:
+					if var_to_bytes(d[k][ai]) != var_to_bytes(f[k][ai]):
+						var na = d[k][ai].size() if d[k][ai] != null else -1
+						var nb = f[k][ai].size() if f[k][ai] != null else -1
+						var ndiff := 0
+						if na == nb and na > 0:
+							for q in na:
+								if d[k][ai][q] != f[k][ai][q]:
+									ndiff += 1
+						parts.append("a%d %d/%d n%d" % [ai, na, nb, ndiff])
+				what += str(parts)
+			bad.append(what)
+	if not bad.is_empty():
+		region_differ += 1
+		if region_examples.size() < 6:
+			region_examples.append("%s %s" % [t, bad])
 
 
 func _bake_section(k: Vector3i, sums: Dictionary) -> Dictionary:

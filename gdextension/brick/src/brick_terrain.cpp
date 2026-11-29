@@ -25,6 +25,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <set>
+#include <deque>
 #include <climits>
 
 using namespace godot;
@@ -1005,6 +1006,48 @@ static inline void bump_tiles_near(int x, int z) {
     }
 }
 
+/// What step 5a's kept regions read past their tile's sample (Docs/
+/// HandoffEditCells.md 5a): a pattern brick of an odd course's square across
+/// the tile edge reaches up to 9 studs into the next tile. Per tile, a serial
+/// for each side and corner, bumped when a cell within EDGE_REACH of it
+/// changes; cells FILLED by an edit (the old pattern's bricks, any reach) and
+/// placed bricks have serials of their own.
+static constexpr int EDGE_REACH = 10;
+static std::atomic<uint32_t> g_edge_serial[TILE_SERIAL_SLOTS * 8];
+static std::atomic<uint32_t> g_fill_serial[TILE_SERIAL_SLOTS];
+static std::atomic<uint32_t> g_placed_serial{ 0 };
+
+static inline void bump_edge_serials(int x, int z) {
+    const int tx = floor_div(x, TILE), tz = floor_div(z, TILE);
+    const int lx = x - tx * TILE, lz = z - tz * TILE;
+    const bool xm = lx < EDGE_REACH, xp = lx >= TILE - EDGE_REACH;
+    const bool zm = lz < EDGE_REACH, zp = lz >= TILE - EDGE_REACH;
+    if (!(xm || xp || zm || zp)) {
+        return;
+    }
+    std::atomic<uint32_t> *e = &g_edge_serial[tile_serial_slot(tx, tz) * 8];
+    if (xm) e[0].fetch_add(1, std::memory_order_relaxed);
+    if (xp) e[1].fetch_add(1, std::memory_order_relaxed);
+    if (zm) e[2].fetch_add(1, std::memory_order_relaxed);
+    if (zp) e[3].fetch_add(1, std::memory_order_relaxed);
+    if (xm && zm) e[4].fetch_add(1, std::memory_order_relaxed);
+    if (xp && zm) e[5].fetch_add(1, std::memory_order_relaxed);
+    if (xm && zp) e[6].fetch_add(1, std::memory_order_relaxed);
+    if (xp && zp) e[7].fetch_add(1, std::memory_order_relaxed);
+}
+
+uint32_t edge_serial(int tx, int tz, int side) {
+    return g_edge_serial[tile_serial_slot(tx, tz) * 8 + side].load(std::memory_order_acquire);
+}
+
+uint32_t fill_serial(int tx, int tz) {
+    return g_fill_serial[tile_serial_slot(tx, tz)].load(std::memory_order_acquire);
+}
+
+uint32_t placed_serial() {
+    return g_placed_serial.load(std::memory_order_acquire);
+}
+
 uint64_t tile_version(int tx, int tz) {
     return ((uint64_t)g_field_serial.load(std::memory_order_acquire) << 32)
             | g_tile_serial[tile_serial_slot(tx, tz)].load(std::memory_order_acquire);
@@ -1027,6 +1070,15 @@ void set_edit(int x, int yp, int z, int material) {
     // column's sky floor as it was (Docs/HandoffEditCells.md step 4).
     light_note(x, yp, z);
     bump_tiles_near(x, z);
+    bump_edge_serials(x, z);
+    {
+        // Built cells (built_cell: an edit filled them) are bricks of the
+        // old pattern, which crosses mesh regions: their serial (5a).
+        int32_t old = 0;
+        if (material != MAT_AIR || (g_edits.find((uint64_t)pack_cell(x, yp, z), old) && old > 0)) {
+            g_fill_serial[tile_serial_slot(floor_div(x, TILE), floor_div(z, TILE))].fetch_add(1, std::memory_order_relaxed);
+        }
+    }
     // Any other edit to a placed brick's cell makes it ground again (a
     // placement marks it after its fill_box: BrickTerrain::mark_placed).
     if (g_placed.size() > 0) {
@@ -1034,6 +1086,7 @@ void set_edit(int x, int yp, int z, int material) {
         int32_t pv;
         if (g_placed.find(pk, pv) && pv != 0) {
             g_placed.put(pk, 0);
+            g_placed_serial.fetch_add(1, std::memory_order_relaxed);
         }
     }
     const uint64_t tk = (uint64_t)tile_key(floor_div(x, TILE), floor_div(z, TILE));
@@ -1100,6 +1153,7 @@ void clear_edits() {
     g_tile_floor.clear();
     g_tile_ceiling.clear();
     g_placed.clear();
+    g_placed_serial.fetch_add(1, std::memory_order_relaxed);
     g_regions.clear();
 }
 
@@ -3791,6 +3845,7 @@ int BrickTerrain::mark_placed(Vector3i lo, Vector3i hi, int material) {
                 }
                 g_placed.put((uint64_t)pack_cell(x, cc, z), placed_code(x - x0, z - z0, sx, sz));
                 bump_tiles_near(x, z);
+                g_placed_serial.fetch_add(1, std::memory_order_relaxed);
                 ++n;
             }
         }
@@ -4198,6 +4253,7 @@ std::shared_ptr<const brick::TileTops> brick::packed_tops_sampled(int tx, int tz
     return tops;
 }
 
+static void region_cache_stats(Dictionary &d, bool reset);
 Dictionary BrickTerrain::get_tile_pack_stats(bool reset) {
     std::lock_guard<std::mutex> lk(g_packs.lock);
     Dictionary d;
@@ -4215,6 +4271,7 @@ Dictionary BrickTerrain::get_tile_pack_stats(bool reset) {
         }
     }
     light_stats_into(d, reset);
+    region_cache_stats(d, reset);
     for (int w = 0; w < 2; ++w) {
         LiveStore &st = w == 0 ? g_live : g_live_sec;
         const String p = String(w == 0 ? "live_" : "live_sec_");
@@ -4824,6 +4881,17 @@ struct OutBrick {
     uint8_t blk[6];
 };
 static thread_local std::map<std::array<int, 3>, OutBrick> *t_bricks = nullptr;
+/// A region bake's notes (Docs/HandoffEditCells.md 5a): note_brick and
+/// note_face as called, replayed into the tile's map in region order, so a
+/// kept region's notes join a fresh one's exactly as a full bake's would.
+struct NoteRec {
+    int8_t kind;          ///< 0 note_brick, 1 note_face
+    uint8_t mat;
+    bool studded;
+    int a[9];
+    Color col;
+};
+static thread_local std::vector<NoteRec> *t_note_log = nullptr;
 
 /// `course`: the brick's bottom course, its key (INT_MIN: p0's). A tall
 /// brick's columns may start on different plates (partly solid cells), so
@@ -4831,6 +4899,10 @@ static thread_local std::map<std::array<int, 3>, OutBrick> *t_bricks = nullptr;
 static void note_brick(int x0, int z0, int sx, int sz, int p0, int p1, int mat, const Color &col,
         bool studded, int course = INT_MIN) {
     if (t_bricks == nullptr || sx <= 0 || sz <= 0 || p1 <= p0 || material_is_glass(mat)) {
+        return;
+    }
+    if (t_note_log != nullptr) {
+        t_note_log->push_back(NoteRec{ 0, (uint8_t)mat, studded, { x0, z0, sx, sz, p0, p1, course, 0, 0 }, col });
         return;
     }
     const std::array<int, 3> k{ x0, z0, course != INT_MIN ? course : floor_div(p0, PLATES_PER_CELL) };
@@ -4857,6 +4929,10 @@ static void note_brick(int x0, int z0, int sx, int sz, int p0, int p1, int mat, 
 /// note_brick keyed it) drew [u0, u1) x [v0, v1) in that face's axes.
 static void note_face(int x0, int z0, int p0, int f, int u0, int v0, int u1, int v1, int course = INT_MIN) {
     if (t_bricks == nullptr) {
+        return;
+    }
+    if (t_note_log != nullptr) {
+        t_note_log->push_back(NoteRec{ 1, 0, false, { x0, z0, p0, f, u0, v0, u1, v1, course }, Color() });
         return;
     }
     auto it = t_bricks->find(std::array<int, 3>{ x0, z0, course != INT_MIN ? course : floor_div(p0, PLATES_PER_CELL) });
@@ -4985,6 +5061,56 @@ static void face_band(const TileSample &s, int &lo, int &hi) {
     hi = hi_solid + 1;
 }
 
+/// EACH COLUMN'S BAND (Docs/HandoffEditCells.md 5): where a column's cells
+/// can meet open air -- its lowest open plate (the sky over the sample
+/// counts) and its highest solid one -- for every column of the sample
+/// (TileSample::idx). A face is a solid cell beside open air: one under the
+/// column's own lowest open cell, or beside a neighbour's open cell, at most
+/// its highest solid one. The tile-wide face band is the loosest of these;
+/// in a crater most columns' bands are far narrower than it.
+struct ColBands {
+    std::vector<int16_t> lo_open, hi_solid;
+    void make(const TileSample &s) {
+        lo_open.assign((size_t)SPAN * SPAN, 0);
+        hi_solid.assign((size_t)SPAN * SPAN, 0);
+        const int ytop = s.y0 + s.ysize;
+        for (int lz = -MARGIN; lz < TILE + MARGIN; ++lz) {
+            for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
+                int lo = ytop;
+                for (int yp = s.y0; yp < ytop; ++yp) {
+                    if (s.open[(size_t)s.vidx(lx, yp, lz)] != 0) {
+                        lo = yp;
+                        break;
+                    }
+                }
+                int hi = s.y0 - 1;
+                for (int yp = ytop - 1; yp >= s.y0; --yp) {
+                    if (s.vox[(size_t)s.vidx(lx, yp, lz)] != MAT_AIR) {
+                        hi = yp;
+                        break;
+                    }
+                }
+                lo_open[(size_t)TileSample::idx(lx, lz)] = (int16_t)lo;
+                hi_solid[(size_t)TileSample::idx(lx, lz)] = (int16_t)hi;
+            }
+        }
+    }
+    /// The plates of column (lx, lz) where a solid cell can have open air
+    /// beside it, [lo, hi]; its four neighbours must be in the sample.
+    void face_range(int lx, int lz, int &lo, int &hi) const {
+        const int i = TileSample::idx(lx, lz);
+        lo = std::min({ lo_open[(size_t)i] - 1, (int)lo_open[(size_t)i - 1], (int)lo_open[(size_t)i + 1],
+                (int)lo_open[(size_t)i - SPAN], (int)lo_open[(size_t)i + SPAN] });
+        hi = hi_solid[(size_t)i];
+    }
+};
+/// Set by build_tile / build_section for their call: the sample's bands.
+static thread_local const ColBands *t_cols = nullptr;
+/// Set by build_tile for its call (5a): one bond view and rect memo for
+/// every pass and region of the bake.
+static thread_local BondView *t_view = nullptr;
+static thread_local std::vector<BondRect> *t_rect_memo = nullptr;
+
 /// Every cell of every brick open air touches (a face of it drawn: the
 /// overlay's bricks), in the sample's vox layout. A brick is its bond
 /// rectangle (the `tops` view, as the main pass draws it) and the solid
@@ -4994,15 +5120,34 @@ static void exposed_brick_cells(const TileSample &s, bool tops, std::vector<uint
     out.assign(s.vox.size(), 0);
     ylo_out = INT_MAX;
     yhi_out = INT_MIN;
-    BondView view(s, tops);
+    std::unique_ptr<BondView> own_view;
+    if (t_view == nullptr || t_view->tops != tops || &t_view->s != &s) {
+        own_view = std::make_unique<BondView>(s, tops);
+    }
+    BondView &view = own_view ? *own_view : *t_view;
     const int gx0 = s.tx * TILE, gz0 = s.tz * TILE;
     const int ylo = s.y0, yhi = s.y0 + s.ysize;
     int band_lo = 0, band_hi = 0;
     face_band(s, band_lo, band_hi);
     const int scan_lo = std::max(ylo, band_lo), scan_hi = std::min(yhi, band_hi);
+    ColBands own_cols;
+    const ColBands *cols = t_cols;
+    if (cols == nullptr) {
+        own_cols.make(s);
+        cols = &own_cols;
+    }
     for (int lz = -MARGIN; lz < TILE + MARGIN; ++lz) {
         for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
-            for (int yp = scan_lo; yp < scan_hi; ++yp) {
+            // This column's cells beside open air (the sample's edge columns
+            // read the band past them as the sky, as open_air does).
+            int clo = scan_lo, chi = scan_hi - 1;
+            if (lx > -MARGIN && lz > -MARGIN && lx < TILE + MARGIN - 1 && lz < TILE + MARGIN - 1) {
+                int a = 0, b = 0;
+                cols->face_range(lx, lz, a, b);
+                clo = std::max(clo, a);
+                chi = std::min(chi, b);
+            }
+            for (int yp = clo; yp <= chi; ++yp) {
                 const size_t i = (size_t)s.vidx(lx, yp, lz);
                 if (out[i] != 0 || s.vox[i] == MAT_AIR) {
                     continue;
@@ -5046,7 +5191,26 @@ static void exposed_brick_cells(const TileSample &s, bool tops, std::vector<uint
 
 /// Every vertex whose CUSTOM0 byte `byte` is `value` (and its triangles)
 /// moved out of `m` into mesh arrays of its own. Empty: none.
+static Array mesh_arrays(const MeshBuf &b) {
+    Array mesh;
+    mesh.resize(Mesh::ARRAY_MAX);
+    mesh[Mesh::ARRAY_VERTEX] = b.verts;
+    mesh[Mesh::ARRAY_NORMAL] = b.normals;
+    mesh[Mesh::ARRAY_COLOR] = b.colours;
+    mesh[Mesh::ARRAY_TEX_UV] = b.uvs;
+    mesh[Mesh::ARRAY_TEX_UV2] = b.uv2s;
+    mesh[Mesh::ARRAY_INDEX] = b.indices;
+    mesh[Mesh::ARRAY_CUSTOM0] = b.custom0;
+    return mesh;
+}
+/// split_faces into a MeshBuf (empty: none moved).
+static void split_faces_buf(MeshBuf &m, int byte, uint8_t value, MeshBuf &out);
 static Array split_faces(MeshBuf &m, int byte, uint8_t value) {
+    MeshBuf b;
+    split_faces_buf(m, byte, value, b);
+    return b.verts.is_empty() ? Array() : mesh_arrays(b);
+}
+static void split_faces_buf(MeshBuf &m, int byte, uint8_t value, MeshBuf &out) {
     const int nv = m.verts.size();
     const uint8_t *cu = m.custom0.ptr();
     std::vector<uint8_t> which((size_t)nv, 0);
@@ -5056,7 +5220,7 @@ static Array split_faces(MeshBuf &m, int byte, uint8_t value) {
         any = any || which[(size_t)i] != 0;
     }
     if (!any) {
-        return Array();
+        return;
     }
     MeshBuf part[2];
     std::vector<int32_t> map((size_t)nv, -1);
@@ -5089,17 +5253,7 @@ static Array split_faces(MeshBuf &m, int byte, uint8_t value) {
     m.uv2s = part[0].uv2s;
     m.indices = part[0].indices;
     m.custom0 = part[0].custom0;
-    const MeshBuf &b = part[1];
-    Array mesh;
-    mesh.resize(Mesh::ARRAY_MAX);
-    mesh[Mesh::ARRAY_VERTEX] = b.verts;
-    mesh[Mesh::ARRAY_NORMAL] = b.normals;
-    mesh[Mesh::ARRAY_COLOR] = b.colours;
-    mesh[Mesh::ARRAY_TEX_UV] = b.uvs;
-    mesh[Mesh::ARRAY_TEX_UV2] = b.uv2s;
-    mesh[Mesh::ARRAY_INDEX] = b.indices;
-    mesh[Mesh::ARRAY_CUSTOM0] = b.custom0;
-    return mesh;
+    out = part[1];
 }
 
 /// Every BEHIND_FACE triangle moved out of `m` into mesh arrays of its own
@@ -5121,12 +5275,20 @@ static Array split_glass(MeshBuf &m) {
 /// The behind pass (BEHIND_FACE): into `m`, after the main pass; `cells`
 /// stays set (t_behind) for sky_light_pass, which the caller clears.
 static thread_local double t_behind_cells_ms = 0.0, t_behind_mask_ms = 0.0;
+static void behind_mask(MeshBuf &m, const TileSample &s, bool tops, std::vector<uint8_t> &cells,
+        int ylo, int yhi);
 static void behind_faces(MeshBuf &m, const TileSample &s, bool tops, std::vector<uint8_t> &cells) {
     const uint64_t t0 = Time::get_singleton()->get_ticks_usec();
     int ylo = 0, yhi = 0;
     exposed_brick_cells(s, tops, cells, ylo, yhi);
+    t_behind_cells_ms = (double)(Time::get_singleton()->get_ticks_usec() - t0) / 1000.0;
+    behind_mask(m, s, tops, cells, ylo, yhi);
+}
+/// The behind pass's faces of `cells` (exposed_brick_cells' plates ylo..yhi)
+/// in t_rgn's region; `cells` stays set (t_behind) for sky_light_pass.
+static void behind_mask(MeshBuf &m, const TileSample &s, bool tops, std::vector<uint8_t> &cells,
+        int ylo, int yhi) {
     const uint64_t t1 = Time::get_singleton()->get_ticks_usec();
-    t_behind_cells_ms = (double)(t1 - t0) / 1000.0;
     const std::vector<int32_t> owner((size_t)TILE * TILE, -1);
     const std::vector<Piece> pieces;
     PackedFloat32Array no_studs;
@@ -5146,6 +5308,15 @@ static void behind_faces(MeshBuf &m, const TileSample &s, bool tops, std::vector
     t_behind_mask_ms = (double)(Time::get_singleton()->get_ticks_usec() - t1) / 1000.0;
 }
 
+static thread_local double t_mf_a = 0.0, t_mf_b = 0.0;   // each pass's two halves (stage_ms)
+/// The cells a mask_faces call draws (Docs/HandoffEditCells.md 5a): columns
+/// [x0, x1) x [z0, z1) of the tile, and only courses of `parity` (0 even, 1
+/// odd; -1 every course). The whole tile by default.
+struct RegionRect {
+    int x0 = 0, z0 = 0, x1 = TILE, z1 = TILE;
+    int parity = -1;
+};
+static thread_local RegionRect t_rgn;
 void mask_faces(MeshBuf &m, const TileSample &s, const std::vector<int32_t> &owner,
         const std::vector<Piece> &pieces, uint32_t seed, PackedFloat32Array &studs, int &stud_count) {
     static const int DIRS[6][3] = {
@@ -5178,14 +5349,73 @@ void mask_faces(MeshBuf &m, const TileSample &s, const std::vector<int32_t> &own
     std::vector<uint8_t> face_buf;
     std::vector<int64_t> key_buf;
 
+    // EACH COLUMN'S PLATES WORTH LOOKING AT (ColBands): a face is a solid
+    // cell beside open air (the behind pass: beside an exposed brick's cell),
+    // so outside [rlo, rhi] of its column there is none. Most of a crater
+    // tile's band is rock under one column and sky over the next.
+    std::vector<int16_t> rlo((size_t)TILE * TILE), rhi((size_t)TILE * TILE);
+    if (t_behind == nullptr) {
+        ColBands own_cols;
+        const ColBands *cols = t_cols;
+        if (cols == nullptr) {
+            own_cols.make(s);
+            cols = &own_cols;
+        }
+        for (int lz = 0; lz < TILE; ++lz) {
+            for (int lx = 0; lx < TILE; ++lx) {
+                int a = 0, b = 0;
+                cols->face_range(lx, lz, a, b);
+                rlo[(size_t)lx + TILE * lz] = (int16_t)std::max(a, (int)INT16_MIN);
+                rhi[(size_t)lx + TILE * lz] = (int16_t)std::min(b, (int)INT16_MAX);
+            }
+        }
+    } else {
+        std::vector<int16_t> blo((size_t)SPAN * SPAN, INT16_MAX), bhi((size_t)SPAN * SPAN, INT16_MIN);
+        const int ytop = s.y0 + s.ysize;
+        for (int lz = -MARGIN; lz < TILE + MARGIN; ++lz) {
+            for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
+                const int ci = TileSample::idx(lx, lz);
+                for (int yp = std::max(s.y0, t_behind_lo - 1); yp < std::min(ytop, t_behind_hi + 1); ++yp) {
+                    if ((*t_behind)[(size_t)s.vidx(lx, yp, lz)] != 0) {
+                        blo[(size_t)ci] = (int16_t)std::min<int>(blo[(size_t)ci], yp);
+                        bhi[(size_t)ci] = (int16_t)std::max<int>(bhi[(size_t)ci], yp);
+                    }
+                }
+            }
+        }
+        for (int lz = 0; lz < TILE; ++lz) {
+            for (int lx = 0; lx < TILE; ++lx) {
+                const int i = TileSample::idx(lx, lz);
+                int a = blo[(size_t)i] == INT16_MAX ? INT_MAX : blo[(size_t)i] - 1;
+                int b = bhi[(size_t)i] == INT16_MIN ? INT_MIN : bhi[(size_t)i] + 1;
+                const int nb[4] = { i - 1, i + 1, i - SPAN, i + SPAN };
+                for (int k = 0; k < 4; ++k) {
+                    a = std::min<int>(a, blo[(size_t)nb[k]]);
+                    b = std::max<int>(b, bhi[(size_t)nb[k]]);
+                }
+                rlo[(size_t)lx + TILE * lz] = (int16_t)std::clamp(a, (int)INT16_MIN, (int)INT16_MAX);
+                rhi[(size_t)lx + TILE * lz] = (int16_t)std::clamp(b, (int)INT16_MIN, (int)INT16_MAX);
+            }
+        }
+    }
+
     // THE BOND (Docs/TerrainBond.md): a face is merged only within one
     // brick, so the seams drawn on a wall, a cave roof or a cave floor are
     // the edges of the bricks a shot or a pickaxe takes and the collapse
     // holds. They used to come from a random cut lattice that nothing else
     // knew about. Memoised per cell and course (a cell's three plates and up
     // to six faces ask the same).
-    BondView view(s, t_behind != nullptr ? t_behind_tops : !pieces.empty());
-    std::vector<BondRect> rect_memo((size_t)TILE * TILE * view.c_n, BondRect{ 0, 0, 0, 0 });
+    // One view and memo a bake (t_view, 5a): every region's passes ask the
+    // same bricks; a view is the same answer however much it has memoised.
+    std::unique_ptr<BondView> own_view;
+    std::vector<BondRect> own_memo;
+    const bool tops_here = t_behind != nullptr ? t_behind_tops : !pieces.empty();
+    if (t_view == nullptr || t_view->tops != tops_here || &t_view->s != &s) {
+        own_view = std::make_unique<BondView>(s, tops_here);
+        own_memo.assign((size_t)TILE * TILE * own_view->c_n, BondRect{ 0, 0, 0, 0 });
+    }
+    BondView &view = own_view ? *own_view : *t_view;
+    std::vector<BondRect> &rect_memo = own_view ? own_memo : *t_rect_memo;
     auto brick_rect = [&](int lx, int yp, int lz) -> BondRect {
         const int c = floor_div(yp, PLATES_PER_CELL);
         const int x = s.tx * TILE + lx, z = s.tz * TILE + lz;
@@ -5332,29 +5562,43 @@ void mask_faces(MeshBuf &m, const TileSample &s, const std::vector<int32_t> &own
         (void)u_count;
 
         // Iterate slices along the normal axis.
-        const int w_lo = (dx != 0) ? 0 : ((dy != 0) ? sy0 : 0);
-        const int w_hi = (dx != 0) ? TILE : ((dy != 0) ? sy1 : TILE);
+        const RegionRect R = t_rgn;
+        const int w_lo = (dx != 0) ? R.x0 : ((dy != 0) ? sy0 : R.z0);
+        const int w_hi = (dx != 0) ? R.x1 : ((dy != 0) ? sy1 : R.z1);
 
         for (int w = w_lo; w < w_hi; ++w) {
+            if (dy != 0 && R.parity >= 0 && (floor_div(w, PLATES_PER_CELL) & 1) != R.parity) {
+                continue;   // another region's course
+            }
             // Mask of this slice: material where a face is exposed, 0 where not.
-            const int su = TILE;
-            const int sv = (dy != 0) ? TILE : (sy1 - sy0);
+            const int su = (dx != 0) ? (R.z1 - R.z0) : (R.x1 - R.x0);
+            const int sv = (dy != 0) ? (R.z1 - R.z0) : (sy1 - sy0);
             // One buffer for every slice of every direction. Allocating per
             // slice was six directions times ~85 slices of churn a tile.
             face_buf.assign((size_t)su * sv, 0);
             key_buf.resize((size_t)su * sv);
             std::vector<uint8_t> &face = face_buf;
             std::vector<int64_t> &fkey = key_buf;
+            const uint64_t pa0 = Time::get_singleton()->get_ticks_usec();
 
             for (int v = 0; v < sv; ++v) {
                 for (int u = 0; u < su; ++u) {
                     int lx, yp, lz;
                     if (dx != 0) {        // slice at x = w, u along z, v along y
-                        lx = w; lz = u; yp = sy0 + v;
+                        lx = w; lz = R.z0 + u; yp = sy0 + v;
                     } else if (dy != 0) { // slice at y = w, u along x, v along z
-                        lx = u; lz = v; yp = w;
+                        lx = R.x0 + u; lz = R.z0 + v; yp = w;
                     } else {              // slice at z = w, u along x, v along y
-                        lx = u; lz = w; yp = sy0 + v;
+                        lx = R.x0 + u; lz = w; yp = sy0 + v;
+                    }
+                    if (dy == 0 && R.parity >= 0 && (floor_div(yp, PLATES_PER_CELL) & 1) != R.parity) {
+                        continue;
+                    }
+                    {
+                        const size_t ci = (size_t)lx + TILE * (size_t)lz;
+                        if (yp < rlo[ci] || yp > rhi[ci]) {
+                            continue;
+                        }
                     }
                     if (!s.solid(lx, yp, lz)) {
                         continue;
@@ -5369,8 +5613,13 @@ void mask_faces(MeshBuf &m, const TileSample &s, const std::vector<int32_t> &own
                             continue;
                         }
                         face[(size_t)u + su * v] = (uint8_t)s.voxel(lx, yp, lz);
-                        fkey[(size_t)u + su * v] = (brick_key(lx, yp, lz)
-                                ^ (brick_key(nx, ny, nz) * (int64_t)0x9E3779B97F4A7C1LL)) & INT64_MAX;
+                        // By regions (5a): keyed by its own brick only. The
+                        // brick in front may be another region's, and a key
+                        // reading it would make this region read that brick's
+                        // cells; a quad may then face two bricks in front.
+                        fkey[(size_t)u + su * v] = R.parity >= 0 ? (brick_key(lx, yp, lz) & INT64_MAX)
+                                : ((brick_key(lx, yp, lz)
+                                  ^ (brick_key(nx, ny, nz) * (int64_t)0x9E3779B97F4A7C1LL)) & INT64_MAX);
                         continue;
                     }
                     if (s.solid(lx + dx, yp + dy, lz + dz)) {
@@ -5429,6 +5678,8 @@ void mask_faces(MeshBuf &m, const TileSample &s, const std::vector<int32_t> &own
                 }
             }
 
+            const uint64_t pa1 = Time::get_singleton()->get_ticks_usec();
+            t_mf_a += (double)(pa1 - pa0) / 1000.0;
             // Greedy rectangles over the slice.
             for (int v = 0; v < sv; ++v) {
                 for (int u = 0; u < su;) {
@@ -5478,11 +5729,11 @@ void mask_faces(MeshBuf &m, const TileSample &s, const std::vector<int32_t> &own
                     // Back to world space.
                     int lx, yp, lz;
                     if (dx != 0) {
-                        lx = w; lz = u; yp = sy0 + v;
+                        lx = w; lz = R.z0 + u; yp = sy0 + v;
                     } else if (dy != 0) {
-                        lx = u; lz = v; yp = w;
+                        lx = R.x0 + u; lz = R.z0 + v; yp = w;
                     } else {
-                        lx = u; lz = w; yp = sy0 + v;
+                        lx = R.x0 + u; lz = w; yp = sy0 + v;
                     }
                     Color col = cell_colour(lx, yp, lz);
                     // The brick this face is part of: a piece's (bit 63), or
@@ -5770,6 +6021,7 @@ void mask_faces(MeshBuf &m, const TileSample &s, const std::vector<int32_t> &own
                     u += wdt;
                 }
             }
+            t_mf_b += (double)(Time::get_singleton()->get_ticks_usec() - pa1) / 1000.0;
         }
     }
 }
@@ -7519,10 +7771,58 @@ void light_name_cell(int x, int c, int z) {
 
 /// The kept chunks an update reads and changes: copies made on first write,
 /// put in the store when it ends (the store's lock held all the while).
+/// EVERY CHANGE OF THE KEPT LIGHT, as boxes of light cells (stud x course),
+/// numbered (Docs/HandoffEditCells.md 5a): a region baked with the light at
+/// number n keeps its CUSTOM0 while no later box meets the cells its vertices
+/// read. A box from INT_MIN to INT_MAX: everything (the store cleared).
+struct LightLog {
+    struct Entry {
+        uint64_t seq;
+        Vector3i lo, hi;
+    };
+    std::mutex lock;
+    uint64_t seq = 1;
+    uint64_t dropped_to = 0;   ///< entries up to here are gone: anything older is stale
+    std::deque<Entry> e;
+    static constexpr size_t MAX = 8192;
+};
+static LightLog g_light_log;
+
+static uint64_t light_log_seq() {
+    std::lock_guard<std::mutex> lk(g_light_log.lock);
+    return g_light_log.seq;
+}
+
+static void light_log_add(const Vector3i &lo, const Vector3i &hi) {
+    std::lock_guard<std::mutex> lk(g_light_log.lock);
+    g_light_log.e.push_back(LightLog::Entry{ g_light_log.seq++, lo, hi });
+    while (g_light_log.e.size() > LightLog::MAX) {
+        g_light_log.dropped_to = g_light_log.e.front().seq;
+        g_light_log.e.pop_front();
+    }
+}
+
+/// Did the light change, after number `since`, anywhere in [lo, hi]?
+static bool light_log_hit(uint64_t since, const Vector3i &lo, const Vector3i &hi) {
+    std::lock_guard<std::mutex> lk(g_light_log.lock);
+    if (since <= g_light_log.dropped_to) {
+        return true;
+    }
+    for (auto it = g_light_log.e.rbegin(); it != g_light_log.e.rend() && it->seq >= since; ++it) {
+        if (it->lo.x <= hi.x && it->hi.x >= lo.x && it->lo.y <= hi.y && it->hi.y >= lo.y
+                && it->lo.z <= hi.z && it->hi.z >= lo.z) {
+            return true;
+        }
+    }
+    return false;
+}
+
 struct LightWork {
     std::unordered_map<uint64_t, std::shared_ptr<std::vector<uint8_t>>> w;
     bool missing = false;
     int64_t changed = 0;
+    /// The cells it changed, a box (light_log_add).
+    Vector3i lo{ INT_MAX, INT_MAX, INT_MAX }, hi{ INT_MIN, INT_MIN, INT_MIN };
     int last_cx = INT_MIN, last_cy = INT_MIN, last_cz = INT_MIN;
     const LightChunk *last_base = nullptr;
     std::vector<uint8_t> *last_w = nullptr;
@@ -7562,6 +7862,8 @@ struct LightWork {
         if (cur < 0 || cur == v) {
             return;
         }
+        lo = Vector3i(std::min(lo.x, x), std::min(lo.y, c), std::min(lo.z, z));
+        hi = Vector3i(std::max(hi.x, x), std::max(hi.y, c), std::max(hi.z, z));
         if (last_w == nullptr) {
             const uint64_t k = lchunk_key(x >> 5, c >> 5, z >> 5);
             auto copy = std::make_shared<std::vector<uint8_t>>((size_t)LC * LC * LC);
@@ -7775,6 +8077,9 @@ void light_update() {
         if (W.changed == 0) {
             ++g_lstore.quiet;
         }
+        if (W.lo.x <= W.hi.x) {
+            light_log_add(W.lo, W.hi);
+        }
     } else {
         // A chunk it needed is not kept (ground never edited, or far from
         // the eye: lit by each bake's own fill). Every cell whose state
@@ -7847,6 +8152,15 @@ void light_update() {
             z1 += SKY_MAX + 1;
             c0 -= SKY_MAX + 1;
             c1 += SKY_MAX + 1;
+            // What may have changed: the whole reach if light can spread,
+            // else only the changed cells (the chunks dropped come back the
+            // same everywhere else).
+            if (spread) {
+                light_log_add(Vector3i(x0, c0, z0), Vector3i(x1, c1, z1));
+            } else {
+                light_log_add(Vector3i(x0 + SKY_MAX + 1, c0 + SKY_MAX + 1, z0 + SKY_MAX + 1),
+                        Vector3i(x1 - SKY_MAX - 1, c1 - SKY_MAX - 1, z1 - SKY_MAX - 1));
+            }
             // Kept chunks it can reach are stale now: dropped.
             for (auto it = g_lstore.chunks.begin(); it != g_lstore.chunks.end();) {
                 auto unpack = [&](int sh) {
@@ -7914,9 +8228,31 @@ struct KeptLight {
 /// Z (the tile's origin is stud gx0, gz0), absolute in Y.
 /// `studs` (stud_stride 20): each stud's custom data gets the light of the
 /// cell it stands in, as a vertex facing up there would (Docs/MineWorld.md 20).
+/// Step 5a's regions (Docs/HandoffEditCells.md): the pass lights several
+/// regions' meshes at once. `vseg` / `sseg`: where each region's vertices and
+/// studs start (one more entry: the end); `seg_box` gets, per region, the box
+/// of light cells its vertices and studs read (x, c, z lo then hi) and
+/// `seg_dark` whether one read an open cell under the sky floor. `y_lo` /
+/// `y_hi`: the heights of every region of the tile (kept ones too), so the
+/// grid and light_lo / light_hi are the whole tile's.
+struct LightSegs {
+    std::vector<int> vseg, sseg;
+    std::vector<std::array<int, 6>> box;
+    /// The behind cells (sample plates, lx yp lz lo then hi) a region's
+    /// behind vertices walked through to their light (t_behind).
+    std::vector<std::array<int, 6>> wbox;
+    std::vector<uint8_t> dark;
+    float y_lo = 1e30f, y_hi = -1e30f;
+    bool overlay_dark = false;
+};
 static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictionary &out,
-        PackedFloat32Array *studs = nullptr) {
-    if (!g_sky_light.load(std::memory_order_relaxed) || m.verts.is_empty()) {
+        PackedFloat32Array *studs = nullptr, LightSegs *segs = nullptr) {
+    if (!g_sky_light.load(std::memory_order_relaxed)) {
+        return;
+    }
+    // A region bake (segs) lights whatever it is handed, if the tile has
+    // any mesh at all: its keys must not depend on which regions were kept.
+    if (segs == nullptr ? m.verts.is_empty() : segs->y_lo > segs->y_hi) {
         return;
     }
     const uint64_t t0 = Time::get_singleton()->get_ticks_usec();
@@ -7924,7 +8260,7 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
     const Vector3 *v = m.verts.ptr();
     const Vector3 *nr = m.normals.ptr();
     const int gx0 = s.tx * TILE, gz0 = s.tz * TILE;
-    float ymin = 1e30f, ymax = -1e30f;
+    float ymin = segs != nullptr ? segs->y_lo : 1e30f, ymax = segs != nullptr ? segs->y_hi : -1e30f;
     for (int i = 0; i < n; ++i) {
         ymin = std::min(ymin, v[i].y);
         ymax = std::max(ymax, v[i].y);
@@ -8067,6 +8403,7 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
     // now: its light is what the hole will have, read from the far side of
     // that brick (stepping along the normal while the cell is that brick's).
     const uint8_t *c0 = m.custom0.ptr();
+    std::array<int, 6> *walk = nullptr;   // the vertex's region's walk box (segs)
     auto behind_at = [&](int i) -> Vector3 {
         const Vector3 nrm = nr[i];
         const Vector3 step(nrm.x * STUD_M, nrm.y * PLATE_M, nrm.z * STUD_M);
@@ -8075,6 +8412,11 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
             const Vector3 mid = q + step * 0.5f;
             const int lx = (int)std::floor(mid.x / STUD_M), yp = (int)std::floor(mid.y / PLATE_M);
             const int lz = (int)std::floor(mid.z / STUD_M);
+            if (walk != nullptr) {
+                std::array<int, 6> &b = *walk;
+                b[0] = std::min(b[0], lx); b[1] = std::min(b[1], yp); b[2] = std::min(b[2], lz);
+                b[3] = std::max(b[3], lx); b[4] = std::max(b[4], yp); b[5] = std::max(b[5], lz);
+            }
             if (lx < -MARGIN || lz < -MARGIN || lx >= TILE + MARGIN || lz >= TILE + MARGIN
                     || !s.in_y(yp) || (*t_behind)[(size_t)s.vidx(lx, yp, lz)] == 0) {
                 break;
@@ -8096,7 +8438,48 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
     // Block light answers for every open cell a vertex reads, sky or not.
     Vector3i blo(INT_MAX, INT_MAX, INT_MAX), bhi(INT_MIN, INT_MIN, INT_MIN);
     bool dark = false;
-    for (int i = 0; i < n + ns + nb; ++i) {
+    // The kept light needs no bounds (nothing to fill) unless there is lava
+    // to light from: then only block light's box is wanted.
+    const bool bounds = !kept || BrickFluid::lava_total() > 0;
+    // Which region a vertex or stud is of (segs), and its box.
+    const int nseg = segs != nullptr ? (int)segs->vseg.size() - 1 : 0;
+    if (segs != nullptr) {
+        segs->box.assign((size_t)std::max(nseg, 0), std::array<int, 6>{ INT_MAX, INT_MAX, INT_MAX, INT_MIN, INT_MIN, INT_MIN });
+        segs->dark.assign((size_t)std::max(nseg, 0), 0);
+        segs->wbox.assign((size_t)std::max(nseg, 0), std::array<int, 6>{ INT_MAX, INT_MAX, INT_MAX, INT_MIN, INT_MIN, INT_MIN });
+        segs->overlay_dark = false;
+    }
+    int seg_v = 0, seg_s = 0;
+    auto seg_of = [&](int i) -> int {   // i: a vertex (< n), a stud (< n + ns), else -1
+        if (segs == nullptr || i >= n + ns) {
+            return -1;
+        }
+        if (i < n) {
+            while (seg_v + 1 < nseg && i >= segs->vseg[(size_t)seg_v + 1]) ++seg_v;
+            while (seg_v > 0 && i < segs->vseg[(size_t)seg_v]) --seg_v;
+            return seg_v;
+        }
+        const int k = i - n;
+        while (seg_s + 1 < nseg && k >= segs->sseg[(size_t)seg_s + 1]) ++seg_s;
+        while (seg_s > 0 && k < segs->sseg[(size_t)seg_s]) --seg_s;
+        return seg_s;
+    };
+    auto seg_note = [&](int sg, int ix, int iy, int iz) {
+        if (sg < 0) {
+            return;
+        }
+        std::array<int, 6> &b = segs->box[(size_t)sg];
+        b[0] = std::min(b[0], ix); b[1] = std::min(b[1], iy); b[2] = std::min(b[2], iz);
+        b[3] = std::max(b[3], ix + 1); b[4] = std::max(b[4], iy + 1); b[5] = std::max(b[5], iz + 1);
+    };
+    auto seg_dark = [&](int sg) {
+        if (sg >= 0) {
+            segs->dark[(size_t)sg] = 1;
+        } else if (segs != nullptr) {
+            segs->overlay_dark = true;
+        }
+    };
+    for (int i = 0; bounds && i < n + ns + nb; ++i) {
         int ix, iy, iz;
         float fx, fy, fz;
         if (i < n) {
@@ -8117,6 +8500,7 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
                 continue;
             }
             dark = true;
+            seg_dark(i < n + ns ? seg_of(i) : -1);
             lo = Vector3i(std::min(lo.x, x), std::min(lo.y, c), std::min(lo.z, z));
             hi = Vector3i(std::max(hi.x, x), std::max(hi.y, c), std::max(hi.z, z));
         }
@@ -8141,11 +8525,15 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
     }
     const double block_ms = (double)(Time::get_singleton()->get_ticks_usec() - tb) / 1000.0;
     const bool lit = seeds > 0;
-    uint8_t *cu = m.custom0.ptrw();
+    uint8_t *cu = n > 0 ? m.custom0.ptrw() : nullptr;
     for (int i = 0; i < n; ++i) {
         int ix, iy, iz;
         float fx, fy, fz;
+        const int sg = seg_of(i);
+        walk = sg >= 0 ? &segs->wbox[(size_t)sg] : nullptr;
         corners(i, ix, iy, iz, fx, fy, fz);
+        walk = nullptr;
+        seg_note(sg, ix, iy, iz);
         float sum = 0.0f, wsum = 0.0f;
         for (int k = 0; k < 8; ++k) {
             const int x = ix + (k & 1), c = iy + ((k >> 1) & 1), z = iz + ((k >> 2) & 1);
@@ -8154,7 +8542,12 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
             }
             const float w = ((k & 1) ? fx : 1.0f - fx) * (((k >> 1) & 1) ? fy : 1.0f - fy)
                     * (((k >> 2) & 1) ? fz : 1.0f - fz);
-            sum += w * (float)LIT(x, c, z);
+            const int lit_here = LIT(x, c, z);
+            if (!bounds && lit_here != SKY_MAX) {   // as the bounds pass says it
+                dark = true;
+                seg_dark(sg);
+            }
+            sum += w * (float)lit_here;
             wsum += w;
         }
         float lv = 0.0f;
@@ -8192,6 +8585,8 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
         int ix, iy, iz;
         float fx, fy, fz;
         corners_at(stud_at(k), UP, ix, iy, iz, fx, fy, fz);
+        const int sg = seg_of(n + k);
+        seg_note(sg, ix, iy, iz);
         float sum = 0.0f, wsum = 0.0f, bs = 0.0f;
         for (int c8 = 0; c8 < 8; ++c8) {
             const int x = ix + (c8 & 1), c = iy + ((c8 >> 1) & 1), z = iz + ((c8 >> 2) & 1);
@@ -8200,7 +8595,12 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
             }
             const float w = ((c8 & 1) ? fx : 1.0f - fx) * (((c8 >> 1) & 1) ? fy : 1.0f - fy)
                     * (((c8 >> 2) & 1) ? fz : 1.0f - fz);
-            sum += w * (float)LIT(x, c, z);
+            const int lit_here = LIT(x, c, z);
+            if (!bounds && lit_here != SKY_MAX) {
+                dark = true;
+                seg_dark(sg);
+            }
+            sum += w * (float)lit_here;
             if (lit) {
                 bs += w * (float)g.block_light(x, c, z);
             }
@@ -8215,6 +8615,7 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
         int ix, iy, iz;
         float fx, fy, fz;
         corners_at(bpts[(size_t)k], bnrm[(size_t)k], ix, iy, iz, fx, fy, fz);
+        const int sg = -1;
         float sum = 0.0f, wsum = 0.0f, bs = 0.0f;
         for (int c8 = 0; c8 < 8; ++c8) {
             const int x = ix + (c8 & 1), c = iy + ((c8 >> 1) & 1), z = iz + ((c8 >> 2) & 1);
@@ -8223,7 +8624,12 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
             }
             const float w = ((c8 & 1) ? fx : 1.0f - fx) * (((c8 >> 1) & 1) ? fy : 1.0f - fy)
                     * (((c8 >> 2) & 1) ? fz : 1.0f - fz);
-            sum += w * (float)LIT(x, c, z);
+            const int lit_here = LIT(x, c, z);
+            if (!bounds && lit_here != SKY_MAX) {
+                dark = true;
+                seg_dark(sg);
+            }
+            sum += w * (float)lit_here;
             if (lit) {
                 bs += w * (float)g.block_light(x, c, z);
             }
@@ -8317,10 +8723,13 @@ static void light_update_any() {
 } // namespace brick
 
 static void light_store_clear() {
-    std::lock_guard<std::mutex> lk(g_lstore.lock);
-    g_lstore.chunks.clear();
-    ++g_lstore.epoch;
-    t_ln = LightNote();
+    {
+        std::lock_guard<std::mutex> lk(g_lstore.lock);
+        g_lstore.chunks.clear();
+        ++g_lstore.epoch;
+        t_ln = LightNote();
+    }
+    light_log_add(Vector3i(INT_MIN, INT_MIN, INT_MIN), Vector3i(INT_MAX, INT_MAX, INT_MAX));
 }
 
 static void light_stats_into(Dictionary &d, bool reset) {
@@ -8800,7 +9209,11 @@ Dictionary BrickTerrain::build_section(int tx, int sy, int tz) {
     int cave_boxes = 0;
     PackedFloat32Array studs;
     int stud_count = 0;
+    ColBands cols;
+    struct ColsReset { ~ColsReset() { t_cols = nullptr; } } cols_reset;
     if (sample_section(tx, sy, tz, s)) {
+        cols.make(s);
+        t_cols = &cols;
         const std::vector<int32_t> owner((size_t)TILE * TILE, -1);
         const std::vector<Piece> pieces;
         mask_faces(m, s, owner, pieces, g_field.seed, studs, stud_count);
@@ -8854,7 +9267,437 @@ Dictionary BrickTerrain::build_section(int tx, int sy, int tz) {
     return out;
 }
 
+// --- step 5a: regions, their hashes and the kept regions ----------------------
+// (Docs/HandoffEditCells.md 5a)
+
+/// One region's bake: its meshes (lit), things, overlay notes, and what it
+/// read (`geo`) and when its light was made.
+struct RegionOut {
+    RegionRect r;
+    uint64_t geo = 0;
+    bool geo_ok = false;
+    MeshBuf main, glass, behind;
+    PackedFloat32Array studs, tufts, pebbles, bricks;
+    int stud_count = 0, scatter_count = 0, brick_count = 0, curve_cells = 0;
+    std::vector<NoteRec> notes;
+    /// Lit from the kept light (else: lit again next bake), at log number
+    /// lit_seq, reading the light cells in lit_box (x c z lo, then hi).
+    bool lit_kept = false;
+    uint64_t lit_seq = 0;
+    std::array<int, 6> lit_box{ 0, 0, 0, -1, -1, -1 };
+    /// Its behind vertices' walks (sample plates) and the behind cells there.
+    std::array<int, 6> walk_box{ 0, 0, 0, -1, -1, -1 };
+    uint64_t walk_hash = 0;
+    bool dark = false;
+    float ylo = 1e30f, yhi = -1e30f;
+};
+
+static std::atomic<int> g_mesh_region{ 0 };
+
+/// The tile's regions; false (one region, the tile) when they are off. The
+/// pattern library's squares: even courses' at multiples of its square,
+/// odd courses' shifted by its offset -- a pattern brick never crosses one.
+static bool tile_regions(std::vector<RegionRect> &out) {
+    out.clear();
+    const int sq = brick::fit_square();
+    const int off = brick::fit_square_offset();
+    const bool on = g_mesh_region.load(std::memory_order_relaxed) == 16 && sq == 16 && off >= 0
+            && TILE == 32 && g_bond_top && !g_smooth_terrain && !brick::g_slope_pieces
+            && g_sun_dir.length_squared() < 1e-6f;
+    if (!on) {
+        out.push_back(RegionRect());
+        return false;
+    }
+    for (int z = 0; z < TILE; z += 16) {
+        for (int x = 0; x < TILE; x += 16) {
+            out.push_back(RegionRect{ x, z, x + 16, z + 16, 0 });
+        }
+    }
+    const int o = ((off % 16) + 16) % 16;
+    std::vector<int> cuts{ 0 };
+    for (int c = o; c < TILE; c += 16) {
+        if (c > 0) {
+            cuts.push_back(c);
+        }
+    }
+    cuts.push_back(TILE);
+    for (size_t zi = 0; zi + 1 < cuts.size(); ++zi) {
+        for (size_t xi = 0; xi + 1 < cuts.size(); ++xi) {
+            out.push_back(RegionRect{ cuts[xi], cuts[zi], cuts[xi + 1], cuts[zi + 1], 1 });
+        }
+    }
+    return true;
+}
+
+struct H64 {
+    uint64_t h = 0x243F6A8885A308D3ULL;
+    void u64(uint64_t v) {
+        h ^= v + 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2);
+        h *= 0xFF51AFD7ED558CCDULL;
+        h ^= h >> 31;
+    }
+    void bytes(const void *p, size_t n) {
+        const uint8_t *b = (const uint8_t *)p;
+        while (n >= 8) {
+            uint64_t v;
+            memcpy(&v, b, 8);
+            u64(v);
+            b += 8;
+            n -= 8;
+        }
+        uint64_t v = 0;
+        memcpy(&v, b, n);
+        u64(v ^ ((uint64_t)n << 56));
+    }
+};
+
+/// What every region of a tile reads alike: the field, the switches, the
+/// fills and placed bricks near.
+static uint64_t region_global_hash(int tx, int tz, bool behind_baked, bool tops, uint8_t mat0) {
+    H64 h;
+    h.u64(field_serial());
+    h.u64(((uint64_t)(uint32_t)tx << 32) | (uint32_t)tz);
+    h.u64((g_sky_light.load(std::memory_order_relaxed) ? 1u : 0u) | (behind_baked ? 2u : 0u)
+            | (tops ? 4u : 0u) | (g_bond_top ? 8u : 0u) | ((uint64_t)mat0 << 8)
+            | ((uint64_t)stud_stride() << 16) | ((uint64_t)(uint32_t)brick::fit_square_offset() << 32));
+    for (int dz = -1; dz <= 1; ++dz) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            h.u64(fill_serial(tx + dx, tz + dz));
+        }
+    }
+    h.u64(placed_serial());
+    return h.h;
+}
+
+static void hash_piece(H64 &h, const Piece &p) {
+    h.u64(((uint64_t)(uint16_t)p.ox) | ((uint64_t)(uint16_t)p.oz << 16) | ((uint64_t)(uint16_t)p.sx << 32)
+            | ((uint64_t)(uint16_t)p.sz << 48));
+    h.u64(((uint64_t)(uint16_t)p.h) | ((uint64_t)(uint16_t)p.top << 16) | ((uint64_t)p.mat << 32)
+            | ((uint64_t)p.studded << 40) | ((uint64_t)p.kind << 48) | ((uint64_t)p.ramp << 56));
+    h.u64(((uint64_t)p.slope_len) | ((uint64_t)p.fall << 8) | ((uint64_t)p.slope_s0 << 16)
+            | ((uint64_t)p.overlay << 24) | ((uint64_t)p.held << 32));
+    h.u64(((uint64_t)(uint16_t)p.bx) | ((uint64_t)(uint16_t)p.bz << 16) | ((uint64_t)(uint16_t)p.bsx << 32)
+            | ((uint64_t)(uint16_t)p.bsz << 48));
+}
+
+/// WHAT A REGION READS, hashed. Its faces read cells round them, and a cell's
+/// brick (BondView) reads the cells of that brick, which is in the region's
+/// own square (the pattern library's rule; the behind pass keys a face by
+/// its own brick only) -- so: every sample array over the region and HALO
+/// round it (cells over the
+/// plates where any of those columns meets open air, a tall brick under it,
+/// the air over); the behind pass's cells there; the pieces owning those
+/// columns and the columns round each piece that touches the region. Past
+/// the sample it reads the next tiles' cells: their edge serials.
+static uint64_t region_geo_hash(const TileSample &s, const RegionRect &R, const std::vector<Piece> &pieces,
+        const std::vector<int32_t> &owner, const std::vector<uint8_t> *behind, const ColBands &cols,
+        uint64_t global, int tx, int tz, const std::vector<int16_t> *blo, const std::vector<int16_t> *bhi) {
+    // Cells beside a face, and the cell beside that (the edge probes); a
+    // face's brick is in its region's square (pattern bricks never cross one).
+    constexpr int HALO = 2;
+    H64 h;
+    h.u64(global);
+    h.u64((uint64_t)R.x0 | ((uint64_t)R.z0 << 8) | ((uint64_t)R.x1 << 16) | ((uint64_t)R.z1 << 24)
+            | ((uint64_t)(R.parity + 1) << 32));
+    const int wx0 = std::max(R.x0 - HALO, -MARGIN), wx1 = std::min(R.x1 + HALO, TILE + MARGIN);
+    const int wz0 = std::max(R.z0 - HALO, -MARGIN), wz1 = std::min(R.z1 + HALO, TILE + MARGIN);
+    const int ww = wx1 - wx0;
+    int lo = INT_MAX, hi = INT_MIN;
+    for (int z = wz0; z < wz1; ++z) {
+        for (int x = wx0; x < wx1; ++x) {
+            const int i = TileSample::idx(x, z);
+            lo = std::min(lo, (int)cols.lo_open[(size_t)i] - 1);
+            hi = std::max(hi, (int)cols.hi_solid[(size_t)i]);
+        }
+    }
+    lo -= 3 * PLATES_PER_CELL + 1;   // a tall brick's courses under its exposed one
+    hi += 1;
+    // The behind cells here, wherever the air that exposed their bricks is.
+    if (blo != nullptr) {
+        for (int z = wz0; z < wz1; ++z) {
+            for (int x = wx0; x < wx1; ++x) {
+                const int i = TileSample::idx(x, z);
+                if ((*blo)[(size_t)i] <= (*bhi)[(size_t)i]) {
+                    lo = std::min(lo, (int)(*blo)[(size_t)i] - 2);
+                    hi = std::max(hi, (int)(*bhi)[(size_t)i] + 2);
+                }
+            }
+        }
+    }
+    const int ytop = s.y0 + s.ysize;
+    h.u64((uint64_t)(uint32_t)lo | ((uint64_t)(uint32_t)hi << 32));
+    h.u64(lo < s.y0 ? (uint64_t)(uint32_t)s.y0 : 0);
+    h.u64(hi >= ytop ? (uint64_t)(uint32_t)ytop : 0);
+    h.u64(s.lo_owned() >= lo - 2 ? (uint64_t)(uint32_t)s.lo_owned() : 0);
+    h.u64(s.hi_owned() <= hi + 2 ? (uint64_t)(uint32_t)s.hi_owned() : 0);
+    const int ylo = std::max(lo, s.y0), yhi = std::min(hi, ytop - 1);
+    for (int z = wz0; z < wz1; ++z) {
+        for (int y = ylo; y <= yhi; ++y) {
+            const size_t i = (size_t)s.vidx(wx0, y, z);
+            h.bytes(&s.vox[i], (size_t)ww);
+            h.bytes(&s.open[i], (size_t)ww);
+            if (behind != nullptr) {
+                h.bytes(&(*behind)[i], (size_t)ww);
+            }
+        }
+        const size_t c = (size_t)TileSample::idx(wx0, z);
+        h.bytes(&s.tp[c], (size_t)ww * sizeof(int16_t));
+        h.bytes(&s.gtp[c], (size_t)ww * sizeof(int16_t));
+        h.bytes(&s.h[c], (size_t)ww * sizeof(int16_t));
+        h.bytes(&s.mat[c], (size_t)ww);
+        h.bytes(&s.col[c], (size_t)ww);
+        h.bytes(&s.plate[c], (size_t)ww);
+        h.bytes(&s.ramp[c], (size_t)ww);
+        h.bytes(&s.smooth[c], (size_t)ww);
+        for (const std::vector<uint8_t> *a : { &s.sl_r, &s.sl_len, &s.sl_d, &s.sl_fall }) {
+            if (!a->empty()) {
+                h.bytes(&(*a)[c], (size_t)ww);
+            }
+        }
+        for (int x = std::max(wx0, 0); x < std::min(wx1, TILE); ++x) {
+            if (z < 0 || z >= TILE) {
+                break;
+            }
+            const int32_t o = owner[(size_t)x + TILE * z];
+            if (o < 0) {
+                h.u64(~0ULL);
+            } else {
+                hash_piece(h, pieces[(size_t)o]);
+            }
+        }
+    }
+    // Each piece that touches the region: the columns round it (its sides,
+    // its partners) -- a piece may reach past the halo.
+    std::vector<uint8_t> seen(pieces.size(), 0);
+    auto ring = [&](size_t pi) {
+        if (seen[pi]) {
+            return;
+        }
+        seen[pi] = 1;
+        const Piece &p = pieces[pi];
+        hash_piece(h, p);
+        for (int z = p.oz - 1; z <= p.oz + p.sz; ++z) {
+            for (int x = p.ox - 1; x <= p.ox + p.sx; ++x) {
+                const int i = TileSample::idx(x, z);
+                h.u64((uint64_t)(uint16_t)s.tp[(size_t)i] | ((uint64_t)s.smooth[(size_t)i] << 16)
+                        | ((uint64_t)s.ramp[(size_t)i] << 24) | ((uint64_t)(s.sl_r.empty() ? 0 : s.sl_r[(size_t)i]) << 32));
+                const int32_t o = (x >= 0 && z >= 0 && x < TILE && z < TILE) ? owner[(size_t)x + TILE * z] : -1;
+                h.u64(o < 0 ? ~0ULL : ((uint64_t)pieces[(size_t)o].kind | ((uint64_t)pieces[(size_t)o].overlay << 8)));
+            }
+        }
+    };
+    for (int z = R.z0; z < R.z1; ++z) {
+        for (int x = R.x0; x < R.x1; ++x) {
+            const int32_t o = owner[(size_t)x + TILE * z];
+            if (o >= 0) {
+                ring((size_t)o);
+            }
+        }
+    }
+    for (size_t pi = 0; pi < pieces.size(); ++pi) {
+        const Piece &p = pieces[pi];
+        if (p.ox >= R.x0 && p.ox < R.x1 && p.oz >= R.z0 && p.oz < R.z1) {
+            ring(pi);
+        }
+    }
+    // Past the sample: the next tiles' edge serials (and their corners'). An
+    // odd course's square cut by the tile edge holds bricks reaching into the
+    // next tile, read by BondView past the sample's margin.
+    const bool odd = R.parity == 1;
+    const bool xm = R.x0 - HALO < -MARGIN || (odd && R.x0 == 0);
+    const bool xp = R.x1 + HALO > TILE + MARGIN || (odd && R.x1 == TILE);
+    const bool zm = R.z0 - HALO < -MARGIN || (odd && R.z0 == 0);
+    const bool zp = R.z1 + HALO > TILE + MARGIN || (odd && R.z1 == TILE);
+    if (xm) {
+        h.u64(edge_serial(tx - 1, tz, 1));
+        h.u64(edge_serial(tx - 1, tz - 1, 7));
+        h.u64(edge_serial(tx - 1, tz + 1, 5));
+    }
+    if (xp) {
+        h.u64(edge_serial(tx + 1, tz, 0));
+        h.u64(edge_serial(tx + 1, tz - 1, 6));
+        h.u64(edge_serial(tx + 1, tz + 1, 4));
+    }
+    if (zm) {
+        h.u64(edge_serial(tx, tz - 1, 3));
+        h.u64(edge_serial(tx - 1, tz - 1, 7));
+        h.u64(edge_serial(tx + 1, tz - 1, 6));
+    }
+    if (zp) {
+        h.u64(edge_serial(tx, tz + 1, 2));
+        h.u64(edge_serial(tx - 1, tz + 1, 5));
+        h.u64(edge_serial(tx + 1, tz + 1, 4));
+    }
+    return h.h;
+}
+
+/// The behind cells in `b` (sample plates, clipped to the sample).
+static uint64_t behind_box_hash(const TileSample &s, const std::vector<uint8_t> &cells, const std::array<int, 6> &b) {
+    H64 h;
+    const int x0 = std::max(b[0], -MARGIN), x1 = std::min(b[3], TILE + MARGIN - 1);
+    const int z0 = std::max(b[2], -MARGIN), z1 = std::min(b[5], TILE + MARGIN - 1);
+    const int y0 = std::max(b[1], s.y0), y1 = std::min(b[4], s.y0 + s.ysize - 1);
+    h.u64(((uint64_t)(uint32_t)y0 << 32) | (uint32_t)y1);
+    if (cells.empty()) {
+        return h.h;
+    }
+    for (int z = z0; z <= z1; ++z) {
+        for (int y = y0; y <= y1 && x0 <= x1; ++y) {
+            h.bytes(&cells[(size_t)s.vidx(x0, y, z)], (size_t)(x1 - x0 + 1));
+        }
+    }
+    return h.h;
+}
+
+/// THE KEPT REGIONS: the tiles round the eye (light_ring), least recently
+/// used out. Never destroyed at exit with the engine gone: a pointer, cleared
+/// by BrickTerrain::release_caches from the module's uninitialize.
+struct RegionCache {
+    std::mutex lock;
+    struct Tile {
+        std::vector<std::shared_ptr<const RegionOut>> r;
+        uint64_t used = 0;
+    };
+    std::unordered_map<int64_t, Tile> tiles;
+    uint64_t clock = 0;
+    std::atomic<int64_t> baked{ 0 }, kept{ 0 }, relit{ 0 }, builds{ 0 };
+};
+static RegionCache *g_rcache = new RegionCache();
+constexpr size_t RCACHE_MAX = 25;   // the light ring's 5 x 5
+
+static void region_cache_get(int tx, int tz, std::vector<std::shared_ptr<const RegionOut>> &out) {
+    std::lock_guard<std::mutex> lk(g_rcache->lock);
+    auto it = g_rcache->tiles.find(tile_key(tx, tz));
+    if (it != g_rcache->tiles.end()) {
+        out = it->second.r;
+        it->second.used = ++g_rcache->clock;
+    }
+}
+
+static void region_cache_put(int tx, int tz, const std::vector<std::shared_ptr<const RegionOut>> &r) {
+    std::vector<std::shared_ptr<const RegionOut>> old;   // freed out of the lock
+    std::lock_guard<std::mutex> lk(g_rcache->lock);
+    RegionCache::Tile &t = g_rcache->tiles[tile_key(tx, tz)];
+    old.swap(t.r);
+    t.r = r;
+    t.used = ++g_rcache->clock;
+    while (g_rcache->tiles.size() > RCACHE_MAX) {
+        auto worst = g_rcache->tiles.begin();
+        for (auto it = g_rcache->tiles.begin(); it != g_rcache->tiles.end(); ++it) {
+            if (it->second.used < worst->second.used) {
+                worst = it;
+            }
+        }
+        g_rcache->tiles.erase(worst);
+    }
+}
+
+static void region_cache_clear() {
+    std::unordered_map<int64_t, RegionCache::Tile> old;
+    std::lock_guard<std::mutex> lk(g_rcache->lock);
+    old.swap(g_rcache->tiles);
+}
+
+static void region_cache_stats(Dictionary &d, bool reset) {
+    int64_t bytes = 0;
+    int regions = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_rcache->lock);
+        for (const auto &kv : g_rcache->tiles) {
+            for (const auto &r : kv.second.r) {
+                ++regions;
+                for (const MeshBuf *b : { &r->main, &r->glass, &r->behind }) {
+                    bytes += (int64_t)b->verts.size() * (12 + 12 + 16 + 8 + 8 + 4) + (int64_t)b->indices.size() * 4;
+                }
+                bytes += ((int64_t)r->studs.size() + r->tufts.size() + r->pebbles.size() + r->bricks.size()) * 4;
+                bytes += (int64_t)r->notes.size() * (int64_t)sizeof(NoteRec);
+            }
+        }
+        d["region_tiles"] = (int)g_rcache->tiles.size();
+    }
+    d["region_kept_regions"] = regions;
+    d["region_bytes"] = bytes;
+    d["region_builds"] = g_rcache->builds.load();
+    d["region_baked"] = g_rcache->baked.load();
+    d["region_reused"] = g_rcache->kept.load();
+    d["region_relit"] = g_rcache->relit.load();
+    if (reset) {
+        g_rcache->builds = 0;
+        g_rcache->baked = 0;
+        g_rcache->kept = 0;
+        g_rcache->relit = 0;
+    }
+}
+
+/// A region's notes into the tile's overlay list (t_bricks), as called.
+static void replay_notes(const std::vector<NoteRec> &notes) {
+    std::vector<NoteRec> *log = t_note_log;
+    t_note_log = nullptr;
+    for (const NoteRec &n : notes) {
+        if (n.kind == 0) {
+            note_brick(n.a[0], n.a[1], n.a[2], n.a[3], n.a[4], n.a[5], n.mat, n.col, n.studded, n.a[6]);
+        } else {
+            note_face(n.a[0], n.a[1], n.a[2], n.a[3], n.a[4], n.a[5], n.a[6], n.a[7], n.a[8]);
+        }
+    }
+    t_note_log = log;
+}
+
+/// `src` appended to `dst`, its indices moved on.
+static void join_mesh(MeshBuf &dst, const MeshBuf &src) {
+    const int nv = src.verts.size();
+    if (nv == 0) {
+        return;
+    }
+    const int base = dst.verts.size();
+    if (base == 0) {
+        dst.verts = src.verts;
+        dst.normals = src.normals;
+        dst.colours = src.colours;
+        dst.uvs = src.uvs;
+        dst.uv2s = src.uv2s;
+        dst.indices = src.indices;
+        dst.custom0 = src.custom0;
+        return;
+    }
+    dst.verts.append_array(src.verts);
+    dst.normals.append_array(src.normals);
+    dst.colours.append_array(src.colours);
+    dst.uvs.append_array(src.uvs);
+    dst.uv2s.append_array(src.uv2s);
+    dst.custom0.append_array(src.custom0);
+    const int ni = src.indices.size();
+    const int at = dst.indices.size();
+    dst.indices.resize(at + ni);
+    int32_t *w = dst.indices.ptrw() + at;
+    const int32_t *r = src.indices.ptr();
+    for (int i = 0; i < ni; ++i) {
+        w[i] = r[i] + base;
+    }
+}
+
+/// Is tile (tx, tz) lit from the kept light (sky_light_pass's `kept`)?
+static bool light_kept_for(int tx, int tz) {
+    return g_kept_light.load(std::memory_order_relaxed) && light_ring(tx, tz)
+            && deepest_edit_near(tx, tz) != INT_MAX;
+}
+
+static Dictionary build_tile_impl(int tx, int tz, bool use_cache);
 Dictionary BrickTerrain::build_tile(int tx, int tz) {
+    return build_tile_impl(tx, tz, true);
+}
+Dictionary BrickTerrain::build_tile_uncached(int tx, int tz) {
+    return build_tile_impl(tx, tz, false);
+}
+void BrickTerrain::set_mesh_region(int studs) {
+    g_mesh_region.store(studs == 16 ? 16 : 0, std::memory_order_relaxed);
+    region_cache_clear();
+}
+int BrickTerrain::get_mesh_region() { return g_mesh_region.load(std::memory_order_relaxed); }
+void BrickTerrain::clear_region_cache() { region_cache_clear(); }
+void BrickTerrain::release_caches() { region_cache_clear(); }
+
+static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     std::map<std::array<int, 3>, OutBrick> overlay;
     t_bricks = &overlay;
     struct OverlayReset { ~OverlayReset() { t_bricks = nullptr; } } overlay_reset;
@@ -8864,6 +9707,10 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
     const std::shared_ptr<const brick::TilePack> packed = brick::packed_tile(tx, tz, s);
     const std::vector<Piece> &pieces = packed->pieces;
     const std::vector<int32_t> &owner = packed->owner;
+    ColBands cols;
+    cols.make(s);
+    t_cols = &cols;
+    struct ColsReset { ~ColsReset() { t_cols = nullptr; } } cols_reset;
     // Each stage's ms (terrain_edit_bench_probe; Docs/HandoffEditCells.md 0).
     Dictionary stage_ms;
     stage_ms["sample"] = t_sample_ms;
@@ -9217,6 +10064,8 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
 
     stage_ms["tops"] = ms_since(ts);
     ts = Time::get_singleton()->get_ticks_usec();
+    double tops_ms = (double)stage_ms["tops"];
+    (void)tops_ms;
     // --- cave colliders -----------------------------------------------------
     //
     // The boxes above follow each column's TOP and reach a brick (or the
@@ -9256,11 +10105,86 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
         }
         box_regions.push_back((int32_t)(boxes.size() / 6));
     }
+    stage_ms["caves_pieces"] = ms_since(ts);
+    ts = Time::get_singleton()->get_ticks_usec();
 
-    int curve_cells = 0;
+    // --- THE BAKE BY REGION (Docs/HandoffEditCells.md 5a) ------------------
+    //
+    // The tile's faces, studs, scatter and overlay notes are made region by
+    // region and joined in a fixed order: the full bake IS the regions joined,
+    // so a tile whose kept regions are reused cannot differ from a fresh one.
+    // With the regions on (set_mesh_region(16), the pattern library) they are
+    // the library's squares -- even courses' 16 x 16 squares, odd courses'
+    // shifted ones -- so no pattern brick crosses a region; off, one region
+    // is the tile, as it always was.
+    std::vector<RegionRect> regs;
+    const bool regioned = tile_regions(regs);
+    const bool behind_baked = behind_tile(tx, tz) && t_bricks != nullptr;
+    const bool tops_view = !pieces.empty();
+    BondView bake_view(s, tops_view);
+    std::vector<BondRect> bake_memo((size_t)TILE * TILE * bake_view.c_n, BondRect{ 0, 0, 0, 0 });
+    t_view = &bake_view;
+    t_rect_memo = &bake_memo;
+    struct ViewReset { ~ViewReset() { t_view = nullptr; t_rect_memo = nullptr; } } view_reset;
+    std::vector<uint8_t> behind;
+    int behind_lo = 0, behind_hi = -1;
+    double behind_cells_ms = 0.0, behind_mask_ms = 0.0;
+    // Each sample column's behind cells, lowest and highest (the regions'
+    // hashes read them).
+    std::vector<int16_t> bcol_lo, bcol_hi;
+    if (behind_baked) {
+        exposed_brick_cells(s, tops_view, behind, behind_lo, behind_hi);
+        if (regioned && behind_lo <= behind_hi) {
+            bcol_lo.assign((size_t)SPAN * SPAN, INT16_MAX);
+            bcol_hi.assign((size_t)SPAN * SPAN, INT16_MIN);
+            for (int lz = -MARGIN; lz < TILE + MARGIN; ++lz) {
+                for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
+                    const size_t ci = (size_t)TileSample::idx(lx, lz);
+                    for (int yp = behind_lo; yp <= behind_hi; ++yp) {
+                        if (behind[(size_t)s.vidx(lx, yp, lz)] != 0) {
+                            bcol_lo[ci] = (int16_t)std::min<int>(bcol_lo[ci], yp);
+                            bcol_hi[ci] = (int16_t)std::max<int>(bcol_hi[ci], yp);
+                        }
+                    }
+                }
+            }
+        } else {
+            bcol_lo.assign((size_t)SPAN * SPAN, INT16_MAX);
+            bcol_hi.assign((size_t)SPAN * SPAN, INT16_MIN);
+        }
+        behind_cells_ms = ms_since(ts);
+    }
+    // The material byte mask_faces' quads carry is whatever the last piece
+    // set (MeshBuf::material): the tile's, in every region.
+    const uint8_t mat0 = pieces.empty() ? (uint8_t)0 : (uint8_t)pieces.back().mat;
+    std::map<std::array<int, 3>, OutBrick> unused_notes;   // t_bricks while notes are logged
+    double ms_curves_pieces = 0.0, ms_faces = 0.0, ms_behind = 0.0, ms_studs = 0.0;
+    double ms_faces_a = 0.0, ms_faces_b = 0.0, ms_behind_a = 0.0, ms_behind_b = 0.0;
+    auto bake_region = [&](const RegionRect &R, RegionOut &o) {
+        o.r = R;
+        MeshBuf &m = o.main;
+        PackedFloat32Array &studs = o.studs;
+        PackedFloat32Array &tufts = o.tufts;
+        PackedFloat32Array &pebbles = o.pebbles;
+        PackedFloat32Array &bricks = o.bricks;
+        int &stud_count = o.stud_count;
+        int &scatter_count = o.scatter_count;
+        int &brick_count = o.brick_count;
+        int &curve_cells = o.curve_cells;
+        // The surface's things (curves, pieces, scatter, studs) are the even
+        // regions' (or the whole tile's); odd regions are faces only.
+        const bool surface_things = R.parity <= 0;
+        auto piece_in = [&](const Piece &p) {
+            return surface_things && p.ox >= R.x0 && p.ox < R.x1 && p.oz >= R.z0 && p.oz < R.z1;
+        };
+        t_bricks = &unused_notes;
+        t_note_log = &o.notes;
+        t_rgn = R;
+        uint64_t tr = Time::get_singleton()->get_ticks_usec();
+        if (surface_things) {
     if (g_smooth_terrain) {
-        for (int lz = 0; lz < TILE; ++lz) {
-            for (int lx = 0; lx < TILE; ++lx) {
+        for (int lz = R.z0; lz < R.z1; ++lz) {
+            for (int lx = R.x0; lx < R.x1; ++lx) {
                 const int i = TileSample::idx(lx, lz);
                 if (!s.smooth[i]) {
                     continue;
@@ -9375,6 +10299,9 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
     }
 
     for (const Piece &p : pieces) {
+        if (!piece_in(p)) {
+            continue;
+        }
         m.material = (uint8_t)p.mat;
         Color col = piece_colour(s, p.ox, p.oz, p.mat, p.studded != 0);
         if (p.bsx > 0) {
@@ -9661,43 +10588,31 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
         }
     }
 
-    // Every face the surface packer did not draw: terrace sides, cave roofs,
-    // overhang undersides, crater walls. Section 17.2 -- this is the pass
-    // that makes the world volumetric rather than a skin.
-    PackedFloat32Array cave_studs;
-    int cave_stud_count = 0;
-    stage_ms["caves_pieces"] = ms_since(ts);
-    ts = Time::get_singleton()->get_ticks_usec();
-    mask_faces(m, s, owner, pieces, g_field.seed, cave_studs, cave_stud_count);
-    stage_ms["faces"] = ms_since(ts);
-    ts = Time::get_singleton()->get_ticks_usec();
-    std::vector<uint8_t> behind;
-    const bool behind_baked = behind_tile(tx, tz) && t_bricks != nullptr;
-    if (behind_baked) {
-        behind_faces(m, s, !pieces.empty(), behind);
-    }
-    stage_ms["behind"] = ms_since(ts);
-    ts = Time::get_singleton()->get_ticks_usec();
-    struct BehindReset { ~BehindReset() { t_behind = nullptr; } } behind_reset;
-
-    // --- scatter (section 8), then studs (section 7.2 tier 0) -------------
-    //
-    // Scatter goes FIRST, because a rock sitting on the ground hides the
-    // studs under it. Emitting studs first and scatter second drew studs
-    // poking through boulders.
-    //
-    // A scatter piece is sized in STUDS and may span several of them, so it
-    // crosses brick outlines the way a real thing dropped on a floor does --
-    // it has no idea which brick it landed on and should not look like it
-    // does.
-    PackedFloat32Array studs;
-    PackedFloat32Array tufts;
-    PackedFloat32Array pebbles;
-    PackedFloat32Array bricks;
-    int stud_count = 0;
-    int scatter_count = 0;
-    int brick_count = 0;
-
+        }
+        ms_curves_pieces += ms_since(tr);
+        tr = Time::get_singleton()->get_ticks_usec();
+        PackedFloat32Array cave_studs;
+        int cave_stud_count = 0;
+        if (regioned) {
+            m.material = mat0;
+        }
+        t_mf_a = t_mf_b = 0.0;
+        mask_faces(m, s, owner, pieces, g_field.seed, cave_studs, cave_stud_count);
+        ms_faces += ms_since(tr);
+        ms_faces_a += t_mf_a;
+        ms_faces_b += t_mf_b;
+        tr = Time::get_singleton()->get_ticks_usec();
+        if (behind_baked && behind_lo <= behind_hi) {
+            t_mf_a = t_mf_b = 0.0;
+            behind_mask(m, s, tops_view, behind, behind_lo, behind_hi);
+            behind_mask_ms += t_behind_mask_ms;
+            ms_behind_a += t_mf_a;
+            ms_behind_b += t_mf_b;
+        }
+        t_behind = nullptr;
+        ms_behind += ms_since(tr);
+        tr = Time::get_singleton()->get_ticks_usec();
+        if (surface_things) {
     std::vector<uint8_t> blocked((size_t)TILE * TILE, 0);
 
     // BRICKS POKING OUT OF CURVED GROUND (Terrain.md 18.7). Curved ground has
@@ -9713,8 +10628,8 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
     // four gets a 2x2 stacked on it. No collision, like scatter.
     if (g_smooth_terrain && g_curve_bricks > 0.0f) {
         auto all_curve = [&](int lx, int lz, int w, int d) {
-            if (lx + w > TILE || lz + d > TILE) {
-                return false;
+            if (lx + w > R.x1 || lz + d > R.z1) {
+                return false;   // a region's things stay in it (5a)
             }
             for (int dz = 0; dz < d; ++dz) {
                 for (int dx = 0; dx < w; ++dx) {
@@ -9739,8 +10654,8 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
             }
             ++brick_count;
         };
-        for (int lz = 0; lz < TILE; ++lz) {
-            for (int lx = 0; lx < TILE; ++lx) {
+        for (int lz = R.z0; lz < R.z1; ++lz) {
+            for (int lx = R.x0; lx < R.x1; ++lx) {
                 const int i = TileSample::idx(lx, lz);
                 if (!s.smooth[i] || s.mat[i] == MAT_ROAD || material_is_farmland(s.mat[i])) {
                     continue;
@@ -9790,8 +10705,8 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
     // Does an n x n footprint at (lx, lz) sit on one flat, plate, unoccupied
     // patch? A boulder half on a terrace edge would float.
     auto footprint_ok = [&](int lx, int lz, int n) {
-        if (lx + n > TILE || lz + n > TILE) {
-            return false;
+        if (lx + n > R.x1 || lz + n > R.z1) {
+            return false;   // a region's things stay in it (5a)
         }
         const int h0 = s.h[TileSample::idx(lx, lz)];
         for (int dz = 0; dz < n; ++dz) {
@@ -9822,8 +10737,8 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
         return true;
     };
 
-    for (int lz = 0; lz < TILE; ++lz) {
-        for (int lx = 0; lx < TILE; ++lx) {
+    for (int lz = R.z0; lz < R.z1; ++lz) {
+        for (int lx = R.x0; lx < R.x1; ++lx) {
             if (blocked[(size_t)lx + TILE * lz]) {
                 continue;
             }
@@ -9887,8 +10802,8 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
         }
     }
 
-    for (int lz = 0; lz < TILE; ++lz) {
-        for (int lx = 0; lx < TILE; ++lx) {
+    for (int lz = R.z0; lz < R.z1; ++lz) {
+        for (int lx = R.x0; lx < R.x1; ++lx) {
             if (blocked[(size_t)lx + TILE * lz]) {
                 continue;   // something is standing here
             }
@@ -9955,44 +10870,190 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
         }
     }
 
-    studs.append_array(cave_studs);
-    stud_count += cave_stud_count;
-    stage_ms["studs_scatter"] = ms_since(ts);
+        }
+        studs.append_array(cave_studs);
+        stud_count += cave_stud_count;
+        ms_studs += ms_since(tr);
+        t_note_log = nullptr;
+        t_rgn = RegionRect();
+        // Glass, then behind faces, into meshes of their own (as the whole
+        // tile's were split), each region's.
+        split_faces_buf(m, 0, (uint8_t)MAT_GLASS, o.glass);
+        split_faces_buf(m, 2, BEHIND_FACE, o.behind);
+        o.ylo = 1e30f;
+        o.yhi = -1e30f;
+        for (const MeshBuf *b : { &o.main, &o.glass, &o.behind }) {
+            const Vector3 *v = b->verts.ptr();
+            for (int i = 0; i < b->verts.size(); ++i) {
+                o.ylo = std::min(o.ylo, v[i].y);
+                o.yhi = std::max(o.yhi, v[i].y);
+            }
+        }
+    };
     ts = Time::get_singleton()->get_ticks_usec();
-    Dictionary sky;
-    sky_light_pass(m, s, true, sky, &studs);
+
+    // What each region read, hashed; the kept regions whose hash is the same
+    // are used again (region_geo_hash says what goes in).
+    const bool keep = regioned && use_cache && light_ring(tx, tz);
+    std::vector<std::shared_ptr<const RegionOut>> kept_r;
+    if (keep) {
+        region_cache_get(tx, tz, kept_r);
+    }
+    const uint64_t global = region_global_hash(tx, tz, behind_baked, tops_view, mat0);
+    std::vector<std::shared_ptr<RegionOut>> outs(regs.size());
+    std::vector<std::shared_ptr<const RegionOut>> use(regs.size());
+    int baked = 0, reused = 0;
+    for (size_t i = 0; i < regs.size(); ++i) {
+        const uint64_t geo = regioned ? region_geo_hash(s, regs[i], pieces, owner,
+                behind_baked ? &behind : nullptr, cols, global, tx, tz,
+                behind_baked ? &bcol_lo : nullptr, behind_baked ? &bcol_hi : nullptr) : 0;
+        if (keep && i < kept_r.size() && kept_r[i] && kept_r[i]->geo == geo && kept_r[i]->geo_ok) {
+            use[i] = kept_r[i];
+            ++reused;
+            continue;
+        }
+        auto o = std::make_shared<RegionOut>();
+        bake_region(regs[i], *o);
+        o->geo = geo;
+        o->geo_ok = regioned;
+        outs[i] = o;
+        use[i] = o;
+        ++baked;
+    }
+    t_bricks = &overlay;
+    stage_ms["hash_ms"] = 0.0;
+    const double ms_regions = ms_since(ts);
+    ts = Time::get_singleton()->get_ticks_usec();
+
+    // The overlay's notes, every region's in order, into the tile's list.
+    for (const auto &r : use) {
+        replay_notes(r->notes);
+    }
+
+    // LIGHT (sky_light_pass) for the regions baked now, and for kept regions
+    // whose light changed since (the light's change log, over the cells their
+    // vertices read) -- or every region where the light is not kept (ground
+    // never edited) or there is lava.
+    const bool sky = g_sky_light.load(std::memory_order_relaxed);
+    const bool kept_light = light_kept_for(tx, tz);
+    const bool lava = BrickFluid::lava_total() > 0;
+    const uint64_t seq0 = light_log_seq();
+    MeshBuf lm;
+    PackedFloat32Array lstuds;
+    LightSegs segs;
+    std::vector<int> relit;
+    for (size_t i = 0; i < use.size(); ++i) {
+        const RegionOut &r = *use[i];
+        segs.y_lo = std::min(segs.y_lo, r.ylo);
+        segs.y_hi = std::max(segs.y_hi, r.yhi);
+        bool need = sky && (outs[i] != nullptr || !r.lit_kept || !kept_light || lava);
+        if (sky && !need && r.lit_box[0] <= r.lit_box[3]) {
+            need = light_log_hit(r.lit_seq, Vector3i(r.lit_box[0], r.lit_box[1], r.lit_box[2]),
+                    Vector3i(r.lit_box[3], r.lit_box[4], r.lit_box[5]));
+        }
+        if (sky && !need && r.walk_box[0] <= r.walk_box[3]) {
+            // A behind vertex's light is read past the brick in front, which
+            // the behind cells say (they may change outside the region).
+            need = behind_box_hash(s, behind, r.walk_box) != r.walk_hash;
+        }
+        if (!need) {
+            continue;
+        }
+        relit.push_back((int)i);
+        segs.vseg.push_back(lm.verts.size());
+        segs.sseg.push_back(lstuds.size() / std::max(stud_stride(), 1));
+        for (const MeshBuf *b : { &r.main, &r.glass, &r.behind }) {
+            lm.verts.append_array(b->verts);
+            lm.normals.append_array(b->normals);
+            lm.custom0.append_array(b->custom0);
+        }
+        lstuds.append_array(r.studs);
+    }
+    segs.vseg.push_back(lm.verts.size());
+    segs.sseg.push_back(lstuds.size() / std::max(stud_stride(), 1));
+    Dictionary sky_out;
+    if (behind_baked) {
+        t_behind = &behind;
+    }
+    sky_light_pass(lm, s, true, sky_out, &lstuds, &segs);
+    t_behind = nullptr;
+    // Each relit region's light back into its own arrays (a copy of a kept one).
+    {
+        const uint8_t *lc = lm.custom0.ptr();
+        const int SS = std::max(stud_stride(), 1);
+        for (size_t k = 0; k < relit.size(); ++k) {
+            const int i = relit[k];
+            std::shared_ptr<RegionOut> o = outs[(size_t)i];
+            if (!o) {
+                o = std::make_shared<RegionOut>(*use[(size_t)i]);
+                outs[(size_t)i] = o;
+                use[(size_t)i] = o;
+            }
+            int at = segs.vseg[k];
+            for (MeshBuf *b : { &o->main, &o->glass, &o->behind }) {
+                const int nv = b->verts.size();
+                if (nv > 0) {
+                    uint8_t *dst = b->custom0.ptrw();
+                    memcpy(dst, lc + (size_t)at * 4, (size_t)nv * 4);
+                }
+                at += nv;
+            }
+            const int s0 = segs.sseg[k], s1 = segs.sseg[k + 1];
+            if (s1 > s0) {
+                float *dst = o->studs.ptrw();
+                memcpy(dst, lstuds.ptr() + (size_t)s0 * SS, (size_t)(s1 - s0) * SS * sizeof(float));
+            }
+            o->lit_kept = kept_light && !lava;
+            o->lit_seq = seq0;
+            o->lit_box = k < segs.box.size() ? segs.box[k] : std::array<int, 6>{ 0, 0, 0, -1, -1, -1 };
+            o->dark = k < segs.dark.size() && segs.dark[k] != 0;
+            o->walk_box = k < segs.wbox.size() ? segs.wbox[k] : std::array<int, 6>{ 0, 0, 0, -1, -1, -1 };
+            o->walk_hash = o->walk_box[0] <= o->walk_box[3] ? behind_box_hash(s, behind, o->walk_box) : 0;
+        }
+    }
+    t_bricks = nullptr;
     stage_ms["light"] = ms_since(ts);
     ts = Time::get_singleton()->get_ticks_usec();
-    t_behind = nullptr;
-    const Array glass_mesh = split_glass(m);
-    const Array behind_mesh = split_behind(m);
+    if (keep) {
+        region_cache_put(tx, tz, use);
+    }
+
+    // --- joined, in region order --------------------------------------------
+    MeshBuf jm, jg, jb;
+    PackedFloat32Array studs, tufts, pebbles, bricks;
+    int stud_count = 0, scatter_count = 0, brick_count = 0, curve_cells = 0;
+    bool dark = segs.overlay_dark;
+    for (const auto &r : use) {
+        join_mesh(jm, r->main);
+        join_mesh(jg, r->glass);
+        join_mesh(jb, r->behind);
+        studs.append_array(r->studs);
+        tufts.append_array(r->tufts);
+        pebbles.append_array(r->pebbles);
+        bricks.append_array(r->bricks);
+        stud_count += r->stud_count;
+        scatter_count += r->scatter_count;
+        brick_count += r->brick_count;
+        curve_cells += r->curve_cells;
+        dark = dark || r->dark;
+    }
 
     // No edge skirt on the detail tiles (19.18): the detail square always
     // surrounds the camera, so a skirt facing out of it is never seen, and
     // the coarse tier's own skirts face back in to cover every border.
 
-    Array mesh;
-    if (!m.verts.is_empty()) {
-        mesh.resize(Mesh::ARRAY_MAX);
-        mesh[Mesh::ARRAY_VERTEX] = m.verts;
-        mesh[Mesh::ARRAY_NORMAL] = m.normals;
-        mesh[Mesh::ARRAY_COLOR] = m.colours;
-        mesh[Mesh::ARRAY_TEX_UV] = m.uvs;
-        mesh[Mesh::ARRAY_TEX_UV2] = m.uv2s;
-        mesh[Mesh::ARRAY_INDEX] = m.indices;
-        mesh[Mesh::ARRAY_CUSTOM0] = m.custom0;
+    Dictionary out = sky_out;
+    if (sky_out.has("sky_dark")) {
+        out["sky_dark"] = dark;
     }
-
-    Dictionary out = sky;
-    out["mesh"] = mesh;
-    out["glass_mesh"] = glass_mesh;
-    out["behind_mesh"] = behind_mesh;
+    out["mesh"] = jm.verts.is_empty() ? Array() : mesh_arrays(jm);
+    out["glass_mesh"] = jg.verts.is_empty() ? Array() : mesh_arrays(jg);
+    out["behind_mesh"] = jb.verts.is_empty() ? Array() : mesh_arrays(jb);
     out["behind_baked"] = behind_baked;
-    out["behind_cells_ms"] = t_behind_cells_ms;
-    out["behind_mask_ms"] = t_behind_mask_ms;
+    out["behind_cells_ms"] = behind_cells_ms;
+    out["behind_mask_ms"] = behind_mask_ms;
     // The bricks it drew a face of (Docs/BrickOverlay.md).
     out["overlay_bricks"] = bricks_floats(overlay);
-    t_bricks = nullptr;
     out["studs"] = studs;
     out["stud_stride"] = stud_stride();
     out["tufts"] = tufts;
@@ -10005,7 +11066,7 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
     out["box_region_studs"] = coll_region();
     out["cave_box_count"] = cave_boxes;
     out["piece_count"] = (int)pieces.size();
-    out["triangle_count"] = m.indices.size() / 3;
+    out["triangle_count"] = jm.indices.size() / 3;
     // Cells drawn as a curve, and cells owned by a piece. They must add up
     // to the tile EXACTLY: one top surface a cell, no cell drawn twice (two
     // surfaces in the same place is z-fighting) and none left undrawn (a
@@ -10021,6 +11082,24 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
     out["owned_cells"] = owned_cells;
     out["stud_count"] = stud_count;
     out["scatter_count"] = scatter_count;
+    g_rcache->builds.fetch_add(1);
+    g_rcache->baked.fetch_add(baked);
+    g_rcache->kept.fetch_add(reused);
+    g_rcache->relit.fetch_add((int64_t)relit.size());
+    out["mesh_regions"] = (int)regs.size();
+    out["regions_baked"] = baked;
+    out["regions_kept"] = reused;
+    out["regions_relit"] = (int)relit.size();
+    stage_ms["caves_pieces"] = (double)stage_ms.get("caves_pieces", 0.0) + ms_curves_pieces;
+    stage_ms["faces"] = ms_faces;
+    stage_ms["faces_a"] = ms_faces_a;
+    stage_ms["faces_b"] = ms_faces_b;
+    stage_ms["behind"] = behind_cells_ms + ms_behind;
+    stage_ms["behind_cells"] = behind_cells_ms;
+    stage_ms["behind_a"] = ms_behind_a;
+    stage_ms["behind_b"] = ms_behind_b;
+    stage_ms["studs_scatter"] = ms_studs;
+    stage_ms["regions"] = ms_regions;
     stage_ms["arrays_overlay"] = ms_since(ts);
     out["stage_ms"] = stage_ms;
     out["build_ms"] = (double)(Time::get_singleton()->get_ticks_usec() - t0) / 1000.0;
@@ -10660,6 +11739,10 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_edits"), &BrickTerrain::get_edits);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_edits", "bytes"), &BrickTerrain::set_edits);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_behind_faces", "on"), &BrickTerrain::set_behind_faces);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_mesh_region", "studs"), &BrickTerrain::set_mesh_region);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_mesh_region"), &BrickTerrain::get_mesh_region);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("clear_region_cache"), &BrickTerrain::clear_region_cache);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("build_tile_uncached", "tx", "tz"), &BrickTerrain::build_tile_uncached);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_behind_faces"), &BrickTerrain::get_behind_faces);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_collider_region", "studs"), &BrickTerrain::set_collider_region);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_collider_region"), &BrickTerrain::get_collider_region);
