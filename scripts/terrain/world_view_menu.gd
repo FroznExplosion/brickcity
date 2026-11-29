@@ -44,6 +44,12 @@ func _build_content() -> void:
 			+ "quarter and a sixteenth of its triangles (Medium about half High's GPU). "
 			+ "Off: nothing past the full detail radius, which fog closes -- for weaker PCs.")
 
+	_section(p, "Light")
+	_pick(p, "Sun shadows", "sun_shadows", ["Near", "Near, cheaper", "Far"],
+			"Near: real shadows over the full-detail ground only, sharp round you. "
+			+ "Near, cheaper: one cascade, a little softer. Far: out to 120 m (about 2 ms "
+			+ "more GPU on foot). Shadow Quality (Options, Video) sets their resolution.")
+
 	_section(p, "Bricks")
 	_check(p, "Real brick edges near you", "chamfer",
 			"Real bevelled bricks over the ground near you, and a shot brick's hole shows "

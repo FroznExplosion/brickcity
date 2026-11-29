@@ -33,6 +33,11 @@ var _seen_meshes := {}
 func run(world: Node3D) -> void:
 	_world = world
 	await _settle(240)
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--mem-legs="):
+			await _leak_run(int(arg.get_slice("=", 1)))
+			world.get_tree().quit()
+			return
 	_report("spawn")
 	# What ONE visible ReflectionProbe costs: the renderer makes its whole
 	# reflection atlas for the first one (the held-item light box under ground,
@@ -191,6 +196,64 @@ func _settle(frames: int) -> void:
 		if s == null or s.bare_near_tiles() == 0:
 			break
 		await _world.get_tree().process_frame
+
+
+## -- --mem-legs=N: A LEAK RUN (the user, 2026-11-29: "have you noticed any
+## memory leaks, such as the water streams that never unloaded"). Flies N
+## legs of ~480 m out at 40 m, then straight back to the start, with one
+## line after each leg of everything that could grow. What the world drops
+## behind it must come back down; a count that only climbs is a leak.
+func _leak_run(legs: int) -> void:
+	_world.set_on_foot(false)
+	var w: Node3D = _world.walker
+	var start: Vector3 = w.global_position + Vector3(0, 40, 0)
+	w.place(start, Vector3(1, -0.35, 0.2).normalized())
+	await _settle(60)
+	_leak_line("start")
+	var dir := Vector3(1.0, 0.0, 0.2).normalized()
+	var at := start
+	for leg in legs:
+		at = await _fly(at, at + dir * 480.0)
+		await _settle(180)
+		_leak_line("out %d (%.0f m)" % [leg + 1, (at - start).length()])
+	at = await _fly(at, start)
+	await _settle(300)
+	_leak_line("back at start")
+	await _settle(600)
+	_leak_line("back, 10 s later")
+
+
+func _fly(from: Vector3, to: Vector3) -> Vector3:
+	var w: Node3D = _world.walker
+	var n := maxi(1, ceili(from.distance_to(to) / 0.8))
+	for i in n:
+		w.global_position = from.lerp(to, float(i + 1) / float(n))
+		await _world.get_tree().process_frame
+	return to
+
+
+func _leak_line(when: String) -> void:
+	var m: Dictionary = BrickTerrain.memory_stats()
+	var f: Dictionary = BrickFluid.memory_stats()
+	var priv := 0.0
+	var out := []
+	OS.execute("powershell", ["-NoProfile", "-Command",
+			"(Get-Process -Id %d).PrivateMemorySize64" % OS.get_process_id()], out)
+	if not out.is_empty():
+		priv = float(str(out[0]).strip_edges()) / 1e6
+	var trees: Node = _world._trees
+	var tree_mmis: int = trees.find_children("*", "MultiMeshInstance3D", true, false).size() if trees != null else 0
+	var far_n: int = _world._far.find_children("*", "MeshInstance3D", true, false).size() if _world._far != null else 0
+	print("[leak] %-18s private %5.0f MB, static %4.0f, video %4.0f | nodes %5d objects %6d resources %5d | tiles %3d deep %3d far meshes %3d | packs %3d %.1f MB | water %4d sect %.0f MB (%d wet) | tree MMIs %4d trees %5d | far dying %d graveyard %d" % [
+			when, priv, Performance.get_monitor(Performance.MEMORY_STATIC) / 1e6,
+			Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1e6,
+			Performance.get_monitor(Performance.OBJECT_NODE_COUNT),
+			Performance.get_monitor(Performance.OBJECT_COUNT),
+			Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT),
+			_world._streamer.tile_count(), _world._deep._secs.size(), far_n,
+			m.packs_kept, m.packs_bytes / 1e6, f.sections, f.bytes / 1e6, f.wet,
+			tree_mmis, int(trees.get("count")) if trees != null else 0,
+			_world._far_dying.size(), TerrainCoarse._graveyard.size()])
 
 
 func _report(when: String) -> void:

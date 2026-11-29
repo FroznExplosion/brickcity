@@ -72,6 +72,12 @@ var _chunks := {}
 ## copies. For a far tier whose own shadows are off (`far_shadows` false):
 ## a card is cut out by alpha in every cascade, a box is not. null: none.
 var shadow_proxy: Mesh = null
+## Free a square's nodes when it is left with nothing to draw (made again if
+## copies come back). For an endless world: every square ever passed kept
+## its MultiMeshes and their buffers -- the mine world's trees, +24 nodes
+## every 480 m flown (terrain_mem_probe --mem-legs, 2026-11-29). Off: kept
+## (a fixed world's squares come back often; making one is not free).
+var free_empty := false
 ## Wind sway for the up-close copies (WeatherFx.sway_tree): (height, lean,
 ## Hz), 0 height for none. Set before the first add().
 var sway := Vector3.ZERO
@@ -453,6 +459,14 @@ static var worst_chunk_us := 0
 
 func _apply(r: Dictionary) -> void:
 	var t0 := Time.get_ticks_usec()
+	if free_empty and int(r.n_near) == 0 and int(r.n_far) == 0:
+		var gone: Dictionary = _chunks.get(r.key, {})
+		for k in ["near", "far", "shade"]:
+			var nd = gone.get(k)
+			if nd != null and is_instance_valid(nd):
+				(nd as Node).queue_free()
+		_chunks.erase(r.key)
+		return
 	var c := _chunk(r.key)
 	worst_chunk_us = maxi(worst_chunk_us, Time.get_ticks_usec() - t0)
 	# A square left with nothing in a tier is hidden, not drawn empty: with
