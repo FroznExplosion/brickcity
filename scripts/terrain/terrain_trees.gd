@@ -345,6 +345,7 @@ func _place(spots: Array) -> Array:
 				s.sway = WeatherFx.sway_tree(tree_mesh.get_aabb().end.y)
 			s.snowcap = 1.0   # snow on the crowns
 			s.set_chunk(chunk_metres)
+			s.free_empty = streaming   # an endless world's squares are left behind
 			var cards_cast := card_shadows or "--card-shadows" in OS.get_cmdline_user_args()
 			if not cards_cast and box_shadows and tree_mesh != null \
 					and not "--no-box-shadows" in OS.get_cmdline_user_args():

@@ -231,10 +231,14 @@ func _ready() -> void:
 	_coalesce = not "--no-coalesce" in OS.get_cmdline_user_args()
 	if _gate:
 		# A pass starts from the world as generated: last run's test saves go.
+		# The brick calibration stays: it is made from the generator alone
+		# (kept or made, the same bricks; Docs/TerrainRegions.md 13.2), and a
+		# gate run after the first must find it as a player's world does.
 		var old := DirAccess.open(_save_dir())
 		if old != null:
 			for f in old.get_files():
-				old.remove(f)
+				if not f.ends_with(".bricks"):
+					old.remove(f)
 			for sub in old.get_directories():
 				_remove_dir(_save_dir().path_join(sub))
 		# ... and its character: the pass starts from the starting kit.
@@ -359,6 +363,10 @@ func _ready() -> void:
 	# -- --ground-off: Distant Ground Off for this run (in memory, never saved).
 	if "--ground-off" in OS.get_cmdline_user_args():
 		WorldView.values["far_detail"] = 3
+	# -- --sun-shadows=0..2: the Sun shadows choice for this run (in memory).
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--sun-shadows="):
+			WorldView.values["sun_shadows"] = clampi(int(arg.get_slice("=", 1)), 0, 2)
 	generate(start)
 	if _gate:
 		if _water_gate:
@@ -737,9 +745,27 @@ func _detail_reach_m() -> float:
 const SUN_SHADOW_M := 120.0
 
 
+## SUN SHADOWS (World view, the user 2026-11-29: "near shadows should look
+## correct, far shadows don't matter nearly as much"): 0 Near -- two
+## cascades, the first sharp round the player, ending at the full-detail
+## ground's edge (LOD 0); 1 Near, cheaper -- one cascade to the same edge;
+## 2 Far -- two cascades to SUN_SHADOW_M (before). Distant Ground Off keeps
+## any of them within the fog.
 func _apply_shadow_reach() -> void:
-	if _rig != null and _rig.sun != null:
-		_rig.sun.directional_shadow_max_distance = minf(SUN_SHADOW_M, _detail_reach_m() * 1.1) 				if ground_off() else SUN_SHADOW_M
+	if _rig == null or _rig.sun == null:
+		return
+	var sun := _rig.sun
+	var mode := int(WorldView.get_value("sun_shadows"))
+	var reach := SUN_SHADOW_M if mode >= 2 else _detail_reach_m() * 1.1
+	if ground_off():
+		reach = minf(reach, _detail_reach_m() * 1.1)
+	sun.directional_shadow_max_distance = reach
+	if mode == 1:
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	else:
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+		# The first cascade ~12 m either way: a tenth of 120, a quarter of ~48.
+		sun.directional_shadow_split_1 = 0.1 if mode >= 2 else clampf(12.0 / reach, 0.1, 0.5)
 
 
 func _camera_far() -> float:
@@ -4898,6 +4924,20 @@ func _gpu_toggles() -> Array:
 			func(): sun.directional_shadow_max_distance = dist0])
 	t.append(["sun shadow 1 split (PSSM off)", func(): sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL,
 			func(): sun.directional_shadow_mode = mode0])
+	var split1_0 := sun.directional_shadow_split_1
+	var lod0_m := _detail_reach_m()
+	t.append(["shadow LOD 0 only: 1 split to %.0f m" % lod0_m, func():
+			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+			sun.directional_shadow_max_distance = lod0_m, func():
+			sun.directional_shadow_mode = mode0
+			sun.directional_shadow_max_distance = dist0])
+	t.append(["shadow LOD 0 only: 2 splits to %.0f m" % lod0_m, func():
+			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+			sun.directional_shadow_split_1 = 0.25
+			sun.directional_shadow_max_distance = lod0_m, func():
+			sun.directional_shadow_mode = mode0
+			sun.directional_shadow_split_1 = split1_0
+			sun.directional_shadow_max_distance = dist0])
 	t.append(["player and held items cast no shadow", func(): _gpu_shadows_off([walker, pawn, cam]), _gpu_back])
 	t.append(["trees cast no shadow", func(): _gpu_shadows_off([_trees]), _gpu_back])
 	t.append(["tree cards cast no shadow", func(): _gpu_shadows_off(_gpu_tree_tier("far")), _gpu_back])

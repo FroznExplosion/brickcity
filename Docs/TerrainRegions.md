@@ -169,6 +169,19 @@ Water since W3: 88 MB / 987 sections after the second leg (W3: 51 MB / 566);
 the growth is `BrickFluid.set_keep_inland` (inland water kept out to the far
 detail's reach to be drawn far), bounded by that reach, ~90 KB a section.
 
+**Leaks and the RAM floor (2026-11-29).** `--gate=mem -- --mem-legs=6`
+flies ~2.9 km out and back. Before: the trees' ImpostorLod kept every 512 m
+square (+24 nodes a leg) -- now freed when empty (`free_empty`); water's
+spare meshes kept the peak count (87 -> 397 nodes) -- now capped at 64
+(`MineWater.SPARE_MAX`); the streamer's per-tile counters go with the tile.
+Water sections, packs, tiles and the far tier level off. Where the ~3 GB of
+private memory goes: an empty game window is 1.14 GB (headless 0.2 GB: the
+window, Vulkan and the driver ~0.95 GB); the plain terrain 2.26 GB (Godot
++223 MB, video +333 MB, ~560 MB the driver's own, growing with what is
+drawn); the full world ~2.9 GB. The ground's C++ keeps ~27 MB and does not
+grow (`terrain_ram_probe`). Note the editor binary and the debug extension
+are what the tests run; a release export is smaller.
+
 ## 3. Stage B -- bricks fitted per region, regions offset every course
 
 ### 3.1 The rule
@@ -973,4 +986,7 @@ calibration ~1.5 s + library ~0.27 s; every load after: the library only.
 `CALIBRATION_VERSION` (terrain_fit.cpp) is bumped when the fill or the
 library changes what a calibration gives: a kept one of another version is
 made again. region_fit_probe `--lookup` checks a kept calibration gives the
-same bricks (4000 of 4000) with no calibration time.
+same bricks (4000 of 4000) with no calibration time. A mine gate's start
+clears its test saves but keeps the `.bricks` files (derived from the
+generator alone), so `--gate=bricks` twice prints `calibration made` then
+`calibration kept`.
