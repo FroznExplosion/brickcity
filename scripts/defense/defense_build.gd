@@ -16,7 +16,7 @@ signal died
 ## Health, in the module's numbers.
 var max_hp := 500.0
 ## Below this share of its bricks standing it is dead.
-var dead_share := 0.45
+var dead_share := 0.25
 ## Bricks out at this share of health gone: the last ones go with the fall.
 var knock_share := 0.5
 ## How wide a knock is, in metres.
@@ -34,6 +34,8 @@ var _count := 0
 var _key := PackedInt32Array()
 var _rng := RandomNumberGenerator.new()
 var _clearing := false
+## Bricks knocked out by blows (not those that fell after).
+var _knocked := 0
 
 
 static func make(p_bricks: DefenseBricks, p_id: StringName, hp: float) -> DefenseBuild:
@@ -128,17 +130,20 @@ func key_standing() -> bool:
 func _knock() -> void:
 	if laid.is_empty():
 		return
-	var want := 1.0 - (1.0 - _hp / maxf(max_hp, 1.0)) * knock_share
-	# In whole bricks: a wall of ten loses its first at a tenth of the way down,
-	# not on the first swing.
-	var keep := ceili(want * _count - 0.001)
+	# Bricks KNOCKED OUT follow health, in whole bricks (a wall of ten loses its
+	# first a tenth of the way down, not on the first swing). What falls because
+	# of a knock is not counted: a hole at chest height drops the courses over it,
+	# and counting those emptied a wall at half health (measured 2026-11-29).
+	var due := floori((1.0 - _hp / maxf(max_hp, 1.0)) * knock_share * _count + 0.001)
 	var tries := 0
-	while bricks.world.get_alive_block_count(int(laid.chunk)) > keep and tries < 6:
+	while _knocked < due and tries < 6:
 		tries += 1
 		var p := _knock_point()
-		if bricks.hit(self, p, knock_radius) == 0:
+		var n := bricks.hit(self, p, knock_radius)
+		if n == 0:
 			# Nothing there any more: try the middle of the build, a little higher.
-			bricks.hit(self, p.lerp(_centre(), 0.5) + Vector3.UP * 0.2, knock_radius * 1.5)
+			n = bricks.hit(self, p.lerp(_centre(), 0.5) + Vector3.UP * 0.2, knock_radius * 1.5)
+		_knocked += maxi(n, 1)
 
 
 ## Where the nearest attacker would strike it: its side of the build, at chest
