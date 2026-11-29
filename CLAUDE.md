@@ -191,6 +191,29 @@ to do all three, and Escape (their way out) paused the pass.
   never the saving form, never `reset_tab`/`reset_all`/`rebind`: it would write
   the defaults over the user's own `settings.cfg`.
 
+### Low memory that is not the game: the graphics driver
+
+The AMD driver (Nov 2023) keeps memory it never gives back. After 19 days up
+(2026-11-29) 32.7 of 40.7 GB was committed while every process together held
+11.2 GB: kernel pools 6 GB, the desktop compositor (dwm) 2.6 GB of GPU memory,
+~13 GB held by drivers. Runs then hit LOW RAM or were stopped for low memory.
+
+- **When runs keep hitting low memory**, check before blaming the game:
+  free RAM and commit (`Get-CimInstance Win32_OperatingSystem`: FreePhysicalMemory,
+  TotalVirtualMemorySize - FreeVirtualMemory) against all processes' private
+  bytes summed. A gap of several GB is the driver, not a leak in a run.
+- Then suggest to the user, in this order:
+  1. **Win + Ctrl + Shift + B** -- resets the graphics driver (the screen blinks
+     black for a second; programs and chats keep running). Frees the
+     compositor's GPU memory and the driver's desktop state.
+  2. **A full Restart** (Start -> Restart, not Shut down: with Fast Startup on, a
+     shut down keeps the kernel and its leaks). The chats come back with
+     `claude --resume <session id>`.
+- Never start a windowed run while free RAM is under ~1.5 GB: the game needs
+  ~3 GB and the run pages or is stopped.
+- The real fix is a newer graphics driver (Lenovo Legion Space or AMD
+  Adrenalin); the same driver is the suspect in the crashes above.
+
 ### Know what a test measures, and prune what no longer matters
 
 - Before running a probe or pass (or trusting its result), read what each
