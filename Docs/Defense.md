@@ -151,9 +151,12 @@ lies in pieces with its gun beside it.
 
 Open:
 
-1. **Colours.** Bricks draw their filament colour straight into ALBEDO
-   (brick.gdshader, every scene alike), so they read lighter than the
-   block-out pieces beside them (gun heads, zombies), which go through
-   StandardMaterial's sRGB. Either make the block-outs match the bricks or
-   leave it for the material work (Build mode's area).
+1. **Colours: matched, not yet seen.** Bricks draw their filament colour
+   straight into ALBEDO (brick.gdshader, every scene alike), so they read lighter
+   than a StandardMaterial3D of the same number, which is taken as sRGB. The
+   block-outs (previews, gun heads, gates, scenery, the baseplate) now use the
+   filament numbers through `DefenseLooks.as_brick` (`linear_to_srgb`), and the
+   zombies' MobLooks copies go through `match_bricks`, so they draw as bricks
+   do. Merged without a look in a window (2026-11-29: machine held back, another
+   chat's windowed gate running); `-- --gate --shot` shows it.
 2. Play a full night and tune the numbers (health, prices, rounds).

@@ -1,8 +1,10 @@
 class_name DefenseLooks
 extends RefCounted
 ## Block-out looks for the defense scene (Docs/Defense.md): boxes measured in
-## studs and plates with studs on top, like MobLooks does for the creatures. A
-## placeholder until towers are real brick builds that break (Docs/Defense.md 4).
+## studs and plates with studs on top, like MobLooks does for the creatures.
+## What is not real bricks: the placing previews, the turrets' turning guns and
+## the gates (the towers themselves are brick builds, Docs/Defense.md 6). Their
+## colours are filament colours, drawn as bricks draw them (as_brick).
 ## Every look has its base at its origin, facing -Z.
 
 const STUD := 0.35
@@ -11,29 +13,59 @@ const BRICK := PLATE * 3.0
 const STUD_R := 0.105
 const STUD_H := 0.06
 
-const RED := Color("b4282d")
-const BLUE := Color("1e5aa8")
-const YELLOW := Color("f2cd37")
-const GREY := Color("8a8d91")
-const DARK := Color("3b3e42")
-const WHITE := Color("eef0f2")
-const BLACK := Color("1b1c1e")
-const ORANGE := Color("e06d1e")
+## The filament palette's own numbers (brick_grid.h FILAMENT_PALETTE), so a
+## block-out piece is the colour of the brick beside it.
+const RED := Color(0.72, 0.13, 0.13)
+const BLUE := Color(0.13, 0.35, 0.68)
+const YELLOW := Color(0.93, 0.75, 0.10)
+const GREY := Color(0.55, 0.56, 0.58)
+const DARK := Color(0.30, 0.31, 0.33)
+const WHITE := Color(0.92, 0.92, 0.90)
+const BLACK := Color(0.10, 0.10, 0.11)
+const ORANGE := Color(0.87, 0.42, 0.09)
+const GREEN := Color(0.20, 0.55, 0.24)
+const LIGHT_GREY := Color(0.74, 0.75, 0.77)
+const WARM_GREY := Color(0.55, 0.51, 0.47)
+const PURPLE := Color(0.45, 0.20, 0.62)
 
 static var _stud_mesh: CylinderMesh
 static var _mats := {}
 
 
+## A filament colour as a StandardMaterial3D albedo that draws the same as a
+## brick of it. brick.gdshader writes the filament number straight to ALBEDO
+## (linear); a StandardMaterial3D takes its albedo as sRGB and converts it. So
+## the number goes in converted the other way, and the two match.
+static func as_brick(c: Color) -> Color:
+	var out := c.linear_to_srgb()
+	out.a = c.a
+	return out
+
+
+## Every StandardMaterial3D under `root` turned to draw like bricks: each one's
+## albedo taken as a filament colour (as_brick). Copies; the originals are
+## left as they were (MobLooks' are shared with the mine world).
+static func match_bricks(root: Node) -> void:
+	for c in root.get_children():
+		match_bricks(c)
+	var mi := root as MeshInstance3D
+	if mi != null and mi.material_override is StandardMaterial3D:
+		var m := (mi.material_override as StandardMaterial3D).duplicate() as StandardMaterial3D
+		m.albedo_color = as_brick(m.albedo_color)
+		mi.material_override = m
+
+
+## A material for a filament colour `c`, drawing as a brick of it does.
 static func mat(c: Color, preview := false, glow := 0.0) -> StandardMaterial3D:
 	var key := "%s|%s|%s" % [c.to_html(), preview, glow]
 	if _mats.has(key):
 		return _mats[key]
 	var m := StandardMaterial3D.new()
-	m.albedo_color = c
+	m.albedo_color = as_brick(c)
 	m.roughness = 0.45
 	if glow > 0.0:
 		m.emission_enabled = true
-		m.emission = c
+		m.emission = as_brick(c)
 		m.emission_energy_multiplier = glow
 	if preview:
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -171,5 +203,5 @@ static func gate() -> Node3D:
 		for row in 7:
 			brick(root, Vector2i(2, 2), 3, Vector3(sx * STUD * 5.0, row * BRICK, 0.0), BLACK,
 					false, true)
-	brick(root, Vector2i(12, 2), 3, Vector3.UP * BRICK * 7, Color("6b2a8a"), false, false, 0.6)
+	brick(root, Vector2i(12, 2), 3, Vector3.UP * BRICK * 7, PURPLE, false, false, 0.6)
 	return root

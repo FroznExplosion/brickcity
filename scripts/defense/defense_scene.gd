@@ -120,7 +120,7 @@ func _build_world() -> void:
 	pm.size = Vector2(GROUND_SIZE, GROUND_SIZE)
 	mi.mesh = pm
 	var gm := StandardMaterial3D.new()
-	gm.albedo_color = Color("4b9f4a")
+	gm.albedo_color = DefenseLooks.as_brick(DefenseLooks.GREEN)   # a green baseplate
 	gm.roughness = 0.7
 	gm.albedo_texture = _stud_texture()
 	gm.uv1_scale = Vector3(GROUND_SIZE / DefenseLooks.STUD, GROUND_SIZE / DefenseLooks.STUD, 1.0)
@@ -156,7 +156,7 @@ static func _stud_texture() -> ImageTexture:
 func _scenery() -> void:
 	var spots := [Vector3(-22, 0, -32), Vector3(20, 0, -36), Vector3(-34, 0, 14),
 			Vector3(34, 0, 12), Vector3(14, 0, 34), Vector3(-14, 0, 36), Vector3(-6, 0, -44)]
-	var colours := [DefenseLooks.GREY, DefenseLooks.DARK, Color("a0a5a9"), Color("6d6e5c")]
+	var colours := [DefenseLooks.GREY, DefenseLooks.DARK, DefenseLooks.LIGHT_GREY, DefenseLooks.WARM_GREY]
 	for s in spots:
 		var p := Node3D.new()
 		add_child(p)
