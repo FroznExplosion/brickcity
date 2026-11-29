@@ -135,19 +135,28 @@ Bricks are laid when the build is bought.
 rubble does not block the lane for pathing (zombies walk round or over it as
 pawns do); a build cannot be repaired (TDRepair skips a delegate).
 
-### State (2026-11-29)
+### State (2026-11-29, later)
 
 Built and merged: `DefenseBricks`, `DefenseBuild`, `DefenseBuilds`, the four
-shipped builds, `tools/make/make_defense_builds.gd`; gate 24/24, td_probe 611.
+shipped builds, `tools/make/make_defense_builds.gd`; a fallen turret's gun
+comes off whole and tumbles. Gate 26/26 (headless and windowed), td_probe 611.
 
-Open, in order:
+Tuning since the first cut: bricks KNOCKED OUT follow health (those that fall
+after a knock do not count), and a build dies under `dead_share` 0.25 of its
+bricks. Measured: half a wall's health leaves 70% of its bricks (was 20%).
 
-1. **Walls fall too fast.** The gate measured half a wall's health leaving 20%
-   of its bricks standing (the aim was 75%): a knock at chest height drops the
-   courses above it, and those count as lost. So a wall dies (`dead_share`
-   0.45) at about half health. Either knock higher first, count only bricks
-   knocked out (not fallen) toward the target, or lower `dead_share`. Tune it
-   by playing.
-2. **Not yet seen in a window.** Brick look, the gun heads' height on the
-   columns, rubble on the lanes: all unchecked by eye.
-3. The turret's gun head vanishes with the turret rather than falling.
+Seen in a window (`-- --gate --shot`, pictures in `user://dev/defense_*.png`):
+bricks lay where they should, gun heads sit on their columns, a fallen blaster
+lies in pieces with its gun beside it.
+
+Open:
+
+1. **Colours: matched, not yet seen.** Bricks draw their filament colour
+   straight into ALBEDO (brick.gdshader, every scene alike), so they read lighter
+   than a StandardMaterial3D of the same number, which is taken as sRGB. The
+   block-outs (previews, gun heads, gates, scenery, the baseplate) now use the
+   filament numbers through `DefenseLooks.as_brick` (`linear_to_srgb`), and the
+   zombies' MobLooks copies go through `match_bricks`, so they draw as bricks
+   do. Merged without a look in a window (2026-11-29: machine held back, another
+   chat's windowed gate running); `-- --gate --shot` shows it.
+2. Play a full night and tune the numbers (health, prices, rounds).

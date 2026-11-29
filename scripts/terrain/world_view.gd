@@ -22,6 +22,7 @@ const DEFAULTS := {
 	"far_detail": 1,        ## Distant Ground Detail: 0 High, 1 Medium (default: half the far GPU cost of High, 2026-11-28), 2 Low
 	"cave_light": 0.015,    ## the least light a closed cave gets (0 = black)
 	"cave_fade": true,      ## caves fade to black where their drawing ends
+	"sun_shadows": 0,       ## 0 Near (LOD 0, 2 cascades), 1 Near cheaper (1), 2 Far (120 m)
 }
 
 ## The limits the menu and the world both clamp to.
@@ -29,7 +30,8 @@ const RANGES := {
 	"detail_tiles": [2, 8],
 	"cave_tiles": [2, 8],
 	"far_tiles": [16, 192],
-	"far_detail": [0, 3],   # 3: Off (MineWorld.ground_off)
+	"far_detail": [0, 3],
+	"sun_shadows": [0, 2],   # 3: Off (MineWorld.ground_off)
 	"cave_light": [0.0, 0.15],
 }
 

@@ -17,11 +17,11 @@ signal died(enemy: DefenseEnemy)
 ## at a wall or the core.
 const KINDS := {
 	&"walker": {"hp": 60.0, "speed": 0.75, "damage": 14.0, "every": 0.9, "scale": 1.0,
-			"bounty": 8.0, "shirt": Color("2e6b80")},
+			"bounty": 8.0, "shirt": Color(0.13, 0.35, 0.68)},
 	&"runner": {"hp": 32.0, "speed": 1.35, "damage": 8.0, "every": 0.6, "scale": 0.85,
-			"bounty": 10.0, "shirt": Color("c9a227")},
+			"bounty": 10.0, "shirt": Color(0.93, 0.75, 0.10)},
 	&"brute": {"hp": 320.0, "speed": 0.5, "damage": 45.0, "every": 1.4, "scale": 1.45,
-			"bounty": 35.0, "shirt": Color("7a2020")},
+			"bounty": 35.0, "shirt": Color(0.45, 0.07, 0.08)},
 }
 const TEAM := 2
 const GONE_AFTER := 1.6
@@ -56,6 +56,9 @@ static func make_body(holder: Node, p_kind: StringName) -> CharacterBody3D:
 		var m := (shirt.material_override as StandardMaterial3D).duplicate() as StandardMaterial3D
 		m.albedo_color = def.shirt
 		shirt.material_override = m
+	# Drawn like the bricks round it (DefenseLooks.as_brick): MobLooks' colours
+	# taken as filament colours, on copies of its materials.
+	DefenseLooks.match_bricks(look)
 	look.scale = Vector3.ONE * float(def.scale)
 	e.look = look
 	p.body.add_child(e)

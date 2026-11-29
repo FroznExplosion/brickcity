@@ -993,4 +993,11 @@ func _drop(cx: int, cz: int) -> void:
 		_holds.erase(c)
 		tile.recycle()
 		tile.queue_free()
+		# Its bake counters go with it (every tile ever passed kept three; a
+		# tile coming back starts again from 0) -- unless a bake is in flight,
+		# whose landing reads them.
+		if not _tasks.has(c):
+			_gen.erase(c)
+			_landed_gen.erase(c)
+			drawn_gen.erase(c)
 		_dropped += 1

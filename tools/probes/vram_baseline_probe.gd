@@ -14,6 +14,19 @@ func _mb() -> float:
 	return Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1e6
 
 
+## The process's private bytes (what Task Manager calls its memory), and
+## Godot's own count, for the RAM side (2026-11-29: ~1.9 GB of the mine
+## world's private memory was in neither Godot's count nor video memory).
+func _ram() -> String:
+	var out := []
+	OS.execute("powershell", ["-NoProfile", "-Command",
+			"(Get-Process -Id %d).PrivateMemorySize64" % OS.get_process_id()], out)
+	var priv := float(str(out[0]).strip_edges()) / 1e6 if not out.is_empty() else 0.0
+	return "private %.0f MB, Godot static %.0f MB, video %.0f MB" % [priv,
+			Performance.get_monitor(Performance.MEMORY_STATIC) / 1e6,
+			Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1e6]
+
+
 func _frames(n: int) -> void:
 	for i in n:
 		await process_frame
@@ -22,6 +35,7 @@ func _frames(n: int) -> void:
 func _run() -> void:
 	await _frames(30)
 	print("[vram] empty window: textures %.1f MB" % _mb())
+	print("[ram] empty window (autoloads in): " + _ram())
 	var cam := Camera3D.new()
 	root.add_child(cam)
 	var env := WorldEnvironment.new()
@@ -39,6 +53,7 @@ func _run() -> void:
 	root.add_child(box)
 	await _frames(30)
 	print("[vram] + a 3D view (camera, sky, shadowed sun, a box): textures %.1f MB" % _mb())
+	print("[ram] + a 3D view: " + _ram())
 	var steps := [
 		["directional shadow atlas -> 512", func(): RenderingServer.directional_shadow_atlas_set_size(512, false)],
 		["positional shadow atlas %d -> 0" % root.positional_shadow_atlas_size, func(): root.positional_shadow_atlas_size = 0],
@@ -71,6 +86,7 @@ func _run() -> void:
 			await _frames(5)
 			print("[vram]   %-28s %dx%d x%d layers  %+.1f MB" % [f, t.get_width(), t.get_height(), t.get_layers(), _mb() - before])
 	print("[vram] with every PBR array: textures %.1f MB" % _mb())
+	print("[ram] + every PBR array: " + _ram())
 	await _frames(240)
 	print("[vram] ...240 frames later: textures %.1f MB, video total %.1f MB, buffers %.1f MB" % [_mb(),
 			Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1e6,
