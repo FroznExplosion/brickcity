@@ -67,6 +67,11 @@ static var card_shadows := false
 ## trees' shadows back for a fraction of the cards' cost.
 ## -- --no-box-shadows: none.
 static var box_shadows := true
+## Where the cards end (ImpostorLod's cull range), and the band before it
+## they dither away over -- in, walking towards them (set before the first
+## trees are placed). The mine world: the far tier's first ring (LOD 1).
+var cull_m := 3000.0
+var cull_fade_m := 0.0
 const STREAM_BUDGET_US := 2500
 ## A set's squares refilled at most this a frame; the rest the frames after.
 const SETS_BUDGET_US := 2000
@@ -344,7 +349,9 @@ func _place(spots: Array) -> Array:
 			if not cards_cast and box_shadows and tree_mesh != null \
 					and not "--no-box-shadows" in OS.get_cmdline_user_args():
 				s.shadow_proxy = shadow_box(tree_mesh.get_aabb())
-			s.setup(tree_mesh, material, near_m, 3000.0, cards_cast)
+			s.setup(tree_mesh, material, near_m, cull_m, cards_cast)
+			if cull_fade_m > 0.0:
+				s.set_cull_fade(cull_fade_m)
 			_sets[key] = s
 		var cell: Vector3i = spot.cell
 		var xf := Trees.placement(cell, variant)
