@@ -89,7 +89,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		pawn.intents.jump = true
 	if _pressed(event, &"reload"):
 		pawn.intents.reload = true
-	if _pressed(event, &"melee"):
+	if _pressed(event, &"melee") and not InputDefaults.muted(event, &"melee"):
 		if not (melee_context.is_valid() and bool(melee_context.call())):
 			pawn.intents.melee = true
 	# The toggles flip on the press, whatever was held.
@@ -139,7 +139,7 @@ func _process(delta: float) -> void:
 		it.crouch = _crouch_on if toggle_crouch else _down(&"crouch")
 		# Q is the ability slot: the grapple's hold, unless the slot holds another
 		# ability (PlayerArsenal fires that one on the press).
-		it.grapple = _down(&"grapple") and progress.ability() == &"grapple"
+		it.grapple = InputDefaults.down(&"grapple") and progress.ability() == &"grapple"
 		it.jump_held = _down(&"jump")
 		# Held through a sprint, the round waits for the gun to come up.
 		it.fire = trigger and (view == null or view.can_fire())

@@ -141,3 +141,45 @@ set it. `Inventory.slot_accepts` asks it.
   by family), Xbox names from PadNames (menu/core/PadNames.gd).
 - Not yet: the debug free camera (DebugCamera) has no stick look; nothing has
   been tried with a real pad (every check uses synthetic events).
+
+## 7. Everywhere else: the city, the planets, mechs, vehicles, the ship (2026-11-28)
+
+The user: "controller everywhere". Stage 1 had given the shooter its basics
+(move, look, jump, sprint, crouch, fire, aim, reload); the rest had no pad
+binding, and the planets' ship read raw keys.
+
+| Pad | On foot (city, planets) | In a mech | In a vehicle | Flying the ship |
+|---|---|---|---|---|
+| Y | swap gun (hold: other group) | | other seat | |
+| RB | ordnance | smoke | | roll right |
+| LB | grapple (hold) | dash | | roll left |
+| B | melee | | | |
+| X | reload (hold: take a gun, get in, alt-fire) | | | |
+| D-pad up | get in / out (vehicle, mech) | | | board / leave the seat / airlock |
+| D-pad right | mech order (tap follow/hold, hold + aim: attack) | | | autopilot |
+| D-pad left | flashlight | | | |
+| D-pad down | grenade | | | |
+| View | backpack | | | |
+| Right stick click | crouch | | other view | |
+| Menu | pause (planets: Star map... is in it) | | | |
+
+The ship flies on the same actions as walking: the left stick (W A S D)
+thrust ahead / aside -- part tilt, part thrust --, A / Space up, the right
+stick's click / Ctrl down, the left stick's click / Shift cruise, the right
+stick / mouse steer, LB / RB (Z / C) roll. The star map and the universes
+take the d-pad (ui_up / ui_down), A (go), B (back), Y (universes), X (a new
+universe). The gravity generator (G) has no pad button (rebindable).
+
+- New actions (PlanetScene's raw keys before): `roll_left`, `roll_right`,
+  `board`, `star_map`, `autopilot`, `gravity_gen`; PlanetScene._ship_key_of
+  turns any of their bindings into the key `_ship_key` knows (the gates call
+  it with keys, unchanged).
+- The mech order took key events only; a pad button counts now (city_keys).
+- A scene's own use of a button wins: `InputDefaults.pad_muted` -- the mine
+  world mutes the grapple's (LB) and melee's (B) pad buttons; Q and E still
+  work. PlayerController asks it (`muted`, `down`).
+- The planet's free flight (F) stays keyboard-only (its pad button would be
+  melee).
+- Not yet: the city's and the planets' HUD hints still name keys; the
+  developer keys have no pad buttons (by design).
+

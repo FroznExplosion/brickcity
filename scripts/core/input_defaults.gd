@@ -54,6 +54,32 @@ static func table() -> Dictionary:
 		# the focus in Godot's own ui_ actions).
 		&"ui_accept": [null, _button(JOY_BUTTON_A)],
 		&"ui_cancel": [null, _button(JOY_BUTTON_B)],
+		# The shooter (city, planets; Docs/Controller.md 7), Titanfall's way where
+		# it fits the mine world's: Y swaps (hold: the other group), RB ordnance,
+		# LB the grapple, B melee, X reload (hold: take a gun, get in).
+		&"swap_weapon": [null, _button(JOY_BUTTON_Y)],
+		&"ordnance": [null, _button(JOY_BUTTON_RIGHT_SHOULDER)],
+		&"grapple": [null, _button(JOY_BUTTON_LEFT_SHOULDER)],
+		&"melee": [null, _button(JOY_BUTTON_B)],
+		&"inventory": [null, _button(JOY_BUTTON_BACK)],
+		&"use_vehicle": [null, _button(JOY_BUTTON_DPAD_UP)],
+		&"mech_order": [null, _button(JOY_BUTTON_DPAD_RIGHT)],
+		&"flashlight": [null, _button(JOY_BUTTON_DPAD_LEFT)],
+		# In a mech: LB dash, RB smoke. In a vehicle: Y the other seat, the
+		# right stick's click the other view (on foot those are other things).
+		&"mech_dash": [null, _button(JOY_BUTTON_LEFT_SHOULDER)],
+		&"mech_smoke": [null, _button(JOY_BUTTON_RIGHT_SHOULDER)],
+		&"vehicle_seat": [null, _button(JOY_BUTTON_Y)],
+		&"vehicle_view": [null, _button(JOY_BUTTON_RIGHT_STICK)],
+		# The planets' ship (were raw keys in PlanetScene): roll, board, the
+		# star map, the autopilot, the gravity generator. Flying it is move_*,
+		# jump / crouch (up, down), sprint (cruise) and the look.
+		&"roll_left": [_key(KEY_Z), _button(JOY_BUTTON_LEFT_SHOULDER)],
+		&"roll_right": [_key(KEY_C), _button(JOY_BUTTON_RIGHT_SHOULDER)],
+		&"board": [_key(KEY_E), _button(JOY_BUTTON_DPAD_UP)],
+		&"star_map": [_key(KEY_M), null],
+		&"autopilot": [_key(KEY_H), _button(JOY_BUTTON_DPAD_RIGHT)],
+		&"gravity_gen": [_key(KEY_G), null],
 		&"items": [_key(KEY_E), _button(JOY_BUTTON_BACK)],
 	}
 
@@ -64,6 +90,34 @@ static func table() -> Dictionary:
 static var pad_last := false
 ## Options: Controller Vibration.
 static var vibration := true
+
+
+## Actions whose PAD binding this scene ignores (its own use of the button
+## wins): the mine world mutes the grapple (LB is its hotbar) and melee (B is
+## fly). Their keyboard keys still work. Set by the scene, cleared on its exit.
+static var pad_muted: Array[StringName] = []
+
+
+## Is `event` a pad press of a muted action (to be ignored)?
+static func muted(event: InputEvent, action: StringName) -> bool:
+	return pad_muted.has(action) and is_pad(event)
+
+
+## Held, for a polled action: a muted one only by its keyboard / mouse keys.
+static func down(action: StringName) -> bool:
+	if not InputMap.has_action(action):
+		return false
+	if not pad_muted.has(action):
+		return Input.is_action_pressed(action)
+	for e in InputMap.action_get_events(action):
+		if e is InputEventKey:
+			var k := e as InputEventKey
+			if (k.physical_keycode != 0 and Input.is_physical_key_pressed(k.physical_keycode)) \
+					or (k.keycode != 0 and Input.is_key_pressed(k.keycode)):
+				return true
+		elif e is InputEventMouseButton and Input.is_mouse_button_pressed((e as InputEventMouseButton).button_index):
+			return true
+	return false
 
 
 ## Watch one event for the device in use.

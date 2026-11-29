@@ -219,6 +219,9 @@ var _tree_variants: Array = []
 
 
 func _ready() -> void:
+	# LB is the hotbar and B fly here: the grapple's and melee's pad buttons
+	# are muted (their keys still work; Docs/Controller.md 7).
+	InputDefaults.pad_muted = [&"grapple", &"melee"] as Array[StringName]
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--gate"):
 			_gate = true
@@ -437,6 +440,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	InputDefaults.pad_muted = [] as Array[StringName]
 	save_edits(true)
 	for old in _far_dying:
 		if is_instance_valid(old):
