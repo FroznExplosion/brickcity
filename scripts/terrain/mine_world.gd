@@ -1245,9 +1245,16 @@ func terrain_edited(res: Dictionary) -> void:
 	tick.call("chests_wiring_drops")
 	if sky_lit != null and res.has("box_lo"):
 		sky_lit.dirty_box(res.box_lo, res.box_hi)
+	# Where the edit changed the light (the kept light's update, Docs/
+	# HandoffEditCells.md step 4): things there take it again.
+	if sky_lit != null and res.has("light_lo"):
+		sky_lit.dirty_box(res.light_lo, res.light_hi)
 	tick.call("sky_lit")
 	if _deep != null and res.has("box_lo"):
 		_deep.refresh_box(res.box_lo, res.box_hi)
+	# ...and the deep sections whose cells' light it changed.
+	if _deep != null and res.has("light_lo"):
+		_deep.refresh_box(res.light_lo, res.light_hi)
 	tick.call("deep")
 	if collapse != null and not bool(res.get("anchored", false)):
 		collapse.queue(res)
@@ -8926,11 +8933,13 @@ func _run_seams_gate() -> void:
 var _behind_at := Vector3i(1 << 30, 0, 0)
 
 func _behind_follow(eye: Vector3) -> void:
-	if not BrickTerrain.get_behind_faces():
-		return
 	var stud := BrickWorld.get_stud_metres()
 	var span := BrickTerrain.get_tile_studs() * stud
 	var c := Vector3i(floori(eye.x / span), floori(eye.y / BrickWorld.get_plate_metres()), floori(eye.z / span))
+	# The kept light round the eye too (Docs/HandoffEditCells.md step 4).
+	BrickTerrain.set_light_centre(Vector2i(c.x, c.z))
+	if not BrickTerrain.get_behind_faces():
+		return
 	BrickTerrain.set_behind_centre(c)
 	if c.x == _behind_at.x and c.z == _behind_at.z and absi(c.y - _behind_at.y) < 32:
 		return
