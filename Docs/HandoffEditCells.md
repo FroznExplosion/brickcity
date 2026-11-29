@@ -568,6 +568,51 @@ a fixed order, and uploaded.
   (`TerrainTile.set_scatter`, applied in follow's near loop, on swap and
   after `tile.build`).
 
+**Plan for the chat that builds step 5 (written by the steps 0-4 chat,
+2026-11-29).** Land it in four parts, each merged on its own, each behind a
+switch, each checked by the bench's `--check` (add: region-joined == fresh
+`build_tile`, every byte of mesh, studs, scatter, overlay, glass, behind).
+- **5a, the bake by region (C++ only, the biggest worker win).** Make
+  `build_tile` emit per collider region (16 x 16, `coll_region()`, as step 1
+  did for boxes): the top pieces' faces, `mask_faces`, `behind_faces`, studs
+  and scatter, and the overlay list each into the region's own buffers,
+  joined in a fixed order. Full == regions joined, one code path. Then KEEP
+  each region's output (a C++ store by tile and region, like `g_live`) with
+  the version of the cells it read (the region + 1 stud for faces, + MARGIN
+  for the packer), and on a rebuild remake only regions whose inputs
+  changed. Watch: `pack_tile` is tile-wide (greedy); check whether a change
+  in one region can change pieces in another (with `set_bond_top` the top
+  course is the pattern's bricks and a cut brick reads only its own cells,
+  so it should be local: prove it with the check, or keep the pack tile-wide
+  and diff its pieces per region). Bench today, a rebuild: 12-14 ms single,
+  32 ms in a dug crater (faces 6, behind 11, light 8, the rest small); the
+  target is <= 1-2 ms of worker time a brick.
+- **5b, one upload, no new node (GDScript, the latency win).** An edit's
+  rebuild reuses the tile's mesh RID (`mesh_clear` + `mesh_add_surface`) and
+  its MultiMeshes (`multimesh_set_buffer`), in one frame; the new-node swap
+  (`_swaps`, `_swap_step`) stays for streaming only. Colliders already swap
+  per region (step 1). Plan the handover FIRST (note 1 above): a tile's
+  drawn generation set the frame its upload is made; falling pieces hold
+  tiles by generation exactly as `hold_tiles` / `tiles_ready` / `drawn_gen`
+  do now (same Dictionary of owners, same `_release` letting ready groups go
+  together). Gates: `--gate=handover`, `--gate=collapse`, `--gate=multibreak`
+  (no 2 s case), breaklag (target: the shot's frame or the next).
+- **5c, light-only rewrites.** Step 4's update names tiles whose light
+  changed; most of them have no geometry change. Keep each region's vertex
+  positions and normals (CPU side, no read-back) and rewrite only CUSTOM0's
+  light bytes from the kept light (`KeptLight`), uploaded with
+  `RenderingServer.mesh_surface_update_attribute_region` (CUSTOM0 is in the
+  attribute stream); studs' custom data the same through their buffer.
+- **5d, prune.** When 5b draws the real hole in the shot's frame or the
+  next, remove the instant-hide holes (`TerrainBricks.hide_cells`, the
+  32-slot `overlay_hole_lo/hi` in terrain.gdshader and printed_core) in the
+  same change, saying why (note 5).
+Keep from main 0e51eae3: overlay facing (`set_overlay_facing`) and
+`scatter_radius` (above). What the tools give you: the bench
+(`terrain_edit_bench_probe`, `--check --quick` ~1 min, `--region`, `--no-
+live`, `--old-light`), `live_audit`, `light_audit`, `TerrainTile.bodies_*`
+counters.
+
 **Checks.** The bench's `--check`: region-joined tile == fresh build_tile,
 byte for byte, after random edits. terrain_bricks_probe, terrain_audit_probe,
 mine_world_probe (seams, bond, the 157-of-157 pieces kept), `--gate=bricks`,
