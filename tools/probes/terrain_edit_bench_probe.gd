@@ -82,6 +82,8 @@ func _run() -> void:
 	# `--no-live`: every sample from the generated cells and the edit table
 	# (Docs/HandoffEditCells.md step 2's A/B).
 	BrickTerrain.set_live_cells(not ("--no-live" in args))
+	# `--old-light`: every bake fills its own light grid (step 4's A/B).
+	BrickTerrain.set_kept_light(not ("--old-light" in args))
 	_setup()
 	space = root.get_world_3d().space
 	var centre := _pick_area()
@@ -111,6 +113,7 @@ func _run() -> void:
 	_clear_bodies()
 	BrickTerrain.set_collider_region(0)
 	BrickTerrain.set_live_cells(true)
+	BrickTerrain.set_kept_light(true)
 	TerrainFit.set_enabled(false)
 	BrickTerrain.set_behind_faces(false)
 	BrickTerrain.set_sky_light(false)
@@ -336,6 +339,17 @@ func _live_check(label: String) -> void:
 	print("[bench] %s: live cells == fresh: %d kept tiles/sections, %d cells, %d differ %s" % [label, kept, cells, differ, ex])
 	_expect(kept > 0 and differ == 0, "%s: kept live cells equal the noise plus the edits (%d of %d cells differ)"
 			% [label, differ, cells])
+	# KEPT LIGHT == FRESH (step 4): every kept chunk against a fresh fill.
+	var st2: Dictionary = BrickTerrain.get_tile_pack_stats(false)
+	print("[bench] %s: light chunks made %d, read %d, refused %d" % [label, int(st2.get("light_made", 0)), int(st2.get("light_hits", 0)), int(st2.get("light_refused", 0))])
+	print("[bench] %s: kept light %d chunks (%d arrays); %d updates (%d changed nothing, %d fell back), %d cells changed, worst %.2f ms"
+			% [label, int(st2.get("light_chunks", 0)), int(st2.get("light_arrays", 0)), int(st2.get("light_updates", 0)),
+			int(st2.get("light_quiet", 0)), int(st2.get("light_fallbacks", 0)), int(st2.get("light_changed", 0)),
+			float(st2.get("light_update_worst_ms", 0.0))])
+	var la: Dictionary = BrickTerrain.light_audit()
+	print("[bench] %s: kept light == fresh: %d chunks, %d differ %s" % [label, int(la.chunks), int(la.differ), la.examples])
+	_expect(int(la.chunks) > 0 and int(la.differ) == 0, "%s: kept light equals a fresh fill (%d of %d cells differ)"
+			% [label, int(la.differ), int(la.cells)])
 
 
 ## Box lists equal: positions exactly, sizes to the shared shape's 1 mm.
@@ -415,6 +429,18 @@ func _single(centre: Vector2i) -> float:
 			_warm_ring(t, kept)
 		var res := _shoot(x, z)
 		_add(sums, "find_brick", float(res.find_ms))
+		if check and i % 6 == 3:
+			# Placed ground too (--check): a floating slab two courses over the
+			# ground, shading what is under it -- the light's update and the
+			# live cells' range both have to follow a block placed above.
+			var top := BrickTerrain.surface_plate(x, z)
+			var slab: Dictionary = BrickTerrain.fill_box(Vector3i(x - 2, top + 7, z - 2), Vector3i(x + 2, top + 9, z + 2), 2, true)
+			for c in _named(slab):
+				_collide(c, _bake(c, sums), sums)
+				kept[c] = _bytes(BrickTerrain.build_tile(c.x, c.y))
+			if slab.has("light_lo"):
+				for k in _box_sections(slab.light_lo, slab.light_hi):
+					kept[k] = _bytes(BrickTerrain.build_section(k.x, k.y, k.z))
 		if int(res.get("removed", 0)) == 0:
 			continue
 		hits += 1

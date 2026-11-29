@@ -365,6 +365,10 @@ struct LiveColumn {
     uint8_t at(int yp) const { return (*vox)[base + stride * (size_t)(yp - y0)]; }
 };
 bool live_column(int x, int z, LiveColumn &out);
+/// ...and do they reach over everything solid in it (no block placed above them)?
+bool live_reaches_top(const LiveColumn &lc, int x, int z);
+/// The same in deep section `sy` of the column's tile (Docs/MineWorld.md 16).
+bool live_column_section(int x, int sy, int z, LiveColumn &out);
 /// Cell (x, course, z) BUILT by an edit: a solid edit on one of its plates
 /// (filled in, a landed pile), not ground as generated. The pattern library's
 /// bricks are the generated ground's; built ground takes the old pattern
@@ -991,6 +995,19 @@ public:
     /// A kept tile (sy = INT_MIN) or section against the same built afresh
     /// from the noise and the edit table: {kept, cells, differ}.
     static Dictionary live_audit(int tx, int tz, int sy);
+    /// KEPT LIGHT (Docs/HandoffEditCells.md step 4): sky light by light cell
+    /// (stud x course), kept in 32 x 32 x 32 chunks; a bake reads it instead
+    /// of filling its own grid, and an edit updates it near the change
+    /// (light removed and re-added over the cells it can reach) and names
+    /// every tile whose light changed. Off = every bake fills its own grid.
+    static void set_kept_light(bool on);
+    static bool get_kept_light();
+    /// The kept light is kept round this tile (the eye's; within LIGHT_RING
+    /// tiles), as behind faces are: bakes there read it, bakes past it fill
+    /// their own grid as before. Never set: everywhere.
+    static void set_light_centre(Vector2i tile);
+    /// Every kept chunk against the same filled afresh: {chunks, cells, differ}.
+    static Dictionary light_audit();
     /// find_brick from a known solid cell: the same brick, the same runs.
     static Dictionary find_brick_cell(Vector3i cell);
     /// Boxes [from, to) of `boxes` (six floats each: centre, size) added to
