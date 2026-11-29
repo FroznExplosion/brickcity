@@ -210,6 +210,7 @@ func _leak_run(legs: int) -> void:
 	w.place(start, Vector3(1, -0.35, 0.2).normalized())
 	await _settle(60)
 	_leak_line("start")
+	_report("leak: start")
 	var dir := Vector3(1.0, 0.0, 0.2).normalized()
 	var at := start
 	for leg in legs:
@@ -221,6 +222,7 @@ func _leak_run(legs: int) -> void:
 	_leak_line("back at start")
 	await _settle(600)
 	_leak_line("back, 10 s later")
+	_report("leak: back at start")
 
 
 func _fly(from: Vector3, to: Vector3) -> Vector3:

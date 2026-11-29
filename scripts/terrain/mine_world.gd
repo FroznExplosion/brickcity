@@ -231,10 +231,14 @@ func _ready() -> void:
 	_coalesce = not "--no-coalesce" in OS.get_cmdline_user_args()
 	if _gate:
 		# A pass starts from the world as generated: last run's test saves go.
+		# The brick calibration stays: it is made from the generator alone
+		# (kept or made, the same bricks; Docs/TerrainRegions.md 13.2), and a
+		# gate run after the first must find it as a player's world does.
 		var old := DirAccess.open(_save_dir())
 		if old != null:
 			for f in old.get_files():
-				old.remove(f)
+				if not f.ends_with(".bricks"):
+					old.remove(f)
 			for sub in old.get_directories():
 				_remove_dir(_save_dir().path_join(sub))
 		# ... and its character: the pass starts from the starting kit.
@@ -359,6 +363,10 @@ func _ready() -> void:
 	# -- --ground-off: Distant Ground Off for this run (in memory, never saved).
 	if "--ground-off" in OS.get_cmdline_user_args():
 		WorldView.values["far_detail"] = 3
+	# -- --sun-shadows=0..2: the Sun shadows choice for this run (in memory).
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--sun-shadows="):
+			WorldView.values["sun_shadows"] = clampi(int(arg.get_slice("=", 1)), 0, 2)
 	generate(start)
 	if _gate:
 		if _water_gate:

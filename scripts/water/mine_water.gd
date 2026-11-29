@@ -784,6 +784,10 @@ func lava_lights() -> int:
 	return _lights.size()
 
 
+## Emptied water meshes kept for reuse (`_release`).
+const SPARE_MAX := 64
+
+
 func _release(tile: Vector2i) -> void:
 	_light(tile, [])
 	var mi: MeshInstance3D = _tiles.get(tile)
@@ -792,9 +796,15 @@ func _release(tile: Vector2i) -> void:
 	if mi == null:
 		return
 	_tiles.erase(tile)
-	(mi.mesh as ArrayMesh).clear_surfaces()
-	mi.visible = false
-	_spare.append(mi)
+	# Kept for the next tile, but only so many: the pool stayed at the most
+	# tiles ever drawn at once (87 -> 397 nodes after a 2.9 km flight and back,
+	# terrain_mem_probe --mem-legs, 2026-11-29).
+	if _spare.size() >= SPARE_MAX:
+		mi.queue_free()
+	else:
+		(mi.mesh as ArrayMesh).clear_surfaces()
+		mi.visible = false
+		_spare.append(mi)
 	drawn = _tiles.size()
 
 
