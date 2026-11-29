@@ -22,11 +22,9 @@ extends Node3D
 
 const WaterSeaFx := preload("res://scripts/water/water_sea.gd")
 ## The sea's 1x1 brick pieces reach this far, its 2x2 ones this far (WaterSea
-## defaults 20 and 40 m); the sheet beyond, drawing the pieces' look
-## (sheet_bricks, Docs/MineOcean.md 2.5). The same two: no 2x2 tier.
-## Were 12 and 24 (2026-11-27), 20 and 40 before.
-const SEA_FINE_M := 8.0
-const SEA_NEAR_M := 8.0
+## defaults 20 and 40 m); the smooth sheet beyond.
+const SEA_FINE_M := 12.0
+const SEA_NEAR_M := 24.0
 const FloatersFx := preload("res://scripts/water/floaters.gd")
 const LavaFireFx := preload("res://scripts/water/lava_fire.gd")
 ## The water meshes carry CUSTOM0 (how far each vertex moved since its tile's
@@ -255,15 +253,12 @@ func reset_world(sea_m: float, near_tiles: int, p_sea_on: bool, p_wave_scale := 
 		# the smooth sheet past it. --sea-tiers=FINE,NEAR to compare.
 		sea.fine_radius = SEA_FINE_M
 		sea.near_radius = SEA_NEAR_M
-		sea.sheet_bricks = true
 		for a in OS.get_cmdline_user_args():
 			if a.begins_with("--sea-tiers="):
 				var v := a.get_slice("=", 1).split(",")
 				if v.size() == 2:
 					sea.fine_radius = float(v[0])
 					sea.near_radius = float(v[1])
-			elif a == "--sheet-smooth":
-				sea.sheet_bricks = false
 		add_child(sea)
 		sea.build_at(FIELD_HALF, SEA_OUTER_M, FIELD_STEP, c, f)
 		sea.push_waves()

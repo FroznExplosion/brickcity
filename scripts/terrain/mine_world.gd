@@ -6958,8 +6958,8 @@ func _run_ocean_gate() -> void:
 		view.arms.visible = false
 	_hud.visible = false
 	await _shot(dev + "ocean_above.png")
-	# On the open sea, low: real pieces round the eye, the sheet drawing
-	# their look past them (Docs/MineOcean.md 2.5) -- no ring where it hands over.
+	# On the open sea, low: where the brick tiers hand over to the sheet
+	# (Docs/MineOcean.md 2.5) -- no hard ring from a low eye.
 	_fly_to(dm + Vector3(0, 2.0, 0), Vector3(1, 0, 0.3))
 	walker.pitch = -0.2
 	await _frames(90)

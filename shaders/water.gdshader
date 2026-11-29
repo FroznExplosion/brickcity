@@ -111,12 +111,6 @@ uniform float piece_lod = 0.0;
 // straight onto the continuous wave. Past 80 m a 0.42 m step is under a
 // pixel, and a smooth sheet cannot crack against the tier inside it.
 uniform bool sheet_mode = false;
-// THE SHEET IN BRICKS (Docs/MineOcean.md 2.5): the sheet draws the 1x1
-// pieces' look where the brick tiers used to -- each stud one flat colour
-// (the wave's tint at its middle, as a piece takes it), the print lines on
-// it close up, the grid between -- so real pieces are needed only right
-// round the camera. From the screen derivatives: no extra wave sums.
-uniform bool sheet_bricks = false;
 // Seen only from above (WaterShaders.set_cull_back): the faces turned away
 // are dropped here, first thing. A uniform, not a cull_back shader variant:
 // swapping the shader when the eye crossed the sea line compiled it on the
@@ -559,74 +553,14 @@ void fragment() {
     if (!FRONT_FACING) {
         NORMAL = -NORMAL;
     }
-    // The piece's own tint and place in it; the sheet in bricks works out
-    // the stud's (the tint at its middle, by the tint's slope across the
-    // triangle -- linear there, so exact to the sheet's own surface).
-    float h01 = v_height01;
-    vec2 cellpos = v_cell;
-    float side = v_up < 0.5 ? 1.0 : 0.0;
-    if (sheet_mode && sheet_bricks) {
-        float sp = stud_pitch_m();
-        vec2 g = v_world.xz;
-        vec2 gx = dFdx(g);
-        vec2 gy = dFdy(g);
-        float det = gx.x * gy.y - gy.x * gx.y;
-        vec2 mid = (floor(g / sp) + 0.5) * sp;
-        if (abs(det) > 1e-12) {
-            float hx = dFdx(v_height01);
-            float hy = dFdy(v_height01);
-            vec2 grad = vec2(hx * gy.y - hy * gx.y, hy * gx.x - hx * gy.x) / det;
-            h01 = clamp(v_height01 + dot(grad, mid - g), 0.0, 1.0);
-            // THE RISERS a piece would show: a stud higher than its
-            // neighbour on the camera's side shows its side face over the
-            // first part of its top as seen -- how much, by the step (the
-            // surface's slope across a stud) and how low the eye looks
-            // (the step's height times horizontal distance over height).
-            float yx = dFdx(v_world.y);
-            float yy = dFdy(v_world.y);
-            vec2 gh = vec2(yx * gy.y - yy * gx.y, yy * gx.x - yx * gy.x) / det;
-            vec3 cam = CAMERA_POSITION_WORLD;
-            vec2 away = g - cam.xz;
-            float dh = max(length(away), 1e-3);
-            vec2 vd = away / dh;
-            float hh = max(cam.y - (v_world.y + dot(gh, mid - g)), 0.05);
-            vec2 cp = g - (mid - 0.5 * sp);
-            vec3 sn = vec3(0.0);
-            float best = 0.0;
-            for (int ax = 0; ax < 2; ax++) {
-                float dv = ax == 0 ? vd.x : vd.y;
-                if (abs(dv) < 1e-3) continue;
-                // The near edge (toward the camera) and the step down to it.
-                float e = dv > 0.0 ? (ax == 0 ? cp.x : cp.y) : sp - (ax == 0 ? cp.x : cp.y);
-                float step_h = (ax == 0 ? gh.x : gh.y) * sp * sign(dv);
-                if (step_h <= 0.0) continue;
-                float cover = step_h * dh / hh * abs(dv);
-                float aa = max(fwidth(e), 1e-5);
-                float k = 1.0 - smoothstep(cover - aa, cover + aa, e);
-                if (k > best) {
-                    best = k;
-                    sn = ax == 0 ? vec3(-sign(dv), 0.0, 0.0) : vec3(0.0, 0.0, -sign(dv));
-                }
-            }
-            // Gone where a stud is a few pixels (the grid's fade): past
-            // that the risers are a saw-tooth on every far crest.
-            vec2 fws = max(fwidth(g / sp), vec2(1e-5));
-            best *= 1.0 - smoothstep(0.08, 0.2, max(fws.x, fws.y));
-            if (best > 0.0) {
-                side = best;
-                NORMAL = normalize(mix(NORMAL, (VIEW_MATRIX * vec4(sn, 0.0)).xyz, best));
-            }
-        }
-        cellpos = g - (mid - 0.5 * sp);
-    }
     // The wave, as colour. Between two brick steps the surface cannot move,
     // so this is what carries the swell.
-    vec3 albedo = mix(trough_colour.rgb, crest_colour.rgb, h01);
+    vec3 albedo = mix(trough_colour.rgb, crest_colour.rgb, v_height01);
     // Foam on the RISERS too, at a little less. It was a top-face effect at
     // first, which made the stripe problem below a colour problem as well as
     // a lighting one: a white crest with mid-blue risers is a hard edge no
     // amount of normal shading can hide.
-    if (h01 > foam_at) {
+    if (v_height01 > foam_at) {
         // White tops at the crest, which is also the cheapest foam there is.
         //
         // Gated on the ABSOLUTE wave height, not the normalised one. The
@@ -636,8 +570,8 @@ void fragment() {
         // whitecaps under half a brick of swell.
         float whitecaps = clamp((v_wave - step_m * 0.5) / step_m, 0.0, 1.0);
         albedo = mix(albedo, foam_colour.rgb,
-                smoothstep(foam_at, 1.0, h01) * whitecaps
-                * mix(1.0, 0.75, side));
+                smoothstep(foam_at, 1.0, v_height01) * whitecaps
+                * (v_up > 0.5 ? 1.0 : 0.75));
     }
     // Absorption: the seabed texture's second job (Water section 5). Shallow
     // water shows the sand through it and deep water does not, and without
@@ -690,7 +624,7 @@ void fragment() {
     // piece to the local gradient would remove the risers outright, at the
     // cost of pieces that no longer sit level -- not taken, because a brick
     // that tilts stops reading as a brick.
-    if (side > 0.0) {
+    if (v_up < 0.5) {
         vec3 up_view = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
         NORMAL = normalize(mix(NORMAL, up_view, 0.85));
     }
@@ -703,8 +637,8 @@ void fragment() {
                     // The top: the nozzle walking the piece's outline. On a
                     // part one stud across that is loops all the way in --
                     // there is no room for infill.
-                    ? (min(min(cellpos.x, stud - cellpos.x),
-                           min(cellpos.y, stud - cellpos.y)) / bead_width)
+                    ? (min(min(v_cell.x, stud - v_cell.x),
+                           min(v_cell.y, stud - v_cell.y)) / bead_width)
                     // The sides: layers measured DOWN FROM THIS PIECE'S OWN
                     // TOP, so they ride with it instead of swimming through
                     // it as it bobs.

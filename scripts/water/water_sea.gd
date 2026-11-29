@@ -52,9 +52,6 @@ var fine_radius := 20.0
 ## How far the 2x2 ring reaches in under the 1x1 tier's edge: each tier is
 ## snapped to its own pitch, so with no overlap their edges leave slits.
 const MID_OVERLAP := 0.7
-## The sheet draws the 1x1 pieces' look (water.gdshader sheet_bricks):
-## per-stud tint, print lines, grid -- set before build.
-var sheet_bricks := false
 ## The wave height gain the tiers are built with (BrickWave.set_wave_gain).
 var wave_gain := 2.2
 var _outer_metres := 600.0
@@ -157,7 +154,6 @@ func build(half_studs: int, outer_metres: float, step := 8) -> void:
 	sheet.see_through = see_through and (sheet_see_through or "--sheet-see-through" in OS.get_cmdline_user_args())
 	add_child(sheet)
 	sheet.build(seabed, origin, extent)
-	sheet._mat.set_shader_parameter("sheet_bricks", sheet_bricks)
 
 	if use_pools:
 		pools = WaterPoolsFx.new()
