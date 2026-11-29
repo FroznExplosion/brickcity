@@ -62,6 +62,8 @@ var _far: TerrainCoarse = null
 var _far_next: TerrainCoarse = null
 var _trees: TerrainTrees = null
 const TREE_NEAR_M := 25.0
+## The band the tree cards dither in over, before their reach (LOD 1's edge).
+const TREE_FADE_M := 30.0
 ## The underground under the surface tiles (Docs/MineWorld.md 16).
 var _deep: TerrainDeep = null
 var _rig: LightRig = null
@@ -601,7 +603,20 @@ func generate(s: Dictionary) -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--tree-near="):
 			_trees.near_m = float(arg.split("=")[1])
-	_trees.stream(int(settings.seed), _tree_chance_at, _tree_variant_at, 420.0)
+	# Trees only over the ground's LOD 0-1 (the detail and the far tier's
+	# first ring, TerrainCoarse.FIRST tiles, ~180 m), dithered in over the
+	# last TREE_FADE_M like the scatter, and streamed only that far (the
+	# user, 2026-11-28; was cards to 3 km, streamed to 420 m).
+	# -- --tree-reach=M for another reach.
+	var tree_reach := float(TerrainCoarse.FIRST * BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--tree-reach="):
+			tree_reach = float(arg.split("=")[1])
+	_trees.cull_m = tree_reach
+	_trees.cull_fade_m = TREE_FADE_M
+	# A cell is kept by its middle: half its diagonal past the reach.
+	_trees.stream(int(settings.seed), _tree_chance_at, _tree_variant_at,
+			tree_reach + float(TerrainTrees.STREAM_CELL) * BrickWorld.get_stud_metres() * 0.71)
 	_trees.solid_m = 64.0   # trunks the player and rounds meet
 	# The trees this world's player cut down stay down (Docs/Inventory.md 13).
 	_trees.set_felled(_felled_load)
