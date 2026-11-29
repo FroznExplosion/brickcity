@@ -98,6 +98,13 @@ var water: Node3D = null
 ## (Docs/WhereWorkRuns.md); the main thread only clears the cells it found.
 var _break_jobs: Array = []
 const MAX_BREAK_JOBS := 12
+## A shot's (and the pickaxe's) brick found on the main thread, in its own
+## frame, from the live cells (Docs/HandoffEditCells.md step 3); `-- --find-
+## on-worker` = the old worker job (A/B).
+var find_on_main := not ("--find-on-worker" in OS.get_cmdline_user_args())
+## Shots that found their brick on the main thread, and their worst ms.
+var main_finds := 0
+var main_find_worst_ms := 0.0
 ## --gate=breaklag: each shot's time and when its brick was found and cleared.
 var break_log: Array = []
 var _menu_cam_captured := false
@@ -1042,6 +1049,21 @@ func _mine(point: Vector3, dir: Vector3, _info) -> void:
 		# back, the same frame).
 		_break_from_box(hole, bricks.hole_box(hole))
 		return
+	if find_on_main:
+		# The brick found now, from the live cells (step 3): a walk through the
+		# cells from just before the physics hit, so a collider a frame old
+		# (a brick already cleared, its box not rebuilt yet) does not make the
+		# shot miss -- the walk goes on to the cell really there.
+		var f0 := Time.get_ticks_usec()
+		var ldir := (global_transform.basis.inverse() * dir).normalized()
+		var hit: Dictionary = BrickTerrain.ray_cell(at - ldir * 0.3, ldir, 3.0)
+		var found: Dictionary = BrickTerrain.find_brick_cell(hit.cell) if hit.has("cell") \
+				else BrickTerrain.find_brick(at, n)
+		var f1 := Time.get_ticks_usec()
+		main_finds += 1
+		main_find_worst_ms = maxf(main_find_worst_ms, (f1 - f0) / 1000.0)
+		_land_break_job([-1, [found, f0, f1], at - dir * 0.6, f0, hole])
+		return
 	# High priority: at low, the shot waited behind every streaming bake
 	# (all high) before it knew what it hit (Docs/MineWorld.md 21).
 	var task := WorkerThreadPool.add_task(
@@ -1063,49 +1085,56 @@ func _land_breaks() -> void:
 			continue
 		WorkerThreadPool.wait_for_task_completion(job[0])
 		_break_jobs.remove_at(i)
-		var found: Dictionary = job[1][0]
-		var hole: int = job[4]
-		var runs: PackedInt32Array = found.get("runs", PackedInt32Array())
-		if runs.is_empty():
-			if hole >= 0:
-				bricks.drop_hole(hole)
-			continue
-		var res: Dictionary = BrickTerrain.clear_runs(runs)
-		if int(res.get("removed", 0)) == 0:
-			if hole >= 0:
-				bricks.drop_hole(hole)
-			continue
-		# Several bricks (a blast): every cleared cell goes now, as one shot's
-		# brick does (TerrainBricks.hide_cells).
-		var many: Array[int] = []
-		if hole < 0 and bricks != null and _overlay_on:
-			many = bricks.hide_cells(runs)
-		var logged := {}
-		if _streamer != null and _streamer.log_latency:
-			logged = {"shot": job[3], "found": Time.get_ticks_usec()}
-			var h: Array = job[1]
-			if h.size() >= 3:
-				logged["find_start"] = h[1]
-				logged["find_end"] = h[2]
-			break_log.append(logged)
-		# What a shot destroys is gone (the user, 2026-11-20): no brick thrown.
-		# What it leaves hanging falls -- the collapse, from terrain_edited.
-		terrain_edited(res)
-		for id in many:
-			_hole_wait(id, res)
+		_land_break_job(job)
+
+
+## One shot's find landed (a worker's, or found on the main thread with task
+## -1, Docs/HandoffEditCells.md step 3): its cells cleared and hidden, the
+## world told.
+func _land_break_job(job: Array) -> void:
+	var found: Dictionary = job[1][0]
+	var hole: int = job[4]
+	var runs: PackedInt32Array = found.get("runs", PackedInt32Array())
+	if runs.is_empty():
 		if hole >= 0:
-			_hole_wait(hole, res)
-			if not logged.is_empty():
-				logged["hidden"] = int(job[3])
+			bricks.drop_hole(hole)
+		return
+	var res: Dictionary = BrickTerrain.clear_runs(runs)
+	if int(res.get("removed", 0)) == 0:
+		if hole >= 0:
+			bricks.drop_hole(hole)
+		return
+	# Several bricks (a blast): every cleared cell goes now, as one shot's
+	# brick does (TerrainBricks.hide_cells).
+	var many: Array[int] = []
+	if hole < 0 and bricks != null and _overlay_on:
+		many = bricks.hide_cells(runs)
+	var logged := {}
+	if _streamer != null and _streamer.log_latency:
+		logged = {"shot": job[3], "found": Time.get_ticks_usec()}
+		var h: Array = job[1]
+		if h.size() >= 3:
+			logged["find_start"] = h[1]
+			logged["find_end"] = h[2]
+		break_log.append(logged)
+	# What a shot destroys is gone (the user, 2026-11-20): no brick thrown.
+	# What it leaves hanging falls -- the collapse, from terrain_edited.
+	terrain_edited(res)
+	for id in many:
+		_hole_wait(id, res)
+	if hole >= 0:
+		_hole_wait(hole, res)
 		if not logged.is_empty():
-			# The generation each tile must be drawn at for the hole to show.
-			var want := {}
-			var tl: PackedInt32Array = res["tiles"]
-			for k in range(0, tl.size(), 2):
-				var c := Vector2i(tl[k], tl[k + 1])
-				if _streamer.has_tile(c):
-					want[c] = int(_streamer._gen.get(c, 0))
-			logged["want"] = want
+			logged["hidden"] = int(job[3])
+	if not logged.is_empty():
+		# The generation each tile must be drawn at for the hole to show.
+		var want := {}
+		var tl: PackedInt32Array = res["tiles"]
+		for k in range(0, tl.size(), 2):
+			var c := Vector2i(tl[k], tl[k + 1])
+			if _streamer.has_tile(c):
+				want[c] = int(_streamer._gen.get(c, 0))
+		logged["want"] = want
 
 
 ## A shot brick of the overlay, cleared at once: its box as clear_runs' runs
@@ -4557,6 +4586,10 @@ func _breaklag_burst(e: Vector3, stud: float) -> void:
 			hidden += 1
 	print("[breaklag] burst: %d of %d hidden by the brick overlay the frame they were shot (%s)" % [hidden,
 			break_log.size(), bricks.readout() if bricks != null and _overlay_on else "overlay off"])
+	# The rest found their brick on the main thread in the shot's frame
+	# (Docs/HandoffEditCells.md step 3), or on a worker with --find-on-worker.
+	print("[breaklag] burst: %d found on the main thread (worst %.2f ms), %d on a worker" % [main_finds,
+			main_find_worst_ms, 0 if find_on_main else break_log.size() - hidden])
 	# Where each shot's time went: queued for a worker, finding, waiting to
 	# be landed, then the tile.
 	var parts: Array[String] = []

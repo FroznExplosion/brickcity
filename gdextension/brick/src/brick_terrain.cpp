@@ -471,6 +471,9 @@ static thread_local bool t_bare_field = false;
 // The last packed_tile's sample time on this thread (terrain_edit_bench_probe:
 // build_tile's stage_ms, Docs/HandoffEditCells.md step 0).
 static thread_local double t_sample_ms = 0.0;
+/// A sample for finding a brick (find_brick): no open-air flood fill, which
+/// only the mesher and the colliders read.
+static thread_local bool t_sample_lite = false;
 static double ms_since(uint64_t t) {
     return (double)(Time::get_singleton()->get_ticks_usec() - t) / 1000.0;
 }
@@ -1700,7 +1703,7 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
     // It is not a heuristic. Blast into a sealed chamber and the fill reruns
     // on the rebuild, the chamber becomes reachable, and its walls appear.
     out.open.assign((size_t)SPAN * out.ysize * SPAN, 0);
-    {
+    if (!t_sample_lite) {
         std::vector<int> stack;
         stack.reserve(4096);
         auto push = [&](int lx, int yp, int lz) {
@@ -3856,13 +3859,34 @@ Dictionary BrickTerrain::find_brick(Vector3 point, Vector3 normal) {
     if (!found) {
         return out;
     }
+    return find_brick_cell(Vector3i(x, yp, z));
+}
+
+Dictionary BrickTerrain::find_brick_cell(Vector3i cell) {
+    Dictionary out;
+    PackedInt32Array runs;
+    PackedFloat32Array debris;
+    out["runs"] = runs;
+    out["debris"] = debris;
+    const int x = cell.x, yp = cell.y, z = cell.z;
+    {
+        const int m = g_field.solid_at(x, yp, z);
+        if (m == MAT_AIR || m == MAT_BEDROCK) {
+            return out;
+        }
+    }
     const int tx = floor_div(x, TILE), tz = floor_div(z, TILE);
     const int lx = x - tx * TILE, lz = z - tz * TILE;
-    // The tile sampled (its kept cells plus the edits) and its kept tops:
-    // the packs are no longer kept (Docs/TerrainRegions.md 12.5).
+    // The tile sampled (its live cells, step 2) without the open-air fill a
+    // brick's shape never reads, and its kept tops: the packs are no longer
+    // kept (Docs/TerrainRegions.md 12.5).
+    // Its tops: kept, or packed from this very sample (not a second one).
+    const uint64_t ver = tile_version(tx, tz);
     TileSample s;
+    t_sample_lite = true;
     sample_tile(g_field, tx, tz, s);
-    const std::shared_ptr<const brick::TileTops> tops = brick::packed_tops(tx, tz);
+    t_sample_lite = false;
+    const std::shared_ptr<const brick::TileTops> tops = brick::packed_tops_sampled(tx, tz, s, ver);
 
     const int col_top = s.tp[TileSample::idx(lx, lz)];
     const int course = floor_div(col_top, PLATES_PER_CELL) * PLATES_PER_CELL;
@@ -3938,6 +3962,15 @@ std::shared_ptr<const brick::TilePack> brick::packed_tile(int tx, int tz, TileSa
     const uint64_t ts = Time::get_singleton()->get_ticks_usec();
     sample_tile(g_field, tx, tz, s);
     t_sample_ms = ms_since(ts);
+    return pack_sampled(tx, tz, s, ver, nullptr);
+}
+
+/// The pack of tile (tx, tz) from a sample already taken (`ver`: the tile's
+/// version read before it was sampled); kept as packed_tile keeps it.
+/// `tops_out` gets its tops. The packer reads cells and tops only, so a
+/// find's sample (no open-air fill) packs the same.
+std::shared_ptr<const brick::TilePack> brick::pack_sampled(int tx, int tz, const TileSample &s, uint64_t ver,
+        std::shared_ptr<const TileTops> *tops_out) {
     const uint64_t k = (uint64_t)tile_key(tx, tz);
     {
         std::lock_guard<std::mutex> lk(g_packs.lock);
@@ -3945,6 +3978,9 @@ std::shared_ptr<const brick::TilePack> brick::packed_tile(int tx, int tz, TileSa
         if (it != g_packs.tiles.end() && it->second.version == ver && it->second.full) {
             it->second.used = ++g_packs.clock;
             ++g_packs.hits;
+            if (tops_out) {
+                *tops_out = it->second.pack;
+            }
             return it->second.full;
         }
     }
@@ -3971,6 +4007,9 @@ std::shared_ptr<const brick::TilePack> brick::packed_tile(int tx, int tz, TileSa
         r[1] = (int8_t)p.brick_z();
         r[2] = (int8_t)std::max(1, std::min(127, p.brick_sx()));
         r[3] = (int8_t)std::max(1, std::min(127, p.brick_sz()));
+    }
+    if (tops_out) {
+        *tops_out = tops;
     }
     std::lock_guard<std::mutex> lk(g_packs.lock);
     ++g_packs.packs;
@@ -4050,6 +4089,23 @@ std::shared_ptr<const brick::TileTops> brick::packed_tops(int tx, int tz, bool *
         }
     }
     return t;
+}
+
+/// packed_tops for a tile just sampled (`ver` read before): kept, or packed
+/// from `s` -- not sampled a second time.
+std::shared_ptr<const brick::TileTops> brick::packed_tops_sampled(int tx, int tz, const TileSample &s, uint64_t ver) {
+    {
+        std::lock_guard<std::mutex> lk(g_packs.lock);
+        auto it = g_packs.tiles.find((uint64_t)tile_key(tx, tz));
+        if (it != g_packs.tiles.end() && it->second.version == ver) {
+            it->second.used = ++g_packs.clock;
+            ++g_packs.hits;
+            return it->second.pack;
+        }
+    }
+    std::shared_ptr<const TileTops> tops;
+    pack_sampled(tx, tz, s, ver, &tops);
+    return tops;
 }
 
 Dictionary BrickTerrain::get_tile_pack_stats(bool reset) {
@@ -4333,6 +4389,7 @@ Dictionary BrickTerrain::ray_cell(Vector3 from, Vector3 dir, double max_metres) 
             out["normal"] = n;
             out["material"] = m;
             out["position"] = from + d * (real_t)t;
+            out["distance"] = t;   // metres along `dir` (step 3: a shot compares it)
             return out;
         }
         int a = 0;
@@ -9684,6 +9741,7 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_live_cells", "on"), &BrickTerrain::set_live_cells);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_live_cells"), &BrickTerrain::get_live_cells);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("live_audit", "tx", "tz", "sy"), &BrickTerrain::live_audit);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("find_brick_cell", "cell"), &BrickTerrain::find_brick_cell);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_behind_centre", "tile_plate"), &BrickTerrain::set_behind_centre);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("behind_wanted", "tx", "sy", "tz"), &BrickTerrain::behind_wanted);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("fill_box", "lo", "hi", "material", "only_air"),

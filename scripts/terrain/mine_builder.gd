@@ -870,6 +870,13 @@ func _pick(material: int) -> bool:
 	else:
 		var point: Vector3 = target.position
 		var n := Vector3(target.get("normal", Vector3i.UP))
+		if host != null and host.find_on_main and target.has("cell"):
+			# Found now, from the live cells (Docs/HandoffEditCells.md step
+			# 3): the cell the target's walk stopped in.
+			holder[0] = BrickTerrain.find_brick_cell(target.cell)
+			target = {}
+			_land_pick_job([-1, holder, material])
+			return true
 		task = WorkerThreadPool.add_task(func() -> void:
 				holder[0] = BrickTerrain.find_brick(point, n), true, "pickaxe")
 	_pick_jobs.append([task, holder, material])
@@ -887,22 +894,28 @@ func _land_picks() -> void:
 			continue
 		WorkerThreadPool.wait_for_task_completion(int(job[0]))
 		_pick_jobs.remove_at(i)
-		var runs: PackedInt32Array = (job[1][0] as Dictionary).get("runs", PackedInt32Array())
-		if runs.is_empty() or host == null:
-			continue
-		var res: Dictionary = BrickTerrain.clear_runs(runs)
-		var removed := int(res.get("removed", 0))
-		if removed == 0:
-			continue
-		broken += 1
-		log_blocks.append("pick %d plates" % removed)
-		host.terrain_edited(res)
-		host.hide_cleared(runs, res)
-		if res.has("box_lo"):
-			MineRain.melt(int(job[2]), res.box_lo, res.box_hi)
-		var id := ItemCatalog.block_item(int(job[2]))
-		if not inv.creative and id != &"":
-			inv.add_item(ItemStack.make(id, removed))
+		_land_pick_job(job)
+
+
+## One pickaxe break's find landed (a worker's, or found on the main thread:
+## task -1): its cells cleared, the world told, the blocks given.
+func _land_pick_job(job: Array) -> void:
+	var runs: PackedInt32Array = (job[1][0] as Dictionary).get("runs", PackedInt32Array())
+	if runs.is_empty() or host == null:
+		return
+	var res: Dictionary = BrickTerrain.clear_runs(runs)
+	var removed := int(res.get("removed", 0))
+	if removed == 0:
+		return
+	broken += 1
+	log_blocks.append("pick %d plates" % removed)
+	host.terrain_edited(res)
+	host.hide_cleared(runs, res)
+	if res.has("box_lo"):
+		MineRain.melt(int(job[2]), res.box_lo, res.box_hi)
+	var id := ItemCatalog.block_item(int(job[2]))
+	if not inv.creative and id != &"":
+		inv.add_item(ItemStack.make(id, removed))
 
 
 func _exit_tree() -> void:

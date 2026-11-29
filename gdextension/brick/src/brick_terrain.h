@@ -669,6 +669,13 @@ struct TileTops {
 /// and top bricks (the collapse's survey, rain, the pickaxe): a kept tile
 /// costs a lookup; one not kept is sampled and packed (~8 ms).
 std::shared_ptr<const TileTops> packed_tops(int tx, int tz, bool *packed = nullptr);
+/// From a sample already taken (`ver`: the tile's version read before it):
+/// the pack kept as packed_tile keeps it, `tops_out` its tops; and the tops
+/// alone, kept or packed from `s` -- a find samples its tile once, not twice
+/// (Docs/HandoffEditCells.md step 3).
+std::shared_ptr<const TilePack> pack_sampled(int tx, int tz, const TileSample &s, uint64_t ver,
+        std::shared_ptr<const TileTops> *tops_out);
+std::shared_ptr<const TileTops> packed_tops_sampled(int tx, int tz, const TileSample &s, uint64_t ver);
 
 /// SKY LIGHT for a mesh drawn over the cells but not baked by the terrain
 /// (the water, BrickFluid mesh_tile; Docs/MineWorld.md 19): each vertex's
@@ -984,6 +991,8 @@ public:
     /// A kept tile (sy = INT_MIN) or section against the same built afresh
     /// from the noise and the edit table: {kept, cells, differ}.
     static Dictionary live_audit(int tx, int tz, int sy);
+    /// find_brick from a known solid cell: the same brick, the same runs.
+    static Dictionary find_brick_cell(Vector3i cell);
     /// Boxes [from, to) of `boxes` (six floats each: centre, size) added to
     /// `body` in one call, shapes shared by size (main thread only).
     static int add_boxes(RID body, const PackedFloat32Array &boxes, int from, int to);
