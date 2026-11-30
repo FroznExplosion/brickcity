@@ -204,6 +204,10 @@ The AMD driver keeps memory it never gives back. After 19 days up
   free RAM and commit (`Get-CimInstance Win32_OperatingSystem`: FreePhysicalMemory,
   TotalVirtualMemorySize - FreeVirtualMemory) against all processes' private
   bytes summed. A gap of several GB is the driver, not a leak in a run.
+  The heat log records it every few seconds (`driver_mb`, with the kernel
+  pools), and `heat_sum.py` prints it over a run's span and says DRIVER
+  MEMORY HIGH past 6 GB: a run whose span shows it climbing is one that
+  feeds the driver.
 - Then suggest to the user, in this order:
   1. **Win + Ctrl + Shift + B** -- resets the graphics driver (the screen blinks
      black for a second; programs and chats keep running). Frees the
