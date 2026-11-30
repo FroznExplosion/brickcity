@@ -622,6 +622,93 @@ func _refill_instances() -> void:
 	_data.erase("bricks")
 
 
+## LIGHT-ONLY REWRITES (Docs/HandoffEditCells.md 5c). The surfaces' node
+## names and relight_tile's keys for them.
+const LIGHT_SURFACES := [["Surface", "mesh"], ["SurfaceGlass", "glass"], ["SurfaceBehind", "behind"]]
+## Light-only rewrites this tile has taken (all tiles), for the bench.
+static var relit_in_place := 0
+
+
+## The attribute stream's layout of this tile's surfaces, as relight_tile
+## takes it: stride, then the offsets of COLOR, TEX_UV, TEX_UV2, CUSTOM0 (-1:
+## not in the format). From the surface's format (format functions, no read-
+## back). Empty: no surface.
+func light_layout() -> PackedInt32Array:
+	for pair in LIGHT_SURFACES:
+		var mi := get_node_or_null(NodePath(pair[0])) as MeshInstance3D
+		if mi != null and mi.mesh is ArrayMesh and (mi.mesh as ArrayMesh).get_surface_count() > 0:
+			var am := mi.mesh as ArrayMesh
+			return layout_of(am.surface_get_format(0), am.surface_get_array_len(0))
+	return PackedInt32Array()
+
+
+static func layout_of(fmt: int, n: int) -> PackedInt32Array:
+	var out := PackedInt32Array([RenderingServer.mesh_surface_get_format_attribute_stride(fmt, n)])
+	for pair in [[Mesh.ARRAY_COLOR, Mesh.ARRAY_FORMAT_COLOR], [Mesh.ARRAY_TEX_UV, Mesh.ARRAY_FORMAT_TEX_UV],
+			[Mesh.ARRAY_TEX_UV2, Mesh.ARRAY_FORMAT_TEX_UV2], [Mesh.ARRAY_CUSTOM0, Mesh.ARRAY_FORMAT_CUSTOM0]]:
+		out.append(RenderingServer.mesh_surface_get_format_offset(fmt, n, pair[0]) if fmt & int(pair[1]) else -1)
+	return out
+
+
+## Is relight_tile's `d` for the geometry drawn here? "" when it is, else why
+## not (the streamer refreshes the tile whole then).
+func light_fits(d: Dictionary) -> String:
+	if not _next.is_empty():
+		return "prepared"
+	if _data.is_empty() or int(_data.get("geo_hash", 0)) == 0:
+		return "no hash"
+	if int(d.get("geo_hash_was", d.get("geo_hash", 0))) != int(_data.get("geo_hash", 0)):
+		return "geometry"
+	if not d.has("attr_mesh"):
+		return "baked"
+	# Baked first (relight_tile found a region's reads changed): its
+	# colliders too must be the ones drawn.
+	if d.has("full") and (d.full as Dictionary).get("boxes", PackedFloat32Array()) \
+			!= _data.get("boxes", PackedFloat32Array()):
+		return "colliders"
+	for pair in LIGHT_SURFACES:
+		var mi := get_node_or_null(NodePath(pair[0])) as MeshInstance3D
+		var have := 0
+		if mi != null and not mi.is_queued_for_deletion() and mi.mesh is ArrayMesh \
+				and (mi.mesh as ArrayMesh).get_surface_count() > 0:
+			have = (mi.mesh as ArrayMesh).surface_get_array_len(0)
+		if have != int(d.get("verts_" + pair[1], -1)):
+			return "vertices"
+	if int(d.get("stud_stride", 0)) != int(_data.get("stud_stride", 0)) \
+			or (d.get("studs", PackedFloat32Array()) as PackedFloat32Array).size() \
+			!= (_data.get("studs", PackedFloat32Array()) as PackedFloat32Array).size():
+		return "studs"
+	return ""
+
+
+## Take relight_tile's `d` as this tile's light, now: each surface's attribute
+## stream (CUSTOM0's light with it) written over in place, the studs' buffer,
+## the overlay's bricks. "" when done, else why not (nothing changed then).
+func apply_light(d: Dictionary) -> String:
+	var why := light_fits(d)
+	if not why.is_empty():
+		return why
+	for pair in LIGHT_SURFACES:
+		var bytes: PackedByteArray = d.get("attr_" + pair[1], PackedByteArray())
+		if bytes.is_empty():
+			continue
+		var mi := get_node(NodePath(pair[0])) as MeshInstance3D
+		RenderingServer.mesh_surface_update_attribute_region(mi.mesh.get_rid(), 0, 0, bytes)
+	var studs: PackedFloat32Array = d.get("studs", PackedFloat32Array())
+	_data["studs"] = studs
+	if not studs.is_empty():
+		for pair in _mms:
+			if (pair[0] as String).begins_with("StudsSky"):
+				(pair[1] as MultiMesh).set_buffer(studs)
+	for k in ["sky_dark", "sky_kept", "light_lo", "light_hi", "geo_hash"]:
+		if d.has(k):
+			_data[k] = d[k]
+	overlay = d.get("overlay_bricks", PackedFloat32Array())
+	overlay_version += 1
+	relit_in_place += 1
+	return ""
+
+
 ## A prepared refresh thrown away (a newer one, or the tile leaving): its
 ## bodies were never in the space.
 func discard_prepared() -> void:

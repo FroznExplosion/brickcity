@@ -505,6 +505,7 @@ func generate(s: Dictionary) -> void:
 	if mobs != null:
 		mobs.reset()
 	_pending_tiles = Rect2i()
+	_pending_light.clear()
 	_reanchors = 0
 	_last_reanchor_ms = 0.0
 	collapse.reset()
@@ -607,6 +608,9 @@ func generate(s: Dictionary) -> void:
 	# new node (Docs/HandoffEditCells.md 5b). `-- --swap-nodes`: the old way
 	# (a new hidden tile swapped with the old one), for A/B.
 	_streamer.in_place = not ("--swap-nodes" in OS.get_cmdline_user_args())
+	# Tiles whose light alone changed are relit, not baked (5c). `-- --no-
+	# light-only`: baked whole as before, for A/B.
+	_streamer.light_only = _streamer.in_place and not ("--no-light-only" in OS.get_cmdline_user_args())
 	add_child(_streamer)
 	_streamer.setup(_mat)
 	_streamer.settle(spawn_xz)
@@ -1339,14 +1343,10 @@ func terrain_edited(res: Dictionary) -> void:
 		edit_log.append({"t": t0, "res": res, "parts": parts, "who": who})
 	if tiles.is_empty():
 		return
-	var lo := Vector2i(1 << 30, 1 << 30)
-	var hi := -lo
-	for i in range(0, tiles.size(), 2):
-		lo = Vector2i(mini(lo.x, tiles[i]), mini(lo.y, tiles[i + 1]))
-		hi = Vector2i(maxi(hi.x, tiles[i]), maxi(hi.y, tiles[i + 1]))
-	var rect := Rect2i(lo, hi - lo + Vector2i.ONE)
+	var rect := _note_tiles(res)
 	_edits_dirty = true
-	_pending_tiles = rect if not _pending_tiles.has_area() else _pending_tiles.merge(rect)
+	if rect.has_area():
+		_pending_tiles = rect if not _pending_tiles.has_area() else _pending_tiles.merge(rect)
 	if not _coalesce or _refresh_in <= 0.0:
 		_flush_edits()
 	if edit_log_on:
@@ -1409,10 +1409,12 @@ func _edit_now(res: Dictionary) -> void:
 		for i in range(0, tiles.size(), 2):
 			lo = Vector2i(mini(lo.x, tiles[i]), mini(lo.y, tiles[i + 1]))
 			hi = Vector2i(maxi(hi.x, tiles[i]), maxi(hi.y, tiles[i + 1]))
-		var rect := Rect2i(lo, hi - lo + Vector2i.ONE)
+		var all := Rect2i(lo, hi - lo + Vector2i.ONE)
+		var rect := _note_tiles(res)
 		_edits_dirty = true
-		_pending_tiles = rect if not _pending_tiles.has_area() else _pending_tiles.merge(rect)
-		_batch_far = rect if not _batch_far.has_area() else _batch_far.merge(rect)
+		if rect.has_area():
+			_pending_tiles = rect if not _pending_tiles.has_area() else _pending_tiles.merge(rect)
+		_batch_far = all if not _batch_far.has_area() else _batch_far.merge(all)
 		if not _coalesce or _refresh_in <= 0.0:
 			_flush_tiles()
 	if _batch.is_empty():
@@ -1615,26 +1617,75 @@ func _flush_edits() -> void:
 	if edit_batch:
 		_flush_tiles()
 		return
-	if not _pending_tiles.has_area():
+	if not _pending_tiles.has_area() and _pending_light.is_empty():
 		return
 	var rect := _pending_tiles
+	var far := _light_rect(rect)
 	_pending_tiles = Rect2i()
 	_refresh_in = REFRESH_EVERY
-	_streamer.refresh(rect)
+	_streamer.refresh(rect, _take_light())
 	if _sync_far:
-		_far.field_changed(rect)
+		_far.field_changed(far)
 	else:
-		_far.field_changed_soon(rect)
+		_far.field_changed_soon(far)
 
 
 ## edit_batch: the tiles to the streamer now; the far tier's at the batch.
 func _flush_tiles() -> void:
-	if not _pending_tiles.has_area():
+	if not _pending_tiles.has_area() and _pending_light.is_empty():
 		return
 	var rect := _pending_tiles
 	_pending_tiles = Rect2i()
 	_refresh_in = REFRESH_EVERY
-	_streamer.refresh(rect)
+	_streamer.refresh(rect, _take_light())
+
+
+## LIGHT-ONLY TILES (Docs/HandoffEditCells.md 5c): an edit's `light_tiles`
+## (named by its light alone) wait here for the streamer's relight, not in
+## `_pending_tiles`' rectangle (whose tiles are baked whole). Vector2i -> true.
+var _pending_light := {}
+
+
+## An edit's tiles: its light-only ones noted (streamer.light_only), the
+## rectangle of the rest returned (no area: none).
+func _note_tiles(res: Dictionary) -> Rect2i:
+	var tiles: PackedInt32Array = res["tiles"]
+	var light := {}
+	if _streamer != null and _streamer.light_only:
+		var lt: PackedInt32Array = res.get("light_tiles", PackedInt32Array())
+		for i in range(0, lt.size() - 1, 2):
+			light[Vector2i(lt[i], lt[i + 1])] = true
+	var lo := Vector2i(1 << 30, 1 << 30)
+	var hi := -lo
+	for i in range(0, tiles.size() - 1, 2):
+		var c := Vector2i(tiles[i], tiles[i + 1])
+		if light.has(c):
+			_pending_light[c] = true
+			continue
+		lo = Vector2i(mini(lo.x, c.x), mini(lo.y, c.y))
+		hi = Vector2i(maxi(hi.x, c.x), maxi(hi.y, c.y))
+	if lo.x > hi.x:
+		return Rect2i()
+	return Rect2i(lo, hi - lo + Vector2i.ONE)
+
+
+## The light-only tiles waiting, as refresh takes them; cleared.
+func _take_light() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for c: Vector2i in _pending_light:
+		out.append(c.x)
+		out.append(c.y)
+	_pending_light.clear()
+	return out
+
+
+## `rect` with the light-only tiles waiting.
+func _light_rect(rect: Rect2i) -> Rect2i:
+	var r := rect
+	for c: Vector2i in _pending_light:
+		var one := Rect2i(c, Vector2i.ONE)
+		r = one if not r.has_area() else r.merge(one)
+	return r
 
 
 # ---------------------------------------------------------------------------
@@ -4704,6 +4755,7 @@ func _run_breaklag_gate() -> void:
 	if "--burst" in OS.get_cmdline_user_args():
 		await _breaklag_burst(e, stud)
 		_streamer.log_latency = false
+		print("[breaklag] " + _light_only_line())
 		print("[breaklag] done")
 		get_tree().quit()
 		return
@@ -4780,6 +4832,7 @@ func _run_breaklag_gate() -> void:
 		print("[breaklag] %d brick(s): seen gone in %.0f ms mean (worst %.0f) in %d of %d, the brick overlay hiding them at the shot" % [
 				n, seen_sum / maxf(1.0, seen_n), seen_worst, seen_n, cnt])
 	_streamer.log_latency = false
+	print("[breaklag] " + _light_only_line())
 	print("[breaklag] done")
 	get_tree().quit()
 
@@ -7856,6 +7909,15 @@ func _pond_units(o: Vector2i, w: int) -> int:
 ## (terrain_edited; its parts' ms), every tile and deep section it changed
 ## DRAWN at the generation it set (the hole seen), and the frames meanwhile
 ## (worst, and over 25 ms). A report, not checks.
+## The light-only rewrites (Docs/HandoffEditCells.md 5c) a gate saw.
+func _light_only_line() -> String:
+	var st: Dictionary = BrickTerrain.relight_stats()
+	return "light-only rewrites %s: %d drawn, %d drawn from the relight's own bake (geometry changed), %d baked again instead %s; relight_tile calls %d (%d baked first, %d of them light only), regions relit %d" % [
+			"on" if _streamer.light_only else "off", _streamer.light_rewrites, _streamer.light_baked,
+			_streamer.light_fallbacks, _streamer.light_fallback_why, int(st.relight_calls),
+			int(st.get("relight_rebakes", 0)), int(st.get("relight_rebake_light", 0)), int(st.relight_regions)]
+
+
 func _run_multibreak_gate() -> void:
 	await _frames(60)
 	set_on_foot(false)
@@ -8002,6 +8064,7 @@ func _run_multibreak_gate() -> void:
 					break
 				await get_tree().process_frame
 	edit_log_on = false
+	print("[multibreak] " + _light_only_line())
 	print("[multibreak] done")
 	get_tree().quit()
 

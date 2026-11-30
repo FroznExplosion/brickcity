@@ -784,6 +784,70 @@ refresh's whole bake + `prepare`/`apply` with a CUSTOM0 rewrite.
 - Switch: put it behind its own flag (`TerrainStreamer.light_only` or
   similar) with `in_place` left as is.
 
+**5c DONE 2026-11-30 (branch claude/elated-thompson-358f24), ON in the mine
+world** (`TerrainStreamer.light_only`; `-- --no-light-only`: the old way).
+- **The writer** returns `light_tiles`: tiles named by the light alone (no
+  cell of theirs changed). The mine world keeps them out of the refresh
+  rectangle and hands them to `refresh(rect, light)`; they join the edit's
+  batch.
+- **`BrickTerrain.relight_tile(tx, tz, layout)`** (a worker) lights the
+  tile's kept regions again and hands back each surface's whole ATTRIBUTE
+  STREAM (colour, UV, UV2, CUSTOM0 interleaved as the engine lays them:
+  `layout` from the surface's format, `TerrainTile.layout_of`), the studs, the
+  overlay's bricks (relit every time: their light is in the overlay list, so
+  a light-only rewrite sends it back with `sky_dark` and the light keys) and
+  the geometry's hash. The upload is one
+  `mesh_surface_update_attribute_region` a surface (CUSTOM0 sits between the
+  colours and UVs, so it is the whole stream, not CUSTOM0 alone), the studs'
+  `set_buffer`, the overlay list: `TerrainTile.apply_light`, a `"light"` swap
+  in the batch (holds and drawn generation as before; the drawn generation
+  does not move: the geometry did not).
+- **Three paths**, each giving a fresh bake's bytes:
+  1. *No cell edited within 18 studs of the tile since its regions were
+     checked* (`CellLog`, one box a writer call, and the cache tile's
+     `geo_seq`): no sample. Each behind vertex reads its light where its last
+     walk ended (`RegionOut::lpts`, 12 bytes a behind vertex, recorded by
+     `sky_light_pass` with `LightSegs::rec`).
+  2. *An edit near, or lava* (block light needs the grid): the sample and its
+     behind cells made (~2.5 ms), every region's geo hash checked as the full
+     bake does, the behind walks walked again.
+  3. *A region's hash differs* (nearly always "edge serials": an odd course's
+     square cut by the tile edge reads the next tile's blocks, and the shot
+     was just across the edge): relight_tile runs the ordinary cached bake
+     (only the changed regions baked) and compares every region it made
+     again with the kept one, all but the light (`same_but_light`). Same:
+     the light-only result. Not: the bake goes to the streamer as an edit's
+     in-place refresh (`light_baked`), not baked twice.
+  Fallbacks to a whole refresh: regions or kept light off, the tile not kept,
+  a full bake of the tile waiting or in flight (it may predate the light),
+  the tile drawn not the geometry relit (hash / vertex / stud counts /
+  colliders differ).
+- **Checked** (`terrain_edit_bench_probe -- --check --mesh-region=16`, now
+  also in the blast and sustained loads, and `--lava`): every light-only
+  tile relit before anything bakes it, against a fresh `build_tile`: attribute
+  streams, studs, overlay bricks, light keys byte for byte, and the kept
+  geometry equal to the fresh one; our stream equal to the engine's own
+  (`mesh_get_surface`'s attribute data). 356 tiles: 341 light-only, **0
+  differ**; 14 changed geometry (drawn from the relight's bake), 1 not kept.
+  With lava: 87 relit, 0 differ. Relight 17-21 ms mean on a worker when it
+  has to bake first (most tiles in the bench), 1-4 ms when not; the main
+  thread no longer builds those tiles' meshes or colliders.
+- Found on the way: the region hash alone is not enough to trust a kept
+  region past an edit (a behind face's UV2 changed with no light-log hit and
+  equal walks: the hash part that changed was "behind cells"), hence path 2's
+  check and path 3's comparison.
+- **Gates** (windowed, one at a time, none held back, peak 93 C):
+  `--gate=multibreak` 8 of 11 light-only tiles drawn as rewrites (3 not
+  kept), holes 36-84 ms, 0 frames over 25 ms; `--gate=handover` PASS (0 gap
+  frames), `--gate=collapse` PASS, `--gate=bricks` PASS, `--gate` flicker 0
+  of 300, save ok. breaklag `--burst --burst-every=1`: on mean 35 / median
+  35 / worst 49 ms (10 rewrites); off 35 / 35 / 69 (one run each: the worst
+  is noise-sized, the mean the same -- the hole's own tiles are baked as
+  before; what 5c takes away is main-thread mesh and collider work for the
+  tiles around).
+- Before multibreak's lava fix every relight fell back on "lava" (the mine
+  world nearly always has lava somewhere): path 2 handles it.
+
 **What 5d needs from 5b.** 5d removes the instant-hide holes once the real
 hole is drawn in the shot's frame or the next. 5b draws it the frame the
 bake LANDS (land to swap +1 ms), but the bake still takes 13-45 ms for one
