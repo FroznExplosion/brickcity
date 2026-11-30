@@ -30,6 +30,9 @@ extends Node3D
 ## there is no mech here). It burns spirits, and the ghost inside a brick
 ## through it; it hauls a spirit in front of the player; a special it wears
 ## down but never kills, so the player drags that one into a trapper's box.
+## It burns plasma from the purse while it is on (BEAM_PLASMA_PER_SECOND), and
+## an empty purse turns it off: the player's plasma is paid for by the spirits
+## put down, like the plasma towers.
 
 const LEVEL := "baseplate"
 const GROUND_SIZE := 150.0
@@ -89,6 +92,12 @@ var beam: VacuumBeam
 ## The gate holds the beam on without the key.
 var beam_forced := false
 const BEAM_KEY := KEY_F
+## What the beam burns from the plasma purse each second it is on. A common burnt
+## pays 12, a special boxed 30: hosing the air costs, putting spirits down pays.
+const BEAM_PLASMA_PER_SECOND := 6.0
+## Plasma the beam has burnt (the gate reads it).
+var beam_spent := 0.0
+var _beam_dry_said := false
 var _picked := [0, 0]
 var _over := false
 var _event := ""
@@ -822,8 +831,24 @@ func _unhandled_input(event: InputEvent) -> void:
 				builder.refund(item)
 
 
+## The beam's plasma, by the physics tick (the beam drains on its own clock).
+func _physics_process(delta: float) -> void:
+	if beam == null or not beam.active:
+		return
+	var cost := minf(BEAM_PLASMA_PER_SECOND * delta, builder.balance(PLASMA))
+	builder.add_resources(-cost, PLASMA)
+	beam_spent += cost
+
+
 func _process(_delta: float) -> void:
 	var on := _beam_wanted()
+	if on and builder.balance(PLASMA) <= 0.0:
+		on = false
+		if not _beam_dry_said:
+			_beam_dry_said = true
+			_say("out of plasma -- put spirits down to earn more")
+	elif not on:
+		_beam_dry_said = false
 	if on != beam.active:
 		beam.set_active(on)
 	# The gun holds fire while building or beaming: one tool in the hands at once.
@@ -1173,7 +1198,7 @@ func _run_gate() -> void:
 			await get_tree().physics_frame
 			t += 1
 		beam_forced = false
-		check.call("the player's plasma beam burns the spirit the gun could not (%.1f s)" % (t / 60.0),
+		check.call("the player's plasma beam burns the spirit the gun could not (%.1f s)" % (t / float(Engine.physics_ticks_per_second)),
 				gone[0])
 	else:
 		check.call("the player's plasma beam burns the spirit the gun could not", false)
@@ -1189,6 +1214,7 @@ func _run_gate() -> void:
 	ghosts.ghosts.append(sp)
 	var killed := [false]
 	sp.banished.connect(func(_at: Vector3) -> void: killed[0] = true)
+	var spent_before := beam_spent
 	beam_forced = true
 	var u := 0
 	while u < 60 * 12 and is_instance_valid(sp) and not sp.is_subdued():
@@ -1201,8 +1227,27 @@ func _run_gate() -> void:
 		await get_tree().physics_frame
 	beam_forced = false
 	check.call("the beam wears a special down (%.0f%% after %.1f s)" % [
-			sp.ghost_fraction() * 100.0 if is_instance_valid(sp) else -1.0, u / 60.0],
+			sp.ghost_fraction() * 100.0 if is_instance_valid(sp) else -1.0, u / float(Engine.physics_ticks_per_second)],
 			is_instance_valid(sp) and sp.is_subdued())
 	check.call("...and never kills it", not killed[0] and is_instance_valid(sp))
+	# Physics ticks, not frames: the project runs physics at its own rate.
+	var on_s := (u + 60) / float(Engine.physics_ticks_per_second)
+	check.call("the beam burnt plasma while on (%.1f in %.1f s, %.0f a second)" % [
+			beam_spent - spent_before, on_s, BEAM_PLASMA_PER_SECOND],
+			absf((beam_spent - spent_before) - BEAM_PLASMA_PER_SECOND * on_s) < BEAM_PLASMA_PER_SECOND * 0.5)
+	# An empty purse: the beam will not come on.
+	var kept := builder.balance(PLASMA)
+	for i in 3:
+		await get_tree().process_frame
+	beam_forced = true
+	var lit := false
+	for i in 6:
+		builder.set_balance(PLASMA, 0.0)
+		await get_tree().process_frame
+		if i > 0:
+			lit = lit or beam.active
+	beam_forced = false
+	builder.set_balance(PLASMA, kept)
+	check.call("with no plasma the beam stays off", not lit)
 	print("[defense] %d ok, %d FAIL" % [tally[0], tally[1]])
 	get_tree().quit(1 if tally[1] > 0 else 0)

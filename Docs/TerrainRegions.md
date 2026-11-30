@@ -1136,3 +1136,36 @@ same bricks (4000 of 4000) with no calibration time. A mine gate's start
 clears its test saves but keeps the `.bricks` files (derived from the
 generator alone), so `--gate=bricks` twice prints `calibration made` then
 `calibration kept`.
+
+### 13.3 The top course from the patterns (2026-11-29; still off)
+
+`brick::fit_top` (12.3) no longer runs the region fitter on each 16 x 16
+square: a top cell's brick is the pattern library's brick over it, cut by
+`PatternView::rect` to the cells of the column's generated class (top plate,
+material, colour, free) in that one course -- a tall pattern brick is cut to
+its top course. One `PatternView` a class per pack (a view keeps each
+brick's cut). The packer's rules are as 12.3 (an edited column, a placed
+brick: the old pattern; studs: the old rule). So the surface takes the
+patterns' shares and their stagger with the course under it, and the bricks
+still stay inside the library's squares (HandoffEditCells 5a).
+
+Still behind `bricks.fit_top` (off). `-- --fit-top` turns it on for a probe
+or a mine gate (with `--fitted`; `apply_fitted_flag`,
+`terrain_stream_bench_probe`, mine_world.gd); it is not in the calibration's
+file key (the calibration never samples the top course).
+
+Measured 2026-11-29:
+- Checks with `--fitted --fit-top`: terrain_bricks, terrain_audit,
+  terrain_collapse, fluid (79), terrain_nav and mine_world correctness all
+  PASS (their timing checks failed with the top on and off alike: other
+  chats' runs, the CPU at ~30 % clock).
+- terrain_bricks' six tiles: 3-34 % more bricks than the old pattern's top
+  (e.g. 324 -> 434), triangles +2-31 %; about as many as the region fitter's
+  top gave.
+- A new tile (`terrain_stream_bench_probe`, NOT reliable: the machine held
+  back at 99 C and others' benches ran): top off 12.1 / 14.3 ms, patterns'
+  top 15.9 / 15.1, the old fitter's top 15.7 (one clean run). Measure again
+  on a quiet machine before turning it on.
+- Pictures: `--gate=look` with and without `--fit-top`
+  (mine_look_fxaa_on_lines_on.png): the surface's bricks vary in size and
+  stagger more; the user decides.
