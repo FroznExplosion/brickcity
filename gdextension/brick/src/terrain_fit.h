@@ -123,20 +123,19 @@ bool fit_enabled();
 int fit_square();
 int fit_square_offset();
 
-/// THE TOP COURSE's bricks (Docs/TerrainRegions.md 12.3): the surface's
-/// pieces cut by the fit, not the old pattern. A cell's brick is fitted in
-/// its square of its course among the cells `group` says go with it (the
-/// packer's rule: same height, material, colour, free), each one's bond
-/// group (BOND_MEDIUM / STRONG; NONE: not with it): a pure function of
-/// those cells, so tiles either side of an edge agree. One course only.
-/// `cls` names the group (the packer's height, material and colour), the
-/// memo keeps a square's fit for one caller.
+/// THE TOP COURSE's bricks (Docs/TerrainRegions.md 12.3, 13.3): the
+/// surface's pieces from the pattern library, not the old pattern. A cell's
+/// brick is the pattern's brick over it, cut (PatternView::rect) to the
+/// cells `group` says go with it (the packer's rule: same height, material,
+/// colour, free), each one's bond group (BOND_MEDIUM / STRONG; NONE: not
+/// with it): a pure function of those cells, so tiles either side of an
+/// edge agree. One course only. `cls` names the group (the packer's height,
+/// material and colour); the memo keeps a view a class for one caller.
 class TopFitMemo {
 public:
     TopFitMemo();
     ~TopFitMemo();
-    struct Square;
-    std::unordered_map<uint64_t, std::unique_ptr<Square>> squares;
+    std::unordered_map<uint64_t, std::unique_ptr<PatternView>> views;
 };
 bool fit_top(TopFitMemo &memo, int x, int course, int z, uint64_t cls,
         const std::function<int(int, int)> &group, FitBrick &out);

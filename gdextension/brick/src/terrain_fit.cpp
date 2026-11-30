@@ -1867,61 +1867,25 @@ Dictionary TerrainFit::get_configured() {
 
 // --- the top course (Docs/TerrainRegions.md 12.3) ----------------------------
 
-struct brick::TopFitMemo::Square {
-    uint16_t ids[SQ * SQ];
-    std::vector<brick::FitBrick> bricks;
-};
 brick::TopFitMemo::TopFitMemo() = default;
 brick::TopFitMemo::~TopFitMemo() = default;
 
+// The pattern library's brick over the cell, cut to the cells of the
+// column's class in this one course (a tall pattern brick is cut to its top
+// course here). One view a class: a view keeps each brick's cut, and a
+// brick's cells of another class are cut out of this class's view only.
 bool brick::fit_top(TopFitMemo &memo, int x, int course, int z, uint64_t cls,
         const std::function<int(int, int)> &group, FitBrick &out) {
-    const std::shared_ptr<const FitParams> P = world_params();
-    if (!P) return false;
-    const int o = course_off(course, P->offset);
-    const int rx = fdiv(x - o, SQ), rz = fdiv(z - o, SQ), L = fdiv(course, 3);
-    uint64_t key = cls * 0x9E3779B97F4A7C15ULL;
-    key ^= (uint64_t)brick::bond_hash(rx, rz, course) + 0x7F4A7C15ULL + (key << 6) + (key >> 2);
-    auto it = memo.squares.find(key);
-    if (it == memo.squares.end()) {
-        Area a;
-        a.ox = rx * SQ + o;
-        a.oz = rz * SQ + o;
-        a.w = a.d = SQ;
-        a.c0 = course;
-        a.nc = 1;
-        a.kind.assign(SQ * SQ, K_PARTIAL);
-        a.mat.assign(SQ * SQ, 1);
-        a.top.assign(SQ * SQ, course + 1);
-        for (int v = 0; v < SQ; ++v)
-            for (int u = 0; u < SQ; ++u) {
-                const int g = group(a.ox + u, a.oz + v);
-                a.kind[(size_t)(u + SQ * v)] = g == brick::BOND_STRONG ? K_STRONG
-                        : (g == brick::BOND_MEDIUM ? K_MEDIUM : (g == brick::BOND_LOOSE ? K_LOOSE : K_PARTIAL));
-            }
-        Fit f;
-        Fitter ft(a, *P, f);
-        ft.fit_regions({ std::array<int, 3>{ rx, rz, L } });
-        auto sq = std::make_unique<TopFitMemo::Square>();
-        std::fill(std::begin(sq->ids), std::end(sq->ids), (uint16_t)0xFFFF);
-        std::unordered_map<int, uint16_t> remap;
-        for (int i = 0; i < SQ * SQ; ++i) {
-            const int fid = f.id[(size_t)i];
-            if (fid < 0) continue;
-            auto r = remap.find(fid);
-            if (r == remap.end()) {
-                const Brick &b = f.bricks[(size_t)fid];
-                r = remap.emplace(fid, (uint16_t)sq->bricks.size()).first;
-                sq->bricks.push_back(FitBrick{ b.x, b.z, b.c, b.sx, b.sz, b.h, b.mat });
-            }
-            sq->ids[i] = r->second;
-        }
-        it = memo.squares.emplace(key, std::move(sq)).first;
+    std::unique_ptr<PatternView> &pv = memo.views[cls];
+    if (!pv) pv = std::make_unique<PatternView>();
+    if (!pv->on()) return false;
+    BondRect r;
+    if (!pv->rect(x, course, z, [&](int cx, int cc, int cz) {
+                return cc == course ? group(cx, cz) : (int)BOND_NONE;
+            }, r)) {
+        return false;
     }
-    const int u = x - (rx * SQ + o), v = z - (rz * SQ + o);
-    const uint16_t i = it->second->ids[u + SQ * v];
-    if (i == 0xFFFF) return false;
-    out = it->second->bricks[i];
+    out = FitBrick{ r.x, r.z, r.c, r.sx, r.sz, 1, (int)((cls >> 16) & 0xFFFFFF) };
     return true;
 }
 
