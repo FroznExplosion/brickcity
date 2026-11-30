@@ -135,7 +135,9 @@ We are tracking whole-PC crashes: the screen freezes, goes black, and the
 machine is off (Kernel-Power 41, bugcheck 0, no blue screen, no dump). Most
 have come during test runs, especially windowed `combat_arena` passes
 (2026-10-06, 10-07, twice on 10-09). Suspects: heat, or the AMD graphics
-driver (Legion Go, Ryzen Z1 Extreme, driver from Nov 2023).
+driver (Legion Go, Ryzen Z1 Extreme; driver 32.0.23044.19 of 2026-06-28 --
+the newest there is: AMD and Lenovo appear to have stopped Z1 Extreme driver
+updates in 2026, so updating is not an option).
 
 - `tools/heat_log.ps1` runs at login (user's Startup folder) and writes
   temperature, throttling, CPU/GPU load, free RAM and every running Godot
@@ -193,7 +195,7 @@ to do all three, and Escape (their way out) paused the pass.
 
 ### Low memory that is not the game: the graphics driver
 
-The AMD driver (Nov 2023) keeps memory it never gives back. After 19 days up
+The AMD driver keeps memory it never gives back. After 19 days up
 (2026-11-29) 32.7 of 40.7 GB was committed while every process together held
 11.2 GB: kernel pools 6 GB, the desktop compositor (dwm) 2.6 GB of GPU memory,
 ~13 GB held by drivers. Runs then hit LOW RAM or were stopped for low memory.
@@ -211,8 +213,9 @@ The AMD driver (Nov 2023) keeps memory it never gives back. After 19 days up
      `claude --resume <session id>`.
 - Never start a windowed run while free RAM is under ~1.5 GB: the game needs
   ~3 GB and the run pages or is stopped.
-- The real fix is a newer graphics driver (Lenovo Legion Space or AMD
-  Adrenalin); the same driver is the suspect in the crashes above.
+- No newer driver exists (see the crash section), so the answer is the reset
+  and periodic restarts. The user does restarts; Fast Startup off makes a
+  Shut down clear it too.
 
 ### Know what a test measures, and prune what no longer matters
 
