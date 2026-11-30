@@ -8003,6 +8003,63 @@ struct LightWork {
     }
 };
 
+/// WARM THE KEPT LIGHT (Docs/HandoffEditCells.md 5d): every chunk over tile
+/// (tx, tz)'s columns from 16 courses under its lowest sky floor to 16 over
+/// its highest, made now if it is not kept. Unedited ground is lit by each
+/// bake's own fill (light_kept_for), so its chunks did not exist: the first
+/// edit there could not update them, fell back to naming its whole reach
+/// (6 tiles, every region relit, 17-33 ms a tile) and the chunks were made
+/// inside those bakes -- that shot's hole drawn 3-4 frames late, the next
+/// shots there 2-3. Made here, on a worker, the update finds them. A chunk is
+/// SkyGrid's exact fill (light_chunk_fresh), so a bake's own fill and the
+/// kept chunk agree byte for byte: what tiles read does not change.
+int warm_light_tile(int tx, int tz) {
+    if (!g_kept_light.load(std::memory_order_relaxed) || !g_sky_light.load(std::memory_order_relaxed)) {
+        return 0;
+    }
+    const int x0 = tx * TILE, z0 = tz * TILE;
+    int fmin = INT_MAX, fmax = INT_MIN;
+    for (int z = z0; z < z0 + TILE; z += 4) {
+        for (int x = x0; x < x0 + TILE; x += 4) {
+            for (int k = 0; k < 4; ++k) {
+                // Each 4 x 4 block's corners and middle: a pit narrower than
+                // the step still reaches the band through the margin.
+                const int f = floor_now(x + (k & 1) * 3, z + (k >> 1) * 3);
+                fmin = std::min(fmin, f);
+                fmax = std::max(fmax, f);
+            }
+        }
+    }
+    if (fmin > fmax) {
+        return 0;
+    }
+    // A chunk more each way: a bake's behind walks and caves read past the
+    // light's reach from the floors (the burst made 5 chunks in its bakes
+    // with the band alone).
+    const int cy0 = floor_div(fmin - SKY_MAX - 1, LC) - 1, cy1 = floor_div(fmax + SKY_MAX + 1, LC) + 1;
+    const int cx0 = floor_div(x0, LC), cx1 = floor_div(x0 + TILE - 1, LC);
+    const int cz0 = floor_div(z0, LC), cz1 = floor_div(z0 + TILE - 1, LC);
+    const uint32_t field = field_serial();
+    int made = 0;
+    for (int cy = cy0; cy <= cy1; ++cy) {
+        for (int cz = cz0; cz <= cz1; ++cz) {
+            for (int cx = cx0; cx <= cx1; ++cx) {
+                bool have = false;
+                {
+                    std::lock_guard<std::mutex> lk(g_lstore.lock);
+                    auto it = g_lstore.chunks.find(lchunk_key(cx, cy, cz));
+                    have = it != g_lstore.chunks.end() && it->second.field == field;
+                }
+                if (!have) {
+                    light_chunk(cx, cy, cz);
+                    ++made;
+                }
+            }
+        }
+    }
+    return made;
+}
+
 /// The kept light after one writer call (main thread, its cells published):
 /// every cell whose state changed (opacity; sky, between a column's old and
 /// new floor) set, light removed where it darkened and added back from what
@@ -11430,10 +11487,31 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     // LIGHT (sky_light_pass) for the regions baked now, and for kept regions
     // whose light changed since (the light's change log, over the cells their
     // vertices read) -- or every region where the light is not kept (ground
-    // never edited) or there is lava.
+    // never edited) or there is lava within the light's reach of them. (Lava
+    // ANYWHERE was every region of every bake relit -- the mine world's caves
+    // have lava, so a shot's bake relit all 13 regions: Docs/HandoffEditCells.md
+    // 5d. Block light is not in the log; lava placed or flowing near later
+    // relights the tile (MineWorld's lava relight), and this asks again.)
     const bool sky = g_sky_light.load(std::memory_order_relaxed);
     const bool kept_light = light_kept_for(tx, tz);
-    const bool lava = BrickFluid::lava_total() > 0;
+    bool lava = false;
+    if (BrickFluid::lava_total() > 0) {
+        float ylo = 1e30f, yhi = -1e30f;
+        for (const auto &r : use) {
+            ylo = std::min(ylo, r->ylo);
+            yhi = std::max(yhi, r->yhi);
+        }
+        if (ylo <= yhi) {
+            const float course_m = PLATE_M * (float)PLATES_PER_CELL;
+            const int reach = SKY_MAX + 4;   // the light's reach, and the studs a vertex reads round it
+            const Vector3i qlo(gx0 - reach, (int)std::floor(ylo / course_m) - SKY_MAX - 1, gz0 - reach);
+            const Vector3i qhi(gx0 + TILE - 1 + reach, (int)std::floor(yhi / course_m) + SKY_MAX + 1,
+                    gz0 + TILE - 1 + reach);
+            std::vector<int32_t> lv;
+            BrickFluid::lava_cells_in(qlo, qhi, lv);
+            lava = !lv.empty();
+        }
+    }
     const uint64_t seq0 = light_log_seq();
     MeshBuf lm;
     PackedFloat32Array lstuds;
@@ -12010,6 +12088,10 @@ Dictionary BrickTerrain::section_sample_stats(int tx, int sy, int tz) {
     return sample_report(s, Time::get_singleton()->get_ticks_usec() - t0);
 }
 
+int BrickTerrain::warm_light(int tx, int tz) {
+    return warm_light_tile(tx, tz);
+}
+
 void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("memory_stats"), &BrickTerrain::memory_stats);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("sample_stats", "tx", "tz"), &BrickTerrain::sample_stats);
@@ -12282,6 +12364,7 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_kept_light", "on"), &BrickTerrain::set_kept_light);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_kept_light"), &BrickTerrain::get_kept_light);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_light_centre", "tile"), &BrickTerrain::set_light_centre);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("warm_light", "tx", "tz"), &BrickTerrain::warm_light);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("light_audit"), &BrickTerrain::light_audit);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("find_brick_cell", "cell"), &BrickTerrain::find_brick_cell);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_behind_centre", "tile_plate"), &BrickTerrain::set_behind_centre);
