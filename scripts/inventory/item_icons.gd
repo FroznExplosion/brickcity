@@ -97,8 +97,25 @@ static func build(host: Node) -> void:
 	_viewport = null
 	if img == null or img.is_empty():
 		return
+	# Compressed to DXT5 on a worker before the texture is made: 54.6 -> 13.6
+	# MB of video (and of RAM: the Z1 shares it; a texture made and freed
+	# again gives none back), pictures the same to the eye (mean error 2.6 of
+	# 255, tools/probes/icon_mem_probe.gd; Docs/TerrainRegions.md 2.4). ~1.3 s
+	# of a worker; the slots draw swatches until then, as before the render.
+	var task := WorkerThreadPool.add_task(_compress.bind(img), true, "item icons compress")
+	while not WorkerThreadPool.is_task_completed(task):
+		if host == null or not is_instance_valid(host) or not host.is_inside_tree():
+			WorkerThreadPool.wait_for_task_completion(task)   # leaving: let it end
+			return
+		await host.get_tree().process_frame
+	WorkerThreadPool.wait_for_task_completion(task)   # done: returns at once
 	texture = ImageTexture.create_from_image(img)
 	ready = true
+
+
+## On the worker: the sheet to DXT5 in place (left as it was if that fails).
+static func _compress(img: Image) -> void:
+	img.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_SRGB)
 
 
 static func has_icon(id: StringName) -> bool:

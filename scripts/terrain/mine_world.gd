@@ -3538,7 +3538,8 @@ func _run_inventory_gate() -> void:
 	builder.aim_trees = false
 	var inv: Inventory = builder.inv
 	var waited := 0
-	while not ItemIcons.ready and waited < 120:
+	# The sheet is compressed on a worker after its render (~1.3 s): wait for it.
+	while not ItemIcons.ready and waited < 600:
 		await _frames(1)
 		waited += 1
 	check.call("item icons rendered at load (stage 4)", ItemIcons.ready and ItemIcons.has_icon(&"coal_ore")
@@ -3563,7 +3564,10 @@ func _run_inventory_gate() -> void:
 	# The sheet, for a look (a read-back: a gate's).
 	if ItemIcons.ready and ItemIcons.texture != null:
 		DirAccess.make_dir_recursive_absolute(UserPaths.DEV)
-		ItemIcons.texture.get_image().save_png(UserPaths.DEV + "mine_item_icons.png")
+		var sheet := ItemIcons.texture.get_image()
+		if sheet.is_compressed():
+			sheet.decompress()   # DXT5 since 2026-11-30 (TerrainRegions 2.4)
+		sheet.save_png(UserPaths.DEV + "mine_item_icons.png")
 	await _key(KEY_E)
 	check.call("E: the inventory screen opens", inventory_open())
 	await _frames(5)
@@ -4450,6 +4454,11 @@ func _run_pbrwood_gate() -> void:
 	_time = 0.42
 	set_on_foot(false)
 	await _frames(40)
+	# -- --pbr-half: the PBR arrays at half size, for an A/B of the pictures
+	# (test only, tools/passes/pbr_half.gd; Docs/TerrainRegions.md 2.4).
+	if "--pbr-half" in OS.get_cmdline_user_args():
+		var r: Array = await PbrHalf.swap(get_tree())
+		print("[pbr-gate] arrays at half size: video textures %.1f -> %.1f MB (%.0f s to make)" % [r[0], r[1], r[2]])
 	var here := _eye()
 	var best: Dictionary = {}
 	var best_d := INF
@@ -4520,7 +4529,12 @@ func _run_pbrwood_gate() -> void:
 	_mat.set_shader_parameter("pbr_far_range", 60.0)
 	if "--measure" in OS.get_cmdline_user_args():
 		await _pbrwood_measure(look)
-	for sh in [["mid", 10.0], ["far", 40.0]]:
+	var shots := [["mid", 10.0], ["far", 40.0]]
+	# -- --pbr-close: and from 1 m and 0.5 m, where the arrays' finest level
+	# is what is drawn (at 3 m it is not).
+	if "--pbr-close" in OS.get_cmdline_user_args():
+		shots = [["close", 1.0], ["closest", 0.5]] + shots
+	for sh in shots:
 		await look.call(float(sh[1]))
 		await _frames(90)
 		await _shot(UserPaths.DEV + "pbr_terrain_%s.png" % sh[0])
