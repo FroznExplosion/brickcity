@@ -9230,6 +9230,213 @@ Dictionary BrickTerrain::overlay_pick(const Array &lists, Vector3 eye, Vector3 f
     return out;
 }
 
+/// overlay_pick's table from a brick's key to its candidate (Docs/
+/// HandoffEditCells.md step 6): open addressing, kept between calls and
+/// cleared by a stamp, not a node allocated a brick. One a thread.
+struct OverlayKeys {
+    std::vector<uint64_t> key;
+    std::vector<uint32_t> val;
+    std::vector<uint32_t> stamp;
+    uint32_t gen = 0;
+    size_t mask = 0;
+    void begin(size_t most) {
+        size_t cap = 1024;
+        while (cap < most * 2) {
+            cap <<= 1;
+        }
+        if (cap > key.size()) {
+            key.assign(cap, 0);
+            val.assign(cap, 0);
+            stamp.assign(cap, 0);
+            gen = 0;
+        }
+        mask = key.size() - 1;
+        if (++gen == 0) {
+            std::fill(stamp.begin(), stamp.end(), 0u);
+            gen = 1;
+        }
+    }
+    /// The slot of `k`: its value if `found`, else where to put it.
+    size_t find(uint64_t k, bool &found) const {
+        size_t i = (size_t)((k * 0x9E3779B97F4A7C15ULL) >> 20) & mask;
+        while (stamp[i] == gen) {
+            if (key[i] == k) {
+                found = true;
+                return i;
+            }
+            i = (i + 1) & mask;
+        }
+        found = false;
+        return i;
+    }
+};
+
+Dictionary BrickTerrain::overlay_pick_fast(const Array &lists, Vector3 eye, Vector3 forward, double range_m,
+        double cos_half, int max_bricks, const PackedVector3Array &hidden) {
+    // overlay_pick, the same answer byte for byte (the same tests in the same
+    // order, the candidates in the same order), with a flat key table, kept
+    // buffers, and the hidden boxes' bounds tested before each box.
+    constexpr int IN = 17, OUT = 20;
+    struct Cand {
+        float d2;
+        const float *b;
+        int sky[4];
+        int blk;
+        int drawn;
+    };
+    thread_local std::vector<Cand> cands;
+    thread_local OverlayKeys keys;
+    cands.clear();
+    const float r = (float)range_m, r2 = r * r;
+    const float ch = (float)cos_half;
+    const Vector3 f = forward.length_squared() > 1e-12f ? forward.normalized() : Vector3(0, 0, -1);
+    int64_t seen = 0;
+    int64_t away = 0;
+    const bool facing = g_overlay_facing.load(std::memory_order_relaxed);
+    for (int64_t li = 0; li < lists.size(); ++li) {
+        const Variant &v = lists[li];
+        if (v.get_type() == Variant::PACKED_FLOAT32_ARRAY) {
+            const PackedFloat32Array a = v;
+            seen += a.size() / IN;
+        }
+    }
+    keys.begin((size_t)seen);
+    // The hidden boxes' bounds, a millimetre out: a box not inside them is in
+    // none of them.
+    Vector3 hlo(1e30f, 1e30f, 1e30f), hhi(-1e30f, -1e30f, -1e30f);
+    for (int64_t q = 0; q + 1 < hidden.size(); q += 2) {
+        const Vector3 &ha = hidden[q], &he = hidden[q + 1];
+        hlo = Vector3(std::min(hlo.x, ha.x - 1e-3f), std::min(hlo.y, ha.y - 1e-3f), std::min(hlo.z, ha.z - 1e-3f));
+        hhi = Vector3(std::max(hhi.x, he.x + 1e-3f), std::max(hhi.y, he.y + 1e-3f), std::max(hhi.z, he.z + 1e-3f));
+    }
+    const int64_t nh = hidden.size();
+    const Vector3 *hv = hidden.ptr();
+    for (int64_t li = 0; li < lists.size(); ++li) {
+        const Variant &v = lists[li];
+        if (v.get_type() != Variant::PACKED_FLOAT32_ARRAY) {
+            continue;
+        }
+        const PackedFloat32Array a = v;   // shares the list's buffer (copy on write)
+        const int64_t n = a.size() / IN;
+        const float *p = a.ptr();
+        for (int64_t i = 0; i < n; ++i) {
+            const float *b = p + i * IN;
+            const Vector3 lo(b[0], b[1], b[2]), hi(b[3], b[4], b[5]);
+            const Vector3 q(std::clamp(eye.x, lo.x, hi.x), std::clamp(eye.y, lo.y, hi.y),
+                    std::clamp(eye.z, lo.z, hi.z));
+            const float d2 = (q - eye).length_squared();
+            if (d2 > r2) {
+                continue;
+            }
+            const Vector3 mid = (lo + hi) * 0.5f;
+            const Vector3 to = mid - eye;
+            const float rad = (hi - lo).length() * 0.5f;
+            const float tl = to.length();
+            if (tl > rad && to.dot(f) < tl * ch - rad) {
+                continue;
+            }
+            if (lo.x >= hlo.x && lo.y >= hlo.y && lo.z >= hlo.z && hi.x <= hhi.x && hi.y <= hhi.y
+                    && hi.z <= hhi.z) {
+                bool gone = false;
+                for (int64_t qq = 0; qq + 1 < nh; qq += 2) {
+                    const Vector3 &ha = hv[qq], &he = hv[qq + 1];
+                    if (lo.x >= ha.x - 1e-3f && lo.y >= ha.y - 1e-3f && lo.z >= ha.z - 1e-3f
+                            && hi.x <= he.x + 1e-3f && hi.y <= he.y + 1e-3f && hi.z <= he.z + 1e-3f) {
+                        gone = true;
+                        break;
+                    }
+                }
+                if (gone) {
+                    continue;
+                }
+            }
+            const uint64_t k = ((uint64_t)(uint32_t)(int32_t)std::lround(lo.x / STUD_M) & 0x1FFFFFULL)
+                    | (((uint64_t)(uint32_t)(int32_t)std::lround(lo.z / STUD_M) & 0x1FFFFFULL) << 21)
+                    | (((uint64_t)(uint32_t)floor_div((int)std::lround(lo.y / PLATE_M), PLATES_PER_CELL)
+                            & 0x3FFFFFULL) << 42);
+            bool found;
+            const size_t slot = keys.find(k, found);
+            if (found) {
+                // The same brick from another tile: each face from the list
+                // that drew more of it.
+                Cand &c = cands[keys.val[slot]];
+                const int dr = (int)b[16];
+                for (int fc = 0; fc < 6; ++fc) {
+                    const int mine = (c.drawn >> (4 * fc)) & 15, theirs = (dr >> (4 * fc)) & 15;
+                    if (theirs <= mine) {
+                        continue;
+                    }
+                    for (int cc = 0; cc < 4; ++cc) {
+                        const int nn = fc * 4 + cc, wq = nn / 6, sh = 4 * (nn % 6);
+                        c.sky[wq] = (c.sky[wq] & ~(15 << sh)) | (((int)b[11 + wq] >> sh & 15) << sh);
+                    }
+                    c.blk = (c.blk & ~(15 << (4 * fc))) | (((int)b[15] >> (4 * fc) & 15) << (4 * fc));
+                    c.drawn = (c.drawn & ~(15 << (4 * fc))) | (theirs << (4 * fc));
+                }
+                continue;
+            }
+            keys.key[slot] = k;
+            keys.val[slot] = (uint32_t)cands.size();
+            keys.stamp[slot] = keys.gen;
+            cands.push_back(Cand{ d2, b, { (int)b[11], (int)b[12], (int)b[13], (int)b[14] }, (int)b[15],
+                    (int)b[16] });
+        }
+    }
+    if (facing) {
+        size_t w = 0;
+        for (size_t i = 0; i < cands.size(); ++i) {
+            const Cand &c = cands[i];
+            bool keep = c.drawn == 0;
+            if (!keep) {
+                const float *b = c.b;
+                const bool vis[6] = { eye.x > b[3], eye.x < b[0], eye.y > b[4], eye.y < b[1],
+                        eye.z > b[5], eye.z < b[2] };
+                for (int fc = 0; fc < 6 && !keep; ++fc) {
+                    keep = vis[fc] && ((c.drawn >> (4 * fc)) & 15) != 0;
+                }
+            }
+            if (keep) {
+                cands[w++] = c;
+            } else {
+                ++away;
+            }
+        }
+        cands.resize(w);
+    }
+    const int64_t total = (int64_t)cands.size();
+    const int64_t take = std::min<int64_t>(total, std::max(0, max_bricks));
+    float far_m = r;
+    if (take < total) {
+        std::nth_element(cands.begin(), cands.begin() + take, cands.end(),
+                [](const Cand &x, const Cand &y) { return x.d2 < y.d2; });
+        far_m = std::sqrt(cands[(size_t)take].d2);
+    }
+    PackedFloat32Array buf;
+    buf.resize(take * OUT);
+    float *w = buf.ptrw();
+    for (int64_t i = 0; i < take; ++i) {
+        const Cand &cd = cands[(size_t)i];
+        const float *b = cd.b;
+        const float sx = b[3] - b[0], sy = b[4] - b[1], sz = b[5] - b[2];
+        const float o[OUT] = {
+            sx, 0.0f, 0.0f, (b[0] + b[3]) * 0.5f,
+            0.0f, sy, 0.0f, (b[1] + b[4]) * 0.5f,
+            0.0f, 0.0f, sz, (b[2] + b[5]) * 0.5f,
+            pack_rgb(b[7], b[8], b[9]), (float)cd.blk, 0.0f, b[6] * 2.0f + (b[10] > 0.5f ? 1.0f : 0.0f),
+            (float)cd.sky[0], (float)cd.sky[1], (float)cd.sky[2], (float)cd.sky[3],
+        };
+        std::memcpy(w + i * OUT, o, sizeof(o));
+    }
+    Dictionary out;
+    out["buffer"] = buf;
+    out["count"] = take;
+    out["far_m"] = far_m;
+    out["seen"] = seen;
+    out["away"] = away;
+    out["inside"] = total;
+    return out;
+}
+
 Dictionary BrickTerrain::overlay_find(const Array &lists, Vector3 point) {
     constexpr int IN = 17;
     constexpr float E = 1e-3f;
@@ -11980,6 +12187,9 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain",
         D_METHOD("overlay_pick", "lists", "eye", "forward", "range_m", "cos_half", "max_bricks", "hidden"),
         &BrickTerrain::overlay_pick, DEFVAL(PackedVector3Array()));
+    ClassDB::bind_static_method("BrickTerrain",
+        D_METHOD("overlay_pick_fast", "lists", "eye", "forward", "range_m", "cos_half", "max_bricks", "hidden"),
+        &BrickTerrain::overlay_pick_fast, DEFVAL(PackedVector3Array()));
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("overlay_find", "lists", "point"),
         &BrickTerrain::overlay_find);
     ClassDB::bind_static_method("BrickTerrain",

@@ -818,6 +818,96 @@ all of the frame's edits; the per-frame bookkeeping in C++.
 
 **Checks.** `--gate=cpu` before and after; every gate of steps 1-5 again.
 
+**Measured first (2026-11-30, editor closed, no other Godot running, each
+windowed run started under 80 C, none held back).** `--gate=multibreak`
+(edit_log_on), ms an edit, the old way (`-- --no-edit-batch`), two runs:
+
+| listener | shot / pickaxe / hand block | grenade (~450-530 cells) | Mega Pickaxe (8 edits, all) |
+|---|---|---|---|
+| farming, mobs, water, buildings, sky_lit, collapse | 0.01 each | 0.01 each | 0.02-0.04 each |
+| chests + wiring + drops | 0.03-0.08 | 0.20-0.24 | 0.26-0.39 |
+| deep (`refresh_box`) | 0.01-0.03 | 0.01-0.02 | 0.05-0.06 |
+| flush (streamer refresh + far) | 0.06-0.12 | 0.07-0.09 | 0.27-0.33 |
+
+All together 0.15-0.6 ms an edit: as step 0 found, the listeners are not
+the cost. The one that grows is **wiring** (split out of chests_wiring_drops
+since: wiring 0.03-0.05 a small edit, 0.11-0.34 a grenade; chests and drops
+under 0.01): `MineWiring.check` walks the edit's box cell by cell for wire
+bricks (`WiringLinks.scan`) and relights it, so it scales with the box.
+
+`--gate=cpu --cpu-ladder` (on foot, still, flat out): process+scripts+step
+1.69 -> 0.34 ms with every script paused; the terrain's nodes each within
+the run's noise (Water -0.15, Bricks -0.16, Far -0.07, Streamer +0.11, Deep
++0.15; MineWorld itself -0.59). Standing still nothing of the terrain costs.
+
+**DONE 2026-11-30 (branch claude/edit-cells-6-66f78e).**
+- **One edit batch a frame** (`MineWorld.edit_batch`, on; `-- --no-edit-batch`
+  is the old way). `terrain_edited` does at the edit only what the same frame
+  reads back: the water's own copy of what is solid
+  (`BrickFluid.terrain_changed`: the farm gate digs a channel and pours water
+  into it in one frame, and in the batch the water was wiped), the tiles to
+  the streamer, and the plate box and light box to the deep tier (their edit
+  generations are read at once by the overlay's holes, `_hole_wait`, and by
+  `ground_ready`). Farming, mobs, buildings, chests, wiring, drops, MineSkyLit
+  (new `dirty_boxes`: one walk for all the frame's boxes), the collapse
+  survey and the far tier's `field_changed_soon` (one rect) are told once,
+  at the end of the frame (a deferred call: after the physics step or the
+  process that made the edits), with the frame's edits in order and the
+  listeners in their old order. An edit a listener makes there (a building
+  tipping) starts the next batch. Box listeners still take each box (wiring,
+  mobs' nav, buildings, the collapse queue): nothing an edit used to trigger
+  is merged away.
+- **The overlay's pick**: it was already C++ (`overlay_pick`). New
+  `BrickTerrain.overlay_pick_fast` gives its answer byte for byte (the same
+  tests in the same order, the candidates in the same order) with a flat key
+  table kept between calls instead of a `std::unordered_map` node a brick,
+  kept buffers, and the hidden boxes' bounds tested before each hole.
+  `TerrainBricks.pick_fast` (on; `-- --old-pick`), `pick_check` runs both on
+  the same lists; `--gate=cave` now looks round in its cave, a pick a frame,
+  and compares. Overlay facing and `scatter_radius` are untouched (the pick
+  keeps the facing pass; scatter is not in it). Outside the bake and upload
+  code: one new function beside `overlay_pick`.
+- **Streamer bookkeeping and TerrainBricks' fill to C++: not done, nothing
+  to gain now.** The streamer's per-edit `refresh` is 0.05-0.09 ms (flush
+  above) and costs nothing standing still; its swap per edit (a new tile node)
+  is what step 5b replaces. The rest of a fill after the pick (~0.3 ms: the
+  lists gathered, the buffer sized, `_mm.buffer` uploaded) moves with step 5's
+  overlay list per region. Both wait until step 5 is merged.
+- Found on the way, not changed: `--gate=mobs` fails "a boar hurt by the
+  player charges and hits" with the batch on AND off (pre-existing); the
+  multibreak gate's first Mega Pickaxe makes 0 edits both ways (its target).
+  `wiring_gate`'s wire-brick check now waits a frame (the wiring hears of an
+  edit at the end of its frame); its zombie-alarm check failed once of four
+  runs (it answered the player, not the alarm), both ways otherwise passing.
+
+| | before | after |
+|---|---|---|
+| listener calls, Mega Pickaxe (8 edits) | 8 x 10 | at the edit 8 x 3 (water, deep, tiles); 3 batches x 9 |
+| listeners an edit, all (multibreak) | 0.15-0.6 ms | 0.15-0.6 ms (the same work, grouped) |
+| hole drawn, multibreak (2 runs each; after = on main 180f85a6) | shot 61-84, pickaxe 35-48, hand 47-48, grenade 49-105, mega 61-103 ms | shot 79-85, pickaxe 42-49, hand 42-119, grenade 57-97, mega 90-105 ms; no 2 s case |
+| overlay pick in the cave, 239 fills (18.8k entries, 391 in reach) | 0.22-0.25 ms, worst 0.53-1.18 | 0.16-0.17 ms, worst 0.33-0.39; 0 differ |
+| `--gate=cpu --cpu-ladder` | 1.69 -> 0.34 ms | 2.32 -> 0.34 ms (a noisy run: free RAM fell to 1.8 GB; still frame, no edits, so neither change runs) |
+| bench `--check --quick` | | every check 0 differ (before and after merging main) |
+
+The gate's cave never reached the "35k entries, 1.35 ms" case (18.8k read,
+391 in reach): the fast pick's gain grows with the bricks in reach (the
+key table is what it replaces), so a bigger cavern gains more than this.
+
+Checks passed (batch and fast pick on): `--gate=handover` (0 gaps, 0 drawn
+twice), `--gate=collapse` (16/16), `--gate=multibreak`, `--gate=cave`
+(standing; picks 0 differ), `--gate=farm`, `--gate=wiring`,
+`--gate=buildings`, `--gate=inventory`, `--gate=skylit`, `--gate=breakwater`
+(a report); terrain_audit, terrain_bricks, terrain_collapse, mine_world
+probes; terrain_probe its two known failures; the bench's checks. Rerun on
+main 180f85a6 (regions on, top from the patterns): bench, cave, handover,
+collapse, multibreak, the five probes; and on main d594edb8 (5b, the edit's
+rebuild into the tile drawn): handover (0 gaps, 0 drawn twice), collapse
+(16/16), multibreak (holes 36-97 ms, Mega Pickaxe 97, grenades 49-83, 3
+batches for its 8 edits), cave (picks 0 differ).
+
+What would cost next, if edits get many a frame: `MineWiring.check`'s box
+walk (one C++ call for "wire bricks in this box" in the wiring's own file).
+
 ### Step 7 -- the deep tier the same way
 
 Deep sections (`build_section`, `terrain_deep.gd`) take steps 1, 2, 4 and 5

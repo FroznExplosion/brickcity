@@ -522,7 +522,11 @@ func run(host: Node) -> void:
 	await w._frames(4)
 	_hold(&"wire_brick")
 	w.builder.target = {"cell": Vector3i(x0 + 8, top, zw), "normal": Vector3i.UP}
-	check("RMB with wire bricks lays one: the wiring knows it", w.builder.place_target()
+	var laid: bool = w.builder.place_target()
+	# The wiring hears of an edit at the end of its frame (the mine world's
+	# one edit batch a frame, Docs/HandoffEditCells.md step 6).
+	await w._frames(1)
+	check("RMB with wire bricks lays one: the wiring knows it", laid
 			and BrickTerrain.solid_at(x0 + 8, y, zw) == wire and wr.wires.has(Vector3i(x0 + 8, y, zw)))
 	# A wall: a 3-long wire brick on the ground, a 1x1 on its far end, a
 	# lever at its near end, a lamp beside the top one.
