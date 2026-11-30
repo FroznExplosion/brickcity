@@ -12,7 +12,8 @@ godot --headless --path . --script res://tools/probes/td_probe.gd
 
 ## 1. What came across
 
-`scripts/td/` is BoomerBorder's tower-defense module, copied whole. Its own
+`scripts/td/` is BoomerBorder's tower-defense module, copied whole, and
+`scripts/ghosts/` its possessed-prop ghost system (section 7). The td module's own
 README (`scripts/td/README.md`) is the reference for every class. It names no
 type of this game: only `LaneGraph`, which (with `FlowGrid` and `SwarmCore`) was
 already in the brick extension, identical to BoomerBorder's.
@@ -25,9 +26,9 @@ Changed on the way in:
 | default level path `user://library/defense/<slug>/level.json` | what a player authors goes in their library (Docs/Content.md); `defense` is now a pack folder |
 | wave menu config `user://workshop/wave_config.json`, lane author `user://library/defense/` | never the top of `user://` |
 
-`tools/probes/td_probe.gd` runs BoomerBorder's four headless test sets
-(`tools/probes/td_checks/`): lane graph, lane walker, defense layer, open layer
--- 611 checks, files in `user://dev/`. `--only=<name>` runs one.
+`tools/probes/td_probe.gd` runs BoomerBorder's five headless test sets
+(`tools/probes/td_checks/`): lane graph, lane walker, defense layer, open layer,
+ghosts -- files in `user://dev/`. `--only=<name>` runs one.
 
 ## 2. The scene
 
@@ -38,58 +39,73 @@ long on purpose: a broken wall must leave time to build again.
 | Piece | Made of |
 |---|---|
 | Player | `FpsRig.make_player` + `PlayerKit` -- the planet's and mine world's rig: pawn, gun, arsenal, HUD |
-| Enemy | `DefenseEnemy`: a `Pawn` (team 2, with a `HealthPool`) in `MobLooks.zombie()`, walked by the module's `LaneAgent` in advisory mode (`drive_body = false`): the agent says where, the Pawn walks. Kinds `walker`, `runner`, `brute` (`DefenseEnemy.KINDS`) |
-| Wall | `TDBlocker`, 8x2 studs, 3 bricks high, must stand on a lane, turned on placing |
-| Stud Blaster | `TDTurret`, fast and light, 11 m |
-| Brick Cannon | `TDTurret`, slow, 15 m, splash (half damage round the target) |
+| Enemy | a ghost possessing a brick, or a free spirit (section 7, `DefenseGhosts`) |
+| Brick Wall | kinetic, bricks. `TDBlocker`, 8x2 studs, 4 bricks high, must stand on a lane, turned on placing. Holds possessed bricks; spirits walk through |
+| Stud Blaster | kinetic, bricks. `TDTurret`, fast and light, 11 m. Breaks bricks, never shoots a spirit |
+| Brick Cannon | kinetic, bricks. `TDTurret`, slow, 15 m, splash (half damage round the target) |
+| Plasma Ward | plasma. `TDBlocker`, brick posts and a plasma screen, must stand on a lane. Holds spirits; possessed bricks roll through |
+| Plasma Trapper | plasma. `TDBlocker` with a `VacuumBeam` and an `AnchorTrap`: burns spirits (and the ghost inside a brick, through it), boxes what it wears down. Stands in a spirit's way only |
 | Core | `TDObjective`, 3000 health |
 
 Towers and the core have a `FIXTURE` box: the player stands against them and
 shoots into them; enemies stop before them anyway (`stop_gap`).
 
 **Seams used** (module README, "five seams"): the wave director's `factory`
-builds a `DefenseEnemy` body; `configure` hands it its `LaneAgent`; a turret's
-`damage_sink` is `HealthPool.apply_impact` on the pawn -- the same pool the
-player's gun hits; `TDField.time_source` is `EntityTime.delta_for`.
+builds a ghost (`DefenseGhosts.make`); `configure` hands it its `LaneAgent`
+(`DefenseGhosts.configure`); a turret's `damage_sink` is a kinetic hit through
+the game's `DamageSystem` (`DefenseGhosts.kinetic`) -- the same path the
+player's gun takes; `TDField.time_source` is `EntityTime.delta_for`.
 
-**Economy**: one purse, bricks. 260 to start, a bounty per kill (8 / 10 / 35),
-40 + 15 x round for a round held, 65% back for scrapping, 40% salvage when a
-tower is broken, 120 when the wave breaks through (the module's comeback rules).
+**Economy**: two purses (section 7). Bricks: 260 to start, a broken brick pays
+6 / 10 / 18 by its weight, 40 + 15 x round for a round held, 120 when the wave
+breaks through. Plasma: 150 to start, 12 for a spirit burnt out, 30 for one
+boxed. Any tower: 65% back for scrapping, 40% salvage when it is broken, in the
+purse it was bought with.
 
-**Rounds**: six, built in `DefenseScene._rounds()`: walkers north; north and
-east; runners west; the first brutes; all three gates; the horde. 30 s to build
-before the first, 18 s after; Enter sends the wave early.
+**Rounds**: six, built in `DefenseScene._rounds()`: possessed bricks north;
+north and east with throwers; free spirits round the west; exploders and the
+first specials; all three gates; the haunting. 30 s to build before the first,
+18 s after; Enter sends the wave early.
 
-**Keys**: B build (again: next item, then off) · LMB place (a wall: again to set
-its facing) · RMB scrap · U upgrade the tower looked at · Enter send the wave ·
-R restart after a loss or a win. While building, the gun does not fire.
+**Keys**: B build -- kinetic; again: plasma; again: off · mouse wheel the next
+tower in the section · LMB place (a wall or ward: again to set its facing) ·
+RMB scrap · U upgrade the tower looked at · Enter send the wave · R restart
+after a loss or a win. While building, the gun does not fire (and the wheel
+does not swap guns).
 
 ## 3. The gate (`-- --gate`)
 
-Round 1 down the north lane at a wall built across it: zombies come out and stop
-at the wall and hit it. Two blasters go up behind the wall: they fire, kill,
-kills pay, the round ends. The bricks (section 6): the builds are the shipped
-files, laid and solid; half a wall's health takes bricks out; a blaster with its
-top course gone is destroyed; one beaten down falls in pieces and leaves the
-field. Then the player's own gun kills a zombie. 24 checks. Headless works.
+The build sections first: B opens kinetic, the wheel steps wall, blaster,
+cannon and round to the wall, B opens plasma (ward, trapper), B closes (real
+input events through the handlers). Then round 1 down the north lane at a brick
+wall built across it, with a plasma ward and a trapper on the last leg: ghosts
+come out in bricks, stop at the wall and hit it; two blasters behind it break
+the bricks, which pays bricks; the spirits walk through the brick wall, and the
+trapper burns or boxes them, which pays plasma; the round ends with the wall
+standing. The bricks (section 6): the six builds are the shipped files, laid and
+solid; half a fresh wall's health takes bricks out and it stands; a blaster with
+its top course gone is destroyed; one beaten down falls in pieces and leaves the
+field. Last, the player's own gun breaks a ghost's brick and cannot hurt the
+spirit. 39 checks. Headless works.
 
 ## 4. Next
 
 In rough order; nothing here is started.
 
 1. **Towers are brick builds that break** -- built, section 6.
-2. **The wave editor in the scene** (`WaveConfigMenu`, `LaneAuthor`): author
+2. **The player's plasma**: the player's gun only breaks bricks, so a spirit
+   is the towers' job. BoomerBorder's player carries a `VacuumBeam` (and a
+   thrown `AnchorTrap`); the same beam the trapper runs, on a key.
+3. **The wave editor in the scene** (`WaveConfigMenu`, `LaneAuthor`): author
    lanes and rounds in game, saved as `user://library/defense/<slug>/level.json`;
    ship levels as `content/base/defense/<slug>/level.json`.
-3. **Open ground** (`TDFunnel`, `TDRouteNet`): the player's walls shape the path
+4. **Open ground** (`TDFunnel`, `TDRouteNet`): the player's walls shape the path
    instead of authored lanes.
-4. **The horde** (`TDHordeBridge` + `SwarmCore` ST_LANE): hundreds per wave.
-5. **Mine world nights**: the same module on terrain, walls as placed bricks.
-6. **Co-op**: the module is local and immediate like the weapons were
+5. **The horde** (`TDHordeBridge` + `SwarmCore` ST_LANE): hundreds per wave;
+   BoomerBorder's outbreak waves are spirits as swarm rows.
+6. **Mine world nights**: the same module on terrain, walls as placed bricks.
+7. **Co-op**: the module is local and immediate like the weapons were
    (Docs/Reference/boomer-border.md 0): build and damage become host requests.
-
-Not yet looked at in a window (2026-11-28: the machine was held back by heat and
-another chat's windowed gate).
 
 ## 6. Brick towers
 
@@ -160,3 +176,71 @@ Open:
    do. Merged without a look in a window (2026-11-29: machine held back, another
    chat's windowed gate running); `-- --gate --shot` shows it.
 2. Play a full night and tune the numbers (health, prices, rounds).
+
+## 7. Ghosts, bricks and plasma
+
+Decided 2026-11-29: the enemies are BoomerBorder's ghosts (`scripts/ghosts/`,
+copied whole), the things they possess are bricks for now, and there are two
+kinds of tower paid from two purses.
+
+**A ghost in a brick.** `BaseGhost` is one body with two health layers: the
+brick it wears (`object`) and the ghost itself (`ectoplasm`). Kinetic damage --
+the blaster, the cannon, the player's gun -- lands on the brick and breaks it;
+it never hurts the spirit. Plasma (the trapper's `VacuumBeam`, the `energy`
+element tuned to `ectoplasm`) reaches the spirit through the brick and burns it.
+A broken brick lets the spirit out, still walking the lane. A free `spirit`
+(a wave kind) comes in wearing nothing. Specials (a group's `elite_chance`)
+cannot be burnt out, only boxed by a trapper's `AnchorTrap`.
+
+**Two purses.** A broken brick pays BRICKS (scrap): the kinetic half pays for
+the kinetic half. A spirit put down pays PLASMA, more when boxed: the plasma
+half pays for itself, but only if spirits are being dealt with at all.
+
+**Two kinds of tower.** KINETIC (bricks): Brick Wall, Stud Blaster, Brick
+Cannon. PLASMA (plasma): Plasma Ward, Plasma Trapper. Walls split by the lane
+agent's channel, which turns from `object` to `spirit` the moment the brick
+breaks: a brick wall holds possessed bricks and a spirit walks through it; a
+ward holds spirits and a possessed brick rolls through it. Kinetic towers aim
+only at bricks. Neither half alone holds a wave (BoomerBorder's "Breakers and
+Trappers", measured there: a line of kinetic towers alone puts down nothing).
+
+**Where it lives.** `DefenseGhosts` (`scripts/defense/defense_ghosts.gd`) is the
+wiring behind the module's seams, as BoomerBorder's own defense bed
+(`test/td_test.gd` there) does it: the brick props, the factory and configure,
+the behaviour (targets, damage sink), the crowd separator, the trapper's beam
+and box. Build mode has two sections (`DefenseScene.SECTIONS`); B steps
+through them, the wheel through a section's towers (`_input`, before the
+arsenal's wheel swap).
+
+**Changed on the way in** (scripts/ghosts):
+
+| What | Why |
+|---|---|
+| `BaseGhost` takes hits through `DamageSystem`'s `takes_packet` hook, with BoomerBorder's split routing (`take_packet`) | brick city's DamageSystem lands an element on the TOP layer (Weapons' COMBAT_DESIGN 4.2); a ghost needs plasma to reach the spirit through the brick |
+| `_filter_damage` gives plain bullets 0 on the spirit | brick city's HealthPool counts an empty element as 1.0 without asking the ghost's table |
+
+**The defense's own rules over the module's** (`DefenseGhosts.targets_for`,
+the separator's obstacles): a ghost swings only at what can hold it, and only
+what holds every ghost pushes the crowd. BoomerBorder's behaviour asks only "is
+it on my lane", so a spirit walking through a brick wall hit it on the way past
+-- the wall fell in round 1.
+
+`td_probe --only=ghost` is BoomerBorder's ghost test, all passing (one check
+read a field the beam no longer has, `_aim_point`: now the grip's point).
+
+### State (2026-11-29)
+
+Built: ghosts in bricks (2x2, 1x2, 2x4, a tall 4x4 for the heavies, a round
+brick only exploders wear), free spirits, specials; the ward and the trapper as
+brick builds (`content/base/builds/defense/ward.json`, `trapper.json`); two
+purses; build sections on B and the wheel; the zombies (`DefenseEnemy`) are
+gone. Gate 39/39 headless, td_probe all five sets.
+
+Open:
+
+1. **Not yet seen in a window** (2026-11-29: the machine was held back by heat).
+2. **The player has no plasma**: their gun breaks bricks only (section 4, 2).
+3. **Throwers, exploders and specials** are in the rounds but only round 1 is
+   in the gate; play a night and tune (ghost speed 1.6-2.4 m/s, damage about a
+   zombie's 15 a second, the trapper's 130 a second).
+

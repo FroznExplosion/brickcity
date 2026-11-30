@@ -10,9 +10,10 @@ extends SceneTree
 ## files, the wave menu) and the open layer (funnels, flow fields, snapping).
 ## They are what says the module still behaves as its README promises once it lives
 ## here. Each check file is a Node in tools/probes/td_checks/; `--only=<name>` runs one
-## (lane_graph, lane_walk, td_system, outskirts_system).
+## (lane_graph, lane_walk, td_system, outskirts_system, ghost). `ghost` is the
+## possessed-prop ghost system (scripts/ghosts/, Docs/Defense.md 7).
 
-const CHECKS := ["lane_graph", "lane_walk", "td_system", "outskirts_system"]
+const CHECKS := ["lane_graph", "lane_walk", "td_system", "outskirts_system", "ghost"]
 
 var _failed := 0
 
