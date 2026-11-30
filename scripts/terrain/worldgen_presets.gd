@@ -178,9 +178,16 @@ static func complete(d: Dictionary) -> Dictionary:
 ## or break ground call this first; without the flag it does nothing.
 static func apply_fitted_flag() -> void:
 	if "--fitted" in OS.get_cmdline_user_args():
-		TerrainFit.configure(complete_bricks({}))
+		TerrainFit.configure(complete_bricks(fit_top_flag()))
 		TerrainFit.set_enabled(true)
-		print("[fitted] the ground's bricks from the pattern library")
+		print("[fitted] the ground's bricks from the pattern library%s" % (
+				", the top course too" if fit_top_flag() else ""))
+
+
+## `-- --fit-top`: the surface's top course from the patterns too (the
+## preset's "fit_top"; Docs/TerrainRegions.md 13.3), for a probe or a gate.
+static func fit_top_flag() -> Dictionary:
+	return {"fit_top": true} if "--fit-top" in OS.get_cmdline_user_args() else {}
 
 
 static func complete_bricks(b: Dictionary) -> Dictionary:

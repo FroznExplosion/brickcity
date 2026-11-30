@@ -506,6 +506,8 @@ func generate(s: Dictionary) -> void:
 	# The ground's brick fill (Docs/TerrainRegions.md 11). Stage B: held, not
 	# drawn yet; region_fit_probe reads the same settings.
 	var fill: Dictionary = settings.get("bricks", Presets.DEFAULT_BRICKS)
+	if "--fit-top" in OS.get_cmdline_user_args():
+		fill = fill.merged(Presets.fit_top_flag(), true)
 	# The fill's calibration kept with the world (Docs/TerrainRegions.md 13.2):
 	# ~1.5 s the first time a world is made, none after.
 	var kept := _load_brick_calibration(fill)
@@ -2408,6 +2410,7 @@ func _brick_calibration_path(fill: Dictionary) -> String:
 	var f := fill.duplicate(true)
 	f.erase("fitted")
 	f.erase("calibrated")
+	f.erase("fit_top")   # the top course is not in the calibration's sample
 	var key := "%s|%d|%s" % [JSON.stringify(settings.get("gen", {}), "", true), int(settings.get("seed", 0)),
 			JSON.stringify(f, "", true)]
 	return _save_dir() + "%d_%08x.bricks" % [int(settings.get("seed", 0)), key.hash() & 0xffffffff]
