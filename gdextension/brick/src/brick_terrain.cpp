@@ -1181,10 +1181,15 @@ enum DetailKind {
     DK_CORNER_OUT,   ///< an outside corner (a step's end turning)
     DK_TILE,         ///< a smooth tile laid on a brick top (1 plate)
     DK_SPIKE,        ///< a stalactite or stalagmite (caves)
+    DK_TALL2,        ///< a slope 2 courses tall, 2 studs deep (a two-course step)
+    DK_TALL3,        ///< a slope 3 courses tall, 1 stud deep (a three-course step)
+    DK_SIDE_STUD,    ///< a stud standing out of a cliff face
+    DK_SHORE,        ///< a wet smooth tile on the land at the sea's edge
     DK_COUNT
 };
 const char *const DETAIL_KEYS[DK_COUNT] = { "slopes", "slopes_long", "slopes_curved",
-    "slope_corners_in", "slope_corners_out", "detail_tiles", "spikes" };
+    "slope_corners_in", "slope_corners_out", "detail_tiles", "spikes", "slopes_tall2",
+    "slopes_tall3", "side_studs", "shore_tiles" };
 using DetailBufs = std::array<PackedFloat32Array, DK_COUNT>;
 
 // The top course on the bond, not the packer's ladder (Docs/TerrainBond.md).
@@ -6182,7 +6187,13 @@ static Vector3 detail_probe(int kind, const float *b) {
         case DK_CORNER_OUT:
             return o + (xn + zn) * (0.5f * STUD_M) + yn * (0.5f * BRICK_M);
         case DK_TILE:
-            return o + yn * (0.5f * PLATE_M) + Vector3(0.0f, 0.02f, 0.0f);
+        case DK_SHORE:
+            return o + (xn + zn) * (0.5f * STUD_M) + yn * (0.5f * PLATE_M);
+        case DK_SIDE_STUD:
+            return o + yn * (0.5f * STUD_M);
+        case DK_TALL2:
+        case DK_TALL3:
+            return o + zn * (0.5f * STUD_M) + yn * (0.5f * BRICK_M);
         case DK_SPIKE:
             return o + yn * (0.5f * BRICK_M);
         default:
@@ -9985,6 +9996,7 @@ static uint64_t region_global_hash(int tx, int tz, bool behind_baked, bool tops,
             | (tops ? 4u : 0u) | (g_bond_top ? 8u : 0u) | ((uint64_t)mat0 << 8)
             | ((uint64_t)stud_stride() << 16) | ((uint64_t)(uint32_t)brick::fit_square_offset() << 32)
             | ((uint64_t)(g_edge_slopes ? 1u : 0u) << 24));
+    h.u64(g_edge_slopes && BrickFluid::get_sea_on() ? (uint64_t)(uint32_t)BrickFluid::get_sea_course() : ~0ULL);
     for (int dz = -1; dz <= 1; ++dz) {
         for (int dx = -1; dx <= 1; ++dx) {
             h.u64(fill_serial(tx + dx, tz + dz));
@@ -11427,6 +11439,48 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         };
         // What each cell took: -1 none, else kind * 4 + direction.
         std::vector<int16_t> rec((size_t)TILE * TILE, -1);
+        // A straight steep slope at (lx, lz) facing r, taken.
+        auto steep = [&](int lx, int lz, int r, int tp) {
+            take(lx, lz);
+            rec[(size_t)lx + TILE * lz] = (int16_t)(DK_SLOPE1 * 4 + r);
+            const Vector3 Z((float)-DX[r], 0.0f, (float)-DZ[r]);
+            const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r]) * STUD_M, base_y(tp),
+                    ((float)lz + 0.5f + 0.5f * DZ[r]) * STUD_M);
+            push_detail(o_detail[DK_SLOPE1], UPV.cross(Z), UPV, Z, o, colour_of(lx + DX[r], lz + DZ[r]));
+        };
+        // OUTSIDE CORNERS first: a cell diagonal from a corner of the upper
+        // ground (one course up), the two cells between level with it and
+        // each in front of that corner. If either side's run has pieces, the
+        // corner takes the outside corner and both sides a steep slope (as an
+        // inside corner takes either run's), so the turn is whole.
+        for (int lz = R.z0; lz < R.z1; ++lz) {
+            for (int lx = R.x0; lx < R.x1; ++lx) {
+                const int tp = s.tp[TileSample::idx(lx, lz)];
+                if (!lower_ok(lx, lz, tp)) {
+                    continue;
+                }
+                bool done = false;
+                for (int sx = -1; sx <= 1 && !done; sx += 2) {
+                    for (int sz = -1; sz <= 1 && !done; sz += 2) {
+                        const int rz = sz < 0 ? 2 : 3, rx = sx < 0 ? 0 : 1;
+                        const int ax = lx + sx, bz = lz + sz;
+                        if (!wall_ok(ax, bz, tp) || !lower_ok(ax, lz, tp) || !lower_ok(lx, bz, tp)
+                                || wall_ok(lx + DX[rz], lz + DZ[rz], tp) || wall_ok(lx + DX[rx], lz + DZ[rx], tp)) {
+                            continue;
+                        }
+                        if (choice(ax, lz, rz) == 0 && choice(lx, bz, rx) == 0) {
+                            continue;
+                        }
+                        corner(DK_CORNER_OUT, lx, lz, -sx, -sz, tp, colour_of(ax, bz));
+                        take(lx, lz);
+                        rec[(size_t)lx + TILE * lz] = (int16_t)(DK_CORNER_OUT * 4);
+                        steep(ax, lz, rz, tp);
+                        steep(lx, bz, rx, tp);
+                        done = true;
+                    }
+                }
+            }
+        }
         for (int lz = R.z0; lz < R.z1; ++lz) {
             for (int lx = R.x0; lx < R.x1; ++lx) {
                 const int tp = s.tp[TileSample::idx(lx, lz)];
@@ -11454,6 +11508,19 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                     if (depth == 2 && !lower_ok(lx - DX[r], lz - DZ[r], tp)) {
                         depth = 1;
                     }
+                    // The step ends here at a corner of the upper ground (the
+                    // cell beside it level with this one, the step not going
+                    // on): steep, so the outside corner there fits it.
+                    for (int p = 0; p < 4 && depth == 2; ++p) {
+                        if (DX[p] * DX[r] + DZ[p] * DZ[r] != 0) {
+                            continue;
+                        }
+                        const int wx = lx + DX[r] + DX[p], wz = lz + DZ[r] + DZ[p];
+                        const int nx = lx + DX[p], nz = lz + DZ[p];
+                        if (s.tp[TileSample::idx(nx, nz)] == tp && s.tp[TileSample::idx(wx, wz)] == tp) {
+                            depth = 1;
+                        }
+                    }
                     const DetailKind k = depth == 1 ? DK_SLOPE1 : (ch == 3 ? DK_CURVED2 : DK_SLOPE2);
                     for (int q = 0; q < depth; ++q) {
                         take(lx - DX[r] * q, lz - DZ[r] * q);
@@ -11467,10 +11534,13 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                 }
             }
         }
-        // Outside corners: a cell level with two steep slopes that face the
-        // same corner of the upper ground, diagonal from it.
-        auto slope_to = [&](int lx, int lz, int r) {
-            return in_r(lx, lz) && rec[(size_t)lx + TILE * lz] == (int16_t)(DK_SLOPE1 * 4 + r);
+        // TALL STEPS: a cell in front of a step two or three courses high
+        // (and no one-course piece) gets a taller slope: 2 courses over 2
+        // studs, or 3 over 1 (as LEGO's 75-degree slope), the same runs.
+        auto tall_ok = [&](int wx, int wz, int tp, int rise) {
+            const int j = TileSample::idx(wx, wz);
+            return s.tp[j] == tp + rise * PLATES_PER_CELL && !s.smooth[j] && s.ramp[j] == 255
+                    && s.mat[j] != MAT_ROAD && as_made(wx, wz);
         };
         for (int lz = R.z0; lz < R.z1; ++lz) {
             for (int lx = R.x0; lx < R.x1; ++lx) {
@@ -11478,17 +11548,25 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                 if (!lower_ok(lx, lz, tp)) {
                     continue;
                 }
-                bool done = false;
-                for (int sx = -1; sx <= 1 && !done; sx += 2) {
-                    for (int sz = -1; sz <= 1 && !done; sz += 2) {
-                        const int rz = sz < 0 ? 2 : 3, rx = sx < 0 ? 0 : 1;
-                        if (!wall_ok(lx + sx, lz + sz, tp) || !slope_to(lx + sx, lz, rz) || !slope_to(lx, lz + sz, rx)) {
-                            continue;
-                        }
-                        corner(DK_CORNER_OUT, lx, lz, -sx, -sz, tp, colour_of(lx + sx, lz + sz));
-                        take(lx, lz);
-                        done = true;
+                for (int r = 0; r < 4; ++r) {
+                    const int wx = lx + DX[r], wz = lz + DZ[r];
+                    const int rise = tall_ok(wx, wz, tp, 2) ? 2 : (tall_ok(wx, wz, tp, 3) ? 3 : 0);
+                    if (rise == 0 || choice(lx, lz, r) == 0) {
+                        continue;
                     }
+                    const int depth = rise == 2 && lower_ok(lx - DX[r], lz - DZ[r], tp) ? 2 : 1;
+                    if (rise == 2 && depth == 1) {
+                        continue;   // a two-course slope needs its two studs
+                    }
+                    for (int q = 0; q < depth; ++q) {
+                        take(lx - DX[r] * q, lz - DZ[r] * q);
+                    }
+                    const Vector3 Z((float)-DX[r], 0.0f, (float)-DZ[r]);
+                    const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r]) * STUD_M, base_y(tp),
+                            ((float)lz + 0.5f + 0.5f * DZ[r]) * STUD_M);
+                    push_detail(o_detail[rise == 2 ? DK_TALL2 : DK_TALL3], UPV.cross(Z), UPV, Z, o,
+                            colour_of(wx, wz));
+                    break;
                 }
             }
         }
@@ -11530,6 +11608,67 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                     }
                 push_detail(o_detail[DK_TILE], Vector3((float)w, 0, 0), UPV, Vector3(0, 0, (float)dd),
                         Vector3((float)lx * STUD_M, base_y(tp), (float)lz * STUD_M), colour_of(lx, lz));
+            }
+        }
+        // CLIFF FACES: a column standing three courses or more over its
+        // neighbour shows a stud on that face now and then (a headlight
+        // brick's), one in 45 face cells under its top course. The column is
+        // this region's, the face looks out of it.
+        for (int lz = R.z0; lz < R.z1; ++lz) {
+            for (int lx = R.x0; lx < R.x1; ++lx) {
+                const int i = TileSample::idx(lx, lz);
+                if (!as_made(lx, lz) || s.smooth[i]) {
+                    continue;
+                }
+                const int top_c = floor_div(s.tp[i], PLATES_PER_CELL);
+                for (int r = 0; r < 4; ++r) {
+                    const int nx = lx + DX[r], nz = lz + DZ[r];
+                    const int nc = floor_div(s.tp[TileSample::idx(nx, nz)], PLATES_PER_CELL);
+                    if (top_c - nc < 3 || !as_made(nx, nz)) {
+                        continue;
+                    }
+                    for (int c = nc + 1; c < top_c; ++c) {
+                        if (hashf(gx0 + lx + 977 * r, gz0 + lz, c ^ 0x51D5) >= 1.0f / 45.0f
+                                || !course_unedited(gx0 + lx, c, gz0 + lz)) {
+                            continue;
+                        }
+                        const Vector3 Y((float)DX[r], 0.0f, (float)DZ[r]);
+                        const Vector3 Zs(0.0f, 1.0f, 0.0f);
+                        const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r]) * STUD_M,
+                                ((float)(c * PLATES_PER_CELL) + 1.5f) * PLATE_M,
+                                ((float)lz + 0.5f + 0.5f * DZ[r]) * STUD_M);
+                        const int mat = s.voxel(lx, c * PLATES_PER_CELL + 1, lz);
+                        Color k = filament_colour(material_filament(mat));
+                        const float t = piece_tint(g_field.seed, gx0 + lx, gz0 + lz);
+                        push_detail(o_detail[DK_SIDE_STUD], Y.cross(Zs), Y, Zs, o,
+                                Color(k.r * t, k.g * t, k.b * t, 1.0f));
+                    }
+                }
+            }
+        }
+        // SHORES: land whose top is the sea's top course, beside a column the
+        // sea covers, takes a wet tile (darker, smooth) on that edge.
+        if (BrickFluid::get_sea_on()) {
+            const int sea_top = BrickFluid::get_sea_course() - 1;   // the sea's top course
+            for (int lz = R.z0; lz < R.z1; ++lz) {
+                for (int lx = R.x0; lx < R.x1; ++lx) {
+                    const int tp = s.tp[TileSample::idx(lx, lz)];
+                    if (floor_div(tp, PLATES_PER_CELL) != sea_top || !lower_ok(lx, lz, tp)) {
+                        continue;
+                    }
+                    bool shore = false;
+                    for (int r = 0; r < 4 && !shore; ++r) {
+                        shore = floor_div(s.tp[TileSample::idx(lx + DX[r], lz + DZ[r])], PLATES_PER_CELL) < sea_top;
+                    }
+                    if (!shore) {
+                        continue;
+                    }
+                    take(lx, lz);
+                    Color c = colour_of(lx, lz);
+                    c = Color(c.r * 0.72f, c.g * 0.72f, c.b * 0.78f, 1.0f);
+                    push_detail(o_detail[DK_SHORE], Vector3(1, 0, 0), UPV, Vector3(0, 0, 1),
+                            Vector3((float)lx * STUD_M, base_y(tp), (float)lz * STUD_M), c);
+                }
             }
         }
         // The caves under overhangs: the voxel rule (as a deep section's),

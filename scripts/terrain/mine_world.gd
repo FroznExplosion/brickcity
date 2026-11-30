@@ -5160,6 +5160,19 @@ func _gpu_instances() -> Array:
 	return _streamer.find_children("*", "MultiMeshInstance3D", true, false)
 
 
+## The ground's detail layer (Docs/TerrainRegions.md 14.2): every tile's and
+## cave section's slope, corner, tile, spike ... layers.
+func _gpu_details() -> Array:
+	var out: Array = []
+	for root in [_streamer, _deep]:
+		if root == null:
+			continue
+		for n in (root as Node).find_children("*", "MultiMeshInstance3D", true, false):
+			if TerrainTile.DETAIL_KINDS.has(n.name):
+				out.append(n)
+	return out
+
+
 ## The trees' instance nodes, near (real brick trees) or far (cards), from
 ## every ImpostorLod under the trees.
 func _gpu_tree_tier(tier: String) -> Array:
@@ -5274,6 +5287,7 @@ func _gpu_toggles() -> Array:
 	t.append(["near trees hidden", func(): _gpu_hide(_gpu_tree_tier("near")), _gpu_back])
 	t.append(["near tiles hidden", func(): _gpu_hide([_streamer]), _gpu_back])
 	t.append(["studs/tufts/pebbles hidden", func(): _gpu_hide(_gpu_instances()), _gpu_back])
+	t.append(["detail layer hidden", func(): _gpu_hide(_gpu_details()), _gpu_back])
 	if bricks != null and _overlay_on:
 		# The brick overlay (Docs/BrickOverlay.md 5): its boxes and the sunken
 		# flat ground, against the flat ground alone.
