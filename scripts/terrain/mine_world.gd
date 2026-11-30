@@ -80,6 +80,8 @@ var on_foot := true
 var _time := 0.30           ## of a day: 0 midnight, 0.25 sunrise, 0.5 noon
 var _hud: Label = null
 var _hud_layer: CanvasLayer = null
+## The metrics panel (F4; scripts/render/metrics_panel.gd).
+var _metrics: MetricsPanel = null
 var _show_readout := true
 var _hud_in := 0.0
 var _frame_ms := 0.0
@@ -256,6 +258,9 @@ func _ready() -> void:
 	BrickTerrain.set_smooth_terrain(false)
 	BrickTerrain.set_plate_steps(false)
 	BrickTerrain.set_slope_pieces(false)
+	# Slope pieces in front of one-course steps, their own faded layer
+	# (Docs/TerrainRegions.md 14); -- --no-edge-slopes for an A/B.
+	BrickTerrain.set_edge_slopes(not "--no-edge-slopes" in OS.get_cmdline_user_args())
 	# The top course laid on the ground's bond, so it sits staggered on the
 	# courses under it like real LEGO (Docs/TerrainBond.md).
 	BrickTerrain.set_bond_top(true)
@@ -506,8 +511,7 @@ func generate(s: Dictionary) -> void:
 	# The ground's brick fill (Docs/TerrainRegions.md 11). Stage B: held, not
 	# drawn yet; region_fit_probe reads the same settings.
 	var fill: Dictionary = settings.get("bricks", Presets.DEFAULT_BRICKS)
-	if "--fit-top" in OS.get_cmdline_user_args():
-		fill = fill.merged(Presets.fit_top_flag(), true)
+	fill = fill.merged(Presets.fit_top_flag(), true)
 	# The fill's calibration kept with the world (Docs/TerrainRegions.md 13.2):
 	# ~1.5 s the first time a world is made, none after.
 	var kept := _load_brick_calibration(fill)
@@ -1987,6 +1991,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_F3:
 			_show_readout = not _show_readout
 			_update_hud()
+		KEY_F4:
+			_metrics.toggle()
 		KEY_T:
 			# An hour on: the crops get it too (the clock moves, not just the sky).
 			world_time += DAY_SECONDS / 24.0
@@ -2878,6 +2884,19 @@ func forget_edits() -> void:
 # ---------------------------------------------------------------------------
 # The readout (F3)
 
+## The metrics panel's counts (main thread, twice a second while it shows).
+func _metrics_counts() -> Dictionary:
+	return {"tiles": _streamer.tile_count() if _streamer != null else 0,
+			"deep": _deep._secs.size() if _deep != null else 0,
+			"trees": _trees.count if _trees != null else 0,
+			"water drawn": water.drawn if water != null else 0}
+
+
+## On the panel's worker every 2 s: the water store under its own lock.
+static func _metrics_slow_counts() -> Dictionary:
+	var f: Dictionary = BrickFluid.memory_stats()
+	return {"water sections": "%d (%.0f MB, %d wet)" % [int(f.sections), float(f.bytes) / 1048576.0, int(f.wet)]}
+
 func _build_hud() -> void:
 	_hud_layer = CanvasLayer.new()
 	_hud_layer.layer = 5
@@ -2890,6 +2909,10 @@ func _build_hud() -> void:
 	_hud.add_theme_constant_override("outline_size", 4)
 	_hud.add_theme_font_size_override("font_size", 14)
 	_hud_layer.add_child(_hud)
+	_metrics = MetricsPanel.new()
+	_metrics.counts = _metrics_counts
+	_metrics.slow_counts = _metrics_slow_counts
+	add_child(_metrics)
 	_farm_label = Label.new()
 	_farm_label.name = "FarmLook"
 	_farm_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -2940,7 +2963,7 @@ func _update_hud() -> void:
 		"blocks placed %d  broken %d   %s" % [builder.placed, builder.broken, _save_status],
 		"water %s" % water.report(),
 		collapse.readout(),
-		"%s   F fly/walk  1-9 hand  E items  M world generation  F3 readout  T +1 hour" % ("ON FOOT" if on_foot
+		"%s   F fly/walk  1-9 hand  E items  M world generation  F3 readout  F4 metrics  T +1 hour" % ("ON FOOT" if on_foot
 				else "FLYING %.0f m/s (wheel), moving %.0f m/s%s" % [walker.fly_speed, _speed,
 				"  DETAIL HELD" if fast_hold else ""]),
 	])
@@ -5063,6 +5086,24 @@ func _gpu_view(view_name: String) -> void:
 		print(_gpu_line(row[0], m, base))
 
 
+## A pass on the player's own video settings (render scale, anti-aliasing,
+## shadows, near detail ...) read from their settings.cfg, in memory only --
+## never saved. Not the window or the frame cap. Returns "key=value" of each.
+## (--gate=gpu -- --gpu-user-settings, --gate=mem -- --mem-user-settings.)
+func use_user_video_settings() -> PackedStringArray:
+	var used := PackedStringArray()
+	var menu_settings := get_node_or_null(^"/root/MenuSettings")
+	var cfg := ConfigFile.new()
+	if menu_settings == null or cfg.load(UserPaths.SETTINGS) != OK or not cfg.has_section("video"):
+		return used
+	for key in cfg.get_section_keys("video"):
+		if key in ["display_mode", "resolution", "monitor", "vsync", "max_fps"]:
+			continue
+		menu_settings.set_value(StringName(key), cfg.get_value("video", key), false)
+		used.append("%s=%s" % [key, str(cfg.get_value("video", key))])
+	return used
+
+
 func _run_gpu_gate() -> void:
 	await _frames(60)
 	# Distant Ground Detail for this pass: -- --far-detail=0..2 (a test window
@@ -5083,15 +5124,7 @@ func _run_gpu_gate() -> void:
 		# settings.cfg, in memory only -- never saved. Not the window or the
 		# frame cap: the pass runs flat out at --gpu-size.
 		if "--gpu-user-settings" in OS.get_cmdline_user_args():
-			var cfg := ConfigFile.new()
-			if cfg.load("user://settings.cfg") == OK and cfg.has_section("video"):
-				var used := PackedStringArray()
-				for key in cfg.get_section_keys("video"):
-					if key in ["display_mode", "resolution", "monitor", "vsync", "max_fps"]:
-						continue
-					menu_settings.set_value(StringName(key), cfg.get_value("video", key), false)
-					used.append("%s=%s" % [key, str(cfg.get_value("video", key))])
-				print("[gpu] the player's video settings: %s" % ", ".join(used))
+			print("[gpu] the player's video settings: %s" % ", ".join(use_user_video_settings()))
 		menu_settings.set_value(&"vsync", 0, false)      # in memory: never saved
 		menu_settings.set_value(&"max_fps", 0, false)
 	for arg in OS.get_cmdline_user_args():

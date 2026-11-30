@@ -674,12 +674,26 @@ func set_scatter(on: bool) -> void:
 	if on and _instances_done:
 		_add_scatter()
 	for c in get_children():
-		if c is MultiMeshInstance3D and (c.name == "Tufts" or c.name == "Pebbles"):
+		if c is MultiMeshInstance3D and (c.name == "Tufts" or c.name == "Pebbles" or SLOPE_KINDS.has(c.name)):
 			(c as Node3D).visible = on
 
 
+## The edge slopes' layers (Docs/TerrainRegions.md 14): node name -> [data
+## key, depth in studs]. Placed by the ground's steps (BrickTerrain
+## set_edge_slopes), drawn and faded like the scatter, out to SLOPE_RANGE;
+## past it the step is the plain step it always was.
+const SLOPE_KINDS := {"Slopes": ["slopes", 1], "SlopesLong": ["slopes_long", 2]}
+const SLOPE_RANGE := SCATTER_RANGE
+
+
 func _add_scatter() -> void:
-	if _data.is_empty() or has_node(^"Tufts"):
+	if _data.is_empty():
+		return
+	for kind in SLOPE_KINDS:
+		if not has_node(NodePath(kind)):
+			_add_instances(kind, PieceMeshes.slope(int(SLOPE_KINDS[kind][1])),
+					_data.get(SLOPE_KINDS[kind][0], PackedFloat32Array()), SLOPE_RANGE)
+	if has_node(^"Tufts"):
 		return
 	_add_instances("Tufts", PieceMeshes.tuft(), _data["tufts"], SCATTER_RANGE,
 			tuft_material())
@@ -924,6 +938,9 @@ func _add_instances(node_name: String, mesh: Mesh, buffer: PackedFloat32Array,
 	# One upload. C++ already emitted the engine's own buffer layout, so there
 	# is no per-instance loop on this side at all.
 	mm.set_buffer(buffer)
+	# The engine's interpolation copies (3x the buffer) let go: the ground
+	# never moves (MultiMeshCopies; Docs/TerrainRegions.md 2.3).
+	MultiMeshCopies.drop(mm)
 	if profile_instances:
 		_note_ms(node_name + " buffer", t0)
 		instance_ms[node_name + " count"] = maxf(float(instance_ms.get(node_name + " count", 0.0)), count)

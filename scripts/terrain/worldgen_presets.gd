@@ -58,9 +58,10 @@ const DEFAULT_BRICKS := {
 	## A connected group of ground this many cells or more, let go, floats
 	## instead of falling (0: never). Building materials still fall.
 	"float_cells": 500,
-	## The surface's top course from the fit too (Docs/TerrainRegions.md
-	## 12.3). Deferred until the rest performs: off, the old pattern's tops.
-	"fit_top": false,
+	## The surface's top course from the patterns too (Docs/TerrainRegions.md
+	## 13.3; off: the old pattern's tops). On since 2026-11-29: a new tile
+	## +1.7 ms (12.8 against 11.1), the same worst.
+	"fit_top": true,
 	"bands": [{
 		"below_m": 12.0,
 		"shapes": {
@@ -181,13 +182,17 @@ static func apply_fitted_flag() -> void:
 		TerrainFit.configure(complete_bricks(fit_top_flag()))
 		TerrainFit.set_enabled(true)
 		print("[fitted] the ground's bricks from the pattern library%s" % (
-				", the top course too" if fit_top_flag() else ""))
+				"" if bool(complete_bricks(fit_top_flag()).fit_top) else ", the old top course"))
 
 
-## `-- --fit-top`: the surface's top course from the patterns too (the
-## preset's "fit_top"; Docs/TerrainRegions.md 13.3), for a probe or a gate.
+## `-- --no-fit-top` / `-- --fit-top`: the surface's top course the old
+## pattern's / the patterns' (the preset's "fit_top", on by default;
+## Docs/TerrainRegions.md 13.3), for a probe or a gate.
 static func fit_top_flag() -> Dictionary:
-	return {"fit_top": true} if "--fit-top" in OS.get_cmdline_user_args() else {}
+	var args := OS.get_cmdline_user_args()
+	if "--no-fit-top" in args:
+		return {"fit_top": false}
+	return {"fit_top": true} if "--fit-top" in args else {}
 
 
 static func complete_bricks(b: Dictionary) -> Dictionary:
