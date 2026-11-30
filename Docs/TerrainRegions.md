@@ -365,6 +365,52 @@ print look. Suggested, not done (other areas):
 Freeing video after load gives back no private bytes (the swap: video -180,
 private +0): the driver keeps its heaps. Only never loading them saves RAM.
 
+### 2.4 The icon sheet and the PBR arrays (2026-11-30)
+
+**Done: the item icon sheet in DXT5.** 136 items x 32 spin frames x 56 px
+= 1792 x 7616 RGBA, 54.6 MB of video (and of RAM: the Z1 shares it).
+`tools/probes/icon_mem_probe.gd` (windowed) builds it as the game does and
+compares the compressed forms with it (user://dev/icons_compare.png):
+
+| form | MB | compress | mean / worst error (of 255, opaque pixels) |
+|---|---|---|---|
+| RGBA (was) | 54.6 | | |
+| DXT5 (S3TC) | 13.6 | 1.3 s | 2.6 / 122 |
+| BPTC | 13.6 | 7.4 s | 1.4 / 138 |
+
+At 3x zoom the three rows look the same. `ItemIcons.build` now compresses
+the read-back to DXT5 on a high-priority worker before the texture is made
+(a texture made big and freed after gives no RAM back), polling
+`is_task_completed`; slots draw their swatches until then, as before the
+render. Icons ready at load: 6.0 s (5.1-5.6 before; 9.2 at normal priority,
+the terrain's bake workers ahead of it). --gate=inventory PASS (its wait for
+the icons 120 -> 600 frames); its saved sheet is decompressed first.
+-41 MB of video.
+
+**Measured, not done: the PBR arrays at half size.** The 9 arrays are
+2048 px a slice (leaf 1024), 165 MB of .ctexarray, ~180 MB of video, loaded
+at boot as shader globals. The box-mapped sets repeat every 1-2 m and wood
+every 2 x 1 m: 1,000-2,000 texels a metre. At 1280 x 720 and 90 deg the
+2048 level is only sampled within ~0.2-0.5 m of a surface (anisotropic
+filtering stretches that along grazing views); further off the GPU reads the
+1024 level and below anyway. `--gate=pbrwood -- --pbr-half` swaps every
+array for a half-size BPTC copy made at start (tools/passes/pbr_half.gd,
+test only, ~30 s): **video textures 299.5 -> 169.4 MB (-130 MB)**, and the
+gate's pictures (`-- --pbr-close` adds two more) the same to the eye: wood
+and leaf wall at 3 m mean difference 1.1 of 255 (run-to-run noise is of
+that size: the sea and clouds move), the held gun at ~0.5 m 0.38. Not seen:
+a face pressed to a wall (the gate's close shots could not stand that near).
+Doing it means half-size sources (or a size limit at import) for the
+arrays: the materials' (build mode's) call. A middle way: wood stays 2048
+(the ground and trees everywhere), stone, metal and print bead halved: ~-78 MB.
+
+Seen on the way, not this area's (main, the ground's detail layer
+7a3c6e6d): "Cannot set a buffer on a Multimesh that is a different size"
+135 times a run from `TerrainTile._add_detail`: a pooled MultiMesh made
+without custom data (`_take_multimesh` sets it only for "StudsSky*" kinds)
+filled with the sky-lit stride (20 floats); those detail pieces are not
+drawn.
+
 ## 3. Stage B -- bricks fitted per region, regions offset every course
 
 ### 3.1 The rule

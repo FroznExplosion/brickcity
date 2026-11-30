@@ -151,6 +151,29 @@ var _swaps := {}
 ## (TerrainTile.apply) -- no new node a refresh. The swap's batch, holds and
 ## drawn generation are the same. Off: a new hidden tile swapped with the old.
 var in_place := false
+## LIGHT-ONLY REWRITES (Docs/HandoffEditCells.md 5c): a tile whose light
+## changed but none of its cells (the writer's `light_tiles`, refresh's
+## `light`) is not baked again: BrickTerrain.relight_tile lights its kept
+## regions again on a worker and the tile drawn takes the new light
+## (TerrainTile.apply_light: CUSTOM0 rewritten in place, studs, overlay).
+## Swapped with its batch like an edit's tiles. Whenever it cannot (no kept
+## regions, lava, a full refresh of the tile waiting or in flight, the
+## geometry not the one drawn), the tile is refreshed whole as before.
+var light_only := false
+## Tiles whose light changed, waiting for a relight job.
+var _light_dirty := {}
+## Relight jobs in flight: coord -> {"task": id, "box": {"d": result}}.
+var _light_jobs := {}
+## Light-only rewrites drawn, and those that fell back to a whole refresh.
+var light_rewrites := 0
+var light_fallbacks := 0
+## Relight jobs that had to bake the tile (a region's reads changed) and
+## found its geometry changed: drawn as a refresh, no second bake.
+var light_baked := 0
+## Main-thread ms of the light swaps (TerrainTile.apply_light).
+var light_apply_worst_ms := 0.0
+var light_apply_sum_ms := 0.0
+var light_fallback_why := {}
 ## A refresh in waiting whose collider is in: it swaps with its BATCH.
 const SWAP_READY := 2
 ## EDITS SWAP TOGETHER (Docs/MineWorld.md 20). Every resident tile one
@@ -236,6 +259,10 @@ func _exit_tree() -> void:
 		_slot_task[slot] = -1
 		_slots[slot] = {}
 		_free_slots.append(slot)
+	for c in _light_jobs:
+		WorkerThreadPool.wait_for_task_completion(int(_light_jobs[c].task))
+	_light_jobs.clear()
+	_light_dirty.clear()
 	_tasks.clear()
 	_stale.clear()
 	for c in _swaps.keys():
@@ -259,6 +286,7 @@ func follow(camera_xz: Vector2) -> void:
 	_centre = Vector2i(cx, cz)
 	if not hold:
 		_collect(cx, cz)
+		_collect_light()
 	_drop(cx, cz)
 	_assemble()
 	if _shown_centre != _centre and pinned.has_area():
@@ -286,7 +314,8 @@ func follow(camera_xz: Vector2) -> void:
 func settle(camera_xz: Vector2, rounds := 4000) -> void:
 	for i in rounds:
 		follow(camera_xz)
-		if _tasks.is_empty() and _dirty.is_empty() and _swaps.is_empty() and _drops_pending == 0 				and _wanted_missing(camera_xz) == 0:
+		if _tasks.is_empty() and _dirty.is_empty() and _swaps.is_empty() and _drops_pending == 0 \
+				and _light_jobs.is_empty() and _light_dirty.is_empty() 				and _wanted_missing(camera_xz) == 0:
 			# One more pass with no budget, so a settled world is whole and
 			# not three frames from being whole.
 			var saved := budget_ms
@@ -312,24 +341,29 @@ func settle(camera_xz: Vector2, rounds := 4000) -> void:
 var tiles_version := 0
 
 
-func refresh(rect: Rect2i) -> void:
+## `light`: tiles (x, z pairs) whose light alone changed (the writer's
+## `light_tiles`); with `light_only` they are relit, not baked (5c), in the
+## same batch. Those inside `rect` are refreshed whole with it.
+func refresh(rect: Rect2i, light := PackedInt32Array()) -> void:
 	var batch := {"tiles": {}, "since": 0}
 	for c in _tiles:
 		if rect.has_point(c):
 			_dirty[c] = true
+			_light_dirty.erase(c)   # the bake has the light too
 			_gen[c] = int(_gen.get(c, 0)) + 1
 			if log_latency and not _stamps.has(c):
 				_stamps[c] = {"c": c, "dirty": Time.get_ticks_usec()}
-			batch.tiles[c] = true
-			# Merged with the batch it was in: they swap as one.
-			var old = _batch_of.get(c)
-			if old != null and old != batch:
-				for t in old.tiles:
-					batch.tiles[t] = true
-				# Its wait goes on from when it began: a new edit merged in every
-				# few frames restarted it, so under fire a batch never stopped waiting.
-				if int(old.since) > 0 and (int(batch.since) == 0 or int(old.since) < int(batch.since)):
-					batch.since = old.since
+			_join_batch(c, batch)
+	for i in range(0, light.size() - 1, 2):
+		var c := Vector2i(light[i], light[i + 1])
+		if rect.has_point(c) or not _tiles.has(c):
+			continue
+		if not light_only:
+			_dirty[c] = true
+			_gen[c] = int(_gen.get(c, 0)) + 1
+		else:
+			_light_dirty[c] = true
+		_join_batch(c, batch)
 	for t in batch.tiles:
 		_batch_of[t] = batch
 	for c in _tasks:
@@ -337,6 +371,100 @@ func refresh(rect: Rect2i) -> void:
 		# bake of a tile not yet built is stale and baked again.
 		if rect.has_point(c) and not _tiles.has(c):
 			_stale[c] = true
+
+
+## `c` into `batch`, with the batch it was in: they swap as one.
+func _join_batch(c: Vector2i, batch: Dictionary) -> void:
+	batch.tiles[c] = true
+	var old = _batch_of.get(c)
+	if old != null and old != batch:
+		for t in old.tiles:
+			batch.tiles[t] = true
+		# Its wait goes on from when it began: a new edit merged in every
+		# few frames restarted it, so under fire a batch never stopped waiting.
+		if int(old.since) > 0 and (int(batch.since) == 0 or int(old.since) < int(batch.since)):
+			batch.since = old.since
+
+
+## A light-only rewrite that cannot be done: the tile refreshed whole, in
+## the batch it was in.
+func _light_to_full(c: Vector2i, why: String) -> void:
+	light_fallbacks += 1
+	light_fallback_why[why] = int(light_fallback_why.get(why, 0)) + 1
+	_light_dirty.erase(c)
+	if not _tiles.has(c):
+		return
+	_dirty[c] = true
+	_gen[c] = int(_gen.get(c, 0)) + 1
+
+
+## Relight jobs for the tiles waiting (5c): one at a time a tile; a whole
+## refresh waiting or in flight there takes the light with it instead.
+func _collect_light() -> void:
+	if _light_dirty.is_empty():
+		return
+	for c in _light_dirty.keys():
+		if _light_jobs.has(c):
+			continue   # the next one starts when this lands
+		var tile: TerrainTile = _tiles.get(c)
+		if tile == null:
+			_light_dirty.erase(c)
+			continue
+		if _dirty.has(c) or _tasks.has(c) or _stale.has(c) \
+				or (_swaps.has(c) and not (_swaps[c] as Dictionary).has("light")):
+			# A bake waiting or in flight may predate the light: bake again.
+			_light_to_full(c, "busy")
+			continue
+		var layout := tile.light_layout()
+		if layout.is_empty():
+			_light_to_full(c, "no surface")
+			continue
+		_light_dirty.erase(c)
+		var box := {}
+		var tx: int = c.x
+		var tz: int = c.y
+		var task := WorkerThreadPool.add_task(
+			func() -> void: box["d"] = BrickTerrain.relight_tile(tx, tz, layout),
+			true, "terrain relight")
+		_light_jobs[c] = {"task": task, "box": box}
+
+
+## Finished relight jobs into swaps in waiting (kind "light", step ready).
+func _land_light() -> void:
+	for c in _light_jobs.keys():
+		var job: Dictionary = _light_jobs[c]
+		if not WorkerThreadPool.is_task_completed(int(job.task)):
+			continue
+		WorkerThreadPool.wait_for_task_completion(int(job.task))
+		_light_jobs.erase(c)
+		var d: Dictionary = (job.box as Dictionary).get("d", {})
+		var tile: TerrainTile = _tiles.get(c)
+		if tile == null:
+			continue
+		if d.has("fallback"):
+			_light_to_full(c, str(d.fallback))
+			continue
+		if _dirty.has(c) or _tasks.has(c) or _stale.has(c) \
+				or (_swaps.has(c) and not (_swaps[c] as Dictionary).has("light")):
+			_light_to_full(c, "busy")
+			continue
+		var why := tile.light_fits(d)
+		if not why.is_empty() and d.has("full"):
+			# What a region reads changed and relight_tile baked the tile: its
+			# bake is drawn as an edit's refresh (in place, its own generation).
+			light_baked += 1
+			_gen[c] = int(_gen.get(c, 0)) + 1
+			var g := int(_gen[c])
+			_landed_gen[c] = g
+			tile.prepare(d.full)
+			_swaps[c] = {"tile": tile, "step": 1, "gen": g, "inplace": true}
+			continue
+		if not why.is_empty():
+			_light_to_full(c, why)
+			continue
+		# A newer one than a light swap still waiting: it replaces it.
+		_swaps[c] = {"tile": tile, "step": SWAP_READY, "gen": int(drawn_gen.get(c, 0)),
+				"inplace": true, "light": d}
 
 
 ## No tile over `rect` is waiting to be rebuilt (refresh): each one drawn is
@@ -451,7 +579,7 @@ func _tile_ready(c: Vector2i, who = null) -> bool:
 		return _swaps.has(c) and int(_swaps[c].step) == SWAP_READY and int(_swaps[c].get("gen", -1)) >= need
 	if _swaps.has(c):
 		return int(_swaps[c].step) == SWAP_READY
-	return not _dirty.has(c) and not _stale.has(c)
+	return not _dirty.has(c) and not _stale.has(c) and not _light_dirty.has(c) and not _light_jobs.has(c)
 
 
 ## The resident tiles over `rect`, with every tile of their batches.
@@ -511,6 +639,18 @@ func _swap_now(c: Vector2i) -> void:
 	_swaps.erase(c)
 	if old == null or not is_instance_valid(tile):
 		return
+	if job.has("light"):
+		# Its light only (5c): the geometry drawn is the same.
+		var ta := Time.get_ticks_usec()
+		var why := old.apply_light(job.light)
+		var ams := float(Time.get_ticks_usec() - ta) / 1000.0
+		light_apply_worst_ms = maxf(light_apply_worst_ms, ams)
+		light_apply_sum_ms += ams
+		if not why.is_empty():
+			_light_to_full(c, why)
+		else:
+			light_rewrites += 1
+		return
 	if bool(job.get("inplace", false)):
 		# One frame: its meshes, studs and scatter, collider (TerrainTile.apply).
 		old.apply()
@@ -565,6 +705,7 @@ func invalidate(rect: Rect2i) -> void:
 		tiles_version += 1
 		_drop_swap(c)
 		_dirty.erase(c)
+		_light_dirty.erase(c)
 		_batch_of.erase(c)
 		_holds.erase(c)
 		tile.recycle()
@@ -807,6 +948,7 @@ func _assemble() -> void:
 	# held back by new ground landing at the edge of the square (it waited up
 	# to 48 ms for it, Docs/MineWorld.md 21). New ground lands after.
 	var in_budget := _land_slots(order, t0)
+	_land_light()
 	_swap_step(Time.get_ticks_usec())
 	if in_budget and _land_slots(later, t0) and not hold:
 		_finish(t0)
@@ -1058,6 +1200,7 @@ func _drop(cx: int, cz: int) -> void:
 		tiles_version += 1
 		_drop_swap(c)
 		_dirty.erase(c)
+		_light_dirty.erase(c)
 		_batch_of.erase(c)
 		_holds.erase(c)
 		tile.recycle()
