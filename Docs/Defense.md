@@ -38,7 +38,7 @@ long on purpose: a broken wall must leave time to build again.
 
 | Piece | Made of |
 |---|---|
-| Player | `FpsRig.make_player` + `PlayerKit` -- the planet's and mine world's rig: pawn, gun, arsenal, HUD |
+| Player | `FpsRig.make_player` + `PlayerKit` -- the planet's and mine world's rig: pawn, gun, arsenal, HUD -- and a plasma beam held on F (section 7) |
 | Enemy | a ghost possessing a brick, or a free spirit (section 7, `DefenseGhosts`) |
 | Brick Wall | kinetic, bricks. `TDBlocker`, 8x2 studs, 4 bricks high, must stand on a lane, turned on placing. Holds possessed bricks; spirits walk through |
 | Stud Blaster | kinetic, bricks. `TDTurret`, fast and light, 11 m. Breaks bricks, never shoots a spirit |
@@ -69,9 +69,9 @@ first specials; all three gates; the haunting. 30 s to build before the first,
 
 **Keys**: B build -- kinetic; again: plasma; again: off · mouse wheel the next
 tower in the section · LMB place (a wall or ward: again to set its facing) ·
-RMB scrap · U upgrade the tower looked at · Enter send the wave · R restart
-after a loss or a win. While building, the gun does not fire (and the wheel
-does not swap guns).
+RMB scrap · U upgrade the tower looked at · F (held) the plasma beam · Enter
+send the wave · R restart after a loss or a win. While building or beaming, the
+gun does not fire (and while building the wheel does not swap guns).
 
 ## 3. The gate (`-- --gate`)
 
@@ -86,16 +86,17 @@ standing. The bricks (section 6): the six builds are the shipped files, laid and
 solid; half a fresh wall's health takes bricks out and it stands; a blaster with
 its top course gone is destroyed; one beaten down falls in pieces and leaves the
 field. Last, the player's own gun breaks a ghost's brick and cannot hurt the
-spirit. 39 checks. Headless works.
+spirit; the player's plasma beam burns that spirit, and wears a special down
+without killing it. 42 checks. Headless works.
 
 ## 4. Next
 
 In rough order; nothing here is started.
 
 1. **Towers are brick builds that break** -- built, section 6.
-2. **The player's plasma**: the player's gun only breaks bricks, so a spirit
-   is the towers' job. BoomerBorder's player carries a `VacuumBeam` (and a
-   thrown `AnchorTrap`); the same beam the trapper runs, on a key.
+2. **The player's plasma** -- the beam is built (section 7). Left: a thrown
+   `AnchorTrap` (BoomerBorder's, on G there; G is a grenade here), and whether
+   the beam should cost plasma or overheat.
 3. **The wave editor in the scene** (`WaveConfigMenu`, `LaneAuthor`): author
    lanes and rounds in game, saved as `user://library/defense/<slug>/level.json`;
    ship levels as `content/base/defense/<slug>/level.json`.
@@ -212,6 +213,15 @@ and box. Build mode has two sections (`DefenseScene.SECTIONS`); B steps
 through them, the wheel through a section's towers (`_input`, before the
 arsenal's wheel swap).
 
+**The player's plasma beam.** BoomerBorder's `VacuumBeam` -- the same beam a
+trapper runs -- on the player's camera, held on F (`DefenseScene.BEAM_KEY`,
+read by the scene: F is the mech order elsewhere and there is no mech here; a
+new input action would mean `project.godot`). It burns a spirit, and the ghost
+inside a brick through it; it hauls an exposed spirit in front of the player
+(the lane lets go of it while held); a special it wears down to its floor and
+never kills, so the player drags that one into a trapper's box. The gun holds
+fire while it is on. It costs nothing yet.
+
 **Changed on the way in** (scripts/ghosts):
 
 | What | Why |
@@ -230,16 +240,20 @@ read a field the beam no longer has, `_aim_point`: now the grip's point).
 
 ### State (2026-11-29)
 
-Built: ghosts in bricks (2x2, 1x2, 2x4, a tall 4x4 for the heavies, a round
+Built: the player's plasma beam on F; ghosts in bricks (2x2, 1x2, 2x4, a tall 4x4 for the heavies, a round
 brick only exploders wear), free spirits, specials; the ward and the trapper as
 brick builds (`content/base/builds/defense/ward.json`, `trapper.json`); two
 purses; build sections on B and the wheel; the zombies (`DefenseEnemy`) are
-gone. Gate 39/39 headless, td_probe all five sets.
+gone. Gate 42/42 headless and windowed, td_probe all five sets.
 
 Open:
 
-1. **Not yet seen in a window** (2026-11-29: the machine was held back by heat).
-2. **The player has no plasma**: their gun breaks bricks only (section 4, 2).
+1. Seen in a window (`-- --gate --shot`, 2026-11-29): the ward's plasma screen
+   between its posts, the trapper and its box's vortex, possessed 2x4 bricks
+   coming down the lane. The player's beam is not in a picture yet.
+2. **The player's beam is free and strong**: a common burns in a tenth of a
+   second (200 a second, x1.6 on ectoplasm). If it makes the trappers pointless,
+   it could spend plasma or overheat.
 3. **Throwers, exploders and specials** are in the rounds but only round 1 is
    in the gate; play a night and tune (ghost speed 1.6-2.4 m/s, damage about a
    zombie's 15 a second, the trapper's 130 a second).
