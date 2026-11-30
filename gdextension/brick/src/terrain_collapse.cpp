@@ -141,15 +141,15 @@ struct TopCache {
 };
 
 /// Stage D's tall bodies (a fitted tall brick ONE solver body, all its
-/// courses). OFF: BrickWorld::solve_stress takes a block's supporters to be
-/// its neighbours nearer the ground in the grounding walk, counted in HOPS;
-/// a tall body is one hop for 2-3 courses, so ground beside it is walked
-/// through it, hangs from it (tension) and fails at weak studs while it rests
-/// on ground below (terrain_collapse_probe's shelf: 210 courses of the pit's
-/// walls fell; Docs/TerrainRegions.md 12.4). Needs the walk by height, a
-/// solver (destruction) change. Off, a tall brick is a body a course; its
-/// courses overlap fully, the strongest joint, and the shelf never split one.
-constexpr bool TALL_BODIES = false;
+/// courses). ON since 2026-11-29. It was off while BrickWorld's grounding
+/// walk counted HOPS: a tall body was one hop for 2-3 courses, so ground
+/// beside it was walked through it, hung from it (tension) and failed at weak
+/// studs while it rested on ground below (terrain_collapse_probe's shelf: 210
+/// courses of the pit's walls fell). The walk now counts height (courses
+/// here; BrickWorld::solve_grounded), so ground on a straight chain down to
+/// the foundation never hangs. Off, a tall brick is a body a course, as
+/// before (Docs/TerrainRegions.md 12.4).
+constexpr bool TALL_BODIES = true;
 
 struct VBrick {
     int x, y, z;     ///< region-local cell, y in bricks (its bottom course)

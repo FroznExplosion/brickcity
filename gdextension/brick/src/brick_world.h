@@ -1556,18 +1556,24 @@ private:
     // calling thread's, so everything that solves on the main thread and then
     // reads the result back (get_block_capacity) sees what it always saw.
     //
-    // depth: the support DAG from the last grounding solve, how many joints
-    // each block is from the ground, with queue its BFS visit order. Load
-    // flows from a block to every neighbour of strictly lower depth, shared by
-    // contact area -- NOT down a spanning tree, which would funnel a whole
-    // building through one edge, and not straight down either, which leaves an
-    // undercut wall transmitting nothing. mark and grounded are reused across
-    // solves so a collapse does not allocate per hit.
+    // depth: the support DAG from the last grounding solve, how far each
+    // block is from the ground along its load path, counted in cells of
+    // height (plates in a city, courses in the mine world's ground) -- not in
+    // joints (solve_grounded says why) -- with queue the order the walk
+    // settled them in, nondecreasing depth. Load flows from a block to every
+    // neighbour of strictly lower depth, shared by contact area -- NOT down a
+    // spanning tree, which would funnel a whole building through one edge,
+    // and not straight down either, which leaves an undercut wall
+    // transmitting nothing. buckets is the walk's queue, a list per depth,
+    // empty between walks. mark and grounded are reused across solves so a
+    // collapse does not allocate per hit.
     struct SolveScratch {
         std::vector<int32_t> depth;
         std::vector<uint8_t> mark;
         std::vector<int32_t> queue;
         std::vector<uint8_t> grounded;
+        std::vector<std::vector<int32_t>> buckets;
+        std::vector<int32_t> height;   // each block's height along up, this walk
     };
     static constexpr int SOLVE_SLOTS = 8;
     SolveScratch scratch_slots[SOLVE_SLOTS];

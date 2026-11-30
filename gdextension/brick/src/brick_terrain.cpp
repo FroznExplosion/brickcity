@@ -1231,6 +1231,23 @@ bool g_slope_pieces = false;
 // like the tufts and pebbles. Off: the plain step (the mine world turns it on).
 bool g_edge_slopes = false;
 
+/// THE GROUND'S DETAIL LAYER (Docs/TerrainRegions.md 14): pieces placed by
+/// the ground's shape, drawn as instanced layers that fade with distance.
+/// Each kind is one MultiMesh layer (TerrainTile.DETAIL_KINDS, same keys).
+enum DetailKind {
+    DK_SLOPE1,       ///< a slope 1 stud deep in front of a one-course step
+    DK_SLOPE2,       ///< 2 studs deep
+    DK_CURVED2,      ///< a curved slope, 2 studs deep
+    DK_CORNER_IN,    ///< an inside corner (two steps meet round it)
+    DK_CORNER_OUT,   ///< an outside corner (a step's end turning)
+    DK_TILE,         ///< a smooth tile laid on a brick top (1 plate)
+    DK_SPIKE,        ///< a stalactite or stalagmite (caves)
+    DK_COUNT
+};
+const char *const DETAIL_KEYS[DK_COUNT] = { "slopes", "slopes_long", "slopes_curved",
+    "slope_corners_in", "slope_corners_out", "detail_tiles", "spikes" };
+using DetailBufs = std::array<PackedFloat32Array, DK_COUNT>;
+
 // The top course on the bond, not the packer's ladder (Docs/TerrainBond.md).
 bool g_bond_top = false;
 
@@ -3599,6 +3616,37 @@ int BrickTerrain::generated_plate(int x, int z) {
 }
 
 int BrickTerrain::solid_at(int x, int yp, int z) { return g_field.solid_at(x, yp, z); }
+
+PackedInt32Array BrickTerrain::material_courses(Vector3i lo, Vector3i hi, int material, int plates) {
+    // WiringLinks.scan's walk in one call (Docs/HandoffEditCells.md step 6:
+    // a solid_at Callable a course-stud was a grenade's 0.1-0.3 ms). The same
+    // cells in the same order: x, then z, then y by `plates` from lo.y.
+    PackedInt32Array out;
+    if (plates < 1 || hi.x < lo.x || hi.z < lo.z || hi.y < lo.y) {
+        return out;
+    }
+    std::vector<int32_t> v;
+    for (int x = lo.x; x <= hi.x; ++x) {
+        for (int z = lo.z; z <= hi.z; ++z) {
+            for (int y = lo.y; y <= hi.y; y += plates) {
+                bool all = true;
+                for (int p = 0; p < plates && all; ++p) {
+                    all = g_field.solid_at(x, y + p, z) == material;
+                }
+                if (all) {
+                    v.push_back(x);
+                    v.push_back(y);
+                    v.push_back(z);
+                }
+            }
+        }
+    }
+    out.resize((int64_t)v.size());
+    if (!v.empty()) {
+        std::memcpy(out.ptrw(), v.data(), v.size() * sizeof(int32_t));
+    }
+    return out;
+}
 
 int BrickTerrain::get_edit_count() { return (int)edit_count(); }
 
@@ -6167,6 +6215,238 @@ void push_stud(PackedFloat32Array &buf, float px, float py, float pz, const Colo
     push_instance(buf, px, py, pz, 0.0f, k);
     if (stud_stride() == 20) {
         buf.push_back(1.0f); buf.push_back(0.0f); buf.push_back(0.0f); buf.push_back(0.0f);
+    }
+}
+
+/// A detail piece (DetailKind): its basis X Y Z (columns), origin, colour,
+/// and with the sky light on the stud's four floats of light (filled by
+/// light_details once the tile is lit).
+void push_detail(PackedFloat32Array &b, const Vector3 &X, const Vector3 &Y, const Vector3 &Z,
+        const Vector3 &o, const Color &c) {
+    b.push_back(X.x); b.push_back(Y.x); b.push_back(Z.x); b.push_back(o.x);
+    b.push_back(X.y); b.push_back(Y.y); b.push_back(Z.y); b.push_back(o.y);
+    b.push_back(X.z); b.push_back(Y.z); b.push_back(Z.z); b.push_back(o.z);
+    b.push_back(c.r); b.push_back(c.g); b.push_back(c.b); b.push_back(1.0f);
+    if (stud_stride() == 20) {
+        b.push_back(1.0f); b.push_back(0.0f); b.push_back(0.0f); b.push_back(0.0f);
+    }
+}
+
+/// Where a detail piece reads its light: the middle of what it fills, by
+/// kind (corners and tiles have their origin at a corner of their cell).
+static Vector3 detail_probe(int kind, const float *b) {
+    const Vector3 X(b[0], b[4], b[8]), Y(b[1], b[5], b[9]), Z(b[2], b[6], b[10]);
+    const Vector3 o(b[3], b[7], b[11]);
+    const Vector3 xn = X.normalized(), yn = Y.normalized(), zn = Z.normalized();
+    switch (kind) {
+        case DK_CORNER_IN:
+        case DK_CORNER_OUT:
+            return o + (xn + zn) * (0.5f * STUD_M) + yn * (0.5f * BRICK_M);
+        case DK_TILE:
+            return o + yn * (0.5f * PLATE_M) + Vector3(0.0f, 0.02f, 0.0f);
+        case DK_SPIKE:
+            return o + yn * (0.5f * BRICK_M);
+        default:
+            return o + zn * (0.5f * STUD_M) + yn * (0.5f * BRICK_M);
+    }
+}
+
+/// THE DETAIL LAYER'S LIGHT: each piece takes the light of the lit mesh
+/// vertex nearest the middle of what it fills, facing it -- the face of the
+/// floor, step or roof it stands against -- so a slope in a cave is as dark
+/// as the cave. Runs on the joined, lit mesh (kept regions' light included).
+static void light_details(const MeshBuf &m, DetailBufs &d) {
+    constexpr int SS = 20;
+    if (stud_stride() != SS || m.verts.is_empty() || m.custom0.size() < m.verts.size() * 4) {
+        return;
+    }
+    auto key = [](const Vector3 &p) -> int64_t {
+        const int64_t x = (int64_t)std::floor(p.x / STUD_M), y = (int64_t)std::floor(p.y / BRICK_M);
+        const int64_t z = (int64_t)std::floor(p.z / STUD_M);
+        return ((x & 0xFFFFF) << 40) | ((y & 0xFFFFF) << 20) | (z & 0xFFFFF);
+    };
+    std::vector<Vector3> probes;
+    std::unordered_map<int64_t, std::vector<int>> near;   // cell -> vertices
+    for (int k = 0; k < DK_COUNT; ++k) {
+        for (int64_t i = 0; i + SS <= d[k].size(); i += SS) {
+            const Vector3 p = detail_probe(k, d[k].ptr() + i);
+            probes.push_back(p);
+            for (int dz = -1; dz <= 1; ++dz)
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx)
+                        near.emplace(key(p + Vector3(dx * STUD_M, dy * BRICK_M, dz * STUD_M)),
+                                std::vector<int>());
+        }
+    }
+    if (probes.empty()) {
+        return;
+    }
+    const Vector3 *v = m.verts.ptr();
+    const int nv = m.verts.size();
+    for (int i = 0; i < nv; ++i) {
+        auto it = near.find(key(v[i]));
+        if (it != near.end()) {
+            it->second.push_back(i);
+        }
+    }
+    const Vector3 *nr = m.normals.ptr();
+    const uint8_t *cu = m.custom0.ptr();
+    size_t pi = 0;
+    for (int k = 0; k < DK_COUNT; ++k) {
+        float *b = d[k].ptrw();
+        for (int64_t i = 0; i + SS <= d[k].size(); i += SS, ++pi) {
+            const Vector3 p = probes[pi];
+            float best = 1e30f;
+            int bi = -1;
+            for (int dz = -1; dz <= 1; ++dz)
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        auto it = near.find(key(p + Vector3(dx * STUD_M, dy * BRICK_M, dz * STUD_M)));
+                        if (it == near.end()) {
+                            continue;
+                        }
+                        for (int vi : it->second) {
+                            const Vector3 to = p - v[vi];
+                            if (nr[vi].dot(to) <= 0.0f) {
+                                continue;   // a face looking away from it
+                            }
+                            const float dd = to.length_squared();
+                            if (dd < best) {
+                                best = dd;
+                                bi = vi;
+                            }
+                        }
+                    }
+            if (bi >= 0) {
+                b[i + 16] = (float)cu[(size_t)bi * 4 + 3] / 255.0f;
+                b[i + 17] = std::min(1.0f, (float)cu[(size_t)bi * 4 + 1] / 60.0f);
+            }
+        }
+    }
+}
+
+/// A course with no edit in any of its plates (the detail layer goes on the
+/// ground as generated only: digging and building never grow pieces).
+static bool course_unedited(int x, int course, int z) {
+    if (edits_empty()) {
+        return true;
+    }
+    for (int p = 0; p < PLATES_PER_CELL; ++p) {
+        if (edit_at(pack_cell(x, course * PLATES_PER_CELL + p, z)) >= 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// One choice for a run of 4 studs along a step (TerrainRegions.md 14): 0
+/// none, 1 steep, 2 gentle, 3 curved. Steps are found from either side by
+/// the same (direction, line, run), so a step takes its pieces in stretches.
+static int step_choice(int r, int line, int along) {
+    const int run = floor_div(along, 4);
+    const int key = (r * 7919) ^ line;
+    if (hashf(run, key, 0x51A7) >= 0.6f) {
+        return 0;
+    }
+    const float h = hashf(run, key, 0x51A8);
+    return h < 0.45f ? 1 : (h < 0.75f ? 2 : 3);
+}
+
+/// THE CAVES' DETAIL (TerrainRegions.md 14.2), from the voxels: slopes in
+/// front of one-course steps of a cave floor, the same hung upside down
+/// under one-course steps of a roof, and spikes (stalactites from roofs,
+/// stalagmites from floors) -- columns [x0, x1) x [z0, z1), plates [lo, hi).
+/// `top_of(lx, lz)` (or null): a column's top plate, whose floor the surface
+/// rule has (so it is skipped here). Unedited courses only.
+static void place_voxel_details(const TileSample &s, int x0, int z0, int x1, int z1, int lo, int hi,
+        DetailBufs &d, const std::function<int(int, int)> &top_of) {
+    static const int DX[4] = { -1, 1, 0, 0 };
+    static const int DZ[4] = { 0, 0, -1, 1 };
+    const int gx0 = s.tx * TILE, gz0 = s.tz * TILE;
+    auto solid_c = [&](int lx, int c, int lz) {
+        return s.solid(lx, c * PLATES_PER_CELL + 1, lz);
+    };
+    auto colour = [&](int lx, int c, int lz) {
+        const int mat = s.voxel(lx, c * PLATES_PER_CELL + 1, lz);
+        Color k = filament_colour(material_filament(mat));
+        const float t = piece_tint(g_field.seed, gx0 + lx, gz0 + lz);
+        return Color(k.r * t, k.g * t, k.b * t, 1.0f);
+    };
+    auto unedited = [&](int lx, int c, int lz) { return course_unedited(gx0 + lx, c, gz0 + lz); };
+    const int c_lo = floor_div(lo, PLATES_PER_CELL) + 2, c_hi = floor_div(hi - 1, PLATES_PER_CELL) - 1;
+    for (int lz = z0; lz < z1; ++lz) {
+        for (int lx = x0; lx < x1; ++lx) {
+            const int top = top_of ? top_of(lx, lz) : INT_MAX;
+            for (int c = c_lo; c <= c_hi; ++c) {
+                const bool here = solid_c(lx, c, lz);
+                const bool below = solid_c(lx, c - 1, lz);
+                const bool above = solid_c(lx, c + 1, lz);
+                // A FLOOR (solid here, air over it), not the column's top.
+                if (here && !above && (c + 1) * PLATES_PER_CELL <= top - 1) {
+                    bool placed = false;
+                    for (int r = 0; r < 4 && !placed; ++r) {
+                        const int wx = lx + DX[r], wz = lz + DZ[r];
+                        if (!solid_c(wx, c + 1, wz) || solid_c(wx, c + 2, wz)
+                                || !unedited(lx, c + 1, lz) || !unedited(wx, c + 1, wz) || !unedited(lx, c, lz)) {
+                            continue;
+                        }
+                        const int line = DX[r] != 0 ? gx0 + wx : gz0 + wz;
+                        const int along = (DX[r] != 0 ? gz0 + lz : gx0 + lx) + 31 * c;
+                        if (step_choice(r, line, along) == 0) {
+                            continue;
+                        }
+                        const Vector3 Z((float)-DX[r], 0.0f, (float)-DZ[r]);
+                        const Vector3 Y(0.0f, 1.0f, 0.0f);
+                        const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r]) * STUD_M,
+                                (float)((c + 1) * PLATES_PER_CELL) * PLATE_M,
+                                ((float)lz + 0.5f + 0.5f * DZ[r]) * STUD_M);
+                        push_detail(d[DK_SLOPE1], Y.cross(Z), Y, Z, o, colour(wx, c + 1, wz));
+                        placed = true;
+                    }
+                    // A stalagmite where the cave is two courses tall over it.
+                    if (!placed && !solid_c(lx, c + 2, lz) && unedited(lx, c, lz) && unedited(lx, c + 1, lz)
+                            && hashf(gx0 + lx, gz0 + lz * 977 + c, 0x5A16) < 1.0f / 70.0f) {
+                        const float sc = 0.7f + 0.8f * hashf(gx0 + lx, gz0 + lz, c ^ 0x5A17);
+                        push_detail(d[DK_SPIKE], Vector3(sc, 0, 0), Vector3(0, sc, 0), Vector3(0, 0, sc),
+                                Vector3(((float)lx + 0.5f) * STUD_M, (float)((c + 1) * PLATES_PER_CELL) * PLATE_M,
+                                        ((float)lz + 0.5f) * STUD_M), colour(lx, c, lz));
+                    }
+                }
+                // A ROOF (solid here, air under it).
+                if (here && !below) {
+                    bool placed = false;
+                    for (int r = 0; r < 4 && !placed; ++r) {
+                        const int wx = lx + DX[r], wz = lz + DZ[r];
+                        if (!solid_c(wx, c - 1, wz) || solid_c(wx, c - 2, wz)
+                                || !unedited(lx, c - 1, lz) || !unedited(wx, c - 1, wz) || !unedited(lx, c, lz)) {
+                            continue;
+                        }
+                        const int line = DX[r] != 0 ? gx0 + wx : gz0 + wz;
+                        const int along = (DX[r] != 0 ? gz0 + lz : gx0 + lx) + 37 * c;
+                        if (step_choice(r + 4, line, along) == 0) {
+                            continue;
+                        }
+                        // Upside down: Y points down, X = Y x Z keeps it a
+                        // turn, not a mirror (the same mesh, its faces out).
+                        const Vector3 Z((float)-DX[r], 0.0f, (float)-DZ[r]);
+                        const Vector3 Y(0.0f, -1.0f, 0.0f);
+                        const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r]) * STUD_M,
+                                (float)(c * PLATES_PER_CELL) * PLATE_M,
+                                ((float)lz + 0.5f + 0.5f * DZ[r]) * STUD_M);
+                        push_detail(d[DK_SLOPE1], Y.cross(Z), Y, Z, o, colour(wx, c - 1, wz));
+                        placed = true;
+                    }
+                    // A stalactite where the cave is two courses tall under it.
+                    if (!placed && !solid_c(lx, c - 2, lz) && unedited(lx, c, lz) && unedited(lx, c - 1, lz)
+                            && hashf(gx0 + lx, gz0 + lz * 977 + c, 0x5A18) < 1.0f / 40.0f) {
+                        const float sc = 0.7f + 0.9f * hashf(gx0 + lx, gz0 + lz, c ^ 0x5A19);
+                        push_detail(d[DK_SPIKE], Vector3(-sc, 0, 0), Vector3(0, -sc, 0), Vector3(0, 0, sc),
+                                Vector3(((float)lx + 0.5f) * STUD_M, (float)(c * PLATES_PER_CELL) * PLATE_M,
+                                        ((float)lz + 0.5f) * STUD_M), colour(lx, c, lz));
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -9623,6 +9903,7 @@ Dictionary BrickTerrain::build_section(int tx, int sy, int tz) {
     int cave_boxes = 0;
     PackedFloat32Array studs;
     int stud_count = 0;
+    DetailBufs detail;
     ColBands cols;
     struct ColsReset { ~ColsReset() { t_cols = nullptr; } } cols_reset;
     if (sample_section(tx, sy, tz, s)) {
@@ -9637,7 +9918,11 @@ Dictionary BrickTerrain::build_section(int tx, int sy, int tz) {
             out["behind_baked"] = true;
         }
         cave_boxes = add_section_boxes(s, boxes, box_regions);
+        if (g_edge_slopes) {
+            place_voxel_details(s, 0, 0, TILE, TILE, s.lo_owned(), s.hi_owned(), detail, nullptr);
+        }
         sky_light_pass(m, s, false, out, &studs);
+        light_details(m, detail);
         t_behind = nullptr;
         out["glass_mesh"] = split_glass(m);
         out["behind_mesh"] = split_behind(m);
@@ -9666,8 +9951,9 @@ Dictionary BrickTerrain::build_section(int tx, int sy, int tz) {
     out["stud_stride"] = stud_stride();
     out["tufts"] = PackedFloat32Array();
     out["pebbles"] = PackedFloat32Array();
-    out["slopes"] = PackedFloat32Array();
-    out["slopes_long"] = PackedFloat32Array();
+    for (int k = 0; k < DK_COUNT; ++k) {
+        out[DETAIL_KEYS[k]] = detail[(size_t)k];
+    }
     out["bricks"] = PackedFloat32Array();
     out["brick_count"] = 0;
     out["boxes"] = boxes;
@@ -9695,7 +9981,7 @@ struct RegionOut {
     bool geo_ok = false;
     MeshBuf main, glass, behind;
     PackedFloat32Array studs, tufts, pebbles, bricks;
-    PackedFloat32Array slopes, slopes_long;   ///< edge slopes, 1 and 2 studs deep
+    DetailBufs detail;   ///< the detail layer's pieces, by DetailKind
     int stud_count = 0, scatter_count = 0, brick_count = 0, curve_cells = 0;
     std::vector<NoteRec> notes;
     /// Lit from the kept light (else: lit again next bake), at log number
@@ -10047,8 +10333,10 @@ static void region_cache_stats(Dictionary &d, bool reset) {
                 for (const MeshBuf *b : { &r->main, &r->glass, &r->behind }) {
                     bytes += (int64_t)b->verts.size() * (12 + 12 + 16 + 8 + 8 + 4) + (int64_t)b->indices.size() * 4;
                 }
-                bytes += ((int64_t)r->studs.size() + r->tufts.size() + r->pebbles.size() + r->bricks.size()
-                        + r->slopes.size() + r->slopes_long.size()) * 4;
+                bytes += ((int64_t)r->studs.size() + r->tufts.size() + r->pebbles.size() + r->bricks.size()) * 4;
+                for (const PackedFloat32Array &db : r->detail) {
+                    bytes += (int64_t)db.size() * 4;
+                }
                 bytes += (int64_t)r->notes.size() * (int64_t)sizeof(NoteRec);
             }
         }
@@ -10654,6 +10942,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         PackedFloat32Array &tufts = o.tufts;
         PackedFloat32Array &pebbles = o.pebbles;
         PackedFloat32Array &bricks = o.bricks;
+        DetailBufs &o_detail = o.detail;
         int &stud_count = o.stud_count;
         int &scatter_count = o.scatter_count;
         int &brick_count = o.brick_count;
@@ -11189,26 +11478,33 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         }
     }
 
-    // EDGE SLOPES (Docs/TerrainRegions.md 14). A flat brick-topped cell whose
-    // neighbour toward r is exactly one course higher gets a slope piece in
-    // front of that step: its back against the step, its top flush with the
-    // upper ground, falling away from it 1 stud (steep) or 2 (gentle). Placed
-    // by the step, not scattered: chosen a run of 4 studs along the step at a
-    // time (the same hash all along the run), so a step takes its slopes in
-    // whole stretches. A cell takes one slope; rocks and tufts keep off it.
-    // Its studs stay: a slope is taller than a stud everywhere over its cells
-    // (0.086 m at the least against 0.074), so they are hidden while it is
-    // drawn and there when it has faded. Visual only (no collision): far
-    // away the step is what it was.
-    std::vector<int32_t> slope_cells;
+    // THE DETAIL LAYER ON THE SURFACE (Docs/TerrainRegions.md 14). A brick-
+    // or tile-topped cell whose neighbour is exactly one course higher gets a
+    // slope in front of that step: back against it, top flush with the upper
+    // ground, falling away 1 stud (steep) or 2 (gentle, or curved). Where two
+    // steps meet round a cell, an inside corner; where a step's end turns
+    // (two slopes meeting at a corner of the upper ground), an outside
+    // corner. Chosen in runs of 4 studs along a step (step_choice). On the
+    // ground AS GENERATED only (top as generated, no placed brick): digging
+    // and building never grow pieces. A cell takes one piece; rocks and tufts
+    // keep off it. Its studs stay: every piece is higher than a stud over its
+    // cells (0.086 m at the least against 0.074), so they are hidden while
+    // it is drawn and there when it has faded. Then smooth tiles on flat
+    // studded tops, and the caves' pieces under overhangs. Visual only.
+    std::vector<int32_t> detail_cells;
     if (g_edge_slopes && !g_smooth_terrain) {
         const int DX[4] = { -1, 1, 0, 0 };
         const int DZ[4] = { 0, 0, -1, 1 };
+        const Vector3 UPV(0.0f, 1.0f, 0.0f);
+        auto in_r = [&](int lx, int lz) { return lx >= R.x0 && lz >= R.z0 && lx < R.x1 && lz < R.z1; };
+        auto as_made = [&](int lx, int lz) {
+            const int i = TileSample::idx(lx, lz);
+            int a, b, c, d;
+            return s.tp[i] == s.gtp[i]
+                    && !placed_at(gx0 + lx, floor_div(s.tp[i], PLATES_PER_CELL), gz0 + lz, a, b, c, d);
+        };
         auto lower_ok = [&](int lx, int lz, int tp) {
-            if (lx < R.x0 || lz < R.z0 || lx >= R.x1 || lz >= R.z1) {
-                return false;   // a region's things stay in it (5a)
-            }
-            if (blocked[(size_t)lx + TILE * lz]) {
+            if (!in_r(lx, lz) || blocked[(size_t)lx + TILE * lz]) {
                 return false;
             }
             const int i = TileSample::idx(lx, lz);
@@ -11221,64 +11517,151 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                     || (pieces[(size_t)ow].kind != PIECE_BRICK && pieces[(size_t)ow].kind != PIECE_TILE)) {
                 return false;
             }
-            int a, b, c, d;
-            return !placed_at(gx0 + lx, floor_div(tp, PLATES_PER_CELL), gz0 + lz, a, b, c, d);
+            return as_made(lx, lz);
         };
+        auto wall_ok = [&](int wx, int wz, int tp) {
+            const int j = TileSample::idx(wx, wz);
+            return s.tp[j] == tp + PLATES_PER_CELL && !s.smooth[j] && s.ramp[j] == 255
+                    && s.mat[j] != MAT_ROAD && as_made(wx, wz);
+        };
+        auto take = [&](int lx, int lz) {
+            blocked[(size_t)lx + TILE * lz] = 1;
+            detail_cells.push_back(lx + TILE * lz);
+        };
+        auto colour_of = [&](int lx, int lz) {
+            const int i = TileSample::idx(lx, lz);
+            Color c = piece_colour(s, lx, lz, s.mat[i], true);
+            c.a = 1.0f;
+            return c;
+        };
+        auto base_y = [&](int tp) { return (float)(tp + 1) * PLATE_M; };
+        auto choice = [&](int lx, int lz, int r) {
+            const int wx = lx + DX[r], wz = lz + DZ[r];
+            return step_choice(r, DX[r] != 0 ? gx0 + wx : gz0 + wz, DX[r] != 0 ? gz0 + lz : gx0 + lx);
+        };
+        // A corner piece's frame: X and Z away from its walls (sx, sz), the
+        // origin at the cell's corner where they meet; a corner is the same
+        // turned over its diagonal, so X and Z swap to keep it a turn.
+        auto corner = [&](DetailKind k, int lx, int lz, int sx, int sz, int tp, const Color &col) {
+            Vector3 X((float)sx, 0.0f, 0.0f), Z(0.0f, 0.0f, (float)sz);
+            if (sx * sz < 0) {
+                std::swap(X, Z);
+            }
+            const Vector3 o(((float)lx + (sx > 0 ? 0.0f : 1.0f)) * STUD_M, base_y(tp),
+                    ((float)lz + (sz > 0 ? 0.0f : 1.0f)) * STUD_M);
+            push_detail(o_detail[k], X, UPV, Z, o, col);
+        };
+        // What each cell took: -1 none, else kind * 4 + direction.
+        std::vector<int16_t> rec((size_t)TILE * TILE, -1);
         for (int lz = R.z0; lz < R.z1; ++lz) {
             for (int lx = R.x0; lx < R.x1; ++lx) {
-                const int i = TileSample::idx(lx, lz);
-                const int tp = s.tp[i];
+                const int tp = s.tp[TileSample::idx(lx, lz)];
+                if (!lower_ok(lx, lz, tp)) {
+                    continue;
+                }
+                bool w[4];
                 for (int r = 0; r < 4; ++r) {
-                    if (!lower_ok(lx, lz, tp)) {
-                        break;
-                    }
-                    const int wx = lx + DX[r], wz = lz + DZ[r];
-                    const int j = TileSample::idx(wx, wz);
-                    if (s.tp[j] != tp + PLATES_PER_CELL || s.smooth[j] || s.ramp[j] != 255
-                            || s.mat[j] == MAT_ROAD) {
+                    w[r] = wall_ok(lx + DX[r], lz + DZ[r], tp);
+                }
+                // Two steps round it: an inside corner, if either run has one.
+                int rx = w[0] ? 0 : (w[1] ? 1 : -1), rz = w[2] ? 2 : (w[3] ? 3 : -1);
+                if (rx >= 0 && rz >= 0 && (choice(lx, lz, rx) != 0 || choice(lx, lz, rz) != 0)) {
+                    corner(DK_CORNER_IN, lx, lz, -DX[rx], -DZ[rz], tp, colour_of(lx + DX[rx], lz));
+                    take(lx, lz);
+                    rec[(size_t)lx + TILE * lz] = (int16_t)(DK_CORNER_IN * 4);
+                    continue;
+                }
+                for (int r = 0; r < 4; ++r) {
+                    const int ch = w[r] ? choice(lx, lz, r) : 0;
+                    if (ch == 0) {
                         continue;
                     }
-                    int a, b, c, d;
-                    if (placed_at(gx0 + wx, floor_div(s.tp[j], PLATES_PER_CELL), gz0 + wz, a, b, c, d)) {
-                        continue;   // a player's wall keeps its own foot
-                    }
-                    // The run along the step this cell is in, and its choice.
-                    const int along = DX[r] != 0 ? gz0 + lz : gx0 + lx;
-                    const int line = DX[r] != 0 ? gx0 + wx : gz0 + wz;
-                    const int run = floor_div(along, 4);
-                    const int key = (r * 7919) ^ line;
-                    if (hashf(run, key, 0x51A7) >= 0.6f) {
-                        continue;
-                    }
-                    int depth = hashf(run, key, 0x51A8) < 0.5f ? 2 : 1;
+                    int depth = ch >= 2 ? 2 : 1;
                     if (depth == 2 && !lower_ok(lx - DX[r], lz - DZ[r], tp)) {
                         depth = 1;
                     }
-                    for (int k = 0; k < depth; ++k) {
-                        const int32_t c = (lx - DX[r] * k) + TILE * (lz - DZ[r] * k);
-                        blocked[(size_t)c] = 1;
-                        slope_cells.push_back(c);
+                    const DetailKind k = depth == 1 ? DK_SLOPE1 : (ch == 3 ? DK_CURVED2 : DK_SLOPE2);
+                    for (int q = 0; q < depth; ++q) {
+                        take(lx - DX[r] * q, lz - DZ[r] * q);
                     }
-                    // Local frame: +z away from the step (each depth its own
-                    // mesh, nothing scaled), +x along it, the origin at the
-                    // step's foot in the middle of the cell's edge.
-                    const float zx = (float)-DX[r], zz = (float)-DZ[r];
-                    const float ox = ((float)lx + 0.5f + 0.5f * (float)DX[r]) * STUD_M;
-                    const float oz = ((float)lz + 0.5f + 0.5f * (float)DZ[r]) * STUD_M;
-                    const float oy = (float)(tp + 1) * PLATE_M;
-                    Color col = piece_colour(s, wx, wz, s.mat[j], true);
-                    col.a = 1.0f;
-                    PackedFloat32Array &buf = depth == 2 ? o.slopes_long : o.slopes;
-                    // MultiMesh rows: the basis' rows, then the origin.
-                    // x = y cross z = (zz, 0, -zx).
-                    buf.push_back(zz);   buf.push_back(0.0f); buf.push_back(zx);  buf.push_back(ox);
-                    buf.push_back(0.0f); buf.push_back(1.0f); buf.push_back(0.0f); buf.push_back(oy);
-                    buf.push_back(-zx);  buf.push_back(0.0f); buf.push_back(zz);  buf.push_back(oz);
-                    buf.push_back(col.r); buf.push_back(col.g); buf.push_back(col.b); buf.push_back(col.a);
+                    rec[(size_t)lx + TILE * lz] = (int16_t)(k * 4 + r);
+                    const Vector3 Z((float)-DX[r], 0.0f, (float)-DZ[r]);
+                    const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r]) * STUD_M, base_y(tp),
+                            ((float)lz + 0.5f + 0.5f * DZ[r]) * STUD_M);
+                    push_detail(o_detail[k], UPV.cross(Z), UPV, Z, o, colour_of(lx + DX[r], lz + DZ[r]));
                     break;
                 }
             }
         }
+        // Outside corners: a cell level with two steep slopes that face the
+        // same corner of the upper ground, diagonal from it.
+        auto slope_to = [&](int lx, int lz, int r) {
+            return in_r(lx, lz) && rec[(size_t)lx + TILE * lz] == (int16_t)(DK_SLOPE1 * 4 + r);
+        };
+        for (int lz = R.z0; lz < R.z1; ++lz) {
+            for (int lx = R.x0; lx < R.x1; ++lx) {
+                const int tp = s.tp[TileSample::idx(lx, lz)];
+                if (!lower_ok(lx, lz, tp)) {
+                    continue;
+                }
+                bool done = false;
+                for (int sx = -1; sx <= 1 && !done; sx += 2) {
+                    for (int sz = -1; sz <= 1 && !done; sz += 2) {
+                        const int rz = sz < 0 ? 2 : 3, rx = sx < 0 ? 0 : 1;
+                        if (!wall_ok(lx + sx, lz + sz, tp) || !slope_to(lx + sx, lz, rz) || !slope_to(lx, lz + sz, rx)) {
+                            continue;
+                        }
+                        corner(DK_CORNER_OUT, lx, lz, -sx, -sz, tp, colour_of(lx + sx, lz + sz));
+                        take(lx, lz);
+                        done = true;
+                    }
+                }
+            }
+        }
+        // SMOOTH TILES on flat studded tops: one patch in 28 cells, 1x1 to
+        // 2x2, one plate tall, the brick's own colour.
+        for (int lz = R.z0; lz < R.z1; ++lz) {
+            for (int lx = R.x0; lx < R.x1; ++lx) {
+                const int gx = gx0 + lx, gz = gz0 + lz;
+                if (hashf(gx, gz, 0x711E) >= 1.0f / 28.0f) {
+                    continue;
+                }
+                const float hs = hashf(gx, gz, 0x711F);
+                int w = hs < 0.4f ? 1 : 2, dd = (hs < 0.25f || (hs >= 0.4f && hs < 0.6f)) ? 1 : 2;
+                const int tp = s.tp[TileSample::idx(lx, lz)];
+                auto fits = [&](int w2, int d2) {
+                    for (int dz = 0; dz < d2; ++dz)
+                        for (int dx = 0; dx < w2; ++dx) {
+                            const int cx = lx + dx, cz = lz + dz;
+                            if (!lower_ok(cx, cz, tp) || !s.plate[TileSample::idx(cx, cz)]) {
+                                return false;
+                            }
+                            const int32_t ow = owner[(size_t)cx + TILE * cz];
+                            if (pieces[(size_t)ow].studded == 0) {
+                                return false;
+                            }
+                        }
+                    return true;
+                };
+                if (!fits(w, dd)) {
+                    w = 1;
+                    dd = 1;
+                    if (!fits(1, 1)) {
+                        continue;
+                    }
+                }
+                for (int dz = 0; dz < dd; ++dz)
+                    for (int dx = 0; dx < w; ++dx) {
+                        take(lx + dx, lz + dz);
+                    }
+                push_detail(o_detail[DK_TILE], Vector3((float)w, 0, 0), UPV, Vector3(0, 0, (float)dd),
+                        Vector3((float)lx * STUD_M, base_y(tp), (float)lz * STUD_M), colour_of(lx, lz));
+            }
+        }
+        // The caves under overhangs: the voxel rule (as a deep section's),
+        // below each column's top.
+        place_voxel_details(s, R.x0, R.z0, R.x1, R.z1, s.lo_owned(), s.hi_owned(), o_detail,
+                [&](int lx, int lz) { return s.tp[TileSample::idx(lx, lz)]; });
     }
 
     // Does an n x n footprint at (lx, lz) sit on one flat, plate, unoccupied
@@ -11381,8 +11764,8 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         }
     }
 
-    // The slopes' cells keep their studs (above).
-    for (int32_t c : slope_cells) {
+    // The detail layer's cells keep their studs (above).
+    for (int32_t c : detail_cells) {
         blocked[(size_t)c] = 0;
     }
     for (int lz = R.z0; lz < R.z1; ++lz) {
@@ -11643,7 +12026,8 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
 
     // --- joined, in region order --------------------------------------------
     MeshBuf jm, jg, jb;
-    PackedFloat32Array studs, tufts, pebbles, bricks, slopes, slopes_long;
+    PackedFloat32Array studs, tufts, pebbles, bricks;
+    DetailBufs detail;
     int stud_count = 0, scatter_count = 0, brick_count = 0, curve_cells = 0;
     bool dark = segs.overlay_dark;
     for (const auto &r : use) {
@@ -11651,8 +12035,9 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         join_mesh(jg, r->glass);
         join_mesh(jb, r->behind);
         studs.append_array(r->studs);
-        slopes.append_array(r->slopes);
-        slopes_long.append_array(r->slopes_long);
+        for (int k = 0; k < DK_COUNT; ++k) {
+            detail[(size_t)k].append_array(r->detail[(size_t)k]);
+        }
         tufts.append_array(r->tufts);
         pebbles.append_array(r->pebbles);
         bricks.append_array(r->bricks);
@@ -11683,8 +12068,10 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     out["stud_stride"] = stud_stride();
     out["tufts"] = tufts;
     out["pebbles"] = pebbles;
-    out["slopes"] = slopes;
-    out["slopes_long"] = slopes_long;
+    light_details(jm, detail);
+    for (int k = 0; k < DK_COUNT; ++k) {
+        out[DETAIL_KEYS[k]] = detail[(size_t)k];
+    }
     out["bricks"] = bricks;
     out["brick_count"] = brick_count;
     out["boxes"] = boxes;
@@ -12665,6 +13052,8 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::height_at);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("solid_at", "x", "yp", "z"),
         &BrickTerrain::solid_at);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("material_courses", "lo", "hi", "material", "plates"),
+        &BrickTerrain::material_courses);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("surface_plate", "x", "z"),
         &BrickTerrain::surface_plate);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("carve", "world_point", "radius_m"),

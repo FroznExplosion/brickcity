@@ -6020,46 +6020,98 @@ PackedByteArray BrickWorld::solve_grounded(int chunk_id) {
     scratch_queue.clear();
     scratch_queue.reserve(n);
     scratch_depth.assign(n, -1);
+    std::vector<std::vector<int32_t>> &buckets = scratch.buckets;
+    if (buckets.empty()) {
+        buckets.resize(64);
+    }
 
     // Seed from every live block resting on the foundation level. A block that
     // has been crushed loose is never a seed and is never reached.
     const Vector3i up = -chunk_down[chunk_id];
     const std::vector<uint8_t> rests = absent_rests(chunk_id);
+    // Every block's height, packed: the walk reads it for each joint, and a
+    // Block is too big to read that often (the breadth-first walk read a mark
+    // byte for a neighbour already found; this one asks its height first).
+    std::vector<int32_t> &hgt = scratch.height;
+    hgt.resize(n);
     for (size_t i = 0; i < n; ++i) {
         const Block &b = c.blocks[i];
-        if (b.alive && !b.support_broken && (grounded_at(chunk_id, height_along(b.cell, up))
+        hgt[i] = height_along(b.cell, up);
+        if (b.alive && !b.support_broken && (grounded_at(chunk_id, hgt[i])
                 || hangs_at(chunk_id, b) || (!rests.empty() && rests[i] != 0))) {
             mark[i] = 1;
             scratch_depth[i] = 0;
-            scratch_queue.push_back((int32_t)i);
+            buckets[0].push_back((int32_t)i);
         }
     }
 
-    // Once per run rather than once per cell: the first call marks the block
-    // or rejects it for a reason the next call to it would give again, so the
-    // queue comes out in the same order.
+    // The walk by HEIGHT, not by hops. A block's depth is the least height
+    // climbed or hung along any path of joints to a seed: each joint costs the
+    // step between the two blocks' cells (at least 1), so a 3-plate brick is
+    // three plates and a fitted ground brick three courses tall is three
+    // courses, where a breadth-first walk counted every block as one. Counted
+    // in hops, ground beside a tall body was reached faster OVER it than from
+    // below, so it hung from it in tension and let go at weak studs while it
+    // rested on ground (Docs/TerrainRegions.md 12.4). Where every block is
+    // the same height every step costs the same, and this is the breadth-
+    // first walk exactly: the same depths (times the height), the same order.
+    //
+    // A bucket queue (one list per depth, first in first out): blocks are
+    // settled in nondecreasing depth, which is all solve_stress asks of the
+    // order, the same way every time. A block found again at a smaller depth
+    // before it is settled is listed again and its old entry skipped; mark is
+    // 1 for found, 2 for settled. Seeds, then each depth, in the order found.
+    //
+    // Once per run rather than once per cell: the first call settles, lowers
+    // or rejects the block for a reason the next call to it would give again,
+    // so the queue comes out in the same order.
     const brick::JointCache &jc = joints_of(chunk_id);
-    for (size_t head = 0; head < scratch_queue.size(); ++head) {
-        const int32_t bid = scratch_queue[head];
-        ++ss.blocks_visited;
-        const int32_t next_depth = scratch_depth[bid] + 1;
-        const bool from_held = c.blocks[bid].held;
-        for_each_joint(c, jc, bid, [&](int32_t nb, int) {
-            if (mark[nb] != 0 || c.blocks[nb].support_broken) {
-                return;
+    size_t used = 1;   // buckets [0, used) may hold entries
+    for (size_t d = 0; d < used; ++d) {
+        for (size_t k = 0; k < buckets[d].size(); ++k) {
+            const int32_t bid = buckets[d][k];
+            if (mark[bid] == 2 || scratch_depth[bid] != (int32_t)d) {
+                continue;   // settled already, at a smaller depth
             }
-            // A held brick hangs on its own studs: nothing is held up THROUGH
-            // it, except another of its own group (Block::held).
-            if (from_held && !c.blocks[nb].held) {
-                return;
-            }
-            if (!grounding_flows(c, archetypes, bid, nb, up)) {
-                return;
-            }
-            mark[nb] = 1;
-            scratch_depth[nb] = next_depth;
-            scratch_queue.push_back(nb);
-        });
+            mark[bid] = 2;
+            scratch_queue.push_back(bid);
+            ++ss.blocks_visited;
+            const bool from_held = c.blocks[bid].held;
+            const int32_t my_height = hgt[bid];
+            for_each_joint(c, jc, bid, [&](int32_t nb, int) {
+                // Settled, or found already at least as near as this path
+                // makes it: the usual case, decided on the packed arrays. The
+                // tests below only reject, so their order changes nothing.
+                if (mark[nb] == 2) {
+                    return;
+                }
+                const int32_t nd = (int32_t)d + std::max(1, std::abs(hgt[nb] - my_height));
+                const int32_t had = scratch_depth[nb];
+                if (had >= 0 && had <= nd) {
+                    return;
+                }
+                const Block &o = c.blocks[nb];
+                if (o.support_broken) {
+                    return;
+                }
+                // A held brick hangs on its own studs: nothing is held up
+                // THROUGH it, except another of its own group (Block::held).
+                if (from_held && !o.held) {
+                    return;
+                }
+                if (!grounding_flows(c, archetypes, bid, nb, up)) {
+                    return;
+                }
+                mark[nb] = 1;
+                scratch_depth[nb] = nd;
+                if ((size_t)nd >= buckets.size()) {
+                    buckets.resize(std::max((size_t)nd + 1, buckets.size() * 2));
+                }
+                used = std::max(used, (size_t)nd + 1);
+                buckets[nd].push_back(nb);
+            });
+        }
+        buckets[d].clear();
     }
 
     for (size_t i = 0; i < n; ++i) {
@@ -6068,6 +6120,7 @@ PackedByteArray BrickWorld::solve_grounded(int chunk_id) {
             continue;
         }
         if (mark[i]) {
+            mark[i] = 1;
             ++ss.grounded;
         } else {
             ++ss.ungrounded;
@@ -6518,7 +6571,8 @@ Dictionary BrickWorld::solve_stress(int chunk_id) {
             (int64_t)1, brick::to_mass_units(sx.tension_per_stud));
     PackedInt32Array separated;
 
-    // Walk the BFS order backwards. BFS visits in nondecreasing depth, so in
+    // Walk the grounding order backwards. The walk settles blocks in
+    // nondecreasing depth (height along the load path, solve_grounded), so in
     // reverse a block is reached only after everything deeper than it, and
     // since load moves strictly toward the ground one pass is exact.
     //

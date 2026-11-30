@@ -905,8 +905,17 @@ func _collect(cx: int, cz: int) -> void:
 		_slots[slot] = {}
 		_slot_gen[slot] = int(_gen.get(c, 0))
 		# The slot is this task's alone, so the worker writes without a lock.
+		# With log_latency the worker stamps when it really ran (the queue
+		# wait vs the bake itself, --gate=breaklag).
+		var stamp := log_latency
 		_slot_task[slot] = WorkerThreadPool.add_task(
-			func() -> void: _slots[slot] = TerrainTile.bake(c.x, c.y),
+			func() -> void:
+				var r0 := Time.get_ticks_usec() if stamp else 0
+				var d: Dictionary = TerrainTile.bake(c.x, c.y)
+				if stamp:
+					d["_run0"] = r0
+					d["_run1"] = Time.get_ticks_usec()
+				_slots[slot] = d,
 			true, "terrain tile")
 		_tasks[c] = slot
 		if log_latency and _stamps.has(c) and not _stamps[c].has("bake"):
@@ -983,6 +992,11 @@ func _land_slots(slots: Array[int], t0: int) -> bool:
 			_swaps[c] = {"tile": old, "step": 1, "gen": gen, "inplace": true}
 			if log_latency and _stamps.has(c):
 				_stamps[c]["land"] = Time.get_ticks_usec()
+				_stamps[c]["run0"] = int(data.get("_run0", 0))
+				_stamps[c]["run1"] = int(data.get("_run1", 0))
+				_stamps[c]["stage_ms"] = data.get("stage_ms", {})
+				_stamps[c]["rgn"] = Vector2i(int(data.get("regions_baked", 0)), int(data.get("regions_relit", 0)))
+				_stamps[c]["frame_land"] = Engine.get_process_frames()
 			var ims := float(Time.get_ticks_usec() - t1) / 1000.0
 			_worst_surface_ms = maxf(_worst_surface_ms, ims)
 			_worst_tile_ms = maxf(_worst_tile_ms, ims)

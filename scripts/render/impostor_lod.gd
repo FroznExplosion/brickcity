@@ -144,6 +144,7 @@ static func baked(host: Node, what: Variant, tile: int = 128) -> Dictionary:
 	_baking[key] = w
 	var got: Dictionary = await ImpostorBaker.bake(host, what, ImpostorBaker.GRID, tile)
 	_disk_save(disk_key, got)
+	_drop_images(got)
 	# The mesh is held with its bake, so its id is never another mesh's.
 	_bakes[key] = [what, got]
 	_baking.erase(key)
@@ -187,7 +188,16 @@ static func _disk_load(k: String) -> Dictionary:
 	var d: Dictionary = got
 	d["albedo"] = ImageTexture.create_from_image(d.albedo_image)
 	d["normal"] = ImageTexture.create_from_image(d.normal_image)
+	_drop_images(d)
 	return d
+
+
+## A kept bake's CPU pictures let go once its textures are made and the disk
+## copy written: nothing reads them after, and `_bakes` keeps every bake for the
+## whole run -- 45 MB of Images in the mine world (Docs/TerrainRegions.md 2.3).
+static func _drop_images(d: Dictionary) -> void:
+	d.erase("albedo_image")
+	d.erase("normal_image")
 
 
 static func _disk_save(k: String, got: Dictionary) -> void:

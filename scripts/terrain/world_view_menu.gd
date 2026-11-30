@@ -51,6 +51,10 @@ func _build_content() -> void:
 			+ "more GPU on foot). Shadow Quality (Options, Video) sets their resolution.")
 
 	_section(p, "Bricks")
+	_pick(p, "Ground detail", "ground_detail", ["High", "Medium", "Low", "Off"],
+			"Slopes and corners at the ground's steps, smooth tiles, stalactites: how far "
+			+ "round you they are drawn (High 30 m, Medium 21, Low 12). They fade out with "
+			+ "distance; past them the ground is plain steps. Off: none.")
 	_check(p, "Real brick edges near you", "chamfer",
 			"Real bevelled bricks over the ground near you, and a shot brick's hole shows "
 			+ "the bricks behind it at once. Off: flat ground with drawn seams.")
