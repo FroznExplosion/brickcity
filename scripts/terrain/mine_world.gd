@@ -231,6 +231,16 @@ func _ready() -> void:
 			_water_gate = true
 	_sync_far = "--sync-far" in OS.get_cmdline_user_args()
 	_coalesce = not "--no-coalesce" in OS.get_cmdline_user_args()
+	if "--edit-batch" in OS.get_cmdline_user_args():
+		edit_batch = true
+	if "--no-edit-batch" in OS.get_cmdline_user_args():
+		edit_batch = false
+	if "--fast-pick" in OS.get_cmdline_user_args():
+		TerrainBricks.pick_fast = true
+	if "--old-pick" in OS.get_cmdline_user_args():
+		TerrainBricks.pick_fast = false
+	if "--wiring-scan-check" in OS.get_cmdline_user_args():
+		WiringLinks.check_scan = true
 	if _gate:
 		# A pass starts from the world as generated: last run's test saves go.
 		# The brick calibration stays: it is made from the generator alone
@@ -564,6 +574,7 @@ func generate(s: Dictionary) -> void:
 	# -- --no-overlay-facing: the overlay keeps bricks turned away (A/B).
 	BrickTerrain.set_overlay_facing(not "--no-overlay-facing" in OS.get_cmdline_user_args())
 	TerrainCoarse.detail = mini(int(WorldView.get_value("far_detail")), 2)
+	TerrainTile.detail_scale = TerrainTile.DETAIL_SCALES[int(WorldView.get_value("ground_detail"))]
 	_apply_cave_light()
 	# The solid behind the overlay's bricks, baked inside the ground, so a
 	# shot brick's hole shows real bricks the frame it is hit
@@ -595,6 +606,10 @@ func generate(s: Dictionary) -> void:
 			_streamer.scatter_radius, tile_m, TerrainTile.SCATTER_RANGE + TerrainTile.RANGE_FADE])
 	# Its overlay is this world's own (`bricks`: deep sections too, shots).
 	_streamer.auto_overlay = false
+	# An edit's rebuild goes into the tile drawn, on screen in one frame, no
+	# new node (Docs/HandoffEditCells.md 5b). `-- --swap-nodes`: the old way
+	# (a new hidden tile swapped with the old one), for A/B.
+	_streamer.in_place = not ("--swap-nodes" in OS.get_cmdline_user_args())
 	add_child(_streamer)
 	_streamer.setup(_mat)
 	_streamer.settle(spawn_xz)
@@ -1167,7 +1182,7 @@ func _land_break_job(job: Array) -> void:
 		many = bricks.hide_cells(runs)
 	var logged := {}
 	if _streamer != null and _streamer.log_latency:
-		logged = {"shot": job[3], "found": Time.get_ticks_usec()}
+		logged = {"shot": job[3], "found": Time.get_ticks_usec(), "frame": Engine.get_process_frames()}
 		var h: Array = job[1]
 		if h.size() >= 3:
 			logged["find_start"] = h[1]
@@ -1224,7 +1239,7 @@ func _break_from_box(hole: int, box: AABB) -> void:
 				want[c] = int(_streamer._gen.get(c, 0))
 		var now := Time.get_ticks_usec()
 		break_log.append({"shot": t0, "find_start": t0, "find_end": t0, "found": now, "hidden": t0,
-				"want": want})
+				"want": want, "frame": Engine.get_process_frames()})
 
 
 ## A hidden brick's hole stays till the tiles and sections the edit rebuilt
@@ -1271,6 +1286,9 @@ var edit_log: Array = []
 
 
 func terrain_edited(res: Dictionary) -> void:
+	if edit_batch:
+		_edit_now(res)
+		return
 	var t0 := Time.get_ticks_usec()
 	var parts := {}
 	var tick := func(k: String) -> void:
@@ -1352,6 +1370,154 @@ func terrain_edited(res: Dictionary) -> void:
 		e["deep"] = deep
 
 
+## ONE EDIT BATCH A FRAME (Docs/HandoffEditCells.md step 6). With
+## `edit_batch` on, an edit does at once only what the same frame reads back:
+## the water's own copy of what is solid (BrickFluid.terrain_changed), the
+## tiles it names to the streamer, and its plate box (and the box whose light
+## it changed) to the deep tier, so their edit generations are set before the
+## overlay's hole (`_hole_wait`) and a falling piece's hold (`ground_ready`)
+## read them. Everything else that listens -- farming, mobs, buildings,
+## chests, wiring, drops, the things' light (MineSkyLit),
+## the collapse survey and the far tier -- is told once, at the end of the
+## frame (a deferred call: after the physics step that made the edit, or
+## after the frame's process), with the list of the frame's edits, each in
+## the order it came and the listeners in their old order. `-- --no-edit-batch`
+## is the old way, each listener at each edit (the A/B).
+var edit_batch := true
+var _batch: Array[Dictionary] = []
+## Dispatches so far, and the edits they carried (the multibreak gate).
+var edit_batches := 0
+var edit_batched := 0
+
+
+func _edit_now(res: Dictionary) -> void:
+	var t0 := Time.get_ticks_usec()
+	var parts := {}
+	# The water's own copy of what is solid (BrickFluid): water placed or
+	# flowing later this frame must see the new cells (the farm gate digs a
+	# channel and fills it in one frame).
+	water.terrain_changed(res)
+	if edit_log_on:
+		parts["water"] = (Time.get_ticks_usec() - t0) / 1000.0
+	if _deep != null and res.has("box_lo"):
+		_deep.refresh_box(res.box_lo, res.box_hi)
+	if _deep != null and res.has("light_lo"):
+		_deep.refresh_box(res.light_lo, res.light_hi)
+	if edit_log_on:
+		parts["deep"] = (Time.get_ticks_usec() - t0) / 1000.0 - float(parts.water)
+	var tiles: PackedInt32Array = res["tiles"]
+	if not tiles.is_empty():
+		var lo := Vector2i(1 << 30, 1 << 30)
+		var hi := -lo
+		for i in range(0, tiles.size(), 2):
+			lo = Vector2i(mini(lo.x, tiles[i]), mini(lo.y, tiles[i + 1]))
+			hi = Vector2i(maxi(hi.x, tiles[i]), maxi(hi.y, tiles[i + 1]))
+		var rect := Rect2i(lo, hi - lo + Vector2i.ONE)
+		_edits_dirty = true
+		_pending_tiles = rect if not _pending_tiles.has_area() else _pending_tiles.merge(rect)
+		_batch_far = rect if not _batch_far.has_area() else _batch_far.merge(rect)
+		if not _coalesce or _refresh_in <= 0.0:
+			_flush_tiles()
+	if _batch.is_empty():
+		_dispatch_edits.call_deferred()
+	_batch.append(res)
+	if edit_log_on:
+		parts["flush"] = (Time.get_ticks_usec() - t0) / 1000.0 - float(parts.deep) - float(parts.water)
+		var st := get_stack()
+		var who := ""
+		for fr in range(1, mini(4, st.size())):
+			who += "%s:%d<" % [str(st[fr].source).get_file().get_basename(), int(st[fr].line)]
+		var want := {}
+		for i in range(0, tiles.size(), 2):
+			var c := Vector2i(tiles[i], tiles[i + 1])
+			if _streamer.has_tile(c):
+				want[c] = int(_streamer._gen.get(c, 0))
+		var deep := {}
+		if _deep != null and res.has("box_lo"):
+			for k in _deep._box_keys(res.box_lo, res.box_hi):
+				if _deep._secs.has(k) and _deep._secs[k] != null:
+					deep[k] = int(_deep._gen.get(k, 0))
+		edit_log.append({"t": t0, "res": res, "parts": parts, "who": who, "want": want, "deep": deep})
+
+
+## The far tier's tiles gathered over the frame (field_changed_soon once).
+var _batch_far := Rect2i()
+
+
+## The frame's edits, to every listener once (edit_batch). An edit a listener
+## makes here (a building tipping) starts the next batch.
+func _dispatch_edits() -> void:
+	if _batch.is_empty():
+		return
+	var list := _batch
+	_batch = []
+	edit_batches += 1
+	edit_batched += list.size()
+	var t0 := Time.get_ticks_usec()
+	var parts := {}
+	var tick := func(k: String) -> void:
+		if edit_log_on:
+			var now := Time.get_ticks_usec()
+			parts[k] = (now - t0) / 1000.0 - float(parts.get("_sum", 0.0))
+			parts["_sum"] = (now - t0) / 1000.0
+	if farming != null:
+		farming.terrain_changed()     # fields: a wall built or broken
+	tick.call("farming")
+	if mobs != null:
+		for res in list:
+			mobs.terrain_edited(res)  # the creatures' nav forgets each box
+	tick.call("mobs")
+	# A stamped building undermined on one side tips (Docs/TerrainBuildings.md 4b).
+	for res in list:
+		MineBuildings.after_edit(self, res)
+	tick.call("buildings")
+	if chests != null:
+		chests.check()
+	tick.call("chests")
+	if wiring != null:
+		var whole := false
+		for res in list:
+			whole = whole or not res.has("box_lo")
+		if whole:
+			wiring.check()
+		else:
+			for res in list:
+				wiring.check(res.box_lo, res.box_hi)
+	tick.call("wiring")
+	if drops != null:
+		drops.wake()
+	tick.call("drops")
+	if sky_lit != null:
+		# Each edit's box, and where its light changed (step 4's update).
+		var boxes: Array[Vector3i] = []
+		for res in list:
+			if res.has("box_lo"):
+				boxes.append_array([res.box_lo, res.box_hi])
+			if res.has("light_lo"):
+				boxes.append_array([res.light_lo, res.light_hi])
+		sky_lit.dirty_boxes(boxes)
+	tick.call("sky_lit")
+	if collapse != null:
+		for res in list:
+			if not bool(res.get("anchored", false)):
+				collapse.queue(res)
+	tick.call("collapse")
+	if _batch_far.has_area():
+		if _sync_far:
+			_far.field_changed(_batch_far)
+		else:
+			_far.field_changed_soon(_batch_far)
+		_batch_far = Rect2i()
+	tick.call("far")
+	if edit_log_on and not edit_log.is_empty():
+		# The batch's parts on its last edit (the gate sums them over a way).
+		parts.erase("_sum")
+		var e: Dictionary = edit_log[-1]
+		for k in parts:
+			e.parts[k] = float(e.parts.get(k, 0.0)) + float(parts[k])
+		e["batch"] = list.size()
+
+
 ## No tile over `rect` (tiles) waits to be rebuilt: what fell from it is drawn
 ## on its own once the tile no longer draws it (ground_collapse.gd).
 func tiles_fresh(rect: Rect2i) -> bool:
@@ -1371,7 +1537,8 @@ func tiles_fresh(rect: Rect2i) -> bool:
 ## or more of nothing while its mesh was made, or drew twice.
 func hold_ground(rect: Rect2i, lo, hi, who) -> void:
 	if _streamer != null:
-		_streamer.hold_tiles(rect, who)
+		# Edits not flushed yet: those tiles' clear is the next generation.
+		_streamer.hold_tiles(rect, who, _pending_tiles)
 	if _deep != null and lo != null:
 		_deep.hold_box(lo, hi, who)
 
@@ -1448,6 +1615,9 @@ func _flush_lava_light(delta: float) -> void:
 
 
 func _flush_edits() -> void:
+	if edit_batch:
+		_flush_tiles()
+		return
 	if not _pending_tiles.has_area():
 		return
 	var rect := _pending_tiles
@@ -1458,6 +1628,16 @@ func _flush_edits() -> void:
 		_far.field_changed(rect)
 	else:
 		_far.field_changed_soon(rect)
+
+
+## edit_batch: the tiles to the streamer now; the far tier's at the batch.
+func _flush_tiles() -> void:
+	if not _pending_tiles.has_area():
+		return
+	var rect := _pending_tiles
+	_pending_tiles = Rect2i()
+	_refresh_in = REFRESH_EVERY
+	_streamer.refresh(rect)
 
 
 # ---------------------------------------------------------------------------
@@ -2068,6 +2248,17 @@ func apply_view() -> void:
 		if bricks != null:
 			bricks.set_enabled(on)
 	TerrainCoarse.detail = mini(int(WorldView.get_value("far_detail")), 2)
+	# Ground detail (Docs/TerrainRegions.md 14): every tile's and cave
+	# section's detail layers drawn to the new reach.
+	var ds: float = TerrainTile.DETAIL_SCALES[int(WorldView.get_value("ground_detail"))]
+	if ds != TerrainTile.detail_scale:
+		TerrainTile.detail_scale = ds
+		var all: Array = _streamer.tiles() if _streamer != null else []
+		if _deep != null:
+			all.append_array(_deep.get_children())
+		for t in all:
+			if t is TerrainTile:
+				(t as TerrainTile).apply_detail_scale()
 	var far := _camera_far()
 	if walker != null:
 		walker.camera.far = far
@@ -2399,7 +2590,11 @@ func pause_closed() -> void:
 
 func _save_dir() -> String:
 	if _gate:
-		return UserPaths.DEV + "mine_saves/"
+		# One folder per checkout: every worktree's runs share user://, and
+		# two chats' gates on the same world wrote and deleted each other's
+		# region files (--gate's save check lost a region when another
+		# chat's --gate=multibreak ran beside it, 2026-11-30).
+		return UserPaths.DEV + "mine_saves/%08x/" % (ProjectSettings.globalize_path("res://").hash() & 0xffffffff)
 	return (UserPaths.DEV + "mine_plain/") if plain else (UserPaths.SAVES + "mine_world/")
 
 
@@ -2891,7 +3086,9 @@ func _metrics_counts() -> Dictionary:
 ## On the panel's worker every 2 s: the water store under its own lock.
 static func _metrics_slow_counts() -> Dictionary:
 	var f: Dictionary = BrickFluid.memory_stats()
-	return {"water sections": "%d (%.0f MB, %d wet)" % [int(f.sections), float(f.bytes) / 1048576.0, int(f.wet)]}
+	var t: Dictionary = BrickTerrain.get_tile_pack_stats(false)
+	return {"water sections": "%d (%.0f MB, %d wet)" % [int(f.sections), float(f.bytes) / 1048576.0, int(f.wet)],
+			"region cache": "%.0f MB" % (float(t.get("region_bytes", 0)) / 1048576.0)}
 
 func _build_hud() -> void:
 	_hud_layer = CanvasLayer.new()
@@ -4574,10 +4771,15 @@ func _run_breaklag_gate() -> void:
 				n, row.tiles, row.find, row.mark, row.wait, row.bake, row.swap, row.total,
 				"SEEN GONE in %.0f ms (the overlay hid %d of %d)" % [seen_ms, hid, n] if hid >= n
 				else "seen with the tile (the overlay hid %d of %d)" % [hid, n]])
+	var all_stamps: Array = []
 	for k in 12:
 		await shoot.call(k, 1)
+		all_stamps.append_array(_streamer.latency_log)
 	for k in 4:
 		await shoot.call(12 + k, 3)
+		all_stamps.append_array(_streamer.latency_log)
+	_streamer.latency_log = all_stamps
+	_print_bake_split("streaming" if streaming else "spaced")
 	for n in [1, 3]:
 		var sum := {}
 		var worst := 0.0
@@ -4618,6 +4820,9 @@ func _breaklag_burst(e: Vector3, stud: float) -> void:
 	var f := 0
 	var fired := 0
 	var gone: Array[float] = []
+	# Holes drawn in the shot's frame, the next, the one after, later.
+	var frames_late := [0, 0, 0, 0]
+	var late_shots: Array[String] = []
 	var every := 6
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--burst-every="):
@@ -4629,8 +4834,11 @@ func _breaklag_burst(e: Vector3, stud: float) -> void:
 			p.y = _ground_m(c.x, c.y) - 0.2
 			_mine(p, Vector3.DOWN, null)
 			fired += 1
-		await get_tree().process_frame
-		f += 1
+		# Checked just before this frame's picture is drawn (after every
+		# node's process: the frame's swaps are in), so a hole is counted in
+		# the frame it is drawn, not the next one (Docs/HandoffEditCells.md 5d).
+		await RenderingServer.frame_pre_draw
+		var pic := Engine.get_process_frames()
 		for b in break_log:
 			if not b.has("want") or b.has("gone"):
 				continue
@@ -4641,6 +4849,12 @@ func _breaklag_burst(e: Vector3, stud: float) -> void:
 			if shown:
 				b["gone"] = Time.get_ticks_usec()
 				gone.append((b.gone - b.shot) / 1000.0)
+				var late := pic - int(b.get("frame", pic))
+				frames_late[mini(late, 3)] += 1
+				if late >= 2:
+					late_shots.append("#%d %d frames, tiles %s" % [break_log.find(b), late, str(b.want)])
+		await get_tree().process_frame
+		f += 1
 		if fired == shots and gone.size() >= break_log.size() and f > shots * every + 30:
 			break
 	var waiting := 0
@@ -4662,6 +4876,8 @@ func _breaklag_burst(e: Vector3, stud: float) -> void:
 			fired, break_log.size(), waiting, mean, gone[floori(gone.size() * 0.5)] if not gone.is_empty() else 0.0,
 			gone[-1] if not gone.is_empty() else 0.0, over.call(100.0), over.call(250.0), over.call(1000.0)])
 	print("[breaklag] burst, each: %s" % ", ".join(gone.map(func(g: float) -> String: return "%.0f" % g)))
+	print("[breaklag] burst: holes drawn in the shot's frame %d, the next %d, two frames on %d, later %d" % frames_late)
+	print("[breaklag] burst, late: %s" % "; ".join(late_shots))
 	# The brick overlay hides a near brick the frame it is shot (its hole is
 	# drawn the next frame), whatever the tile takes (Docs/BrickOverlay.md 6).
 	var hidden := 0
@@ -4683,6 +4899,59 @@ func _breaklag_burst(e: Vector3, stud: float) -> void:
 					(int(b.find_end) - int(b.find_start)) / 1000.0, (int(b.found) - int(b.find_end)) / 1000.0,
 					(int(b.gone) - int(b.found)) / 1000.0])
 	print("[breaklag] burst, queued/find/land/tile ms: %s" % ", ".join(parts))
+	_print_bake_split("burst")
+
+
+## Where each swapped tile's time went (Docs/HandoffEditCells.md 5d): marked
+## to a slot, queued for a worker thread, the bake itself, done to landed,
+## landed to swapped. Queue large: the bakes wait on threads; run large: the
+## bake is the cost.
+func _print_bake_split(tag: String) -> void:
+	var sum := [0.0, 0.0, 0.0, 0.0, 0.0]
+	var worst := [0.0, 0.0, 0.0, 0.0, 0.0]
+	var n := 0
+	for r in _streamer.latency_log:
+		if not r.has("bake") or not r.has("land") or int(r.get("run0", 0)) == 0:
+			continue
+		var v := [(int(r.bake) - int(r.dirty)) / 1000.0, (int(r.run0) - int(r.bake)) / 1000.0,
+				(int(r.run1) - int(r.run0)) / 1000.0, (int(r.land) - int(r.run1)) / 1000.0,
+				(int(r.swap) - int(r.land)) / 1000.0]
+		for i in 5:
+			sum[i] += v[i]
+			worst[i] = maxf(worst[i], v[i])
+		n += 1
+	if n == 0:
+		print("[breaklag] %s split: no stamped bakes" % tag)
+		return
+	print("[breaklag] %s split of %d swaps, mean (worst) ms: to slot %.1f (%.0f), queued %.1f (%.0f), bake %.1f (%.0f), to land %.1f (%.0f), to swap %.1f (%.0f)" % [
+			tag, n, sum[0] / n, worst[0], sum[1] / n, worst[1], sum[2] / n, worst[2], sum[3] / n, worst[3],
+			sum[4] / n, worst[4]])
+	# The bake's own stages (build_tile's stage_ms), mean over those swaps.
+	var st := {}
+	var sn := 0
+	for r in _streamer.latency_log:
+		var sm: Dictionary = r.get("stage_ms", {})
+		if sm.is_empty():
+			continue
+		sn += 1
+		for k in sm:
+			st[k] = float(st.get(k, 0.0)) + float(sm[k])
+	var parts: Array[String] = []
+	for k in st:
+		if float(st[k]) / sn >= 0.05:
+			parts.append("%s %.1f" % [k, float(st[k]) / sn])
+	print("[breaklag] %s bake stages, mean of %d ms: %s" % [tag, sn, ", ".join(parts)])
+	# The slow ones: which tile, regions baked/relit, light, the queue.
+	var slow: Array[String] = []
+	for r in _streamer.latency_log:
+		if int(r.get("run0", 0)) == 0 or (int(r.run1) - int(r.run0)) < 14000:
+			continue
+		var sm: Dictionary = r.get("stage_ms", {})
+		slow.append("%s %.0f ms (rgn %s, light %.1f, behind %.1f, regions %.1f, sample+pack %.1f)" % [str(r.c),
+				(int(r.run1) - int(r.run0)) / 1000.0, str(r.get("rgn", "")), float(sm.get("light", 0.0)),
+				float(sm.get("behind", 0.0)), float(sm.get("regions", 0.0)),
+				float(sm.get("sample", 0.0)) + float(sm.get("pack", 0.0))])
+	print("[breaklag] %s slow bakes (14 ms+): %s" % [tag, "; ".join(slow) if not slow.is_empty() else "none"])
 
 
 ## -- --gate=gpu: WHERE THE GPU'S TIME GOES in the mine world (a report, not
@@ -6078,8 +6347,12 @@ func _run_handover_gate() -> void:
 	for i in range(0, runs.size(), 4):
 		tiles[tile_of.call(runs[i], runs[i + 1])] = true
 	var old := {}
+	var old_gen := {}
 	for c in tiles:
 		old[c] = _streamer._tiles.get(c)
+		# A refresh in place keeps the node: swapped = drawn at a newer
+		# generation (Docs/HandoffEditCells.md 5b).
+		old_gen[c] = int(_streamer.drawn_gen.get(c, -1))
 	var on_screen := _eye_camera().unproject_position(to_global(aim))
 	print("[handover] the brick is at %.0f, %.0f on screen when shot" % [on_screen.x, on_screen.y])
 	_mine(target.p, Vector3.DOWN, null)
@@ -6091,7 +6364,7 @@ func _run_handover_gate() -> void:
 		await RenderingServer.frame_post_draw
 		var n := 0
 		for c in tiles:
-			if _streamer._tiles.get(c) != old[c]:
+			if _streamer._tiles.get(c) != old[c] or int(_streamer.drawn_gen.get(c, -1)) != int(old_gen[c]):
 				n += 1
 		seq.append(n)
 		if n > 0 and n < tiles.size():
@@ -6133,6 +6406,7 @@ func _run_handover_gate() -> void:
 		var entry: Dictionary = {}
 		var rect_tiles := {}
 		var olds := {}
+		var old_gens := {}
 		var gap := 0
 		var twice := 0
 		var seen_out := false
@@ -6152,9 +6426,10 @@ func _run_handover_gate() -> void:
 					if r.has_point(c):
 						rect_tiles[c] = true
 						olds[c] = _streamer._tiles[c]
+						old_gens[c] = int(_streamer.drawn_gen.get(c, -1))
 			var n := 0
 			for c in rect_tiles:
-				if _streamer._tiles.get(c) != olds[c]:
+				if _streamer._tiles.get(c) != olds[c] 						or int(_streamer.drawn_gen.get(c, -1)) != int(old_gens[c]):
 					n += 1
 			var out: bool = (collapse.pieces.pieces.size() > p0) if kind == "piece" \
 					else not collapse._sand.is_empty()
@@ -6600,6 +6875,24 @@ func _gate_cave() -> void:
 			t0.y - found.y, t1.y - found.y, low - found.y,
 			"STANDING" if absf(t1.y - found.y) < 0.6 and low > found.y - 1.0 else "FELL"])
 	await _shot(UserPaths.DEV + "mine_cave_landing.png")
+	# The overlay's pick in the cave (Docs/HandoffEditCells.md step 6): looking
+	# round, a pick a frame, overlay_pick and overlay_pick_fast on the same
+	# lists (TerrainBricks.pick_check): the time of each, and fills that differ.
+	var cam := get_viewport().get_camera_3d()
+	if bricks != null and bricks.enabled and cam != null:
+		bricks.pick_check = true
+		var eye := to_local(cam.global_position)
+		for f in 120:
+			var a := TAU * f / 120.0
+			var p := -0.5 if f % 2 == 1 else 0.1
+			bricks.fill(eye, Vector3(cos(a) * cos(p), sin(p), sin(a) * cos(p)), cam)
+			await get_tree().process_frame
+		bricks.pick_check = false
+		var n := float(maxi(bricks.picks_checked, 1))
+		print("[mine-cave] overlay pick, %d fills looking round: overlay_pick %.2f ms (worst %.2f), overlay_pick_fast %.2f ms (worst %.2f); %d differ -- %s; last: %s"
+				% [bricks.picks_checked, bricks.pick_old_ms / n, bricks.pick_old_worst, bricks.pick_fast_ms / n,
+				bricks.pick_fast_worst, bricks.picks_differ, "SAME" if bricks.picks_differ == 0 else "DIFFER",
+				bricks.readout()])
 
 
 ## The water pass: -- --gate=water (Docs/MineWater.md 14, stage 2). On a
@@ -7777,8 +8070,12 @@ func _run_multibreak_gate() -> void:
 				parts[p] = float(parts.get(p, 0.0)) + float(ed.parts[p])
 		var pp: Array[String] = []
 		for p in parts:
-			if float(parts[p]) >= 0.05:
-				pp.append("%s %.1f" % [p, parts[p]])
+			if float(parts[p]) >= 0.005:
+				pp.append("%s %.2f" % [p, parts[p]])
+		var nb := 0
+		for ed: Dictionary in edit_log:
+			nb += 1 if ed.has("batch") else 0
+		pp.append("batches %d" % nb if edit_batch else "each at once")
 		var line := "%-13s ok %s, %d edit(s), %d field edits, %d tile(s) %d deep: landed %.0f ms, hole drawn %.0f ms; frames %d, worst %.1f ms, %d over 25 | terrain_edited: %s" % [
 				way, ok, edit_log.size(), cells, tiles_n, deep_n, landed, seen, frames, worst, slow,
 				", ".join(pp) if not pp.is_empty() else "-"]
@@ -7797,6 +8094,10 @@ func _run_multibreak_gate() -> void:
 					break
 				await get_tree().process_frame
 	edit_log_on = false
+	if WiringLinks.check_scan:
+		print("[multibreak] wiring scan: %d boxes, %d differ; one call %.3f ms a box, the walk %.3f" % [WiringLinks.scans,
+				WiringLinks.scan_differ, WiringLinks.call_us / 1000.0 / maxi(WiringLinks.scans, 1),
+				WiringLinks.walk_us / 1000.0 / maxi(WiringLinks.scans, 1)])
 	print("[multibreak] done")
 	get_tree().quit()
 

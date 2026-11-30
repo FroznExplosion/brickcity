@@ -522,7 +522,11 @@ func run(host: Node) -> void:
 	await w._frames(4)
 	_hold(&"wire_brick")
 	w.builder.target = {"cell": Vector3i(x0 + 8, top, zw), "normal": Vector3i.UP}
-	check("RMB with wire bricks lays one: the wiring knows it", w.builder.place_target()
+	var laid: bool = w.builder.place_target()
+	# The wiring hears of an edit at the end of its frame (the mine world's
+	# one edit batch a frame, Docs/HandoffEditCells.md step 6).
+	await w._frames(1)
+	check("RMB with wire bricks lays one: the wiring knows it", laid
 			and BrickTerrain.solid_at(x0 + 8, y, zw) == wire and wr.wires.has(Vector3i(x0 + 8, y, zw)))
 	# A wall: a 3-long wire brick on the ground, a 1x1 on its far end, a
 	# lever at its near end, a lamp beside the top one.
@@ -620,6 +624,10 @@ func _traps() -> void:
 
 
 func _finish() -> void:
+	if WiringLinks.check_scan:
+		check("an edit's wire bricks asked in one call == the walk (%d of %d boxes differ; call %.3f ms a box, walk %.3f)"
+				% [WiringLinks.scan_differ, WiringLinks.scans, WiringLinks.call_us / 1000.0 / maxi(WiringLinks.scans, 1),
+				WiringLinks.walk_us / 1000.0 / maxi(WiringLinks.scans, 1)], WiringLinks.scan_differ == 0 and WiringLinks.scans > 0)
 	print("[wiring-gate] %s" % ("WIRING-GATE PASS" if fails.is_empty() else "WIRING-GATE FAIL: " + "; ".join(fails)))
 	w.get_tree().quit(0 if fails.is_empty() else 1)
 

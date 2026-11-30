@@ -712,6 +712,114 @@ mine_world_probe (seams, bond, the 157-of-157 pieces kept), `--gate=bricks`,
 `--gate=seams` (0 px), `--gate=handover` (0 gaps, 0 drawn twice),
 `--gate` (bare_near_tiles 0 of 300). Report rebuild ms per edit, upload ms.
 
+**5b DONE 2026-11-30 (branch edit-cells), ON in the mine world.**
+- `TerrainStreamer.in_place` (MineWorld sets it; `-- --swap-nodes` = the old
+  new-node swap, A/B). An edit's bake lands on the tile already drawn:
+  `TerrainTile.prepare(data)` makes its ArrayMeshes then (not drawn);
+  `prepare_collision(max_shapes)` (the swap step, `shapes_per_frame` a
+  frame) builds a body for each collider region whose boxes changed, OFF the
+  space; `apply()`, called from `TerrainStreamer._swap_now` (the in-place
+  branch), in one frame: each surface node (`Surface`, `SurfaceBehind`,
+  `SurfaceGlass`) takes its new mesh (`mi.mesh = ...`; a node is made or
+  freed only when a tile gains or loses glass or behind faces), every
+  MultiMesh it holds is refilled where it is (`_refill_instances`: studs,
+  tufts, pebbles, bricks, the edge slopes `SLOPE_KINDS`), the changed bodies
+  go into the space and the old ones out, `overlay` / `_data` / counts
+  replaced. `discard_prepared()` when a newer bake lands first or the tile
+  leaves (`_drop_swap`). No new node per edit.
+- **The handover is the old protocol, untouched**: the same `_swaps` entry
+  (`"inplace": true`), `SWAP_READY`, `_swap_batch` (a batch swaps in one
+  frame), holds by owners, `_release` letting ready groups go together,
+  `drawn_gen[c]` set in the frame `apply()` runs -- what the overlay's
+  holes, `--gate=breaklag` and `--gate=multibreak` read.
+- **A hold bug fixed on the way** (the parent chat's "flash"): with edits
+  coalesced, a falling piece's hold took each tile's generation BEFORE its
+  clear's refresh was flushed, so after the flush the tile counted as drawn
+  and the piece could go out with the ground still drawing it (seen once:
+  2 of 4 tiles late, 2 frames). `TerrainStreamer.hold_tiles(rect, who,
+  pending)`: tiles in `MineWorld._pending_tiles` hold for the next
+  generation. Handover 3 runs in a row 4 of 4 tiles in the frame the piece
+  goes out.
+- **Looked at frame by frame** (the handover gate's pictures,
+  user://dev/handover/piece_f*.png, regions on): f2 the dirt block drawn as
+  ground, f3 the falling piece a little lower with the ground swapped, f4
+  falling; one block every frame, never none, never two.
+- **`--gate=handover`** counts a swap by drawn generation (the node no
+  longer changes), else as before.
+- Numbers (each from under 80 C, never held back): breaklag `--burst
+  --burst-every=1` in place mean 35 / median 34 / worst 53-56 ms; the old
+  swap 37 / 34 / 95. `--streaming`: land to swap +1 ms (old +2): a hole is
+  drawn the frame its bake lands; what is left is the bake (one tile 13-45
+  ms, two tiles 100-150). `--gate=multibreak`: holes 35-124 ms (Mega
+  Pickaxe 74-124), no 2 s case, 0-1 frames over 25 ms (one noisy run had
+  more, with the old swap similar). `--gate` edit phases: worst swap step
+  1.2 ms, surface 0.9 ms; flicker 0 of 300. `--gate=collapse`,
+  `--gate=bricks`, `--gate=seams` (0 px) pass.
+- Not 5b's: `--gate`'s "one-file save moved to regions" failed 2 of 4 runs
+  (423 of 459 edits back, 1 region file; once with `--swap-nodes`), passed
+  the others: the region save writes only regions dirtied since the last
+  save, and a save's timing seems to decide it. For whoever owns saves.
+
+**What 5c needs from 5b.** 5c (light-only rewrites) replaces a light-only
+refresh's whole bake + `prepare`/`apply` with a CUSTOM0 rewrite.
+- The upload lives in `TerrainTile.apply()` (meshes) and
+  `_refill_instances()` (studs); the mesh is the `ArrayMesh` on the
+  `Surface` / `SurfaceBehind` / `SurfaceGlass` nodes, one surface each,
+  format `TerrainTile.CUSTOM0_FLAGS`. Rewrite light there with
+  `RenderingServer.mesh_surface_update_attribute_region(mesh.get_rid(), 0,
+  offset, bytes)`: the attribute stride and CUSTOM0's offset from
+  `mesh_surface_get_format_attribute_stride` / `mesh_surface_get_format_
+  offset` (format functions, not read-backs).
+- The bytes: C++ keeps each region's lit meshes (`RegionOut`: main, glass,
+  behind, studs), joined in region order (`build_tile_impl`'s join): a
+  light-only entry point can relight the kept regions (`regions_relit`,
+  `LightSegs`, `light_log_hit_reads`) and hand back only the joined CUSTOM0
+  of each surface and the studs' custom data (stride 20, floats 16-17).
+  Vertex counts and order are the region join's, so a light-only change
+  keeps them: check the tile's vertex count against the kept one before
+  writing, else fall back to a full refresh.
+- The streamer: the light-named tiles come with `refresh()` like edits; 5c
+  needs a way to tell them apart (the writer's `light_lo` / tiles) and its
+  own swap kind beside `"inplace"` (same batch, holds, `drawn_gen`).
+- Switch: put it behind its own flag (`TerrainStreamer.light_only` or
+  similar) with `in_place` left as is.
+
+**What 5d needs from 5b.** 5d removes the instant-hide holes once the real
+hole is drawn in the shot's frame or the next. 5b draws it the frame the
+bake LANDS (land to swap +1 ms), but the bake still takes 13-45 ms for one
+tile, more for two (breaklag `--streaming`, "baked +N"): 1-3 frames. So
+before pruning, 5d must get the bake itself into a frame (or start it in
+the shot's frame) -- else holes show late for a frame or two. The holes'
+code is unchanged by 5b: `TerrainBricks.hide_cells`, `_release_holes`,
+`MineWorld._hole_wait`, `overlay_hole_lo/hi[32]` in terrain.gdshader and
+printed_core.gdshaderinc; they read `drawn_gen`, which 5b sets in the
+in-place `_swap_now`. Gates: breaklag `--burst --burst-every=1` (hidden
+the frame shot), `--gate=bricks` (hole handed to the rebuilt tile).
+
+**5d measured 2026-11-30 (branch claude/infallible-chaplygin-f7fa3a), nothing
+pruned yet.** The burst gate counted a hole one frame late (it read
+`drawn_gen` at the next frame's start, before that frame's process landed the
+bake); it now checks at `frame_pre_draw` and counts frames, and the gate splits
+each edit bake (slot, queue, bake, land, swap; build_tile's stages; bakes over
+14 ms). Quiet machine, 60-78 C, never held back:
+- `--burst --burst-every=1`: holes drawn the frame after the shot 24-25 of 30,
+  two frames on 2-3, three or four frames on 2-3; never in the shot's frame
+  (the bake starts that frame and lands the next). Bake mean 8.7-10.7 ms
+  (light 4.6-6.0, behind 1.2, regions 1.5), queue 0: no thread waits.
+- `--streaming`: single bricks 15-22 ms (the next frame) in a cool run, 3
+  bricks over 2 tiles 33 ms (two frames); bake mean 16.4 ms there (light 7.5,
+  regions 3.8, behind 2.8 of which cells 1.7).
+- **The tail is the first edit in an area**: one brick names 6 tiles and
+  every one relights all 13 regions (`regions_relit` 13, baked 0), light
+  17-33 ms a tile: the hole 4 frames late, and the next shots on those tiles
+  2-3 frames (their bakes carry that edit, so their batch waits for it --
+  correctly: letting a merged batch's older bakes swap alone was tried and
+  changed nothing). Light is the 5c / light chat's area: the first-edit
+  relight (why those kept regions are relit whole) is what stands between 5b
+  and pruning the instant holes.
+- Behind cells (tile-wide, ~1-1.7 ms) and the edge serials are real but small
+  beside that; cutting them moves the mean, not the tail.
+
 ### Step 6 -- one edit batch a frame; the glue in C++
 
 **What.** Everything that runs per edit on the main thread, once a frame for
@@ -733,6 +841,107 @@ all of the frame's edits; the per-frame bookkeeping in C++.
   them; the terrain's 1.0-1.4 ms).
 
 **Checks.** `--gate=cpu` before and after; every gate of steps 1-5 again.
+
+**Measured first (2026-11-30, editor closed, no other Godot running, each
+windowed run started under 80 C, none held back).** `--gate=multibreak`
+(edit_log_on), ms an edit, the old way (`-- --no-edit-batch`), two runs:
+
+| listener | shot / pickaxe / hand block | grenade (~450-530 cells) | Mega Pickaxe (8 edits, all) |
+|---|---|---|---|
+| farming, mobs, water, buildings, sky_lit, collapse | 0.01 each | 0.01 each | 0.02-0.04 each |
+| chests + wiring + drops | 0.03-0.08 | 0.20-0.24 | 0.26-0.39 |
+| deep (`refresh_box`) | 0.01-0.03 | 0.01-0.02 | 0.05-0.06 |
+| flush (streamer refresh + far) | 0.06-0.12 | 0.07-0.09 | 0.27-0.33 |
+
+All together 0.15-0.6 ms an edit: as step 0 found, the listeners are not
+the cost. The one that grows is **wiring** (split out of chests_wiring_drops
+since: wiring 0.03-0.05 a small edit, 0.11-0.34 a grenade; chests and drops
+under 0.01): `MineWiring.check` walks the edit's box cell by cell for wire
+bricks (`WiringLinks.scan`) and relights it, so it scales with the box.
+
+`--gate=cpu --cpu-ladder` (on foot, still, flat out): process+scripts+step
+1.69 -> 0.34 ms with every script paused; the terrain's nodes each within
+the run's noise (Water -0.15, Bricks -0.16, Far -0.07, Streamer +0.11, Deep
++0.15; MineWorld itself -0.59). Standing still nothing of the terrain costs.
+
+**DONE 2026-11-30 (branch claude/edit-cells-6-66f78e).**
+- **One edit batch a frame** (`MineWorld.edit_batch`, on; `-- --no-edit-batch`
+  is the old way). `terrain_edited` does at the edit only what the same frame
+  reads back: the water's own copy of what is solid
+  (`BrickFluid.terrain_changed`: the farm gate digs a channel and pours water
+  into it in one frame, and in the batch the water was wiped), the tiles to
+  the streamer, and the plate box and light box to the deep tier (their edit
+  generations are read at once by the overlay's holes, `_hole_wait`, and by
+  `ground_ready`). Farming, mobs, buildings, chests, wiring, drops, MineSkyLit
+  (new `dirty_boxes`: one walk for all the frame's boxes), the collapse
+  survey and the far tier's `field_changed_soon` (one rect) are told once,
+  at the end of the frame (a deferred call: after the physics step or the
+  process that made the edits), with the frame's edits in order and the
+  listeners in their old order. An edit a listener makes there (a building
+  tipping) starts the next batch. Box listeners still take each box (wiring,
+  mobs' nav, buildings, the collapse queue): nothing an edit used to trigger
+  is merged away.
+- **The overlay's pick**: it was already C++ (`overlay_pick`). New
+  `BrickTerrain.overlay_pick_fast` gives its answer byte for byte (the same
+  tests in the same order, the candidates in the same order) with a flat key
+  table kept between calls instead of a `std::unordered_map` node a brick,
+  kept buffers, and the hidden boxes' bounds tested before each hole.
+  `TerrainBricks.pick_fast` (on; `-- --old-pick`), `pick_check` runs both on
+  the same lists; `--gate=cave` now looks round in its cave, a pick a frame,
+  and compares. Overlay facing and `scatter_radius` are untouched (the pick
+  keeps the facing pass; scatter is not in it). Outside the bake and upload
+  code: one new function beside `overlay_pick`.
+- **Streamer bookkeeping and TerrainBricks' fill to C++: not done, nothing
+  to gain now.** The streamer's per-edit `refresh` is 0.05-0.09 ms (flush
+  above) and costs nothing standing still; its swap per edit (a new tile node)
+  is what step 5b replaces. The rest of a fill after the pick (~0.3 ms: the
+  lists gathered, the buffer sized, `_mm.buffer` uploaded) moves with step 5's
+  overlay list per region. Both wait until step 5 is merged.
+- Found on the way: `--gate=mobs` failed "a boar hurt by the player charges
+  and hits" with the batch on AND off. Not the batch: a herd noted a member's
+  health only at its think (4 a second), and the gate hurts the boar 10
+  frames after spawning it, so the blow was never seen. Fixed: health noted
+  when a member joins (`Herd.note_joined`); the gate passes. Not changed: the
+  multibreak gate's first Mega Pickaxe makes 0 edits both ways (its target).
+  `wiring_gate`'s wire-brick check now waits a frame (the wiring hears of an
+  edit at the end of its frame); its zombie-alarm check failed once of four
+  runs (it answered the player, not the alarm), both ways otherwise passing.
+
+| | before | after |
+|---|---|---|
+| listener calls, Mega Pickaxe (8 edits) | 8 x 10 | at the edit 8 x 3 (water, deep, tiles); 3 batches x 9 |
+| listeners an edit, all (multibreak) | 0.15-0.6 ms | 0.15-0.6 ms (the same work, grouped) |
+| hole drawn, multibreak (2 runs each; after = on main 180f85a6) | shot 61-84, pickaxe 35-48, hand 47-48, grenade 49-105, mega 61-103 ms | shot 79-85, pickaxe 42-49, hand 42-119, grenade 57-97, mega 90-105 ms; no 2 s case |
+| overlay pick in the cave, 239 fills (18.8k entries, 391 in reach) | 0.22-0.25 ms, worst 0.53-1.18 | 0.16-0.17 ms, worst 0.33-0.39; 0 differ |
+| `--gate=cpu --cpu-ladder` | 1.69 -> 0.34 ms | 2.32 -> 0.34 ms (a noisy run: free RAM fell to 1.8 GB; still frame, no edits, so neither change runs) |
+| bench `--check --quick` | | every check 0 differ (before and after merging main) |
+
+The gate's cave never reached the "35k entries, 1.35 ms" case (18.8k read,
+391 in reach): the fast pick's gain grows with the bricks in reach (the
+key table is what it replaces), so a bigger cavern gains more than this.
+
+Checks passed (batch and fast pick on): `--gate=handover` (0 gaps, 0 drawn
+twice), `--gate=collapse` (16/16), `--gate=multibreak`, `--gate=cave`
+(standing; picks 0 differ), `--gate=farm`, `--gate=wiring`,
+`--gate=buildings`, `--gate=inventory`, `--gate=skylit`, `--gate=breakwater`
+(a report); terrain_audit, terrain_bricks, terrain_collapse, mine_world
+probes; terrain_probe its two known failures; the bench's checks. Rerun on
+main 180f85a6 (regions on, top from the patterns): bench, cave, handover,
+collapse, multibreak, the five probes; and on main d594edb8 (5b, the edit's
+rebuild into the tile drawn): handover (0 gaps, 0 drawn twice), collapse
+(16/16), multibreak (holes 36-97 ms, Mega Pickaxe 97, grenades 49-83, 3
+batches for its 8 edits), cave (picks 0 differ).
+
+**Then (same branch, 2026-11-30): the wiring's box walk in one call.**
+`WiringLinks.scan` asked `solid_at` through a Callable for every stud and
+course of the edit's box. With the terrain's own `solid_fn` it now calls
+`BrickTerrain.material_courses(lo, hi, material, plates)` (C++: the courses of
+one material in a box, in the walk's x, z, y order) and notes the nodes gained
+and lost in the walk's order; a probe's own `solid_fn` keeps the walk.
+`-- --wiring-scan-check` runs both: the wiring gate checks them equal (0 of
+118 boxes differ), multibreak prints them: 13 boxes, 0 differ, 0.029 ms a box
+against the walk's 0.177 (the same boxes in one run; the CPU was clocked down
+to a third then, so read the ratio, not the ms). wiring_probe 201/201.
 
 ### Step 7 -- the deep tier the same way
 

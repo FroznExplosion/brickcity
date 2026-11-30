@@ -322,6 +322,162 @@ static func slope(depth: int) -> ArrayMesh:
 	return _slopes[depth]
 
 
+## A curved slope (TerrainRegions.md 14), 2 studs deep: as slope(2) but its
+## top rounds over from flat at the step to steep at the lip. Smooth normals.
+static func slope_curved() -> ArrayMesh:
+	if _slopes.has("curved"):
+		return _slopes["curved"]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var w := STUD * 0.49
+	var h := PLATE * 3.0
+	var lip := PLATE * 0.35
+	var d := STUD * 2.0
+	const N := 6
+	var ys: Array[float] = []
+	var ns: Array[Vector3] = []
+	for k in N + 1:
+		var t := float(k) / N
+		ys.append(lip + (h - lip) * cos(t * PI * 0.5))
+		var slope_dz := (h - lip) * (PI * 0.5) / d * sin(t * PI * 0.5)
+		ns.append(Vector3(0.0, 1.0, slope_dz).normalized())
+	for k in N:
+		var z0 := d * float(k) / N
+		var z1 := d * float(k + 1) / N
+		var a := Vector3(-w, ys[k], z0)
+		var b := Vector3(w, ys[k], z0)
+		var c := Vector3(w, ys[k + 1], z1)
+		var e := Vector3(-w, ys[k + 1], z1)
+		var flat := (ns[k] + ns[k + 1]).normalized()
+		var sw := (b - a).cross(c - a).dot(flat) > 0.0
+		var order := [a, c, b, a, e, c] if sw else [a, b, c, a, c, e]
+		var nrm := [ns[k], ns[k + 1], ns[k], ns[k], ns[k + 1], ns[k + 1]] if sw \
+				else [ns[k], ns[k], ns[k + 1], ns[k], ns[k + 1], ns[k + 1]]
+		for q in 6:
+			st.set_normal(nrm[q])
+			st.add_vertex(order[q])
+		for sx in [-w, w]:
+			var n := Vector3.RIGHT if sx > 0.0 else Vector3.LEFT
+			_tri_n(st, n, Vector3(sx, 0.0, z0), Vector3(sx, 0.0, z1), Vector3(sx, ys[k + 1], z1))
+			_tri_n(st, n, Vector3(sx, 0.0, z0), Vector3(sx, ys[k + 1], z1), Vector3(sx, ys[k], z0))
+	_quad_n(st, Vector3.BACK, Vector3(-w, 0.0, d), Vector3(w, 0.0, d), Vector3(w, lip, d), Vector3(-w, lip, d))
+	_quad_n(st, Vector3.FORWARD, Vector3(-w, 0.0, 0.0), Vector3(w, 0.0, 0.0), Vector3(w, h, 0.0), Vector3(-w, h, 0.0))
+	_slopes["curved"] = st.commit()
+	return _slopes["curved"]
+
+
+## A corner slope, one stud square, in a frame whose x and z run away from
+## the step(s) from the origin corner (TerrainRegions.md 14). Inside: the
+## steps along both near sides, its top falling to the far corner. Outside:
+## the step's corner at the origin only, its top falling to the three
+## others. A brick tall at the step, a lip at the low edge, as slope(1).
+static func slope_corner(inside: bool) -> ArrayMesh:
+	var id := "in" if inside else "out"
+	if _slopes.has(id):
+		return _slopes[id]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var e := STUD * 0.01
+	var s := STUD - e
+	var h := PLATE * 3.0
+	var lip := PLATE * 0.35
+	var k := (h - lip) / (s - e)
+	var nx := Vector3(k, 1.0, 0.0).normalized()   # falls along +x
+	var nz := Vector3(0.0, 1.0, k).normalized()   # falls along +z
+	if inside:
+		var p00 := Vector3(e, h, e)
+		var p10 := Vector3(s, h, e)
+		var p11 := Vector3(s, lip, s)
+		var p01 := Vector3(e, h, s)
+		_tri_n(st, nz, p00, p10, p11)
+		_tri_n(st, nx, p00, p11, p01)
+		_quad_n(st, Vector3.RIGHT, Vector3(s, 0.0, e), Vector3(s, 0.0, s), p11, p10)
+		_quad_n(st, Vector3.BACK, Vector3(e, 0.0, s), Vector3(s, 0.0, s), p11, p01)
+	else:
+		var q00 := Vector3(e, h, e)
+		var q10 := Vector3(s, lip, e)
+		var q11 := Vector3(s, lip, s)
+		var q01 := Vector3(e, lip, s)
+		_tri_n(st, nx, q00, q10, q11)
+		_tri_n(st, nz, q00, q11, q01)
+		_quad_n(st, Vector3.RIGHT, Vector3(s, 0.0, e), Vector3(s, 0.0, s), q11, q10)
+		_quad_n(st, Vector3.BACK, Vector3(e, 0.0, s), Vector3(s, 0.0, s), q11, q01)
+		_quad_n(st, Vector3.LEFT, Vector3(e, 0.0, e), Vector3(e, 0.0, s), q01, q00)
+		_quad_n(st, Vector3.FORWARD, Vector3(e, 0.0, e), Vector3(s, 0.0, e), q10, q00)
+	_slopes[id] = st.commit()
+	return _slopes[id]
+
+
+## A smooth tile (TerrainRegions.md 14): one stud square, one plate tall, its
+## origin at a corner (the layer scales x and z to 1x2, 2x2 ...), the top
+## edges drawn in a touch so it reads as a laid piece. No bottom.
+static func detail_tile() -> ArrayMesh:
+	if _slopes.has("tile"):
+		return _slopes["tile"]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_slab(st, STUD * 0.5, 0.0, STUD * 0.5, STUD * 0.98, PLATE, STUD * 0.98)
+	_slopes["tile"] = st.commit()
+	return _slopes["tile"]
+
+
+## A stalactite or stalagmite (TerrainRegions.md 14.2): round bricks a plate
+## each, narrowing, then a cone; its foot at the origin, growing up +y (the
+## layer turns it over to hang from a roof). Eight sides, flat-shaded.
+static func spike() -> ArrayMesh:
+	if _slopes.has("spike"):
+		return _slopes["spike"]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rings := [[0.40, 0.36], [0.30, 0.26], [0.20, 0.16]]
+	var y := 0.0
+	var last := 0.0
+	for r in rings:
+		var r0: float = r[0] * STUD
+		var r1: float = r[1] * STUD
+		if last > 0.0:
+			_ring_cap(st, last, r0, y)
+		_frustum(st, r0, r1, y, y + PLATE)
+		y += PLATE
+		last = r1
+	var tip := 0.12 * STUD
+	_ring_cap(st, last, tip, y)
+	_frustum(st, tip, 0.0, y, y + PLATE * 2.0)
+	_slopes["spike"] = st.commit()
+	return _slopes["spike"]
+
+
+## Eight-sided frustum sides, radius r0 at y0 to r1 at y1.
+static func _frustum(st: SurfaceTool, r0: float, r1: float, y0: float, y1: float) -> void:
+	for i in SIDES:
+		var a0 := TAU * float(i) / SIDES
+		var a1 := TAU * float(i + 1) / SIDES
+		var c0 := Vector3(cos(a0), 0.0, sin(a0))
+		var c1 := Vector3(cos(a1), 0.0, sin(a1))
+		var mid := (c0 + c1).normalized()
+		var n := (mid * (y1 - y0) + Vector3(0.0, r0 - r1, 0.0)).normalized()
+		var b0 := c0 * r0 + Vector3(0.0, y0, 0.0)
+		var b1 := c1 * r0 + Vector3(0.0, y0, 0.0)
+		var t0 := c0 * r1 + Vector3(0.0, y1, 0.0)
+		var t1 := c1 * r1 + Vector3(0.0, y1, 0.0)
+		_tri_n(st, n, b0, b1, t1)
+		if r1 > 0.0:
+			_tri_n(st, n, b0, t1, t0)
+
+
+## The flat ring between radius r_out and r_in at height y, facing up.
+static func _ring_cap(st: SurfaceTool, r_out: float, r_in: float, y: float) -> void:
+	for i in SIDES:
+		var a0 := TAU * float(i) / SIDES
+		var a1 := TAU * float(i + 1) / SIDES
+		var c0 := Vector3(cos(a0), 0.0, sin(a0))
+		var c1 := Vector3(cos(a1), 0.0, sin(a1))
+		var up := Vector3(0.0, y, 0.0)
+		_tri_n(st, Vector3.UP, c0 * r_out + up, c1 * r_out + up, c1 * r_in + up)
+		_tri_n(st, Vector3.UP, c0 * r_out + up, c1 * r_in + up, c0 * r_in + up)
+
+
+
 ## One chamfered course: a box whose bottom is drawn in a touch, so the
 ## silhouette has the printed bevel rather than a hard voxel corner.
 static func _slab(st: SurfaceTool, cx: float, y: float, cz: float,

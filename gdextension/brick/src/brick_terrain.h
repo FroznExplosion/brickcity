@@ -721,6 +721,10 @@ public:
 
     static int height_at(int x, int z);
     static int solid_at(int x, int yp, int z);
+    /// Every column x, z in lo..hi and course y from lo.y by `plates` to hi.y
+    /// whose `plates` plates are all `material`: x, y, z each, in x, z, y
+    /// order (the wiring's wire bricks in an edit's box, WiringLinks.scan).
+    static PackedInt32Array material_courses(Vector3i lo, Vector3i hi, int material, int plates);
     static int surface_plate(int x, int z);
     /// The top plate of the field AS GENERATED: noise and pads, no sculpt.
     /// The sea is measured on this, so a hole dug in the beach is not ocean
@@ -1126,6 +1130,11 @@ public:
     /// `hidden`: boxes (lo, hi pairs, terrain frame) whose bricks are left out
     /// (bricks shot and hidden till their tile is rebuilt, TerrainBricks).
     static Dictionary overlay_pick(const Array &lists, Vector3 eye, Vector3 forward, double range_m,
+            double cos_half, int max_bricks, const PackedVector3Array &hidden);
+    /// overlay_pick's answer, byte for byte, faster in a cave (a flat key
+    /// table kept between calls; Docs/HandoffEditCells.md step 6).
+    /// TerrainBricks uses it; overlay_pick stays as its reference.
+    static Dictionary overlay_pick_fast(const Array &lists, Vector3 eye, Vector3 forward, double range_m,
             double cos_half, int max_bricks, const PackedVector3Array &hidden);
     /// The listed brick (overlay_bricks' 17 floats) whose box holds `point`,
     /// from any of `lists` -- at any range, not only what overlay_pick laid
