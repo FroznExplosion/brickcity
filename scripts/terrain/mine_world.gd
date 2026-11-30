@@ -2578,7 +2578,11 @@ func pause_closed() -> void:
 
 func _save_dir() -> String:
 	if _gate:
-		return UserPaths.DEV + "mine_saves/"
+		# One folder per checkout: every worktree's runs share user://, and
+		# two chats' gates on the same world wrote and deleted each other's
+		# region files (--gate's save check lost a region when another
+		# chat's --gate=multibreak ran beside it, 2026-11-30).
+		return UserPaths.DEV + "mine_saves/%08x/" % (ProjectSettings.globalize_path("res://").hash() & 0xffffffff)
 	return (UserPaths.DEV + "mine_plain/") if plain else (UserPaths.SAVES + "mine_world/")
 
 
