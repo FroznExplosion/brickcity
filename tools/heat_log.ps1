@@ -23,6 +23,15 @@
 #               "passive" (passive_pct under 100), "reasons" (throttle not 0);
 #               several joined by "+"; empty = not held back. Files begun before
 #               this column was added have no header for it.
+#   commit_mb   memory committed system-wide (RAM + page file in use), MB
+#   procs_mb    every process's private bytes summed, MB
+#   driver_mb   commit_mb - procs_mb: memory no program holds -- the kernel and
+#               drivers. The AMD driver keeps memory it never gives back
+#               (CLAUDE.md "Low memory that is not the game"): this column
+#               climbing is that, and shows which runs feed it.
+#   pool_np_mb  kernel non-paged pool, MB (a driver leak shows here too)
+#   pool_p_mb   kernel paged pool, MB
+#   A file begun before these columns gets the new header put on it at start.
 #
 # A summary of a test run (peak, time at the limit): python tools/heat_sum.py
 #
@@ -47,8 +56,24 @@ $counters = @(
     '\Processor Information(_Total)\% Processor Performance',
     '\GPU Engine(*engtype_3D)\Utilization Percentage',
     '\GPU Adapter Memory(*)\Shared Usage',
-    '\Memory\Available MBytes'
+    '\Memory\Available MBytes',
+    '\Memory\Committed Bytes',
+    '\Memory\Pool Nonpaged Bytes',
+    '\Memory\Pool Paged Bytes'
 )
+$HEADER = 'time,temp_c,passive_pct,throttle,cpu_perf,gpu_3d,gpu_mb,free_mb,godot,limit,commit_mb,procs_mb,driver_mb,pool_np_mb,pool_p_mb'
+
+# A file begun by an older logger: its header names fewer columns. Put the new
+# one on (old rows simply lack the new fields).
+function Fix-Header($file) {
+    if (-not (Test-Path $file)) { return }
+    $lines = Get-Content -Path $file
+    if ($lines.Count -gt 0 -and $lines[0] -ne $HEADER) {
+        $lines[0] = $HEADER
+        Set-Content -Path $file -Value $lines
+    }
+}
+$fixed = @{}
 
 # What a Godot process runs: the scene or script it was given, plus its user
 # args (-- --gate), or "editor".
@@ -67,9 +92,13 @@ while ($true) {
     $now = Get-Date
     $file = Join-Path $dir ('heat_{0:yyyy-MM-dd}.csv' -f $now)
     if (-not (Test-Path $file)) {
-        Add-Content -Path $file -Value 'time,temp_c,passive_pct,throttle,cpu_perf,gpu_3d,gpu_mb,free_mb,godot,limit'
+        Add-Content -Path $file -Value $HEADER
+    } elseif (-not $fixed.ContainsKey($file)) {
+        try { Fix-Header $file } catch {}
     }
+    $fixed[$file] = $true
     $temp = ''; $passive = ''; $throttle = ''; $cpu = ''; $gpu = 0.0; $gpuMb = 0.0; $free = ''
+    $commit = ''; $poolNp = ''; $poolP = ''; $procs = ''
     try {
         foreach ($s in (Get-Counter $counters -ErrorAction SilentlyContinue).CounterSamples) {
             $p = $s.Path
@@ -80,6 +109,9 @@ while ($true) {
             elseif ($p -like '*utilization percentage') { $gpu += $s.CookedValue }
             elseif ($p -like '*shared usage') { $gpuMb += $s.CookedValue / 1MB }
             elseif ($p -like '*available mbytes') { $free = [int]$s.CookedValue }
+            elseif ($p -like '*committed bytes') { $commit = [int]($s.CookedValue / 1MB) }
+            elseif ($p -like '*pool nonpaged bytes') { $poolNp = [int]($s.CookedValue / 1MB) }
+            elseif ($p -like '*pool paged bytes') { $poolP = [int]($s.CookedValue / 1MB) }
         }
     } catch {}
     $godot = @()
@@ -88,12 +120,16 @@ while ($true) {
             $godot += '{0} {1}MB' -f (Describe-Godot $g.CommandLine), [int]($g.WorkingSetSize / 1MB)
         }
     } catch {}
+    try { $procs = [int]((Get-Process | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB) } catch {}
+    $driver = ''
+    if ($commit -ne '' -and $procs -ne '') { $driver = $commit - $procs }
     $limit = @()
     if ($temp -ne '' -and [double]$temp -ge $HOT_C) { $limit += 'hot' }
     if ($passive -ne '' -and $passive -lt 100) { $limit += 'passive' }
     if ($throttle -ne '' -and $throttle -ne 0) { $limit += 'reasons' }
-    $line = '{0:HH:mm:ss},{1},{2},{3},{4},{5},{6},{7},"{8}",{9}' -f $now, $temp, $passive, $throttle, $cpu,
-        [int][Math]::Min(100, $gpu), [int]$gpuMb, $free, (($godot -join '; ') -replace '"', "'"), ($limit -join '+')
+    $line = '{0:HH:mm:ss},{1},{2},{3},{4},{5},{6},{7},"{8}",{9},{10},{11},{12},{13},{14}' -f $now, $temp, $passive, $throttle, $cpu,
+        [int][Math]::Min(100, $gpu), [int]$gpuMb, $free, (($godot -join '; ') -replace '"', "'"), ($limit -join '+'),
+        $commit, $procs, $driver, $poolNp, $poolP
     try { Add-Content -Path $file -Value $line } catch {}
     Start-Sleep -Seconds $Every
 }

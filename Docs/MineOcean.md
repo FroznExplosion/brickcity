@@ -30,6 +30,7 @@ look from inside it, and things to do in it.
 | 3 | Currents: fast water paths through the deep that carry swimmers | built |
 | 4 | Underwater villages: dry domes, flooding when broken | open |
 | 5 | Later: caustics on the floor, light shafts, sea life, boats that dive | open |
+| 2.5 | The sheet draws the brick look; real pieces only round the eye | tried, dropped |
 
 ### 2.1 Stage 1 -- the deep floor
 
@@ -81,6 +82,31 @@ Fast water paths through the deep (`scripts/water/mine_currents.gd`,
   flow (`Pawn.water_flow`) -- swimmers are carried, and steer out of it.
 * **Look**: streaks drifting along the path near the eye.
 * Regions round the player (two each way) are worked out as the player moves.
+
+### 2.5 The sheet in bricks (tried, dropped 2026-11-29)
+
+The sea's GPU cost is its real brick pieces: 1x1 to 12 m, 2x2 to 24 m
+(`SEA_FINE_M`, `SEA_NEAR_M` in mine_water.gd), the smooth sheet past them.
+Tried: pieces only to 8 m (no 2x2 tier) and the sheet faking their look past
+that (per-stud tint from screen derivatives, faked risers, print lines;
+commit d7383e93, reverted).
+
+* **Cost** (`--gate=gpu`, 1280x720 x0.75, editor closed, same code, both
+  runs started under 65 C, not held back; "sea hidden" row): old sea
+  -1.08 ms on foot, -1.17 ms 25 m up; 8 m sea -0.35 / -0.46. About 0.7 ms
+  saved both ways.
+* **Look**: from a low eye (`--gate=sea`, `sea_band_low.png`) the tiles
+  stopped on a hard line 8 m out; the old sea's 2x2 pieces carry the tile
+  pattern nearly to the horizon. Fading the grid lines per axis did not help
+  (the edge stayed, long stripes ran to the horizon). The user chose the
+  look: pieces back to 12/24 m.
+* **The brick look past 24 m only**: no visible difference from the smooth
+  sheet in any `--gate=sea` shot (low, along, coast), and the sheet's cost
+  the same within noise (-0.18 / +0.04 ms vs -0.02 / -0.18). Not kept: far
+  water needs no texture.
+
+`--gate=ocean` keeps the two low open-sea shots (`ocean_surface.png`,
+`ocean_surface_down.png`) for the tier hand-over.
 
 ### 2.4 Stage 4 -- villages (open)
 

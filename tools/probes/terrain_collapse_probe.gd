@@ -20,6 +20,10 @@ extends SceneTree
 ##     laps) lets go where a stone arm (2x4 bond) of the same shape holds.
 ##   * sand: a sand block in the air falls as columns, never as a piece;
 ##     sand standing on the ground stays; a stack of sand falls together.
+##   * shelf and tall bricks (fit on): generated ground held on one side lets
+##     go of the shelf only, never the walls beside it that rest on ground,
+##     and no tall pattern brick splits between its courses (TerrainRegions.md
+##     12.4: why TALL_BODIES stays off).
 ##   * cost: the flat shot's and the arm's survey times, the worker's budget.
 
 const MASS := 0.1   # BrickPalette.MASS_PER_CELL
@@ -49,6 +53,8 @@ func _initialize() -> void:
 		_check_tension()
 		_check_bond()
 		_check_big_island()
+		if TerrainFit.get_enabled():
+			_check_tall_whole()
 		_check_cache()
 		_check_drawn()
 		_check_roof()
@@ -423,3 +429,56 @@ func _check_sand() -> void:
 	r = _survey(Vector3i(4, 13, 4), Vector3i(5, 18, 5))
 	_expect((r.sand as PackedInt32Array).size() == 16 and _all_cells(r) == 4,
 			"sand under stone: sand falls as columns, the stone as a piece")
+
+
+## TALL BRICKS FALL WHOLE (Docs/TerrainRegions.md 12.4): a fitted tall brick
+## is one solver body, so a break never runs between its courses. A shelf of
+## generated ground, held on one side only, surveyed at falling stud
+## strengths: only the shelf falls (the pit's walls rest on ground: with
+## TALL_BODIES on they did not: the solver's walk counts hops, not height),
+## and every pattern brick taller than a course that falls uncut
+## (its whole footprint in one entry, every cell of it still solid ground
+## under the top course) falls with all its courses.
+func _check_tall_whole() -> void:
+	var tall_fell := 0
+	var split := 0
+	var outside := 0
+	for t in [3.0, 1.0, 0.3, 0.1, 0.03, 0.01]:
+		BrickTerrain.clear_terrain_edits()
+		_fill(Vector3i(8, -24, -2), Vector3i(13, 0, 9), 0)    # the pit in front
+		_fill(Vector3i(0, -24, -2), Vector3i(7, 0, -1), 0)    # its sides
+		_fill(Vector3i(0, -24, 8), Vector3i(7, 0, 9), 0)
+		_fill(Vector3i(0, -24, 0), Vector3i(7, -16, 7), 0)    # under the shelf
+		var r := _survey(Vector3i(0, -24, -2), Vector3i(13, 0, 9), t)
+		var fell := {}
+		for g in r.groups:
+			var p: PackedInt32Array = g
+			for i in range(0, p.size(), 6):
+				fell[Vector4i(p[i], int(floor(p[i + 1] / 3.0)), p[i + 2], p[i + 3] * 64 + p[i + 4])] = true
+		for k in fell:
+			if k.x < base.x or k.x > base.x + 7 or k.z < base.z or k.z > base.z + 7 or k.y * 3 + 2 < base.y - 15:
+				outside += 1
+			var b: Dictionary = TerrainFit.brick_at(k.x, k.y, k.z)
+			if b.is_empty() or int(b.h) < 2 or int(b.x) != k.x or int(b.z) != k.z or int(b.sx) * 64 + int(b.sz) != k.w:
+				continue
+			if not _whole_solid(b):
+				continue   # cut by the pit or the top course: tiled again a course
+			tall_fell += 1
+			for c in range(int(b.c), int(b.c) + int(b.h)):
+				if not fell.has(Vector4i(k.x, c, k.z, k.w)):
+					split += 1
+					break
+	_expect(outside == 0, "shelf: only the shelf falls, the pit's walls stand on their ground (%d fallen courses outside it)" % outside)
+	_expect(tall_fell > 0 and split == 0, "tall bricks: none split between its courses (%d of %d fallen courses of tall bricks)" % [split, tall_fell])
+
+
+## Every cell of a pattern brick still solid, under its columns' top course.
+func _whole_solid(b: Dictionary) -> bool:
+	for c in range(int(b.c), int(b.c) + int(b.h)):
+		for dz in int(b.sz):
+			for dx in int(b.sx):
+				var x := int(b.x) + dx
+				var z := int(b.z) + dz
+				if c * 3 + 2 >= BrickTerrain.surface_plate(x, z) or BrickTerrain.solid_at(x, c * 3 + 1, z) == 0:
+					return false
+	return true

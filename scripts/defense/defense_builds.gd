@@ -1,7 +1,8 @@
 class_name DefenseBuilds
 extends RefCounted
-## The defense scene's brick builds, as recipes (Docs/Defense.md 6): the wall,
-## the two towers' brick columns and the core. The shipped files
+## The defense scene's brick builds, as recipes (Docs/Defense.md 6, 7): the wall,
+## the kinetic towers' brick columns, the plasma ward's posts, the trapper's
+## column and the core. The shipped files
 ## (content/base/builds/defense/<id>.json) are written from these by
 ## tools/make/make_defense_builds.gd; the scene loads the file (so the workshop
 ## or a mod can change it) and falls back to these.
@@ -9,7 +10,7 @@ extends RefCounted
 ## Cells are studs across, plates up: a brick is 3 plates. Every build starts at
 ## cell zero; DefenseBuild centres its footprint on the item.
 
-const IDS := [&"wall", &"blaster", &"cannon", &"core"]
+const IDS := [&"wall", &"blaster", &"cannon", &"core", &"ward", &"trapper"]
 
 ## Filament colours (brick_grid.h FILAMENT_PALETTE).
 const WHITE := 0
@@ -20,6 +21,8 @@ const ORANGE := 5
 const YELLOW := 6
 const BLUE := 8
 const DARK_RED := 16
+const CYAN := 46
+const PURPLE := 50
 
 
 static func make(id: StringName) -> BuildRecipe:
@@ -36,6 +39,10 @@ static func make(id: StringName) -> BuildRecipe:
 			_cannon(r)
 		&"core":
 			_core(r)
+		&"ward":
+			_ward(r)
+		&"trapper":
+			_trapper(r)
 		_:
 			return null
 	return r
@@ -44,7 +51,7 @@ static func make(id: StringName) -> BuildRecipe:
 ## Does a build have a key course -- its top course, which a turret's gun
 ## stands on? A turret whose top course is gone is dead (DefenseBuild).
 static func has_key(id: StringName) -> bool:
-	return id == &"blaster" or id == &"cannon"
+	return id == &"blaster" or id == &"cannon" or id == &"trapper"
 
 
 ## 8 studs long, 2 deep, 4 courses in running bond.
@@ -116,3 +123,27 @@ static func _core(r: BuildRecipe) -> void:
 	y += 3
 	r.add("brick_2x4_z", Vector3i(3, y, 3), YELLOW)
 	r.add("brick_2x4_z", Vector3i(5, y, 3), YELLOW)
+
+
+## The Plasma Ward's frame: 8 studs long like the wall, two 2x2 posts four
+## bricks high at its ends and a cyan lintel over them. The screen between the
+## posts is plasma, not bricks (DefenseLooks.plasma_sheet).
+static func _ward(r: BuildRecipe) -> void:
+	for course in 4:
+		r.add("brick_2x2", Vector3i(0, course * 3, 0), DARK_GREY)
+		r.add("brick_2x2", Vector3i(6, course * 3, 0), DARK_GREY)
+	r.add("brick_2x4_x", Vector3i(0, 12, 0), CYAN)
+	r.add("brick_2x4_x", Vector3i(4, 12, 0), CYAN)
+
+
+## The Plasma Trapper's column: a 4x4 foot, two crossed purple courses, a black
+## 2x2 column and a cyan top course the vacuum head stands on.
+static func _trapper(r: BuildRecipe) -> void:
+	r.add("plate_4x4", Vector3i(0, 0, 0), DARK_GREY)
+	r.add("brick_2x4_x", Vector3i(0, 1, 0), PURPLE)
+	r.add("brick_2x4_x", Vector3i(0, 1, 2), PURPLE)
+	r.add("brick_2x4_z", Vector3i(0, 4, 0), PURPLE)
+	r.add("brick_2x4_z", Vector3i(2, 4, 0), PURPLE)
+	r.add("brick_2x2", Vector3i(1, 7, 1), 1)
+	r.add("brick_2x2", Vector3i(1, 10, 1), 1)
+	r.add("brick_2x2", Vector3i(1, 13, 1), CYAN)

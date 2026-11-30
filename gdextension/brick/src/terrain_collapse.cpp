@@ -141,10 +141,14 @@ struct TopCache {
 };
 
 /// Stage D's tall bodies (a fitted tall brick ONE solver body, all its
-/// courses). Off: with them terrain_collapse_probe's "weak studs" let two
-/// ground bricks beside the pillar go with the arm (2026-11-26, not yet
-/// understood; Docs/TerrainRegions.md 12.4). Off, a tall brick is a body a
-/// course, as before.
+/// courses). OFF: BrickWorld::solve_stress takes a block's supporters to be
+/// its neighbours nearer the ground in the grounding walk, counted in HOPS;
+/// a tall body is one hop for 2-3 courses, so ground beside it is walked
+/// through it, hangs from it (tension) and fails at weak studs while it rests
+/// on ground below (terrain_collapse_probe's shelf: 210 courses of the pit's
+/// walls fell; Docs/TerrainRegions.md 12.4). Needs the walk by height, a
+/// solver (destruction) change. Off, a tall brick is a body a course; its
+/// courses overlap fully, the strongest joint, and the shelf never split one.
 constexpr bool TALL_BODIES = false;
 
 struct VBrick {
