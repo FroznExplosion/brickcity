@@ -181,6 +181,9 @@ static func scan(w, lo: Vector3i, hi: Vector3i) -> void:
 	var n := (hi.x - lo.x + 1) * (hi.z - lo.z + 1) * ((hi.y - y0) / COURSE + 1)
 	if n <= 0 or n > SCAN_MAX:
 		return
+	if w.solid_fn == w.terrain_solid:
+		_scan_terrain(w, Vector3i(lo.x, y0, lo.z), hi, m)
+		return
 	var changed := false
 	for x in range(lo.x, hi.x + 1):
 		for z in range(lo.z, hi.z + 1):
@@ -196,6 +199,59 @@ static func scan(w, lo: Vector3i, hi: Vector3i) -> void:
 				w._changed_cells.append(k)
 				changed = true
 	if changed:
+		w._changed()
+
+
+## scan with the terrain's own cells: the wire bricks now in the box in one
+## call (BrickTerrain.material_courses, Docs/HandoffEditCells.md step 6: a
+## grenade's box was 0.1-0.3 ms of solid_at calls), then the nodes it gained
+## and lost, in the walk's order (x, z, y), as the walk would note them.
+## `check_scan`: the walk too, on a copy, and `scan_differ` counts boxes
+## whose changes differ (the wiring gate, `-- --wiring-scan-check`).
+static var check_scan := false
+static var scan_differ := 0
+static var scans := 0
+static var call_us := 0
+static var walk_us := 0
+
+
+static func _scan_terrain(w, lo: Vector3i, hi: Vector3i, m: int) -> void:
+	var t0 := Time.get_ticks_usec()
+	var now := {}
+	var found := BrickTerrain.material_courses(lo, hi, m, COURSE)
+	for i in range(0, found.size(), 3):
+		now[Vector3i(found[i], found[i + 1], found[i + 2])] = true
+	var changes: Array[Vector3i] = []
+	for k: Vector3i in now:
+		if not w.wires.has(k):
+			changes.append(k)
+	for k: Vector3i in w.wires:
+		if k.x >= lo.x and k.x <= hi.x and k.z >= lo.z and k.z <= hi.z and k.y >= lo.y and k.y <= hi.y \
+				and posmod(k.y - lo.y, COURSE) == 0 and not now.has(k):
+			changes.append(k)
+	changes.sort_custom(func(a: Vector3i, b: Vector3i) -> bool:
+		return a.x < b.x or (a.x == b.x and (a.z < b.z or (a.z == b.z and a.y < b.y))))
+	scans += 1
+	call_us += Time.get_ticks_usec() - t0
+	if check_scan:
+		var t1 := Time.get_ticks_usec()
+		var walk: Array[Vector3i] = []
+		for x in range(lo.x, hi.x + 1):
+			for z in range(lo.z, hi.z + 1):
+				for y in range(lo.y, hi.y + 1, COURSE):
+					var k := Vector3i(x, y, z)
+					if is_wire(w, k) != w.wires.has(k):
+						walk.append(k)
+		walk_us += Time.get_ticks_usec() - t1
+		if walk != changes:
+			scan_differ += 1
+	for k in changes:
+		if w.wires.has(k):
+			w.wires.erase(k)
+		else:
+			w.wires[k] = true
+		w._changed_cells.append(k)
+	if not changes.is_empty():
 		w._changed()
 
 

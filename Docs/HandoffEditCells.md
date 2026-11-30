@@ -796,6 +796,30 @@ printed_core.gdshaderinc; they read `drawn_gen`, which 5b sets in the
 in-place `_swap_now`. Gates: breaklag `--burst --burst-every=1` (hidden
 the frame shot), `--gate=bricks` (hole handed to the rebuilt tile).
 
+**5d measured 2026-11-30 (branch claude/infallible-chaplygin-f7fa3a), nothing
+pruned yet.** The burst gate counted a hole one frame late (it read
+`drawn_gen` at the next frame's start, before that frame's process landed the
+bake); it now checks at `frame_pre_draw` and counts frames, and the gate splits
+each edit bake (slot, queue, bake, land, swap; build_tile's stages; bakes over
+14 ms). Quiet machine, 60-78 C, never held back:
+- `--burst --burst-every=1`: holes drawn the frame after the shot 24-25 of 30,
+  two frames on 2-3, three or four frames on 2-3; never in the shot's frame
+  (the bake starts that frame and lands the next). Bake mean 8.7-10.7 ms
+  (light 4.6-6.0, behind 1.2, regions 1.5), queue 0: no thread waits.
+- `--streaming`: single bricks 15-22 ms (the next frame) in a cool run, 3
+  bricks over 2 tiles 33 ms (two frames); bake mean 16.4 ms there (light 7.5,
+  regions 3.8, behind 2.8 of which cells 1.7).
+- **The tail is the first edit in an area**: one brick names 6 tiles and
+  every one relights all 13 regions (`regions_relit` 13, baked 0), light
+  17-33 ms a tile: the hole 4 frames late, and the next shots on those tiles
+  2-3 frames (their bakes carry that edit, so their batch waits for it --
+  correctly: letting a merged batch's older bakes swap alone was tried and
+  changed nothing). Light is the 5c / light chat's area: the first-edit
+  relight (why those kept regions are relit whole) is what stands between 5b
+  and pruning the instant holes.
+- Behind cells (tile-wide, ~1-1.7 ms) and the edge serials are real but small
+  beside that; cutting them moves the mean, not the tail.
+
 ### Step 6 -- one edit batch a frame; the glue in C++
 
 **What.** Everything that runs per edit on the main thread, once a frame for
@@ -873,8 +897,11 @@ the run's noise (Water -0.15, Bricks -0.16, Far -0.07, Streamer +0.11, Deep
   is what step 5b replaces. The rest of a fill after the pick (~0.3 ms: the
   lists gathered, the buffer sized, `_mm.buffer` uploaded) moves with step 5's
   overlay list per region. Both wait until step 5 is merged.
-- Found on the way, not changed: `--gate=mobs` fails "a boar hurt by the
-  player charges and hits" with the batch on AND off (pre-existing); the
+- Found on the way: `--gate=mobs` failed "a boar hurt by the player charges
+  and hits" with the batch on AND off. Not the batch: a herd noted a member's
+  health only at its think (4 a second), and the gate hurts the boar 10
+  frames after spawning it, so the blow was never seen. Fixed: health noted
+  when a member joins (`Herd.note_joined`); the gate passes. Not changed: the
   multibreak gate's first Mega Pickaxe makes 0 edits both ways (its target).
   `wiring_gate`'s wire-brick check now waits a frame (the wiring hears of an
   edit at the end of its frame); its zombie-alarm check failed once of four
@@ -905,8 +932,16 @@ rebuild into the tile drawn): handover (0 gaps, 0 drawn twice), collapse
 (16/16), multibreak (holes 36-97 ms, Mega Pickaxe 97, grenades 49-83, 3
 batches for its 8 edits), cave (picks 0 differ).
 
-What would cost next, if edits get many a frame: `MineWiring.check`'s box
-walk (one C++ call for "wire bricks in this box" in the wiring's own file).
+**Then (same branch, 2026-11-30): the wiring's box walk in one call.**
+`WiringLinks.scan` asked `solid_at` through a Callable for every stud and
+course of the edit's box. With the terrain's own `solid_fn` it now calls
+`BrickTerrain.material_courses(lo, hi, material, plates)` (C++: the courses of
+one material in a box, in the walk's x, z, y order) and notes the nodes gained
+and lost in the walk's order; a probe's own `solid_fn` keeps the walk.
+`-- --wiring-scan-check` runs both: the wiring gate checks them equal (0 of
+118 boxes differ), multibreak prints them: 13 boxes, 0 differ, 0.029 ms a box
+against the walk's 0.177 (the same boxes in one run; the CPU was clocked down
+to a third then, so read the ratio, not the ms). wiring_probe 201/201.
 
 ### Step 7 -- the deep tier the same way
 

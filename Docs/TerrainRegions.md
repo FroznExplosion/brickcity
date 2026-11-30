@@ -315,6 +315,38 @@ The city's and planets' big MultiMeshes (BrickBoxes, BrickNear, impostors)
 would save the same 128 B an instance; their areas' call (they are drawn
 interpolation OFF too).
 
+**The static left with no world, taken apart (2026-11-30).** Measured three
+ways: `tools/probes/shader_mem_probe.gd` (windowed: every game shader drawn
+on a box in a shadowed 3D view, one at a time), the teardown run headless
+(no renderer: what is left is not the renderer's), and a last teardown step
+that empties every loaded class's `static var` containers one by one.
+- Shaders: all 38 together +41 MB static (water.gdshader alone 3.9; drawn
+  last in the full run it read 38, an order effect) but **+620 MB private**:
+  their pipelines live in the driver.
+- Headless the world-less static is 279 MB against a windowed 414: the
+  window and renderer ~100 (an empty window is ~205 static against a
+  headless boot's 101), the shaders ~40.
+- **The trees' impostor bakes kept their pictures twice**:
+  `ImpostorLod._bakes` keeps every tree mesh's bake for the run, and a bake
+  (fresh or from the disk cache) held the CPU `albedo_image` and
+  `normal_image` beside the textures made from them, read only by the disk
+  save. Now dropped once the textures exist and the disk copy is written
+  (`_drop_images`). --gate=mem: static 510 -> 465 MB at spawn, 546 -> 496
+  underground, 414 -> 368 with no world. impostor_probe 30 ok.
+- What the class statics hold after that: ~14 MB (GunPlaceholderParts 3,
+  ImpostorLod's fading shaders 1.6, TerrainCoarse layouts 1.4, ...). No
+  orphan nodes.
+- **New since 2026-11-29 (main, edit-cells 5a/5b and edge slopes), not
+  changed here:** the bake by region's kept regions, `BrickTerrain`'s region
+  cache (25 tiles, 325 regions, PackedArrays, so in the static count):
+  31 MB at spawn, 43 MB underground -- the "world node" line (it goes with
+  `set_mesh_region(0)` at the world's exit). The tiles' kept bake grew 20 ->
+  36 MB and their meshes' video 58 -> 102 MB. --gate=mem prints the cache
+  ("C++ region cache") and the panel shows it.
+- Left unexplained: ~75 MB of the 368 (window 205, scripts and scene 32,
+  shaders 41, statics 14). Next places to look: Jolt's own tables after a
+  world's bodies, the RD's grown render lists.
+
 **Video (step C).** Of the ~374 MB of video textures, the PBR arrays are 180
 (stone 61, wood 67, metal 34, print bead 8, leaf 3: the .ctexarray sizes),
 the icons 55, the directional shadow atlas 16 (Low is 2048; the positional

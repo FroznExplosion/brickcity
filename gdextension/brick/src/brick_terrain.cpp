@@ -3556,6 +3556,37 @@ int BrickTerrain::generated_plate(int x, int z) {
 
 int BrickTerrain::solid_at(int x, int yp, int z) { return g_field.solid_at(x, yp, z); }
 
+PackedInt32Array BrickTerrain::material_courses(Vector3i lo, Vector3i hi, int material, int plates) {
+    // WiringLinks.scan's walk in one call (Docs/HandoffEditCells.md step 6:
+    // a solid_at Callable a course-stud was a grenade's 0.1-0.3 ms). The same
+    // cells in the same order: x, then z, then y by `plates` from lo.y.
+    PackedInt32Array out;
+    if (plates < 1 || hi.x < lo.x || hi.z < lo.z || hi.y < lo.y) {
+        return out;
+    }
+    std::vector<int32_t> v;
+    for (int x = lo.x; x <= hi.x; ++x) {
+        for (int z = lo.z; z <= hi.z; ++z) {
+            for (int y = lo.y; y <= hi.y; y += plates) {
+                bool all = true;
+                for (int p = 0; p < plates && all; ++p) {
+                    all = g_field.solid_at(x, y + p, z) == material;
+                }
+                if (all) {
+                    v.push_back(x);
+                    v.push_back(y);
+                    v.push_back(z);
+                }
+            }
+        }
+    }
+    out.resize((int64_t)v.size());
+    if (!v.empty()) {
+        std::memcpy(out.ptrw(), v.data(), v.size() * sizeof(int32_t));
+    }
+    return out;
+}
+
 int BrickTerrain::get_edit_count() { return (int)edit_count(); }
 
 static void light_store_clear();
@@ -12358,6 +12389,8 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::height_at);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("solid_at", "x", "yp", "z"),
         &BrickTerrain::solid_at);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("material_courses", "lo", "hi", "material", "plates"),
+        &BrickTerrain::material_courses);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("surface_plate", "x", "z"),
         &BrickTerrain::surface_plate);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("carve", "world_point", "radius_m"),
