@@ -413,6 +413,8 @@ func _add_member(h: Herd, spot: Vector3, hp: float) -> MobAnimal:
 	if hp > 0.0 and hp < float(def.hp):
 		p.health.apply_impact(float(def.hp) - hp, &"")
 	h.members.append(a)
+	# Its health from now: a blow before the herd's next think still counts.
+	h.note_joined(a.index, a.hp())
 	mobs.append(a)
 	return a
 
