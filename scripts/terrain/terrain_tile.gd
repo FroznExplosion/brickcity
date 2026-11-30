@@ -600,6 +600,7 @@ func _refill_instances() -> void:
 		mm.instance_count = count
 		if count > 0:
 			mm.set_buffer(buf)
+		MultiMeshCopies.drop(mm)   # the count's interpolation copies (TerrainRegions 2.3)
 		have[kind] = true
 	# Kinds it had none of before.
 	if _studs_shown:

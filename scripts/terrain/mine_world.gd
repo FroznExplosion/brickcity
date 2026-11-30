@@ -3074,7 +3074,9 @@ func _metrics_counts() -> Dictionary:
 ## On the panel's worker every 2 s: the water store under its own lock.
 static func _metrics_slow_counts() -> Dictionary:
 	var f: Dictionary = BrickFluid.memory_stats()
-	return {"water sections": "%d (%.0f MB, %d wet)" % [int(f.sections), float(f.bytes) / 1048576.0, int(f.wet)]}
+	var t: Dictionary = BrickTerrain.get_tile_pack_stats(false)
+	return {"water sections": "%d (%.0f MB, %d wet)" % [int(f.sections), float(f.bytes) / 1048576.0, int(f.wet)],
+			"region cache": "%.0f MB" % (float(t.get("region_bytes", 0)) / 1048576.0)}
 
 func _build_hud() -> void:
 	_hud_layer = CanvasLayer.new()
