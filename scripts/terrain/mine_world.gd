@@ -591,6 +591,10 @@ func generate(s: Dictionary) -> void:
 			_streamer.scatter_radius, tile_m, TerrainTile.SCATTER_RANGE + TerrainTile.RANGE_FADE])
 	# Its overlay is this world's own (`bricks`: deep sections too, shots).
 	_streamer.auto_overlay = false
+	# An edit's rebuild goes into the tile drawn, on screen in one frame, no
+	# new node (Docs/HandoffEditCells.md 5b). `-- --swap-nodes`: the old way
+	# (a new hidden tile swapped with the old one), for A/B.
+	_streamer.in_place = not ("--swap-nodes" in OS.get_cmdline_user_args())
 	add_child(_streamer)
 	_streamer.setup(_mat)
 	_streamer.settle(spawn_xz)
@@ -6045,8 +6049,12 @@ func _run_handover_gate() -> void:
 	for i in range(0, runs.size(), 4):
 		tiles[tile_of.call(runs[i], runs[i + 1])] = true
 	var old := {}
+	var old_gen := {}
 	for c in tiles:
 		old[c] = _streamer._tiles.get(c)
+		# A refresh in place keeps the node: swapped = drawn at a newer
+		# generation (Docs/HandoffEditCells.md 5b).
+		old_gen[c] = int(_streamer.drawn_gen.get(c, -1))
 	var on_screen := _eye_camera().unproject_position(to_global(aim))
 	print("[handover] the brick is at %.0f, %.0f on screen when shot" % [on_screen.x, on_screen.y])
 	_mine(target.p, Vector3.DOWN, null)
@@ -6058,7 +6066,7 @@ func _run_handover_gate() -> void:
 		await RenderingServer.frame_post_draw
 		var n := 0
 		for c in tiles:
-			if _streamer._tiles.get(c) != old[c]:
+			if _streamer._tiles.get(c) != old[c] or int(_streamer.drawn_gen.get(c, -1)) != int(old_gen[c]):
 				n += 1
 		seq.append(n)
 		if n > 0 and n < tiles.size():
@@ -6100,6 +6108,7 @@ func _run_handover_gate() -> void:
 		var entry: Dictionary = {}
 		var rect_tiles := {}
 		var olds := {}
+		var old_gens := {}
 		var gap := 0
 		var twice := 0
 		var seen_out := false
@@ -6119,9 +6128,10 @@ func _run_handover_gate() -> void:
 					if r.has_point(c):
 						rect_tiles[c] = true
 						olds[c] = _streamer._tiles[c]
+						old_gens[c] = int(_streamer.drawn_gen.get(c, -1))
 			var n := 0
 			for c in rect_tiles:
-				if _streamer._tiles.get(c) != olds[c]:
+				if _streamer._tiles.get(c) != olds[c] 						or int(_streamer.drawn_gen.get(c, -1)) != int(old_gens[c]):
 					n += 1
 			var out: bool = (collapse.pieces.pieces.size() > p0) if kind == "piece" \
 					else not collapse._sand.is_empty()

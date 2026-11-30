@@ -145,6 +145,12 @@ var _shown_centre := Vector2i(1 << 30, 0)
 ## once showed the new tile flat and bare for a few frames (the flicker round
 ## every edit); swapping whole in one frame cost a 5 ms step.
 var _swaps := {}
+## IN PLACE (Docs/HandoffEditCells.md 5b): an edit's rebuild is handed to the
+## tile already drawn (TerrainTile.prepare), its changed collider regions made
+## off the space, and put on screen and in the space at the swap
+## (TerrainTile.apply) -- no new node a refresh. The swap's batch, holds and
+## drawn generation are the same. Off: a new hidden tile swapped with the old.
+var in_place := false
 ## A refresh in waiting whose collider is in: it swaps with its BATCH.
 const SWAP_READY := 2
 ## EDITS SWAP TOGETHER (Docs/MineWorld.md 20). Every resident tile one
@@ -500,6 +506,21 @@ func _swap_now(c: Vector2i) -> void:
 	_swaps.erase(c)
 	if old == null or not is_instance_valid(tile):
 		return
+	if bool(job.get("inplace", false)):
+		# One frame: its meshes, studs and scatter, collider (TerrainTile.apply).
+		old.apply()
+		old.set_near(absi(c.x - _centre.x) <= near_show_radius
+				and absi(c.y - _centre.y) <= near_show_radius)
+		old.set_scatter(_scatter_at(c))
+		tiles_version += 1
+		drawn_gen[c] = int(job.get("gen", 0))
+		_built += 1
+		if log_latency and _stamps.has(c):
+			var sti: Dictionary = _stamps[c]
+			sti["swap"] = Time.get_ticks_usec()
+			latency_log.append(sti)
+			_stamps.erase(c)
+		return
 	tile.set_near(absi(c.x - _centre.x) <= near_show_radius
 			and absi(c.y - _centre.y) <= near_show_radius)
 	tile.set_scatter(_scatter_at(c))
@@ -810,6 +831,25 @@ func _land_slots(slots: Array[int], t0: int) -> bool:
 			_dirty.erase(c)
 
 		var t1 := Time.get_ticks_usec()
+		if old != null and in_place:
+			# A REFRESH, in place: the tile drawn takes the bake, made ready
+			# over the next frames, and puts it on screen at the swap.
+			if _swaps.has(c) and not bool(_swaps[c].get("inplace", false)):
+				var was: TerrainTile = _swaps[c].tile
+				if is_instance_valid(was):
+					was.recycle()
+					was.queue_free()
+			old.prepare(data)
+			_swaps[c] = {"tile": old, "step": 1, "gen": gen, "inplace": true}
+			if log_latency and _stamps.has(c):
+				_stamps[c]["land"] = Time.get_ticks_usec()
+			var ims := float(Time.get_ticks_usec() - t1) / 1000.0
+			_worst_surface_ms = maxf(_worst_surface_ms, ims)
+			_worst_tile_ms = maxf(_worst_tile_ms, ims)
+			_assemble_ms = float(Time.get_ticks_usec() - t0) / 1000.0
+			if _assemble_ms >= budget_ms:
+				return false
+			continue
 		var tile := TerrainTile.new()
 		tile.name = "Tile_%d_%d" % [c.x, c.y]
 		tile.phases = true          # surface now, the rest on later frames
@@ -826,9 +866,12 @@ func _land_slots(slots: Array[int], t0: int) -> bool:
 			tile.adopt_from(old)
 			if _swaps.has(c):
 				# Edited again before the last one swapped: that one is stale.
-				var stale: TerrainTile = _swaps[c].tile
-				stale.recycle()
-				stale.queue_free()
+				if bool(_swaps[c].get("inplace", false)):
+					old.discard_prepared()
+				else:
+					var stale: TerrainTile = _swaps[c].tile
+					stale.recycle()
+					stale.queue_free()
 			# The next frame takes the collider and swaps.
 			_swaps[c] = {"tile": tile, "step": 1, "gen": gen}
 			if log_latency and _stamps.has(c):
@@ -883,9 +926,13 @@ func _swap_step(t0: int) -> void:
 		var t1 := Time.get_ticks_usec()
 		match int(job.step):
 			0, 1:
-				tile.set_casts_shadow(old.casts_shadow())
-				if not tile.add_collision(shapes_per_frame):
-					continue
+				if bool(job.get("inplace", false)):
+					if not tile.prepare_collision(shapes_per_frame):
+						continue
+				else:
+					tile.set_casts_shadow(old.casts_shadow())
+					if not tile.add_collision(shapes_per_frame):
+						continue
 				# The collider is in: swap with its batch, in the same
 				# frame if the rest of it is ready too.
 				job.step = SWAP_READY
@@ -918,8 +965,11 @@ func _drop_swap(c: Vector2i) -> void:
 	if _swaps.has(c):
 		var t: TerrainTile = _swaps[c].tile
 		if is_instance_valid(t):
-			t.recycle()
-			t.queue_free()
+			if bool(_swaps[c].get("inplace", false)):
+				t.discard_prepared()   # the tile drawn: only its refresh goes
+			else:
+				t.recycle()
+				t.queue_free()
 		_swaps.erase(c)
 
 
