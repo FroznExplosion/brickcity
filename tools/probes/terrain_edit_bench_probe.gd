@@ -46,6 +46,11 @@ extends SceneTree
 ## named is a fail). And after each load, KEPT == FRESH for the colliders
 ## (step 1): every live tile's region bodies, read back shape by shape from
 ## the physics server, equal a fresh build_tile's boxes region by region.
+## With `--mesh-region=16`, also LIGHT-ONLY == FRESH (step 5c): each tile an
+## edit names by its light alone (`light_tiles`) relit (relight_tile) before
+## anything bakes it, and its attribute streams, studs, overlay bricks and
+## light keys compared with a fresh build_tile's -- the streams written as the
+## engine writes them (checked against mesh_create_surface_data_from_arrays).
 
 const Presets := preload("res://scripts/terrain/worldgen_presets.gd")
 
@@ -67,6 +72,15 @@ var mesh_region := 0
 var region_checks := 0
 var region_differ := 0
 var region_examples: Array[String] = []
+var relight_checks := 0
+var relight_differ := 0
+var relight_falls := {}
+var relight_rebaked := {}
+var relight_detail := 0   # detail pieces (with their light) in the relit tiles
+var relight_examples: Array[String] = []
+var relight_ms: Array[float] = []
+var encode_checks := 0
+var encode_differ := 0
 var _rng := RandomNumberGenerator.new()
 
 
@@ -103,6 +117,17 @@ func _run() -> void:
 	_clear_bodies()
 	_behind_at(centre)
 	BrickTerrain.get_tile_pack_stats(true)
+	if "--lava" in args:
+		# A lava pool on the ground in the middle of the area: block light,
+		# every bake lights every region again (5c's lava case).
+		var lx := centre.x * tile + 16
+		var lz := centre.y * tile + 16
+		var course := floori(float(BrickTerrain.surface_plate(lx, lz) + 1) / 3.0)
+		for dz in 3:
+			for dx in 3:
+				BrickFluid.place(Vector3i(lx + dx, course, lz + dz), 2, 0, 3)
+		BrickFluid.tick_now(2)
+		print("[bench] lava pool at %s course %d: %s" % [Vector2i(lx, lz), course, BrickFluid.stats()])
 	var cells_a_brick := _single(centre)
 	_why("single")
 	_kept_colliders("single")
@@ -135,7 +160,14 @@ func _run() -> void:
 	BrickTerrain.set_generator(0)
 	BrickTerrain.set_bond_top(false)
 	BrickTerrain.set_coarse_smooth_step(8)
+	BrickTerrain.set_edge_slopes(false)
 	if check and mesh_region > 0:
+		print("[bench] light-only == fresh: %d relit tiles compared, %d differ %s; %d detail pieces in them; fell back %s; of the relit, baked first %s; relight mean %.2f ms worst %.2f ms; attribute streams as the engine writes them: %d of %d differ"
+				% [relight_checks, relight_differ, relight_examples, relight_detail, relight_falls, relight_rebaked, _mean(relight_ms), _worst(relight_ms),
+				encode_differ, encode_checks])
+		_expect(relight_checks > 0 and relight_differ == 0 and encode_checks > 0 and encode_differ == 0,
+				"every light-only rewrite equals a fresh build_tile's light, byte for byte (%d of %d differ, encoding %d of %d)"
+				% [relight_differ, relight_checks, encode_differ, encode_checks])
 		print("[bench] region-joined == fresh: %d rebuilds compared, %d differ %s" % [region_checks, region_differ,
 				region_examples])
 		_expect(region_checks > 0 and region_differ == 0,
@@ -181,6 +213,9 @@ func _setup() -> void:
 	print("[bench] pattern library %s, set-up %.0f ms" % ["on" if bool(fill.get("fitted", false)) else "off",
 			_ms(t0)])
 	BrickTerrain.set_behind_faces(true)
+	# The ground's detail layer, as the mine world has it (its pieces carry
+	# their light: a light-only rewrite must send them back too).
+	BrickTerrain.set_edge_slopes(true)
 	stud = BrickWorld.get_stud_metres()
 	plate = BrickWorld.get_plate_metres()
 	tile = BrickTerrain.get_tile_studs()
@@ -269,6 +304,89 @@ func _region_check(t: Vector2i, d: Dictionary) -> void:
 		region_differ += 1
 		if region_examples.size() < 6:
 			region_examples.append("%s %s" % [t, bad])
+
+
+## LIGHT-ONLY == FRESH (step 5c): relight_tile for tile `t` against a fresh
+## build_tile -- each surface's attribute stream, the studs, the overlay's
+## bricks, the light keys and the geometry's hash.
+func _relight_check(t: Vector2i) -> void:
+	var f: Dictionary = BrickTerrain.build_tile_uncached(t.x, t.y)
+	var arrays: Array = f.get("mesh", [])
+	if arrays.is_empty():
+		return
+	# The engine's own stream for the same arrays (a read-back: a probe's).
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, TerrainTile.CUSTOM0_FLAGS)
+	var sd: Dictionary = RenderingServer.mesh_get_surface(am.get_rid(), 0)
+	var layout := TerrainTile.layout_of(am.surface_get_format(0), am.surface_get_array_len(0))
+	# Our stream for the fresh arrays against the engine's own.
+	encode_checks += 1
+	var ours: Dictionary = BrickTerrain.attribute_stream(arrays, layout)
+	if not bool(ours.get("ok", false)) or ours.bytes != sd.get("attribute_data", PackedByteArray()):
+		encode_differ += 1
+		if relight_examples.size() < 6:
+			relight_examples.append("%s encoding: ours %d bytes, engine %d (layout %s)" % [t,
+					(ours.get("bytes", PackedByteArray()) as PackedByteArray).size(),
+					(sd.get("attribute_data", PackedByteArray()) as PackedByteArray).size(), layout])
+	# The geometry drawn (the kept regions, as the tile's last bake joined
+	# them) must be a fresh bake's: a light-only tile's cells did not change.
+	# (geo_hash may still differ: a region's hash reads its neighbours'
+	# serials; the tile drawn and the kept regions are one bake, so the
+	# streamer compares those two.)
+	var kg: Array = BrickTerrain.kept_tile_geometry(t.x, t.y)
+	var geo_bad := ""
+	if kg.size() == 6:
+		var k := 0
+		for key in ["mesh", "glass_mesh", "behind_mesh"]:
+			var fa: Array = f.get(key, [])
+			var fv = fa[Mesh.ARRAY_VERTEX] if not fa.is_empty() else PackedVector3Array()
+			var fi = fa[Mesh.ARRAY_INDEX] if not fa.is_empty() else PackedInt32Array()
+			if var_to_bytes(kg[k]) != var_to_bytes(fv) or var_to_bytes(kg[k + 1]) != var_to_bytes(fi):
+				geo_bad += " " + key
+			k += 2
+	var t0 := Time.get_ticks_usec()
+	var r: Dictionary = BrickTerrain.relight_tile(t.x, t.y, layout)
+	relight_ms.append(_ms(t0))
+	if r.has("fallback"):
+		relight_falls[r.fallback] = int(relight_falls.get(r.fallback, 0)) + 1
+		return
+	if r.has("full") and not r.has("attr_mesh"):
+		var why := "baked, geometry changed (%s)" % r.rebaked
+		relight_falls[why] = int(relight_falls.get(why, 0)) + 1
+		return
+	if r.has("rebaked"):
+		var why := "baked, light only (%s)" % r.rebaked
+		relight_rebaked[why] = int(relight_rebaked.get(why, 0)) + 1
+	relight_checks += 1
+	for k in ["slopes", "slopes_long", "slopes_curved", "slope_corners_in", "slope_corners_out", "detail_tiles", "spikes"]:
+		relight_detail += (r.get(k, PackedFloat32Array()) as PackedFloat32Array).size() / 20
+	var bad: Array[String] = []
+	for pair in [["mesh", "mesh"], ["glass_mesh", "glass"], ["behind_mesh", "behind"]]:
+		var fa: Array = f.get(pair[0], [])
+		var want := PackedByteArray()
+		if not fa.is_empty():
+			want = (BrickTerrain.attribute_stream(fa, layout) as Dictionary).get("bytes", PackedByteArray())
+		var got: PackedByteArray = r.get("attr_" + pair[1], PackedByteArray())
+		if got != want:
+			var n := 0
+			var at := {}
+			if got.size() == want.size():
+				for i in got.size():
+					if got[i] != want[i]:
+						n += 1
+						at[i % layout[0]] = true
+			bad.append("%s %d/%d bytes, %d differ at offsets %s of %s" % [pair[1], got.size(), want.size(), n,
+					at.keys(), layout])
+	if not geo_bad.is_empty():
+		bad.append("GEOMETRY" + geo_bad)
+	for k in ["studs", "overlay_bricks", "sky_dark", "light_lo", "light_hi", "stud_stride", "slopes", "slopes_long",
+			"slopes_curved", "slope_corners_in", "slope_corners_out", "detail_tiles", "spikes"]:
+		if var_to_bytes(r.get(k)) != var_to_bytes(f.get(k)):
+			bad.append(k)
+	if not bad.is_empty():
+		relight_differ += 1
+		if relight_examples.size() < 6:
+			relight_examples.append("%s %s (relit %d)" % [t, bad, int(r.get("regions_relit", 0))])
 
 
 func _bake_section(k: Vector3i, sums: Dictionary) -> Dictionary:
@@ -530,6 +648,10 @@ func _single(centre: Vector2i) -> float:
 		_add(sums, "clear_runs (main)", float(res.clear_ms))
 		var named := _named(res)
 		named_n += named.size()
+		if check and mesh_region > 0:
+			var lt: PackedInt32Array = res.get("light_tiles", PackedInt32Array())
+			for k in range(0, lt.size() - 1, 2):
+				_relight_check(Vector2i(lt[k], lt[k + 1]))
 		var w := 0.0
 		for c in named:
 			var t0 := Time.get_ticks_usec()
@@ -590,6 +712,10 @@ func _blast(corner_tile: Vector2i, cells_a_brick: float) -> void:
 	var named := _named(res)
 	var w := find_ms
 	var main := clear_ms
+	if check and mesh_region > 0:
+		var lt: PackedInt32Array = res.get("light_tiles", PackedInt32Array())
+		for k in range(0, lt.size() - 1, 2):
+			_relight_check(Vector2i(lt[k], lt[k + 1]))
 	for c in named:
 		var t1 := Time.get_ticks_usec()
 		var d := _bake(c, sums)
@@ -632,6 +758,8 @@ func _sustained(centre: Vector2i) -> void:
 		var main := 0.0
 		var work := 0.0
 		var tiles := {}
+		var lit := {}
+		var edited := {}
 		var lo := Vector3i(1 << 30, 1 << 30, 1 << 30)
 		var hi := -lo
 		var any := false
@@ -646,6 +774,14 @@ func _sustained(centre: Vector2i) -> void:
 			main += float(res.clear_ms)
 			for c in _named(res):
 				tiles[c] = true
+			var lt: PackedInt32Array = res.get("light_tiles", PackedInt32Array())
+			var lit_now := {}
+			for q in range(0, lt.size() - 1, 2):
+				lit_now[Vector2i(lt[q], lt[q + 1])] = true
+				lit[Vector2i(lt[q], lt[q + 1])] = true
+			for c in _named(res):
+				if not lit_now.has(c):
+					edited[c] = true
 			lo = Vector3i(mini(lo.x, res.box_lo.x), mini(lo.y, res.box_lo.y), mini(lo.z, res.box_lo.z))
 			hi = Vector3i(maxi(hi.x, res.box_hi.x), maxi(hi.y, res.box_hi.y), maxi(hi.z, res.box_hi.z))
 			any = true
@@ -654,6 +790,13 @@ func _sustained(centre: Vector2i) -> void:
 			var t1 := Time.get_ticks_usec()
 			_survey(res, sums)
 			work += _ms(t1)
+		# The frame's tiles named only by light, by every shot (5c).
+		if check and mesh_region > 0:
+			for c in lit:
+				if not edited.has(c):
+					_relight_check(c)
+		lit.clear()
+		edited.clear()
 		for c in tiles:
 			var t0 := Time.get_ticks_usec()
 			var d := _bake(c, sums)
