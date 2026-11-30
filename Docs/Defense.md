@@ -86,8 +86,9 @@ standing. The bricks (section 6): the six builds are the shipped files, laid and
 solid; half a fresh wall's health takes bricks out and it stands; a blaster with
 its top course gone is destroyed; one beaten down falls in pieces and leaves the
 field. Last, the player's own gun breaks a ghost's brick and cannot hurt the
-spirit; the player's plasma beam burns that spirit, and wears a special down
-without killing it. 42 checks. Headless works.
+spirit; the player's plasma beam burns that spirit, wears a special down
+without killing it, burns plasma while on and stays off with none. 44 checks.
+Headless works.
 
 ## 4. Next
 
@@ -220,7 +221,10 @@ new input action would mean `project.godot`). It burns a spirit, and the ghost
 inside a brick through it; it hauls an exposed spirit in front of the player
 (the lane lets go of it while held); a special it wears down to its floor and
 never kills, so the player drags that one into a trapper's box. The gun holds
-fire while it is on. It costs nothing yet.
+fire while it is on. It burns 6 plasma a second from the purse while on
+(`BEAM_PLASMA_PER_SECOND`); with the purse empty it will not come on. A common
+burnt pays 12 and a special boxed 30, so putting spirits down pays for it and
+hosing the air does not.
 
 **Changed on the way in** (scripts/ghosts):
 
@@ -244,16 +248,16 @@ Built: the player's plasma beam on F; ghosts in bricks (2x2, 1x2, 2x4, a tall 4x
 brick only exploders wear), free spirits, specials; the ward and the trapper as
 brick builds (`content/base/builds/defense/ward.json`, `trapper.json`); two
 purses; build sections on B and the wheel; the zombies (`DefenseEnemy`) are
-gone. Gate 42/42 headless and windowed, td_probe all five sets.
+gone. Gate 44/44 headless, td_probe all five sets.
 
 Open:
 
 1. Seen in a window (`-- --gate --shot`, 2026-11-29): the ward's plasma screen
    between its posts, the trapper and its box's vortex, possessed 2x4 bricks
    coming down the lane. The player's beam is not in a picture yet.
-2. **The player's beam is free and strong**: a common burns in a tenth of a
-   second (200 a second, x1.6 on ectoplasm). If it makes the trappers pointless,
-   it could spend plasma or overheat.
+2. **The player's beam costs plasma** (6 a second, 2026-11-29) but is still
+   strong: a common burns in 0.2 s (200 a second, x1.6 on
+   ectoplasm). Tune the cost or its damage after a night's play.
 3. **Throwers, exploders and specials** are in the rounds but only round 1 is
    in the gate; play a night and tune (ghost speed 1.6-2.4 m/s, damage about a
    zombie's 15 a second, the trapper's 130 a second).
