@@ -182,6 +182,139 @@ drawn); the full world ~2.9 GB. The ground's C++ keeps ~27 MB and does not
 grow (`terrain_ram_probe`). Note the editor binary and the debug extension
 are what the tests run; a release export is smaller.
 
+### 2.2 Water re-measured, and the metrics panel (2026-11-29)
+
+**Water, on main 8100bb27** (after the spare-mesh cap and the sea's return to
+12/24 m pieces). `--gate=mem`: C++ water 24 MB / 273 sections at spawn, 57 MB
+/ 637 after the flight, 87 MB / 974 after the second leg. `--mem-legs=6`:
+25 -> 56 -> 97 -> 48 -> 56 -> 37 -> 46 MB out, 50 MB back at start (275 to
+1,079 sections). **The same as before** (25-95 MB, 276-1,077): the changes
+since were to the drawing (spare meshes, the sea's pieces), not to the
+sections, which are still ~90 KB each and kept inland to the far detail's
+reach (`BrickFluid.set_keep_inland`). The water's nodes: 87 at spawn, 312
+back at start (the spare cap holds; the rest are drawn pieces). What the
+water costs beyond its C++ store, from the teardown below: Godot static
+~9.5 MB, video ~12 MB. Freeing the water gave back ~200-250 MB of private
+bytes, more than its 50-90 MB store: its meshes' driver memory with it.
+So far water (step D) is ~50-90 MB of a ~3 GB process: worth a lighter far
+form only if the far-lake reach grows; the water chat's call.
+
+**The panel: F4 in the mine world** (`scripts/render/metrics_panel.gd`,
+`MetricsPanel`; the readout's key line says so). Hidden it costs three
+`Time.get_ticks_usec` marks a frame. Shown:
+
+```
+frame  16.57 ms  worst  22.75  ( 60 fps)
+CPU     3.32 ms  scripts+physics 0.28  idle 2.12  render 0.92
+GPU    11.02 ms  draw+swap wait 14.00  after 0.18
+RAM   private 2798 MB  static 454  video 584 (tex 341, buf 107)
+sys   free 2941 MB / 15.2 GB  committed 18.5 GB  driver gap 4232 MB
+drawn   833k tris    451 draws  3499 objects  962 nodes
+tiles 144   deep 0   trees 2257   water drawn 56   water sections 365 (31 MB, 167 wet)
+```
+
+- frame: the wall time from one process_frame to the next, mean and worst
+  over half a second.
+- CPU: the main thread's physics ticks and idle process (by marks, as
+  FrameClock) plus the renderer's CPU time
+  (`viewport_get_measured_render_time_cpu`); GPU: the viewport's measured GPU
+  time. "draw+swap wait" is the clock from frame_pre_draw to frame_post_draw,
+  which includes the wait for the swap (vsync).
+- RAM: the process's private bytes (Task Manager's commit size), Godot's
+  static count, video (textures, buffers). sys: free and physical RAM,
+  committed system-wide, and the **driver gap** -- committed minus every
+  process's private bytes, heat_log.ps1's `driver_mb` (CLAUDE.md, low memory
+  that is not the game).
+- The counts are the owner's (`counts`, main thread; `slow_counts`, on the
+  worker: the water store takes the water thread's lock there, never in a
+  frame).
+
+How it keeps to WhereWorkRuns.md: the Performance monitors and the measured
+render times are RenderingServer values the renderer keeps (no GPU
+read-back), read twice a second and only while shown. The memory figures are
+`ProcessMemory.sample()` (C++, `gdextension/brick/src/process_memory.cpp`:
+GetProcessMemoryInfo, GetPerformanceInfo, NtQuerySystemInformation's process
+list; ~4 ms with ~300 processes) on a WorkerThreadPool task every 2 s, picked
+up when `is_task_completed` says so. Its private bytes match PowerShell's
+`PrivateMemorySize64` to the MB (2694 / 2694 in --gate=mem); `private_mb()`
+alone is 0.4 us. The panel calls it by name (`ClassDB.class_call_static`): a
+folder whose DLL predates it shows "--" instead of failing to parse.
+`--gate=mem` shows the panel for 5 s and prints it ("[mem] panel |").
+
+### 2.3 Godot static and video memory, by part (2026-11-29)
+
+`--gate=mem` now ends with a **teardown**: the world stopped, each part freed
+in turn, the streamer's share taken apart kind by kind, then every other
+child, the item icons and the world node, and last the PBR texture arrays
+swapped for a 1x1 array -- what each gave back (static, video, private).
+`-- --mem-user-settings` runs it on the player's own video settings (in
+memory, never saved). `tools/probes/static_probe.gd` (headless) costs the
+scripts: the boot, every class script loaded one by one, or only those the
+mine world had loaded (`-- --list=`, the teardown writes the list to
+user://dev/mine_loaded_scripts.txt).
+
+Underground after the flights, the player's settings (Shadow Quality Low,
+render scale 1.0, MSAA 2x), MB of 10^6 bytes:
+
+| freed | static | video | note |
+|---|---|---|---|
+| tile MultiMeshes (studs, tufts, pebbles) | **56.6** | 11.5 | the engine's interpolation copies, see below |
+| tiles' kept bake | 20.6 | | studs (both sets), boxes, scatter |
+| MultiMesh pool (589 pooled) | 13.9 | 2.2 | |
+| collider bodies (623 shapes) | 6.1 | | |
+| tile nodes, meshes | 5.1 | 58.2 | |
+| water | 9.7 | 12.3 | private -200 to -250 |
+| item icons (`ItemIcons.texture`) | | **55.1** | 136 items x 32 frames x 56 px = 1792 x 7616 RGBA |
+| everything else in the world | ~6 | ~14 | camera, kit, rig, HUD |
+| **left with no world** | **407** | 491 | |
+| PBR arrays (9 shader globals) | 0 | **179.8** | loaded at boot for every scene |
+
+Of the 407 MB of static with no world at all, the headless count is 134 MB
+(boot with the autoloads 101, the mine world's 352 class scripts 23, its
+scene 9): scripts are not the problem. The rest (~270 MB) is the renderer's
+CPU side once the world has been drawn -- compiled shader variants and
+pipelines, the RD's own tables -- (an empty window: 194) and the class
+statics; it does not come back when the world goes.
+
+**Done: the MultiMeshes' copies.** Godot 4.6 keeps three CPU arrays per
+MultiMesh for physics interpolation (192 B an instance, transform + colour),
+allocated at every `instance_count` set, freed only when the MultiMesh's
+interpolation goes on then off -- the node's PHYSICS_INTERPOLATION_MODE_OFF
+does not stop it. A scratch probe, 1M instances: +192 MB static and +320 MB
+private; toggled, 64 MB static (one copy stays) and the GPU buffer read back
+intact. `MultiMeshCopies.drop(mm)` (scripts/render/multimesh_copies.gd)
+toggles it; `TerrainTile` calls it after each fill. --gate=mem:
+
+| | before | after |
+|---|---|---|
+| static at spawn | 475 | 460 |
+| static after 480 m | 521 | 476 |
+| static underground | 526 | 472 |
+| tile MultiMeshes / pool (teardown) | 56.6 / 13.9 | 10.7 / 6.3 |
+| private underground | 3017 | 2660 (other chats' windowed runs going: noisy) |
+
+The city's and planets' big MultiMeshes (BrickBoxes, BrickNear, impostors)
+would save the same 128 B an instance; their areas' call (they are drawn
+interpolation OFF too).
+
+**Video (step C).** Of the ~374 MB of video textures, the PBR arrays are 180
+(stone 61, wood 67, metal 34, print bead 8, leaf 3: the .ctexarray sizes),
+the icons 55, the directional shadow atlas 16 (Low is 2048; the positional
+atlas is made only when used), the screen targets ~14-25, the reflection
+atlas 17. The engine's own floor is ~90 MB, not 260: the empty window's
+count already held the PBR arrays. The mine world's ground draws only the
+wood sets (three of wood's 14 slices) and the leaf; stone and metal are
+reached by bricks of those materials (guns, furniture), print bead by the
+print look. Suggested, not done (other areas):
+- Materials (build mode): load the PBR arrays per scene or per material in
+  use instead of as boot-time shader globals, or a lower resolution for
+  stone/metal: up to ~100 MB of video (and its RAM: the Z1 shares it) in the
+  mine world.
+- Inventory: the icon sheet at 16 frames (27 MB saved) or compressed at load
+  (~4x), or spin frames rendered only for the hovered item.
+Freeing video after load gives back no private bytes (the swap: video -180,
+private +0): the driver keeps its heaps. Only never loading them saves RAM.
+
 ## 3. Stage B -- bricks fitted per region, regions offset every course
 
 ### 3.1 The rule
