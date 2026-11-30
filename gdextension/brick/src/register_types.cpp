@@ -12,6 +12,7 @@
 #include "form_mesher.h"
 #include "sdf_form.h"
 #include "hull_flow.h"
+#include "process_memory.h"
 #include "ai/ai_nav.h"
 #include "ai/ai_scheduler.h"
 #include "ai/ai_world.h"
@@ -53,6 +54,8 @@ void initialize_brick_module(ModuleInitializationLevel p_level) {
     ClassDB::register_class<SdfForm>();
     // Water inside a hull, its flow (Docs/Hulls.md 5, scripts/hulls/hull_water.gd).
     ClassDB::register_class<HullFlow>();
+    // The metrics panel's RAM line (scripts/render/metrics_panel.gd).
+    ClassDB::register_class<ProcessMemory>();
     // SwarmCore, from BoomerBorder (src/swarm/).
     ClassDB::register_class<SwarmCore>();
     ClassDB::register_class<LaneGraph>();
