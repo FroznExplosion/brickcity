@@ -357,13 +357,18 @@ func fresh(rect: Rect2i) -> bool:
 
 ## Hold the resident tiles over `rect` for `owner` (any key): built and
 ## collided, they wait to be swapped until released (unhold, swap_ready).
-func hold_tiles(rect: Rect2i, who) -> void:
+## `pending`: tiles whose refresh for that clear is not called yet (the mine
+## world coalesces edits): their clear is drawn at the NEXT generation. Held at
+## the current one, such a tile counted as drawn once the refresh came, and
+## the piece was let go before the hole was on screen (seen with 5b's swap
+## timing: --gate=handover, 2 tiles late).
+func hold_tiles(rect: Rect2i, who, pending := Rect2i()) -> void:
 	for c in _tiles:
 		if rect.has_point(c):
 			if not _holds.has(c):
 				_holds[c] = {}
 			# The generation its own clear is drawn at (_tile_ready).
-			_holds[c][who] = int(_gen.get(c, 0))
+			_holds[c][who] = int(_gen.get(c, 0)) + (1 if pending.has_area() and pending.has_point(c) else 0)
 
 
 func unhold(rect: Rect2i, who) -> void:

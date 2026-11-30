@@ -1375,7 +1375,8 @@ func tiles_fresh(rect: Rect2i) -> bool:
 ## or more of nothing while its mesh was made, or drew twice.
 func hold_ground(rect: Rect2i, lo, hi, who) -> void:
 	if _streamer != null:
-		_streamer.hold_tiles(rect, who)
+		# Edits not flushed yet: those tiles' clear is the next generation.
+		_streamer.hold_tiles(rect, who, _pending_tiles)
 	if _deep != null and lo != null:
 		_deep.hold_box(lo, hi, who)
 

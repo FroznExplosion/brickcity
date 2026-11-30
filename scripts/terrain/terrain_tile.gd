@@ -591,6 +591,8 @@ func _refill_instances() -> void:
 			stride = FLOATS_PER_SKY_STUD if sky else FLOATS_PER_INSTANCE
 		elif kind == "Tufts" or kind == "Pebbles":
 			buf = _data.get(kind.to_lower(), PackedFloat32Array())
+		elif SLOPE_KINDS.has(kind):
+			buf = _data.get(SLOPE_KINDS[kind][0], PackedFloat32Array())
 		elif kind == "Bricks":
 			buf = _data.get("bricks", PackedFloat32Array())
 		@warning_ignore("integer_division")
@@ -603,6 +605,10 @@ func _refill_instances() -> void:
 	if _studs_shown:
 		_add_studs(_near)
 	if _scatter:
+		for kind in SLOPE_KINDS:
+			if not have.has(kind):
+				_add_instances(kind, PieceMeshes.slope(int(SLOPE_KINDS[kind][1])),
+						_data.get(SLOPE_KINDS[kind][0], PackedFloat32Array()), SLOPE_RANGE)
 		if not have.has("Tufts"):
 			_add_instances("Tufts", PieceMeshes.tuft(), _data.get("tufts", PackedFloat32Array()),
 					SCATTER_RANGE, tuft_material())
