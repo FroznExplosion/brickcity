@@ -1155,7 +1155,7 @@ clears its test saves but keeps the `.bricks` files (derived from the
 generator alone), so `--gate=bricks` twice prints `calibration made` then
 `calibration kept`.
 
-### 13.3 The top course from the patterns (2026-11-29; still off)
+### 13.3 The top course from the patterns (2026-11-29; on by default)
 
 `brick::fit_top` (12.3) no longer runs the region fitter on each 16 x 16
 square: a top cell's brick is the pattern library's brick over it, cut by
@@ -1167,8 +1167,9 @@ brick: the old pattern; studs: the old rule). So the surface takes the
 patterns' shares and their stagger with the course under it, and the bricks
 still stay inside the library's squares (HandoffEditCells 5a).
 
-Still behind `bricks.fit_top` (off). `-- --fit-top` turns it on for a probe
-or a mine gate (with `--fitted`; `apply_fitted_flag`,
+`bricks.fit_top`, ON by default since 2026-11-29 (the user, after the quiet
+bench below). `-- --no-fit-top` gives the old top for a probe or a mine
+gate (`-- --fit-top` forces it on; `apply_fitted_flag`,
 `terrain_stream_bench_probe`, mine_world.gd); it is not in the calibration's
 file key (the calibration never samples the top course).
 
@@ -1187,3 +1188,10 @@ Measured 2026-11-29:
 - Pictures: `--gate=look` with and without `--fit-top`
   (mine_look_fxaa_on_lines_on.png): the surface's bricks vary in size and
   stagger more; the user decides.
+- The quiet bench (no other Godot, 50-55 C starts, not held back; three
+  pairs, each its own process): a new tile 10.7 / 10.9 / 11.5 ms with the old
+  top, 12.8 / 12.8 / 12.9 with the patterns' (+1.7 ms, +16 %); worst
+  19.7-21.7 against 20.7-23.2. All six probes PASS with it on, timing too.
+- `--gate=bricks` PASS; the overlay (real bricks within 12 m) holds more
+  bricks at the spawn: 1544 against 407, its fill 0.69 ms (worst 1.14)
+  against 0.34-0.36.
