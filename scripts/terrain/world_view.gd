@@ -23,6 +23,7 @@ const DEFAULTS := {
 	"cave_light": 0.015,    ## the least light a closed cave gets (0 = black)
 	"cave_fade": true,      ## caves fade to black where their drawing ends
 	"sun_shadows": 0,       ## 0 Near (LOD 0, 2 cascades), 1 Near cheaper (1), 2 Far (120 m)
+	"ground_detail": 1,     ## slopes, corners, tiles, spikes (TerrainRegions.md 14): 0 High, 1 Medium, 2 Low, 3 Off
 }
 
 ## The limits the menu and the world both clamp to.
@@ -32,6 +33,7 @@ const RANGES := {
 	"far_tiles": [16, 192],
 	"far_detail": [0, 3],
 	"sun_shadows": [0, 2],   # 3: Off (MineWorld.ground_off)
+	"ground_detail": [0, 3],
 	"cave_light": [0.0, 0.15],
 }
 

@@ -22,6 +22,9 @@ func _initialize() -> void:
 	BrickTerrain.set_smooth_terrain(false)
 	BrickTerrain.set_plate_steps(false)
 	BrickTerrain.set_slope_pieces(false)
+	# -- --edge-slopes: the ground's detail layer on, as in the mine world
+	# (Docs/TerrainRegions.md 14).
+	BrickTerrain.set_edge_slopes("--edge-slopes" in OS.get_cmdline_user_args())
 	BrickTerrain.set_bond_top(true)
 	BrickTerrain.clear_terrain_edits()
 	BrickTerrain.configure(int(s.seed))

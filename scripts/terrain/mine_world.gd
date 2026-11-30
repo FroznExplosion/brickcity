@@ -572,6 +572,7 @@ func generate(s: Dictionary) -> void:
 	# -- --no-overlay-facing: the overlay keeps bricks turned away (A/B).
 	BrickTerrain.set_overlay_facing(not "--no-overlay-facing" in OS.get_cmdline_user_args())
 	TerrainCoarse.detail = mini(int(WorldView.get_value("far_detail")), 2)
+	TerrainTile.detail_scale = TerrainTile.DETAIL_SCALES[int(WorldView.get_value("ground_detail"))]
 	_apply_cave_light()
 	# The solid behind the overlay's bricks, baked inside the ground, so a
 	# shot brick's hole shows real bricks the frame it is hit
@@ -2245,6 +2246,17 @@ func apply_view() -> void:
 		if bricks != null:
 			bricks.set_enabled(on)
 	TerrainCoarse.detail = mini(int(WorldView.get_value("far_detail")), 2)
+	# Ground detail (Docs/TerrainRegions.md 14): every tile's and cave
+	# section's detail layers drawn to the new reach.
+	var ds: float = TerrainTile.DETAIL_SCALES[int(WorldView.get_value("ground_detail"))]
+	if ds != TerrainTile.detail_scale:
+		TerrainTile.detail_scale = ds
+		var all: Array = _streamer.tiles() if _streamer != null else []
+		if _deep != null:
+			all.append_array(_deep.get_children())
+		for t in all:
+			if t is TerrainTile:
+				(t as TerrainTile).apply_detail_scale()
 	var far := _camera_far()
 	if walker != null:
 		walker.camera.far = far
