@@ -873,8 +873,11 @@ the run's noise (Water -0.15, Bricks -0.16, Far -0.07, Streamer +0.11, Deep
   is what step 5b replaces. The rest of a fill after the pick (~0.3 ms: the
   lists gathered, the buffer sized, `_mm.buffer` uploaded) moves with step 5's
   overlay list per region. Both wait until step 5 is merged.
-- Found on the way, not changed: `--gate=mobs` fails "a boar hurt by the
-  player charges and hits" with the batch on AND off (pre-existing); the
+- Found on the way: `--gate=mobs` failed "a boar hurt by the player charges
+  and hits" with the batch on AND off. Not the batch: a herd noted a member's
+  health only at its think (4 a second), and the gate hurts the boar 10
+  frames after spawning it, so the blow was never seen. Fixed: health noted
+  when a member joins (`Herd.note_joined`); the gate passes. Not changed: the
   multibreak gate's first Mega Pickaxe makes 0 edits both ways (its target).
   `wiring_gate`'s wire-brick check now waits a frame (the wiring hears of an
   edit at the end of its frame); its zombie-alarm check failed once of four
@@ -905,8 +908,16 @@ rebuild into the tile drawn): handover (0 gaps, 0 drawn twice), collapse
 (16/16), multibreak (holes 36-97 ms, Mega Pickaxe 97, grenades 49-83, 3
 batches for its 8 edits), cave (picks 0 differ).
 
-What would cost next, if edits get many a frame: `MineWiring.check`'s box
-walk (one C++ call for "wire bricks in this box" in the wiring's own file).
+**Then (same branch, 2026-11-30): the wiring's box walk in one call.**
+`WiringLinks.scan` asked `solid_at` through a Callable for every stud and
+course of the edit's box. With the terrain's own `solid_fn` it now calls
+`BrickTerrain.material_courses(lo, hi, material, plates)` (C++: the courses of
+one material in a box, in the walk's x, z, y order) and notes the nodes gained
+and lost in the walk's order; a probe's own `solid_fn` keeps the walk.
+`-- --wiring-scan-check` runs both: the wiring gate checks them equal (0 of
+118 boxes differ), multibreak prints them: 13 boxes, 0 differ, 0.029 ms a box
+against the walk's 0.177 (the same boxes in one run; the CPU was clocked down
+to a third then, so read the ratio, not the ms). wiring_probe 201/201.
 
 ### Step 7 -- the deep tier the same way
 
