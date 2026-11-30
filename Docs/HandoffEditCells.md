@@ -900,7 +900,10 @@ twice), `--gate=collapse` (16/16), `--gate=multibreak`, `--gate=cave`
 (a report); terrain_audit, terrain_bricks, terrain_collapse, mine_world
 probes; terrain_probe its two known failures; the bench's checks. Rerun on
 main 180f85a6 (regions on, top from the patterns): bench, cave, handover,
-collapse, multibreak, the five probes.
+collapse, multibreak, the five probes; and on main d594edb8 (5b, the edit's
+rebuild into the tile drawn): handover (0 gaps, 0 drawn twice), collapse
+(16/16), multibreak (holes 36-97 ms, Mega Pickaxe 97, grenades 49-83, 3
+batches for its 8 edits), cave (picks 0 differ).
 
 What would cost next, if edits get many a frame: `MineWiring.check`'s box
 walk (one C++ call for "wire bricks in this box" in the wiring's own file).
