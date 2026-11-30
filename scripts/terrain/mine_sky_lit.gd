@@ -223,6 +223,32 @@ func dirty_box(lo: Vector3i, hi: Vector3i) -> void:
 			_enqueue(e)
 
 
+## dirty_box for many boxes in one walk (`boxes`: lo, hi, lo, hi ...; the
+## mine world's edit batch, Docs/HandoffEditCells.md step 6). The same things
+## queued as a dirty_box a box (in the walk's order).
+func dirty_boxes(boxes: Array[Vector3i]) -> void:
+	if _order.is_empty() or boxes.is_empty():
+		return
+	var course := 3
+	var ranges: Array[Vector3i] = []
+	for i in range(0, boxes.size() - 1, 2):
+		var lo := boxes[i]
+		var hi := boxes[i + 1]
+		ranges.append(Vector3i(lo.x - REACH, floori(float(lo.y) / course) - REACH, lo.z - REACH))
+		ranges.append(Vector3i(hi.x + REACH, floori(float(hi.y) / course) + REACH, hi.z + REACH))
+	for e: Dictionary in _order:
+		if e.queued:
+			continue
+		var c: Vector3i = e.cell
+		for i in range(0, ranges.size(), 2):
+			var clo := ranges[i]
+			var chi := ranges[i + 1]
+			if c.x >= clo.x and c.x <= chi.x and c.y >= clo.y and c.y <= chi.y \
+					and c.z >= clo.z and c.z <= chi.z:
+				_enqueue(e)
+				break
+
+
 ## Its block light (lava) as last painted (-1 untracked).
 func block_of(root: Node3D) -> float:
 	var e: Dictionary = _entries.get(root.get_instance_id(), {})

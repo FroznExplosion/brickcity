@@ -60,6 +60,19 @@ var worst_fill_ms := 0.0
 var lists := 0
 ## The last pick's buffer as uploaded (CPU side, for the gate).
 var buffer := PackedFloat32Array()
+## THE PICK (Docs/HandoffEditCells.md step 6): BrickTerrain.overlay_pick_fast
+## gives overlay_pick's buffer byte for byte, faster where many bricks are in
+## reach (a cave: the old pick's key map was most of its 1.35 ms). `-- --old-pick`
+## is the old one (the A/B). With `pick_check` (the cave gate) every fill runs
+## both on the same lists and counts fills whose answers differ.
+static var pick_fast := true
+var pick_check := false
+var picks_checked := 0
+var picks_differ := 0
+var pick_old_ms := 0.0
+var pick_fast_ms := 0.0
+var pick_old_worst := 0.0
+var pick_fast_worst := 0.0
 
 var _mmi: MultiMeshInstance3D = null
 var _mm: MultiMesh = null
@@ -216,7 +229,28 @@ func fill(eye: Vector3, fwd: Vector3, cam: Camera3D) -> void:
 	for h: Dictionary in holes:
 		hid.append(h.lo)
 		hid.append(h.hi)
-	var r: Dictionary = BrickTerrain.overlay_pick(src, eye, fwd, range_m, cos(minf(half, PI)), max_bricks, hid)
+	var ch := cos(minf(half, PI))
+	var r: Dictionary
+	if pick_check:
+		var ta := Time.get_ticks_usec()
+		var r0: Dictionary = BrickTerrain.overlay_pick(src, eye, fwd, range_m, ch, max_bricks, hid)
+		var tb := Time.get_ticks_usec()
+		r = BrickTerrain.overlay_pick_fast(src, eye, fwd, range_m, ch, max_bricks, hid)
+		var tc := Time.get_ticks_usec()
+		picks_checked += 1
+		pick_old_ms += (tb - ta) / 1000.0
+		pick_fast_ms += (tc - tb) / 1000.0
+		pick_old_worst = maxf(pick_old_worst, (tb - ta) / 1000.0)
+		pick_fast_worst = maxf(pick_fast_worst, (tc - tb) / 1000.0)
+		var bad: bool = r0.buffer != r.buffer
+		for k in ["count", "inside", "seen", "away", "far_m"]:
+			bad = bad or r0[k] != r[k]
+		if bad:
+			picks_differ += 1
+	elif pick_fast:
+		r = BrickTerrain.overlay_pick_fast(src, eye, fwd, range_m, ch, max_bricks, hid)
+	else:
+		r = BrickTerrain.overlay_pick(src, eye, fwd, range_m, ch, max_bricks, hid)
 	count = int(r.count)
 	inside = int(r.inside)
 	seen = int(r.seen)
