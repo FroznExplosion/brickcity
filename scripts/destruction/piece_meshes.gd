@@ -32,6 +32,7 @@ static var _stud_card_material: ShaderMaterial = null
 static var _round_plate: ArrayMesh = null
 static var _tuft: ArrayMesh = null
 static var _pebble: ArrayMesh = null
+static var _slopes := {}   ## depth (studs) -> ArrayMesh
 
 
 ## An 8-sided tapered stud with a 45-degree rim bevel and a fan cap.
@@ -283,6 +284,42 @@ static func pebble() -> ArrayMesh:
 			c["w"] * STUD, c["h"], c["d"] * STUD)
 	_pebble = st.commit()
 	return _pebble
+
+
+## An edge slope (Docs/TerrainRegions.md 14): one stud wide, `depth` studs
+## deep, a brick tall at its back (z = 0, against the step) falling to a lip
+## at the front (z = depth studs), as a LEGO slope's foot. A hair narrower
+## than a stud so slopes side by side read as pieces. 10 triangles, no
+## bottom (it stands on the ground).
+static func slope(depth: int) -> ArrayMesh:
+	if _slopes.has(depth):
+		return _slopes[depth]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var w := STUD * 0.49
+	var h := PLATE * 3.0
+	var lip := PLATE * 0.35
+	var d := STUD * float(depth)
+	var bl := Vector3(-w, 0.0, 0.0)
+	var br := Vector3(w, 0.0, 0.0)
+	var tl := Vector3(-w, h, 0.0)
+	var tr := Vector3(w, h, 0.0)
+	var fbl := Vector3(-w, 0.0, d)
+	var fbr := Vector3(w, 0.0, d)
+	var ftl := Vector3(-w, lip, d)
+	var ftr := Vector3(w, lip, d)
+	var up := Vector3(0.0, d, h - lip).normalized()
+	_tri_n(st, up, tl, tr, ftr)
+	_tri_n(st, up, tl, ftr, ftl)
+	_tri_n(st, Vector3.BACK, fbl, fbr, ftr)
+	_tri_n(st, Vector3.BACK, fbl, ftr, ftl)
+	_tri_n(st, Vector3.FORWARD, bl, tr, br)
+	_tri_n(st, Vector3.FORWARD, bl, tl, tr)
+	for side in [[Vector3.RIGHT, br, fbr, ftr, tr], [Vector3.LEFT, bl, fbl, ftl, tl]]:
+		_tri_n(st, side[0], side[1], side[2], side[3])
+		_tri_n(st, side[0], side[1], side[3], side[4])
+	_slopes[depth] = st.commit()
+	return _slopes[depth]
 
 
 ## One chamfered course: a box whose bottom is drawn in a touch, so the

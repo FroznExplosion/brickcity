@@ -1164,6 +1164,12 @@ bool edits_empty() {
 // bricks. The pieces still work; F10's dev menu turns them back on.
 bool g_slope_pieces = false;
 
+// EDGE SLOPES (Docs/TerrainRegions.md 14): LEGO slope pieces laid in front of
+// a step one course high, on the lower ground -- placed by the terrain (the
+// step), drawn as their own instanced layer that fades out with distance
+// like the tufts and pebbles. Off: the plain step (the mine world turns it on).
+bool g_edge_slopes = false;
+
 // The top course on the bond, not the packer's ladder (Docs/TerrainBond.md).
 bool g_bond_top = false;
 
@@ -6107,6 +6113,8 @@ void push_stud(PackedFloat32Array &buf, float px, float py, float pz, const Colo
 
 static int g_coarse_smooth_step = 8;
 void BrickTerrain::set_slope_pieces(bool on) { brick::g_slope_pieces = on; }
+void BrickTerrain::set_edge_slopes(bool on) { brick::g_edge_slopes = on; }
+bool BrickTerrain::get_edge_slopes() { return brick::g_edge_slopes; }
 bool BrickTerrain::get_slope_pieces() { return brick::g_slope_pieces; }
 void BrickTerrain::set_bond_top(bool on) {
     brick::g_bond_top = on;
@@ -9368,6 +9376,8 @@ Dictionary BrickTerrain::build_section(int tx, int sy, int tz) {
     out["stud_stride"] = stud_stride();
     out["tufts"] = PackedFloat32Array();
     out["pebbles"] = PackedFloat32Array();
+    out["slopes"] = PackedFloat32Array();
+    out["slopes_long"] = PackedFloat32Array();
     out["bricks"] = PackedFloat32Array();
     out["brick_count"] = 0;
     out["boxes"] = boxes;
@@ -9395,6 +9405,7 @@ struct RegionOut {
     bool geo_ok = false;
     MeshBuf main, glass, behind;
     PackedFloat32Array studs, tufts, pebbles, bricks;
+    PackedFloat32Array slopes, slopes_long;   ///< edge slopes, 1 and 2 studs deep
     int stud_count = 0, scatter_count = 0, brick_count = 0, curve_cells = 0;
     std::vector<NoteRec> notes;
     /// Lit from the kept light (else: lit again next bake), at log number
@@ -9479,7 +9490,8 @@ static uint64_t region_global_hash(int tx, int tz, bool behind_baked, bool tops,
     h.u64(((uint64_t)(uint32_t)tx << 32) | (uint32_t)tz);
     h.u64((g_sky_light.load(std::memory_order_relaxed) ? 1u : 0u) | (behind_baked ? 2u : 0u)
             | (tops ? 4u : 0u) | (g_bond_top ? 8u : 0u) | ((uint64_t)mat0 << 8)
-            | ((uint64_t)stud_stride() << 16) | ((uint64_t)(uint32_t)brick::fit_square_offset() << 32));
+            | ((uint64_t)stud_stride() << 16) | ((uint64_t)(uint32_t)brick::fit_square_offset() << 32)
+            | ((uint64_t)(g_edge_slopes ? 1u : 0u) << 24));
     for (int dz = -1; dz <= 1; ++dz) {
         for (int dx = -1; dx <= 1; ++dx) {
             h.u64(fill_serial(tx + dx, tz + dz));
@@ -9732,7 +9744,8 @@ static void region_cache_stats(Dictionary &d, bool reset) {
                 for (const MeshBuf *b : { &r->main, &r->glass, &r->behind }) {
                     bytes += (int64_t)b->verts.size() * (12 + 12 + 16 + 8 + 8 + 4) + (int64_t)b->indices.size() * 4;
                 }
-                bytes += ((int64_t)r->studs.size() + r->tufts.size() + r->pebbles.size() + r->bricks.size()) * 4;
+                bytes += ((int64_t)r->studs.size() + r->tufts.size() + r->pebbles.size() + r->bricks.size()
+                        + r->slopes.size() + r->slopes_long.size()) * 4;
                 bytes += (int64_t)r->notes.size() * (int64_t)sizeof(NoteRec);
             }
         }
@@ -10843,6 +10856,98 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         }
     }
 
+    // EDGE SLOPES (Docs/TerrainRegions.md 14). A flat brick-topped cell whose
+    // neighbour toward r is exactly one course higher gets a slope piece in
+    // front of that step: its back against the step, its top flush with the
+    // upper ground, falling away from it 1 stud (steep) or 2 (gentle). Placed
+    // by the step, not scattered: chosen a run of 4 studs along the step at a
+    // time (the same hash all along the run), so a step takes its slopes in
+    // whole stretches. A cell takes one slope; rocks and tufts keep off it.
+    // Its studs stay: a slope is taller than a stud everywhere over its cells
+    // (0.086 m at the least against 0.074), so they are hidden while it is
+    // drawn and there when it has faded. Visual only (no collision): far
+    // away the step is what it was.
+    std::vector<int32_t> slope_cells;
+    if (g_edge_slopes && !g_smooth_terrain) {
+        const int DX[4] = { -1, 1, 0, 0 };
+        const int DZ[4] = { 0, 0, -1, 1 };
+        auto lower_ok = [&](int lx, int lz, int tp) {
+            if (lx < R.x0 || lz < R.z0 || lx >= R.x1 || lz >= R.z1) {
+                return false;   // a region's things stay in it (5a)
+            }
+            if (blocked[(size_t)lx + TILE * lz]) {
+                return false;
+            }
+            const int i = TileSample::idx(lx, lz);
+            if (s.tp[i] != tp || s.smooth[i] || s.ramp[i] != 255
+                    || s.mat[i] == MAT_ROAD || material_is_farmland(s.mat[i])) {
+                return false;
+            }
+            const int32_t ow = owner[(size_t)lx + TILE * lz];
+            if (ow < 0 || pieces[(size_t)ow].overlay != 0
+                    || (pieces[(size_t)ow].kind != PIECE_BRICK && pieces[(size_t)ow].kind != PIECE_TILE)) {
+                return false;
+            }
+            int a, b, c, d;
+            return !placed_at(gx0 + lx, floor_div(tp, PLATES_PER_CELL), gz0 + lz, a, b, c, d);
+        };
+        for (int lz = R.z0; lz < R.z1; ++lz) {
+            for (int lx = R.x0; lx < R.x1; ++lx) {
+                const int i = TileSample::idx(lx, lz);
+                const int tp = s.tp[i];
+                for (int r = 0; r < 4; ++r) {
+                    if (!lower_ok(lx, lz, tp)) {
+                        break;
+                    }
+                    const int wx = lx + DX[r], wz = lz + DZ[r];
+                    const int j = TileSample::idx(wx, wz);
+                    if (s.tp[j] != tp + PLATES_PER_CELL || s.smooth[j] || s.ramp[j] != 255
+                            || s.mat[j] == MAT_ROAD) {
+                        continue;
+                    }
+                    int a, b, c, d;
+                    if (placed_at(gx0 + wx, floor_div(s.tp[j], PLATES_PER_CELL), gz0 + wz, a, b, c, d)) {
+                        continue;   // a player's wall keeps its own foot
+                    }
+                    // The run along the step this cell is in, and its choice.
+                    const int along = DX[r] != 0 ? gz0 + lz : gx0 + lx;
+                    const int line = DX[r] != 0 ? gx0 + wx : gz0 + wz;
+                    const int run = floor_div(along, 4);
+                    const int key = (r * 7919) ^ line;
+                    if (hashf(run, key, 0x51A7) >= 0.6f) {
+                        continue;
+                    }
+                    int depth = hashf(run, key, 0x51A8) < 0.5f ? 2 : 1;
+                    if (depth == 2 && !lower_ok(lx - DX[r], lz - DZ[r], tp)) {
+                        depth = 1;
+                    }
+                    for (int k = 0; k < depth; ++k) {
+                        const int32_t c = (lx - DX[r] * k) + TILE * (lz - DZ[r] * k);
+                        blocked[(size_t)c] = 1;
+                        slope_cells.push_back(c);
+                    }
+                    // Local frame: +z away from the step (each depth its own
+                    // mesh, nothing scaled), +x along it, the origin at the
+                    // step's foot in the middle of the cell's edge.
+                    const float zx = (float)-DX[r], zz = (float)-DZ[r];
+                    const float ox = ((float)lx + 0.5f + 0.5f * (float)DX[r]) * STUD_M;
+                    const float oz = ((float)lz + 0.5f + 0.5f * (float)DZ[r]) * STUD_M;
+                    const float oy = (float)(tp + 1) * PLATE_M;
+                    Color col = piece_colour(s, wx, wz, s.mat[j], true);
+                    col.a = 1.0f;
+                    PackedFloat32Array &buf = depth == 2 ? o.slopes_long : o.slopes;
+                    // MultiMesh rows: the basis' rows, then the origin.
+                    // x = y cross z = (zz, 0, -zx).
+                    buf.push_back(zz);   buf.push_back(0.0f); buf.push_back(zx);  buf.push_back(ox);
+                    buf.push_back(0.0f); buf.push_back(1.0f); buf.push_back(0.0f); buf.push_back(oy);
+                    buf.push_back(-zx);  buf.push_back(0.0f); buf.push_back(zz);  buf.push_back(oz);
+                    buf.push_back(col.r); buf.push_back(col.g); buf.push_back(col.b); buf.push_back(col.a);
+                    break;
+                }
+            }
+        }
+    }
+
     // Does an n x n footprint at (lx, lz) sit on one flat, plate, unoccupied
     // patch? A boulder half on a terrace edge would float.
     auto footprint_ok = [&](int lx, int lz, int n) {
@@ -10943,6 +11048,10 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         }
     }
 
+    // The slopes' cells keep their studs (above).
+    for (int32_t c : slope_cells) {
+        blocked[(size_t)c] = 0;
+    }
     for (int lz = R.z0; lz < R.z1; ++lz) {
         for (int lx = R.x0; lx < R.x1; ++lx) {
             if (blocked[(size_t)lx + TILE * lz]) {
@@ -11188,7 +11297,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
 
     // --- joined, in region order --------------------------------------------
     MeshBuf jm, jg, jb;
-    PackedFloat32Array studs, tufts, pebbles, bricks;
+    PackedFloat32Array studs, tufts, pebbles, bricks, slopes, slopes_long;
     int stud_count = 0, scatter_count = 0, brick_count = 0, curve_cells = 0;
     bool dark = segs.overlay_dark;
     for (const auto &r : use) {
@@ -11196,6 +11305,8 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         join_mesh(jg, r->glass);
         join_mesh(jb, r->behind);
         studs.append_array(r->studs);
+        slopes.append_array(r->slopes);
+        slopes_long.append_array(r->slopes_long);
         tufts.append_array(r->tufts);
         pebbles.append_array(r->pebbles);
         bricks.append_array(r->bricks);
@@ -11226,6 +11337,8 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     out["stud_stride"] = stud_stride();
     out["tufts"] = tufts;
     out["pebbles"] = pebbles;
+    out["slopes"] = slopes;
+    out["slopes_long"] = slopes_long;
     out["bricks"] = bricks;
     out["brick_count"] = brick_count;
     out["boxes"] = boxes;
@@ -11876,6 +11989,10 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::set_slope_pieces);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_slope_pieces"),
         &BrickTerrain::get_slope_pieces);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_edge_slopes", "on"),
+        &BrickTerrain::set_edge_slopes);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_edge_slopes"),
+        &BrickTerrain::get_edge_slopes);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_region_studs"), &BrickTerrain::get_region_studs);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_tile_pack_stats", "reset"), &BrickTerrain::get_tile_pack_stats, DEFVAL(false));
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("take_dirty_regions"), &BrickTerrain::take_dirty_regions);
