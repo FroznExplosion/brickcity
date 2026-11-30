@@ -624,6 +624,10 @@ func _traps() -> void:
 
 
 func _finish() -> void:
+	if WiringLinks.check_scan:
+		check("an edit's wire bricks asked in one call == the walk (%d of %d boxes differ; call %.3f ms a box, walk %.3f)"
+				% [WiringLinks.scan_differ, WiringLinks.scans, WiringLinks.call_us / 1000.0 / maxi(WiringLinks.scans, 1),
+				WiringLinks.walk_us / 1000.0 / maxi(WiringLinks.scans, 1)], WiringLinks.scan_differ == 0 and WiringLinks.scans > 0)
 	print("[wiring-gate] %s" % ("WIRING-GATE PASS" if fails.is_empty() else "WIRING-GATE FAIL: " + "; ".join(fails)))
 	w.get_tree().quit(0 if fails.is_empty() else 1)
 

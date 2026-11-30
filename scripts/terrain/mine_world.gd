@@ -239,6 +239,8 @@ func _ready() -> void:
 		TerrainBricks.pick_fast = true
 	if "--old-pick" in OS.get_cmdline_user_args():
 		TerrainBricks.pick_fast = false
+	if "--wiring-scan-check" in OS.get_cmdline_user_args():
+		WiringLinks.check_scan = true
 	if _gate:
 		# A pass starts from the world as generated: last run's test saves go.
 		# The brick calibration stays: it is made from the generator alone
@@ -8006,6 +8008,10 @@ func _run_multibreak_gate() -> void:
 					break
 				await get_tree().process_frame
 	edit_log_on = false
+	if WiringLinks.check_scan:
+		print("[multibreak] wiring scan: %d boxes, %d differ; one call %.3f ms a box, the walk %.3f" % [WiringLinks.scans,
+				WiringLinks.scan_differ, WiringLinks.call_us / 1000.0 / maxi(WiringLinks.scans, 1),
+				WiringLinks.walk_us / 1000.0 / maxi(WiringLinks.scans, 1)])
 	print("[multibreak] done")
 	get_tree().quit()
 

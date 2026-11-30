@@ -165,6 +165,9 @@ var drops: DroppedItems = null
 var survival := false
 ## Is plate cell (x, y, z) solid ground? BrickTerrain's by default.
 var solid_fn: Callable = func(x: int, y: int, z: int) -> int: return BrickTerrain.solid_at(x, y, z)
+## solid_fn as made (the terrain's): while it is the one in use, a box's wire
+## bricks are asked of BrickTerrain in one call (WiringLinks.scan).
+var terrain_solid: Callable = solid_fn
 ## The feet of whoever can press a tile or cross a string (terrain frame).
 ## The host's player by default; a probe gives its own.
 var bodies_fn: Callable = func() -> Array: return _host_bodies()
