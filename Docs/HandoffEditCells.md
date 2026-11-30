@@ -686,6 +686,19 @@ between runs, the ratio (0.65) held. Quietest run, regions on: single 8.3,
 faces 0.9, behind 1.9 (cells 1.1), light 3.3 (first light chunks 30-50 ms
 worst). Kept regions 44.6 MB.
 
+**ON in the mine world (2026-11-29):** `MineWorld` sets
+`set_mesh_region(16)`; `-- --mesh-region=0` is the old whole-tile bake
+(A/B). Windowed gates with it on, one at a time from under 80 C:
+`--gate=handover` PASS (0 gaps, 0 drawn twice, edge brick 0 half-swapped),
+`--gate=collapse` PASS (survey worst 4.6 ms), `--gate=multibreak` every case
+ok (holes 38-83 ms, Mega Pickaxe 82, no 2 s case, no frame over 25 ms),
+`--gate=seams` PASS (0 px on and off, 36 views), `--gate=bricks` PASS,
+`--gate` (landed 0.05 m, cave standing, flicker 0 of 300). breaklag
+`--burst --burst-every=1` was 297 ms mean / 784 worst with it on and 283 /
+915 with it off minutes later: the machine was throttled (display asleep:
+idle frames over 20 ms, 52 C in windowed runs), so no breaklag number was
+taken; redo it with the user at the machine.
+
 Not the 1-2 ms target. What is left a rebuild: light ~4 ms (the overlay
 bricks' light every rebuild, regions relit by any light change near, and
 the first edit in an area making its light chunks, 30-50 ms worst), the

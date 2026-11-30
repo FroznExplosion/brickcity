@@ -274,6 +274,14 @@ func _ready() -> void:
 		if arg.begins_with("--collider-region="):
 			coll_r = int(arg.get_slice("=", 1))
 	BrickTerrain.set_collider_region(coll_r)
+	# The bake by region: the pattern library's squares, those round the eye
+	# kept and baked again only where what they read changed (Docs/
+	# HandoffEditCells.md 5a). `-- --mesh-region=0`: the whole tile (A/B).
+	var mesh_r := 16
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--mesh-region="):
+			mesh_r = int(arg.get_slice("=", 1))
+	BrickTerrain.set_mesh_region(mesh_r)
 
 	_rig = LightRig.new()
 	_rig.build_day(self, Vector3(-40, -30, 0), LightRig.SUN_ENERGY, DRY_AMBIENT)
@@ -465,6 +473,7 @@ func _exit_tree() -> void:
 	BrickTerrain.set_sky_light(false)
 	BrickTerrain.set_behind_faces(false)
 	BrickTerrain.set_collider_region(0)
+	BrickTerrain.set_mesh_region(0)
 
 
 # ---------------------------------------------------------------------------
