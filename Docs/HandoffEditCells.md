@@ -660,6 +660,45 @@ by default.**
 | regions baked / relit of 13 (single, 300/s) | | | 4.1 / 7.8, 5.9 / 9.6 |
 | kept regions | | | 25 tiles, 44.6 MB |
 
+**5a tuning (same day, main after 9b4c9014).** Why regions were baked again,
+counted (bench `_why`): a brick dirties the 2-4 regions it touches; the
+rest was per-call set-up every region repeated for the whole tile, odd edge
+squares dirtied by any edit within 10 studs of the edge, and light kept
+regions relit by changes that ended the same. Now: mask_faces' set-up is
+the region's (its columns' bands, slices over its plates, behind bands from
+the bake, piece sides when asked); odd edge squares hash their own 4 x 4
+blocks' serials past the sample; the light log has only cells whose light
+ends different, and a region's reads are a course range per 4 x 4 block
+(`LightReads`); any light change is in the log while the kept light is on,
+so "was it lit kept" is gone. Still exact (`--check`, 770 rebuilds, 0
+differ; whole-tile bytes unchanged).
+
+| bench `--quick`, same conditions, worker ms a tile rebuild | regions off | regions on |
+|---|---|---|
+| single brick (17:15 / 17:26 pairs) | 13.1 / 15.4 | 8.5 / 10.1 |
+| 300/s, dug crater | 24.3 / 38.1 | 17.4 / 24.9 |
+| regions baked / relit of 13, single | | 3.0 / 4.4 |
+| regions baked / relit of 13, 300/s | | 4.4 / 8.0 |
+
+The machine ran hot (99-100 C, held back) through these runs and one run
+was stalled by something outside Godot: absolute numbers vary by 1.5x
+between runs, the ratio (0.65) held. Quietest run, regions on: single 8.3,
+faces 0.9, behind 1.9 (cells 1.1), light 3.3 (first light chunks 30-50 ms
+worst). Kept regions 44.6 MB.
+
+**ON in the mine world (2026-11-29):** `MineWorld` sets
+`set_mesh_region(16)`; `-- --mesh-region=0` is the old whole-tile bake
+(A/B). Windowed gates with it on, one at a time from under 80 C:
+`--gate=handover` PASS (0 gaps, 0 drawn twice, edge brick 0 half-swapped),
+`--gate=collapse` PASS (survey worst 4.6 ms), `--gate=multibreak` every case
+ok (holes 38-83 ms, Mega Pickaxe 82, no 2 s case, no frame over 25 ms),
+`--gate=seams` PASS (0 px on and off, 36 views), `--gate=bricks` PASS,
+`--gate` (landed 0.05 m, cave standing, flicker 0 of 300). breaklag
+`--burst --burst-every=1` was 297 ms mean / 784 worst with it on and 283 /
+915 with it off minutes later: the machine was throttled (display asleep:
+idle frames over 20 ms, 52 C in windowed runs), so no breaklag number was
+taken; redo it with the user at the machine.
+
 Not the 1-2 ms target. What is left a rebuild: light ~4 ms (the overlay
 bricks' light every rebuild, regions relit by any light change near, and
 the first edit in an area making its light chunks, 30-50 ms worst), the
