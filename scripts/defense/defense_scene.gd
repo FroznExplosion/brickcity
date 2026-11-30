@@ -22,8 +22,14 @@ extends Node3D
 ##
 ## Keys: B build -- kinetic, again plasma, again off . mouse wheel the next tower
 ## in that section . LMB place, again to set a wall's facing . RMB scrap (65%
-## back) . U upgrade the tower looked at . Enter send the wave now . R restart
-## after a loss.
+## back) . U upgrade the tower looked at . F (held) the plasma beam . Enter send
+## the wave now . R restart after a loss.
+##
+## The player's plasma: BoomerBorder's VacuumBeam, the same beam a trapper runs,
+## held on F (a key of this scene's own -- F is the mech order elsewhere, and
+## there is no mech here). It burns spirits, and the ghost inside a brick
+## through it; it hauls a spirit in front of the player; a special it wears
+## down but never kills, so the player drags that one into a trapper's box.
 
 const LEVEL := "baseplate"
 const GROUND_SIZE := 150.0
@@ -78,6 +84,11 @@ var guns_dropped := 0
 var _gate := false
 ## Which build section is open: -1 none, else an index into SECTIONS.
 var section := -1
+## The player's plasma beam (held on BEAM_KEY).
+var beam: VacuumBeam
+## The gate holds the beam on without the key.
+var beam_forced := false
+const BEAM_KEY := KEY_F
 var _picked := [0, 0]
 var _over := false
 var _event := ""
@@ -97,6 +108,7 @@ func _ready() -> void:
 	_build_builder()
 	_build_director()
 	_build_player()
+	_build_beam()
 	_build_hud()
 	if _gate:
 		_run_gate.call_deferred()
@@ -690,6 +702,29 @@ func _aim_ground() -> Vector3:
 	return hit["position"] if not hit.is_empty() else Vector3.INF
 
 
+## The player's plasma beam: on the camera (it aims where the player looks),
+## streaming from low beside the gun, fed the scene's ghosts.
+func _build_beam() -> void:
+	beam = VacuumBeam.new()
+	beam.name = "PlasmaBeam"
+	beam.aim_source = cam
+	beam.element = ghosts.plasma
+	beam.beam_color = DefenseGhosts.BEAM_COLOR
+	cam.add_child(beam)
+	beam.position = Vector3(-0.2, -0.22, -0.45)
+	beam.set_ghost_source(func() -> Array: return ghosts.ghosts)
+	beam.ghost_subdued.connect(func(_g: BaseGhost) -> void:
+		_say("a special, worn down -- haul it into a trapper's box"))
+
+
+## Is the beam held? The key, outside build mode, while the player stands.
+func _beam_wanted() -> bool:
+	if beam_forced:
+		return true
+	return section < 0 and not _over and not pawn.health.is_dead() \
+			and Input.is_physical_key_pressed(BEAM_KEY)
+
+
 ## Open build section `i` (an index into SECTIONS), or none (-1). A section
 ## opens on the tower last picked in it.
 func set_section(i: int) -> void:
@@ -788,6 +823,12 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(_delta: float) -> void:
+	var on := _beam_wanted()
+	if on != beam.active:
+		beam.set_active(on)
+	# The gun holds fire while building or beaming: one tool in the hands at once.
+	player.hold_fire = section >= 0 or on
+	player.hold_aim = section >= 0 or on
 	if section >= 0:
 		if builder.is_aiming():
 			var f := -cam.global_transform.basis.z
@@ -826,6 +867,17 @@ func _build_hud() -> void:
 	layer.add_child(_banner)
 
 
+func _beam_line() -> String:
+	var held := beam.get_targets()
+	if held.is_empty():
+		return "PLASMA BEAM -- look at a ghost"
+	var g: BaseGhost = held[0]
+	if g.is_special():
+		return "PLASMA BEAM -- a special at %d%%: %s" % [roundi(g.ghost_fraction() * 100.0),
+				"haul it into a trapper" if g.is_subdued() else "wear it down"]
+	return "PLASMA BEAM -- burning %s" % ("a spirit" if g.is_exposed() else "through a brick")
+
+
 func _say(text: String, seconds := 3.0) -> void:
 	_event = text
 	_event_until = Time.get_ticks_msec() / 1000.0 + seconds
@@ -840,7 +892,8 @@ func _update_hud() -> void:
 		mini(director.index + 1, director.round_count()), director.round_count(), phase,
 		roundi(core.health()), roundi(core.total_max()), roundi(builder.balance()),
 		roundi(builder.balance(PLASMA)), ghosts.shells_broken, ghosts.burnt + ghosts.boxed,
-		"[B] build  [U] upgrade  [Enter] send wave" if section < 0
+		(_beam_line() if beam.active else "[B] build  [F] plasma beam  [U] upgrade  [Enter] send wave")
+				if section < 0
 				else "%s  [wheel] next  [LMB] place  [RMB] scrap  [B] %s" % [_build_line(),
 					"plasma" if section == 0 else "off"]]
 	_banner.text = _event if Time.get_ticks_msec() / 1000.0 < _event_until else ""
@@ -1108,5 +1161,48 @@ func _run_gate() -> void:
 	check.call("...and cannot hurt the spirit (%d more shots, %.2f -> %.2f)" % [fired[0] - shots_before,
 			left, g.ghost_fraction() if is_instance_valid(g) else -1.0],
 			is_instance_valid(g) and fired[0] > shots_before and is_equal_approx(g.ghost_fraction(), left))
+	# The player's plasma beam on that spirit: it burns what the gun could not.
+	if is_instance_valid(g) and g.is_exposed():
+		ghosts.ghosts.append(g)
+		var gone := [false]
+		g.banished.connect(func(_at: Vector3) -> void: gone[0] = true)
+		var t := 0
+		beam_forced = true
+		while t < 60 * 8 and not gone[0] and is_instance_valid(g):
+			_aim_at(g.aim_center())
+			await get_tree().physics_frame
+			t += 1
+		beam_forced = false
+		check.call("the player's plasma beam burns the spirit the gun could not (%.1f s)" % (t / 60.0),
+				gone[0])
+	else:
+		check.call("the player's plasma beam burns the spirit the gun could not", false)
+	# A special: the beam wears it down to its floor and never kills it.
+	var sp := BaseGhost.new()
+	sp.matrix = ghosts.matrix
+	sp.collision_layer = Layers.PAWN
+	sp.collision_mask = 0
+	sp.ghost_class = BaseGhost.GhostClass.SPECIAL
+	sp.configure_naked()
+	add_child(sp)
+	sp.global_position = PLAYER_START + Vector3(0.0, 0.0, -4.0)
+	ghosts.ghosts.append(sp)
+	var killed := [false]
+	sp.banished.connect(func(_at: Vector3) -> void: killed[0] = true)
+	beam_forced = true
+	var u := 0
+	while u < 60 * 12 and is_instance_valid(sp) and not sp.is_subdued():
+		_aim_at(sp.aim_center())
+		await get_tree().physics_frame
+		u += 1
+	for i in 60:
+		if is_instance_valid(sp):
+			_aim_at(sp.aim_center())
+		await get_tree().physics_frame
+	beam_forced = false
+	check.call("the beam wears a special down (%.0f%% after %.1f s)" % [
+			sp.ghost_fraction() * 100.0 if is_instance_valid(sp) else -1.0, u / 60.0],
+			is_instance_valid(sp) and sp.is_subdued())
+	check.call("...and never kills it", not killed[0] and is_instance_valid(sp))
 	print("[defense] %d ok, %d FAIL" % [tally[0], tally[1]])
 	get_tree().quit(1 if tally[1] > 0 else 0)

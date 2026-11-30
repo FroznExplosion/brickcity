@@ -35,6 +35,8 @@ const KINDS := [&"melee", &"thrower", &"exploder", &"spirit"]
 ## does not clear it.
 const TRAPPER_DPS := 130.0
 const TRAPPER_RANGE := 9.0
+## Plasma's colour, the player's beam and the trappers' alike.
+const BEAM_COLOR := Color(0.72, 0.5, 1.0)
 
 ## The scene's: who and where.
 var field: TDField
@@ -286,6 +288,7 @@ func arm_trapper(node: TDBlocker, head: Node3D) -> void:
 	b.hold_height = 1.2
 	# A machine cannot read a lunge to pull against, but it does not tire either.
 	b.base_counter = 0.55
+	b.beam_color = BEAM_COLOR
 	node.add_child(b)
 	b.set_ghost_source(func() -> Array: return ghosts)
 	var trap := AnchorTrap.new()
