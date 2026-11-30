@@ -804,6 +804,19 @@ still tips? Left open; building cells reach the collapse as placed blocks.
   pillar go with the arm -- every body was placed, so the solver's stress
   walk treats the tall body differently; not yet understood. Off, a tall
   brick is a body a course, as before.
+- **Why (found 2026-11-29).** With the patterns the arm passes on, but a
+  shelf of generated ground held on one side (`terrain_collapse_probe`'s
+  shelf, stud strength 3 down to 0.01) shows it: on, 210 courses of the
+  pit's WALLS fall with the shelf, though they rest on ground; off, only the
+  shelf. `BrickWorld::solve_stress` takes a block's supporters to be its
+  neighbours nearer the ground in the grounding walk, counted in hops, and a
+  supporter above means tension. A tall body is one hop for 2-3 courses, so
+  ground beside it is reached through it, hangs from it and fails at weak
+  studs. The fix is a walk by height (plates), not hops: a solver change
+  (the destruction area's; city results could change wherever plates and
+  bricks mix). Until then off -- and off is enough: a tall brick's courses
+  overlap fully, the strongest joint there is, and in the shelf none split
+  (the probe's "tall bricks" check guards it, with the fit on).
 
 ### 12.5 Shares, the store, the top course deferred (2026-11-26)
 
