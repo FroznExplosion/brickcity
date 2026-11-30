@@ -199,6 +199,24 @@ bytes, more than its 50-90 MB store: its meshes' driver memory with it.
 So far water (step D) is ~50-90 MB of a ~3 GB process: worth a lighter far
 form only if the far-lake reach grows; the water chat's call.
 
+GPU (`--gate=gpu -- --gpu-user-settings --gpu-size=1920x1080
+--gpu-rows=water,sea`, the player's settings at 1920x1080 x1.0, editor
+closed, alone on the machine, 60 C start, not held back; GPU ms against a
+baseline of 8.98 on foot, 5.94 25 m up):
+
+| hidden | on foot | 25 m up |
+|---|---|---|
+| all water | -2.01 | -1.59 |
+| the sea | -1.36 | -1.21 |
+| its 1x1 tier (to 12 m) | -0.39 | -0.45 |
+| its 2x2 tier (to 24 m) | -0.49 | -0.33 |
+| its sheet | 0.00 | +0.01 |
+| (sea opaque) | -0.28 | +0.01 |
+
+The sea's 2.5 measurement was -1.08 / -1.17 at 1280x720 x0.75: at ~3.6x the
+pixels it costs ~1.2x, so it is the pieces' geometry, not their pixels;
+the rest of the water (rivers, lakes) is ~0.4-0.65 ms more.
+
 **The panel: F4 in the mine world** (`scripts/render/metrics_panel.gd`,
 `MetricsPanel`; the readout's key line says so). Hidden it costs three
 `Time.get_ticks_usec` marks a frame. Shown:
