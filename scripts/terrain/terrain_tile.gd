@@ -301,8 +301,9 @@ func _regions() -> PackedInt32Array:
 	return regs
 
 
-## A static body with boxes [a, b), put in the space.
-func _region_body(boxes: PackedFloat32Array, a: int, b: int) -> RID:
+## A static body with boxes [a, b), put in the space (unless `in_space` is
+## false: an in-place refresh's body, put in at apply()).
+func _region_body(boxes: PackedFloat32Array, a: int, b: int, in_space := true) -> RID:
 	var body := PhysicsServer3D.body_create()
 	set_notify_transform(true)
 	PhysicsServer3D.body_set_mode(body, PhysicsServer3D.BODY_MODE_STATIC)
@@ -310,7 +311,8 @@ func _region_body(boxes: PackedFloat32Array, a: int, b: int) -> RID:
 	PhysicsServer3D.body_set_collision_mask(body, Layers.STRUCTURE_MASK)
 	PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_TRANSFORM, global_transform)
 	BrickTerrain.add_boxes(body, boxes, a, b)
-	PhysicsServer3D.body_set_space(body, get_world_3d().space)
+	if in_space:
+		PhysicsServer3D.body_set_space(body, get_world_3d().space)
 	bodies_built += 1
 	boxes_added += b - a
 	return body
@@ -368,6 +370,269 @@ func take_adopted(old: TerrainTile) -> void:
 			_bodies[r] = _region_body(boxes, regs[r], regs[r + 1])
 	_adopt.clear()
 	_adopt_src = null
+
+
+# ---------------------------------------------------------------------------
+# IN-PLACE REFRESH (Docs/HandoffEditCells.md 5b)
+#
+# An edit's rebuild no longer makes a new tile node beside this one and swaps
+# them. The landing hands the bake to THIS tile (prepare): its meshes are made
+# then (not drawn yet), and the collider regions whose boxes changed get new
+# bodies off the physics space over the next frames (prepare_collision, a few
+# boxes a frame). At the swap -- the streamer's same batch, holds and drawn
+# generation as before -- apply() puts it all on screen and in the space in
+# one frame: each surface node takes its new mesh, the stud and scatter
+# MultiMeshes are refilled where they are, the changed regions' bodies go in
+# and the old ones out. No node is made or freed (unless a tile gains or loses
+# glass or behind faces).
+
+var _next := {}               ## the refresh waiting for apply()
+var _next_meshes := {}        ## surface node name -> its new ArrayMesh, or null (none)
+var _next_bodies: Array[RID] = []   ## changed regions' new bodies, off the space
+var _next_keep := {}          ## region -> true: the body now there stays
+var _next_r := 0
+var _next_coll := false       ## prepare_collision done
+var _next_had_coll := false   ## the tile had its collider when the refresh came
+static var refreshed_in_place := 0
+
+
+func _mesh_of(arrays: Array) -> ArrayMesh:
+	if arrays.is_empty():
+		return null
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, CUSTOM0_FLAGS)
+	return mesh
+
+
+## Take `data` (build_tile's) as this tile's next state; drawn at apply().
+func prepare(data: Dictionary) -> void:
+	discard_prepared()
+	_next = data
+	_next_meshes = {
+		"Surface": _mesh_of(data.get("mesh", [])),
+		"SurfaceBehind": _mesh_of(data.get("behind_mesh", [])),
+		"SurfaceGlass": _mesh_of(data.get("glass_mesh", [])),
+	}
+	data.erase("mesh")
+	data.erase("behind_mesh")
+	data.erase("glass_mesh")
+	_next_r = 0
+	_next_coll = false
+	_next_had_coll = _collision_done
+
+
+func has_prepared() -> bool:
+	return not _next.is_empty()
+
+
+## The prepared refresh's collider, `max_shapes` boxes a call (0: all): a body
+## for each region whose boxes changed, off the space. True when done.
+func prepare_collision(max_shapes := 0) -> bool:
+	if _next_coll or _next.is_empty():
+		return true
+	if not _next_had_coll:
+		_next_coll = true   # no collider yet: the streamer adds it later
+		return true
+	var boxes: PackedFloat32Array = _next.get("boxes", PackedFloat32Array())
+	var regs := _regions_of(_next)
+	var nr := regs.size() - 1
+	if _next_r == 0:
+		_next_bodies.clear()
+		_next_bodies.resize(maxi(nr, 0))
+		_plan_keep(boxes, regs)
+	var done := 0
+	while _next_r < nr:
+		var a := regs[_next_r]
+		var b := regs[_next_r + 1]
+		if b <= a or _next_keep.has(_next_r):
+			_next_r += 1
+			continue
+		if max_shapes > 0 and done > 0 and done + (b - a) > max_shapes:
+			return false
+		_next_bodies[_next_r] = _region_body(boxes, a, b, false)
+		done += b - a
+		_next_r += 1
+	_next_coll = true
+	return true
+
+
+func _regions_of(d: Dictionary) -> PackedInt32Array:
+	var regs: PackedInt32Array = d.get("box_regions", PackedInt32Array())
+	if regs.size() < 2:
+		@warning_ignore("integer_division")
+		regs = PackedInt32Array([0, (d.get("boxes", PackedFloat32Array()) as PackedFloat32Array).size() / 6])
+	return regs
+
+
+## The regions whose boxes are the same now and next: their bodies stay.
+func _plan_keep(boxes: PackedFloat32Array, regs: PackedInt32Array) -> void:
+	_next_keep.clear()
+	if not _collision_done or _data.is_empty():
+		return
+	if int(_data.get("box_region_studs", 0)) != int(_next.get("box_region_studs", 0)):
+		return
+	var oregs := _regions()
+	if oregs.size() != regs.size():
+		return
+	var ob: PackedFloat32Array = _data["boxes"]
+	for r in regs.size() - 1:
+		var a := regs[r]
+		var b := regs[r + 1]
+		var oa := oregs[r]
+		var obb := oregs[r + 1]
+		if b - a != obb - oa:
+			continue
+		if b == a:
+			_next_keep[r] = true
+			continue
+		if r >= _bodies.size() or not _bodies[r].is_valid():
+			continue
+		if boxes.slice(a * 6, b * 6) == ob.slice(oa * 6, obb * 6):
+			_next_keep[r] = true
+
+
+## Draw and collide the prepared refresh, now, in one frame.
+func apply() -> void:
+	if _next.is_empty():
+		return
+	if not _next_coll:
+		prepare_collision(0)
+	var data := _next
+	_next = {}
+	# The collider: kept regions' bodies stay, changed ones go out and their
+	# new bodies come in, the same frame.
+	if _next_had_coll:
+		var regs := _regions_of(data)
+		var nr := maxi(regs.size() - 1, 0)
+		var nb: Array[RID] = []
+		nb.resize(nr)
+		var space := get_world_3d().space
+		for r in nr:
+			if _next_keep.has(r) and r < _bodies.size() and _bodies[r].is_valid():
+				nb[r] = _bodies[r]
+				_bodies[r] = RID()
+				bodies_adopted += 1
+			elif r < _next_bodies.size() and _next_bodies[r].is_valid():
+				nb[r] = _next_bodies[r]
+				PhysicsServer3D.body_set_state(nb[r], PhysicsServer3D.BODY_STATE_TRANSFORM, global_transform)
+				PhysicsServer3D.body_set_space(nb[r], space)
+		for body in _bodies:
+			if body.is_valid():
+				PhysicsServer3D.free_rid(body)
+		_bodies = nb
+		_collision_done = true
+	else:
+		_free_body()
+		_collision_done = false
+		_coll_i = 0
+	_next_bodies.clear()
+	_next_keep.clear()
+	# The surfaces: each node takes its new mesh.
+	for nm in ["Surface", "SurfaceBehind", "SurfaceGlass"]:
+		var mesh: ArrayMesh = _next_meshes.get(nm)
+		var mi := get_node_or_null(NodePath(nm)) as MeshInstance3D
+		if mesh == null:
+			if mi != null:
+				remove_child(mi)
+				mi.queue_free()
+				if mi == _far_surface:
+					_far_surface = null
+			continue
+		if mi != null:
+			mi.mesh = mesh
+			continue
+		var mat: Material = _material if nm != "SurfaceGlass" else glass_material()
+		var made := MeshInstance3D.new()
+		made.mesh = mesh
+		made.material_override = mat
+		if mat is ShaderMaterial and _sky_light_shader != null \
+				and (mat as ShaderMaterial).shader == _sky_light_shader:
+			made.layers = RenderLayers.BLOCK_LIT
+		if nm == "SurfaceBehind":
+			made.visibility_range_end = BEHIND_RANGE
+			made.visibility_range_end_margin = RANGE_FADE
+		made.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		if nm != "Surface" or not _shadow_on:
+			made.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(made)
+		made.name = nm
+		if nm == "Surface":
+			_far_surface = made
+	_next_meshes.clear()
+	behind_baked = bool(data.get("behind_baked", false))
+	piece_count = data["piece_count"]
+	tri_count = data["triangle_count"]
+	stud_count = data["stud_count"]
+	scatter_count = data["scatter_count"]
+	curve_cells = int(data.get("curve_cells", 0))
+	build_ms = data["build_ms"]
+	overlay = data.get("overlay_bricks", PackedFloat32Array())
+	data.erase("overlay_bricks")
+	overlay_version += 1
+	_data = data
+	# The instances: each MultiMesh refilled where it is.
+	if _instances_done:
+		_refill_instances()
+	refreshed_in_place += 1
+
+
+func _refill_instances() -> void:
+	var sky := int(_data.get("stud_stride", FLOATS_PER_INSTANCE)) == FLOATS_PER_SKY_STUD
+	var have := {}
+	for pair in _mms:
+		var kind: String = pair[0]
+		var mm: MultiMesh = pair[1]
+		var buf := PackedFloat32Array()
+		var stride := FLOATS_PER_INSTANCE
+		if kind.begins_with("Studs"):
+			if kind.begins_with("StudsSky") != sky:
+				continue   # the stud kind changed (sky light switched): left as is
+			buf = _data.get("studs", PackedFloat32Array())
+			stride = FLOATS_PER_SKY_STUD if sky else FLOATS_PER_INSTANCE
+		elif kind == "Tufts" or kind == "Pebbles":
+			buf = _data.get(kind.to_lower(), PackedFloat32Array())
+		elif SLOPE_KINDS.has(kind):
+			buf = _data.get(SLOPE_KINDS[kind][0], PackedFloat32Array())
+		elif kind == "Bricks":
+			buf = _data.get("bricks", PackedFloat32Array())
+		@warning_ignore("integer_division")
+		var count := buf.size() / stride
+		mm.instance_count = count
+		if count > 0:
+			mm.set_buffer(buf)
+		have[kind] = true
+	# Kinds it had none of before.
+	if _studs_shown:
+		_add_studs(_near)
+	if _scatter:
+		for kind in SLOPE_KINDS:
+			if not have.has(kind):
+				_add_instances(kind, PieceMeshes.slope(int(SLOPE_KINDS[kind][1])),
+						_data.get(SLOPE_KINDS[kind][0], PackedFloat32Array()), SLOPE_RANGE)
+		if not have.has("Tufts"):
+			_add_instances("Tufts", PieceMeshes.tuft(), _data.get("tufts", PackedFloat32Array()),
+					SCATTER_RANGE, tuft_material())
+		if not have.has("Pebbles"):
+			_add_instances("Pebbles", PieceMeshes.pebble(), _data.get("pebbles", PackedFloat32Array()),
+					SCATTER_RANGE)
+	if not have.has("Bricks"):
+		_add_instances("Bricks", PieceMeshes.chamfered_box(Vector3(
+				BrickWorld.get_stud_metres(), BrickTerrain.get_brick_metres(),
+				BrickWorld.get_stud_metres())), _data.get("bricks", PackedFloat32Array()), BRICK_RANGE)
+	_data.erase("bricks")
+
+
+## A prepared refresh thrown away (a newer one, or the tile leaving): its
+## bodies were never in the space.
+func discard_prepared() -> void:
+	for body in _next_bodies:
+		if body.is_valid():
+			PhysicsServer3D.free_rid(body)
+	_next_bodies.clear()
+	_next_keep.clear()
+	_next = {}
+	_next_meshes.clear()
+	_next_coll = false
 
 
 ## Whether this tile's ground casts into the sun's shadow map.
@@ -890,6 +1155,7 @@ func _enter_tree() -> void:
 func _exit_tree() -> void:
 	overlay_tiles.erase(get_instance_id())
 	overlay_version += 1
+	discard_prepared()
 	_free_body()
 	_release_multimeshes()
 	_live_tiles -= 1

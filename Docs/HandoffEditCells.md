@@ -712,6 +712,90 @@ mine_world_probe (seams, bond, the 157-of-157 pieces kept), `--gate=bricks`,
 `--gate=seams` (0 px), `--gate=handover` (0 gaps, 0 drawn twice),
 `--gate` (bare_near_tiles 0 of 300). Report rebuild ms per edit, upload ms.
 
+**5b DONE 2026-11-30 (branch edit-cells), ON in the mine world.**
+- `TerrainStreamer.in_place` (MineWorld sets it; `-- --swap-nodes` = the old
+  new-node swap, A/B). An edit's bake lands on the tile already drawn:
+  `TerrainTile.prepare(data)` makes its ArrayMeshes then (not drawn);
+  `prepare_collision(max_shapes)` (the swap step, `shapes_per_frame` a
+  frame) builds a body for each collider region whose boxes changed, OFF the
+  space; `apply()`, called from `TerrainStreamer._swap_now` (the in-place
+  branch), in one frame: each surface node (`Surface`, `SurfaceBehind`,
+  `SurfaceGlass`) takes its new mesh (`mi.mesh = ...`; a node is made or
+  freed only when a tile gains or loses glass or behind faces), every
+  MultiMesh it holds is refilled where it is (`_refill_instances`: studs,
+  tufts, pebbles, bricks, the edge slopes `SLOPE_KINDS`), the changed bodies
+  go into the space and the old ones out, `overlay` / `_data` / counts
+  replaced. `discard_prepared()` when a newer bake lands first or the tile
+  leaves (`_drop_swap`). No new node per edit.
+- **The handover is the old protocol, untouched**: the same `_swaps` entry
+  (`"inplace": true`), `SWAP_READY`, `_swap_batch` (a batch swaps in one
+  frame), holds by owners, `_release` letting ready groups go together,
+  `drawn_gen[c]` set in the frame `apply()` runs -- what the overlay's
+  holes, `--gate=breaklag` and `--gate=multibreak` read.
+- **A hold bug fixed on the way** (the parent chat's "flash"): with edits
+  coalesced, a falling piece's hold took each tile's generation BEFORE its
+  clear's refresh was flushed, so after the flush the tile counted as drawn
+  and the piece could go out with the ground still drawing it (seen once:
+  2 of 4 tiles late, 2 frames). `TerrainStreamer.hold_tiles(rect, who,
+  pending)`: tiles in `MineWorld._pending_tiles` hold for the next
+  generation. Handover 3 runs in a row 4 of 4 tiles in the frame the piece
+  goes out.
+- **Looked at frame by frame** (the handover gate's pictures,
+  user://dev/handover/piece_f*.png, regions on): f2 the dirt block drawn as
+  ground, f3 the falling piece a little lower with the ground swapped, f4
+  falling; one block every frame, never none, never two.
+- **`--gate=handover`** counts a swap by drawn generation (the node no
+  longer changes), else as before.
+- Numbers (each from under 80 C, never held back): breaklag `--burst
+  --burst-every=1` in place mean 35 / median 34 / worst 53-56 ms; the old
+  swap 37 / 34 / 95. `--streaming`: land to swap +1 ms (old +2): a hole is
+  drawn the frame its bake lands; what is left is the bake (one tile 13-45
+  ms, two tiles 100-150). `--gate=multibreak`: holes 35-124 ms (Mega
+  Pickaxe 74-124), no 2 s case, 0-1 frames over 25 ms (one noisy run had
+  more, with the old swap similar). `--gate` edit phases: worst swap step
+  1.2 ms, surface 0.9 ms; flicker 0 of 300. `--gate=collapse`,
+  `--gate=bricks`, `--gate=seams` (0 px) pass.
+- Not 5b's: `--gate`'s "one-file save moved to regions" failed 2 of 4 runs
+  (423 of 459 edits back, 1 region file; once with `--swap-nodes`), passed
+  the others: the region save writes only regions dirtied since the last
+  save, and a save's timing seems to decide it. For whoever owns saves.
+
+**What 5c needs from 5b.** 5c (light-only rewrites) replaces a light-only
+refresh's whole bake + `prepare`/`apply` with a CUSTOM0 rewrite.
+- The upload lives in `TerrainTile.apply()` (meshes) and
+  `_refill_instances()` (studs); the mesh is the `ArrayMesh` on the
+  `Surface` / `SurfaceBehind` / `SurfaceGlass` nodes, one surface each,
+  format `TerrainTile.CUSTOM0_FLAGS`. Rewrite light there with
+  `RenderingServer.mesh_surface_update_attribute_region(mesh.get_rid(), 0,
+  offset, bytes)`: the attribute stride and CUSTOM0's offset from
+  `mesh_surface_get_format_attribute_stride` / `mesh_surface_get_format_
+  offset` (format functions, not read-backs).
+- The bytes: C++ keeps each region's lit meshes (`RegionOut`: main, glass,
+  behind, studs), joined in region order (`build_tile_impl`'s join): a
+  light-only entry point can relight the kept regions (`regions_relit`,
+  `LightSegs`, `light_log_hit_reads`) and hand back only the joined CUSTOM0
+  of each surface and the studs' custom data (stride 20, floats 16-17).
+  Vertex counts and order are the region join's, so a light-only change
+  keeps them: check the tile's vertex count against the kept one before
+  writing, else fall back to a full refresh.
+- The streamer: the light-named tiles come with `refresh()` like edits; 5c
+  needs a way to tell them apart (the writer's `light_lo` / tiles) and its
+  own swap kind beside `"inplace"` (same batch, holds, `drawn_gen`).
+- Switch: put it behind its own flag (`TerrainStreamer.light_only` or
+  similar) with `in_place` left as is.
+
+**What 5d needs from 5b.** 5d removes the instant-hide holes once the real
+hole is drawn in the shot's frame or the next. 5b draws it the frame the
+bake LANDS (land to swap +1 ms), but the bake still takes 13-45 ms for one
+tile, more for two (breaklag `--streaming`, "baked +N"): 1-3 frames. So
+before pruning, 5d must get the bake itself into a frame (or start it in
+the shot's frame) -- else holes show late for a frame or two. The holes'
+code is unchanged by 5b: `TerrainBricks.hide_cells`, `_release_holes`,
+`MineWorld._hole_wait`, `overlay_hole_lo/hi[32]` in terrain.gdshader and
+printed_core.gdshaderinc; they read `drawn_gen`, which 5b sets in the
+in-place `_swap_now`. Gates: breaklag `--burst --burst-every=1` (hidden
+the frame shot), `--gate=bricks` (hole handed to the rebuilt tile).
+
 ### Step 6 -- one edit batch a frame; the glue in C++
 
 **What.** Everything that runs per edit on the main thread, once a frame for
