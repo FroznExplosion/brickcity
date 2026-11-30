@@ -42,7 +42,7 @@ change in another area is that area's job.
 | Build mode | `scripts/workshop/`, `scripts/build/`, materials (`scripts/render/brick_materials.gd`, `shaders/brick*.gdshader*`, the material tables in `brick_grid.h`, `textures/`), `Docs/Parts/`, `content/base/builds/` |
 | Terrain and water | `brick_terrain.*`, `scripts/terrain/`, `scripts/water/`, `heightfield_*`, `shaders/terrain*`, `shaders/water*` |
 | Weapons and effects | `scripts/guns/`, `scripts/combat/`, `scripts/loot/`, `scripts/elements/`, `scripts/effects/`, `scripts/status/`, `scripts/autoload/`, `tools/tests/` |
-| Tower defense | `scripts/td/` (the module from BoomerBorder), `scripts/defense/`, `scenes/defense.tscn`, `tools/probes/td_probe.gd` + `td_checks/`, `Docs/Defense.md` |
+| Tower defense | `scripts/td/` and `scripts/ghosts/` (the modules from BoomerBorder), `scripts/defense/`, `scenes/defense.tscn`, `tools/probes/td_probe.gd` + `td_checks/`, `Docs/Defense.md` |
 | Disasters | `scripts/disasters/`, `shaders/disaster_*`, `tools/probes/disaster_probe.gd`, `Docs/Disasters.md` |
 | City and buildings (shared) | `scripts/city_scene.gd`, `scripts/city/`, `scripts/rooms/`, `scripts/destruction/`, `scripts/build/tower_recipe.gd` — small changes by anyone, merged soon |
 
@@ -204,6 +204,10 @@ The AMD driver keeps memory it never gives back. After 19 days up
   free RAM and commit (`Get-CimInstance Win32_OperatingSystem`: FreePhysicalMemory,
   TotalVirtualMemorySize - FreeVirtualMemory) against all processes' private
   bytes summed. A gap of several GB is the driver, not a leak in a run.
+  The heat log records it every few seconds (`driver_mb`, with the kernel
+  pools), and `heat_sum.py` prints it over a run's span and says DRIVER
+  MEMORY HIGH past 6 GB: a run whose span shows it climbing is one that
+  feeds the driver.
 - Then suggest to the user, in this order:
   1. **Win + Ctrl + Shift + B** -- resets the graphics driver (the screen blinks
      black for a second; programs and chats keep running). Frees the

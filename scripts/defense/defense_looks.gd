@@ -2,8 +2,9 @@ class_name DefenseLooks
 extends RefCounted
 ## Block-out looks for the defense scene (Docs/Defense.md): boxes measured in
 ## studs and plates with studs on top, like MobLooks does for the creatures.
-## What is not real bricks: the placing previews, the turrets' turning guns and
-## the gates (the towers themselves are brick builds, Docs/Defense.md 6). Their
+## What is not real bricks: the placing previews, the turrets' turning guns, the
+## ward's plasma screen, the bricks ghosts possess and the gates (the towers
+## themselves are brick builds, Docs/Defense.md 6). Their
 ## colours are filament colours, drawn as bricks draw them (as_brick).
 ## Every look has its base at its origin, facing -Z.
 
@@ -26,7 +27,9 @@ const ORANGE := Color(0.87, 0.42, 0.09)
 const GREEN := Color(0.20, 0.55, 0.24)
 const LIGHT_GREY := Color(0.74, 0.75, 0.77)
 const WARM_GREY := Color(0.55, 0.51, 0.47)
-const PURPLE := Color(0.45, 0.20, 0.62)
+const PURPLE := Color(0.40, 0.18, 0.60)
+const VIOLET := Color(0.55, 0.35, 0.85)
+const CYAN := Color(0.10, 0.78, 0.85)
 
 static var _stud_mesh: CylinderMesh
 static var _mats := {}
@@ -40,19 +43,6 @@ static func as_brick(c: Color) -> Color:
 	var out := c.linear_to_srgb()
 	out.a = c.a
 	return out
-
-
-## Every StandardMaterial3D under `root` turned to draw like bricks: each one's
-## albedo taken as a filament colour (as_brick). Copies; the originals are
-## left as they were (MobLooks' are shared with the mine world).
-static func match_bricks(root: Node) -> void:
-	for c in root.get_children():
-		match_bricks(c)
-	var mi := root as MeshInstance3D
-	if mi != null and mi.material_override is StandardMaterial3D:
-		var m := (mi.material_override as StandardMaterial3D).duplicate() as StandardMaterial3D
-		m.albedo_color = as_brick(m.albedo_color)
-		mi.material_override = m
 
 
 ## A material for a filament colour `c`, drawing as a brick of it does.
@@ -181,6 +171,108 @@ static func cannon(preview := false) -> Array:
 	barrel.rotation.x = PI * 0.5
 	barrel.position = Vector3(0.0, PLATE * 3.0, -STUD * 3.0)
 	head.add_child(barrel)
+	return [root, head]
+
+
+## One brick as a single mesh, centred on its middle, studs on top: what a ghost
+## possesses (DefenseGhosts' props). `round` makes it a round brick (one stud).
+static func brick_mesh(studs: Vector2i, plates: int, c: Color, round := false) -> ArrayMesh:
+	var size := Vector3(studs.x * STUD, plates * PLATE, studs.y * STUD)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	if round:
+		var body := CylinderMesh.new()
+		body.top_radius = size.x * 0.5 - 0.004
+		body.bottom_radius = body.top_radius
+		body.height = size.y
+		body.radial_segments = 20
+		body.rings = 1
+		st.append_from(body, 0, Transform3D.IDENTITY)
+	else:
+		var box := BoxMesh.new()
+		box.size = size - Vector3(0.008, 0.0, 0.008)
+		st.append_from(box, 0, Transform3D.IDENTITY)
+	var stud := CylinderMesh.new()
+	stud.top_radius = STUD_R * (1.6 if round else 1.0)
+	stud.bottom_radius = stud.top_radius
+	stud.height = STUD_H
+	stud.radial_segments = 12
+	stud.rings = 1
+	var at := Vector3.UP * (size.y + STUD_H) * 0.5
+	if round:
+		st.append_from(stud, 0, Transform3D(Basis.IDENTITY, at))
+	else:
+		for x in studs.x:
+			for z in studs.y:
+				st.append_from(stud, 0, Transform3D(Basis.IDENTITY, at + Vector3(
+						(x - (studs.x - 1) * 0.5) * STUD, 0.0, (z - (studs.y - 1) * 0.5) * STUD)))
+	st.generate_normals()
+	var m := st.commit()
+	m.surface_set_material(0, mat(c))
+	return m
+
+
+## The Plasma Ward's screen: a sheet of glowing plasma `width` wide and `height`
+## tall, its foot at the origin. Not bricks -- what it holds is spirits.
+static func plasma_sheet(width: float, height: float, preview := false) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.name = "Plasma"
+	var bm := BoxMesh.new()
+	bm.size = Vector3(width, height, 0.06)
+	mi.mesh = bm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = as_brick(VIOLET)
+	m.albedo_color.a = 0.25 if preview else 0.45
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.emission_enabled = true
+	m.emission = as_brick(VIOLET)
+	m.emission_energy_multiplier = 1.4
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.position = Vector3.UP * height * 0.5
+	return mi
+
+
+## The Plasma Ward's placing preview: two posts and the screen between them.
+static func ward(preview := false) -> Node3D:
+	var root := Node3D.new()
+	root.name = "Look"
+	for sx in [-1.0, 1.0]:
+		for row in 4:
+			brick(root, Vector2i(2, 2), 3, Vector3(sx * STUD * 3.0, row * BRICK, 0.0), DARK,
+					preview, row < 3)
+	brick(root, Vector2i(8, 2), 3, Vector3.UP * BRICK * 4, CYAN, preview)
+	var sheet := plasma_sheet(STUD * 4.0, BRICK * 4.0, preview)
+	root.add_child(sheet)
+	return root
+
+
+## The Plasma Trapper: a column with the vacuum head on top. Returns [look, head].
+static func trapper(preview := false) -> Array:
+	var root := Node3D.new()
+	root.name = "Look"
+	brick(root, Vector2i(4, 4), 1, Vector3.ZERO, DARK, preview, true)
+	brick(root, Vector2i(4, 4), 6, Vector3.UP * PLATE, PURPLE, preview, true)
+	brick(root, Vector2i(2, 2), 6, Vector3.UP * PLATE * 7, BLACK, preview, true)
+	brick(root, Vector2i(2, 2), 3, Vector3.UP * PLATE * 13, CYAN, preview)
+	var head := Node3D.new()
+	head.name = "Head"
+	head.position = Vector3.UP * PLATE * 16
+	root.add_child(head)
+	# The nozzle: a short wide funnel, glowing at the mouth.
+	var funnel := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.09
+	cm.bottom_radius = 0.22
+	cm.height = STUD * 1.6
+	funnel.mesh = cm
+	funnel.material_override = mat(DARK, preview)
+	funnel.rotation.x = -PI * 0.5
+	funnel.position = Vector3(0.0, PLATE * 1.5, -STUD * 0.9)
+	head.add_child(funnel)
+	brick(head, Vector2i(2, 2), 3, Vector3(0.0, 0.0, 0.0), CYAN, preview, true, 0.0 if preview else 0.8)
 	return [root, head]
 
 

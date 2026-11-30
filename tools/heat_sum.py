@@ -15,6 +15,9 @@ Also the least free RAM over the run: under LOW_RAM_MB, Windows pages and a
 page fault stalls the game wherever it is -- a 360-520 ms frame in physics,
 the city tick or drawing alike (Docs/BrickBevel.md 6, 2026-11-08). A timing
 run's worst frame is not to be trusted then; its mean is.
+Also the driver memory (heat_log's driver_mb: committed memory no program
+holds) at the start and end of the span: a climb there is the graphics driver
+keeping memory, which only its reset or a restart gives back.
 Exit code 2 when it was held back, 1 when there are no samples, else 0.
 """
 import argparse
@@ -26,6 +29,10 @@ import sys
 HOT_C = 99.0  # as heat_log.ps1
 WARM_C = 90.0  # CLAUDE.md: 90 C or more is worth saying
 LOW_RAM_MB = 200  # free RAM under this: worst frames are paging, not the game
+# Memory no program holds (commit - every process's private bytes): the
+# kernel and drivers. Over this, the graphics driver has kept a lot -- suggest
+# Win+Ctrl+Shift+B, then a restart (CLAUDE.md "Low memory that is not the game").
+DRIVER_HIGH_MB = 6000
 
 
 def _hms(t: str) -> str:
@@ -93,6 +100,15 @@ def main() -> int:
                   % (least, when, LOW_RAM_MB, len(low), len(free)))
         else:
             print("  RAM: %d MB free at the least (%s)" % (least, when))
+    drv = [(int(r["driver_mb"]), r["time"]) for r in rows if (r.get("driver_mb") or "").lstrip("-").isdigit()]
+    if drv:
+        np_ = [int(r["pool_np_mb"]) for r in rows if (r.get("pool_np_mb") or "").isdigit()]
+        top, when = max(drv)
+        print("  driver memory (committed, no program's): %d -> %d MB (most %d at %s, %+d over the span)%s"
+              % (drv[0][0], drv[-1][0], top, when, drv[-1][0] - drv[0][0],
+                 ", kernel non-paged pool %d -> %d MB" % (np_[0], np_[-1]) if np_ else ""))
+        if top >= DRIVER_HIGH_MB:
+            print("  DRIVER MEMORY HIGH (%d MB): suggest Win+Ctrl+Shift+B, then a restart (CLAUDE.md)" % top)
     seen = {g.strip().rsplit(" ", 1)[0] for r in rows for g in r["godot"].split(";") if g.strip()}
     print("  godot:", "; ".join(sorted(seen)) or "none")
     return 2 if held else 0

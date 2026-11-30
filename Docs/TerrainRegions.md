@@ -182,6 +182,157 @@ drawn); the full world ~2.9 GB. The ground's C++ keeps ~27 MB and does not
 grow (`terrain_ram_probe`). Note the editor binary and the debug extension
 are what the tests run; a release export is smaller.
 
+### 2.2 Water re-measured, and the metrics panel (2026-11-29)
+
+**Water, on main 8100bb27** (after the spare-mesh cap and the sea's return to
+12/24 m pieces). `--gate=mem`: C++ water 24 MB / 273 sections at spawn, 57 MB
+/ 637 after the flight, 87 MB / 974 after the second leg. `--mem-legs=6`:
+25 -> 56 -> 97 -> 48 -> 56 -> 37 -> 46 MB out, 50 MB back at start (275 to
+1,079 sections). **The same as before** (25-95 MB, 276-1,077): the changes
+since were to the drawing (spare meshes, the sea's pieces), not to the
+sections, which are still ~90 KB each and kept inland to the far detail's
+reach (`BrickFluid.set_keep_inland`). The water's nodes: 87 at spawn, 312
+back at start (the spare cap holds; the rest are drawn pieces). What the
+water costs beyond its C++ store, from the teardown below: Godot static
+~9.5 MB, video ~12 MB. Freeing the water gave back ~200-250 MB of private
+bytes, more than its 50-90 MB store: its meshes' driver memory with it.
+So far water (step D) is ~50-90 MB of a ~3 GB process: worth a lighter far
+form only if the far-lake reach grows; the water chat's call.
+
+GPU (`--gate=gpu -- --gpu-user-settings --gpu-size=1920x1080
+--gpu-rows=water,sea`, the player's settings at 1920x1080 x1.0, editor
+closed, alone on the machine, 60 C start, not held back; GPU ms against a
+baseline of 8.98 on foot, 5.94 25 m up):
+
+| hidden | on foot | 25 m up |
+|---|---|---|
+| all water | -2.01 | -1.59 |
+| the sea | -1.36 | -1.21 |
+| its 1x1 tier (to 12 m) | -0.39 | -0.45 |
+| its 2x2 tier (to 24 m) | -0.49 | -0.33 |
+| its sheet | 0.00 | +0.01 |
+| (sea opaque) | -0.28 | +0.01 |
+
+The sea's 2.5 measurement was -1.08 / -1.17 at 1280x720 x0.75: at ~3.6x the
+pixels it costs ~1.2x, so it is the pieces' geometry, not their pixels;
+the rest of the water (rivers, lakes) is ~0.4-0.65 ms more.
+
+**The panel: F4 in the mine world** (`scripts/render/metrics_panel.gd`,
+`MetricsPanel`; the readout's key line says so). Hidden it costs three
+`Time.get_ticks_usec` marks a frame. Shown:
+
+```
+frame  16.57 ms  worst  22.75  ( 60 fps)
+CPU     3.32 ms  scripts+physics 0.28  idle 2.12  render 0.92
+GPU    11.02 ms  draw+swap wait 14.00  after 0.18
+RAM   private 2798 MB  static 454  video 584 (tex 341, buf 107)
+sys   free 2941 MB / 15.2 GB  committed 18.5 GB  driver gap 4232 MB
+drawn   833k tris    451 draws  3499 objects  962 nodes
+tiles 144   deep 0   trees 2257   water drawn 56   water sections 365 (31 MB, 167 wet)
+```
+
+- frame: the wall time from one process_frame to the next, mean and worst
+  over half a second.
+- CPU: the main thread's physics ticks and idle process (by marks, as
+  FrameClock) plus the renderer's CPU time
+  (`viewport_get_measured_render_time_cpu`); GPU: the viewport's measured GPU
+  time. "draw+swap wait" is the clock from frame_pre_draw to frame_post_draw,
+  which includes the wait for the swap (vsync).
+- RAM: the process's private bytes (Task Manager's commit size), Godot's
+  static count, video (textures, buffers). sys: free and physical RAM,
+  committed system-wide, and the **driver gap** -- committed minus every
+  process's private bytes, heat_log.ps1's `driver_mb` (CLAUDE.md, low memory
+  that is not the game).
+- The counts are the owner's (`counts`, main thread; `slow_counts`, on the
+  worker: the water store takes the water thread's lock there, never in a
+  frame).
+
+How it keeps to WhereWorkRuns.md: the Performance monitors and the measured
+render times are RenderingServer values the renderer keeps (no GPU
+read-back), read twice a second and only while shown. The memory figures are
+`ProcessMemory.sample()` (C++, `gdextension/brick/src/process_memory.cpp`:
+GetProcessMemoryInfo, GetPerformanceInfo, NtQuerySystemInformation's process
+list; ~4 ms with ~300 processes) on a WorkerThreadPool task every 2 s, picked
+up when `is_task_completed` says so. Its private bytes match PowerShell's
+`PrivateMemorySize64` to the MB (2694 / 2694 in --gate=mem); `private_mb()`
+alone is 0.4 us. The panel calls it by name (`ClassDB.class_call_static`): a
+folder whose DLL predates it shows "--" instead of failing to parse.
+`--gate=mem` shows the panel for 5 s and prints it ("[mem] panel |").
+
+### 2.3 Godot static and video memory, by part (2026-11-29)
+
+`--gate=mem` now ends with a **teardown**: the world stopped, each part freed
+in turn, the streamer's share taken apart kind by kind, then every other
+child, the item icons and the world node, and last the PBR texture arrays
+swapped for a 1x1 array -- what each gave back (static, video, private).
+`-- --mem-user-settings` runs it on the player's own video settings (in
+memory, never saved). `tools/probes/static_probe.gd` (headless) costs the
+scripts: the boot, every class script loaded one by one, or only those the
+mine world had loaded (`-- --list=`, the teardown writes the list to
+user://dev/mine_loaded_scripts.txt).
+
+Underground after the flights, the player's settings (Shadow Quality Low,
+render scale 1.0, MSAA 2x), MB of 10^6 bytes:
+
+| freed | static | video | note |
+|---|---|---|---|
+| tile MultiMeshes (studs, tufts, pebbles) | **56.6** | 11.5 | the engine's interpolation copies, see below |
+| tiles' kept bake | 20.6 | | studs (both sets), boxes, scatter |
+| MultiMesh pool (589 pooled) | 13.9 | 2.2 | |
+| collider bodies (623 shapes) | 6.1 | | |
+| tile nodes, meshes | 5.1 | 58.2 | |
+| water | 9.7 | 12.3 | private -200 to -250 |
+| item icons (`ItemIcons.texture`) | | **55.1** | 136 items x 32 frames x 56 px = 1792 x 7616 RGBA |
+| everything else in the world | ~6 | ~14 | camera, kit, rig, HUD |
+| **left with no world** | **407** | 491 | |
+| PBR arrays (9 shader globals) | 0 | **179.8** | loaded at boot for every scene |
+
+Of the 407 MB of static with no world at all, the headless count is 134 MB
+(boot with the autoloads 101, the mine world's 352 class scripts 23, its
+scene 9): scripts are not the problem. The rest (~270 MB) is the renderer's
+CPU side once the world has been drawn -- compiled shader variants and
+pipelines, the RD's own tables -- (an empty window: 194) and the class
+statics; it does not come back when the world goes.
+
+**Done: the MultiMeshes' copies.** Godot 4.6 keeps three CPU arrays per
+MultiMesh for physics interpolation (192 B an instance, transform + colour),
+allocated at every `instance_count` set, freed only when the MultiMesh's
+interpolation goes on then off -- the node's PHYSICS_INTERPOLATION_MODE_OFF
+does not stop it. A scratch probe, 1M instances: +192 MB static and +320 MB
+private; toggled, 64 MB static (one copy stays) and the GPU buffer read back
+intact. `MultiMeshCopies.drop(mm)` (scripts/render/multimesh_copies.gd)
+toggles it; `TerrainTile` calls it after each fill. --gate=mem:
+
+| | before | after |
+|---|---|---|
+| static at spawn | 475 | 460 |
+| static after 480 m | 521 | 476 |
+| static underground | 526 | 472 |
+| tile MultiMeshes / pool (teardown) | 56.6 / 13.9 | 10.7 / 6.3 |
+| private underground | 3017 | 2660 (other chats' windowed runs going: noisy) |
+
+The city's and planets' big MultiMeshes (BrickBoxes, BrickNear, impostors)
+would save the same 128 B an instance; their areas' call (they are drawn
+interpolation OFF too).
+
+**Video (step C).** Of the ~374 MB of video textures, the PBR arrays are 180
+(stone 61, wood 67, metal 34, print bead 8, leaf 3: the .ctexarray sizes),
+the icons 55, the directional shadow atlas 16 (Low is 2048; the positional
+atlas is made only when used), the screen targets ~14-25, the reflection
+atlas 17. The engine's own floor is ~90 MB, not 260: the empty window's
+count already held the PBR arrays. The mine world's ground draws only the
+wood sets (three of wood's 14 slices) and the leaf; stone and metal are
+reached by bricks of those materials (guns, furniture), print bead by the
+print look. Suggested, not done (other areas):
+- Materials (build mode): load the PBR arrays per scene or per material in
+  use instead of as boot-time shader globals, or a lower resolution for
+  stone/metal: up to ~100 MB of video (and its RAM: the Z1 shares it) in the
+  mine world.
+- Inventory: the icon sheet at 16 frames (27 MB saved) or compressed at load
+  (~4x), or spin frames rendered only for the hovered item.
+Freeing video after load gives back no private bytes (the swap: video -180,
+private +0): the driver keeps its heaps. Only never loading them saves RAM.
+
 ## 3. Stage B -- bricks fitted per region, regions offset every course
 
 ### 3.1 The rule
@@ -1018,3 +1169,96 @@ same bricks (4000 of 4000) with no calibration time. A mine gate's start
 clears its test saves but keeps the `.bricks` files (derived from the
 generator alone), so `--gate=bricks` twice prints `calibration made` then
 `calibration kept`.
+
+### 13.3 The top course from the patterns (2026-11-29; on by default)
+
+`brick::fit_top` (12.3) no longer runs the region fitter on each 16 x 16
+square: a top cell's brick is the pattern library's brick over it, cut by
+`PatternView::rect` to the cells of the column's generated class (top plate,
+material, colour, free) in that one course -- a tall pattern brick is cut to
+its top course. One `PatternView` a class per pack (a view keeps each
+brick's cut). The packer's rules are as 12.3 (an edited column, a placed
+brick: the old pattern; studs: the old rule). So the surface takes the
+patterns' shares and their stagger with the course under it, and the bricks
+still stay inside the library's squares (HandoffEditCells 5a).
+
+`bricks.fit_top`, ON by default since 2026-11-29 (the user, after the quiet
+bench below). `-- --no-fit-top` gives the old top for a probe or a mine
+gate (`-- --fit-top` forces it on; `apply_fitted_flag`,
+`terrain_stream_bench_probe`, mine_world.gd); it is not in the calibration's
+file key (the calibration never samples the top course).
+
+Measured 2026-11-29:
+- Checks with `--fitted --fit-top`: terrain_bricks, terrain_audit,
+  terrain_collapse, fluid (79), terrain_nav and mine_world correctness all
+  PASS (their timing checks failed with the top on and off alike: other
+  chats' runs, the CPU at ~30 % clock).
+- terrain_bricks' six tiles: 3-34 % more bricks than the old pattern's top
+  (e.g. 324 -> 434), triangles +2-31 %; about as many as the region fitter's
+  top gave.
+- A new tile (`terrain_stream_bench_probe`, NOT reliable: the machine held
+  back at 99 C and others' benches ran): top off 12.1 / 14.3 ms, patterns'
+  top 15.9 / 15.1, the old fitter's top 15.7 (one clean run). Measure again
+  on a quiet machine before turning it on.
+- Pictures: `--gate=look` with and without `--fit-top`
+  (mine_look_fxaa_on_lines_on.png): the surface's bricks vary in size and
+  stagger more; the user decides.
+- The quiet bench (no other Godot, 50-55 C starts, not held back; three
+  pairs, each its own process): a new tile 10.7 / 10.9 / 11.5 ms with the old
+  top, 12.8 / 12.8 / 12.9 with the patterns' (+1.7 ms, +16 %); worst
+  19.7-21.7 against 20.7-23.2. All six probes PASS with it on, timing too.
+- `--gate=bricks` PASS; the overlay (real bricks within 12 m) holds more
+  bricks at the spawn: 1544 against 407, its fill 0.69 ms (worst 1.14)
+  against 0.34-0.36.
+
+## 14. Edge slopes and juts (2026-11-29)
+
+**The user's rule.** Slopes and juts are PART OF THE TERRAIN (placed by
+its shape, not scattered at random); slopes are drawn on a SEPARATE LAYER
+that turns off at a distance and fades in, like the rocks and grass.
+
+### 14.1 Edge slopes (built; on in the mine world)
+
+- **Where.** A brick- or tile-topped cell whose neighbour is exactly one
+  course (3 plates) higher gets a slope in front of that step: back against
+  the step, top flush with the upper ground, falling away 1 stud (steep) or
+  2 (gentle) to a lip of a third of a plate. Chosen in runs of 4 studs along
+  the step (one hash a run: 60 % of runs, half of them gentle), so a step
+  takes its slopes in whole stretches. Never on roads, farmland, ramps,
+  curves, placed blocks or in front of a placed wall; one slope a cell; a
+  region's slopes stay in it (HandoffEditCells 5a).
+- **Added, not carved.** The slope stands in the air in front of the step
+  instead of cutting the upper brick (the old `set_slope_pieces`, baked
+  into the tile mesh, read as melted -- 17.15). So with the layer off or
+  faded the ground is exactly the plain step: no hole, no swap.
+- **Drawn.** `build_tile` gives `slopes` and `slopes_long` (MultiMesh
+  buffers, 16 floats an instance); TerrainTile draws them as the `Slopes`
+  and `SlopesLong` layers (PieceMeshes.slope(1), slope(2): 10 triangles)
+  with the scatter's visibility range and fade (`SLOPE_RANGE` =
+  `SCATTER_RANGE`, 30 m + 6 m fade), shown and hidden with the scatter.
+  Colour: the upper ground's.
+- **Studs stay under them**: a slope is higher than a stud over every one of
+  its cells (0.086 m at the least against 0.074), so they are hidden while it
+  is drawn and there when it has faded. Rocks and tufts keep off its cells.
+- **Visual only**: no collision, not in the brick store, not in the collapse.
+  An edit rebuilds the tile, which places them again (a dug step loses its
+  slopes, a new one-course step can gain them).
+- **Switch**: `BrickTerrain.set_edge_slopes` (off by default; the mine world
+  sets it, `-- --no-edge-slopes` for an A/B); part of the region cache's key.
+- **Checks**: `edge_slopes_probe` (fit on and off): none when off; 626 in the
+  probe's 8 tiles (399 steep, 227 gentle); every one at a one-course step and
+  flush; the surface mesh and colliders the same on and off; no rock or tuft
+  under one; studs hidden. Picture: `--gate=look` (mine_look_*.png).
+- **Open**: slopes under overhangs and cave roofs (inverted), on two- and
+  three-course steps (steeper pieces), corner pieces where two steps meet;
+  collision as a ramp if walking feels wrong. The edit-cells chat's in-place
+  refresh (5b, `_refill_instances`) must refill `Slopes` and `SlopesLong`
+  like `Tufts` and `Pebbles`.
+
+### 14.2 Juts (not started)
+
+A wall brick running 1-2 studs out into cave air (section 11) changes what
+is SOLID, so every reader of the ground must see it: collision, find_brick,
+the light, water, the collapse survey. Those readers are being moved onto
+the live cells by the edit-cells work (Docs/HandoffEditCells.md step 5,
+in progress). Juts wait for that, then go in as part of the fit's cells.

@@ -32,7 +32,7 @@ func _initialize() -> void:
 	var fitted := "--fitted" in OS.get_cmdline_user_args()
 	var t_set := Time.get_ticks_usec()
 	if fitted:
-		TerrainFit.configure(Presets.complete_bricks({}))
+		TerrainFit.configure(Presets.complete_bricks(Presets.fit_top_flag()))
 		TerrainFit.set_enabled(true)
 	var set_ms := float(Time.get_ticks_usec() - t_set) / 1000.0
 	var times: Array[float] = []

@@ -32,6 +32,10 @@ var _seen_meshes := {}
 
 func run(world: Node3D) -> void:
 	_world = world
+	# -- --mem-user-settings: the player's own video settings (in memory, never
+	# saved), so the shadow maps and screen targets are theirs.
+	if "--mem-user-settings" in OS.get_cmdline_user_args():
+		print("[mem] the player's video settings: %s" % ", ".join(world.use_user_video_settings()))
 	await _settle(240)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--mem-legs="):
@@ -39,6 +43,7 @@ func run(world: Node3D) -> void:
 			world.get_tree().quit()
 			return
 	_report("spawn")
+	await _panel_text()
 	# What ONE visible ReflectionProbe costs: the renderer makes its whole
 	# reflection atlas for the first one (the held-item light box under ground,
 	# MineWorld._held_light, is such a probe). It stays made, so the later
@@ -101,7 +106,203 @@ func run(world: Node3D) -> void:
 		await world.get_tree().process_frame
 	_report("25 m underground")
 	_runs_report()
-	world.get_tree().quit()
+	var tree := world.get_tree()
+	var keep_alive: RefCounted = self   # the world holds this probe in a meta; the teardown frees the world
+	await _teardown()
+	keep_alive = null
+	tree.quit()
+
+
+## The metrics panel (F4) shown for 5 s and its text printed: what a player
+## sees, and that its worker sample came back.
+func _panel_text() -> void:
+	var panel: MetricsPanel = _world.get("_metrics")
+	if panel == null:
+		print("[mem] panel: none")
+		return
+	panel.set_shown(true)
+	for i in 300:
+		await _world.get_tree().process_frame
+	for line in panel._label.text.split("\n"):
+		print("[mem] panel | " + line)
+	var out := []
+	var a := float(_now()[2]) / 1.048576
+	OS.execute("powershell", ["-NoProfile", "-Command",
+			"(Get-Process -Id %d).PrivateMemorySize64" % OS.get_process_id()], out)
+	var b := float(_now()[2]) / 1.048576
+	print("[mem] private now (MiB): ProcessMemory %.0f / %.0f, PowerShell %.0f" % [a, b,
+			float(str(out[0]).strip_edges()) / 1048576.0 if not out.is_empty() else -1.0])
+	panel.set_shown(false)
+
+
+## WHO HOLDS GODOT'S STATIC MEMORY, VIDEO AND PRIVATE BYTES (Docs/TerrainRegions.md
+## 2.3): the world stopped, then each part freed in turn, and what each free
+## gave back. Then the project-wide PBR texture arrays (shader globals, loaded
+## at boot for every scene) swapped for a 1x1 array: what they hold.
+func _teardown() -> void:
+	var tree := _world.get_tree()
+	_world.process_mode = Node.PROCESS_MODE_DISABLED
+	for i in 10:
+		await tree.process_frame
+	# Which of the game's class scripts the mine world has loaded: listed to
+	# user://dev/mine_loaded_scripts.txt, for static_probe -- --list= to cost
+	# them alone (headless).
+	var loaded := PackedStringArray()
+	for c in ProjectSettings.get_global_class_list():
+		if ResourceLoader.has_cached(c.path):
+			loaded.append(c.path)
+	DirAccess.make_dir_recursive_absolute(UserPaths.DEV)
+	var lf := FileAccess.open(UserPaths.DEV + "mine_loaded_scripts.txt", FileAccess.WRITE)
+	if lf != null:
+		lf.store_string("\n".join(loaded))
+		lf.close()
+	print("[mem] class scripts loaded: %d of %d (list: %smine_loaded_scripts.txt)" % [loaded.size(),
+			ProjectSettings.get_global_class_list().size(), UserPaths.DEV])
+	var order := ["Trees", "Water", "Far", "Deep", "Bricks", "Streamer", "Wiring", "Farming",
+			"Collapse", "Builder", "Camera", "PlayerKit", "Hands", "PawnBody", "Walker"]
+	var last := _now()
+	print("[mem] ==== teardown: what each part held ====")
+	print("[mem] at the start: static %.1f MB, video %.1f MB, private %.0f MB, objects %d" % [last[0], last[1], last[2], last[3]])
+	print("[mem] %-14s %9s %9s %9s %8s" % ["freed", "static", "video", "private", "objects"])
+	for name in order:
+		var n := _world.get_node_or_null(NodePath(name))
+		if n == null:
+			continue
+		if name == "Streamer":
+			last = await _streamer_parts(n, last)
+		n.queue_free()
+		for i in 20:
+			await tree.process_frame
+		var now := _now()
+		print("[mem] %-14s %+8.1f %+8.1f %+8.0f %+8d" % [name, now[0] - last[0], now[1] - last[1], now[2] - last[2], now[3] - last[3]])
+		last = now
+	# Every other child, one by one (the panel last: it is not the world's).
+	for c in _world.get_children():
+		if c is MetricsPanel:
+			continue
+		var label := "%s (%d)" % [c.name, c.find_children("*", "", true, false).size() + 1]
+		c.queue_free()
+		for i in 10:
+			await tree.process_frame
+		var now := _now()
+		if absf(now[0] - last[0]) >= 0.5 or absf(now[1] - last[1]) >= 0.5:
+			print("[mem] %-14s %+8.1f %+8.1f %+8.0f %+8d" % [label.left(14), now[0] - last[0], now[1] - last[1], now[2] - last[2], now[3] - last[3]])
+		last = now
+	ItemIcons.texture = null
+	for i in 10:
+		await tree.process_frame
+	var now0 := _now()
+	print("[mem] %-14s %+8.1f %+8.1f %+8.0f %+8d" % ["ItemIcons", now0[0] - last[0], now0[1] - last[1], now0[2] - last[2], now0[3] - last[3]])
+	last = now0
+	print("[mem] left with the world's own node: static %.1f MB, video %.1f MB, private %.0f MB, objects %d" % [last[0], last[1], last[2], last[3]])
+	# The world's own variables (settings, edits, tables): its script's
+	# members cleared by freeing the node (the panel goes with it). Class
+	# statics, the scripts and the renderer stay.
+	var root := _world.get_tree().root
+	_world.queue_free()
+	for i in 10:
+		await tree.process_frame
+	var now1 := _now()
+	print("[mem] %-14s %+8.1f %+8.1f %+8.0f %+8d" % ["the world node", now1[0] - last[0], now1[1] - last[1], now1[2] - last[2], now1[3] - last[3]])
+	last = now1
+	print("[mem] left: static %.1f MB, video %.1f MB, private %.0f MB, objects %d, root children %d" % [last[0], last[1], last[2], last[3], root.get_child_count()])
+	# The PBR arrays: replaced in the renderer's globals by a 1x1 array each;
+	# nothing else holds them, so they are freed.
+	var tiny := Texture2DArray.new()
+	var img := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+	tiny.create_from_images([img])
+	var names := []
+	var file_mb := 0.0
+	for prop in ProjectSettings.get_property_list():
+		var pn: String = prop.name
+		if not pn.begins_with("shader_globals/"):
+			continue
+		var g: Dictionary = ProjectSettings.get_setting(pn)
+		if str(g.get("type", "")) != "sampler2DArray":
+			continue
+		names.append(pn.get_slice("/", 1))
+		var path := str(g.get("value", ""))
+		file_mb += _imported_mb(path)
+	for g in names:
+		RenderingServer.global_shader_parameter_set(StringName(g), tiny)
+	for i in 30:
+		await tree.process_frame
+	var now := _now()
+	print("[mem] PBR arrays (%d globals, %.1f MB imported files) swapped for 1x1: static %+.1f, video %+.1f, private %+.0f MB" % [
+			names.size(), file_mb, now[0] - last[0], now[1] - last[1], now[2] - last[2]])
+
+
+## The streamer's share by kind, each taken from every tile in turn: the
+## collider bodies and their boxes (Jolt), the tiles' kept bake (GDScript
+## arrays), the MultiMeshes (studs, tufts), the meshes. Returns the new reading.
+func _streamer_parts(streamer: Node, last: Array) -> Array:
+	var tree := _world.get_tree()
+	var tiles: Array = streamer.tiles()
+	var steps := ["bodies", "kept bake", "multimeshes", "meshes", "pools", "tile nodes"]
+	for step in steps:
+		var shapes := 0
+		var pooled := 0
+		if step == "pools":
+			for k in TerrainTile._mm_pool:
+				pooled += (TerrainTile._mm_pool[k] as Array).size()
+			for k in TerrainTile._mmi_pool:
+				pooled += (TerrainTile._mmi_pool[k] as Array).size()
+			TerrainTile.clear_pool()
+		for t in tiles:
+			if not is_instance_valid(t):
+				continue
+			match step:
+				"bodies":
+					for b in t._bodies:
+						for i in PhysicsServer3D.body_get_shape_count(b):
+							PhysicsServer3D.free_rid(PhysicsServer3D.body_get_shape(b, i))
+							shapes += 1
+						PhysicsServer3D.free_rid(b)
+					t._bodies.clear()
+				"kept bake":
+					t._data = {}
+					t.overlay = PackedFloat32Array()
+				"multimeshes":
+					for pair in t._mms:
+						(pair[1] as MultiMesh).instance_count = 0
+				"meshes":
+					for mi in t.find_children("*", "MeshInstance3D", true, false):
+						mi.mesh = null
+				"tile nodes":
+					t.queue_free()
+		for i in 20:
+			await tree.process_frame
+		var now := _now()
+		print("[mem] %-14s %+8.1f %+8.1f %+8.0f %+8d" % [("  " + step).left(14), now[0] - last[0], now[1] - last[1], now[2] - last[2], now[3] - last[3]])
+		if step == "bodies":
+			print("[mem]     (%d tiles, %d shapes)" % [tiles.size(), shapes])
+		if step == "pools":
+			print("[mem]     (%d pooled MultiMeshes and nodes)" % pooled)
+		last = now
+	return last
+
+
+## An imported texture's file size (its .ctexarray under .godot/imported).
+func _imported_mb(path: String) -> float:
+	var cfg := ConfigFile.new()
+	if cfg.load(path + ".import") != OK:
+		return 0.0
+	var dest := ""
+	for k in cfg.get_section_keys("remap"):
+		if str(k).begins_with("path"):
+			dest = str(cfg.get_value("remap", k))
+	var f := FileAccess.open(dest, FileAccess.READ)
+	return f.get_length() / 1048576.0 if f != null else 0.0
+
+
+## [static MB, video MB, private MB, objects], MB of 10^6 bytes as the reports.
+func _now() -> Array:
+	var priv := -1.0
+	if ClassDB.class_exists(&"ProcessMemory"):
+		priv = float(ClassDB.class_call_static(&"ProcessMemory", &"private_mb")) * 1.048576
+	return [Performance.get_monitor(Performance.MEMORY_STATIC) / 1e6,
+			Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1e6, priv,
+			int(Performance.get_monitor(Performance.OBJECT_COUNT))]
 
 
 ## The textures the scene's materials use (mesh surfaces, overrides,
