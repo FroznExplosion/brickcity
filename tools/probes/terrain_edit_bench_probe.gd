@@ -50,7 +50,7 @@ extends SceneTree
 const Presets := preload("res://scripts/terrain/worldgen_presets.gd")
 
 const STAGES := ["sample", "pack", "tops", "caves_pieces", "faces", "faces_a", "faces_b", "behind", "behind_cells", "behind_a", "behind_b",
-		"studs_scatter", "light", "arrays_overlay"]
+		"studs_scatter", "light", "light_overlay", "light_points_k", "light_overlay_k", "arrays_overlay"]
 
 var failures := 0
 var check := false
@@ -102,19 +102,25 @@ func _run() -> void:
 	BrickTerrain.clear_terrain_edits()
 	_clear_bodies()
 	_behind_at(centre)
+	BrickTerrain.get_tile_pack_stats(true)
 	var cells_a_brick := _single(centre)
+	_why("single")
 	_kept_colliders("single")
 	_live_check("single")
 	BrickTerrain.clear_terrain_edits()
 	_clear_bodies()
 	_behind_at(centre + Vector2i(0, 3))
+	BrickTerrain.get_tile_pack_stats(true)
 	_blast(centre + Vector2i(0, 3), cells_a_brick)
+	_why("blast")
 	_kept_colliders("blast")
 	_live_check("blast")
 	BrickTerrain.clear_terrain_edits()
 	_clear_bodies()
 	_behind_at(centre + Vector2i(0, -4))
+	BrickTerrain.get_tile_pack_stats(true)
 	_sustained(centre + Vector2i(0, -4))
+	_why("sustained")
 	_kept_colliders("sustained")
 	_live_check("sustained")
 	BrickTerrain.clear_terrain_edits()
@@ -230,7 +236,7 @@ func _bake(t: Vector2i, sums: Dictionary) -> Dictionary:
 ## REGION-JOINED == FRESH (step 5a): a rebuild made from kept regions against
 ## build_tile with nothing kept, every key but timings and the light pass's
 ## own counts.
-const DIAG := ["stage_ms", "sky_filled", "block_filled", "block_seeds", "mesh_regions", "regions_baked",
+const DIAG := ["stage_ms", "sky_filled", "block_filled", "block_seeds", "sky_points", "sky_overlay_points", "mesh_regions", "regions_baked",
 		"regions_kept", "regions_relit"]
 func _region_check(t: Vector2i, d: Dictionary) -> void:
 	var f: Dictionary = BrickTerrain.build_tile_uncached(t.x, t.y)
@@ -462,6 +468,20 @@ func _shoot(x: int, z: int) -> Dictionary:
 
 # ---------------------------------------------------------------------------
 # The loads
+
+## Why kept regions were baked again during a load (step 5a), and reset.
+func _why(label: String) -> void:
+	if mesh_region <= 0:
+		return
+	var st: Dictionary = BrickTerrain.get_tile_pack_stats(true)
+	print("[bench] %s: regions baked %d, kept %d, relit %d; baked again because of: global %d, cells %d, behind cells %d, pieces %d, edge serials %d"
+			% [label, int(st.get("region_baked", 0)), int(st.get("region_reused", 0)), int(st.get("region_relit", 0)),
+			int(st.get("region_why_global", 0)), int(st.get("region_why_cells", 0)), int(st.get("region_why_behind", 0)),
+			int(st.get("region_why_pieces", 0)), int(st.get("region_why_edges", 0))])
+	print("[bench] %s: kept regions lit again because of: light not kept %d, the light's log %d, behind walks %d"
+			% [label, int(st.get("region_light_unkept", 0)), int(st.get("region_light_log", 0)),
+			int(st.get("region_light_walk", 0))])
+
 
 ## One brick at a time over 12 tiles; every edit's tiles and sections rebuilt.
 ## Returns the mean plate cells a brick.
