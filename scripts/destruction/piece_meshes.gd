@@ -287,17 +287,18 @@ static func pebble() -> ArrayMesh:
 
 
 ## An edge slope (Docs/TerrainRegions.md 14): one stud wide, `depth` studs
-## deep, a brick tall at its back (z = 0, against the step) falling to a lip
+## deep, `courses` bricks tall at its back (z = 0, against the step) falling to a lip
 ## at the front (z = depth studs), as a LEGO slope's foot. A hair narrower
 ## than a stud so slopes side by side read as pieces. 10 triangles, no
 ## bottom (it stands on the ground).
-static func slope(depth: int) -> ArrayMesh:
-	if _slopes.has(depth):
-		return _slopes[depth]
+static func slope(depth: int, courses := 1) -> ArrayMesh:
+	var id := "%d_%d" % [depth, courses]
+	if _slopes.has(id):
+		return _slopes[id]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var w := STUD * 0.49
-	var h := PLATE * 3.0
+	var h := PLATE * 3.0 * courses
 	var lip := PLATE * 0.35
 	var d := STUD * float(depth)
 	var bl := Vector3(-w, 0.0, 0.0)
@@ -318,8 +319,8 @@ static func slope(depth: int) -> ArrayMesh:
 	for side in [[Vector3.RIGHT, br, fbr, ftr, tr], [Vector3.LEFT, bl, fbl, ftl, tl]]:
 		_tri_n(st, side[0], side[1], side[2], side[3])
 		_tri_n(st, side[0], side[1], side[3], side[4])
-	_slopes[depth] = st.commit()
-	return _slopes[depth]
+	_slopes[id] = st.commit()
+	return _slopes[id]
 
 
 ## A curved slope (TerrainRegions.md 14), 2 studs deep: as slope(2) but its
