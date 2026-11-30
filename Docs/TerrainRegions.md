@@ -1195,3 +1195,55 @@ Measured 2026-11-29:
 - `--gate=bricks` PASS; the overlay (real bricks within 12 m) holds more
   bricks at the spawn: 1544 against 407, its fill 0.69 ms (worst 1.14)
   against 0.34-0.36.
+
+## 14. Edge slopes and juts (2026-11-29)
+
+**The user's rule.** Slopes and juts are PART OF THE TERRAIN (placed by
+its shape, not scattered at random); slopes are drawn on a SEPARATE LAYER
+that turns off at a distance and fades in, like the rocks and grass.
+
+### 14.1 Edge slopes (built; on in the mine world)
+
+- **Where.** A brick- or tile-topped cell whose neighbour is exactly one
+  course (3 plates) higher gets a slope in front of that step: back against
+  the step, top flush with the upper ground, falling away 1 stud (steep) or
+  2 (gentle) to a lip of a third of a plate. Chosen in runs of 4 studs along
+  the step (one hash a run: 60 % of runs, half of them gentle), so a step
+  takes its slopes in whole stretches. Never on roads, farmland, ramps,
+  curves, placed blocks or in front of a placed wall; one slope a cell; a
+  region's slopes stay in it (HandoffEditCells 5a).
+- **Added, not carved.** The slope stands in the air in front of the step
+  instead of cutting the upper brick (the old `set_slope_pieces`, baked
+  into the tile mesh, read as melted -- 17.15). So with the layer off or
+  faded the ground is exactly the plain step: no hole, no swap.
+- **Drawn.** `build_tile` gives `slopes` and `slopes_long` (MultiMesh
+  buffers, 16 floats an instance); TerrainTile draws them as the `Slopes`
+  and `SlopesLong` layers (PieceMeshes.slope(1), slope(2): 10 triangles)
+  with the scatter's visibility range and fade (`SLOPE_RANGE` =
+  `SCATTER_RANGE`, 30 m + 6 m fade), shown and hidden with the scatter.
+  Colour: the upper ground's.
+- **Studs stay under them**: a slope is higher than a stud over every one of
+  its cells (0.086 m at the least against 0.074), so they are hidden while it
+  is drawn and there when it has faded. Rocks and tufts keep off its cells.
+- **Visual only**: no collision, not in the brick store, not in the collapse.
+  An edit rebuilds the tile, which places them again (a dug step loses its
+  slopes, a new one-course step can gain them).
+- **Switch**: `BrickTerrain.set_edge_slopes` (off by default; the mine world
+  sets it, `-- --no-edge-slopes` for an A/B); part of the region cache's key.
+- **Checks**: `edge_slopes_probe` (fit on and off): none when off; 626 in the
+  probe's 8 tiles (399 steep, 227 gentle); every one at a one-course step and
+  flush; the surface mesh and colliders the same on and off; no rock or tuft
+  under one; studs hidden. Picture: `--gate=look` (mine_look_*.png).
+- **Open**: slopes under overhangs and cave roofs (inverted), on two- and
+  three-course steps (steeper pieces), corner pieces where two steps meet;
+  collision as a ramp if walking feels wrong. The edit-cells chat's in-place
+  refresh (5b, `_refill_instances`) must refill `Slopes` and `SlopesLong`
+  like `Tufts` and `Pebbles`.
+
+### 14.2 Juts (not started)
+
+A wall brick running 1-2 studs out into cave air (section 11) changes what
+is SOLID, so every reader of the ground must see it: collision, find_brick,
+the light, water, the collapse survey. Those readers are being moved onto
+the live cells by the edit-cells work (Docs/HandoffEditCells.md step 5,
+in progress). Juts wait for that, then go in as part of the fit's cells.

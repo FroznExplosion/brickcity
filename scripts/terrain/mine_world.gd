@@ -258,6 +258,9 @@ func _ready() -> void:
 	BrickTerrain.set_smooth_terrain(false)
 	BrickTerrain.set_plate_steps(false)
 	BrickTerrain.set_slope_pieces(false)
+	# Slope pieces in front of one-course steps, their own faded layer
+	# (Docs/TerrainRegions.md 14); -- --no-edge-slopes for an A/B.
+	BrickTerrain.set_edge_slopes(not "--no-edge-slopes" in OS.get_cmdline_user_args())
 	# The top course laid on the ground's bond, so it sits staggered on the
 	# courses under it like real LEGO (Docs/TerrainBond.md).
 	BrickTerrain.set_bond_top(true)

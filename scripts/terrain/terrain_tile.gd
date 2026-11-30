@@ -415,12 +415,26 @@ func set_scatter(on: bool) -> void:
 	if on and _instances_done:
 		_add_scatter()
 	for c in get_children():
-		if c is MultiMeshInstance3D and (c.name == "Tufts" or c.name == "Pebbles"):
+		if c is MultiMeshInstance3D and (c.name == "Tufts" or c.name == "Pebbles" or SLOPE_KINDS.has(c.name)):
 			(c as Node3D).visible = on
 
 
+## The edge slopes' layers (Docs/TerrainRegions.md 14): node name -> [data
+## key, depth in studs]. Placed by the ground's steps (BrickTerrain
+## set_edge_slopes), drawn and faded like the scatter, out to SLOPE_RANGE;
+## past it the step is the plain step it always was.
+const SLOPE_KINDS := {"Slopes": ["slopes", 1], "SlopesLong": ["slopes_long", 2]}
+const SLOPE_RANGE := SCATTER_RANGE
+
+
 func _add_scatter() -> void:
-	if _data.is_empty() or has_node(^"Tufts"):
+	if _data.is_empty():
+		return
+	for kind in SLOPE_KINDS:
+		if not has_node(NodePath(kind)):
+			_add_instances(kind, PieceMeshes.slope(int(SLOPE_KINDS[kind][1])),
+					_data.get(SLOPE_KINDS[kind][0], PackedFloat32Array()), SLOPE_RANGE)
+	if has_node(^"Tufts"):
 		return
 	_add_instances("Tufts", PieceMeshes.tuft(), _data["tufts"], SCATTER_RANGE,
 			tuft_material())

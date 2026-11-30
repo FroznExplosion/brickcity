@@ -1175,6 +1175,10 @@ public:
     /// default (the plain-brick look was preferred); on draws them.
     static void set_slope_pieces(bool on);
     static bool get_slope_pieces();
+    /// Slope pieces in front of one-course steps, an instanced layer
+    /// ("slopes", "slopes_long" in build_tile's data; TerrainRegions.md 14).
+    static void set_edge_slopes(bool on);
+    static bool get_edge_slopes();
     /// The top course laid on the ground's bond (Docs/TerrainBond.md); the
     /// mine world turns it on, every other scene keeps the packer's ladder.
     static void set_bond_top(bool on);
