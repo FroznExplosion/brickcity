@@ -1349,6 +1349,9 @@ A step's run of 4 studs takes one choice (`step_choice`): 40 % none, else
   through the lowest quarter of the ground: every kind occurs, every
   surface piece where its rule puts it (fit on and off). `--gate=gpu` has a
   row "detail layer hidden".
+- **GPU cost** (`--gate=gpu`, editor closed, nothing else running, 2026-11-30,
+  Ground detail Medium): on foot 0.57 ms of 5.5 (30 draw calls; studs,
+  tufts and pebbles together 0.32); 25 m up, within the noise.
 - **Open**: breaking and collision (deferred by the user); shores of lakes;
   cave pieces on two- and three-course cave steps; juts (14.3).
 
