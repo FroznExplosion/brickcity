@@ -796,6 +796,30 @@ printed_core.gdshaderinc; they read `drawn_gen`, which 5b sets in the
 in-place `_swap_now`. Gates: breaklag `--burst --burst-every=1` (hidden
 the frame shot), `--gate=bricks` (hole handed to the rebuilt tile).
 
+**5d measured 2026-11-30 (branch claude/infallible-chaplygin-f7fa3a), nothing
+pruned yet.** The burst gate counted a hole one frame late (it read
+`drawn_gen` at the next frame's start, before that frame's process landed the
+bake); it now checks at `frame_pre_draw` and counts frames, and the gate splits
+each edit bake (slot, queue, bake, land, swap; build_tile's stages; bakes over
+14 ms). Quiet machine, 60-78 C, never held back:
+- `--burst --burst-every=1`: holes drawn the frame after the shot 24-25 of 30,
+  two frames on 2-3, three or four frames on 2-3; never in the shot's frame
+  (the bake starts that frame and lands the next). Bake mean 8.7-10.7 ms
+  (light 4.6-6.0, behind 1.2, regions 1.5), queue 0: no thread waits.
+- `--streaming`: single bricks 15-22 ms (the next frame) in a cool run, 3
+  bricks over 2 tiles 33 ms (two frames); bake mean 16.4 ms there (light 7.5,
+  regions 3.8, behind 2.8 of which cells 1.7).
+- **The tail is the first edit in an area**: one brick names 6 tiles and
+  every one relights all 13 regions (`regions_relit` 13, baked 0), light
+  17-33 ms a tile: the hole 4 frames late, and the next shots on those tiles
+  2-3 frames (their bakes carry that edit, so their batch waits for it --
+  correctly: letting a merged batch's older bakes swap alone was tried and
+  changed nothing). Light is the 5c / light chat's area: the first-edit
+  relight (why those kept regions are relit whole) is what stands between 5b
+  and pruning the instant holes.
+- Behind cells (tile-wide, ~1-1.7 ms) and the edge serials are real but small
+  beside that; cutting them moves the mean, not the tail.
+
 ### Step 6 -- one edit batch a frame; the glue in C++
 
 **What.** Everything that runs per edit on the main thread, once a frame for
