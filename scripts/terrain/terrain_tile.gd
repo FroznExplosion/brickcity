@@ -591,8 +591,9 @@ func _refill_instances() -> void:
 			stride = FLOATS_PER_SKY_STUD if sky else FLOATS_PER_INSTANCE
 		elif kind == "Tufts" or kind == "Pebbles":
 			buf = _data.get(kind.to_lower(), PackedFloat32Array())
-		elif SLOPE_KINDS.has(kind):
-			buf = _data.get(SLOPE_KINDS[kind][0], PackedFloat32Array())
+		elif DETAIL_KINDS.has(kind):
+			buf = _data.get(DETAIL_KINDS[kind][0], PackedFloat32Array())
+			stride = _detail_stride()
 		elif kind == "Bricks":
 			buf = _data.get("bricks", PackedFloat32Array())
 		@warning_ignore("integer_division")
@@ -606,10 +607,9 @@ func _refill_instances() -> void:
 	if _studs_shown:
 		_add_studs(_near)
 	if _scatter:
-		for kind in SLOPE_KINDS:
+		for kind in DETAIL_KINDS:
 			if not have.has(kind):
-				_add_instances(kind, PieceMeshes.slope(int(SLOPE_KINDS[kind][1])),
-						_data.get(SLOPE_KINDS[kind][0], PackedFloat32Array()), SLOPE_RANGE)
+				_add_detail(kind)
 		if not have.has("Tufts"):
 			_add_instances("Tufts", PieceMeshes.tuft(), _data.get("tufts", PackedFloat32Array()),
 					SCATTER_RANGE, tuft_material())
@@ -681,25 +681,103 @@ func set_scatter(on: bool) -> void:
 	if on and _instances_done:
 		_add_scatter()
 	for c in get_children():
-		if c is MultiMeshInstance3D and (c.name == "Tufts" or c.name == "Pebbles" or SLOPE_KINDS.has(c.name)):
+		if c is MultiMeshInstance3D and (c.name == "Tufts" or c.name == "Pebbles"):
 			(c as Node3D).visible = on
+		elif c is MultiMeshInstance3D and DETAIL_KINDS.has(c.name):
+			(c as Node3D).visible = on and detail_scale > 0.0
 
 
-## The edge slopes' layers (Docs/TerrainRegions.md 14): node name -> [data
-## key, depth in studs]. Placed by the ground's steps (BrickTerrain
-## set_edge_slopes), drawn and faded like the scatter, out to SLOPE_RANGE;
-## past it the step is the plain step it always was.
-const SLOPE_KINDS := {"Slopes": ["slopes", 1], "SlopesLong": ["slopes_long", 2]}
-const SLOPE_RANGE := SCATTER_RANGE
+## THE GROUND'S DETAIL LAYER (Docs/TerrainRegions.md 14): pieces the ground's
+## shape places (BrickTerrain.set_edge_slopes), each kind its own instanced
+## layer, drawn and faded like the scatter: node name -> [build_tile's data
+## key, mesh, range in metres at High]. Past its range the ground is the
+## plain ground it always was (every piece stands in front of a face, never
+## in place of one).
+const DETAIL_KINDS := {
+	"Slopes": ["slopes", "slope1", 30.0],
+	"SlopesLong": ["slopes_long", "slope2", 30.0],
+	"SlopesCurved": ["slopes_curved", "curved", 30.0],
+	"SlopeCornersIn": ["slope_corners_in", "corner_in", 30.0],
+	"SlopeCornersOut": ["slope_corners_out", "corner_out", 30.0],
+	"DetailTiles": ["detail_tiles", "tile", STUD_RANGE],
+	"Spikes": ["spikes", "spike", 30.0],
+}
+## World view's Ground detail (0 High, 1 Medium, 2 Low, 3 Off): each kind's
+## range times this (0: none drawn, no nodes made).
+const DETAIL_SCALES := [1.0, 0.7, 0.4, 0.0]
+static var detail_scale := 0.7
+static var _detail_sky_material: ShaderMaterial = null
+
+
+static func detail_mesh(id: String) -> Mesh:
+	match id:
+		"slope1":
+			return PieceMeshes.slope(1)
+		"slope2":
+			return PieceMeshes.slope(2)
+		"curved":
+			return PieceMeshes.slope_curved()
+		"corner_in":
+			return PieceMeshes.slope_corner(true)
+		"corner_out":
+			return PieceMeshes.slope_corner(false)
+		"tile":
+			return PieceMeshes.detail_tile()
+	return PieceMeshes.spike()
+
+
+## The detail pieces' floats each: 20 with their light (the sky light on),
+## as the studs.
+func _detail_stride() -> int:
+	return FLOATS_PER_SKY_STUD if int(_data.get("stud_stride", FLOATS_PER_INSTANCE)) \
+			== FLOATS_PER_SKY_STUD else FLOATS_PER_INSTANCE
+
+
+## The pieces' plastic: the instance material, or with their light (a slope
+## in a cave as dark as the cave) the same with `#define INSTANCE_SKY`.
+static func detail_material(sky: bool) -> ShaderMaterial:
+	if not sky:
+		return instance_material()
+	if _detail_sky_material == null:
+		var code: String = (load("res://shaders/printed.gdshader") as Shader).code
+		var at := code.find("\n") + 1
+		var sh := Shader.new()
+		sh.code = code.insert(at, "#define INSTANCE_SKY\n")
+		_detail_sky_material = ShaderMaterial.new()
+		_detail_sky_material.shader = sh
+		WeatherFx.register(_detail_sky_material)
+	return _detail_sky_material
+
+
+func _add_detail(kind: String) -> void:
+	if detail_scale <= 0.0 or has_node(NodePath(kind)):
+		return
+	var k: Array = DETAIL_KINDS[kind]
+	var stride := _detail_stride()
+	_add_instances(kind, detail_mesh(k[1]), _data.get(k[0], PackedFloat32Array()),
+			float(k[2]) * detail_scale, detail_material(stride == FLOATS_PER_SKY_STUD), 0.0,
+			RANGE_FADE, stride)
+
+
+## Ground detail changed (World view): each kind's range, made if it was
+## Off, hidden if it is now.
+func apply_detail_scale() -> void:
+	for kind in DETAIL_KINDS:
+		var mi := get_node_or_null(NodePath(kind)) as MultiMeshInstance3D
+		if mi == null:
+			if _scatter and _instances_done and not _data.is_empty():
+				_add_detail(kind)
+			continue
+		mi.visible = _scatter and detail_scale > 0.0
+		if detail_scale > 0.0:
+			mi.visibility_range_end = float(DETAIL_KINDS[kind][2]) * detail_scale
 
 
 func _add_scatter() -> void:
 	if _data.is_empty():
 		return
-	for kind in SLOPE_KINDS:
-		if not has_node(NodePath(kind)):
-			_add_instances(kind, PieceMeshes.slope(int(SLOPE_KINDS[kind][1])),
-					_data.get(SLOPE_KINDS[kind][0], PackedFloat32Array()), SLOPE_RANGE)
+	for kind in DETAIL_KINDS:
+		_add_detail(kind)
 	if has_node(^"Tufts"):
 		return
 	_add_instances("Tufts", PieceMeshes.tuft(), _data["tufts"], SCATTER_RANGE,
@@ -928,6 +1006,10 @@ func _add_instances(node_name: String, mesh: Mesh, buffer: PackedFloat32Array,
 			mi = cand
 	if mi != null:
 		mm = mi.multimesh
+		var custom := stride == FLOATS_PER_SKY_STUD
+		if mm.use_custom_data != custom:
+			mm.instance_count = 0
+			mm.use_custom_data = custom
 		_mms.append([node_name, mm, mi])
 		if profile_instances:
 			instance_ms[node_name + " reused"] = float(instance_ms.get(node_name + " reused", 0.0)) + 1.0
@@ -1013,14 +1095,20 @@ static var _mmi_pool := {}
 
 func _take_multimesh(kind: String, mesh: Mesh) -> MultiMesh:
 	var mm: MultiMesh = null
+	# Studs and detail pieces carrying their light have four floats of it.
+	var custom := kind.begins_with("StudsSky") \
+			or (DETAIL_KINDS.has(kind) and _detail_stride() == FLOATS_PER_SKY_STUD)
 	var free: Array = _mm_pool.get(kind, [])
 	if not free.is_empty():
 		mm = free.pop_back()
+		if mm.use_custom_data != custom:
+			mm.instance_count = 0
+			mm.use_custom_data = custom
 	else:
 		mm = MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_colors = true
-		mm.use_custom_data = kind.begins_with("StudsSky")
+		mm.use_custom_data = custom
 		mm.mesh = mesh
 	_mms.append([kind, mm])
 	return mm

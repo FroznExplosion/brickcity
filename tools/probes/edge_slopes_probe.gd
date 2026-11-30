@@ -1,27 +1,40 @@
 extends SceneTree
 
-## EDGE SLOPES (Docs/TerrainRegions.md 14), headless.
+## THE GROUND'S DETAIL LAYER (Docs/TerrainRegions.md 14), headless.
 ##
 ##     godot --headless --path . --script res://tools/probes/edge_slopes_probe.gd [-- --fitted]
 ##
 ## What each check is for:
 ##
-##   * off, none: with BrickTerrain.set_edge_slopes(false) a tile has no slope
-##     instances -- every scene but the mine world is as it was.
+##   * off, none: with BrickTerrain.set_edge_slopes(false) a tile or a cave
+##     section has no detail pieces -- every scene but the mine world is as
+##     it was.
 ##   * on, some: the mine world's ground has one-course steps, so tiles get
 ##     slopes (else the layer is drawn for nothing and nobody would notice).
-##   * at a step: every slope stands on the lower ground with the step one
-##     course higher behind it, its top flush with the upper ground -- placed
-##     by the terrain, not scattered. A gentle one's second cell is on the
-##     same lower ground.
+##   * at a step: every straight or curved slope stands on the lower ground
+##     with the step one course higher behind it, its top flush with the upper
+##     ground -- placed by the terrain, not scattered. A 2-deep one's second
+##     cell is on the same lower ground.
+##   * corners: an inside corner has a step on both its near sides, an
+##     outside corner the upper ground's corner diagonal from it.
+##   * tiles: on a flat top, one plate over it.
 ##   * a layer only: the tile's surface mesh and colliders are the same with
-##     slopes on or off (no collision, nothing in the brick store).
-##   * nothing under them: no rock or tuft stands on a slope's cells. Studs
-##     stay (hidden inside the slope, there when it has faded), and the
-##     slope's surface is higher than a stud over every one of its cells.
+##     the layer on or off (no collision, nothing in the brick store).
+##   * nothing under them: no rock or tuft stands on a piece's cells. Studs
+##     stay (hidden inside the piece, there when it has faded); a slope's
+##     surface is higher than a stud over every one of its cells.
+##   * as generated only: a pit dug one course deep in flat ground gets no
+##     pieces round its floor (digging and building never grow pieces).
+##   * caves: the deep sections get slopes (upright on cave floors, upside
+##     down under roofs) and spikes; with the sky light on a cave's pieces
+##     carry its darkness (lit from the faces they stand against).
 
 var failures := 0
 const TILE := 32
+const KEYS := ["slopes", "slopes_long", "slopes_curved", "slope_corners_in", "slope_corners_out",
+		"detail_tiles", "spikes"]
+var stud := 0.0
+var plate := 0.0
 
 
 func _initialize() -> void:
@@ -35,9 +48,10 @@ func _initialize() -> void:
 	BrickTerrain.set_slope_pieces(false)
 	BrickTerrain.set_bond_top(true)
 	BrickTerrain.set_coarse_smooth_step(0)
+	BrickTerrain.set_sky_light(true)
 	BrickTerrain.clear_terrain_edits()
-	var stud := BrickWorld.get_stud_metres()
-	var plate := BrickWorld.get_plate_metres()
+	stud = BrickWorld.get_stud_metres()
+	plate = BrickWorld.get_plate_metres()
 	var tiles: Array[Vector2i] = []
 	for i in 8:
 		tiles.append(Vector2i(i * 5 - 20, 17 - i * 3))
@@ -48,76 +62,216 @@ func _initialize() -> void:
 	for t in tiles:
 		var d: Dictionary = BrickTerrain.build_tile(t.x, t.y)
 		off[t] = d
-		none += (d.get("slopes", PackedFloat32Array()) as PackedFloat32Array).size() \
-				+ (d.get("slopes_long", PackedFloat32Array()) as PackedFloat32Array).size()
-	_expect(none == 0, "off: no slopes (%d floats)" % none)
+		none += _count(d)
+	_expect(none == 0, "off: no detail pieces (%d)" % none)
 
 	BrickTerrain.set_edge_slopes(true)
-	var n := [0, 0]
+	var n := {}
 	var bad := 0
 	var first_bad := ""
 	var same_mesh := 0
 	var under := 0
-	var under_by := {}
+	var lit_sum := 0.0
+	var lit_n := 0
 	for t in tiles:
 		var d: Dictionary = BrickTerrain.build_tile(t.x, t.y)
 		var o: Dictionary = off[t]
 		if _mesh_size(d) == _mesh_size(o) and (d.get("boxes") as PackedFloat32Array) == (o.get("boxes") as PackedFloat32Array):
 			same_mesh += 1
+		var ss := int(d.get("stud_stride", 16))
+		var base := Vector2i(t.x * TILE, t.y * TILE)
 		var taken := {}
-		for k in 2:
-			var buf: PackedFloat32Array = d.get("slopes_long" if k == 1 else "slopes", PackedFloat32Array())
-			for i in range(0, buf.size(), 16):
-				n[k] += 1
-				var zdir := Vector3(buf[i + 2], 0.0, buf[i + 10])
+		for key in KEYS:
+			var buf: PackedFloat32Array = d.get(key, PackedFloat32Array())
+			for i in range(0, buf.size(), ss):
+				var X := Vector3(buf[i], buf[i + 4], buf[i + 8])
+				var Y := Vector3(buf[i + 1], buf[i + 5], buf[i + 9])
+				var Z := Vector3(buf[i + 2], buf[i + 6], buf[i + 10])
 				var org := Vector3(buf[i + 3], buf[i + 7], buf[i + 11])
-				var cells: Array[Vector2i] = []
-				for c in k + 1:
-					var p := org + zdir * stud * (0.5 + c)
-					cells.append(Vector2i(t.x * TILE + floori(p.x / stud), t.y * TILE + floori(p.z / stud)))
-				var wp := org - zdir * stud * 0.5
-				var wall := Vector2i(t.x * TILE + floori(wp.x / stud), t.y * TILE + floori(wp.z / stud))
-				var lo := BrickTerrain.surface_plate(cells[0].x, cells[0].y)
-				var ok := BrickTerrain.surface_plate(wall.x, wall.y) == lo + 3 \
-						and absf(org.y - (lo + 1) * plate) < 0.001
-				for c in cells:
-					ok = ok and BrickTerrain.surface_plate(c.x, c.y) == lo
-					taken[c - Vector2i(t.x * TILE, t.y * TILE)] = true
-				if not ok:
+				# On the column's top (the surface rule), or a cave's piece
+				# inside the tile (the voxel rule, checked with the caves).
+				var cornered: bool = key.begins_with("slope_corners") or key == "detail_tiles"
+				var probe := org + ((X.normalized() + Z.normalized()) if cornered else Z.normalized()) * stud * 0.5
+				var pc := base + Vector2i(floori(probe.x / stud), floori(probe.z / stud))
+				var on_top := absf(org.y - (BrickTerrain.surface_plate(pc.x, pc.y) + 1) * plate) < 0.001
+				if Y.y < 0.0 or key == "spikes" or not on_top:
+					n["(caves)"] = int(n.get("(caves)", 0)) + 1
+					continue
+				n[key] = int(n.get(key, 0)) + 1
+				if ss == 20:
+					lit_sum += buf[i + 16]
+					lit_n += 1
+				var why := _check_piece(key, base, X, Z, org, taken)
+				if why != "":
 					bad += 1
 					if first_bad == "":
-						first_bad = "tile %s at %s wall %s: lower %d, wall %d, y %.3f" % [t, cells[0], wall, lo,
-								BrickTerrain.surface_plate(wall.x, wall.y), org.y]
-		# Rocks, tufts and studs on a slope's cells.
+						first_bad = "tile %s %s: %s" % [t, key, why]
 		for key in ["pebbles", "tufts"]:
 			var b: PackedFloat32Array = d.get(key, PackedFloat32Array())
 			for i in range(0, b.size(), 16):
-				var c := Vector2i(floori(b[i + 3] / stud), floori(b[i + 11] / stud))
-				if taken.has(c):
+				if taken.has(Vector2i(floori(b[i + 3] / stud), floori(b[i + 11] / stud))):
 					under += 1
-					under_by[key] = int(under_by.get(key, 0)) + 1
-	print("    slopes: %d steep (1 stud), %d gentle (2 studs) in %d tiles" % [n[0], n[1], tiles.size()])
-	_expect(n[0] + n[1] > 0, "on: tiles have slopes (%d)" % (n[0] + n[1]))
-	_expect(bad == 0, "every slope at a one-course step, flush with its top (%d off; %s)" % [bad, first_bad])
+	print("    surface pieces in %d tiles: %s" % [tiles.size(), n])
+	_expect(int(n.get("slopes", 0)) + int(n.get("slopes_long", 0)) > 0, "on: tiles have slopes")
+	_expect(int(n.get("slopes_curved", 0)) > 0 and int(n.get("slope_corners_in", 0)) > 0
+			and int(n.get("slope_corners_out", 0)) > 0 and int(n.get("detail_tiles", 0)) > 0,
+			"curved slopes, both corners and tiles all occur")
+	_expect(bad == 0, "every piece where its rule puts it (%d off; %s)" % [bad, first_bad])
 	_expect(same_mesh == tiles.size(), "a layer only: surface mesh and colliders the same (%d of %d tiles)" % [same_mesh, tiles.size()])
-	_expect(under == 0, "no rock or tuft on a slope's cells (%d: %s)" % [under, under_by])
-	# The slope's lowest point over a stud: the stud's front edge on the last
-	# cell (PieceMeshes.slope: a brick tall at the back, a lip at the front).
-	var stud_h := PieceMeshes.STUD_H
+	_expect(under == 0, "no rock or tuft on a piece's cells (%d)" % under)
+	_expect(lit_n > 0 and lit_sum / lit_n > 0.8, "surface pieces lit by the open sky (mean %.2f of %d)" % [
+			lit_sum / maxf(lit_n, 1), lit_n])
 	var lowest := INF
 	for depth in [1, 2]:
-		var aabb := PieceMeshes.slope(depth).get_aabb()
+		var hgt := PieceMeshes.slope(depth).get_aabb().size.y
 		var lip := PieceMeshes.PLATE * 0.35
-		var hgt := aabb.size.y
 		var front := (float(depth) - 0.5) * stud + PieceMeshes.STUD_R
 		lowest = minf(lowest, lip + (hgt - lip) * (1.0 - front / (float(depth) * stud)))
-	_expect(lowest > stud_h, "a slope hides the studs under it (%.3f m over them at the least, a stud %.3f)" % [lowest, stud_h])
+	_expect(lowest > PieceMeshes.STUD_H, "a slope hides the studs under it (%.3f m over them at the least, a stud %.3f)" % [
+			lowest, PieceMeshes.STUD_H])
+
+	_check_pit(tiles[3])
+	_check_caves(tiles)
+
+	BrickTerrain.clear_terrain_edits()
 	BrickTerrain.set_edge_slopes(false)
+	BrickTerrain.set_sky_light(false)
+	BrickTerrain.set_deep_tier(false)
 	BrickTerrain.set_generator(0)
 	BrickTerrain.set_bond_top(false)
 	BrickTerrain.set_coarse_smooth_step(8)
 	print("[slopes] %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
 	quit(1 if failures > 0 else 0)
+
+
+## "" when a surface piece stands where its rule puts it; else why not.
+## Marks its cells (tile-local) in `taken`.
+func _check_piece(key: String, base: Vector2i, X: Vector3, Z: Vector3, org: Vector3, taken: Dictionary) -> String:
+	var xn := X.normalized()
+	var zn := Z.normalized()
+	var cell := func(p: Vector3) -> Vector2i:
+		return base + Vector2i(floori(p.x / stud), floori(p.z / stud))
+	var top := func(c: Vector2i) -> int:
+		return BrickTerrain.surface_plate(c.x, c.y)
+	match key:
+		"slopes", "slopes_long", "slopes_curved":
+			var depth := 1 if key == "slopes" else 2
+			var first: Vector2i = cell.call(org + zn * stud * 0.5)
+			var lo: int = top.call(first)
+			var wall: Vector2i = cell.call(org - zn * stud * 0.5)
+			if top.call(wall) != lo + 3:
+				return "step behind %s is %d, ground %d" % [wall, top.call(wall), lo]
+			if absf(org.y - (lo + 1) * plate) > 0.001:
+				return "not on the ground at %s" % first
+			for q in depth:
+				var c: Vector2i = cell.call(org + zn * stud * (0.5 + q))
+				if top.call(c) != lo:
+					return "cell %s not level" % c
+				taken[c - base] = true
+		"slope_corners_in", "slope_corners_out":
+			var c: Vector2i = cell.call(org + (xn + zn) * stud * 0.5)
+			var lo: int = top.call(c)
+			taken[c - base] = true
+			if key == "slope_corners_in":
+				var wa: Vector2i = cell.call(org + (zn - xn) * stud * 0.5)
+				var wb: Vector2i = cell.call(org + (xn - zn) * stud * 0.5)
+				if top.call(wa) != lo + 3 or top.call(wb) != lo + 3:
+					return "inside corner %s: sides %d, %d, ground %d" % [c, top.call(wa), top.call(wb), lo]
+			else:
+				var dg: Vector2i = cell.call(org - (xn + zn) * stud * 0.5)
+				if top.call(dg) != lo + 3:
+					return "outside corner %s: diagonal %d, ground %d" % [c, top.call(dg), lo]
+		"detail_tiles":
+			var w := roundi(X.length())
+			var dd := roundi(Z.length())
+			var c0: Vector2i = cell.call(org + Vector3(0.5, 0.0, 0.5) * stud)
+			var lo: int = top.call(c0)
+			if absf(org.y - (lo + 1) * plate) > 0.001:
+				return "tile not on its brick at %s" % c0
+			for dz in dd:
+				for dx in w:
+					var c := c0 + Vector2i(dx, dz)
+					if top.call(c) != lo:
+						return "tile over uneven ground at %s" % c
+					taken[c - base] = true
+	return ""
+
+
+## A pit one course deep dug in flat ground: its floor is the ground one
+## course under its rim all round -- a step on every side -- and must get no
+## piece (edited ground).
+func _check_pit(t: Vector2i) -> void:
+	var c := Vector2i(t.x * TILE + 16, t.y * TILE + 16)
+	var found := false
+	for k in 200:
+		var x := c.x + (k % 14) - 7
+		var z := c.y + int(k / 14) - 7
+		var tp := BrickTerrain.surface_plate(x, z)
+		var flat := true
+		for dz in range(-2, 3):
+			for dx in range(-2, 3):
+				flat = flat and BrickTerrain.surface_plate(x + dx, z + dz) == tp
+		if flat:
+			c = Vector2i(x, z)
+			found = true
+			break
+	if not found:
+		_expect(false, "found flat ground for the pit")
+		return
+	var tp := BrickTerrain.surface_plate(c.x, c.y)
+	BrickTerrain.fill_box(Vector3i(c.x, tp - 2, c.y), Vector3i(c.x, tp, c.y), 0, false)
+	var d: Dictionary = BrickTerrain.build_tile(t.x, t.y)
+	var ss := int(d.get("stud_stride", 16))
+	var hits := 0
+	for key in KEYS:
+		var buf: PackedFloat32Array = d.get(key, PackedFloat32Array())
+		for i in range(0, buf.size(), ss):
+			var p := Vector3(buf[i + 3], buf[i + 7], buf[i + 11])
+			var q := Vector2i(t.x * TILE + floori(p.x / stud), t.y * TILE + floori(p.z / stud))
+			if absi(q.x - c.x) <= 1 and absi(q.y - c.y) <= 1 and p.y > (tp - 3) * plate and p.y < (tp + 1) * plate - 0.01:
+				hits += 1
+	_expect(BrickTerrain.surface_plate(c.x, c.y) == tp - 3 and hits == 0,
+			"a pit dug one course deep gets no pieces (%d at %s)" % [hits, c])
+	BrickTerrain.clear_terrain_edits()
+
+
+## The deep sections under the probe's tiles: slopes upright and upside
+## down, spikes, and their light.
+func _check_caves(tiles: Array[Vector2i]) -> void:
+	BrickTerrain.set_deep_tier(true)
+	var up := 0
+	var down := 0
+	var spikes := 0
+	var dark := 0
+	var all := 0
+	for t in tiles:
+		var top := BrickTerrain.deep_top(t.x, t.y)
+		var sy := floori(float(top - 1) / BrickTerrain.get_deep_section_plates())
+		for k in 4:
+			var d: Dictionary = BrickTerrain.build_section(t.x, sy - k, t.y)
+			var ss := int(d.get("stud_stride", 16))
+			for key in KEYS:
+				var buf: PackedFloat32Array = d.get(key, PackedFloat32Array())
+				for i in range(0, buf.size(), ss):
+					all += 1
+					if key == "spikes":
+						spikes += 1
+					elif buf[i + 5] < 0.0:
+						down += 1
+					else:
+						up += 1
+					if ss == 20 and buf[i + 16] < 0.5:
+						dark += 1
+	print("    caves: %d slopes on floors, %d under roofs, %d spikes; %d of %d in the dark" % [up, down, spikes, dark, all])
+	_expect(up > 0 and down > 0 and spikes > 0, "caves get floor slopes, roof slopes and spikes")
+	_expect(dark > 0, "cave pieces carry the cave's darkness")
+
+
+func _count(d: Dictionary) -> int:
+	var c := 0
+	for key in KEYS:
+		c += (d.get(key, PackedFloat32Array()) as PackedFloat32Array).size()
+	return c
 
 
 func _mesh_size(d: Dictionary) -> int:

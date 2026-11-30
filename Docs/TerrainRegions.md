@@ -1228,7 +1228,7 @@ Measured 2026-11-29:
   bricks at the spawn: 1544 against 407, its fill 0.69 ms (worst 1.14)
   against 0.34-0.36.
 
-## 14. Edge slopes and juts (2026-11-29)
+## 14. Edge slopes, the detail layer, juts (2026-11-29)
 
 **The user's rule.** Slopes and juts are PART OF THE TERRAIN (placed by
 its shape, not scattered at random); slopes are drawn on a SEPARATE LAYER
@@ -1258,21 +1258,72 @@ that turns off at a distance and fades in, like the rocks and grass.
   its cells (0.086 m at the least against 0.074), so they are hidden while it
   is drawn and there when it has faded. Rocks and tufts keep off its cells.
 - **Visual only**: no collision, not in the brick store, not in the collapse.
-  An edit rebuilds the tile, which places them again (a dug step loses its
-  slopes, a new one-course step can gain them).
+  An edit rebuilds the tile, which places them again -- on the ground AS
+  GENERATED only (below).
 - **Switch**: `BrickTerrain.set_edge_slopes` (off by default; the mine world
   sets it, `-- --no-edge-slopes` for an A/B); part of the region cache's key.
-- **Checks**: `edge_slopes_probe` (fit on and off): none when off; 626 in the
-  probe's 8 tiles (399 steep, 227 gentle); every one at a one-course step and
-  flush; the surface mesh and colliders the same on and off; no rock or tuft
-  under one; studs hidden. Picture: `--gate=look` (mine_look_*.png).
-- **Open**: slopes under overhangs and cave roofs (inverted), on two- and
-  three-course steps (steeper pieces), corner pieces where two steps meet;
-  collision as a ramp if walking feels wrong. The edit-cells chat's in-place
-  refresh (5b, `_refill_instances`) must refill `Slopes` and `SlopesLong`
-  like `Tufts` and `Pebbles`.
 
-### 14.2 Juts (not started)
+### 14.2 The detail layer (2026-11-30)
+
+The user, 2026-11-30: slopes will cost, so they are their own layer whose
+reach can be lowered; also on cave roofs and floors; tiles and curved
+pieces belong there too. Breaking them one at a time (each slope an
+identity, a removed list saved with the edits, hits and the pickaxe) and
+ramp collision for the gentle ones near players are DEFERRED by the user.
+
+**The kinds** (`DetailKind` in brick_terrain.cpp; TerrainTile.DETAIL_KINDS,
+the same data keys; each its own MultiMesh layer):
+
+| kind | data key / layer | where |
+|---|---|---|
+| steep slope | `slopes` / Slopes | in front of a one-course step, 1 stud deep; and caves (below) |
+| gentle slope | `slopes_long` / SlopesLong | 2 studs deep |
+| curved slope | `slopes_curved` / SlopesCurved | 2 deep, the top rounding over |
+| inside corner | `slope_corners_in` / SlopeCornersIn | a cell with steps on two sides (either side's run chosen) |
+| outside corner | `slope_corners_out` / SlopeCornersOut | a cell diagonal from the upper ground's corner, between two steep slopes facing it |
+| smooth tile | `detail_tiles` / DetailTiles | flat studded tops, one patch in 28 cells, 1x1 to 2x2, 1 plate |
+| spike | `spikes` / Spikes | caves: stalactites (1 in 40 roof cells 2+ courses over the floor), stalagmites (1 in 70 floor cells) |
+
+A step's run of 4 studs takes one choice (`step_choice`): 40 % none, else
+27 % steep, 18 % gentle, 15 % curved of all runs.
+
+- **As generated only.** A piece goes only where the cells it reads are as
+  the generator made them (the surface: top as generated, no placed brick;
+  caves: no edit in the courses), so digging and building never grow
+  pieces (`edge_slopes_probe`: a pit dug one course deep gets none).
+- **Caves** (`place_voxel_details`, deep sections and the caves under a
+  surface tile's top): a FLOOR course with a neighbour one course higher
+  takes an upright steep slope; a ROOF course with a neighbour one course
+  lower takes the same slope upside down (its basis Y down and X = Y x Z,
+  a turn, not a mirror: the same mesh, faces out); spikes as above.
+- **Light.** With the sky light on (the mine world) every piece carries the
+  stud's four floats of light, filled after the tile or section is lit
+  (`light_details`): from the lit mesh vertex nearest the middle of what the
+  piece fills, facing it. So a slope in a cave is as dark as the cave (the
+  probe: 6937 of 6945 cave pieces under half light; surface ones 1.00).
+  Drawn with `TerrainTile.detail_material(true)` (printed + INSTANCE_SKY);
+  the MultiMesh takes custom data for them (`_take_multimesh`).
+- **Ground detail** (World view menu, `WorldView.ground_detail`: High,
+  Medium (default), Low, Off): each kind's reach times 1.0 / 0.7 / 0.4 / 0
+  (slopes, corners and spikes 30 m at High, tiles 18 m like the studs);
+  applied to every tile and cave section on Apply
+  (`TerrainTile.apply_detail_scale`). Off makes no nodes. WHERE pieces are
+  is the world's (the same on every machine); the setting only says how far
+  they are drawn -- so breaking and collision, when they come, do not
+  depend on it.
+- **Studs stay** under every piece (each is higher than a stud over its
+  cells; a tile is a plate). Rocks and tufts keep off its cells.
+- **Checks**: `edge_slopes_probe` (fit on and off) PASS -- 8 tiles: 291
+  steep, 93 gentle, 93 curved, 153 inside and 2 outside corners, 95 tiles on
+  the tops, 2098 cave pieces under them; deep sections under 8 tiles: 3295
+  floor slopes, 3147 roof slopes, 503 spikes. Every surface piece where its
+  rule puts it; surface mesh and colliders unchanged; dark in caves.
+  Pictures: `--gate=look`, `--gate=cave` (mine_cave_landing.png).
+- **Open**: outside corners are rare (2 in 8 tiles: both neighbours must
+  be steep); two- and three-course steps; brackets and side studs on cliff
+  faces; shorelines; breaking and collision (deferred).
+
+### 14.3 Juts (not started)
 
 A wall brick running 1-2 studs out into cave air (section 11) changes what
 is SOLID, so every reader of the ground must see it: collision, find_brick,
