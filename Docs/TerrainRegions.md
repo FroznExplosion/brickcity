@@ -796,27 +796,42 @@ still tips? Left open; building cells reach the collapse as placed blocks.
   Groups holding a building material still fall (open question, 12.3).
   `terrain_collapse_probe --fitted`: a ~640-cell stone arm floats, the
   180-cell long arm falls.
-- **A tall brick as one body: built, OFF** (`TALL_BODIES` in
-  terrain_collapse.cpp). On, the survey makes a fitted tall brick one solver
+- **A tall brick as one body: ON (2026-11-29)** (`TALL_BODIES` in
+  terrain_collapse.cpp). The survey makes a fitted tall brick one solver
   body (archetype `h` courses tall; its groups still listed a course an
-  entry, so ground_collapse.gd is unchanged), but `terrain_collapse_probe`'s
-  "weak studs" (stud strength 0.001) then lets two ground bricks beside the
-  pillar go with the arm -- every body was placed, so the solver's stress
-  walk treats the tall body differently; not yet understood. Off, a tall
-  brick is a body a course, as before.
-- **Why (found 2026-11-29).** With the patterns the arm passes on, but a
-  shelf of generated ground held on one side (`terrain_collapse_probe`'s
-  shelf, stud strength 3 down to 0.01) shows it: on, 210 courses of the
-  pit's WALLS fall with the shelf, though they rest on ground; off, only the
-  shelf. `BrickWorld::solve_stress` takes a block's supporters to be its
-  neighbours nearer the ground in the grounding walk, counted in hops, and a
-  supporter above means tension. A tall body is one hop for 2-3 courses, so
-  ground beside it is reached through it, hangs from it and fails at weak
-  studs. The fix is a walk by height (plates), not hops: a solver change
-  (the destruction area's; city results could change wherever plates and
-  bricks mix). Until then off -- and off is enough: a tall brick's courses
-  overlap fully, the strongest joint there is, and in the shelf none split
-  (the probe's "tall bricks" check guards it, with the fit on).
+  entry, so ground_collapse.gd is unchanged). It was built off because of
+  what follows.
+- **Why it was off (found 2026-11-29).** With the patterns the arm passed
+  on, but a shelf of generated ground held on one side
+  (`terrain_collapse_probe`'s shelf, stud strength 3 down to 0.01) showed it:
+  on, 210 courses of the pit's WALLS fell with the shelf, though they rest
+  on ground; off, only the shelf. `BrickWorld::solve_stress` takes a block's
+  supporters to be its neighbours nearer the ground in the grounding walk,
+  and a supporter above means tension. The walk counted hops: a tall body is
+  one hop for 2-3 courses, so ground beside it was reached through it, hung
+  from it and failed at weak studs.
+- **The fix: the walk counts height (2026-11-29, `BrickWorld::solve_grounded`).**
+  Each joint costs the step between the two blocks' cells (courses here,
+  plates in a city), at least 1; a bucket queue settles blocks in that
+  order, the same every time. A block on a straight chain down to the
+  foundation now never hangs. Where every block is one course (TALL_BODIES
+  off) it is the old walk exactly. With TALL_BODIES on,
+  `terrain_collapse_probe` passes with and without `--fitted` (shelf: 0
+  courses outside it; tall bricks: none split).
+- **What it changed in the city.** Plates and bricks mix there, so hops and
+  height differ, and the city's results move where load has more than one
+  way down. Intact, the big tower (80x60x204) sent each storey's weight
+  through ~20 of its 207 top bricks by hops (187 carried nothing, one 10.7
+  t); by height it spreads (67 near nothing, at most 1.7 t), much nearer
+  "walls stand on walls" -- the storey runs' top shares follow
+  (storey_unit_probe: 1.18 -> 94 kg a brick). stud_strength_probe's tower
+  hanging over two thirds of its ground storey loses 63 joints and 248
+  bricks at 1x (4 and 29 by hops); at the game's setting still 0 and 20.
+  Damaged towers end with the same loose groups (solve_probe, hang_probe);
+  a few extra tension failures are put back by Block::held. Every probe that
+  calls the structure solve gives the same checks as before. Cost: the walk
+  0.45 -> 0.61 ms on the big tower's 27,746 blocks (best of 300), about 8 %
+  of a whole solve_structure.
 
 ### 12.5 Shares, the store, the top course deferred (2026-11-26)
 
