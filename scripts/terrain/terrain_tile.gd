@@ -675,6 +675,11 @@ func light_fits(d: Dictionary) -> String:
 			have = (mi.mesh as ArrayMesh).surface_get_array_len(0)
 		if have != int(d.get("verts_" + pair[1], -1)):
 			return "vertices"
+	for kind in DETAIL_KINDS:
+		var key: String = DETAIL_KINDS[kind][0]
+		if (d.get(key, PackedFloat32Array()) as PackedFloat32Array).size() \
+				!= (_data.get(key, PackedFloat32Array()) as PackedFloat32Array).size():
+			return "detail"
 	if int(d.get("stud_stride", 0)) != int(_data.get("stud_stride", 0)) \
 			or (d.get("studs", PackedFloat32Array()) as PackedFloat32Array).size() \
 			!= (_data.get("studs", PackedFloat32Array()) as PackedFloat32Array).size():
@@ -697,10 +702,19 @@ func apply_light(d: Dictionary) -> String:
 		RenderingServer.mesh_surface_update_attribute_region(mi.mesh.get_rid(), 0, 0, bytes)
 	var studs: PackedFloat32Array = d.get("studs", PackedFloat32Array())
 	_data["studs"] = studs
-	if not studs.is_empty():
-		for pair in _mms:
-			if (pair[0] as String).begins_with("StudsSky"):
-				(pair[1] as MultiMesh).set_buffer(studs)
+	for kind in DETAIL_KINDS:
+		_data[DETAIL_KINDS[kind][0]] = d.get(DETAIL_KINDS[kind][0], PackedFloat32Array())
+	for pair in _mms:
+		var kind: String = pair[0]
+		var buf := PackedFloat32Array()
+		if kind.begins_with("StudsSky"):
+			buf = studs
+		elif DETAIL_KINDS.has(kind):
+			buf = _data[DETAIL_KINDS[kind][0]]
+		else:
+			continue
+		if not buf.is_empty():
+			(pair[1] as MultiMesh).set_buffer(buf)
 	for k in ["sky_dark", "sky_kept", "light_lo", "light_hi", "geo_hash"]:
 		if d.has(k):
 			_data[k] = d[k]

@@ -8007,7 +8007,9 @@ func _light_only_line() -> String:
 	return "light-only rewrites %s: %d drawn, %d drawn from the relight's own bake (geometry changed), %d baked again instead %s; relight_tile calls %d (%d baked first, %d of them light only), regions relit %d" % [
 			"on" if _streamer.light_only else "off", _streamer.light_rewrites, _streamer.light_baked,
 			_streamer.light_fallbacks, _streamer.light_fallback_why, int(st.relight_calls),
-			int(st.get("relight_rebakes", 0)), int(st.get("relight_rebake_light", 0)), int(st.relight_regions)]
+			int(st.get("relight_rebakes", 0)), int(st.get("relight_rebake_light", 0)), int(st.relight_regions)] \
+			+ "; light swaps on the main thread %.2f ms mean, worst %.2f" % [
+			_streamer.light_apply_sum_ms / maxf(1.0, _streamer.light_rewrites), _streamer.light_apply_worst_ms]
 
 
 func _run_multibreak_gate() -> void:

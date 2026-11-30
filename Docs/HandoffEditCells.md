@@ -796,10 +796,13 @@ world** (`TerrainStreamer.light_only`; `-- --no-light-only`: the old way).
   `layout` from the surface's format, `TerrainTile.layout_of`), the studs, the
   overlay's bricks (relit every time: their light is in the overlay list, so
   a light-only rewrite sends it back with `sky_dark` and the light keys) and
-  the geometry's hash. The upload is one
+  the geometry's hash, and the detail layer's pieces (main's
+  TerrainRegions.md 14: they take the light of the joined lit mesh,
+  `light_details`, floats 16-17 like the studs). The upload is one
   `mesh_surface_update_attribute_region` a surface (CUSTOM0 sits between the
   colours and UVs, so it is the whole stream, not CUSTOM0 alone), the studs'
-  `set_buffer`, the overlay list: `TerrainTile.apply_light`, a `"light"` swap
+  and detail kinds' `set_buffer`, the overlay list: `TerrainTile.apply_light`
+  (0.23 ms mean, 0.30 worst on the main thread, multibreak), a `"light"` swap
   in the batch (holds and drawn generation as before; the drawn generation
   does not move: the geometry did not).
 - **Three paths**, each giving a fresh bake's bytes:
@@ -829,7 +832,9 @@ world** (`TerrainStreamer.light_only`; `-- --no-light-only`: the old way).
   geometry equal to the fresh one; our stream equal to the engine's own
   (`mesh_get_surface`'s attribute data). 356 tiles: 341 light-only, **0
   differ**; 14 changed geometry (drawn from the relight's bake), 1 not kept.
-  With lava: 87 relit, 0 differ. Relight 17-21 ms mean on a worker when it
+  With lava: 87 relit, 0 differ. With the detail layer on (the bench now
+  sets edge slopes as the mine world does): 87 relit (`--quick`), 28,499
+  detail pieces in them, 0 differ. Relight 17-21 ms mean on a worker when it
   has to bake first (most tiles in the bench), 1-4 ms when not; the main
   thread no longer builds those tiles' meshes or colliders.
 - Found on the way: the region hash alone is not enough to trust a kept
@@ -847,6 +852,10 @@ world** (`TerrainStreamer.light_only`; `-- --no-light-only`: the old way).
   tiles around).
 - Before multibreak's lava fix every relight fell back on "lava" (the mine
   world nearly always has lava somewhere): path 2 handles it.
+- Frame A/B after merging main (detail layer) not taken cleanly: another
+  chat's `--gate=gpu` ran meanwhile and free RAM fell to 1.35 GB (even the
+  no-edit case had 6 frames over 25 ms). Retake multibreak on / `--no-light-
+  only` on a quiet machine if frame times matter here.
 
 **What 5d needs from 5b.** 5d removes the instant-hide holes once the real
 hole is drawn in the shot's frame or the next. 5b draws it the frame the

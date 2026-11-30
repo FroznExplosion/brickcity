@@ -76,6 +76,7 @@ var relight_checks := 0
 var relight_differ := 0
 var relight_falls := {}
 var relight_rebaked := {}
+var relight_detail := 0   # detail pieces (with their light) in the relit tiles
 var relight_examples: Array[String] = []
 var relight_ms: Array[float] = []
 var encode_checks := 0
@@ -159,9 +160,10 @@ func _run() -> void:
 	BrickTerrain.set_generator(0)
 	BrickTerrain.set_bond_top(false)
 	BrickTerrain.set_coarse_smooth_step(8)
+	BrickTerrain.set_edge_slopes(false)
 	if check and mesh_region > 0:
-		print("[bench] light-only == fresh: %d relit tiles compared, %d differ %s; fell back %s; of the relit, baked first %s; relight mean %.2f ms worst %.2f ms; attribute streams as the engine writes them: %d of %d differ"
-				% [relight_checks, relight_differ, relight_examples, relight_falls, relight_rebaked, _mean(relight_ms), _worst(relight_ms),
+		print("[bench] light-only == fresh: %d relit tiles compared, %d differ %s; %d detail pieces in them; fell back %s; of the relit, baked first %s; relight mean %.2f ms worst %.2f ms; attribute streams as the engine writes them: %d of %d differ"
+				% [relight_checks, relight_differ, relight_examples, relight_detail, relight_falls, relight_rebaked, _mean(relight_ms), _worst(relight_ms),
 				encode_differ, encode_checks])
 		_expect(relight_checks > 0 and relight_differ == 0 and encode_checks > 0 and encode_differ == 0,
 				"every light-only rewrite equals a fresh build_tile's light, byte for byte (%d of %d differ, encoding %d of %d)"
@@ -211,6 +213,9 @@ func _setup() -> void:
 	print("[bench] pattern library %s, set-up %.0f ms" % ["on" if bool(fill.get("fitted", false)) else "off",
 			_ms(t0)])
 	BrickTerrain.set_behind_faces(true)
+	# The ground's detail layer, as the mine world has it (its pieces carry
+	# their light: a light-only rewrite must send them back too).
+	BrickTerrain.set_edge_slopes(true)
 	stud = BrickWorld.get_stud_metres()
 	plate = BrickWorld.get_plate_metres()
 	tile = BrickTerrain.get_tile_studs()
@@ -353,6 +358,8 @@ func _relight_check(t: Vector2i) -> void:
 		var why := "baked, light only (%s)" % r.rebaked
 		relight_rebaked[why] = int(relight_rebaked.get(why, 0)) + 1
 	relight_checks += 1
+	for k in ["slopes", "slopes_long", "slopes_curved", "slope_corners_in", "slope_corners_out", "detail_tiles", "spikes"]:
+		relight_detail += (r.get(k, PackedFloat32Array()) as PackedFloat32Array).size() / 20
 	var bad: Array[String] = []
 	for pair in [["mesh", "mesh"], ["glass_mesh", "glass"], ["behind_mesh", "behind"]]:
 		var fa: Array = f.get(pair[0], [])
@@ -372,7 +379,8 @@ func _relight_check(t: Vector2i) -> void:
 					at.keys(), layout])
 	if not geo_bad.is_empty():
 		bad.append("GEOMETRY" + geo_bad)
-	for k in ["studs", "overlay_bricks", "sky_dark", "light_lo", "light_hi", "stud_stride"]:
+	for k in ["studs", "overlay_bricks", "sky_dark", "light_lo", "light_hi", "stud_stride", "slopes", "slopes_long",
+			"slopes_curved", "slope_corners_in", "slope_corners_out", "detail_tiles", "spikes"]:
 		if var_to_bytes(r.get(k)) != var_to_bytes(f.get(k)):
 			bad.append(k)
 	if not bad.is_empty():

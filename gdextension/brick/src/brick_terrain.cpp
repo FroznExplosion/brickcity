@@ -12228,15 +12228,29 @@ static bool same_but_light(const RegionOut &a, const RegionOut &b) {
     if (!same_mesh(a.main, b.main) || !same_mesh(a.glass, b.glass) || !same_mesh(a.behind, b.behind)) {
         return false;
     }
-    if (a.tufts != b.tufts || a.pebbles != b.pebbles || a.bricks != b.bricks || a.slopes != b.slopes
-            || a.slopes_long != b.slopes_long || a.studs.size() != b.studs.size()) {
+    if (a.tufts != b.tufts || a.pebbles != b.pebbles || a.bricks != b.bricks) {
         return false;
     }
-    const int SS = std::max(stud_stride(), 1);
-    const float *p = a.studs.ptr(), *q = b.studs.ptr();
-    for (int i = 0; i < a.studs.size(); ++i) {
-        const int f = i % SS;
-        if ((SS != 20 || (f != 16 && f != 17)) && p[i] != q[i]) {
+    // Instances with their light (stride 20: floats 16-17): all but that.
+    auto same_lit = [](const PackedFloat32Array &x, const PackedFloat32Array &y) -> bool {
+        if (x.size() != y.size()) {
+            return false;
+        }
+        const int SS = std::max(stud_stride(), 1);
+        const float *p = x.ptr(), *q = y.ptr();
+        for (int i = 0; i < x.size(); ++i) {
+            const int f = i % SS;
+            if ((SS != 20 || (f != 16 && f != 17)) && p[i] != q[i]) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!same_lit(a.studs, b.studs)) {
+        return false;
+    }
+    for (int k = 0; k < DK_COUNT; ++k) {
+        if (!same_lit(a.detail[(size_t)k], b.detail[(size_t)k])) {
             return false;
         }
     }
@@ -12293,6 +12307,9 @@ static Dictionary relight_rebake(int tx, int tz, const std::vector<std::shared_p
                 if (full.has(k)) {
                     out[k] = full[k];
                 }
+            }
+            for (int k = 0; k < DK_COUNT; ++k) {
+                out[DETAIL_KEYS[k]] = full.get(DETAIL_KEYS[k], PackedFloat32Array());
             }
             out["attr_mesh"] = am;
             out["attr_glass"] = ag;
@@ -12566,13 +12583,23 @@ Dictionary BrickTerrain::relight_tile(int tx, int tz, const PackedInt32Array &la
     // Joined, in region order, as build_tile_impl joins them.
     MeshBuf jm, jg, jb;
     PackedFloat32Array studs;
+    DetailBufs detail;
     bool dark = segs.overlay_dark;
     for (const auto &r : use) {
         join_mesh(jm, r->main);
         join_mesh(jg, r->glass);
         join_mesh(jb, r->behind);
         studs.append_array(r->studs);
+        for (int k = 0; k < DK_COUNT; ++k) {
+            detail[(size_t)k].append_array(r->detail[(size_t)k]);
+        }
         dark = dark || r->dark;
+    }
+    // The detail layer's pieces take the light of the joined mesh (as the
+    // bake's light_details).
+    light_details(jm, detail);
+    for (int k = 0; k < DK_COUNT; ++k) {
+        out[DETAIL_KEYS[k]] = detail[(size_t)k];
     }
     PackedByteArray am, ag, ab;
     if ((jm.verts.size() > 0 && !attribute_bytes(jm, layout, am))
@@ -12580,7 +12607,9 @@ Dictionary BrickTerrain::relight_tile(int tx, int tz, const PackedInt32Array &la
             || (jb.verts.size() > 0 && !attribute_bytes(jb, layout, ab))) {
         return fall("layout");
     }
-    out = sky_out;
+    for (const Variant &k : sky_out.keys()) {
+        out[k] = sky_out[k];
+    }
     if (sky_out.has("sky_dark")) {
         out["sky_dark"] = dark;
     }

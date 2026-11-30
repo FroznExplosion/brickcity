@@ -170,6 +170,9 @@ var light_fallbacks := 0
 ## Relight jobs that had to bake the tile (a region's reads changed) and
 ## found its geometry changed: drawn as a refresh, no second bake.
 var light_baked := 0
+## Main-thread ms of the light swaps (TerrainTile.apply_light).
+var light_apply_worst_ms := 0.0
+var light_apply_sum_ms := 0.0
 var light_fallback_why := {}
 ## A refresh in waiting whose collider is in: it swaps with its BATCH.
 const SWAP_READY := 2
@@ -638,7 +641,11 @@ func _swap_now(c: Vector2i) -> void:
 		return
 	if job.has("light"):
 		# Its light only (5c): the geometry drawn is the same.
+		var ta := Time.get_ticks_usec()
 		var why := old.apply_light(job.light)
+		var ams := float(Time.get_ticks_usec() - ta) / 1000.0
+		light_apply_worst_ms = maxf(light_apply_worst_ms, ams)
+		light_apply_sum_ms += ams
 		if not why.is_empty():
 			_light_to_full(c, why)
 		else:
