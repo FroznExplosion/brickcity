@@ -1179,7 +1179,7 @@ func _land_break_job(job: Array) -> void:
 		many = bricks.hide_cells(runs)
 	var logged := {}
 	if _streamer != null and _streamer.log_latency:
-		logged = {"shot": job[3], "found": Time.get_ticks_usec()}
+		logged = {"shot": job[3], "found": Time.get_ticks_usec(), "frame": Engine.get_process_frames()}
 		var h: Array = job[1]
 		if h.size() >= 3:
 			logged["find_start"] = h[1]
@@ -1236,7 +1236,7 @@ func _break_from_box(hole: int, box: AABB) -> void:
 				want[c] = int(_streamer._gen.get(c, 0))
 		var now := Time.get_ticks_usec()
 		break_log.append({"shot": t0, "find_start": t0, "find_end": t0, "found": now, "hidden": t0,
-				"want": want})
+				"want": want, "frame": Engine.get_process_frames()})
 
 
 ## A hidden brick's hole stays till the tiles and sections the edit rebuilt
@@ -4751,10 +4751,15 @@ func _run_breaklag_gate() -> void:
 				n, row.tiles, row.find, row.mark, row.wait, row.bake, row.swap, row.total,
 				"SEEN GONE in %.0f ms (the overlay hid %d of %d)" % [seen_ms, hid, n] if hid >= n
 				else "seen with the tile (the overlay hid %d of %d)" % [hid, n]])
+	var all_stamps: Array = []
 	for k in 12:
 		await shoot.call(k, 1)
+		all_stamps.append_array(_streamer.latency_log)
 	for k in 4:
 		await shoot.call(12 + k, 3)
+		all_stamps.append_array(_streamer.latency_log)
+	_streamer.latency_log = all_stamps
+	_print_bake_split("streaming" if streaming else "spaced")
 	for n in [1, 3]:
 		var sum := {}
 		var worst := 0.0
@@ -4795,6 +4800,9 @@ func _breaklag_burst(e: Vector3, stud: float) -> void:
 	var f := 0
 	var fired := 0
 	var gone: Array[float] = []
+	# Holes drawn in the shot's frame, the next, the one after, later.
+	var frames_late := [0, 0, 0, 0]
+	var late_shots: Array[String] = []
 	var every := 6
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--burst-every="):
@@ -4806,8 +4814,11 @@ func _breaklag_burst(e: Vector3, stud: float) -> void:
 			p.y = _ground_m(c.x, c.y) - 0.2
 			_mine(p, Vector3.DOWN, null)
 			fired += 1
-		await get_tree().process_frame
-		f += 1
+		# Checked just before this frame's picture is drawn (after every
+		# node's process: the frame's swaps are in), so a hole is counted in
+		# the frame it is drawn, not the next one (Docs/HandoffEditCells.md 5d).
+		await RenderingServer.frame_pre_draw
+		var pic := Engine.get_process_frames()
 		for b in break_log:
 			if not b.has("want") or b.has("gone"):
 				continue
@@ -4818,6 +4829,12 @@ func _breaklag_burst(e: Vector3, stud: float) -> void:
 			if shown:
 				b["gone"] = Time.get_ticks_usec()
 				gone.append((b.gone - b.shot) / 1000.0)
+				var late := pic - int(b.get("frame", pic))
+				frames_late[mini(late, 3)] += 1
+				if late >= 2:
+					late_shots.append("#%d %d frames, tiles %s" % [break_log.find(b), late, str(b.want)])
+		await get_tree().process_frame
+		f += 1
 		if fired == shots and gone.size() >= break_log.size() and f > shots * every + 30:
 			break
 	var waiting := 0
@@ -4839,6 +4856,8 @@ func _breaklag_burst(e: Vector3, stud: float) -> void:
 			fired, break_log.size(), waiting, mean, gone[floori(gone.size() * 0.5)] if not gone.is_empty() else 0.0,
 			gone[-1] if not gone.is_empty() else 0.0, over.call(100.0), over.call(250.0), over.call(1000.0)])
 	print("[breaklag] burst, each: %s" % ", ".join(gone.map(func(g: float) -> String: return "%.0f" % g)))
+	print("[breaklag] burst: holes drawn in the shot's frame %d, the next %d, two frames on %d, later %d" % frames_late)
+	print("[breaklag] burst, late: %s" % "; ".join(late_shots))
 	# The brick overlay hides a near brick the frame it is shot (its hole is
 	# drawn the next frame), whatever the tile takes (Docs/BrickOverlay.md 6).
 	var hidden := 0
@@ -4860,6 +4879,59 @@ func _breaklag_burst(e: Vector3, stud: float) -> void:
 					(int(b.find_end) - int(b.find_start)) / 1000.0, (int(b.found) - int(b.find_end)) / 1000.0,
 					(int(b.gone) - int(b.found)) / 1000.0])
 	print("[breaklag] burst, queued/find/land/tile ms: %s" % ", ".join(parts))
+	_print_bake_split("burst")
+
+
+## Where each swapped tile's time went (Docs/HandoffEditCells.md 5d): marked
+## to a slot, queued for a worker thread, the bake itself, done to landed,
+## landed to swapped. Queue large: the bakes wait on threads; run large: the
+## bake is the cost.
+func _print_bake_split(tag: String) -> void:
+	var sum := [0.0, 0.0, 0.0, 0.0, 0.0]
+	var worst := [0.0, 0.0, 0.0, 0.0, 0.0]
+	var n := 0
+	for r in _streamer.latency_log:
+		if not r.has("bake") or not r.has("land") or int(r.get("run0", 0)) == 0:
+			continue
+		var v := [(int(r.bake) - int(r.dirty)) / 1000.0, (int(r.run0) - int(r.bake)) / 1000.0,
+				(int(r.run1) - int(r.run0)) / 1000.0, (int(r.land) - int(r.run1)) / 1000.0,
+				(int(r.swap) - int(r.land)) / 1000.0]
+		for i in 5:
+			sum[i] += v[i]
+			worst[i] = maxf(worst[i], v[i])
+		n += 1
+	if n == 0:
+		print("[breaklag] %s split: no stamped bakes" % tag)
+		return
+	print("[breaklag] %s split of %d swaps, mean (worst) ms: to slot %.1f (%.0f), queued %.1f (%.0f), bake %.1f (%.0f), to land %.1f (%.0f), to swap %.1f (%.0f)" % [
+			tag, n, sum[0] / n, worst[0], sum[1] / n, worst[1], sum[2] / n, worst[2], sum[3] / n, worst[3],
+			sum[4] / n, worst[4]])
+	# The bake's own stages (build_tile's stage_ms), mean over those swaps.
+	var st := {}
+	var sn := 0
+	for r in _streamer.latency_log:
+		var sm: Dictionary = r.get("stage_ms", {})
+		if sm.is_empty():
+			continue
+		sn += 1
+		for k in sm:
+			st[k] = float(st.get(k, 0.0)) + float(sm[k])
+	var parts: Array[String] = []
+	for k in st:
+		if float(st[k]) / sn >= 0.05:
+			parts.append("%s %.1f" % [k, float(st[k]) / sn])
+	print("[breaklag] %s bake stages, mean of %d ms: %s" % [tag, sn, ", ".join(parts)])
+	# The slow ones: which tile, regions baked/relit, light, the queue.
+	var slow: Array[String] = []
+	for r in _streamer.latency_log:
+		if int(r.get("run0", 0)) == 0 or (int(r.run1) - int(r.run0)) < 14000:
+			continue
+		var sm: Dictionary = r.get("stage_ms", {})
+		slow.append("%s %.0f ms (rgn %s, light %.1f, behind %.1f, regions %.1f, sample+pack %.1f)" % [str(r.c),
+				(int(r.run1) - int(r.run0)) / 1000.0, str(r.get("rgn", "")), float(sm.get("light", 0.0)),
+				float(sm.get("behind", 0.0)), float(sm.get("regions", 0.0)),
+				float(sm.get("sample", 0.0)) + float(sm.get("pack", 0.0))])
+	print("[breaklag] %s slow bakes (14 ms+): %s" % [tag, "; ".join(slow) if not slow.is_empty() else "none"])
 
 
 ## -- --gate=gpu: WHERE THE GPU'S TIME GOES in the mine world (a report, not
