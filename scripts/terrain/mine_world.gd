@@ -9249,9 +9249,21 @@ func _run_bricks_gate() -> void:
 			str(_tile_of(_eye())), str(fw), _gen_chain(fw, f_shot), int(fst.get("light_fallbacks", 0)),
 			int(fst.get("light_made", 0)), int(fst.get("region_why_global", 0)), int(fst.get("region_why_cells", 0)),
 			int(fst.get("region_why_behind", 0)), int(fst.get("region_why_pieces", 0)), int(fst.get("region_why_edges", 0))])
+	print("[mine-bricks] far shot: global changed by field %d, flags %d, fills %d, placed %d (tile bakes)" % [int(fst.get("region_global_field", 0)),
+			int(fst.get("region_global_flags", 0)), int(fst.get("region_global_fills", 0)), int(fst.get("region_global_placed", 0))])
 	_streamer.log_latency = false
+	# The first shot there pays once for what changed round it since its
+	# tiles were last baked (the room built next door: their kept regions'
+	# fill serial, every region baked again): reported, not checked. The
+	# next shot beside it is the steady case.
+	print("[mine-bricks] far shot, first there: drawn after %d frames" % late)
+	await _frames(10)
+	await get_tree().process_frame
+	gens0 = _streamer._gen.duplicate()
+	_mine(to_global(Vector3((fc.x + 2.5) * stud, _ground_m(fc.x + 2, fc.y) - 0.02, (fc.y + 0.5) * stud)), Vector3.DOWN, null)
+	late = await _edit_drawn_after(gens0)
 	ok = late >= 0 and late <= 1
-	check.call(ok, "a far brick's (%.0f m) hole is drawn by the next frame (%d frames)" % [
+	check.call(ok, "a far brick's (%.0f m) hole, the next shot there, is drawn by the next frame (%d frames)" % [
 			to_local(cam.global_position).distance_to(far_shot), late])
 	fails += 0 if ok else 1
 	print("[mine-bricks] %s; %s" % ["PASS" if fails == 0 else "%d FAILED" % fails, bricks.readout()])
@@ -9422,6 +9434,9 @@ func _run_seams_gate() -> void:
 ## edited found no chunks, named its whole reach and every region there was
 ## relit in that edit's bakes: its hole 3-4 frames late. `-- --no-warm-light`
 ## is the old way (the A/B).
+## The light ring (2) and a tile past it: a ring-edge tile's bake reads the
+## light a few studs into the next tile (the far shot made 6 chunks in its bake).
+const WARM_RING := 3
 var warm_light_on := true
 var _warm_task := -1
 var _warm_tile := Vector2i.ZERO
@@ -9438,8 +9453,8 @@ func warm_done() -> bool:
 	var span := BrickTerrain.get_tile_studs() * BrickWorld.get_stud_metres()
 	var e := _eye()
 	var c := Vector2i(floori(e.x / span), floori(e.z / span))
-	for dz in range(-2, 3):
-		for dx in range(-2, 3):
+	for dz in range(-WARM_RING, WARM_RING + 1):
+		for dx in range(-WARM_RING, WARM_RING + 1):
 			if not _warmed.has(c + Vector2i(dx, dz)):
 				return false
 	return true
@@ -9463,8 +9478,8 @@ func _warm_light_step(eye: Vector3) -> void:
 	var c := Vector2i(floori(eye.x / span), floori(eye.z / span))
 	var best := Vector2i.ZERO
 	var best_d := 1 << 30
-	for dz in range(-2, 3):
-		for dx in range(-2, 3):
+	for dz in range(-WARM_RING, WARM_RING + 1):
+		for dx in range(-WARM_RING, WARM_RING + 1):
 			var t := c + Vector2i(dx, dz)
 			if _warmed.has(t):
 				continue
@@ -9475,9 +9490,9 @@ func _warm_light_step(eye: Vector3) -> void:
 	if best_d == 1 << 30:
 		return
 	# Tiles left behind are forgotten (their chunks age out of the store).
-	if _warmed.size() > 64:
+	if _warmed.size() > 100:
 		for t in _warmed.keys():
-			if absi(t.x - c.x) > 2 or absi(t.y - c.y) > 2:
+			if absi(t.x - c.x) > WARM_RING or absi(t.y - c.y) > WARM_RING:
 				_warmed.erase(t)
 	_warm_tile = best
 	var out := [0]

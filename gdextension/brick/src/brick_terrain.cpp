@@ -9989,6 +9989,11 @@ struct RegionCache {
     std::atomic<int64_t> baked{ 0 }, kept{ 0 }, relit{ 0 }, builds{ 0 };
     /// Why kept regions were baked again: global, cells, behind, pieces, edges.
     std::atomic<int64_t> why[5] = { 0, 0, 0, 0, 0 };
+    /// Which part of the global hash changed for a tile since its last bake
+    /// (field, flags -- sky, behind, tops, mat0 --, fills, placed): 5d.
+    std::atomic<int64_t> why_global[4] = { 0, 0, 0, 0 };
+    std::mutex glock;
+    std::unordered_map<uint64_t, std::array<uint64_t, 4>> gparts;
     /// Why kept regions were lit again: not kept light (or lava), the log, a walk.
     std::atomic<int64_t> why_light[3] = { 0, 0, 0 };
 };
@@ -10059,6 +10064,14 @@ static void region_cache_stats(Dictionary &d, bool reset) {
         d[WHYL[k]] = g_rcache->why_light[k].load();
         if (reset) {
             g_rcache->why_light[k] = 0;
+        }
+    }
+    static const char *WHYG[4] = { "region_global_field", "region_global_flags", "region_global_fills",
+        "region_global_placed" };
+    for (int k = 0; k < 4; ++k) {
+        d[WHYG[k]] = g_rcache->why_global[k].load();
+        if (reset) {
+            g_rcache->why_global[k] = 0;
         }
     }
     for (int k = 0; k < 5; ++k) {
@@ -11445,6 +11458,29 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         region_cache_get(tx, tz, kept_r);
     }
     const uint64_t global = region_global_hash(tx, tz, behind_baked, tops_view, mat0);
+    {
+        // Which part of it moved since this tile's last bake (a count, 5d).
+        uint64_t fills = 0;
+        for (int dz = -1; dz <= 1; ++dz) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                fills = fills * 1000003ULL + fill_serial(tx + dx, tz + dz);
+            }
+        }
+        const std::array<uint64_t, 4> now = { (uint64_t)field_serial(),
+            (behind_baked ? 2u : 0u) | (tops_view ? 4u : 0u) | ((uint64_t)mat0 << 8)
+                    | (g_sky_light.load(std::memory_order_relaxed) ? 1u : 0u),
+            fills, (uint64_t)placed_serial() };
+        std::lock_guard<std::mutex> lk(g_rcache->glock);
+        auto it = g_rcache->gparts.find(tile_key(tx, tz));
+        if (it != g_rcache->gparts.end()) {
+            for (int k = 0; k < 4; ++k) {
+                if (it->second[k] != now[k]) {
+                    g_rcache->why_global[k].fetch_add(1);
+                }
+            }
+        }
+        g_rcache->gparts[tile_key(tx, tz)] = now;
+    }
     std::vector<std::shared_ptr<RegionOut>> outs(regs.size());
     std::vector<std::shared_ptr<const RegionOut>> use(regs.size());
     int baked = 0, reused = 0;
