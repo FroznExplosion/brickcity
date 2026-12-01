@@ -1081,6 +1081,18 @@ The bench and breaklag against step 0, and the targets:
 
 These are guesses until step 0 and each step measure them.
 
+Also in step 8's runs (each windowed, on a quiet, awake machine -- display
+sleep and other chats' runs spoiled earlier pairs -- started under 80 C, one
+run a command, on and off alternated, at least two pairs):
+- **5c on vs off**: `--gate=multibreak` and `-- --no-light-only`; frames over
+  25 ms and worst frame each way. Only one clean pair so far (on 1 over 25 ms,
+  worst 27.5; off 5, worst 31.6), taken BEFORE the refill drop fix (main
+  aecbb78b) -- retake, the off side may look better now.
+- **Exact edge reads vs block serials**: `-- --edge-serials`, the same gate
+  (the bench numbers are in "After 5c" above; no windowed A/B was taken).
+- The mine `--gate`'s "swap parts" line: every part under ~1 ms (the refill
+  was 15-57 ms before aecbb78b).
+
 ## Rules to keep (CLAUDE.md)
 
 Own worktree; godot-cpp junction removed FIRST before `git worktree remove`;
