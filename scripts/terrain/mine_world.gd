@@ -519,6 +519,7 @@ func generate(s: Dictionary) -> void:
 	if mobs != null:
 		mobs.reset()
 	_pending_tiles = Rect2i()
+	_pending_light.clear()
 	_reanchors = 0
 	_last_reanchor_ms = 0.0
 	collapse.reset()
@@ -586,6 +587,7 @@ func generate(s: Dictionary) -> void:
 	# -- --no-overlay-facing: the overlay keeps bricks turned away (A/B).
 	BrickTerrain.set_overlay_facing(not "--no-overlay-facing" in OS.get_cmdline_user_args())
 	TerrainCoarse.detail = mini(int(WorldView.get_value("far_detail")), 2)
+	TerrainTile.detail_scale = TerrainTile.DETAIL_SCALES[int(WorldView.get_value("ground_detail"))]
 	_apply_cave_light()
 	# The solid behind the overlay's bricks, baked inside the ground, so a
 	# shot brick's hole shows real bricks the frame it is hit
@@ -622,6 +624,9 @@ func generate(s: Dictionary) -> void:
 	# (a new hidden tile swapped with the old one), for A/B.
 	_streamer.in_place = not ("--swap-nodes" in OS.get_cmdline_user_args())
 	_streamer.batch_coupled = "--batch-coupled" in OS.get_cmdline_user_args()
+	# Tiles whose light alone changed are relit, not baked (5c). `-- --no-
+	# light-only`: baked whole as before, for A/B.
+	_streamer.light_only = _streamer.in_place and not ("--no-light-only" in OS.get_cmdline_user_args())
 	add_child(_streamer)
 	_streamer.setup(_mat)
 	_streamer.settle(spawn_xz)
@@ -1354,14 +1359,10 @@ func terrain_edited(res: Dictionary) -> void:
 		edit_log.append({"t": t0, "res": res, "parts": parts, "who": who})
 	if tiles.is_empty():
 		return
-	var lo := Vector2i(1 << 30, 1 << 30)
-	var hi := -lo
-	for i in range(0, tiles.size(), 2):
-		lo = Vector2i(mini(lo.x, tiles[i]), mini(lo.y, tiles[i + 1]))
-		hi = Vector2i(maxi(hi.x, tiles[i]), maxi(hi.y, tiles[i + 1]))
-	var rect := Rect2i(lo, hi - lo + Vector2i.ONE)
+	var rect := _note_tiles(res)
 	_edits_dirty = true
-	_pending_tiles = rect if not _pending_tiles.has_area() else _pending_tiles.merge(rect)
+	if rect.has_area():
+		_pending_tiles = rect if not _pending_tiles.has_area() else _pending_tiles.merge(rect)
 	if not _coalesce or _refresh_in <= 0.0:
 		_flush_edits()
 	if edit_log_on:
@@ -1424,10 +1425,12 @@ func _edit_now(res: Dictionary) -> void:
 		for i in range(0, tiles.size(), 2):
 			lo = Vector2i(mini(lo.x, tiles[i]), mini(lo.y, tiles[i + 1]))
 			hi = Vector2i(maxi(hi.x, tiles[i]), maxi(hi.y, tiles[i + 1]))
-		var rect := Rect2i(lo, hi - lo + Vector2i.ONE)
+		var all := Rect2i(lo, hi - lo + Vector2i.ONE)
+		var rect := _note_tiles(res)
 		_edits_dirty = true
-		_pending_tiles = rect if not _pending_tiles.has_area() else _pending_tiles.merge(rect)
-		_batch_far = rect if not _batch_far.has_area() else _batch_far.merge(rect)
+		if rect.has_area():
+			_pending_tiles = rect if not _pending_tiles.has_area() else _pending_tiles.merge(rect)
+		_batch_far = all if not _batch_far.has_area() else _batch_far.merge(all)
 		if not _coalesce or _refresh_in <= 0.0:
 			_flush_tiles()
 	if _batch.is_empty():
@@ -1630,26 +1633,75 @@ func _flush_edits() -> void:
 	if edit_batch:
 		_flush_tiles()
 		return
-	if not _pending_tiles.has_area():
+	if not _pending_tiles.has_area() and _pending_light.is_empty():
 		return
 	var rect := _pending_tiles
+	var far := _light_rect(rect)
 	_pending_tiles = Rect2i()
 	_refresh_in = REFRESH_EVERY
-	_streamer.refresh(rect)
+	_streamer.refresh(rect, _take_light())
 	if _sync_far:
-		_far.field_changed(rect)
+		_far.field_changed(far)
 	else:
-		_far.field_changed_soon(rect)
+		_far.field_changed_soon(far)
 
 
 ## edit_batch: the tiles to the streamer now; the far tier's at the batch.
 func _flush_tiles() -> void:
-	if not _pending_tiles.has_area():
+	if not _pending_tiles.has_area() and _pending_light.is_empty():
 		return
 	var rect := _pending_tiles
 	_pending_tiles = Rect2i()
 	_refresh_in = REFRESH_EVERY
-	_streamer.refresh(rect)
+	_streamer.refresh(rect, _take_light())
+
+
+## LIGHT-ONLY TILES (Docs/HandoffEditCells.md 5c): an edit's `light_tiles`
+## (named by its light alone) wait here for the streamer's relight, not in
+## `_pending_tiles`' rectangle (whose tiles are baked whole). Vector2i -> true.
+var _pending_light := {}
+
+
+## An edit's tiles: its light-only ones noted (streamer.light_only), the
+## rectangle of the rest returned (no area: none).
+func _note_tiles(res: Dictionary) -> Rect2i:
+	var tiles: PackedInt32Array = res["tiles"]
+	var light := {}
+	if _streamer != null and _streamer.light_only:
+		var lt: PackedInt32Array = res.get("light_tiles", PackedInt32Array())
+		for i in range(0, lt.size() - 1, 2):
+			light[Vector2i(lt[i], lt[i + 1])] = true
+	var lo := Vector2i(1 << 30, 1 << 30)
+	var hi := -lo
+	for i in range(0, tiles.size() - 1, 2):
+		var c := Vector2i(tiles[i], tiles[i + 1])
+		if light.has(c):
+			_pending_light[c] = true
+			continue
+		lo = Vector2i(mini(lo.x, c.x), mini(lo.y, c.y))
+		hi = Vector2i(maxi(hi.x, c.x), maxi(hi.y, c.y))
+	if lo.x > hi.x:
+		return Rect2i()
+	return Rect2i(lo, hi - lo + Vector2i.ONE)
+
+
+## The light-only tiles waiting, as refresh takes them; cleared.
+func _take_light() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for c: Vector2i in _pending_light:
+		out.append(c.x)
+		out.append(c.y)
+	_pending_light.clear()
+	return out
+
+
+## `rect` with the light-only tiles waiting.
+func _light_rect(rect: Rect2i) -> Rect2i:
+	var r := rect
+	for c: Vector2i in _pending_light:
+		var one := Rect2i(c, Vector2i.ONE)
+		r = one if not r.has_area() else r.merge(one)
+	return r
 
 
 # ---------------------------------------------------------------------------
@@ -2261,6 +2313,17 @@ func apply_view() -> void:
 		if bricks != null:
 			bricks.set_enabled(on)
 	TerrainCoarse.detail = mini(int(WorldView.get_value("far_detail")), 2)
+	# Ground detail (Docs/TerrainRegions.md 14): every tile's and cave
+	# section's detail layers drawn to the new reach.
+	var ds: float = TerrainTile.DETAIL_SCALES[int(WorldView.get_value("ground_detail"))]
+	if ds != TerrainTile.detail_scale:
+		TerrainTile.detail_scale = ds
+		var all: Array = _streamer.tiles() if _streamer != null else []
+		if _deep != null:
+			all.append_array(_deep.get_children())
+		for t in all:
+			if t is TerrainTile:
+				(t as TerrainTile).apply_detail_scale()
 	var far := _camera_far()
 	if walker != null:
 		walker.camera.far = far
@@ -3088,7 +3151,9 @@ func _metrics_counts() -> Dictionary:
 ## On the panel's worker every 2 s: the water store under its own lock.
 static func _metrics_slow_counts() -> Dictionary:
 	var f: Dictionary = BrickFluid.memory_stats()
-	return {"water sections": "%d (%.0f MB, %d wet)" % [int(f.sections), float(f.bytes) / 1048576.0, int(f.wet)]}
+	var t: Dictionary = BrickTerrain.get_tile_pack_stats(false)
+	return {"water sections": "%d (%.0f MB, %d wet)" % [int(f.sections), float(f.bytes) / 1048576.0, int(f.wet)],
+			"region cache": "%.0f MB" % (float(t.get("region_bytes", 0)) / 1048576.0)}
 
 func _build_hud() -> void:
 	_hud_layer = CanvasLayer.new()
@@ -3487,7 +3552,8 @@ func _run_inventory_gate() -> void:
 	builder.aim_trees = false
 	var inv: Inventory = builder.inv
 	var waited := 0
-	while not ItemIcons.ready and waited < 120:
+	# The sheet is compressed on a worker after its render (~1.3 s): wait for it.
+	while not ItemIcons.ready and waited < 600:
 		await _frames(1)
 		waited += 1
 	check.call("item icons rendered at load (stage 4)", ItemIcons.ready and ItemIcons.has_icon(&"coal_ore")
@@ -3512,7 +3578,10 @@ func _run_inventory_gate() -> void:
 	# The sheet, for a look (a read-back: a gate's).
 	if ItemIcons.ready and ItemIcons.texture != null:
 		DirAccess.make_dir_recursive_absolute(UserPaths.DEV)
-		ItemIcons.texture.get_image().save_png(UserPaths.DEV + "mine_item_icons.png")
+		var sheet := ItemIcons.texture.get_image()
+		if sheet.is_compressed():
+			sheet.decompress()   # DXT5 since 2026-11-30 (TerrainRegions 2.4)
+		sheet.save_png(UserPaths.DEV + "mine_item_icons.png")
 	await _key(KEY_E)
 	check.call("E: the inventory screen opens", inventory_open())
 	await _frames(5)
@@ -4399,6 +4468,11 @@ func _run_pbrwood_gate() -> void:
 	_time = 0.42
 	set_on_foot(false)
 	await _frames(40)
+	# -- --pbr-half: the PBR arrays at half size, for an A/B of the pictures
+	# (test only, tools/passes/pbr_half.gd; Docs/TerrainRegions.md 2.4).
+	if "--pbr-half" in OS.get_cmdline_user_args():
+		var r: Array = await PbrHalf.swap(get_tree())
+		print("[pbr-gate] arrays at half size: video textures %.1f -> %.1f MB (%.0f s to make)" % [r[0], r[1], r[2]])
 	var here := _eye()
 	var best: Dictionary = {}
 	var best_d := INF
@@ -4469,7 +4543,12 @@ func _run_pbrwood_gate() -> void:
 	_mat.set_shader_parameter("pbr_far_range", 60.0)
 	if "--measure" in OS.get_cmdline_user_args():
 		await _pbrwood_measure(look)
-	for sh in [["mid", 10.0], ["far", 40.0]]:
+	var shots := [["mid", 10.0], ["far", 40.0]]
+	# -- --pbr-close: and from 1 m and 0.5 m, where the arrays' finest level
+	# is what is drawn (at 3 m it is not).
+	if "--pbr-close" in OS.get_cmdline_user_args():
+		shots = [["close", 1.0], ["closest", 0.5]] + shots
+	for sh in shots:
 		await look.call(float(sh[1]))
 		await _frames(90)
 		await _shot(UserPaths.DEV + "pbr_terrain_%s.png" % sh[0])
@@ -4724,6 +4803,7 @@ func _run_breaklag_gate() -> void:
 	if "--burst" in OS.get_cmdline_user_args():
 		await _breaklag_burst(e, stud)
 		_streamer.log_latency = false
+		print("[breaklag] " + _light_only_line())
 		print("[breaklag] done")
 		get_tree().quit()
 		return
@@ -4805,6 +4885,7 @@ func _run_breaklag_gate() -> void:
 		print("[breaklag] %d brick(s): seen gone in %.0f ms mean (worst %.0f) in %d of %d, the brick overlay hiding them at the shot" % [
 				n, seen_sum / maxf(1.0, seen_n), seen_worst, seen_n, cnt])
 	_streamer.log_latency = false
+	print("[breaklag] " + _light_only_line())
 	print("[breaklag] done")
 	get_tree().quit()
 
@@ -5183,6 +5264,19 @@ func _gpu_instances() -> Array:
 	return _streamer.find_children("*", "MultiMeshInstance3D", true, false)
 
 
+## The ground's detail layer (Docs/TerrainRegions.md 14.2): every tile's and
+## cave section's slope, corner, tile, spike ... layers.
+func _gpu_details() -> Array:
+	var out: Array = []
+	for root in [_streamer, _deep]:
+		if root == null:
+			continue
+		for n in (root as Node).find_children("*", "MultiMeshInstance3D", true, false):
+			if TerrainTile.DETAIL_KINDS.has(n.name):
+				out.append(n)
+	return out
+
+
 ## The trees' instance nodes, near (real brick trees) or far (cards), from
 ## every ImpostorLod under the trees.
 func _gpu_tree_tier(tier: String) -> Array:
@@ -5297,6 +5391,7 @@ func _gpu_toggles() -> Array:
 	t.append(["near trees hidden", func(): _gpu_hide(_gpu_tree_tier("near")), _gpu_back])
 	t.append(["near tiles hidden", func(): _gpu_hide([_streamer]), _gpu_back])
 	t.append(["studs/tufts/pebbles hidden", func(): _gpu_hide(_gpu_instances()), _gpu_back])
+	t.append(["detail layer hidden", func(): _gpu_hide(_gpu_details()), _gpu_back])
 	if bricks != null and _overlay_on:
 		# The brick overlay (Docs/BrickOverlay.md 5): its boxes and the sunken
 		# flat ground, against the flat ground alone.
@@ -7971,6 +8066,17 @@ func _pond_units(o: Vector2i, w: int) -> int:
 ## (terrain_edited; its parts' ms), every tile and deep section it changed
 ## DRAWN at the generation it set (the hole seen), and the frames meanwhile
 ## (worst, and over 25 ms). A report, not checks.
+## The light-only rewrites (Docs/HandoffEditCells.md 5c) a gate saw.
+func _light_only_line() -> String:
+	var st: Dictionary = BrickTerrain.relight_stats()
+	return "light-only rewrites %s: %d drawn, %d drawn from the relight's own bake (geometry changed), %d baked again instead %s; relight_tile calls %d (%d baked first, %d of them light only), regions relit %d" % [
+			"on" if _streamer.light_only else "off", _streamer.light_rewrites, _streamer.light_baked,
+			_streamer.light_fallbacks, _streamer.light_fallback_why, int(st.relight_calls),
+			int(st.get("relight_rebakes", 0)), int(st.get("relight_rebake_light", 0)), int(st.relight_regions)] \
+			+ "; light swaps on the main thread %.2f ms mean, worst %.2f" % [
+			_streamer.light_apply_sum_ms / maxf(1.0, _streamer.light_rewrites), _streamer.light_apply_worst_ms]
+
+
 func _run_multibreak_gate() -> void:
 	await _frames(60)
 	set_on_foot(false)
@@ -8117,6 +8223,7 @@ func _run_multibreak_gate() -> void:
 					break
 				await get_tree().process_frame
 	edit_log_on = false
+	print("[multibreak] " + _light_only_line())
 	if WiringLinks.check_scan:
 		print("[multibreak] wiring scan: %d boxes, %d differ; one call %.3f ms a box, the walk %.3f" % [WiringLinks.scans,
 				WiringLinks.scan_differ, WiringLinks.call_us / 1000.0 / maxi(WiringLinks.scans, 1),

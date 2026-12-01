@@ -591,8 +591,9 @@ func _refill_instances() -> void:
 			stride = FLOATS_PER_SKY_STUD if sky else FLOATS_PER_INSTANCE
 		elif kind == "Tufts" or kind == "Pebbles":
 			buf = _data.get(kind.to_lower(), PackedFloat32Array())
-		elif SLOPE_KINDS.has(kind):
-			buf = _data.get(SLOPE_KINDS[kind][0], PackedFloat32Array())
+		elif DETAIL_KINDS.has(kind):
+			buf = _data.get(DETAIL_KINDS[kind][0], PackedFloat32Array())
+			stride = _detail_stride()
 		elif kind == "Bricks":
 			buf = _data.get("bricks", PackedFloat32Array())
 		@warning_ignore("integer_division")
@@ -600,15 +601,15 @@ func _refill_instances() -> void:
 		mm.instance_count = count
 		if count > 0:
 			mm.set_buffer(buf)
+		MultiMeshCopies.drop(mm)   # the count's interpolation copies (TerrainRegions 2.3)
 		have[kind] = true
 	# Kinds it had none of before.
 	if _studs_shown:
 		_add_studs(_near)
 	if _scatter:
-		for kind in SLOPE_KINDS:
+		for kind in DETAIL_KINDS:
 			if not have.has(kind):
-				_add_instances(kind, PieceMeshes.slope(int(SLOPE_KINDS[kind][1])),
-						_data.get(SLOPE_KINDS[kind][0], PackedFloat32Array()), SLOPE_RANGE)
+				_add_detail(kind)
 		if not have.has("Tufts"):
 			_add_instances("Tufts", PieceMeshes.tuft(), _data.get("tufts", PackedFloat32Array()),
 					SCATTER_RANGE, tuft_material())
@@ -620,6 +621,107 @@ func _refill_instances() -> void:
 				BrickWorld.get_stud_metres(), BrickTerrain.get_brick_metres(),
 				BrickWorld.get_stud_metres())), _data.get("bricks", PackedFloat32Array()), BRICK_RANGE)
 	_data.erase("bricks")
+
+
+## LIGHT-ONLY REWRITES (Docs/HandoffEditCells.md 5c). The surfaces' node
+## names and relight_tile's keys for them.
+const LIGHT_SURFACES := [["Surface", "mesh"], ["SurfaceGlass", "glass"], ["SurfaceBehind", "behind"]]
+## Light-only rewrites this tile has taken (all tiles), for the bench.
+static var relit_in_place := 0
+
+
+## The attribute stream's layout of this tile's surfaces, as relight_tile
+## takes it: stride, then the offsets of COLOR, TEX_UV, TEX_UV2, CUSTOM0 (-1:
+## not in the format). From the surface's format (format functions, no read-
+## back). Empty: no surface.
+func light_layout() -> PackedInt32Array:
+	for pair in LIGHT_SURFACES:
+		var mi := get_node_or_null(NodePath(pair[0])) as MeshInstance3D
+		if mi != null and mi.mesh is ArrayMesh and (mi.mesh as ArrayMesh).get_surface_count() > 0:
+			var am := mi.mesh as ArrayMesh
+			return layout_of(am.surface_get_format(0), am.surface_get_array_len(0))
+	return PackedInt32Array()
+
+
+static func layout_of(fmt: int, n: int) -> PackedInt32Array:
+	var out := PackedInt32Array([RenderingServer.mesh_surface_get_format_attribute_stride(fmt, n)])
+	for pair in [[Mesh.ARRAY_COLOR, Mesh.ARRAY_FORMAT_COLOR], [Mesh.ARRAY_TEX_UV, Mesh.ARRAY_FORMAT_TEX_UV],
+			[Mesh.ARRAY_TEX_UV2, Mesh.ARRAY_FORMAT_TEX_UV2], [Mesh.ARRAY_CUSTOM0, Mesh.ARRAY_FORMAT_CUSTOM0]]:
+		out.append(RenderingServer.mesh_surface_get_format_offset(fmt, n, pair[0]) if fmt & int(pair[1]) else -1)
+	return out
+
+
+## Is relight_tile's `d` for the geometry drawn here? "" when it is, else why
+## not (the streamer refreshes the tile whole then).
+func light_fits(d: Dictionary) -> String:
+	if not _next.is_empty():
+		return "prepared"
+	if _data.is_empty() or int(_data.get("geo_hash", 0)) == 0:
+		return "no hash"
+	if int(d.get("geo_hash_was", d.get("geo_hash", 0))) != int(_data.get("geo_hash", 0)):
+		return "geometry"
+	if not d.has("attr_mesh"):
+		return "baked"
+	# Baked first (relight_tile found a region's reads changed): its
+	# colliders too must be the ones drawn.
+	if d.has("full") and (d.full as Dictionary).get("boxes", PackedFloat32Array()) \
+			!= _data.get("boxes", PackedFloat32Array()):
+		return "colliders"
+	for pair in LIGHT_SURFACES:
+		var mi := get_node_or_null(NodePath(pair[0])) as MeshInstance3D
+		var have := 0
+		if mi != null and not mi.is_queued_for_deletion() and mi.mesh is ArrayMesh \
+				and (mi.mesh as ArrayMesh).get_surface_count() > 0:
+			have = (mi.mesh as ArrayMesh).surface_get_array_len(0)
+		if have != int(d.get("verts_" + pair[1], -1)):
+			return "vertices"
+	for kind in DETAIL_KINDS:
+		var key: String = DETAIL_KINDS[kind][0]
+		if (d.get(key, PackedFloat32Array()) as PackedFloat32Array).size() \
+				!= (_data.get(key, PackedFloat32Array()) as PackedFloat32Array).size():
+			return "detail"
+	if int(d.get("stud_stride", 0)) != int(_data.get("stud_stride", 0)) \
+			or (d.get("studs", PackedFloat32Array()) as PackedFloat32Array).size() \
+			!= (_data.get("studs", PackedFloat32Array()) as PackedFloat32Array).size():
+		return "studs"
+	return ""
+
+
+## Take relight_tile's `d` as this tile's light, now: each surface's attribute
+## stream (CUSTOM0's light with it) written over in place, the studs' buffer,
+## the overlay's bricks. "" when done, else why not (nothing changed then).
+func apply_light(d: Dictionary) -> String:
+	var why := light_fits(d)
+	if not why.is_empty():
+		return why
+	for pair in LIGHT_SURFACES:
+		var bytes: PackedByteArray = d.get("attr_" + pair[1], PackedByteArray())
+		if bytes.is_empty():
+			continue
+		var mi := get_node(NodePath(pair[0])) as MeshInstance3D
+		RenderingServer.mesh_surface_update_attribute_region(mi.mesh.get_rid(), 0, 0, bytes)
+	var studs: PackedFloat32Array = d.get("studs", PackedFloat32Array())
+	_data["studs"] = studs
+	for kind in DETAIL_KINDS:
+		_data[DETAIL_KINDS[kind][0]] = d.get(DETAIL_KINDS[kind][0], PackedFloat32Array())
+	for pair in _mms:
+		var kind: String = pair[0]
+		var buf := PackedFloat32Array()
+		if kind.begins_with("StudsSky"):
+			buf = studs
+		elif DETAIL_KINDS.has(kind):
+			buf = _data[DETAIL_KINDS[kind][0]]
+		else:
+			continue
+		if not buf.is_empty():
+			(pair[1] as MultiMesh).set_buffer(buf)
+	for k in ["sky_dark", "sky_kept", "light_lo", "light_hi", "geo_hash"]:
+		if d.has(k):
+			_data[k] = d[k]
+	overlay = d.get("overlay_bricks", PackedFloat32Array())
+	overlay_version += 1
+	relit_in_place += 1
+	return ""
 
 
 ## A prepared refresh thrown away (a newer one, or the tile leaving): its
@@ -680,25 +782,113 @@ func set_scatter(on: bool) -> void:
 	if on and _instances_done:
 		_add_scatter()
 	for c in get_children():
-		if c is MultiMeshInstance3D and (c.name == "Tufts" or c.name == "Pebbles" or SLOPE_KINDS.has(c.name)):
+		if c is MultiMeshInstance3D and (c.name == "Tufts" or c.name == "Pebbles"):
 			(c as Node3D).visible = on
+		elif c is MultiMeshInstance3D and DETAIL_KINDS.has(c.name):
+			(c as Node3D).visible = on and detail_scale > 0.0
 
 
-## The edge slopes' layers (Docs/TerrainRegions.md 14): node name -> [data
-## key, depth in studs]. Placed by the ground's steps (BrickTerrain
-## set_edge_slopes), drawn and faded like the scatter, out to SLOPE_RANGE;
-## past it the step is the plain step it always was.
-const SLOPE_KINDS := {"Slopes": ["slopes", 1], "SlopesLong": ["slopes_long", 2]}
-const SLOPE_RANGE := SCATTER_RANGE
+## THE GROUND'S DETAIL LAYER (Docs/TerrainRegions.md 14): pieces the ground's
+## shape places (BrickTerrain.set_edge_slopes), each kind its own instanced
+## layer, drawn and faded like the scatter: node name -> [build_tile's data
+## key, mesh, range in metres at High]. Past its range the ground is the
+## plain ground it always was (every piece stands in front of a face, never
+## in place of one).
+const DETAIL_KINDS := {
+	"Slopes": ["slopes", "slope1", 30.0],
+	"SlopesLong": ["slopes_long", "slope2", 30.0],
+	"SlopesCurved": ["slopes_curved", "curved", 30.0],
+	"SlopeCornersIn": ["slope_corners_in", "corner_in", 30.0],
+	"SlopeCornersOut": ["slope_corners_out", "corner_out", 30.0],
+	"DetailTiles": ["detail_tiles", "tile", STUD_RANGE],
+	"Spikes": ["spikes", "spike", 30.0],
+	"SlopesTall2": ["slopes_tall2", "tall2", 30.0],
+	"SlopesTall3": ["slopes_tall3", "tall3", 30.0],
+	"SideStuds": ["side_studs", "side_stud", STUD_RANGE],
+	"ShoreTiles": ["shore_tiles", "tile", 30.0],
+}
+## World view's Ground detail (0 High, 1 Medium, 2 Low, 3 Off): each kind's
+## range times this (0: none drawn, no nodes made).
+const DETAIL_SCALES := [1.0, 0.7, 0.4, 0.0]
+static var detail_scale := 0.7
+static var _detail_sky_material: ShaderMaterial = null
+
+
+static func detail_mesh(id: String) -> Mesh:
+	match id:
+		"slope1":
+			return PieceMeshes.slope(1)
+		"slope2":
+			return PieceMeshes.slope(2)
+		"curved":
+			return PieceMeshes.slope_curved()
+		"corner_in":
+			return PieceMeshes.slope_corner(true)
+		"corner_out":
+			return PieceMeshes.slope_corner(false)
+		"tile":
+			return PieceMeshes.detail_tile()
+		"tall2":
+			return PieceMeshes.slope(2, 2)
+		"tall3":
+			return PieceMeshes.slope(1, 3)
+		"side_stud":
+			return PieceMeshes.stud()
+	return PieceMeshes.spike()
+
+
+## The detail pieces' floats each: 20 with their light (the sky light on),
+## as the studs.
+func _detail_stride() -> int:
+	return FLOATS_PER_SKY_STUD if int(_data.get("stud_stride", FLOATS_PER_INSTANCE)) \
+			== FLOATS_PER_SKY_STUD else FLOATS_PER_INSTANCE
+
+
+## The pieces' plastic: the instance material, or with their light (a slope
+## in a cave as dark as the cave) the same with `#define INSTANCE_SKY`.
+static func detail_material(sky: bool) -> ShaderMaterial:
+	if not sky:
+		return instance_material()
+	if _detail_sky_material == null:
+		var code: String = (load("res://shaders/printed.gdshader") as Shader).code
+		var at := code.find("\n") + 1
+		var sh := Shader.new()
+		sh.code = code.insert(at, "#define INSTANCE_SKY\n")
+		_detail_sky_material = ShaderMaterial.new()
+		_detail_sky_material.shader = sh
+		WeatherFx.register(_detail_sky_material)
+	return _detail_sky_material
+
+
+func _add_detail(kind: String) -> void:
+	if detail_scale <= 0.0 or has_node(NodePath(kind)):
+		return
+	var k: Array = DETAIL_KINDS[kind]
+	var stride := _detail_stride()
+	_add_instances(kind, detail_mesh(k[1]), _data.get(k[0], PackedFloat32Array()),
+			float(k[2]) * detail_scale, detail_material(stride == FLOATS_PER_SKY_STUD), 0.0,
+			RANGE_FADE, stride)
+
+
+## Ground detail changed (World view): each kind's range, made if it was
+## Off, hidden if it is now.
+func apply_detail_scale() -> void:
+	for kind in DETAIL_KINDS:
+		var mi := get_node_or_null(NodePath(kind)) as MultiMeshInstance3D
+		if mi == null:
+			if _scatter and _instances_done and not _data.is_empty():
+				_add_detail(kind)
+			continue
+		mi.visible = _scatter and detail_scale > 0.0
+		if detail_scale > 0.0:
+			mi.visibility_range_end = float(DETAIL_KINDS[kind][2]) * detail_scale
 
 
 func _add_scatter() -> void:
 	if _data.is_empty():
 		return
-	for kind in SLOPE_KINDS:
-		if not has_node(NodePath(kind)):
-			_add_instances(kind, PieceMeshes.slope(int(SLOPE_KINDS[kind][1])),
-					_data.get(SLOPE_KINDS[kind][0], PackedFloat32Array()), SLOPE_RANGE)
+	for kind in DETAIL_KINDS:
+		_add_detail(kind)
 	if has_node(^"Tufts"):
 		return
 	_add_instances("Tufts", PieceMeshes.tuft(), _data["tufts"], SCATTER_RANGE,
@@ -927,6 +1117,10 @@ func _add_instances(node_name: String, mesh: Mesh, buffer: PackedFloat32Array,
 			mi = cand
 	if mi != null:
 		mm = mi.multimesh
+		var custom := stride == FLOATS_PER_SKY_STUD
+		if mm.use_custom_data != custom:
+			mm.instance_count = 0
+			mm.use_custom_data = custom
 		_mms.append([node_name, mm, mi])
 		if profile_instances:
 			instance_ms[node_name + " reused"] = float(instance_ms.get(node_name + " reused", 0.0)) + 1.0
@@ -1012,14 +1206,20 @@ static var _mmi_pool := {}
 
 func _take_multimesh(kind: String, mesh: Mesh) -> MultiMesh:
 	var mm: MultiMesh = null
+	# Studs and detail pieces carrying their light have four floats of it.
+	var custom := kind.begins_with("StudsSky") \
+			or (DETAIL_KINDS.has(kind) and _detail_stride() == FLOATS_PER_SKY_STUD)
 	var free: Array = _mm_pool.get(kind, [])
 	if not free.is_empty():
 		mm = free.pop_back()
+		if mm.use_custom_data != custom:
+			mm.instance_count = 0
+			mm.use_custom_data = custom
 	else:
 		mm = MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_colors = true
-		mm.use_custom_data = kind.begins_with("StudsSky")
+		mm.use_custom_data = custom
 		mm.mesh = mesh
 	_mms.append([kind, mm])
 	return mm

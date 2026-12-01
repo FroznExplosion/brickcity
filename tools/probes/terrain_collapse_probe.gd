@@ -23,7 +23,8 @@ extends SceneTree
 ##   * shelf and tall bricks (fit on): generated ground held on one side lets
 ##     go of the shelf only, never the walls beside it that rest on ground,
 ##     and no tall pattern brick splits between its courses (TerrainRegions.md
-##     12.4: why TALL_BODIES stays off).
+##     12.4: with TALL_BODIES on, the walls stand only because the solver's
+##     walk counts height, not hops).
 ##   * cost: the flat shot's and the arm's survey times, the worker's budget.
 
 const MASS := 0.1   # BrickPalette.MASS_PER_CELL
@@ -435,7 +436,8 @@ func _check_sand() -> void:
 ## is one solver body, so a break never runs between its courses. A shelf of
 ## generated ground, held on one side only, surveyed at falling stud
 ## strengths: only the shelf falls (the pit's walls rest on ground: with
-## TALL_BODIES on they did not: the solver's walk counts hops, not height),
+## TALL_BODIES on they stood only once the solver's walk counted height,
+## not hops; 210 courses fell before),
 ## and every pattern brick taller than a course that falls uncut
 ## (its whole footprint in one entry, every cell of it still solid ground
 ## under the top course) falls with all its courses.

@@ -315,6 +315,38 @@ The city's and planets' big MultiMeshes (BrickBoxes, BrickNear, impostors)
 would save the same 128 B an instance; their areas' call (they are drawn
 interpolation OFF too).
 
+**The static left with no world, taken apart (2026-11-30).** Measured three
+ways: `tools/probes/shader_mem_probe.gd` (windowed: every game shader drawn
+on a box in a shadowed 3D view, one at a time), the teardown run headless
+(no renderer: what is left is not the renderer's), and a last teardown step
+that empties every loaded class's `static var` containers one by one.
+- Shaders: all 38 together +41 MB static (water.gdshader alone 3.9; drawn
+  last in the full run it read 38, an order effect) but **+620 MB private**:
+  their pipelines live in the driver.
+- Headless the world-less static is 279 MB against a windowed 414: the
+  window and renderer ~100 (an empty window is ~205 static against a
+  headless boot's 101), the shaders ~40.
+- **The trees' impostor bakes kept their pictures twice**:
+  `ImpostorLod._bakes` keeps every tree mesh's bake for the run, and a bake
+  (fresh or from the disk cache) held the CPU `albedo_image` and
+  `normal_image` beside the textures made from them, read only by the disk
+  save. Now dropped once the textures exist and the disk copy is written
+  (`_drop_images`). --gate=mem: static 510 -> 465 MB at spawn, 546 -> 496
+  underground, 414 -> 368 with no world. impostor_probe 30 ok.
+- What the class statics hold after that: ~14 MB (GunPlaceholderParts 3,
+  ImpostorLod's fading shaders 1.6, TerrainCoarse layouts 1.4, ...). No
+  orphan nodes.
+- **New since 2026-11-29 (main, edit-cells 5a/5b and edge slopes), not
+  changed here:** the bake by region's kept regions, `BrickTerrain`'s region
+  cache (25 tiles, 325 regions, PackedArrays, so in the static count):
+  31 MB at spawn, 43 MB underground -- the "world node" line (it goes with
+  `set_mesh_region(0)` at the world's exit). The tiles' kept bake grew 20 ->
+  36 MB and their meshes' video 58 -> 102 MB. --gate=mem prints the cache
+  ("C++ region cache") and the panel shows it.
+- Left unexplained: ~75 MB of the 368 (window 205, scripts and scene 32,
+  shaders 41, statics 14). Next places to look: Jolt's own tables after a
+  world's bodies, the RD's grown render lists.
+
 **Video (step C).** Of the ~374 MB of video textures, the PBR arrays are 180
 (stone 61, wood 67, metal 34, print bead 8, leaf 3: the .ctexarray sizes),
 the icons 55, the directional shadow atlas 16 (Low is 2048; the positional
@@ -332,6 +364,52 @@ print look. Suggested, not done (other areas):
   (~4x), or spin frames rendered only for the hovered item.
 Freeing video after load gives back no private bytes (the swap: video -180,
 private +0): the driver keeps its heaps. Only never loading them saves RAM.
+
+### 2.4 The icon sheet and the PBR arrays (2026-11-30)
+
+**Done: the item icon sheet in DXT5.** 136 items x 32 spin frames x 56 px
+= 1792 x 7616 RGBA, 54.6 MB of video (and of RAM: the Z1 shares it).
+`tools/probes/icon_mem_probe.gd` (windowed) builds it as the game does and
+compares the compressed forms with it (user://dev/icons_compare.png):
+
+| form | MB | compress | mean / worst error (of 255, opaque pixels) |
+|---|---|---|---|
+| RGBA (was) | 54.6 | | |
+| DXT5 (S3TC) | 13.6 | 1.3 s | 2.6 / 122 |
+| BPTC | 13.6 | 7.4 s | 1.4 / 138 |
+
+At 3x zoom the three rows look the same. `ItemIcons.build` now compresses
+the read-back to DXT5 on a high-priority worker before the texture is made
+(a texture made big and freed after gives no RAM back), polling
+`is_task_completed`; slots draw their swatches until then, as before the
+render. Icons ready at load: 6.0 s (5.1-5.6 before; 9.2 at normal priority,
+the terrain's bake workers ahead of it). --gate=inventory PASS (its wait for
+the icons 120 -> 600 frames); its saved sheet is decompressed first.
+-41 MB of video.
+
+**Measured, not done: the PBR arrays at half size.** The 9 arrays are
+2048 px a slice (leaf 1024), 165 MB of .ctexarray, ~180 MB of video, loaded
+at boot as shader globals. The box-mapped sets repeat every 1-2 m and wood
+every 2 x 1 m: 1,000-2,000 texels a metre. At 1280 x 720 and 90 deg the
+2048 level is only sampled within ~0.2-0.5 m of a surface (anisotropic
+filtering stretches that along grazing views); further off the GPU reads the
+1024 level and below anyway. `--gate=pbrwood -- --pbr-half` swaps every
+array for a half-size BPTC copy made at start (tools/passes/pbr_half.gd,
+test only, ~30 s): **video textures 299.5 -> 169.4 MB (-130 MB)**, and the
+gate's pictures (`-- --pbr-close` adds two more) the same to the eye: wood
+and leaf wall at 3 m mean difference 1.1 of 255 (run-to-run noise is of
+that size: the sea and clouds move), the held gun at ~0.5 m 0.38. Not seen:
+a face pressed to a wall (the gate's close shots could not stand that near).
+Doing it means half-size sources (or a size limit at import) for the
+arrays: the materials' (build mode's) call. A middle way: wood stays 2048
+(the ground and trees everywhere), stone, metal and print bead halved: ~-78 MB.
+
+Seen on the way, not this area's (main, the ground's detail layer
+7a3c6e6d): "Cannot set a buffer on a Multimesh that is a different size"
+135 times a run from `TerrainTile._add_detail`: a pooled MultiMesh made
+without custom data (`_take_multimesh` sets it only for "StudsSky*" kinds)
+filled with the sky-lit stride (20 floats); those detail pieces are not
+drawn.
 
 ## 3. Stage B -- bricks fitted per region, regions offset every course
 
@@ -947,27 +1025,42 @@ still tips? Left open; building cells reach the collapse as placed blocks.
   Groups holding a building material still fall (open question, 12.3).
   `terrain_collapse_probe --fitted`: a ~640-cell stone arm floats, the
   180-cell long arm falls.
-- **A tall brick as one body: built, OFF** (`TALL_BODIES` in
-  terrain_collapse.cpp). On, the survey makes a fitted tall brick one solver
+- **A tall brick as one body: ON (2026-11-29)** (`TALL_BODIES` in
+  terrain_collapse.cpp). The survey makes a fitted tall brick one solver
   body (archetype `h` courses tall; its groups still listed a course an
-  entry, so ground_collapse.gd is unchanged), but `terrain_collapse_probe`'s
-  "weak studs" (stud strength 0.001) then lets two ground bricks beside the
-  pillar go with the arm -- every body was placed, so the solver's stress
-  walk treats the tall body differently; not yet understood. Off, a tall
-  brick is a body a course, as before.
-- **Why (found 2026-11-29).** With the patterns the arm passes on, but a
-  shelf of generated ground held on one side (`terrain_collapse_probe`'s
-  shelf, stud strength 3 down to 0.01) shows it: on, 210 courses of the
-  pit's WALLS fall with the shelf, though they rest on ground; off, only the
-  shelf. `BrickWorld::solve_stress` takes a block's supporters to be its
-  neighbours nearer the ground in the grounding walk, counted in hops, and a
-  supporter above means tension. A tall body is one hop for 2-3 courses, so
-  ground beside it is reached through it, hangs from it and fails at weak
-  studs. The fix is a walk by height (plates), not hops: a solver change
-  (the destruction area's; city results could change wherever plates and
-  bricks mix). Until then off -- and off is enough: a tall brick's courses
-  overlap fully, the strongest joint there is, and in the shelf none split
-  (the probe's "tall bricks" check guards it, with the fit on).
+  entry, so ground_collapse.gd is unchanged). It was built off because of
+  what follows.
+- **Why it was off (found 2026-11-29).** With the patterns the arm passed
+  on, but a shelf of generated ground held on one side
+  (`terrain_collapse_probe`'s shelf, stud strength 3 down to 0.01) showed it:
+  on, 210 courses of the pit's WALLS fell with the shelf, though they rest
+  on ground; off, only the shelf. `BrickWorld::solve_stress` takes a block's
+  supporters to be its neighbours nearer the ground in the grounding walk,
+  and a supporter above means tension. The walk counted hops: a tall body is
+  one hop for 2-3 courses, so ground beside it was reached through it, hung
+  from it and failed at weak studs.
+- **The fix: the walk counts height (2026-11-29, `BrickWorld::solve_grounded`).**
+  Each joint costs the step between the two blocks' cells (courses here,
+  plates in a city), at least 1; a bucket queue settles blocks in that
+  order, the same every time. A block on a straight chain down to the
+  foundation now never hangs. Where every block is one course (TALL_BODIES
+  off) it is the old walk exactly. With TALL_BODIES on,
+  `terrain_collapse_probe` passes with and without `--fitted` (shelf: 0
+  courses outside it; tall bricks: none split).
+- **What it changed in the city.** Plates and bricks mix there, so hops and
+  height differ, and the city's results move where load has more than one
+  way down. Intact, the big tower (80x60x204) sent each storey's weight
+  through ~20 of its 207 top bricks by hops (187 carried nothing, one 10.7
+  t); by height it spreads (67 near nothing, at most 1.7 t), much nearer
+  "walls stand on walls" -- the storey runs' top shares follow
+  (storey_unit_probe: 1.18 -> 94 kg a brick). stud_strength_probe's tower
+  hanging over two thirds of its ground storey loses 63 joints and 248
+  bricks at 1x (4 and 29 by hops); at the game's setting still 0 and 20.
+  Damaged towers end with the same loose groups (solve_probe, hang_probe);
+  a few extra tension failures are put back by Block::held. Every probe that
+  calls the structure solve gives the same checks as before. Cost: the walk
+  0.45 -> 0.61 ms on the big tower's 27,746 blocks (best of 300), about 8 %
+  of a whole solve_structure.
 
 ### 12.5 Shares, the store, the top course deferred (2026-11-26)
 
@@ -1196,7 +1289,7 @@ Measured 2026-11-29:
   bricks at the spawn: 1544 against 407, its fill 0.69 ms (worst 1.14)
   against 0.34-0.36.
 
-## 14. Edge slopes and juts (2026-11-29)
+## 14. Edge slopes, the detail layer, juts (2026-11-29)
 
 **The user's rule.** Slopes and juts are PART OF THE TERRAIN (placed by
 its shape, not scattered at random); slopes are drawn on a SEPARATE LAYER
@@ -1226,24 +1319,110 @@ that turns off at a distance and fades in, like the rocks and grass.
   its cells (0.086 m at the least against 0.074), so they are hidden while it
   is drawn and there when it has faded. Rocks and tufts keep off its cells.
 - **Visual only**: no collision, not in the brick store, not in the collapse.
-  An edit rebuilds the tile, which places them again (a dug step loses its
-  slopes, a new one-course step can gain them).
+  An edit rebuilds the tile, which places them again -- on the ground AS
+  GENERATED only (below).
 - **Switch**: `BrickTerrain.set_edge_slopes` (off by default; the mine world
   sets it, `-- --no-edge-slopes` for an A/B); part of the region cache's key.
-- **Checks**: `edge_slopes_probe` (fit on and off): none when off; 626 in the
-  probe's 8 tiles (399 steep, 227 gentle); every one at a one-course step and
-  flush; the surface mesh and colliders the same on and off; no rock or tuft
-  under one; studs hidden. Picture: `--gate=look` (mine_look_*.png).
-- **Open**: slopes under overhangs and cave roofs (inverted), on two- and
-  three-course steps (steeper pieces), corner pieces where two steps meet;
-  collision as a ramp if walking feels wrong. The edit-cells chat's in-place
-  refresh (5b, `_refill_instances`) must refill `Slopes` and `SlopesLong`
-  like `Tufts` and `Pebbles`.
 
-### 14.2 Juts (not started)
+### 14.2 The detail layer (2026-11-30)
+
+The user, 2026-11-30: slopes will cost, so they are their own layer whose
+reach can be lowered; also on cave roofs and floors; tiles and curved
+pieces belong there too. Breaking them one at a time (each slope an
+identity, a removed list saved with the edits, hits and the pickaxe) and
+ramp collision for the gentle ones near players are DEFERRED by the user.
+
+**The kinds** (`DetailKind` in brick_terrain.cpp; TerrainTile.DETAIL_KINDS,
+the same data keys; each its own MultiMesh layer):
+
+| kind | data key / layer | where |
+|---|---|---|
+| steep slope | `slopes` / Slopes | in front of a one-course step, 1 stud deep; and caves (below) |
+| gentle slope | `slopes_long` / SlopesLong | 2 studs deep |
+| curved slope | `slopes_curved` / SlopesCurved | 2 deep, the top rounding over |
+| inside corner | `slope_corners_in` / SlopeCornersIn | a cell with steps on two sides (either side's run chosen) |
+| outside corner | `slope_corners_out` / SlopeCornersOut | a cell diagonal from a corner of the upper ground; placed FIRST, if either side's run is chosen, with a steep slope forced on both sides so the turn is whole |
+| smooth tile | `detail_tiles` / DetailTiles | flat studded tops, one patch in 28 cells, 1x1 to 2x2, 1 plate |
+| spike | `spikes` / Spikes | caves: stalactites (1 in 40 roof cells 2+ courses over the floor), stalagmites (1 in 70 floor cells) |
+| tall slope | `slopes_tall2` / SlopesTall2 | in front of a TWO-course step, 2 studs deep |
+| steep tall slope | `slopes_tall3` / SlopesTall3 | in front of a THREE-course step, 1 stud deep (LEGO's 75 degrees) |
+| side stud | `side_studs` / SideStuds | a cliff face (3+ courses over its neighbour): a stud out of 1 in 45 face cells under the top course (18 m, as the studs) |
+| shore tile | `shore_tiles` / ShoreTiles | land whose top is the sea's top course beside a column the sea covers: a darker (wet) smooth tile |
+
+A step's run of 4 studs takes one choice (`step_choice`): 40 % none, else
+27 % steep, 18 % gentle, 15 % curved of all runs.
+
+- **As generated only.** A piece goes only where the cells it reads are as
+  the generator made them (the surface: top as generated, no placed brick;
+  caves: no edit in the courses), so digging and building never grow
+  pieces (`edge_slopes_probe`: a pit dug one course deep gets none).
+- **Caves** (`place_voxel_details`, deep sections and the caves under a
+  surface tile's top): a FLOOR course with a neighbour one course higher
+  takes an upright steep slope; a ROOF course with a neighbour one course
+  lower takes the same slope upside down (its basis Y down and X = Y x Z,
+  a turn, not a mirror: the same mesh, faces out); spikes as above.
+- **Light.** With the sky light on (the mine world) every piece carries the
+  stud's four floats of light, filled after the tile or section is lit
+  (`light_details`): from the lit mesh vertex nearest the middle of what the
+  piece fills, facing it. So a slope in a cave is as dark as the cave (the
+  probe: 6937 of 6945 cave pieces under half light; surface ones 1.00).
+  Drawn with `TerrainTile.detail_material(true)` (printed + INSTANCE_SKY);
+  the MultiMesh takes custom data for them (`_take_multimesh`).
+- **Ground detail** (World view menu, `WorldView.ground_detail`: High,
+  Medium (default), Low, Off): each kind's reach times 1.0 / 0.7 / 0.4 / 0
+  (slopes, corners and spikes 30 m at High, tiles 18 m like the studs);
+  applied to every tile and cave section on Apply
+  (`TerrainTile.apply_detail_scale`). Off makes no nodes. WHERE pieces are
+  is the world's (the same on every machine); the setting only says how far
+  they are drawn -- so breaking and collision, when they come, do not
+  depend on it.
+- **Studs stay** under every piece (each is higher than a stud over its
+  cells; a tile is a plate). Rocks and tufts keep off its cells.
+- **Checks**: `edge_slopes_probe` (fit on and off) PASS -- 8 tiles: 291
+  steep, 93 gentle, 93 curved, 153 inside and 2 outside corners, 95 tiles on
+  the tops, 2098 cave pieces under them; deep sections under 8 tiles: 3295
+  floor slopes, 3147 roof slopes, 503 spikes. Every surface piece where its
+  rule puts it; surface mesh and colliders unchanged; dark in caves.
+  Pictures: `--gate=look`, `--gate=cave` (mine_cave_landing.png).
+- **More (2026-11-30, the user: "do the still open")**: outside corners
+  first (above; 160 in the probe's 11 tiles, from 5), tall slopes for two-
+  and three-course steps, side studs on cliff faces, wet tiles at the sea's
+  shore (the sea's top course, `BrickFluid.get_sea_course`, is in the
+  region cache's key; lakes have none yet). A 2-deep slope whose step ends
+  at a corner of the upper ground is made steep.
+- **Checks**: `edge_slopes_probe` adds the 3 steepest tiles of a coarse
+  search (cliffs and three-course steps; the first 8 have none) and a sea
+  through the lowest quarter of the ground: every kind occurs, every
+  surface piece where its rule puts it (fit on and off). `--gate=gpu` has a
+  row "detail layer hidden".
+- **GPU cost** (`--gate=gpu`, editor closed, nothing else running, 2026-11-30,
+  Ground detail Medium): on foot 0.57 ms of 5.5 (30 draw calls; studs,
+  tufts and pebbles together 0.32); 25 m up, within the noise.
+- **Open**: breaking and collision (deferred by the user); shores of lakes;
+  cave pieces on two- and three-course cave steps; juts (14.3).
+
+### 14.3 Juts (not started; looked at 2026-11-30)
 
 A wall brick running 1-2 studs out into cave air (section 11) changes what
-is SOLID, so every reader of the ground must see it: collision, find_brick,
-the light, water, the collapse survey. Those readers are being moved onto
-the live cells by the edit-cells work (Docs/HandoffEditCells.md step 5,
-in progress). Juts wait for that, then go in as part of the fit's cells.
+is SOLID, so every reader of the ground must see it. Edit-cells steps 1-6
+moved the mesh, collision, light and find_brick onto the live cells, but
+the generator is still read directly in 12 places (`biome_cell`: the
+tile and section samplers, `generated_cells`, `Field::solid_at` past the
+kept tiles, `surface_plate`, the collapse survey's Sampler in
+terrain_collapse.cpp, the water's seabed and spring tops in brick_fluid.cpp,
+the biome tops in terrain_biomes.cpp). A jut missing from one of them is a
+brick the collapse never lets fall, or water passes through.
+
+Two ways in, for the user to choose:
+1. **In the generator** (`biome_cell`): a cave-air cell is solid when its
+   pattern brick (PatternView::brick, by hash, needs no cells) is chosen
+   for a jut (a hash), strong, and all but 1-2 of its cells in that course
+   are solid -- then every reader agrees at once. Cost: up to 8 more
+   generator cells for each cave-air cell the hash picks (a column cache
+   would keep it near 1); the band lookup must not call back into the
+   generator. Measure the stream bench first.
+2. **In the kept cells only** (a pass over each tile's generated cells,
+   where the neighbours are at hand): cheap, but the collapse survey and
+   the water must first read the kept cells, not the generator (the
+   collapse chat's and the water chat's code), and the deep tier is not on
+   the live cells yet (edit-cells step 7).

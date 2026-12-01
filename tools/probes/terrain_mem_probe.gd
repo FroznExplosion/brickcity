@@ -206,6 +206,13 @@ func _teardown() -> void:
 	print("[mem] %-14s %+8.1f %+8.1f %+8.0f %+8d" % ["the world node", now1[0] - last[0], now1[1] - last[1], now1[2] - last[2], now1[3] - last[3]])
 	last = now1
 	print("[mem] left: static %.1f MB, video %.1f MB, private %.0f MB, objects %d, root children %d" % [last[0], last[1], last[2], last[3], root.get_child_count()])
+	await _class_statics(tree)
+	# Nodes out of the tree that nobody freed (pools, kept-for-later nodes):
+	# their count, and what kind, by class.
+	print("[mem] orphan nodes now: %d (objects %d)" % [int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)),
+			int(Performance.get_monitor(Performance.OBJECT_COUNT))])
+	if "--mem-orphans" in OS.get_cmdline_user_args():
+		Node.print_orphan_nodes()
 	# The PBR arrays: replaced in the renderer's globals by a 1x1 array each;
 	# nothing else holds them, so they are freed.
 	var tiny := Texture2DArray.new()
@@ -280,6 +287,54 @@ func _streamer_parts(streamer: Node, last: Array) -> Array:
 			print("[mem]     (%d pooled MultiMeshes and nodes)" % pooled)
 		last = now
 	return last
+
+
+## The class scripts' `static var`s that outlive the world (caches, pools,
+## tables, kept meshes): every Dictionary, Array and packed array of every
+## loaded class emptied, one class at a time, and what static memory each
+## class's emptying gave back (what its statics held, objects they alone kept
+## included). The world is gone by now, so nothing reads them again.
+func _class_statics(tree: SceneTree) -> void:
+	var rows := []
+	var t0 := _now()
+	for c in ProjectSettings.get_global_class_list():
+		if not ResourceLoader.has_cached(c.path):
+			continue
+		var scr: Script = load(c.path)
+		if scr == null:
+			continue
+		var n := 0
+		# A script's own property list holds its static vars (usage
+		# SCRIPT_VARIABLE); get_script_property_list is the members'.
+		for prop in scr.get_property_list():
+			var pn: String = prop.name
+			if pn.is_empty() or not (int(prop.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE):
+				continue
+			var v = scr.get(pn)
+			var t := typeof(v)
+			var before := float(_now()[0])
+			if t == TYPE_DICTIONARY:
+				scr.set(pn, {})
+			elif t == TYPE_ARRAY:
+				(v as Array).clear()
+			elif t >= TYPE_PACKED_BYTE_ARRAY:
+				scr.set(pn, type_convert(null, t))
+			elif t == TYPE_OBJECT and v is Resource:
+				scr.set(pn, null)
+			else:
+				continue
+			v = null
+			n += 1
+			var freed := before - float(_now()[0])
+			if freed >= 0.3:
+				rows.append([freed, "%s.%s" % [c["class"], pn], n])
+	rows.sort_custom(func(x, y): return x[0] > y[0])
+	var t1 := _now()
+	print("[mem] class statics emptied: static %+.1f MB, private %+.0f MB in all; the statics that held the most:" % [
+			t1[0] - t0[0], t1[2] - t0[2]])
+	for r in rows.slice(0, 20):
+		print("[mem]   %7.2f MB  %s" % [r[0], r[1]])
+
 
 
 ## An imported texture's file size (its .ctexarray under .godot/imported).
@@ -492,6 +547,10 @@ func _report(when: String) -> void:
 	var lv: Dictionary = BrickTerrain.get_tile_pack_stats(false)
 	print("[mem] C++ live cells: %d tiles %.2f MB, %d sections %.2f MB" % [int(lv.get("live_kept", 0)),
 			float(lv.get("live_bytes", 0)) / 1e6, int(lv.get("live_sec_kept", 0)), float(lv.get("live_sec_bytes", 0)) / 1e6])
+	# The bake by region's kept regions (Docs/HandoffEditCells.md 5a): Godot
+	# PackedArrays, so in the static count; let go at the world's exit.
+	print("[mem] C++ region cache: %d tiles, %d regions, %.2f MB (static)" % [int(lv.get("region_tiles", 0)),
+			int(lv.get("region_kept_regions", 0)), float(lv.get("region_bytes", 0)) / 1e6])
 	var f: Dictionary = BrickFluid.memory_stats()
 	print("[mem] C++ water: %d sections, %.2f MB (%d ever written, %d wet; %d evicted so far; %d parked, %.3f MB)" % [f.sections,
 			f.bytes / 1e6, f.written, f.wet, int(BrickFluid.stats().get("evicted", 0)), int(f.get("parked", 0)),
