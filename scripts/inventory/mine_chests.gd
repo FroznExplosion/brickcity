@@ -39,6 +39,10 @@ const SETTLE_EVERY := 0.25
 ## be while the ground under them is cleared and they slide.
 var riding := {}
 var _settle_in := 0.0
+## LOCKED CHESTS (Docs/MinePuzzles.md 3): `lock_fn(key)` -> still locked?
+## (the mine world: nothing powered beside it). Without one a locked chest
+## stays locked. Once open it is open for good (the record's "unlocked").
+var lock_fn := Callable()
 var _stud := 0.35
 var _plate := 0.14
 
@@ -211,6 +215,21 @@ func remove(key: String) -> void:
 	_changed()
 
 
+## Will this chest not open (and not break)? A locked chest with nothing
+## powered beside it. The first time it is found open it stays open.
+func locked(key: String) -> bool:
+	if not chests.has(key):
+		return false
+	var c: Dictionary = chests[key]
+	if not bool(ItemCatalog.get_def(c.get("item", &"chest")).get("locked", false)) or bool(c.get("unlocked", false)):
+		return false
+	if lock_fn.is_valid() and not bool(lock_fn.call(key)):
+		c["unlocked"] = true
+		_changed()
+		return false
+	return true
+
+
 func item_of(key: String) -> StringName:
 	return chests[key].get("item", &"chest") if chests.has(key) else &""
 
@@ -266,6 +285,9 @@ func shot(p: Vector3) -> bool:
 ## The chest goes; what it held falls out (and the chest itself, `drop_self`).
 func break_chest(key: String, drop_self: bool) -> void:
 	if not chests.has(key):
+		return
+	if locked(key):
+		PuzzleSites.refuse()   # a locked chest holds until it is opened
 		return
 	var c: Dictionary = chests[key]
 	chests.erase(key)
@@ -386,6 +408,8 @@ func to_save() -> Dictionary:
 				"slots": Inventory._save_array(chests[key].slots)}
 		if chests[key].has("furnace"):
 			out[key]["furnace"] = (chests[key].furnace as Dictionary).duplicate()
+		if bool(chests[key].get("unlocked", false)):
+			out[key]["unlocked"] = true
 	return out
 
 
@@ -409,6 +433,8 @@ func restore(saved) -> void:
 		var slots := Inventory._empty(slot_count(item))
 		Inventory._load_array(slots, raw)
 		place(Vector3i(int(parts[0]), int(parts[1]), int(parts[2])), slots, true, item)
+		if e is Dictionary and bool(e.get("unlocked", false)) and chests.has(str(key)):
+			chests[str(key)]["unlocked"] = true
 		# A furnace's fire as it was: settling catches it up to the world time.
 		if is_smelter(item) and e is Dictionary and e.get("furnace") is Dictionary and chests.has(str(key)):
 			var f: Dictionary = chests[str(key)].furnace

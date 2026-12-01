@@ -344,6 +344,18 @@ func _ready() -> void:
 	add_child(buildings_far)
 	buildings_far.setup(self)
 	wiring.set_hud(_hud_layer)
+	# Puzzles (Docs/MinePuzzles.md 2.6): a locked chest opens while something
+	# powered touches it; the seal says why a shot or a pickaxe did nothing.
+	chests.lock_fn = func(key: String) -> bool:
+		var b: Vector3i = chests.chests[key].block
+		var lo := chests.lo_cell(b)
+		return not PuzzleSites.powered_beside(wiring, lo,
+				lo + Vector3i(MineChests.STUDS - 1, MineChests.PLATES - 1, MineChests.STUDS - 1))
+	var said := [0]
+	PuzzleSites.on_refuse = func() -> void:
+		if Time.get_ticks_msec() - said[0] > 1500:
+			said[0] = Time.get_ticks_msec()
+			PuzzleSites.say(wiring, "[sealed -- solve the puzzle first]")
 	farming = MineFarming.new()
 	farming.name = "Farming"
 	add_child(farming)
@@ -1264,6 +1276,8 @@ func _land_break_job(job: Array) -> void:
 	var found: Dictionary = job[1][0]
 	var hole: int = job[4]
 	var runs: PackedInt32Array = found.get("runs", PackedInt32Array())
+	# A sealed puzzle's bricks stay (Docs/MinePuzzles.md 2.6).
+	runs = PuzzleSites.filter_runs(runs)
 	if runs.is_empty():
 		if hole >= 0:
 			bricks.drop_hole(hole)
@@ -1322,6 +1336,10 @@ func _break_from_box(hole: int, box: AABB) -> void:
 	for z in range(z0, z1):
 		for x in range(x0, x1):
 			runs.append_array([x, z, p0, p1])
+	if PuzzleSites.runs_sealed(runs):
+		PuzzleSites.refuse()   # a sealed puzzle's brick stays (MinePuzzles.md 2.6)
+		bricks.drop_hole(hole)
+		return
 	var res: Dictionary = BrickTerrain.clear_runs(runs)
 	if int(res.get("removed", 0)) == 0:
 		bricks.drop_hole(hole)
@@ -2516,6 +2534,9 @@ func sequencer_closed(p: SequencerPanel) -> void:
 ## RMB on a chest: its slots borrowed by the inventory, the screen open on it.
 func open_chest(key: String) -> void:
 	if chests == null or not chests.chests.has(key):
+		return
+	if chests.locked(key):
+		PuzzleSites.say(wiring, "[rattle -- the chest is locked]")
 		return
 	if _inv_screen != null:
 		_inv_screen.close_screen()

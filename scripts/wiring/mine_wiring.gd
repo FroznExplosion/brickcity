@@ -139,6 +139,11 @@ const DEVICES := {
 	# every side (omni); a transmitter drives nothing.
 	&"wire_transmitter": {"kind": "transmitter", "plates": 3},
 	&"wire_receiver": {"kind": "receiver", "plates": 3, "omni": true},
+	# Puzzles (Docs/MinePuzzles.md 9): scripts/puzzles/puzzle_sites.gd.
+	&"solve_brick": {"kind": "solve", "plates": 3, "w": 2, "d": 2, "facing": true, "omni": true},
+	&"dial": {"kind": "dial", "plates": 3, "facing": true, "omni": true},
+	&"clue_tile": {"kind": "clue", "plates": 6, "w": 2, "facing": true},
+	&"puzzle_plate": {"kind": "pplate", "plates": 1, "w": 2, "d": 2, "omni": true},
 }
 ## The fifth facing: up (a piston laid looking steeply down).
 const FACE_UP := 4
@@ -229,6 +234,15 @@ var _wire_mi: MultiMeshInstance3D = null
 var _xray_tiles: MultiMeshInstance3D = null
 var _xray_cable: MultiMeshInstance3D = null
 var _readout: Label = null
+## Puzzle sites (PuzzleSites): id -> record; the devices their seal keeps;
+## every solved site's channel (its level) for the wireless links.
+var sites := {}
+var sealed_devices := {}
+var puzzle_chan := {}
+## Puzzle subtitles (Docs/MinePuzzles.md 2.7): a line at the bottom.
+var _say: Label = null
+var _say_left := 0.0
+const SAY_TIME := 3.5
 
 ## SKY LIGHT in caves (Docs/MineWiring.md 22). `light_fn(point)` gives the sky
 ## and lava block levels (0..15) at a point (terrain frame): the mine world's
@@ -380,9 +394,38 @@ func set_hud(layer: CanvasLayer) -> void:
 	_readout.offset_top = 18
 	_readout.visible = false
 	layer.add_child(_readout)
+	_say = Label.new()
+	_say.name = "PuzzleSubtitle"
+	_say.add_theme_font_size_override("font_size", 20)
+	_say.add_theme_color_override("font_outline_color", Color.BLACK)
+	_say.add_theme_constant_override("outline_size", 6)
+	_say.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_say.anchor_left = 0.5
+	_say.anchor_right = 0.5
+	_say.anchor_top = 1.0
+	_say.anchor_bottom = 1.0
+	_say.offset_left = -400
+	_say.offset_right = 400
+	_say.offset_top = -150
+	_say.offset_bottom = -120
+	_say.visible = false
+	layer.add_child(_say)
+
+
+## A puzzle's subtitle (PuzzleSites.say), shown for a few seconds.
+func say(text: String) -> void:
+	if _say == null:
+		return
+	_say.text = text
+	_say.visible = true
+	_say_left = SAY_TIME
 
 
 func _process(delta: float) -> void:
+	if _say_left > 0.0:
+		_say_left -= delta
+		if _say_left <= 0.0 and _say != null:
+			_say.visible = false
 	if not _moves.is_empty():
 		_step_moves(delta)
 	if not _light_again.is_empty():
@@ -440,7 +483,8 @@ func _live() -> bool:
 	for c in devices:
 		var d: Dictionary = devices[c]
 		var k: String = DEVICES[d.item].kind
-		if k == "pressure" or k == "gate" or int(d.timer) > 0 or (k != "switch" and int(d.out) > 0):
+		if k == "pressure" or k == "gate" or k == "pplate" or int(d.timer) > 0 \
+				or (k != "switch" and k != "solve" and k != "dial" and int(d.out) > 0):
 			return true
 		if k == "trip" and pairs.has(c):
 			return true
@@ -683,6 +727,9 @@ func place_device(c0: Vector3i, item: StringName, on := false, force := false, f
 	for k in cells_of(c, item, f):
 		_occupied[k] = c
 	WiringTraps.on_place(self, c, devices[c], force)
+	PuzzleSites.on_place(self, c, devices[c], force)
+	if not sites.is_empty() and not force:
+		PuzzleSites.reseal(self)   # a receiver put on a site's channel is sealed with it
 	_show_device(c)
 	_poke_cells(c)
 	_logic_dirty = true
@@ -699,6 +746,16 @@ func use_device(c: Vector3i, how := "use") -> bool:
 		return false
 	var d: Dictionary = devices[c]
 	var def: Dictionary = DEVICES[d.item]
+	if PuzzleSites.is_part(d.item):
+		if not PuzzleSites.use(self, c, d, how):
+			return false
+		_logic_dirty = true
+		_changed()
+		return true
+	if d.has("bound") and str(def.kind) in ["door", "trapdoor", "receiver"]:
+		# Opened by its puzzle only (Docs/MinePuzzles.md 2.8).
+		PuzzleSites.say(self, "[it will not move -- its puzzle holds it]")
+		return false
 	if how == "turn":
 		if not bool(def.get("facing", false)) or footprint(c, d.item, 0).size() > 1:
 			return false   # a door or trapdoor is taken up and laid again
@@ -723,6 +780,8 @@ func use_device(c: Vector3i, how := "use") -> bool:
 		match str(def.kind):
 			"transmitter", "receiver":
 				WiringLinks.use(self, c, d, how)
+				if not sites.is_empty():
+					PuzzleSites.reseal(self)
 			"switch":
 				d.on = not bool(d.on)
 			"button":
@@ -775,6 +834,9 @@ func remove_cable(c: Vector3i, drop := true) -> bool:
 func remove_device(c: Vector3i, drop := true) -> bool:
 	if not devices.has(c):
 		return false
+	if PuzzleSites.device_sealed(self, c):
+		PuzzleSites.refuse()   # sealed until its puzzle is solved
+		return false
 	var d: Dictionary = devices[c]
 	var box := device_box(c)
 	_poke_cells(c)
@@ -790,6 +852,8 @@ func remove_device(c: Vector3i, drop := true) -> bool:
 		(d.node as Node).queue_free()
 	if drop:
 		_drop(d.item, box.get_center())
+	if not sites.is_empty():
+		PuzzleSites.reseal(self)
 	_logic_dirty = true
 	_pairs_dirty = true
 	_changed()
@@ -861,7 +925,7 @@ func ray_device(from: Vector3, dir: Vector3, reach: float) -> Dictionary:
 func shot(p: Vector3) -> bool:
 	for c in devices:
 		if device_box(c).grow(0.06).has_point(p):
-			remove_device(c)
+			remove_device(c)   # a sealed one takes the shot and stays
 			return true
 	# A cable has no collider: the bullet hits the ground under it, at the
 	# cable's bottom face.
@@ -876,8 +940,7 @@ func shot(p: Vector3) -> bool:
 func blast(c: Vector3, radius: float) -> int:
 	var n := 0
 	for k in devices.keys():
-		if device_box(k).get_center().distance_to(c) <= radius + 0.2:
-			remove_device(k)
+		if device_box(k).get_center().distance_to(c) <= radius + 0.2 and remove_device(k):
 			n += 1
 	var r2 := (radius + 0.2) * (radius + 0.2)
 	for k in cables.keys():
@@ -994,6 +1057,10 @@ func clear() -> void:
 			(devices[c].node as Node).queue_free()
 	devices.clear()
 	_occupied.clear()
+	sites.clear()
+	sealed_devices.clear()
+	puzzle_chan = {}
+	PuzzleSites.boxes = []
 	cables.clear()
 	cell_light.clear()
 	if not lamp_light_of.is_empty():
@@ -1168,6 +1235,17 @@ func _evaluate() -> void:
 			"observer":
 				d.out = LEVEL_MAX if int(d.timer) > 0 else 0
 				d.timer = maxi(int(d.timer) - 1, 0)
+			"dial":
+				d.out = int(d.setting)
+			"pplate":
+				# A puzzle plate on its own: a lit pressure plate. A site's
+				# plates are its puzzle's (PuzzlePlates).
+				if not d.has("site"):
+					var p := _pressed(c, bodies)
+					d.out = LEVEL_MAX if p else 0
+					if p != bool(d.get("lit", false)):
+						d.lit = p
+						_show_device(c)
 	# A string crossed powers both its hooks.
 	for c in pairs:
 		if devices.has(c) and devices.has(pairs[c]):
@@ -1258,7 +1336,9 @@ func _evaluate() -> void:
 			open = open or power_in(g) > 0
 			for s in [SIDES[0], SIDES[1], SIDES[2], SIDES[3], Vector3i(0, 3, 0), Vector3i(0, -3, 0)]:
 				var n: Vector3i = g + s
-				if devices.has(n) and not seen.has(n) and str(DEVICES[devices[n].item].kind) == "gatetile":
+				# A bound tile and a player's never open each other.
+				if devices.has(n) and not seen.has(n) and str(DEVICES[devices[n].item].kind) == "gatetile" \
+						and int(devices[n].get("bound", -1)) == int(d.get("bound", -1)):
 					seen[n] = true
 					group.append(n)
 			i += 1
@@ -1268,7 +1348,10 @@ func _evaluate() -> void:
 				_show_device(g)
 	# 3d. The traps kit: dispensers fire, release bricks let go, alarms call.
 	WiringTraps.evaluate(self)
-	# 3e. Wireless links: each channel's level, out of its receivers.
+	# 3e. Puzzle sites: checked where something changed; a solved site's
+	# solve brick and channel on (Docs/MinePuzzles.md 2.2).
+	PuzzleSites.evaluate(self)
+	# 3f. Wireless links: each channel's level, out of its receivers.
 	WiringLinks.evaluate(self)
 	# 4. Gates: the next output from what they read now, applied together.
 	var nexts := {}
@@ -1409,6 +1492,8 @@ func set_preset(c: Vector3i, i: int) -> bool:
 ## two studs, a trapdoor's four).
 func power_in(c: Vector3i) -> int:
 	var d: Dictionary = devices[c]
+	if d.has("bound"):
+		return PuzzleSites.bound_level(self, c)   # its puzzle's, no one else's
 	var fp := footprint(c, d.item, int(d.facing))
 	var lvl := 0
 	for b in fp:
@@ -1689,6 +1774,10 @@ func piston_group(seeds: Array, step: Vector3i, line: bool, pusher := Vector3i(W
 			continue
 		group[b.key] = true
 		order.append(b)
+		if not PuzzleSites.boxes.is_empty():
+			for k in brick_cells(b):
+				if PuzzleSites.cell_sealed(k):
+					return {"stall": "sealed by a puzzle"}
 		if order.size() > PISTON_LIMIT:
 			return {"stall": "more than %d bricks" % PISTON_LIMIT}
 		for col: Vector2i in b.cols:
@@ -2437,6 +2526,8 @@ func readout(target: Dictionary) -> String:
 				parts.append("stalled: %s" % d.stall)
 		parts.append_array(WiringTraps.readout(self, c, d))
 		parts.append_array(WiringLinks.readout(self, c, d))
+		if PuzzleSites.is_part(d.item) or PuzzleSites.device_sealed(self, c):
+			parts.append_array(PuzzleSites.readout(self, c, d))
 		return " | ".join(parts)
 	if target.has("cell") and not wires.is_empty():
 		var wk := WiringLinks.key(target.cell)
@@ -2606,6 +2697,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringTraps.build(self, root, str(def.kind), box, facing)
 		"transmitter", "receiver":
 			WiringLinks.build(self, root, str(def.kind), box)
+		"solve", "dial", "clue", "pplate":
+			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
 			_add_box(root, Vector3(_stud * 0.92, _plate, _stud * 0.92), Vector3(0, _plate * 0.5, 0), stone)
 			var pivot := Node3D.new()
@@ -2983,6 +3076,8 @@ func _show_device(c: Vector3i) -> void:
 			WiringTraps.show(self, c, d, node)
 		"transmitter", "receiver":
 			WiringLinks.show(self, d, node)
+		"solve", "dial", "clue", "pplate":
+			PuzzleSites.show(self, d, node)
 		"switch":
 			var arm := node.get_node_or_null("Arm") as Node3D
 			if arm != null:
@@ -3075,10 +3170,14 @@ func to_save() -> Dictionary:
 		if d.has("program"):
 			devs[key_of(c)]["program"] = (d.program as Array).duplicate()
 		WiringTraps.save_extra(d, devs[key_of(c)])
+		PuzzleSites.save_extra(d, devs[key_of(c)])
 	var wflat: Array = []
 	for k in wires:
 		wflat.append_array([k.x, k.y, k.z])
-	return {"cables": flat, "devices": devs, "wires": wflat}
+	var out := {"cables": flat, "devices": devs, "wires": wflat}
+	if not sites.is_empty():
+		out["puzzles"] = PuzzleSites.to_save(self)
+	return out
 
 
 func restore(saved) -> void:
@@ -3097,6 +3196,8 @@ func restore(saved) -> void:
 			var wk := Vector3i(int(wflat[i]), int(wflat[i + 1]), int(wflat[i + 2]))
 			wires[wk] = true
 			_changed_cells.append(wk)
+	# The puzzle sites before their parts: the parts are sealed by them.
+	PuzzleSites.restore(self, saved.get("puzzles", []))
 	var devs = saved.get("devices", {})
 	if devs is Dictionary:
 		for k in devs:
@@ -3108,10 +3209,13 @@ func restore(saved) -> void:
 			if place_device(at, StringName(str(e.get("item", ""))),
 					bool(e.get("on", false)), true, int(e.get("facing", 0)), int(e.get("setting", -1))):
 				WiringTraps.restore_extra(devices[at], e)
+				PuzzleSites.restore_extra(self, at, devices[at], e)
 				if e.get("program") is Array:
 					set_program(at, e.program)
 	# Loading is not a change: no observer fires for it.
 	for c in devices:
 		if str(DEVICES[devices[c].item].kind) == "observer":
 			devices[c].timer = 0
+	if not sites.is_empty():
+		PuzzleSites.reseal(self)
 	tick()

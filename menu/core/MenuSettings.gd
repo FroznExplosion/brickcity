@@ -136,6 +136,8 @@ const DEFS := [
 	# ---------------- Gameplay ----------------
 	{"id": &"subtitles", "tab": "gameplay", "type": T_BOOL, "label": "Callout Subtitles",
 		"default": true, "hint": "What soldiers shout, as text over the speaker."},
+	{"id": &"puzzle_subtitles", "tab": "gameplay", "type": T_BOOL, "label": "Puzzle Subtitles",
+		"default": true, "hint": "Puzzle sounds as text: a dial's click, a note, the seal opening. Every puzzle can be solved with the sound off."},
 	{"id": &"pause_on_focus_loss", "tab": "gameplay", "type": T_BOOL, "label": "Pause When Unfocused",
 		"default": true, "hint": "Opens the pause menu when you alt-tab out of the game."},
 

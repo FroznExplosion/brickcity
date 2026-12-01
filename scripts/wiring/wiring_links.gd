@@ -119,8 +119,9 @@ static func net_level_without(w, id: int, skip: Dictionary) -> int:
 ## The tick: the highest level per channel from every transmitter, then every
 ## receiver's output (it drives the nets next tick, as a gate's does).
 static func evaluate(w) -> void:
-	var chan := {}
-	var any := false
+	# A solved puzzle's channel sends too (PuzzleSites: solved is for good).
+	var chan: Dictionary = (w.puzzle_chan as Dictionary).duplicate()
+	var any := not chan.is_empty()
 	for c in w.devices:
 		var d: Dictionary = w.devices[c]
 		var k := kind(d.item)
@@ -141,6 +142,8 @@ static func evaluate(w) -> void:
 		if kind(d.item) != "receiver":
 			continue
 		var lvl := int(chan.get(int(d.setting), 0))
+		if d.has("bound"):
+			lvl = PuzzleSites.bound_level(w, c)   # its puzzle's channel, no player's transmitter
 		if lvl != int(d.out):
 			d.out = lvl
 			w._show_device(c)

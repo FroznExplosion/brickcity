@@ -404,6 +404,15 @@ Doing it means half-size sources (or a size limit at import) for the
 arrays: the materials' (build mode's) call. A middle way: wood stays 2048
 (the ground and trees everywhere), stone, metal and print bead halved: ~-78 MB.
 
+**Done 2026-12-01: all halved** (the user: the PBR textures are not the final
+ones). The packed WebPs resized in place (Docs/PbrWood.md "Memory"), the
+packer and the print-bead generator set to the half size: arrays 165 -> 41 MB.
+--gate=mem (the player's settings): video textures at spawn 356.8 -> 187.4 MB
+with the icons, video in all 626 -> 457 MB. --gate=pbrwood PASS (wall detail
+0.0297, full size 0.0291), wood_probe 16 passed. Private bytes in that run
+showed no clean drop: other chats' terrain changes came in between and free
+RAM fell to 379 MB; the video counter is the measure here.
+
 Seen on the way, not this area's (main, the ground's detail layer
 7a3c6e6d): "Cannot set a buffer on a Multimesh that is a different size"
 135 times a run from `TerrainTile._add_detail`: a pooled MultiMesh made
