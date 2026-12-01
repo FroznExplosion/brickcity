@@ -279,6 +279,7 @@ func _ready() -> void:
 	# Slope pieces in front of one-course steps, their own faded layer
 	# (Docs/TerrainRegions.md 14); -- --no-edge-slopes for an A/B.
 	BrickTerrain.set_edge_slopes(not "--no-edge-slopes" in OS.get_cmdline_user_args())
+	TerrainTile.ramps_enabled = not "--no-ramps" in OS.get_cmdline_user_args()
 	# The top course laid on the ground's bond, so it sits staggered on the
 	# courses under it like real LEGO (Docs/TerrainBond.md).
 	BrickTerrain.set_bond_top(true)
@@ -1056,7 +1057,10 @@ func _world_hit(point: Vector3, dir: Vector3, info) -> void:
 		var radius := clampf(float(info.get("radius", 1.2)), 0.8, 1.6)
 		blast(point, radius)
 		_blast_details(point, radius)
-	else:
+	elif not _break_detail(point, dir):
+		# A detail piece on the shot's way takes it (14.4): only for hits
+		# from the world's weapons -- the passes and gates that call _mine
+		# themselves mean the brick there.
 		_mine(point, dir, info)
 
 
@@ -1225,8 +1229,6 @@ func _mine(point: Vector3, dir: Vector3, _info) -> void:
 	if chests != null and chests.shot(to_local(point)):
 		return
 	if wiring != null and wiring.shot(to_local(point)):
-		return
-	if _break_detail(point, dir):
 		return
 	if collapse != null and collapse.shoot(point, dir, _info):
 		return
@@ -4898,6 +4900,7 @@ func _run_gate() -> void:
 	await _frames(60)
 	await _gate_cave()
 	await _gate_edits()
+	print("[mine-gate] ramp bodies: worst build %.2f ms (TerrainTile.ramps_worst_ms)" % TerrainTile.ramps_worst_ms)
 	print("[mine-gate] done")
 	get_tree().quit()
 
