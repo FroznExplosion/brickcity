@@ -1398,31 +1398,43 @@ A step's run of 4 studs takes one choice (`step_choice`): 40 % none, else
 - **GPU cost** (`--gate=gpu`, editor closed, nothing else running, 2026-11-30,
   Ground detail Medium): on foot 0.57 ms of 5.5 (30 draw calls; studs,
   tufts and pebbles together 0.32); 25 m up, within the noise.
-- **Open**: breaking and collision (deferred by the user); shores of lakes;
-  cave pieces on two- and three-course cave steps; juts (14.3).
+- **Lakes and tall cave steps (2026-12-01)**: shore tiles also on land at a
+  generated lake's level beside its water (`lake_level_at`); cave floors and
+  roofs take tall slopes for steps of 2 and 3 courses (`cave_step`, one
+  finder for both). Probe: 722 tall cave slopes; a lake's shore tiles all at
+  its level beside it.
+- **Open**: breaking and collision (14.4).
 
-### 14.3 Juts (not started; looked at 2026-11-30)
+### 14.3 Juts (built 2026-12-01; OFF until the user decides)
 
-A wall brick running 1-2 studs out into cave air (section 11) changes what
-is SOLID, so every reader of the ground must see it. Edit-cells steps 1-6
-moved the mesh, collision, light and find_brick onto the live cells, but
-the generator is still read directly in 12 places (`biome_cell`: the
-tile and section samplers, `generated_cells`, `Field::solid_at` past the
-kept tiles, `surface_plate`, the collapse survey's Sampler in
-terrain_collapse.cpp, the water's seabed and spring tops in brick_fluid.cpp,
-the biome tops in terrain_biomes.cpp). A jut missing from one of them is a
-brick the collapse never lets fall, or water passes through.
+The user (2026-12-01): juts are real terrain, so they are part of the
+generator (way 1 of the two looked at on 2026-11-30).
 
-Two ways in, for the user to choose:
-1. **In the generator** (`biome_cell`): a cave-air cell is solid when its
-   pattern brick (PatternView::brick, by hash, needs no cells) is chosen
-   for a jut (a hash), strong, and all but 1-2 of its cells in that course
-   are solid -- then every reader agrees at once. Cost: up to 8 more
-   generator cells for each cave-air cell the hash picks (a column cache
-   would keep it near 1); the band lookup must not call back into the
-   generator. Measure the stream bench first.
-2. **In the kept cells only** (a pass over each tile's generated cells,
-   where the neighbours are at hand): cheap, but the collapse survey and
-   the water must first read the kept cells, not the generator (the
-   collapse chat's and the water chat's code), and the deep tier is not on
-   the live cells yet (edit-cells step 7).
+- **In `biome_cell`** (terrain_biomes.cpp), the one function every reader
+  of the generator calls (tile and section samplers, `generated_cells`,
+  `Field::solid_at`, `surface_plate`, the collapse survey, the water): a
+  cell the noise makes CAVE air (`biome_cell_raw` says a cave cut it) is
+  solid when its pattern brick is one chosen to jut and all but 1-2 of the
+  brick's cells in that course are solid without juts, fewer than half its
+  cells air ("most of the brick in the wall"). Its material is the ground's
+  there as if no cave were cut.
+- **The pattern brick** comes through a hook the fit sets with its library
+  (`set_jut_hook`, TerrainFit.set_enabled): `PatternView::brick` over the
+  cell, a pure function of the world (the band lookup reads only
+  `biome_column`, so nothing calls back into `biome_cell`), chosen when
+  `bond_hash` of the brick falls under the share `bricks.juts`. Bricks of
+  one cell never jut. The neighbours' columns are kept a thread
+  (`JutColumns`, 512, dropped when the generator's settings change).
+- **Setting**: `bricks.juts` (a share of pattern bricks), `-- --no-juts`,
+  `-- --juts=0.3` for an A/B. It is in the calibration's file key (it
+  changes the ground).
+- **Checks**: `jut_probe` (at 0.3): 71 juts in four cave boxes, only air
+  filled, only cave air, every jut's brick mostly in the wall, `solid_at`
+  sees all of them, a jut dug out stays dug.
+- **Why off**: at 0.3, `terrain_collapse_probe`'s "real cave ceilings" (one
+  brick shot out of 40 sampled cave ceilings never brings down more than a
+  few bricks; limit 100) fails at one site: 154 cells fall where 8 did
+  (stable, the same three times in a row; with unbreakable studs still only
+  the 8 that are joined to nothing -- the rest hangs on its studs). The
+  user: keep the limit (lower the share, or find why that ceiling hangs
+  worse), or let juts' caves be weaker.
