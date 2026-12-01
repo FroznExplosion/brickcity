@@ -12966,7 +12966,9 @@ static bool sec_keep(int tx, int sy, int tz) {
 static Dictionary build_section_impl(int tx, int sy, int tz, bool use_cache) {
     std::map<std::array<int, 3>, OutBrick> overlay;
     t_bricks = &overlay;
-    struct OverlayReset { ~OverlayReset() { t_bricks = nullptr; t_note_log = nullptr; t_rgn = RegionRect(); } } overlay_reset;
+    struct OverlayReset {
+        ~OverlayReset() { t_bricks = nullptr; t_note_log = nullptr; t_rgn = RegionRect(); t_edge_reads = nullptr; }
+    } overlay_reset;
     const uint64_t t0 = Time::get_singleton()->get_ticks_usec();
     const uint64_t cell_seq0 = cell_log_seq();   // before the sample (5c)
     Dictionary stage_ms;
@@ -13033,6 +13035,10 @@ static Dictionary build_section_impl(int tx, int sy, int tz, bool use_cache) {
             t_bricks = &unused_notes;
             t_note_log = &o.notes;
             t_rgn = R;
+            // The cells it reads past its sample (pattern bricks reaching into
+            // the next tile): an edit there bakes it again (region_edge_hit).
+            EdgeReads edge_reads;
+            t_edge_reads = &edge_reads;
             uint64_t tr = Time::get_singleton()->get_ticks_usec();
             mask_faces(m, s, owner, pieces, g_field.seed, o.studs, o.stud_count);
             ms_faces += ms_since(tr);
@@ -13053,6 +13059,16 @@ static Dictionary build_section_impl(int tx, int sy, int tz, bool use_cache) {
             ms_details += ms_since(tr);
             t_note_log = nullptr;
             t_rgn = RegionRect();
+            t_edge_reads = nullptr;
+            o.edge_cols.clear();
+            o.edge_box = { INT_MAX, INT_MAX, INT_MAX, INT_MIN, INT_MIN, INT_MIN };
+            for (const auto &kv : edge_reads) {
+                const int x = (int)(kv.first >> 32), z = (int)(int32_t)(uint32_t)(kv.first & 0xFFFFFFFF);
+                o.edge_cols.push_back({ x, z, kv.second.first, kv.second.second });
+                auto &b = o.edge_box;
+                b[0] = std::min(b[0], x); b[1] = std::min(b[1], kv.second.first); b[2] = std::min(b[2], z);
+                b[3] = std::max(b[3], x); b[4] = std::max(b[4], kv.second.second); b[5] = std::max(b[5], z);
+            }
             split_faces_buf(m, 0, (uint8_t)MAT_GLASS, o.glass);
             split_faces_buf(m, 2, BEHIND_FACE, o.behind);
             o.ylo = 1e30f;
@@ -13088,7 +13104,8 @@ static Dictionary build_section_impl(int tx, int sy, int tz, bool use_cache) {
             const uint64_t geo = regioned ? region_geo_hash(parts, s, regs[i], pieces, owner,
                     behind_baked ? &behind : nullptr, cols, global, tx, tz,
                     behind_baked ? &bcol_lo : nullptr, behind_baked ? &bcol_hi : nullptr) : 0;
-            if (keep && i < kept_r.size() && kept_r[i] && kept_r[i]->geo == geo && kept_r[i]->geo_ok) {
+            const bool edge_hit = keep && i < kept_r.size() && kept_r[i] && region_edge_hit(*kept_r[i]);
+            if (keep && i < kept_r.size() && kept_r[i] && kept_r[i]->geo == geo && kept_r[i]->geo_ok && !edge_hit) {
                 use[i] = kept_r[i];
                 ++reused;
                 continue;
@@ -13099,12 +13116,16 @@ static Dictionary build_section_impl(int tx, int sy, int tz, bool use_cache) {
                         g_scache->why[k].fetch_add(1);
                     }
                 }
+                if (edge_hit && kept_r[i]->geo == geo) {
+                    g_scache->why[4].fetch_add(1);   // an edit past the edge, in reach
+                }
             }
             auto o = std::make_shared<RegionOut>();
             bake_region(regs[i], *o);
             o->geo = geo;
             memcpy(o->geo_parts, parts, sizeof(parts));
             o->geo_ok = regioned;
+            o->edge_seq = cell_seq0;
             outs[i] = o;
             use[i] = o;
             ++baked;
