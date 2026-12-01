@@ -616,6 +616,10 @@ func _warm(centre: Vector2i) -> void:
 	for dz in range(-2, 3):
 		for dx in range(-2, 3):
 			made += BrickTerrain.warm_light(centre.x + dx, centre.y + dz)
+			# ...and the deep sections there (caves: warm_light_section),
+			# a broad band of them.
+			for sy in range(-6, 3):
+				made += BrickTerrain.warm_light_section(centre.x + dx, sy, centre.y + dz)
 	print("[bench] warm light round %s: %d chunks made" % [centre, made])
 
 

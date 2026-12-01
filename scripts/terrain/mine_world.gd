@@ -9731,6 +9731,10 @@ var _warm_task := -1
 var _warm_tile := Vector2i.ZERO
 var _warmed := {}
 var _warm_out := [0]
+var _warmed_secs := {}
+var _warm_key := Vector3i.ZERO
+var _warm_sec := false
+var warm_secs := 0
 var warm_made := 0
 var warm_tiles := 0
 
@@ -9758,8 +9762,12 @@ func _warm_light_step(eye: Vector3) -> void:
 		# Warm once a pass has nothing left to make (a chunk refused because
 		# an edit ran meanwhile is made on the next visit).
 		if int(_warm_out[0]) == 0:
-			_warmed[_warm_tile] = true
-			warm_tiles += 1
+			if _warm_sec:
+				_warmed_secs[_warm_key] = true
+				warm_secs += 1
+			else:
+				_warmed[_warm_tile] = true
+				warm_tiles += 1
 		warm_made += int(_warm_out[0])
 	if not warm_light_on or not BrickTerrain.get_kept_light():
 		return
@@ -9777,6 +9785,7 @@ func _warm_light_step(eye: Vector3) -> void:
 				best_d = d
 				best = t
 	if best_d == 1 << 30:
+		_warm_section_step(eye, c)
 		return
 	# Tiles left behind are forgotten (their chunks age out of the store).
 	if _warmed.size() > 100:
@@ -9784,10 +9793,44 @@ func _warm_light_step(eye: Vector3) -> void:
 			if absi(t.x - c.x) > WARM_RING or absi(t.y - c.y) > WARM_RING:
 				_warmed.erase(t)
 	_warm_tile = best
+	_warm_sec = false
 	var out := [0]
 	_warm_out = out
 	_warm_task = WorkerThreadPool.add_task(func() -> void:
 		out[0] = BrickTerrain.warm_light(best.x, best.y), false, "warm light")
+
+
+## The ring's tiles warm: the deep tier's sections in it, from the eye's
+## section one up and one down, nearest first (warm_light_section: the
+## surface band leaves caves out, and a first edit in a cave fell back to
+## naming its whole reach).
+func _warm_section_step(eye: Vector3, c: Vector2i) -> void:
+	if _deep == null:
+		return
+	var sy := floori(eye.y / BrickWorld.get_plate_metres() / float(BrickTerrain.get_deep_section_plates()))
+	var best := Vector3i.ZERO
+	var best_d := 1 << 30
+	for k: Vector3i in _deep._secs:
+		if _deep._secs[k] == null or _warmed_secs.has(k):
+			continue
+		if absi(k.x - c.x) > WARM_RING or absi(k.z - c.y) > WARM_RING or absi(k.y - sy) > 1:
+			continue
+		var d := (k.x - c.x) * (k.x - c.x) + (k.z - c.y) * (k.z - c.y) + (k.y - sy) * (k.y - sy) * 4
+		if d < best_d:
+			best_d = d
+			best = k
+	if best_d == 1 << 30:
+		return
+	if _warmed_secs.size() > 300:
+		for k: Vector3i in _warmed_secs.keys():
+			if absi(k.x - c.x) > WARM_RING or absi(k.z - c.y) > WARM_RING or absi(k.y - sy) > 1:
+				_warmed_secs.erase(k)
+	_warm_key = best
+	_warm_sec = true
+	var out := [0]
+	_warm_out = out
+	_warm_task = WorkerThreadPool.add_task(func() -> void:
+		out[0] = BrickTerrain.warm_light_section(best.x, best.y, best.z), false, "warm light")
 
 
 ## THE FACES BEHIND THE OVERLAY'S BRICKS, only round the eye

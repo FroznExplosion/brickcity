@@ -8415,6 +8415,7 @@ struct LightWork {
 /// shots there 2-3. Made here, on a worker, the update finds them. A chunk is
 /// SkyGrid's exact fill (light_chunk_fresh), so a bake's own fill and the
 /// kept chunk agree byte for byte: what tiles read does not change.
+int warm_chunks(int cx0, int cx1, int cy0, int cy1, int cz0, int cz1);
 int warm_light_tile(int tx, int tz) {
     if (!g_kept_light.load(std::memory_order_relaxed) || !g_sky_light.load(std::memory_order_relaxed)) {
         return 0;
@@ -8441,6 +8442,12 @@ int warm_light_tile(int tx, int tz) {
     const int cy0 = floor_div(fmin - SKY_MAX - 1, LC) - 1, cy1 = floor_div(fmax + SKY_MAX + 1, LC) + 1;
     const int cx0 = floor_div(x0, LC), cx1 = floor_div(x0 + TILE - 1, LC);
     const int cz0 = floor_div(z0, LC), cz1 = floor_div(z0 + TILE - 1, LC);
+    return warm_chunks(cx0, cx1, cy0, cy1, cz0, cz1);
+}
+
+/// Every kept chunk in the box (chunk coordinates) made now if not kept;
+/// the count made.
+int warm_chunks(int cx0, int cx1, int cy0, int cy1, int cz0, int cz1) {
     const uint32_t field = field_serial();
     int made = 0;
     for (int cy = cy0; cy <= cy1; ++cy) {
@@ -8460,6 +8467,22 @@ int warm_light_tile(int tx, int tz) {
         }
     }
     return made;
+}
+
+/// WARM A DEEP SECTION'S LIGHT (5d; the deep tier, step 7): the chunks over
+/// section (tx, sy, tz)'s courses and a chunk above and below (light from a
+/// cave reaches 15 courses), so a first edit in a cave updates them in place
+/// instead of naming its whole reach. warm_light_tile covers only the surface
+/// band.
+int warm_light_section(int tx, int sy, int tz) {
+    if (!g_kept_light.load(std::memory_order_relaxed) || !g_sky_light.load(std::memory_order_relaxed)) {
+        return 0;
+    }
+    const int c0 = floor_div(sy * DEEP_SECTION_PLATES, PLATES_PER_CELL);
+    const int c1 = floor_div(sy * DEEP_SECTION_PLATES + DEEP_SECTION_PLATES - 1, PLATES_PER_CELL);
+    const int x0 = tx * TILE, z0 = tz * TILE;
+    return warm_chunks(floor_div(x0, LC), floor_div(x0 + TILE - 1, LC), floor_div(c0, LC) - 1,
+            floor_div(c1, LC) + 1, floor_div(z0, LC), floor_div(z0 + TILE - 1, LC));
 }
 
 /// The kept light after one writer call (main thread, its cells published):
@@ -9137,13 +9160,20 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
     const uint64_t tb = Time::get_singleton()->get_ticks_usec();
     int seeds = 0;
     if (blo.x <= bhi.x && BrickFluid::lava_total() > 0) {
-        make_grid();
+        // The lava in reach asked first, over the box the grid would have
+        // (make_grid's): the grid -- a whole fill -- is made only when there
+        // is some. Made for any lava anywhere, it was every bake's cost once
+        // a cave had lava (Docs/HandoffEditCells.md 5d).
+        const int gx_lo = gx0 - 1 - SKY_PAD, gz_lo = gz0 - 1 - SKY_PAD, gc_lo = cl - SKY_PAD;
+        const int gx_hi = gx_lo + TILE + 2 + 2 * SKY_PAD - 1, gz_hi = gz_lo + TILE + 2 + 2 * SKY_PAD - 1;
+        const int gc_hi = gc_lo + (ch - cl + 1 + 2 * SKY_PAD) - 1;
         std::vector<int32_t> lava;
-        const Vector3i qlo(std::max(g.x0, blo.x - SKY_MAX), std::max(g.c0, blo.y - SKY_MAX), std::max(g.z0, blo.z - SKY_MAX));
-        const Vector3i qhi(std::min(g.x0 + g.nx - 1, bhi.x + SKY_MAX), std::min(g.c1(), bhi.y + SKY_MAX),
-                std::min(g.z0 + g.nz - 1, bhi.z + SKY_MAX));
+        const Vector3i qlo(std::max(gx_lo, blo.x - SKY_MAX), std::max(gc_lo, blo.y - SKY_MAX), std::max(gz_lo, blo.z - SKY_MAX));
+        const Vector3i qhi(std::min(gx_hi, bhi.x + SKY_MAX), std::min(gc_hi, bhi.y + SKY_MAX),
+                std::min(gz_hi, bhi.z + SKY_MAX));
         BrickFluid::lava_cells_in(qlo, qhi, lava);
         if (!lava.empty()) {
+            make_grid();
             seeds = g.fill_block(blo, bhi, lava);
         }
     }
@@ -10617,6 +10647,35 @@ static bool region_cache_swap(int tx, int tz, const std::vector<std::shared_ptr<
     it->second.used = ++g_rcache->clock;
     it->second.geo_seq = geo_seq;
     return true;
+}
+
+/// Lava within the light's reach of these regions of tile (tx, tz) (their
+/// heights +- 15 courses, the tile +- 19 studs). Block light is not in the
+/// light log, so a region near lava is lit again at every bake; lava ANYWHERE
+/// was every region of every bake (the mine world's caves have lava:
+/// Docs/HandoffEditCells.md 5d).
+static bool lava_near_regions(int tx, int tz, const std::vector<std::shared_ptr<const RegionOut>> &regions) {
+    if (BrickFluid::lava_total() <= 0) {
+        return false;
+    }
+    float ylo = 1e30f, yhi = -1e30f;
+    for (const auto &r : regions) {
+        if (r) {
+            ylo = std::min(ylo, r->ylo);
+            yhi = std::max(yhi, r->yhi);
+        }
+    }
+    if (ylo > yhi) {
+        return false;
+    }
+    const float course_m = PLATE_M * (float)PLATES_PER_CELL;
+    const int reach = SKY_MAX + 4;   // the light's reach, and the studs a vertex reads round it
+    const int gx0 = tx * TILE, gz0 = tz * TILE;
+    const Vector3i qlo(gx0 - reach, (int)std::floor(ylo / course_m) - SKY_MAX - 1, gz0 - reach);
+    const Vector3i qhi(gx0 + TILE - 1 + reach, (int)std::floor(yhi / course_m) + SKY_MAX + 1, gz0 + TILE - 1 + reach);
+    std::vector<int32_t> lv;
+    BrickFluid::lava_cells_in(qlo, qhi, lv);
+    return !lv.empty();
 }
 
 static Dictionary build_tile_impl(int tx, int tz, bool use_cache);
@@ -12248,24 +12307,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     // relights the tile (MineWorld's lava relight), and this asks again.)
     const bool sky = g_sky_light.load(std::memory_order_relaxed);
     const bool kept_light = light_kept_for(tx, tz);
-    bool lava = false;
-    if (BrickFluid::lava_total() > 0) {
-        float ylo = 1e30f, yhi = -1e30f;
-        for (const auto &r : use) {
-            ylo = std::min(ylo, r->ylo);
-            yhi = std::max(yhi, r->yhi);
-        }
-        if (ylo <= yhi) {
-            const float course_m = PLATE_M * (float)PLATES_PER_CELL;
-            const int reach = SKY_MAX + 4;   // the light's reach, and the studs a vertex reads round it
-            const Vector3i qlo(gx0 - reach, (int)std::floor(ylo / course_m) - SKY_MAX - 1, gz0 - reach);
-            const Vector3i qhi(gx0 + TILE - 1 + reach, (int)std::floor(yhi / course_m) + SKY_MAX + 1,
-                    gz0 + TILE - 1 + reach);
-            std::vector<int32_t> lv;
-            BrickFluid::lava_cells_in(qlo, qhi, lv);
-            lava = !lv.empty();
-        }
-    }
+    const bool lava = lava_near_regions(tx, tz, use);
     const uint64_t seq0 = light_log_seq();
     MeshBuf lm;
     PackedFloat32Array lstuds;
@@ -12701,9 +12743,6 @@ Dictionary BrickTerrain::relight_tile(int tx, int tz, const PackedInt32Array &la
     if (!g_kept_light.load(std::memory_order_relaxed) || !light_kept_for(tx, tz)) {
         return fall("light not kept");
     }
-    // Lava: block light, filled from the sample's grid -- every region lit
-    // again, as the full bake lights them then (the sample made below).
-    const bool lava = BrickFluid::lava_total() > 0;
     std::vector<std::shared_ptr<const RegionOut>> was;
     uint64_t geo_seq = 0;
     region_cache_get(tx, tz, was, &geo_seq);
@@ -12715,6 +12754,10 @@ Dictionary BrickTerrain::relight_tile(int tx, int tz, const PackedInt32Array &la
             return fall("region not kept");
         }
     }
+    // Lava within reach: block light, filled from the sample's grid -- every
+    // region lit again, as the full bake lights them then (the sample made
+    // below). Lava further off reaches none of them (lava_near_regions, 5d).
+    const bool lava = lava_near_regions(tx, tz, was);
     std::vector<std::shared_ptr<const RegionOut>> use = was;
     const uint64_t seq0 = light_log_seq();
 
@@ -13416,6 +13459,10 @@ int BrickTerrain::warm_light(int tx, int tz) {
     return warm_light_tile(tx, tz);
 }
 
+int BrickTerrain::warm_light_section(int tx, int sy, int tz) {
+    return ::warm_light_section(tx, sy, tz);
+}
+
 void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("memory_stats"), &BrickTerrain::memory_stats);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("sample_stats", "tx", "tz"), &BrickTerrain::sample_stats);
@@ -13701,6 +13748,7 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_kept_light"), &BrickTerrain::get_kept_light);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_light_centre", "tile"), &BrickTerrain::set_light_centre);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("warm_light", "tx", "tz"), &BrickTerrain::warm_light);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("warm_light_section", "tx", "sy", "tz"), &BrickTerrain::warm_light_section);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("light_audit"), &BrickTerrain::light_audit);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("find_brick_cell", "cell"), &BrickTerrain::find_brick_cell);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_behind_centre", "tile_plate"), &BrickTerrain::set_behind_centre);
