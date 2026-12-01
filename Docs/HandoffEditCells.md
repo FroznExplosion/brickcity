@@ -784,6 +784,79 @@ refresh's whole bake + `prepare`/`apply` with a CUSTOM0 rewrite.
 - Switch: put it behind its own flag (`TerrainStreamer.light_only` or
   similar) with `in_place` left as is.
 
+**5c DONE 2026-11-30 (branch claude/elated-thompson-358f24), ON in the mine
+world** (`TerrainStreamer.light_only`; `-- --no-light-only`: the old way).
+- **The writer** returns `light_tiles`: tiles named by the light alone (no
+  cell of theirs changed). The mine world keeps them out of the refresh
+  rectangle and hands them to `refresh(rect, light)`; they join the edit's
+  batch.
+- **`BrickTerrain.relight_tile(tx, tz, layout)`** (a worker) lights the
+  tile's kept regions again and hands back each surface's whole ATTRIBUTE
+  STREAM (colour, UV, UV2, CUSTOM0 interleaved as the engine lays them:
+  `layout` from the surface's format, `TerrainTile.layout_of`), the studs, the
+  overlay's bricks (relit every time: their light is in the overlay list, so
+  a light-only rewrite sends it back with `sky_dark` and the light keys) and
+  the geometry's hash, and the detail layer's pieces (main's
+  TerrainRegions.md 14: they take the light of the joined lit mesh,
+  `light_details`, floats 16-17 like the studs). The upload is one
+  `mesh_surface_update_attribute_region` a surface (CUSTOM0 sits between the
+  colours and UVs, so it is the whole stream, not CUSTOM0 alone), the studs'
+  and detail kinds' `set_buffer`, the overlay list: `TerrainTile.apply_light`
+  (0.23 ms mean, 0.30 worst on the main thread, multibreak), a `"light"` swap
+  in the batch (holds and drawn generation as before; the drawn generation
+  does not move: the geometry did not).
+- **Three paths**, each giving a fresh bake's bytes:
+  1. *No cell edited within 18 studs of the tile since its regions were
+     checked* (`CellLog`, one box a writer call, and the cache tile's
+     `geo_seq`): no sample. Each behind vertex reads its light where its last
+     walk ended (`RegionOut::lpts`, 12 bytes a behind vertex, recorded by
+     `sky_light_pass` with `LightSegs::rec`).
+  2. *An edit near, or lava* (block light needs the grid): the sample and its
+     behind cells made (~2.5 ms), every region's geo hash checked as the full
+     bake does, the behind walks walked again.
+  3. *A region's hash differs* (nearly always "edge serials": an odd course's
+     square cut by the tile edge reads the next tile's blocks, and the shot
+     was just across the edge): relight_tile runs the ordinary cached bake
+     (only the changed regions baked) and compares every region it made
+     again with the kept one, all but the light (`same_but_light`). Same:
+     the light-only result. Not: the bake goes to the streamer as an edit's
+     in-place refresh (`light_baked`), not baked twice.
+  Fallbacks to a whole refresh: regions or kept light off, the tile not kept,
+  a full bake of the tile waiting or in flight (it may predate the light),
+  the tile drawn not the geometry relit (hash / vertex / stud counts /
+  colliders differ).
+- **Checked** (`terrain_edit_bench_probe -- --check --mesh-region=16`, now
+  also in the blast and sustained loads, and `--lava`): every light-only
+  tile relit before anything bakes it, against a fresh `build_tile`: attribute
+  streams, studs, overlay bricks, light keys byte for byte, and the kept
+  geometry equal to the fresh one; our stream equal to the engine's own
+  (`mesh_get_surface`'s attribute data). 356 tiles: 341 light-only, **0
+  differ**; 14 changed geometry (drawn from the relight's bake), 1 not kept.
+  With lava: 87 relit, 0 differ. With the detail layer on (the bench now
+  sets edge slopes as the mine world does): 87 relit (`--quick`), 28,499
+  detail pieces in them, 0 differ. Relight 17-21 ms mean on a worker when it
+  has to bake first (most tiles in the bench), 1-4 ms when not; the main
+  thread no longer builds those tiles' meshes or colliders.
+- Found on the way: the region hash alone is not enough to trust a kept
+  region past an edit (a behind face's UV2 changed with no light-log hit and
+  equal walks: the hash part that changed was "behind cells"), hence path 2's
+  check and path 3's comparison.
+- **Gates** (windowed, one at a time, none held back, peak 93 C):
+  `--gate=multibreak` 8 of 11 light-only tiles drawn as rewrites (3 not
+  kept), holes 36-84 ms, 0 frames over 25 ms; `--gate=handover` PASS (0 gap
+  frames), `--gate=collapse` PASS, `--gate=bricks` PASS, `--gate` flicker 0
+  of 300, save ok. breaklag `--burst --burst-every=1`: on mean 35 / median
+  35 / worst 49 ms (10 rewrites); off 35 / 35 / 69 (one run each: the worst
+  is noise-sized, the mean the same -- the hole's own tiles are baked as
+  before; what 5c takes away is main-thread mesh and collider work for the
+  tiles around).
+- Before multibreak's lava fix every relight fell back on "lava" (the mine
+  world nearly always has lava somewhere): path 2 handles it.
+- Frame A/B after merging main (detail layer) not taken cleanly: another
+  chat's `--gate=gpu` ran meanwhile and free RAM fell to 1.35 GB (even the
+  no-edit case had 6 frames over 25 ms). Retake multibreak on / `--no-light-
+  only` on a quiet machine if frame times matter here.
+
 **What 5d needs from 5b.** 5d removes the instant-hide holes once the real
 hole is drawn in the shot's frame or the next. 5b draws it the frame the
 bake LANDS (land to swap +1 ms), but the bake still takes 13-45 ms for one
@@ -795,6 +868,30 @@ code is unchanged by 5b: `TerrainBricks.hide_cells`, `_release_holes`,
 printed_core.gdshaderinc; they read `drawn_gen`, which 5b sets in the
 in-place `_swap_now`. Gates: breaklag `--burst --burst-every=1` (hidden
 the frame shot), `--gate=bricks` (hole handed to the rebuilt tile).
+
+**5d measured 2026-11-30 (branch claude/infallible-chaplygin-f7fa3a), nothing
+pruned yet.** The burst gate counted a hole one frame late (it read
+`drawn_gen` at the next frame's start, before that frame's process landed the
+bake); it now checks at `frame_pre_draw` and counts frames, and the gate splits
+each edit bake (slot, queue, bake, land, swap; build_tile's stages; bakes over
+14 ms). Quiet machine, 60-78 C, never held back:
+- `--burst --burst-every=1`: holes drawn the frame after the shot 24-25 of 30,
+  two frames on 2-3, three or four frames on 2-3; never in the shot's frame
+  (the bake starts that frame and lands the next). Bake mean 8.7-10.7 ms
+  (light 4.6-6.0, behind 1.2, regions 1.5), queue 0: no thread waits.
+- `--streaming`: single bricks 15-22 ms (the next frame) in a cool run, 3
+  bricks over 2 tiles 33 ms (two frames); bake mean 16.4 ms there (light 7.5,
+  regions 3.8, behind 2.8 of which cells 1.7).
+- **The tail is the first edit in an area**: one brick names 6 tiles and
+  every one relights all 13 regions (`regions_relit` 13, baked 0), light
+  17-33 ms a tile: the hole 4 frames late, and the next shots on those tiles
+  2-3 frames (their bakes carry that edit, so their batch waits for it --
+  correctly: letting a merged batch's older bakes swap alone was tried and
+  changed nothing). Light is the 5c / light chat's area: the first-edit
+  relight (why those kept regions are relit whole) is what stands between 5b
+  and pruning the instant holes.
+- Behind cells (tile-wide, ~1-1.7 ms) and the edge serials are real but small
+  beside that; cutting them moves the mean, not the tail.
 
 ### Step 6 -- one edit batch a frame; the glue in C++
 
@@ -873,8 +970,11 @@ the run's noise (Water -0.15, Bricks -0.16, Far -0.07, Streamer +0.11, Deep
   is what step 5b replaces. The rest of a fill after the pick (~0.3 ms: the
   lists gathered, the buffer sized, `_mm.buffer` uploaded) moves with step 5's
   overlay list per region. Both wait until step 5 is merged.
-- Found on the way, not changed: `--gate=mobs` fails "a boar hurt by the
-  player charges and hits" with the batch on AND off (pre-existing); the
+- Found on the way: `--gate=mobs` failed "a boar hurt by the player charges
+  and hits" with the batch on AND off. Not the batch: a herd noted a member's
+  health only at its think (4 a second), and the gate hurts the boar 10
+  frames after spawning it, so the blow was never seen. Fixed: health noted
+  when a member joins (`Herd.note_joined`); the gate passes. Not changed: the
   multibreak gate's first Mega Pickaxe makes 0 edits both ways (its target).
   `wiring_gate`'s wire-brick check now waits a frame (the wiring hears of an
   edit at the end of its frame); its zombie-alarm check failed once of four
@@ -905,8 +1005,16 @@ rebuild into the tile drawn): handover (0 gaps, 0 drawn twice), collapse
 (16/16), multibreak (holes 36-97 ms, Mega Pickaxe 97, grenades 49-83, 3
 batches for its 8 edits), cave (picks 0 differ).
 
-What would cost next, if edits get many a frame: `MineWiring.check`'s box
-walk (one C++ call for "wire bricks in this box" in the wiring's own file).
+**Then (same branch, 2026-11-30): the wiring's box walk in one call.**
+`WiringLinks.scan` asked `solid_at` through a Callable for every stud and
+course of the edit's box. With the terrain's own `solid_fn` it now calls
+`BrickTerrain.material_courses(lo, hi, material, plates)` (C++: the courses of
+one material in a box, in the walk's x, z, y order) and notes the nodes gained
+and lost in the walk's order; a probe's own `solid_fn` keeps the walk.
+`-- --wiring-scan-check` runs both: the wiring gate checks them equal (0 of
+118 boxes differ), multibreak prints them: 13 boxes, 0 differ, 0.029 ms a box
+against the walk's 0.177 (the same boxes in one run; the CPU was clocked down
+to a third then, so read the ratio, not the ms). wiring_probe 201/201.
 
 ### Step 7 -- the deep tier the same way
 

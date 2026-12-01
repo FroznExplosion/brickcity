@@ -1058,7 +1058,68 @@ static void live_write(int x, int yp, int z, int material);
 static void light_note(int x, int yp, int z);
 static void light_flush_into(std::set<std::pair<int, int>> &touched, Dictionary &out);
 
+/// EVERY CELL EDIT, as one box (studs x plates) a writer call, numbered
+/// (Docs/HandoffEditCells.md 5c): a light-only rewrite cannot walk a behind
+/// vertex to its light again (no sample), so it falls back to a whole bake
+/// when an edit since that walk came near it. Logged when the call's kept
+/// light updates (light_update, which every writer ends with).
+struct CellLog {
+    struct Entry {
+        uint64_t seq;
+        Vector3i lo, hi;
+    };
+    std::mutex lock;
+    uint64_t seq = 1;
+    uint64_t dropped_to = 0;
+    std::deque<Entry> e;
+    static constexpr size_t MAX = 8192;
+};
+static CellLog g_cell_log;
+static thread_local Vector3i t_edit_lo, t_edit_hi;
+static thread_local bool t_edit_any = false;
+
+static uint64_t cell_log_seq() {
+    std::lock_guard<std::mutex> lk(g_cell_log.lock);
+    return g_cell_log.seq;
+}
+
+/// This thread's edits since the last call, into the log.
+static void cell_log_flush() {
+    if (!t_edit_any) {
+        return;
+    }
+    t_edit_any = false;
+    std::lock_guard<std::mutex> lk(g_cell_log.lock);
+    g_cell_log.e.push_back(CellLog::Entry{ g_cell_log.seq++, t_edit_lo, t_edit_hi });
+    while (g_cell_log.e.size() > CellLog::MAX) {
+        g_cell_log.dropped_to = g_cell_log.e.front().seq;
+        g_cell_log.e.pop_front();
+    }
+}
+
+/// Was a cell in [lo, hi] edited after number `since`?
+static bool cell_log_hit(uint64_t since, const Vector3i &lo, const Vector3i &hi) {
+    std::lock_guard<std::mutex> lk(g_cell_log.lock);
+    if (since <= g_cell_log.dropped_to) {
+        return true;
+    }
+    for (auto it = g_cell_log.e.rbegin(); it != g_cell_log.e.rend() && it->seq >= since; ++it) {
+        if (it->lo.x <= hi.x && it->hi.x >= lo.x && it->lo.y <= hi.y && it->hi.y >= lo.y
+                && it->lo.z <= hi.z && it->hi.z >= lo.z) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void set_edit(int x, int yp, int z, int material) {
+    if (!t_edit_any) {
+        t_edit_lo = t_edit_hi = Vector3i(x, yp, z);
+        t_edit_any = true;
+    } else {
+        t_edit_lo = Vector3i(std::min(t_edit_lo.x, x), std::min(t_edit_lo.y, yp), std::min(t_edit_lo.z, z));
+        t_edit_hi = Vector3i(std::max(t_edit_hi.x, x), std::max(t_edit_hi.y, yp), std::max(t_edit_hi.z, z));
+    }
     // Before anything changes: the kept light's note of the cell, and of its
     // column's sky floor as it was (Docs/HandoffEditCells.md step 4).
     light_note(x, yp, z);
@@ -1169,6 +1230,28 @@ bool g_slope_pieces = false;
 // step), drawn as their own instanced layer that fades out with distance
 // like the tufts and pebbles. Off: the plain step (the mine world turns it on).
 bool g_edge_slopes = false;
+
+/// THE GROUND'S DETAIL LAYER (Docs/TerrainRegions.md 14): pieces placed by
+/// the ground's shape, drawn as instanced layers that fade with distance.
+/// Each kind is one MultiMesh layer (TerrainTile.DETAIL_KINDS, same keys).
+enum DetailKind {
+    DK_SLOPE1,       ///< a slope 1 stud deep in front of a one-course step
+    DK_SLOPE2,       ///< 2 studs deep
+    DK_CURVED2,      ///< a curved slope, 2 studs deep
+    DK_CORNER_IN,    ///< an inside corner (two steps meet round it)
+    DK_CORNER_OUT,   ///< an outside corner (a step's end turning)
+    DK_TILE,         ///< a smooth tile laid on a brick top (1 plate)
+    DK_SPIKE,        ///< a stalactite or stalagmite (caves)
+    DK_TALL2,        ///< a slope 2 courses tall, 2 studs deep (a two-course step)
+    DK_TALL3,        ///< a slope 3 courses tall, 1 stud deep (a three-course step)
+    DK_SIDE_STUD,    ///< a stud standing out of a cliff face
+    DK_SHORE,        ///< a wet smooth tile on the land at the sea's edge
+    DK_COUNT
+};
+const char *const DETAIL_KEYS[DK_COUNT] = { "slopes", "slopes_long", "slopes_curved",
+    "slope_corners_in", "slope_corners_out", "detail_tiles", "spikes", "slopes_tall2",
+    "slopes_tall3", "side_studs", "shore_tiles" };
+using DetailBufs = std::array<PackedFloat32Array, DK_COUNT>;
 
 // The top course on the bond, not the packer's ladder (Docs/TerrainBond.md).
 bool g_bond_top = false;
@@ -3538,6 +3621,37 @@ int BrickTerrain::generated_plate(int x, int z) {
 }
 
 int BrickTerrain::solid_at(int x, int yp, int z) { return g_field.solid_at(x, yp, z); }
+
+PackedInt32Array BrickTerrain::material_courses(Vector3i lo, Vector3i hi, int material, int plates) {
+    // WiringLinks.scan's walk in one call (Docs/HandoffEditCells.md step 6:
+    // a solid_at Callable a course-stud was a grenade's 0.1-0.3 ms). The same
+    // cells in the same order: x, then z, then y by `plates` from lo.y.
+    PackedInt32Array out;
+    if (plates < 1 || hi.x < lo.x || hi.z < lo.z || hi.y < lo.y) {
+        return out;
+    }
+    std::vector<int32_t> v;
+    for (int x = lo.x; x <= hi.x; ++x) {
+        for (int z = lo.z; z <= hi.z; ++z) {
+            for (int y = lo.y; y <= hi.y; y += plates) {
+                bool all = true;
+                for (int p = 0; p < plates && all; ++p) {
+                    all = g_field.solid_at(x, y + p, z) == material;
+                }
+                if (all) {
+                    v.push_back(x);
+                    v.push_back(y);
+                    v.push_back(z);
+                }
+            }
+        }
+    }
+    out.resize((int64_t)v.size());
+    if (!v.empty()) {
+        std::memcpy(out.ptrw(), v.data(), v.size() * sizeof(int32_t));
+    }
+    return out;
+}
 
 int BrickTerrain::get_edit_count() { return (int)edit_count(); }
 
@@ -6109,6 +6223,244 @@ void push_stud(PackedFloat32Array &buf, float px, float py, float pz, const Colo
     }
 }
 
+/// A detail piece (DetailKind): its basis X Y Z (columns), origin, colour,
+/// and with the sky light on the stud's four floats of light (filled by
+/// light_details once the tile is lit).
+void push_detail(PackedFloat32Array &b, const Vector3 &X, const Vector3 &Y, const Vector3 &Z,
+        const Vector3 &o, const Color &c) {
+    b.push_back(X.x); b.push_back(Y.x); b.push_back(Z.x); b.push_back(o.x);
+    b.push_back(X.y); b.push_back(Y.y); b.push_back(Z.y); b.push_back(o.y);
+    b.push_back(X.z); b.push_back(Y.z); b.push_back(Z.z); b.push_back(o.z);
+    b.push_back(c.r); b.push_back(c.g); b.push_back(c.b); b.push_back(1.0f);
+    if (stud_stride() == 20) {
+        b.push_back(1.0f); b.push_back(0.0f); b.push_back(0.0f); b.push_back(0.0f);
+    }
+}
+
+/// Where a detail piece reads its light: the middle of what it fills, by
+/// kind (corners and tiles have their origin at a corner of their cell).
+static Vector3 detail_probe(int kind, const float *b) {
+    const Vector3 X(b[0], b[4], b[8]), Y(b[1], b[5], b[9]), Z(b[2], b[6], b[10]);
+    const Vector3 o(b[3], b[7], b[11]);
+    const Vector3 xn = X.normalized(), yn = Y.normalized(), zn = Z.normalized();
+    switch (kind) {
+        case DK_CORNER_IN:
+        case DK_CORNER_OUT:
+            return o + (xn + zn) * (0.5f * STUD_M) + yn * (0.5f * BRICK_M);
+        case DK_TILE:
+        case DK_SHORE:
+            return o + (xn + zn) * (0.5f * STUD_M) + yn * (0.5f * PLATE_M);
+        case DK_SIDE_STUD:
+            return o + yn * (0.5f * STUD_M);
+        case DK_TALL2:
+        case DK_TALL3:
+            return o + zn * (0.5f * STUD_M) + yn * (0.5f * BRICK_M);
+        case DK_SPIKE:
+            return o + yn * (0.5f * BRICK_M);
+        default:
+            return o + zn * (0.5f * STUD_M) + yn * (0.5f * BRICK_M);
+    }
+}
+
+/// THE DETAIL LAYER'S LIGHT: each piece takes the light of the lit mesh
+/// vertex nearest the middle of what it fills, facing it -- the face of the
+/// floor, step or roof it stands against -- so a slope in a cave is as dark
+/// as the cave. Runs on the joined, lit mesh (kept regions' light included).
+static void light_details(const MeshBuf &m, DetailBufs &d) {
+    constexpr int SS = 20;
+    if (stud_stride() != SS || m.verts.is_empty() || m.custom0.size() < m.verts.size() * 4) {
+        return;
+    }
+    auto key = [](const Vector3 &p) -> int64_t {
+        const int64_t x = (int64_t)std::floor(p.x / STUD_M), y = (int64_t)std::floor(p.y / BRICK_M);
+        const int64_t z = (int64_t)std::floor(p.z / STUD_M);
+        return ((x & 0xFFFFF) << 40) | ((y & 0xFFFFF) << 20) | (z & 0xFFFFF);
+    };
+    std::vector<Vector3> probes;
+    std::unordered_map<int64_t, std::vector<int>> near;   // cell -> vertices
+    for (int k = 0; k < DK_COUNT; ++k) {
+        for (int64_t i = 0; i + SS <= d[k].size(); i += SS) {
+            const Vector3 p = detail_probe(k, d[k].ptr() + i);
+            probes.push_back(p);
+            for (int dz = -1; dz <= 1; ++dz)
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx)
+                        near.emplace(key(p + Vector3(dx * STUD_M, dy * BRICK_M, dz * STUD_M)),
+                                std::vector<int>());
+        }
+    }
+    if (probes.empty()) {
+        return;
+    }
+    const Vector3 *v = m.verts.ptr();
+    const int nv = m.verts.size();
+    for (int i = 0; i < nv; ++i) {
+        auto it = near.find(key(v[i]));
+        if (it != near.end()) {
+            it->second.push_back(i);
+        }
+    }
+    const Vector3 *nr = m.normals.ptr();
+    const uint8_t *cu = m.custom0.ptr();
+    size_t pi = 0;
+    for (int k = 0; k < DK_COUNT; ++k) {
+        float *b = d[k].ptrw();
+        for (int64_t i = 0; i + SS <= d[k].size(); i += SS, ++pi) {
+            const Vector3 p = probes[pi];
+            float best = 1e30f;
+            int bi = -1;
+            for (int dz = -1; dz <= 1; ++dz)
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        auto it = near.find(key(p + Vector3(dx * STUD_M, dy * BRICK_M, dz * STUD_M)));
+                        if (it == near.end()) {
+                            continue;
+                        }
+                        for (int vi : it->second) {
+                            const Vector3 to = p - v[vi];
+                            if (nr[vi].dot(to) <= 0.0f) {
+                                continue;   // a face looking away from it
+                            }
+                            const float dd = to.length_squared();
+                            if (dd < best) {
+                                best = dd;
+                                bi = vi;
+                            }
+                        }
+                    }
+            if (bi >= 0) {
+                b[i + 16] = (float)cu[(size_t)bi * 4 + 3] / 255.0f;
+                b[i + 17] = std::min(1.0f, (float)cu[(size_t)bi * 4 + 1] / 60.0f);
+            }
+        }
+    }
+}
+
+/// A course with no edit in any of its plates (the detail layer goes on the
+/// ground as generated only: digging and building never grow pieces).
+static bool course_unedited(int x, int course, int z) {
+    if (edits_empty()) {
+        return true;
+    }
+    for (int p = 0; p < PLATES_PER_CELL; ++p) {
+        if (edit_at(pack_cell(x, course * PLATES_PER_CELL + p, z)) >= 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// One choice for a run of 4 studs along a step (TerrainRegions.md 14): 0
+/// none, 1 steep, 2 gentle, 3 curved. Steps are found from either side by
+/// the same (direction, line, run), so a step takes its pieces in stretches.
+static int step_choice(int r, int line, int along) {
+    const int run = floor_div(along, 4);
+    const int key = (r * 7919) ^ line;
+    if (hashf(run, key, 0x51A7) >= 0.6f) {
+        return 0;
+    }
+    const float h = hashf(run, key, 0x51A8);
+    return h < 0.45f ? 1 : (h < 0.75f ? 2 : 3);
+}
+
+/// THE CAVES' DETAIL (TerrainRegions.md 14.2), from the voxels: slopes in
+/// front of one-course steps of a cave floor, the same hung upside down
+/// under one-course steps of a roof, and spikes (stalactites from roofs,
+/// stalagmites from floors) -- columns [x0, x1) x [z0, z1), plates [lo, hi).
+/// `top_of(lx, lz)` (or null): a column's top plate, whose floor the surface
+/// rule has (so it is skipped here). Unedited courses only.
+static void place_voxel_details(const TileSample &s, int x0, int z0, int x1, int z1, int lo, int hi,
+        DetailBufs &d, const std::function<int(int, int)> &top_of) {
+    static const int DX[4] = { -1, 1, 0, 0 };
+    static const int DZ[4] = { 0, 0, -1, 1 };
+    const int gx0 = s.tx * TILE, gz0 = s.tz * TILE;
+    auto solid_c = [&](int lx, int c, int lz) {
+        return s.solid(lx, c * PLATES_PER_CELL + 1, lz);
+    };
+    auto colour = [&](int lx, int c, int lz) {
+        const int mat = s.voxel(lx, c * PLATES_PER_CELL + 1, lz);
+        Color k = filament_colour(material_filament(mat));
+        const float t = piece_tint(g_field.seed, gx0 + lx, gz0 + lz);
+        return Color(k.r * t, k.g * t, k.b * t, 1.0f);
+    };
+    auto unedited = [&](int lx, int c, int lz) { return course_unedited(gx0 + lx, c, gz0 + lz); };
+    const int c_lo = floor_div(lo, PLATES_PER_CELL) + 2, c_hi = floor_div(hi - 1, PLATES_PER_CELL) - 1;
+    for (int lz = z0; lz < z1; ++lz) {
+        for (int lx = x0; lx < x1; ++lx) {
+            const int top = top_of ? top_of(lx, lz) : INT_MAX;
+            for (int c = c_lo; c <= c_hi; ++c) {
+                const bool here = solid_c(lx, c, lz);
+                const bool below = solid_c(lx, c - 1, lz);
+                const bool above = solid_c(lx, c + 1, lz);
+                // A FLOOR (solid here, air over it), not the column's top.
+                if (here && !above && (c + 1) * PLATES_PER_CELL <= top - 1) {
+                    bool placed = false;
+                    for (int r = 0; r < 4 && !placed; ++r) {
+                        const int wx = lx + DX[r], wz = lz + DZ[r];
+                        if (!solid_c(wx, c + 1, wz) || solid_c(wx, c + 2, wz)
+                                || !unedited(lx, c + 1, lz) || !unedited(wx, c + 1, wz) || !unedited(lx, c, lz)) {
+                            continue;
+                        }
+                        const int line = DX[r] != 0 ? gx0 + wx : gz0 + wz;
+                        const int along = (DX[r] != 0 ? gz0 + lz : gx0 + lx) + 31 * c;
+                        if (step_choice(r, line, along) == 0) {
+                            continue;
+                        }
+                        const Vector3 Z((float)-DX[r], 0.0f, (float)-DZ[r]);
+                        const Vector3 Y(0.0f, 1.0f, 0.0f);
+                        const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r]) * STUD_M,
+                                (float)((c + 1) * PLATES_PER_CELL) * PLATE_M,
+                                ((float)lz + 0.5f + 0.5f * DZ[r]) * STUD_M);
+                        push_detail(d[DK_SLOPE1], Y.cross(Z), Y, Z, o, colour(wx, c + 1, wz));
+                        placed = true;
+                    }
+                    // A stalagmite where the cave is two courses tall over it.
+                    if (!placed && !solid_c(lx, c + 2, lz) && unedited(lx, c, lz) && unedited(lx, c + 1, lz)
+                            && hashf(gx0 + lx, gz0 + lz * 977 + c, 0x5A16) < 1.0f / 70.0f) {
+                        const float sc = 0.7f + 0.8f * hashf(gx0 + lx, gz0 + lz, c ^ 0x5A17);
+                        push_detail(d[DK_SPIKE], Vector3(sc, 0, 0), Vector3(0, sc, 0), Vector3(0, 0, sc),
+                                Vector3(((float)lx + 0.5f) * STUD_M, (float)((c + 1) * PLATES_PER_CELL) * PLATE_M,
+                                        ((float)lz + 0.5f) * STUD_M), colour(lx, c, lz));
+                    }
+                }
+                // A ROOF (solid here, air under it).
+                if (here && !below) {
+                    bool placed = false;
+                    for (int r = 0; r < 4 && !placed; ++r) {
+                        const int wx = lx + DX[r], wz = lz + DZ[r];
+                        if (!solid_c(wx, c - 1, wz) || solid_c(wx, c - 2, wz)
+                                || !unedited(lx, c - 1, lz) || !unedited(wx, c - 1, wz) || !unedited(lx, c, lz)) {
+                            continue;
+                        }
+                        const int line = DX[r] != 0 ? gx0 + wx : gz0 + wz;
+                        const int along = (DX[r] != 0 ? gz0 + lz : gx0 + lx) + 37 * c;
+                        if (step_choice(r + 4, line, along) == 0) {
+                            continue;
+                        }
+                        // Upside down: Y points down, X = Y x Z keeps it a
+                        // turn, not a mirror (the same mesh, its faces out).
+                        const Vector3 Z((float)-DX[r], 0.0f, (float)-DZ[r]);
+                        const Vector3 Y(0.0f, -1.0f, 0.0f);
+                        const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r]) * STUD_M,
+                                (float)(c * PLATES_PER_CELL) * PLATE_M,
+                                ((float)lz + 0.5f + 0.5f * DZ[r]) * STUD_M);
+                        push_detail(d[DK_SLOPE1], Y.cross(Z), Y, Z, o, colour(wx, c - 1, wz));
+                        placed = true;
+                    }
+                    // A stalactite where the cave is two courses tall under it.
+                    if (!placed && !solid_c(lx, c - 2, lz) && unedited(lx, c, lz) && unedited(lx, c - 1, lz)
+                            && hashf(gx0 + lx, gz0 + lz * 977 + c, 0x5A18) < 1.0f / 40.0f) {
+                        const float sc = 0.7f + 0.9f * hashf(gx0 + lx, gz0 + lz, c ^ 0x5A19);
+                        push_detail(d[DK_SPIKE], Vector3(-sc, 0, 0), Vector3(0, -sc, 0), Vector3(0, 0, sc),
+                                Vector3(((float)lx + 0.5f) * STUD_M, (float)(c * PLATES_PER_CELL) * PLATE_M,
+                                        ((float)lz + 0.5f) * STUD_M), colour(lx, c, lz));
+                    }
+                }
+            }
+        }
+    }
+}
+
 } // namespace
 
 static int g_coarse_smooth_step = 8;
@@ -7979,6 +8331,7 @@ struct LightWork {
 /// fresh fill. A kept chunk it needs missing (an edit far from the eye):
 /// the chunks round the edit dropped and every tile within reach named.
 void light_update() {
+    cell_log_flush();
     if (t_ln.courses.empty()) {
         return;
     }
@@ -8355,6 +8708,12 @@ struct LightSegs {
     std::vector<LightReads> reads;
     float y_lo = 1e30f, y_hi = -1e30f;
     bool overlay_dark = false;
+    /// Step 5c (Docs/HandoffEditCells.md): `rec` keeps, for each BEHIND_FACE
+    /// vertex, the point its light was read at (`bq`, by vertex) -- the far
+    /// side of the brick in front. A light-only pass puts those points in
+    /// place of the vertices and runs with no behind cells: the same bytes.
+    bool rec = false;
+    std::vector<Vector3> bq;
 };
 static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictionary &out,
         PackedFloat32Array *studs = nullptr, LightSegs *segs = nullptr) {
@@ -8538,9 +8897,17 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
         }
         return q;
     };
+    const bool rec = segs != nullptr && segs->rec;
+    if (rec) {
+        segs->bq.assign((size_t)n, Vector3());
+    }
     auto corners = [&](int i, int &ix, int &iy, int &iz, float &fx, float &fy, float &fz) {
-        if (t_behind != nullptr && c0[(size_t)i * 4 + 2] == BEHIND_FACE) {
-            corners_at(behind_at(i), nr[i], ix, iy, iz, fx, fy, fz);
+        if (c0[(size_t)i * 4 + 2] == BEHIND_FACE && (t_behind != nullptr || rec)) {
+            const Vector3 q = t_behind != nullptr ? behind_at(i) : v[i];
+            if (rec) {
+                segs->bq[(size_t)i] = q;
+            }
+            corners_at(q, nr[i], ix, iy, iz, fx, fy, fz);
             return;
         }
         corners_at(v[i], nr[i], ix, iy, iz, fx, fy, fz);
@@ -8826,9 +9193,16 @@ static void light_note(int x, int yp, int z) {
 static void light_flush_into(std::set<std::pair<int, int>> &touched, Dictionary &out) {
     live_publish_now();
     light_update();
+    // Step 5c: the tiles named only by light (no cell of theirs changed) --
+    // a light-only rewrite can do for them (BrickTerrain.relight_tile).
+    PackedInt32Array light_only;
     for (const auto &t : t_light_tiles) {
-        touched.insert(t);
+        if (touched.insert(t).second) {
+            light_only.push_back(t.first);
+            light_only.push_back(t.second);
+        }
     }
+    out["light_tiles"] = light_only;
     if (t_light_box) {
         out["light_lo"] = t_light_lo;
         out["light_hi"] = t_light_hi;
@@ -9540,6 +9914,7 @@ Dictionary BrickTerrain::build_section(int tx, int sy, int tz) {
     int cave_boxes = 0;
     PackedFloat32Array studs;
     int stud_count = 0;
+    DetailBufs detail;
     ColBands cols;
     struct ColsReset { ~ColsReset() { t_cols = nullptr; } } cols_reset;
     if (sample_section(tx, sy, tz, s)) {
@@ -9554,7 +9929,11 @@ Dictionary BrickTerrain::build_section(int tx, int sy, int tz) {
             out["behind_baked"] = true;
         }
         cave_boxes = add_section_boxes(s, boxes, box_regions);
+        if (g_edge_slopes) {
+            place_voxel_details(s, 0, 0, TILE, TILE, s.lo_owned(), s.hi_owned(), detail, nullptr);
+        }
         sky_light_pass(m, s, false, out, &studs);
+        light_details(m, detail);
         t_behind = nullptr;
         out["glass_mesh"] = split_glass(m);
         out["behind_mesh"] = split_behind(m);
@@ -9583,8 +9962,9 @@ Dictionary BrickTerrain::build_section(int tx, int sy, int tz) {
     out["stud_stride"] = stud_stride();
     out["tufts"] = PackedFloat32Array();
     out["pebbles"] = PackedFloat32Array();
-    out["slopes"] = PackedFloat32Array();
-    out["slopes_long"] = PackedFloat32Array();
+    for (int k = 0; k < DK_COUNT; ++k) {
+        out[DETAIL_KEYS[k]] = detail[(size_t)k];
+    }
     out["bricks"] = PackedFloat32Array();
     out["brick_count"] = 0;
     out["boxes"] = boxes;
@@ -9612,7 +9992,7 @@ struct RegionOut {
     bool geo_ok = false;
     MeshBuf main, glass, behind;
     PackedFloat32Array studs, tufts, pebbles, bricks;
-    PackedFloat32Array slopes, slopes_long;   ///< edge slopes, 1 and 2 studs deep
+    DetailBufs detail;   ///< the detail layer's pieces, by DetailKind
     int stud_count = 0, scatter_count = 0, brick_count = 0, curve_cells = 0;
     std::vector<NoteRec> notes;
     /// Lit from the kept light (else: lit again next bake), at log number
@@ -9626,6 +10006,10 @@ struct RegionOut {
     /// Its behind vertices' walks (sample plates) and the behind cells there.
     std::array<int, 6> walk_box{ 0, 0, 0, -1, -1, -1 };
     uint64_t walk_hash = 0;
+    /// Step 5c: where each BEHIND_FACE vertex of main, glass, behind (in
+    /// vertex order) read its light (LightSegs::bq); `lpts_ok` once lit so.
+    std::vector<Vector3> lpts[3];
+    bool lpts_ok = false;
     bool dark = false;
     float ylo = 1e30f, yhi = -1e30f;
 };
@@ -9699,6 +10083,7 @@ static uint64_t region_global_hash(int tx, int tz, bool behind_baked, bool tops,
             | (tops ? 4u : 0u) | (g_bond_top ? 8u : 0u) | ((uint64_t)mat0 << 8)
             | ((uint64_t)stud_stride() << 16) | ((uint64_t)(uint32_t)brick::fit_square_offset() << 32)
             | ((uint64_t)(g_edge_slopes ? 1u : 0u) << 24));
+    h.u64(g_edge_slopes && BrickFluid::get_sea_on() ? (uint64_t)(uint32_t)BrickFluid::get_sea_course() : ~0ULL);
     for (int dz = -1; dz <= 1; ++dz) {
         for (int dx = -1; dx <= 1; ++dx) {
             h.u64(fill_serial(tx + dx, tz + dz));
@@ -9895,6 +10280,9 @@ struct RegionCache {
     struct Tile {
         std::vector<std::shared_ptr<const RegionOut>> r;
         uint64_t used = 0;
+        /// The cell log's number before the sample its regions were last
+        /// checked against (a bake's, or a light-only rewrite's, 5c).
+        uint64_t geo_seq = 0;
     };
     std::unordered_map<int64_t, Tile> tiles;
     uint64_t clock = 0;
@@ -9907,21 +10295,27 @@ struct RegionCache {
 static RegionCache *g_rcache = new RegionCache();
 constexpr size_t RCACHE_MAX = 25;   // the light ring's 5 x 5
 
-static void region_cache_get(int tx, int tz, std::vector<std::shared_ptr<const RegionOut>> &out) {
+static void region_cache_get(int tx, int tz, std::vector<std::shared_ptr<const RegionOut>> &out,
+        uint64_t *geo_seq = nullptr) {
     std::lock_guard<std::mutex> lk(g_rcache->lock);
     auto it = g_rcache->tiles.find(tile_key(tx, tz));
     if (it != g_rcache->tiles.end()) {
         out = it->second.r;
         it->second.used = ++g_rcache->clock;
+        if (geo_seq != nullptr) {
+            *geo_seq = it->second.geo_seq;
+        }
     }
 }
 
-static void region_cache_put(int tx, int tz, const std::vector<std::shared_ptr<const RegionOut>> &r) {
+static void region_cache_put(int tx, int tz, const std::vector<std::shared_ptr<const RegionOut>> &r,
+        uint64_t geo_seq = 0) {
     std::vector<std::shared_ptr<const RegionOut>> old;   // freed out of the lock
     std::lock_guard<std::mutex> lk(g_rcache->lock);
     RegionCache::Tile &t = g_rcache->tiles[tile_key(tx, tz)];
     old.swap(t.r);
     t.r = r;
+    t.geo_seq = geo_seq;
     t.used = ++g_rcache->clock;
     while (g_rcache->tiles.size() > RCACHE_MAX) {
         auto worst = g_rcache->tiles.begin();
@@ -9951,8 +10345,10 @@ static void region_cache_stats(Dictionary &d, bool reset) {
                 for (const MeshBuf *b : { &r->main, &r->glass, &r->behind }) {
                     bytes += (int64_t)b->verts.size() * (12 + 12 + 16 + 8 + 8 + 4) + (int64_t)b->indices.size() * 4;
                 }
-                bytes += ((int64_t)r->studs.size() + r->tufts.size() + r->pebbles.size() + r->bricks.size()
-                        + r->slopes.size() + r->slopes_long.size()) * 4;
+                bytes += ((int64_t)r->studs.size() + r->tufts.size() + r->pebbles.size() + r->bricks.size()) * 4;
+                for (const PackedFloat32Array &db : r->detail) {
+                    bytes += (int64_t)db.size() * 4;
+                }
                 bytes += (int64_t)r->notes.size() * (int64_t)sizeof(NoteRec);
             }
         }
@@ -10040,6 +10436,35 @@ static bool light_kept_for(int tx, int tz) {
             && deepest_edit_near(tx, tz) != INT_MAX;
 }
 
+/// Step 5c: what the tile's regions read, all of them, in order -- the same
+/// number means the same geometry (a light-only rewrite checks it against
+/// the tile drawn).
+static uint64_t tile_geo_hash(const std::vector<std::shared_ptr<const RegionOut>> &use) {
+    H64 h;
+    h.u64((uint64_t)use.size());
+    for (const auto &r : use) {
+        h.u64(r ? r->geo : 0);
+    }
+    return h.h;
+}
+
+/// The kept regions of (tx, tz) replaced by `now` only if they are still
+/// `was` (a full bake may have put its own meanwhile).
+static bool region_cache_swap(int tx, int tz, const std::vector<std::shared_ptr<const RegionOut>> &was,
+        const std::vector<std::shared_ptr<const RegionOut>> &now, uint64_t geo_seq) {
+    std::vector<std::shared_ptr<const RegionOut>> old;   // freed out of the lock
+    std::lock_guard<std::mutex> lk(g_rcache->lock);
+    auto it = g_rcache->tiles.find(tile_key(tx, tz));
+    if (it == g_rcache->tiles.end() || it->second.r != was) {
+        return false;
+    }
+    old.swap(it->second.r);
+    it->second.r = now;
+    it->second.used = ++g_rcache->clock;
+    it->second.geo_seq = geo_seq;
+    return true;
+}
+
 static Dictionary build_tile_impl(int tx, int tz, bool use_cache);
 Dictionary BrickTerrain::build_tile(int tx, int tz) {
     return build_tile_impl(tx, tz, true);
@@ -10061,6 +10486,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     struct OverlayReset { ~OverlayReset() { t_bricks = nullptr; } } overlay_reset;
     const uint64_t t0 = Time::get_singleton()->get_ticks_usec();
 
+    const uint64_t cell_seq0 = cell_log_seq();   // before the sample (5c)
     TileSample s;
     const std::shared_ptr<const brick::TilePack> packed = brick::packed_tile(tx, tz, s);
     const std::vector<Piece> &pieces = packed->pieces;
@@ -10528,6 +10954,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         PackedFloat32Array &tufts = o.tufts;
         PackedFloat32Array &pebbles = o.pebbles;
         PackedFloat32Array &bricks = o.bricks;
+        DetailBufs &o_detail = o.detail;
         int &stud_count = o.stud_count;
         int &scatter_count = o.scatter_count;
         int &brick_count = o.brick_count;
@@ -11063,26 +11490,33 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         }
     }
 
-    // EDGE SLOPES (Docs/TerrainRegions.md 14). A flat brick-topped cell whose
-    // neighbour toward r is exactly one course higher gets a slope piece in
-    // front of that step: its back against the step, its top flush with the
-    // upper ground, falling away from it 1 stud (steep) or 2 (gentle). Placed
-    // by the step, not scattered: chosen a run of 4 studs along the step at a
-    // time (the same hash all along the run), so a step takes its slopes in
-    // whole stretches. A cell takes one slope; rocks and tufts keep off it.
-    // Its studs stay: a slope is taller than a stud everywhere over its cells
-    // (0.086 m at the least against 0.074), so they are hidden while it is
-    // drawn and there when it has faded. Visual only (no collision): far
-    // away the step is what it was.
-    std::vector<int32_t> slope_cells;
+    // THE DETAIL LAYER ON THE SURFACE (Docs/TerrainRegions.md 14). A brick-
+    // or tile-topped cell whose neighbour is exactly one course higher gets a
+    // slope in front of that step: back against it, top flush with the upper
+    // ground, falling away 1 stud (steep) or 2 (gentle, or curved). Where two
+    // steps meet round a cell, an inside corner; where a step's end turns
+    // (two slopes meeting at a corner of the upper ground), an outside
+    // corner. Chosen in runs of 4 studs along a step (step_choice). On the
+    // ground AS GENERATED only (top as generated, no placed brick): digging
+    // and building never grow pieces. A cell takes one piece; rocks and tufts
+    // keep off it. Its studs stay: every piece is higher than a stud over its
+    // cells (0.086 m at the least against 0.074), so they are hidden while
+    // it is drawn and there when it has faded. Then smooth tiles on flat
+    // studded tops, and the caves' pieces under overhangs. Visual only.
+    std::vector<int32_t> detail_cells;
     if (g_edge_slopes && !g_smooth_terrain) {
         const int DX[4] = { -1, 1, 0, 0 };
         const int DZ[4] = { 0, 0, -1, 1 };
+        const Vector3 UPV(0.0f, 1.0f, 0.0f);
+        auto in_r = [&](int lx, int lz) { return lx >= R.x0 && lz >= R.z0 && lx < R.x1 && lz < R.z1; };
+        auto as_made = [&](int lx, int lz) {
+            const int i = TileSample::idx(lx, lz);
+            int a, b, c, d;
+            return s.tp[i] == s.gtp[i]
+                    && !placed_at(gx0 + lx, floor_div(s.tp[i], PLATES_PER_CELL), gz0 + lz, a, b, c, d);
+        };
         auto lower_ok = [&](int lx, int lz, int tp) {
-            if (lx < R.x0 || lz < R.z0 || lx >= R.x1 || lz >= R.z1) {
-                return false;   // a region's things stay in it (5a)
-            }
-            if (blocked[(size_t)lx + TILE * lz]) {
+            if (!in_r(lx, lz) || blocked[(size_t)lx + TILE * lz]) {
                 return false;
             }
             const int i = TileSample::idx(lx, lz);
@@ -11095,64 +11529,278 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                     || (pieces[(size_t)ow].kind != PIECE_BRICK && pieces[(size_t)ow].kind != PIECE_TILE)) {
                 return false;
             }
-            int a, b, c, d;
-            return !placed_at(gx0 + lx, floor_div(tp, PLATES_PER_CELL), gz0 + lz, a, b, c, d);
+            return as_made(lx, lz);
         };
+        auto wall_ok = [&](int wx, int wz, int tp) {
+            const int j = TileSample::idx(wx, wz);
+            return s.tp[j] == tp + PLATES_PER_CELL && !s.smooth[j] && s.ramp[j] == 255
+                    && s.mat[j] != MAT_ROAD && as_made(wx, wz);
+        };
+        auto take = [&](int lx, int lz) {
+            blocked[(size_t)lx + TILE * lz] = 1;
+            detail_cells.push_back(lx + TILE * lz);
+        };
+        auto colour_of = [&](int lx, int lz) {
+            const int i = TileSample::idx(lx, lz);
+            Color c = piece_colour(s, lx, lz, s.mat[i], true);
+            c.a = 1.0f;
+            return c;
+        };
+        auto base_y = [&](int tp) { return (float)(tp + 1) * PLATE_M; };
+        auto choice = [&](int lx, int lz, int r) {
+            const int wx = lx + DX[r], wz = lz + DZ[r];
+            return step_choice(r, DX[r] != 0 ? gx0 + wx : gz0 + wz, DX[r] != 0 ? gz0 + lz : gx0 + lx);
+        };
+        // A corner piece's frame: X and Z away from its walls (sx, sz), the
+        // origin at the cell's corner where they meet; a corner is the same
+        // turned over its diagonal, so X and Z swap to keep it a turn.
+        auto corner = [&](DetailKind k, int lx, int lz, int sx, int sz, int tp, const Color &col) {
+            Vector3 X((float)sx, 0.0f, 0.0f), Z(0.0f, 0.0f, (float)sz);
+            if (sx * sz < 0) {
+                std::swap(X, Z);
+            }
+            const Vector3 o(((float)lx + (sx > 0 ? 0.0f : 1.0f)) * STUD_M, base_y(tp),
+                    ((float)lz + (sz > 0 ? 0.0f : 1.0f)) * STUD_M);
+            push_detail(o_detail[k], X, UPV, Z, o, col);
+        };
+        // What each cell took: -1 none, else kind * 4 + direction.
+        std::vector<int16_t> rec((size_t)TILE * TILE, -1);
+        // A straight steep slope at (lx, lz) facing r, taken.
+        auto steep = [&](int lx, int lz, int r, int tp) {
+            take(lx, lz);
+            rec[(size_t)lx + TILE * lz] = (int16_t)(DK_SLOPE1 * 4 + r);
+            const Vector3 Z((float)-DX[r], 0.0f, (float)-DZ[r]);
+            const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r]) * STUD_M, base_y(tp),
+                    ((float)lz + 0.5f + 0.5f * DZ[r]) * STUD_M);
+            push_detail(o_detail[DK_SLOPE1], UPV.cross(Z), UPV, Z, o, colour_of(lx + DX[r], lz + DZ[r]));
+        };
+        // OUTSIDE CORNERS first: a cell diagonal from a corner of the upper
+        // ground (one course up), the two cells between level with it and
+        // each in front of that corner. If either side's run has pieces, the
+        // corner takes the outside corner and both sides a steep slope (as an
+        // inside corner takes either run's), so the turn is whole.
         for (int lz = R.z0; lz < R.z1; ++lz) {
             for (int lx = R.x0; lx < R.x1; ++lx) {
-                const int i = TileSample::idx(lx, lz);
-                const int tp = s.tp[i];
+                const int tp = s.tp[TileSample::idx(lx, lz)];
+                if (!lower_ok(lx, lz, tp)) {
+                    continue;
+                }
+                bool done = false;
+                for (int sx = -1; sx <= 1 && !done; sx += 2) {
+                    for (int sz = -1; sz <= 1 && !done; sz += 2) {
+                        const int rz = sz < 0 ? 2 : 3, rx = sx < 0 ? 0 : 1;
+                        const int ax = lx + sx, bz = lz + sz;
+                        if (!wall_ok(ax, bz, tp) || !lower_ok(ax, lz, tp) || !lower_ok(lx, bz, tp)
+                                || wall_ok(lx + DX[rz], lz + DZ[rz], tp) || wall_ok(lx + DX[rx], lz + DZ[rx], tp)) {
+                            continue;
+                        }
+                        if (choice(ax, lz, rz) == 0 && choice(lx, bz, rx) == 0) {
+                            continue;
+                        }
+                        corner(DK_CORNER_OUT, lx, lz, -sx, -sz, tp, colour_of(ax, bz));
+                        take(lx, lz);
+                        rec[(size_t)lx + TILE * lz] = (int16_t)(DK_CORNER_OUT * 4);
+                        steep(ax, lz, rz, tp);
+                        steep(lx, bz, rx, tp);
+                        done = true;
+                    }
+                }
+            }
+        }
+        for (int lz = R.z0; lz < R.z1; ++lz) {
+            for (int lx = R.x0; lx < R.x1; ++lx) {
+                const int tp = s.tp[TileSample::idx(lx, lz)];
+                if (!lower_ok(lx, lz, tp)) {
+                    continue;
+                }
+                bool w[4];
                 for (int r = 0; r < 4; ++r) {
-                    if (!lower_ok(lx, lz, tp)) {
-                        break;
-                    }
-                    const int wx = lx + DX[r], wz = lz + DZ[r];
-                    const int j = TileSample::idx(wx, wz);
-                    if (s.tp[j] != tp + PLATES_PER_CELL || s.smooth[j] || s.ramp[j] != 255
-                            || s.mat[j] == MAT_ROAD) {
+                    w[r] = wall_ok(lx + DX[r], lz + DZ[r], tp);
+                }
+                // Two steps round it: an inside corner, if either run has one.
+                int rx = w[0] ? 0 : (w[1] ? 1 : -1), rz = w[2] ? 2 : (w[3] ? 3 : -1);
+                if (rx >= 0 && rz >= 0 && (choice(lx, lz, rx) != 0 || choice(lx, lz, rz) != 0)) {
+                    corner(DK_CORNER_IN, lx, lz, -DX[rx], -DZ[rz], tp, colour_of(lx + DX[rx], lz));
+                    take(lx, lz);
+                    rec[(size_t)lx + TILE * lz] = (int16_t)(DK_CORNER_IN * 4);
+                    continue;
+                }
+                for (int r = 0; r < 4; ++r) {
+                    const int ch = w[r] ? choice(lx, lz, r) : 0;
+                    if (ch == 0) {
                         continue;
                     }
-                    int a, b, c, d;
-                    if (placed_at(gx0 + wx, floor_div(s.tp[j], PLATES_PER_CELL), gz0 + wz, a, b, c, d)) {
-                        continue;   // a player's wall keeps its own foot
-                    }
-                    // The run along the step this cell is in, and its choice.
-                    const int along = DX[r] != 0 ? gz0 + lz : gx0 + lx;
-                    const int line = DX[r] != 0 ? gx0 + wx : gz0 + wz;
-                    const int run = floor_div(along, 4);
-                    const int key = (r * 7919) ^ line;
-                    if (hashf(run, key, 0x51A7) >= 0.6f) {
-                        continue;
-                    }
-                    int depth = hashf(run, key, 0x51A8) < 0.5f ? 2 : 1;
+                    int depth = ch >= 2 ? 2 : 1;
                     if (depth == 2 && !lower_ok(lx - DX[r], lz - DZ[r], tp)) {
                         depth = 1;
                     }
-                    for (int k = 0; k < depth; ++k) {
-                        const int32_t c = (lx - DX[r] * k) + TILE * (lz - DZ[r] * k);
-                        blocked[(size_t)c] = 1;
-                        slope_cells.push_back(c);
+                    // The step ends here at a corner of the upper ground (the
+                    // cell beside it level with this one, the step not going
+                    // on): steep, so the outside corner there fits it.
+                    for (int p = 0; p < 4 && depth == 2; ++p) {
+                        if (DX[p] * DX[r] + DZ[p] * DZ[r] != 0) {
+                            continue;
+                        }
+                        const int wx = lx + DX[r] + DX[p], wz = lz + DZ[r] + DZ[p];
+                        const int nx = lx + DX[p], nz = lz + DZ[p];
+                        if (s.tp[TileSample::idx(nx, nz)] == tp && s.tp[TileSample::idx(wx, wz)] == tp) {
+                            depth = 1;
+                        }
                     }
-                    // Local frame: +z away from the step (each depth its own
-                    // mesh, nothing scaled), +x along it, the origin at the
-                    // step's foot in the middle of the cell's edge.
-                    const float zx = (float)-DX[r], zz = (float)-DZ[r];
-                    const float ox = ((float)lx + 0.5f + 0.5f * (float)DX[r]) * STUD_M;
-                    const float oz = ((float)lz + 0.5f + 0.5f * (float)DZ[r]) * STUD_M;
-                    const float oy = (float)(tp + 1) * PLATE_M;
-                    Color col = piece_colour(s, wx, wz, s.mat[j], true);
-                    col.a = 1.0f;
-                    PackedFloat32Array &buf = depth == 2 ? o.slopes_long : o.slopes;
-                    // MultiMesh rows: the basis' rows, then the origin.
-                    // x = y cross z = (zz, 0, -zx).
-                    buf.push_back(zz);   buf.push_back(0.0f); buf.push_back(zx);  buf.push_back(ox);
-                    buf.push_back(0.0f); buf.push_back(1.0f); buf.push_back(0.0f); buf.push_back(oy);
-                    buf.push_back(-zx);  buf.push_back(0.0f); buf.push_back(zz);  buf.push_back(oz);
-                    buf.push_back(col.r); buf.push_back(col.g); buf.push_back(col.b); buf.push_back(col.a);
+                    const DetailKind k = depth == 1 ? DK_SLOPE1 : (ch == 3 ? DK_CURVED2 : DK_SLOPE2);
+                    for (int q = 0; q < depth; ++q) {
+                        take(lx - DX[r] * q, lz - DZ[r] * q);
+                    }
+                    rec[(size_t)lx + TILE * lz] = (int16_t)(k * 4 + r);
+                    const Vector3 Z((float)-DX[r], 0.0f, (float)-DZ[r]);
+                    const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r]) * STUD_M, base_y(tp),
+                            ((float)lz + 0.5f + 0.5f * DZ[r]) * STUD_M);
+                    push_detail(o_detail[k], UPV.cross(Z), UPV, Z, o, colour_of(lx + DX[r], lz + DZ[r]));
                     break;
                 }
             }
         }
+        // TALL STEPS: a cell in front of a step two or three courses high
+        // (and no one-course piece) gets a taller slope: 2 courses over 2
+        // studs, or 3 over 1 (as LEGO's 75-degree slope), the same runs.
+        auto tall_ok = [&](int wx, int wz, int tp, int rise) {
+            const int j = TileSample::idx(wx, wz);
+            return s.tp[j] == tp + rise * PLATES_PER_CELL && !s.smooth[j] && s.ramp[j] == 255
+                    && s.mat[j] != MAT_ROAD && as_made(wx, wz);
+        };
+        for (int lz = R.z0; lz < R.z1; ++lz) {
+            for (int lx = R.x0; lx < R.x1; ++lx) {
+                const int tp = s.tp[TileSample::idx(lx, lz)];
+                if (!lower_ok(lx, lz, tp)) {
+                    continue;
+                }
+                for (int r = 0; r < 4; ++r) {
+                    const int wx = lx + DX[r], wz = lz + DZ[r];
+                    const int rise = tall_ok(wx, wz, tp, 2) ? 2 : (tall_ok(wx, wz, tp, 3) ? 3 : 0);
+                    if (rise == 0 || choice(lx, lz, r) == 0) {
+                        continue;
+                    }
+                    const int depth = rise == 2 && lower_ok(lx - DX[r], lz - DZ[r], tp) ? 2 : 1;
+                    if (rise == 2 && depth == 1) {
+                        continue;   // a two-course slope needs its two studs
+                    }
+                    for (int q = 0; q < depth; ++q) {
+                        take(lx - DX[r] * q, lz - DZ[r] * q);
+                    }
+                    const Vector3 Z((float)-DX[r], 0.0f, (float)-DZ[r]);
+                    const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r]) * STUD_M, base_y(tp),
+                            ((float)lz + 0.5f + 0.5f * DZ[r]) * STUD_M);
+                    push_detail(o_detail[rise == 2 ? DK_TALL2 : DK_TALL3], UPV.cross(Z), UPV, Z, o,
+                            colour_of(wx, wz));
+                    break;
+                }
+            }
+        }
+        // SMOOTH TILES on flat studded tops: one patch in 28 cells, 1x1 to
+        // 2x2, one plate tall, the brick's own colour.
+        for (int lz = R.z0; lz < R.z1; ++lz) {
+            for (int lx = R.x0; lx < R.x1; ++lx) {
+                const int gx = gx0 + lx, gz = gz0 + lz;
+                if (hashf(gx, gz, 0x711E) >= 1.0f / 28.0f) {
+                    continue;
+                }
+                const float hs = hashf(gx, gz, 0x711F);
+                int w = hs < 0.4f ? 1 : 2, dd = (hs < 0.25f || (hs >= 0.4f && hs < 0.6f)) ? 1 : 2;
+                const int tp = s.tp[TileSample::idx(lx, lz)];
+                auto fits = [&](int w2, int d2) {
+                    for (int dz = 0; dz < d2; ++dz)
+                        for (int dx = 0; dx < w2; ++dx) {
+                            const int cx = lx + dx, cz = lz + dz;
+                            if (!lower_ok(cx, cz, tp) || !s.plate[TileSample::idx(cx, cz)]) {
+                                return false;
+                            }
+                            const int32_t ow = owner[(size_t)cx + TILE * cz];
+                            if (pieces[(size_t)ow].studded == 0) {
+                                return false;
+                            }
+                        }
+                    return true;
+                };
+                if (!fits(w, dd)) {
+                    w = 1;
+                    dd = 1;
+                    if (!fits(1, 1)) {
+                        continue;
+                    }
+                }
+                for (int dz = 0; dz < dd; ++dz)
+                    for (int dx = 0; dx < w; ++dx) {
+                        take(lx + dx, lz + dz);
+                    }
+                push_detail(o_detail[DK_TILE], Vector3((float)w, 0, 0), UPV, Vector3(0, 0, (float)dd),
+                        Vector3((float)lx * STUD_M, base_y(tp), (float)lz * STUD_M), colour_of(lx, lz));
+            }
+        }
+        // CLIFF FACES: a column standing three courses or more over its
+        // neighbour shows a stud on that face now and then (a headlight
+        // brick's), one in 45 face cells under its top course. The column is
+        // this region's, the face looks out of it.
+        for (int lz = R.z0; lz < R.z1; ++lz) {
+            for (int lx = R.x0; lx < R.x1; ++lx) {
+                const int i = TileSample::idx(lx, lz);
+                if (!as_made(lx, lz) || s.smooth[i]) {
+                    continue;
+                }
+                const int top_c = floor_div(s.tp[i], PLATES_PER_CELL);
+                for (int r = 0; r < 4; ++r) {
+                    const int nx = lx + DX[r], nz = lz + DZ[r];
+                    const int nc = floor_div(s.tp[TileSample::idx(nx, nz)], PLATES_PER_CELL);
+                    if (top_c - nc < 3 || !as_made(nx, nz)) {
+                        continue;
+                    }
+                    for (int c = nc + 1; c < top_c; ++c) {
+                        if (hashf(gx0 + lx + 977 * r, gz0 + lz, c ^ 0x51D5) >= 1.0f / 45.0f
+                                || !course_unedited(gx0 + lx, c, gz0 + lz)) {
+                            continue;
+                        }
+                        const Vector3 Y((float)DX[r], 0.0f, (float)DZ[r]);
+                        const Vector3 Zs(0.0f, 1.0f, 0.0f);
+                        const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r]) * STUD_M,
+                                ((float)(c * PLATES_PER_CELL) + 1.5f) * PLATE_M,
+                                ((float)lz + 0.5f + 0.5f * DZ[r]) * STUD_M);
+                        const int mat = s.voxel(lx, c * PLATES_PER_CELL + 1, lz);
+                        Color k = filament_colour(material_filament(mat));
+                        const float t = piece_tint(g_field.seed, gx0 + lx, gz0 + lz);
+                        push_detail(o_detail[DK_SIDE_STUD], Y.cross(Zs), Y, Zs, o,
+                                Color(k.r * t, k.g * t, k.b * t, 1.0f));
+                    }
+                }
+            }
+        }
+        // SHORES: land whose top is the sea's top course, beside a column the
+        // sea covers, takes a wet tile (darker, smooth) on that edge.
+        if (BrickFluid::get_sea_on()) {
+            const int sea_top = BrickFluid::get_sea_course() - 1;   // the sea's top course
+            for (int lz = R.z0; lz < R.z1; ++lz) {
+                for (int lx = R.x0; lx < R.x1; ++lx) {
+                    const int tp = s.tp[TileSample::idx(lx, lz)];
+                    if (floor_div(tp, PLATES_PER_CELL) != sea_top || !lower_ok(lx, lz, tp)) {
+                        continue;
+                    }
+                    bool shore = false;
+                    for (int r = 0; r < 4 && !shore; ++r) {
+                        shore = floor_div(s.tp[TileSample::idx(lx + DX[r], lz + DZ[r])], PLATES_PER_CELL) < sea_top;
+                    }
+                    if (!shore) {
+                        continue;
+                    }
+                    take(lx, lz);
+                    Color c = colour_of(lx, lz);
+                    c = Color(c.r * 0.72f, c.g * 0.72f, c.b * 0.78f, 1.0f);
+                    push_detail(o_detail[DK_SHORE], Vector3(1, 0, 0), UPV, Vector3(0, 0, 1),
+                            Vector3((float)lx * STUD_M, base_y(tp), (float)lz * STUD_M), c);
+                }
+            }
+        }
+        // The caves under overhangs: the voxel rule (as a deep section's),
+        // below each column's top.
+        place_voxel_details(s, R.x0, R.z0, R.x1, R.z1, s.lo_owned(), s.hi_owned(), o_detail,
+                [&](int lx, int lz) { return s.tp[TileSample::idx(lx, lz)]; });
     }
 
     // Does an n x n footprint at (lx, lz) sit on one flat, plate, unoccupied
@@ -11255,8 +11903,8 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         }
     }
 
-    // The slopes' cells keep their studs (above).
-    for (int32_t c : slope_cells) {
+    // The detail layer's cells keep their studs (above).
+    for (int32_t c : detail_cells) {
         blocked[(size_t)c] = 0;
     }
     for (int lz = R.z0; lz < R.z1; ++lz) {
@@ -11407,6 +12055,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     MeshBuf lm;
     PackedFloat32Array lstuds;
     LightSegs segs;
+    segs.rec = regioned;
     std::vector<int> relit;
     for (size_t i = 0; i < use.size(); ++i) {
         const RegionOut &r = *use[i];
@@ -11469,14 +12118,26 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                 use[(size_t)i] = o;
             }
             int at = segs.vseg[k];
+            int mi = 0;
             for (MeshBuf *b : { &o->main, &o->glass, &o->behind }) {
                 const int nv = b->verts.size();
                 if (nv > 0) {
                     uint8_t *dst = b->custom0.ptrw();
                     memcpy(dst, lc + (size_t)at * 4, (size_t)nv * 4);
                 }
+                std::vector<Vector3> &lp = o->lpts[mi++];
+                lp.clear();
+                if (segs.rec && segs.bq.size() >= (size_t)(at + nv)) {
+                    const uint8_t *bc = b->custom0.ptr();
+                    for (int j = 0; j < nv; ++j) {
+                        if (bc[(size_t)j * 4 + 2] == BEHIND_FACE) {
+                            lp.push_back(segs.bq[(size_t)(at + j)]);
+                        }
+                    }
+                }
                 at += nv;
             }
+            o->lpts_ok = segs.rec && sky_out.has("sky_ms");
             const int s0 = segs.sseg[k], s1 = segs.sseg[k + 1];
             if (s1 > s0) {
                 float *dst = o->studs.ptrw();
@@ -11499,12 +12160,13 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     stage_ms["light_overlay_k"] = (double)(int)sky_out.get("sky_overlay_points", 0) / 1000.0;
     ts = Time::get_singleton()->get_ticks_usec();
     if (keep) {
-        region_cache_put(tx, tz, use);
+        region_cache_put(tx, tz, use, cell_seq0);
     }
 
     // --- joined, in region order --------------------------------------------
     MeshBuf jm, jg, jb;
-    PackedFloat32Array studs, tufts, pebbles, bricks, slopes, slopes_long;
+    PackedFloat32Array studs, tufts, pebbles, bricks;
+    DetailBufs detail;
     int stud_count = 0, scatter_count = 0, brick_count = 0, curve_cells = 0;
     bool dark = segs.overlay_dark;
     for (const auto &r : use) {
@@ -11512,8 +12174,9 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         join_mesh(jg, r->glass);
         join_mesh(jb, r->behind);
         studs.append_array(r->studs);
-        slopes.append_array(r->slopes);
-        slopes_long.append_array(r->slopes_long);
+        for (int k = 0; k < DK_COUNT; ++k) {
+            detail[(size_t)k].append_array(r->detail[(size_t)k]);
+        }
         tufts.append_array(r->tufts);
         pebbles.append_array(r->pebbles);
         bricks.append_array(r->bricks);
@@ -11544,8 +12207,10 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     out["stud_stride"] = stud_stride();
     out["tufts"] = tufts;
     out["pebbles"] = pebbles;
-    out["slopes"] = slopes;
-    out["slopes_long"] = slopes_long;
+    light_details(jm, detail);
+    for (int k = 0; k < DK_COUNT; ++k) {
+        out[DETAIL_KEYS[k]] = detail[(size_t)k];
+    }
     out["bricks"] = bricks;
     out["brick_count"] = brick_count;
     out["boxes"] = boxes;
@@ -11578,6 +12243,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     out["regions_baked"] = baked;
     out["regions_kept"] = reused;
     out["regions_relit"] = (int)relit.size();
+    out["geo_hash"] = regioned ? (int64_t)tile_geo_hash(use) : (int64_t)0;
     stage_ms["caves_pieces"] = (double)stage_ms.get("caves_pieces", 0.0) + ms_curves_pieces;
     stage_ms["faces"] = ms_faces;
     stage_ms["faces_a"] = ms_faces_a;
@@ -11592,6 +12258,558 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     out["stage_ms"] = stage_ms;
     out["build_ms"] = (double)(Time::get_singleton()->get_ticks_usec() - t0) / 1000.0;
     return out;
+}
+
+// --- step 5c: light-only rewrites (Docs/HandoffEditCells.md 5c) ---------------
+
+namespace {
+std::atomic<int64_t> g_relight_calls{ 0 }, g_relight_fallbacks{ 0 }, g_relight_regions{ 0 },
+        g_relight_lost{ 0 };
+}
+
+/// The attribute stream of `b` as the engine lays it out (RenderingServer's
+/// _surface_set_data for a surface of mesh_arrays' arrays, uncompressed):
+/// `layout` = stride, then the offsets of COLOR, TEX_UV, TEX_UV2, CUSTOM0
+/// (-1: not in the format). False when an array the format has is missing.
+static bool attribute_bytes(const MeshBuf &b, const PackedInt32Array &layout, PackedByteArray &out) {
+    const int nv = b.verts.size();
+    if (layout.size() < 5 || layout[0] <= 0) {
+        return false;
+    }
+    const int stride = layout[0], oc = layout[1], ou = layout[2], ou2 = layout[3], oc0 = layout[4];
+    if ((oc >= 0 && b.colours.size() != nv) || (ou >= 0 && b.uvs.size() != nv)
+            || (ou2 >= 0 && b.uv2s.size() != nv) || (oc0 >= 0 && b.custom0.size() != nv * 4)) {
+        return false;
+    }
+    out.resize((int64_t)nv * stride);
+    uint8_t *w = out.ptrw();
+    memset(w, 0, (size_t)nv * stride);
+    const Color *co = b.colours.ptr();
+    const Vector2 *uv = b.uvs.ptr();
+    const Vector2 *uv2 = b.uv2s.ptr();
+    const uint8_t *c0 = b.custom0.ptr();
+    for (int i = 0; i < nv; ++i) {
+        uint8_t *d = w + (size_t)i * stride;
+        if (oc >= 0) {
+            const Color &c = co[i];
+            // As the engine does it: scaled, clamped, cut (not rounded).
+            auto u8 = [](float f) -> uint8_t { return (uint8_t)std::clamp((double)f * 255.0, 0.0, 255.0); };
+            const uint8_t c8[4] = { u8(c.r), u8(c.g), u8(c.b), u8(c.a) };
+            memcpy(d + oc, c8, 4);
+        }
+        if (ou >= 0) {
+            const float f[2] = { (float)uv[i].x, (float)uv[i].y };
+            memcpy(d + ou, f, 8);
+        }
+        if (ou2 >= 0) {
+            const float f[2] = { (float)uv2[i].x, (float)uv2[i].y };
+            memcpy(d + ou2, f, 8);
+        }
+        if (oc0 >= 0) {
+            memcpy(d + oc0, c0 + (size_t)i * 4, 4);
+        }
+    }
+    return true;
+}
+
+Dictionary BrickTerrain::attribute_stream(const Array &arrays, const PackedInt32Array &layout) {
+    Dictionary out;
+    MeshBuf b;
+    if (arrays.size() < Mesh::ARRAY_MAX) {
+        return out;
+    }
+    b.verts = arrays[Mesh::ARRAY_VERTEX];
+    if (arrays[Mesh::ARRAY_COLOR].get_type() == Variant::PACKED_COLOR_ARRAY) {
+        b.colours = arrays[Mesh::ARRAY_COLOR];
+    }
+    if (arrays[Mesh::ARRAY_TEX_UV].get_type() == Variant::PACKED_VECTOR2_ARRAY) {
+        b.uvs = arrays[Mesh::ARRAY_TEX_UV];
+    }
+    if (arrays[Mesh::ARRAY_TEX_UV2].get_type() == Variant::PACKED_VECTOR2_ARRAY) {
+        b.uv2s = arrays[Mesh::ARRAY_TEX_UV2];
+    }
+    if (arrays[Mesh::ARRAY_CUSTOM0].get_type() == Variant::PACKED_BYTE_ARRAY) {
+        b.custom0 = arrays[Mesh::ARRAY_CUSTOM0];
+    }
+    PackedByteArray bytes;
+    out["ok"] = attribute_bytes(b, layout, bytes);
+    out["bytes"] = bytes;
+    return out;
+}
+
+/// A LIGHT-ONLY REWRITE of tile (tx, tz): its kept regions (5a) whose light
+/// the log says changed lit again from the kept light, handed back as the
+/// joined surfaces' attribute streams (`layout`, attribute_bytes), the studs,
+/// the overlay's bricks and the light keys -- what a full bake would give for
+/// them, with no sample and no mesh made. "fallback" (why) when it cannot:
+/// regions or kept light off, the tile not kept, lava, a region lit before 5c.
+/// Are two bakes of a region the same but for their light (CUSTOM0 bytes
+/// 1 and 3, the studs' floats 16-17)? Its overlay notes may differ: a light
+/// rewrite hands the overlay over whole.
+static bool same_but_light(const RegionOut &a, const RegionOut &b) {
+    if (&a == &b) {
+        return true;
+    }
+    auto same_mesh = [](const MeshBuf &x, const MeshBuf &y) -> bool {
+        const int n = x.verts.size();
+        if (n != y.verts.size() || x.indices != y.indices || x.verts != y.verts || x.normals != y.normals
+                || x.colours != y.colours || x.uvs != y.uvs || x.uv2s != y.uv2s || x.custom0.size() != y.custom0.size()) {
+            return false;
+        }
+        const uint8_t *p = x.custom0.ptr(), *q = y.custom0.ptr();
+        for (int i = 0; i < n; ++i) {
+            if (p[(size_t)i * 4] != q[(size_t)i * 4] || p[(size_t)i * 4 + 2] != q[(size_t)i * 4 + 2]) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!same_mesh(a.main, b.main) || !same_mesh(a.glass, b.glass) || !same_mesh(a.behind, b.behind)) {
+        return false;
+    }
+    if (a.tufts != b.tufts || a.pebbles != b.pebbles || a.bricks != b.bricks) {
+        return false;
+    }
+    // Instances with their light (stride 20: floats 16-17): all but that.
+    auto same_lit = [](const PackedFloat32Array &x, const PackedFloat32Array &y) -> bool {
+        if (x.size() != y.size()) {
+            return false;
+        }
+        const int SS = std::max(stud_stride(), 1);
+        const float *p = x.ptr(), *q = y.ptr();
+        for (int i = 0; i < x.size(); ++i) {
+            const int f = i % SS;
+            if ((SS != 20 || (f != 16 && f != 17)) && p[i] != q[i]) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!same_lit(a.studs, b.studs)) {
+        return false;
+    }
+    for (int k = 0; k < DK_COUNT; ++k) {
+        if (!same_lit(a.detail[(size_t)k], b.detail[(size_t)k])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// A MeshBuf of mesh arrays (attribute_bytes' input).
+static void meshbuf_of(const Array &arrays, MeshBuf &b) {
+    if (arrays.size() < Mesh::ARRAY_MAX) {
+        return;
+    }
+    b.verts = arrays[Mesh::ARRAY_VERTEX];
+    b.colours = arrays[Mesh::ARRAY_COLOR];
+    b.uvs = arrays[Mesh::ARRAY_TEX_UV];
+    b.uv2s = arrays[Mesh::ARRAY_TEX_UV2];
+    b.custom0 = arrays[Mesh::ARRAY_CUSTOM0];
+}
+
+namespace {
+std::atomic<int64_t> g_relight_rebakes{ 0 }, g_relight_rebake_light{ 0 };
+}
+
+/// relight_tile when what a region reads changed: build_tile (the kept
+/// regions used, the changed ones baked again). Every region baked again the
+/// kept one but for its light: the light-only result (as relight_tile's),
+/// else "full": the bake, for the streamer to draw as an edit's refresh.
+/// Either way the bake is "full" too (its boxes are checked by the tile).
+static Dictionary relight_rebake(int tx, int tz, const std::vector<std::shared_ptr<const RegionOut>> &was,
+        const PackedInt32Array &layout, const char *why, uint64_t t0) {
+    g_relight_rebakes.fetch_add(1);
+    Dictionary full = build_tile_impl(tx, tz, true);
+    std::vector<std::shared_ptr<const RegionOut>> after;
+    region_cache_get(tx, tz, after);
+    Dictionary out;
+    out["full"] = full;
+    out["rebaked"] = String(why);
+    bool same = after.size() == was.size() && (int64_t)full.get("geo_hash", (int64_t)0) == (int64_t)tile_geo_hash(after);
+    for (size_t i = 0; same && i < after.size(); ++i) {
+        same = after[i] && was[i] && same_but_light(*was[i], *after[i]);
+    }
+    if (same) {
+        MeshBuf jm, jg, jb;
+        meshbuf_of(full.get("mesh", Array()), jm);
+        meshbuf_of(full.get("glass_mesh", Array()), jg);
+        meshbuf_of(full.get("behind_mesh", Array()), jb);
+        PackedByteArray am, ag, ab;
+        if ((jm.verts.size() > 0 && !attribute_bytes(jm, layout, am))
+                || (jg.verts.size() > 0 && !attribute_bytes(jg, layout, ag))
+                || (jb.verts.size() > 0 && !attribute_bytes(jb, layout, ab))) {
+            same = false;
+        } else {
+            g_relight_rebake_light.fetch_add(1);
+            for (const char *k : { "sky_dark", "sky_kept", "light_lo", "light_hi", "studs", "stud_stride", "overlay_bricks" }) {
+                if (full.has(k)) {
+                    out[k] = full[k];
+                }
+            }
+            for (int k = 0; k < DK_COUNT; ++k) {
+                out[DETAIL_KEYS[k]] = full.get(DETAIL_KEYS[k], PackedFloat32Array());
+            }
+            out["attr_mesh"] = am;
+            out["attr_glass"] = ag;
+            out["attr_behind"] = ab;
+            out["verts_mesh"] = jm.verts.size();
+            out["verts_glass"] = jg.verts.size();
+            out["verts_behind"] = jb.verts.size();
+            out["geo_hash"] = full.get("geo_hash", (int64_t)0);
+            // The tile drawn has the old regions' number.
+            out["geo_hash_was"] = (int64_t)tile_geo_hash(was);
+            out["regions_relit"] = full.get("regions_relit", 0);
+        }
+    }
+    out["relight_ms"] = (double)(Time::get_singleton()->get_ticks_usec() - t0) / 1000.0;
+    return out;
+}
+
+Dictionary BrickTerrain::relight_tile(int tx, int tz, const PackedInt32Array &layout) {
+    const uint64_t t0 = Time::get_singleton()->get_ticks_usec();
+    Dictionary out;
+    g_relight_calls.fetch_add(1);
+    auto fall = [&](const char *why) -> Dictionary {
+        g_relight_fallbacks.fetch_add(1);
+        Dictionary f;
+        f["fallback"] = String(why);
+        return f;
+    };
+    if (!g_sky_light.load(std::memory_order_relaxed)) {
+        return fall("sky light off");
+    }
+    std::vector<RegionRect> regs;
+    if (!tile_regions(regs)) {
+        return fall("regions off");
+    }
+    if (!g_kept_light.load(std::memory_order_relaxed) || !light_kept_for(tx, tz)) {
+        return fall("light not kept");
+    }
+    // Lava: block light, filled from the sample's grid -- every region lit
+    // again, as the full bake lights them then (the sample made below).
+    const bool lava = BrickFluid::lava_total() > 0;
+    std::vector<std::shared_ptr<const RegionOut>> was;
+    uint64_t geo_seq = 0;
+    region_cache_get(tx, tz, was, &geo_seq);
+    if (was.size() != regs.size()) {
+        return fall("not kept");
+    }
+    for (const auto &r : was) {
+        if (!r || !r->geo_ok || !r->lpts_ok) {
+            return fall("region not kept");
+        }
+    }
+    std::vector<std::shared_ptr<const RegionOut>> use = was;
+    const uint64_t seq0 = light_log_seq();
+
+    // Which regions to light again: as build_tile_impl picks them (no region
+    // is new; the kept light is on, no lava).
+    std::vector<uint8_t> need(use.size(), 0);
+    for (size_t i = 0; i < use.size(); ++i) {
+        const RegionOut &r = *use[i];
+        bool n = !r.lit_logged || lava;
+        if (!n && r.lit_box[0] <= r.lit_box[3]) {
+            n = light_log_hit_reads(r.lit_seq, Vector3i(r.lit_box[0], r.lit_box[1], r.lit_box[2]),
+                    Vector3i(r.lit_box[3], r.lit_box[4], r.lit_box[5]), r.lit_reads, tx * TILE, tz * TILE);
+        }
+        need[i] = n ? 1 : 0;
+    }
+    // WHAT THE REGIONS READ, AGAIN, when a cell near the tile was edited
+    // since they were last checked: everything a region's bake reads is
+    // within REACH studs of the tile (its sample's margin, a brick crossing
+    // it, an odd course's square cut by the tile edge -- 15 studs into the
+    // next tile). Then the sample is made and every region's hash is
+    // compared, as the full bake does: one differs and the tile is baked
+    // whole. Its behind walks too (walk_hash): those that changed are walked
+    // again (WALK MODE: every relit region lit as the full bake lights it).
+    // Else each behind vertex reads its light where its last walk ended
+    // (RegionOut::lpts), no sample made.
+    constexpr int REACH = 18;
+    const bool near = lava || cell_log_hit(geo_seq, Vector3i(tx * TILE - REACH, INT_MIN, tz * TILE - REACH),
+            Vector3i(tx * TILE + TILE - 1 + REACH, INT_MAX, tz * TILE + TILE - 1 + REACH));
+    TileSample s;
+    std::vector<uint8_t> behind;
+    uint64_t new_geo_seq = geo_seq;
+    bool walk_mode = false;
+    const char *geo_why = nullptr;   // a region's hash differs (why)
+    bool has_behind = false;
+    double sample_ms = 0.0;
+    if (near) {
+        const uint64_t ts = Time::get_singleton()->get_ticks_usec();
+        new_geo_seq = cell_log_seq();
+        const std::shared_ptr<const brick::TilePack> packed = brick::packed_tile(tx, tz, s);
+        const std::vector<Piece> &pieces = packed->pieces;
+        ColBands cols;
+        cols.make(s);
+        t_cols = &cols;
+        struct ColsReset { ~ColsReset() { t_cols = nullptr; } } cols_reset;
+        const bool tops_view = !pieces.empty();
+        BondView view(s, tops_view);
+        std::vector<BondRect> memo((size_t)TILE * TILE * view.c_n, BondRect{ 0, 0, 0, 0 });
+        t_view = &view;
+        t_rect_memo = &memo;
+        struct ViewReset { ~ViewReset() { t_view = nullptr; t_rect_memo = nullptr; } } view_reset;
+        const bool behind_baked = behind_tile(tx, tz);
+        std::vector<int16_t> bcol_lo, bcol_hi;
+        if (behind_baked) {
+            int behind_lo = 0, behind_hi = -1;
+            exposed_brick_cells(s, tops_view, behind, behind_lo, behind_hi);
+            bcol_lo.assign((size_t)SPAN * SPAN, INT16_MAX);
+            bcol_hi.assign((size_t)SPAN * SPAN, INT16_MIN);
+            for (int lz = -MARGIN; lz < TILE + MARGIN && behind_lo <= behind_hi; ++lz) {
+                for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
+                    const size_t ci = (size_t)TileSample::idx(lx, lz);
+                    for (int yp = behind_lo; yp <= behind_hi; ++yp) {
+                        if (behind[(size_t)s.vidx(lx, yp, lz)] != 0) {
+                            bcol_lo[ci] = (int16_t)std::min<int>(bcol_lo[ci], yp);
+                            bcol_hi[ci] = (int16_t)std::max<int>(bcol_hi[ci], yp);
+                        }
+                    }
+                }
+            }
+        }
+        const uint8_t mat0 = pieces.empty() ? (uint8_t)0 : (uint8_t)pieces.back().mat;
+        const uint64_t global = region_global_hash(tx, tz, behind_baked, tops_view, mat0);
+        for (size_t i = 0; i < use.size(); ++i) {
+            uint64_t parts[5] = { 0, 0, 0, 0, 0 };
+            const uint64_t geo = region_geo_hash(parts, s, regs[i], pieces, packed->owner,
+                    behind_baked ? &behind : nullptr, cols, global, tx, tz,
+                    behind_baked ? &bcol_lo : nullptr, behind_baked ? &bcol_hi : nullptr);
+            if (geo != use[i]->geo) {
+                static const char *WHY[5] = { "global", "cells", "behind cells", "pieces", "edge serials" };
+                geo_why = "other";
+                for (int k = 0; k < 5; ++k) {
+                    if (parts[k] != use[i]->geo_parts[k]) {
+                        geo_why = WHY[k];
+                        break;
+                    }
+                }
+                break;
+            }
+            const RegionOut &r = *use[i];
+            if (r.walk_box[0] <= r.walk_box[3] && behind_box_hash(s, behind, r.walk_box) != r.walk_hash) {
+                need[i] = 1;
+            }
+        }
+        // The sample in hand: every relit region lit exactly as the full bake
+        // lights it (its behind vertices walked through the behind cells).
+        walk_mode = true;
+        has_behind = behind_baked;
+        sample_ms = (double)(Time::get_singleton()->get_ticks_usec() - ts) / 1000.0;
+    }
+    if (geo_why != nullptr) {
+        // What a region reads changed: the bake itself (kept regions used,
+        // the changed ones baked again) -- and if every region it made again
+        // is the kept one but for its light, the light alone is handed back.
+        return relight_rebake(tx, tz, was, layout, geo_why, t0);
+    }
+    s.tx = tx;
+    s.tz = tz;
+
+    MeshBuf lm;
+    PackedFloat32Array lstuds;
+    LightSegs segs;
+    segs.rec = true;
+    std::vector<int> relit;
+    for (size_t i = 0; i < use.size(); ++i) {
+        const RegionOut &r = *use[i];
+        segs.y_lo = std::min(segs.y_lo, r.ylo);
+        segs.y_hi = std::max(segs.y_hi, r.yhi);
+        if (!need[i]) {
+            continue;
+        }
+        relit.push_back((int)i);
+        segs.vseg.push_back(lm.verts.size());
+        segs.sseg.push_back(lstuds.size() / std::max(stud_stride(), 1));
+        int mi = 0;
+        for (const MeshBuf *b : { &r.main, &r.glass, &r.behind }) {
+            const int at = lm.verts.size();
+            lm.verts.append_array(b->verts);
+            lm.normals.append_array(b->normals);
+            lm.custom0.append_array(b->custom0);
+            const std::vector<Vector3> &lp = r.lpts[mi++];
+            if (walk_mode) {
+                continue;   // walked again from the vertices themselves
+            }
+            // Each behind vertex where its light was read (LightSegs::rec).
+            const uint8_t *bc = b->custom0.ptr();
+            Vector3 *vw = lm.verts.ptrw() + at;
+            size_t k = 0;
+            for (int j = 0; j < b->verts.size(); ++j) {
+                if (bc[(size_t)j * 4 + 2] == BEHIND_FACE) {
+                    if (k >= lp.size()) {
+                        return fall("light points");
+                    }
+                    vw[j] = lp[k++];
+                }
+            }
+            if (k != lp.size()) {
+                return fall("light points");
+            }
+        }
+        lstuds.append_array(r.studs);
+    }
+    segs.vseg.push_back(lm.verts.size());
+    segs.sseg.push_back(lstuds.size() / std::max(stud_stride(), 1));
+
+    // The overlay's bricks, every region's notes in order, lit with them.
+    std::map<std::array<int, 3>, OutBrick> overlay;
+    t_bricks = &overlay;
+    struct OverlayReset { ~OverlayReset() { t_bricks = nullptr; } } overlay_reset;
+    for (const auto &r : use) {
+        replay_notes(r->notes);
+    }
+    Dictionary sky_out;
+    const std::vector<uint8_t> *behind_was = t_behind;
+    t_behind = walk_mode && has_behind ? &behind : nullptr;
+    sky_light_pass(lm, s, true, sky_out, &lstuds, &segs);
+    t_behind = behind_was;
+    t_bricks = nullptr;
+
+    // Each relit region's light into a copy of it (and, walked again, its
+    // walks); a suspect one whose walks held, its walk number moved on.
+    {
+        const uint8_t *lc = lm.custom0.ptr();
+        const int SS = std::max(stud_stride(), 1);
+        for (size_t k = 0; k < relit.size(); ++k) {
+            const int i = relit[k];
+            auto o = std::make_shared<RegionOut>(*use[(size_t)i]);
+            int at = segs.vseg[k];
+            int mi = 0;
+            for (MeshBuf *b : { &o->main, &o->glass, &o->behind }) {
+                const int nv = b->verts.size();
+                if (nv > 0) {
+                    memcpy(b->custom0.ptrw(), lc + (size_t)at * 4, (size_t)nv * 4);
+                }
+                if (walk_mode) {
+                    std::vector<Vector3> &lp = o->lpts[mi];
+                    lp.clear();
+                    const uint8_t *bc = b->custom0.ptr();
+                    for (int j = 0; j < nv && segs.bq.size() >= (size_t)(at + nv); ++j) {
+                        if (bc[(size_t)j * 4 + 2] == BEHIND_FACE) {
+                            lp.push_back(segs.bq[(size_t)(at + j)]);
+                        }
+                    }
+                }
+                ++mi;
+                at += nv;
+            }
+            const int s0 = segs.sseg[k], s1 = segs.sseg[k + 1];
+            if (s1 > s0) {
+                memcpy(o->studs.ptrw(), lstuds.ptr() + (size_t)s0 * SS, (size_t)(s1 - s0) * SS * sizeof(float));
+            }
+            o->lit_kept = !lava;
+            o->lit_logged = !lava;
+            o->lit_reads = k < segs.reads.size() ? segs.reads[k] : LightReads();
+            o->lit_seq = seq0;
+            o->lit_box = k < segs.box.size() ? segs.box[k] : std::array<int, 6>{ 0, 0, 0, -1, -1, -1 };
+            o->dark = k < segs.dark.size() && segs.dark[k] != 0;
+            if (walk_mode) {
+                o->walk_box = k < segs.wbox.size() ? segs.wbox[k] : std::array<int, 6>{ 0, 0, 0, -1, -1, -1 };
+                o->walk_hash = o->walk_box[0] <= o->walk_box[3] ? behind_box_hash(s, behind, o->walk_box) : 0;
+            }
+            use[(size_t)i] = o;
+        }
+    }
+    const bool changed = !relit.empty() || new_geo_seq != geo_seq;
+    const bool kept = !changed || region_cache_swap(tx, tz, was, use, new_geo_seq);
+    if (!kept) {
+        g_relight_lost.fetch_add(1);
+    }
+    g_relight_regions.fetch_add((int64_t)relit.size());
+
+    // Joined, in region order, as build_tile_impl joins them.
+    MeshBuf jm, jg, jb;
+    PackedFloat32Array studs;
+    DetailBufs detail;
+    bool dark = segs.overlay_dark;
+    for (const auto &r : use) {
+        join_mesh(jm, r->main);
+        join_mesh(jg, r->glass);
+        join_mesh(jb, r->behind);
+        studs.append_array(r->studs);
+        for (int k = 0; k < DK_COUNT; ++k) {
+            detail[(size_t)k].append_array(r->detail[(size_t)k]);
+        }
+        dark = dark || r->dark;
+    }
+    // The detail layer's pieces take the light of the joined mesh (as the
+    // bake's light_details).
+    light_details(jm, detail);
+    for (int k = 0; k < DK_COUNT; ++k) {
+        out[DETAIL_KEYS[k]] = detail[(size_t)k];
+    }
+    PackedByteArray am, ag, ab;
+    if ((jm.verts.size() > 0 && !attribute_bytes(jm, layout, am))
+            || (jg.verts.size() > 0 && !attribute_bytes(jg, layout, ag))
+            || (jb.verts.size() > 0 && !attribute_bytes(jb, layout, ab))) {
+        return fall("layout");
+    }
+    for (const Variant &k : sky_out.keys()) {
+        out[k] = sky_out[k];
+    }
+    if (sky_out.has("sky_dark")) {
+        out["sky_dark"] = dark;
+    }
+    out["attr_mesh"] = am;
+    out["attr_glass"] = ag;
+    out["attr_behind"] = ab;
+    out["verts_mesh"] = jm.verts.size();
+    out["verts_glass"] = jg.verts.size();
+    out["verts_behind"] = jb.verts.size();
+    out["studs"] = studs;
+    out["stud_stride"] = stud_stride();
+    out["overlay_bricks"] = bricks_floats(overlay);
+    out["geo_hash"] = (int64_t)tile_geo_hash(use);
+    out["regions_relit"] = (int)relit.size();
+    out["walked"] = walk_mode;
+    out["sampled"] = near;
+    out["sample_ms"] = sample_ms;
+    out["cache_kept"] = kept;
+    out["relight_ms"] = (double)(Time::get_singleton()->get_ticks_usec() - t0) / 1000.0;
+    return out;
+}
+
+/// The kept regions of (tx, tz) joined: each surface's vertices and indices
+/// (the bench's check that a light-only tile's geometry is a fresh bake's).
+Array BrickTerrain::kept_tile_geometry(int tx, int tz) {
+    std::vector<std::shared_ptr<const RegionOut>> use;
+    region_cache_get(tx, tz, use);
+    MeshBuf jm, jg, jb;
+    for (const auto &r : use) {
+        if (!r) {
+            return Array();
+        }
+        join_mesh(jm, r->main);
+        join_mesh(jg, r->glass);
+        join_mesh(jb, r->behind);
+    }
+    Array out;
+    for (const MeshBuf *b : { &jm, &jg, &jb }) {
+        out.push_back(b->verts);
+        out.push_back(b->indices);
+    }
+    return out;
+}
+
+Dictionary BrickTerrain::relight_stats(bool reset) {
+    Dictionary d;
+    d["relight_calls"] = g_relight_calls.load();
+    d["relight_fallbacks"] = g_relight_fallbacks.load();
+    d["relight_regions"] = g_relight_regions.load();
+    d["relight_lost"] = g_relight_lost.load();
+    d["relight_rebakes"] = g_relight_rebakes.load();
+    d["relight_rebake_light"] = g_relight_rebake_light.load();
+    if (reset) {
+        g_relight_calls = 0;
+        g_relight_fallbacks = 0;
+        g_relight_regions = 0;
+        g_relight_lost = 0;
+        g_relight_rebakes = 0;
+        g_relight_rebake_light = 0;
+    }
+    return d;
 }
 
 // --- the audit (probes; Docs/MineWorld.md 20) ----------------------------------------
@@ -12002,6 +13220,8 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::height_at);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("solid_at", "x", "yp", "z"),
         &BrickTerrain::solid_at);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("material_courses", "lo", "hi", "material", "plates"),
+        &BrickTerrain::material_courses);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("surface_plate", "x", "z"),
         &BrickTerrain::surface_plate);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("carve", "world_point", "radius_m"),
@@ -12238,6 +13458,10 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_mesh_region"), &BrickTerrain::get_mesh_region);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("clear_region_cache"), &BrickTerrain::clear_region_cache);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("build_tile_uncached", "tx", "tz"), &BrickTerrain::build_tile_uncached);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("relight_tile", "tx", "tz", "layout"), &BrickTerrain::relight_tile);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("relight_stats", "reset"), &BrickTerrain::relight_stats, DEFVAL(false));
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("kept_tile_geometry", "tx", "tz"), &BrickTerrain::kept_tile_geometry);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("attribute_stream", "arrays", "layout"), &BrickTerrain::attribute_stream);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_behind_faces"), &BrickTerrain::get_behind_faces);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_collider_region", "studs"), &BrickTerrain::set_collider_region);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_collider_region"), &BrickTerrain::get_collider_region);

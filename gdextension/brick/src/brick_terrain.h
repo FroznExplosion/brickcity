@@ -721,6 +721,10 @@ public:
 
     static int height_at(int x, int z);
     static int solid_at(int x, int yp, int z);
+    /// Every column x, z in lo..hi and course y from lo.y by `plates` to hi.y
+    /// whose `plates` plates are all `material`: x, y, z each, in x, z, y
+    /// order (the wiring's wire bricks in an edit's box, WiringLinks.scan).
+    static PackedInt32Array material_courses(Vector3i lo, Vector3i hi, int material, int plates);
     static int surface_plate(int x, int z);
     /// The top plate of the field AS GENERATED: noise and pads, no sculpt.
     /// The sea is measured on this, so a hole dug in the beach is not ocean
@@ -1095,6 +1099,17 @@ public:
     /// build_tile with no kept region used or kept (Docs/HandoffEditCells.md
     /// 5a: the bench's region-joined == fresh check).
     static Dictionary build_tile_uncached(int tx, int tz);
+    /// Step 5c (Docs/HandoffEditCells.md): a light-only rewrite of a tile from
+    /// its kept regions -- the attribute streams of its surfaces (`layout`:
+    /// stride, then the offsets of COLOR, TEX_UV, TEX_UV2, CUSTOM0, -1 when
+    /// absent), studs, overlay bricks, light keys and `geo_hash` (build_tile's
+    /// for the same geometry); "fallback" when it cannot.
+    static Dictionary relight_tile(int tx, int tz, const PackedInt32Array &layout);
+    static Dictionary relight_stats(bool reset = false);
+    static Array kept_tile_geometry(int tx, int tz);
+    /// The attribute stream relight_tile writes, for mesh arrays (the probe's
+    /// check against RenderingServer.mesh_create_surface_data_from_arrays).
+    static Dictionary attribute_stream(const Array &arrays, const PackedInt32Array &layout);
     /// Step 5a: bake by region and keep the regions round the eye (16: the
     /// pattern library's squares; 0: the whole tile, as before).
     static void set_mesh_region(int studs);

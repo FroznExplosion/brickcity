@@ -184,6 +184,14 @@ func target_feet() -> Vector3:
 	return Vector3.INF
 
 
+## Member `i` joined with `hp`: what a blow is measured from. Health was first
+## noted at the herd's next think (4 a second), so a member hurt before it --
+## the mobs gate's boar, hit 10 frames after it was spawned -- was never seen
+## hurt, and the herd fled the player instead of charging.
+func note_joined(i: int, hp: float) -> void:
+	_hp[i] = hp
+
+
 ## A member was hit by the player: a pack remembers.
 func hurt_by_player() -> void:
 	_hurt_by_player = mobs.now()
