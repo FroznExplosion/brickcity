@@ -80,6 +80,13 @@ spread for the tables. Add a set: a slice in its material's arrays (`slices/hori
 about 165 MB (it was ~30 with one set a material). Repo: 72 MB of WebP. Halving a slice to 1K
 quarters its share; that, or mip streaming (section 6), is the lever if memory gets tight.
 
+**Halved 2026-12-01** (the user: these are not the final textures): every slice 1024 (leaf 512,
+print bead 1024 x 512), the packed WebPs resized in place, `pack_pbr_sets.py` and
+`make_print_beads.gd` (PX 16) set to match. 165 -> 41 MB of arrays; the 2048 level was only
+drawn within ~0.2-0.5 m of a surface (Docs/TerrainRegions.md 2.4). --gate=pbrwood PASS
+(detail 0.0297, was 0.0291), wood_probe 16/16. The final textures can go back to 2048 if
+close-ups want it.
+
 **Box mapping** (`bm_box_coords`): each surface samples the plane of the axis its normal is
 nearest -- a top the X-Z plane, a side X-Y or Z-Y -- in the same chunk-plus-grid metres as
 wood, so neighbours continue and the pattern meets itself at an edge along the axis the two

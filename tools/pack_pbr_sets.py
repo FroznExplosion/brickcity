@@ -16,7 +16,7 @@ os.makedirs(out, exist_ok=True)
 
 # (material, [(set folder, file prefix, has normal, desaturate, rotate, size)])
 ARRAYS = [
-    ("wood", 2048, [
+    ("wood", 1024, [
         ("dl49_2k", "Wood049_2K-PNG", True, 0.0, False),
         ("sets2/Wood051_2K", "Wood051_2K-PNG", True, 0.0, False),
         ("sets2/Wood066_2K", "Wood066_2K-PNG", True, 0.0, False),
@@ -24,14 +24,14 @@ ARRAYS = [
         ("sets2/Wood096_2K", "Wood096_2K-PNG", True, 0.0, True),    # grain runs down it: turned
         ("sets2/Wood062_2K", "Wood062_2K-PNG", True, 0.0, False),
     ]),
-    ("metal", 2048, [
+    ("metal", 1024, [
         ("sets/Metal009_2K", "Metal009_2K-PNG", True, 0.0, False),
         ("sets2/Metal055A_2K", "Metal055A_2K-PNG", False, 0.0, False),
         ("sets2/Metal053B_2K", "Metal053B_2K-PNG", False, 0.0, False),
         ("sets2/Metal047A_2K", "Metal047A_2K-PNG", False, 0.0, False),
         ("sets2/Metal058C_2K", "Metal058C_2K-PNG", False, 0.0, False),
     ]),
-    ("stone", 2048, [
+    ("stone", 1024, [
         ("sets/Marble012_2K", "Marble012_2K-PNG", False, 0.0, False),
         ("sets2/Marble016_2K", "Marble016_2K-PNG", False, 0.0, False),
         ("sets2/Granite002A_2K", "Granite002A_2K-PNG", False, 0.0, False),
@@ -43,7 +43,7 @@ ARRAYS = [
     ]),
     # Autumn leaves: mostly their light and dark, a little of their hue, so a
     # leaf brick's own green carries the colour.
-    ("leaf", 1024, [
+    ("leaf", 512, [
         ("sets/ScatteredLeaves008_1K", "ScatteredLeaves008_1K-PNG", True, 0.75, False),
     ]),
 ]
