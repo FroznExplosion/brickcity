@@ -1,6 +1,6 @@
 # Haunt Run — a run through, then a stand
 
-Planning note, started 2026-11-30. Nothing here is built. It grows the defense
+Planning note, started 2026-11-30; decisions 2026-12-01 (section 7). Nothing here is built. It grows the defense
 scene (Docs/Defense.md) into the game's mission shape.
 
 User, 2026-11-30: like John Carpenter's Toxic Commandos (move through an area,
@@ -47,7 +47,7 @@ It is already built and stays the same in every phase (Defense.md 7,
 | Layer | Hit by | When it is gone |
 |---|---|---|
 | **object** (what the ghost possesses: a chair, a lamp, a brick) | kinetic: the gun, the blaster, the cannon | the object breaks, the spirit comes out (EXPOSED) |
-| **ectoplasm** (the ghost) | plasma: the player's beam on F, the trapper | a common is burnt out; a special bottoms out and must be **boxed** |
+| **ectoplasm** (the ghost) | plasma, once the object is broken: the player's beam on F, the trapper (section 8.1) | a common is burnt out; a special bottoms out and must be **boxed** |
 
 Two purses: broken objects pay **bricks** (studs), spirits put down pay
 **plasma**. Neither weapon alone ends a ghost. That is what makes a team (or
@@ -82,9 +82,8 @@ BUILD-UP ─► PEAK ─► RELAX ─► (quiet) ─► BUILD-UP ...
   Boomer's bile does.
 - **Plasma pickups and stud piles** sit where the director puts them, and
   there are fewer when you are doing well.
-- **Fail state** (no safe rooms): a shared pool of lives, like Firefight's
-  (`FirefightDirector`). A downed player can be revived; a dead one comes back
-  at the next holdout or after a delay. Lose with no lives left.
+- **Fail state** (no safe rooms): a shared pool of lives and checkpoints
+  (section 8.2).
 
 ## 4. The house: rooms from the workshop
 
@@ -138,33 +137,103 @@ Each step can be played on its own.
 
 1. **One haunted room.** A hand-built room with brick furniture, possessed
    ghosts in FREE_ROAM flying at the player, kinetic breaks the furniture
-   into bricks, the beam burns the spirit. New: a ghost wearing a real brick
+   into bricks, the beam burns the spirit. First the damage rule of 8.1
+   (it changes the defense gate too). New: a ghost wearing a real brick
    build instead of a mesh (the `DefenseBuild` pattern on a moving body).
 2. **The basement finale.** The defense scene's rounds in one room: indoor
    lanes, portal spawns, the Seal instead of the core.
 3. **The run.** Four or five hand-made rooms into the basement, the
    `HauntDirector` with intensity and ambient haunts, purses carried through,
-   the lives pool.
+   the lives pool and checkpoints, guns found on the way.
 4. **A holdout** mid-run: one holdout module, a short build, 60 to 90 s.
 5. **Specials in the house**, tuned for corridors (the Mimic as furniture
    first).
-6. **Grown houses** from the room-module generator, with seeds and themes.
-7. **Co-op** (Multiplayer.md; the module's damage becomes host requests,
+6. **The tower collection and loadout** (8.3), and a story of missions to
+   unlock them.
+7. **Grown houses** from the room-module generator, with seeds and themes.
+8. **AI teammates, then co-op** (Multiplayer.md; the module's damage becomes host requests,
    Reference/boomer-border.md 0).
 
-## 7. Open questions for the user
+## 7. Decided (user, 2026-12-01)
 
-1. **Plasma through the object.** Today the beam reaches the spirit
-   *through* an unbroken object (BoomerBorder's rule). Your description says
-   the spirit takes plasma *once the object is broken*. Which one: keep
-   "through", or make the object block plasma until it breaks? The second is
-   simpler to read and makes the gun and the beam strictly two steps.
-2. **Solo, bots or co-op first?** L4D and Toxic Commandos are built around a
-   team of four. Solo is the cheapest place to start; AI teammates
-   (`scripts/ai/squad`) are a big step.
-3. **Losing without safe rooms:** a lives pool (proposed), checkpoints at
-   holdouts, or restart the mission?
-4. **Length:** how long is one mission? (Proposed: 15 to 25 min; a run of
-   8 to 12 rooms, one holdout, a finale of 5 or 6 rounds.)
-5. **Between missions:** does anything carry over (unlocked towers, guns from
-   the loot system), or is every mission fresh?
+1. **Plasma on a possessed object: some, but much less than kinetic.**
+   Kinetic does nothing to a ghost (as today). **Plasma bullets** that hurt
+   both layers are late game or a power-up. This changes the current rule
+   (section 8.1).
+2. **Solo first.** AI teammates and co-op later.
+3. **A shared pool of lives, with checkpoints.** Checkpoints sit before and
+   after every objective and holdout, plus a few during the run (section 8.2).
+4. **Length as proposed:** 15 to 25 min, 8 to 12 rooms, one holdout, a
+   finale of 5 or 6 rounds.
+5. **Weapons are always new; towers are kept.** Guns are found during each
+   mission (the loot system) and are gone after it. Towers unlock through the
+   story and stay unlocked; before a mission the player equips a set of them,
+   like Plants vs. Zombies' seed packets (section 8.3).
+
+## 8. What the decisions mean
+
+### 8.1 Damage, by layer
+
+| | object (possessed thing) | ghost (ectoplasm) |
+|---|---|---|
+| kinetic (gun, blaster, cannon) | full | none |
+| plasma (the beam, the trapper) | a fraction, about 0.2 (to tune) | full, **only once the object is broken** |
+| plasma bullets (`energy_round`, late game or power-up) | full kinetic part | its plasma part, through the object |
+
+Today `BaseGhost.take_packet` uses BoomerBorder's split routing: the element
+part of a hit goes straight to its tuned layer, so plasma reaches the ghost
+through an unbroken object. The new rule: while the ghost is POSSESSED,
+plasma lands on the object layer at the reduced rate; once it is EXPOSED,
+it lands on the ghost. The split routing stays for `energy_round` alone.
+`energy_round` already exists, with a floor so it softens a special but
+cannot finish it. The `VacuumBeam` and the trapper's beam drain by their own
+path, not by packets, and must follow the same rule.
+
+What this changes in the defense scene: the **trapper no longer burns a
+ghost through its brick**. A plasma-only line now barely scratches
+possessed bricks, so the kinetic towers and the plasma towers each need the
+other more. The defense gate's checks that the trapper and the player's beam
+burn a ghost inside a brick must change in the same commit.
+
+### 8.2 Lives and checkpoints
+
+- **The lives pool** (solo: three to start, to tune). Dying costs one life,
+  and the player comes back after a few seconds at the last checkpoint passed,
+  keeping the mission's state: the purses, the towers standing, the house as
+  it is.
+- **A wipe** (dying with no lives left) loads the last checkpoint as it was
+  when it was reached. That means the purses, the gun, the towers and the
+  rooms as they were then, and the pool refilled to what it held at that
+  moment (at least one).
+- **Where checkpoints are:** just before and just after every holdout and the
+  finale's build phase, and one or two during the run (the director picks a
+  room after a peak, never during one). A checkpoint is a marker in a
+  module, like a door, so a grown house gets them where its rooms say.
+- A checkpoint is **not a safe room**: nothing refills, no door closes, and
+  the director keeps running.
+- With co-op later, a downed player is revived by a teammate. A dead one
+  comes back at the checkpoint, or when the team reaches the next one.
+
+### 8.3 The tower collection and loadout
+
+- **Unlocks:** each story mission gives one tower (or an upgrade). Unlocked
+  towers stay unlocked, in the player's profile (`UserPaths` profile/).
+- **The loadout:** before a mission the player picks a few towers to bring
+  (slot count to tune, rising with the story). The mission screen shows what
+  ghosts the house has, so picking is a choice, as in Plants vs. Zombies.
+- In a mission, B builds only the equipped towers, in holdouts and at the
+  finale alike. The kinetic / plasma sections of the build menu stay.
+- The towers built so far (wall, blaster, cannon, ward, trapper) are the
+  first unlocks. New ones are new brick builds in `content/base/builds/defense/`.
+- **Guns:** each mission starts with a plain gun. Better ones are found in
+  the house (stud piles, chests, specials' drops) from the loot roller and
+  are gone at the end. Plasma bullets come as a found power-up or a late-game
+  gun part.
+
+## 9. Still open
+
+1. Should something about the player carry over besides towers, such as a
+   perk, a bigger lives pool, or a longer beam?
+2. Tower upgrades: bought in the mission (U, as today), unlocked in the
+   story, or both?
+3. How many loadout slots at the start? (Proposed: 3, rising to 6.)
