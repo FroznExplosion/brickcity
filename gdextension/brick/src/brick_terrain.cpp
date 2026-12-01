@@ -8,6 +8,8 @@
 
 #include <shared_mutex>
 #include <mutex>
+#include <condition_variable>
+#include <thread>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/mesh.hpp>
 #include <godot_cpp/classes/physics_server3d.hpp>
@@ -8997,6 +8999,111 @@ struct KeptLight {
 
 } // namespace
 
+// --- the bake crew (Docs/HandoffEditCells.md 5d) ------------------------------
+//
+// A tile's dirty regions are baked side by side: a far shot's tile rebakes
+// 3-4 of them, ~2 ms each, and the hole shows only once the whole tile has
+// landed. A few helper threads of our own (not the WorkerThreadPool: the bake
+// itself runs on a pool worker, and a worker waiting on pool tasks can starve
+// the pool). The caller works too, and waits only for items a helper has
+// already started, so a busy crew (another tile's bake has it) costs nothing:
+// that bake runs its regions itself, one after another, as before.
+static std::atomic<int> g_bake_threads{ 4 };   ///< threads a bake uses, the caller's included; 1: one after another
+class BakeCrew {
+public:
+    void run(int n, const std::function<void(int)> &fn) {
+        const int helpers = std::min(g_bake_threads.load(std::memory_order_relaxed) - 1, n - 1);
+        std::unique_lock<std::mutex> run_lk(run_mx_, std::defer_lock);
+        if (helpers <= 0 || !run_lk.try_lock()) {
+            for (int i = 0; i < n; ++i) {
+                fn(i);
+            }
+            return;
+        }
+        Job job;
+        job.fn = &fn;
+        job.n = n;
+        {
+            std::lock_guard<std::mutex> lk(mx_);
+            while ((int)threads_.size() < helpers) {
+                threads_.emplace_back([this]() { helper(); });
+            }
+            job_ = &job;
+            job.seats = helpers;
+            ++gen_;
+        }
+        cv_.notify_all();
+        work(job);
+        std::unique_lock<std::mutex> lk(mx_);
+        done_cv_.wait(lk, [&]() { return job.done.load() == n && active_ == 0; });
+        job_ = nullptr;
+    }
+    void stop() {
+        {
+            std::lock_guard<std::mutex> lk(mx_);
+            stop_ = true;
+        }
+        cv_.notify_all();
+        for (std::thread &t : threads_) {
+            if (t.joinable()) {
+                t.join();
+            }
+        }
+        threads_.clear();
+        stop_ = false;
+    }
+
+private:
+    struct Job {
+        const std::function<void(int)> *fn = nullptr;
+        int n = 0;
+        int seats = 0;   ///< helpers that may join (the rest stay asleep)
+        std::atomic<int> next{ 0 }, done{ 0 };
+    };
+    static void work(Job &j) {
+        for (;;) {
+            const int i = j.next.fetch_add(1);
+            if (i >= j.n) {
+                return;
+            }
+            (*j.fn)(i);
+            j.done.fetch_add(1);
+        }
+    }
+    void helper() {
+        std::unique_lock<std::mutex> lk(mx_);
+        uint64_t seen = gen_;
+        for (;;) {
+            cv_.wait(lk, [&]() { return stop_ || gen_ != seen; });
+            if (stop_) {
+                return;
+            }
+            seen = gen_;
+            Job *j = job_;
+            if (j == nullptr || j->seats <= 0) {
+                continue;
+            }
+            --j->seats;
+            ++active_;
+            lk.unlock();
+            work(*j);
+            lk.lock();
+            --active_;
+            done_cv_.notify_all();
+        }
+    }
+    std::mutex run_mx_;   ///< one bake at a time has the crew
+    std::mutex mx_;
+    std::condition_variable cv_, done_cv_;
+    std::vector<std::thread> threads_;
+    Job *job_ = nullptr;
+    uint64_t gen_ = 0;
+    int active_ = 0;
+    bool stop_ = false;
+};
+static BakeCrew *g_bake_crew = new BakeCrew();
+static std::atomic<uint64_t> g_bake_seq{ 0 };   ///< each tile bake's id (a helper's view is that bake's)
+
 /// Each vertex's sky light into CUSTOM0.a (Docs/MineWorld.md 18): the light
 /// half a cell out along its normal, blended over the eight cell centres round
 /// that point, opaque cells left out. Vertex positions are tile-local in X and
@@ -9344,7 +9451,97 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
     const double block_ms = (double)(Time::get_singleton()->get_ticks_usec() - tb) / 1000.0;
     const bool lit = seeds > 0;
     uint8_t *cu = n > 0 ? m.custom0.ptrw() : nullptr;
-    for (int i = 0; i < n; ++i) {
+    // REGIONS SIDE BY SIDE (Docs/HandoffEditCells.md 5d): with the kept light
+    // and no grid (no lava in reach: the edit's case) a point's light reads
+    // only the kept chunks, and each region writes only its own vertices,
+    // studs and boxes -- so the regions are lit at once, each with a chunk
+    // cache of its own. The same arithmetic as below, the same bytes.
+    const bool split = segs != nullptr && nseg > 1 && kept && !grid_made && !lit
+            && g_bake_threads.load(std::memory_order_relaxed) > 1;
+    if (split) {
+        const std::vector<uint8_t> *tbh = t_behind;
+        float *sp = ns > 0 ? studs->ptrw() : nullptr;
+        std::vector<uint8_t> dark_k((size_t)nseg, 0);
+        const std::function<void(int)> one = [&](int sg) {
+            KeptLight kk;
+            bool dk = false;
+            auto blend = [&](int ix, int iy, int iz, float fx, float fy, float fz, float &sum, float &wsum) {
+                for (int k = 0; k < 8; ++k) {
+                    const int x = ix + (k & 1), c = iy + ((k >> 1) & 1), z = iz + ((k >> 2) & 1);
+                    if (kk.at(x, c, z) == LIGHT_OPAQUE) {
+                        continue;
+                    }
+                    const float w = ((k & 1) ? fx : 1.0f - fx) * (((k >> 1) & 1) ? fy : 1.0f - fy)
+                            * (((k >> 2) & 1) ? fz : 1.0f - fz);
+                    const int lit_here = (int)kk.at(x, c, z);
+                    if (!bounds && lit_here != SKY_MAX) {
+                        dk = true;
+                    }
+                    sum += w * (float)lit_here;
+                    wsum += w;
+                }
+            };
+            std::array<int, 6> &wb = segs->wbox[(size_t)sg];
+            for (int i = segs->vseg[(size_t)sg]; i < segs->vseg[(size_t)sg + 1]; ++i) {
+                int ix, iy, iz;
+                float fx, fy, fz;
+                Vector3 q = v[i];
+                if (c0[(size_t)i * 4 + 2] == BEHIND_FACE && (tbh != nullptr || rec)) {
+                    if (tbh != nullptr) {
+                        const Vector3 nrm = nr[i];
+                        const Vector3 step(nrm.x * STUD_M, nrm.y * PLATE_M, nrm.z * STUD_M);
+                        for (int k = 0; k < 64; ++k) {
+                            const Vector3 mid = q + step * 0.5f;
+                            const int lx = (int)std::floor(mid.x / STUD_M), yp = (int)std::floor(mid.y / PLATE_M);
+                            const int lz = (int)std::floor(mid.z / STUD_M);
+                            wb[0] = std::min(wb[0], lx); wb[1] = std::min(wb[1], yp); wb[2] = std::min(wb[2], lz);
+                            wb[3] = std::max(wb[3], lx); wb[4] = std::max(wb[4], yp); wb[5] = std::max(wb[5], lz);
+                            if (lx < -MARGIN || lz < -MARGIN || lx >= TILE + MARGIN || lz >= TILE + MARGIN
+                                    || !s.in_y(yp) || (*tbh)[(size_t)s.vidx(lx, yp, lz)] == 0) {
+                                break;
+                            }
+                            q += step;
+                        }
+                    }
+                    if (rec) {
+                        segs->bq[(size_t)i] = q;
+                    }
+                }
+                corners_at(q, nr[i], ix, iy, iz, fx, fy, fz);
+                seg_note(sg, ix, iy, iz);
+                float sum = 0.0f, wsum = 0.0f;
+                blend(ix, iy, iz, fx, fy, fz, sum, wsum);
+                float lv = 0.0f;
+                if (wsum > 1e-5f) {
+                    lv = sum / wsum;
+                } else {
+                    const int x = ix + (fx > 0.5f), c = iy + (fy > 0.5f), z = iz + (fz > 0.5f);
+                    lv = kk.at(x, c, z) == SKY_MAX ? (float)SKY_MAX : 0.0f;
+                }
+                cu[(size_t)i * 4 + 3] = (uint8_t)std::lround(std::clamp(lv / (float)SKY_MAX, 0.0f, 1.0f) * 255.0f);
+            }
+            for (int k = segs->sseg[(size_t)sg]; k < segs->sseg[(size_t)sg + 1] && k < ns; ++k) {
+                int ix, iy, iz;
+                float fx, fy, fz;
+                corners_at(stud_at(k), UP, ix, iy, iz, fx, fy, fz);
+                seg_note(sg, ix, iy, iz);
+                float sum = 0.0f, wsum = 0.0f;
+                blend(ix, iy, iz, fx, fy, fz, sum, wsum);
+                float *b = sp + (size_t)k * SS;
+                b[16] = wsum > 1e-5f ? std::clamp(sum / wsum / (float)SKY_MAX, 0.0f, 1.0f) : 1.0f;
+                b[17] = 0.0f;
+            }
+            if (dk) {
+                segs->dark[(size_t)sg] = 1;
+                dark_k[(size_t)sg] = 1;
+            }
+        };
+        g_bake_crew->run(nseg, one);
+        for (int k = 0; k < nseg; ++k) {
+            dark = dark || dark_k[(size_t)k] != 0;
+        }
+    }
+    for (int i = 0; !split && i < n; ++i) {
         int ix, iy, iz;
         float fx, fy, fz;
         const int sg = seg_of(i);
@@ -9399,7 +9596,7 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
         cu[(size_t)i * 4 + 1] = (uint8_t)std::lround(std::clamp(bl / (float)SKY_MAX, 0.0f, 1.0f) * (float)BLOCK_BYTE);
     }
     // The studs: the same blend, into their custom data (sky, block; 0..1).
-    for (int k = 0; k < ns; ++k) {
+    for (int k = 0; !split && k < ns; ++k) {
         int ix, iy, iz;
         float fx, fy, fz;
         corners_at(stud_at(k), UP, ix, iy, iz, fx, fy, fz);
@@ -10952,6 +11149,12 @@ static bool lava_near_regions(int tx, int tz, const std::vector<std::shared_ptr<
     return !lv.empty();
 }
 
+
+void BrickTerrain::set_bake_threads(int n) {
+    g_bake_threads.store(std::clamp(n, 1, 8), std::memory_order_relaxed);
+}
+int BrickTerrain::get_bake_threads() { return g_bake_threads.load(std::memory_order_relaxed); }
+
 static Dictionary build_tile_impl(int tx, int tz, bool use_cache);
 Dictionary BrickTerrain::build_tile(int tx, int tz) {
     return build_tile_impl(tx, tz, true);
@@ -10972,6 +11175,7 @@ void BrickTerrain::clear_region_cache() {
 void BrickTerrain::release_caches() {
     region_cache_clear();
     sec_cache_clear();
+    g_bake_crew->stop();
 }
 
 static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
@@ -11440,11 +11644,19 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     // The material byte mask_faces' quads carry is whatever the last piece
     // set (MeshBuf::material): the tile's, in every region.
     const uint8_t mat0 = pieces.empty() ? (uint8_t)0 : (uint8_t)pieces.back().mat;
-    std::map<std::array<int, 3>, OutBrick> unused_notes;   // t_bricks while notes are logged
     double ms_curves_pieces = 0.0, ms_faces = 0.0, ms_behind = 0.0, ms_studs = 0.0;
     double ms_faces_a = 0.0, ms_faces_b = 0.0, ms_behind_a = 0.0, ms_behind_b = 0.0;
-    auto bake_region = [&](const RegionRect &R, RegionOut &o) {
+    // Each region's stage times (regions bake side by side, 5d), summed after.
+    struct BakeTimes {
+        double curves_pieces = 0.0, faces = 0.0, behind = 0.0, studs = 0.0;
+        double faces_a = 0.0, faces_b = 0.0, behind_a = 0.0, behind_b = 0.0, behind_mask = 0.0;
+    };
+    auto bake_region = [&](const RegionRect &R, RegionOut &o, BakeTimes &bt) {
         o.r = R;
+        double &ms_curves_pieces = bt.curves_pieces, &ms_faces = bt.faces, &ms_behind = bt.behind;
+        double &ms_studs = bt.studs, &ms_faces_a = bt.faces_a, &ms_faces_b = bt.faces_b;
+        double &ms_behind_a = bt.behind_a, &ms_behind_b = bt.behind_b, &behind_mask_ms = bt.behind_mask;
+        std::map<std::array<int, 3>, OutBrick> unused_notes;   // t_bricks while notes are logged
         MeshBuf &m = o.main;
         PackedFloat32Array &studs = o.studs;
         PackedFloat32Array &tufts = o.tufts;
@@ -12558,6 +12770,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     }
     std::vector<std::shared_ptr<RegionOut>> outs(regs.size());
     std::vector<std::shared_ptr<const RegionOut>> use(regs.size());
+    std::vector<int> todo;   // the regions to bake now
     int baked = 0, reused = 0;
     for (size_t i = 0; i < regs.size(); ++i) {
         uint64_t parts[5] = { 0, 0, 0, 0, 0 };
@@ -12581,14 +12794,78 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
             }
         }
         auto o = std::make_shared<RegionOut>();
-        bake_region(regs[i], *o);
         o->geo = geo;
         memcpy(o->geo_parts, parts, sizeof(parts));
         o->geo_ok = regioned;
         o->edge_seq = cell_seq0;
         outs[i] = o;
         use[i] = o;
+        todo.push_back((int)i);
         ++baked;
+    }
+    // The regions to bake, side by side (Docs/HandoffEditCells.md 5d). Each
+    // writes only its own RegionOut; what a bake shares is read-only but for
+    // the bond view and its rect memo (caches with no lock), so a helper
+    // thread bakes with a view of its own -- the same answers, however much
+    // either has memoised. The caller keeps the tile's (warmed by the behind
+    // cells). Joined below in region order, as before: the bytes are the same.
+    {
+        std::vector<BakeTimes> times(todo.size());
+        const std::thread::id caller = std::this_thread::get_id();
+        const uint64_t bake_id = g_bake_seq.fetch_add(1) + 1;
+        const std::vector<int16_t> *bl = t_bcol_lo, *bh = t_bcol_hi;
+        struct HelperView {
+            std::unique_ptr<BondView> view;
+            std::vector<BondRect> memo;
+            RectReads reads;
+        };
+        std::vector<HelperView> hviews(8);   // a helper's (g_bake_threads <= 8)
+        std::atomic<int> hslot{ 0 };
+        const std::function<void(int)> one = [&](int k) {
+            const int i = todo[(size_t)k];
+            if (std::this_thread::get_id() == caller) {
+                bake_region(regs[(size_t)i], *outs[(size_t)i], times[(size_t)k]);
+                return;
+            }
+            // A helper: its own view for this bake, kept for its next region.
+            thread_local uint64_t tl_bake = 0;
+            thread_local int tl_slot = 0;
+            if (tl_bake != bake_id) {
+                tl_bake = bake_id;
+                tl_slot = hslot.fetch_add(1);
+            }
+            HelperView &hv = hviews[(size_t)tl_slot];
+            if (!hv.view) {
+                hv.view = std::make_unique<BondView>(s, tops_view);
+                hv.memo.assign((size_t)TILE * TILE * hv.view->c_n, BondRect{ 0, 0, 0, 0 });
+            }
+            t_cols = &cols;
+            t_view = hv.view.get();
+            t_rect_memo = &hv.memo;
+            t_rect_reads = &hv.reads;
+            t_bcol_lo = bl;
+            t_bcol_hi = bh;
+            bake_region(regs[(size_t)i], *outs[(size_t)i], times[(size_t)k]);
+            t_cols = nullptr;
+            t_view = nullptr;
+            t_rect_memo = nullptr;
+            t_rect_reads = nullptr;
+            t_bcol_lo = nullptr;
+            t_bcol_hi = nullptr;
+            t_bricks = nullptr;
+        };
+        g_bake_crew->run((int)todo.size(), one);
+        for (const BakeTimes &b : times) {
+            ms_curves_pieces += b.curves_pieces;
+            ms_faces += b.faces;
+            ms_behind += b.behind;
+            ms_studs += b.studs;
+            ms_faces_a += b.faces_a;
+            ms_faces_b += b.faces_b;
+            ms_behind_a += b.behind_a;
+            ms_behind_b += b.behind_b;
+            behind_mask_ms += b.behind_mask;
+        }
     }
     t_bricks = &overlay;
     stage_ms["hash_ms"] = 0.0;
@@ -14573,6 +14850,8 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_behind_faces", "on"), &BrickTerrain::set_behind_faces);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_mesh_region", "studs"), &BrickTerrain::set_mesh_region);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_mesh_region"), &BrickTerrain::get_mesh_region);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_bake_threads", "n"), &BrickTerrain::set_bake_threads);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_bake_threads"), &BrickTerrain::get_bake_threads);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("clear_region_cache"), &BrickTerrain::clear_region_cache);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("build_tile_uncached", "tx", "tz"), &BrickTerrain::build_tile_uncached);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("relight_tile", "tx", "tz", "layout"), &BrickTerrain::relight_tile);

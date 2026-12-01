@@ -1128,6 +1128,10 @@ public:
     /// pattern library's squares; 0: the whole tile, as before).
     static void set_mesh_region(int studs);
     static int get_mesh_region();
+    /// Threads a tile bake uses for its regions, its own included (1: one
+    /// after another; Docs/HandoffEditCells.md 5d).
+    static void set_bake_threads(int n);
+    static int get_bake_threads();
     static void clear_region_cache();
     /// Frees what the module keeps in Godot types (its uninitialize).
     static void release_caches();
