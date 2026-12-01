@@ -895,6 +895,10 @@ func apply_detail_scale() -> void:
 const RAMP_KINDS := {"SlopesLong": [2, 1], "SlopesCurved": [2, 1], "SlopesTall2": [2, 2]}
 static var _ramp_shapes := {}   ## [depth, courses] -> convex shape RID
 var _ramp_body := RID()
+## Off: no ramp bodies (an A/B; the mine world's -- --no-ramps).
+static var ramps_enabled := true
+## The worst ramp build, ms (a swap's share of it; the mine gate prints it).
+static var ramps_worst_ms := 0.0
 var _ramps_due := false   ## an in-place refresh's collider is in: ramps again at the end of apply()
 
 
@@ -1011,8 +1015,9 @@ static func _ramp_shape(depth: int, courses: int) -> RID:
 ## The walkable pieces' wedges as one static body (with the tile's collider).
 func _build_ramps() -> void:
 	_free_ramps()
-	if _data.is_empty() or not is_inside_tree():
+	if _data.is_empty() or not is_inside_tree() or not ramps_enabled:
 		return
+	var t0 := Time.get_ticks_usec()
 	var stride := _detail_stride()
 	var body := RID()
 	for kind in RAMP_KINDS:
@@ -1032,6 +1037,7 @@ func _build_ramps() -> void:
 		PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_TRANSFORM, global_transform)
 		PhysicsServer3D.body_set_space(body, get_world_3d().space)
 		_ramp_body = body
+	ramps_worst_ms = maxf(ramps_worst_ms, (Time.get_ticks_usec() - t0) / 1000.0)
 
 
 func _free_ramps() -> void:
