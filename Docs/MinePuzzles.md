@@ -759,3 +759,30 @@ by round, a wrong note, the slow setting); a plate alone; a plate puzzle
 saved; the wrench steps through every kind and round. `wiring_probe` 201 ok,
 `inventory_probe` 166 ok; `wiring_traps_probe` the same 3 old release-brick
 failures as before (section 9).
+
+Windows check (2026-12-01): `puzzle_probe` 135, `wiring_probe` 201,
+`wiring_traps_probe` 113 (0 fail: the 3 release-brick failures are Linux
+only), `inventory_probe` 166, `inventory_layout_probe` 33,
+`content_packs_probe` 46 -- all pass.
+
+## 11. Later: puzzles in the defense scene too (the user, 2026-12-01)
+
+The mine world (`terrain_test.tscn`) is where puzzles are made to work now.
+Later they may be changed to work in `defense.tscn`, which has **no
+destructible terrain** and no `MineWiring` (its ghosts and builds are its own,
+`scripts/defense/`). So, while building the next steps, keep the two halves
+apart:
+
+- **Portable**: a kind's generator and checker (`_make_*`, `_check_*`), its
+  seed, the plate logic (`PuzzlePlates`), the subtitles, the solved-for-good
+  latch. These should need only "lay these boxes", "a device here", "is this
+  plate pressed", "say this" -- calls a defense host could answer too.
+- **Mine-world only**: the seal (2.6) -- in a scene where nothing breaks it
+  is not needed; the solve brick clearing and levelling ground (9); bound
+  wiring (2.8) and the receivers/doors it binds; the collapse survey hooks.
+- Today `PuzzleSites` / `PuzzlePlates` reach everything through `w` (the
+  wiring: `w.devices`, `w.sites`, `w._add_box`, `w.lay_fn`, `w._mat`,
+  `w._show_device` ...). A defense host would offer that same small surface,
+  or the kinds move behind a narrower one first. Decide when the defense
+  work starts; until then, new kinds should not reach past `w` into
+  `MineWorld` or `BrickTerrain` directly.
