@@ -1015,8 +1015,7 @@ public:
     /// first edit there updates them in place instead of falling back to
     /// naming its whole reach. Returns the chunks made (kept ones are free).
     static int warm_light(int tx, int tz);
-    /// The same for deep section (tx, sy, tz): its courses and the light's
-    /// reach over and under them (Docs/HandoffEditCells.md 7).
+    /// The same for deep section (tx, sy, tz): its chunk layer and one each way.
     static int warm_light_section(int tx, int sy, int tz);
     /// An edit wholly under a surface tile's floor (a cave in the deep tier)
     /// does not name that tile: it reads no plate there (its `below_tiles`).

@@ -18,8 +18,8 @@ extends Node3D
 ##   player     FpsRig: planet.tscn's pawn on foot and PlanetWalker flying
 ##   light      LightRig, with the sun turning: day and night
 ##
-## Keys: F fly/walk Â· M world generation menu (also in the pause menu, Escape)
-##       Â· F3 readout Â· T skip an hour. NOT F9: in the editor's embedded game
+## Keys: F fly/walk · M world generation menu (also in the pause menu, Escape)
+##       · F3 readout · T skip an hour. NOT F9: in the editor's embedded game
 ##       view F9 is the editor's "Suspend/Resume Embedded Project", and a
 ##       suspended tree takes no clicks at all.
 ##       1-9 / wheel: the hotbar slot in the hands -- a gun fires, anything else
@@ -239,7 +239,6 @@ func _ready() -> void:
 	_sync_far = "--sync-far" in OS.get_cmdline_user_args()
 	_coalesce = not "--no-coalesce" in OS.get_cmdline_user_args()
 	warm_light_on = not "--no-warm-light" in OS.get_cmdline_user_args()
-	warm_deep_on = not "--no-warm-deep" in OS.get_cmdline_user_args()
 	# A cave edit names no surface tile it is wholly under
 	# (Docs/HandoffEditCells.md 7); `-- --deep-names-tiles`: as before.
 	BrickTerrain.set_below_floor_unnamed(not "--deep-names-tiles" in OS.get_cmdline_user_args())
@@ -2769,9 +2768,9 @@ func refresh_hints() -> void:
 	var P := func(a: StringName) -> String: return InputDefaults.prompt(a)
 	var move := "Left Stick" if InputDefaults.pad_last else "WASD"
 	kit.hud.hint_lines = PackedStringArray([
-		"%s move Â· %s sprint Â· %s jump Â· %s fly Â· %s fire / break Â· %s aim / place Â· %s reload" % [move,
+		"%s move · %s sprint · %s jump · %s fly · %s fire / break · %s aim / place · %s reload" % [move,
 				P.call(&"sprint"), P.call(&"jump"), P.call(&"fly"), P.call(&"fire"), P.call(&"aim"), P.call(&"reload")],
-		"%s / %s: the hand Â· %s other hotbar Â· %s off-hand up/down Â· %s quick slot Â· %s block shape Â· %s items Â· %s %s" % [
+		"%s / %s: the hand · %s other hotbar · %s off-hand up/down · %s quick slot · %s block shape · %s items · %s %s" % [
 				P.call(&"hotbar_prev"), P.call(&"hotbar_next"), P.call(&"bar_swap"),
 				InputDefaults.prompt_hold(&"offhand_up"), InputDefaults.prompt_hold(&"quick_slot"),
 				P.call(&"shape_next"), P.call(&"items"),
@@ -9753,13 +9752,14 @@ func _run_seams_gate() -> void:
 ## light a few studs into the next tile (the far shot made 6 chunks in its bake).
 const WARM_RING := 3
 var warm_light_on := true
-## The deep sections round the eye warmed too, underground (`-- --no-warm-deep`).
-var warm_deep_on := true
 var _warm_task := -1
-## The tile (Vector2i) or deep section (Vector3i: tx, sy, tz) warming now.
-var _warm_tile: Variant = Vector2i.ZERO
+var _warm_tile := Vector2i.ZERO
 var _warmed := {}
 var _warm_out := [0]
+var _warmed_secs := {}
+var _warm_key := Vector3i.ZERO
+var _warm_sec := false
+var warm_secs := 0
 var warm_made := 0
 var warm_tiles := 0
 
@@ -9775,36 +9775,7 @@ func warm_done() -> bool:
 		for dx in range(-WARM_RING, WARM_RING + 1):
 			if not _warmed.has(c + Vector2i(dx, dz)):
 				return false
-	return _warm_section_next(e) == null
-
-
-## UNDERGROUND, THE DEEP SECTIONS TOO (Docs/HandoffEditCells.md 7): once the
-## light ring's tiles are warm, the sections round the eye (the ring in X and
-## Z, the eye's section and one over and under) have their kept light made
-## (BrickTerrain.warm_light_section): a tile's warming covers only its surface
-## band, and a first shot deep in a cave made its chunks in its bakes. The
-## nearest section not warmed, or null (none left, or the tier not active).
-func _warm_section_next(eye: Vector3) -> Variant:
-	if _deep == null or not _deep.active or not warm_deep_on:
-		return null
-	var span := BrickTerrain.get_tile_studs() * BrickWorld.get_stud_metres()
-	var c := Vector2i(floori(eye.x / span), floori(eye.z / span))
-	var sy := floori(float(floori(eye.y / BrickWorld.get_plate_metres())) / BrickTerrain.get_deep_section_plates())
-	var best: Variant = null
-	var best_d := 1 << 30
-	for dy in range(-1, 2):
-		for dz in range(-WARM_RING, WARM_RING + 1):
-			for dx in range(-WARM_RING, WARM_RING + 1):
-				var k := Vector3i(c.x + dx, sy + dy, c.y + dz)
-				# A known section that owns no plates (over the tile's floor,
-				# under the bedrock) has nothing to warm.
-				if _warmed.has(k) or (_deep._secs.has(k) and _deep._secs[k] == null):
-					continue
-				var d := dx * dx + dz * dz + dy * dy
-				if d < best_d:
-					best_d = d
-					best = k
-	return best
+	return true
 
 
 func _warm_light_step(eye: Vector3) -> void:
@@ -9816,8 +9787,12 @@ func _warm_light_step(eye: Vector3) -> void:
 		# Warm once a pass has nothing left to make (a chunk refused because
 		# an edit ran meanwhile is made on the next visit).
 		if int(_warm_out[0]) == 0:
-			_warmed[_warm_tile] = true
-			warm_tiles += 1
+			if _warm_sec:
+				_warmed_secs[_warm_key] = true
+				warm_secs += 1
+			else:
+				_warmed[_warm_tile] = true
+				warm_tiles += 1
 		warm_made += int(_warm_out[0])
 	if not warm_light_on or not BrickTerrain.get_kept_light():
 		return
@@ -9834,28 +9809,53 @@ func _warm_light_step(eye: Vector3) -> void:
 			if d < best_d:
 				best_d = d
 				best = t
-	# Tiles left behind are forgotten (their chunks age out of the store).
-	if _warmed.size() > 300:
-		for t in _warmed.keys():
-			var tz: int = t.z if t is Vector3i else t.y
-			if absi(t.x - c.x) > WARM_RING or absi(tz - c.y) > WARM_RING:
-				_warmed.erase(t)
 	if best_d == 1 << 30:
-		var k: Variant = _warm_section_next(eye)
-		if k == null:
-			return
-		_warm_tile = k
-		var sout := [0]
-		_warm_out = sout
-		var sk: Vector3i = k
-		_warm_task = WorkerThreadPool.add_task(func() -> void:
-			sout[0] = BrickTerrain.warm_light_section(sk.x, sk.y, sk.z), false, "warm light")
+		_warm_section_step(eye, c)
 		return
+	# Tiles left behind are forgotten (their chunks age out of the store).
+	if _warmed.size() > 100:
+		for t in _warmed.keys():
+			if absi(t.x - c.x) > WARM_RING or absi(t.y - c.y) > WARM_RING:
+				_warmed.erase(t)
 	_warm_tile = best
+	_warm_sec = false
 	var out := [0]
 	_warm_out = out
 	_warm_task = WorkerThreadPool.add_task(func() -> void:
 		out[0] = BrickTerrain.warm_light(best.x, best.y), false, "warm light")
+
+
+## The ring's tiles warm: the deep tier's sections in it, from the eye's
+## section one up and one down, nearest first (warm_light_section: the
+## surface band leaves caves out, and a first edit in a cave fell back to
+## naming its whole reach).
+func _warm_section_step(eye: Vector3, c: Vector2i) -> void:
+	if _deep == null:
+		return
+	var sy := floori(eye.y / BrickWorld.get_plate_metres() / float(BrickTerrain.get_deep_section_plates()))
+	var best := Vector3i.ZERO
+	var best_d := 1 << 30
+	for k: Vector3i in _deep._secs:
+		if _deep._secs[k] == null or _warmed_secs.has(k):
+			continue
+		if absi(k.x - c.x) > WARM_RING or absi(k.z - c.y) > WARM_RING or absi(k.y - sy) > 1:
+			continue
+		var d := (k.x - c.x) * (k.x - c.x) + (k.z - c.y) * (k.z - c.y) + (k.y - sy) * (k.y - sy) * 4
+		if d < best_d:
+			best_d = d
+			best = k
+	if best_d == 1 << 30:
+		return
+	if _warmed_secs.size() > 300:
+		for k: Vector3i in _warmed_secs.keys():
+			if absi(k.x - c.x) > WARM_RING or absi(k.z - c.y) > WARM_RING or absi(k.y - sy) > 1:
+				_warmed_secs.erase(k)
+	_warm_key = best
+	_warm_sec = true
+	var out := [0]
+	_warm_out = out
+	_warm_task = WorkerThreadPool.add_task(func() -> void:
+		out[0] = BrickTerrain.warm_light_section(best.x, best.y, best.z), false, "warm light")
 
 
 ## THE FACES BEHIND THE OVERLAY'S BRICKS, only round the eye

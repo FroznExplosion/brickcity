@@ -622,6 +622,10 @@ func _warm(centre: Vector2i) -> void:
 	for dz in range(-2, 3):
 		for dx in range(-2, 3):
 			made += BrickTerrain.warm_light(centre.x + dx, centre.y + dz)
+			# ...and the deep sections there (caves: warm_light_section),
+			# a broad band of them.
+			for sy in range(-6, 3):
+				made += BrickTerrain.warm_light_section(centre.x + dx, sy, centre.y + dz)
 	print("[bench] warm light round %s: %d chunks made" % [centre, made])
 
 
@@ -1015,16 +1019,6 @@ func _deep_run(centre: Vector2i, args: PackedStringArray) -> void:
 	# and the kept light's chunks warmed as the mine world does (`--warm`).
 	BrickTerrain.set_behind_centre(Vector3i(ct.x, cy, ct.y))
 	_warm(ct)
-	if "--warm" in args and not "--no-warm-deep" in args:
-		# ...and the deep sections round it (MineWorld._warm_light_step
-		# underground, BrickTerrain.warm_light_section).
-		var made := 0
-		var sy := floori(float(cy) / sec_plates)
-		for dz in range(-2, 3):
-			for dx in range(-2, 3):
-				for dy in range(-1, 2):
-					made += BrickTerrain.warm_light_section(ct.x + dx, sy + dy, ct.y + dz)
-		print("[bench] warm light round the cave's sections: %d chunks made" % made)
 	if "--lava" in args:
 		# Lava somewhere in the world, far from the cave (on the surface three
 		# tiles off): a section bake must not light again for it.
