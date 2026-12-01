@@ -493,11 +493,23 @@ func _plan_keep(boxes: PackedFloat32Array, regs: PackedInt32Array) -> void:
 
 
 ## Draw and collide the prepared refresh, now, in one frame.
+## apply()'s parts, worst ms each (the mine --gate prints them).
+static var apply_worst := {}
+
+
+static func _apply_note(part: String, t0: int) -> int:
+	var now := Time.get_ticks_usec()
+	apply_worst[part] = maxf(float(apply_worst.get(part, 0.0)), float(now - t0) / 1000.0)
+	return now
+
+
 func apply() -> void:
 	if _next.is_empty():
 		return
+	var tp := Time.get_ticks_usec()
 	if not _next_coll:
 		prepare_collision(0)
+	tp = _apply_note("collider left", tp)
 	var data := _next
 	_next = {}
 	# The collider: kept regions' bodies stay, changed ones go out and their
@@ -529,6 +541,7 @@ func apply() -> void:
 		_coll_i = 0
 	_next_bodies.clear()
 	_next_keep.clear()
+	tp = _apply_note("bodies", tp)
 	# The surfaces: each node takes its new mesh.
 	for nm in ["Surface", "SurfaceBehind", "SurfaceGlass"]:
 		var mesh: ArrayMesh = _next_meshes.get(nm)
@@ -561,6 +574,7 @@ func apply() -> void:
 		if nm == "Surface":
 			_far_surface = made
 	_next_meshes.clear()
+	tp = _apply_note("surfaces", tp)
 	behind_baked = bool(data.get("behind_baked", false))
 	piece_count = data["piece_count"]
 	tri_count = data["triangle_count"]
@@ -575,9 +589,11 @@ func apply() -> void:
 	# The instances: each MultiMesh refilled where it is.
 	if _instances_done:
 		_refill_instances()
+	tp = _apply_note("instances", tp)
 	if _ramps_due:
 		_ramps_due = false
 		_build_ramps()
+	tp = _apply_note("ramps", tp)
 	refreshed_in_place += 1
 
 
@@ -606,7 +622,11 @@ func _refill_instances() -> void:
 		mm.instance_count = count
 		if count > 0:
 			mm.set_buffer(buf)
-		MultiMeshCopies.drop(mm)   # the count's interpolation copies (TerrainRegions 2.3)
+		# No MultiMeshCopies.drop here: turning a MultiMesh's interpolation on
+		# and off stalls the renderer, 15-57 ms an edit's swap (mine --gate,
+		# 2026-12-01: swap step 22-25 ms with it, 0.8-0.9 without). Its copies
+		# come back on the tiles an edit refills only; a tile's first fill
+		# (_add_instances) still drops them.
 		have[kind] = true
 	# Kinds it had none of before.
 	if _studs_shown:
