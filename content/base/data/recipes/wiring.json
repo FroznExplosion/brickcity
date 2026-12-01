@@ -37,6 +37,7 @@
 		{ "name": "Solve brick", "inputs": { "gold_ingot": 4, "iron_ingot": 2, "cable": 4 }, "station": "workbench", "output": "solve_brick", "category": "items" },
 		{ "name": "Dial", "inputs": { "#stone": 3, "cable": 2 }, "station": "workbench", "output": "dial", "category": "items" },
 		{ "name": "Clue tablet", "inputs": { "#stone": 6 }, "station": "workbench", "output": "clue_tile", "category": "items" },
+		{ "name": "Puzzle plate", "inputs": { "#stone": 6, "glass": 3, "cable": 1 }, "station": "workbench", "output": "puzzle_plate", "category": "items" },
 		{ "name": "Locked chest", "inputs": { "chest": 1, "iron_ingot": 2, "cable": 1 }, "station": "workbench", "output": "locked_chest", "category": "items" }
 	]
 }

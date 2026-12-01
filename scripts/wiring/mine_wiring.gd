@@ -143,6 +143,7 @@ const DEVICES := {
 	&"solve_brick": {"kind": "solve", "plates": 3, "w": 2, "d": 2, "facing": true, "omni": true},
 	&"dial": {"kind": "dial", "plates": 3, "facing": true, "omni": true},
 	&"clue_tile": {"kind": "clue", "plates": 6, "w": 2, "facing": true},
+	&"puzzle_plate": {"kind": "pplate", "plates": 1, "w": 2, "d": 2, "omni": true},
 }
 ## The fifth facing: up (a piston laid looking steeply down).
 const FACE_UP := 4
@@ -482,7 +483,7 @@ func _live() -> bool:
 	for c in devices:
 		var d: Dictionary = devices[c]
 		var k: String = DEVICES[d.item].kind
-		if k == "pressure" or k == "gate" or int(d.timer) > 0 \
+		if k == "pressure" or k == "gate" or k == "pplate" or int(d.timer) > 0 \
 				or (k != "switch" and k != "solve" and k != "dial" and int(d.out) > 0):
 			return true
 		if k == "trip" and pairs.has(c):
@@ -751,6 +752,10 @@ func use_device(c: Vector3i, how := "use") -> bool:
 		_logic_dirty = true
 		_changed()
 		return true
+	if d.has("bound") and str(def.kind) in ["door", "trapdoor", "receiver"]:
+		# Opened by its puzzle only (Docs/MinePuzzles.md 2.8).
+		PuzzleSites.say(self, "[it will not move -- its puzzle holds it]")
+		return false
 	if how == "turn":
 		if not bool(def.get("facing", false)) or footprint(c, d.item, 0).size() > 1:
 			return false   # a door or trapdoor is taken up and laid again
@@ -1232,6 +1237,15 @@ func _evaluate() -> void:
 				d.timer = maxi(int(d.timer) - 1, 0)
 			"dial":
 				d.out = int(d.setting)
+			"pplate":
+				# A puzzle plate on its own: a lit pressure plate. A site's
+				# plates are its puzzle's (PuzzlePlates).
+				if not d.has("site"):
+					var p := _pressed(c, bodies)
+					d.out = LEVEL_MAX if p else 0
+					if p != bool(d.get("lit", false)):
+						d.lit = p
+						_show_device(c)
 	# A string crossed powers both its hooks.
 	for c in pairs:
 		if devices.has(c) and devices.has(pairs[c]):
@@ -1322,7 +1336,9 @@ func _evaluate() -> void:
 			open = open or power_in(g) > 0
 			for s in [SIDES[0], SIDES[1], SIDES[2], SIDES[3], Vector3i(0, 3, 0), Vector3i(0, -3, 0)]:
 				var n: Vector3i = g + s
-				if devices.has(n) and not seen.has(n) and str(DEVICES[devices[n].item].kind) == "gatetile":
+				# A bound tile and a player's never open each other.
+				if devices.has(n) and not seen.has(n) and str(DEVICES[devices[n].item].kind) == "gatetile" \
+						and int(devices[n].get("bound", -1)) == int(d.get("bound", -1)):
 					seen[n] = true
 					group.append(n)
 			i += 1
@@ -1476,6 +1492,8 @@ func set_preset(c: Vector3i, i: int) -> bool:
 ## two studs, a trapdoor's four).
 func power_in(c: Vector3i) -> int:
 	var d: Dictionary = devices[c]
+	if d.has("bound"):
+		return PuzzleSites.bound_level(self, c)   # its puzzle's, no one else's
 	var fp := footprint(c, d.item, int(d.facing))
 	var lvl := 0
 	for b in fp:
@@ -2679,7 +2697,7 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringTraps.build(self, root, str(def.kind), box, facing)
 		"transmitter", "receiver":
 			WiringLinks.build(self, root, str(def.kind), box)
-		"solve", "dial", "clue":
+		"solve", "dial", "clue", "pplate":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
 			_add_box(root, Vector3(_stud * 0.92, _plate, _stud * 0.92), Vector3(0, _plate * 0.5, 0), stone)
@@ -3058,7 +3076,7 @@ func _show_device(c: Vector3i) -> void:
 			WiringTraps.show(self, c, d, node)
 		"transmitter", "receiver":
 			WiringLinks.show(self, d, node)
-		"solve", "dial", "clue":
+		"solve", "dial", "clue", "pplate":
 			PuzzleSites.show(self, d, node)
 		"switch":
 			var arm := node.get_node_or_null("Arm") as Node3D

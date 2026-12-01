@@ -142,6 +142,8 @@ static func evaluate(w) -> void:
 		if kind(d.item) != "receiver":
 			continue
 		var lvl := int(chan.get(int(d.setting), 0))
+		if d.has("bound"):
+			lvl = PuzzleSites.bound_level(w, c)   # its puzzle's channel, no player's transmitter
 		if lvl != int(d.out):
 			d.out = lvl
 			w._show_device(c)

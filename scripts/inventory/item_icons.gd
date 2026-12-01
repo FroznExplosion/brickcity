@@ -474,6 +474,10 @@ static func _model(d: Dictionary) -> Node3D:
 				_part(inner, _box(Vector3(1.0, 0.7, 1.0)), _mat(col, 0.3), Vector3(0, 0.35, 0))
 				_part(inner, _box(Vector3(1.02, 0.14, 1.02)), _mat(Color(0.15, 0.12, 0.08), 0.6), Vector3(0, 0.27, 0))
 				_part(inner, _box(Vector3(0.4, 0.1, 0.4)), _mat(Color(1.0, 0.85, 0.4), 0.2, 1.0, true), Vector3(0, 0.75, 0))
+			elif dm == "pplate":
+				# A stone slab, a lit clear top.
+				_part(inner, _box(Vector3(1.0, 0.2, 1.0)), _mat(col, 0.75), Vector3(0, 0.1, 0))
+				_part(inner, _box(Vector3(0.8, 0.1, 0.8)), _mat(Color(1.0, 0.82, 0.45), 0.2, 1.0, true), Vector3(0, 0.24, 0))
 			elif dm == "dial":
 				# A stone block, a red circle on top, a number face at the front (+x).
 				_part(inner, _box(Vector3(0.8, 0.8, 0.8)), _mat(col, 0.7), Vector3(0, 0.4, 0))

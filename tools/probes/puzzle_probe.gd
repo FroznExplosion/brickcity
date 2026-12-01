@@ -39,6 +39,7 @@ extends SceneTree
 var _pass := 0
 var _fail := 0
 var _cells := {}   # Vector3i -> material (0 air); absent: solid under y 0
+var _bodies: Array = []
 var _w: MineWiring = null
 
 
@@ -78,6 +79,7 @@ func _wiring() -> MineWiring:
 
 func _init() -> void:
 	ItemCatalog.load_all(true)
+	PuzzleSites.place_kind = "combination"
 	_w = _wiring()
 	_site()
 	_clues()
@@ -85,6 +87,7 @@ func _init() -> void:
 	_subtitles()
 	_new_seed()
 	_save()
+	_plates()
 	_chest()
 	_items()
 	_w.queue_free()
@@ -223,6 +226,39 @@ func _seal_and_solve() -> void:
 	_ok("a blast over the dials takes none", w.blast(w.device_box(dial).get_center(), 2.0) == 0 and w.devices.has(dial))
 	_ok("another channel's receiver can be taken", w.remove_device(Vector3i(-6, 0, -6), false))
 	_ok("the door is shut", not w.is_open(Vector3i(-6, 0, 1)))
+	print("bypass")
+	_ok("the receiver and door are bound to the site", PuzzleSites.is_bound(w, Vector3i(-6, 0, 0))
+			and PuzzleSites.is_bound(w, Vector3i(-6, 0, 1)))
+	_ok("a lever of the player's beside the door, on", w.place_device(Vector3i(-7, 0, 1), &"lever", true, false))
+	_ok("a wire from a lever up to the door, on", w.place_device(Vector3i(-6, 0, 4), &"lever", true, false)
+			and w.place_cable(Vector3i(-6, 0, 3)))
+	_ok("a transmitter of the player's on the site's channel, powered",
+			w.place_device(Vector3i(-12, 0, 0), &"wire_transmitter", false, false, 0, ch)
+			and w.place_device(Vector3i(-13, 0, 0), &"lever", true, false))
+	_ticks(w, 5)
+	_ok("the door stays shut", not w.is_open(Vector3i(-6, 0, 1)) and w.power_in(Vector3i(-6, 0, 1)) == 0)
+	_ok("the receiver gets nothing", w.output_of(Vector3i(-6, 0, 0)) == 0)
+	_ok("RMB on the door does not open it", not w.use_device(Vector3i(-6, 0, 1), "use") and not w.is_open(Vector3i(-6, 0, 1)))
+	_ok("RMB on the receiver does not change its channel", not w.use_device(Vector3i(-6, 0, 0), "use")
+			and int(w.devices[Vector3i(-6, 0, 0)].setting) == ch)
+	_ok("an unbound receiver on another channel still works for the player",
+			w.place_device(Vector3i(-14, 0, 6), &"wire_receiver", false, false, 0, 33)
+			and w.place_device(Vector3i(-14, 0, 9), &"wire_transmitter", false, false, 0, 33)
+			and w.place_device(Vector3i(-15, 0, 9), &"lever", true, false))
+	# A bridge of gate tiles beside a second receiver on the channel: bound
+	# as one; a player's gate tile joined to it with a lever does not open it.
+	_ok("a second receiver on the channel", w.place_device(Vector3i(-6, 0, -12), &"wire_receiver", false, false, 0, ch))
+	for x in [-5, -4, -3]:
+		w.place_device(Vector3i(x, 0, -12), &"gate_tile", false, false)
+	_ok("a player's gate tile joined to the bridge, a lever on it",
+			w.place_device(Vector3i(-3, 0, -13), &"gate_tile", false, false)
+			and w.place_device(Vector3i(-3, 0, -14), &"lever", true, false))
+	_ticks(w, 5)
+	_ok("the player's receiver lights", w.output_of(Vector3i(-14, 0, 6)) == 15)
+	_ok("the whole bridge is bound", [-5, -4, -3].all(func(x): return PuzzleSites.is_bound(w, Vector3i(x, 0, -12))))
+	_ok("the bridge stays shut", [-5, -4, -3].all(func(x): return not w.is_open(Vector3i(x, 0, -12))))
+	_ok("a player's tile joined to the bridge is bound with it, shut", PuzzleSites.is_bound(w, Vector3i(-3, 0, -13))
+			and not w.is_open(Vector3i(-3, 0, -13)))
 	print("solve")
 	var code: Array = PuzzleSites.solution(w, s)
 	var dials := (s.devs as Array).filter(func(c): return w.devices.has(c) and w.devices[c].item == &"dial")
@@ -236,6 +272,7 @@ func _seal_and_solve() -> void:
 	_ok("the solve brick gives 15", w.output_of(Vector3i.ZERO) == 15)
 	_ok("the receiver on its channel gets 15", w.output_of(Vector3i(-6, 0, 0)) == 15)
 	_ok("the door opens", w.is_open(Vector3i(-6, 0, 1)))
+	_ok("the bridge opens", [-5, -4, -3].all(func(x): return w.is_open(Vector3i(x, 0, -12))))
 	_ok("the subtitle says so", PuzzleSites.last_said.contains("seal opens"), PuzzleSites.last_said)
 	_ok("the seal is gone", not PuzzleSites.cell_sealed(floor_cell) and PuzzleSites.boxes.is_empty())
 	print("for good")
@@ -247,6 +284,10 @@ func _seal_and_solve() -> void:
 	_ok("its channel still sends", w.output_of(Vector3i(-6, 0, 0)) == 15)
 	_ok("the door stays open", w.is_open(Vector3i(-6, 0, 1)))
 	_ok("a dial can be taken now", w.remove_device(dials[1], false))
+	w.use_device(Vector3i(-7, 0, 1), "use")
+	w.use_device(Vector3i(-6, 0, 4), "use")
+	_ticks(w, 4)
+	_ok("the player's levers turned off: the door stays open", w.is_open(Vector3i(-6, 0, 1)))
 
 
 func _subtitles() -> void:
@@ -282,16 +323,23 @@ func _new_seed() -> void:
 	_cells.clear()
 	w.place_device(Vector3i(0, 0, 0), &"solve_brick", false, true, 0)
 	var id := PuzzleSites.make_site(w, Vector3i(0, 0, 0), 0, "combination", 5, 2)
-	var before := PuzzleSites.solution(w, w.sites[id])
-	var n0 := (w.sites[id].devs as Array).size()
-	var changed := false
-	for i in 5:
-		w.devices[Vector3i.ZERO].site = id
-		_ok("the wrench's turn lays a new puzzle (%d)" % i, w.use_device(Vector3i.ZERO, "turn"))
-		changed = changed or PuzzleSites.solution(w, w.sites[id]) != before
-	_ok("a different answer", changed)
-	_ok("the same number of parts", (w.sites[id].devs as Array).size() == n0)
-	_ok("no part of the old puzzle left", _parts(w, &"dial").size() + _parts(w, &"clue_tile").size() == n0)
+	var seen := [str(w.sites[id].kind)]
+	for i in PuzzleSites.KINDS.size() - 1:
+		_ok("the wrench's turn lays the next kind (%d)" % i, w.use_device(Vector3i.ZERO, "turn"))
+		seen.append(str(w.sites[id].kind))
+		var n := (w.sites[id].devs as Array).size()
+		var all := _parts(w, &"dial").size() + _parts(w, &"clue_tile").size() + _parts(w, &"puzzle_plate").size()
+		_ok("  %s: its parts only, none of the old one's" % seen[-1], n > 0 and all == n, "%d vs %d" % [all, n])
+	seen.sort()
+	var kinds: Array = PuzzleSites.KINDS.duplicate()
+	kinds.sort()
+	_ok("every kind in turn", seen == kinds, str(seen))
+	w.use_device(Vector3i.ZERO, "turn")
+	_ok("and round to the first", str(w.sites[id].kind) == "combination")
+	PuzzleSites.reroll(w, id, 999)
+	var a1 := PuzzleSites.solution(w, w.sites[id])
+	PuzzleSites.reroll(w, id, 999)
+	_ok("a seed again: the same puzzle", PuzzleSites.solution(w, w.sites[id]) == a1)
 	w.sites[id].solved = true
 	_ok("not once solved", not w.use_device(Vector3i.ZERO, "turn"))
 	w.free()
@@ -338,6 +386,231 @@ func _save() -> void:
 	c3.free()
 
 
+## Stand on plate `c` for a tick, then step off for a tick.
+func _step(w: MineWiring, c: Vector3i) -> void:
+	var box := w.device_box(c)
+	_bodies = [Vector3(box.get_center().x, box.end.y, box.get_center().z)]
+	w.tick()
+	_bodies = []
+	w.tick()
+
+
+func _plate_at(w: MineWiring, s: Dictionary, g) -> Vector3i:
+	for c in PuzzlePlates.plates(w, s):
+		if int(w.devices[c].gx) == int(g[0]) and int(w.devices[c].gy) == int(g[1]):
+			return c
+	return Vector3i(1 << 30, 0, 0)
+
+
+func _plate_sym(w: MineWiring, s: Dictionary, name: String) -> Vector3i:
+	for c in PuzzlePlates.plates(w, s):
+		if PuzzleSites.symbol_name(int(w.devices[c].get("sym", -1))) == name:
+			return c
+	return Vector3i(1 << 30, 0, 0)
+
+
+func _plate_site(kind: String, seed: int, diff := 1) -> Array:
+	var w := _wiring()
+	_cells.clear()
+	_bodies = []
+	w.bodies_fn = func() -> Array: return _bodies
+	w.place_device(Vector3i(0, 0, 0), &"solve_brick", false, true, 0)
+	var id := PuzzleSites.make_site(w, Vector3i(0, 0, 0), 0, kind, seed, diff)
+	_ticks(w, 2)
+	return [w, w.sites[id]]
+
+
+func _plates() -> void:
+	print("plates")
+	# Lights out: every seed's presses solve it; a wrong press un-solves the count.
+	var ok_all := true
+	var bad := ""
+	for diff in [0, 1, 2]:
+		for seed in 6:
+			var ws := _plate_site("lights_out", seed, diff)
+			var w: MineWiring = ws[0]
+			var s: Dictionary = ws[1]
+			if bool(s.solved) or PuzzlePlates.check(w, s):
+				ok_all = false
+				bad = "lights_out %d/%d starts solved" % [seed, diff]
+			for g in PuzzleSites.solution(w, s):
+				_step(w, _plate_at(w, s, g))
+			_ticks(w, 2)
+			if not bool(s.solved):
+				ok_all = false
+				bad = "lights_out %d/%d not solved by its presses" % [seed, diff]
+			w.free()
+	_ok("lights out: laid unsolved, its presses solve it (18 puzzles)", ok_all, bad)
+	var lo := _plate_site("lights_out", 4, 1)
+	var lw: MineWiring = lo[0]
+	var ls: Dictionary = lo[1]
+	var p0: Vector3i = _plate_at(lw, ls, [1, 1])
+	var ps := PuzzlePlates.plates(lw, ls)
+	var lit0: Array = ps.map(func(c): return bool(lw.devices[c].lit))
+	# Stand on it for half a second: one step.
+	_bodies = [Vector3(lw.device_box(p0).get_center().x, lw.device_box(p0).end.y, lw.device_box(p0).get_center().z)]
+	_ticks(lw, 5)
+	_bodies = []
+	_ticks(lw, 1)
+	var flipped := 0
+	for i in ps.size():
+		if bool(lw.devices[ps[i]].lit) != bool(lit0[i]):
+			flipped += 1
+	_ok("lights out: standing on a middle plate flips five, once", flipped == 5, str(flipped))
+	lw.free()
+	# Light each once: the walk solves it; a jump starts again.
+	ok_all = true
+	for diff in [0, 1]:
+		for seed in 6:
+			var ws := _plate_site("light_once", seed, diff)
+			var w: MineWiring = ws[0]
+			var s: Dictionary = ws[1]
+			var path: Array = PuzzleSites.solution(w, s)
+			if path.size() != PuzzlePlates.plates(w, s).size() or path.size() < 9:
+				ok_all = false
+				bad = "light_once %d/%d: %d plates, path %d" % [seed, diff, PuzzlePlates.plates(w, s).size(), path.size()]
+			for g in path:
+				_step(w, _plate_at(w, s, g))
+			_ticks(w, 2)
+			if not bool(s.solved):
+				ok_all = false
+				bad = "light_once %d/%d not solved by its walk" % [seed, diff]
+			w.free()
+	_ok("light each once: a plate on every square of the walk, the walk solves it (12)", ok_all, bad)
+	var o := _plate_site("light_once", 2, 1)
+	var ow: MineWiring = o[0]
+	var os: Dictionary = o[1]
+	var path2: Array = PuzzleSites.solution(ow, os)
+	_step(ow, _plate_at(ow, os, path2[0]))
+	_step(ow, _plate_at(ow, os, path2[1]))
+	_ok("two steps along the walk: two lit", PuzzlePlates.plates(ow, os).filter(func(c): return bool(ow.devices[c].lit)).size() == 2)
+	_step(ow, _plate_at(ow, os, path2[0]))
+	_ok("a lit plate stepped on again: only it lit, the rest dark",
+			PuzzlePlates.plates(ow, os).filter(func(c): return bool(ow.devices[c].lit)).size() == 1
+			and PuzzleSites.last_said.contains("dark"))
+	_step(ow, _plate_at(ow, os, path2[1]))
+	var far: Array = []
+	for g in path2:
+		if absi(int(g[0]) - int(path2[1][0])) + absi(int(g[1]) - int(path2[1][1])) > 1:
+			far = g
+			break
+	_step(ow, _plate_at(ow, os, far))
+	_ok("a jump to a plate not beside the last: starts again from it",
+			PuzzlePlates.plates(ow, os).filter(func(c): return bool(ow.devices[c].lit)).size() == 1
+			and bool(ow.devices[_plate_at(ow, os, far)].lit))
+	ow.free()
+	# Order: the tablet's order solves it; a wrong step puts them out.
+	var od := _plate_site("order", 8, 1)
+	var dw: MineWiring = od[0]
+	var ds: Dictionary = od[1]
+	var seq: Array = PuzzleSites.solution(dw, ds)
+	var tab: Vector3i = _parts(dw, &"clue_tile")[0]
+	var text := str(dw.devices[tab].text)
+	_ok("order: six plates, one per symbol", PuzzlePlates.plates(dw, ds).size() == 6)
+	_ok("order: the tablet lists the order", seq.all(func(n): return text.contains(str(n))) and text.contains("1 " + str(seq[0])), text)
+	_step(dw, _plate_sym(dw, ds, seq[0]))
+	_ok("a right step lights and says which", PuzzleSites.last_said.contains(str(seq[0])) and PuzzleSites.last_said.contains("1 of"))
+	var wrong := ""
+	for i in PuzzleSites.SYMBOLS.size():
+		if PuzzleSites.symbol_name(i) != str(seq[1]):
+			wrong = PuzzleSites.symbol_name(i)
+			break
+	_step(dw, _plate_sym(dw, ds, wrong))
+	_ok("a wrong step: all dark, from the start", int(ds.data.pos) == 0
+			and PuzzlePlates.plates(dw, ds).all(func(c): return not bool(dw.devices[c].lit)))
+	for n in seq:
+		_step(dw, _plate_sym(dw, ds, n))
+	_ticks(dw, 2)
+	_ok("order: solved in the tablet's order", bool(ds.solved))
+	_ok("solved: every plate lit", PuzzlePlates.plates(dw, ds).all(func(c): return bool(dw.devices[c].lit)))
+	_step(dw, _plate_sym(dw, ds, wrong))
+	_ok("a step after: still solved, still lit", bool(ds.solved) and PuzzlePlates.plates(dw, ds).all(func(c): return bool(dw.devices[c].lit)))
+	dw.free()
+	# Simon: step to hear it; the subtitles name every note; play it back.
+	var sm := _plate_site("simon", 5, 1)
+	var sw: MineWiring = sm[0]
+	var ss: Dictionary = sm[1]
+	var tune: Array = PuzzleSites.solution(sw, ss)
+	_ok("simon: four plates, a tune of five (difficulty 1)", PuzzlePlates.plates(sw, ss).size() == 4 and tune.size() == 5)
+	var heard: Array = []
+	_step(sw, PuzzlePlates.plates(sw, ss)[0])
+	for t in 40:
+		sw.tick()
+		if PuzzleSites.last_said.begins_with("[tone") and (heard.is_empty() or heard[-1] != PuzzleSites.last_said):
+			heard.append(PuzzleSites.last_said)
+		if str(ss.data.phase) == "input":
+			break
+	_ok("the first round is three notes, each named in a subtitle", heard.size() == 3
+			and heard[0].ends_with(str(tune[0])) and heard[2].contains("3 of 3"), str(heard))
+	_ok("then it waits for the player", str(ss.data.phase) == "input")
+	var lit_seen := false
+	for r in range(3, tune.size() + 1):
+		for t in 60:
+			if str(ss.data.phase) == "input":
+				break
+			sw.tick()
+			lit_seen = lit_seen or PuzzlePlates.plates(sw, ss).any(func(c): return bool(sw.devices[c].lit))
+		for i in r:
+			_step(sw, _plate_sym(sw, ss, tune[i]))
+	_ticks(sw, 2)
+	_ok("each note lights its plate as it plays", lit_seen)
+	_ok("simon: played back round by round, solved", bool(ss.solved), "round %d phase %s" % [int(ss.data.round), ss.data.phase])
+	sw.free()
+	var sm2 := _plate_site("simon", 5, 1)
+	var sw2: MineWiring = sm2[0]
+	var ss2: Dictionary = sm2[1]
+	var tune2: Array = PuzzleSites.solution(sw2, ss2)
+	_step(sw2, PuzzlePlates.plates(sw2, ss2)[0])
+	for t in 60:
+		if str(ss2.data.phase) == "input":
+			break
+		sw2.tick()
+	var other := ""
+	for c in PuzzlePlates.plates(sw2, ss2):
+		var nm := PuzzleSites.symbol_name(int(sw2.devices[c].sym))
+		if nm != str(tune2[0]):
+			other = nm
+	_step(sw2, _plate_sym(sw2, ss2, other))
+	_ok("a wrong note: a buzz, the round plays again", PuzzleSites.last_said.contains("wrong")
+			and int(ss2.data.round) == 3 and not bool(ss2.solved))
+	PuzzlePlates.slow = true
+	var t0 := 0
+	for t in 120:
+		if str(ss2.data.phase) == "input":
+			break
+		sw2.tick()
+		t0 += 1
+	PuzzlePlates.slow = false
+	_ok("the slower setting plays it slower", t0 >= 3 * PuzzlePlates.SHOW_SLOW, str(t0))
+	sw2.free()
+	# A plate on its own is a lit pressure plate.
+	var w3 := _wiring()
+	_cells.clear()
+	w3.bodies_fn = func() -> Array: return _bodies
+	w3.place_device(Vector3i(0, 0, 0), &"puzzle_plate", false, false)
+	_bodies = [Vector3(0.35, 0.14, 0.35)]
+	_ticks(w3, 2)
+	_ok("a plate alone, stood on: lit, gives 15", bool(w3.devices[Vector3i.ZERO].lit) and w3.output_of(Vector3i.ZERO) == 15)
+	_bodies = []
+	_ticks(w3, 2)
+	_ok("stepped off: dark, nothing", not bool(w3.devices[Vector3i.ZERO].lit) and w3.output_of(Vector3i.ZERO) == 0)
+	w3.free()
+	# Saved: plates' grid and lit come back.
+	var sv := _plate_site("lights_out", 9, 1)
+	var vw: MineWiring = sv[0]
+	var saved: Variant = JSON.parse_string(JSON.stringify(vw.to_save()))
+	var vb := _wiring()
+	vb.restore(saved)
+	var vs: Dictionary = vb.sites.values()[0]
+	var same := true
+	for c in PuzzlePlates.plates(vw, sv[1]):
+		same = same and vb.devices.has(c) and int(vb.devices[c].gx) == int(vw.devices[c].gx) \
+				and bool(vb.devices[c].lit) == bool(vw.devices[c].lit)
+	_ok("a plate puzzle saved: its plates, lit or dark, come back", same and PuzzlePlates.plates(vb, vs).size() == PuzzlePlates.plates(vw, sv[1]).size())
+	vw.free()
+	vb.free()
+
+
 func _chest() -> void:
 	print("chest")
 	var w := _wiring()
@@ -345,16 +618,22 @@ func _chest() -> void:
 	var lo := Vector3i(4, 0, 4)
 	var hi := Vector3i(5, 2, 5)
 	_ok("nothing powered beside a box", not PuzzleSites.powered_beside(w, lo, hi))
-	w.place_device(Vector3i(3, 0, 4), &"lever", false, false)
-	_ticks(w, 2)
-	_ok("a lever off beside it: still nothing", not PuzzleSites.powered_beside(w, lo, hi))
-	w.use_device(Vector3i(3, 0, 4), "use")
-	_ticks(w, 2)
-	_ok("the lever on: powered", PuzzleSites.powered_beside(w, lo, hi))
+	w.place_device(Vector3i(4, 0, 6), &"lever", true, false)
 	w.place_device(Vector3i(8, 0, 4), &"lever", true, false)
 	w.place_cable(Vector3i(7, 0, 4))
 	_ticks(w, 2)
-	_ok("a powered wire beside it: powered", PuzzleSites.powered_beside(w, Vector3i(6, 0, 4), Vector3i(6, 2, 5)))
+	_ok("a player's lever on beside it: not a puzzle's power", not PuzzleSites.powered_beside(w, lo, hi))
+	_ok("nor a powered wire", not PuzzleSites.powered_beside(w, Vector3i(6, 0, 4), Vector3i(6, 2, 5)))
+	# A solve brick beside the box at (4..5, 0..2, 4..5): facing -x, its 2x2
+	# at x 2..3, z 4..5.
+	w.place_device(Vector3i(3, 0, 5), &"solve_brick", false, true, 1)
+	var id := PuzzleSites.make_site(w, Vector3i(3, 0, 5), 1, "combination", 3, 0)
+	_ticks(w, 2)
+	_ok("an unsolved solve brick beside it: not yet", not PuzzleSites.powered_beside(w, lo, hi))
+	w.sites[id].solved = true
+	w._logic_dirty = true
+	_ticks(w, 2)
+	_ok("solved: the puzzle's power opens it", PuzzleSites.powered_beside(w, lo, hi))
 	var ch := MineChests.new()
 	root.add_child(ch)
 	var on := [false]
@@ -380,11 +659,11 @@ func _chest() -> void:
 
 func _items() -> void:
 	print("items")
-	for id in [&"solve_brick", &"dial", &"clue_tile", &"locked_chest"]:
+	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest"]:
 		_ok("%s is an item" % id, ItemCatalog.has(id))
-	for id in [&"solve_brick", &"dial", &"clue_tile"]:
+	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate"]:
 		_ok("%s is a device" % id, MineWiring.is_device(id) and ItemCatalog.kind(id) == "device")
 	_ok("the locked chest is a chest", ItemCatalog.kind(&"locked_chest") == "chest")
 	var listed := WiringGuide.part_ids()
-	for id in [&"solve_brick", &"dial", &"clue_tile", &"locked_chest"]:
+	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest"]:
 		_ok("%s is in the wiring guide" % id, listed.has(id))

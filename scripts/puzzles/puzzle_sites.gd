@@ -26,7 +26,9 @@ extends RefCounted
 ##   clue tablet  a 2-stud stone tablet with a line of text and a symbol on
 ##                top. RMB reads it out as a subtitle.
 ##   locked chest a chest that will not open, and cannot be broken, until a
-##                powered wire or part touches it; open once, open for good.
+##                puzzle's power touches it (a solved solve brick, or a
+##                receiver on a solved site's channel); open once, open for
+##                good. A player's lever or wire never opens it.
 ##
 ## THE SEAL (2.6, decided): an unsolved site's own cells (its floor) and parts,
 ## the solve brick, and what its channel opens (the receivers on the channel
@@ -46,7 +48,9 @@ const COURSE := 3
 const SIZE := 20
 ## Plates of air cleared over a site's floor.
 const CLEAR := 12
-const KINDS := ["combination"]
+## Every kind; a solve brick placed by a player gets one at random
+## (`place_kind` set: that one), and the wrench's RMB steps to the next.
+const KINDS := ["combination", "lights_out", "light_once", "order", "simon"]
 ## Colour + shape + name: a colour is never the only way to tell two apart.
 const SYMBOLS := [
 	{"name": "RED CIRCLE", "colour": Color(0.78, 0.14, 0.12), "shape": "circle"},
@@ -67,12 +71,28 @@ static var boxes: Array = []
 static var refused := 0
 ## Told when the seal turns something away (the mine world: a subtitle).
 static var on_refuse := Callable()
+## The kind the next placed solve brick lays ("" : one at random).
+static var place_kind := ""
 ## Set while a site removes its own parts (a new seed, the site taken away).
 static var _unsealing := false
 
 
+## What a site's channel or solve brick opens, and binds to the site.
+const BINDS := [&"door", &"trapdoor", &"gate_tile", &"dropper", &"dispenser", &"wire_receiver"]
+
+
+## The level a BOUND device gets: its site's, never a player's wiring.
+static func bound_level(w, c: Vector3i) -> int:
+	var s: Dictionary = w.sites.get(int(w.devices[c].get("bound", -1)), {})
+	return 15 if not s.is_empty() and bool(s.solved) else 0
+
+
+static func is_bound(w, c: Vector3i) -> bool:
+	return w.devices.has(c) and w.devices[c].has("bound")
+
+
 static func is_part(item: StringName) -> bool:
-	return item in [&"solve_brick", &"dial", &"clue_tile"]
+	return item in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate"]
 
 
 static func symbol_name(i: int) -> String:
@@ -170,13 +190,28 @@ static func reseal(w) -> void:
 			if d.item == &"wire_receiver" and int(d.setting) == int(s.channel):
 				devs[c] = true
 				near.append(c)
-		for c in near:
-			for k in _touching(w, c):
+		# A gate tile bound brings the gate tiles touching it (a bridge opens
+		# as one): `near` grows while it is walked.
+		var i := 0
+		while i < near.size():
+			for k in _touching(w, near[i]):
 				var it: StringName = w.devices[k].item
-				if it in [&"door", &"trapdoor", &"gate_tile", &"dropper", &"dispenser", &"wire_receiver"]:
+				if it in BINDS and not devs.has(k):
 					devs[k] = true
+					if it == &"gate_tile":
+						near.append(k)
 					if it == &"door" or it == &"trapdoor":
 						_frame(w, k, boxes)
+			i += 1
+		# BOUND (Docs/MinePuzzles.md 2.8): what the site opens listens to the
+		# site alone from now on -- no lever, wire or transmitter of a player's
+		# opens it, before or after it is solved.
+		for c in near:
+			if c != s.solve and w.devices.has(c):
+				w.devices[c]["bound"] = int(id)
+		for k in devs:
+			if w.devices.has(k) and BINDS.has(w.devices[k].item):
+				w.devices[k]["bound"] = int(id)
 	w.sealed_devices = devs
 
 
@@ -222,7 +257,8 @@ static func on_place(w, c: Vector3i, d: Dictionary, force: bool) -> void:
 	while used.has(ch) and ch < 64:
 		ch += 1
 	d.setting = ch % 64
-	make_site(w, c, int(d.facing), KINDS[0], randi() % 100000, 1)
+	var kind := place_kind if place_kind != "" else str(KINDS[randi() % KINDS.size()])
+	make_site(w, c, int(d.facing), kind, randi() % 100000, 1)
 
 
 ## Make a site for the solve brick at `c` facing `f`: its box in front of the
@@ -256,9 +292,13 @@ static func _generate(w, s: Dictionary) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([str(s.kind), int(s.seed)])
 	_level(w, s)
+	s.data = {}
 	match str(s.kind):
 		"combination":
 			_make_combination(w, s, rng)
+		_:
+			if PuzzlePlates.is_kind(str(s.kind)):
+				PuzzlePlates.make(w, s, rng)
 	s.solved = false
 	s.dirty = true
 
@@ -312,12 +352,14 @@ static func _put(w, s: Dictionary, c: Vector3i, item: StringName, facing: int, s
 
 ## A new seed for the site of the solve brick at `c` (creative: the wrench's
 ## RMB on it), or the same puzzle again. Not once solved.
-static func reroll(w, id: int, seed := -1) -> bool:
+static func reroll(w, id: int, seed := -1, next_kind := false) -> bool:
 	if not w.sites.has(id):
 		return false
 	var s: Dictionary = w.sites[id]
 	if bool(s.solved):
 		return false
+	if next_kind:
+		s.kind = KINDS[(KINDS.find(str(s.kind)) + 1) % KINDS.size()]
 	s.seed = seed if seed >= 0 else randi() % 100000
 	_generate(w, s)
 	reseal(w)
@@ -333,6 +375,9 @@ static func remove_site(w, id: int) -> void:
 	var s: Dictionary = w.sites[id]
 	_take_parts(w, s)
 	w.sites.erase(id)
+	for c in w.devices:
+		if int(w.devices[c].get("bound", -1)) == id:
+			w.devices[c].erase("bound")
 	reseal(w)
 	w._changed()
 
@@ -356,13 +401,20 @@ static func evaluate(w) -> void:
 		return
 	var opened := false
 	var chan := {}
+	var bodies = null   # asked once, the first time a plate site wants them
 	for id in w.sites:
 		var s: Dictionary = w.sites[id]
+		if not bool(s.solved) and PuzzlePlates.is_kind(str(s.kind)):
+			if bodies == null:
+				bodies = w.bodies_fn.call() if w.bodies_fn.is_valid() else []
+			PuzzlePlates.tick(w, s, bodies)
 		if not bool(s.solved) and bool(s.dirty):
 			s.dirty = false
 			if check(w, s):
 				s.solved = true
 				opened = true
+				if PuzzlePlates.is_kind(str(s.kind)):
+					PuzzlePlates.on_solved(w, s)
 				say(w, "[a heavy click -- the seal opens]")
 		if bool(s.solved):
 			chan[int(s.channel)] = 15
@@ -390,6 +442,8 @@ static func check(w, s: Dictionary) -> bool:
 	match str(s.kind):
 		"combination":
 			return _check_combination(w, s)
+	if PuzzlePlates.is_kind(str(s.kind)):
+		return PuzzlePlates.check(w, s)
 	return false
 
 
@@ -428,8 +482,8 @@ static func use(w, c: Vector3i, d: Dictionary, how: String) -> bool:
 			return true
 		&"solve_brick":
 			if how == "turn":
-				# The wrench: a new puzzle here (a builder's tool).
-				return reroll(w, int(d.get("site", -1)))
+				# The wrench: the next kind of puzzle here, new (a builder's tool).
+				return reroll(w, int(d.get("site", -1)), -1, true)
 			@warning_ignore("integer_division")
 			var a := int(d.setting) / 8
 			var b := posmod(int(d.setting), 8)
@@ -445,6 +499,9 @@ static func use(w, c: Vector3i, d: Dictionary, how: String) -> bool:
 
 ## The look: built once (`build`), then set to the state (`show`).
 static func build(w, root: Node3D, item: StringName, box: AABB, facing: int) -> void:
+	if item == &"puzzle_plate":
+		PuzzlePlates.build(w, root, box)   # walked on: no collider, as a pressure tile
+		return
 	var stud: float = w._stud
 	var plate: float = w._plate
 	var body := StaticBody3D.new()
@@ -520,6 +577,8 @@ static func build(w, root: Node3D, item: StringName, box: AABB, facing: int) -> 
 
 static func show(w, d: Dictionary, node: Node3D) -> void:
 	match d.item:
+		&"puzzle_plate":
+			PuzzlePlates.show(w, d, node)
 		&"solve_brick":
 			@warning_ignore("integer_division")
 			var a := clampi(int(d.setting) / 8, 0, 7)
@@ -595,6 +654,12 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 			out.append("shows %d (RMB +1, shift+RMB -1)" % int(d.setting))
 		&"clue_tile":
 			out.append(str(d.get("text", "")).replace("\n", " "))
+		&"puzzle_plate":
+			out.append("lit" if bool(d.get("lit", false)) else "dark")
+			if d.has("sym"):
+				out.append(symbol_name(int(d.sym)))
+	if is_bound(w, c):
+		out.append("opened by its puzzle only")
 	if device_sealed(w, c):
 		out.append("sealed")
 	return out
@@ -605,6 +670,8 @@ static func solution(_w, s: Dictionary) -> Array:
 	match str(s.kind):
 		"combination":
 			return (s.data.get("code", []) as Array).duplicate()
+	if PuzzlePlates.is_kind(str(s.kind)):
+		return PuzzlePlates.solution(s)
 	return []
 
 
@@ -705,9 +772,9 @@ static func _max(a: Vector3i, b: Vector3i) -> Vector3i:
 
 # --- the locked chest ------------------------------------------------------
 
-## Is anything powered touching the box lo..hi (plate cells)? A cable or
-## wire brick beside it with its net on, or a part beside it giving power
-## toward it.
+## Is a PUZZLE's power touching the box lo..hi (plate cells)? A solved solve
+## brick, or a part bound to a solved site (a receiver on its channel), beside
+## it. A player's lever, wire or transmitter never counts (2.8).
 static func powered_beside(w, lo: Vector3i, hi: Vector3i) -> bool:
 	for x in range(lo.x - 1, hi.x + 2):
 		for z in range(lo.z - 1, hi.z + 2):
@@ -717,11 +784,11 @@ static func powered_beside(w, lo: Vector3i, hi: Vector3i) -> bool:
 				continue   # inside, or a corner
 			var dir := Vector3i(signi(x - clampi(x, lo.x, hi.x)), 0, signi(z - clampi(z, lo.z, hi.z)))
 			for y in range(lo.y, hi.y + 1):
-				var k := Vector3i(x, y, z)
-				if w.level_at(k) > 0 or w.level_at(WiringLinks.key(k)) > 0:
-					return true
-				var n = w._device_at(k)
-				if n != null and w.devices.has(n) and int(w.output_toward(n, -dir)) > 0:
+				var n = w._device_at(Vector3i(x, y, z))
+				if n == null or not w.devices.has(n):
+					continue
+				var e: Dictionary = w.devices[n]
+				if (e.item == &"solve_brick" or e.has("bound")) and int(w.output_toward(n, -dir)) > 0:
 					return true
 	return false
 
@@ -770,7 +837,7 @@ static func restore(w, saved) -> void:
 
 
 static func save_extra(d: Dictionary, e: Dictionary) -> void:
-	for k in ["site", "sym", "text"]:
+	for k in ["site", "sym", "text", "bound", "gx", "gy", "lit"]:
 		if d.has(k):
 			e[k] = d[k]
 
@@ -782,6 +849,13 @@ static func restore_extra(w, c: Vector3i, d: Dictionary, e: Dictionary) -> void:
 		d["sym"] = int(e.sym)
 	if e.has("text"):
 		d["text"] = str(e.text)
+	if e.has("bound"):
+		d["bound"] = int(e.bound)
+	for k in ["gx", "gy"]:
+		if e.has(k):
+			d[k] = int(e[k])
+	if e.has("lit"):
+		d["lit"] = bool(e.lit)
 	if is_part(d.item):
 		w._show_device(c)
 

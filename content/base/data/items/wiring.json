@@ -78,7 +78,9 @@
 			"description": "A stone block with a number, 0 to 9. Right-click: +1; shift + right-click: -1. It gives its number as power to what touches it." },
 		"clue_tile": { "name": "Clue tablet", "kind": "device", "model": "clue", "max_stack": 64, "hand": "any", "colour": "#857e70", "glyph": "?",
 			"description": "A stone tablet with a clue cut into it. Right-click it to read it out. One you place yourself shows a symbol: right-click steps it." },
+		"puzzle_plate": { "name": "Puzzle plate", "kind": "device", "model": "pplate", "max_stack": 64, "hand": "any", "colour": "#8f8878", "glyph": "#",
+			"description": "A 2x2 stone plate with a clear top. In a puzzle it does what the puzzle says; on its own it lights and powers what touches it while someone stands on it." },
 		"locked_chest": { "name": "Locked chest", "kind": "chest", "locked": true, "hand": "any", "colour": "#5a3a1c", "glyph": "L",
-			"description": "A chest that will not open, and cannot be broken, until a powered wire or part touches it. Once open it stays open." }
+			"description": "A chest that will not open, and cannot be broken, until a puzzle opens it: a solved solve brick, or a wire receiver on a solved puzzle's channel, touching it. A lever or wire of your own never opens it. Once open it stays open." }
 	}
 }

@@ -1,6 +1,6 @@
 # Puzzles in the mine world -- plan
 
-Written 2026-12-01. Step 1 of section 6 is built (section 9); the rest is design.
+Written 2026-12-01. Steps 1 and 2 of section 6 are built (sections 9, 10); the rest is design.
 Scene: `scenes/terrain_test.tscn` (the mine world, Docs/MineWorld.md), on top of
 the wiring (Docs/MineWiring.md, stages 1-7 and sections 28-31, all built).
 
@@ -206,7 +206,30 @@ A puzzle may never need only one sense:
   player solves every colour puzzle. Clue murals draw both.
 - **Timing** puzzles (Simon, timed runs) have a slower setting.
 
-## 3. New parts
+### 2.8 Puzzle wiring is not the player's wiring (decided)
+
+The user, 2026-12-01: a player must not open a puzzle's door by just giving
+it power. So what a puzzle opens is **bound** to its site:
+
+- When a site is made (and whenever wiring near it changes, while it is
+  unsolved), the receivers on its channel, and the doors, trapdoors, gate
+  tiles, droppers, shooters and receivers touching them or the solve brick,
+  get the site's id (`bound`, saved). A gate tile bound brings every gate tile
+  touching it (a bridge opens as one -- a player's tile joined to it is bound
+  too, so it cannot be used as a way in).
+- A bound part takes its power **from its site only**: 15 once solved, 0
+  before (`PuzzleSites.bound_level`, read by `MineWiring.power_in`, the
+  shooters' and droppers' power, and the receivers in `WiringLinks`). A
+  player's lever, wire, wire brick or own transmitter on the same channel
+  does nothing to it. RMB will not open a bound door or trapdoor, nor change a
+  bound receiver's channel ("[it will not move -- its puzzle holds it]").
+- It stays bound after solving: solved for good means the player's wiring
+  cannot shut it either.
+- A **locked chest** opens only to a puzzle's power: a solved solve brick or
+  a bound part beside it. A lever of the player's never opens it.
+- What is NOT bound: a door a builder wires from the solve brick by a long
+  wire (not touching it). Use the channel, or stand the door beside the
+  brick.
 
 ## 3. New parts
 
@@ -657,8 +680,9 @@ guide (E > Wiring).
   player's own bricks in the site break as usual. A refusal says "[sealed --
   solve the puzzle first]" (once in 1.5 s).
 - **Locked chest** (`locked_chest`, a chest with iron bands and a padlock):
-  will not open ("[rattle -- the chest is locked]") or break while nothing
-  powered touches it; once found powered it is open for good (saved).
+  will not open ("[rattle -- the chest is locked]") or break until a
+  puzzle's power touches it (2.8, since step 2); then it is open for good
+  (saved).
   `MineChests.lock_fn`, `PuzzleSites.powered_beside`.
 - **Puzzle subtitles**: a line at the bottom of the screen
   (`MineWiring.say`), the Options' **Puzzle Subtitles** switch (Gameplay, on).
@@ -679,3 +703,59 @@ After the change: `wiring_probe` 201 ok, `inventory_probe` 166 ok,
 `inventory_layout_probe` 33 ok, `game_ui_probe` 10 ok. `wiring_traps_probe`
 has 3 release-brick failures that are there without this change too (run on
 Linux, 2026-12-01; worth a run on the main machine).
+
+## 10. Step 2, built (2026-12-01): plate puzzles, and bound wiring
+
+The user: "continue with step 2", and puzzle wiring kept apart from the
+player's so power given to a door does not bypass a puzzle -- section 2.8,
+built with it.
+
+`scripts/puzzles/puzzle_plates.gd` (`PuzzlePlates`, static, `w` untyped):
+the plate kinds, ticked by `PuzzleSites.evaluate` while unsolved.
+
+- **Puzzle plate** (`puzzle_plate`, a 2x2-stud stone plate with a clear top
+  that lights): pressed by anyone standing on it (the player or a creature,
+  `MineWiring._pressed`). In a site it does what the site's puzzle says;
+  laid alone it is a lit pressure plate (15 out of every side while pressed).
+  A step is a plate newly pressed: standing still on one is one step.
+- Kinds (all solvable by how they are laid, section 2.4):
+  - **lights_out**: a 3x3 / 4x4 / 5x5 grid (difficulty 0-2); a step flips the
+    plate and the four beside it; light them all. Laid by pressing 2-6
+    plates of an all-lit grid: those presses are the answer.
+  - **light_once**: plates where a random walk went over a 4x4 or 5x5 grid
+    (Warnsdorff's rule, long walks: at least 60 / 75% of the squares; the
+    rest are holes); light every plate, each step beside the last. A lit
+    plate stepped on, or a jump, starts again from that plate ("[the plates
+    go dark]").
+  - **order**: six plates, one per symbol, scattered on a 4x4 grid; a
+    tablet lists 4-7 symbols ("1 RED CIRCLE ..."); a right step lights its
+    plate ("[chime] RED CIRCLE (2 of 5)"), a wrong one puts them all out.
+  - **simon**: four plates with symbols, a tablet saying how; step on one and
+    the floor plays a tune: each plate lights in turn and a subtitle names it
+    ("[tone 2 of 3] BLUE TRIANGLE") -- solvable deaf or with the sound off.
+    Play it back; each round adds a note (3 up to 4 + difficulty); a wrong
+    note buzzes and the round plays again. `PuzzlePlates.slow` plays it at
+    half speed (not in the Options yet).
+  - Solved: every plate lights for good.
+- **Kinds**: a solve brick a player places now lays a kind **at random** of
+  the five; the wrench's RMB lays the **next** kind, new (so a builder picks
+  one by clicking through). `PuzzleSites.place_kind` fixes it (probes).
+- **Bound wiring** (2.8): what a site opens listens to the site only.
+
+Not in this step (they need parts from step 3): "hold them down" and "sum"
+plates (a block or a statue on a plate -- blocks cannot be laid on a plate
+yet), pair plates, the heavy plate, the timed run.
+
+Tests: `puzzle_probe` 135 ok -- step 1's, and: a player's lever beside the
+door, a wire to it, their own transmitter on the channel, RMB on the door and
+the receiver: none opens it; a bound bridge of gate tiles (and a player's
+tile joined to it) stays shut until solved; the player's levers turned off
+after: the door stays open; a locked chest is not opened by a lever or a
+wire, only by a solved solve brick; lights out (18 puzzles solved by their
+presses, a step flips five once); light each once (12 walks solve, a lit
+plate or a jump starts again); order (the tablet, a wrong step, solved,
+lit for good); simon (three named notes, the plates light, played back round
+by round, a wrong note, the slow setting); a plate alone; a plate puzzle
+saved; the wrench steps through every kind and round. `wiring_probe` 201 ok,
+`inventory_probe` 166 ok; `wiring_traps_probe` the same 3 old release-brick
+failures as before (section 9).
