@@ -1015,6 +1015,8 @@ public:
     /// first edit there updates them in place instead of falling back to
     /// naming its whole reach. Returns the chunks made (kept ones are free).
     static int warm_light(int tx, int tz);
+    /// The same for deep section (tx, sy, tz): its chunk layer and one each way.
+    static int warm_light_section(int tx, int sy, int tz);
     /// Every kept chunk against the same filled afresh: {chunks, cells, differ}.
     static Dictionary light_audit();
     /// find_brick from a known solid cell: the same brick, the same runs.
