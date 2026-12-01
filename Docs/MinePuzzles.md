@@ -810,8 +810,9 @@ What the pictures showed:
 - **Fixed**: the subtitle line sat on the hotbar's upper row; it is now just
   over the hotbar's caption line (`MineWiring.set_hud`, from `HotbarHud`'s
   sizes).
-- **Open, Terrain area**: the terrain's detail layer (TerrainRegions.md 14:
-  small rocks, lumps, ramps) draws its pieces on a site's levelled floor --
-  one on the middle of the plate grid. A puzzle floor (and probably any
-  levelled or placed ground) should have none; the detail layer has no "clear
-  a box" yet (`BrickTerrain.remove_detail` takes one piece).
+- **Fixed**: rocks and grass tufts (the terrain's scatter, not the detail
+  layer) stood on a site's levelled floor -- one on the middle of the plate
+  grid. The scatter now keeps to ground as generated, as the detail layer
+  does (TerrainRegions.md 14.2), and `_level` clears the floor's course
+  before laying it, so every floor cell is an edit even where the ground was
+  stone at that height already.

@@ -25,6 +25,9 @@ extends SceneTree
 ##     surface is higher than a stud over every one of its cells.
 ##   * as generated only: a pit dug one course deep in flat ground gets no
 ##     pieces round its floor (digging and building never grow pieces).
+##   * rocks and tufts too (MinePuzzles.md 12): a patch whose top course is
+##     cleared and laid back exactly as it was (a puzzle site's floor) gets
+##     none, the rest of the tile keeps its own; edits gone, they come back.
 ##   * breaking (14.4): a shot down into a gentle slope finds it
 ##     (TerrainTile.detail_hit, from the tile's own arrays), breaks it and only
 ##     it (the next bake has one fewer, the rest as they were), and the
@@ -156,6 +159,7 @@ func _run() -> void:
 
 	_check_break(tiles)
 	_check_pit(tiles[3])
+	_check_scatter(tiles)
 	_check_caves(tiles)
 	_check_lake()
 
@@ -288,6 +292,64 @@ func _check_pit(t: Vector2i) -> void:
 	_expect(BrickTerrain.surface_plate(c.x, c.y) == tp - 3 and hits == 0,
 			"a pit dug one course deep gets no pieces (%d at %s)" % [hits, c])
 	BrickTerrain.clear_terrain_edits()
+
+
+## Rocks and tufts on the ground as generated only: the top course of a
+## 12 x 12 patch round a tile's first rock cleared and written back as it was
+## (the same cells, but edits): none in the patch, the rest as before.
+func _check_scatter(tiles: Array[Vector2i]) -> void:
+	# The tile with the most, the patch round its middle one.
+	var t := Vector2i.MAX
+	var cells0: Array[Vector2i] = []
+	for tt in tiles:
+		var cs := _scatter_cells(tt, BrickTerrain.build_tile(tt.x, tt.y))
+		if cs.size() > cells0.size():
+			cells0 = cs
+			t = tt
+	if cells0.size() < 4:
+		_expect(false, "a tile with rocks or tufts (%d)" % cells0.size())
+		return
+	var mid := Vector2i(t.x * TILE + TILE / 2, t.y * TILE + TILE / 2)
+	var c: Vector2i = cells0[0]
+	for q in cells0:
+		if (q - mid).length_squared() < (c - mid).length_squared():
+			c = q
+	var lo := c - Vector2i(6, 6)
+	var hi := c + Vector2i(5, 5)
+	var inside := func(q: Vector2i) -> bool:
+		return q.x >= lo.x and q.x <= hi.x and q.y >= lo.y and q.y <= hi.y
+	# Away from it: a rock up to 3 studs wide starting in the patch has its
+	# middle just past the edge.
+	var far := func(q: Vector2i) -> bool:
+		return q.x < lo.x - 3 or q.x > hi.x + 3 or q.y < lo.y - 3 or q.y > hi.y + 3
+	var in0 := cells0.filter(inside).size()
+	var out0 := cells0.filter(far).size()
+	for x in range(lo.x, hi.x + 1):
+		for z in range(lo.y, hi.y + 1):
+			var tp := BrickTerrain.surface_plate(x, z)
+			var c0 := floori(tp / 3.0) * 3
+			for y in range(c0, tp + 1):
+				var m := BrickTerrain.solid_at(x, y, z)
+				BrickTerrain.fill_box(Vector3i(x, y, z), Vector3i(x, y, z), 0, false)
+				BrickTerrain.fill_box(Vector3i(x, y, z), Vector3i(x, y, z), m, false)
+	var cells1 := _scatter_cells(t, BrickTerrain.build_tile(t.x, t.y))
+	var in1 := cells1.filter(inside).size()
+	_expect(in0 > 0 and in1 == 0, "a top course laid back as it was grows no rocks or tufts (%d before, %d after)" % [in0, in1])
+	var out1 := cells1.filter(far).size()
+	_expect(out1 == out0, "the rest of the tile keeps its own (%d, %d before)" % [out1, out0])
+	BrickTerrain.clear_terrain_edits()
+	var cells2 := _scatter_cells(t, BrickTerrain.build_tile(t.x, t.y))
+	_expect(cells2.size() == cells0.size(), "the edits gone, they come back (%d of %d)" % [cells2.size(), cells0.size()])
+
+
+## The cells (world studs) of a tile's rocks and tufts.
+func _scatter_cells(t: Vector2i, d: Dictionary) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for key in ["pebbles", "tufts"]:
+		var b: PackedFloat32Array = d.get(key, PackedFloat32Array())
+		for i in range(0, b.size(), 16):
+			out.append(Vector2i(t.x * TILE + floori(b[i + 3] / stud), t.y * TILE + floori(b[i + 11] / stud)))
+	return out
 
 
 ## The deep sections under the probe's tiles: slopes upright and upside
