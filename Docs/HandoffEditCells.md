@@ -1064,3 +1064,19 @@ often; stage only your own files.
   costs only where it is used. Build mode / city area's design, not terrain
   generation's.
 - **A brick id per cell, stored** (TerrainRegions 9).
+
+**After 5c: exact edge reads (2026-12-01, branch claude/elated-thompson-358f24, NOT merged yet).**
+An odd edge region no longer hashes block serials over its whole square:
+BondView notes the cells it reads past the sample while each region bakes
+(`t_edge_reads`, also replayed from the rect memo and covering whole pattern
+bricks, which PatternView caches), and the region is used again only while
+no edit since its bake (`CellLog`) meets them. `BrickTerrain.set_edge_serials
+(true)` / bench `--edge-serials`: the old way. Bench `--check
+--mesh-region=16` (same seed): single regions baked 10,135 -> 4,237;
+sustained build_tile mean 25.7 -> 19.9 ms (worst 321 -> 61); edge rebakes
+4,678 -> 345; light-only tiles baked first 318 -> 143; 0 differ either way.
+In multibreak no relight had to bake first (0 of 11).
+5c A/B, multibreak, quiet machine, one run each: on 1 frame over 25 ms (worst
+27.5), off 5 over 25 (worst 31.6); hole times alike. Left: a second on/off
+pair, the gates (handover, collapse, bricks, --gate), merge main (3e3e7262
+changed terrain_tile.gd apply()), merge, main DLL rebuild.
