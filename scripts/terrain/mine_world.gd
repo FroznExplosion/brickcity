@@ -239,6 +239,10 @@ func _ready() -> void:
 	_sync_far = "--sync-far" in OS.get_cmdline_user_args()
 	_coalesce = not "--no-coalesce" in OS.get_cmdline_user_args()
 	warm_light_on = not "--no-warm-light" in OS.get_cmdline_user_args()
+	warm_deep_on = not "--no-warm-deep" in OS.get_cmdline_user_args()
+	# A cave edit names no surface tile it is wholly under
+	# (Docs/HandoffEditCells.md 7); `-- --deep-names-tiles`: as before.
+	BrickTerrain.set_below_floor_unnamed(not "--deep-names-tiles" in OS.get_cmdline_user_args())
 	if "--edit-batch" in OS.get_cmdline_user_args():
 		edit_batch = true
 	if "--no-edit-batch" in OS.get_cmdline_user_args():
@@ -1461,12 +1465,15 @@ func terrain_edited(res: Dictionary) -> void:
 		_deep.refresh_box(res.box_lo, res.box_hi)
 	# ...and the deep sections whose cells' light it changed.
 	if _deep != null and res.has("light_lo"):
-		_deep.refresh_box(res.light_lo, res.light_hi)
+		_deep.refresh_light_box(res.light_lo, res.light_hi)
 	tick.call("deep")
 	if collapse != null and not bool(res.get("anchored", false)):
 		collapse.queue(res)
 	tick.call("collapse")
 	var tiles: PackedInt32Array = res["tiles"]
+	var below := _tiles_rect(res.get("below_tiles", PackedInt32Array()))
+	if below.has_area() and _far != null:
+		_far.field_changed_soon(below)
 	if edit_log_on:
 		var st := get_stack()
 		var who := ""
@@ -1497,6 +1504,18 @@ func terrain_edited(res: Dictionary) -> void:
 				if _deep._secs.has(k) and _deep._secs[k] != null:
 					deep[k] = int(_deep._gen.get(k, 0))
 		e["deep"] = deep
+
+
+## The rectangle of a list of tiles (x, z pairs); none: no area.
+func _tiles_rect(tl: PackedInt32Array) -> Rect2i:
+	if tl.is_empty():
+		return Rect2i()
+	var lo := Vector2i(1 << 30, 1 << 30)
+	var hi := -lo
+	for i in range(0, tl.size() - 1, 2):
+		lo = Vector2i(mini(lo.x, tl[i]), mini(lo.y, tl[i + 1]))
+		hi = Vector2i(maxi(hi.x, tl[i]), maxi(hi.y, tl[i + 1]))
+	return Rect2i(lo, hi - lo + Vector2i.ONE)
 
 
 ## ONE EDIT BATCH A FRAME (Docs/HandoffEditCells.md step 6). With
@@ -1531,10 +1550,16 @@ func _edit_now(res: Dictionary) -> void:
 	if _deep != null and res.has("box_lo"):
 		_deep.refresh_box(res.box_lo, res.box_hi)
 	if _deep != null and res.has("light_lo"):
-		_deep.refresh_box(res.light_lo, res.light_hi)
+		_deep.refresh_light_box(res.light_lo, res.light_hi)
 	if edit_log_on:
 		parts["deep"] = (Time.get_ticks_usec() - t0) / 1000.0 - float(parts.water)
 	var tiles: PackedInt32Array = res["tiles"]
+	# Tiles an edit under their floor did not name (a cave in the deep tier,
+	# Docs/HandoffEditCells.md 7): nothing of theirs to rebake, but the far
+	# tier hears of the columns as before.
+	var below := _tiles_rect(res.get("below_tiles", PackedInt32Array()))
+	if below.has_area():
+		_batch_far = below if not _batch_far.has_area() else _batch_far.merge(below)
 	if not tiles.is_empty():
 		var lo := Vector2i(1 << 30, 1 << 30)
 		var hi := -lo
@@ -1739,9 +1764,10 @@ func _flush_lava_light(delta: float) -> void:
 			_streamer.refresh(Rect2i(t, Vector2i.ONE))
 			lava_relit_tiles += 1
 		if _deep != null:
-			# Inset a stud: refresh_box reaches one cell out for faces.
-			_deep.refresh_box(Vector3i(t.x * tile + 1, r.x, t.y * tile + 1),
-					Vector3i(t.x * tile + tile - 2, r.y, t.y * tile + tile - 2))
+			# Inset: refresh_box reaches EDIT_MARGIN studs out (a sample's margin).
+			var m := TerrainDeep.EDIT_MARGIN
+			_deep.refresh_box(Vector3i(t.x * tile + m, r.x, t.y * tile + m),
+					Vector3i(t.x * tile + tile - 1 - m, r.y, t.y * tile + tile - 1 - m))
 	_lava_relight.clear()
 
 
@@ -9727,8 +9753,11 @@ func _run_seams_gate() -> void:
 ## light a few studs into the next tile (the far shot made 6 chunks in its bake).
 const WARM_RING := 3
 var warm_light_on := true
+## The deep sections round the eye warmed too, underground (`-- --no-warm-deep`).
+var warm_deep_on := true
 var _warm_task := -1
-var _warm_tile := Vector2i.ZERO
+## The tile (Vector2i) or deep section (Vector3i: tx, sy, tz) warming now.
+var _warm_tile: Variant = Vector2i.ZERO
 var _warmed := {}
 var _warm_out := [0]
 var warm_made := 0
@@ -9746,7 +9775,36 @@ func warm_done() -> bool:
 		for dx in range(-WARM_RING, WARM_RING + 1):
 			if not _warmed.has(c + Vector2i(dx, dz)):
 				return false
-	return true
+	return _warm_section_next(e) == null
+
+
+## UNDERGROUND, THE DEEP SECTIONS TOO (Docs/HandoffEditCells.md 7): once the
+## light ring's tiles are warm, the sections round the eye (the ring in X and
+## Z, the eye's section and one over and under) have their kept light made
+## (BrickTerrain.warm_light_section): a tile's warming covers only its surface
+## band, and a first shot deep in a cave made its chunks in its bakes. The
+## nearest section not warmed, or null (none left, or the tier not active).
+func _warm_section_next(eye: Vector3) -> Variant:
+	if _deep == null or not _deep.active or not warm_deep_on:
+		return null
+	var span := BrickTerrain.get_tile_studs() * BrickWorld.get_stud_metres()
+	var c := Vector2i(floori(eye.x / span), floori(eye.z / span))
+	var sy := floori(float(floori(eye.y / BrickWorld.get_plate_metres())) / BrickTerrain.get_deep_section_plates())
+	var best: Variant = null
+	var best_d := 1 << 30
+	for dy in range(-1, 2):
+		for dz in range(-WARM_RING, WARM_RING + 1):
+			for dx in range(-WARM_RING, WARM_RING + 1):
+				var k := Vector3i(c.x + dx, sy + dy, c.y + dz)
+				# A known section that owns no plates (over the tile's floor,
+				# under the bedrock) has nothing to warm.
+				if _warmed.has(k) or (_deep._secs.has(k) and _deep._secs[k] == null):
+					continue
+				var d := dx * dx + dz * dz + dy * dy
+				if d < best_d:
+					best_d = d
+					best = k
+	return best
 
 
 func _warm_light_step(eye: Vector3) -> void:
@@ -9776,13 +9834,23 @@ func _warm_light_step(eye: Vector3) -> void:
 			if d < best_d:
 				best_d = d
 				best = t
-	if best_d == 1 << 30:
-		return
 	# Tiles left behind are forgotten (their chunks age out of the store).
-	if _warmed.size() > 100:
+	if _warmed.size() > 300:
 		for t in _warmed.keys():
-			if absi(t.x - c.x) > WARM_RING or absi(t.y - c.y) > WARM_RING:
+			var tz: int = t.z if t is Vector3i else t.y
+			if absi(t.x - c.x) > WARM_RING or absi(tz - c.y) > WARM_RING:
 				_warmed.erase(t)
+	if best_d == 1 << 30:
+		var k: Variant = _warm_section_next(eye)
+		if k == null:
+			return
+		_warm_tile = k
+		var sout := [0]
+		_warm_out = sout
+		var sk: Vector3i = k
+		_warm_task = WorkerThreadPool.add_task(func() -> void:
+			sout[0] = BrickTerrain.warm_light_section(sk.x, sk.y, sk.z), false, "warm light")
+		return
 	_warm_tile = best
 	var out := [0]
 	_warm_out = out

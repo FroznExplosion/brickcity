@@ -106,11 +106,17 @@ func _run() -> void:
 	BrickTerrain.set_live_cells(not ("--no-live" in args))
 	# `--old-light`: every bake fills its own light grid (step 4's A/B).
 	BrickTerrain.set_kept_light(not ("--old-light" in args))
+	# `--deep-names-tiles`: an edit under a tile's floor names it anyway
+	# (step 7's A/B).
+	BrickTerrain.set_below_floor_unnamed(not ("--deep-names-tiles" in args))
 	_setup()
 	space = root.get_world_3d().space
 	var centre := _pick_area()
 	print("[bench] stud %.3f m, plate %.3f m, tile %d studs, section %d plates; area tile %s; collider regions %d studs"
 			% [stud, plate, tile, sec_plates, centre, BrickTerrain.get_collider_region()])
+	if "--deep" in args:
+		_deep_run(centre, args)
+		return
 	_behind_at(centre + Vector2i(4, 0))
 	_warm(centre + Vector2i(4, 0))
 	_light_reach(centre + Vector2i(4, 0))
@@ -398,11 +404,11 @@ func _bake_section(k: Vector3i, sums: Dictionary) -> Dictionary:
 	return d
 
 
-## The deep sections an edit box rebuilds (terrain_deep.gd _box_keys), only
-## those that exist (under their tile's deep top).
-func _box_sections(lo: Vector3i, hi: Vector3i) -> Array[Vector3i]:
-	var a := Vector3i(floori(float(lo.x - 1) / tile), floori(float(lo.y - 1) / sec_plates), floori(float(lo.z - 1) / tile))
-	var b := Vector3i(floori(float(hi.x + 1) / tile), floori(float(hi.y + 1) / sec_plates), floori(float(hi.z + 1) / tile))
+## The deep sections an edit box rebuilds (terrain_deep.gd _box_keys: m studs
+## and my plates out), only those that exist (under their tile's deep top).
+func _box_sections(lo: Vector3i, hi: Vector3i, m := TerrainDeep.EDIT_MARGIN, my := 1) -> Array[Vector3i]:
+	var a := Vector3i(floori(float(lo.x - m) / tile), floori(float(lo.y - my) / sec_plates), floori(float(lo.z - m) / tile))
+	var b := Vector3i(floori(float(hi.x + m) / tile), floori(float(hi.y + my) / sec_plates), floori(float(hi.z + m) / tile))
 	var out: Array[Vector3i] = []
 	for z in range(a.z, b.z + 1):
 		for x in range(a.x, b.x + 1):
@@ -655,7 +661,7 @@ func _single(centre: Vector2i) -> float:
 				_collide(c, _bake(c, sums), sums)
 				kept[c] = _bytes(BrickTerrain.build_tile(c.x, c.y))
 			if slab.has("light_lo"):
-				for k in _box_sections(slab.light_lo, slab.light_hi):
+				for k in _box_sections(slab.light_lo, slab.light_hi, TerrainDeep.LIGHT_READ, TerrainDeep.LIGHT_PLATES):
 					kept[k] = _bytes(BrickTerrain.build_section(k.x, k.y, k.z))
 		if int(res.get("removed", 0)) == 0:
 			continue
@@ -676,7 +682,7 @@ func _single(centre: Vector2i) -> float:
 			_collide(c, d, sums)
 			if check:
 				kept[c] = _bytes(d)
-		var secs := _box_sections(res.box_lo, res.box_hi)
+		var secs := _edit_sections(res)
 		secs_n += secs.size()
 		for k in secs:
 			var t0 := Time.get_ticks_usec()
@@ -739,7 +745,7 @@ func _blast(corner_tile: Vector2i, cells_a_brick: float) -> void:
 		main += _collide(c, d, sums)
 	var secs: Array[Vector3i] = []
 	if res.has("box_lo"):
-		secs = _box_sections(res.box_lo, res.box_hi)
+		secs = _edit_sections(res)
 	for k in secs:
 		var t1 := Time.get_ticks_usec()
 		_bake_section(k, sums)
@@ -872,7 +878,7 @@ func _light_reach(t: Vector2i) -> void:
 			runs.append_array([xx, zz, roof, BrickTerrain.surface_plate(xx, zz)])
 	var res: Dictionary = BrickTerrain.clear_runs(runs)
 	var named := _named(res)
-	var named_secs := _box_sections(res.box_lo, res.box_hi)
+	var named_secs := _edit_sections(res)
 	var stale: Array[String] = []
 	var light_only := 0
 	for k in before:
@@ -976,6 +982,485 @@ func _light_diff(a: Dictionary, b: Dictionary) -> int:
 		if ca[i] != cb[i]:
 			n += 1
 	return n
+
+
+# ---------------------------------------------------------------------------
+# THE DEEP CASE (`--deep`, Docs/HandoffEditCells.md step 7): the same three
+# loads inside a cave of the deep tier (a section, under its tile's deep
+# top), shot from inside the cave as the player would (ray_cell, then
+# find_brick_cell). Each edit's sections are rebuilt as the mine world asks
+# (terrain_deep.gd: the edit's box, and the light's box), and the tiles it
+# names. build_section's stages (its stage_ms), each section's collider
+# through TerrainTile (adopt_from / take_adopted), and the kept light's
+# counts (chunks made, fallbacks) during the shots. `--check`: stale
+# sections (changed, not named), kept section colliders == fresh, live ==
+# fresh for the sections round the cave, kept light == independent fill.
+
+const SEC_STAGES := ["sample", "faces", "behind", "boxes", "details", "light", "light_overlay", "arrays_overlay"]
+var deep_secs := {}          # section Vector3i -> TerrainTile (its region bodies)
+var _cave_cells: Array[Vector3i] = []
+
+
+func _deep_run(centre: Vector2i, args: PackedStringArray) -> void:
+	var cave := _find_cave(centre)
+	if cave.is_empty():
+		_expect(false, "deep: a cave in the deep tier near the area")
+		quit(1)
+		return
+	var ct: Vector2i = cave.tile
+	var cy: int = cave.plate
+	print("[bench] DEEP: cave in tile %s around plate %d (deep top %d, section %d): %d air cells with a wall near"
+			% [ct, cy, BrickTerrain.deep_top(ct.x, ct.y), floori(float(cy) / sec_plates), _cave_cells.size()])
+	# The eye in the cave: behind faces round it (MineWorld._behind_follow),
+	# and the kept light's chunks warmed as the mine world does (`--warm`).
+	BrickTerrain.set_behind_centre(Vector3i(ct.x, cy, ct.y))
+	_warm(ct)
+	if "--warm" in args and not "--no-warm-deep" in args:
+		# ...and the deep sections round it (MineWorld._warm_light_step
+		# underground, BrickTerrain.warm_light_section).
+		var made := 0
+		var sy := floori(float(cy) / sec_plates)
+		for dz in range(-2, 3):
+			for dx in range(-2, 3):
+				for dy in range(-1, 2):
+					made += BrickTerrain.warm_light_section(ct.x + dx, sy + dy, ct.y + dz)
+		print("[bench] warm light round the cave's sections: %d chunks made" % made)
+	if "--lava" in args:
+		# Lava somewhere in the world, far from the cave (on the surface three
+		# tiles off): a section bake must not light again for it.
+		var lx := (ct.x + 3) * tile + 16
+		var lz := ct.y * tile + 16
+		var course := floori(float(BrickTerrain.surface_plate(lx, lz) + 1) / 3.0)
+		for dz in 3:
+			for dx in 3:
+				BrickFluid.place(Vector3i(lx + dx, course, lz + dz), 2, 0, 3)
+		BrickFluid.tick_now(2)
+		print("[bench] lava pool far from the cave at %s course %d: %s" % [Vector2i(lx, lz), course, BrickFluid.stats()])
+	BrickTerrain.get_tile_pack_stats(true)
+	_deep_single(ct, cy)
+	_light_line("deep single")
+	_why("deep single")
+	_kept_sections("deep single")
+	_live_check_deep("deep single", ct, cy)
+	_deep_blast(ct, cy)
+	_light_line("deep blast")
+	_why("deep blast")
+	_kept_sections("deep blast")
+	_live_check_deep("deep blast", ct, cy)
+	_deep_sustained(ct, cy)
+	_light_line("deep sustained")
+	_why("deep sustained")
+	_kept_sections("deep sustained")
+	_live_check_deep("deep sustained", ct, cy)
+	for k in deep_secs:
+		(deep_secs[k] as TerrainTile).free()
+	deep_secs.clear()
+	_clear_bodies()
+	BrickTerrain.clear_terrain_edits()
+	BrickTerrain.set_collider_region(0)
+	BrickTerrain.set_mesh_region(0)
+	TerrainFit.set_enabled(false)
+	BrickTerrain.set_behind_faces(false)
+	BrickTerrain.set_sky_light(false)
+	BrickTerrain.set_deep_tier(false)
+	BrickTerrain.set_generator(0)
+	BrickTerrain.set_bond_top(false)
+	BrickTerrain.set_coarse_smooth_step(8)
+	BrickTerrain.set_edge_slopes(false)
+	print("[bench] %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
+	quit(1 if failures > 0 else 0)
+
+
+## The tile near `centre` whose deep sections hold the most cave: air runs of
+## 9 plates or more (3 courses) in its columns, from 6 plates under its deep
+## top down two sections. Fills _cave_cells with each run's middle cell where
+## solid ground is within 6 studs sideways (a wall to shoot).
+func _find_cave(centre: Vector2i) -> Dictionary:
+	var best := {}
+	var best_cells: Array[Vector3i] = []
+	for dz in range(-2, 3):
+		for dx in range(-2, 3):
+			var t := centre + Vector2i(dx, dz)
+			var top := BrickTerrain.deep_top(t.x, t.y)
+			var cells: Array[Vector3i] = []
+			for z in range(t.y * tile + 2, t.y * tile + tile - 2, 3):
+				for x in range(t.x * tile + 2, t.x * tile + tile - 2, 3):
+					var yp := top - 6
+					var lo := top - 2 * sec_plates
+					while yp > lo:
+						if BrickTerrain.solid_at(x, yp, z) != 0:
+							yp -= 1
+							continue
+						var hi := yp
+						while yp > lo and BrickTerrain.solid_at(x, yp, z) == 0:
+							yp -= 1
+						if hi - yp >= 9:
+							var mid := Vector3i(x, (hi + yp) / 2, z)
+							for d in [Vector2i(6, 0), Vector2i(-6, 0), Vector2i(0, 6), Vector2i(0, -6)]:
+								if BrickTerrain.solid_at(x + d.x, mid.y, z + d.y) != 0:
+									cells.append(mid)
+									break
+			if cells.size() > best_cells.size():
+				best_cells = cells
+				var ys := 0
+				for c in cells:
+					ys += c.y
+				best = {"tile": t, "plate": ys / cells.size()}
+	_cave_cells = best_cells
+	return best
+
+
+## A shot from a cave cell along a random direction (mostly sideways): the
+## cell the ray meets (ray_cell, the game's walk), its brick
+## (find_brick_cell), cleared. As _shoot returns.
+func _shoot_cave() -> Dictionary:
+	for attempt in 8:
+		var c: Vector3i = _cave_cells[_rng.randi_range(0, _cave_cells.size() - 1)]
+		var a := _rng.randf() * TAU
+		var p := _rng.randf_range(-0.5, 0.5)
+		var dir := Vector3(cos(a) * cos(p), sin(p), sin(a) * cos(p))
+		var from := Vector3((c.x + 0.5) * stud, (c.y + 0.5) * plate, (c.z + 0.5) * stud)
+		var t0 := Time.get_ticks_usec()
+		var hit: Dictionary = BrickTerrain.ray_cell(from, dir, 8.0)
+		if not hit.has("cell"):
+			continue
+		var f: Dictionary = BrickTerrain.find_brick_cell(hit.cell)
+		var find_ms := _ms(t0)
+		var runs: PackedInt32Array = f.get("runs", PackedInt32Array())
+		if runs.is_empty():
+			continue
+		t0 = Time.get_ticks_usec()
+		var res: Dictionary = BrickTerrain.clear_runs(runs)
+		res["clear_ms"] = _ms(t0)
+		res["find_ms"] = find_ms
+		return res
+	return {"find_ms": 0.0}
+
+
+## build_section with its stages into `sums`.
+func _bake_sec(k: Vector3i, sums: Dictionary) -> Dictionary:
+	var t0 := Time.get_ticks_usec()
+	var d: Dictionary = BrickTerrain.build_section(k.x, k.y, k.z)
+	_add(sums, "build_section", _ms(t0))
+	var st: Dictionary = d.get("stage_ms", {})
+	for s in SEC_STAGES:
+		_add(sums, "  sec " + s, float(st.get(s, 0.0)))
+	_add(sums, "  boxes a section", float(int(d.get("box_count", 0))))
+	if d.has("regions_baked"):
+		_add(sums, "  regions baked a section", float(int(d.regions_baked)))
+		_add(sums, "  regions relit a section", float(int(d.get("regions_relit", 0))))
+	return d
+
+
+## A section's collider through TerrainTile, as terrain_deep.gd's refresh:
+## the new section adopts the old one's unchanged region bodies.
+func _collide_sec(k: Vector3i, d: Dictionary, sums: Dictionary) -> float:
+	var old: TerrainTile = deep_secs.get(k)
+	if not d.has("own_lo"):
+		return 0.0
+	var t := TerrainTile.new()
+	t.phases = true
+	root.add_child(t)
+	t.build(k.x, k.z, mat, d.duplicate())
+	var b0 := TerrainTile.bodies_built
+	var x0 := TerrainTile.boxes_added
+	var t0 := Time.get_ticks_usec()
+	if old != null:
+		t.adopt_from(old)
+	t.add_collision()
+	if old != null:
+		t.take_adopted(old)
+		old.free()
+	var ms := _ms(t0)
+	deep_secs[k] = t
+	_add(sums, "section collider: bodies built", float(TerrainTile.bodies_built - b0))
+	_add(sums, "section collider: boxes added", float(TerrainTile.boxes_added - x0))
+	_add(sums, "section collider (main)", ms)
+	return ms
+
+
+## The sections an edit asks for in the mine world: its box's, and its
+## light box's (terrain_deep.refresh_box twice, mine_world.gd).
+func _edit_sections(res: Dictionary) -> Array[Vector3i]:
+	var out: Array[Vector3i] = []
+	if res.has("box_lo"):
+		out = _box_sections(res.box_lo, res.box_hi)
+	if res.has("light_lo"):
+		for k in _box_sections(res.light_lo, res.light_hi, TerrainDeep.LIGHT_READ, TerrainDeep.LIGHT_PLATES):
+			if not out.has(k):
+				out.append(k)
+	return out
+
+
+## The sections round the cave (3 x 3 tiles, the cave's section and one up
+## and down) drawn and collided before the shots, as in play.
+func _deep_ring(ct: Vector2i, cy: int) -> Array[Vector3i]:
+	var out: Array[Vector3i] = []
+	var sy := floori(float(cy) / sec_plates)
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var t := ct + Vector2i(dx, dz)
+			var top_sy := _top_section(t)
+			for y in range(sy - 1, mini(sy + 1, top_sy) + 1):
+				out.append(Vector3i(t.x, y, t.y))
+	return out
+
+
+func _light_line(label: String) -> void:
+	var st: Dictionary = BrickTerrain.get_tile_pack_stats(false)
+	print("[bench] %s: kept light %d updates (%d changed nothing, %d fell back), %d chunks made, worst update %.2f ms"
+			% [label, int(st.get("light_updates", 0)), int(st.get("light_quiet", 0)), int(st.get("light_fallbacks", 0)),
+			int(st.get("light_made", 0)), float(st.get("light_update_worst_ms", 0.0))])
+
+
+func _light_counts() -> Array:
+	var st: Dictionary = BrickTerrain.get_tile_pack_stats(false)
+	return [int(st.get("light_made", 0)), int(st.get("light_fallbacks", 0))]
+
+
+func _deep_single(ct: Vector2i, cy: int) -> void:
+	var sums := {}
+	var shots := 24 if quick else 60
+	var hits := 0
+	var cells := 0
+	var tiles_named := 0
+	var secs_named := 0
+	var stale_secs := 0
+	var stale_tiles := 0
+	var stale_ex: Array[String] = []
+	var kept := {}
+	var kept_geo := {}
+	var ring := _deep_ring(ct, cy)
+	for k in ring:
+		var d: Dictionary = BrickTerrain.build_section(k.x, k.y, k.z)
+		_collide_sec(k, d, {})
+		if check:
+			kept[k] = _bytes(d)
+			kept_geo[k] = _geometry(d)
+	if check:
+		for dz in range(-1, 2):
+			for dx in range(-1, 2):
+				var t := ct + Vector2i(dx, dz)
+				kept[t] = _bytes(BrickTerrain.build_tile(t.x, t.y))
+	var lc0 := _light_counts()
+	for i in shots:
+		var res := _shoot_cave()
+		_add(sums, "find (ray_cell + find_brick_cell)", float(res.find_ms))
+		if int(res.get("removed", 0)) == 0:
+			continue
+		hits += 1
+		cells += int(res.removed)
+		_add(sums, "clear_runs (main)", float(res.clear_ms))
+		var named := _named(res)
+		tiles_named += named.size()
+		var w := 0.0
+		for c in named:
+			var t0 := Time.get_ticks_usec()
+			var d := _bake(c, sums)
+			w += _ms(t0)
+			if check:
+				kept[c] = _bytes(d)
+		var secs := _edit_sections(res)
+		secs_named += secs.size()
+		var ws := 0.0
+		for k in secs:
+			var t0 := Time.get_ticks_usec()
+			var d := _bake_sec(k, sums)
+			ws += _ms(t0)
+			_collide_sec(k, d, sums)
+			if check:
+				kept[k] = _bytes(d)
+				kept_geo[k] = _geometry(d)
+		w += ws
+		_add(sums, "SECTIONS an edit (worker)", ws)
+		_add(sums, "WORKER total an edit", w)
+		if check:
+			for k in kept.keys():
+				if k is Vector3i and not secs.has(k):
+					var d2: Dictionary = BrickTerrain.build_section(k.x, k.y, k.z)
+					var b := _bytes(d2)
+					if b != kept[k]:
+						stale_secs += 1
+						if stale_ex.size() < 6:
+							stale_ex.append("%s (edit box %s..%s, light %s..%s, %s)" % [k, res.get("box_lo"), res.get("box_hi"),
+									res.get("light_lo"), res.get("light_hi"), "light only" if _geometry(d2) == kept_geo.get(k, PackedByteArray()) else "geometry or unknown"])
+						kept[k] = b
+				elif k is Vector2i and not named.has(k):
+					var b := _bytes(BrickTerrain.build_tile(k.x, k.y))
+					if b != kept[k]:
+						stale_tiles += 1
+						kept[k] = b
+	var lc1 := _light_counts()
+	print("\n[bench] DEEP SINGLE: %d shots, %d bricks broken, %.1f plate cells a brick, %.2f tiles and %.2f sections named an edit; light chunks made in the shots %d, fallbacks %d"
+			% [shots, hits, float(cells) / maxf(1.0, hits), float(tiles_named) / maxf(1.0, hits),
+			float(secs_named) / maxf(1.0, hits), lc1[0] - lc0[0], lc1[1] - lc0[1]])
+	_print(sums)
+	_expect(hits > 0, "deep single: shots in the cave break bricks (%d of %d)" % [hits, shots])
+	if check:
+		print("[bench] deep check: after %d edits, %d sections and %d tiles changed that the edit did not name %s"
+				% [hits, stale_secs, stale_tiles, stale_ex])
+		_expect(stale_secs == 0 and stale_tiles == 0,
+				"deep single: every section and tile an edit changes is one it names (%d sections, %d tiles stale)"
+				% [stale_secs, stale_tiles])
+
+
+## ~150 bricks out of a cave wall at once (a grenade in a cave): a box of
+## 12 x 12 studs and 4 courses round a wall cell next to the cave.
+func _deep_blast(ct: Vector2i, cy: int) -> void:
+	var sums := {}
+	var c: Vector3i = _cave_cells[_cave_cells.size() / 2]
+	var lo := Vector3i(c.x - 6, c.y - 6, c.z - 6)
+	var hi := Vector3i(c.x + 5, c.y + 5, c.z + 5)
+	var t0 := Time.get_ticks_usec()
+	var f: Dictionary = BrickTerrain.find_bricks(lo, hi)
+	var find_ms := _ms(t0)
+	t0 = Time.get_ticks_usec()
+	var res: Dictionary = BrickTerrain.clear_runs(f.get("runs", PackedInt32Array()))
+	var clear_ms := _ms(t0)
+	var w := find_ms
+	var main := clear_ms
+	var named := _named(res)
+	for t in named:
+		var t1 := Time.get_ticks_usec()
+		_bake(t, sums)
+		w += _ms(t1)
+	var secs := _edit_sections(res)
+	var ws := 0.0
+	for k in secs:
+		var t1 := Time.get_ticks_usec()
+		var d := _bake_sec(k, sums)
+		ws += _ms(t1)
+		main += _collide_sec(k, d, sums)
+	w += ws
+	print("\n[bench] DEEP BLAST: %d plate cells at %s, %d tiles, %d sections named" % [int(res.get("removed", 0)), c,
+			named.size(), secs.size()])
+	print("  find_bricks (worker) %.2f ms, clear_runs (main) %.2f ms" % [find_ms, clear_ms])
+	print("  SECTIONS (worker) %.2f ms; WORKER total %.2f ms; MAIN (clear + section colliders) %.2f ms" % [ws, w, main])
+	_print(sums)
+
+
+## 300 bricks a second in the cave: 5 shots a frame, each frame's tiles and
+## sections rebuilt once.
+func _deep_sustained(ct: Vector2i, cy: int) -> void:
+	var sums := {}
+	var frames := 120 if quick else 600
+	var main_ms: Array[float] = []
+	var work_ms: Array[float] = []
+	var sec_ms: Array[float] = []
+	var bricks := 0
+	var bakes := 0
+	var lc0 := _light_counts()
+	for f in frames:
+		var main := 0.0
+		var work := 0.0
+		var tiles := {}
+		var secs := {}
+		for k in 5:
+			var res := _shoot_cave()
+			work += float(res.find_ms)
+			if int(res.get("removed", 0)) == 0:
+				continue
+			bricks += 1
+			main += float(res.clear_ms)
+			for c in _named(res):
+				tiles[c] = true
+			for s in _edit_sections(res):
+				secs[s] = true
+		for c in tiles:
+			var t0 := Time.get_ticks_usec()
+			_bake(c, sums)
+			work += _ms(t0)
+		var ws := 0.0
+		for s in secs:
+			var t0 := Time.get_ticks_usec()
+			var d := _bake_sec(s, sums)
+			ws += _ms(t0)
+			main += _collide_sec(s, d, sums)
+			bakes += 1
+		work += ws
+		main_ms.append(main)
+		work_ms.append(work)
+		sec_ms.append(ws)
+	var lc1 := _light_counts()
+	var secs_t := frames / 60.0
+	print("\n[bench] DEEP SUSTAINED: %d frames (%.0f s of play), %d bricks (%.0f a second), %d section bakes (%.1f a frame); light chunks made %d, fallbacks %d"
+			% [frames, secs_t, bricks, bricks / secs_t, bakes, float(bakes) / frames, lc1[0] - lc0[0], lc1[1] - lc0[1]])
+	print("  MAIN a frame (clear_runs + section colliders): mean %.2f ms, worst %.2f ms" % [_mean(main_ms), _worst(main_ms)])
+	print("  SECTIONS a frame (worker): mean %.2f ms, worst %.2f ms" % [_mean(sec_ms), _worst(sec_ms)])
+	print("  WORKER a frame (find + tiles + sections): mean %.2f ms, worst %.2f ms = %.2f cores"
+			% [_mean(work_ms), _worst(work_ms), _mean(work_ms) / (1000.0 / 60.0)])
+	_print(sums)
+
+
+## KEPT == FRESH for the sections' colliders: every held section's region
+## bodies against a fresh build_section's boxes.
+func _kept_sections(label: String) -> void:
+	if not check:
+		return
+	var differ := 0
+	var regions := 0
+	var ex: Array[String] = []
+	for k in deep_secs:
+		var t: TerrainTile = deep_secs[k]
+		var d: Dictionary = BrickTerrain.build_section(k.x, k.y, k.z)
+		var boxes: PackedFloat32Array = d.get("boxes", PackedFloat32Array())
+		var regs: PackedInt32Array = d.get("box_regions", PackedInt32Array())
+		for r in regs.size() - 1:
+			regions += 1
+			var want := boxes.slice(regs[r] * 6, regs[r + 1] * 6)
+			var have := PackedFloat32Array()
+			if r < t._bodies.size() and t._bodies[r].is_valid():
+				var body := t._bodies[r]
+				for i in PhysicsServer3D.body_get_shape_count(body):
+					var o: Vector3 = PhysicsServer3D.body_get_shape_transform(body, i).origin
+					var h: Vector3 = PhysicsServer3D.shape_get_data(PhysicsServer3D.body_get_shape(body, i))
+					have.append_array([o.x, o.y, o.z, h.x * 2.0, h.y * 2.0, h.z * 2.0])
+			if not _boxes_same(have, want):
+				differ += 1
+				if ex.size() < 4:
+					ex.append("%s r%d: %d held, %d fresh" % [k, r, have.size() / 6, want.size() / 6])
+	print("[bench] %s: kept section colliders == fresh: %d of %d regions differ %s" % [label, differ, regions, ex])
+	_expect(differ == 0 and regions > 0, "%s: every section region body holds a fresh build's boxes (%d of %d differ)"
+			% [label, differ, regions])
+
+
+## LIVE == FRESH for the sections round the cave and their tiles, and the
+## kept light against an independent fill (as _live_check).
+func _live_check_deep(label: String, ct: Vector2i, cy: int) -> void:
+	var st: Dictionary = BrickTerrain.get_tile_pack_stats(false)
+	print("[bench] %s: live cells %d tiles %.1f MB, %d sections %.1f MB" % [label, int(st.get("live_kept", 0)),
+			float(st.get("live_bytes", 0)) / 1048576.0, int(st.get("live_sec_kept", 0)),
+			float(st.get("live_sec_bytes", 0)) / 1048576.0])
+	if not check:
+		return
+	var kept := 0
+	var cells := 0
+	var differ := 0
+	var ex: Array = []
+	var sy0 := floori(float(cy) / sec_plates)
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var t := ct + Vector2i(dx, dz)
+			for sy in [-2147483648, sy0 - 1, sy0, sy0 + 1]:
+				var a: Dictionary = BrickTerrain.live_audit(t.x, t.y, sy)
+				if not bool(a.kept):
+					continue
+				kept += 1
+				cells += int(a.cells)
+				differ += int(a.differ)
+				if int(a.differ) > 0 and ex.size() < 4:
+					ex.append("%s sy %d: %d differ %s" % [t, sy, int(a.differ), a.examples])
+	print("[bench] %s: live cells == fresh: %d kept tiles/sections, %d cells, %d differ %s" % [label, kept, cells, differ, ex])
+	_expect(kept > 0 and differ == 0, "%s: kept live cells equal the noise plus the edits (%d of %d cells differ)"
+			% [label, differ, cells])
+	var st2: Dictionary = BrickTerrain.get_tile_pack_stats(false)
+	print("[bench] %s: kept light %d chunks; %d updates (%d fell back), worst %.2f ms" % [label,
+			int(st2.get("light_chunks", 0)), int(st2.get("light_updates", 0)), int(st2.get("light_fallbacks", 0)),
+			float(st2.get("light_update_worst_ms", 0.0))])
+	var la: Dictionary = BrickTerrain.light_audit()
+	print("[bench] %s: kept light == fresh: %d chunks, %d differ %s" % [label, int(la.chunks), int(la.differ), la.examples])
+	_expect(int(la.chunks) > 0 and int(la.differ) == 0, "%s: kept light equals a fresh fill (%d of %d cells differ)"
+			% [label, int(la.differ), int(la.cells)])
 
 
 # ---------------------------------------------------------------------------

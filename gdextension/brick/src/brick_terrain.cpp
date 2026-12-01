@@ -1056,7 +1056,8 @@ uint32_t field_serial() {
 
 static void live_write(int x, int yp, int z, int material);
 static void light_note(int x, int yp, int z);
-static void light_flush_into(std::set<std::pair<int, int>> &touched, Dictionary &out);
+static void light_flush_into(std::set<std::pair<int, int>> &touched, Dictionary &out,
+        int plate_hi = INT_MAX);
 
 /// EVERY CELL EDIT, as one box (studs x plates) a writer call, numbered
 /// (Docs/HandoffEditCells.md 5c): a light-only rewrite cannot walk a behind
@@ -1293,6 +1294,44 @@ static int tile_floor_of(const std::vector<BColumn> &bcols) {
         deep = std::min(deep, c.low_p);
     }
     return std::min(lo + 1 - SECTION_BELOW, deep);
+}
+
+/// EACH TILE'S FLOOR, as the deep tier partitions on it (step 7,
+/// Docs/HandoffEditCells.md): noted when a section under the tile is sampled
+/// (or deep_top asked), read by the writers -- an edit under a tile's floor
+/// is not that tile's. Generator-only, so it holds per field.
+struct TileFloors {
+    std::mutex lock;
+    std::unordered_map<int64_t, std::pair<uint32_t, int>> floors;   ///< tile -> field, floor plate
+};
+static TileFloors *g_tile_floors = new TileFloors();
+/// BrickTerrain.set_below_floor_unnamed (on; off = every edit names the
+/// tiles over it as before, the A/B).
+static std::atomic<bool> g_below_unnamed{ true };
+static void tile_floor_note(int tx, int tz, uint32_t field, int floor_p) {
+    std::lock_guard<std::mutex> lk(g_tile_floors->lock);
+    if (g_tile_floors->floors.size() > 4096) {
+        g_tile_floors->floors.clear();
+    }
+    g_tile_floors->floors[((int64_t)tx << 32) ^ (int64_t)(uint32_t)tz] = { field, floor_p };
+}
+/// True when tile (tx, tz) reads no plate at or under `plate_hi`: the deep
+/// tier is on and its sample's lowest plate (the guard under its floor) is
+/// above it. Unknown floor: false.
+static bool tile_below_floor(int tx, int tz, int plate_hi) {
+    if (!g_deep_tier || plate_hi == INT_MAX || !g_below_unnamed.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    int floor_p;
+    {
+        std::lock_guard<std::mutex> lk(g_tile_floors->lock);
+        auto it = g_tile_floors->floors.find(((int64_t)tx << 32) ^ (int64_t)(uint32_t)tz);
+        if (it == g_tile_floors->floors.end() || it->second.first != field_serial()) {
+            return false;
+        }
+        floor_p = it->second.second;
+    }
+    return plate_hi < floor_p - 1;
 }
 
 // --- generated tiles -------------------------------------------------------
@@ -3876,7 +3915,7 @@ Dictionary BrickTerrain::carve(Vector3 world_point, double radius_m) {
 
     // The kept light updated; the tiles whose light changed named too
     // (Docs/HandoffEditCells.md step 4).
-    light_flush_into(touched, out);
+    light_flush_into(touched, out, cy + ry);
     PackedInt32Array tiles;
     for (const auto &t : touched) {
         tiles.push_back(t.first);
@@ -4078,7 +4117,7 @@ Dictionary BrickTerrain::fill_box(Vector3i lo, Vector3i hi, int material, bool o
     }
     // The kept light updated; the tiles whose light changed named too
     // (Docs/HandoffEditCells.md step 4).
-    light_flush_into(touched, out);
+    light_flush_into(touched, out, hi.y);
     PackedInt32Array tiles;
     for (const auto &t : touched) {
         tiles.push_back(t.first);
@@ -4585,7 +4624,7 @@ Dictionary BrickTerrain::clear_runs(const PackedInt32Array &runs) {
     }
     // The kept light updated; the tiles whose light changed named too
     // (Docs/HandoffEditCells.md step 4).
-    light_flush_into(touched, out);
+    light_flush_into(touched, out, box_hi.y);
     PackedInt32Array tiles;
     if (removed > 0) {
         for (const auto &t : touched) {
@@ -7344,7 +7383,9 @@ int BrickTerrain::deep_top(int tx, int tz) {
     }
     std::vector<BColumn> bcols;
     span_columns(tx, tz, bcols);
-    return tile_floor_of(bcols);
+    const int f = tile_floor_of(bcols);
+    tile_floor_note(tx, tz, (uint32_t)(tile_version(tx, tz) >> 32), f);
+    return f;
 }
 
 /// Section (tx, sy, tz): the plates [sy, sy + 1) * DEEP_SECTION_PLATES of the
@@ -7374,6 +7415,7 @@ static bool sample_section(int tx, int sy, int tz, TileSample &out) {
         span_columns(tx, tz, bcols);
         top = tile_floor_of(bcols);
     }
+    tile_floor_note(tx, tz, field, top);
     const int lo = std::max(sy * DEEP_SECTION_PLATES, biome_bedrock_plate());
     const int hi = std::min((sy + 1) * DEEP_SECTION_PLATES, top);
     if (lo >= hi) {
@@ -8206,6 +8248,9 @@ struct LightNote {
 thread_local LightNote t_ln;
 /// What the last update named: tiles, and the plates whose light changed.
 thread_local std::set<std::pair<int, int>> t_light_tiles;
+/// Each named tile's highest course named (step 7: a light change under a
+/// tile's floor is the deep sections' alone).
+thread_local std::map<std::pair<int, int>, int> t_light_tile_c;
 thread_local Vector3i t_light_lo, t_light_hi;
 thread_local bool t_light_box = false;
 
@@ -8218,6 +8263,12 @@ void light_name_cell(int x, int c, int z) {
     for (int tz = floor_div(z - READ, TILE); tz <= floor_div(z + READ, TILE); ++tz) {
         for (int tx = floor_div(x - READ, TILE); tx <= floor_div(x + READ, TILE); ++tx) {
             t_light_tiles.insert({ tx, tz });
+            auto it = t_light_tile_c.find({ tx, tz });
+            if (it == t_light_tile_c.end()) {
+                t_light_tile_c[{ tx, tz }] = c;
+            } else {
+                it->second = std::max(it->second, c);
+            }
         }
     }
     const Vector3i lo(x, c * PLATES_PER_CELL, z), hi(x, c * PLATES_PER_CELL + PLATES_PER_CELL - 1, z);
@@ -8444,6 +8495,46 @@ int warm_light_tile(int tx, int tz) {
     const uint32_t field = field_serial();
     int made = 0;
     for (int cy = cy0; cy <= cy1; ++cy) {
+        for (int cz = cz0; cz <= cz1; ++cz) {
+            for (int cx = cx0; cx <= cx1; ++cx) {
+                bool have = false;
+                {
+                    std::lock_guard<std::mutex> lk(g_lstore.lock);
+                    auto it = g_lstore.chunks.find(lchunk_key(cx, cy, cz));
+                    have = it != g_lstore.chunks.end() && it->second.field == field;
+                }
+                if (!have) {
+                    light_chunk(cx, cy, cz);
+                    ++made;
+                }
+            }
+        }
+    }
+    return made;
+}
+
+/// WARM A DEEP SECTION'S KEPT LIGHT (Docs/HandoffEditCells.md 7): every
+/// chunk over section (tx, sy, tz)'s courses and the light's reach above and
+/// below them, made now if not kept. warm_light_tile warms only a tile's
+/// surface band: a first edit deep in a cave found no chunks there and its
+/// bakes made them (64 chunks in the bench's 24 cave shots).
+int warm_light_section_impl(int tx, int sy, int tz) {
+    if (!g_kept_light.load(std::memory_order_relaxed) || !g_sky_light.load(std::memory_order_relaxed)) {
+        return 0;
+    }
+    const int lo = std::max(sy * DEEP_SECTION_PLATES, biome_bedrock_plate());
+    const int hi = (sy + 1) * DEEP_SECTION_PLATES - 1;
+    if (lo > hi) {
+        return 0;
+    }
+    const int c_lo = floor_div(lo, PLATES_PER_CELL) - SKY_MAX - 1;
+    const int c_hi = floor_div(hi, PLATES_PER_CELL) + SKY_MAX + 1;
+    const int x0 = tx * TILE, z0 = tz * TILE;
+    const int cx0 = floor_div(x0, LC), cx1 = floor_div(x0 + TILE - 1, LC);
+    const int cz0 = floor_div(z0, LC), cz1 = floor_div(z0 + TILE - 1, LC);
+    const uint32_t field = field_serial();
+    int made = 0;
+    for (int cy = floor_div(c_lo, LC); cy <= floor_div(c_hi, LC); ++cy) {
         for (int cz = cz0; cz <= cz1; ++cz) {
             for (int cx = cx0; cx <= cx1; ++cx) {
                 bool have = false;
@@ -8779,6 +8870,9 @@ void light_update() {
                 for (int z = z0; z <= z1; z += TILE / 2) {
                     for (int x = x0; x <= x1; x += TILE / 2) {
                         light_name_cell(x, c0, z);
+                        // Its top too: a tile is told apart from the deep
+                        // sections under it by the highest course named.
+                        light_name_cell(x, c1, z);
                     }
                 }
             }
@@ -8894,6 +8988,19 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
     };
     if (!kept) {
         make_grid();
+    }
+    // LAVA NEAR, NOT ANYWHERE (Docs/HandoffEditCells.md 7, as 5d did for the
+    // tiles' regions): block light reads only lava within the grid's box --
+    // every cell a point here can read, and the light's reach round them --
+    // so with none there the bounds pass and the grid are not needed: the
+    // same bytes. (Any lava in the world was every deep section's bake, and
+    // every tile's lit regions, paying both.)
+    bool lava_near = false;
+    if (BrickFluid::lava_total() > 0) {
+        std::vector<int32_t> lv;
+        BrickFluid::lava_cells_in(Vector3i(gx0 - 1 - SKY_PAD, cl - SKY_PAD, gz0 - 1 - SKY_PAD),
+                Vector3i(gx0 + TILE + SKY_PAD, ch + SKY_PAD, gz0 + TILE + SKY_PAD), lv);
+        lava_near = !lv.empty();
     }
     KeptLight kl;
     auto OPQ = [&](int x, int c, int z) -> bool {
@@ -9058,7 +9165,7 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
     bool dark = false;
     // The kept light needs no bounds (nothing to fill) unless there is lava
     // to light from: then only block light's box is wanted.
-    const bool bounds = !kept || BrickFluid::lava_total() > 0;
+    const bool bounds = !kept || lava_near;
     // Which region a vertex or stud is of (segs), and its box.
     const int nseg = segs != nullptr ? (int)segs->vseg.size() - 1 : 0;
     if (segs != nullptr) {
@@ -9136,7 +9243,7 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
     // thread: BrickFluid takes its lock a moment, nothing when no lava).
     const uint64_t tb = Time::get_singleton()->get_ticks_usec();
     int seeds = 0;
-    if (blo.x <= bhi.x && BrickFluid::lava_total() > 0) {
+    if (blo.x <= bhi.x && lava_near) {
         make_grid();
         std::vector<int32_t> lava;
         const Vector3i qlo(std::max(g.x0, blo.x - SKY_MAX), std::max(g.c0, blo.y - SKY_MAX), std::max(g.z0, blo.z - SKY_MAX));
@@ -9328,24 +9435,50 @@ static void light_note(int x, int yp, int z) {
 /// The light's part of a writer call, before it says which tiles changed:
 /// its cells published (live cells), the kept light updated, the tiles whose
 /// light changed added to `touched` and the plates to `out` (light_lo/hi).
-static void light_flush_into(std::set<std::pair<int, int>> &touched, Dictionary &out) {
+static void light_flush_into(std::set<std::pair<int, int>> &touched, Dictionary &out, int plate_hi) {
     live_publish_now();
     light_update();
+    // Step 7 (Docs/HandoffEditCells.md): an edit wholly under a surface
+    // tile's floor (the deep tier's plates, a cave) changes nothing that tile
+    // reads -- its sample starts one guard plate under its floor -- so it is
+    // not named: `below_tiles` (the far tier still hears of them). Only for
+    // tiles whose floor is known (a section under them sampled); else named.
+    PackedInt32Array below;
+    for (auto it = touched.begin(); it != touched.end();) {
+        if (tile_below_floor(it->first, it->second, plate_hi)) {
+            below.push_back(it->first);
+            below.push_back(it->second);
+            it = touched.erase(it);
+        } else {
+            ++it;
+        }
+    }
     // Step 5c: the tiles named only by light (no cell of theirs changed) --
     // a light-only rewrite can do for them (BrickTerrain.relight_tile).
+    // A tile's vertices read light 1 course round them and its behind ones
+    // walk into its guard plate: light changed 2 courses under that is the
+    // sections'.
     PackedInt32Array light_only;
     for (const auto &t : t_light_tiles) {
+        const auto c = t_light_tile_c.find(t);
+        const int top_c = c != t_light_tile_c.end() ? c->second : INT_MAX;
+        if (top_c != INT_MAX && tile_below_floor(t.first, t.second, top_c * PLATES_PER_CELL + PLATES_PER_CELL - 1
+                + 2 * PLATES_PER_CELL)) {
+            continue;
+        }
         if (touched.insert(t).second) {
             light_only.push_back(t.first);
             light_only.push_back(t.second);
         }
     }
     out["light_tiles"] = light_only;
+    out["below_tiles"] = below;
     if (t_light_box) {
         out["light_lo"] = t_light_lo;
         out["light_hi"] = t_light_hi;
     }
     t_light_tiles.clear();
+    t_light_tile_c.clear();
     t_light_box = false;
 }
 } // namespace brick
@@ -9354,6 +9487,7 @@ namespace brick {
 static void light_update_any() {
     light_update();
     t_light_tiles.clear();
+    t_light_tile_c.clear();
     t_light_box = false;
 }
 } // namespace brick
@@ -10055,25 +10189,39 @@ Dictionary BrickTerrain::build_section(int tx, int sy, int tz) {
     DetailBufs detail;
     ColBands cols;
     struct ColsReset { ~ColsReset() { t_cols = nullptr; } } cols_reset;
+    // Each stage's time (the bench's deep case, Docs/HandoffEditCells.md 7).
+    Dictionary stage_ms;
+    uint64_t ts = t0;
+    auto stage = [&](const char *k) {
+        stage_ms[k] = ms_since(ts);
+        ts = Time::get_singleton()->get_ticks_usec();
+    };
     if (sample_section(tx, sy, tz, s)) {
+        stage("sample");
         cols.make(s);
         t_cols = &cols;
         const std::vector<int32_t> owner((size_t)TILE * TILE, -1);
         const std::vector<Piece> pieces;
         mask_faces(m, s, owner, pieces, g_field.seed, studs, stud_count);
+        stage("faces");
         std::vector<uint8_t> behind;
         if (behind_wanted(tx, sy, tz)) {
             behind_faces(m, s, false, behind);
             out["behind_baked"] = true;
         }
+        stage("behind");
         cave_boxes = add_section_boxes(s, boxes, box_regions);
+        stage("boxes");
         if (g_edge_slopes) {
             t_detail_gx0 = s.tx * TILE;
             t_detail_gz0 = s.tz * TILE;
             place_voxel_details(s, 0, 0, TILE, TILE, s.lo_owned(), s.hi_owned(), detail, nullptr);
         }
+        stage("details");
         sky_light_pass(m, s, false, out, &studs);
         light_details(m, detail);
+        stage("light");
+        stage_ms["light_overlay"] = (double)out.get("sky_overlay_ms", 0.0);
         t_behind = nullptr;
         out["glass_mesh"] = split_glass(m);
         out["behind_mesh"] = split_behind(m);
@@ -10116,6 +10264,8 @@ Dictionary BrickTerrain::build_section(int tx, int sy, int tz) {
     out["triangle_count"] = m.indices.size() / 3;
     out["stud_count"] = stud_count;
     out["scatter_count"] = 0;
+    stage("arrays_overlay");
+    out["stage_ms"] = stage_ms;
     out["build_ms"] = (double)(Time::get_singleton()->get_ticks_usec() - t0) / 1000.0;
     return out;
 }
@@ -13416,6 +13566,14 @@ int BrickTerrain::warm_light(int tx, int tz) {
     return warm_light_tile(tx, tz);
 }
 
+int BrickTerrain::warm_light_section(int tx, int sy, int tz) {
+    return warm_light_section_impl(tx, sy, tz);
+}
+
+void BrickTerrain::set_below_floor_unnamed(bool on) {
+    g_below_unnamed.store(on, std::memory_order_relaxed);
+}
+
 void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("memory_stats"), &BrickTerrain::memory_stats);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("sample_stats", "tx", "tz"), &BrickTerrain::sample_stats);
@@ -13701,6 +13859,10 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_kept_light"), &BrickTerrain::get_kept_light);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_light_centre", "tile"), &BrickTerrain::set_light_centre);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("warm_light", "tx", "tz"), &BrickTerrain::warm_light);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("warm_light_section", "tx", "sy", "tz"),
+        &BrickTerrain::warm_light_section);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_below_floor_unnamed", "on"),
+        &BrickTerrain::set_below_floor_unnamed);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("light_audit"), &BrickTerrain::light_audit);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("find_brick_cell", "cell"), &BrickTerrain::find_brick_cell);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_behind_centre", "tile_plate"), &BrickTerrain::set_behind_centre);

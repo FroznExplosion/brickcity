@@ -275,6 +275,16 @@ func refresh_box(lo: Vector3i, hi: Vector3i) -> void:
 	_refresh_keys(_box_keys(lo, hi))
 
 
+## The plates whose light an edit changed (its `light_lo` / `light_hi`): the
+## sections whose vertices read them. A vertex reads the light cells round a
+## point half a cell out, and a behind vertex walks into its sample's margin
+## first: 3 studs past a section's edge (light_name_cell's READ, as tiles are
+## named) and 2 courses over and under it (Docs/HandoffEditCells.md 7: a cave
+## shot 2 studs past a tile edge left the next section's light stale).
+func refresh_light_box(lo: Vector3i, hi: Vector3i) -> void:
+	_refresh_keys(_box_keys(lo, hi, LIGHT_READ, LIGHT_PLATES))
+
+
 ## One section baked again as an edit's are (swapped whole when it lands):
 ## the mine world's ring of behind faces (Docs/BrickOverlay.md 6b).
 func rebake(k: Vector3i) -> void:
@@ -307,13 +317,18 @@ func _refresh_keys(keys: Array) -> void:
 		_batch_of[t] = batch
 
 
-## The sections an edit's plate box touches, one cell out: a face on a
-## section's edge is decided by its neighbour.
-func _box_keys(lo: Vector3i, hi: Vector3i) -> Array[Vector3i]:
+## The sections an edit's plate box touches: a face on a section's edge is
+## decided by its neighbour, and its sample reads MARGIN (2) studs past its
+## edge and a guard plate over and under it -- the studs clear_runs names
+## tiles by. `m` / `my`: studs and plates out.
+const EDIT_MARGIN := 2
+const LIGHT_READ := 3
+const LIGHT_PLATES := 6
+func _box_keys(lo: Vector3i, hi: Vector3i, m := EDIT_MARGIN, my := 1) -> Array[Vector3i]:
 	var tile := BrickTerrain.get_tile_studs()
 	var sec := BrickTerrain.get_deep_section_plates()
-	var a := Vector3i(floori(float(lo.x - 1) / tile), floori(float(lo.y - 1) / sec), floori(float(lo.z - 1) / tile))
-	var b := Vector3i(floori(float(hi.x + 1) / tile), floori(float(hi.y + 1) / sec), floori(float(hi.z + 1) / tile))
+	var a := Vector3i(floori(float(lo.x - m) / tile), floori(float(lo.y - my) / sec), floori(float(lo.z - m) / tile))
+	var b := Vector3i(floori(float(hi.x + m) / tile), floori(float(hi.y + my) / sec), floori(float(hi.z + m) / tile))
 	var out: Array[Vector3i] = []
 	for z in range(a.z, b.z + 1):
 		for y in range(a.y, b.y + 1):
