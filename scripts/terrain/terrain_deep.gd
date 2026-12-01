@@ -41,6 +41,8 @@ var _secs := {}
 ## Vector3i -> [task id, holder]
 var _tasks := {}
 var _dirty := {}
+## Dirty by an edit's cells (refresh_box), not only its light: started first.
+var _cells_dirty := {}
 ## In flight when an edit landed: baked again when it lands.
 var _stale := {}
 ## Each section's edit generation (refresh_box counts it up), the generation
@@ -67,6 +69,30 @@ var _swaps := {}
 var _batch_of := {}
 var _holds := {}
 const BATCH_WAIT_MS := 300
+## AN EDIT'S BAKE INTO THE SECTION DRAWN (Docs/HandoffEditCells.md 7, the
+## tiles' 5b): a refresh of a drawn section is prepared on that section's
+## own node (TerrainTile.prepare: its meshes made, not drawn; its changed
+## collider regions' bodies built off the space), and at the swap -- the same
+## batch, holds and drawn generation as before -- applied in one frame
+## (TerrainTile.apply). No new node per edit. Off (`-- --deep-swap-nodes` in
+## the mine world): a new hidden node swapped with the old one.
+var in_place := false
+## An edit's section bakes started at the edit, not at the next follow().
+var start_at_edit := true
+var _start_queued := false
+## Keys whose waiting swap is in place (_swaps[k] is the drawn section).
+var _inplace := {}
+var refreshed_in_place := 0
+## Bakes landed and their build_ms, summed (the cave-shot report).
+var bakes_landed := 0
+var bake_ms_sum := 0.0
+var bake_ms_worst := 0.0
+## An edit's section bakes over 30 ms: what they did (the cave-shot report).
+var slow_bakes: Array[String] = []
+## Frame numbers by section: its last bake started, landed, drawn (the
+## cave-shot report's trace).
+var trace := {}
+var stale_trace := {}
 
 
 func setup(material: Material) -> void:
@@ -135,17 +161,8 @@ func _near(k: Vector3i) -> bool:
 
 
 func _start() -> void:
-	# Edits first, with EDIT_SLOTS more in flight than new sections may take
-	# (TerrainStreamer's rule, Docs/MineWorld.md 21): a hole in a cave wall
-	# does not wait behind the caves loading round it.
-	var edits: Array[Vector3i] = []
-	for k in _dirty:
-		if _secs.has(k) and not _tasks.has(k):
-			edits.append(k)
-	for k in edits:
-		if _tasks.size() >= max_in_flight + TerrainStreamer.EDIT_SLOTS:
-			return
-		_start_one(k)
+	if not _start_edits():
+		return
 	if not active:
 		return
 	var fresh := 0
@@ -161,6 +178,41 @@ func _start() -> void:
 		fresh += 1
 
 
+func _start_deferred() -> void:
+	_start_queued = false
+	if not hold and is_inside_tree():
+		_start_edits()
+
+
+## Edits first, with EDIT_SLOTS more in flight than new sections may take
+## (TerrainStreamer's rule, Docs/MineWorld.md 21): a hole in a cave wall
+## does not wait behind the caves loading round it. False when the slots
+## are full.
+## The sections whose cells an edit changed (refresh_box) go before those
+## named for their light alone (refresh_light_box): the hole is theirs.
+func _start_edits() -> bool:
+	var edits: Array[Vector3i] = []
+	var later: Array[Vector3i] = []
+	for k in _dirty:
+		if _secs.has(k) and not _tasks.has(k):
+			if _cells_dirty.has(k):
+				edits.append(k)
+			else:
+				later.append(k)
+	edits.append_array(later)
+	for k in edits:
+		if _tasks.size() >= max_in_flight + EDIT_SLOTS:
+			return false
+		_start_one(k)
+	return true
+
+
+## Edit bakes in flight past the new sections' max_in_flight: an edit names
+## a section or two by its cells and a few more by its light (the
+## streamer's EDIT_SLOTS is for tiles, 2).
+const EDIT_SLOTS := 4
+
+
 func _start_one(k: Vector3i) -> void:
 	var holder := [{}]
 	var task := WorkerThreadPool.add_task(
@@ -168,6 +220,8 @@ func _start_one(k: Vector3i) -> void:
 		true, "deep section")
 	_tasks[k] = [task, holder, int(_gen.get(k, 0))]
 	_dirty.erase(k)
+	_cells_dirty.erase(k)
+	trace[k] = [Engine.get_process_frames(), -1, -1]
 
 
 func _land(t0: int) -> void:
@@ -190,6 +244,44 @@ func _land(t0: int) -> void:
 				continue
 		var data: Dictionary = job[1][0]
 		var gen := int(job[2]) if job.size() > 2 else 0
+		bakes_landed += 1
+		if trace.has(k):
+			trace[k][1] = Engine.get_process_frames()
+		bake_ms_sum += float(data.get("build_ms", 0.0))
+		bake_ms_worst = maxf(bake_ms_worst, float(data.get("build_ms", 0.0)))
+		if refresh and float(data.get("build_ms", 0.0)) > 30.0 and slow_bakes.size() < 8:
+			var st: Dictionary = data.get("stage_ms", {})
+			var parts: Array[String] = []
+			for sk in st:
+				if float(st[sk]) >= 1.0:
+					parts.append("%s %.0f" % [sk, float(st[sk])])
+			slow_bakes.append("%s %.0f ms (regions baked %d kept %d relit %d; %s)" % [k, float(data.build_ms),
+					int(data.get("regions_baked", 0)), int(data.get("regions_kept", 0)), int(data.get("regions_relit", 0)),
+					", ".join(parts)])
+		var drawn: TerrainTile = _secs.get(k) if refresh else null
+		if in_place and drawn != null and data.has("own_lo") \
+				and not ((data.mesh as Array).is_empty() and (data.boxes as PackedFloat32Array).is_empty()):
+			# A REFRESH IN PLACE: the section drawn takes the bake (its
+			# collider regions that changed built now, off the space: ground
+			# rebuilt under the player is never a frame without collision),
+			# drawn at the swap with its batch.
+			if _swaps.has(k) and not _inplace.has(k) and _swaps[k] != null:
+				(_swaps[k] as TerrainTile).recycle()
+				(_swaps[k] as TerrainTile).queue_free()
+			if _near(k) and not drawn.has_collision():
+				# Its collider still going in: finished now, from the boxes it
+				# has, so the refresh's changed regions are built against it
+				# and the swap never leaves the section without one.
+				drawn.add_collision()
+				_collide_pending.erase(k)
+			drawn.prepare(data)
+			if _near(k):
+				drawn.prepare_collision()
+			_swaps[k] = drawn
+			_inplace[k] = true
+			_swap_gen[k] = gen
+			_swap_batch(k)
+			continue
 		var tile: TerrainTile = null
 		if data.has("own_lo") and not ((data.mesh as Array).is_empty() and (data.boxes as PackedFloat32Array).is_empty()):
 			tile = TerrainTile.new()
@@ -205,7 +297,11 @@ func _land(t0: int) -> void:
 			# A refresh: hidden and collided now (ground just rebuilt under
 			# the player must not go a frame without collision), swapped with
 			# its batch.
-			if _swaps.has(k) and _swaps[k] != null:
+			if _inplace.has(k):
+				_inplace.erase(k)
+				if drawn != null:
+					drawn.discard_prepared()
+			elif _swaps.has(k) and _swaps[k] != null:
 				(_swaps[k] as TerrainTile).recycle()
 				(_swaps[k] as TerrainTile).queue_free()
 			if tile != null:
@@ -256,6 +352,9 @@ func _drop() -> void:
 		var tile = _secs[k]
 		_secs.erase(k)
 		_dirty.erase(k)
+		_cells_dirty.erase(k)
+		trace.erase(k)
+		stale_trace.erase(k)
 		_drop_swap(k)
 		_batch_of.erase(k)
 		_holds.erase(k)
@@ -272,7 +371,20 @@ func _drop() -> void:
 ## An edit's plate box (fill_box, clear_runs, carve: box_lo / box_hi, cells):
 ## the sections it touches are baked again, behind the drawn ones.
 func refresh_box(lo: Vector3i, hi: Vector3i) -> void:
-	_refresh_keys(_box_keys(lo, hi))
+	var keys := _box_keys(lo, hi)
+	for k in keys:
+		_cells_dirty[k] = true
+	_refresh_keys(keys)
+
+
+## The plates whose light an edit changed (its `light_lo` / `light_hi`): the
+## sections whose vertices read them. A vertex reads the light cells round a
+## point half a cell out, and a behind vertex walks into its sample's margin
+## first: 3 studs past a section's edge (light_name_cell's READ, as tiles are
+## named) and 2 courses over and under it (Docs/HandoffEditCells.md 7: a cave
+## shot 2 studs past a tile edge left the next section's light stale).
+func refresh_light_box(lo: Vector3i, hi: Vector3i) -> void:
+	_refresh_keys(_box_keys(lo, hi, LIGHT_READ, LIGHT_PLATES))
 
 
 ## One section baked again as an edit's are (swapped whole when it lands):
@@ -286,6 +398,7 @@ func _refresh_keys(keys: Array) -> void:
 	for k in keys:
 		if _tasks.has(k):
 			_stale[k] = true
+			stale_trace[k] = Engine.get_process_frames()
 		elif _secs.has(k):
 			_dirty[k] = true
 		else:
@@ -305,15 +418,29 @@ func _refresh_keys(keys: Array) -> void:
 				batch.since = old.since
 	for t in batch.keys:
 		_batch_of[t] = batch
+	# The edit's bakes start in its own frame (Docs/HandoffEditCells.md 7, as
+	# 5d for tiles), once, at the end of it (deferred): every edit of the
+	# frame and both its boxes (cells and light) are in. Started at the next
+	# follow() they landed a frame later; started at each refresh, the light
+	# box's refresh made the box's bake stale. `start_at_edit` off: the next
+	# follow() starts them.
+	if start_at_edit and not _start_queued:
+		_start_queued = true
+		_start_deferred.call_deferred()
 
 
-## The sections an edit's plate box touches, one cell out: a face on a
-## section's edge is decided by its neighbour.
-func _box_keys(lo: Vector3i, hi: Vector3i) -> Array[Vector3i]:
+## The sections an edit's plate box touches: a face on a section's edge is
+## decided by its neighbour, and its sample reads MARGIN (2) studs past its
+## edge and a guard plate over and under it -- the studs clear_runs names
+## tiles by. `m` / `my`: studs and plates out.
+const EDIT_MARGIN := 2
+const LIGHT_READ := 3
+const LIGHT_PLATES := 6
+func _box_keys(lo: Vector3i, hi: Vector3i, m := EDIT_MARGIN, my := 1) -> Array[Vector3i]:
 	var tile := BrickTerrain.get_tile_studs()
 	var sec := BrickTerrain.get_deep_section_plates()
-	var a := Vector3i(floori(float(lo.x - 1) / tile), floori(float(lo.y - 1) / sec), floori(float(lo.z - 1) / tile))
-	var b := Vector3i(floori(float(hi.x + 1) / tile), floori(float(hi.y + 1) / sec), floori(float(hi.z + 1) / tile))
+	var a := Vector3i(floori(float(lo.x - m) / tile), floori(float(lo.y - my) / sec), floori(float(lo.z - m) / tile))
+	var b := Vector3i(floori(float(hi.x + m) / tile), floori(float(hi.y + my) / sec), floori(float(hi.z + m) / tile))
 	var out: Array[Vector3i] = []
 	for z in range(a.z, b.z + 1):
 		for y in range(a.y, b.y + 1):
@@ -432,6 +559,19 @@ func _swap_now(k: Vector3i) -> void:
 	_swaps.erase(k)
 	drawn_gen[k] = int(_swap_gen.get(k, 0))
 	_swap_gen.erase(k)
+	if trace.has(k):
+		trace[k][2] = Engine.get_process_frames()
+	if _inplace.has(k):
+		# In place (in_place): one frame, its meshes, studs and collider.
+		_inplace.erase(k)
+		if tile != null and is_instance_valid(tile):
+			(tile as TerrainTile).apply()
+			refreshed_in_place += 1
+			# Its collider was still being added when the bake came (or it
+			# had none): added again from the new boxes.
+			if _near(k) and not (tile as TerrainTile).has_collision():
+				_collide_pending[k] = true
+		return
 	var old = _secs.get(k)
 	if tile != null and old != null:
 		(tile as TerrainTile).take_adopted(old)
@@ -448,9 +588,13 @@ func _drop_swap(k: Vector3i) -> void:
 	if _swaps.has(k):
 		var t = _swaps[k]
 		if t != null and is_instance_valid(t):
-			(t as TerrainTile).recycle()
-			(t as TerrainTile).queue_free()
+			if _inplace.has(k):
+				(t as TerrainTile).discard_prepared()   # the section drawn: only its refresh goes
+			else:
+				(t as TerrainTile).recycle()
+				(t as TerrainTile).queue_free()
 		_swaps.erase(k)
+	_inplace.erase(k)
 	_swap_gen.erase(k)
 
 
@@ -458,15 +602,18 @@ func clear() -> void:
 	for k in _tasks:
 		WorkerThreadPool.wait_for_task_completion(_tasks[k][0])
 	_tasks.clear()
+	for k in _swaps.keys():
+		_drop_swap(k)
 	for k in _secs:
 		if _secs[k] != null:
 			(_secs[k] as TerrainTile).queue_free()
-	for k in _swaps.keys():
-		_drop_swap(k)
 	_secs.clear()
 	_batch_of.clear()
 	_holds.clear()
 	_dirty.clear()
+	_cells_dirty.clear()
+	trace.clear()
+	stale_trace.clear()
 	_stale.clear()
 	_gen.clear()
 	_swap_gen.clear()
@@ -484,6 +631,6 @@ func section_count() -> int:
 
 
 func report() -> String:
-	return "%s, %d sections drawn (%d known), %d baking, %d built, %d dropped, worst %.1f ms" % [
+	return "%s, %d sections drawn (%d known), %d baking, %d built, %d refreshed in place, %d dropped, worst %.1f ms" % [
 			"underground" if active else "off (on the surface)", section_count(), _secs.size(),
-			_tasks.size(), built, dropped, worst_ms]
+			_tasks.size(), built, refreshed_in_place, dropped, worst_ms]
