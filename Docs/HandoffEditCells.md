@@ -909,10 +909,51 @@ each edit bake (slot, queue, bake, land, swap; build_tile's stages; bakes over
   bench `--check` and `--check --warm` PASS (0 stale, kept light == fresh).
   mine_world_probe's pass-cost check failed on main's DLL and this one alike
   under other chats' load (timing).
-- **Next (this chat):** cut the far bake (behind cells tile-wide, regions a
-  far edit rebakes) to bring 20 m shots to the next frame, then delete the
-  instant holes (TerrainBricks hide_at/_hide_far/hide_cells/holes/cavities,
-  the shader arrays) and the switch.
+- Later the same day (main b09c5cab): lava is asked NEAR in every path
+  (`lava_near_regions` in build_tile and relight_tile; sky_light_pass makes
+  the block-light grid only when lava is in reach -- before, any lava in the
+  world made it every bake), and deep sections' light is warmed too
+  (`BrickTerrain.warm_light_section`, `MineWorld._warm_section_step`). Bench
+  `--check --warm` (tiles + sections) PASS, `--gate=cave` as before.
+
+**5d, what is left (for the chat that takes it over).**
+1. **The far bake.** A 20 m shot's tile bakes ~19 ms (bricks gate far shot,
+   `--no-instant-holes`): behind 5.5 (`behind_cells` tile-wide 3.2), the
+   rebaked regions 5.9 (3 of them), light 5.4 (5 relit), sample+pack 1.3.
+   Near bakes ~6 ms. Under ~12 ms lands the next frame. Levers:
+   - **Bake the dirty regions in parallel** (biggest): `bake_region` calls
+     in `build_tile_impl` on a group task. Thread-locals it sets (`t_bricks`,
+     `t_note_log`, `t_rgn`, `t_view`, `t_rect_memo`, `t_cols`, `t_bcol_*`,
+     `t_behind*`) must be set per worker; the shared BondView memo must be
+     per thread or locked. Then light: `sky_light_pass` over relit regions
+     split by segment. Keep the join order: bytes must not change (bench
+     `--check`: region-joined == fresh, 0 differ).
+   - **Behind cells incremental**: `exposed_brick_cells` runs over the whole
+     tile + margin every bake; keep it per tile and redo only columns near
+     what changed. ~3 ms at most.
+   - NOT edge serials: another chat (worktree vibrant-rhodes-8d51a0, branch
+     claude/elated-thompson-358f24, `--edge-serials`) is on the edge reads.
+   - Known: a tile's first bake after cells were FILLED in its 3 x 3 tiles
+     (a placed block, a landed piece) rebakes all 13 regions once (global
+     hash `fills`, see `region_global_*` stats).
+2. **Then the prune**: `--no-instant-holes` becomes the only way: delete
+   `MineWorld.instant_holes`, `hide_at` / `_break_from_box` (the shot path
+   via the overlay), `hide_cleared` and its MineBuilder callers, `_hole_wait`;
+   in TerrainBricks `hide_at`, `_hide_far`, `hide_cells`, `hole_wait`,
+   `hole_box`, `drop_hole`, `_release_holes`, `_push_holes`, `holes`, the
+   Cavities MultiMesh and `cavity_shader`, `hidden_total` / `far_hidden`;
+   the `overlay_holes` / `overlay_hole_lo/hi[32]` uniforms and loops in
+   terrain.gdshader and printed_core.gdshaderinc and the TERRAIN_CAVITY
+   block; `hid` passed to overlay_pick (empty); the gates' reads of them
+   (breaklag spaced `hid`, multibreak `hid_boxes`); terrain_bricks_probe's
+   shader-hole check. Say in the commit why (note 5). Then frame by frame
+   (handover pictures, `--multibreak-shots`) for flashes, the gates below,
+   "5d DONE" here, merge.
+- Gates for 5d: `--gate=breaklag --burst --burst-every=1` (frames line: all
+  the next frame), `--gate=bricks` (near + far shot by the next frame),
+  `--gate=handover`, `--gate=multibreak`, `--gate=collapse`, `--gate=seams`,
+  bench `--check --quick --mesh-region=16 --warm`, mine_world /
+  terrain_bricks / terrain_audit probes.
 
 ### Step 6 -- one edit batch a frame; the glue in C++
 
@@ -1066,6 +1107,76 @@ still going on (the far bake, then the prune) in
   and prints each late shot's bake chain; `_edit_drawn_after(gens0)` checks
   a shot's tiles drawn by the next frame (bricks gate). Sections are not in
   either: add `_deep.drawn_gen` if step 7 wants its holes timed.
+
+**Step 7 state 2026-12-01 (branch claude/edit-cells-7-2dc112, merged; NOT
+done: the sections' light-only rewrites and height bands are left).** Every
+switch below is ON in the mine world, with its A/B flag.
+- **Measured first** -- bench `--deep` (`terrain_edit_bench_probe`): the
+  three loads from inside a deep-tier cave (ray_cell + find_brick_cell),
+  build_section's `stage_ms`, section colliders through TerrainTile, and
+  `--check`: stale sections and tiles, kept section colliders == fresh, live
+  == fresh, kept light == independent fill, and (`--sec-region=16`) every
+  section bake from kept regions == `build_section_uncached`.
+- **What it found and fixed:**
+  - Stale section light: an edit 2 studs past a tile edge, light read 3
+    studs past it, the deep tier named sections 1 stud out. `terrain_deep`
+    names `EDIT_MARGIN` (2) studs out for the cells' box and `LIGHT_READ` 3
+    studs / 6 plates for the light box (`refresh_light_box`).
+  - Every cave shot rebaked the surface tile over it (1.33 tiles an edit,
+    ~9 ms each, nothing changed). An edit wholly under a tile's floor no
+    longer names it (`below_tiles`, the far tier still told; floors noted by
+    section samples). `set_below_floor_unnamed`, `-- --deep-names-tiles`.
+  - Lava anywhere: sky_light_pass ran its bounds pass whenever any lava
+    existed (5d had moved the grid behind lava-in-reach); now only with lava
+    in the grid's box. Same bytes (bench `--deep --lava`).
+  - Deep light warming: 5d's `warm_light_section` (merged the same day; I
+    dropped my copy): the cave's first shots make 0 chunks in their bakes
+    (64 before).
+- **Step 1 / step 2 for sections were already there**: `add_section_boxes`
+  per collider region with bodies adopted (bench: 0 of 108 regions differ),
+  `g_live_sec` read by `sample_section` (0 of 4.5 M cells differ).
+- **5a for sections** (`build_section_impl`, `set_section_region(16)`,
+  `-- --sec-region=0`): the tiles' 13 pattern-library regions, each the
+  section's whole height, with the tiles' hashes, edge reads and light log;
+  kept for the eye's 3 x 3 tiles x its section +-1 (27, `sec_keep`): the
+  light ring x behind band (~75) pushed a neighbour out and its first edit
+  baked whole. 598 bakes == uncached; kept **30 MB** for 27 sections (the
+  user's ~50 MB question was not reached).
+- **5b for sections** (`terrain_deep.in_place`, `-- --deep-swap-nodes`): the
+  bake prepared on the section drawn, applied at the swap; same batch, holds,
+  drawn_gen. Bakes start once at the end of the edit's frame, cells-named
+  sections first, 4 edit slots (`start_at_edit`, `-- --deep-start-late`).
+- **Checks, all switches on:** `--gate=deep` (standing, cave across a floor),
+  `--gate=cave` (standing, picks 0 differ), `--gate=handover` PASS with a new
+  case: a block falling in a deep cave -- 0 gaps, 0 drawn twice, both
+  sections drawn the frame the piece goes out; its pictures
+  (`handover/deep_f*.png`) looked at frame by frame and measured: one block
+  every frame. `--gate=collapse` PASS, `--gate=multibreak` every case ok
+  (holes 48-83 ms, no 2 s case, 0 frames over 25 ms). Bench `--check --quick
+  --mesh-region=16 --sec-region=16 --warm` and `--deep --check` PASS.
+  mine_world, terrain_audit, terrain_bricks, terrain_collapse probes PASS
+  with `--mesh-region=16 --sec-region=16` (tile-section seams 0 of 65).
+
+| bench `--deep`, worker ms (editor closed, A from 53 C, B from 57 C, B ran hotter: peak 98 C) | A: all off | B: all on |
+|---|---|---|
+| single brick: build_section | 15.6 | 12.2 (baked 5.1 / relit 8.6 of 13 regions) |
+| single brick: worker an edit (sections + tiles) | 35.0 (1.33 tiles named) | 18.8 (0.05 tiles) |
+| blast in a cave wall (972 cells, 1 section) | 9.5 | 10.5 (first edit: all regions baked) |
+| 300/s in a cave: build_section | 16.7 | 14.1 |
+| 300/s: worker a frame | 118 ms = 7.1 cores | 83 ms = 5.0 cores |
+| 300/s: main a frame (clear + section colliders) | 1.94 | 2.23 |
+
+Cave shots (`--gate=handover`, 11 wall shots): hole drawn **1.9-2.0 frames**
+after the shot on average, worst 4 (all off 2.45); a shot naming one section
+is drawn the next frame; the 3-4 frame ones loosed a small piece a frame
+later and the section rightly waits for that piece's handover.
+
+**Left for step 7** (B's build_section breakdown: behind cells 1.8-2.4 ms
+section-wide, light 2.8-3.5, boxes 1.1-1.3 section-wide, arrays 1.2, regions
+5): the sections' light-only rewrites (5c: sections named by `light_lo` alone
+-> relight + `TerrainTile.apply_light`, a "light" swap); 16-course height
+bands (needs a y range in `RegionRect` / `mask_faces`); behind cells and
+boxes per region.
 
 ### Step 8 -- the final numbers
 

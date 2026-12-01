@@ -36,6 +36,13 @@ var _names: PackedStringArray
 
 func _initialize() -> void:
 	preload("res://scripts/terrain/worldgen_presets.gd").apply_fitted_flag()
+	# `--mesh-region=16` / `--sec-region=16`: tiles and deep sections baked by
+	# region, as the mine world has them (Docs/HandoffEditCells.md 5a, 7).
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--mesh-region="):
+			BrickTerrain.set_mesh_region(int(a.get_slice("=", 1)))
+		elif a.begins_with("--sec-region="):
+			BrickTerrain.set_section_region(int(a.get_slice("=", 1)))
 	# `--collider-region=N`: boxes merged per 8 or 16-stud region
 	# (Docs/HandoffEditCells.md step 1), as the mine world has them.
 	for a in OS.get_cmdline_user_args():

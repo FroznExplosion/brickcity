@@ -239,6 +239,9 @@ func _ready() -> void:
 	_sync_far = "--sync-far" in OS.get_cmdline_user_args()
 	_coalesce = not "--no-coalesce" in OS.get_cmdline_user_args()
 	warm_light_on = not "--no-warm-light" in OS.get_cmdline_user_args()
+	# A cave edit names no surface tile it is wholly under
+	# (Docs/HandoffEditCells.md 7); `-- --deep-names-tiles`: as before.
+	BrickTerrain.set_below_floor_unnamed(not "--deep-names-tiles" in OS.get_cmdline_user_args())
 	if "--edit-batch" in OS.get_cmdline_user_args():
 		edit_batch = true
 	if "--no-edit-batch" in OS.get_cmdline_user_args():
@@ -306,6 +309,13 @@ func _ready() -> void:
 		if arg.begins_with("--mesh-region="):
 			mesh_r = int(arg.get_slice("=", 1))
 	BrickTerrain.set_mesh_region(mesh_r)
+	# The deep sections the same way (Docs/HandoffEditCells.md 7): regions
+	# kept round the eye. `-- --sec-region=0`: the whole section (A/B).
+	var sec_r := 16
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--sec-region="):
+			sec_r = int(arg.get_slice("=", 1))
+	BrickTerrain.set_section_region(sec_r)
 
 	_rig = LightRig.new()
 	_rig.build_day(self, Vector3(-40, -30, 0), LightRig.SUN_ENERGY, DRY_AMBIENT)
@@ -520,6 +530,7 @@ func _exit_tree() -> void:
 	BrickTerrain.set_behind_faces(false)
 	BrickTerrain.set_collider_region(0)
 	BrickTerrain.set_mesh_region(0)
+	BrickTerrain.set_section_region(0)
 
 
 # ---------------------------------------------------------------------------
@@ -667,6 +678,12 @@ func generate(s: Dictionary) -> void:
 	# (a section is ~11 m, a tile 11.2 m), so 4 tiles -> 2, 8 -> 4.
 	_deep.up = clampi(ceili(_deep.radius / 2.0), 1, 4)
 	_deep.down = _deep.up
+	# An edit's section bake into the section drawn (Docs/HandoffEditCells.md
+	# 7, as 5b for tiles). `-- --deep-swap-nodes`: a new node swapped (A/B).
+	_deep.in_place = not ("--deep-swap-nodes" in OS.get_cmdline_user_args())
+	# ...and its bake started at the edit (`-- --deep-start-late`: at the
+	# next frame's follow, as before).
+	_deep.start_at_edit = not ("--deep-start-late" in OS.get_cmdline_user_args())
 	add_child(_deep)
 	_deep.setup(_mat)
 
@@ -1466,12 +1483,15 @@ func terrain_edited(res: Dictionary) -> void:
 		_deep.refresh_box(res.box_lo, res.box_hi)
 	# ...and the deep sections whose cells' light it changed.
 	if _deep != null and res.has("light_lo"):
-		_deep.refresh_box(res.light_lo, res.light_hi)
+		_deep.refresh_light_box(res.light_lo, res.light_hi)
 	tick.call("deep")
 	if collapse != null and not bool(res.get("anchored", false)):
 		collapse.queue(res)
 	tick.call("collapse")
 	var tiles: PackedInt32Array = res["tiles"]
+	var below := _tiles_rect(res.get("below_tiles", PackedInt32Array()))
+	if below.has_area() and _far != null:
+		_far.field_changed_soon(below)
 	if edit_log_on:
 		var st := get_stack()
 		var who := ""
@@ -1502,6 +1522,18 @@ func terrain_edited(res: Dictionary) -> void:
 				if _deep._secs.has(k) and _deep._secs[k] != null:
 					deep[k] = int(_deep._gen.get(k, 0))
 		e["deep"] = deep
+
+
+## The rectangle of a list of tiles (x, z pairs); none: no area.
+func _tiles_rect(tl: PackedInt32Array) -> Rect2i:
+	if tl.is_empty():
+		return Rect2i()
+	var lo := Vector2i(1 << 30, 1 << 30)
+	var hi := -lo
+	for i in range(0, tl.size() - 1, 2):
+		lo = Vector2i(mini(lo.x, tl[i]), mini(lo.y, tl[i + 1]))
+		hi = Vector2i(maxi(hi.x, tl[i]), maxi(hi.y, tl[i + 1]))
+	return Rect2i(lo, hi - lo + Vector2i.ONE)
 
 
 ## ONE EDIT BATCH A FRAME (Docs/HandoffEditCells.md step 6). With
@@ -1536,10 +1568,16 @@ func _edit_now(res: Dictionary) -> void:
 	if _deep != null and res.has("box_lo"):
 		_deep.refresh_box(res.box_lo, res.box_hi)
 	if _deep != null and res.has("light_lo"):
-		_deep.refresh_box(res.light_lo, res.light_hi)
+		_deep.refresh_light_box(res.light_lo, res.light_hi)
 	if edit_log_on:
 		parts["deep"] = (Time.get_ticks_usec() - t0) / 1000.0 - float(parts.water)
 	var tiles: PackedInt32Array = res["tiles"]
+	# Tiles an edit under their floor did not name (a cave in the deep tier,
+	# Docs/HandoffEditCells.md 7): nothing of theirs to rebake, but the far
+	# tier hears of the columns as before.
+	var below := _tiles_rect(res.get("below_tiles", PackedInt32Array()))
+	if below.has_area():
+		_batch_far = below if not _batch_far.has_area() else _batch_far.merge(below)
 	if not tiles.is_empty():
 		var lo := Vector2i(1 << 30, 1 << 30)
 		var hi := -lo
@@ -1744,9 +1782,10 @@ func _flush_lava_light(delta: float) -> void:
 			_streamer.refresh(Rect2i(t, Vector2i.ONE))
 			lava_relit_tiles += 1
 		if _deep != null:
-			# Inset a stud: refresh_box reaches one cell out for faces.
-			_deep.refresh_box(Vector3i(t.x * tile + 1, r.x, t.y * tile + 1),
-					Vector3i(t.x * tile + tile - 2, r.y, t.y * tile + tile - 2))
+			# Inset: refresh_box reaches EDIT_MARGIN studs out (a sample's margin).
+			var m := TerrainDeep.EDIT_MARGIN
+			_deep.refresh_box(Vector3i(t.x * tile + m, r.x, t.y * tile + m),
+					Vector3i(t.x * tile + tile - 1 - m, r.y, t.y * tile + tile - 1 - m))
 	_lava_relight.clear()
 
 
@@ -6701,8 +6740,212 @@ func _run_handover_gate() -> void:
 		fails += 0 if ok else 1
 		await _collapse_quiet(300)
 		await _frames(30)
+	fails += await _handover_deep(dev)
 	print("[handover] %s (%d failures)" % ["PASS" if fails == 0 else "FAIL", fails])
 	get_tree().quit()
+
+
+## 3. A BLOCK FALLING IN A DEEP CAVE (Docs/HandoffEditCells.md 7): the deep
+## tier's sections hold for the piece as tiles do (hold_box / ready_box) and,
+## with terrain_deep.in_place, take their refresh on the node drawn. Frame by
+## frame by drawn generation: no frame with a section swapped and nothing
+## out (a gap: the block gone), none with the piece out and a section not yet
+## swapped (the block drawn twice). Returns the failures.
+func _handover_deep(dev: String) -> int:
+	var stud := BrickWorld.get_stud_metres()
+	var plate := BrickWorld.get_plate_metres()
+	var tile := BrickTerrain.get_tile_studs()
+	var sec := BrickTerrain.get_deep_section_plates()
+	var e := _eye()
+	var c0 := Vector2i(floori(e.x / stud), floori(e.z / stud))
+	# A cave in the deep tier: a column whose air (24 plates or more) is under
+	# its tile's floor, with room round a 2 x 2 block three courses over its
+	# floor (nothing touching it, so it falls).
+	var found := {}
+	for r in range(0, 320, 3):
+		for k in 8:
+			var a := TAU * k / 8.0 + r * 0.37
+			var x := c0.x + int(r * cos(a))
+			var z := c0.y + int(r * sin(a))
+			var t := Vector2i(floori(float(x) / tile), floori(float(z) / tile))
+			var top := BrickTerrain.deep_top(t.x, t.y)
+			var yp := top - 4
+			var lo := top - 2 * sec
+			while yp > lo and BrickTerrain.solid_at(x, yp, z) != 0:
+				yp -= 1
+			var hi := yp
+			while yp > lo and BrickTerrain.solid_at(x, yp, z) == 0:
+				yp -= 1
+			if yp <= lo or hi - yp < 24:
+				continue
+			var b := (floori(float(yp + 1) / 3.0) + 3) * 3
+			var room := true
+			for dz in range(-1, 3):
+				for dx in range(-1, 3):
+					for py in range(b - 1, b + 7):
+						if BrickTerrain.solid_at(x + dx, py, z + dz) != 0:
+							room = false
+			if not room or b + 12 > hi:
+				continue
+			found = {"x": x, "z": z, "floor": yp, "b": b}
+			break
+		if not found.is_empty():
+			break
+	if found.is_empty():
+		print("[handover] no deep cave with room near the eye: deep case SKIPPED")
+		return 0
+	var x: int = found.x
+	var z: int = found.z
+	var b: int = found.b
+	var aim := Vector3((x + 1) * stud, (b + 3) * plate, (z + 1) * stud)
+	# The eye over it in the cave (the deep tier loads underground only).
+	await _aim_eye(Vector3((x + 1) * stud, (b + 12) * plate, (z - 0.5) * stud), aim)
+	for f in 600:
+		await get_tree().process_frame
+		if f > 90 and _deep.active and _deep._tasks.is_empty() and _deep._collide_pending.is_empty() \
+				and _deep._swaps.is_empty():
+			break
+	var lo := Vector3i(x, b, z)
+	var hi := lo + Vector3i(1, 5, 1)
+	var keys := {}
+	var gens := {}
+	for k in _deep._box_keys(lo, hi):
+		if _deep._secs.get(k) != null:
+			keys[k] = true
+			gens[k] = int(_deep.drawn_gen.get(k, -1))
+	if keys.is_empty():
+		print("[handover] FAIL  falling block in a deep cave: no section drawn over it at %s (%s)" % [lo, _deep.report()])
+		return 1
+	var p0: int = collapse.pieces.pieces.size()
+	terrain_edited(BrickTerrain.fill_box(lo, hi, 2, true))
+	var placed := 0
+	for i in 2:
+		for j in 2:
+			for py in range(b, b + 6):
+				placed += 1 if BrickTerrain.solid_at(x + i, py, z + j) != 0 else 0
+	# The block drawn first (its own refresh swapped), then let fall: the
+	# collapse survey runs from the edit; count from the placing's swap on.
+	var gap := 0
+	var twice := 0
+	var seen_out := false
+	var trace: Array[String] = []
+	var prev := ""
+	var shots := 0
+	var base := gens.duplicate()
+	var placed_drawn := false
+	for f in 400:
+		await RenderingServer.frame_post_draw
+		var out: bool = collapse.pieces.pieces.size() > p0
+		if not placed_drawn:
+			# The placing's own refresh: every section drawn at a newer
+			# generation, or the piece already out (placed and loosed in one
+			# batch).
+			var all_new := true
+			for k in keys:
+				if int(_deep.drawn_gen.get(k, -1)) == int(gens[k]):
+					all_new = false
+			if all_new or out:
+				placed_drawn = true
+				for k in keys:
+					base[k] = int(_deep.drawn_gen.get(k, -1)) if not out else int(gens[k])
+			else:
+				continue
+		var n := 0
+		for k in keys:
+			if int(_deep.drawn_gen.get(k, -1)) != int(base[k]):
+				n += 1
+		if not out and n > 0 and not seen_out:
+			gap += 1
+		seen_out = seen_out or out
+		if out and n < keys.size():
+			twice += 1
+		var st := "%d/%d%s" % [n, keys.size(), "+out" if out else ""]
+		if st != prev:
+			trace.append("f%d %s" % [f, st])
+			prev = st
+		if shots < 16:
+			_shot(dev + "deep_f%03d_%s.png" % [f, st.replace("/", "of").replace("+", "_")])
+			shots += 1
+		if out and n == keys.size() and shots >= 16:
+			break
+	var left := 0
+	for i in 2:
+		for j in 2:
+			for py in range(b, b + 6):
+				left += 1 if BrickTerrain.solid_at(x + i, py, z + j) != 0 else 0
+	var ok := placed > 0 and seen_out and gap == 0 and twice == 0 and left == 0
+	print("[handover] %s  falling block in a deep cave at %s (%d sections, in place %s): %d gap frame(s), %d drawn twice, %d of %d cells left; %s; %s" % [
+			"ok  " if ok else "FAIL", lo, keys.size(), "on" if _deep.in_place else "off", gap, twice, left, placed,
+			", ".join(trace), _deep.report()])
+	await _collapse_quiet(300)
+	await _cave_shot_frames()
+	return 0 if ok else 1
+
+
+## CAVE SHOTS (a report, Docs/HandoffEditCells.md 7): from the eye in the
+## cave, a brick of the wall a shot every 8 frames round the eye, cleared as
+## a shot clears it; frames from the shot until every section it named is
+## drawn at the edit's generation (checked before each frame is drawn: 0 =
+## the shot's own frame), and the sections' bake times.
+func _cave_shot_frames() -> void:
+	var frames: Array[int] = []
+	var named: Array[int] = []
+	var bake0 := _deep.bake_ms_sum
+	var bakes0 := _deep.bakes_landed
+	for i in 16:
+		var a := TAU * float(i) / 16.0
+		var dir := Vector3(cos(a), -0.25, sin(a)).normalized()
+		var hit: Dictionary = BrickTerrain.ray_cell(_eye(), dir, 10.0)
+		if not hit.has("cell"):
+			continue
+		var found: Dictionary = BrickTerrain.find_brick_cell(hit.cell)
+		var runs: PackedInt32Array = found.get("runs", PackedInt32Array())
+		if runs.is_empty():
+			continue
+		var res: Dictionary = BrickTerrain.clear_runs(runs)
+		if int(res.get("removed", 0)) == 0:
+			continue
+		var shot_f := Engine.get_process_frames()
+		terrain_edited(res)
+		var want := {}
+		for k in _deep._box_keys(res.box_lo, res.box_hi):
+			if _deep._secs.get(k) != null:
+				want[k] = int(_deep._gen.get(k, 0))
+		var f := 0
+		while f < 120:
+			await RenderingServer.frame_pre_draw
+			var all := true
+			for k in want:
+				if int(_deep.drawn_gen.get(k, -1)) < int(want[k]):
+					all = false
+			if all:
+				break
+			await get_tree().process_frame
+			f += 1
+		frames.append(f)
+		named.append(want.size())
+		if f >= 3:
+			var tr: Array[String] = []
+			for k in want:
+				var t: Array = _deep.trace.get(k, [-1, -1, -1])
+				tr.append("%s start %+d land %+d drawn %+d stale-at %+d" % [k, int(t[0]) - shot_f, int(t[1]) - shot_f, int(t[2]) - shot_f,
+						int(_deep.stale_trace.get(k, -100000)) - shot_f])
+			print("[handover]    cave shot %d, %d frames: %s" % [frames.size(), f, "; ".join(tr)])
+		await _frames(8)
+	var n := maxi(frames.size(), 1)
+	var sum := 0
+	var worst := 0
+	for f in frames:
+		sum += f
+		worst = maxi(worst, f)
+	var landed := maxi(_deep.bakes_landed - bakes0, 1)
+	print("[handover] cave shots (in place %s, started at the edit %s, section regions %d): %d shots, hole drawn %.2f frames after the shot on average, worst %d; per shot %s, sections named %s; section bakes %.1f ms mean (%d landed), worst %.1f; deep tier %s" % [
+			"on" if _deep.in_place else "off", "on" if _deep.start_at_edit else "off", BrickTerrain.get_section_region(),
+			frames.size(), float(sum) / n, worst,
+			frames, named, (_deep.bake_ms_sum - bake0) / landed, _deep.bakes_landed - bakes0, _deep.bake_ms_worst,
+			_deep.report()])
+	for sb in _deep.slow_bakes:
+		print("[handover]    slow section bake: " + sb)
 
 ## The eye at `from` (terrain frame) looking at `at`: placed, then moved by
 ## however far the eye landed from `from` (the walker's eye is not a fixed
