@@ -51,6 +51,13 @@ extends SceneTree
 ## anything bakes it, and its attribute streams, studs, overlay bricks and
 ## light keys compared with a fresh build_tile's -- the streams written as the
 ## engine writes them (checked against mesh_create_surface_data_from_arrays).
+##
+## `--deep` (Docs/HandoffEditCells.md step 7): instead of the loads above,
+## the same three inside a cave of the deep tier (section stages, section
+## colliders, the same --check checks; see _deep_run). `--sec-region=16`:
+## sections baked by region (step 7), each bake from kept regions compared
+## with build_section_uncached under --check. `--deep-names-tiles`: a cave
+## edit names the surface tiles over it (the old way).
 
 const Presets := preload("res://scripts/terrain/worldgen_presets.gd")
 

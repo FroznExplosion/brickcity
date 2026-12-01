@@ -12957,10 +12957,23 @@ static bool section_regions(std::vector<RegionRect> &out) {
     return true;
 }
 
-/// Kept regions for section (tx, sy, tz)? Round the eye: the light ring's
-/// tiles and the sections whose behind faces are wanted (the eye's plates).
+/// Kept regions for section (tx, sy, tz)? Round the eye: its tile and the
+/// eight round it (the light centre), its section and one over and under
+/// (the behind centre's plate) -- SCACHE_MAX of them, so a section edited
+/// near the eye is never one the streaming round it pushed out (the light
+/// ring by the behind band was ~75: a first shot's neighbour section baked
+/// whole, 86 ms). No centre set (probes): every section with behind faces.
 static bool sec_keep(int tx, int sy, int tz) {
-    return light_ring(tx, tz) && BrickTerrain::behind_wanted(tx, sy, tz);
+    if (!BrickTerrain::behind_wanted(tx, sy, tz)) {
+        return false;
+    }
+    const int cx = g_light_cx.load(std::memory_order_relaxed);
+    if (cx == INT_MIN) {
+        return true;
+    }
+    const int csy = floor_div(g_behind_cy.load(std::memory_order_relaxed), DEEP_SECTION_PLATES);
+    return std::abs(tx - cx) <= 1 && std::abs(tz - g_light_cz.load(std::memory_order_relaxed)) <= 1
+            && std::abs(sy - csy) <= 1;
 }
 
 static Dictionary build_section_impl(int tx, int sy, int tz, bool use_cache) {

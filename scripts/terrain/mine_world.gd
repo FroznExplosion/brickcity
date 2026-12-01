@@ -681,6 +681,9 @@ func generate(s: Dictionary) -> void:
 	# An edit's section bake into the section drawn (Docs/HandoffEditCells.md
 	# 7, as 5b for tiles). `-- --deep-swap-nodes`: a new node swapped (A/B).
 	_deep.in_place = not ("--deep-swap-nodes" in OS.get_cmdline_user_args())
+	# ...and its bake started at the edit (`-- --deep-start-late`: at the
+	# next frame's follow, as before).
+	_deep.start_at_edit = not ("--deep-start-late" in OS.get_cmdline_user_args())
 	add_child(_deep)
 	_deep.setup(_mat)
 
@@ -6875,7 +6878,74 @@ func _handover_deep(dev: String) -> int:
 			"ok  " if ok else "FAIL", lo, keys.size(), "on" if _deep.in_place else "off", gap, twice, left, placed,
 			", ".join(trace), _deep.report()])
 	await _collapse_quiet(300)
+	await _cave_shot_frames()
 	return 0 if ok else 1
+
+
+## CAVE SHOTS (a report, Docs/HandoffEditCells.md 7): from the eye in the
+## cave, a brick of the wall a shot every 8 frames round the eye, cleared as
+## a shot clears it; frames from the shot until every section it named is
+## drawn at the edit's generation (checked before each frame is drawn: 0 =
+## the shot's own frame), and the sections' bake times.
+func _cave_shot_frames() -> void:
+	var frames: Array[int] = []
+	var named: Array[int] = []
+	var bake0 := _deep.bake_ms_sum
+	var bakes0 := _deep.bakes_landed
+	for i in 16:
+		var a := TAU * float(i) / 16.0
+		var dir := Vector3(cos(a), -0.25, sin(a)).normalized()
+		var hit: Dictionary = BrickTerrain.ray_cell(_eye(), dir, 10.0)
+		if not hit.has("cell"):
+			continue
+		var found: Dictionary = BrickTerrain.find_brick_cell(hit.cell)
+		var runs: PackedInt32Array = found.get("runs", PackedInt32Array())
+		if runs.is_empty():
+			continue
+		var res: Dictionary = BrickTerrain.clear_runs(runs)
+		if int(res.get("removed", 0)) == 0:
+			continue
+		var shot_f := Engine.get_process_frames()
+		terrain_edited(res)
+		var want := {}
+		for k in _deep._box_keys(res.box_lo, res.box_hi):
+			if _deep._secs.get(k) != null:
+				want[k] = int(_deep._gen.get(k, 0))
+		var f := 0
+		while f < 120:
+			await RenderingServer.frame_pre_draw
+			var all := true
+			for k in want:
+				if int(_deep.drawn_gen.get(k, -1)) < int(want[k]):
+					all = false
+			if all:
+				break
+			await get_tree().process_frame
+			f += 1
+		frames.append(f)
+		named.append(want.size())
+		if f >= 3:
+			var tr: Array[String] = []
+			for k in want:
+				var t: Array = _deep.trace.get(k, [-1, -1, -1])
+				tr.append("%s start %+d land %+d drawn %+d stale-at %+d" % [k, int(t[0]) - shot_f, int(t[1]) - shot_f, int(t[2]) - shot_f,
+						int(_deep.stale_trace.get(k, -100000)) - shot_f])
+			print("[handover]    cave shot %d, %d frames: %s" % [frames.size(), f, "; ".join(tr)])
+		await _frames(8)
+	var n := maxi(frames.size(), 1)
+	var sum := 0
+	var worst := 0
+	for f in frames:
+		sum += f
+		worst = maxi(worst, f)
+	var landed := maxi(_deep.bakes_landed - bakes0, 1)
+	print("[handover] cave shots (in place %s, started at the edit %s, section regions %d): %d shots, hole drawn %.2f frames after the shot on average, worst %d; per shot %s, sections named %s; section bakes %.1f ms mean (%d landed), worst %.1f; deep tier %s" % [
+			"on" if _deep.in_place else "off", "on" if _deep.start_at_edit else "off", BrickTerrain.get_section_region(),
+			frames.size(), float(sum) / n, worst,
+			frames, named, (_deep.bake_ms_sum - bake0) / landed, _deep.bakes_landed - bakes0, _deep.bake_ms_worst,
+			_deep.report()])
+	for sb in _deep.slow_bakes:
+		print("[handover]    slow section bake: " + sb)
 
 ## The eye at `from` (terrain frame) looking at `at`: placed, then moved by
 ## however far the eye landed from `from` (the walker's eye is not a fixed
