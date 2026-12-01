@@ -8639,6 +8639,7 @@ func _gate_edits() -> void:
 			slow += 1
 	print("[mine-gate] rapid fire (%s): 30 shots, worst frame %.1f ms, mean %.1f ms, %d of 180 frames over 20 ms, %s" % [
 			"coalesced" if _coalesce else "each at once", worst2, sum2 / n2, slow, _streamer.report()])
+	print("[mine-gate] swap parts, worst ms: %s" % TerrainTile.apply_worst)
 	TerrainTile.profile_instances = false
 	print("[mine-gate] %s flicker: %d of 300 edit frames drew a near tile flat or bare (want 0)" % [
 			"ok  " if bare == 0 else "FAIL", bare])
