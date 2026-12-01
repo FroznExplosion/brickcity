@@ -25,6 +25,11 @@ extends SceneTree
 ##     surface is higher than a stud over every one of its cells.
 ##   * as generated only: a pit dug one course deep in flat ground gets no
 ##     pieces round its floor (digging and building never grow pieces).
+##   * breaking (14.4): a shot down into a gentle slope finds it
+##     (TerrainTile.detail_hit, from the tile's own arrays), breaks it and only
+##     it (the next bake has one fewer, the rest as they were), and the
+##     broken list brought back empty brings it back. Collision: the tile's
+##     ramps body holds one wedge a walkable piece (2 deep), none for the rest.
 ##   * caves: the deep sections get slopes (upright on cave floors, upside
 ##     down under roofs) and spikes; with the sky light on a cave's pieces
 ##     carry its darkness (lit from the faces they stand against).
@@ -39,6 +44,11 @@ var sea_top := 0
 
 
 func _initialize() -> void:
+	# Deferred: a tile goes into the tree (root is in it only from the first frame).
+	_run.call_deferred()
+
+
+func _run() -> void:
 	preload("res://scripts/terrain/worldgen_presets.gd").apply_fitted_flag()
 	BrickTerrain.configure(424242)
 	BrickTerrain.set_generator(1)
@@ -144,8 +154,10 @@ func _initialize() -> void:
 	_expect(lowest > PieceMeshes.STUD_H, "a slope hides the studs under it (%.3f m over them at the least, a stud %.3f)" % [
 			lowest, PieceMeshes.STUD_H])
 
+	_check_break(tiles)
 	_check_pit(tiles[3])
 	_check_caves(tiles)
+	_check_lake()
 
 	BrickTerrain.clear_terrain_edits()
 	BrickFluid.reset(0.0, false)
@@ -285,6 +297,7 @@ func _check_caves(tiles: Array[Vector2i]) -> void:
 	var up := 0
 	var down := 0
 	var spikes := 0
+	var tall := 0
 	var dark := 0
 	var all := 0
 	for t in tiles:
@@ -299,14 +312,18 @@ func _check_caves(tiles: Array[Vector2i]) -> void:
 					all += 1
 					if key == "spikes":
 						spikes += 1
+					elif key.begins_with("slopes_tall"):
+						tall += 1
 					elif buf[i + 5] < 0.0:
 						down += 1
 					else:
 						up += 1
 					if ss == 20 and buf[i + 16] < 0.5:
 						dark += 1
-	print("    caves: %d slopes on floors, %d under roofs, %d spikes; %d of %d in the dark" % [up, down, spikes, dark, all])
+	print("    caves: %d slopes on floors, %d under roofs (%d of them tall), %d spikes; %d of %d in the dark" % [
+			up, down, tall, spikes, dark, all])
 	_expect(up > 0 and down > 0 and spikes > 0, "caves get floor slopes, roof slopes and spikes")
+	_expect(tall > 0, "caves' two- and three-course steps get tall slopes (%d)" % tall)
 	_expect(dark > 0, "cave pieces carry the cave's darkness")
 
 
@@ -332,6 +349,98 @@ func _steep_tiles(want: int) -> Array[Vector2i]:
 	for k in want:
 		out.append(scored[k][1])
 	print("    steep tiles: %s" % [scored.slice(0, want)])
+	return out
+
+
+## A generated lake's shore: lakes on (as the mine world's presets), the
+## first lake of a coarse search, its tile and the ring round it: shore tiles
+## occur, each on land at the lake's level beside lake water.
+func _check_lake() -> void:
+	BrickTerrain.set_gen_params({"lakes": true})
+	BrickFluid.reset(-50.0, true)
+	var found := Vector2i(1 << 30, 0)
+	for tz in range(-40, 41, 2):
+		for tx in range(-40, 41, 2):
+			if BrickFluid.lake_top(tx * TILE + 16, tz * TILE + 16) != -2147483648:
+				found = Vector2i(tx, tz)
+				break
+		if found.x != 1 << 30:
+			break
+	if found.x == 1 << 30:
+		_expect(false, "found a generated lake")
+		return
+	var shores := 0
+	var bad := 0
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var t := found + Vector2i(dx, dz)
+			var d: Dictionary = BrickTerrain.build_tile(t.x, t.y)
+			var ss := int(d.get("stud_stride", 16))
+			var buf: PackedFloat32Array = d.get("shore_tiles", PackedFloat32Array())
+			for i in range(0, buf.size(), ss):
+				var c := Vector2i(t.x * TILE + floori((buf[i + 3] + 0.5 * stud) / stud),
+						t.y * TILE + floori((buf[i + 11] + 0.5 * stud) / stud))
+				var tc := floori(BrickTerrain.surface_plate(c.x, c.y) / 3.0)
+				var wet := false
+				for nd in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					var l := BrickFluid.lake_top(c.x + nd.x, c.y + nd.y)
+					wet = wet or (l == tc and floori(BrickTerrain.surface_plate(c.x + nd.x, c.y + nd.y) / 3.0) < tc)
+				shores += 1
+				if not wet:
+					bad += 1
+	_expect(shores > 0 and bad == 0, "a lake's shore gets wet tiles at its level (%d, %d not beside the lake)" % [shores, bad])
+	BrickTerrain.reset_gen_params()
+
+
+func _check_break(tiles: Array[Vector2i]) -> void:
+	BrickTerrain.set_detail_removed(PackedInt64Array())
+	var t := Vector2i.ZERO
+	var data := {}
+	for c in tiles:
+		data = BrickTerrain.build_tile(c.x, c.y)
+		if (data.get("slopes_long", PackedFloat32Array()) as PackedFloat32Array).size() > 0:
+			t = c
+			break
+	var tile := TerrainTile.new()
+	root.add_child(tile)
+	tile.build(t.x, t.y, StandardMaterial3D.new(), data)
+	var ss := int(data.get("stud_stride", 16))
+	var b: PackedFloat32Array = data["slopes_long"]
+	var o := Vector3(b[3], b[7], b[11])
+	var z := Vector3(b[2], b[6], b[10]).normalized()
+	var inside := o + z * stud * 0.5 + Vector3(0, 0.12, 0)
+	var h := tile.detail_hit(inside + Vector3(0, 2.0, 0), inside - Vector3(0, 0.05, 0))
+	_expect(not h.is_empty() and h.kind == "SlopesLong" and int(h.index) == 0,
+			"a shot down into a gentle slope finds it (%s)" % [h])
+	# Collision: a wedge a walkable piece.
+	tile.add_collision()
+	var ramps := 0
+	for kind in TerrainTile.RAMP_KINDS:
+		ramps += (data.get(TerrainTile.DETAIL_KINDS[kind][0], PackedFloat32Array()) as PackedFloat32Array).size() / ss
+	var shapes := PhysicsServer3D.body_get_shape_count(tile._ramp_body) if tile._ramp_body.is_valid() else 0
+	_expect(ramps > 0 and shapes == ramps, "the walkable pieces have wedges on the collider (%d of %d)" % [shapes, ramps])
+	var before := _per_kind(BrickTerrain.build_tile(t.x, t.y))
+	var broke := not h.is_empty() and tile.break_detail(h.kind, int(h.index))
+	var after := _per_kind(BrickTerrain.build_tile(t.x, t.y))
+	var shapes2 := PhysicsServer3D.body_get_shape_count(tile._ramp_body) if tile._ramp_body.is_valid() else 0
+	var same := true
+	for k in KEYS:
+		var want: int = int(before.get(k, 0)) - (1 if k == "slopes_long" else 0)
+		same = same and int(after.get(k, 0)) == want
+	_expect(broke and same and BrickTerrain.get_detail_removed().size() == 1 and shapes2 == shapes - 1,
+			"breaking it takes that one piece out of the bakes and the collider (%s -> %s, wedges %d -> %d)" % [
+			before.get("slopes_long", 0), after.get("slopes_long", 0), shapes, shapes2])
+	BrickTerrain.set_detail_removed(PackedInt64Array())
+	var back := _per_kind(BrickTerrain.build_tile(t.x, t.y))
+	_expect(back == before, "an empty broken list brings it back")
+	tile.queue_free()
+
+
+func _per_kind(d: Dictionary) -> Dictionary:
+	var out := {}
+	var ss := int(d.get("stud_stride", 16))
+	for k in KEYS:
+		out[k] = (d.get(k, PackedFloat32Array()) as PackedFloat32Array).size() / ss
 	return out
 
 

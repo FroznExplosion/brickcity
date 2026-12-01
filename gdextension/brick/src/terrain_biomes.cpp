@@ -83,6 +83,10 @@ enum BiomeId {
     B_MEADOW, B_HILLS, B_STONY_PEAKS, B_SNOWY_PEAKS, B_SNOWY_BEACH, B_COUNT
 };
 
+/// Bumped whenever the generator's settings change (the juts' column cache).
+static std::atomic<uint32_t> g_gen_epoch{ 1 };
+static std::atomic<JutBrickFn> g_jut{ nullptr };
+
 void reset_gen_params() {
     ++g_params_gen;
     GenParams p;
@@ -123,6 +127,7 @@ void reset_gen_params() {
     p.biomes[B_SNOWY_BEACH] = bdef("Snowy Beach", BK_SNOWY_BEACH, 0, 0, 0, MAT_SNOW, MAT_SAND, 3, MAT_SANDSTONE, 1, MAT_STONE, 0.0f, 32);
     g_params = p;
     g_params_ready = true;
+    g_gen_epoch.fetch_add(1);
 }
 
 GenParams &gen_params() {
@@ -130,6 +135,11 @@ GenParams &gen_params() {
         reset_gen_params();
     }
     return g_params;
+}
+
+void set_jut_hook(JutBrickFn f) {
+    g_jut.store(f);
+    g_gen_epoch.fetch_add(1);
 }
 
 // --- Dictionary <-> params ----------------------------------------------------
@@ -146,6 +156,7 @@ static int clamp_mat(int m) { return std::min(std::max(m, 1), (int)MATERIAL_COUN
 void gen_params_from_dict(const Dictionary &d) {
     apply_gen_dict(gen_params(), d);
     ++g_params_gen;     // lakes are worked out again
+    g_gen_epoch.fetch_add(1);   // and the juts' kept columns
 }
 
 void apply_gen_dict(GenParams &p, const Dictionary &d) {
@@ -902,7 +913,10 @@ static int stone_at(const GenParams &p, const BColumn &c, uint32_t seed, int x, 
     return ore_or(p, seed, x, yb, z, base);
 }
 
-int biome_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z) {
+/// The cell as the noise makes it. `skip_cave`: as if no cave were cut here
+/// (a jut's material); `cave_air`, when given, says a cave cut it.
+static int biome_cell_raw(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z,
+        bool skip_cave, bool *cave_air) {
     if (yb > c.sb + c.amp) {
         return MAT_AIR;
     }
@@ -937,7 +951,10 @@ int biome_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int y
     // A cliff higher than this over the sea can still open a cave to it.
     const bool sealed = p.water && yb <= fbrick(p.sea_m) + 1
             && c.sb <= fbrick(p.sea_m) + fbrick(p.cave_min_depth_m) + 3;
-    if (depth > 0 && !sealed && cave_cell(p, seed, x, yb, z, (float)depth * BRICK_M)) {
+    if (!skip_cave && depth > 0 && !sealed && cave_cell(p, seed, x, yb, z, (float)depth * BRICK_M)) {
+        if (cave_air != nullptr) {
+            *cave_air = true;
+        }
         return MAT_AIR;
     }
     if (depth == 0) {
@@ -950,6 +967,65 @@ int biome_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int y
         return c.under2;
     }
     return stone_at(p, c, seed, x, yb, z);
+}
+
+namespace {
+/// The columns a jut test reads round it, kept a thread (a tile's cells ask
+/// their neighbours' again and again).
+struct JutColumns {
+    struct E { int x = INT_MIN, z = 0; uint32_t seed = 0, epoch = 0; BColumn c; };
+    E e[512];
+    const BColumn &at(const GenParams &p, uint32_t seed, int x, int z) {
+        const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+        E &s = e[((uint32_t)x * 73856093u ^ (uint32_t)z * 19349663u) & 511u];
+        if (s.x != x || s.z != z || s.seed != seed || s.epoch != ep) {
+            s.c = biome_column(p, seed, x, z);
+            s.x = x;
+            s.z = z;
+            s.seed = seed;
+            s.epoch = ep;
+        }
+        return s.c;
+    }
+};
+thread_local JutColumns t_jut_cols;
+} // namespace
+
+int biome_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z) {
+    bool cave = false;
+    const int m = biome_cell_raw(p, c, seed, x, yb, z, false, &cave);
+    if (m != MAT_AIR || !cave) {
+        return m;
+    }
+    // JUTS (Docs/TerrainRegions.md 14.3): cave air under a pattern brick
+    // chosen to jut, all but 1-2 of whose cells in this course are solid
+    // (most of the brick in the wall), is that brick's: solid, its material
+    // as the ground there without the cave. Every reader of the generator
+    // agrees, being this function.
+    const JutBrickFn f = g_jut.load(std::memory_order_relaxed);
+    int bx, bz, sx, sz;
+    if (f == nullptr || !f(x, yb, z, bx, bz, sx, sz)) {
+        return m;
+    }
+    int air = 0;
+    for (int iz = bz; iz < bz + sz; ++iz) {
+        for (int ix = bx; ix < bx + sx; ++ix) {
+            if (ix == x && iz == z) {
+                ++air;
+                continue;
+            }
+            const BColumn &nc = t_jut_cols.at(p, seed, ix, iz);
+            if (biome_cell_raw(p, nc, seed, ix, yb, iz, false, nullptr) == MAT_AIR) {
+                if (++air > 2) {
+                    return m;
+                }
+            }
+        }
+    }
+    if (air > 2 || air * 2 >= sx * sz) {
+        return m;
+    }
+    return biome_cell_raw(p, c, seed, x, yb, z, true, nullptr);
 }
 
 // --- the map preview ----------------------------------------------------------------
