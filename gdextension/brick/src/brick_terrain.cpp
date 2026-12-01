@@ -6396,6 +6396,22 @@ static bool course_unedited(int x, int course, int z) {
     return true;
 }
 
+/// Rocks and tufts go on the ground AS GENERATED only, as the detail layer
+/// does (TerrainRegions.md 14.2): the column's top where the generator made
+/// it, no edit in its top course, no placed brick on it -- so digging,
+/// building and levelling (a puzzle site's floor, MinePuzzles.md 12) never
+/// grow them. An edit that writes back what was there still counts, so the
+/// region key carries this (scatter_ground_bits).
+static bool scatter_ground_ok(const TileSample &s, int gx, int gz, int lx, int lz) {
+    const int i = TileSample::idx(lx, lz);
+    if (s.tp[i] != s.gtp[i]) {
+        return false;
+    }
+    const int tc = floor_div(s.tp[i], PLATES_PER_CELL);
+    int a, b, c, d;
+    return course_unedited(gx, tc, gz) && !placed_at(gx, tc, gz, a, b, c, d);
+}
+
 /// One choice for a run of 4 studs along a step (TerrainRegions.md 14): 0
 /// none, 1 steep, 2 gentle, 3 curved. Steps are found from either side by
 /// the same (direction, line, run), so a step takes its pieces in stretches.
@@ -10384,6 +10400,24 @@ static uint64_t region_geo_hash(uint64_t *parts, const TileSample &s, const Regi
             }
         }
     }
+    // Where rocks and tufts may go (scatter_ground_ok) reads the edits, not
+    // just the cells: a course written back as it was is no longer ground as
+    // generated. Its answer for the region's columns, with the cells.
+    if (!edits_empty()) {
+        uint64_t bits = 0;
+        int k = 0;
+        for (int z = R.z0; z < R.z1; ++z) {
+            for (int x = R.x0; x < R.x1; ++x) {
+                bits = (bits << 1) | (scatter_ground_ok(s, tx * TILE + x, tz * TILE + z, x, z) ? 1U : 0U);
+                if (++k == 64) {
+                    hc.u64(bits);
+                    bits = 0;
+                    k = 0;
+                }
+            }
+        }
+        hc.u64(bits);
+    }
     const uint64_t pv[5] = { h.h, hc.h, hb.h, hp.h, he.h };
     H64 all;
     for (int k = 0; k < 5; ++k) {
@@ -11989,6 +12023,9 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                 const int i = TileSample::idx(lx + dx, lz + dz);
                 if (s.plate[i] == 0 || s.h[i] != h0) {
                     return false;
+                }
+                if (!scatter_ground_ok(s, gx0 + lx + dx, gz0 + lz + dz, lx + dx, lz + dz)) {
+                    return false;   // dug, built or levelled: no rocks or tufts
                 }
                 const int32_t o = owner[(size_t)(lx + dx) + TILE * (lz + dz)];
                 // A studded brick, or curved ground -- which has no piece at

@@ -314,8 +314,14 @@ static func _level(w, s: Dictionary) -> void:
 	# Sealed before the edits land, so the collapse holds the new floor.
 	s.made = [[flo, fhi]]
 	reseal(w)
-	w._edited(w.clear_fn.call(Vector3i(lo.x, y0, lo.z), Vector3i(hi.x, y0 + CLEAR - 1, hi.z)))
-	w._edited(w.lay_fn.call(flo, fhi, temple_material()))
+	# The floor's course is cleared too, then laid: every floor cell an edit,
+	# even where the ground was stone at that height already, so the terrain
+	# grows no rocks or tufts on it (ground as generated only; MinePuzzles.md
+	# 12). Both land before the world hears of either: it never sees the hole.
+	var cleared: Dictionary = w.clear_fn.call(flo, Vector3i(hi.x, y0 + CLEAR - 1, hi.z))
+	var laid: Dictionary = w.lay_fn.call(flo, fhi, temple_material())
+	w._edited(cleared)
+	w._edited(laid)
 
 
 ## Stone, as the floor's material (the terrain's own stone).
