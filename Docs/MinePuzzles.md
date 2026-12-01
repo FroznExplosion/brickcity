@@ -18,6 +18,18 @@ the wiring (Docs/MineWiring.md, stages 1-7 and sections 28-31, all built).
   (say a 20 x 20 stud patch of ground), keep a **solved** mark, and open a door
   through the **wireless** wiring?
 
+Second round (the user, 2026-12-01): all of section 4 is wanted, and
+
+- **Protected until solved** (2.6). **Solved is for good**: once the door is
+  open, nothing done to the puzzle shuts it (2.2) -- may differ by place later.
+- **Real water** is the aqueduct's answer (4.1).
+- Resets: **not decided** (7).
+- The note brick must be solvable **deaf or with the sound off**: subtitles
+  (2.7, 4.11).
+- Add **sliding puzzles like the parking apps** (Rush Hour / Unblock Me),
+  bricks instead of cars (4.14); **pressure plate puzzles** (4.15);
+  **room-sized puzzles** (4.16).
+
 ## 1. What the scene already gives a puzzle
 
 The wiring is most of a puzzle kit already. What each puzzle needs, and who has it:
@@ -72,9 +84,12 @@ printed seal and a lamp on top).
 - Gives **15 while the site is solved**, out of every side (like a receiver),
   and **sends on its own channel** (two antenna colours, as a transmitter). So
   what it opens is wired *or* wireless, whichever the builder picks.
-- **Latched**: once solved it stays solved, even if the player then knocks the
-  pieces out of place (Great Circle puzzles stay open). A per-kind option for
-  puzzles that should un-solve (a weight that must *stay* on the plate).
+- **Latched for good** (decided): once solved it stays solved whatever happens
+  to the puzzle after -- pieces knocked out, the basins drained, the site
+  blown up; breaking the solve brick itself does not shut the door either
+  (the door's record keeps "opened by its puzzle"). A per-site `latch`
+  option is kept in the record (default on) so a place can differ later
+  (a weight that must *stay* on the plate, a door that shuts behind you).
 - Inputs: **reset** at its back (a lever or the site's own reset rule):
   same puzzle, scrambled again; or **reroll**: new seed.
 - Wrench readout: kind, seed, solved or not, and for builders the solution.
@@ -137,21 +152,55 @@ solution always exists. Then:
   A temple = a few sites in a row, each solve brick powering the next
   site's spout or door, the last one opening the treasure chest.
 
-### 2.6 Can a player cheat by digging?
+### 2.6 Protected until solved (decided)
 
 This game breaks everything; a puzzle door the player can shoot through is
-not a puzzle. Choices (open question 1):
+not a puzzle. **Decided: a puzzle and what it guards cannot be broken until
+it is solved.** After that, they are ordinary bricks again.
 
-- **a.** Temple stone: a material the player cannot break (bedrock-like)
-  for the shell, door and solve brick; puzzle pieces breakable but put back by
-  reset.
-- **b.** Everything breaks, but breaking in costs: the door is behind
-  release bricks that drop the roof, an observer sets off the alarm.
-  Shooting your way in is an *answer*, just a loud one.
-- **c.** Both by place: temples in the world use **a**, a builder's own sites
-  use whatever they're built of.
+- **What is protected**: every cell the site generated (its pieces, frame,
+  walls), the solve brick, and the **guarded boxes** in the site's record: the
+  door, the vault's shell, the chest. A guarded box includes the walls,
+  floor and roof around the vault, thick enough (2 bricks) that tunnelling
+  round the door through the hillside is not a way in either.
+- **What is not**: bricks the player places in the site (a shape puzzle is
+  built with them; a player's own water channel is allowed, 4.1) -- the
+  site keeps the generated cells, so it knows which are its own. The pieces
+  still **move** the puzzle's way (turntables turn, blocks slide); only
+  breaking, digging, blasts, the collapse, lava and outside pistons are
+  refused.
+- **How**: one list of protected boxes per loaded region, CPU side. The edit
+  paths ask it before they change a cell: the pickaxe and a shot
+  (`MineWorld._mine`), blasts, the collapse survey (a protected brick is an
+  anchor: never falls, holds what it touches), pistons (refuse a push into or
+  out of it), the water (lava does not burn it). A shot that hits it chips
+  nothing and shows a spark / "sealed" mark, so the player learns why.
+- **On solve**: the boxes leave the list (latched, 2.2). The next shot or
+  pickaxe is a normal edit. The collapse survey runs over the boxes once, so
+  anything that was only held by the seal comes down now -- worth knowing
+  when building a vault.
+- **Creative**: a builder's toggle ("edit sealed sites") so a builder can still
+  change a site by hand. Off in survival.
+- Old open question 1 (unbreakable stone vs. loud) is settled by this: a
+  "loud way in" can still be built on purpose, as an ordinary trap outside
+  the guarded boxes.
 
-Recommended: **c**.
+### 2.7 Every puzzle without sound, and without colour
+
+A puzzle may never need only one sense:
+
+- **Sound** always has a **subtitle** and a **light**. Puzzle sounds that carry
+  the answer (a note, a click of the right dial notch, a hollow knock) go
+  through the subtitles the game already has (`CalloutHud`, the Options
+  menu's subtitles switch) as a line like `[note: Blue -- 3rd]`, and the part
+  that made it lights or pulses at the same moment. On by default for puzzle
+  lines, even with the subtitles switch off? (Open question 9.)
+- **Colour** always has a **symbol** too (a shape printed on the stud or
+  the tile: circle, triangle, square, star ...), so a red-green colour-blind
+  player solves every colour puzzle. Clue murals draw both.
+- **Timing** puzzles (Simon, timed runs) have a slower setting.
+
+## 3. New parts
 
 ## 3. New parts
 
@@ -170,6 +219,9 @@ Recommended: **c**.
 | **Note brick** | plays a note when powered; a pitch setting | a device + a sound | music puzzles |
 | **Clue tile / mural** | a printed tile showing a pattern, a symbol, a number, a board | a texture made at load or generate time (not read back) | shape, combination, chess, memory floor |
 | **Locked chest** | will not open unless a net beside it is on | `MineChests` + one check | rewards |
+| **Plate grid** | a site device owning N x M pressure plates with lamps under clear tops | pressure tile, lamp | plate puzzles (4.15), Lights Out, memory floor |
+| **Sliding board** | a tile floor whose long bricks slide only along their length | the piston's move along a line, on tiles (no hop) | parking puzzle (4.14), 15-puzzle, crate jam |
+| **Sealed mark** | not a part: the protected boxes of unsolved sites (2.6) | the edit paths ask one list | every puzzle |
 
 The **turntable** and the **pushable block** are the two that open most puzzles.
 Both are the piston's move with a different path, so most of the cost is
@@ -344,6 +396,26 @@ block only.
 Note bricks under pressure tiles: play the tune from the mural (or one a
 sequencer plays once). Needs the note brick and a sound per pitch.
 
+**Solvable deaf or with the sound off** (the user; 2.7). Every note is three
+things at once, never only a sound:
+
+- a **pitch** (the sound),
+- a **colour and a symbol** on the note brick's stud (Blue circle, Red
+  triangle ...), the same on the mural, and
+- a **place**: notes run low to high left to right, like a keyboard, and the
+  brick's height steps up with the pitch (a staircase of plates).
+
+When a note plays -- the tune shown to the player or the player's own step --
+its brick **lights and bounces** a plate, and a subtitle names it:
+`[note: Blue circle -- 3rd of 7]`. The tune on the mural is the same
+symbols in order. So the puzzle is "repeat this order of symbols", which a
+deaf player reads and a hearing player can also hear. A wrong note: a dull
+`[clunk]` subtitle and the bricks flash grey.
+
+Harder variants keep the rule: "play it backwards", "play it a step higher"
+(the next brick up the staircase), "find the tune" (the notes are scattered
+murals round the room, numbered).
+
 ### 4.12 Circuits (the wiring as the puzzle)
 
 A broken circuit: a lamp, a few levers, an empty slot or two; the chest gives
@@ -355,6 +427,111 @@ are on. For players who like the wiring; the truth table is from the seed.
 A door that opens only when the sun stands right: light sensor -> comparator
 (already built), or a site that reads the world clock: "come back at noon".
 A clue rather than a puzzle on its own; good as the last step of a temple.
+
+### 4.14 Sliding bricks (the parking-app puzzle) -- the user's
+
+The board of *Rush Hour* / *Unblock Me*, made of bricks: a **6 x 6 board of
+smooth tiles** with one gap in its frame (the exit). On it, long bricks lying
+flat -- 1 x 2 and 1 x 3 board squares -- each slides **only along its own
+length**, forward or back, never sideways, and stops at whatever is in the
+way. Slide the **gold key brick** out of the exit.
+
+It fits LEGO exactly: a brick **on smooth tiles slides** (MineWiring.md 6.2),
+so the board is a tile floor and the pieces glide on it with no hop.
+
+- **Size**: a board square of 3 studs -> 18 x 18 studs + the frame: the 20 x 20
+  site. Pieces 3 x 6 and 3 x 9 studs, a brick tall (one placed brick each, so
+  they move whole). A board square of 2 studs (14 x 14) for a small table
+  version.
+- **Moving a piece**: look at it and hold RMB, then push the mouse (or the
+  stick) along its length; it slides square by square, stopping at blockers.
+  Or walk into one end and shove (the pushable block, 3). Both are the
+  piston's move along a line, on tiles.
+- **The board owns its pieces**: one site device holds where each piece is
+  (a small array), moves them, and writes the cells. The checker is one
+  line: the key piece is at the exit.
+- **Generate**: random boards graded by a solver. The board is small (6 x 6,
+  up to ~14 pieces), so a breadth-first search finds the fewest moves in well
+  under a second on a worker thread (`is_task_completed` next tick, never a
+  wait: CLAUDE.md). Keep boards whose answer is at least N moves for the
+  difficulty asked. Better still, **a generator in `tools/make/`** writes a
+  table of graded boards to `content/base/puzzles/sliding_boards.json` once;
+  the seed picks one and mirrors / flips it. Play never waits on a solver.
+- **Variants**:
+  - **Walls**: fixed 1 x 1 bricks on the board (a pillar can't be moved).
+  - **Two keys**, two exits; or the key carries the **spout** -- slide the
+    water's channel into line (with 4.1).
+  - **Remote board**: the pieces are too heavy to push; buttons on the rim
+    move a whole row or column one step, by pistons under the floor.
+  - **Room-sized** (4.16): the pieces are crates as tall as you, the player is
+    inside the board, and the exit is the room's way out.
+  - **15-puzzle**: one square missing, square tiles that slide into the gap;
+    the picture on them is the clue mural. Generated by moving the gap from
+    the solved picture, so it is always solvable (half of the random
+    shuffles are not).
+
+### 4.15 Pressure plate puzzles -- the user's
+
+The pressure tile is built (and creatures press it, MineWiring.md 21). Plate
+puzzles are a **plate grid** site device: N x M plates it owns and reads, its
+own lamps under clear tops, so 25 plates are not 25 wires. Kinds:
+
+| Puzzle | Rule | Generate / check |
+|---|---|---|
+| **Light every plate once** | stepping a plate lights it; stepping a lit plate or leaving the grid unlights all; light every plate | a random path through every square of a grid with a few holes (a Hamiltonian path, found by a search from the solution) |
+| **Safe path** (memory floor, 4.5) | only the marked path holds; the rest are trapdoors | a random walk across |
+| **Hold them down** | more plates than players: put weight on them -- a pushable block, a statue, a dropped item stack, **a lured zombie** | given blocks = plates; check all pressed at once |
+| **Order** | step the plates in the order of the clue (numbers, symbols, the order a sequencer lights them) | a random order from the seed |
+| **Sum** | each plate shows a number; stand on plates that add up to the target (one person + blocks) | a random subset gives the target |
+| **Toggle** (Lights Out on the floor) | a plate flips itself and its neighbours | random presses from all-lit |
+| **Timed run** | the first plate opens the door for N seconds (a sequencer); reach it | the distance and N; slower in the accessibility setting (2.7) |
+| **Heavy plate** | only enough weight presses it: a weight plate (3) with a threshold | the given blocks' weight |
+| **Pair plates** | two plates far apart, pressed at the same time: one by the player, one by a block slid there (4.14, 4.9) or a creature | -- |
+
+Wrong steps fire the site's trap, or only reset the grid, per kind (open
+question 5).
+
+### 4.16 Room-sized puzzles -- the user's
+
+A site can be a **whole room**: 32 x 32 or 48 x 48 studs (11 or 17 m),
+several bricks high, the player **inside** the puzzle. The site rules are the
+same; what changes is scale:
+
+- **Crate jam**: Rush Hour (4.14) with crates as tall as the player, the
+  player one of the things in the way. The way out is the exit.
+- **Water levels**: a tall room with ledges and doors at several heights;
+  valves fill or drain it (real water, still and conserved), the player swims
+  up to reach a high door, drains to walk the floor. The order of levels is
+  the puzzle; finite water in tanks means you cannot just flood it all.
+- **Lava hall**: the aqueduct (4.1) at room size; the troughs are the floor
+  you walk on, and turning them sends lava away from your path and onto the
+  plates you need dead.
+- **Beam hall**: mirrors (4.4) across a hall and up a balcony, the beam over
+  several levels.
+- **Moving-wall maze**: levers shift wall sections with pistons; each lever
+  changes several walls. Generated as a maze plus wall states solved by search.
+- **Be the knight**: an 8 x 8 board of 4 x 4 plates; you may only land a
+  knight's move from where you stood (other plates drop: trapdoors) -- 4.3
+  where the player is the piece.
+- **Statue gallery**: statues on turntables (4.10) round a hall, each to face
+  its clue somewhere in the room.
+- **Crusher corridor**: ceiling pistons on a sequencer; the puzzle is timing
+  (with the slower setting, 2.7).
+- **The clue room**: the code (4.6) is the room -- the count of lamps, the
+  statues' facing, a mural lit only by the beam.
+
+What room size costs, and the rules for it:
+
+- **Stamping**: tens of thousands of cells. Written before the player is near
+  (as towns are), a slice per frame, never during play near the player.
+- **Moves**: a big piece is many cells -- the piston's limit of 12 bricks and
+  4 pushes a tick. A crate of one placed brick is one move; a moving wall is
+  kept to a few placed bricks, or moved as one stand-in body and written when
+  it stops.
+- **Turning the room** itself (a rotating floor of the whole hall) is too much
+  rebaking for now; turntables stay at 4 x 4 to 8 x 8 studs.
+- **Checking**: still only on change, inside the site's box.
+- **Protection** (2.6): the whole room's shell is a guarded box.
 
 ## 5. A temple
 
@@ -372,32 +549,53 @@ list of sites + which feeds which. A seed for the temple, one for each site.
 
 ## 6. Build order (proposed)
 
-1. **Site + solve brick + check-on-change + reset/reroll** (`scripts/puzzles/`),
-   **dial**, **locked chest**; the first kind: **combination lock** (4.6).
-   Proves: generate in a box, solved, latched, saved, the wireless door, the
-   swap. A probe (`puzzle_probe`, headless: generate, scramble, solve by the
-   solution, check, save round trip, reroll keeps the box) and a gate pass.
-2. **Turntable** (the piston's move as a turn) -> **aqueduct** with water
+1. **Site + solve brick (latched for good) + protection (2.6) +
+   check-on-change** (`scripts/puzzles/`), **dial**, **locked chest**; the
+   first kind: **combination lock** (4.6). Proves: generate in a box, sealed,
+   solved, unsealed, saved, the wireless door, the swap. A probe
+   (`puzzle_probe`, headless: generate, solve by the solution, check, a shot
+   and a blast refused while sealed and allowed after, save round trip, a new
+   seed keeps the box) and a gate pass.
+2. **Plate grid** -> pressure plate puzzles (4.15) and Lights Out, memory floor,
+   Simon (4.5): cheap on what exists, and the subtitles/symbol rule (2.7)
+   is built here first.
+3. **Sliding along a line on tiles** -> the parking-app board (4.14) with its
+   board table from `tools/make/`. The same move gives the pushable block.
+4. **Turntable** (the piston's move as a turn) -> **aqueduct** with real water
    (4.1), with the spout and drain. Then the lava variant.
-3. **Shape / mould** (4.2): the cell checker and the clue tile.
-4. **Lights Out, memory floor, Simon** (4.5): cheap on what exists.
-5. **Pushable block + statue** -> **chess** (knight's path, queens), Sokoban,
+5. **Shape / mould** (4.2): the cell checker and the clue tile.
+6. **Statue** -> **chess** (knight's path, queens), Sokoban,
    point-the-statues. Mate-in-one from the Lichess set later.
-6. **Beams and mirrors** (4.4) on the turntable.
-7. **Weight plate** (scales), **water jugs**, **note brick**, circuits.
-8. **Temples in the world** (section 5), with the traps for wrong answers
+7. **Beams and mirrors** (4.4) on the turntable.
+8. **Weight plate** (scales, heavy plates), **water jugs**, **note brick**
+   (with its subtitles, 4.11), circuits.
+9. **Room-sized** (4.16): crate jam, water levels, be the knight first --
+   they reuse 3, 4 and 2.
+10. **Temples in the world** (section 5), with the traps for wrong answers
    (MineWiring.md 10, point 8: "traps the world generates").
 
 ## 7. Open questions for the user
 
-1. Digging and shooting through a puzzle (2.6): unbreakable temple stone,
-   loud-but-allowed, or both by place? (Recommended: both by place.)
-2. Solved stays solved (latched) by default? (Recommended: yes, per-kind off.)
-3. The aqueduct's answer: real water reaching the basins (a player's own
-   channel counts too), or only the tile graph? (Recommended: real water.)
-4. Reset: free, or costs something / only from a lever outside the site?
+Decided 2026-12-01: 1 protected until solved (2.6); 2 solved for good,
+may differ by place later (2.2); 3 real water (4.1).
+
+4. **Reset -- not decided.** The options, so it can be picked later:
+   - **a. No reset**: the puzzle can be stuck (water spilled the wrong way,
+     a block in a corner) -- bad unless the kind cannot get stuck.
+   - **b. A reset lever by the site, free**: puts the pieces back to the
+     same start. Simplest, the Great Circle way.
+   - **c. Reset costs** something (an item, a wait, or it fires the trap).
+   - **d. Reset by leaving**: the site resets itself when no player is near
+     for a while (and is still unsolved).
+   - Leaning: **b, with d as well** for world temples; the kinds that can be
+     stuck (sliding, Sokoban, the aqueduct's water, jugs) need one of them.
+     A new puzzle in the same place (reroll) is a builder's tool, not a
+     player's.
 5. Wrong answers: punish (traps) or just nothing happens? Per kind?
 6. A hint system (the wrench shows one step of the solution in survival)?
 7. Site size: fixed sizes (12, 20, 32 studs) or any? (Recommended: a few
    fixed sizes, so kinds can be swapped between sites of one size.)
 8. Chess: statues pushed by the player, or moved by the board (stand + press)?
+9. Puzzle subtitles (2.7): always on, or follow the Options subtitles switch?
+   (Recommended: their own switch, on by default.)
+10. Parking board (4.14): drag with the mouse/stick, shove by walking, or both?
