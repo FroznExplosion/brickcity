@@ -52,23 +52,18 @@ signal ghost_subdued(ghost: BaseGhost)
 @export var damage_per_second: float = 200.0
 @export var max_range: float = 22.0
 ## Fraction of the beam's output that is KINETIC rather than energy, used ONLY while the
-## target is still inside its prop. DamageSystem splits it automatically off
-## `element_ratio` (Amendment A.2); there is no second damage path.
+## target is still inside its prop. DamageSystem splits it off `element_ratio`
+## (Amendment A.2); there is no second damage path.
 ##
-## 1.0 by design: while a ghost is still wearing furniture the beam spends everything on
-## getting the furniture off, which is what makes "half a second for a common, four seconds
-## for a special" the readable tell it is meant to be. A partial share made both cases mushy
-## — the prop lingered AND the ghost bled, so neither timing meant anything.
+## 0 since 2026-12-01 (Docs/HauntRun.md 8.1): the beam is plasma, and plasma does only a
+## fraction of kinetic's damage to a possessed object (the ghost routes it there while it is
+## possessed, [method BaseGhost.take_packet], at the matrix's energy-vs-object rate). So
+## the gun is the fast way to break furniture and the beam a slow one. It was 1.0 in
+## BoomerBorder: the beam chewed furniture at full kinetic rate.
 ##
-## Energy still bypasses an intact shell at the [DamageSystem] level (Amendment A.2, and
-## `_test_energy_bypasses_shell` proves it with a direct packet). That is a property of the
-## damage model; this is the BEAM choosing where to spend its output.
-##
-## Applied only while possessed, on purpose. A free spirit is immune to kinetic
-## ([BaseGhost] zeroes that matrix cell), so a kinetic share aimed at an exposed ghost is
-## output thrown into a 0x multiplier — a silent DPS cut. So the beam chews furniture
-## while it is boring through it, then goes pure energy the moment the spirit is out.
-@export_range(0.0, 1.0, 0.05) var shell_damage_ratio: float = 1.0
+## Applied only while possessed. A free spirit is immune to kinetic ([BaseGhost] zeroes
+## that matrix cell), so a kinetic share aimed at an exposed ghost would be a silent DPS cut.
+@export_range(0.0, 1.0, 0.05) var shell_damage_ratio: float = 0.0
 
 @export_group("Homing")
 ## Mirrors the gun's two homing zones so both weapons aim the same way — inside the

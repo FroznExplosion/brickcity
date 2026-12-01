@@ -27,8 +27,8 @@ extends Node3D
 ##
 ## The player's plasma: BoomerBorder's VacuumBeam, the same beam a trapper runs,
 ## held on F (a key of this scene's own -- F is the mech order elsewhere, and
-## there is no mech here). It burns spirits, and the ghost inside a brick
-## through it; it hauls a spirit in front of the player; a special it wears
+## there is no mech here). It burns spirits, and chips a possessed brick at a
+## quarter of the gun's rate (Docs/HauntRun.md 8.1); it hauls a spirit in front of the player; a special it wears
 ## down but never kills, so the player drags that one into a trapper's box.
 ## It burns plasma from the purse while it is on (BEAM_PLASMA_PER_SECOND), and
 ## an empty purse turns it off: the player's plasma is paid for by the spirits
@@ -456,7 +456,7 @@ func _make_ward(preview: bool) -> Node3D:
 
 
 ## The Plasma Trapper: a brick column with BoomerBorder's vacuum beam on top,
-## burning spirits (and the ghost inside a brick, through it) and boxing what it
+## burning spirits (a possessed brick it only chips) and boxing what it
 ## wears down. It stands in a spirit's way, never a brick's: fire support.
 func _make_trapper(preview: bool) -> Node3D:
 	var b := TDBlocker.new()

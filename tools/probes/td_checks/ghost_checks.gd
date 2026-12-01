@@ -165,22 +165,41 @@ func _test_kinetic_breaks_shell() -> void:
 	g.free()
 
 
+## Plasma on a possessed object (Docs/HauntRun.md 8.1, 2026-12-01): it chips the object at
+## the matrix's plasma-vs-object rate (0.25 here) and never reaches the spirit through it. It
+## was BoomerBorder's split routing before: energy cored the ghost through intact furniture.
 func _test_energy_bypasses_shell() -> void:
 	print("-- energy")
 	var g := _make_ghost()
 	var shell_before := g.pool.get_layer_value(0)
 
-	# The showpiece: a beam cores the ghost THROUGH intact furniture.
 	var res := _hit(g, 20.0, true)
-	_ok("energy reaches the ghost through an intact shell",
-		g.ghost_fraction() < 1.0, "ghost at %.2f" % g.ghost_fraction())
-	_ok("energy left the shell alone",
-		is_equal_approx(g.pool.get_layer_value(0), shell_before),
-		"%.1f -> %.1f" % [shell_before, g.pool.get_layer_value(0)])
-	_ok("energy is matrix-boosted vs ectoplasm (1.6x)",
-		is_equal_approx(res.dealt, 32.0), "dealt %.1f of 20 base" % res.dealt)
-	_ok("still possessed — the prop is untouched", not g.is_exposed())
+	_ok("plasma does NOT reach the ghost through an intact object",
+		is_equal_approx(g.ghost_fraction(), 1.0), "ghost at %.2f" % g.ghost_fraction())
+	_ok("plasma chips the object at a quarter of kinetic (0.25x)",
+		is_equal_approx(res.dealt, 5.0)
+		and is_equal_approx(g.pool.get_layer_value(0), shell_before - 5.0),
+		"dealt %.1f of 20 base, %.1f -> %.1f" % [res.dealt, shell_before, g.pool.get_layer_value(0)])
+	_ok("still possessed", not g.is_exposed())
 	g.free()
+
+	# A ghost whose matrix names no plasma-vs-object rate gets BaseGhost.PLASMA_ON_OBJECT.
+	var bare := BaseGhost.new()
+	bare.matrix = EffectivenessMatrix.new()
+	bare.configure(_make_prop())
+	add_child(bare)
+	var r2 := _hit(bare, 20.0, true)
+	_ok("with no rate in the matrix, plasma does PLASMA_ON_OBJECT on an object",
+		is_equal_approx(r2.dealt, 20.0 * BaseGhost.PLASMA_ON_OBJECT), "dealt %.1f" % r2.dealt)
+	bare.free()
+
+	# Once the object is broken, plasma burns the ghost, matrix-boosted (1.6x).
+	var h := _make_ghost()
+	_hit(h, 100000.0, false)
+	var r3 := _hit(h, 20.0, true)
+	_ok("once the object is broken, plasma burns the ghost (1.6x)",
+		h.is_exposed() and is_equal_approx(r3.dealt, 32.0), "dealt %.1f" % r3.dealt)
+	h.free()
 
 
 func _test_banish() -> void:
@@ -189,13 +208,12 @@ func _test_banish() -> void:
 	var banished := [false]
 	g.banished.connect(func(_at: Vector3) -> void: banished[0] = true)
 
-	# Vital-layer death: coring the ghost kills it even though the prop still stands.
+	# Vital-layer death: burning the ghost out once its object is broken.
+	_hit(g, 100000.0, false)
 	var res := _hit(g, 500.0, true)
-	_ok("coring the ghost kills it through an intact shell", res.killed)
+	_ok("burning out an exposed ghost kills it", res.killed)
 	_ok("the banished signal fired", banished[0])
 	_ok("phase is GONE", g.phase == BaseGhost.Phase.GONE)
-	_ok("the shell was never broken", is_equal_approx(g.shell_fraction(), 1.0),
-		str(g.shell_fraction()))
 	g.free()
 
 
@@ -291,6 +309,8 @@ func _test_special_subdue() -> void:
 	var g := _make_ghost()
 	g.ghost_class = BaseGhost.GhostClass.SPECIAL
 	_ok("reports as special", g.is_special())
+	# Plasma reaches the spirit only once the object is off (Docs/HauntRun.md 8.1).
+	_hit(g, 1000000.0, false)
 
 	# A common has no floor; a special must never be drained to death, or the beam
 	# destroys the thing you came to capture.
