@@ -1115,7 +1115,10 @@ func _swap_step(t0: int) -> void:
 		match int(job.step):
 			0, 1:
 				if bool(job.get("inplace", false)):
-					if not tile.prepare_collision(shapes_per_frame):
+					var tc := Time.get_ticks_usec()
+					var done := tile.prepare_collision(shapes_per_frame)
+					TerrainTile._apply_note("prepare_collision (swap step)", tc)
+					if not done:
 						continue
 				else:
 					tile.set_casts_shadow(old.casts_shadow())
@@ -1126,7 +1129,9 @@ func _swap_step(t0: int) -> void:
 				job.step = SWAP_READY
 				_swap_batch(c)
 			_:
+				var tb := Time.get_ticks_usec()
 				_swap_batch(c)
+				TerrainTile._apply_note("swap batch (swap step)", tb)
 		var ms := float(Time.get_ticks_usec() - t1) / 1000.0
 		_worst_tile_ms = maxf(_worst_tile_ms, ms)
 		_worst_swap_ms = maxf(_worst_swap_ms, ms)

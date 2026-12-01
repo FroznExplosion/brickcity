@@ -1108,3 +1108,37 @@ often; stage only your own files.
   costs only where it is used. Build mode / city area's design, not terrain
   generation's.
 - **A brick id per cell, stored** (TerrainRegions 9).
+
+**After 5c: exact edge reads (2026-12-01, branch claude/elated-thompson-358f24).**
+An odd edge region no longer hashes block serials over its whole square:
+BondView notes the cells it reads past the sample while each region bakes
+(`t_edge_reads`, also replayed from the rect memo and covering whole pattern
+bricks, which PatternView caches), and the region is used again only while
+no edit since its bake (`CellLog`) meets them. `BrickTerrain.set_edge_serials
+(true)` / bench `--edge-serials`: the old way. Bench `--check
+--mesh-region=16` (same seed, `--edge-serials` the A): edge rebakes single
+116 -> 3, blast 12 -> 0, sustained 4,678 -> 345; sustained build_tile mean
+25.7 -> 19.9 ms (worst 321 -> 61); light-only tiles baked first 318 -> 143;
+0 differ either way. (The single load's regions in all, ~10,100 both ways,
+are mostly the --check ring's own bakes.)
+In multibreak no relight had to bake first (0 of 11).
+5c A/B, multibreak, quiet machine, one run each: on 1 frame over 25 ms (worst
+27.5), off 5 over 25 (worst 31.6); hole times alike. Left: a second on/off
+pair, the gates (handover, collapse, bricks, --gate), merge main (3e3e7262
+changed terrain_tile.gd apply()), merge, main DLL rebuild.
+**Merged 2026-12-01** (after main 52440f05 and later). `-- --edge-serials` in
+the mine world is the A/B. Gates on the merged code, each also run with
+`-- --edge-serials --no-light-only` (both of these off) to tell whose a
+failure is:
+- `--gate=collapse` PASS. `--gate` checks ok (flicker 0 of 300, save ok).
+- `--gate=handover`: "a brick across a tile edge leaves in one frame" FAILS
+  the same with both off (no tile ever swaps: main's 6429240b makes `_mine`
+  break a detail piece first; told the detail-layer chat). Falling piece and
+  falling sand pass (sand drew one block twice once in 4 runs).
+- `--gate=bricks`: "a shot brick's hole is drawn by the next frame" FAILS (2
+  frames) the same with both off: 5d's new check, its open 20 m far-bake case.
+- `--gate` edit phases: worst swap step 22-24 ms with both off too (1.1 ms on
+  11-30): from main, likely the detail layer's ramp bodies built at the end of
+  `TerrainTile.apply()` (told the detail-layer chat).
+- 5c A/B: the second pair was not usable (the machine stalled: 7 heat samples
+  in 2 min, even the no-edit case 22 frames over 25 ms); one clean pair only.
