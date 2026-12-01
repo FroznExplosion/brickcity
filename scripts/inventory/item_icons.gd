@@ -390,6 +390,11 @@ static func _model(d: Dictionary) -> Node3D:
 			_part(inner, _box(Vector3(1.04, 0.24, 0.76)), _mat(col.darkened(0.25), 0.6), Vector3(0, 0.72, 0))
 			_part(inner, _box(Vector3(0.14, 0.18, 0.06)), _mat(Color(0.95, 0.78, 0.3), 0.2),
 					Vector3(0, 0.6, 0.39))
+			if bool(d.get("locked", false)):
+				# A padlock and iron bands (Docs/MinePuzzles.md 3).
+				for x in [-0.32, 0.32]:
+					_part(inner, _box(Vector3(0.1, 0.86, 0.78)), _mat(Color(0.3, 0.3, 0.32), 0.4), Vector3(x, 0.43, 0))
+				_part(inner, _box(Vector3(0.26, 0.24, 0.1)), _mat(Color(0.45, 0.45, 0.48), 0.3), Vector3(0, 0.42, 0.42))
 		"wire":
 			# A smooth grey tile with a cable along it (Docs/MineWiring.md 3.3).
 			_part(inner, _box(Vector3(1.0, 0.3, 1.0)), _mat(Color(0.24, 0.25, 0.27), 0.5), Vector3(0, 0.15, 0))
@@ -464,6 +469,25 @@ static func _model(d: Dictionary) -> Node3D:
 				_part(inner, _box(Vector3(0.35, 0.8, 1.0)), _mat(Color(0.12, 0.13, 0.15), 0.5), Vector3(0, 0.4, 0))
 				_part(inner, _box(Vector3(0.04, 0.4, 0.14)), _mat(col, 0.3, 1.0, true), Vector3(0.18, 0.4, -0.12))
 				_part(inner, _box(Vector3(0.04, 0.4, 0.14)), _mat(col, 0.3, 1.0, true), Vector3(0.18, 0.4, 0.12))
+			elif dm == "solve":
+				# A gold brick, a dark band, a lit seal on top (Docs/MinePuzzles.md 2.2).
+				_part(inner, _box(Vector3(1.0, 0.7, 1.0)), _mat(col, 0.3), Vector3(0, 0.35, 0))
+				_part(inner, _box(Vector3(1.02, 0.14, 1.02)), _mat(Color(0.15, 0.12, 0.08), 0.6), Vector3(0, 0.27, 0))
+				_part(inner, _box(Vector3(0.4, 0.1, 0.4)), _mat(Color(1.0, 0.85, 0.4), 0.2, 1.0, true), Vector3(0, 0.75, 0))
+			elif dm == "pplate":
+				# A stone slab, a lit clear top.
+				_part(inner, _box(Vector3(1.0, 0.2, 1.0)), _mat(col, 0.75), Vector3(0, 0.1, 0))
+				_part(inner, _box(Vector3(0.8, 0.1, 0.8)), _mat(Color(1.0, 0.82, 0.45), 0.2, 1.0, true), Vector3(0, 0.24, 0))
+			elif dm == "dial":
+				# A stone block, a red circle on top, a number face at the front (+x).
+				_part(inner, _box(Vector3(0.8, 0.8, 0.8)), _mat(col, 0.7), Vector3(0, 0.4, 0))
+				_part(inner, _cyl(0.22, 0.22, 0.08), _mat(Color(0.78, 0.14, 0.12), 0.4), Vector3(0, 0.84, 0))
+				_part(inner, _box(Vector3(0.04, 0.36, 0.2)), _mat(Color(0.98, 0.95, 0.85), 0.4), Vector3(0.41, 0.42, 0))
+			elif dm == "clue":
+				# A tall stone tablet, lines cut into its face (+x).
+				_part(inner, _box(Vector3(0.3, 1.0, 0.8)), _mat(col, 0.8), Vector3(0, 0.5, 0))
+				for y in [0.35, 0.55, 0.75]:
+					_part(inner, _box(Vector3(0.04, 0.05, 0.56)), _mat(Color(0.95, 0.92, 0.8), 0.5), Vector3(0.16, y, 0))
 			elif dm == "link":
 				# A brick (the item's colour), two round antennas, red and blue.
 				_part(inner, _box(Vector3(0.8, 0.8, 0.8)), _mat(col, 0.5), Vector3(0, 0.4, 0))

@@ -187,6 +187,9 @@ var _batch_of := {}
 ## A batch waits this long at most for a straggler (a tile edited again and
 ## again -- lava relighting, a sand pour) before swapping what is ready.
 const BATCH_WAIT_MS := 300
+## `-- --batch-coupled`: a merged batch's older bakes wait for it whole (the
+## old way, the A/B for refresh's "join").
+var batch_coupled := false
 ## HELD TILES (Docs/MineWorld.md 20): coord -> {owner: true}. A held tile is
 ## built and collided but not swapped: what falls from the ground
 ## (ground_collapse.gd) holds the tiles that still draw it until its own mesh
@@ -198,6 +201,8 @@ var _holds := {}
 ## finished record goes to `latency_log` ({c, dirty, bake, land, swap}).
 var log_latency := false
 var latency_log: Array = []
+## With log_latency: [tile, gen, "start" | "done" | "swap", process frame] (5d).
+var gen_log: Array = []
 ## The generation (`_gen`) each drawn tile was baked at: an edit counted up
 ## to `g` is on screen once drawn_gen[c] >= g (the breaklag gate's --burst).
 var drawn_gen := {}
@@ -344,8 +349,9 @@ var tiles_version := 0
 ## `light`: tiles (x, z pairs) whose light alone changed (the writer's
 ## `light_tiles`); with `light_only` they are relit, not baked (5c), in the
 ## same batch. Those inside `rect` are refreshed whole with it.
+## "join" (5d): the generation each tile joined the batch at (_join_batch).
 func refresh(rect: Rect2i, light := PackedInt32Array()) -> void:
-	var batch := {"tiles": {}, "since": 0}
+	var batch := {"tiles": {}, "since": 0, "join": {}}
 	for c in _tiles:
 		if rect.has_point(c):
 			_dirty[c] = true
@@ -376,10 +382,18 @@ func refresh(rect: Rect2i, light := PackedInt32Array()) -> void:
 ## `c` into `batch`, with the batch it was in: they swap as one.
 func _join_batch(c: Vector2i, batch: Dictionary) -> void:
 	batch.tiles[c] = true
+	# The generation it joined at: a bake older than that has none of the
+	# batch's later edits, so it swaps alone (_swap_batch, 5d: an older ready
+	# bake waited for the other tiles' newer ones, and a shot's hole with it).
+	batch.join[c] = int(_gen.get(c, 0))
 	var old = _batch_of.get(c)
 	if old != null and old != batch:
 		for t in old.tiles:
 			batch.tiles[t] = true
+			# Coupled before (a batch of several): from its earlier join it waits
+			# for them too. A batch of one coupled nothing.
+			if old.tiles.size() > 1 and old.has("join") and old.join.has(t):
+				batch.join[t] = mini(int(batch.join.get(t, 1 << 30)), int(old.join[t]))
 		# Its wait goes on from when it began: a new edit merged in every
 		# few frames restarted it, so under fire a batch never stopped waiting.
 		if int(old.since) > 0 and (int(batch.since) == 0 or int(old.since) < int(batch.since)):
@@ -607,6 +621,13 @@ func _swap_batch(c: Vector2i, force := false) -> void:
 			return
 		if not _tile_ready(t):
 			all = false
+	# A tile's waiting bake from before it joined the batch: none of the
+	# batch's edits are in it, so it goes now, alone (refresh's "join").
+	if not all and b != null and b.has("join") and not batch_coupled:
+		for t in keys:
+			if _swaps.has(t) and int(_swaps[t].step) == SWAP_READY \
+					and int(_swaps[t].get("gen", 0)) < int(b.join.get(t, 0)):
+				_swap_now(t)
 	# `force` (a falling piece let go, its own ground ready): what is ready
 	# swaps now, the rest when it is.
 	if not all and not force:
@@ -659,6 +680,8 @@ func _swap_now(c: Vector2i) -> void:
 		old.set_scatter(_scatter_at(c))
 		tiles_version += 1
 		drawn_gen[c] = int(job.get("gen", 0))
+		if log_latency:
+			gen_log.append([c, drawn_gen[c], "swap", Engine.get_process_frames()])
 		_built += 1
 		if log_latency and _stamps.has(c):
 			var sti: Dictionary = _stamps[c]
@@ -911,6 +934,8 @@ func _collect(cx: int, cz: int) -> void:
 		_slot_coord[slot] = c
 		_slots[slot] = {}
 		_slot_gen[slot] = int(_gen.get(c, 0))
+		if log_latency:
+			gen_log.append([c, _slot_gen[slot], "start", Engine.get_process_frames()])
 		# The slot is this task's alone, so the worker writes without a lock.
 		# With log_latency the worker stamps when it really ran (the queue
 		# wait vs the bake itself, --gate=breaklag).
@@ -966,6 +991,8 @@ func _land_slots(slots: Array[int], t0: int) -> bool:
 		var c: Vector2i = _slot_coord[slot]
 		var data: Dictionary = _slots[slot]
 		var gen := _slot_gen[slot]
+		if log_latency:
+			gen_log.append([c, gen, "done", Engine.get_process_frames()])
 		_slot_task[slot] = -1
 		_slots[slot] = {}
 		_free_slots.append(slot)

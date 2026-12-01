@@ -1,4 +1,5 @@
 #include "terrain_fit.h"
+#include "terrain_biomes.h"
 
 #include "brick_terrain.h"
 #include "terrain_bond.h"
@@ -245,6 +246,7 @@ struct FitParams {
     double cross = 1.0;         ///< chance a tile edge / section boundary may be crossed
     int float_cells = 500;      ///< a group let go this big floats (0: never)
     bool fit_top = false;       ///< the top course from the fit too (deferred: 12.3)
+    float juts = 0.0f;          ///< share of pattern bricks that jut into cave air (14.3; off for now)
     int medium_max = 8;         ///< the biggest footprint (cells) in medium ground
     int offset = 7;             ///< odd courses' squares shifted by this
     bool merge = true;          ///< 1x1s merged into a 1-wide neighbour after a region
@@ -1235,6 +1237,7 @@ FitParams parse(const Dictionary &d) {
     p.cross = (double)d.get("cross", 1.0);
     p.float_cells = (int)d.get("float_cells", 500);
     p.fit_top = (bool)d.get("fit_top", false);
+    p.juts = (float)(double)d.get("juts", 0.0);
     p.medium_max = (int)d.get("medium_max", 8);
     p.seed = (int)d.get("seed", 1);
     p.offset = (int)d.get("offset", 7);
@@ -1843,6 +1846,34 @@ void TerrainFit::configure(const Dictionary &settings) {
     std::atomic_store(&g_world->params, std::shared_ptr<const FitParams>(p));
 }
 
+namespace {
+/// JUTS (Docs/TerrainRegions.md 14.3): the generator's hook. The pattern
+/// brick over (x, yb, z) -- a pure function of the world, no cells read --
+/// when it is one of the share (`juts`) chosen to jut and is 2 cells or more.
+bool jut_brick(int x, int yb, int z, int &bx, int &bz, int &sx, int &sz) {
+    if (!brick::fit_enabled()) return false;
+    const std::shared_ptr<const FitParams> P = world_params();
+    if (!P || P->juts <= 0.0f) return false;
+    const std::shared_ptr<const brick::PatternLib> lib = world_library();
+    if (!lib) return false;
+    thread_local std::shared_ptr<const brick::PatternLib> t_lib;
+    thread_local std::unique_ptr<brick::PatternView> t_view;
+    if (t_lib != lib || !t_view) {
+        t_lib = lib;
+        t_view = std::make_unique<brick::PatternView>(lib);
+    }
+    brick::FitBrick b;
+    if (!t_view->brick(x, yb, z, b) || b.sx * b.sz < 2) return false;
+    const uint32_t h = (uint32_t)brick::bond_hash(b.x, b.z, b.c * 7 + 0x7A1) * 2654435761u;
+    if ((float)(h >> 8) / 16777216.0f >= P->juts) return false;
+    bx = b.x;
+    bz = b.z;
+    sx = b.sx;
+    sz = b.sz;
+    return true;
+}
+} // namespace
+
 void TerrainFit::set_enabled(bool on) {
     if (!g_world) g_world = std::make_unique<World>();
     if (on && !g_world->calibrated && world_params()) {
@@ -1850,6 +1881,8 @@ void TerrainFit::set_enabled(bool on) {
         make_world_library(*p);
         std::atomic_store(&g_world->params, std::shared_ptr<const FitParams>(p));
         }
+    // The juts come with the library (the generator's cells change with it).
+    brick::set_jut_hook(on ? &jut_brick : nullptr);
     if (g_world->enabled.exchange(on) != on) {
         brick::bump_field_version();   // every tile drawn again, with the other bricks
     }

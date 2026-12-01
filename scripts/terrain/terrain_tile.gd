@@ -289,6 +289,7 @@ func add_collision(max_shapes := 0) -> bool:
 		done += b - a
 		_coll_r += 1
 	_collision_done = true
+	_build_ramps()
 	return true
 
 
@@ -521,6 +522,7 @@ func apply() -> void:
 				PhysicsServer3D.free_rid(body)
 		_bodies = nb
 		_collision_done = true
+		_ramps_due = true
 	else:
 		_free_body()
 		_collision_done = false
@@ -573,6 +575,9 @@ func apply() -> void:
 	# The instances: each MultiMesh refilled where it is.
 	if _instances_done:
 		_refill_instances()
+	if _ramps_due:
+		_ramps_due = false
+		_build_ramps()
 	refreshed_in_place += 1
 
 
@@ -882,6 +887,157 @@ func apply_detail_scale() -> void:
 		mi.visible = _scatter and detail_scale > 0.0
 		if detail_scale > 0.0:
 			mi.visibility_range_end = float(DETAIL_KINDS[kind][2]) * detail_scale
+
+
+## BREAKING AND COLLISION (Docs/TerrainRegions.md 14.4). The kinds a player
+## walks up: their wedges are on the tile's collider (near players only:
+## built with it). A steep 1-stud piece has none; the step under it is.
+const RAMP_KINDS := {"SlopesLong": [2, 1], "SlopesCurved": [2, 1], "SlopesTall2": [2, 2]}
+static var _ramp_shapes := {}   ## [depth, courses] -> convex shape RID
+var _ramp_body := RID()
+var _ramps_due := false   ## an in-place refresh's collider is in: ramps again at the end of apply()
+
+
+## A piece's name, as BrickTerrain.detail_key: kind index (DETAIL_KINDS
+## order = the C++ DetailKind), world origin in studs, Y and Z.
+func _detail_key(kind: String, b: PackedFloat32Array, i: int) -> int:
+	var stud := BrickWorld.get_stud_metres()
+	var ts := float(BrickTerrain.get_tile_studs())
+	var o := Vector3(b[i + 3] + tx * ts * stud, b[i + 7], b[i + 11] + tz * ts * stud)
+	return BrickTerrain.detail_key(DETAIL_KINDS.keys().find(kind), o,
+			Vector3(b[i + 1], b[i + 5], b[i + 9]), Vector3(b[i + 2], b[i + 6], b[i + 10]))
+
+
+static func _instance_xf(b: PackedFloat32Array, i: int) -> Transform3D:
+	return Transform3D(Basis(Vector3(b[i], b[i + 4], b[i + 8]), Vector3(b[i + 1], b[i + 5], b[i + 9]),
+			Vector3(b[i + 2], b[i + 6], b[i + 10])), Vector3(b[i + 3], b[i + 7], b[i + 11]))
+
+
+## The detail piece a segment (tile-local) meets first: {kind, index, at
+## (tile-local), d}, or {} -- from the tile's own arrays (no renderer read).
+func detail_hit(from: Vector3, to: Vector3) -> Dictionary:
+	var best := {}
+	var best_d := INF
+	var stride := _detail_stride()
+	var seg := to - from
+	var seg_len := seg.length()
+	if seg_len < 1e-5:
+		return best
+	var dirn := seg / seg_len
+	for kind in DETAIL_KINDS:
+		var buf: PackedFloat32Array = _data.get(DETAIL_KINDS[kind][0], PackedFloat32Array())
+		if buf.is_empty():
+			continue
+		var box := detail_mesh(DETAIL_KINDS[kind][1]).get_aabb().grow(0.02)
+		for i in range(0, buf.size(), stride):
+			var o := Vector3(buf[i + 3], buf[i + 7], buf[i + 11])
+			# Far from the segment: not this one (a piece is under 1.3 m).
+			var along := clampf((o - from).dot(dirn), 0.0, seg_len)
+			if (from + dirn * along).distance_squared_to(o) > 2.0:
+				continue
+			var xf := _instance_xf(buf, i)
+			if xf.basis.determinant() == 0.0:
+				continue   # broken (scaled to nothing)
+			var inv := xf.affine_inverse()
+			var hit = box.intersects_segment(inv * from, inv * to)
+			if hit == null:
+				continue
+			var at: Vector3 = xf * (hit as Vector3)
+			var d := from.distance_to(at)
+			if d < best_d:
+				best_d = d
+				best = {"kind": kind, "index": i / stride, "at": at, "d": d}
+	return best
+
+
+## Breaks one piece (detail_hit's): gone from the screen now (its instance
+## scaled to nothing, here and in the kept array), from every bake after
+## (BrickTerrain.remove_detail) and from the ramps' collider.
+func break_detail(kind: String, index: int) -> bool:
+	var stride := _detail_stride()
+	var key: String = DETAIL_KINDS[kind][0]
+	var buf: PackedFloat32Array = _data.get(key, PackedFloat32Array())
+	var i := index * stride
+	if i + stride > buf.size():
+		return false
+	if not BrickTerrain.remove_detail(_detail_key(kind, buf, i), tx, tz):
+		return false
+	for k in [0, 1, 2, 4, 5, 6, 8, 9, 10]:
+		buf[i + k] = 0.0
+	_data[key] = buf
+	var mi := get_node_or_null(NodePath(kind)) as MultiMeshInstance3D
+	if mi != null and mi.multimesh != null and index < mi.multimesh.instance_count:
+		mi.multimesh.set_instance_transform(index, _instance_xf(buf, i))
+	if RAMP_KINDS.has(kind) and _ramp_body.is_valid():
+		_build_ramps()
+	return true
+
+
+## A blast: every piece whose origin is within `radius` of `at` (tile-local)
+## broken. Returns how many.
+func break_details_in(at: Vector3, radius: float) -> int:
+	var n := 0
+	var stride := _detail_stride()
+	var r2 := radius * radius
+	for kind in DETAIL_KINDS:
+		var buf: PackedFloat32Array = _data.get(DETAIL_KINDS[kind][0], PackedFloat32Array())
+		for i in range(0, buf.size(), stride):
+			var o := Vector3(buf[i + 3], buf[i + 7], buf[i + 11])
+			if o.distance_squared_to(at) <= r2 and _instance_xf(buf, i).basis.determinant() != 0.0:
+				if break_detail(kind, i / stride):
+					n += 1
+				buf = _data.get(DETAIL_KINDS[kind][0], PackedFloat32Array())
+	return n
+
+
+static func _ramp_shape(depth: int, courses: int) -> RID:
+	var k := Vector2i(depth, courses)
+	if _ramp_shapes.has(k):
+		return _ramp_shapes[k]
+	var stud := BrickWorld.get_stud_metres()
+	var plate := BrickWorld.get_plate_metres()
+	var w := stud * 0.5
+	var h := plate * 3.0 * courses
+	var lip := plate * 0.35
+	var d := stud * depth
+	var pts := PackedVector3Array([Vector3(-w, 0, 0), Vector3(w, 0, 0), Vector3(-w, h, 0), Vector3(w, h, 0),
+			Vector3(-w, 0, d), Vector3(w, 0, d), Vector3(-w, lip, d), Vector3(w, lip, d)])
+	var rid := PhysicsServer3D.convex_polygon_shape_create()
+	PhysicsServer3D.shape_set_data(rid, pts)
+	_ramp_shapes[k] = rid
+	return rid
+
+
+## The walkable pieces' wedges as one static body (with the tile's collider).
+func _build_ramps() -> void:
+	_free_ramps()
+	if _data.is_empty() or not is_inside_tree():
+		return
+	var stride := _detail_stride()
+	var body := RID()
+	for kind in RAMP_KINDS:
+		var buf: PackedFloat32Array = _data.get(DETAIL_KINDS[kind][0], PackedFloat32Array())
+		var dc: Array = RAMP_KINDS[kind]
+		for i in range(0, buf.size(), stride):
+			var xf := _instance_xf(buf, i)
+			if xf.basis.determinant() == 0.0:
+				continue
+			if not body.is_valid():
+				body = PhysicsServer3D.body_create()
+				PhysicsServer3D.body_set_mode(body, PhysicsServer3D.BODY_MODE_STATIC)
+				PhysicsServer3D.body_set_collision_layer(body, Layers.WORLD)
+				PhysicsServer3D.body_set_collision_mask(body, Layers.STRUCTURE_MASK)
+			PhysicsServer3D.body_add_shape(body, _ramp_shape(int(dc[0]), int(dc[1])), xf)
+	if body.is_valid():
+		PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_TRANSFORM, global_transform)
+		PhysicsServer3D.body_set_space(body, get_world_3d().space)
+		_ramp_body = body
+
+
+func _free_ramps() -> void:
+	if _ramp_body.is_valid():
+		PhysicsServer3D.free_rid(_ramp_body)
+	_ramp_body = RID()
 
 
 func _add_scatter() -> void:
@@ -1334,6 +1490,9 @@ func _notification(what: int) -> void:
 			if body.is_valid():
 				PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_TRANSFORM,
 						global_transform)
+		if _ramp_body.is_valid():
+			PhysicsServer3D.body_set_state(_ramp_body, PhysicsServer3D.BODY_STATE_TRANSFORM,
+					global_transform)
 
 
 func _free_body() -> void:
@@ -1341,6 +1500,7 @@ func _free_body() -> void:
 		if body.is_valid():
 			PhysicsServer3D.free_rid(body)
 	_bodies.clear()
+	_free_ramps()
 	_adopt.clear()
 	_adopt_src = null
 	_coll_r = 0
@@ -1363,5 +1523,8 @@ func _exit_tree() -> void:
 		for rid in _box_shapes.values():
 			PhysicsServer3D.free_rid(rid)
 		_box_shapes.clear()
+		for rid in _ramp_shapes.values():
+			PhysicsServer3D.free_rid(rid)
+		_ramp_shapes.clear()
 		BrickTerrain.free_box_shapes()
 		clear_pool()

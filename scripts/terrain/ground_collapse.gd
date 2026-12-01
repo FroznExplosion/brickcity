@@ -387,6 +387,8 @@ func _let_sand_go(cols: PackedInt32Array, mats: PackedByteArray) -> void:
 				"mats": mats.slice(k, k + n), "drop": 0.0,
 				"at": Vector2((cols[i] + 0.5) * stud, (cols[i + 1] + 0.5) * stud)})
 		k += n
+	if PuzzleSites.runs_sealed(runs):
+		return   # sand on a sealed puzzle stays (Docs/MinePuzzles.md 2.6)
 	var res: Dictionary = BrickTerrain.clear_runs(runs)
 	if int(res.get("removed", 0)) == 0:
 		return
@@ -598,6 +600,8 @@ func _let_group_go(g: PackedInt32Array, times := TERRAIN_TIMES, spin := Vector3.
 		for dz in g[i + 4]:
 			for dx in g[i + 3]:
 				runs.append_array([x + dx, z + dz, y, y + 2])
+	if PuzzleSites.runs_sealed(runs):
+		return   # a sealed puzzle holds what it is joined to (Docs/MinePuzzles.md 2.6)
 	var res: Dictionary = BrickTerrain.clear_runs(runs)
 	if int(res.get("removed", 0)) == 0:
 		return

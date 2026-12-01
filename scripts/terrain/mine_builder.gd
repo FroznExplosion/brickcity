@@ -755,6 +755,9 @@ func break_target() -> bool:
 	if hand_kind() == "tool":
 		return _pick(material)
 	var c := _break_cells()
+	if PuzzleSites.box_sealed(c[0], c[1]):
+		PuzzleSites.refuse()   # a sealed puzzle's brick (Docs/MinePuzzles.md 2.6)
+		return false
 	var res: Dictionary = BrickTerrain.fill_box(c[0], c[1], 0, false)
 	if int(res.changed) == 0:
 		return false
@@ -900,7 +903,7 @@ func _land_picks() -> void:
 ## One pickaxe break's find landed (a worker's, or found on the main thread:
 ## task -1): its cells cleared, the world told, the blocks given.
 func _land_pick_job(job: Array) -> void:
-	var runs: PackedInt32Array = (job[1][0] as Dictionary).get("runs", PackedInt32Array())
+	var runs: PackedInt32Array = PuzzleSites.filter_runs((job[1][0] as Dictionary).get("runs", PackedInt32Array()))
 	if runs.is_empty() or host == null:
 		return
 	var res: Dictionary = BrickTerrain.clear_runs(runs)
@@ -957,6 +960,12 @@ func place_target() -> bool:
 			return true
 		if hand_kind() == "wrench" and Input.is_key_pressed(KEY_SHIFT):
 			var it: StringName = host.wiring.devices[dev].item
+			if it == &"solve_brick" and inv.creative:
+				# A builder taking back an unsolved puzzle's brick takes the
+				# puzzle too (Docs/MinePuzzles.md 2.5); a solved one stays solved.
+				var site := PuzzleSites.site_of(host.wiring, dev)
+				if not site.is_empty() and not bool(site.solved):
+					PuzzleSites.remove_site(host.wiring, int(site.id))
 			used = host.wiring.remove_device(dev, false)
 			if used and not inv.creative:
 				inv.add_item(ItemStack.make(it, 1))

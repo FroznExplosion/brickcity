@@ -893,6 +893,27 @@ each edit bake (slot, queue, bake, land, swap; build_tile's stages; bakes over
 - Behind cells (tile-wide, ~1-1.7 ms) and the edge serials are real but small
   beside that; cutting them moves the mean, not the tail.
 
+**5d state 2026-12-01 (merged; the holes are still there, ON).**
+- Fixed: the kept light warmed ahead (`warm_light`, ring 3; `-- --no-warm-
+  light`), lava near not anywhere (278 forced relights in one burst -> 0),
+  a batch's older bakes swap alone (`-- --batch-coupled`). Burst: **30 of 30
+  holes drawn the frame after the shot**, worst 28 ms, bake mean 5.4 ms
+  (worst 10), 0 light fallbacks, 0 chunks made in the burst.
+- `MineWorld.instant_holes` (ON; `-- --no-instant-holes` = the real hole
+  only). Bricks gate with them off: near shot 1 frame; **20 m shot 2
+  frames** (3 the first time after the gate built a room next door: the
+  tile's kept regions stale by fill serial, all 13 rebaked once). The far
+  tiles' bakes are ~20 ms (behind 5.5, regions 6, light 5) against ~6 near.
+- Gates with it: `--gate=handover` PASS (0 gaps, 0 drawn twice),
+  `--gate=multibreak` every case ok (holes 54-91 ms, no 2 s case),
+  bench `--check` and `--check --warm` PASS (0 stale, kept light == fresh).
+  mine_world_probe's pass-cost check failed on main's DLL and this one alike
+  under other chats' load (timing).
+- **Next (this chat):** cut the far bake (behind cells tile-wide, regions a
+  far edit rebakes) to bring 20 m shots to the next frame, then delete the
+  instant holes (TerrainBricks hide_at/_hide_far/hide_cells/holes/cavities,
+  the shader arrays) and the switch.
+
 ### Step 6 -- one edit batch a frame; the glue in C++
 
 **What.** Everything that runs per edit on the main thread, once a frame for
@@ -1022,6 +1043,29 @@ Deep sections (`build_section`, `terrain_deep.gd`) take steps 1, 2, 4 and 5
 with the same region size in X and Z and a height band of the section
 (96 plates = 32 courses; try 16-course bands). Checks: `--gate=deep`,
 `--gate=handover`, `--gate=cave`, mine_world_probe's tile-section seams.
+
+**For the chat that starts step 7 (from the 5d chat, 2026-12-01).** 5d is
+still going on (the far bake, then the prune) in
+`claude/infallible-chaplygin-f7fa3a`; what it merged that step 7 meets:
+- The kept light is warmed ahead round the eye (`BrickTerrain.warm_light`,
+  `MineWorld._warm_light_step`, `WARM_RING` 3): chunks over each tile's
+  surface band +-1 chunk. Deep sections under the band are NOT warmed: a
+  first edit deep in a cave may still fall back (names its whole reach). If
+  the deep tier keeps light the same way, warm its sections too (count
+  `light_fallbacks` and `light_made` in the stats during a cave shot).
+- The bake's relight asks for lava within the light's reach of the tile's
+  regions, not anywhere (`build_tile_impl`); `build_section` has its own
+  light path -- check it does not relight on any lava in the world.
+- A tile's batch has a "join" generation per tile (`TerrainStreamer.
+  _join_batch`): older bakes swap alone. Sections swap through
+  terrain_deep.gd's own `_sec_ready` / `ready_box`, untouched.
+- The region cache's global hash counts which part made a tile rebake whole
+  (`region_global_field/flags/fills/placed` in get_tile_pack_stats): fills
+  (cells filled by an edit, in the 3 x 3 tiles) rebake every region once.
+- `--gate=breaklag --burst` now counts frames (drawn at `frame_pre_draw`)
+  and prints each late shot's bake chain; `_edit_drawn_after(gens0)` checks
+  a shot's tiles drawn by the next frame (bricks gate). Sections are not in
+  either: add `_deep.drawn_gen` if step 7 wants its holes timed.
 
 ### Step 8 -- the final numbers
 
