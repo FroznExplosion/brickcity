@@ -434,6 +434,10 @@ func _ready() -> void:
 			# Wiring (Docs/MineWiring.md): scripts/wiring/wiring_gate.gd.
 			_farm_gate = preload("res://scripts/wiring/wiring_gate.gd").new()
 			_farm_gate.run(self)
+		elif "--gate=puzzles" in OS.get_cmdline_user_args():
+			# Puzzles (Docs/MinePuzzles.md): scripts/puzzles/puzzles_gate.gd.
+			_farm_gate = preload("res://scripts/puzzles/puzzles_gate.gd").new()
+			_farm_gate.run(self)
 		elif "--gate=inventory" in OS.get_cmdline_user_args():
 			_run_inventory_gate()
 		elif "--gate=pbrwood" in OS.get_cmdline_user_args():

@@ -786,3 +786,32 @@ apart:
   or the kinds move behind a narrower one first. Decide when the defense
   work starts; until then, new kinds should not reach past `w` into
   `MineWorld` or `BrickTerrain` directly.
+
+## 12. The windowed gate (2026-12-01)
+
+`-- --gate=puzzles` (`scripts/puzzles/puzzles_gate.gd`, preloaded by
+`mine_world.gd`) runs the puzzles in the real mine world, the player's way:
+the builder's RMB lays the solve brick, a receiver + door + locked chest +
+the player's own lever behind it, then a real shot, a pickaxe, a blast and a
+shot at the door (all refused, the "sealed" subtitle shown), standing on
+plates (lights out flips its cross, three steps of light-once light three,
+simon plays a named note), the wrench through every kind, a tablet read out,
+and the dials turned with RMB to solve it (door open, chest unlocked, seal
+gone). 43 checks; it clears a 64 x 52 stud patch and fells the trees on it.
+
+Pictures, `user://dev/puzzles_*.png`: lights_out (+ _step), light_once
+(+ _lit), order (+ _tablet), simon (+ _playing), combination, dials, tablet,
+sealed, solved, door_chest, icons.
+
+What the pictures showed:
+- Looks as meant: the gold brick and its antennas, dial numbers and symbols,
+  tablet text (readable close up), the plate glow, the subtitles, the item
+  icons (padlock bands on the locked chest).
+- **Fixed**: the subtitle line sat on the hotbar's upper row; it is now just
+  over the hotbar's caption line (`MineWiring.set_hud`, from `HotbarHud`'s
+  sizes).
+- **Open, Terrain area**: the terrain's detail layer (TerrainRegions.md 14:
+  small rocks, lumps, ramps) draws its pieces on a site's levelled floor --
+  one on the middle of the plate grid. A puzzle floor (and probably any
+  levelled or placed ground) should have none; the detail layer has no "clear
+  a box" yet (`BrickTerrain.remove_detail` takes one piece).

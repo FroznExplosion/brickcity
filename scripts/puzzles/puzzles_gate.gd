@@ -1,0 +1,340 @@
+extends RefCounted
+## -- --gate=puzzles (Docs/MinePuzzles.md 9, 10, 12): the puzzle sites in the
+## real mine world, the player's way where it matters (the builder's RMB and
+## LMB, the wrench, a real shot, a pickaxe, a blast, standing on plates), and
+## a picture of every kind so the LOOKS get checked -- the probe
+## (puzzle_probe) checks the rules on a ground of its own and sees nothing.
+##
+##   godot --path . scenes/terrain_test.tscn -- --gate=puzzles
+##
+## What each check is for:
+##   place     RMB with a solve brick on flat ground lays a site in front of it
+##             (lights out first: `place_kind`), its floor sealed.
+##   bound     a receiver on the brick's channel, a door and a locked chest
+##             touching it, and a player's lever beside the door: the door
+##             stays shut, the chest locked (2.8).
+##   seal      a real shot at the floor, a pickaxe on it, a blast over a plate,
+##             a shot at the door: nothing breaks, the refusals are counted,
+##             the subtitle says "sealed" (2.6).
+##   plates    standing on a lights-out plate flips its cross; three steps
+##             along the light-once walk light three plates; simon plays its
+##             first note when stepped on, named in a subtitle (10).
+##   wrench    RMB with the wrench on the solve brick steps lights out ->
+##             light once -> order -> simon -> combination (9).
+##   tablet    RMB on a clue tablet reads it out as a subtitle.
+##   solve     the dials turned with RMB to the answer: solved, the receiver
+##             gives 15, the door opens, the locked chest unlocks, the seal is
+##             gone (2.2).
+##   pictures  user://dev/puzzles_*.png -- every kind (gold brick, dials and
+##             their numbers, tablets and symbols, plate glow), the sealed and
+##             tablet subtitles, simon playing, the solved door and chest, and
+##             the puzzle items' icons in the hotbar (the padlock).
+## Preloaded by mine_world.gd (`--gate=puzzles`).
+
+var w: Node = null
+var fails: Array[String] = []
+var stud := 0.0
+var plate := 0.0
+
+
+func check(what: String, ok: bool) -> void:
+	print("[puzzles-gate] %s %s" % ["ok  " if ok else "FAIL", what])
+	if not ok:
+		fails.append(what)
+
+
+func run(host: Node) -> void:
+	w = host
+	var wr: MineWiring = w.wiring
+	stud = BrickWorld.get_stud_metres()
+	plate = BrickWorld.get_plate_metres()
+	w._time = 0.5
+	w.set_on_foot(false)
+	await w._frames(30)
+	w.builder.aim_trees = false
+
+	# A flat patch by the spawn, 64 x 52 studs of stone, nothing over it: the
+	# site, and room behind the solve brick for the overview camera (no tree
+	# in front of it).
+	var eye: Vector3 = w._eye()
+	var x0 := floori(eye.x / stud) + 4
+	var z0 := floori(eye.z / stud)
+	var s0 := BrickTerrain.surface_plate(x0, z0)
+	var top := floori(float(s0 + 1) / 3.0) * 3 - 1
+	for res in [BrickTerrain.fill_box(Vector3i(x0 - 34, top + 1, z0 - 26), Vector3i(x0 + 30, top + 60, z0 + 26), 0, false),
+			BrickTerrain.fill_box(Vector3i(x0 - 34, top - 6, z0 - 26), Vector3i(x0 + 30, top, z0 + 26), BrickTerrain.MAT_STONE, false)]:
+		w.terrain_edited(res)
+	# Trees are not cells: fell the ones standing on the patch.
+	var fell: Array[Vector2i] = []
+	if w._trees != null:
+		var lists: Array = w._trees._cells.values() if w._trees.streaming else [w._trees._placed]
+		for rows in lists:
+			for row in rows:
+				if int(row.x) >= x0 - 38 and int(row.x) <= x0 + 30 and int(row.z) >= z0 - 30 and int(row.z) <= z0 + 26:
+					fell.append(Vector2i(int(row.x), int(row.z)))
+	for c in fell:
+		w.fell_tree(c)
+	await w._frames(20)
+	wr.clear()
+	var y := top + 1
+
+	# --- place: RMB with a solve brick, the camera looking +x
+	w._fly_to(Vector3((x0 - 4) * stud, y * plate + 2.0, (z0 + 0.5) * stud), Vector3(1, 0, 0))
+	await w._frames(10)
+	PuzzleSites.place_kind = "lights_out"
+	_hold(&"solve_brick")
+	w.builder.target = {"cell": Vector3i(x0, top, z0), "normal": Vector3i.UP,
+			"position": Vector3((x0 + 0.5) * stud, y * plate, (z0 + 0.5) * stud)}
+	check("RMB with a solve brick puts one down", w.builder.place_target())
+	PuzzleSites.place_kind = ""
+	await w._frames(14)
+	var sb := _first(wr, &"solve_brick")
+	check("the solve brick is there", sb.x != 1 << 30)
+	check("it made a site (%d)" % wr.sites.size(), wr.sites.size() == 1)
+	if wr.sites.size() != 1:
+		_finish()
+		return
+	var s: Dictionary = wr.sites.values()[0]
+	check("the site is lights out (place_kind)", str(s.kind) == "lights_out")
+	var f := int(s.facing)
+	var fwd: Vector3i = PuzzleSites.SIDES[f]
+	var right: Vector3i = PuzzleSites.SIDES[MineWiring.right_of(f)]
+	# By the solve brick, away from the plates: the pictures from here keep
+	# the player off them (a step there would say something over the seal).
+	var floor_cell := PuzzleSites.at(wr, s, PuzzleSites.SIZE - 2, 1, -1)
+	check("its floor is sealed", PuzzleSites.cell_sealed(floor_cell) and BrickTerrain.solid_at(floor_cell.x, floor_cell.y, floor_cell.z) != 0)
+
+	# --- bound: a locked chest behind the brick, a receiver on its channel
+	# touching it, a door beside the receiver, a player's lever by the door.
+	var p := sb - fwd * 6 - right * 3
+	var block := Vector3i(floori(p.x / float(MineChests.STUDS)), y, floori(p.z / float(MineChests.STUDS)))
+	var clo: Vector3i = w.chests.lo_cell(block)
+	check("a locked chest put down behind the brick", w.chests.place(block, [], false, &"locked_chest"))
+	var ckey := MineChests.key_of(block)
+	var rx := 2 if right.x > 0 else (-1 if right.x < 0 else 0)
+	var rz := 2 if right.z > 0 else (-1 if right.z < 0 else 0)
+	var recv := clo + Vector3i(rx, 0, rz)
+	var door := recv + right
+	check("a receiver on the brick's channel, touching the chest",
+			wr.place_device(recv, &"wire_receiver", false, false, 0, int(s.channel)))
+	check("a door beside it", wr.place_device(door, &"door", false, false, f))
+	var lever := door - fwd
+	check("a lever of the player's beside the door, on", wr.place_device(lever, &"lever", true, false))
+	await w._frames(16)
+	check("the receiver and the door are bound to the puzzle", PuzzleSites.is_bound(wr, recv) and PuzzleSites.is_bound(wr, door))
+	check("the door stays shut with the lever on", not wr.is_open(door))
+	check("the chest is locked", w.chests.locked(ckey))
+
+	# --- lights out: its picture, then a step on a plate
+	var mid := _site_mid(s)
+	await _overview(s, "puzzles_lights_out.png")
+	var ps: Array = PuzzlePlates.plates(wr, s)
+	var lit0: Array = ps.map(func(c): return bool(wr.devices[c].lit))
+	var middle: Vector3i = _plate_at(wr, s, [1, 1])
+	await _step(wr, middle if middle.x != 1 << 30 else ps[0], fwd)
+	var flipped := 0
+	for i in ps.size():
+		if bool(wr.devices[ps[i]].lit) != bool(lit0[i]):
+			flipped += 1
+	check("lights out: standing on the middle plate flips its cross (%d)" % flipped, flipped == 5)
+	await _overview(s, "puzzles_lights_out_step.png")
+
+	# --- seal: a real shot, a pickaxe, a blast, a shot at the door
+	var r0 := PuzzleSites.refused
+	var fp := Vector3((floor_cell.x + 0.5) * stud, (floor_cell.y + 1) * plate, (floor_cell.z + 0.5) * stud)
+	w._mine(w.to_global(fp), Vector3.DOWN, null)
+	await w._frames(20)
+	check("a real shot at the floor: it stays", BrickTerrain.solid_at(floor_cell.x, floor_cell.y, floor_cell.z) != 0)
+	check("the shot is refused (%d)" % (PuzzleSites.refused - r0), PuzzleSites.refused > r0)
+	var said: String = wr._say.text if wr._say != null else ""
+	check("the subtitle says it is sealed (%s)" % said, said.contains("sealed") and wr._say.visible)
+	await _picture(fp, Vector3(-fwd) * 3.0 + Vector3(0, 3.0, 0) - Vector3(right) * 1.0, "puzzles_sealed.png", true)
+	_hold(&"pickaxe")
+	var r1 := PuzzleSites.refused
+	w.builder.target = {"cell": floor_cell, "normal": Vector3i.UP, "position": fp - Vector3(0, 0.01, 0),
+			"material": PuzzleSites.temple_material()}
+	w.builder.break_target()
+	await w._frames(20)
+	check("a pickaxe on the floor: it stays", BrickTerrain.solid_at(floor_cell.x, floor_cell.y, floor_cell.z) != 0)
+	check("the pickaxe is refused", PuzzleSites.refused > r1)
+	var pc: Vector3 = wr.device_box(ps[0]).get_center()
+	w.blast(w.to_global(pc), 2.0)
+	await w._frames(30)
+	check("a blast over a plate: the plate and the floor stay", wr.devices.has(ps[0])
+			and BrickTerrain.solid_at(floor_cell.x, floor_cell.y, floor_cell.z) != 0)
+	var db: AABB = wr.device_box(door)
+	w._mine(w.to_global(db.get_center() - Vector3(fwd) * (db.size.x * 0.5 if fwd.x != 0 else db.size.z * 0.5)), Vector3(fwd), null)
+	await w._frames(20)
+	check("a real shot at the door: it stays, shut", wr.devices.has(door) and not wr.is_open(door))
+	check("the solve brick is still there", wr.devices.has(sb))
+
+	# --- wrench: the next kind, light once
+	check("wrench -> light once", await _wrench(wr, sb, s, "light_once"))
+	await _overview(s, "puzzles_light_once.png")
+	var walk: Array = PuzzleSites.solution(wr, s)
+	for i in mini(3, walk.size()):
+		await _step(wr, _plate_at(wr, s, walk[i]), fwd)
+	var lit := PuzzlePlates.plates(wr, s).filter(func(c): return bool(wr.devices[c].lit)).size()
+	check("light once: three steps along the walk, three lit (%d)" % lit, lit == 3)
+	await _overview(s, "puzzles_light_once_lit.png")
+
+	# --- order: the plates and the tablet that lists the order
+	check("wrench -> order", await _wrench(wr, sb, s, "order"))
+	await _overview(s, "puzzles_order.png")
+	var tab := _first_of(wr, s, &"clue_tile")
+	if tab.x != 1 << 30:
+		await _closeup(wr, tab, "puzzles_order_tablet.png")
+
+	# --- simon: step on a plate, it plays; the note named in a subtitle
+	check("wrench -> simon", await _wrench(wr, sb, s, "simon"))
+	await _overview(s, "puzzles_simon.png")
+	var sp: Array = PuzzlePlates.plates(wr, s)
+	await _step(wr, sp[0], fwd)
+	var playing := false
+	for i in 400:
+		await w._frames(1)
+		if PuzzlePlates.plates(wr, s).any(func(c): return bool(wr.devices[c].lit)) \
+				and PuzzleSites.last_said.begins_with("[tone"):
+			playing = true
+			break
+	check("simon: stepped on, it plays a note (%s)" % PuzzleSites.last_said, playing)
+	if playing:
+		await _picture(mid, _over(s), "puzzles_simon_playing.png", true)
+
+	# --- combination: the dials, a tablet read out, then solved
+	check("wrench -> combination", await _wrench(wr, sb, s, "combination"))
+	await _overview(s, "puzzles_combination.png")
+	var dials := (s.devs as Array).filter(func(c): return wr.devices.has(c) and wr.devices[c].item == &"dial")
+	check("combination: dials laid (%d)" % dials.size(), dials.size() >= 3)
+	if not dials.is_empty():
+		var dmid: Vector3 = wr.device_box(dials[dials.size() >> 1]).get_center()
+		await _picture(dmid, Vector3(-fwd) * 3.2 + Vector3(0, 1.8, 0), "puzzles_dials.png")
+	var tab2 := _first_of(wr, s, &"clue_tile")
+	if tab2.x != 1 << 30:
+		_hold(&"stone")
+		w.builder.target = {"device": tab2, "position": wr.device_box(tab2).get_center()}
+		check("RMB on a clue tablet reads it out", w.builder.place_target()
+				and PuzzleSites.last_said.begins_with("[tablet]"))
+		await _closeup(wr, tab2, "puzzles_tablet.png", true)
+	var code: Array = PuzzleSites.solution(wr, s)
+	_hold(&"stone")
+	for i in dials.size():
+		var guard := 0
+		while int(wr.devices[dials[i]].setting) != int(code[i]) and guard < 12:
+			w.builder.target = {"device": dials[i], "position": wr.device_box(dials[i]).get_center()}
+			w.builder.place_target()
+			guard += 1
+	await w._frames(20)
+	check("combination: the dials turned to the answer, solved", bool(s.solved))
+	check("the receiver gives 15", wr.output_of(recv) == 15)
+	check("the door opens", wr.is_open(door))
+	check("the locked chest opens now", not w.chests.locked(ckey))
+	check("the seal is gone", PuzzleSites.boxes.is_empty() and not PuzzleSites.cell_sealed(floor_cell))
+	await _picture(mid, _over(s), "puzzles_solved.png")
+	var cbox: AABB = w.chests.box_of(block)
+	var dmid2 := (wr.device_box(door).get_center() + cbox.get_center()) * 0.5
+	await _picture(dmid2, Vector3(-fwd) * 3.5 + Vector3(0, 2.0, 0) + Vector3(-right) * 1.5, "puzzles_door_chest.png")
+
+	# --- the items' icons in the hotbar (the padlock on the locked chest)
+	var inv: Inventory = w.builder.inv
+	var ids := [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest"]
+	for i in ids.size():
+		inv.active_slot = i
+		inv.pick(ids[i])
+	inv.changed.emit()
+	await w._frames(20)
+	check("the puzzle items in the hotbar", ids.all(func(id): return inv.select_item(id)))
+	inv.active_slot = 4
+	inv.changed.emit()
+	await w._frames(10)
+	await w._shot(UserPaths.DEV + "puzzles_icons.png")
+	_finish()
+
+
+func _finish() -> void:
+	PuzzleSites.place_kind = ""
+	print("[puzzles-gate] %s" % ("PUZZLES-GATE PASS" if fails.is_empty() else "PUZZLES-GATE FAIL: " + "; ".join(fails)))
+	w.get_tree().quit(0 if fails.is_empty() else 1)
+
+
+## RMB with the wrench on the solve brick: the next kind laid, new.
+func _wrench(wr: MineWiring, sb: Vector3i, s: Dictionary, kind: String) -> bool:
+	_hold(&"wrench")
+	w.builder.target = {"device": sb, "position": wr.device_box(sb).get_center()}
+	var ok: bool = w.builder.place_target()
+	await w._frames(16)
+	return ok and str(s.kind) == kind and not bool(s.solved)
+
+
+## Stand on a plate (the player's feet on its top), then step off it.
+func _step(wr: MineWiring, c: Vector3i, fwd: Vector3i) -> void:
+	var b := wr.device_box(c)
+	w._fly_to(Vector3(b.get_center().x, b.end.y, b.get_center().z), Vector3(fwd))
+	await w._frames(16)
+	w._fly_to(Vector3(b.get_center().x, b.end.y + 3.0, b.get_center().z), Vector3(fwd))
+	await w._frames(16)
+
+
+func _site_mid(s: Dictionary) -> Vector3:
+	var lo: Vector3i = s.lo
+	var hi: Vector3i = s.hi
+	return Vector3((lo.x + hi.x + 1) * 0.5 * stud, lo.y * plate, (lo.z + hi.z + 1) * 0.5 * stud)
+
+
+## The camera's offset for a whole site: behind the solve brick, high.
+func _over(s: Dictionary) -> Vector3:
+	var fwd := Vector3(PuzzleSites.SIDES[int(s.facing)])
+	var size := PuzzleSites.SIZE * stud
+	return -fwd * size * 0.95 + Vector3(0, size * 0.85, 0)
+
+
+func _overview(s: Dictionary, file: String) -> void:
+	await _picture(_site_mid(s), _over(s), file)
+
+
+## A part seen from its front (where it faces), close.
+func _closeup(wr: MineWiring, c: Vector3i, file: String, hud := false) -> void:
+	var b := wr.device_box(c)
+	var face := Vector3(PuzzleSites.SIDES[int(wr.devices[c].get("facing", 0))])
+	await _picture(b.get_center(), face * 2.4 + Vector3(0, 1.0, 0), file, hud)
+
+
+func _picture(mid: Vector3, off: Vector3, file: String, hud := false) -> void:
+	var cam_at := mid + off
+	var d := (mid - cam_at).normalized()
+	w._fly_to(cam_at - Vector3(0, 1.6, 0), Vector3(d.x, 0, d.z))
+	w.walker.pitch = asin(clampf(d.y, -1.0, 1.0))
+	if w._hud_layer != null:
+		w._hud_layer.visible = hud
+	await w._frames(40)
+	await w._shot(UserPaths.DEV + file)
+	if w._hud_layer != null:
+		w._hud_layer.visible = true
+
+
+func _first(wr: MineWiring, item: StringName) -> Vector3i:
+	for c in wr.devices:
+		if wr.devices[c].item == item:
+			return c
+	return Vector3i(1 << 30, 0, 0)
+
+
+func _first_of(wr: MineWiring, s: Dictionary, item: StringName) -> Vector3i:
+	for c in s.devs:
+		if wr.devices.has(c) and wr.devices[c].item == item:
+			return c
+	return Vector3i(1 << 30, 0, 0)
+
+
+func _plate_at(wr: MineWiring, s: Dictionary, g) -> Vector3i:
+	for c in PuzzlePlates.plates(wr, s):
+		if int(wr.devices[c].gx) == int(g[0]) and int(wr.devices[c].gy) == int(g[1]):
+			return c
+	return Vector3i(1 << 30, 0, 0)
+
+
+func _hold(id: StringName) -> void:
+	var inv: Inventory = w.builder.inv
+	if not inv.select_item(id):
+		inv.pick(id)
+	check("%s in the hand" % id, inv.hand() != null and inv.hand().id == id)
