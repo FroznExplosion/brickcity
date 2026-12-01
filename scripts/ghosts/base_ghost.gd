@@ -116,6 +116,10 @@ static var _matrix_cache: Dictionary = {}
 ## Health of the ghost itself, behind the shell. 0 = derive from [member ghost_class].
 @export var ghost_hp: float = 0.0
 
+## Fling shards of the prop's mesh when its shell breaks. Off when the prop is a real brick
+## build that comes apart into its own bricks (WornBuild, Docs/HauntRun.md 2).
+@export var fling_debris: bool = true
+
 @export_group("Class balance")
 ## Ectoplasm of a COMMON. Clutter: half a second of beam and it pops.
 @export var common_ghost_hp: float = 50.0
@@ -966,6 +970,10 @@ func _apply_phase_visuals() -> void:
 ## enough to do to a whole room of props at once, which is the point.
 func _shatter_prop() -> void:
 	var parent := get_tree().current_scene if get_tree() != null else get_parent()
+	if not fling_debris:
+		if _prop_visual != null:
+			_prop_visual.visible = false
+		return
 	if parent == null or prop == null:
 		return
 	var origin := global_position + Vector3(0.0, prop.get_hover_height(), 0.0)

@@ -1,7 +1,7 @@
 # Haunt Run — rush in, explore, rush down, stand
 
 Planning note, started 2026-11-30; decisions 2026-12-01 (sections 7 and 9).
-Built so far: only the damage rule (8.1). It grows the defense scene
+Built so far: the damage rule (8.1) and the first haunted room (section 11). It grows the defense scene
 (Docs/Defense.md) into the game's mission shape.
 
 User, 2026-11-30: like John Carpenter's Toxic Commandos (move through an area,
@@ -160,12 +160,12 @@ What exists in the defense scene works as it is, with these differences:
 
 Each step can be played on its own.
 
-1. **One haunted room.** A hand-built room with brick furniture, possessed
+1. **One haunted room** (built, section 11). A hand-built room with brick furniture, possessed
    ghosts in FREE_ROAM flying at the player, kinetic breaks the furniture
    into bricks, the beam burns the spirit. The damage rule of 8.1 is done.
    New: a ghost wearing a real brick build instead of a mesh (the
    `DefenseBuild` pattern on a moving body).
-2. **A room that wakes.** The same room, dormant until disturbed: the doors
+2. **A room that wakes** (built, section 11). The same room, dormant until disturbed: the doors
    lock, the fight, the lights come on when it is cleared (10.3).
 3. **The basement defense.** The defense scene's rounds in one room: indoor
    lanes, portal spawns, the Seal instead of the core, three rounds and a
@@ -445,10 +445,10 @@ In the order of section 6, with what each beat needs:
 | Piece | Needed by | Exists? |
 |---|---|---|
 | Damage rule of 8.1 | every beat | **built 2026-12-01** |
-| A ghost wearing a real brick furniture build | every beat | no: the `DefenseBuild` pattern on a moving body |
+| A ghost wearing a real brick furniture build | every beat | **built** (`WornBuild`, section 11) |
 | Furniture builds (gnome, coat rack, armchair, plates, clock, barrels, boiler) | every beat | partly: room furniture exists; it needs `PossessablePropData` per build |
 | FREE_ROAM ghosts | beats 0 to 4 | yes (`GhostBehavior`) |
-| Room states: dormant, awake (doors lock), cleared (lights on); tells; triggers | beat 2 | no |
+| Room states: dormant, awake (doors lock), cleared (lights on); tells; triggers | beat 2 | **built** (`HauntRoom`, section 11) |
 | The map: rooms dark or lit, pieces found | beat 2 | no |
 | Rebuild spots: a marked gap filled with bricks in build mode | beat 2 | no: build mode exists, a gap that counts as filled is new |
 | The Seal: three pieces, a frame, carried, set down, charges, can be destroyed | beats 2 to 5 | no: a `TDObjective` that charges |
@@ -485,3 +485,61 @@ Not designed. To decide later: whether towers get a permanent level from
 the story (on top of U in a mission), whether the player gets stats (beam
 strength, build speed), and whether that would break the decision that
 nothing carries over except towers.
+
+## 11. Built: the first haunted room (2026-12-01)
+
+`scenes/haunt_room.tscn`, code in `scripts/haunt/`. Steps 1 and 2 of section 6.
+
+```
+godot --path . res://scenes/haunt_room.tscn
+godot --headless --path . --fixed-fps 60 res://scenes/haunt_room.tscn -- --gate
+godot --path . --fixed-fps 60 res://scenes/haunt_room.tscn -- --gate --shot
+```
+
+A dark hall leads to a parlour with a bookcase and a piano (plain brick
+furniture), and a chair, a table and a lamp that are possessed. The room is
+dormant: the three sit still as furniture, and now and then one jolts. Walk up
+to the piano (or hit one of them) and the room wakes: bricks slam across both
+doorways, the lights stutter, and the furniture flies at you (melee ghosts hit
+once and scatter; the lamp is an exploder). The gun breaks furniture into its
+bricks; the beam on F burns the spirits that come out and only chips
+furniture. The last one put down clears the room: the doors open and the
+lights come on. The wreckage stays. Broken furniture pays bricks; spirits
+burnt pay plasma; the beam burns plasma.
+
+| Piece | What it is |
+|---|---|
+| `HauntFurniture` | Furniture as `BuildRecipe` builds: chair, table, lamp, bookcase, piano. Read like the defense builds: the player's library (`builds/haunt/<id>.json`), a content pack's, else the recipe in code. Weight per piece; object health 7 per brick, at least 60. |
+| `WornBuild` | A ghost's furniture as real bricks. A chunk in the scene's `BrickWorld` (the room uses `DefenseBricks`) with no body of its own; the ghost's collider takes the hits and its health pool keeps the number. The ghost's visual is the build's mesh. As the object layer falls, bricks are split off and thrown (60% of them by the break); at the break every brick left comes off as rubble. Made with `prop_for` before the ghost enters the tree. |
+| `HauntRoom` | One room's DORMANT / AWAKE / CLEARED. Residents dormant with their behaviour off; tells (a jolt of the drawn furniture) every 2.5-5 s with the player within 14 m; triggers (a point and a radius); a hit on any resident wakes it. Awake: a brick bar laid across each doorway (`DefenseBricks.lay`), residents kept inside the room's bounds. Cleared: bars gone, lights on. |
+| `HauntRoomScene` | The test room, the player (FpsRig, PlayerKit, the plasma beam), the two purses, and the gate. |
+
+Changed elsewhere for it: `DefenseBricks.rubble_seconds` (the house keeps its
+wreckage; 600 s here, the defense's 25 unchanged) and `DefenseBricks.shed` (a
+split off a chunk that is not a tower); `BaseGhost.fling_debris` (off for
+furniture: its own bricks are the debris).
+
+**The gate**, 20 checks: dormant, dark and open at the start; the residents
+are bricks (chair 12, table 6, lamp 8); they sit still on the floor; a tell
+comes; the piano wakes the room; the doors lock (a ray through the doorway
+hits bricks); everyone fights; the beam only chips the table and burns
+plasma; kinetic hits knock bricks off before the break, and the break throws
+every brick; the player's gun breaks the chair; the beam burns the spirits
+out; the purses pay; the room clears, the doors open, the lights come on; no
+resident left the room; the wreckage lies in it. Passes headless and in a
+window (Linux, software Vulkan, 2026-12-01).
+
+**Not yet:**
+
+1. **A thrower can't wear furniture.** A thrower's visual is a swirl of copies
+   of its prop, not one mesh, so `WornBuild` doesn't draw it. Dining-room
+   plates (10.3) need a cluster of small builds.
+2. **Plain furniture can't be broken.** The bookcase and piano are laid
+   bricks with a body; searching by breaking (10.3) needs them to take hits,
+   as a `DefenseBuild` does.
+3. **Ghosts move through furniture.** They set their position; only the
+   room's walls hold them (by the bounds clamp).
+4. **Rubble is not picked up.** Bricks are paid when the furniture breaks.
+5. **An interact key.** A trigger is walking up to it, for now.
+6. Seen only in this test room's block-out walls: the real house is room
+   modules (section 4).
