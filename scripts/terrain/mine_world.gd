@@ -352,6 +352,18 @@ func _ready() -> void:
 	add_child(buildings_far)
 	buildings_far.setup(self)
 	wiring.set_hud(_hud_layer)
+	# Puzzles (Docs/MinePuzzles.md 2.6): a locked chest opens while something
+	# powered touches it; the seal says why a shot or a pickaxe did nothing.
+	chests.lock_fn = func(key: String) -> bool:
+		var b: Vector3i = chests.chests[key].block
+		var lo := chests.lo_cell(b)
+		return not PuzzleSites.powered_beside(wiring, lo,
+				lo + Vector3i(MineChests.STUDS - 1, MineChests.PLATES - 1, MineChests.STUDS - 1))
+	var said := [0]
+	PuzzleSites.on_refuse = func() -> void:
+		if Time.get_ticks_msec() - said[0] > 1500:
+			said[0] = Time.get_ticks_msec()
+			PuzzleSites.say(wiring, "[sealed -- solve the puzzle first]")
 	farming = MineFarming.new()
 	farming.name = "Farming"
 	add_child(farming)
@@ -454,6 +466,8 @@ func _ready() -> void:
 			_run_shift_gate()
 		elif "--gate=deep" in OS.get_cmdline_user_args():
 			_run_deep_gate()
+		elif "--gate=details" in OS.get_cmdline_user_args():
+			_run_details_gate()
 		elif "--gate=mouth" in OS.get_cmdline_user_args():
 			_run_mouth_gate()
 		elif "--gate=handover" in OS.get_cmdline_user_args():
@@ -544,6 +558,8 @@ func generate(s: Dictionary) -> void:
 	TerrainFit.set_enabled(bool(fill.get("fitted", false)) or "--fitted" in OS.get_cmdline_user_args())
 	_save_brick_calibration(fill)
 	# Before anything bakes: the tiles are made from the field WITH them.
+	# Broken detail pieces (Docs/TerrainRegions.md 14.4), before any tile.
+	_load_details()
 	var loaded := _load_edits()
 	_load_pieces()
 	_load_placed()
@@ -1033,9 +1049,97 @@ func _origin_step() -> void:
 ## `blast`) breaks the bricks round it; anything else is a shot (`_mine`).
 func _world_hit(point: Vector3, dir: Vector3, info) -> void:
 	if info is Dictionary and bool(info.get("blast", false)):
-		blast(point, clampf(float(info.get("radius", 1.2)), 0.8, 1.6))
+		var radius := clampf(float(info.get("radius", 1.2)), 0.8, 1.6)
+		blast(point, radius)
+		_blast_details(point, radius)
 	else:
 		_mine(point, dir, info)
+
+
+## THE DETAIL LAYER BREAKS (Docs/TerrainRegions.md 14.4). The tiles and cave
+## sections a stretch of the world (local) passes through.
+func _detail_tiles_near(points: Array) -> Array:
+	var out := []
+	var tile_m := float(BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
+	var sec := BrickTerrain.get_deep_section_plates()
+	var plate := BrickWorld.get_plate_metres()
+	for p: Vector3 in points:
+		var k := Vector2i(floori(p.x / tile_m), floori(p.z / tile_m))
+		if _streamer != null:
+			var t = _streamer._tiles.get(k)
+			if t != null and not out.has(t):
+				out.append(t)
+		if _deep != null:
+			var s = _deep._secs.get(Vector3i(k.x, floori(float(floori(p.y / plate)) / sec), k.y))
+			if s != null and not out.has(s):
+				out.append(s)
+	return out
+
+
+## A shot (or a swing) meets a detail piece on its last 3 m before `point`
+## (global): that one piece breaks, and nothing else. True if one did.
+func _break_detail(point: Vector3, dir: Vector3) -> bool:
+	if not BrickTerrain.get_edge_slopes():
+		return false
+	var at := to_local(point)
+	var ldir := (global_transform.basis.inverse() * dir).normalized()
+	var from := at - ldir * 3.0
+	var to := at + ldir * 0.3
+	var best := {}
+	var best_t: TerrainTile = null
+	for t: TerrainTile in _detail_tiles_near([from, at]):
+		var h := t.detail_hit(t.to_local(to_global(from)), t.to_local(to_global(to)))
+		if not h.is_empty() and (best.is_empty() or float(h.d) < float(best.d)):
+			best = h
+			best_t = t
+	if best_t == null or not best_t.break_detail(best.kind, int(best.index)):
+		return false
+	_details_dirty = true
+	_edits_dirty = true
+	return true
+
+
+## A blast breaks every piece in its reach.
+func _blast_details(point: Vector3, radius: float) -> void:
+	if not BrickTerrain.get_edge_slopes():
+		return
+	var at := to_local(point)
+	var n := 0
+	var pts := [at]
+	for o in [Vector3(radius, 0, 0), Vector3(-radius, 0, 0), Vector3(0, 0, radius), Vector3(0, 0, -radius),
+			Vector3(0, radius, 0), Vector3(0, -radius, 0)]:
+		pts.append(at + o)
+	for t: TerrainTile in _detail_tiles_near(pts):
+		n += t.break_details_in(t.to_local(point), radius)
+	if n > 0:
+		_details_dirty = true
+		_edits_dirty = true
+
+
+var _details_dirty := false
+
+
+## The broken pieces' file, beside the world's edits.
+func _details_path() -> String:
+	return save_path().get_basename() + ".details"
+
+
+func _load_details() -> void:
+	var keys := PackedInt64Array()
+	if FileAccess.file_exists(_details_path()):
+		var f := FileAccess.open(_details_path(), FileAccess.READ)
+		if f != null:
+			var v = f.get_var()
+			if v is PackedInt64Array:
+				keys = v
+	BrickTerrain.set_detail_removed(keys)
+
+
+func _save_details() -> void:
+	DirAccess.make_dir_recursive_absolute(_save_dir())
+	var f := FileAccess.open(_details_path(), FileAccess.WRITE)
+	if f != null:
+		f.store_var(BrickTerrain.get_detail_removed())
 
 
 ## A BLAST at `point` (global): every whole brick in the box `radius` round it
@@ -1118,6 +1222,8 @@ func _mine(point: Vector3, dir: Vector3, _info) -> void:
 		return
 	if wiring != null and wiring.shot(to_local(point)):
 		return
+	if _break_detail(point, dir):
+		return
 	if collapse != null and collapse.shoot(point, dir, _info):
 		return
 	if _break_jobs.size() >= MAX_BREAK_JOBS:
@@ -1183,6 +1289,8 @@ func _land_break_job(job: Array) -> void:
 	var found: Dictionary = job[1][0]
 	var hole: int = job[4]
 	var runs: PackedInt32Array = found.get("runs", PackedInt32Array())
+	# A sealed puzzle's bricks stay (Docs/MinePuzzles.md 2.6).
+	runs = PuzzleSites.filter_runs(runs)
 	if runs.is_empty():
 		if hole >= 0:
 			bricks.drop_hole(hole)
@@ -1241,6 +1349,10 @@ func _break_from_box(hole: int, box: AABB) -> void:
 	for z in range(z0, z1):
 		for x in range(x0, x1):
 			runs.append_array([x, z, p0, p1])
+	if PuzzleSites.runs_sealed(runs):
+		PuzzleSites.refuse()   # a sealed puzzle's brick stays (MinePuzzles.md 2.6)
+		bricks.drop_hole(hole)
+		return
 	var res: Dictionary = BrickTerrain.clear_runs(runs)
 	if int(res.get("removed", 0)) == 0:
 		bricks.drop_hole(hole)
@@ -2437,6 +2549,9 @@ func sequencer_closed(p: SequencerPanel) -> void:
 func open_chest(key: String) -> void:
 	if chests == null or not chests.chests.has(key):
 		return
+	if chests.locked(key):
+		PuzzleSites.say(wiring, "[rattle -- the chest is locked]")
+		return
 	if _inv_screen != null:
 		_inv_screen.close_screen()
 	if MineChests.is_smelter(chests.item_of(key)):
@@ -2991,6 +3106,9 @@ func save_edits(wait := false) -> void:
 		return
 	_edits_dirty = false
 	_world_dirty = false
+	if _details_dirty:
+		_details_dirty = false
+		_save_details()
 	if hands != null:
 		hands.sync_ammo()
 	if _inv_dirty:
@@ -6922,6 +7040,61 @@ func _collapse_quiet(frames: int) -> void:
 		await get_tree().process_frame
 		if not collapse.busy():
 			return
+
+
+## -- --gate=details: the ground's detail layer in the scene (Docs/
+## TerrainRegions.md 14.4). A near tile with its collider and a gentle slope:
+## a ray down over the slope's middle stops on its ramp (not on the ground
+## under it); a shot there (_world_hit) breaks that one piece -- its
+## instance gone, the broken list one long -- and the same ray then reaches
+## the ground; the world's save writes the broken list (.details).
+func _run_details_gate() -> void:
+	await _frames(90)
+	var fails: Array[String] = []
+	var check := func(what: String, ok: bool) -> void:
+		print("[details-gate] %s %s" % ["ok  " if ok else "FAIL", what])
+		if not ok:
+			fails.append(what)
+	var stud := BrickWorld.get_stud_metres()
+	var plate := BrickWorld.get_plate_metres()
+	var tile: TerrainTile = null
+	for t in _streamer.tiles():
+		var tt := t as TerrainTile
+		if tt.has_collision() and (tt._data.get("slopes_long", PackedFloat32Array()) as PackedFloat32Array).size() > 0:
+			tile = tt
+			break
+	check.call("a near tile with its collider has gentle slopes", tile != null)
+	if tile == null:
+		print("[details-gate] DETAILS-GATE FAIL")
+		get_tree().quit(1)
+		return
+	var b: PackedFloat32Array = tile._data["slopes_long"]
+	var o := Vector3(b[3], b[7], b[11])
+	var z := Vector3(b[2], b[6], b[10]).normalized()
+	var mid := o + z * stud   # the middle of its two studs
+	var want := plate * 0.35 + (plate * 3.0 - plate * 0.35) * 0.5
+	var down := func() -> float:
+		await get_tree().physics_frame
+		var from := tile.to_global(mid + Vector3(0, 1.5, 0))
+		var hit := get_world_3d().direct_space_state.intersect_ray(
+				PhysicsRayQueryParameters3D.create(from, from + Vector3.DOWN * 3.0, Layers.WORLD))
+		return INF if hit.is_empty() else tile.to_local(hit.position).y - o.y
+	var h1: float = await down.call()
+	check.call("a ray down stops on its ramp (%.3f m over the ground, the slope %.3f there)" % [h1, want],
+			absf(h1 - want) < 0.04)
+	var before := BrickTerrain.get_detail_removed().size()
+	_world_hit(tile.to_global(mid + Vector3(0, want, 0)), Vector3.DOWN, null)
+	var mi := tile.get_node_or_null(^"SlopesLong") as MultiMeshInstance3D
+	var gone := mi != null and mi.multimesh.get_instance_transform(0).basis.determinant() == 0.0
+	check.call("a shot breaks that one piece (broken %d -> %d, its instance gone %s)" % [before,
+			BrickTerrain.get_detail_removed().size(), gone],
+			BrickTerrain.get_detail_removed().size() == before + 1 and gone)
+	var h2: float = await down.call()
+	check.call("the ray then reaches the ground (%.3f m)" % h2, absf(h2) < 0.04)
+	save_edits(true)
+	check.call("the save writes the broken list", FileAccess.file_exists(_details_path()))
+	print("[details-gate] DETAILS-GATE %s" % ("PASS" if fails.is_empty() else "FAIL"))
+	get_tree().quit(0 if fails.is_empty() else 1)
 
 
 func _run_cave_gate() -> void:

@@ -198,6 +198,14 @@ int cave_pool_water(const GenParams &p, uint32_t seed, int x, int yb, int z, boo
 /// floor. biome_column already has the bowl cut.
 constexpr int LAKE_REGION = 384;
 int lake_level_at(const GenParams &p, uint32_t seed, int x, int z, int *bed = nullptr);
+
+/// JUTS (Docs/TerrainRegions.md 14.3): a wall brick of the pattern library
+/// running 1-2 studs out into cave air is part of the generated ground. The
+/// fit sets this once the world's library is in: the footprint (studs, at
+/// course yb) of the pattern brick over (x, yb, z) when that brick is one
+/// chosen to jut, else false. Null: no juts.
+using JutBrickFn = bool (*)(int x, int yb, int z, int &bx, int &bz, int &sx, int &sz);
+void set_jut_hook(JutBrickFn f);
 inline BColumn biome_column(uint32_t seed, int x, int z) { return biome_column(gen_params(), seed, x, z); }
 /// The material of brick `yb` (absolute brick index) of the column, 0 air.
 int biome_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z);

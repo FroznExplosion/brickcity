@@ -36,7 +36,7 @@ extends SceneTree
 
 const LAYERS := 32            # tall, in beads
 const LONG := 64              # long, in beads
-const PX := 32                # pixels a bead
+const PX := 16                # pixels a bead (32 until 2026-12-01: halved, TerrainRegions.md 2.4)
 const SLOPE_MAX := 1.5        # encoded range: steeper groove walls are clipped
 const SHADE_K := 0.8
 

@@ -1204,6 +1204,15 @@ public:
     /// ("slopes", "slopes_long" in build_tile's data; TerrainRegions.md 14).
     static void set_edge_slopes(bool on);
     static bool get_edge_slopes();
+    /// A detail piece's name (Docs/TerrainRegions.md 14.4): its kind (the
+    /// DetailKind / TerrainTile.DETAIL_KINDS order), world origin, Y and Z.
+    static int64_t detail_key(int kind, Vector3 world_origin, Vector3 y_axis, Vector3 z_axis);
+    /// Breaks a piece: left out of every bake after (tile tx, tz's regions
+    /// baked again). False if it was already.
+    static bool remove_detail(int64_t key, int tx, int tz);
+    /// The broken pieces, for the world's save; set: loaded (every tile again).
+    static PackedInt64Array get_detail_removed();
+    static void set_detail_removed(PackedInt64Array keys);
     /// The top course laid on the ground's bond (Docs/TerrainBond.md); the
     /// mine world turns it on, every other scene keeps the packer's ladder.
     static void set_bond_top(bool on);
