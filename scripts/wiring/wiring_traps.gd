@@ -351,6 +351,8 @@ static func evaluate(w) -> void:
 ## The highest level at a facing device's back and sides (not its front: what
 ## it fires into).
 static func _power_not_front(w, c: Vector3i, d: Dictionary) -> int:
+	if d.has("bound"):
+		return PuzzleSites.bound_level(w, c)   # a puzzle's reward: its puzzle's power only
 	var front := SIDES[int(d.facing)]
 	var lvl := 0
 	for s in SIDES:
