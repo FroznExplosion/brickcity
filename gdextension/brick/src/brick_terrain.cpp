@@ -6385,6 +6385,49 @@ static void place_voxel_details(const TileSample &s, int x0, int z0, int x1, int
     };
     auto unedited = [&](int lx, int c, int lz) { return course_unedited(gx0 + lx, c, gz0 + lz); };
     const int c_lo = floor_div(lo, PLATES_PER_CELL) + 2, c_hi = floor_div(hi - 1, PLATES_PER_CELL) - 1;
+    // A STEP of a cave floor (sgn +1: the neighbour's floor k courses up) or
+    // roof (sgn -1: its roof k courses down), k 1 to 3, the cave open k
+    // courses over (under) this cell: a steep slope (1), a tall slope over 2
+    // studs (2: the cell behind on the same floor, as open), a steep tall
+    // slope (3). Upside down under a roof: Y down, X = Y x Z keeps it a turn,
+    // not a mirror (the same mesh, its faces out).
+    auto cave_step = [&](int lx, int lz, int c, int sgn) -> bool {
+        auto open_k = [&](int x, int z, int k) {
+            for (int j = 1; j <= k; ++j) {
+                if (solid_c(x, c + sgn * j, z) || !unedited(x, c + sgn * j, z)) {
+                    return false;
+                }
+            }
+            return unedited(x, c, z) && solid_c(x, c, z);
+        };
+        for (int r = 0; r < 4; ++r) {
+            const int wx = lx + DX[r], wz = lz + DZ[r];
+            int k = 0;
+            while (k < 3 && solid_c(wx, c + sgn * (k + 1), wz) && unedited(wx, c + sgn * (k + 1), wz)) {
+                ++k;
+            }
+            if (k == 0 || solid_c(wx, c + sgn * (k + 1), wz) || !open_k(lx, lz, k)) {
+                continue;
+            }
+            if (k == 2 && !open_k(lx - DX[r], lz - DZ[r], 2)) {
+                continue;   // a two-course slope needs its two studs
+            }
+            const int line = DX[r] != 0 ? gx0 + wx : gz0 + wz;
+            const int along = (DX[r] != 0 ? gz0 + lz : gx0 + lx) + (sgn > 0 ? 31 : 37) * c;
+            if (step_choice(r + (sgn > 0 ? 0 : 4), line, along) == 0) {
+                continue;
+            }
+            const Vector3 Z((float)-DX[r], 0.0f, (float)-DZ[r]);
+            const Vector3 Y(0.0f, (float)sgn, 0.0f);
+            const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r]) * STUD_M,
+                    (float)((sgn > 0 ? c + 1 : c) * PLATES_PER_CELL) * PLATE_M,
+                    ((float)lz + 0.5f + 0.5f * DZ[r]) * STUD_M);
+            const DetailKind kind = k == 1 ? DK_SLOPE1 : (k == 2 ? DK_TALL2 : DK_TALL3);
+            push_detail(d[kind], Y.cross(Z), Y, Z, o, colour(wx, c + sgn, wz));
+            return true;
+        }
+        return false;
+    };
     for (int lz = z0; lz < z1; ++lz) {
         for (int lx = x0; lx < x1; ++lx) {
             const int top = top_of ? top_of(lx, lz) : INT_MAX;
@@ -6394,26 +6437,7 @@ static void place_voxel_details(const TileSample &s, int x0, int z0, int x1, int
                 const bool above = solid_c(lx, c + 1, lz);
                 // A FLOOR (solid here, air over it), not the column's top.
                 if (here && !above && (c + 1) * PLATES_PER_CELL <= top - 1) {
-                    bool placed = false;
-                    for (int r = 0; r < 4 && !placed; ++r) {
-                        const int wx = lx + DX[r], wz = lz + DZ[r];
-                        if (!solid_c(wx, c + 1, wz) || solid_c(wx, c + 2, wz)
-                                || !unedited(lx, c + 1, lz) || !unedited(wx, c + 1, wz) || !unedited(lx, c, lz)) {
-                            continue;
-                        }
-                        const int line = DX[r] != 0 ? gx0 + wx : gz0 + wz;
-                        const int along = (DX[r] != 0 ? gz0 + lz : gx0 + lx) + 31 * c;
-                        if (step_choice(r, line, along) == 0) {
-                            continue;
-                        }
-                        const Vector3 Z((float)-DX[r], 0.0f, (float)-DZ[r]);
-                        const Vector3 Y(0.0f, 1.0f, 0.0f);
-                        const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r]) * STUD_M,
-                                (float)((c + 1) * PLATES_PER_CELL) * PLATE_M,
-                                ((float)lz + 0.5f + 0.5f * DZ[r]) * STUD_M);
-                        push_detail(d[DK_SLOPE1], Y.cross(Z), Y, Z, o, colour(wx, c + 1, wz));
-                        placed = true;
-                    }
+                    const bool placed = cave_step(lx, lz, c, 1);
                     // A stalagmite where the cave is two courses tall over it.
                     if (!placed && !solid_c(lx, c + 2, lz) && unedited(lx, c, lz) && unedited(lx, c + 1, lz)
                             && hashf(gx0 + lx, gz0 + lz * 977 + c, 0x5A16) < 1.0f / 70.0f) {
@@ -6425,28 +6449,7 @@ static void place_voxel_details(const TileSample &s, int x0, int z0, int x1, int
                 }
                 // A ROOF (solid here, air under it).
                 if (here && !below) {
-                    bool placed = false;
-                    for (int r = 0; r < 4 && !placed; ++r) {
-                        const int wx = lx + DX[r], wz = lz + DZ[r];
-                        if (!solid_c(wx, c - 1, wz) || solid_c(wx, c - 2, wz)
-                                || !unedited(lx, c - 1, lz) || !unedited(wx, c - 1, wz) || !unedited(lx, c, lz)) {
-                            continue;
-                        }
-                        const int line = DX[r] != 0 ? gx0 + wx : gz0 + wz;
-                        const int along = (DX[r] != 0 ? gz0 + lz : gx0 + lx) + 37 * c;
-                        if (step_choice(r + 4, line, along) == 0) {
-                            continue;
-                        }
-                        // Upside down: Y points down, X = Y x Z keeps it a
-                        // turn, not a mirror (the same mesh, its faces out).
-                        const Vector3 Z((float)-DX[r], 0.0f, (float)-DZ[r]);
-                        const Vector3 Y(0.0f, -1.0f, 0.0f);
-                        const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r]) * STUD_M,
-                                (float)(c * PLATES_PER_CELL) * PLATE_M,
-                                ((float)lz + 0.5f + 0.5f * DZ[r]) * STUD_M);
-                        push_detail(d[DK_SLOPE1], Y.cross(Z), Y, Z, o, colour(wx, c - 1, wz));
-                        placed = true;
-                    }
+                    const bool placed = cave_step(lx, lz, c, -1);
                     // A stalactite where the cave is two courses tall under it.
                     if (!placed && !solid_c(lx, c - 2, lz) && unedited(lx, c, lz) && unedited(lx, c - 1, lz)
                             && hashf(gx0 + lx, gz0 + lz * 977 + c, 0x5A18) < 1.0f / 40.0f) {
@@ -11772,19 +11775,34 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                 }
             }
         }
-        // SHORES: land whose top is the sea's top course, beside a column the
-        // sea covers, takes a wet tile (darker, smooth) on that edge.
-        if (BrickFluid::get_sea_on()) {
-            const int sea_top = BrickFluid::get_sea_course() - 1;   // the sea's top course
+        // SHORES: land whose top is the water's top course -- the sea's, or a
+        // generated lake's (lake_level_at, the generator's own) -- beside a
+        // column the water covers, takes a wet tile (darker, smooth).
+        {
+            const bool sea = BrickFluid::get_sea_on();
+            const int sea_top = sea ? BrickFluid::get_sea_course() - 1 : INT_MIN;   // the sea's top course
+            const bool lakes = biomes_on() && gen_params().lakes;
+            const uint32_t seed = (uint32_t)BrickTerrain::get_seed();
             for (int lz = R.z0; lz < R.z1; ++lz) {
                 for (int lx = R.x0; lx < R.x1; ++lx) {
                     const int tp = s.tp[TileSample::idx(lx, lz)];
-                    if (floor_div(tp, PLATES_PER_CELL) != sea_top || !lower_ok(lx, lz, tp)) {
+                    const int tc = floor_div(tp, PLATES_PER_CELL);
+                    if ((!sea && !lakes) || !lower_ok(lx, lz, tp)) {
                         continue;
                     }
                     bool shore = false;
                     for (int r = 0; r < 4 && !shore; ++r) {
-                        shore = floor_div(s.tp[TileSample::idx(lx + DX[r], lz + DZ[r])], PLATES_PER_CELL) < sea_top;
+                        const int nx = lx + DX[r], nz = lz + DZ[r];
+                        const int nc = floor_div(s.tp[TileSample::idx(nx, nz)], PLATES_PER_CELL);
+                        if (nc >= tc) {
+                            continue;
+                        }
+                        if (sea && tc == sea_top) {
+                            shore = true;
+                        } else if (lakes) {
+                            const int l = lake_level_at(gen_params(), seed, gx0 + nx, gz0 + nz);
+                            shore = l != INT_MIN && l == tc;
+                        }
                     }
                     if (!shore) {
                         continue;

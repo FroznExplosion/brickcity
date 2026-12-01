@@ -146,6 +146,7 @@ func _initialize() -> void:
 
 	_check_pit(tiles[3])
 	_check_caves(tiles)
+	_check_lake()
 
 	BrickTerrain.clear_terrain_edits()
 	BrickFluid.reset(0.0, false)
@@ -285,6 +286,7 @@ func _check_caves(tiles: Array[Vector2i]) -> void:
 	var up := 0
 	var down := 0
 	var spikes := 0
+	var tall := 0
 	var dark := 0
 	var all := 0
 	for t in tiles:
@@ -299,14 +301,18 @@ func _check_caves(tiles: Array[Vector2i]) -> void:
 					all += 1
 					if key == "spikes":
 						spikes += 1
+					elif key.begins_with("slopes_tall"):
+						tall += 1
 					elif buf[i + 5] < 0.0:
 						down += 1
 					else:
 						up += 1
 					if ss == 20 and buf[i + 16] < 0.5:
 						dark += 1
-	print("    caves: %d slopes on floors, %d under roofs, %d spikes; %d of %d in the dark" % [up, down, spikes, dark, all])
+	print("    caves: %d slopes on floors, %d under roofs (%d of them tall), %d spikes; %d of %d in the dark" % [
+			up, down, tall, spikes, dark, all])
 	_expect(up > 0 and down > 0 and spikes > 0, "caves get floor slopes, roof slopes and spikes")
+	_expect(tall > 0, "caves' two- and three-course steps get tall slopes (%d)" % tall)
 	_expect(dark > 0, "cave pieces carry the cave's darkness")
 
 
@@ -333,6 +339,46 @@ func _steep_tiles(want: int) -> Array[Vector2i]:
 		out.append(scored[k][1])
 	print("    steep tiles: %s" % [scored.slice(0, want)])
 	return out
+
+
+## A generated lake's shore: lakes on (as the mine world's presets), the
+## first lake of a coarse search, its tile and the ring round it: shore tiles
+## occur, each on land at the lake's level beside lake water.
+func _check_lake() -> void:
+	BrickTerrain.set_gen_params({"lakes": true})
+	BrickFluid.reset(-50.0, true)
+	var found := Vector2i(1 << 30, 0)
+	for tz in range(-40, 41, 2):
+		for tx in range(-40, 41, 2):
+			if BrickFluid.lake_top(tx * TILE + 16, tz * TILE + 16) != -2147483648:
+				found = Vector2i(tx, tz)
+				break
+		if found.x != 1 << 30:
+			break
+	if found.x == 1 << 30:
+		_expect(false, "found a generated lake")
+		return
+	var shores := 0
+	var bad := 0
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var t := found + Vector2i(dx, dz)
+			var d: Dictionary = BrickTerrain.build_tile(t.x, t.y)
+			var ss := int(d.get("stud_stride", 16))
+			var buf: PackedFloat32Array = d.get("shore_tiles", PackedFloat32Array())
+			for i in range(0, buf.size(), ss):
+				var c := Vector2i(t.x * TILE + floori((buf[i + 3] + 0.5 * stud) / stud),
+						t.y * TILE + floori((buf[i + 11] + 0.5 * stud) / stud))
+				var tc := floori(BrickTerrain.surface_plate(c.x, c.y) / 3.0)
+				var wet := false
+				for nd in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					var l := BrickFluid.lake_top(c.x + nd.x, c.y + nd.y)
+					wet = wet or (l == tc and floori(BrickTerrain.surface_plate(c.x + nd.x, c.y + nd.y) / 3.0) < tc)
+				shores += 1
+				if not wet:
+					bad += 1
+	_expect(shores > 0 and bad == 0, "a lake's shore gets wet tiles at its level (%d, %d not beside the lake)" % [shores, bad])
+	BrickTerrain.reset_gen_params()
 
 
 func _count(d: Dictionary) -> int:
