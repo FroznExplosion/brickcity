@@ -909,10 +909,51 @@ each edit bake (slot, queue, bake, land, swap; build_tile's stages; bakes over
   bench `--check` and `--check --warm` PASS (0 stale, kept light == fresh).
   mine_world_probe's pass-cost check failed on main's DLL and this one alike
   under other chats' load (timing).
-- **Next (this chat):** cut the far bake (behind cells tile-wide, regions a
-  far edit rebakes) to bring 20 m shots to the next frame, then delete the
-  instant holes (TerrainBricks hide_at/_hide_far/hide_cells/holes/cavities,
-  the shader arrays) and the switch.
+- Later the same day (main b09c5cab): lava is asked NEAR in every path
+  (`lava_near_regions` in build_tile and relight_tile; sky_light_pass makes
+  the block-light grid only when lava is in reach -- before, any lava in the
+  world made it every bake), and deep sections' light is warmed too
+  (`BrickTerrain.warm_light_section`, `MineWorld._warm_section_step`). Bench
+  `--check --warm` (tiles + sections) PASS, `--gate=cave` as before.
+
+**5d, what is left (for the chat that takes it over).**
+1. **The far bake.** A 20 m shot's tile bakes ~19 ms (bricks gate far shot,
+   `--no-instant-holes`): behind 5.5 (`behind_cells` tile-wide 3.2), the
+   rebaked regions 5.9 (3 of them), light 5.4 (5 relit), sample+pack 1.3.
+   Near bakes ~6 ms. Under ~12 ms lands the next frame. Levers:
+   - **Bake the dirty regions in parallel** (biggest): `bake_region` calls
+     in `build_tile_impl` on a group task. Thread-locals it sets (`t_bricks`,
+     `t_note_log`, `t_rgn`, `t_view`, `t_rect_memo`, `t_cols`, `t_bcol_*`,
+     `t_behind*`) must be set per worker; the shared BondView memo must be
+     per thread or locked. Then light: `sky_light_pass` over relit regions
+     split by segment. Keep the join order: bytes must not change (bench
+     `--check`: region-joined == fresh, 0 differ).
+   - **Behind cells incremental**: `exposed_brick_cells` runs over the whole
+     tile + margin every bake; keep it per tile and redo only columns near
+     what changed. ~3 ms at most.
+   - NOT edge serials: another chat (worktree vibrant-rhodes-8d51a0, branch
+     claude/elated-thompson-358f24, `--edge-serials`) is on the edge reads.
+   - Known: a tile's first bake after cells were FILLED in its 3 x 3 tiles
+     (a placed block, a landed piece) rebakes all 13 regions once (global
+     hash `fills`, see `region_global_*` stats).
+2. **Then the prune**: `--no-instant-holes` becomes the only way: delete
+   `MineWorld.instant_holes`, `hide_at` / `_break_from_box` (the shot path
+   via the overlay), `hide_cleared` and its MineBuilder callers, `_hole_wait`;
+   in TerrainBricks `hide_at`, `_hide_far`, `hide_cells`, `hole_wait`,
+   `hole_box`, `drop_hole`, `_release_holes`, `_push_holes`, `holes`, the
+   Cavities MultiMesh and `cavity_shader`, `hidden_total` / `far_hidden`;
+   the `overlay_holes` / `overlay_hole_lo/hi[32]` uniforms and loops in
+   terrain.gdshader and printed_core.gdshaderinc and the TERRAIN_CAVITY
+   block; `hid` passed to overlay_pick (empty); the gates' reads of them
+   (breaklag spaced `hid`, multibreak `hid_boxes`); terrain_bricks_probe's
+   shader-hole check. Say in the commit why (note 5). Then frame by frame
+   (handover pictures, `--multibreak-shots`) for flashes, the gates below,
+   "5d DONE" here, merge.
+- Gates for 5d: `--gate=breaklag --burst --burst-every=1` (frames line: all
+  the next frame), `--gate=bricks` (near + far shot by the next frame),
+  `--gate=handover`, `--gate=multibreak`, `--gate=collapse`, `--gate=seams`,
+  bench `--check --quick --mesh-region=16 --warm`, mine_world /
+  terrain_bricks / terrain_audit probes.
 
 ### Step 6 -- one edit batch a frame; the glue in C++
 
