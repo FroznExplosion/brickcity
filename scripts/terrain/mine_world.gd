@@ -18,8 +18,8 @@ extends Node3D
 ##   player     FpsRig: planet.tscn's pawn on foot and PlanetWalker flying
 ##   light      LightRig, with the sun turning: day and night
 ##
-## Keys: F fly/walk · M world generation menu (also in the pause menu, Escape)
-##       · F3 readout · T skip an hour. NOT F9: in the editor's embedded game
+## Keys: F fly/walk Â· M world generation menu (also in the pause menu, Escape)
+##       Â· F3 readout Â· T skip an hour. NOT F9: in the editor's embedded game
 ##       view F9 is the editor's "Suspend/Resume Embedded Project", and a
 ##       suspended tree takes no clicks at all.
 ##       1-9 / wheel: the hotbar slot in the hands -- a gun fires, anything else
@@ -2779,9 +2779,9 @@ func refresh_hints() -> void:
 	var P := func(a: StringName) -> String: return InputDefaults.prompt(a)
 	var move := "Left Stick" if InputDefaults.pad_last else "WASD"
 	kit.hud.hint_lines = PackedStringArray([
-		"%s move · %s sprint · %s jump · %s fly · %s fire / break · %s aim / place · %s reload" % [move,
+		"%s move Â· %s sprint Â· %s jump Â· %s fly Â· %s fire / break Â· %s aim / place Â· %s reload" % [move,
 				P.call(&"sprint"), P.call(&"jump"), P.call(&"fly"), P.call(&"fire"), P.call(&"aim"), P.call(&"reload")],
-		"%s / %s: the hand · %s other hotbar · %s off-hand up/down · %s quick slot · %s block shape · %s items · %s %s" % [
+		"%s / %s: the hand Â· %s other hotbar Â· %s off-hand up/down Â· %s quick slot Â· %s block shape Â· %s items Â· %s %s" % [
 				P.call(&"hotbar_prev"), P.call(&"hotbar_next"), P.call(&"bar_swap"),
 				InputDefaults.prompt_hold(&"offhand_up"), InputDefaults.prompt_hold(&"quick_slot"),
 				P.call(&"shape_next"), P.call(&"items"),
@@ -6731,8 +6731,145 @@ func _run_handover_gate() -> void:
 		fails += 0 if ok else 1
 		await _collapse_quiet(300)
 		await _frames(30)
+	fails += await _handover_deep(dev)
 	print("[handover] %s (%d failures)" % ["PASS" if fails == 0 else "FAIL", fails])
 	get_tree().quit()
+
+
+## 3. A BLOCK FALLING IN A DEEP CAVE (Docs/HandoffEditCells.md 7): the deep
+## tier's sections hold for the piece as tiles do (hold_box / ready_box) and,
+## with terrain_deep.in_place, take their refresh on the node drawn. Frame by
+## frame by drawn generation: no frame with a section swapped and nothing
+## out (a gap: the block gone), none with the piece out and a section not yet
+## swapped (the block drawn twice). Returns the failures.
+func _handover_deep(dev: String) -> int:
+	var stud := BrickWorld.get_stud_metres()
+	var plate := BrickWorld.get_plate_metres()
+	var tile := BrickTerrain.get_tile_studs()
+	var sec := BrickTerrain.get_deep_section_plates()
+	var e := _eye()
+	var c0 := Vector2i(floori(e.x / stud), floori(e.z / stud))
+	# A cave in the deep tier: a column whose air (24 plates or more) is under
+	# its tile's floor, with room round a 2 x 2 block three courses over its
+	# floor (nothing touching it, so it falls).
+	var found := {}
+	for r in range(0, 320, 3):
+		for k in 8:
+			var a := TAU * k / 8.0 + r * 0.37
+			var x := c0.x + int(r * cos(a))
+			var z := c0.y + int(r * sin(a))
+			var t := Vector2i(floori(float(x) / tile), floori(float(z) / tile))
+			var top := BrickTerrain.deep_top(t.x, t.y)
+			var yp := top - 4
+			var lo := top - 2 * sec
+			while yp > lo and BrickTerrain.solid_at(x, yp, z) != 0:
+				yp -= 1
+			var hi := yp
+			while yp > lo and BrickTerrain.solid_at(x, yp, z) == 0:
+				yp -= 1
+			if yp <= lo or hi - yp < 24:
+				continue
+			var b := (floori(float(yp + 1) / 3.0) + 3) * 3
+			var room := true
+			for dz in range(-1, 3):
+				for dx in range(-1, 3):
+					for py in range(b - 1, b + 7):
+						if BrickTerrain.solid_at(x + dx, py, z + dz) != 0:
+							room = false
+			if not room or b + 12 > hi:
+				continue
+			found = {"x": x, "z": z, "floor": yp, "b": b}
+			break
+		if not found.is_empty():
+			break
+	if found.is_empty():
+		print("[handover] no deep cave with room near the eye: deep case SKIPPED")
+		return 0
+	var x: int = found.x
+	var z: int = found.z
+	var b: int = found.b
+	var aim := Vector3((x + 1) * stud, (b + 3) * plate, (z + 1) * stud)
+	# The eye over it in the cave (the deep tier loads underground only).
+	await _aim_eye(Vector3((x + 1) * stud, (b + 12) * plate, (z - 0.5) * stud), aim)
+	for f in 600:
+		await get_tree().process_frame
+		if f > 90 and _deep.active and _deep._tasks.is_empty() and _deep._collide_pending.is_empty() \
+				and _deep._swaps.is_empty():
+			break
+	var lo := Vector3i(x, b, z)
+	var hi := lo + Vector3i(1, 5, 1)
+	var keys := {}
+	var gens := {}
+	for k in _deep._box_keys(lo, hi):
+		if _deep._secs.get(k) != null:
+			keys[k] = true
+			gens[k] = int(_deep.drawn_gen.get(k, -1))
+	if keys.is_empty():
+		print("[handover] FAIL  falling block in a deep cave: no section drawn over it at %s (%s)" % [lo, _deep.report()])
+		return 1
+	var p0: int = collapse.pieces.pieces.size()
+	terrain_edited(BrickTerrain.fill_box(lo, hi, 2, true))
+	var placed := 0
+	for i in 2:
+		for j in 2:
+			for py in range(b, b + 6):
+				placed += 1 if BrickTerrain.solid_at(x + i, py, z + j) != 0 else 0
+	# The block drawn first (its own refresh swapped), then let fall: the
+	# collapse survey runs from the edit; count from the placing's swap on.
+	var gap := 0
+	var twice := 0
+	var seen_out := false
+	var trace: Array[String] = []
+	var prev := ""
+	var shots := 0
+	var base := gens.duplicate()
+	var placed_drawn := false
+	for f in 400:
+		await RenderingServer.frame_post_draw
+		var out: bool = collapse.pieces.pieces.size() > p0
+		if not placed_drawn:
+			# The placing's own refresh: every section drawn at a newer
+			# generation, or the piece already out (placed and loosed in one
+			# batch).
+			var all_new := true
+			for k in keys:
+				if int(_deep.drawn_gen.get(k, -1)) == int(gens[k]):
+					all_new = false
+			if all_new or out:
+				placed_drawn = true
+				for k in keys:
+					base[k] = int(_deep.drawn_gen.get(k, -1)) if not out else int(gens[k])
+			else:
+				continue
+		var n := 0
+		for k in keys:
+			if int(_deep.drawn_gen.get(k, -1)) != int(base[k]):
+				n += 1
+		if not out and n > 0 and not seen_out:
+			gap += 1
+		seen_out = seen_out or out
+		if out and n < keys.size():
+			twice += 1
+		var st := "%d/%d%s" % [n, keys.size(), "+out" if out else ""]
+		if st != prev:
+			trace.append("f%d %s" % [f, st])
+			prev = st
+		if shots < 16:
+			_shot(dev + "deep_f%03d_%s.png" % [f, st.replace("/", "of").replace("+", "_")])
+			shots += 1
+		if out and n == keys.size() and shots >= 16:
+			break
+	var left := 0
+	for i in 2:
+		for j in 2:
+			for py in range(b, b + 6):
+				left += 1 if BrickTerrain.solid_at(x + i, py, z + j) != 0 else 0
+	var ok := placed > 0 and seen_out and gap == 0 and twice == 0 and left == 0
+	print("[handover] %s  falling block in a deep cave at %s (%d sections, in place %s): %d gap frame(s), %d drawn twice, %d of %d cells left; %s; %s" % [
+			"ok  " if ok else "FAIL", lo, keys.size(), "on" if _deep.in_place else "off", gap, twice, left, placed,
+			", ".join(trace), _deep.report()])
+	await _collapse_quiet(300)
+	return 0 if ok else 1
 
 ## The eye at `from` (terrain frame) looking at `at`: placed, then moved by
 ## however far the eye landed from `from` (the walker's eye is not a fixed
