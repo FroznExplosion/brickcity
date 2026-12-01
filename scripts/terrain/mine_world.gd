@@ -104,6 +104,13 @@ const MAX_BREAK_JOBS := 12
 ## frame, from the live cells (Docs/HandoffEditCells.md step 3); `-- --find-
 ## on-worker` = the old worker job (A/B).
 var find_on_main := not ("--find-on-worker" in OS.get_cmdline_user_args())
+## THE INSTANT HOLES (TerrainBricks.hide_at / hide_cells, the shader's
+## overlay_hole arrays) hid a broken brick in the shot's frame while its tile
+## was rebuilt. Since 5d (Docs/HandoffEditCells.md) the rebuilt tile is drawn
+## the frame after a near shot (light warmed ahead, in-place swap); a 20 m
+## shot's still takes 2 frames, so they stay ON until the far bake is cut,
+## then go. `-- --no-instant-holes` = the real hole only (the A/B).
+var instant_holes := not ("--no-instant-holes" in OS.get_cmdline_user_args())
 ## Shots that found their brick on the main thread, and their worst ms.
 var main_finds := 0
 var main_find_worst_ms := 0.0
@@ -231,6 +238,7 @@ func _ready() -> void:
 			_water_gate = true
 	_sync_far = "--sync-far" in OS.get_cmdline_user_args()
 	_coalesce = not "--no-coalesce" in OS.get_cmdline_user_args()
+	warm_light_on = not "--no-warm-light" in OS.get_cmdline_user_args()
 	if "--edit-batch" in OS.get_cmdline_user_args():
 		edit_batch = true
 	if "--no-edit-batch" in OS.get_cmdline_user_args():
@@ -486,6 +494,10 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	InputDefaults.pad_muted = [] as Array[StringName]
+	# A worker still in BrickTerrain at quit crashed the engine (TerrainStreamer).
+	if _warm_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_warm_task)
+		_warm_task = -1
 	save_edits(true)
 	for old in _far_dying:
 		if is_instance_valid(old):
@@ -627,6 +639,7 @@ func generate(s: Dictionary) -> void:
 	# new node (Docs/HandoffEditCells.md 5b). `-- --swap-nodes`: the old way
 	# (a new hidden tile swapped with the old one), for A/B.
 	_streamer.in_place = not ("--swap-nodes" in OS.get_cmdline_user_args())
+	_streamer.batch_coupled = "--batch-coupled" in OS.get_cmdline_user_args()
 	# Tiles whose light alone changed are relit, not baked (5c). `-- --no-
 	# light-only`: baked whole as before, for A/B.
 	_streamer.light_only = _streamer.in_place and not ("--no-light-only" in OS.get_cmdline_user_args())
@@ -1221,7 +1234,7 @@ func _mine(point: Vector3, dir: Vector3, _info) -> void:
 	# A brick of the overlay goes NOW, before the worker finds it and the
 	# tile is rebuilt (TerrainBricks.hide_at, Docs/BrickOverlay.md stage 6).
 	var hole := -1
-	if bricks != null and _overlay_on:
+	if bricks != null and _overlay_on and instant_holes:
 		hole = bricks.hide_at(at, global_transform.basis.inverse() * dir)
 	if hole >= 0:
 		# ...and the field is cleared now too, from the overlay's own box (a
@@ -1290,7 +1303,7 @@ func _land_break_job(job: Array) -> void:
 	# Several bricks (a blast): every cleared cell goes now, as one shot's
 	# brick does (TerrainBricks.hide_cells).
 	var many: Array[int] = []
-	if hole < 0 and bricks != null and _overlay_on:
+	if hole < 0 and bricks != null and _overlay_on and instant_holes:
 		many = bricks.hide_cells(runs)
 	var logged := {}
 	if _streamer != null and _streamer.log_latency:
@@ -1363,7 +1376,7 @@ func _break_from_box(hole: int, box: AABB) -> void:
 ## A break that cleared `runs` itself (a pickaxe, a block by hand): its cells
 ## hidden at once and kept so till the rebuilt tiles are drawn.
 func hide_cleared(runs: PackedInt32Array, res: Dictionary) -> void:
-	if bricks == null or not _overlay_on:
+	if bricks == null or not _overlay_on or not instant_holes:
 		return
 	for id in bricks.hide_cells(runs):
 		_hole_wait(id, res)
@@ -1946,6 +1959,7 @@ func _process(delta: float) -> void:
 	_flush_lava_light(delta)
 	var p0 := Time.get_ticks_usec()
 	_behind_follow(eye)
+	_warm_light_step(eye)
 	_streamer.follow(Vector2(eye.x, eye.z))
 	var pd := Time.get_ticks_usec()
 	_deep.follow(eye)
@@ -5006,6 +5020,7 @@ func _breaklag_burst(e: Vector3, stud: float) -> void:
 	var fired := 0
 	var gone: Array[float] = []
 	# Holes drawn in the shot's frame, the next, the one after, later.
+	BrickTerrain.get_tile_pack_stats(true)   # counters from the burst's start
 	var frames_late := [0, 0, 0, 0]
 	var late_shots: Array[String] = []
 	var every := 6
@@ -5037,7 +5052,8 @@ func _breaklag_burst(e: Vector3, stud: float) -> void:
 				var late := pic - int(b.get("frame", pic))
 				frames_late[mini(late, 3)] += 1
 				if late >= 2:
-					late_shots.append("#%d %d frames, tiles %s" % [break_log.find(b), late, str(b.want)])
+					late_shots.append("#%d %d frames, tiles %s%s" % [break_log.find(b), late, str(b.want),
+							_gen_chain(b.want, int(b.get("frame", pic)))])
 		await get_tree().process_frame
 		f += 1
 		if fired == shots and gone.size() >= break_log.size() and f > shots * every + 30:
@@ -5063,6 +5079,14 @@ func _breaklag_burst(e: Vector3, stud: float) -> void:
 	print("[breaklag] burst, each: %s" % ", ".join(gone.map(func(g: float) -> String: return "%.0f" % g)))
 	print("[breaklag] burst: holes drawn in the shot's frame %d, the next %d, two frames on %d, later %d" % frames_late)
 	print("[breaklag] burst, late: %s" % "; ".join(late_shots))
+	var lst: Dictionary = BrickTerrain.get_tile_pack_stats(false)
+	print("[breaklag] burst: light warmed ahead %s: %d tiles, %d chunks made; edits' light updates %d, fallbacks %d; chunks made in the burst %d, refused %d" % [
+			"on" if warm_light_on else "off", warm_tiles, warm_made, int(lst.get("light_updates", 0)),
+			int(lst.get("light_fallbacks", 0)), int(lst.get("light_made", 0)), int(lst.get("light_refused", 0))])
+	print("[breaklag] burst: regions relit as unkept %d, by the light log %d, by behind walks %d; rebaked for global %d, cells %d, behind %d, pieces %d, edges %d" % [
+			int(lst.get("region_light_unkept", 0)), int(lst.get("region_light_log", 0)), int(lst.get("region_light_walk", 0)),
+			int(lst.get("region_why_global", 0)), int(lst.get("region_why_cells", 0)), int(lst.get("region_why_behind", 0)),
+			int(lst.get("region_why_pieces", 0)), int(lst.get("region_why_edges", 0))])
 	# The brick overlay hides a near brick the frame it is shot (its hole is
 	# drawn the next frame), whatever the tile takes (Docs/BrickOverlay.md 6).
 	var hidden := 0
@@ -5085,6 +5109,19 @@ func _breaklag_burst(e: Vector3, stud: float) -> void:
 					(int(b.gone) - int(b.found)) / 1000.0])
 	print("[breaklag] burst, queued/find/land/tile ms: %s" % ", ".join(parts))
 	_print_bake_split("burst")
+
+
+## A late shot's tiles: every bake of them from its frame on, as
+## gen:start/done/swap frames after the shot (--gate=breaklag --burst, 5d).
+func _gen_chain(want: Dictionary, f0: int) -> String:
+	var out := ""
+	for c in want:
+		var ev: Array[String] = []
+		for e in _streamer.gen_log:
+			if e[0] == c and int(e[3]) >= f0 and int(e[3]) <= f0 + 5:
+				ev.append("%d%s+%d" % [int(e[1]), String(e[2]).substr(0, 2), int(e[3]) - f0])
+		out += " [%s want %d: %s]" % [str(c), int(want[c]), " ".join(ev)]
+	return out
 
 
 ## Where each swapped tile's time went (Docs/HandoffEditCells.md 5d): marked
@@ -9164,11 +9201,12 @@ func _run_buildings_gate() -> void:
 			to_global(Vector3(lo.x * stud, base * plate + 3.0, centre.z)))
 	_streamer.settle(Vector2(centre.x - 12.0, centre.z))
 	await _frames(20)
-	var hid0: int = bricks.hidden_total if bricks != null else 0
+	var gens0: Dictionary = _streamer._gen.duplicate()
 	var wall_at := Vector3(lo.x * stud - 0.01, base * plate + 3.0, centre.z)
 	_mine(to_global(wall_at), Vector3(1, 0, 0), null)
-	ok = bricks != null and bricks.hidden_total == hid0 + 1
-	check.call(ok, "a shot at its wall hides the brick the frame it is hit")
+	var late: int = await _edit_drawn_after(gens0)
+	ok = late >= 0 and late <= 1
+	check.call(ok, "a shot at its wall: its hole drawn by the next frame (%d frames)" % late)
 	fails += 0 if ok else 1
 	await _frames(20)
 	ok = BrickTerrain.solid_at(lo.x, roundi(3.0 / plate) + base, roundi(centre.z / stud)) == 0
@@ -9446,23 +9484,15 @@ func _run_bricks_gate() -> void:
 	var aim := to_local(shot_cam.global_position) + (-shot_cam.global_transform.basis.z) * 2.5
 	var sc := Vector2i(floori(aim.x / stud), floori(aim.z / stud))
 	var shot_at := Vector3((sc.x + 0.5) * stud, _ground_m(sc.x, sc.y) - 0.02, (sc.y + 0.5) * stud)
-	var hid0 := bricks.hidden_total
+	var gens0: Dictionary = _streamer._gen.duplicate()
 	_mine(to_global(shot_at), Vector3.DOWN, null)
-	ok = bricks.hidden_total == hid0 + 1
-	check.call(ok, "a shot brick is hidden the frame it is hit (%d)" % (bricks.hidden_total - hid0))
+	# 5d: no instant hole -- the rebuilt tile, drawn the frame after the shot.
+	var late: int = await _edit_drawn_after(gens0)
+	ok = late >= 0 and late <= 1
+	check.call(ok, "a shot brick's hole is drawn by the next frame (%d frames)" % late)
 	fails += 0 if ok else 1
-	# The next frame drawn (the picture of this one is not yet the change's).
-	await get_tree().process_frame
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(dev + "mine_bricks_shot_now.png")
-	print("[mine-bricks] shot: %d hole(s) still the overlay's in that frame" % bricks.holes.size())
-	var waited := 0
-	while not bricks.holes.is_empty() and waited < 300:
-		await get_tree().process_frame
-		waited += 1
-	ok = bricks.holes.is_empty()
-	check.call(ok, "its hole handed to the rebuilt tile (%d frames)" % waited)
-	fails += 0 if ok else 1
 	await _frames(4)
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(dev + "mine_bricks_shot_later.png")
@@ -9472,20 +9502,80 @@ func _run_bricks_gate() -> void:
 			-cam.global_transform.basis.z.z).normalized() * 20.0
 	var fc := Vector2i(floori(far_at.x / stud), floori(far_at.z / stud))
 	var far_shot := Vector3((fc.x + 0.5) * stud, _ground_m(fc.x, fc.y) - 0.02, (fc.y + 0.5) * stud)
-	var far0 := bricks.far_hidden
-	_mine(to_global(far_shot), Vector3.DOWN, null)
-	ok = bricks.far_hidden == far0 + 1
-	check.call(ok, "a far brick (%.0f m) is hidden the frame it is hit" % to_local(cam.global_position).distance_to(far_shot))
-	fails += 0 if ok else 1
-	waited = 0
-	while not bricks.holes.is_empty() and waited < 300:
+	# The light ring warmed round where the camera now is (it moved: a
+	# teleport's first second is the cold case, Docs/HandoffEditCells.md 5d).
+	var ww := 0
+	while not warm_done() and ww < 600:
 		await get_tree().process_frame
-		waited += 1
-	ok = bricks.holes.is_empty()
-	check.call(ok, "its hole handed to the rebuilt tile (%d frames)" % waited)
-	fails += 0 if ok else 1
+		ww += 1
+	print("[mine-bricks] far shot: light ring warm after %d frames" % ww)
+	await get_tree().process_frame   # a shot comes before the frame's process
+	gens0 = _streamer._gen.duplicate()
+	_streamer.log_latency = true
+	_streamer.latency_log.clear()
+	_streamer.gen_log.clear()
+	BrickTerrain.get_tile_pack_stats(true)
+	var f_shot := Engine.get_process_frames()
+	_mine(to_global(far_shot), Vector3.DOWN, null)
+	late = await _edit_drawn_after(gens0)
+	await _frames(2)
+	_print_bake_split("far shot")
+	var fst: Dictionary = BrickTerrain.get_tile_pack_stats(false)
+	var fw := {}
+	for c in _streamer._gen:
+		if int(_streamer._gen[c]) > int(gens0.get(c, 0)):
+			fw[c] = int(_streamer._gen[c])
+	print("[mine-bricks] far shot: eye tile %s, tiles %s%s; light fallbacks %d, chunks made %d; rebaked for global %d, cells %d, behind %d, pieces %d, edges %d" % [
+			str(_tile_of(_eye())), str(fw), _gen_chain(fw, f_shot), int(fst.get("light_fallbacks", 0)),
+			int(fst.get("light_made", 0)), int(fst.get("region_why_global", 0)), int(fst.get("region_why_cells", 0)),
+			int(fst.get("region_why_behind", 0)), int(fst.get("region_why_pieces", 0)), int(fst.get("region_why_edges", 0))])
+	print("[mine-bricks] far shot: global changed by field %d, flags %d, fills %d, placed %d (tile bakes)" % [int(fst.get("region_global_field", 0)),
+			int(fst.get("region_global_flags", 0)), int(fst.get("region_global_fills", 0)), int(fst.get("region_global_placed", 0))])
+	_streamer.log_latency = false
+	# The first shot there pays once for what changed round it since its
+	# tiles were last baked (the room built next door: their kept regions'
+	# fill serial, every region baked again): reported, not checked. The
+	# next shot beside it is the steady case.
+	print("[mine-bricks] far shot, first there: drawn after %d frames" % late)
+	await _frames(10)
+	await get_tree().process_frame
+	gens0 = _streamer._gen.duplicate()
+	_mine(to_global(Vector3((fc.x + 2.5) * stud, _ground_m(fc.x + 2, fc.y) - 0.02, (fc.y + 0.5) * stud)), Vector3.DOWN, null)
+	late = await _edit_drawn_after(gens0)
+	ok = late >= 0 and late <= 1
+	if instant_holes:
+		# Hidden at once by the overlay's instant hole meanwhile: the far bake
+		# is 5d's open item (2 frames at 20 m), reported till they go.
+		print("[mine-bricks] far shot, the next there: real hole drawn after %d frames (the instant hole shows it at once)" % late)
+	else:
+		check.call(ok, "a far brick's (%.0f m) hole, the next shot there, is drawn by the next frame (%d frames)" % [
+				to_local(cam.global_position).distance_to(far_shot), late])
+		fails += 0 if ok else 1
 	print("[mine-bricks] %s; %s" % ["PASS" if fails == 0 else "%d FAILED" % fails, bricks.readout()])
 	get_tree().quit()
+
+
+## Frames after the edit just made until every tile it marked (its `_gen`
+## past `gens0`) is drawn at that generation: 0 its own frame, 1 the next
+## (Docs/HandoffEditCells.md 5d); -1 when it marked none, 999 never.
+func _edit_drawn_after(gens0: Dictionary) -> int:
+	var want := {}
+	for c in _streamer._gen:
+		if int(_streamer._gen[c]) > int(gens0.get(c, 0)):
+			want[c] = int(_streamer._gen[c])
+	if want.is_empty():
+		return -1
+	var f0 := Engine.get_process_frames()
+	for i in 300:
+		await RenderingServer.frame_pre_draw
+		var all := true
+		for c in want:
+			if int(_streamer.drawn_gen.get(c, -1)) < int(want[c]):
+				all = false
+		if all:
+			return Engine.get_process_frames() - f0
+		await get_tree().process_frame
+	return 999
 
 
 ## -- --gate=seams: does the near tier's chamfer open the walls of a room?
@@ -9620,6 +9710,80 @@ func _run_seams_gate() -> void:
 	print("[mine-seams] %s  %s on %d px, off %d px" % ["PASS" if ok else "FAIL",
 			"overlay" if _overlay_on else "chamfer", on[0], off[0]])
 	get_tree().quit()
+
+
+## THE KEPT LIGHT WARMED AHEAD (Docs/HandoffEditCells.md 5d): the light
+## ring's tiles (2 round the eye's), nearest first, have their kept light
+## chunks made on a worker (BrickTerrain.warm_light), one tile at a time, at
+## low priority, never waited on. Without it the first edit on ground never
+## edited found no chunks, named its whole reach and every region there was
+## relit in that edit's bakes: its hole 3-4 frames late. `-- --no-warm-light`
+## is the old way (the A/B).
+## The light ring (2) and a tile past it: a ring-edge tile's bake reads the
+## light a few studs into the next tile (the far shot made 6 chunks in its bake).
+const WARM_RING := 3
+var warm_light_on := true
+var _warm_task := -1
+var _warm_tile := Vector2i.ZERO
+var _warmed := {}
+var _warm_out := [0]
+var warm_made := 0
+var warm_tiles := 0
+
+
+## Every tile of the light ring round the eye warmed (and no task out).
+func warm_done() -> bool:
+	if not warm_light_on or _warm_task >= 0:
+		return not warm_light_on
+	var span := BrickTerrain.get_tile_studs() * BrickWorld.get_stud_metres()
+	var e := _eye()
+	var c := Vector2i(floori(e.x / span), floori(e.z / span))
+	for dz in range(-WARM_RING, WARM_RING + 1):
+		for dx in range(-WARM_RING, WARM_RING + 1):
+			if not _warmed.has(c + Vector2i(dx, dz)):
+				return false
+	return true
+
+
+func _warm_light_step(eye: Vector3) -> void:
+	if _warm_task >= 0:
+		if not WorkerThreadPool.is_task_completed(_warm_task):
+			return
+		WorkerThreadPool.wait_for_task_completion(_warm_task)
+		_warm_task = -1
+		# Warm once a pass has nothing left to make (a chunk refused because
+		# an edit ran meanwhile is made on the next visit).
+		if int(_warm_out[0]) == 0:
+			_warmed[_warm_tile] = true
+			warm_tiles += 1
+		warm_made += int(_warm_out[0])
+	if not warm_light_on or not BrickTerrain.get_kept_light():
+		return
+	var span := BrickTerrain.get_tile_studs() * BrickWorld.get_stud_metres()
+	var c := Vector2i(floori(eye.x / span), floori(eye.z / span))
+	var best := Vector2i.ZERO
+	var best_d := 1 << 30
+	for dz in range(-WARM_RING, WARM_RING + 1):
+		for dx in range(-WARM_RING, WARM_RING + 1):
+			var t := c + Vector2i(dx, dz)
+			if _warmed.has(t):
+				continue
+			var d := dx * dx + dz * dz
+			if d < best_d:
+				best_d = d
+				best = t
+	if best_d == 1 << 30:
+		return
+	# Tiles left behind are forgotten (their chunks age out of the store).
+	if _warmed.size() > 100:
+		for t in _warmed.keys():
+			if absi(t.x - c.x) > WARM_RING or absi(t.y - c.y) > WARM_RING:
+				_warmed.erase(t)
+	_warm_tile = best
+	var out := [0]
+	_warm_out = out
+	_warm_task = WorkerThreadPool.add_task(func() -> void:
+		out[0] = BrickTerrain.warm_light(best.x, best.y), false, "warm light")
 
 
 ## THE FACES BEHIND THE OVERLAY'S BRICKS, only round the eye

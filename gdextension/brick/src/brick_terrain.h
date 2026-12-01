@@ -1010,6 +1010,11 @@ public:
     /// tiles), as behind faces are: bakes there read it, bakes past it fill
     /// their own grid as before. Never set: everywhere.
     static void set_light_centre(Vector2i tile);
+    /// Make the kept light's chunks over tile (tx, tz)'s surface band now
+    /// (a worker, ahead of any edit: Docs/HandoffEditCells.md 5d), so the
+    /// first edit there updates them in place instead of falling back to
+    /// naming its whole reach. Returns the chunks made (kept ones are free).
+    static int warm_light(int tx, int tz);
     /// Every kept chunk against the same filled afresh: {chunks, cells, differ}.
     static Dictionary light_audit();
     /// find_brick from a known solid cell: the same brick, the same runs.

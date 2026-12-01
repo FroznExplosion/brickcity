@@ -112,10 +112,12 @@ func _run() -> void:
 	print("[bench] stud %.3f m, plate %.3f m, tile %d studs, section %d plates; area tile %s; collider regions %d studs"
 			% [stud, plate, tile, sec_plates, centre, BrickTerrain.get_collider_region()])
 	_behind_at(centre + Vector2i(4, 0))
+	_warm(centre + Vector2i(4, 0))
 	_light_reach(centre + Vector2i(4, 0))
 	BrickTerrain.clear_terrain_edits()
 	_clear_bodies()
 	_behind_at(centre)
+	_warm(centre)
 	BrickTerrain.get_tile_pack_stats(true)
 	if "--lava" in args:
 		# A lava pool on the ground in the middle of the area: block light,
@@ -603,6 +605,20 @@ func _why(label: String) -> void:
 
 ## One brick at a time over 12 tiles; every edit's tiles and sections rebuilt.
 ## Returns the mean plate cells a brick.
+## `--warm`: the kept light's chunks made ahead round the area, as the mine
+## world does (BrickTerrain.warm_light, Docs/HandoffEditCells.md 5d): a first
+## edit then updates them in place and names only what it changed, and the
+## checks hold that to a fresh build.
+func _warm(centre: Vector2i) -> void:
+	if not "--warm" in OS.get_cmdline_user_args():
+		return
+	var made := 0
+	for dz in range(-2, 3):
+		for dx in range(-2, 3):
+			made += BrickTerrain.warm_light(centre.x + dx, centre.y + dz)
+	print("[bench] warm light round %s: %d chunks made" % [centre, made])
+
+
 func _single(centre: Vector2i) -> float:
 	var sums := {}
 	var shots := 24 if quick else 60
