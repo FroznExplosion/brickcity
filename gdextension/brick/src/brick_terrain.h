@@ -1137,6 +1137,15 @@ public:
     static int get_deep_section_plates();
     static int get_bedrock_plate();
     static Dictionary build_section(int tx, int sy, int tz);
+    /// Step 7 (Docs/HandoffEditCells.md): build_section with nothing kept
+    /// (every region baked) -- the reference a bake from kept regions must
+    /// equal. With section regions off, build_section.
+    static Dictionary build_section_uncached(int tx, int sy, int tz);
+    /// 16: deep sections baked by the pattern library's squares, regions
+    /// kept round the eye and used again while what they read is the same;
+    /// 0 (default): one region, the old bake.
+    static void set_section_region(int studs);
+    static int get_section_region();
     /// THE BRICK OVERLAY's pick (Docs/BrickOverlay.md 3): from bakes'
     /// `overlay_bricks` lists (Array of PackedFloat32Array, 17 floats a
     /// brick), the bricks within `range_m` of `eye` (to their box) and inside

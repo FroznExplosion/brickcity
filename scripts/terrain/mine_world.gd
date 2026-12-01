@@ -308,6 +308,13 @@ func _ready() -> void:
 		if arg.begins_with("--mesh-region="):
 			mesh_r = int(arg.get_slice("=", 1))
 	BrickTerrain.set_mesh_region(mesh_r)
+	# The deep sections the same way (Docs/HandoffEditCells.md 7): regions
+	# kept round the eye. `-- --sec-region=0`: the whole section (A/B).
+	var sec_r := 16
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--sec-region="):
+			sec_r = int(arg.get_slice("=", 1))
+	BrickTerrain.set_section_region(sec_r)
 
 	_rig = LightRig.new()
 	_rig.build_day(self, Vector3(-40, -30, 0), LightRig.SUN_ENERGY, DRY_AMBIENT)
@@ -522,6 +529,7 @@ func _exit_tree() -> void:
 	BrickTerrain.set_behind_faces(false)
 	BrickTerrain.set_collider_region(0)
 	BrickTerrain.set_mesh_region(0)
+	BrickTerrain.set_section_region(0)
 
 
 # ---------------------------------------------------------------------------
@@ -666,6 +674,9 @@ func generate(s: Dictionary) -> void:
 	# (a section is ~11 m, a tile 11.2 m), so 4 tiles -> 2, 8 -> 4.
 	_deep.up = clampi(ceili(_deep.radius / 2.0), 1, 4)
 	_deep.down = _deep.up
+	# An edit's section bake into the section drawn (Docs/HandoffEditCells.md
+	# 7, as 5b for tiles). `-- --deep-swap-nodes`: a new node swapped (A/B).
+	_deep.in_place = not ("--deep-swap-nodes" in OS.get_cmdline_user_args())
 	add_child(_deep)
 	_deep.setup(_mat)
 

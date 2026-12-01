@@ -4406,6 +4406,7 @@ std::shared_ptr<const brick::TileTops> brick::packed_tops_sampled(int tx, int tz
 }
 
 static void region_cache_stats(Dictionary &d, bool reset);
+static void sec_cache_stats(Dictionary &d, bool reset);
 Dictionary BrickTerrain::get_tile_pack_stats(bool reset) {
     std::lock_guard<std::mutex> lk(g_packs.lock);
     Dictionary d;
@@ -4424,6 +4425,7 @@ Dictionary BrickTerrain::get_tile_pack_stats(bool reset) {
     }
     light_stats_into(d, reset);
     region_cache_stats(d, reset);
+    sec_cache_stats(d, reset);
     for (int w = 0; w < 2; ++w) {
         LiveStore &st = w == 0 ? g_live : g_live_sec;
         const String p = String(w == 0 ? "live_" : "live_sec_");
@@ -10179,7 +10181,14 @@ Dictionary BrickTerrain::overlay_find(const Array &lists, Vector3 point) {
     return out;
 }
 
+/// set_section_region (Docs/HandoffEditCells.md 7): 16 = the deep sections
+/// baked by region and kept round the eye (build_section_impl); 0 = below.
+static std::atomic<int> g_sec_region{ 0 };
+static Dictionary build_section_impl(int tx, int sy, int tz, bool use_cache);
 Dictionary BrickTerrain::build_section(int tx, int sy, int tz) {
+    if (g_sec_region.load(std::memory_order_relaxed) == 16) {
+        return build_section_impl(tx, sy, tz, true);
+    }
     std::map<std::array<int, 3>, OutBrick> overlay;
     t_bricks = &overlay;
     struct OverlayReset { ~OverlayReset() { t_bricks = nullptr; } } overlay_reset;
@@ -10834,8 +10843,15 @@ void BrickTerrain::set_mesh_region(int studs) {
     region_cache_clear();
 }
 int BrickTerrain::get_mesh_region() { return g_mesh_region.load(std::memory_order_relaxed); }
-void BrickTerrain::clear_region_cache() { region_cache_clear(); }
-void BrickTerrain::release_caches() { region_cache_clear(); }
+static void sec_cache_clear();
+void BrickTerrain::clear_region_cache() {
+    region_cache_clear();
+    sec_cache_clear();
+}
+void BrickTerrain::release_caches() {
+    region_cache_clear();
+    sec_cache_clear();
+}
 
 static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     std::map<std::array<int, 3>, OutBrick> overlay;
@@ -12664,6 +12680,499 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     return out;
 }
 
+// --- step 7: the deep sections by region (Docs/HandoffEditCells.md 7) ---------
+//
+// What 5a did for the tiles, for build_section: the section's faces, behind
+// faces, cave studs, detail pieces and overlay notes made region by region
+// (the pattern library's squares, the tiles' 13 regions, each the section's
+// whole height) and joined in a fixed order -- the full bake IS the regions
+// joined -- and the regions KEPT for the sections round the eye, used again
+// while what they read hashes the same and the light's log says their light
+// did not change. Off (set_section_region(0)): build_section as before.
+
+/// The kept regions of the deep sections round the eye: by section key,
+/// least recently used out.
+static RegionCache *g_scache = new RegionCache();
+constexpr size_t SCACHE_MAX = 27;   // the light ring's 3 x 3 x the eye's section and one up and down
+
+static void sec_cache_get(uint64_t k, std::vector<std::shared_ptr<const RegionOut>> &out) {
+    std::lock_guard<std::mutex> lk(g_scache->lock);
+    auto it = g_scache->tiles.find((int64_t)k);
+    if (it != g_scache->tiles.end()) {
+        out = it->second.r;
+        it->second.used = ++g_scache->clock;
+    }
+}
+
+static void sec_cache_put(uint64_t k, const std::vector<std::shared_ptr<const RegionOut>> &r, uint64_t geo_seq) {
+    std::vector<std::shared_ptr<const RegionOut>> old;   // freed out of the lock
+    std::unordered_map<int64_t, RegionCache::Tile> dropped;
+    std::lock_guard<std::mutex> lk(g_scache->lock);
+    RegionCache::Tile &t = g_scache->tiles[(int64_t)k];
+    old.swap(t.r);
+    t.r = r;
+    t.geo_seq = geo_seq;
+    t.used = ++g_scache->clock;
+    while (g_scache->tiles.size() > SCACHE_MAX) {
+        auto worst = g_scache->tiles.begin();
+        for (auto it = g_scache->tiles.begin(); it != g_scache->tiles.end(); ++it) {
+            if (it->second.used < worst->second.used) {
+                worst = it;
+            }
+        }
+        dropped[worst->first] = std::move(worst->second);
+        g_scache->tiles.erase(worst);
+    }
+}
+
+static void sec_cache_clear() {
+    std::unordered_map<int64_t, RegionCache::Tile> old;
+    std::lock_guard<std::mutex> lk(g_scache->lock);
+    old.swap(g_scache->tiles);
+}
+
+static void sec_cache_stats(Dictionary &d, bool reset) {
+    int64_t bytes = 0;
+    int regions = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_scache->lock);
+        for (const auto &kv : g_scache->tiles) {
+            for (const auto &r : kv.second.r) {
+                ++regions;
+                for (const MeshBuf *b : { &r->main, &r->glass, &r->behind }) {
+                    bytes += (int64_t)b->verts.size() * (12 + 12 + 16 + 8 + 8 + 4) + (int64_t)b->indices.size() * 4;
+                }
+                bytes += ((int64_t)r->studs.size() + r->tufts.size() + r->pebbles.size() + r->bricks.size()) * 4;
+                for (const PackedFloat32Array &db : r->detail) {
+                    bytes += (int64_t)db.size() * 4;
+                }
+                bytes += (int64_t)r->notes.size() * (int64_t)sizeof(NoteRec);
+                for (const auto &lp : r->lpts) {
+                    bytes += (int64_t)lp.size() * 12;
+                }
+            }
+        }
+        d["sec_region_sections"] = (int)g_scache->tiles.size();
+    }
+    d["sec_region_kept_regions"] = regions;
+    d["sec_region_bytes"] = bytes;
+    d["sec_region_builds"] = g_scache->builds.load();
+    d["sec_region_baked"] = g_scache->baked.load();
+    d["sec_region_reused"] = g_scache->kept.load();
+    d["sec_region_relit"] = g_scache->relit.load();
+    static const char *WHY[5] = { "sec_region_why_global", "sec_region_why_cells", "sec_region_why_behind",
+        "sec_region_why_pieces", "sec_region_why_edges" };
+    for (int k = 0; k < 5; ++k) {
+        d[WHY[k]] = g_scache->why[k].load();
+        if (reset) {
+            g_scache->why[k] = 0;
+        }
+    }
+    static const char *WHYL[3] = { "sec_region_light_unkept", "sec_region_light_log", "sec_region_light_walk" };
+    for (int k = 0; k < 3; ++k) {
+        d[WHYL[k]] = g_scache->why_light[k].load();
+        if (reset) {
+            g_scache->why_light[k] = 0;
+        }
+    }
+    if (reset) {
+        g_scache->builds = 0;
+        g_scache->baked = 0;
+        g_scache->kept = 0;
+        g_scache->relit = 0;
+    }
+}
+
+/// The section's regions: the tiles' (tile_regions' squares) when
+/// set_section_region(16) and the pattern library's squares are 16; else
+/// one region, the section (false).
+static bool section_regions(std::vector<RegionRect> &out) {
+    out.clear();
+    const int sq = brick::fit_square();
+    const int off = brick::fit_square_offset();
+    const bool on = g_sec_region.load(std::memory_order_relaxed) == 16 && sq == 16 && off >= 0
+            && TILE == 32 && g_bond_top;
+    if (!on) {
+        out.push_back(RegionRect());
+        return false;
+    }
+    for (int z = 0; z < TILE; z += 16) {
+        for (int x = 0; x < TILE; x += 16) {
+            out.push_back(RegionRect{ x, z, x + 16, z + 16, 0 });
+        }
+    }
+    const int o = ((off % 16) + 16) % 16;
+    std::vector<int> cuts{ 0 };
+    for (int c = o; c < TILE; c += 16) {
+        if (c > 0) {
+            cuts.push_back(c);
+        }
+    }
+    cuts.push_back(TILE);
+    for (size_t zi = 0; zi + 1 < cuts.size(); ++zi) {
+        for (size_t xi = 0; xi + 1 < cuts.size(); ++xi) {
+            out.push_back(RegionRect{ cuts[xi], cuts[zi], cuts[xi + 1], cuts[zi + 1], 1 });
+        }
+    }
+    return true;
+}
+
+/// Kept regions for section (tx, sy, tz)? Round the eye: the light ring's
+/// tiles and the sections whose behind faces are wanted (the eye's plates).
+static bool sec_keep(int tx, int sy, int tz) {
+    return light_ring(tx, tz) && BrickTerrain::behind_wanted(tx, sy, tz);
+}
+
+static Dictionary build_section_impl(int tx, int sy, int tz, bool use_cache) {
+    std::map<std::array<int, 3>, OutBrick> overlay;
+    t_bricks = &overlay;
+    struct OverlayReset { ~OverlayReset() { t_bricks = nullptr; t_note_log = nullptr; t_rgn = RegionRect(); } } overlay_reset;
+    const uint64_t t0 = Time::get_singleton()->get_ticks_usec();
+    const uint64_t cell_seq0 = cell_log_seq();   // before the sample (5c)
+    Dictionary stage_ms;
+    uint64_t ts = t0;
+    auto stage = [&](const char *k) {
+        stage_ms[k] = ms_since(ts);
+        ts = Time::get_singleton()->get_ticks_usec();
+    };
+    TileSample s;
+    PackedFloat32Array boxes;
+    PackedInt32Array box_regions;
+    int cave_boxes = 0;
+    ColBands cols;
+    struct ColsReset { ~ColsReset() { t_cols = nullptr; } } cols_reset;
+    Dictionary out;
+    std::vector<std::shared_ptr<const RegionOut>> use;
+    std::vector<RegionRect> regs;
+    const bool regioned = section_regions(regs);
+    int baked = 0, reused = 0, relit_n = 0;
+    bool dark = false;
+    const bool have = sample_section(tx, sy, tz, s);
+    if (have) {
+        stage("sample");
+        cols.make(s);
+        t_cols = &cols;
+        const std::vector<int32_t> owner((size_t)TILE * TILE, -1);
+        const std::vector<Piece> pieces;
+        const bool behind_baked = BrickTerrain::behind_wanted(tx, sy, tz);
+        BondView bake_view(s, false);
+        std::vector<BondRect> bake_memo((size_t)TILE * TILE * bake_view.c_n, BondRect{ 0, 0, 0, 0 });
+        t_view = &bake_view;
+        t_rect_memo = &bake_memo;
+        struct ViewReset { ~ViewReset() { t_view = nullptr; t_rect_memo = nullptr; } } view_reset;
+        // The behind cells (the whole section's: the behind pass's mask reads
+        // past a region), and each column's lowest and highest.
+        std::vector<uint8_t> behind;
+        int behind_lo = 0, behind_hi = -1;
+        std::vector<int16_t> bcol_lo, bcol_hi;
+        if (behind_baked) {
+            exposed_brick_cells(s, false, behind, behind_lo, behind_hi);
+            bcol_lo.assign((size_t)SPAN * SPAN, INT16_MAX);
+            bcol_hi.assign((size_t)SPAN * SPAN, INT16_MIN);
+            for (int lz = -MARGIN; lz < TILE + MARGIN && behind_lo <= behind_hi; ++lz) {
+                for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
+                    const size_t ci = (size_t)TileSample::idx(lx, lz);
+                    for (int yp = behind_lo; yp <= behind_hi; ++yp) {
+                        if (behind[(size_t)s.vidx(lx, yp, lz)] != 0) {
+                            bcol_lo[ci] = (int16_t)std::min<int>(bcol_lo[ci], yp);
+                            bcol_hi[ci] = (int16_t)std::max<int>(bcol_hi[ci], yp);
+                        }
+                    }
+                }
+            }
+            t_bcol_lo = &bcol_lo;
+            t_bcol_hi = &bcol_hi;
+        }
+        struct BcolReset { ~BcolReset() { t_bcol_lo = nullptr; t_bcol_hi = nullptr; } } bcol_reset;
+        stage("behind_cells");
+        std::map<std::array<int, 3>, OutBrick> unused_notes;   // t_bricks while notes are logged
+        double ms_faces = 0.0, ms_behind = 0.0, ms_details = 0.0;
+        auto bake_region = [&](const RegionRect &R, RegionOut &o) {
+            o.r = R;
+            MeshBuf &m = o.main;
+            t_bricks = &unused_notes;
+            t_note_log = &o.notes;
+            t_rgn = R;
+            uint64_t tr = Time::get_singleton()->get_ticks_usec();
+            mask_faces(m, s, owner, pieces, g_field.seed, o.studs, o.stud_count);
+            ms_faces += ms_since(tr);
+            tr = Time::get_singleton()->get_ticks_usec();
+            if (behind_baked && behind_lo <= behind_hi) {
+                behind_mask(m, s, false, behind, behind_lo, behind_hi);
+            }
+            t_behind = nullptr;
+            ms_behind += ms_since(tr);
+            tr = Time::get_singleton()->get_ticks_usec();
+            // The detail layer on the cave faces: the even squares' (they
+            // cover the section once).
+            if (g_edge_slopes && R.parity <= 0) {
+                t_detail_gx0 = s.tx * TILE;
+                t_detail_gz0 = s.tz * TILE;
+                place_voxel_details(s, R.x0, R.z0, R.x1, R.z1, s.lo_owned(), s.hi_owned(), o.detail, nullptr);
+            }
+            ms_details += ms_since(tr);
+            t_note_log = nullptr;
+            t_rgn = RegionRect();
+            split_faces_buf(m, 0, (uint8_t)MAT_GLASS, o.glass);
+            split_faces_buf(m, 2, BEHIND_FACE, o.behind);
+            o.ylo = 1e30f;
+            o.yhi = -1e30f;
+            for (const MeshBuf *b : { &o.main, &o.glass, &o.behind }) {
+                const Vector3 *v = b->verts.ptr();
+                for (int i = 0; i < b->verts.size(); ++i) {
+                    o.ylo = std::min(o.ylo, v[i].y);
+                    o.yhi = std::max(o.yhi, v[i].y);
+                }
+            }
+        };
+        // What each region read, hashed (the tiles' rule); kept regions
+        // whose hash is the same are used again.
+        const uint64_t skey = sec_key(tx, sy, tz);
+        const bool keep = regioned && use_cache && sec_keep(tx, sy, tz);
+        std::vector<std::shared_ptr<const RegionOut>> kept_r;
+        if (keep) {
+            sec_cache_get(skey, kept_r);
+        }
+        uint64_t global;
+        {
+            H64 g;
+            g.u64(region_global_hash(tx, tz, behind_baked, false, 0));
+            g.u64((uint64_t)(uint32_t)sy);
+            g.u64(((uint64_t)(uint32_t)s.own_lo << 32) | (uint32_t)s.own_hi);
+            global = g.h;
+        }
+        std::vector<std::shared_ptr<RegionOut>> outs(regs.size());
+        use.assign(regs.size(), nullptr);
+        for (size_t i = 0; i < regs.size(); ++i) {
+            uint64_t parts[5] = { 0, 0, 0, 0, 0 };
+            const uint64_t geo = regioned ? region_geo_hash(parts, s, regs[i], pieces, owner,
+                    behind_baked ? &behind : nullptr, cols, global, tx, tz,
+                    behind_baked ? &bcol_lo : nullptr, behind_baked ? &bcol_hi : nullptr) : 0;
+            if (keep && i < kept_r.size() && kept_r[i] && kept_r[i]->geo == geo && kept_r[i]->geo_ok) {
+                use[i] = kept_r[i];
+                ++reused;
+                continue;
+            }
+            if (keep && i < kept_r.size() && kept_r[i]) {
+                for (int k = 0; k < 5; ++k) {
+                    if (kept_r[i]->geo_parts[k] != parts[k]) {
+                        g_scache->why[k].fetch_add(1);
+                    }
+                }
+            }
+            auto o = std::make_shared<RegionOut>();
+            bake_region(regs[i], *o);
+            o->geo = geo;
+            memcpy(o->geo_parts, parts, sizeof(parts));
+            o->geo_ok = regioned;
+            outs[i] = o;
+            use[i] = o;
+            ++baked;
+        }
+        t_bricks = &overlay;
+        stage_ms["faces"] = ms_faces;
+        stage_ms["behind"] = ms_behind + (double)stage_ms.get("behind_cells", 0.0);
+        stage_ms["details"] = ms_details;
+        stage("regions");
+        for (const auto &r : use) {
+            replay_notes(r->notes);
+        }
+        // Colliders (the whole section's; per region inside).
+        cave_boxes = add_section_boxes(s, boxes, box_regions);
+        stage("boxes");
+
+        // LIGHT: the regions baked now, and kept ones whose light the log
+        // says changed (or not kept / lava near / their behind walks moved),
+        // in one pass -- as build_tile_impl lights its regions.
+        const bool sky = g_sky_light.load(std::memory_order_relaxed);
+        const bool kept_light = light_kept_for(tx, tz);
+        const bool lava = lava_near_regions(tx, tz, use);
+        const uint64_t seq0 = light_log_seq();
+        MeshBuf lm;
+        PackedFloat32Array lstuds;
+        LightSegs segs;
+        segs.rec = regioned;
+        std::vector<int> relit;
+        for (size_t i = 0; i < use.size(); ++i) {
+            const RegionOut &r = *use[i];
+            segs.y_lo = std::min(segs.y_lo, r.ylo);
+            segs.y_hi = std::max(segs.y_hi, r.yhi);
+            const bool logged = g_kept_light.load(std::memory_order_relaxed);
+            bool need = sky && (outs[i] != nullptr || !r.lit_logged || !logged || lava);
+            if (sky && need && outs[i] == nullptr) {
+                g_scache->why_light[0].fetch_add(1);
+            }
+            if (sky && !need && r.lit_box[0] <= r.lit_box[3]) {
+                need = light_log_hit_reads(r.lit_seq, Vector3i(r.lit_box[0], r.lit_box[1], r.lit_box[2]),
+                        Vector3i(r.lit_box[3], r.lit_box[4], r.lit_box[5]), r.lit_reads, tx * TILE, tz * TILE);
+                if (need) {
+                    g_scache->why_light[1].fetch_add(1);
+                }
+            }
+            if (sky && !need && r.walk_box[0] <= r.walk_box[3]) {
+                need = behind_box_hash(s, behind, r.walk_box) != r.walk_hash;
+                if (need) {
+                    g_scache->why_light[2].fetch_add(1);
+                }
+            }
+            if (!need) {
+                continue;
+            }
+            relit.push_back((int)i);
+            segs.vseg.push_back(lm.verts.size());
+            segs.sseg.push_back(lstuds.size() / std::max(stud_stride(), 1));
+            for (const MeshBuf *b : { &r.main, &r.glass, &r.behind }) {
+                lm.verts.append_array(b->verts);
+                lm.normals.append_array(b->normals);
+                lm.custom0.append_array(b->custom0);
+            }
+            lstuds.append_array(r.studs);
+        }
+        segs.vseg.push_back(lm.verts.size());
+        segs.sseg.push_back(lstuds.size() / std::max(stud_stride(), 1));
+        Dictionary sky_out;
+        if (behind_baked) {
+            t_behind = &behind;
+        }
+        sky_light_pass(lm, s, false, sky_out, &lstuds, &segs);
+        t_behind = nullptr;
+        {
+            const uint8_t *lc = lm.custom0.ptr();
+            const int SS = std::max(stud_stride(), 1);
+            for (size_t k = 0; k < relit.size(); ++k) {
+                const int i = relit[k];
+                std::shared_ptr<RegionOut> o = outs[(size_t)i];
+                if (!o) {
+                    o = std::make_shared<RegionOut>(*use[(size_t)i]);
+                    outs[(size_t)i] = o;
+                    use[(size_t)i] = o;
+                }
+                int at = segs.vseg[k];
+                int mi = 0;
+                for (MeshBuf *b : { &o->main, &o->glass, &o->behind }) {
+                    const int nv = b->verts.size();
+                    if (nv > 0) {
+                        uint8_t *dst = b->custom0.ptrw();
+                        memcpy(dst, lc + (size_t)at * 4, (size_t)nv * 4);
+                    }
+                    std::vector<Vector3> &lp = o->lpts[mi++];
+                    lp.clear();
+                    if (segs.rec && segs.bq.size() >= (size_t)(at + nv)) {
+                        const uint8_t *bc = b->custom0.ptr();
+                        for (int j = 0; j < nv; ++j) {
+                            if (bc[(size_t)j * 4 + 2] == BEHIND_FACE) {
+                                lp.push_back(segs.bq[(size_t)(at + j)]);
+                            }
+                        }
+                    }
+                    at += nv;
+                }
+                o->lpts_ok = segs.rec && sky_out.has("sky_ms");
+                const int s0 = segs.sseg[k], s1 = segs.sseg[k + 1];
+                if (s1 > s0) {
+                    float *dst = o->studs.ptrw();
+                    memcpy(dst, lstuds.ptr() + (size_t)s0 * SS, (size_t)(s1 - s0) * SS * sizeof(float));
+                }
+                o->lit_kept = kept_light && !lava;
+                o->lit_logged = g_kept_light.load(std::memory_order_relaxed) && !lava;
+                o->lit_reads = k < segs.reads.size() ? segs.reads[k] : LightReads();
+                o->lit_seq = seq0;
+                o->lit_box = k < segs.box.size() ? segs.box[k] : std::array<int, 6>{ 0, 0, 0, -1, -1, -1 };
+                o->dark = k < segs.dark.size() && segs.dark[k] != 0;
+                o->walk_box = k < segs.wbox.size() ? segs.wbox[k] : std::array<int, 6>{ 0, 0, 0, -1, -1, -1 };
+                o->walk_hash = o->walk_box[0] <= o->walk_box[3] ? behind_box_hash(s, behind, o->walk_box) : 0;
+            }
+        }
+        relit_n = (int)relit.size();
+        t_bricks = nullptr;
+        stage("light");
+        stage_ms["light_overlay"] = (double)sky_out.get("sky_overlay_ms", 0.0);
+        if (keep) {
+            sec_cache_put(skey, use, cell_seq0);
+        }
+        out = sky_out;
+        dark = segs.overlay_dark;
+        if (behind_baked) {
+            out["behind_baked"] = true;
+        }
+    }
+    // Joined, in region order.
+    MeshBuf jm, jg, jb;
+    PackedFloat32Array studs;
+    DetailBufs detail;
+    int stud_count = 0;
+    for (const auto &r : use) {
+        join_mesh(jm, r->main);
+        join_mesh(jg, r->glass);
+        join_mesh(jb, r->behind);
+        studs.append_array(r->studs);
+        for (int k = 0; k < DK_COUNT; ++k) {
+            detail[(size_t)k].append_array(r->detail[(size_t)k]);
+        }
+        stud_count += r->stud_count;
+        dark = dark || r->dark;
+    }
+    if (have) {
+        if (out.has("sky_dark")) {
+            out["sky_dark"] = dark;
+        }
+        light_details(jm, detail);
+        out["glass_mesh"] = jg.verts.is_empty() ? Array() : mesh_arrays(jg);
+        out["behind_mesh"] = jb.verts.is_empty() ? Array() : mesh_arrays(jb);
+        out["own_lo"] = s.own_lo;
+        out["own_hi"] = s.own_hi;
+    }
+    // The keys TerrainTile reads, as build_section's.
+    out["mesh"] = jm.verts.is_empty() ? Array() : mesh_arrays(jm);
+    out["overlay_bricks"] = bricks_floats(overlay);
+    t_bricks = nullptr;
+    out["studs"] = studs;
+    out["stud_stride"] = stud_stride();
+    out["tufts"] = PackedFloat32Array();
+    out["pebbles"] = PackedFloat32Array();
+    for (int k = 0; k < DK_COUNT; ++k) {
+        out[DETAIL_KEYS[k]] = detail[(size_t)k];
+    }
+    out["bricks"] = PackedFloat32Array();
+    out["brick_count"] = 0;
+    out["boxes"] = boxes;
+    out["box_count"] = boxes.size() / 6;
+    out["box_regions"] = box_regions;
+    out["box_region_studs"] = coll_region();
+    out["cave_box_count"] = cave_boxes;
+    out["piece_count"] = 0;
+    out["triangle_count"] = jm.indices.size() / 3;
+    out["stud_count"] = stud_count;
+    out["scatter_count"] = 0;
+    g_scache->builds.fetch_add(1);
+    g_scache->baked.fetch_add(baked);
+    g_scache->kept.fetch_add(reused);
+    g_scache->relit.fetch_add(relit_n);
+    out["mesh_regions"] = (int)regs.size();
+    out["regions_baked"] = baked;
+    out["regions_kept"] = reused;
+    out["regions_relit"] = relit_n;
+    out["geo_hash"] = regioned ? (int64_t)tile_geo_hash(use) : (int64_t)0;
+    stage("arrays_overlay");
+    out["stage_ms"] = stage_ms;
+    out["build_ms"] = (double)(Time::get_singleton()->get_ticks_usec() - t0) / 1000.0;
+    return out;
+}
+
+Dictionary BrickTerrain::build_section_uncached(int tx, int sy, int tz) {
+    if (g_sec_region.load(std::memory_order_relaxed) != 16) {
+        return build_section(tx, sy, tz);
+    }
+    return build_section_impl(tx, sy, tz, false);
+}
+
+void BrickTerrain::set_section_region(int studs) {
+    g_sec_region.store(studs == 16 ? 16 : 0, std::memory_order_relaxed);
+    sec_cache_clear();
+}
+
+int BrickTerrain::get_section_region() { return g_sec_region.load(std::memory_order_relaxed); }
+
 // --- step 5c: light-only rewrites (Docs/HandoffEditCells.md 5c) ---------------
 
 namespace {
@@ -13902,6 +14411,11 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("warm_light_section", "tx", "sy", "tz"), &BrickTerrain::warm_light_section);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_below_floor_unnamed", "on"),
         &BrickTerrain::set_below_floor_unnamed);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("build_section_uncached", "tx", "sy", "tz"),
+        &BrickTerrain::build_section_uncached);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_section_region", "studs"),
+        &BrickTerrain::set_section_region);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_section_region"), &BrickTerrain::get_section_region);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("light_audit"), &BrickTerrain::light_audit);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("find_brick_cell", "cell"), &BrickTerrain::find_brick_cell);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_behind_centre", "tile_plate"), &BrickTerrain::set_behind_centre);

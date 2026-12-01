@@ -67,6 +67,17 @@ var _swaps := {}
 var _batch_of := {}
 var _holds := {}
 const BATCH_WAIT_MS := 300
+## AN EDIT'S BAKE INTO THE SECTION DRAWN (Docs/HandoffEditCells.md 7, the
+## tiles' 5b): a refresh of a drawn section is prepared on that section's
+## own node (TerrainTile.prepare: its meshes made, not drawn; its changed
+## collider regions' bodies built off the space), and at the swap -- the same
+## batch, holds and drawn generation as before -- applied in one frame
+## (TerrainTile.apply). No new node per edit. Off (`-- --deep-swap-nodes` in
+## the mine world): a new hidden node swapped with the old one.
+var in_place := false
+## Keys whose waiting swap is in place (_swaps[k] is the drawn section).
+var _inplace := {}
+var refreshed_in_place := 0
 
 
 func setup(material: Material) -> void:
@@ -190,6 +201,30 @@ func _land(t0: int) -> void:
 				continue
 		var data: Dictionary = job[1][0]
 		var gen := int(job[2]) if job.size() > 2 else 0
+		var drawn: TerrainTile = _secs.get(k) if refresh else null
+		if in_place and drawn != null and data.has("own_lo") \
+				and not ((data.mesh as Array).is_empty() and (data.boxes as PackedFloat32Array).is_empty()):
+			# A REFRESH IN PLACE: the section drawn takes the bake (its
+			# collider regions that changed built now, off the space: ground
+			# rebuilt under the player is never a frame without collision),
+			# drawn at the swap with its batch.
+			if _swaps.has(k) and not _inplace.has(k) and _swaps[k] != null:
+				(_swaps[k] as TerrainTile).recycle()
+				(_swaps[k] as TerrainTile).queue_free()
+			if _near(k) and not drawn.has_collision():
+				# Its collider still going in: finished now, from the boxes it
+				# has, so the refresh's changed regions are built against it
+				# and the swap never leaves the section without one.
+				drawn.add_collision()
+				_collide_pending.erase(k)
+			drawn.prepare(data)
+			if _near(k):
+				drawn.prepare_collision()
+			_swaps[k] = drawn
+			_inplace[k] = true
+			_swap_gen[k] = gen
+			_swap_batch(k)
+			continue
 		var tile: TerrainTile = null
 		if data.has("own_lo") and not ((data.mesh as Array).is_empty() and (data.boxes as PackedFloat32Array).is_empty()):
 			tile = TerrainTile.new()
@@ -205,7 +240,11 @@ func _land(t0: int) -> void:
 			# A refresh: hidden and collided now (ground just rebuilt under
 			# the player must not go a frame without collision), swapped with
 			# its batch.
-			if _swaps.has(k) and _swaps[k] != null:
+			if _inplace.has(k):
+				_inplace.erase(k)
+				if drawn != null:
+					drawn.discard_prepared()
+			elif _swaps.has(k) and _swaps[k] != null:
 				(_swaps[k] as TerrainTile).recycle()
 				(_swaps[k] as TerrainTile).queue_free()
 			if tile != null:
@@ -447,6 +486,17 @@ func _swap_now(k: Vector3i) -> void:
 	_swaps.erase(k)
 	drawn_gen[k] = int(_swap_gen.get(k, 0))
 	_swap_gen.erase(k)
+	if _inplace.has(k):
+		# In place (in_place): one frame, its meshes, studs and collider.
+		_inplace.erase(k)
+		if tile != null and is_instance_valid(tile):
+			(tile as TerrainTile).apply()
+			refreshed_in_place += 1
+			# Its collider was still being added when the bake came (or it
+			# had none): added again from the new boxes.
+			if _near(k) and not (tile as TerrainTile).has_collision():
+				_collide_pending[k] = true
+		return
 	var old = _secs.get(k)
 	if tile != null and old != null:
 		(tile as TerrainTile).take_adopted(old)
@@ -463,9 +513,13 @@ func _drop_swap(k: Vector3i) -> void:
 	if _swaps.has(k):
 		var t = _swaps[k]
 		if t != null and is_instance_valid(t):
-			(t as TerrainTile).recycle()
-			(t as TerrainTile).queue_free()
+			if _inplace.has(k):
+				(t as TerrainTile).discard_prepared()   # the section drawn: only its refresh goes
+			else:
+				(t as TerrainTile).recycle()
+				(t as TerrainTile).queue_free()
 		_swaps.erase(k)
+	_inplace.erase(k)
 	_swap_gen.erase(k)
 
 
@@ -473,11 +527,11 @@ func clear() -> void:
 	for k in _tasks:
 		WorkerThreadPool.wait_for_task_completion(_tasks[k][0])
 	_tasks.clear()
+	for k in _swaps.keys():
+		_drop_swap(k)
 	for k in _secs:
 		if _secs[k] != null:
 			(_secs[k] as TerrainTile).queue_free()
-	for k in _swaps.keys():
-		_drop_swap(k)
 	_secs.clear()
 	_batch_of.clear()
 	_holds.clear()
@@ -499,6 +553,6 @@ func section_count() -> int:
 
 
 func report() -> String:
-	return "%s, %d sections drawn (%d known), %d baking, %d built, %d dropped, worst %.1f ms" % [
+	return "%s, %d sections drawn (%d known), %d baking, %d built, %d refreshed in place, %d dropped, worst %.1f ms" % [
 			"underground" if active else "off (on the surface)", section_count(), _secs.size(),
-			_tasks.size(), built, dropped, worst_ms]
+			_tasks.size(), built, refreshed_in_place, dropped, worst_ms]

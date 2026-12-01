@@ -69,6 +69,13 @@ var tiles_n := {}         # tile Vector2i -> TerrainTile (its region bodies)
 var mat := StandardMaterial3D.new()
 var region := 16
 var mesh_region := 0
+## `--sec-region=16`: step 7's deep sections baked by region, kept regions
+## reused; with --check every section bake compared with
+## build_section_uncached.
+var sec_region := 0
+var sec_checks := 0
+var sec_differ := 0
+var sec_examples: Array[String] = []
 var region_checks := 0
 var region_differ := 0
 var region_examples: Array[String] = []
@@ -98,9 +105,12 @@ func _run() -> void:
 			region = int(a.get_slice("=", 1))
 		elif a.begins_with("--mesh-region="):
 			mesh_region = int(a.get_slice("=", 1))
+		elif a.begins_with("--sec-region="):
+			sec_region = int(a.get_slice("=", 1))
 	BrickTerrain.set_collider_region(region)
 	# `--mesh-region=16`: step 5a's bake by region, kept regions reused.
 	BrickTerrain.set_mesh_region(mesh_region)
+	BrickTerrain.set_section_region(sec_region)
 	# `--no-live`: every sample from the generated cells and the edit table
 	# (Docs/HandoffEditCells.md step 2's A/B).
 	BrickTerrain.set_live_cells(not ("--no-live" in args))
@@ -597,9 +607,17 @@ func _shoot(x: int, z: int) -> Dictionary:
 
 ## Why kept regions were baked again during a load (step 5a), and reset.
 func _why(label: String) -> void:
-	if mesh_region <= 0:
+	if mesh_region <= 0 and sec_region <= 0:
 		return
 	var st: Dictionary = BrickTerrain.get_tile_pack_stats(true)
+	if sec_region > 0:
+		print("[bench] %s: section regions baked %d, kept %d, relit %d; baked again because of: global %d, cells %d, behind cells %d, edge serials %d; lit again: not kept %d, log %d, walks %d"
+				% [label, int(st.get("sec_region_baked", 0)), int(st.get("sec_region_reused", 0)), int(st.get("sec_region_relit", 0)),
+				int(st.get("sec_region_why_global", 0)), int(st.get("sec_region_why_cells", 0)), int(st.get("sec_region_why_behind", 0)),
+				int(st.get("sec_region_why_edges", 0)), int(st.get("sec_region_light_unkept", 0)), int(st.get("sec_region_light_log", 0)),
+				int(st.get("sec_region_light_walk", 0))])
+	if mesh_region <= 0:
+		return
 	print("[bench] %s: regions baked %d, kept %d, relit %d; baked again because of: global %d, cells %d, behind cells %d, pieces %d, edge serials %d"
 			% [label, int(st.get("region_baked", 0)), int(st.get("region_reused", 0)), int(st.get("region_relit", 0)),
 			int(st.get("region_why_global", 0)), int(st.get("region_why_cells", 0)), int(st.get("region_why_behind", 0)),
@@ -1000,7 +1018,7 @@ func _light_diff(a: Dictionary, b: Dictionary) -> int:
 # sections (changed, not named), kept section colliders == fresh, live ==
 # fresh for the sections round the cave, kept light == independent fill.
 
-const SEC_STAGES := ["sample", "faces", "behind", "boxes", "details", "light", "light_overlay", "arrays_overlay"]
+const SEC_STAGES := ["sample", "behind_cells", "regions", "faces", "behind", "boxes", "details", "light", "light_overlay", "arrays_overlay"]
 var deep_secs := {}          # section Vector3i -> TerrainTile (its region bodies)
 var _cave_cells: Array[Vector3i] = []
 
@@ -1046,6 +1064,16 @@ func _deep_run(centre: Vector2i, args: PackedStringArray) -> void:
 	_why("deep sustained")
 	_kept_sections("deep sustained")
 	_live_check_deep("deep sustained", ct, cy)
+	if sec_region > 0:
+		var rs: Dictionary = BrickTerrain.get_tile_pack_stats(false)
+		print("[bench] kept section regions: %d sections, %d regions, %.1f MB" % [int(rs.get("sec_region_sections", 0)),
+				int(rs.get("sec_region_kept_regions", 0)), float(rs.get("sec_region_bytes", 0)) / 1048576.0])
+		if check:
+			print("[bench] section region-joined == fresh: %d bakes compared, %d differ %s" % [sec_checks, sec_differ, sec_examples])
+			_expect(sec_checks > 0 and sec_differ == 0,
+					"every section bake from kept regions equals build_section_uncached, every key (%d of %d differ)"
+					% [sec_differ, sec_checks])
+	BrickTerrain.set_section_region(0)
 	for k in deep_secs:
 		(deep_secs[k] as TerrainTile).free()
 	deep_secs.clear()
@@ -1140,10 +1168,33 @@ func _bake_sec(k: Vector3i, sums: Dictionary) -> Dictionary:
 	for s in SEC_STAGES:
 		_add(sums, "  sec " + s, float(st.get(s, 0.0)))
 	_add(sums, "  boxes a section", float(int(d.get("box_count", 0))))
-	if d.has("regions_baked"):
+	if d.has("regions_baked") and sec_region > 0:
 		_add(sums, "  regions baked a section", float(int(d.regions_baked)))
 		_add(sums, "  regions relit a section", float(int(d.get("regions_relit", 0))))
+		if check:
+			_sec_check(k, d)
 	return d
+
+
+## REGION-JOINED == FRESH for a section (step 7): a bake from kept regions
+## against build_section_uncached, every key but timings and the counts.
+func _sec_check(k: Vector3i, d: Dictionary) -> void:
+	var f: Dictionary = BrickTerrain.build_section_uncached(k.x, k.y, k.z)
+	sec_checks += 1
+	var bad: Array[String] = []
+	var keys := d.keys()
+	for q in f.keys():
+		if not keys.has(q):
+			keys.append(q)
+	for q in keys:
+		if str(q).ends_with("_ms") or DIAG.has(q):
+			continue
+		if not d.has(q) or not f.has(q) or var_to_bytes(d[q]) != var_to_bytes(f[q]):
+			bad.append(str(q))
+	if not bad.is_empty():
+		sec_differ += 1
+		if sec_examples.size() < 6:
+			sec_examples.append("%s %s" % [k, bad])
 
 
 ## A section's collider through TerrainTile, as terrain_deep.gd's refresh:

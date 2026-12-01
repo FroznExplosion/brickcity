@@ -36,6 +36,13 @@ var base := Vector3i.ZERO   # a flat spot: its x, ground top plate, z
 
 func _initialize() -> void:
 	preload("res://scripts/terrain/worldgen_presets.gd").apply_fitted_flag()
+	# `--mesh-region=16` / `--sec-region=16`: tiles and deep sections baked by
+	# region, as the mine world has them (Docs/HandoffEditCells.md 5a, 7).
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--mesh-region="):
+			BrickTerrain.set_mesh_region(int(a.get_slice("=", 1)))
+		elif a.begins_with("--sec-region="):
+			BrickTerrain.set_section_region(int(a.get_slice("=", 1)))
 	BrickTerrain.configure(424242)
 	BrickTerrain.set_generator(1)
 	BrickTerrain.reset_gen_params()
