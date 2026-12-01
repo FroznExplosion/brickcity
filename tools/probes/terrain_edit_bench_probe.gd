@@ -106,6 +106,9 @@ func _run() -> void:
 	BrickTerrain.set_live_cells(not ("--no-live" in args))
 	# `--old-light`: every bake fills its own light grid (step 4's A/B).
 	BrickTerrain.set_kept_light(not ("--old-light" in args))
+	# `--edge-serials`: an edge region's reads past the tile by block serials
+	# (the old way) instead of its edge boxes and the cell log.
+	BrickTerrain.set_edge_serials("--edge-serials" in args)
 	_setup()
 	space = root.get_world_3d().space
 	var centre := _pick_area()
@@ -163,6 +166,7 @@ func _run() -> void:
 	BrickTerrain.set_bond_top(false)
 	BrickTerrain.set_coarse_smooth_step(8)
 	BrickTerrain.set_edge_slopes(false)
+	BrickTerrain.set_edge_serials(false)
 	if check and mesh_region > 0:
 		print("[bench] light-only == fresh: %d relit tiles compared, %d differ %s; %d detail pieces in them; fell back %s; of the relit, baked first %s; relight mean %.2f ms worst %.2f ms; attribute streams as the engine writes them: %d of %d differ"
 				% [relight_checks, relight_differ, relight_examples, relight_detail, relight_falls, relight_rebaked, _mean(relight_ms), _worst(relight_ms),
@@ -594,7 +598,7 @@ func _why(label: String) -> void:
 	if mesh_region <= 0:
 		return
 	var st: Dictionary = BrickTerrain.get_tile_pack_stats(true)
-	print("[bench] %s: regions baked %d, kept %d, relit %d; baked again because of: global %d, cells %d, behind cells %d, pieces %d, edge serials %d"
+	print("[bench] %s: regions baked %d, kept %d, relit %d; baked again because of: global %d, cells %d, behind cells %d, pieces %d, edge (serials or reads) %d"
 			% [label, int(st.get("region_baked", 0)), int(st.get("region_reused", 0)), int(st.get("region_relit", 0)),
 			int(st.get("region_why_global", 0)), int(st.get("region_why_cells", 0)), int(st.get("region_why_behind", 0)),
 			int(st.get("region_why_pieces", 0)), int(st.get("region_why_edges", 0))])
@@ -932,6 +936,10 @@ func _stale_ring(t: Vector2i, named: Array[Vector2i], secs: Array[Vector3i], kep
 			if named.has(k) or absi(k.x - t.x) > 1 or absi(k.y - t.y) > 1:
 				continue
 			var d: Dictionary = BrickTerrain.build_tile(k.x, k.y)
+			# Kept regions reused here, past what the edit named (an edge
+			# region's reads into the next tile), must be a fresh bake's too.
+			if mesh_region > 0:
+				_region_check(k, d)
 			var b := _bytes(d)
 			if b != kept[k]:
 				n_t += 1

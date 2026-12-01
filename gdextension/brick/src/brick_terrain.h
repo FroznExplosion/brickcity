@@ -1114,6 +1114,9 @@ public:
     static Dictionary relight_tile(int tx, int tz, const PackedInt32Array &layout);
     static Dictionary relight_stats(bool reset = false);
     static Array kept_tile_geometry(int tx, int tz);
+    /// The old edge part of the region hash (block serials over the whole
+    /// odd square) instead of the edge boxes and the cell log (A/B).
+    static void set_edge_serials(bool on);
     /// The attribute stream relight_tile writes, for mesh arrays (the probe's
     /// check against RenderingServer.mesh_create_surface_data_from_arrays).
     static Dictionary attribute_stream(const Array &arrays, const PackedInt32Array &layout);

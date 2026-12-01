@@ -647,6 +647,9 @@ func generate(s: Dictionary) -> void:
 	# Tiles whose light alone changed are relit, not baked (5c). `-- --no-
 	# light-only`: baked whole as before, for A/B.
 	_streamer.light_only = _streamer.in_place and not ("--no-light-only" in OS.get_cmdline_user_args())
+	# An edge region's reads past its tile by block serials, the old way
+	# (`-- --edge-serials`, A/B): else the cells it read, and the cell log.
+	BrickTerrain.set_edge_serials("--edge-serials" in OS.get_cmdline_user_args())
 	add_child(_streamer)
 	_streamer.setup(_mat)
 	_streamer.settle(spawn_xz)

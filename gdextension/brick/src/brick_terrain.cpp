@@ -2770,6 +2770,20 @@ static void face_band(const TileSample &s, int &lo, int &hi);
 
 namespace {
 
+/// THE CELLS A REGION READS PAST ITS SAMPLE (Docs/HandoffEditCells.md, after
+/// 5c), noted by BondView while a region bakes: column (x << 32 | z)
+/// -> its plates read, lo and hi (a top read: from that top up, INT_MAX).
+/// The region is used again only while no edit since its bake meets them.
+using EdgeReads = std::unordered_map<int64_t, std::pair<int, int>>;
+static thread_local EdgeReads *t_edge_reads = nullptr;
+static inline void edge_read(int x, int z, int p_lo, int p_hi) {
+    auto [it, fresh] = t_edge_reads->try_emplace(((int64_t)x << 32) | (uint32_t)z, p_lo, p_hi);
+    if (!fresh) {
+        it->second.first = std::min(it->second.first, p_lo);
+        it->second.second = std::max(it->second.second, p_hi);
+    }
+}
+
 /// What the bond (terrain_bond.h) needs to know of one course cell -- its
 /// group, or none -- read from a tile's sample where it reaches and from the
 /// field past it, so two tiles agree on a brick across their shared edge.
@@ -2808,12 +2822,17 @@ struct BondView {
         }
         const bool memoed = lx >= -PAD && lz >= -PAD && lx < TILE + PAD && lz < TILE + PAD;
         const size_t i = memoed ? (size_t)(lx + PAD) + SIDE * (size_t)(lz + PAD) : 0;
+        int t;
         if (memoed && top_memo[i] != INT_MIN) {
-            return top_memo[i];
+            t = top_memo[i];
+        } else {
+            t = BrickTerrain::surface_plate(x, z);
+            if (memoed) {
+                top_memo[i] = t;
+            }
         }
-        const int t = BrickTerrain::surface_plate(x, z);
-        if (memoed) {
-            top_memo[i] = t;
+        if (t_edge_reads != nullptr) {
+            edge_read(x, z, t, INT_MAX);   // an edit at or over its top moves it
         }
         return t;
     }
@@ -2834,6 +2853,9 @@ struct BondView {
 
     int group(int x, int c, int z) {
         const int lx = x - s.tx * TILE, lz = z - s.tz * TILE;
+        if (t_edge_reads != nullptr && !in_sample(lx, lz)) {
+            edge_read(x, z, c * PLATES_PER_CELL, c * PLATES_PER_CELL + PLATES_PER_CELL - 1);
+        }
         const bool memoed = lx >= -PAD && lz >= -PAD && lx < TILE + PAD && lz < TILE + PAD
                 && c >= c_lo && c < c_lo + c_n;
         size_t i = 0;
@@ -2866,6 +2888,9 @@ struct BondView {
         if (lx >= -PAD && lz >= -PAD && lx < TILE + PAD && lz < TILE + PAD && c >= c_lo && c < c_lo + c_n) {
             return (memo[(size_t)(lx + PAD) + SIDE * ((size_t)(lz + PAD) + SIDE * (size_t)(c - c_lo))] & 16) != 0;
         }
+        if (t_edge_reads != nullptr && !in_sample(lx, lz)) {
+            edge_read(x, z, c * PLATES_PER_CELL, c * PLATES_PER_CELL + PLATES_PER_CELL - 1);
+        }
         return built_cell(x, c, z);
     }
 
@@ -2891,6 +2916,25 @@ struct BondView {
             // The pattern's brick, or where the ground cuts it (cave air, a
             // hole, the top course, sand, built cells) its piece: read from
             // its own cells only, so every cell of it agrees.
+            // A region baking notes the whole pattern brick's cells past the
+            // sample: PatternView keeps each brick's pieces, so asked again it
+            // reads none of them (t_edge_reads would miss them).
+            if (t_edge_reads != nullptr) {
+                FitBrick fb;
+                if (pat.brick(x, c, z, fb)) {
+                    for (int bz = fb.z; bz < fb.z + fb.sz; ++bz) {
+                        for (int bx = fb.x; bx < fb.x + fb.sx; ++bx) {
+                            if (!in_sample(bx - s.tx * TILE, bz - s.tz * TILE)) {
+                                edge_read(bx, bz, fb.c * PLATES_PER_CELL, (fb.c + fb.h) * PLATES_PER_CELL - 1);
+                                // ...and the top it reads there (a top course is not the bond's).
+                                if (tops) {
+                                    top_plate(bx, bz);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             BondRect r;
             if (pat.rect(x, c, z, [&](int cx, int cc, int cz) {
                     return built(cx, cc, cz) ? (int)BOND_NONE : group(cx, cc, cz);
@@ -5223,6 +5267,11 @@ static thread_local const ColBands *t_cols = nullptr;
 /// every pass and region of the bake.
 static thread_local BondView *t_view = nullptr;
 static thread_local std::vector<BondRect> *t_rect_memo = nullptr;
+/// ...and what each memoised brick read past the sample (its memo index ->
+/// columns, as t_edge_reads notes them): a region that takes a brick from
+/// the memo notes its reads as if it had made it.
+using RectReads = std::unordered_map<size_t, std::vector<std::array<int, 4>>>;
+static thread_local RectReads *t_rect_reads = nullptr;
 /// ...and each sample column's behind cells, lowest and highest.
 static thread_local const std::vector<int16_t> *t_bcol_lo = nullptr, *t_bcol_hi = nullptr;
 
@@ -5554,6 +5603,8 @@ void mask_faces(MeshBuf &m, const TileSample &s, const std::vector<int32_t> &own
     }
     BondView &view = own_view ? *own_view : *t_view;
     std::vector<BondRect> &rect_memo = own_view ? own_memo : *t_rect_memo;
+    RectReads own_reads;
+    RectReads &rect_reads = (own_view || t_rect_reads == nullptr) ? own_reads : *t_rect_reads;
     auto brick_rect = [&](int lx, int yp, int lz) -> BondRect {
         const int c = floor_div(yp, PLATES_PER_CELL);
         const int x = s.tx * TILE + lx, z = s.tz * TILE + lz;
@@ -5562,11 +5613,39 @@ void mask_faces(MeshBuf &m, const TileSample &s, const std::vector<int32_t> &own
         const size_t i = memoed
                 ? (size_t)lx + TILE * ((size_t)lz + TILE * (size_t)(c - view.c_lo)) : 0;
         if (memoed && rect_memo[i].sx != 0) {
+            if (t_edge_reads != nullptr) {
+                auto it = rect_reads.find(i);
+                if (it != rect_reads.end()) {
+                    for (const auto &q : it->second) {
+                        edge_read(q[0], q[1], q[2], q[3]);
+                    }
+                }
+            }
             return rect_memo[i];
         }
+        // Its reads past the sample, kept with it (and noted for the region
+        // baking now, if one is).
+        EdgeReads *outer = t_edge_reads;
+        EdgeReads mine;
+        t_edge_reads = &mine;
         const BondRect r = view.rect(x, c, z);
+        t_edge_reads = outer;
         if (memoed) {
             rect_memo[i] = r;
+        }
+        if (!mine.empty()) {
+            std::vector<std::array<int, 4>> list;
+            list.reserve(mine.size());
+            for (const auto &kv : mine) {
+                const int qx = (int)(kv.first >> 32), qz = (int)(int32_t)(uint32_t)(kv.first & 0xFFFFFFFF);
+                list.push_back({ qx, qz, kv.second.first, kv.second.second });
+                if (outer != nullptr) {
+                    edge_read(qx, qz, kv.second.first, kv.second.second);
+                }
+            }
+            if (memoed) {
+                rect_reads[i] = std::move(list);
+            }
         }
         return r;
     };
@@ -10196,6 +10275,14 @@ struct RegionOut {
     /// vertex order) read its light (LightSegs::bq); `lpts_ok` once lit so.
     std::vector<Vector3> lpts[3];
     bool lpts_ok = false;
+    /// What it read PAST THE SAMPLE (an odd square cut by the tile edge: the
+    /// next tile's cells of its pattern bricks; t_edge_reads): x, z, plates
+    /// lo and hi a column, their box, and the cell log's number before the
+    /// sample it was baked from -- used again only while no edit since meets
+    /// one of them.
+    std::vector<std::array<int, 4>> edge_cols;
+    std::array<int, 6> edge_box{ 0, 0, 0, -1, -1, -1 };
+    uint64_t edge_seq = 0;
     bool dark = false;
     float ylo = 1e30f, yhi = -1e30f;
 };
@@ -10289,6 +10376,35 @@ static void hash_piece(H64 &h, const Piece &p) {
             | ((uint64_t)p.overlay << 24) | ((uint64_t)p.held << 32));
     h.u64(((uint64_t)(uint16_t)p.bx) | ((uint64_t)(uint16_t)p.bz << 16) | ((uint64_t)(uint16_t)p.bsx << 32)
             | ((uint64_t)(uint16_t)p.bsz << 48));
+}
+
+/// The old edge part of the region hash (block serials): BrickTerrain.
+/// set_edge_serials(true), the A/B.
+static std::atomic<bool> g_edge_serials{ false };
+
+/// Did an edit since the region's bake meet a cell it read past its sample?
+static bool region_edge_hit(const RegionOut &r) {
+    if (r.edge_cols.empty()) {
+        return false;
+    }
+    const Vector3i blo(r.edge_box[0], r.edge_box[1], r.edge_box[2]), bhi(r.edge_box[3], r.edge_box[4], r.edge_box[5]);
+    std::lock_guard<std::mutex> lk(g_cell_log.lock);
+    if (r.edge_seq <= g_cell_log.dropped_to) {
+        return true;
+    }
+    for (auto it = g_cell_log.e.rbegin(); it != g_cell_log.e.rend() && it->seq >= r.edge_seq; ++it) {
+        if (it->lo.x > bhi.x || it->hi.x < blo.x || it->lo.y > bhi.y || it->hi.y < blo.y
+                || it->lo.z > bhi.z || it->hi.z < blo.z) {
+            continue;
+        }
+        for (const auto &c : r.edge_cols) {
+            if (c[0] >= it->lo.x && c[0] <= it->hi.x && c[1] >= it->lo.z && c[1] <= it->hi.z
+                    && it->lo.y <= c[3] && it->hi.y >= c[2]) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 /// WHAT A REGION READS, hashed. Its faces read cells round them, and a cell's
@@ -10414,7 +10530,12 @@ static uint64_t region_geo_hash(uint64_t *parts, const TileSample &s, const Regi
     // Past the sample: an odd course's square cut by the tile edge holds
     // bricks reaching into the next tiles, read by BondView past the
     // sample's margin. The serials of that square's blocks out there.
-    if (R.parity == 1 && (R.x0 == 0 || R.z0 == 0 || R.x1 == TILE || R.z1 == TILE)) {
+    // (Not any more: the edge boxes, region_edge_boxes, and the cell log
+    // decide it -- block serials over the whole square, every height, baked
+    // the next tile's edge regions again for nearly every shot near an edge,
+    // Docs/HandoffEditCells.md 5c. `edge_serials` brings the old way back.)
+    if (g_edge_serials.load(std::memory_order_relaxed) && R.parity == 1
+            && (R.x0 == 0 || R.z0 == 0 || R.x1 == TILE || R.z1 == TILE)) {
         const int off = brick::fit_square_offset();
         const int gx0 = tx * TILE, gz0 = tz * TILE;
         const int sx0 = off + 16 * floor_div(gx0 + R.x0 - off, 16), sz0 = off + 16 * floor_div(gz0 + R.z0 - off, 16);
@@ -11156,7 +11277,9 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     std::vector<BondRect> bake_memo((size_t)TILE * TILE * bake_view.c_n, BondRect{ 0, 0, 0, 0 });
     t_view = &bake_view;
     t_rect_memo = &bake_memo;
-    struct ViewReset { ~ViewReset() { t_view = nullptr; t_rect_memo = nullptr; } } view_reset;
+    RectReads bake_rect_reads;
+    t_rect_reads = &bake_rect_reads;
+    struct ViewReset { ~ViewReset() { t_view = nullptr; t_rect_memo = nullptr; t_rect_reads = nullptr; } } view_reset;
     std::vector<uint8_t> behind;
     int behind_lo = 0, behind_hi = -1;
     double behind_cells_ms = 0.0, behind_mask_ms = 0.0;
@@ -11217,6 +11340,8 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         t_bricks = &unused_notes;
         t_note_log = &o.notes;
         t_rgn = R;
+        EdgeReads edge_reads;
+        t_edge_reads = &edge_reads;
         uint64_t tr = Time::get_singleton()->get_ticks_usec();
         if (surface_things) {
     if (g_smooth_terrain) {
@@ -12248,6 +12373,16 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         ms_studs += ms_since(tr);
         t_note_log = nullptr;
         t_rgn = RegionRect();
+        t_edge_reads = nullptr;
+        o.edge_cols.clear();
+        o.edge_box = { INT_MAX, INT_MAX, INT_MAX, INT_MIN, INT_MIN, INT_MIN };
+        for (const auto &kv : edge_reads) {
+            const int x = (int)(kv.first >> 32), z = (int)(int32_t)(uint32_t)(kv.first & 0xFFFFFFFF);
+            o.edge_cols.push_back({ x, z, kv.second.first, kv.second.second });
+            auto &b = o.edge_box;
+            b[0] = std::min(b[0], x); b[1] = std::min(b[1], kv.second.first); b[2] = std::min(b[2], z);
+            b[3] = std::max(b[3], x); b[4] = std::max(b[4], kv.second.second); b[5] = std::max(b[5], z);
+        }
         // Glass, then behind faces, into meshes of their own (as the whole
         // tile's were split), each region's.
         split_faces_buf(m, 0, (uint8_t)MAT_GLASS, o.glass);
@@ -12303,7 +12438,8 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         const uint64_t geo = regioned ? region_geo_hash(parts, s, regs[i], pieces, owner,
                 behind_baked ? &behind : nullptr, cols, global, tx, tz,
                 behind_baked ? &bcol_lo : nullptr, behind_baked ? &bcol_hi : nullptr) : 0;
-        if (keep && i < kept_r.size() && kept_r[i] && kept_r[i]->geo == geo && kept_r[i]->geo_ok) {
+        const bool edge_hit = keep && i < kept_r.size() && kept_r[i] && region_edge_hit(*kept_r[i]);
+        if (keep && i < kept_r.size() && kept_r[i] && kept_r[i]->geo == geo && kept_r[i]->geo_ok && !edge_hit) {
             use[i] = kept_r[i];
             ++reused;
             continue;
@@ -12314,12 +12450,16 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                     g_rcache->why[k].fetch_add(1);
                 }
             }
+            if (edge_hit && kept_r[i]->geo == geo) {
+                g_rcache->why[4].fetch_add(1);   // an edit past the edge, in reach
+            }
         }
         auto o = std::make_shared<RegionOut>();
         bake_region(regs[i], *o);
         o->geo = geo;
         memcpy(o->geo_parts, parts, sizeof(parts));
         o->geo_ok = regioned;
+        o->edge_seq = cell_seq0;
         outs[i] = o;
         use[i] = o;
         ++baked;
@@ -12871,6 +13011,10 @@ Dictionary BrickTerrain::relight_tile(int tx, int tz, const PackedInt32Array &la
             const uint64_t geo = region_geo_hash(parts, s, regs[i], pieces, packed->owner,
                     behind_baked ? &behind : nullptr, cols, global, tx, tz,
                     behind_baked ? &bcol_lo : nullptr, behind_baked ? &bcol_hi : nullptr);
+            if (geo == use[i]->geo && region_edge_hit(*use[i])) {
+                geo_why = "edge reads";
+                break;
+            }
             if (geo != use[i]->geo) {
                 static const char *WHY[5] = { "global", "cells", "behind cells", "pieces", "edge serials" };
                 geo_why = "other";
@@ -13068,6 +13212,11 @@ Dictionary BrickTerrain::relight_tile(int tx, int tz, const PackedInt32Array &la
 
 /// The kept regions of (tx, tz) joined: each surface's vertices and indices
 /// (the bench's check that a light-only tile's geometry is a fresh bake's).
+void BrickTerrain::set_edge_serials(bool on) {
+    g_edge_serials.store(on, std::memory_order_relaxed);
+    region_cache_clear();
+}
+
 Array BrickTerrain::kept_tile_geometry(int tx, int tz) {
     std::vector<std::shared_ptr<const RegionOut>> use;
     region_cache_get(tx, tz, use);
@@ -13772,6 +13921,7 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("relight_tile", "tx", "tz", "layout"), &BrickTerrain::relight_tile);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("relight_stats", "reset"), &BrickTerrain::relight_stats, DEFVAL(false));
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("kept_tile_geometry", "tx", "tz"), &BrickTerrain::kept_tile_geometry);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_edge_serials", "on"), &BrickTerrain::set_edge_serials);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("attribute_stream", "arrays", "layout"), &BrickTerrain::attribute_stream);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_behind_faces"), &BrickTerrain::get_behind_faces);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_collider_region", "studs"), &BrickTerrain::set_collider_region);
