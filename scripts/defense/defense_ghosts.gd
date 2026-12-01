@@ -6,8 +6,9 @@ extends Node
 ## A ghost comes in INSIDE a brick -- the brick is its shell (the HealthPool's
 ## object layer), the ghost its core (the ectoplasm layer). Kinetic damage (the
 ## blaster, the cannon, the player's gun) breaks the brick and lets the spirit out;
-## it can never hurt the spirit. Plasma (the Trapper's beam) reaches the spirit
-## through the brick and burns it, and boxes what it wears down. So the two halves
+## it can never hurt the spirit. Plasma (the Trapper's beam) only chips the brick
+## (Docs/HauntRun.md 8.1); it burns the spirit once the brick is broken, and
+## boxes what it wears down. So the two halves
 ## of the roster each need the other -- BoomerBorder's Breakers and Trappers
 ## (Docs/Ghosts/DEFENSE_LANES_SPEC.md there) -- and they pay two purses: a broken
 ## brick pays BRICKS (scrap), a spirit put down pays PLASMA.

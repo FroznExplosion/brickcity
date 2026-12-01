@@ -24,6 +24,9 @@ var world: BrickWorld
 var palette: Dictionary
 var material: ShaderMaterial
 var pieces: Array[BrickIsland] = []
+## Seconds a fallen piece lies before it is cleared. The haunted house keeps its
+## wreckage longer (Docs/HauntRun.md 2); MAX_PIECES still caps how many stand.
+var rubble_seconds := RUBBLE_SECONDS
 ## For the gate: every piece made, and bricks they carried.
 var pieces_made := 0
 var bricks_fallen := 0
@@ -221,7 +224,17 @@ func _step(b: DefenseBuild) -> void:
 	b.lost_bricks()
 
 
-func _spawn_piece(split: Dictionary) -> void:
+## A split (BrickWorld.split_island) off a chunk that is not a DefenseBuild --
+## a ghost's furniture (WornBuild) -- thrown off at `velocity`.
+func shed(split: Dictionary, velocity: Vector3) -> BrickIsland:
+	var isl := _spawn_piece(split)
+	if isl != null and isl.body != null:
+		isl.body.linear_velocity = velocity
+		isl.body.angular_velocity = velocity.cross(Vector3.UP) * 1.5
+	return isl
+
+
+func _spawn_piece(split: Dictionary) -> BrickIsland:
 	var isl := BrickIsland.new()
 	isl.chunk = int(split.chunk)
 	isl.local_com = split.local_com
@@ -250,6 +263,7 @@ func _spawn_piece(split: Dictionary) -> void:
 	bricks_fallen += int(split.get("block_count", 0))
 	while pieces.size() > MAX_PIECES:
 		_drop_piece(pieces[0])
+	return isl
 
 
 func _drop_piece(isl: BrickIsland) -> void:
@@ -269,7 +283,7 @@ func _update_pieces() -> void:
 		if not isl.is_valid():
 			_drop_piece(isl)
 			continue
-		if t - float(_piece_born.get(isl, t)) > RUBBLE_SECONDS:
+		if t - float(_piece_born.get(isl, t)) > rubble_seconds:
 			_drop_piece(isl)
 			continue
 		world.set_chunk_transform(isl.chunk, isl.chunk_transform())

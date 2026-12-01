@@ -1,0 +1,545 @@
+# Haunt Run — rush in, explore, rush down, stand
+
+Planning note, started 2026-11-30; decisions 2026-12-01 (sections 7 and 9).
+Built so far: the damage rule (8.1) and the first haunted room (section 11). It grows the defense scene
+(Docs/Defense.md) into the game's mission shape.
+
+User, 2026-11-30: like John Carpenter's Toxic Commandos (move through an area,
+then defend at the end), but the run is more Left 4 Dead **without safe rooms**,
+and the defense is more Dungeon Defenders. It is defended at the end, and
+sometimes partway through. Everything is connecting brick. Ghosts possess
+objects: **kinetic damage breaks the object, and once it is broken the ghost
+takes plasma damage.** Example: walk through a haunted house while objects fly
+at you, reach the basement, and hold it against ghosts pouring out of a portal.
+
+User, 2026-12-01: the house itself is explored, not run through. Shoot-em-up
+on the way to the house and on entering it, then free exploration like the
+original Luigi's Mansion (find the way or the artifact, fighting ghosts in
+some rooms, mostly calm and slow), then shoot-em-up down into the basement,
+and the defense there.
+
+## 1. The shape of a mission
+
+```
+ APPROACH ──► ENTRY ──► EXPLORE ──────────────► DESCENT ──► DEFENSE
+ (rush to     (rush:    (Luigi's Mansion:       (rush:      (Dungeon Defenders:
+  the house)   the door  a hub, rooms woken by   the house   build, 3 rounds,
+               slams)    you, find the Seal,     wakes up)   a boss round 4)
+                         a small holdout at
+                         its assembly)
+```
+
+| Phase | Feels like | What the player does | What it is made of |
+|---|---|---|---|
+| **Approach** | Left 4 Dead | Pushes along a linear path to the house. Possessed garden things come in waves. | An outdoor path. The director in RUSH mode (section 3). |
+| **Entry** | A Left 4 Dead crescendo | The door slams; the foyer erupts. Fights until the house settles. | The first room. RUSH, one big peak, then the gear change. |
+| **Explore** | Luigi's Mansion | Wanders a hub of rooms to find the pieces of the Seal. Rooms stay dormant until disturbed, then lock for a room fight. Mostly calm and slow. | Rooms from the module generator around a hub (section 4). The director in EXPLORE mode. |
+| **Holdout** (when the Seal is put together) | A tiny Dungeon Defenders | Assembles the Seal, which takes about 60 s; ghosts come for it; drops a few towers from what they carry. | The defense module on lanes through one room, a small build budget. |
+| **Descent** | Left 4 Dead | The house wakes up. Pushes through the rooms already explored, now flooded, to the cellar and the portal. | RUSH mode over the known rooms. |
+| **Defense** | Dungeon Defenders | Build phase, then three rounds out of the portal (four with a boss). Fights beside the towers. Ends when the **Seal** is charged and closes the portal. | The defense scene as it is today, moved indoors. |
+
+**The change of pace is the point.** The rush parts make the calm part tense,
+and the calm part makes the rush and the defense feel big. Each change must
+be loud: lights, music, and doors locking or unlocking say which game you are
+in now.
+
+**No safe rooms** means there is no point where the mission stops and resets
+you. What replaces the safe room:
+
+- **Nothing refills for free.** Health, ammo and both purses carry through.
+  What you spend exploring (rebuilding a stair) or in the holdout, you don't
+  have at the defense. That is the main decision of the whole mode, and it
+  comes from Toxic Commandos.
+- **Breathers come from the house, not from a door.** The explore phase is
+  calm, but a wanderer can still find you, and a room can still wake.
+  Checkpoints (8.2) save progress; they never refill or protect you.
+- **The house fights back where you have been.** The descent floods the
+  rooms you explored. Going back is never free.
+
+## 2. The ghost rule, everywhere
+
+It is already built and stays the same in every phase (Defense.md 7,
+`BaseGhost`):
+
+| Layer | Hit by | When it is gone |
+|---|---|---|
+| **object** (what the ghost possesses: a chair, a lamp, a brick) | kinetic: the gun, the blaster, the cannon | the object breaks, the spirit comes out (EXPOSED) |
+| **ectoplasm** (the ghost) | plasma, once the object is broken: the player's beam on F, the trapper (section 8.1) | a common is burnt out; a special bottoms out and must be **boxed** |
+
+Two purses: broken objects pay **bricks** (studs), spirits put down pay
+**plasma**. Neither weapon alone ends a ghost. That is what makes a team (or
+one player with a gun and a beam) do both jobs.
+
+**What changes in the house: the objects are real bricks.** In the defense
+scene a ghost wears a block-out brick mesh. In the house it wears a piece of
+the room's own furniture, which is made of bricks. When the object layer
+takes damage, bricks come off. `DefenseBuild` already does this for towers:
+health stays a number, and bricks are knocked out until the standing share
+matches it. When the object breaks, the furniture falls apart as rubble that
+stays in the room. So the house fills up with wreckage as you go, which tells
+you where you have been.
+
+## 3. The director: three modes
+
+A new `HauntDirector` runs the whole mission, in a different mode per phase:
+
+| Mode | Phases | What it does |
+|---|---|---|
+| **RUSH** | approach, entry, descent | Left 4 Dead pacing. It reads **intensity** (damage taken, ghosts near, the gun firing) and cycles BUILD-UP ─► PEAK ─► RELAX. Ambient haunts ahead, out of sight; hordes at a peak. |
+| **EXPLORE** | explore | Rooms are dormant until the player disturbs them (section 10.3). A few wanderers in the halls, never hordes. If the player makes no progress for a few minutes, the house gets **restless**: more wanderers, a door slams somewhere. That keeps it from stalling without a visible timer. |
+| **STAND** | holdout, defense | Hands over to the defense module's wave director: rounds, lanes, build phases. |
+
+In every mode:
+
+- **Ghosts** are FREE_ROAM outside the stands: melee ghosts hit once and
+  scatter, throwers kite, exploders charge (all in `GhostBehavior` already).
+  In a stand they walk lanes (DEFENSE mode).
+- **Specials:** the five that exist (Hangman, Warden, Screamer, Mimic, Mire).
+  In RUSH they are Left 4 Dead's specials (the Screamer calls a horde, the
+  way the Boomer's bile does). In EXPLORE they guard the Seal's pieces, like
+  Luigi's Mansion's portrait ghosts: worn down with the beam and boxed.
+- **Supplies** (plasma canisters, stud piles, glue for health, guns in
+  chests) are where the director puts them, fewer when you are doing well.
+- **Fail state** (no safe rooms): a shared pool of lives and checkpoints
+  (section 8.2).
+
+## 4. The house: rooms from the workshop
+
+The room-module generator (Docs/RoomModules.md) snaps hand-built rooms
+together door to door, with a **start** and a **finish** and a path through.
+The house uses that, with a **hub** in between:
+
+- The approach is outdoors: a path, not modules.
+- `start` module = **the foyer**: the entry's room, then the hub the
+  explore phase branches from (both floors).
+- Rooms grown off the hub are the explore phase. The generator places the
+  Seal's pieces in rooms away from the hub, and rebuild spots (10.3) on the
+  way to some of them.
+- A module role or tag `holdout` = where the Seal is put together: a room
+  with two or three ways in, marked lane nodes and build spots.
+- `finish` module = **the portal room** (basement), reached through the
+  cellar door, which opens only when the Seal is put together. It holds the
+  defense's lanes, its build spots and the portal.
+- Every module's furniture is possessable. Each furniture build becomes a
+  `PossessablePropData` (weight from its brick count, `level_tags` from the
+  module's theme: haunted house, later a supermarket, graveyard, arcade).
+- Seeded: the same seed makes the same house and the same haunts (no global
+  RNG, as the ghost pool already requires).
+
+The first house can be made by hand (a foyer, six or seven rooms on two
+floors, a cellar and the portal room) before the generator is asked to grow
+one.
+
+## 5. The stands: Dungeon Defenders indoors
+
+What exists in the defense scene works as it is, with these differences:
+
+- **Lanes inside a building.** The baseplate has authored lanes. A holdout or
+  basement needs a `LaneGraph` through doorways and down stairs. To start, it
+  can be authored per module, with the lane nodes stored as markers in the
+  module, like its doors. Later, `TDFunnel` (open ground) can let the
+  player's walls shape the path.
+- **The objective is the Seal, not a core.** It is a brick machine the player
+  sets on the portal. It charges over the rounds, and the portal closes when
+  it is full. If the Seal is destroyed, the stand is lost (8.2). Ghosts come out
+  of the portal, and through cracks in the walls in later rounds (more
+  spawns, like Dungeon Defenders' extra doors).
+- **The towers come with you.** In Dungeon Defenders, your hero is your tower
+  kit. Here, the player carries a **brick kit**: the tower types they have
+  unlocked. They pay for them out of the purses they carried in, plus what the
+  finale's waves pay. A holdout is a small version: only what you carry, and a
+  build phase of a few seconds.
+- **Build phase / combat phase** as today (B to build, Enter to send the wave),
+  except the holdout's build phase is short and starts by itself.
+- **Bonus: rebuild from rubble.** Bricks of broken furniture already lie
+  around. Picking them up is how the bricks purse fills. It also makes the
+  whole theme hang together: you build your defense out of the house that
+  attacked you.
+
+## 6. Order of work
+
+Each step can be played on its own.
+
+1. **One haunted room** (built, section 11). A hand-built room with brick furniture, possessed
+   ghosts in FREE_ROAM flying at the player, kinetic breaks the furniture
+   into bricks, the beam burns the spirit. The damage rule of 8.1 is done.
+   New: a ghost wearing a real brick build instead of a mesh (the
+   `DefenseBuild` pattern on a moving body).
+2. **A room that wakes** (built, section 11). The same room, dormant until disturbed: the doors
+   lock, the fight, the lights come on when it is cleared (10.3).
+3. **The basement defense.** The defense scene's rounds in one room: indoor
+   lanes, portal spawns, the Seal instead of the core, three rounds and a
+   boss round.
+4. **The explore phase.** A hand-made foyer and six or seven rooms, the
+   Seal's pieces, a rebuild spot, the map, EXPLORE mode with the restless
+   house; then the holdout where the Seal is put together.
+5. **The rush phases.** The `HauntDirector`'s RUSH mode: the approach, the
+   entry crescendo, the descent through the known rooms. Purses carried
+   through, the lives pool and checkpoints, guns found on the way.
+6. **Specials in the house**: as RUSH specials, and as the guards of the
+   Seal's pieces (the Mimic as furniture first).
+7. **The tower collection and loadout** (8.3), and a story of missions to
+   unlock them.
+8. **Grown houses** from the room-module generator, with seeds and themes.
+9. **AI teammates, then co-op** (Multiplayer.md; the module's damage
+   becomes host requests, Reference/boomer-border.md 0).
+
+## 7. Decided (user, 2026-12-01)
+
+1. **Plasma on a possessed object: some, but much less than kinetic.**
+   Kinetic does nothing to a ghost (as today). **Plasma bullets** that hurt
+   both layers are late game or a power-up. This changes the current rule
+   (section 8.1).
+2. **Solo first.** AI teammates and co-op later.
+3. **A shared pool of lives, with checkpoints.** Checkpoints sit before and
+   after every objective and holdout, plus a few during the run (section 8.2).
+4. **Length as proposed:** 15 to 25 min. (Rooms and rounds changed later:
+   section 9.)
+5. **Weapons are always new; towers are kept.** Guns are found during each
+   mission (the loot system) and are gone after it. Towers unlock through the
+   story and stay unlocked; before a mission the player equips a set of them,
+   like Plants vs. Zombies' seed packets (section 8.3).
+
+## 8. What the decisions mean
+
+### 8.1 Damage, by layer
+
+| | object (possessed thing) | ghost (ectoplasm) |
+|---|---|---|
+| kinetic (gun, blaster, cannon) | full | none |
+| plasma (the beam, the trapper) | a fraction, about 0.2 (to tune) | full, **only once the object is broken** |
+| plasma bullets (`energy_round`, late game or power-up) | full | a common inside burns as the object breaks; a special is worn down to a floor, not finished |
+
+Built 2026-12-01. `BaseGhost.take_packet` used BoomerBorder's split routing:
+the element part of a hit went straight to its tuned layer, so plasma reached
+the ghost through an unbroken object. Now, while the ghost is POSSESSED, every
+element lands on the object, plasma at the matrix's energy-vs-object rate
+(the defense's 0.25, or `BaseGhost.PLASMA_ON_OBJECT` when a matrix names
+none). Once the object breaks, plasma lands on the ghost. The beam
+(`VacuumBeam`, the player's and the trapper's) spent its whole output as
+KINETIC on a possessed object (`shell_damage_ratio` 1.0); it is plasma now
+(0.0). Plasma bullets are the existing `energy_round`: they hit the object at
+full rate, and the vaporise rule burns the common inside as the object breaks.
+
+What this changes in the defense scene: the **trapper no longer burns a
+ghost through its brick**. A plasma-only line now barely scratches
+possessed bricks, so the kinetic towers and the plasma towers each need the
+other more. The ghost probe's checks of the old rule were rewritten with it;
+the defense gate passed unchanged (44/44).
+
+### 8.2 Lives and checkpoints
+
+- **The lives pool** (solo: three to start, to tune). Dying costs one life,
+  and the player comes back after a few seconds at the last checkpoint passed,
+  keeping the mission's state: the purses, the towers standing, the house as
+  it is.
+- **A wipe** (dying with no lives left) loads the last checkpoint as it was
+  when it was reached. That means the purses, the gun, the towers and the
+  rooms as they were then, and the pool refilled to what it held at that
+  moment (at least one).
+- **Where checkpoints are:** just before and just after every holdout and the
+  finale's build phase, and one or two during the run (the director picks a
+  room after a peak, never during one). A checkpoint is a marker in a
+  module, like a door, so a grown house gets them where its rooms say.
+- A checkpoint is **not a safe room**: nothing refills, no door closes, and
+  the director keeps running.
+- With co-op later, a downed player is revived by a teammate. A dead one
+  comes back at the checkpoint, or when the team reaches the next one.
+
+### 8.3 The tower collection and loadout
+
+- **Unlocks:** each story mission gives one tower (or an upgrade). Unlocked
+  towers stay unlocked, in the player's profile (`UserPaths` profile/).
+- **The loadout:** before a mission the player picks a few towers to bring
+  (slot count to tune, rising with the story). The mission screen shows what
+  ghosts the house has, so picking is a choice, as in Plants vs. Zombies.
+- In a mission, B builds only the equipped towers, in holdouts and at the
+  finale alike. The kinetic / plasma sections of the build menu stay.
+- The towers built so far (wall, blaster, cannon, ward, trapper) are the
+  first unlocks. New ones are new brick builds in `content/base/builds/defense/`.
+- **Guns:** each mission starts with a plain gun. Better ones are found in
+  the house (stud piles, chests, specials' drops) from the loot roller and
+  are gone at the end. Plasma bullets come as a found power-up or a late-game
+  gun part.
+
+## 9. Decided (user, 2026-12-01, later)
+
+1. Nothing carries over between missions except the unlocked towers.
+2. **Tower upgrades are bought in the mission** (U, as today) and are gone
+   when it ends. Later, a Dungeon Defenders-like upgrade system (section
+   10.9, not designed yet).
+3. Loadout slots: 3 at the start, rising to 6.
+4. **The house is explored, not run through** (user, 2026-12-01): rush to
+   the house and on entering it, Luigi's Mansion-style exploration inside to
+   find the way down (the Seal), rush down into the basement, then the
+   defense. Section 1 and section 10.
+5. **The defense has 3 rounds.** A mission with a boss adds it as round 4.
+
+## 10. One whole mission: "The Brickwell House"
+
+A beat-by-beat plan for the first mission. It is the reference for what the
+first playable has to do. Rooms are named so the beats can be followed; the
+real house is built from room modules (section 4). Times are what a first
+play should take, about 22 min in all.
+
+```
+intensity
+ high │ ███                ██                     ████  ██████████
+      │ ███ ██            ████                   █████  ██████████
+  low │ ███████ ░░ ░█░░ ░░ ░░░█░ ░░░ █░ ░         █████  ██████████
+      └────────────────────────────────────────────────────────────
+        APPROACH  ENTRY   EXPLORE (room fights █, calm ░)  DESCENT  DEFENSE
+         3 min    2 min        7–9 min        (holdout)    2–3 min  6 min
+```
+
+**How the parts play.**
+
+- **The rush parts play like Left 4 Dead.** You keep moving forward, and the
+  director decides when it is quiet and when it is not. You never know which
+  object is possessed. Making noise calls a horde.
+- **The explore part plays like Luigi's Mansion.** It is quiet and slow. You
+  choose where to go. Rooms hold their ghosts until you disturb them. You
+  search by breaking things. Each room you clear lights up for good.
+- **The stands play like Dungeon Defenders.** There is a build phase
+  (lanes shown on the floor, place towers, Enter when ready), then a combat
+  phase (waves come down the lanes while you fight beside your towers and
+  repair and upgrade them), then a short build phase again. Plasma is the
+  mana: it pays for plasma towers and your beam, and spirits put down pay it
+  back.
+
+**The Seal** ties the mission together. It is a brick machine in three
+pieces, hidden in the house. Put together, it opens the cellar door. Set on
+the portal, it charges while you defend it, and closes the portal when it is
+full. If it is destroyed, the stand is lost (10.6).
+
+### 10.1 The beats
+
+```
+ GARDEN PATH ─► FOYER ═► (hub) ─┬─ parlour      ─┐
+   CP0           CP1            ├─ dining room   │
+                                ├─ library  [piece 1, Mimic]
+                                ├─ upstairs: bedrooms, nursery [piece 2, Hangman]
+                                ├─ attic (behind a rebuild spot) [piece 3]
+                                └─ conservatory: HOLDOUT, the Seal put together
+                                     CP2 ... CP3
+ ─► (the house wakes) DESCENT back through the hall ─► CELLAR ─► PORTAL ROOM
+                                                       CP4       DEFENSE, CP5 ... win
+```
+
+| # | Phase | Where | Time | What happens | Teaches |
+|---|---|---|---|---|---|
+| 0 | Approach | **Garden path** | 3 min | Start: plain gun, beam, the loadout, 3 lives. **CP0.** A linear path to the porch. A possessed gnome first, alone: the gun breaks it, a spirit comes out, the beam burns it. Then RUSH: gnomes, fence posts, tombstones and wheelbarrows in waves, a first small horde at the gate. | The two-step kill. Both purses. |
+| 1 | Entry | **Foyer** | 2 min | The front door slams behind you. The foyer erupts: the coat rack, the umbrella stand, portraits, a horde out of the walls, the chandelier (an exploder in a round brick) dropping. You fight until the house settles. Then the **gear change**: the lights flicker back, the music drops, it goes quiet. **CP1.** | Fight in a room; exploders go off when broken. The quiet means the game has changed. |
+| 2 | Explore | **The hub and its rooms** | 7–9 min | The foyer is the hub; rooms branch off on two floors. The map shows rooms dark (not yet cleared) or lit. Find the three pieces of the Seal (10.3). | Choose your way. Watch for the tells. Spend bricks to get through, or keep them. |
+| 3 | Holdout | **Conservatory** | 2 min | Bring the pieces to the Seal's frame. Putting it together takes 60 s, and the house sends ghosts for it from the garden doors and the hall. **CP2** before. A short build phase (15 s, starts by itself) using only the purses you carry. **CP3** after. | A small Dungeon Defenders: build fast, on the lanes shown, mix kinetic and plasma. Spending now means less later. |
+| 4 | Descent | **Hall, kitchen, cellar** | 2–3 min | The Seal is whole and the whole house wakes: the lit rooms go dark, and the halls you explored flood with hordes as you push to the cellar door. You carry the Seal (it slows you; a ghost can knock it out of your hands). Cellar: dark and tight, wine barrels that are exploders, a **Mire**'s slowing slime. **CP4** at the portal room's door. | The house you learned is the map you run. Save plasma. |
+| 5 | Defense | **Portal room** | 6 min | A build phase of 45 s, lanes from the portal drawn on the floor. Set the Seal on the portal's rune circle. Three rounds, then the boss round (10.5). **CP5** after round 3. Between rounds: 15 s to build, U to upgrade, repair. The Seal charges only during combat. When it is full, the portal folds shut, the ghosts left burst, and the mission is won. | The full Dungeon Defenders loop. |
+
+### 10.2 The director in this house
+
+- **RUSH** (approach, entry, descent): intensity rises with damage taken,
+  ghosts within 8 m and the gun firing, and falls over calm time. BUILD-UP
+  until a peak line, PEAK for 20 to 40 s, RELAX for 30 to 60 s. Ambient
+  haunts in the stretch ahead, never woken in sight. Hordes of 10 to 20
+  objects and free spirits at a peak, or when the player breaks a noise
+  trap. At most one special alive. In the descent the hordes come out of the
+  rooms you explored, through their doors.
+- **EXPLORE** (the house): each room has its resident ghosts, dormant
+  (10.3). Two or three wanderers in the halls and stairs at a time, single
+  possessed objects that hit once and scatter. No hordes. **Restless house:**
+  if no room is cleared and no piece found for about 3 minutes, more
+  wanderers come and a door slams somewhere near; it settles again when you
+  make progress.
+- **Supplies:** studs and plasma from broken furniture (searching), chests
+  with a better gun (loot roller) in two rooms, glue for health. Fewer when
+  you are doing well.
+
+### 10.3 Exploring: rooms that wake
+
+A room is **dormant**, **awake** or **cleared**.
+
+- **Dormant:** its possessed objects sit still, but they give a **tell**: a
+  cup rattles, a chair turns a little, a book slides out. A watchful player
+  can strike first (break one before it wakes) or leave the room alone.
+- **Waking it:** by a **trigger** in the room (opening the wardrobe, touching
+  the piano, picking up a clue or a Seal piece) or by breaking a possessed
+  object. Then the doors lock (bricks slam across them) and it is a **room
+  fight**: every resident ghost wakes at once, like Luigi's Mansion.
+- **Cleared:** when the last resident is put down, the doors unlock and the
+  lights come on. A lit room stays calm in EXPLORE (wanderers may pass
+  through) and shows lit on the map.
+- **Searching is breaking.** Ordinary furniture is brick too: the gun breaks
+  it and studs, plasma or a clue fall out. Kinetic damage is exploring as
+  well as fighting.
+- **Rebuild spots: build your way through.** A collapsed stair to the attic,
+  a hole in a floor, a blocked dumbwaiter. Each is a marked gap: place
+  bricks from your purse with build mode (B) to fill it. It costs bricks you
+  would otherwise spend on towers.
+- **The Seal's pieces, and who guards them** (this house):
+
+  | Piece | Room | Guard |
+  |---|---|---|
+  | 1 | Library | A **Mimic**: an armchair that plays dead until you take the piece |
+  | 2 | Nursery, upstairs | A **Hangman** in the wardrobe, reeling you across the room |
+  | 3 | Attic, behind the rebuild spot (the stair) | A **Warden** that plants in the attic's only doorway |
+
+  A special is worn down with the beam and boxed in a trap (a thrown
+  `AnchorTrap`, or a trapper built there). The piece drops when it is boxed.
+- **Rooms with nothing in them** still matter: the parlour holds the noise
+  trap (the grandfather clock: break it and it strikes, waking every dormant
+  room on that floor at once), and the dining room's plates and cutlery are
+  a **thrower**.
+
+### 10.4 The holdout
+
+The conservatory is a `holdout` module: glass walls, two garden doors and
+the hall door, marked lanes and build spots. The Seal's frame stands in the
+middle. Setting the third piece in starts the assembly (60 s) and the stand:
+a 15 s build phase, then ghosts down the three lanes, with a **Screamer**
+late in it. When the Seal is whole the stand ends, and the descent begins.
+
+### 10.5 The defense
+
+Three rounds, and a boss round when the mission has a boss (this one does).
+Lanes: the **portal** (centre, always), the **coal chute** (left, from
+round 2), and the **cellar stair** behind you (round 3: the house you came
+through re-haunts).
+
+| Round | What comes | The lesson |
+|---|---|---|
+| 1 | Possessed bricks and cellar junk, portal only | Walls and blasters break objects; the trapper and the beam handle spirits. |
+| 2 | Plus throwers and free spirits (they walk through brick walls); the coal chute opens | Two lanes. A thrower shoots over walls. You need a ward, not only a wall. |
+| 3 | Exploders, a Warden; the cellar stair opens | Three lanes, one behind you. A special has to be boxed. |
+| 4 (boss) | **The boiler**, possessed by a big special. Its shell takes the gun and the blasters a long time; when it breaks it opens into a brood (several commons), and its spirit has to be boxed. Commons keep coming down all three lanes. | Everything at once. |
+
+Dungeon Defenders rules carried over:
+
+- **Build phase and combat phase.** Lanes are drawn during the build phase.
+  Enter ends it early (and pays a small bonus, as it does today).
+- **The hero fights.** The player's gun and beam matter as much as the
+  towers. They are what handles a leak, a special or a broken wall.
+- **Repair** (to add): hold a key on a damaged tower to rebuild its bricks
+  from the bricks purse. `TDRepair` exists in the module but skips a
+  `DefenseBuild` today.
+- **A build limit** (to add, like Dungeon Defenders' defense units): a cap on
+  towers per stand, so the purses are not the only limit.
+- **Upgrades** with U, in the mission only.
+- **Wave preview** (to add): before each round, the HUD shows what is coming
+  and down which lane (as in Plants vs. Zombies).
+
+### 10.6 Checkpoints and lives in this mission
+
+Three lives, shared (solo: yours). CP0 at the start of the path. CP1 in the
+foyer once the house settles. CP2 before the holdout and CP3 after it. CP4
+at the portal room's door. CP5 after defense round 3, before the boss.
+Dying costs a life and puts you back at the last checkpoint passed; the
+mission keeps its state (rooms stay cleared, pieces stay found). Losing the
+Seal costs a life too, and loads the last checkpoint as it was when it was
+reached: the towers standing then, the purses, the gun, the rooms. Losing
+the last life loads it the same way.
+
+### 10.7 What has to be built for it
+
+In the order of section 6, with what each beat needs:
+
+| Piece | Needed by | Exists? |
+|---|---|---|
+| Damage rule of 8.1 | every beat | **built 2026-12-01** |
+| A ghost wearing a real brick furniture build | every beat | **built** (`WornBuild`, section 11) |
+| Furniture builds (gnome, coat rack, armchair, plates, clock, barrels, boiler) | every beat | partly: room furniture exists; it needs `PossessablePropData` per build |
+| FREE_ROAM ghosts | beats 0 to 4 | yes (`GhostBehavior`) |
+| Room states: dormant, awake (doors lock), cleared (lights on); tells; triggers | beat 2 | **built** (`HauntRoom`, section 11) |
+| The map: rooms dark or lit, pieces found | beat 2 | no |
+| Rebuild spots: a marked gap filled with bricks in build mode | beat 2 | no: build mode exists, a gap that counts as filled is new |
+| The Seal: three pieces, a frame, carried, set down, charges, can be destroyed | beats 2 to 5 | no: a `TDObjective` that charges |
+| A thrown `AnchorTrap` (to box a special away from a trapper) | beat 2 | BoomerBorder's trap exists; throwing it is new (Defense.md 4.2) |
+| `HauntDirector`: RUSH, EXPLORE (restless house), STAND | every beat | no |
+| Noise trap (the clock) | beat 2 | no: a possessable object whose breaking wakes rooms |
+| Specials in a house (Mimic, Hangman, Warden, Mire, Screamer) | beats 2 to 5 | yes for defense, untested in FREE_ROAM |
+| Loot chests, stud piles, plasma canisters, glue | every beat | the loot roller exists; pickups need wiring |
+| Lanes through rooms and doors | beats 3, 5 | no: lane nodes as module markers |
+| Holdout: auto build phase, three lanes, short stand | beat 3 | the defense module, made short |
+| Defense: lanes that open by round, a boss round | beat 5 | the defense module; lanes opening by round and the boss are new |
+| Repair, build limit, wave preview | beats 3, 5 | no |
+| Checkpoints: save and load mission state | every beat | no |
+| Lives pool, death and respawn | every beat | Firefight has one to copy |
+| Loadout screen | before beat 0 | no |
+| The house itself: a path, a foyer, 6 or 7 rooms, a cellar, the portal room, by hand | every beat | rooms and modules exist; this house does not |
+
+### 10.8 Risks
+
+- **The gear change must be loud.** If the player cannot tell "explore now"
+  from "survive now", the quiet part reads as a lull, not a different game.
+  Lights, music and doors carry it.
+- **Exploring can stall.** Clear goals (three pieces), the map, and the
+  restless house guard against it. No piece is hidden where only a guide
+  would find it.
+- **Co-op, later:** exploring rewards splitting up (as Luigi's Mansion 3
+  does), and the rush parts punish it. That is good variety, but a dead
+  player needs a way back: respawning at the hub when the others clear a
+  room.
+
+### 10.9 Later: a Dungeon Defenders upgrade system
+
+Not designed. To decide later: whether towers get a permanent level from
+the story (on top of U in a mission), whether the player gets stats (beam
+strength, build speed), and whether that would break the decision that
+nothing carries over except towers.
+
+## 11. Built: the first haunted room (2026-12-01)
+
+`scenes/haunt_room.tscn`, code in `scripts/haunt/`. Steps 1 and 2 of section 6.
+
+```
+godot --path . res://scenes/haunt_room.tscn
+godot --headless --path . --fixed-fps 60 res://scenes/haunt_room.tscn -- --gate
+godot --path . --fixed-fps 60 res://scenes/haunt_room.tscn -- --gate --shot
+```
+
+A dark hall leads to a parlour with a bookcase and a piano (plain brick
+furniture), and a chair, a table and a lamp that are possessed. The room is
+dormant: the three sit still as furniture, and now and then one jolts. Walk up
+to the piano (or hit one of them) and the room wakes: bricks slam across both
+doorways, the lights stutter, and the furniture flies at you (melee ghosts hit
+once and scatter; the lamp is an exploder). The gun breaks furniture into its
+bricks; the beam on F burns the spirits that come out and only chips
+furniture. The last one put down clears the room: the doors open and the
+lights come on. The wreckage stays. Broken furniture pays bricks; spirits
+burnt pay plasma; the beam burns plasma.
+
+| Piece | What it is |
+|---|---|
+| `HauntFurniture` | Furniture as `BuildRecipe` builds: chair, table, lamp, bookcase, piano. Read like the defense builds: the player's library (`builds/haunt/<id>.json`), a content pack's, else the recipe in code. Weight per piece; object health 7 per brick, at least 60. |
+| `WornBuild` | A ghost's furniture as real bricks. A chunk in the scene's `BrickWorld` (the room uses `DefenseBricks`) with no body of its own; the ghost's collider takes the hits and its health pool keeps the number. The ghost's visual is the build's mesh. As the object layer falls, bricks are split off and thrown (60% of them by the break); at the break every brick left comes off as rubble. Made with `prop_for` before the ghost enters the tree. |
+| `HauntRoom` | One room's DORMANT / AWAKE / CLEARED. Residents dormant with their behaviour off; tells (a jolt of the drawn furniture) every 2.5-5 s with the player within 14 m; triggers (a point and a radius); a hit on any resident wakes it. Awake: a brick bar laid across each doorway (`DefenseBricks.lay`), residents kept inside the room's bounds. Cleared: bars gone, lights on. |
+| `HauntRoomScene` | The test room, the player (FpsRig, PlayerKit, the plasma beam), the two purses, and the gate. |
+
+Changed elsewhere for it: `DefenseBricks.rubble_seconds` (the house keeps its
+wreckage; 600 s here, the defense's 25 unchanged) and `DefenseBricks.shed` (a
+split off a chunk that is not a tower); `BaseGhost.fling_debris` (off for
+furniture: its own bricks are the debris).
+
+**The gate**, 20 checks: dormant, dark and open at the start; the residents
+are bricks (chair 12, table 6, lamp 8); they sit still on the floor; a tell
+comes; the piano wakes the room; the doors lock (a ray through the doorway
+hits bricks); everyone fights; the beam only chips the table and burns
+plasma; kinetic hits knock bricks off before the break, and the break throws
+every brick; the player's gun breaks the chair; the beam burns the spirits
+out; the purses pay; the room clears, the doors open, the lights come on; no
+resident left the room; the wreckage lies in it. Passes headless and in a
+window (Linux, software Vulkan, 2026-12-01).
+
+**Not yet:**
+
+1. **A thrower can't wear furniture.** A thrower's visual is a swirl of copies
+   of its prop, not one mesh, so `WornBuild` doesn't draw it. Dining-room
+   plates (10.3) need a cluster of small builds.
+2. **Plain furniture can't be broken.** The bookcase and piano are laid
+   bricks with a body; searching by breaking (10.3) needs them to take hits,
+   as a `DefenseBuild` does.
+3. **Ghosts move through furniture.** They set their position; only the
+   room's walls hold them (by the bounds clamp).
+4. **Rubble is not picked up.** Bricks are paid when the furniture breaks.
+5. **An interact key.** A trigger is walking up to it, for now.
+6. Seen only in this test room's block-out walls: the real house is room
+   modules (section 4).
