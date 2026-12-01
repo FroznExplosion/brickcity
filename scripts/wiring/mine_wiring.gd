@@ -406,8 +406,10 @@ func set_hud(layer: CanvasLayer) -> void:
 	_say.anchor_bottom = 1.0
 	_say.offset_left = -400
 	_say.offset_right = 400
-	_say.offset_top = -150
-	_say.offset_bottom = -120
+	# Over the hotbar's caption line, not on the hotbar (the gate's picture).
+	var above := HotbarHud.BOTTOM + 2 * HotbarHud.SLOT + HotbarHud.GAP + 32
+	_say.offset_top = -above - 30
+	_say.offset_bottom = -above
 	_say.visible = false
 	layer.add_child(_say)
 
