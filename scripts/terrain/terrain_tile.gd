@@ -802,6 +802,10 @@ const DETAIL_KINDS := {
 	"SlopeCornersOut": ["slope_corners_out", "corner_out", 30.0],
 	"DetailTiles": ["detail_tiles", "tile", STUD_RANGE],
 	"Spikes": ["spikes", "spike", 30.0],
+	"SlopesTall2": ["slopes_tall2", "tall2", 30.0],
+	"SlopesTall3": ["slopes_tall3", "tall3", 30.0],
+	"SideStuds": ["side_studs", "side_stud", STUD_RANGE],
+	"ShoreTiles": ["shore_tiles", "tile", 30.0],
 }
 ## World view's Ground detail (0 High, 1 Medium, 2 Low, 3 Off): each kind's
 ## range times this (0: none drawn, no nodes made).
@@ -824,6 +828,12 @@ static func detail_mesh(id: String) -> Mesh:
 			return PieceMeshes.slope_corner(false)
 		"tile":
 			return PieceMeshes.detail_tile()
+		"tall2":
+			return PieceMeshes.slope(2, 2)
+		"tall3":
+			return PieceMeshes.slope(1, 3)
+		"side_stud":
+			return PieceMeshes.stud()
 	return PieceMeshes.spike()
 
 

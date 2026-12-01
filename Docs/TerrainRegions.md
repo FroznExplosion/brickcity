@@ -1341,9 +1341,13 @@ the same data keys; each its own MultiMesh layer):
 | gentle slope | `slopes_long` / SlopesLong | 2 studs deep |
 | curved slope | `slopes_curved` / SlopesCurved | 2 deep, the top rounding over |
 | inside corner | `slope_corners_in` / SlopeCornersIn | a cell with steps on two sides (either side's run chosen) |
-| outside corner | `slope_corners_out` / SlopeCornersOut | a cell diagonal from the upper ground's corner, between two steep slopes facing it |
+| outside corner | `slope_corners_out` / SlopeCornersOut | a cell diagonal from a corner of the upper ground; placed FIRST, if either side's run is chosen, with a steep slope forced on both sides so the turn is whole |
 | smooth tile | `detail_tiles` / DetailTiles | flat studded tops, one patch in 28 cells, 1x1 to 2x2, 1 plate |
 | spike | `spikes` / Spikes | caves: stalactites (1 in 40 roof cells 2+ courses over the floor), stalagmites (1 in 70 floor cells) |
+| tall slope | `slopes_tall2` / SlopesTall2 | in front of a TWO-course step, 2 studs deep |
+| steep tall slope | `slopes_tall3` / SlopesTall3 | in front of a THREE-course step, 1 stud deep (LEGO's 75 degrees) |
+| side stud | `side_studs` / SideStuds | a cliff face (3+ courses over its neighbour): a stud out of 1 in 45 face cells under the top course (18 m, as the studs) |
+| shore tile | `shore_tiles` / ShoreTiles | land whose top is the sea's top course beside a column the sea covers: a darker (wet) smooth tile |
 
 A step's run of 4 studs takes one choice (`step_choice`): 40 % none, else
 27 % steep, 18 % gentle, 15 % curved of all runs.
@@ -1380,14 +1384,45 @@ A step's run of 4 studs takes one choice (`step_choice`): 40 % none, else
   floor slopes, 3147 roof slopes, 503 spikes. Every surface piece where its
   rule puts it; surface mesh and colliders unchanged; dark in caves.
   Pictures: `--gate=look`, `--gate=cave` (mine_cave_landing.png).
-- **Open**: outside corners are rare (2 in 8 tiles: both neighbours must
-  be steep); two- and three-course steps; brackets and side studs on cliff
-  faces; shorelines; breaking and collision (deferred).
+- **More (2026-11-30, the user: "do the still open")**: outside corners
+  first (above; 160 in the probe's 11 tiles, from 5), tall slopes for two-
+  and three-course steps, side studs on cliff faces, wet tiles at the sea's
+  shore (the sea's top course, `BrickFluid.get_sea_course`, is in the
+  region cache's key; lakes have none yet). A 2-deep slope whose step ends
+  at a corner of the upper ground is made steep.
+- **Checks**: `edge_slopes_probe` adds the 3 steepest tiles of a coarse
+  search (cliffs and three-course steps; the first 8 have none) and a sea
+  through the lowest quarter of the ground: every kind occurs, every
+  surface piece where its rule puts it (fit on and off). `--gate=gpu` has a
+  row "detail layer hidden".
+- **GPU cost** (`--gate=gpu`, editor closed, nothing else running, 2026-11-30,
+  Ground detail Medium): on foot 0.57 ms of 5.5 (30 draw calls; studs,
+  tufts and pebbles together 0.32); 25 m up, within the noise.
+- **Open**: breaking and collision (deferred by the user); shores of lakes;
+  cave pieces on two- and three-course cave steps; juts (14.3).
 
-### 14.3 Juts (not started)
+### 14.3 Juts (not started; looked at 2026-11-30)
 
 A wall brick running 1-2 studs out into cave air (section 11) changes what
-is SOLID, so every reader of the ground must see it: collision, find_brick,
-the light, water, the collapse survey. Those readers are being moved onto
-the live cells by the edit-cells work (Docs/HandoffEditCells.md step 5,
-in progress). Juts wait for that, then go in as part of the fit's cells.
+is SOLID, so every reader of the ground must see it. Edit-cells steps 1-6
+moved the mesh, collision, light and find_brick onto the live cells, but
+the generator is still read directly in 12 places (`biome_cell`: the
+tile and section samplers, `generated_cells`, `Field::solid_at` past the
+kept tiles, `surface_plate`, the collapse survey's Sampler in
+terrain_collapse.cpp, the water's seabed and spring tops in brick_fluid.cpp,
+the biome tops in terrain_biomes.cpp). A jut missing from one of them is a
+brick the collapse never lets fall, or water passes through.
+
+Two ways in, for the user to choose:
+1. **In the generator** (`biome_cell`): a cave-air cell is solid when its
+   pattern brick (PatternView::brick, by hash, needs no cells) is chosen
+   for a jut (a hash), strong, and all but 1-2 of its cells in that course
+   are solid -- then every reader agrees at once. Cost: up to 8 more
+   generator cells for each cave-air cell the hash picks (a column cache
+   would keep it near 1); the band lookup must not call back into the
+   generator. Measure the stream bench first.
+2. **In the kept cells only** (a pass over each tile's generated cells,
+   where the neighbours are at hand): cheap, but the collapse survey and
+   the water must first read the kept cells, not the generator (the
+   collapse chat's and the water chat's code), and the deep tier is not on
+   the live cells yet (edit-cells step 7).
