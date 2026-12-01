@@ -217,8 +217,9 @@ static func _complete(e: Dictionary) -> Dictionary:
 	# A furnace smelts (`smelter`, Docs/Inventory.md 15); a station's crafting grid (`grid`, 16).
 	# A fence's height in plates (MineFences, Docs/MineCreatures.md 5.3).
 	# A shield's damage it takes before it breaks (`durability`, round four).
+	# A locked chest (`locked`, Docs/MinePuzzles.md 3).
 	for k in ["break_area", "break_repeat", "model", "crop", "fertility", "boost_days", "mulch", "smelter", "plates",
-			"grid", "counts_as", "durability", "gate", "creature"]:
+			"grid", "counts_as", "durability", "gate", "creature", "locked"]:
 		if e.has(k):
 			out[k] = e[k]
 	return out

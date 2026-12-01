@@ -71,6 +71,14 @@
 		"comparator": { "name": "Comparator", "kind": "device", "model": "gate", "max_stack": 64, "hand": "any", "colour": "#e6d94d", "glyph": ">",
 			"description": "Its front turns on while the level at its back is at least its number (1-15, shown over it): right-click +1, shift + right-click -1. With something at its left or right it compares its back against that side instead. Placed facing away from you." },
 		"redstone_ore": { "name": "Wire ore",
-			"description": "Ore with copper-red veins: what wire is made from." }
+			"description": "Ore with copper-red veins: what wire is made from." },
+		"solve_brick": { "name": "Solve brick", "kind": "device", "model": "solve", "max_stack": 16, "hand": "any", "colour": "#dba833", "glyph": "S",
+			"description": "A gold 2x2 brick. Place it and a puzzle is laid in front of it (20 x 20 studs, levelled). It gives power, and sends on its channel like a wire transmitter, once the puzzle is solved -- for good. Until then the puzzle, and what the channel opens, cannot be broken. Right-click: the channel's first colour; shift + right-click: the second." },
+		"dial": { "name": "Dial", "kind": "device", "model": "dial", "max_stack": 64, "hand": "any", "colour": "#9e9480", "glyph": "0",
+			"description": "A stone block with a number, 0 to 9. Right-click: +1; shift + right-click: -1. It gives its number as power to what touches it." },
+		"clue_tile": { "name": "Clue tablet", "kind": "device", "model": "clue", "max_stack": 64, "hand": "any", "colour": "#857e70", "glyph": "?",
+			"description": "A stone tablet with a clue cut into it. Right-click it to read it out. One you place yourself shows a symbol: right-click steps it." },
+		"locked_chest": { "name": "Locked chest", "kind": "chest", "locked": true, "hand": "any", "colour": "#5a3a1c", "glyph": "L",
+			"description": "A chest that will not open, and cannot be broken, until a powered wire or part touches it. Once open it stays open." }
 	}
 }

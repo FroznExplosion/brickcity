@@ -143,6 +143,8 @@ func _apply_setting(id: StringName, value: Variant) -> void:
 			PlayerHud.opacity = float(value)
 		&"subtitles":
 			CalloutHud.shown = MENU_SETTINGS.truthy(value)
+		&"puzzle_subtitles":
+			PuzzleSites.subtitles = MENU_SETTINGS.truthy(value)
 		&"dev_mode":
 			DevMode.on = MENU_SETTINGS.truthy(value)
 		&"invincible":

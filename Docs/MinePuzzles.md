@@ -1,6 +1,6 @@
 # Puzzles in the mine world -- plan
 
-Written 2026-12-01. Design only: nothing here is built.
+Written 2026-12-01. Step 1 of section 6 is built (section 9); the rest is design.
 Scene: `scenes/terrain_test.tscn` (the mine world, Docs/MineWorld.md), on top of
 the wiring (Docs/MineWiring.md, stages 1-7 and sections 28-31, all built).
 
@@ -29,6 +29,12 @@ Second round (the user, 2026-12-01): all of section 4 is wanted, and
 - Add **sliding puzzles like the parking apps** (Rush Hour / Unblock Me),
   bricks instead of cars (4.14); **pressure plate puzzles** (4.15);
   **room-sized puzzles** (4.16).
+
+Third round (the user, 2026-12-01): puzzle subtitles **on by default**, their
+own switch (2.7). The parking board's pieces carry an **arrow**: using one
+makes it try to slide out along its arrow (4.14); other sliding things are
+dragged or pushed, as each puzzle needs. "Yes please begin": step 1 built
+(section 9).
 
 ## 1. What the scene already gives a puzzle
 
@@ -193,8 +199,8 @@ A puzzle may never need only one sense:
   the answer (a note, a click of the right dial notch, a hollow knock) go
   through the subtitles the game already has (`CalloutHud`, the Options
   menu's subtitles switch) as a line like `[note: Blue -- 3rd]`, and the part
-  that made it lights or pulses at the same moment. On by default for puzzle
-  lines, even with the subtitles switch off? (Open question 9.)
+  that made it lights or pulses at the same moment. **Decided: their own
+  switch, Puzzle Subtitles, on by default** (Options, Gameplay).
 - **Colour** always has a **symbol** too (a shape printed on the stud or
   the tile: circle, triangle, square, star ...), so a red-green colour-blind
   player solves every colour puzzle. Clue murals draw both.
@@ -443,10 +449,13 @@ so the board is a tile floor and the pieces glide on it with no hop.
   site. Pieces 3 x 6 and 3 x 9 studs, a brick tall (one placed brick each, so
   they move whole). A board square of 2 studs (14 x 14) for a small table
   version.
-- **Moving a piece**: look at it and hold RMB, then push the mouse (or the
-  stick) along its length; it slides square by square, stopping at blockers.
-  Or walk into one end and shove (the pushable block, 3). Both are the
-  piston's move along a line, on tiles.
+- **Moving a piece** (decided): every piece has an **arrow** on its top,
+  along its length. **Use it (RMB) and it tries to slide out the way its
+  arrow points**: as far as it can go, stopping at the first blocker (or out
+  of the exit, for the key). Its arrow can be turned round by using its other
+  end (or shift + RMB), so a piece goes both ways. No drag, no aiming.
+  Other sliding things (the 15-puzzle's tiles, Sokoban crates, chess
+  statues, the crate jam) are **dragged or pushed, as each puzzle needs**.
 - **The board owns its pieces**: one site device holds where each piece is
   (a small array), moves them, and writes the cells. The checker is one
   line: the key piece is at the exit.
@@ -596,6 +605,77 @@ may differ by place later (2.2); 3 real water (4.1).
 7. Site size: fixed sizes (12, 20, 32 studs) or any? (Recommended: a few
    fixed sizes, so kinds can be swapped between sites of one size.)
 8. Chess: statues pushed by the player, or moved by the board (stand + press)?
-9. Puzzle subtitles (2.7): always on, or follow the Options subtitles switch?
-   (Recommended: their own switch, on by default.)
-10. Parking board (4.14): drag with the mouse/stick, shove by walking, or both?
+9. ~~Puzzle subtitles~~: decided, their own switch, on by default.
+10. ~~Parking board~~: decided, an arrow on each piece; using it slides it out.
+
+## 9. Step 1, built (2026-12-01)
+
+`scripts/puzzles/puzzle_sites.gd` (`PuzzleSites`, static, `w` untyped, the
+WiringLinks way), hooked into `MineWiring` at the device table, place, use,
+remove, shot, blast, the tick (step 3e, before the links), the look, the
+readout and saving. Items in `content/base/data/items/wiring.json`, recipes in
+`content/base/data/recipes/wiring.json`, a **Puzzles** group in the wiring
+guide (E > Wiring).
+
+- **Solve brick** (`solve_brick`, a gold 2x2 brick, two antennas): placed by a
+  player it makes a **site** in front of it: 20 x 20 studs, 12 plates of air
+  cleared, a course of stone laid as its floor, and a puzzle of the first kind
+  laid on it. It takes a channel no other transmitter or solve brick uses. It
+  gives 15 out of every side once solved and its channel sends 15 (the
+  receivers on it). RMB / shift + RMB step the antenna colours; the wrench's
+  RMB lays a **new puzzle** in the same box (a builder's tool; not once
+  solved); the wrench's readout shows kind, seed, sealed or solved and the
+  answer. In creative, taking an unsolved solve brick back (wrench, shift +
+  RMB) takes its puzzle with it.
+- **Combination lock** (4.6), the first kind: 3-5 **dials** (3 + difficulty;
+  a placed brick makes difficulty 1: four) in a row 4 studs in, facing the
+  solve brick, each with a coloured **symbol** on top (red circle, blue
+  triangle, yellow square, green diamond, white cross, purple hexagon: a
+  shape for every colour, 2.7), started wrong. A **clue tablet** per dial at a
+  random spot in the far part of the site: "BLUE TRIANGLE = 7", or, more
+  often the harder the puzzle, "BLUE TRIANGLE = RED CIRCLE + 2" -- always
+  leaning on a dial whose number can already be found, so the clues always
+  solve. Same seed, same puzzle.
+- **Dial** (`dial`): RMB +1, shift + RMB -1, 0-9 round; a subtitle "[click]
+  RED CIRCLE dial: 4". Gives its number as power (a builder's own lock can
+  read it with a comparator).
+- **Clue tablet** (`clue_tile`): RMB reads it out as a subtitle. One a player
+  places shows a symbol (RMB steps it); a site's tablets carry their text.
+- **Solved is for good** (2.2): the check runs only when a part of the site
+  was used; solved, the subtitle "[a heavy click -- the seal opens]", the seal
+  lifts, and nothing after shuts it: a dial turned, the solve brick broken --
+  the site's channel keeps sending (`MineWiring.puzzle_chan`, merged into the
+  links' channels).
+- **The seal** (2.6): while unsolved, the site's floor, its parts, the solve
+  brick, the receivers on its channel and the door / trapdoor / gate tile /
+  dropper / shooter beside them (and beside the solve brick), and a stud of
+  **frame** round a door and a course over it, are sealed. Turned away: shots
+  and blasts (`MineWorld._land_break_job`, `_break_from_box`), the pickaxe and
+  a hand break (`MineBuilder`), a falling group or sand column with a sealed
+  brick in it (`ground_collapse.gd`: held whole), pistons ("sealed by a
+  puzzle"), taking, shooting or blasting a sealed part (`MineWiring`). A
+  player's own bricks in the site break as usual. A refusal says "[sealed --
+  solve the puzzle first]" (once in 1.5 s).
+- **Locked chest** (`locked_chest`, a chest with iron bands and a padlock):
+  will not open ("[rattle -- the chest is locked]") or break while nothing
+  powered touches it; once found powered it is open for good (saved).
+  `MineChests.lock_fn`, `PuzzleSites.powered_beside`.
+- **Puzzle subtitles**: a line at the bottom of the screen
+  (`MineWiring.say`), the Options' **Puzzle Subtitles** switch (Gameplay, on).
+- **Saved** with the wiring (`"puzzles"`: each site's record) and on each part
+  (`site`, `sym`, `text`); the seal is rebuilt on load.
+
+Not yet: a windowed gate pass (`-- --gate=puzzles`) -- built and probed
+headless only, so the look (the symbols, the tablets' text, the gold brick)
+has not been seen in a picture; world temples (step 10); a builder's own
+"guarded box" (today a builder's vault is guarded through the door's frame
+only -- a temple generator will seal its whole shell).
+
+Tests: `tools/probes/puzzle_probe.gd` (headless) -- 88 ok: the site, 120
+generated puzzles whose clue texts alone give the answer, the seal (runs
+filtered, parts, receiver, door and frame), solving, solved for good, the
+subtitles, a new seed, the save round trip, the locked chest, the items.
+After the change: `wiring_probe` 201 ok, `inventory_probe` 166 ok,
+`inventory_layout_probe` 33 ok, `game_ui_probe` 10 ok. `wiring_traps_probe`
+has 3 release-brick failures that are there without this change too (run on
+Linux, 2026-12-01; worth a run on the main machine).

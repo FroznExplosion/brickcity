@@ -27,6 +27,7 @@ const GROUPS := [
 	["Moves bricks", [&"piston", &"sticky_piston", &"release_brick"]],
 	["Traps", [&"dispenser", &"arrow", &"dropper", &"alarm"]],
 	["Wireless", [&"wire_transmitter", &"wire_receiver"]],
+	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"locked_chest"]],
 ]
 
 ## A line more for the parts that need one.
@@ -54,6 +55,9 @@ const TIPS := {
 	&"dropper": "The quiet one: it only ever drops a pickup.",
 	&"alarm": "Wire it to an observer or a motion sensor: dig into the vault and the zombies come.",
 	&"wire_transmitter": "Same two antenna colours = same channel. Use it to fire a trap far away with no wire to follow.",
+	&"solve_brick": "Set a wire receiver to its channel beside a door, a gate tile or a dropper: that is what the puzzle opens, and it is sealed with the puzzle until it is solved.",
+	&"dial": "Every dial of a puzzle has a coloured symbol on top; the clue tablets name the symbols.",
+	&"locked_chest": "Put it beside a wire receiver on a solve brick's channel: the treasure of a puzzle.",
 }
 
 ## Traps to build, from the parts above.
