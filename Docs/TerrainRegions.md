@@ -1387,6 +1387,17 @@ A step's run of 4 studs takes one choice (`step_choice`): 40 % none, else
   depend on it.
 - **Studs stay** under every piece (each is higher than a stud over its
   cells; a tile is a plate). Rocks and tufts keep off its cells.
+- **Rocks and tufts as generated only too** (2026-12-01, MinePuzzles.md 12):
+  the scatter goes only on a column whose top is where the generator made it,
+  with no edit in its top course and no placed brick (`scatter_ground_ok`).
+  So digging, building and levelling never grow them -- a puzzle site's
+  floor, laid back as stone where stone was, had a boulder in the middle of
+  its plates. An edit that writes back what was there leaves the cells the
+  same, so the rule's answer for each column is in the region key (cells
+  part), only when the world has edits. `edge_slopes_probe`: a 12 x 12
+  patch's top course laid back as it was loses its 7 rocks, the tile's other
+  30 stay, all 43 come back with the edits cleared (main's library fails
+  the first check).
 - **Checks**: `edge_slopes_probe` (fit on and off) PASS -- 8 tiles: 291
   steep, 93 gentle, 93 curved, 153 inside and 2 outside corners, 95 tiles on
   the tops, 2098 cave pieces under them; deep sections under 8 tiles: 3295
