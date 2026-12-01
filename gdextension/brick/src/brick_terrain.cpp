@@ -6237,6 +6237,52 @@ void push_detail(PackedFloat32Array &b, const Vector3 &X, const Vector3 &Y, cons
     }
 }
 
+/// BROKEN DETAIL PIECES (Docs/TerrainRegions.md 14.4): each piece is named by
+/// its kind, its world origin (half studs, half plates) and which way it
+/// faces -- worked out the same way by TerrainTile.detail_key -- and one
+/// broken is left out of every bake after. A tile's serial here is in its
+/// regions' cache key, so a kept region is not reused with the piece in it.
+static std::mutex g_detail_rm_lock;
+static std::unordered_set<int64_t> g_detail_rm;
+static std::unordered_map<int64_t, uint32_t> g_detail_rm_serial;   // tile key -> removals
+static std::atomic<bool> g_detail_rm_any{ false };
+/// The tile (or section's tile) being baked: its origin in studs.
+static thread_local int t_detail_gx0 = 0, t_detail_gz0 = 0;
+
+int64_t detail_key(int kind, const Vector3 &world_o, const Vector3 &Y, const Vector3 &Z) {
+    const Vector3 zn = Z.normalized();
+    const int64_t ix = (int64_t)std::lround(world_o.x / STUD_M * 2.0f);
+    const int64_t iy = (int64_t)std::lround(world_o.y / PLATE_M * 2.0f);
+    const int64_t iz = (int64_t)std::lround(world_o.z / STUD_M * 2.0f);
+    const int64_t zx = (int64_t)std::lround(zn.x) + 1, zz = (int64_t)std::lround(zn.z) + 1;
+    const int64_t ys = Y.y > 0.0f ? 1 : 0;
+    return ((ix & 0x7FFFF) << 42) | ((iy & 0x3FFF) << 28) | ((iz & 0x7FFFF) << 9)
+            | ((int64_t)(kind & 15) << 5) | ((zx & 3) << 3) | ((zz & 3) << 1) | ys;
+}
+
+static uint32_t detail_rm_serial(int tx, int tz) {
+    if (!g_detail_rm_any.load(std::memory_order_relaxed)) {
+        return 0;
+    }
+    std::lock_guard<std::mutex> lk(g_detail_rm_lock);
+    auto it = g_detail_rm_serial.find(((int64_t)tx << 32) ^ (int64_t)(uint32_t)tz);
+    return it == g_detail_rm_serial.end() ? 0 : it->second;
+}
+
+/// push_detail into d[kind], unless that piece is broken.
+static void push_detail_k(DetailBufs &d, int kind, const Vector3 &X, const Vector3 &Y, const Vector3 &Z,
+        const Vector3 &o, const Color &c) {
+    if (g_detail_rm_any.load(std::memory_order_relaxed)) {
+        const int64_t k = detail_key(kind, o + Vector3((float)t_detail_gx0 * STUD_M, 0.0f,
+                (float)t_detail_gz0 * STUD_M), Y, Z);
+        std::lock_guard<std::mutex> lk(g_detail_rm_lock);
+        if (g_detail_rm.count(k) != 0) {
+            return;
+        }
+    }
+    push_detail(d[(size_t)kind], X, Y, Z, o, c);
+}
+
 /// Where a detail piece reads its light: the middle of what it fills, by
 /// kind (corners and tiles have their origin at a corner of their cell).
 static Vector3 detail_probe(int kind, const float *b) {
@@ -6423,7 +6469,7 @@ static void place_voxel_details(const TileSample &s, int x0, int z0, int x1, int
                     (float)((sgn > 0 ? c + 1 : c) * PLATES_PER_CELL) * PLATE_M,
                     ((float)lz + 0.5f + 0.5f * DZ[r]) * STUD_M);
             const DetailKind kind = k == 1 ? DK_SLOPE1 : (k == 2 ? DK_TALL2 : DK_TALL3);
-            push_detail(d[kind], Y.cross(Z), Y, Z, o, colour(wx, c + sgn, wz));
+            push_detail_k(d, kind, Y.cross(Z), Y, Z, o, colour(wx, c + sgn, wz));
             return true;
         }
         return false;
@@ -6442,7 +6488,7 @@ static void place_voxel_details(const TileSample &s, int x0, int z0, int x1, int
                     if (!placed && !solid_c(lx, c + 2, lz) && unedited(lx, c, lz) && unedited(lx, c + 1, lz)
                             && hashf(gx0 + lx, gz0 + lz * 977 + c, 0x5A16) < 1.0f / 70.0f) {
                         const float sc = 0.7f + 0.8f * hashf(gx0 + lx, gz0 + lz, c ^ 0x5A17);
-                        push_detail(d[DK_SPIKE], Vector3(sc, 0, 0), Vector3(0, sc, 0), Vector3(0, 0, sc),
+                        push_detail_k(d, DK_SPIKE, Vector3(sc, 0, 0), Vector3(0, sc, 0), Vector3(0, 0, sc),
                                 Vector3(((float)lx + 0.5f) * STUD_M, (float)((c + 1) * PLATES_PER_CELL) * PLATE_M,
                                         ((float)lz + 0.5f) * STUD_M), colour(lx, c, lz));
                     }
@@ -6454,7 +6500,7 @@ static void place_voxel_details(const TileSample &s, int x0, int z0, int x1, int
                     if (!placed && !solid_c(lx, c - 2, lz) && unedited(lx, c, lz) && unedited(lx, c - 1, lz)
                             && hashf(gx0 + lx, gz0 + lz * 977 + c, 0x5A18) < 1.0f / 40.0f) {
                         const float sc = 0.7f + 0.9f * hashf(gx0 + lx, gz0 + lz, c ^ 0x5A19);
-                        push_detail(d[DK_SPIKE], Vector3(-sc, 0, 0), Vector3(0, -sc, 0), Vector3(0, 0, sc),
+                        push_detail_k(d, DK_SPIKE, Vector3(-sc, 0, 0), Vector3(0, -sc, 0), Vector3(0, 0, sc),
                                 Vector3(((float)lx + 0.5f) * STUD_M, (float)(c * PLATES_PER_CELL) * PLATE_M,
                                         ((float)lz + 0.5f) * STUD_M), colour(lx, c, lz));
                     }
@@ -6469,6 +6515,38 @@ static void place_voxel_details(const TileSample &s, int x0, int z0, int x1, int
 static int g_coarse_smooth_step = 8;
 void BrickTerrain::set_slope_pieces(bool on) { brick::g_slope_pieces = on; }
 void BrickTerrain::set_edge_slopes(bool on) { brick::g_edge_slopes = on; }
+int64_t BrickTerrain::detail_key(int kind, Vector3 world_origin, Vector3 y_axis, Vector3 z_axis) {
+    return ::detail_key(kind, world_origin, y_axis, z_axis);
+}
+bool BrickTerrain::remove_detail(int64_t key, int tx, int tz) {
+    std::lock_guard<std::mutex> lk(::g_detail_rm_lock);
+    if (!::g_detail_rm.insert(key).second) {
+        return false;
+    }
+    ++::g_detail_rm_serial[((int64_t)tx << 32) ^ (int64_t)(uint32_t)tz];
+    ::g_detail_rm_any.store(true);
+    return true;
+}
+PackedInt64Array BrickTerrain::get_detail_removed() {
+    PackedInt64Array out;
+    std::lock_guard<std::mutex> lk(::g_detail_rm_lock);
+    for (int64_t k : ::g_detail_rm) {
+        out.push_back(k);
+    }
+    return out;
+}
+void BrickTerrain::set_detail_removed(PackedInt64Array keys) {
+    {
+        std::lock_guard<std::mutex> lk(::g_detail_rm_lock);
+        ::g_detail_rm.clear();
+        ::g_detail_rm_serial.clear();
+        for (int64_t i = 0; i < keys.size(); ++i) {
+            ::g_detail_rm.insert(keys[i]);
+        }
+        ::g_detail_rm_any.store(!::g_detail_rm.empty());
+    }
+    brick::bump_field_version();   // every tile baked again without them
+}
 bool BrickTerrain::get_edge_slopes() { return brick::g_edge_slopes; }
 bool BrickTerrain::get_slope_pieces() { return brick::g_slope_pieces; }
 void BrickTerrain::set_bond_top(bool on) {
@@ -9933,6 +10011,8 @@ Dictionary BrickTerrain::build_section(int tx, int sy, int tz) {
         }
         cave_boxes = add_section_boxes(s, boxes, box_regions);
         if (g_edge_slopes) {
+            t_detail_gx0 = s.tx * TILE;
+            t_detail_gz0 = s.tz * TILE;
             place_voxel_details(s, 0, 0, TILE, TILE, s.lo_owned(), s.hi_owned(), detail, nullptr);
         }
         sky_light_pass(m, s, false, out, &studs);
@@ -10087,6 +10167,7 @@ static uint64_t region_global_hash(int tx, int tz, bool behind_baked, bool tops,
             | ((uint64_t)stud_stride() << 16) | ((uint64_t)(uint32_t)brick::fit_square_offset() << 32)
             | ((uint64_t)(g_edge_slopes ? 1u : 0u) << 24));
     h.u64(g_edge_slopes && BrickFluid::get_sea_on() ? (uint64_t)(uint32_t)BrickFluid::get_sea_course() : ~0ULL);
+    h.u64(detail_rm_serial(tx, tz));
     for (int dz = -1; dz <= 1; ++dz) {
         for (int dx = -1; dx <= 1; ++dx) {
             h.u64(fill_serial(tx + dx, tz + dz));
@@ -10958,6 +11039,8 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         PackedFloat32Array &pebbles = o.pebbles;
         PackedFloat32Array &bricks = o.bricks;
         DetailBufs &o_detail = o.detail;
+        t_detail_gx0 = s.tx * TILE;
+        t_detail_gz0 = s.tz * TILE;
         int &stud_count = o.stud_count;
         int &scatter_count = o.scatter_count;
         int &brick_count = o.brick_count;
@@ -11564,7 +11647,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
             }
             const Vector3 o(((float)lx + (sx > 0 ? 0.0f : 1.0f)) * STUD_M, base_y(tp),
                     ((float)lz + (sz > 0 ? 0.0f : 1.0f)) * STUD_M);
-            push_detail(o_detail[k], X, UPV, Z, o, col);
+            push_detail_k(o_detail, k, X, UPV, Z, o, col);
         };
         // What each cell took: -1 none, else kind * 4 + direction.
         std::vector<int16_t> rec((size_t)TILE * TILE, -1);
@@ -11575,7 +11658,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
             const Vector3 Z((float)-DX[r], 0.0f, (float)-DZ[r]);
             const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r]) * STUD_M, base_y(tp),
                     ((float)lz + 0.5f + 0.5f * DZ[r]) * STUD_M);
-            push_detail(o_detail[DK_SLOPE1], UPV.cross(Z), UPV, Z, o, colour_of(lx + DX[r], lz + DZ[r]));
+            push_detail_k(o_detail, DK_SLOPE1, UPV.cross(Z), UPV, Z, o, colour_of(lx + DX[r], lz + DZ[r]));
         };
         // OUTSIDE CORNERS first: a cell diagonal from a corner of the upper
         // ground (one course up), the two cells between level with it and
@@ -11658,7 +11741,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                     const Vector3 Z((float)-DX[r], 0.0f, (float)-DZ[r]);
                     const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r]) * STUD_M, base_y(tp),
                             ((float)lz + 0.5f + 0.5f * DZ[r]) * STUD_M);
-                    push_detail(o_detail[k], UPV.cross(Z), UPV, Z, o, colour_of(lx + DX[r], lz + DZ[r]));
+                    push_detail_k(o_detail, k, UPV.cross(Z), UPV, Z, o, colour_of(lx + DX[r], lz + DZ[r]));
                     break;
                 }
             }
@@ -11693,7 +11776,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                     const Vector3 Z((float)-DX[r], 0.0f, (float)-DZ[r]);
                     const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r]) * STUD_M, base_y(tp),
                             ((float)lz + 0.5f + 0.5f * DZ[r]) * STUD_M);
-                    push_detail(o_detail[rise == 2 ? DK_TALL2 : DK_TALL3], UPV.cross(Z), UPV, Z, o,
+                    push_detail_k(o_detail, rise == 2 ? DK_TALL2 : DK_TALL3, UPV.cross(Z), UPV, Z, o,
                             colour_of(wx, wz));
                     break;
                 }
@@ -11735,7 +11818,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                     for (int dx = 0; dx < w; ++dx) {
                         take(lx + dx, lz + dz);
                     }
-                push_detail(o_detail[DK_TILE], Vector3((float)w, 0, 0), UPV, Vector3(0, 0, (float)dd),
+                push_detail_k(o_detail, DK_TILE, Vector3((float)w, 0, 0), UPV, Vector3(0, 0, (float)dd),
                         Vector3((float)lx * STUD_M, base_y(tp), (float)lz * STUD_M), colour_of(lx, lz));
             }
         }
@@ -11769,7 +11852,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                         const int mat = s.voxel(lx, c * PLATES_PER_CELL + 1, lz);
                         Color k = filament_colour(material_filament(mat));
                         const float t = piece_tint(g_field.seed, gx0 + lx, gz0 + lz);
-                        push_detail(o_detail[DK_SIDE_STUD], Y.cross(Zs), Y, Zs, o,
+                        push_detail_k(o_detail, DK_SIDE_STUD, Y.cross(Zs), Y, Zs, o,
                                 Color(k.r * t, k.g * t, k.b * t, 1.0f));
                     }
                 }
@@ -11810,7 +11893,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                     take(lx, lz);
                     Color c = colour_of(lx, lz);
                     c = Color(c.r * 0.72f, c.g * 0.72f, c.b * 0.78f, 1.0f);
-                    push_detail(o_detail[DK_SHORE], Vector3(1, 0, 0), UPV, Vector3(0, 0, 1),
+                    push_detail_k(o_detail, DK_SHORE, Vector3(1, 0, 0), UPV, Vector3(0, 0, 1),
                             Vector3((float)lx * STUD_M, base_y(tp), (float)lz * STUD_M), c);
                 }
             }
@@ -13441,6 +13524,14 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::set_edge_slopes);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_edge_slopes"),
         &BrickTerrain::get_edge_slopes);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("detail_key", "kind", "world_origin", "y_axis", "z_axis"),
+        &BrickTerrain::detail_key);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("remove_detail", "key", "tx", "tz"),
+        &BrickTerrain::remove_detail);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_detail_removed"),
+        &BrickTerrain::get_detail_removed);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_detail_removed", "keys"),
+        &BrickTerrain::set_detail_removed);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_region_studs"), &BrickTerrain::get_region_studs);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_tile_pack_stats", "reset"), &BrickTerrain::get_tile_pack_stats, DEFVAL(false));
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("take_dirty_regions"), &BrickTerrain::take_dirty_regions);

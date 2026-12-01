@@ -1438,3 +1438,41 @@ generator (way 1 of the two looked at on 2026-11-30).
   the 8 that are joined to nothing -- the rest hangs on its studs). The
   user: keep the limit (lower the share, or find why that ceiling hangs
   worse), or let juts' caves be weaker.
+
+### 14.4 Breaking and collision (2026-12-01)
+
+The user: every slope can be broken one at a time (shots, the pickaxe,
+blasts); some need collision -- a 1x1 slope will not be missed.
+
+- **A piece's name**: its kind (the `DetailKind` order, which is
+  `TerrainTile.DETAIL_KINDS`'s), its world origin in half studs / half
+  plates and which way it faces (`BrickTerrain.detail_key`; TerrainTile
+  works it out from the same instance floats). Nothing is stored a piece.
+- **Broken**: `BrickTerrain.remove_detail(key, tx, tz)` puts it in the
+  broken set, which every bake after leaves out (`push_detail_k`); the
+  tile's count of broken pieces is in its regions' cache key, so a kept
+  region is never reused with the piece in it. The piece goes from the
+  screen at once (its instance scaled to nothing in the MultiMesh and the
+  tile's kept array) -- no rebuild.
+- **Hits** (mine_world.gd): a shot or swing (`_mine`) first asks the tiles
+  and cave sections its last 3 m pass through (`TerrainTile.detail_hit`:
+  the tile's own arrays, the mesh's box a piece -- no renderer read); the
+  nearest piece breaks and the shot stops there. A blast (`_world_hit`,
+  `blast`) breaks every piece whose origin is in its radius.
+- **Saved**: the broken list beside the world's edits
+  (`<seed>_<hash>.details`, `get_detail_removed` / `set_detail_removed`),
+  written with the world's save, loaded before any tile.
+- **Collision**: the pieces a player walks up -- gentle, curved and two-
+  course slopes (2 studs deep) -- are wedges (`RAMP_KINDS`, one convex shape
+  a size, shared) on one static body a tile, built with the tile's collider
+  (so near players only), rebuilt with an in-place refresh and when one
+  breaks. Steep 1-stud pieces, corners, tiles and spikes have none: the
+  step under them is the collider.
+- **Checks**: `edge_slopes_probe` (a shot down into a gentle slope finds it;
+  the collider has a wedge a walkable piece, 90-99; breaking one takes that
+  one piece out of the next bake and the collider; an empty list brings it
+  back) and the windowed `--gate=details` (in the scene: a ray down stops on
+  the ramp at the slope's height, 0.235 m; `_world_hit` breaks it; the ray
+  then reaches the ground; the save writes the list).
+- **Open**: the broken piece drops nothing yet (no debris or item); a
+  piece can't be placed back by the player.
