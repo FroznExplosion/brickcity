@@ -321,7 +321,16 @@ func _check_sky_light() -> void:
 	_expect(tops > 100 and tops_full >= tops * 0.98, "open tops are in full sky light (%d of %d)" % [tops_full, tops])
 	_expect(deep_floors > 5 and deep_dark >= deep_floors * 0.8,
 			"floors of enclosed caves deep under their column are dark (%d of %d)" % [deep_dark, deep_floors])
-	_expect(sky_ms / tiles.size() < 8.0, "the pass costs a tile under 8 ms (%.2f)" % (sky_ms / tiles.size()))
+	# A share of the tile's whole bake, not a fixed time: both are timed in
+	# the same build_tile calls, so a hot chip or another chat's run slows
+	# them alike (an "under 8 ms" bound read 9.6-10.6 ms on a busy machine
+	# with nothing changed, while the share held at 41% in three runs,
+	# 2026-12-02; ~11k points a tile, about half the overlay bricks'
+	# corners, Docs/BrickOverlay.md 6b). Over 50%: the pass grew by about
+	# half against the rest of the bake.
+	var sky_share := sky_ms / maxf(on_ms, 0.001)
+	_expect(sky_share < 0.50, "the pass costs under 50%% of a tile's bake (%.0f%%, %.2f of %.1f ms)"
+			% [sky_share * 100.0, sky_ms / tiles.size(), on_ms / tiles.size()])
 	# Seams: tile A's +X edge against tile B's -X edge, and a tile's floor
 	# against the deep section under it.
 	var seam_n := 0
