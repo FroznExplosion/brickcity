@@ -81,6 +81,18 @@ func hand_over(isl: BrickIsland, node: MeshInstance3D, owed: bool) -> void:
 	handed += 1
 
 
+## The city is going (CityScene._exit_tree): the job on its worker waited for
+## and let go. A task never waited for keeps its lambda -- the panes' copy of
+## which cells stand (BuildingShell.standing_copy) and the mesh it made --
+## until the engine's own shutdown, after the renderer: a signal 11 at every
+## `--shot` quit (2026-12-02, "1 orphaned lambdas ... 'BuildingShell'").
+func dispose() -> void:
+	if not _job.is_empty():
+		WorkerThreadPool.wait_for_task_completion(int(_job[0]))
+		_job = []
+	_have.clear()
+
+
 ## Once a tick: hang what a worker has made, and set the next one going.
 func tend(here: Vector3) -> void:
 	if not _harvest():
