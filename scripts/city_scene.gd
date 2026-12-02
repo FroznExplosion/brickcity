@@ -1437,6 +1437,12 @@ func _exit_tree() -> void:
 	if not _pane_job.is_empty():
 		WorkerThreadPool.wait_for_task_completion(int(_pane_job[0]))
 		_pane_job = []
+	# And a falling piece's.
+	piece_panes.dispose()
+	# The vehicle pilot is a Node never added to the tree: nothing else frees it
+	# (it leaked at every quit, its script with it).
+	if is_instance_valid(_vehicle_pilot) and not _vehicle_pilot.is_inside_tree():
+		_vehicle_pilot.free()
 	# And a shadow proxy being built.
 	for job in _shadow_jobs.values():
 		WorkerThreadPool.wait_for_task_completion(int((job as Array)[0]))

@@ -949,11 +949,78 @@ each edit bake (slot, queue, bake, land, swap; build_tile's stages; bakes over
    shader-hole check. Say in the commit why (note 5). Then frame by frame
    (handover pictures, `--multibreak-shots`) for flashes, the gates below,
    "5d DONE" here, merge.
+**5d far bake, 2026-12-02 (branch edit-cells-5d, worktree C:/Users/lbaun/bc-5d,
+NOT merged).** Lever 1 done: `BakeCrew` (own helper threads; the caller works
+too, a busy crew = serial) bakes a tile's dirty regions side by side (a helper
+has its own BondView + rect memo), and `sky_light_pass` lights regions side by
+side when the light is kept and no grid was made. `BrickTerrain.set_bake_threads`
+(default 4, 1 = old order); bench and terrain_hash_probe take `--bake-threads=N`.
+Bytes: hash probe saved at 1 thread, compared at 4: 0 of 2304 differ; bench
+`--check --quick --mesh-region=16 --warm` PASS (also after merging main
+3d2e2cac). Bench (headless, editor open, relative): single build_tile mean
+11.7 -> 8.8 ms, worst 44 -> 28; blast 19 -> 12. NOT yet run: the windowed
+`--gate=bricks --no-instant-holes` (does the 20 m hole show the next frame?).
+If it still takes 2 frames: lever 2 (behind cells incremental, or split
+exposed_brick_cells by rows with per-thread views/outs ORed).
+
 - Gates for 5d: `--gate=breaklag --burst --burst-every=1` (frames line: all
   the next frame), `--gate=bricks` (near + far shot by the next frame),
   `--gate=handover`, `--gate=multibreak`, `--gate=collapse`, `--gate=seams`,
   bench `--check --quick --mesh-region=16 --warm`, mine_world /
   terrain_bricks / terrain_audit probes.
+
+**5d, later 2026-12-02 (same branch; main 4dba9f15 merged in).** The gate
+with lever 1 alone: far shot 2 frames, then 1 (bake 17.6 ms: at the frame,
+by chance). Done since, each keeping the bytes (hash probe 1 vs 4 threads
+0 of 2304 differ; bench `--check --quick --mesh-region=16 --warm` PASS):
+- **Lever 2**: `exposed_brick_cells_crew` -- the behind cells' rows (12
+  pieces of 3) on the crew, the caller into the tile's cells, each helper
+  into its own with its `CrewView` (the view it then bakes its regions
+  with), ORed. build_tile and relight_tile. behind_cells 3.1 -> 1.7 ms.
+- **Colliders beside the regions**: item 0 of the regions' crew job
+  (`stage_ms.colliders`, inside `regions`): ~2.5 ms off the serial path.
+- **Late landing** (`TerrainStreamer._late_land`, `-- --no-late-land`): an
+  edit's bake that finishes after `follow` lands and swaps at
+  frame_pre_draw (polled), the overlay re-picked there (`pick_now`). The
+  deadline was the next frame's `follow`; now it is that frame's pre-draw.
+- **The prune** (item 2 above, all of it): commit d823442e. The overlay's
+  `hid` is empty; `terrain_coarse._far_hidden` stays (far-tier blocks under
+  the detail, not holes).
+
+Gates (editor closed, one run at a time, each started under 78 C, none held
+back): bricks far shot **1 frame in 3 of 4 runs** (bakes 14.7-16.6 ms; the
+miss: bake done at 14.7, landed 21 ms later -- no frame boundary in that
+window, a long frame after the shot); near shot 1 frame every run.
+breaklag `--burst --burst-every=1`: **30 of 30 next frame** (1 in the shot's
+own frame), worst 29 ms. handover PASS (0 gaps, 0 drawn twice); multibreak
+every case ok, holes 24-56 ms, 8-edit Mega Pickaxe 104 ms (pictures: no
+flash; the edit's frame shows the ground whole, the next the hole);
+collapse PASS; seams PASS 0 px; mine_world / terrain_bricks /
+terrain_audit probes PASS. Left: a far bake is still ~15 ms, so a long frame
+after the shot makes it 2 (33 ms at 20 m). Next lever if wanted: the far
+tile's behind faces (BEHIND_RING 2 bakes them 20 m out; they are drawn only
+in the 12 m reach) -- a ring by the eye's distance, not its tile.
+
+**5d DONE (2026-12-02).** The behind ring by the eye's distance:
+`BrickTerrain.set_behind_reach(studs)` + `set_behind_eye(stud)`; a tile has
+behind faces only if its footprint is within the reach of the eye's stud
+(XZ). The mine world sets 16 m (`MineWorld.BEHIND_REACH_M`: the overlay's
+12 m and 4 m for a tile's bake to land as you walk in) and re-checks every
+4 studs the eye moves (`BEHIND_STEP`); `-- --behind-ring` = the old ring of
+2 tiles. Reach 0 (the default: probes, bench) is the ring, so their bytes
+are unchanged (hash probe 0 of 2304 differ, bench `--check` PASS). Sections
+follow the same rule through behind_wanted. A tile that leaves the reach
+keeps its faces till 3 tiles out (`drop_behind`, as before); a relight of a
+tile whose behind state changed rebakes it (the regions' global hash).
+Gates on it (editor closed, one at a time, each started under 78 C, none
+held back): bricks far shot **1 frame in 3 of 3** (bake 9.6-11.8 ms, no
+behind stage; the first shot there 2 frames, was 3-4); near 1 frame;
+burst 30 of 30 by the next frame (4 in the shot's own frame), worst 30 ms;
+handover PASS; multibreak every case ok, holes 34-56 ms, Mega Pickaxe 83 ms;
+collapse PASS; seams PASS 0 px. The instant holes are gone (d823442e).
+Open: the behind faces of a tile entered at more than ~4 m a rebake (a
+vehicle, flying at 50 m/s) arrive a frame or two after it is in reach; a
+shot hole there in that window shows no walls behind it.
 
 ### Step 6 -- one edit batch a frame; the glue in C++
 
@@ -1181,6 +1248,14 @@ later and the section rightly waits for that piece's handover.
 section-wide, light 2.8-3.5, boxes 1.1-1.3 section-wide, arrays 1.2, regions
 5): the behind cells, made section-wide every bake (1.8-2.4 ms): keep them and redo only
 round the edit.
+
+**For step 8 (step 7's switches and runs, 2026-12-02).**
+- Bench, the cave case: `terrain_edit_bench_probe.gd -- --deep [--quick] --mesh-region=16 --sec-region=16 --warm` (timing: editor closed, no `--check`); add `--check` for every check (stale sections/tiles, kept section colliders, live, kept light, bakes == `build_section_uncached`, light-only == fresh). The old section bake: `--sec-region=0 --deep-names-tiles`. `--sec-band=16` tries height bands. `--lava` puts lava far from the cave.
+- Cave hole frames: `--gate=handover` (its last case, "cave shots": frames from a wall shot to its sections drawn, and the deep falling-block handover). The cave the bench and gate use sits across a 48-plate band edge; a gate run with the user's game or another chat's Godot open is not a timing.
+- Mine world switches, each ON, the old way in brackets: `-- --sec-region=0` (whole-section bake), `--deep-swap-nodes` (a new node per refresh), `--deep-start-late` (bakes start at the next follow), `--deep-no-light-only` (light-only sections baked whole), `--deep-names-tiles` (cave edits name the surface tiles over them); OFF: `--sec-band=16` (height bands). The tiles' own switches are 5a-5d's.
+- Step 7's numbers to retake against: bench `--deep` single brick worker 35.0 -> 18.8 ms an edit, build_section 15.6 -> 12.2 ms (boxes since 1.6 -> 0.7), 300/s 7.1 -> 5.0 cores; cave holes 2.45 -> 1.9-2.0 frames. Kept data: section regions 30 MB (27 sections), section boxes small, live sections ~2.6 MB.
+
+**Design for the behind cells kept (read 2026-12-02, not built).** `exposed_brick_cells` marks every cell of every brick that has a cell beside open air. What one cell's mark reads: its brick's rect (`BondView::rect`: placed blocks, built cells' old-lattice brick, or the pattern brick cut to its own cells -- never past the pattern library's 16-stud square, up to 3 courses tall) and `s.open` beside every cell of that brick. `open` is a flood fill: breaking into a sealed pocket changes it over the whole pocket, so the change set must be a diff of `vox` AND `open` against the kept sample, not the cell log. Exact rule: D = cells whose vox or open differ; a mark can change only for a brick with a cell in D or beside it, so recompute the marks in B' = bbox(D) grown 17 studs / 10 plates from seeds in B'' = B' grown again by the same, and keep the old marks outside B'. With 16-stud squares B'' is the whole sample across (36 studs): the gain is in height only, ~98 -> ~45 plates for a small edit, so ~1 ms of the 1.8-2.4. Memory: vox + open + marks kept per kept section, ~380 KB x 27 = ~10 MB (40 MB with the regions: under the ~50 MB ask). Check: the bench's `--deep --check` (every key of a bake == uncached; the region hashes read the behind cells, so a wrong mark shows). Worth doing only with step 8's numbers in hand: the section bake is ~12 ms, the light pass (2.8-3.5) and the regions (5) are bigger.
 
 ### Step 8 -- the final numbers
 
