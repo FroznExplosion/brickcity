@@ -684,6 +684,9 @@ func generate(s: Dictionary) -> void:
 	# ...and its bake started at the edit (`-- --deep-start-late`: at the
 	# next frame's follow, as before).
 	_deep.start_at_edit = not ("--deep-start-late" in OS.get_cmdline_user_args())
+	# Sections whose light alone changed are relit, not baked (5c for
+	# sections). `-- --deep-no-light-only`: baked whole (A/B).
+	_deep.light_only = _deep.in_place and not ("--deep-no-light-only" in OS.get_cmdline_user_args())
 	add_child(_deep)
 	_deep.setup(_mat)
 
