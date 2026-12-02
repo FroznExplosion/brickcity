@@ -1136,7 +1136,119 @@ func _break_detail(point: Vector3, dir: Vector3) -> bool:
 		return false
 	_details_dirty = true
 	_edits_dirty = true
+	_details_fall(ldir * 1.5)
 	return true
+
+
+## The detail piece a stretch of the world (local) meets first: {tile, kind,
+## index, at, d} or {} (MineBuilder's LMB: a piece in front of the ground is
+## what the hand or pickaxe takes).
+func detail_ray(from: Vector3, dir: Vector3, reach: float) -> Dictionary:
+	if not BrickTerrain.get_edge_slopes():
+		return {}
+	var to := from + dir * reach
+	var pts := []
+	for k in int(ceil(reach / 2.0)) + 1:
+		pts.append(from + dir * minf(k * 2.0, reach))
+	var best := {}
+	for t: TerrainTile in _detail_tiles_near(pts):
+		var h := t.detail_hit(t.to_local(to_global(from)), t.to_local(to_global(to)))
+		if not h.is_empty() and (best.is_empty() or float(h.d) < float(best.d)):
+			best = h
+			best["tile"] = t
+	return best
+
+
+## Breaks detail_ray's piece by hand or tool: its item into the inventory
+## (survival; what does not fit drops where it stood). True if it broke.
+func take_detail(h: Dictionary) -> bool:
+	var t: TerrainTile = h.get("tile")
+	if t == null or not is_instance_valid(t) or not t.break_detail(h.kind, int(h.index)):
+		return false
+	_details_dirty = true
+	_edits_dirty = true
+	var got: Array = TerrainTile.broken_out.duplicate()
+	TerrainTile.broken_out.clear()
+	if builder == null or builder.inv.creative:
+		return true
+	for b: Dictionary in got:
+		var id: StringName = TerrainTile.DETAIL_ITEMS.get(b.kind, &"")
+		if id != &"" and ItemCatalog.has(id):
+			var left: ItemStack = builder.inv.add_item(ItemStack.make(id, 1))
+			if left != null and drops != null:
+				drops.spawn(left, to_local((b.xf as Transform3D).origin))
+	return true
+
+
+## THE PIECES BROKEN by a shot or blast fall (Docs/TerrainRegions.md 14.6):
+## each its own mesh, dropping from where it stood (the debris' cap and
+## lifetime). A placed piece is the player's: it lands as its item instead
+## (survival), to be picked up.
+func _details_fall(push: Vector3) -> void:
+	var got: Array = TerrainTile.broken_out.duplicate()
+	TerrainTile.broken_out.clear()
+	for b: Dictionary in got:
+		var xf: Transform3D = b.xf
+		if bool(b.placed):
+			_drop_piece_item(b.kind, to_local(xf.origin))
+			continue
+		if debris != null:
+			debris.spawn_piece(TerrainTile.detail_mesh(TerrainTile.DETAIL_KINDS[b.kind][1]), xf, b.colour,
+					global_transform.basis * push)
+			details_fell += 1
+
+
+## Pieces that fell as debris (the gate's count).
+var details_fell := 0
+
+
+## A placed piece's item where it was (local), survival only.
+func _drop_piece_item(kind: String, at: Vector3) -> void:
+	var id: StringName = TerrainTile.DETAIL_ITEMS.get(kind, &"")
+	if id == &"" or drops == null or builder == null or builder.inv.creative or not ItemCatalog.has(id):
+		return
+	drops.spawn(ItemStack.make(id, 1), at)
+
+
+## An edit buried or undermined placed pieces (BrickTerrain.take_placed_in):
+## each gives its item back where it stood.
+func _placed_after_edit(res: Dictionary) -> void:
+	if not res.has("box_lo"):
+		return
+	var out: PackedFloat32Array = BrickTerrain.take_placed_in(res.box_lo - Vector3i.ONE, res.box_hi + Vector3i.ONE)
+	if out.is_empty():
+		return
+	_details_dirty = true
+	var names := TerrainTile.DETAIL_KINDS.keys()
+	for i in range(0, out.size(), 4):
+		_drop_piece_item(names[int(out[i])], Vector3(out[i + 1], out[i + 2], out[i + 3]))
+
+
+## A piece the player put down (MineBuilder): into the placed list, its tile
+## (and the cave sections round it) baked again. {} if refused: a piece
+## there already, or it would not stand (its cell solid, nothing under it).
+func place_detail(kind: String, x: Vector3, y: Vector3, z: Vector3, o: Vector3, col: Color) -> Dictionary:
+	var k := TerrainTile.DETAIL_KINDS.keys().find(kind)
+	if k < 0:
+		return {}
+	for t: TerrainTile in _detail_tiles_near([o]):
+		if t.detail_near(t.to_local(to_global(o)), 0.2):
+			return {}
+	var res: Dictionary = BrickTerrain.place_detail(k, x, y, z, o, col)
+	if res.is_empty():
+		return res
+	if not bool(res.stands):
+		BrickTerrain.remove_detail(int(res.key), 0, 0)
+		return {}
+	_details_dirty = true
+	_edits_dirty = true
+	var c := Vector2i(int(res.tx), int(res.tz))
+	_pending_tiles = Rect2i(c, Vector2i.ONE) if not _pending_tiles.has_area() 			else _pending_tiles.merge(Rect2i(c, Vector2i.ONE))
+	if not _coalesce or _refresh_in <= 0.0:
+		_flush_edits()
+	if _deep != null:
+		_deep.refresh_box(res.lo, res.hi)
+	return res
 
 
 ## A blast breaks every piece in its reach.
@@ -1154,6 +1266,7 @@ func _blast_details(point: Vector3, radius: float) -> void:
 	if n > 0:
 		_details_dirty = true
 		_edits_dirty = true
+	_details_fall(Vector3.ZERO)
 
 
 var _details_dirty := false
@@ -1173,6 +1286,15 @@ func _load_details() -> void:
 			if v is PackedInt64Array:
 				keys = v
 	BrickTerrain.set_detail_removed(keys)
+	# The player's own pieces (14.6), beside them.
+	var placed := PackedFloat32Array()
+	if FileAccess.file_exists(_placed_details_path()):
+		var f2 := FileAccess.open(_placed_details_path(), FileAccess.READ)
+		if f2 != null:
+			var v2 = f2.get_var()
+			if v2 is PackedFloat32Array:
+				placed = v2
+	BrickTerrain.set_detail_placed(placed)
 
 
 func _save_details() -> void:
@@ -1180,6 +1302,15 @@ func _save_details() -> void:
 	var f := FileAccess.open(_details_path(), FileAccess.WRITE)
 	if f != null:
 		f.store_var(BrickTerrain.get_detail_removed())
+	var f2 := FileAccess.open(_placed_details_path(), FileAccess.WRITE)
+	if f2 != null:
+		f2.store_var(BrickTerrain.get_detail_placed())
+
+
+## The placed detail pieces' file (14.6), beside the broken list (".pieces"
+## is the fallen ground's).
+func _placed_details_path() -> String:
+	return save_path().get_basename() + ".placed_details"
 
 
 ## A BLAST at `point` (global): every whole brick in the box `radius` round it
@@ -1483,6 +1614,7 @@ func terrain_edited(res: Dictionary) -> void:
 			wiring.check()
 	if drops != null:
 		drops.wake()
+	_placed_after_edit(res)
 	tick.call("chests_wiring_drops")
 	if sky_lit != null and res.has("box_lo"):
 		sky_lit.dirty_box(res.box_lo, res.box_hi)
@@ -7313,6 +7445,10 @@ func _collapse_quiet(frames: int) -> void:
 ## under it); a shot there (_world_hit) breaks that one piece -- its
 ## instance gone, the broken list one long -- and the same ray then reaches
 ## the ground; the world's save writes the broken list (.details).
+## 14.6: the shot piece fell as debris (a body); a gentle slope put down
+## where it was by the builder's rule (_piece_frame, place_detail) is in the
+## rebaked tile with its ramp under the same ray; the hand takes it (survival:
+## its item into the inventory, off the placed list); the save writes .pieces.
 func _run_details_gate() -> void:
 	await _frames(90)
 	var fails: Array[String] = []
@@ -7356,8 +7492,46 @@ func _run_details_gate() -> void:
 			BrickTerrain.get_detail_removed().size() == before + 1 and gone)
 	var h2: float = await down.call()
 	check.call("the ray then reaches the ground (%.3f m)" % h2, absf(h2) < 0.04)
+	check.call("the shot piece fell as debris (%d)" % details_fell, details_fell == 1 and debris.bodies.size() >= 1)
+	# PLACED (14.6): a gentle slope where the broken one was, as the builder
+	# lays it on the top looked at, looking the way the old one fell.
+	var m := to_local(tile.to_global(mid))
+	var cell := Vector3i(floori(m.x / stud), roundi(o.y / plate) - 1, floori(m.z / stud))
+	var look := global_transform.basis * (-z)
+	var f: Array = builder._piece_frame("SlopesLong", cell, Vector3i.UP, look, stud, plate)
+	var res: Dictionary = {} if f.is_empty() else place_detail("SlopesLong", f[0], f[1], f[2], f[3], Color(0.7, 0.3, 0.2))
+	check.call("the builder's rule puts a gentle slope on that top (%s)" % [res], not res.is_empty())
+	if not res.is_empty():
+		var pmid: Vector3 = (f[3] as Vector3) + (f[2] as Vector3) * stud
+		var t_key := Vector2i(int(res.tx), int(res.tz))
+		var g0 := int(_streamer._gen.get(t_key, 0))
+		for i in 240:
+			await get_tree().process_frame
+			var tt = _streamer._tiles.get(t_key)
+			if tt != null and i > 20 and not _streamer._dirty.has(t_key) and not _streamer._tasks.has(t_key):
+				break
+		var down2 := func() -> float:
+			await get_tree().physics_frame
+			var from := to_global(pmid + Vector3(0, 1.5, 0))
+			var hit := get_world_3d().direct_space_state.intersect_ray(
+					PhysicsRayQueryParameters3D.create(from, from + Vector3.DOWN * 3.0, Layers.WORLD))
+			return INF if hit.is_empty() else to_local(hit.position).y - (f[3] as Vector3).y
+		var h3: float = await down2.call()
+		check.call("the placed slope is baked with its ramp (%.3f m over the ground; gen %d -> %d)" % [h3, g0,
+				int(_streamer._gen.get(t_key, 0))], absf(h3 - want) < 0.04)
+		var was_creative: bool = builder.inv.creative
+		builder.inv.creative = false
+		var n0: int = builder.inv.count_carried({"id": &"piece_slope_long"})
+		var hit := detail_ray(pmid + Vector3(0, 1.0, 0), Vector3.DOWN, 2.0)
+		var took := not hit.is_empty() and take_detail(hit)
+		var n1: int = builder.inv.count_carried({"id": &"piece_slope_long"})
+		builder.inv.creative = was_creative
+		check.call("the hand takes it: off the placed list, its item into the inventory (%d -> %d)" % [n0, n1],
+				took and BrickTerrain.get_detail_placed().is_empty() and n1 == n0 + 1)
+		place_detail("SlopesLong", f[0], f[1], f[2], f[3], Color(0.7, 0.3, 0.2))
 	save_edits(true)
 	check.call("the save writes the broken list", FileAccess.file_exists(_details_path()))
+	check.call("the save writes the placed list", FileAccess.file_exists(_placed_details_path()))
 	print("[details-gate] DETAILS-GATE %s" % ("PASS" if fails.is_empty() else "FAIL"))
 	get_tree().quit(0 if fails.is_empty() else 1)
 
