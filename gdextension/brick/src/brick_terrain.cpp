@@ -11695,9 +11695,14 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     // boxes, then its cave boxes, merged inside it only; `box_regions` says
     // where each region's boxes start. One region (the default) is the tile
     // as it always was.
+    // Made on the bake crew beside the regions (5d): the colliders read the
+    // sample and their own arrays only, and nothing but the output reads
+    // them, so the regions' mesh does not wait for them.
     PackedInt32Array box_regions;
     int cave_boxes = 0;
-    {
+    double colliders_ms = 0.0;
+    auto make_colliders = [&]() {
+        const uint64_t tc = Time::get_singleton()->get_ticks_usec();
         std::vector<uint8_t> col_open;
         const bool any_open = cave_open_columns(s, false, col_open);
         const int R = coll_region();
@@ -11712,9 +11717,8 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
             }
         }
         box_regions.push_back((int32_t)(boxes.size() / 6));
-    }
-    stage_ms["caves_pieces"] = ms_since(ts);
-    ts = Time::get_singleton()->get_ticks_usec();
+        colliders_ms = ms_since(tc);
+    };
 
     // --- THE BAKE BY REGION (Docs/HandoffEditCells.md 5a) ------------------
     //
@@ -12938,11 +12942,17 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     // thread bakes with a view of its own -- the same answers, however much
     // either has memoised. The caller keeps the tile's (warmed by the behind
     // cells). Joined below in region order, as before: the bytes are the same.
+    // Item 0 is the colliders (make_colliders), on whichever thread takes it.
     {
         std::vector<BakeTimes> times(todo.size());
         const std::thread::id caller = std::this_thread::get_id();
         const std::vector<int16_t> *bl = t_bcol_lo, *bh = t_bcol_hi;
-        const std::function<void(int)> one = [&](int k) {
+        const std::function<void(int)> one = [&](int item) {
+            if (item == 0) {
+                make_colliders();
+                return;
+            }
+            const int k = item - 1;
             const int i = todo[(size_t)k];
             if (std::this_thread::get_id() == caller) {
                 bake_region(regs[(size_t)i], *outs[(size_t)i], times[(size_t)k]);
@@ -12969,7 +12979,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
             t_bcol_hi = nullptr;
             t_bricks = nullptr;
         };
-        g_bake_crew->run((int)todo.size(), one);
+        g_bake_crew->run((int)todo.size() + 1, one);
         for (const BakeTimes &b : times) {
             ms_curves_pieces += b.curves_pieces;
             ms_faces += b.faces;
@@ -13196,7 +13206,8 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     out["regions_kept"] = reused;
     out["regions_relit"] = (int)relit.size();
     out["geo_hash"] = regioned ? (int64_t)tile_geo_hash(use) : (int64_t)0;
-    stage_ms["caves_pieces"] = (double)stage_ms.get("caves_pieces", 0.0) + ms_curves_pieces;
+    stage_ms["caves_pieces"] = colliders_ms + ms_curves_pieces;
+    stage_ms["colliders"] = colliders_ms;   // beside the regions (in their wall time)
     stage_ms["faces"] = ms_faces;
     stage_ms["faces_a"] = ms_faces_a;
     stage_ms["faces_b"] = ms_faces_b;
