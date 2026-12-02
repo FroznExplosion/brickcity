@@ -115,7 +115,11 @@ var _auto_crouched := false
 var no_crouch := false
 ## A push from outside -- wind, for now (Docs/Disasters.md, the tornado). Added
 ## to the walk each step and bled off, so whoever sets it sets it every tick
-## they are pushing. Its y lifts: the body rises at least that fast.
+## they are pushing. Its y lifts: the body rises at least that fast, on the
+## tick it is set -- then the lift is spent and gravity has the body again
+## (a lift that only decayed never reached zero and held the body in the air
+## for good: a zombie's blow left the player floating). Only the flat part
+## bleeds off over the next ticks.
 var shove := Vector3.ZERO
 const SHOVE_DECAY := 3.0
 var _was_on_floor := true
@@ -552,7 +556,7 @@ func _walk(delta: float, wish: Vector3, speed: float) -> void:
 	elif not floating:
 		v_up -= GRAVITY * delta
 	body.velocity = wish * speed + Gravity.flat(shove, up) + up * v_up
-	shove *= exp(-SHOVE_DECAY * delta)
+	shove = Gravity.flat(shove, up) * exp(-SHOVE_DECAY * delta)
 	body.move_and_slide()
 
 	# Stopped dead by something low -- a kerb of rubble, a course of brick, the lip
