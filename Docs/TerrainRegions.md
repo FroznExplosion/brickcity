@@ -1484,6 +1484,19 @@ generator (way 1 of the two looked at on 2026-11-30).
   the 8 that are joined to nothing -- the rest hangs on its studs). The
   user: keep the limit (lower the share, or find why that ceiling hangs
   worse), or let juts' caves be weaker.
+- **Looked into (2026-12-02)**: it is the juts, not the slopes or spikes
+  (those are drawn only; the survey reads cells). At the failing site two
+  jut cells join a 146-cell ceiling mass to the shot; without juts, 12 shots
+  at that mass's own ceiling bring down 19 cells at the most, so the mass
+  holds as generated -- with the jut it is still joined (unbreakable studs
+  drop only the 8 loose cells) but hangs on studs that cannot carry it.
+  Also: the jut cells there depend on what ran before (inside the collapse
+  probe they are juts; in a fresh set-up the brick has 3 air cells there
+  and is not) -- not understood yet; a first cause fixed: turning the fit on
+  again calibrated with the last juts in the ground (the hook is now
+  cleared before calibrating). `TerrainFit.jut_at(x, course, z)` says
+  whether a cell is a jut, for probes. Juts stay at 0 until both are
+  understood.
 
 ### 14.4 Breaking and collision (2026-12-01)
 

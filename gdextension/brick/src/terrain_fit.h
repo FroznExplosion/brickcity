@@ -186,6 +186,8 @@ public:
     /// The pattern library's whole brick over a cell, for scripts:
     /// {x, z, c, sx, sz, h, mat}, or empty (the fit off).
     static Dictionary brick_at(int x, int course, int z);
+    /// Cell (x, course, z) solid only because a jut fills it (Docs/TerrainRegions.md 14.3).
+    static bool jut_at(int x, int course, int z);
     /// The game's ground bricks from the fit (off: the old pattern). Every
     /// tile is drawn again.
     static void set_enabled(bool on);
