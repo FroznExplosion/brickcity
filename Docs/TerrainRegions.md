@@ -420,6 +420,14 @@ without custom data (`_take_multimesh` sets it only for "StudsSky*" kinds)
 filled with the sky-lit stride (20 floats); those detail pieces are not
 drawn.
 
+**Not reproduced, 2026-12-01 (main 3d2e2cac):** --gate=mem and --gate=details,
+windowed, gave 0 of these errors, and a check before every set_buffer (count
+x the MultiMesh's own stride against the buffer) found no mismatch. The cause
+above was a guess: `_take_multimesh` has set custom data for the detail kinds
+since 7a3c6e6d. Likely a worktree DLL older than its scripts. If it comes
+back, that check (count x (16 + 4 if use_custom_data) == buffer size) names
+the kind and path at once.
+
 ## 3. Stage B -- bricks fitted per region, regions offset every course
 
 ### 3.1 The rule
