@@ -5520,6 +5520,9 @@ static thread_local double t_mf_a = 0.0, t_mf_b = 0.0;   // each pass's two halv
 struct RegionRect {
     int x0 = 0, z0 = 0, x1 = TILE, z1 = TILE;
     int parity = -1;
+    /// Step 7's height bands (deep sections): only cells of plates [y0, y1)
+    /// (whole courses). Every plate by default.
+    int y0 = INT_MIN, y1 = INT_MAX;
 };
 static thread_local RegionRect t_rgn;
 void mask_faces(MeshBuf &m, const TileSample &s, const std::vector<int32_t> &owner,
@@ -5622,6 +5625,9 @@ void mask_faces(MeshBuf &m, const TileSample &s, const std::vector<int32_t> &own
         }
         sy0 = std::max(sy0, a);
         sy1 = std::min(sy1, b + 1);
+        // ...and only its height band's (step 7).
+        sy0 = std::max(sy0, t_rgn.y0);
+        sy1 = std::min(sy1, t_rgn.y1);
         if (sy1 < sy0) {
             sy1 = sy0;
         }
@@ -6551,6 +6557,7 @@ static int step_choice(int r, int line, int along) {
 /// stalagmites from floors) -- columns [x0, x1) x [z0, z1), plates [lo, hi).
 /// `top_of(lx, lz)` (or null): a column's top plate, whose floor the surface
 /// rule has (so it is skipped here). Unedited courses only.
+static thread_local int t_detail_c0 = INT_MIN, t_detail_c1 = INT_MAX;
 static void place_voxel_details(const TileSample &s, int x0, int z0, int x1, int z1, int lo, int hi,
         DetailBufs &d, const std::function<int(int, int)> &top_of) {
     static const int DX[4] = { -1, 1, 0, 0 };
@@ -6566,7 +6573,10 @@ static void place_voxel_details(const TileSample &s, int x0, int z0, int x1, int
         return Color(k.r * t, k.g * t, k.b * t, 1.0f);
     };
     auto unedited = [&](int lx, int c, int lz) { return course_unedited(gx0 + lx, c, gz0 + lz); };
-    const int c_lo = floor_div(lo, PLATES_PER_CELL) + 2, c_hi = floor_div(hi - 1, PLATES_PER_CELL) - 1;
+    int c_lo = floor_div(lo, PLATES_PER_CELL) + 2, c_hi = floor_div(hi - 1, PLATES_PER_CELL) - 1;
+    // A height band's courses only (step 7): the same pieces, by band.
+    c_lo = std::max(c_lo, t_detail_c0);
+    c_hi = std::min(c_hi, t_detail_c1);
     // A STEP of a cave floor (sgn +1: the neighbour's floor k courses up) or
     // roof (sgn -1: its roof k courses down), k 1 to 3, the cave open k
     // courses over (under) this cell: a steep slope (1), a tall slope over 2
@@ -10558,6 +10568,15 @@ static uint64_t region_geo_hash(uint64_t *parts, const TileSample &s, const Regi
     }
     lo -= 3 * PLATES_PER_CELL + 1;   // a tall brick's courses under its exposed one
     hi += 1;
+    if (R.y0 != INT_MIN || R.y1 != INT_MAX) {
+        // A height band (step 7) reads its own plates and a few courses
+        // round them (a face's neighbour, a tall brick under it, a detail
+        // piece's step 4 courses off): only those.
+        h.u64(((uint64_t)(uint32_t)R.y0 << 32) | (uint32_t)R.y1);
+        constexpr int BAND_HALO = 4 * PLATES_PER_CELL + 1;
+        lo = std::max(lo, R.y0 - BAND_HALO);
+        hi = std::min(hi, R.y1 - 1 + BAND_HALO);
+    }
     // The behind cells here, wherever the air that exposed their bricks is.
     if (blo != nullptr) {
         for (int z = wz0; z < wz1; ++z) {
@@ -12926,7 +12945,8 @@ static void sec_cache_stats(Dictionary &d, bool reset) {
 /// The section's regions: the tiles' (tile_regions' squares) when
 /// set_section_region(16) and the pattern library's squares are 16; else
 /// one region, the section (false).
-static bool section_regions(std::vector<RegionRect> &out) {
+static std::atomic<int> g_sec_band{ 0 };
+static bool section_regions(std::vector<RegionRect> &out, int sy) {
     out.clear();
     const int sq = brick::fit_square();
     const int off = brick::fit_square_offset();
@@ -12952,6 +12972,24 @@ static bool section_regions(std::vector<RegionRect> &out) {
     for (size_t zi = 0; zi + 1 < cuts.size(); ++zi) {
         for (size_t xi = 0; xi + 1 < cuts.size(); ++xi) {
             out.push_back(RegionRect{ cuts[xi], cuts[zi], cuts[xi + 1], cuts[zi + 1], 1 });
+        }
+    }
+    // HEIGHT BANDS (set_section_band, courses): each square cut into bands
+    // of the section's plates, bottom up -- an edit bakes again only the
+    // band it is in (and one next to it within reach).
+    const int band = g_sec_band.load(std::memory_order_relaxed) * PLATES_PER_CELL;
+    if (band > 0 && band < DEEP_SECTION_PLATES) {
+        std::vector<RegionRect> sq;
+        sq.swap(out);
+        const int base = sy * DEEP_SECTION_PLATES;
+        for (int y = base; y < base + DEEP_SECTION_PLATES; y += band) {
+            for (RegionRect r : sq) {
+                // The first band takes the guard plate under, the last the
+                // one over (the sample's), so every plate is one band's.
+                r.y0 = y == base ? INT_MIN : y;
+                r.y1 = y + band >= base + DEEP_SECTION_PLATES ? INT_MAX : y + band;
+                out.push_back(r);
+            }
         }
     }
     return true;
@@ -12999,7 +13037,7 @@ static Dictionary build_section_impl(int tx, int sy, int tz, bool use_cache) {
     Dictionary out;
     std::vector<std::shared_ptr<const RegionOut>> use;
     std::vector<RegionRect> regs;
-    const bool regioned = section_regions(regs);
+    const bool regioned = section_regions(regs, sy);
     int baked = 0, reused = 0, relit_n = 0;
     bool dark = false;
     const bool have = sample_section(tx, sy, tz, s);
@@ -13067,7 +13105,11 @@ static Dictionary build_section_impl(int tx, int sy, int tz, bool use_cache) {
             if (g_edge_slopes && R.parity <= 0) {
                 t_detail_gx0 = s.tx * TILE;
                 t_detail_gz0 = s.tz * TILE;
+                t_detail_c0 = R.y0 == INT_MIN ? INT_MIN : floor_div(R.y0, PLATES_PER_CELL);
+                t_detail_c1 = R.y1 == INT_MAX ? INT_MAX : floor_div(R.y1 - 1, PLATES_PER_CELL);
                 place_voxel_details(s, R.x0, R.z0, R.x1, R.z1, s.lo_owned(), s.hi_owned(), o.detail, nullptr);
+                t_detail_c0 = INT_MIN;
+                t_detail_c1 = INT_MAX;
             }
             ms_details += ms_since(tr);
             t_note_log = nullptr;
@@ -13346,6 +13388,11 @@ void BrickTerrain::set_section_region(int studs) {
 }
 
 int BrickTerrain::get_section_region() { return g_sec_region.load(std::memory_order_relaxed); }
+
+void BrickTerrain::set_section_band(int courses) {
+    g_sec_band.store(courses > 0 ? courses : 0, std::memory_order_relaxed);
+    sec_cache_clear();
+}
 
 // --- step 5c: light-only rewrites (Docs/HandoffEditCells.md 5c) ---------------
 
@@ -14687,6 +14734,7 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_section_region", "studs"),
         &BrickTerrain::set_section_region);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_section_region"), &BrickTerrain::get_section_region);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_section_band", "courses"), &BrickTerrain::set_section_band);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("relight_section", "tx", "sy", "tz", "layout"),
         &BrickTerrain::relight_section);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("light_audit"), &BrickTerrain::light_audit);
