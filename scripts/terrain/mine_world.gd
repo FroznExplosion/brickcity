@@ -7350,7 +7350,13 @@ func _run_details_gate() -> void:
 	var before := BrickTerrain.get_detail_removed().size()
 	_world_hit(tile.to_global(mid + Vector3(0, want, 0)), Vector3.DOWN, null)
 	var mi := tile.get_node_or_null(^"SlopesLong") as MultiMeshInstance3D
-	var gone := mi != null and mi.multimesh.get_instance_transform(0).basis.determinant() == 0.0
+	# Gone from the tile's kept array (what every later fill draws from) and,
+	# with a real renderer, from the instance drawn: headless the renderer keeps
+	# no instance data, so the read-back is identity there whatever was set.
+	var kept: PackedFloat32Array = tile._data["slopes_long"]
+	var gone := mi != null and TerrainTile._instance_xf(kept, 0).basis.determinant() == 0.0
+	if gone and DisplayServer.get_name() != "headless":
+		gone = mi.multimesh.get_instance_transform(0).basis.determinant() == 0.0
 	check.call("a shot breaks that one piece (broken %d -> %d, its instance gone %s)" % [before,
 			BrickTerrain.get_detail_removed().size(), gone],
 			BrickTerrain.get_detail_removed().size() == before + 1 and gone)
