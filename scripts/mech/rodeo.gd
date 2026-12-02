@@ -149,9 +149,9 @@ func drop(why: String) -> void:
 			var at := mech.feet() + back * DROP_OUT
 			var s := services()
 			if s != null and s.ai_nav != null:
-				var snapped := s.ai_nav.snap(at)
-				if snapped.distance_to(at) < 3.0:
-					at = snapped
+				var snap_at := s.ai_nav.snap(at)
+				if snap_at.distance_to(at) < 3.0:
+					at = snap_at
 			p.place(at)
 	dropped.emit(p, why)
 

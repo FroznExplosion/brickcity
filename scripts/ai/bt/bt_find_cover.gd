@@ -26,11 +26,11 @@ func _tick(_delta: float) -> Status:
 		var back_cover := {}
 		if away.length() > 0.01:
 			var back := s.ai_nav.snap(feet + away.normalized() * FALL_BACK)
-			var queued = CoverSearch.find_queued(so, &"back", back, threat)
-			if queued == null:
+			var back_queued = CoverSearch.find_queued(so, &"back", back, threat)
+			if back_queued == null:
 				so.state = "fall back"
 				return RUNNING
-			back_cover = queued
+			back_cover = back_queued
 		blackboard.set_var(&"fell_back_at", now)
 		if away.length() > 0.01:
 			if not back_cover.is_empty() and (back_cover.cover as Vector3).distance_to(threat) \

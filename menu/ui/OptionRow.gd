@@ -15,6 +15,9 @@ extends VBoxContainer
 ## on a fresh install rather than a wall of buttons.
 
 const MIN_EDITOR_WIDTH := 110
+## The autoload's script, for its static helpers (`truthy`): called through the
+## autoload instance they warn STATIC_CALLED_ON_INSTANCE.
+const _SETTINGS_SCRIPT := preload("res://menu/core/MenuSettings.gd")
 
 var def: Dictionary
 var id: StringName
@@ -189,7 +192,7 @@ func refresh() -> void:
 	var v: Variant = MenuSettings.get_value(id)
 	var t := _type()
 	if t == MenuSettings.T_BOOL:
-		(_editor as CheckButton).button_pressed = MenuSettings.truthy(v)
+		(_editor as CheckButton).button_pressed = _SETTINGS_SCRIPT.truthy(v)
 	elif t == MenuSettings.T_SLIDER or t == MenuSettings.T_INT:
 		(_editor as HSlider).value = float(v)
 		_update_value_label(float(v))

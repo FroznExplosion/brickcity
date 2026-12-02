@@ -1041,8 +1041,8 @@ class ArsenalHud extends CanvasLayer:
 				c.draw_string(font, Vector2(x, row_y), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, GameUI.px(14), col)
 				x -= 18.0
 		_ability(font, sz)
-		var ord := lo.ordnance as GunInstance
-		var ord_txt := "5 %s%s   G %s" % [_label(ord), "  (up)" if lo.ordnance_up else "",
+		var ordn := lo.ordnance as GunInstance
+		var ord_txt := "5 %s%s   G %s" % [_label(ordn), "  (up)" if lo.ordnance_up else "",
 				"●".repeat(arsenal.grenades) + "○".repeat(maxi(arsenal.grenades_max - arsenal.grenades, 0))]
 		var ow := font.get_string_size(ord_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, GameUI.px(14)).x
 		c.draw_string(font, Vector2(right - ow, y - 44.0), ord_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, GameUI.px(14),

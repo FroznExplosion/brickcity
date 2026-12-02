@@ -108,10 +108,10 @@ static func make() -> TorchFlame:
 
 
 ## On, at `from` facing along `basis`'s -Z; or out.
-func burn(on: bool, from := Vector3.ZERO, basis := Basis.IDENTITY) -> void:
+func burn(on: bool, from := Vector3.ZERO, p_basis := Basis.IDENTITY) -> void:
 	# Placed first: lit, its first fire comes from where it is now.
 	if on:
-		global_transform = Transform3D(basis, from)
+		global_transform = Transform3D(p_basis, from)
 	emitting = on
 	var core := get_node_or_null(^"Core") as GPUParticles3D
 	if core != null:

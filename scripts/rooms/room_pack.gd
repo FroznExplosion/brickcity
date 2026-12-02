@@ -207,13 +207,13 @@ func _footprints() -> void:
 	inner.append({})
 	if storeys > 0:
 		# Fore: the narrower end of the lowest deck.
-		var len := x_hi - x_lo + 1
+		var run := x_hi - x_lo + 1
 		var aft_n := 0
 		var fore_n := 0
 		for c: Vector2i in foot[0]:
-			if c.x < x_lo + len * ENDS:
+			if c.x < x_lo + run * ENDS:
 				aft_n += 1
-			elif c.x > x_hi - len * ENDS:
+			elif c.x > x_hi - run * ENDS:
 				fore_n += 1
 		match String(p.fore):
 			"+x":

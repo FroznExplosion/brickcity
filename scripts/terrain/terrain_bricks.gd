@@ -400,6 +400,7 @@ func _hide_far(q: Vector3) -> int:
 	var top_sky := 0.0
 	for corner in 4:
 		var n := 8 + corner
+		@warning_ignore("integer_division")
 		top_sky += float((int(b[11 + n / 6]) >> (4 * (n % 6))) & 15) / 4.0
 	_hole_id += 1
 	holes.append({"id": _hole_id, "lo": lo, "hi": hi, "want": {}, "deep": {}, "rect": Rect2i(),

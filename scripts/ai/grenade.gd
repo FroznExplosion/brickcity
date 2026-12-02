@@ -97,11 +97,11 @@ func _explode() -> void:
 ## (less with distance, none behind bricks), a small blast in the bricks, a bang.
 ## `skip` is a body it does not hurt -- the one that set it off, if it is its own.
 ## Returns [[pawn, damage], ...].
-static func blast(services: AIServices, at: Vector3, by: Pawn, damage: float, radius: float,
+static func blast(services: AIServices, at: Vector3, by: Pawn, p_damage: float, radius: float,
 		skip: Pawn = null) -> Array:
 	var out: Array = []
 	services.focus(at)
-	var from := at + Gravity.up_at(at) * 0.3
+	var src := at + Gravity.up_at(at) * 0.3
 	var done := {}
 	# Guns lying near it are thrown (WorldGunPickup).
 	WorldGunPickup.blast(at, radius * 1.5)
@@ -109,10 +109,10 @@ static func blast(services: AIServices, at: Vector3, by: Pawn, damage: float, ra
 		if not is_instance_valid(p) or p.health == null or p.health.is_dead() or done.has(p) or p == skip:
 			continue
 		done[p] = true
-		var d := p.chest().distance_to(from)
-		if d >= radius or not _clear(services, from, p):
+		var d := p.chest().distance_to(src)
+		if d >= radius or not _clear(services, src, p):
 			continue
-		var dmg := damage * (1.0 - d / radius)
+		var dmg := p_damage * (1.0 - d / radius)
 		# A mech takes a blast by its own rules: an explosive's half, on the hull.
 		var ml := MechLayers.of(p.body)
 		if ml != null:
@@ -129,12 +129,12 @@ static func blast(services: AIServices, at: Vector3, by: Pawn, damage: float, ra
 ## Nothing solid between the blast and the pawn's chest. A scene with no AI
 ## world (the mine world: terrain, no nav grid) asks the physics instead --
 ## the AI world was dereferenced here and an explosion there crashed.
-static func _clear(services: AIServices, from: Vector3, p: Pawn) -> bool:
+static func _clear(services: AIServices, src: Vector3, p: Pawn) -> bool:
 	if services.ai_world != null:
-		return services.ai_world.line_clear(from, p.chest())
+		return services.ai_world.line_clear(src, p.chest())
 	if services.world3d == null:
 		return true
-	var q := PhysicsRayQueryParameters3D.create(from, p.chest(), Layers.WORLD | Layers.STRUCTURE,
+	var q := PhysicsRayQueryParameters3D.create(src, p.chest(), Layers.WORLD | Layers.STRUCTURE,
 			[p.body.get_rid()] if p.body != null else [])
 	return services.world3d.direct_space_state.intersect_ray(q).is_empty()
 

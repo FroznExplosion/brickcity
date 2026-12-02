@@ -130,9 +130,9 @@ static func is_kit(lib: Array) -> bool:
 
 ## A kit station's band in its own colour, by its seed: every brick of
 ## BAND_MARK repainted. How many.
-static func paint_band(r: BuildRecipe, seed: int) -> int:
+static func paint_band(r: BuildRecipe, sd: int) -> int:
 	var mark := _colour(BAND_MARK)
-	var to := _colour(BANDS[posmod(hash("band %d" % seed), BANDS.size())])
+	var to := _colour(BANDS[posmod(hash("band %d" % sd), BANDS.size())])
 	var n := 0
 	for i in r.size():
 		if r.colour_of(i) == mark:

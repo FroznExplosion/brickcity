@@ -86,7 +86,7 @@ static func hit(gun: GunInstance, from: Vector3, info: Dictionary) -> float:
 	if stumble:
 		pawn.stagger(seconds, dir * float(row[1]) * k)
 	# Any hit that lands reads: a flinch is at least half one, however far.
-	var lean := LEAN_STUMBLE * minf(k, 1.5) if stumble else LEAN_FLINCH * clampf(k * 2.0, 0.5, 1.0)
+	var lean_amt := LEAN_STUMBLE * minf(k, 1.5) if stumble else LEAN_FLINCH * clampf(k * 2.0, 0.5, 1.0)
 	# Straight back reads poorly from the gun that did it: the body also twists off
 	# toward the side the round struck (or, dead centre, one side then the other).
 	var r := _on(pawn)
@@ -95,7 +95,7 @@ static func hit(gun: GunInstance, from: Vector3, info: Dictionary) -> float:
 	var side := clampf(off * 4.0, -0.7, 0.7)
 	if absf(side) < 0.2:
 		side = 0.45 if r.stumbles % 2 == 0 else -0.45
-	r.lean((dir + side_v * side).normalized(), lean, stumble)
+	r.lean((dir + side_v * side).normalized(), lean_amt, stumble)
 	return seconds if stumble else 0.0
 
 

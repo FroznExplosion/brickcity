@@ -50,6 +50,7 @@ static func instance_transforms(mmi: MultiMeshInstance3D) -> Array:
 	var buf: PackedFloat32Array = mmi.get_meta(&"buffer", PackedFloat32Array())
 	var out := []
 	if not buf.is_empty() and mm.instance_count > 0:
+		@warning_ignore("integer_division")
 		var stride := buf.size() / mm.instance_count
 		for i in mm.instance_count:
 			var o := i * stride

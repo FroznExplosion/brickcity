@@ -28,7 +28,9 @@ signal hijacked(by: Pawn)
 signal rider_on(p: Pawn)
 signal rider_off(p: Pawn, why: String)
 ## Rodeo's: never on a vehicle (nothing is planted), here for the callers.
+@warning_ignore("unused_signal")
 signal charge_planted
+@warning_ignore("unused_signal")
 signal charge_blew
 
 ## A boarder climbs on from within this of the hull's side.
@@ -265,9 +267,9 @@ func _down_point(right: bool) -> Vector3:
 	var at: Vector3 = vehicle.feet() + b.x * (half.x + DROP_OUT) * (1.0 if right else -1.0)
 	var s := services()
 	if s != null and s.ai_nav != null:
-		var snapped := s.ai_nav.snap(at)
-		if snapped.distance_to(at) < 3.0:
-			return snapped
+		var snap_at := s.ai_nav.snap(at)
+		if snap_at.distance_to(at) < 3.0:
+			return snap_at
 	return at
 
 

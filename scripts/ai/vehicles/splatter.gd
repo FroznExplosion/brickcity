@@ -18,7 +18,7 @@ const HIT_EVERY := 1.0
 ## `v` (a Tank or TransportTruck) of `half` its width and length, moving at
 ## `speed` along `fwd`, its feet at `feet`. `last` remembers who was hit when
 ## (instance id -> time). Returns how many it hit.
-static func run_down(s: AIServices, v: Node3D, team: int, feet: Vector3, fwd: Vector3, half: Vector2,
+static func run_down(s: AIServices, _v: Node3D, team: int, feet: Vector3, fwd: Vector3, half: Vector2,
 		speed: float, last: Dictionary) -> int:
 	if s == null or absf(speed) < MIN_SPEED:
 		return 0

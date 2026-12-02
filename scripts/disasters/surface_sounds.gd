@@ -69,10 +69,10 @@ func _family_at(p: Vector3, n: Vector3, sea: float, terrain: bool, ctx: Disaster
 		var stud := BrickWorld.get_stud_metres()
 		var tm := BrickTerrain.material_at(floori(p.x / stud), floori(p.z / stud))
 		var names: PackedStringArray = BrickTerrain.material_names()
-		var name := names[tm].to_lower() if tm >= 0 and tm < names.size() else ""
-		if name.contains("stone") or name.contains("rock") or name.contains("gravel"):
+		var sound_name := names[tm].to_lower() if tm >= 0 and tm < names.size() else ""
+		if sound_name.contains("stone") or sound_name.contains("rock") or sound_name.contains("gravel"):
 			return "stone"
-		if name.contains("sand") or name.contains("snow") or name.contains("dirt"):
+		if sound_name.contains("sand") or sound_name.contains("snow") or sound_name.contains("dirt"):
 			return "soft"
 	return "plastic"
 

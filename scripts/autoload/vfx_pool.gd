@@ -195,13 +195,13 @@ func spawn_shatter(world_pos: Vector3, aabb_size: Vector3, count := 40,
 		b.mmi = MultiMeshInstance3D.new()
 		# Written once, where the burst starts: never eased from the last one.
 		b.mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_colors = true            # spin axis, rate
-		mm.use_custom_data = true       # velocity
-		mm.mesh = shard_mesh if shard_mesh != null else _shard_mesh()
-		mm.instance_count = count
-		b.mmi.multimesh = mm
+		var fresh_mm := MultiMesh.new()
+		fresh_mm.transform_format = MultiMesh.TRANSFORM_3D
+		fresh_mm.use_colors = true            # spin axis, rate
+		fresh_mm.use_custom_data = true       # velocity
+		fresh_mm.mesh = shard_mesh if shard_mesh != null else _shard_mesh()
+		fresh_mm.instance_count = count
+		b.mmi.multimesh = fresh_mm
 		b.mat = ShaderMaterial.new()
 		b.mat.shader = load("res://shaders/ice_shard.gdshader")
 		b.mat.set_shader_parameter("max_life", b.max_life)

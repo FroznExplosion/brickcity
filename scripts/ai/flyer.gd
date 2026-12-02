@@ -103,7 +103,7 @@ var type_facts: Array = []
 var attack_kind := "shooter"
 var role := "line"
 var no_gun := false
-var tier_cap := AgentTier.SMART
+var tier_cap: int = AgentTier.SMART
 var name_tag: Label3D
 var max_health := HEALTH
 ## The casebook's plan behind its mode, when the book decides.
@@ -512,8 +512,8 @@ func _think() -> void:
 			var dl := tb.inverse() * (p - t) if Gravity.planet != null else p - t
 			var rel := Vector2(dl.x, dl.z)
 			_orbit_angle = rel.angle() + 0.35 * orbit_dir
-			var round := Vector3(cos(_orbit_angle), 0.0, sin(_orbit_angle)) * ORBIT
-			var spot := in_area(t + (tb * round if Gravity.planet != null else round))
+			var orbit_off := Vector3(cos(_orbit_angle), 0.0, sin(_orbit_angle)) * ORBIT
+			var spot := in_area(t + (tb * orbit_off if Gravity.planet != null else orbit_off))
 			spot = Gravity.lift_to(spot, height_at(spot) + (HOVER_UP if hover else ORBIT_UP) + services.air().lane_of(self))
 			var to := spot - p
 			_want = to.normalized() * minf(HOVER_SPEED if hover else SPEED, to.length() * 2.0)

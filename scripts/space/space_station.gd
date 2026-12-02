@@ -248,9 +248,9 @@ func generator_out() -> bool:
 		return _generator_out
 	_generator_at = f
 	_generator_out = false
-	var gone := bricks.get_detached_blocks(chunk)
+	var detached := bricks.get_detached_blocks(chunk)
 	for i in ids:
-		if bricks.get_block_hp(chunk, i) <= 0 or gone.has(i):
+		if bricks.get_block_hp(chunk, i) <= 0 or detached.has(i):
 			_generator_out = true
 			break
 	return _generator_out
@@ -940,16 +940,17 @@ func _staircase() -> Fixture:
 ## As PlanetBuildings._cut_door: a door in the ground storey's -Z wall, the
 ## airlock you fly in by.
 func _cut_door(c: int) -> void:
+	@warning_ignore("integer_division")
 	var x0 := data.fx / 2 - TowerRecipe.DOOR_WIDE / 2
 	var y0 := TowerRecipe.SLAB_PLATES
 	var y1 := y0 + 5 * TowerRecipe.PLATES_PER_COURSE
-	var gone := {}
+	var gone_set := {}
 	for x in range(x0, x0 + TowerRecipe.DOOR_WIDE):
 		for z in TowerRecipe.WALL_THICK:
 			for y in range(y0, y1):
 				var b := bricks.block_at(c, Vector3i(x, y, z))
-				if b >= 0 and not gone.has(b):
-					gone[b] = true
+				if b >= 0 and not gone_set.has(b):
+					gone_set[b] = true
 					bricks.remove_block(c, b)
 
 
@@ -994,6 +995,7 @@ func _prepare_generated() -> void:
 		var turn := Basis(Vector3.UP, PI * 0.5)
 		frame = Transform3D(turn, turn * Vector3(-size.x * stud * 0.5, 0.0, -size.z * stud * 0.5))
 		var org := recipe.origin()
+		@warning_ignore("integer_division")
 		seat_cell = (made.seat as Vector3i) - org if (made.seat as Vector3i).x >= 0 else Vector3i(size.x / 2, 1, size.z / 2)
 		var lock: Vector3i = made.stats.get("airlock", Vector3i(-1, -1, -1))
 		airlock_cell = lock - org if lock.x >= 0 else lock
@@ -1157,16 +1159,16 @@ func _joints_of() -> void:
 func _joints_step() -> void:
 	if joints.is_empty():
 		return
-	var gone := {}
+	var gone_set := {}
 	for b in bricks.get_dead_blocks(chunk):
-		gone[b] = true
+		gone_set[b] = true
 	for b in bricks.get_detached_blocks(chunk):
-		gone[b] = true
+		gone_set[b] = true
 	var adj := {}
 	for j: Dictionary in joints:
 		var left := 0
 		for b in j.ids:
-			if not gone.has(b):
+			if not gone_set.has(b):
 				left += 1
 		if float(left) < float(j.n) * JOINT_HOLD:
 			continue
@@ -1180,7 +1182,7 @@ func _joints_step() -> void:
 	var root := 0
 	var live := {}
 	for i in of.size():
-		if not gone.has(i):
+		if not gone_set.has(i):
 			live[of[i]] = int(live.get(of[i], 0)) + 1
 	if not live.has(0):
 		for s in live:
@@ -1197,7 +1199,7 @@ func _joints_step() -> void:
 	var off := PackedInt32Array()
 	var sections := {}
 	for i in of.size():
-		if not held.has(of[i]) and not _cut.has(of[i]) and not gone.has(i):
+		if not held.has(of[i]) and not _cut.has(of[i]) and not gone_set.has(i):
 			off.append(i)
 			sections[of[i]] = true
 	if off.is_empty():

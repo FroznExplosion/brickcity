@@ -672,30 +672,30 @@ func _release() -> void:
 	# The ready set: mesh made; then, to a fixed point, those whose ground is
 	# ready with the set's holds aside (one that is not keeps its hold, which
 	# may stop another).
-	var ready := {}
+	var ready_set := {}
 	for w: Dictionary in _waiting:
 		if w.kind != "piece" or _mesh_ready(w):
-			ready[w.owner] = w
+			ready_set[w.owner] = w
 	var changed := true
-	while changed and not ready.is_empty():
+	while changed and not ready_set.is_empty():
 		changed = false
-		for o in ready.keys():
-			var w: Dictionary = ready[o]
-			if not world.ground_ready(w.rect, w.lo, w.hi, ready) and now - int(w.born) < WAIT_MAX_MS:
-				ready.erase(o)
+		for o in ready_set.keys():
+			var w: Dictionary = ready_set[o]
+			if not world.ground_ready(w.rect, w.lo, w.hi, ready_set) and now - int(w.born) < WAIT_MAX_MS:
+				ready_set.erase(o)
 				changed = true
-	if ready.is_empty():
+	if ready_set.is_empty():
 		return
-	for o in ready:
-		var w: Dictionary = ready[o]
+	for o in ready_set:
+		var w: Dictionary = ready_set[o]
 		world.unhold_ground(w.rect, w.owner)
-	for o in ready:
-		var w: Dictionary = ready[o]
+	for o in ready_set:
+		var w: Dictionary = ready_set[o]
 		world.swap_ground(w.rect, w.lo, w.hi)
 	var i := 0
 	while i < _waiting.size():
 		var w: Dictionary = _waiting[i]
-		if not ready.has(w.owner):
+		if not ready_set.has(w.owner):
 			i += 1
 			continue
 		_waiting.remove_at(i)

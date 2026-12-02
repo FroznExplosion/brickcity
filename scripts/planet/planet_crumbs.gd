@@ -322,7 +322,7 @@ func _physics_process(delta: float) -> void:
 	var now := Engine.get_physics_frames()
 	var blow := wind.is_valid()
 	var pxf := planet.global_transform
-	var to_local := pxf.basis.inverse()
+	var inv_basis := pxf.basis.inverse()
 	for key in _sets:
 		var st: Set = _sets[key]
 		if st.pos.is_empty() or (st.soonest > now and not blow):
@@ -331,7 +331,7 @@ func _physics_process(delta: float) -> void:
 		var i := 0
 		while i < st.pos.size():
 			if blow:
-				_blow(st, i, now, delta, pxf, to_local)
+				_blow(st, i, now, delta, pxf, inv_basis)
 			if st.next[i] <= now:
 				events += 1
 				if st.landed[i] != 0:
@@ -358,12 +358,12 @@ func _physics_process(delta: float) -> void:
 
 ## The wind on crumb `i` this tick: a falling one pushed, one lying down picked
 ## up by a strong one. Either way a new stretch starts from here.
-func _blow(st: Set, i: int, now: int, delta: float, pxf: Transform3D, to_local: Basis) -> void:
+func _blow(st: Set, i: int, now: int, delta: float, pxf: Transform3D, inv_basis: Basis) -> void:
 	var p := _pos(st, i, now)
 	var a: Vector3 = wind.call(pxf * p)
 	if a == Vector3.ZERO:
 		return
-	var al := to_local * a
+	var al := inv_basis * a
 	var v := _vel(st, i, now)
 	if st.landed[i] != 0:
 		if al.length() <= WIND_LIFT:

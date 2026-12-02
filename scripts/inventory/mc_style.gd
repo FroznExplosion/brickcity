@@ -130,6 +130,7 @@ static func draw_glyph(ci: CanvasItem, r: Rect2, glyph: String) -> void:
 			var q := s * 0.26
 			var cols := [Color("7fbf4d"), Color("8a5a2b"), Color("9a9aa0"), Color("e8c040")]
 			for k in 4:
+				@warning_ignore("integer_division")
 				var o := Vector2((k % 2) * (q + s * 0.04), (k / 2) * (q + s * 0.04))
 				ci.draw_rect(Rect2(c - Vector2(q + s * 0.02, q + s * 0.02) + o, Vector2(q, q)), cols[k])
 		"close":
