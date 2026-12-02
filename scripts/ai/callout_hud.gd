@@ -57,7 +57,7 @@ func refresh() -> void:
 		lb.add_theme_constant_override("outline_size", 6)
 		_box.add_child(lb)
 		_labels.append(lb)
-	var shown := {}
+	var seen := {}
 	for i in _labels.size():
 		var lb := _labels[i]
 		lb.visible = i < views.size()
@@ -73,14 +73,14 @@ func refresh() -> void:
 			m.visible = true
 			m.no_depth_test = v.through_walls
 			m.modulate = lb.modulate
-			shown[v.line.speaker.get_instance_id()] = true
+			seen[v.line.speaker.get_instance_id()] = true
 	for id in _markers.keys():
 		# Untyped first: a marker rides on its speaker's body, and a body freed
 		# with it cannot be assigned to a typed variable at all.
 		var held = _markers[id]
 		if not is_instance_valid(held):
 			_markers.erase(id)
-		elif not shown.has(id):
+		elif not seen.has(id):
 			(held as Label3D).visible = false
 
 

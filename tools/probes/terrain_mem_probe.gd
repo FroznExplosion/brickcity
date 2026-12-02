@@ -592,6 +592,10 @@ func _tile_keys() -> void:
 		var d: Dictionary = t.get("_data")
 		for k in d:
 			per[k] = int(per.get(k, 0)) + _bytes(d[k])
+		# The overlay's brick list, kept beside _data (the teardown's "kept
+		# bake" step frees both): every resident tile has one, the overlay
+		# reads those within its 12 m.
+		per["(overlay)"] = int(per.get("(overlay)", 0)) + _bytes(t.get("overlay"))
 	var keys := per.keys()
 	keys.sort_custom(func(a, b): return per[a] > per[b])
 	var parts := PackedStringArray()

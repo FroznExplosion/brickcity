@@ -991,6 +991,14 @@ struct JutColumns {
 thread_local JutColumns t_jut_cols;
 } // namespace
 
+bool is_jut(uint32_t seed, int x, int yb, int z) {
+    const GenParams &p = gen_params();
+    const BColumn c = biome_column(p, seed, x, z);
+    bool cave = false;
+    return biome_cell_raw(p, c, seed, x, yb, z, false, &cave) == MAT_AIR && cave
+            && biome_cell(p, c, seed, x, yb, z) != MAT_AIR;
+}
+
 int biome_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z) {
     bool cave = false;
     const int m = biome_cell_raw(p, c, seed, x, yb, z, false, &cave);

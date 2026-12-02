@@ -1157,6 +1157,9 @@ public:
     /// 0 (default): one region, the old bake.
     static void set_section_region(int studs);
     static int get_section_region();
+    /// With section regions on: each region cut into height bands of this
+    /// many courses (0: the section's whole height). Step 7.
+    static void set_section_band(int courses);
     /// THE BRICK OVERLAY's pick (Docs/BrickOverlay.md 3): from bakes'
     /// `overlay_bricks` lists (Array of PackedFloat32Array, 17 floats a
     /// brick), the bricks within `range_m` of `eye` (to their box) and inside

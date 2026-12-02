@@ -504,9 +504,9 @@ var process_worst_what := ""
 var _parts := {}
 var _part_at := 0
 
-func _part(name: String) -> void:
+func _part(part_name: String) -> void:
 	var now := Time.get_ticks_usec()
-	_parts[name] = snappedf(float(now - _part_at) / 1000.0, 0.1)
+	_parts[part_name] = snappedf(float(now - _part_at) / 1000.0, 0.1)
 	_part_at = now
 
 

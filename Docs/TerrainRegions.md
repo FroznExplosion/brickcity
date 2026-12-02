@@ -343,6 +343,17 @@ that empties every loaded class's `static var` containers one by one.
   `set_mesh_region(0)` at the world's exit). The tiles' kept bake grew 20 ->
   36 MB and their meshes' video 58 -> 102 MB. --gate=mem prints the cache
   ("C++ region cache") and the panel shows it.
+
+- **Looked at, 2026-12-02** (--gate=mem headless, `--mesh-region=16` against
+  `0`): the kept bake per tile and the meshes' bytes are the same either way
+  (after the flight 91.6 vs 91.7 MB of mesh; underground 34.8 vs 27.2 MB kept
+  for 175 vs 144 tiles resident). So the bake by region costs its region
+  cache only (31-43 MB, the regions kept for edits round the eye, by design);
+  the rest of the growth is more tiles resident and the detail layer's arrays
+  (~4 MB). The biggest kept key is the overlay's brick lists, `(overlay)`
+  13-16 MB: every resident tile keeps one, the overlay reads those within its
+  12 m. Keeping them only for tiles near the eye would need them made again
+  when the eye comes close (a C++ call from the packed tile): ~12 MB, not done.
 - Left unexplained: ~75 MB of the 368 (window 205, scripts and scene 32,
   shaders 41, statics 14). Next places to look: Jolt's own tables after a
   world's bodies, the RD's grown render lists.
@@ -413,12 +424,27 @@ with the icons, video in all 626 -> 457 MB. --gate=pbrwood PASS (wall detail
 showed no clean drop: other chats' terrain changes came in between and free
 RAM fell to 379 MB; the video counter is the measure here.
 
+**Private bytes confirmed, 2026-12-02:** the probe's last step swaps the
+arrays for 1x1 within one run, so the drop is read without another run's
+noise. --gate=mem, windowed, defaults: full size (the WebPs of ecffc6ef^,
+in a worktree only) private -608 MB, video -230; half size private -243,
+video -100. The halving saved **~365 MB of process RAM** and 130 MB of
+video. (At spawn the same runs read 3389 and 3186 MB private.)
+
 Seen on the way, not this area's (main, the ground's detail layer
 7a3c6e6d): "Cannot set a buffer on a Multimesh that is a different size"
 135 times a run from `TerrainTile._add_detail`: a pooled MultiMesh made
 without custom data (`_take_multimesh` sets it only for "StudsSky*" kinds)
 filled with the sky-lit stride (20 floats); those detail pieces are not
 drawn.
+
+**Not reproduced, 2026-12-01 (main 3d2e2cac):** --gate=mem and --gate=details,
+windowed, gave 0 of these errors, and a check before every set_buffer (count
+x the MultiMesh's own stride against the buffer) found no mismatch. The cause
+above was a guess: `_take_multimesh` has set custom data for the detail kinds
+since 7a3c6e6d. Likely a worktree DLL older than its scripts. If it comes
+back, that check (count x (16 + 4 if use_custom_data) == buffer size) names
+the kind and path at once.
 
 ## 3. Stage B -- bricks fitted per region, regions offset every course
 
@@ -1458,6 +1484,19 @@ generator (way 1 of the two looked at on 2026-11-30).
   the 8 that are joined to nothing -- the rest hangs on its studs). The
   user: keep the limit (lower the share, or find why that ceiling hangs
   worse), or let juts' caves be weaker.
+- **Looked into (2026-12-02)**: it is the juts, not the slopes or spikes
+  (those are drawn only; the survey reads cells). At the failing site two
+  jut cells join a 146-cell ceiling mass to the shot; without juts, 12 shots
+  at that mass's own ceiling bring down 19 cells at the most, so the mass
+  holds as generated -- with the jut it is still joined (unbreakable studs
+  drop only the 8 loose cells) but hangs on studs that cannot carry it.
+  Also: the jut cells there depend on what ran before (inside the collapse
+  probe they are juts; in a fresh set-up the brick has 3 air cells there
+  and is not) -- not understood yet; a first cause fixed: turning the fit on
+  again calibrated with the last juts in the ground (the hook is now
+  cleared before calibrating). `TerrainFit.jut_at(x, course, z)` says
+  whether a cell is a jut, for probes. Juts stay at 0 until both are
+  understood.
 
 ### 14.4 Breaking and collision (2026-12-01)
 

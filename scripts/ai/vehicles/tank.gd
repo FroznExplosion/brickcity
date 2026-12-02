@@ -168,7 +168,7 @@ var _smoke: GPUParticles3D
 
 ## A tank on the ground at `feet`, facing `yaw`, of side `p_team`, its cannon
 ## and machine gun `main` and `mg` (GunInstances, the city's or a probe's).
-static func make(s: AIServices, parent: Node, feet: Vector3, p_yaw: float, p_team: int,
+static func make(s: AIServices, parent: Node, p_feet: Vector3, p_yaw: float, p_team: int,
 		main: GunInstance, mg: GunInstance, on_structure_hit: Callable,
 		rng: RandomNumberGenerator) -> Tank:
 	var t := Tank.new()
@@ -213,8 +213,8 @@ static func make(s: AIServices, parent: Node, feet: Vector3, p_yaw: float, p_tea
 	t.main_gun.fired.connect(func(_i: Dictionary) -> void: t.shells += 1)
 	t.rodeo = VehicleDeck.attach(t, RIDE_SPOTS, BOARD_SPOT, Vector2(HULL.x * 0.5, HULL.z * 0.5))
 	parent.add_child(t)
-	t.up = Gravity.up_at(feet)
-	t.global_position = feet + t.up * HEIGHT * 0.5
+	t.up = Gravity.up_at(p_feet)
+	t.global_position = p_feet + t.up * HEIGHT * 0.5
 	t.yaw = p_yaw
 	t.rotation.y = p_yaw
 	t.reset_physics_interpolation()
@@ -225,14 +225,14 @@ static func make(s: AIServices, parent: Node, feet: Vector3, p_yaw: float, p_tea
 
 
 func _gun(n: String, g: GunInstance, rng: RandomNumberGenerator, on_hit: Callable,
-		scale: StringName, mult: float) -> GunController:
+		scale_id: StringName, mult: float) -> GunController:
 	var gc := GunController.new()
 	gc.name = n
 	gc.aim = muzzle
 	gc.rng = rng
 	gc.exclude = [get_rid()] as Array[RID]
 	gc.on_structure_hit = on_hit
-	gc.damage_scale = scale
+	gc.damage_scale = scale_id
 	gc.damage_mult = mult
 	if g != null and g.weapon_class != null:
 		gc.damage_mult *= WeaponClass.enemy_damage_scale(g.weapon_class.id)
@@ -355,9 +355,9 @@ func mount_point() -> Vector3:
 	var b := _yb()
 	var at := feet() - b.x * (HULL.x * 0.5 + 0.9) + b.z * 0.8
 	if services != null and services.ai_nav != null:
-		var snapped := services.ai_nav.snap(at)
-		if Vector2(snapped.x - at.x, snapped.z - at.z).length() < 1.5:
-			return snapped
+		var snap_at := services.ai_nav.snap(at)
+		if Vector2(snap_at.x - at.x, snap_at.z - at.z).length() < 1.5:
+			return snap_at
 	return at
 
 
@@ -531,10 +531,10 @@ func take_packet(packet: DamagePacket) -> DamageSystem.DamageResult:
 	if is_wrecked():
 		return res
 	var before := health.total_current()
-	var scale := MechLayers.scale_of(packet)
-	var dmg := packet.amount * float(ARMOUR.get(scale, 1.0))
+	var mech_scale := MechLayers.scale_of(packet)
+	var dmg := packet.amount * float(ARMOUR.get(mech_scale, 1.0))
 	if bricks != null:
-		var reach := float(BRICK_REACH.get(scale, 0.6))
+		var reach := float(BRICK_REACH.get(mech_scale, 0.6))
 		if packet.hit_position == Vector3.ZERO or packet.hit_position.distance_to(global_position) < 0.05:
 			bricks.hit_anywhere(dmg, reach)
 		else:

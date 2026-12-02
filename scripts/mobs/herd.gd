@@ -86,13 +86,13 @@ var _hp := {}          # member index -> health last seen
 var _rng := RandomNumberGenerator.new()
 
 
-func _init(p_mobs, p_kind: StringName, p_home: Vector3, seed := 1) -> void:
+func _init(p_mobs, p_kind: StringName, p_home: Vector3, sd := 1) -> void:
 	mobs = p_mobs
 	kind = p_kind
 	def = CreatureBook.get_def(p_kind)
 	home = p_home
 	anchor = p_home
-	_rng.seed = seed
+	_rng.seed = sd
 
 
 func temper() -> String:
@@ -343,7 +343,7 @@ func _predators_near(_now: float) -> void:
 			return
 
 
-func _decide(a: Array, p: Dictionary, now: float) -> void:
+func _decide(_a: Array, p: Dictionary, now: float) -> void:
 	var feet: Vector3 = p.feet if not p.is_empty() else Vector3.INF
 	match alert:
 		Alert.CHARGE:
@@ -485,7 +485,6 @@ func _pick_target(p: Dictionary, now: float) -> void:
 
 ## What member `m` (index i) is to do: {to, speed, run, face, bite}.
 func order(m, i: int) -> Dictionary:
-	var a := alive()
 	var sp: Dictionary = def.speed
 	var p: Dictionary = mobs.player_info()
 	var pf: Vector3 = p.feet if not p.is_empty() else Vector3.INF

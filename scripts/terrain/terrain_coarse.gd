@@ -726,7 +726,7 @@ func refining() -> bool:
 ## the children that actually touch the detail recurse, so a 128-tile block
 ## becomes about fifteen smaller ones rather than a thousand. Refined blocks
 ## are kept -- walking back and forth over the same ground bakes once.
-func _refine_for(detail: Rect2i) -> void:
+func _refine_for(p_detail: Rect2i) -> void:
 	if not _refine_job.is_empty():
 		if _job_done(_refine_job):
 			# Bakes in: the shrunk rings' meshes next, on a worker; then land.
@@ -738,7 +738,7 @@ func _refine_for(detail: Rect2i) -> void:
 	if hold:
 		return
 	# The same detail square over the same blocks found nothing to split.
-	var seen := [detail, _all_rects.size()]
+	var seen := [p_detail, _all_rects.size()]
 	if seen == _refine_seen:
 		return
 	var todo: Array[int] = []
@@ -747,7 +747,7 @@ func _refine_for(detail: Rect2i) -> void:
 			continue
 		if _all_owner[i] == -2:
 			continue                      # already split
-		if _all_rects[i].intersects(detail):
+		if _all_rects[i].intersects(p_detail):
 			todo.append(i)
 	if todo.is_empty():
 		_refine_seen = seen
@@ -757,7 +757,7 @@ func _refine_for(detail: Rect2i) -> void:
 	var new_rects: Array[Rect2i] = []
 	var spans := {}
 	for i in todo:
-		_split(_all_rects[i], detail, new_rects)
+		_split(_all_rects[i], p_detail, new_rects)
 		if not _all_node.has(i):
 			spans[_all_rects[i].size.x] = true
 	# The rings that lose a member, baked as they will be once it is gone:
@@ -873,14 +873,14 @@ func _apply_refine() -> void:
 
 
 ## Four children, and only the ones that touch the detail split again.
-func _split(rect: Rect2i, detail: Rect2i, out: Array[Rect2i]) -> void:
+func _split(rect: Rect2i, p_detail: Rect2i, out: Array[Rect2i]) -> void:
 	@warning_ignore("integer_division")
 	var h := rect.size.x / 2
 	for dz in [0, h]:
 		for dx in [0, h]:
 			var child := Rect2i(rect.position + Vector2i(dx, dz), Vector2i(h, h))
-			if h > _split_to and child.intersects(detail):
-				_split(child, detail, out)
+			if h > _split_to and child.intersects(p_detail):
+				_split(child, p_detail, out)
 			else:
 				out.append(child)
 

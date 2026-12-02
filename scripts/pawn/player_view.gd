@@ -473,9 +473,9 @@ func _process(delta: float) -> void:
 func _camera(delta: float, wall_run: bool, sliding: bool) -> void:
 	var zoom := float(_feel()[1])
 	var base := PlayerView.hfov
-	var hfov := base + SPRINT_FOV * _sprint + (SLIDE_FOV if sliding else 0.0)
-	hfov = lerpf(hfov, base * zoom, _smooth(_ads))
-	_hfov = lerpf(_hfov, hfov, 1.0 - exp(-14.0 * delta))
+	var fov_h := base + SPRINT_FOV * _sprint + (SLIDE_FOV if sliding else 0.0)
+	fov_h = lerpf(fov_h, base * zoom, _smooth(_ads))
+	_hfov = lerpf(_hfov, fov_h, 1.0 - exp(-14.0 * delta))
 	var vp := camera.get_viewport().get_visible_rect().size
 	var aspect := vp.x / maxf(vp.y, 1.0)
 	camera.fov = rad_to_deg(2.0 * atan(tan(deg_to_rad(_hfov) * 0.5) / aspect))
@@ -938,6 +938,7 @@ func _carry_magazine(held: GunInstance, p: float, hand: Transform3D, g: Transfor
 					break
 		# False, not null, for none: a null meta is no meta, and this would look again
 		# every frame.
+		@warning_ignore("incompatible_ternary")
 		held.set_meta(&"view_mag", found if found != null else false)
 		if found != null:
 			held.set_meta(&"view_mag_rest", found.transform)

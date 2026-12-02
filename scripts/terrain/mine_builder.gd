@@ -536,10 +536,10 @@ func update_target() -> void:
 			return
 	# A tree nearer than the ground (Docs/Inventory.md 13): its trunk or its
 	# canopy, outlined; LMB fells it.
-	var tr: Dictionary = host.tree_ray(from, dir, REACH) if aim_trees else {}
-	if not tr.is_empty() and (target.is_empty() or float(tr.dist) < from.distance_to(target.position)):
-		target = {"tree": tr.cell, "position": tr.point}
-		var tbox: AABB = tr.box
+	var tree_hit: Dictionary = host.tree_ray(from, dir, REACH) if aim_trees else {}
+	if not tree_hit.is_empty() and (target.is_empty() or float(tree_hit.dist) < from.distance_to(target.position)):
+		target = {"tree": tree_hit.cell, "position": tree_hit.point}
+		var tbox: AABB = tree_hit.box
 		_outline.visible = true
 		_outline.global_transform = Transform3D(Basis.from_scale(tbox.size * 1.01),
 				host.to_global(tbox.position - tbox.size * 0.005))
@@ -1004,8 +1004,8 @@ func place_target() -> bool:
 			target = {}
 			return ok
 		if k == "scythe":
-			var c: Vector3i = target.get("cell", Vector3i.ZERO)
-			var n3: int = host.farming.area("scythe", c, c)
+			var scythe_c: Vector3i = target.get("cell", Vector3i.ZERO)
+			var n3: int = host.farming.area("scythe", scythe_c, scythe_c)
 			target = {}
 			return n3 > 0
 		if k == "fertiliser":
@@ -1039,15 +1039,15 @@ func place_target() -> bool:
 		# A creature on the face aimed at (Docs/MineCreatures.md 12).
 		if host.mobs == null or rmb_repeat:
 			return false
-		var c: Vector3i = (target.cell as Vector3i) + (target.normal as Vector3i)
+		var place_c: Vector3i = (target.cell as Vector3i) + (target.normal as Vector3i)
 		var stud := BrickWorld.get_stud_metres()
 		var plate := BrickWorld.get_plate_metres()
 		var made: bool = host.mobs.spawn_one(StringName(str(d.get("creature", ""))),
-				Vector3((c.x + 0.5) * stud, c.y * plate, (c.z + 0.5) * stud))
+				Vector3((place_c.x + 0.5) * stud, place_c.y * plate, (place_c.z + 0.5) * stud))
 		if made:
 			inv.consume_hand(1)
 			placed += 1
-			log_blocks.append("spawn %s %s" % [d.get("creature", ""), c])
+			log_blocks.append("spawn %s %s" % [d.get("creature", ""), place_c])
 		target = {}
 		return made
 	if k == "fence":

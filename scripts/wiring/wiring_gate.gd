@@ -373,9 +373,9 @@ func run(host: Node) -> void:
 	var seq := ""
 	for i in 40:
 		await w._frames(3)
-		var ch := "1" if wr.is_lit(slamp) else "0"
-		if seq.is_empty() or seq[seq.length() - 1] != ch:
-			seq += ch
+		var bit := "1" if wr.is_lit(slamp) else "0"
+		if seq.is_empty() or seq[seq.length() - 1] != bit:
+			seq += bit
 	check("the sequencer's lamp: lit, dark, lit, dark (%s)" % seq, seq.begins_with("01010") or seq.begins_with("1010"))
 
 	# --- stage 4: pistons (Docs/MineWiring.md 18), on a second flat patch

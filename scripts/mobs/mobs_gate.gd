@@ -94,6 +94,7 @@ func _arena() -> void:
 	var eye: Vector3 = w._eye()
 	# On the 6-stud lattice, so fence rings and plots line up (see _ring).
 	x0 = floori(eye.x / stud / 6.0) * 6 + 6
+	@warning_ignore("integer_division")
 	z0 = floori(eye.z / stud / 6.0) * 6 - SIZE / 2
 	var s0 := BrickTerrain.surface_plate(x0, z0)
 	top = floori(float(s0 + 1) / 3.0) * 3 - 1

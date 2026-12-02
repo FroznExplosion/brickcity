@@ -122,9 +122,9 @@ func refresh(p: Vector3, dt: float) -> void:
 	_mmi.visible = true
 	# From the middle cell, so the transforms are small numbers (a belt's are
 	# millions of metres out).
-	var mid := Vector3(c) * CELL
+	var mid_p := Vector3(c) * CELL
 	if not held:
-		_mmi.position = mid
+		_mmi.position = mid_p
 	for i in drawn:
 		var e: Array = list[i]
 		var p0: Vector3 = e[0]
@@ -132,7 +132,7 @@ func refresh(p: Vector3, dt: float) -> void:
 		var b := Basis.from_euler(Vector3(_rng.randf() * TAU, _rng.randf() * TAU, _rng.randf() * TAU))
 		var s := float(e[1])
 		b = b.scaled(Vector3(s * _rng.randf_range(0.8, 1.3), s * _rng.randf_range(0.6, 1.0), s * _rng.randf_range(0.8, 1.4)))
-		mm.set_instance_transform(i, Transform3D(b, p0 - mid))
+		mm.set_instance_transform(i, Transform3D(b, p0 - mid_p))
 		mm.set_instance_color(i, colour.lightened(_rng.randf_range(-0.12, 0.12)))
 
 

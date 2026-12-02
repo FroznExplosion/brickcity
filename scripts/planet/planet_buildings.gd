@@ -182,7 +182,6 @@ func add_town(dir: Vector3, rows: int, spacing: float, rng: RandomNumberGenerato
 	var up := dir.normalized()
 	var e1 := up.cross(Vector3.FORWARD if absf(up.z) < 0.9 else Vector3.RIGHT).normalized()
 	var e2 := up.cross(e1)
-	var stud := BrickWorld.get_stud_metres()
 	var before := sites.size()
 	for i in rows:
 		for j in rows:
@@ -481,8 +480,8 @@ func far_tier() -> void:
 		var dist := eye.distance_to(pg * top)
 		var size := maxf(BEACON_PX * dist / px_per_rad, 1.5) * seen
 		# Only past the near tier, and only from the air or over the horizon line.
-		var show := dist > NEAR_M and dist < horizon + sqrt(s.top_alt * (2.0 * r + s.top_alt)) + CREST_MARGIN
-		bmm.set_instance_transform(k, Transform3D(Basis.from_scale(Vector3.ONE * (size if show else 0.0)), top))
+		var vis := dist > NEAR_M and dist < horizon + sqrt(s.top_alt * (2.0 * r + s.top_alt)) + CREST_MARGIN
+		bmm.set_instance_transform(k, Transform3D(Basis.from_scale(Vector3.ONE * (size if vis else 0.0)), top))
 
 
 func _make_near(s: Site) -> void:
@@ -684,6 +683,7 @@ func _furnish(c: int, fx: int, fz: int, courses: int, stair: Fixture) -> PackedI
 	var keep: Array = []
 	if stair != null:
 		keep = TowerRecipe.snap_keepouts([stair.footprint()], fx, fz)
+	@warning_ignore("integer_division")
 	var lane := Rect2i(fx / 2 - TowerRecipe.DOOR_WIDE / 2 - 1, 0, TowerRecipe.DOOR_WIDE + 2, DOOR_LANE)
 	var out := PackedInt32Array()
 	var i := 0
@@ -711,6 +711,7 @@ func furniture_of(i: int) -> PackedInt32Array:
 
 
 func _cut_door(chunk: int, fx: int) -> void:
+	@warning_ignore("integer_division")
 	var x0 := fx / 2 - TowerRecipe.DOOR_WIDE / 2
 	var y0 := TowerRecipe.SLAB_PLATES
 	var y1 := y0 + 5 * TowerRecipe.PLATES_PER_COURSE

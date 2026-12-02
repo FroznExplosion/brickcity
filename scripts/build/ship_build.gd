@@ -52,36 +52,36 @@ const BRIDGES := [Vector2i(10, 8), Vector2i(6, 6)]
 ## a `start`, `take` gives {} and the caller grows it itself.
 static var _ahead := {}   # seed -> [task id, [result]]
 
-static func start(seed: int) -> void:
-	if _ahead.has(seed):
+static func start(sd: int) -> void:
+	if _ahead.has(sd):
 		return
 	var holder := [null]
 	var task := WorkerThreadPool.add_task(func() -> void:
-			holder[0] = make(seed), false, "ship grown ahead")
-	_ahead[seed] = [task, holder]
+			holder[0] = make(sd), false, "ship grown ahead")
+	_ahead[sd] = [task, holder]
 
 
 ## Waited for (at load): its result kept for `take`.
-static func finish(seed: int) -> void:
-	var e: Array = _ahead.get(seed, [])
+static func finish(sd: int) -> void:
+	var e: Array = _ahead.get(sd, [])
 	if e.is_empty() or int(e[0]) < 0:
 		return
 	WorkerThreadPool.wait_for_task_completion(int(e[0]))
 	e[0] = -1
 
 
-static func take(seed: int) -> Dictionary:
-	if not _ahead.has(seed):
+static func take(sd: int) -> Dictionary:
+	if not _ahead.has(sd):
 		return {}
-	finish(seed)
-	var got: Variant = (_ahead[seed][1] as Array)[0]
-	_ahead.erase(seed)
+	finish(sd)
+	var got: Variant = (_ahead[sd][1] as Array)[0]
+	_ahead.erase(sd)
 	return got if got is Dictionary else {}
 
 
-static func make(seed: int, passes := 1) -> Dictionary:
+static func make(sd: int, passes := 1) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash("ship %d" % seed)
+	rng.seed = hash("ship %d" % sd)
 	var length := 56 + 8 * rng.randi_range(0, 5)
 	var beam := 26 + 2 * rng.randi_range(0, 2)
 	var decks := rng.randi_range(1, 3)
@@ -91,7 +91,7 @@ static func make(seed: int, passes := 1) -> Dictionary:
 	var lib0 := []
 	for b: Vector2i in BRIDGES:
 		lib0 = library(b)
-		made = RoomPack.generate(lib0, {"seed": seed, "hull": h, "passes": passes, "fore": "+x",
+		made = RoomPack.generate(lib0, {"seed": sd, "hull": h, "passes": passes, "fore": "+x",
 				"section_studs": section, "pitch": PITCH, "airlock": true, "doorway": DOOR.y})
 		if not bool(made.ok) or (made.plan.placed as Array).any(func(pl) -> bool:
 				return String(lib0[pl.m].name) == "bridge"):
@@ -127,7 +127,7 @@ static func make(seed: int, passes := 1) -> Dictionary:
 	made.stats["consoles"] = _consoles(made.recipe, bridge, bridge_floor, made.seat)
 	# Its gravity generator aft, in the engine room (Docs/RoomModules.md 7.12).
 	made.stats["generator"] = GravityGenerator.lay(made.recipe, ["engine room", "reactor"])
-	made.stats["furniture"] = KitFurnish.furnish(made.recipe, seed)
+	made.stats["furniture"] = KitFurnish.furnish(made.recipe, sd)
 	return made
 
 
@@ -138,14 +138,14 @@ static func make(seed: int, passes := 1) -> Dictionary:
 ## of the brick it was cut from. How many it made.
 static func _windows(r: BuildRecipe, h: BuildRecipe) -> int:
 	var glass := RoomGrow._glass()
-	var hull := {}
+	var hull_d := {}
 	for i in h.size():
 		var c := h.cell_of(i)
 		var s := BuildRecipe.part_size(h.part_of(i))
 		for y in s.y:
 			for z in s.z:
 				for x in s.x:
-					hull[c + Vector3i(x, y, z)] = true
+					hull_d[c + Vector3i(x, y, z)] = true
 	var cells := {}
 	for i in r.size():
 		var c := r.cell_of(i)
@@ -179,7 +179,7 @@ static func _windows(r: BuildRecipe, h: BuildRecipe) -> int:
 					continue
 				for k in range(1, WINDOW_REACH + 1):
 					var w := Vector3i(v.x, y0, v.y + dz * k)
-					if hull.has(w):
+					if hull_d.has(w):
 						if not cells.has(w + Vector3i(0, 0, dz)):
 							reach[v.x] = [k, v.y]
 						break
@@ -198,6 +198,7 @@ static func _windows(r: BuildRecipe, h: BuildRecipe) -> int:
 				@warning_ignore("integer_division")
 				var n := run / WINDOW_EVERY if run >= WINDOW_EVERY else (1 if run >= WINDOW.x + 2 else 0)
 				for wi in n:
+					@warning_ignore("integer_division")
 					var x0 := int(xs[k0]) + int(float(run) * (wi + 0.5) / n) - WINDOW.x / 2
 					for x in range(x0, x0 + WINDOW.x):
 						for y in range(y0, y0 + WINDOW.y):
@@ -395,6 +396,7 @@ static func hull(length: int, beam: int, decks: int) -> BuildRecipe:
 	var inside := {}
 	for x in length:
 		var hw := half
+		@warning_ignore("integer_division")
 		var fore := length * 3 / 4
 		if x > fore:
 			hw = half - int(round((half - half / 3.0) * float(x - fore) / float(length - fore)))
@@ -435,6 +437,7 @@ static func _wings(r: BuildRecipe, length: int, half: int, y0: int) -> void:
 	for x in range(x0, x1):
 		var xp := x - (x - x0) % 2
 		var out := span - int(round((span - span / 3.0) * float(xp - x0) / float(maxi(x1 - x0 - 2, 1))))
+		@warning_ignore("integer_division")
 		out = maxi(out / 2 * 2, 2)
 		for z in range(-out, WING_ROOT):
 			cells[Vector2i(x, z)] = true
@@ -457,6 +460,7 @@ static func _engines(r: BuildRecipe, length: int, half: int, y0: int) -> void:
 	var off := maxi(4, half / 2) / 2 * 2
 	var engines := []
 	for side in [-1, 1]:
+		@warning_ignore("integer_division")
 		var z0: int = half + side * off - NACELLE.x / 2
 		for course in NACELLE.y:
 			var y := y0 + course * 3
@@ -477,6 +481,7 @@ static func _engines(r: BuildRecipe, length: int, half: int, y0: int) -> void:
 	@warning_ignore("integer_division")
 	var fin := maxi(length / 5, 6)
 	for x in fin:
+		@warning_ignore("integer_division")
 		var h := 1 + (NACELLE.y + 1) * (fin - x) / fin
 		for course in h:
 			r.add("brick_1x1", Vector3i(x, y0 + course * 3, half), colour)

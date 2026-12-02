@@ -60,9 +60,9 @@ static var _live: CloudLayer
 
 ## A planet's clouds by its seed: {radius (the layer's, m), cover, drift}.
 ## The shell and the far look (PlanetBody) both read them.
-static func params(planet_radius: float, peak: float, seed: int) -> Dictionary:
+static func params(planet_radius: float, peak: float, sd: int) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = seed * 7919 + 17
+	rng.seed = sd * 7919 + 17
 	var cv := rng.randf_range(0.3, 0.62)
 	return {"radius": planet_radius + peak + HEIGHT * 0.75, "cover": cv,
 			"drift": Vector3(rng.randf(), rng.randf(), rng.randf()) * 10000.0}
@@ -70,12 +70,12 @@ static func params(planet_radius: float, peak: float, seed: int) -> Dictionary:
 
 ## A planet's clouds: a shell `height` metres over its peaks, under `body`.
 static func for_planet(p_rig: LightRig, p_body: Node3D, planet_radius: float, peak: float,
-		seed: int) -> CloudLayer:
+		sd: int) -> CloudLayer:
 	var c := CloudLayer.new()
 	c.name = "Clouds"
 	c.rig = p_rig
 	c.body = p_body
-	var p := params(planet_radius, peak, seed)
+	var p := params(planet_radius, peak, sd)
 	c.radius = p.radius
 	c.cover = p.cover
 	c._drift = p.drift

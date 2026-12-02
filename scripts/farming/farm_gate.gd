@@ -171,9 +171,9 @@ func run(host: Node) -> void:
 	await w._frames(5)
 	var wet_ok := true
 	for b in field:
-		var near := b.x * 2 - (tx + 1) <= MineFarming.WET_STUDS
-		wet_ok = wet_ok and bool(f.store.get_plot(b).wet) == near \
-				and (BrickTerrain.solid_at(b.x * 2, top, b.z * 2) == BrickTerrain.MAT_WET_FARMLAND) == near
+		var is_near := b.x * 2 - (tx + 1) <= MineFarming.WET_STUDS
+		wet_ok = wet_ok and bool(f.store.get_plot(b).wet) == is_near \
+				and (BrickTerrain.solid_at(b.x * 2, top, b.z * 2) == BrickTerrain.MAT_WET_FARMLAND) == is_near
 	check("plots within 4 studs of the water are wet (dark), the far row dry", wet_ok)
 
 	# --- grow: two days on
@@ -437,7 +437,6 @@ func run(host: Node) -> void:
 			wf is Dictionary and wf.get("farm_trouble", true) == false)
 
 	# --- stage 6: traits, companions, crossing, biome crops, giants
-	var t6: float = w.world_time
 	var clear := func(b: Vector3i) -> Dictionary:
 		var q := f.store.get_plot(b)
 		if q.is_empty():
@@ -582,7 +581,6 @@ func run(host: Node) -> void:
 	for sl in cslots:
 		if sl is ItemStack:
 			ckinds[(sl as ItemStack).id] = int(ckinds.get((sl as ItemStack).id, 0)) + (sl as ItemStack).count
-	var cseeds_left := int(ckinds.get(&"wheat_seeds", 0)) + int(ckinds.get(&"corn", 0)) + int(ckinds.get(&"beans", 0))
 	check("a collector harvests ripe crops in reach into its slots (%d plots: %s)" % [f.collected - col0, str(ckinds)],
 			f.collected - col0 > 0 and ckinds.size() > 3)
 	var creplanted := 0

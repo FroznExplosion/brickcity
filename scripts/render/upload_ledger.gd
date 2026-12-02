@@ -43,5 +43,6 @@ static func line(rows: Dictionary) -> String:
 	var parts: Array[String] = []
 	for k in rows:
 		var r: Array = rows[k]
+		@warning_ignore("integer_division")
 		parts.append("%s %d (%dk)" % [k, r[0], int(r[1]) / 1000])
 	return ", ".join(parts) if not parts.is_empty() else "nothing"

@@ -2470,6 +2470,7 @@ func _standin(bricks: Array) -> Node3D:
 				mm.set_instance_custom_data(k, light)
 		var mi := MultiMeshInstance3D.new()
 		mi.multimesh = mm
+		@warning_ignore("incompatible_ternary")
 		mi.material_override = MineSkyLit.sand_material() if sky != null else mat
 		root.add_child(mi)
 	return root

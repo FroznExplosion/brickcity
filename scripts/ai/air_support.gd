@@ -24,6 +24,7 @@ var payer: Commander
 var current: AirStrike
 var runs := 0
 ## Every run launched, for logs and gates: [kind, at, called by].
+@warning_ignore("shadowed_global_identifier")
 var log: Array = []
 
 

@@ -77,6 +77,7 @@ static func screen_point(so: Soldier, at: Vector3, threat: Vector3, flank: bool)
 	var mine := 1.0 if side.dot(so.pawn.feet() - at) >= 0.0 else -1.0
 	if slot % 2 == 1:
 		mine = -mine
+	@warning_ignore("integer_division")
 	var step := SCREEN_STEP * float(slot / 2)
 	for k in [mine, -mine]:
 		# In the lee, a further pair stands further back, not further out: out

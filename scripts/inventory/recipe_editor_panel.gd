@@ -284,6 +284,7 @@ func current() -> Dictionary:
 	for y in n:
 		for x in n:
 			var c = cells[y * RecipeBook.MAX_GRID + x]
+			@warning_ignore("incompatible_ternary")
 			flat.append(null if c == null else {"id": c.id, "tag": c.tag, "count": int(c.count)})
 	var sh := RecipeBook.trim_shape(n, n, flat)
 	if sh.is_empty():
