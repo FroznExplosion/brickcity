@@ -1535,3 +1535,22 @@ blasts); some need collision -- a 1x1 slope will not be missed.
   then reaches the ground; the save writes the list).
 - **Open**: the broken piece drops nothing yet (no debris or item); a
   piece can't be placed back by the player.
+
+### 14.5 Streaming before memory (2026-12-02)
+
+`MultiMeshCopies.drop` on a tile's first fill (TerrainTile._add_instances)
+let the engine's three CPU copies of each instance buffer go by turning the
+MultiMesh's interpolation on and off -- which stalls the renderer. Quiet
+A/B, the mine `--gate` (no other Godot, 55-59 C starts):
+
+| first fill | instance step, worst a tile | static memory |
+|---|---|---|
+| drop (was) | 23.9 ms | 628 MB |
+| no drop (now) | 0.7 ms | 699 MB |
+| interpolation on before the fill, off after | 23.0 ms | 611 MB |
+| drop for all but the detail layers | 22.8 ms | 635 MB |
+
+The user: a steady frame rate and smooth streaming matter more than memory,
+as long as the game's memory stays like Minecraft's (Java 2-4 GB at its
+defaults). So the copies are kept (~70 MB). The refill's drop was taken out
+before (edit-cells, aecbb78b).
