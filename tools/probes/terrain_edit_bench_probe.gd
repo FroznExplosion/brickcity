@@ -83,6 +83,10 @@ var sec_region := 0
 var sec_checks := 0
 var sec_differ := 0
 var sec_examples: Array[String] = []
+var sec_relit := 0
+var sec_relit_differ := 0
+var sec_relit_falls := {}
+var sec_relit_examples: Array[String] = []
 var region_checks := 0
 var region_differ := 0
 var region_examples: Array[String] = []
@@ -1088,6 +1092,11 @@ func _deep_run(centre: Vector2i, args: PackedStringArray) -> void:
 			_expect(sec_checks > 0 and sec_differ == 0,
 					"every section bake from kept regions equals build_section_uncached, every key (%d of %d differ)"
 					% [sec_differ, sec_checks])
+			print("[bench] section light-only == fresh: %d relit, %d differ %s; not relit %s" % [sec_relit, sec_relit_differ,
+					sec_relit_examples, sec_relit_falls])
+			_expect(sec_relit > 0 and sec_relit_differ == 0,
+					"every section light-only rewrite equals build_section_uncached's light (%d of %d differ)"
+					% [sec_relit_differ, sec_relit])
 	BrickTerrain.set_section_region(0)
 	for k in deep_secs:
 		(deep_secs[k] as TerrainTile).free()
@@ -1322,6 +1331,11 @@ func _deep_single(ct: Vector2i, cy: int) -> void:
 				kept[c] = _bytes(d)
 		var secs := _edit_sections(res)
 		secs_named += secs.size()
+		if check and sec_region > 0:
+			var cell_secs := _box_sections(res.box_lo, res.box_hi)
+			for k in secs:
+				if not cell_secs.has(k):
+					_sec_relight_check(k)
 		var ws := 0.0
 		for k in secs:
 			var t0 := Time.get_ticks_usec()
@@ -1450,6 +1464,46 @@ func _deep_sustained(ct: Vector2i, cy: int) -> void:
 	print("  WORKER a frame (find + tiles + sections): mean %.2f ms, worst %.2f ms = %.2f cores"
 			% [_mean(work_ms), _worst(work_ms), _mean(work_ms) / (1000.0 / 60.0)])
 	_print(sums)
+
+
+## LIGHT-ONLY == FRESH for a section (step 7, the tiles' 5c): a section the
+## edit named for its light alone relit (relight_section) before anything
+## bakes it, its attribute streams, studs, overlay bricks and light keys
+## against build_section_uncached's.
+func _sec_relight_check(k: Vector3i) -> void:
+	var f: Dictionary = BrickTerrain.build_section_uncached(k.x, k.y, k.z)
+	var arrays: Array = f.get("mesh", [])
+	if arrays.is_empty():
+		return
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, TerrainTile.CUSTOM0_FLAGS)
+	var layout := TerrainTile.layout_of(am.surface_get_format(0), am.surface_get_array_len(0))
+	var r: Dictionary = BrickTerrain.relight_section(k.x, k.y, k.z, layout)
+	if r.has("fallback_why"):
+		sec_relit_falls[r.fallback_why] = int(sec_relit_falls.get(r.fallback_why, 0)) + 1
+		return
+	if not r.has("attr_mesh"):
+		sec_relit_falls["geometry changed"] = int(sec_relit_falls.get("geometry changed", 0)) + 1
+		return
+	sec_relit += 1
+	var bad: Array[String] = []
+	for pair in [["mesh", "mesh"], ["glass_mesh", "glass"], ["behind_mesh", "behind"]]:
+		var fa: Array = f.get(pair[0], [])
+		var want := PackedByteArray()
+		if not fa.is_empty():
+			want = (BrickTerrain.attribute_stream(fa, layout) as Dictionary).get("bytes", PackedByteArray())
+		if r.get("attr_" + pair[1], PackedByteArray()) != want:
+			bad.append(pair[1])
+	for q in ["studs", "overlay_bricks", "sky_dark", "light_lo", "light_hi", "stud_stride", "slopes", "slopes_long",
+			"slopes_curved", "slope_corners_in", "slope_corners_out", "detail_tiles", "spikes"]:
+		if var_to_bytes(r.get(q)) != var_to_bytes(f.get(q)):
+			bad.append(q)
+	if int(r.get("geo_hash", 0)) != int(f.get("geo_hash", 0)):
+		bad.append("geo_hash")
+	if not bad.is_empty():
+		sec_relit_differ += 1
+		if sec_relit_examples.size() < 6:
+			sec_relit_examples.append("%s %s" % [k, bad])
 
 
 ## KEPT == FRESH for the sections' colliders: every held section's region

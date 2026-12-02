@@ -79,6 +79,20 @@ const BATCH_WAIT_MS := 300
 var in_place := false
 ## An edit's section bakes started at the edit, not at the next follow().
 var start_at_edit := true
+## LIGHT-ONLY REWRITES (Docs/HandoffEditCells.md 7, the tiles' 5c): a drawn
+## section an edit named for its light alone (refresh_light_box, not
+## refresh_box) is relit (BrickTerrain.relight_section: a bake from its kept
+## regions) and, when only its light changed, written over in place at the
+## swap (TerrainTile.apply_light: attribute streams, studs, overlay) -- no
+## mesh made, no collider. Its geometry changed after all: drawn as an
+## edit's refresh. Needs in_place. Off (`-- --deep-no-light-only`): baked
+## and refreshed whole.
+var light_only := false
+## Keys whose waiting swap is a light rewrite: the relight's result.
+var _light_swap := {}
+var light_rewrites := 0
+var light_rebaked := 0
+var light_fell := {}
 var _start_queued := false
 ## Keys whose waiting swap is in place (_swaps[k] is the drawn section).
 var _inplace := {}
@@ -215,10 +229,21 @@ const EDIT_SLOTS := 4
 
 func _start_one(k: Vector3i) -> void:
 	var holder := [{}]
-	var task := WorkerThreadPool.add_task(
-		func() -> void: holder[0] = BrickTerrain.build_section(k.x, k.y, k.z),
-		true, "deep section")
-	_tasks[k] = [task, holder, int(_gen.get(k, 0))]
+	var task := -1
+	var light := false
+	if light_only and in_place and not _cells_dirty.has(k) and _secs.get(k) != null:
+		# Named for its light alone: relit, its geometry kept.
+		var layout: PackedInt32Array = (_secs[k] as TerrainTile).light_layout()
+		if not layout.is_empty():
+			light = true
+			task = WorkerThreadPool.add_task(
+				func() -> void: holder[0] = BrickTerrain.relight_section(k.x, k.y, k.z, layout),
+				true, "deep section light")
+	if not light:
+		task = WorkerThreadPool.add_task(
+			func() -> void: holder[0] = BrickTerrain.build_section(k.x, k.y, k.z),
+			true, "deep section")
+	_tasks[k] = [task, holder, int(_gen.get(k, 0)), light]
 	_dirty.erase(k)
 	_cells_dirty.erase(k)
 	trace[k] = [Engine.get_process_frames(), -1, -1]
@@ -244,6 +269,36 @@ func _land(t0: int) -> void:
 				continue
 		var data: Dictionary = job[1][0]
 		var gen := int(job[2]) if job.size() > 2 else 0
+		if job.size() > 3 and bool(job[3]):
+			# A relight (light_only): its light-only result waits for the
+			# swap; its bake (geometry changed) goes on as a refresh; a
+			# fallback is baked whole.
+			# (A refresh already prepared there carries older light: the
+			# relight's own bake replaces it instead.)
+			var prepared := _inplace.has(k) and not _light_swap.has(k)
+			if data.has("attr_mesh") and _secs.get(k) != null and not prepared:
+				if _swaps.has(k) and not _inplace.has(k) and _swaps[k] != null:
+					(_swaps[k] as TerrainTile).recycle()
+					(_swaps[k] as TerrainTile).queue_free()
+				_swaps[k] = _secs[k]
+				_inplace[k] = true
+				_light_swap[k] = data
+				_swap_gen[k] = gen
+				_swap_batch(k)
+				continue
+			if data.has("full"):
+				if data.has("fallback_why"):
+					var fw := String(data.fallback_why)
+					light_fell[fw] = int(light_fell.get(fw, 0)) + 1
+				else:
+					light_rebaked += 1
+				data = data.full
+			else:
+				var why := String(data.get("fallback", "?"))
+				light_fell[why] = int(light_fell.get(why, 0)) + 1
+				_dirty[k] = true
+				_cells_dirty[k] = true
+				continue
 		bakes_landed += 1
 		if trace.has(k):
 			trace[k][1] = Engine.get_process_frames()
@@ -274,6 +329,7 @@ func _land(t0: int) -> void:
 				# and the swap never leaves the section without one.
 				drawn.add_collision()
 				_collide_pending.erase(k)
+			_light_swap.erase(k)
 			drawn.prepare(data)
 			if _near(k):
 				drawn.prepare_collision()
@@ -299,6 +355,7 @@ func _land(t0: int) -> void:
 			# its batch.
 			if _inplace.has(k):
 				_inplace.erase(k)
+				_light_swap.erase(k)
 				if drawn != null:
 					drawn.discard_prepared()
 			elif _swaps.has(k) and _swaps[k] != null:
@@ -556,6 +613,25 @@ func _swap_batch(k: Vector3i, force := false) -> void:
 
 func _swap_now(k: Vector3i) -> void:
 	var tile = _swaps[k]
+	if _light_swap.has(k):
+		# Its light only (light_only): the geometry drawn is the same.
+		var d: Dictionary = _light_swap[k]
+		_light_swap.erase(k)
+		_inplace.erase(k)
+		_swaps.erase(k)
+		var why := (tile as TerrainTile).apply_light(d) if tile != null and is_instance_valid(tile) else "gone"
+		if why.is_empty():
+			light_rewrites += 1
+			drawn_gen[k] = int(_swap_gen.get(k, 0))
+			_swap_gen.erase(k)
+		else:
+			# Not the geometry drawn: baked whole and drawn as a refresh.
+			light_fell[why] = int(light_fell.get(why, 0)) + 1
+			_swap_gen.erase(k)
+			if not _tasks.has(k):
+				_dirty[k] = true
+				_cells_dirty[k] = true
+		return
 	_swaps.erase(k)
 	drawn_gen[k] = int(_swap_gen.get(k, 0))
 	_swap_gen.erase(k)
@@ -595,6 +671,7 @@ func _drop_swap(k: Vector3i) -> void:
 				(t as TerrainTile).queue_free()
 		_swaps.erase(k)
 	_inplace.erase(k)
+	_light_swap.erase(k)
 	_swap_gen.erase(k)
 
 
@@ -631,6 +708,6 @@ func section_count() -> int:
 
 
 func report() -> String:
-	return "%s, %d sections drawn (%d known), %d baking, %d built, %d refreshed in place, %d dropped, worst %.1f ms" % [
+	return "%s, %d sections drawn (%d known), %d baking, %d built, %d refreshed in place, %d light rewrites (%d baked, fell back %s), %d dropped, worst %.1f ms" % [
 			"underground" if active else "off (on the surface)", section_count(), _secs.size(),
-			_tasks.size(), built, refreshed_in_place, dropped, worst_ms]
+			_tasks.size(), built, refreshed_in_place, light_rewrites, light_rebaked, light_fell, dropped, worst_ms]

@@ -13553,6 +13553,93 @@ static Dictionary relight_rebake(int tx, int tz, const std::vector<std::shared_p
     return out;
 }
 
+/// A LIGHT-ONLY REWRITE OF A DEEP SECTION (Docs/HandoffEditCells.md 7, the
+/// tiles' 5c by its third path): the section baked from its kept regions --
+/// only those whose reads changed baked again, those the light's log names
+/// relit -- and, when every region came out the kept one but for its light,
+/// handed back as the joined surfaces' attribute streams (`layout`), studs,
+/// detail pieces, overlay bricks and light keys: what TerrainTile.apply_light
+/// writes over the section drawn (no mesh made, no collider). Else "full":
+/// the bake, for terrain_deep to draw as an edit's refresh ("fallback_why"
+/// too when nothing was kept to relight from: regions or kept light off, the
+/// section not kept).
+Dictionary BrickTerrain::relight_section(int tx, int sy, int tz, const PackedInt32Array &layout) {
+    const uint64_t t0 = Time::get_singleton()->get_ticks_usec();
+    Dictionary out;
+    // Nothing kept to relight from: the bake itself, as "full" (terrain_deep
+    // draws it as a refresh -- no second round trip for the bake).
+    auto fall = [&](const char *why) -> Dictionary {
+        Dictionary f;
+        f["full"] = BrickTerrain::build_section(tx, sy, tz);
+        f["fallback_why"] = String(why);
+        return f;
+    };
+    if (!g_sky_light.load(std::memory_order_relaxed)) {
+        return fall("sky light off");
+    }
+    if (g_sec_region.load(std::memory_order_relaxed) != 16) {
+        return fall("regions off");
+    }
+    if (!g_kept_light.load(std::memory_order_relaxed) || !light_kept_for(tx, tz)) {
+        return fall("light not kept");
+    }
+    if (!sec_keep(tx, sy, tz)) {
+        return fall("section not kept");
+    }
+    const uint64_t skey = sec_key(tx, sy, tz);
+    std::vector<std::shared_ptr<const RegionOut>> was;
+    sec_cache_get(skey, was);
+    if (was.empty()) {
+        return fall("section not kept");
+    }
+    for (const auto &r : was) {
+        if (!r || !r->geo_ok) {
+            return fall("region not kept");
+        }
+    }
+    Dictionary full = build_section_impl(tx, sy, tz, true);
+    std::vector<std::shared_ptr<const RegionOut>> after;
+    sec_cache_get(skey, after);
+    out["full"] = full;
+    bool same = after.size() == was.size() && (int64_t)full.get("geo_hash", (int64_t)0) == (int64_t)tile_geo_hash(after);
+    for (size_t i = 0; same && i < after.size(); ++i) {
+        same = after[i] && was[i] && same_but_light(*was[i], *after[i]);
+    }
+    if (same) {
+        MeshBuf jm, jg, jb;
+        meshbuf_of(full.get("mesh", Array()), jm);
+        meshbuf_of(full.get("glass_mesh", Array()), jg);
+        meshbuf_of(full.get("behind_mesh", Array()), jb);
+        PackedByteArray am, ag, ab;
+        if ((jm.verts.size() > 0 && !attribute_bytes(jm, layout, am))
+                || (jg.verts.size() > 0 && !attribute_bytes(jg, layout, ag))
+                || (jb.verts.size() > 0 && !attribute_bytes(jb, layout, ab))) {
+            same = false;
+        } else {
+            for (const char *k : { "sky_dark", "sky_kept", "light_lo", "light_hi", "studs", "stud_stride", "overlay_bricks" }) {
+                if (full.has(k)) {
+                    out[k] = full[k];
+                }
+            }
+            for (int k = 0; k < DK_COUNT; ++k) {
+                out[DETAIL_KEYS[k]] = full.get(DETAIL_KEYS[k], PackedFloat32Array());
+            }
+            out["attr_mesh"] = am;
+            out["attr_glass"] = ag;
+            out["attr_behind"] = ab;
+            out["verts_mesh"] = jm.verts.size();
+            out["verts_glass"] = jg.verts.size();
+            out["verts_behind"] = jb.verts.size();
+            out["geo_hash"] = full.get("geo_hash", (int64_t)0);
+            // The section drawn has the kept regions' number from before.
+            out["geo_hash_was"] = (int64_t)tile_geo_hash(was);
+            out["regions_relit"] = full.get("regions_relit", 0);
+        }
+    }
+    out["relight_ms"] = (double)(Time::get_singleton()->get_ticks_usec() - t0) / 1000.0;
+    return out;
+}
+
 Dictionary BrickTerrain::relight_tile(int tx, int tz, const PackedInt32Array &layout) {
     const uint64_t t0 = Time::get_singleton()->get_ticks_usec();
     Dictionary out;
@@ -14600,6 +14687,8 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_section_region", "studs"),
         &BrickTerrain::set_section_region);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_section_region"), &BrickTerrain::get_section_region);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("relight_section", "tx", "sy", "tz", "layout"),
+        &BrickTerrain::relight_section);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("light_audit"), &BrickTerrain::light_audit);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("find_brick_cell", "cell"), &BrickTerrain::find_brick_cell);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_behind_centre", "tile_plate"), &BrickTerrain::set_behind_centre);
