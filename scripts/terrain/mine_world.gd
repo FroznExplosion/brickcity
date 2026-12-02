@@ -9797,8 +9797,20 @@ func _run_bricks_gate() -> void:
 	await _frames(10)
 	await get_tree().process_frame
 	gens0 = _streamer._gen.duplicate()
+	_streamer.log_latency = true
+	_streamer.latency_log.clear()
+	_streamer.gen_log.clear()
+	BrickTerrain.get_tile_pack_stats(true)
 	_mine(to_global(Vector3((fc.x + 2.5) * stud, _ground_m(fc.x + 2, fc.y) - 0.02, (fc.y + 0.5) * stud)), Vector3.DOWN, null)
 	late = await _edit_drawn_after(gens0)
+	await _frames(2)
+	# The steady case's own split: which stage keeps it past one frame.
+	_print_bake_split("far shot, next")
+	var nst: Dictionary = BrickTerrain.get_tile_pack_stats(false)
+	print("[mine-bricks] far shot, next: rebaked for global %d, cells %d, behind %d, pieces %d, edges %d" % [
+			int(nst.get("region_why_global", 0)), int(nst.get("region_why_cells", 0)),
+			int(nst.get("region_why_behind", 0)), int(nst.get("region_why_pieces", 0)), int(nst.get("region_why_edges", 0))])
+	_streamer.log_latency = false
 	ok = late >= 0 and late <= 1
 	if instant_holes:
 		# Hidden at once by the overlay's instant hole meanwhile: the far bake

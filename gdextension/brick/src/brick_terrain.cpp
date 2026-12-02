@@ -5322,28 +5322,16 @@ static thread_local const std::vector<int16_t> *t_bcol_lo = nullptr, *t_bcol_hi 
 /// overlay's bricks), in the sample's vox layout. A brick is its bond
 /// rectangle (the `tops` view, as the main pass draws it) and the solid
 /// plates of its course.
-static void exposed_brick_cells(const TileSample &s, bool tops, std::vector<uint8_t> &out,
-        int &ylo_out, int &yhi_out) {
-    out.assign(s.vox.size(), 0);
-    ylo_out = INT_MAX;
-    yhi_out = INT_MIN;
-    std::unique_ptr<BondView> own_view;
-    if (t_view == nullptr || t_view->tops != tops || &t_view->s != &s) {
-        own_view = std::make_unique<BondView>(s, tops);
-    }
-    BondView &view = own_view ? *own_view : *t_view;
+/// exposed_brick_cells for sample rows lz0..lz1-1 (the cells they mark may lie
+/// in other rows: a brick's rect), into `out` (sized and cleared by the
+/// caller), widening ylo_out / yhi_out. The cells marked are the union of
+/// every exposed cell's brick, whatever the order: rows split over threads
+/// and ORed give the same cells (Docs/HandoffEditCells.md 5d).
+static void exposed_brick_rows(const TileSample &s, BondView &view, const ColBands *cols,
+        int scan_lo, int scan_hi, std::vector<uint8_t> &out, int lz0, int lz1, int &ylo_out, int &yhi_out) {
     const int gx0 = s.tx * TILE, gz0 = s.tz * TILE;
     const int ylo = s.y0, yhi = s.y0 + s.ysize;
-    int band_lo = 0, band_hi = 0;
-    face_band(s, band_lo, band_hi);
-    const int scan_lo = std::max(ylo, band_lo), scan_hi = std::min(yhi, band_hi);
-    ColBands own_cols;
-    const ColBands *cols = t_cols;
-    if (cols == nullptr) {
-        own_cols.make(s);
-        cols = &own_cols;
-    }
-    for (int lz = -MARGIN; lz < TILE + MARGIN; ++lz) {
+    for (int lz = lz0; lz < lz1; ++lz) {
         for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
             // This column's cells beside open air (the sample's edge columns
             // read the band past them as the sky, as open_air does).
@@ -5394,6 +5382,33 @@ static void exposed_brick_cells(const TileSample &s, bool tops, std::vector<uint
             }
         }
     }
+}
+/// The plates exposed_brick_rows scans (the band where solid meets open air).
+static void exposed_scan_band(const TileSample &s, int &scan_lo, int &scan_hi) {
+    int band_lo = 0, band_hi = 0;
+    face_band(s, band_lo, band_hi);
+    scan_lo = std::max(s.y0, band_lo);
+    scan_hi = std::min(s.y0 + s.ysize, band_hi);
+}
+static void exposed_brick_cells(const TileSample &s, bool tops, std::vector<uint8_t> &out,
+        int &ylo_out, int &yhi_out) {
+    out.assign(s.vox.size(), 0);
+    ylo_out = INT_MAX;
+    yhi_out = INT_MIN;
+    std::unique_ptr<BondView> own_view;
+    if (t_view == nullptr || t_view->tops != tops || &t_view->s != &s) {
+        own_view = std::make_unique<BondView>(s, tops);
+    }
+    BondView &view = own_view ? *own_view : *t_view;
+    int scan_lo = 0, scan_hi = 0;
+    exposed_scan_band(s, scan_lo, scan_hi);
+    ColBands own_cols;
+    const ColBands *cols = t_cols;
+    if (cols == nullptr) {
+        own_cols.make(s);
+        cols = &own_cols;
+    }
+    exposed_brick_rows(s, view, cols, scan_lo, scan_hi, out, -MARGIN, TILE + MARGIN, ylo_out, yhi_out);
 }
 
 /// Every vertex whose CUSTOM0 byte `byte` is `value` (and its triangles)
@@ -9114,6 +9129,98 @@ private:
 static BakeCrew *g_bake_crew = new BakeCrew();
 static std::atomic<uint64_t> g_bake_seq{ 0 };   ///< each tile bake's id (a helper's view is that bake's)
 
+/// One bake's helper threads' own bond views: a helper keeps the same one
+/// the whole bake -- its rows of behind cells, then its regions -- so the
+/// view it warmed is the one it bakes with. A view's caches have no lock.
+struct CrewView {
+    std::unique_ptr<BondView> view;
+    std::vector<BondRect> memo;      ///< made by the region bake, when it needs it
+    RectReads reads;
+    std::vector<uint8_t> cells;      ///< its rows' behind cells (exposed_brick_cells_crew)
+    int ylo = INT_MAX, yhi = INT_MIN;
+};
+struct CrewViews {
+    const uint64_t id = g_bake_seq.fetch_add(1) + 1;
+    std::atomic<int> next{ 0 };
+    std::vector<CrewView> v = std::vector<CrewView>(8);   // g_bake_threads <= 8
+    /// The calling helper's, its view made for `s` the first time it asks.
+    CrewView &mine(const TileSample &s, bool tops) {
+        thread_local uint64_t tl_bake = 0;
+        thread_local int tl_slot = 0;
+        if (tl_bake != id) {
+            tl_bake = id;
+            tl_slot = next.fetch_add(1);
+        }
+        CrewView &cv = v[(size_t)tl_slot];
+        if (!cv.view) {
+            cv.view = std::make_unique<BondView>(s, tops);
+        }
+        return cv;
+    }
+};
+
+/// exposed_brick_cells with the sample's rows split over the bake crew
+/// (Docs/HandoffEditCells.md 5d, lever 2): the caller marks into `out` with
+/// its own view (t_view, as exposed_brick_cells), each helper into its own
+/// cells with its crew view, ORed after. The same cells: what is marked is
+/// the union of every exposed cell's brick. One thread (set_bake_threads(1))
+/// or a busy crew: the caller does every row, as before.
+static void exposed_brick_cells_crew(const TileSample &s, bool tops, CrewViews &crew,
+        std::vector<uint8_t> &out, int &ylo_out, int &yhi_out) {
+    if (g_bake_threads.load(std::memory_order_relaxed) <= 1) {
+        exposed_brick_cells(s, tops, out, ylo_out, yhi_out);
+        return;
+    }
+    out.assign(s.vox.size(), 0);
+    ylo_out = INT_MAX;
+    yhi_out = INT_MIN;
+    std::unique_ptr<BondView> own_view;
+    if (t_view == nullptr || t_view->tops != tops || &t_view->s != &s) {
+        own_view = std::make_unique<BondView>(s, tops);
+    }
+    BondView &view = own_view ? *own_view : *t_view;
+    int scan_lo = 0, scan_hi = 0;
+    exposed_scan_band(s, scan_lo, scan_hi);
+    ColBands own_cols;
+    const ColBands *cols = t_cols;
+    if (cols == nullptr) {
+        own_cols.make(s);
+        cols = &own_cols;
+    }
+    constexpr int ROWS = 3;   // rows a piece: 12 pieces of the 36 rows, so a cave's rows spread
+    const int n = (SPAN + ROWS - 1) / ROWS;
+    const std::thread::id caller = std::this_thread::get_id();
+    const std::function<void(int)> one = [&](int k) {
+        const int lz0 = -MARGIN + k * ROWS;
+        const int lz1 = std::min(lz0 + ROWS, TILE + MARGIN);
+        if (std::this_thread::get_id() == caller) {
+            exposed_brick_rows(s, view, cols, scan_lo, scan_hi, out, lz0, lz1, ylo_out, yhi_out);
+            return;
+        }
+        CrewView &cv = crew.mine(s, tops);
+        if (cv.cells.empty()) {
+            cv.cells.assign(s.vox.size(), 0);
+        }
+        exposed_brick_rows(s, *cv.view, cols, scan_lo, scan_hi, cv.cells, lz0, lz1, cv.ylo, cv.yhi);
+    };
+    g_bake_crew->run(n, one);
+    for (CrewView &cv : crew.v) {
+        if (cv.cells.empty()) {
+            continue;
+        }
+        if (cv.ylo <= cv.yhi) {
+            const uint8_t *src = cv.cells.data();
+            uint8_t *dst = out.data();
+            for (size_t i = 0, e = out.size(); i < e; ++i) {
+                dst[i] |= src[i];
+            }
+            ylo_out = std::min(ylo_out, cv.ylo);
+            yhi_out = std::max(yhi_out, cv.yhi);
+        }
+        std::vector<uint8_t>().swap(cv.cells);
+    }
+}
+
 /// Each vertex's sky light into CUSTOM0.a (Docs/MineWorld.md 18): the light
 /// half a cell out along its normal, blended over the eight cell centres round
 /// that point, opaque cells left out. Vertex positions are tile-local in X and
@@ -11635,8 +11742,11 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     // Each sample column's behind cells, lowest and highest (the regions'
     // hashes read them).
     std::vector<int16_t> bcol_lo, bcol_hi;
+    // The crew's views for this bake: the behind cells' rows, then the
+    // regions, each helper with the same one (5d).
+    CrewViews crew;
     if (behind_baked) {
-        exposed_brick_cells(s, tops_view, behind, behind_lo, behind_hi);
+        exposed_brick_cells_crew(s, tops_view, crew, behind, behind_lo, behind_hi);
         if (behind_lo <= behind_hi) {
             bcol_lo.assign((size_t)SPAN * SPAN, INT16_MAX);
             bcol_hi.assign((size_t)SPAN * SPAN, INT16_MIN);
@@ -12831,31 +12941,17 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     {
         std::vector<BakeTimes> times(todo.size());
         const std::thread::id caller = std::this_thread::get_id();
-        const uint64_t bake_id = g_bake_seq.fetch_add(1) + 1;
         const std::vector<int16_t> *bl = t_bcol_lo, *bh = t_bcol_hi;
-        struct HelperView {
-            std::unique_ptr<BondView> view;
-            std::vector<BondRect> memo;
-            RectReads reads;
-        };
-        std::vector<HelperView> hviews(8);   // a helper's (g_bake_threads <= 8)
-        std::atomic<int> hslot{ 0 };
         const std::function<void(int)> one = [&](int k) {
             const int i = todo[(size_t)k];
             if (std::this_thread::get_id() == caller) {
                 bake_region(regs[(size_t)i], *outs[(size_t)i], times[(size_t)k]);
                 return;
             }
-            // A helper: its own view for this bake, kept for its next region.
-            thread_local uint64_t tl_bake = 0;
-            thread_local int tl_slot = 0;
-            if (tl_bake != bake_id) {
-                tl_bake = bake_id;
-                tl_slot = hslot.fetch_add(1);
-            }
-            HelperView &hv = hviews[(size_t)tl_slot];
-            if (!hv.view) {
-                hv.view = std::make_unique<BondView>(s, tops_view);
+            // A helper: its own view for this bake (the one its behind rows
+            // warmed), kept for its next region.
+            CrewView &hv = crew.mine(s, tops_view);
+            if (hv.memo.empty()) {
                 hv.memo.assign((size_t)TILE * TILE * hv.view->c_n, BondRect{ 0, 0, 0, 0 });
             }
             t_cols = &cols;
@@ -14053,7 +14149,8 @@ Dictionary BrickTerrain::relight_tile(int tx, int tz, const PackedInt32Array &la
         std::vector<int16_t> bcol_lo, bcol_hi;
         if (behind_baked) {
             int behind_lo = 0, behind_hi = -1;
-            exposed_brick_cells(s, tops_view, behind, behind_lo, behind_hi);
+            CrewViews crew;
+            exposed_brick_cells_crew(s, tops_view, crew, behind, behind_lo, behind_hi);
             bcol_lo.assign((size_t)SPAN * SPAN, INT16_MAX);
             bcol_hi.assign((size_t)SPAN * SPAN, INT16_MIN);
             for (int lz = -MARGIN; lz < TILE + MARGIN && behind_lo <= behind_hi; ++lz) {
