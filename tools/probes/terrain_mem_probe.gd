@@ -248,6 +248,7 @@ func _streamer_parts(streamer: Node, last: Array) -> Array:
 	var steps := ["bodies", "kept bake", "multimeshes", "meshes", "pools", "tile nodes"]
 	for step in steps:
 		var shapes := 0
+		var shape_set := {}
 		var pooled := 0
 		if step == "pools":
 			for k in TerrainTile._mm_pool:
@@ -260,9 +261,14 @@ func _streamer_parts(streamer: Node, last: Array) -> Array:
 				continue
 			match step:
 				"bodies":
+					# The bodies only. Their box shapes are shared by size
+					# (TerrainTile._box_shapes, BrickTerrain's own) and freed
+					# by their owners when the last tile goes; freeing them
+					# here freed one shape many times (345 "no owner" errors
+					# a run) and read past bodies whose shape list shrank.
 					for b in t._bodies:
 						for i in PhysicsServer3D.body_get_shape_count(b):
-							PhysicsServer3D.free_rid(PhysicsServer3D.body_get_shape(b, i))
+							shape_set[PhysicsServer3D.body_get_shape(b, i)] = true
 							shapes += 1
 						PhysicsServer3D.free_rid(b)
 					t._bodies.clear()
@@ -282,7 +288,8 @@ func _streamer_parts(streamer: Node, last: Array) -> Array:
 		var now := _now()
 		print("[mem] %-14s %+8.1f %+8.1f %+8.0f %+8d" % [("  " + step).left(14), now[0] - last[0], now[1] - last[1], now[2] - last[2], now[3] - last[3]])
 		if step == "bodies":
-			print("[mem]     (%d tiles, %d shapes)" % [tiles.size(), shapes])
+			print("[mem]     (%d tiles, %d shape uses, %d distinct shapes, freed with the tiles)" % [
+					tiles.size(), shapes, shape_set.size()])
 		if step == "pools":
 			print("[mem]     (%d pooled MultiMeshes and nodes)" % pooled)
 		last = now
