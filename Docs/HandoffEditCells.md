@@ -1001,6 +1001,27 @@ after the shot makes it 2 (33 ms at 20 m). Next lever if wanted: the far
 tile's behind faces (BEHIND_RING 2 bakes them 20 m out; they are drawn only
 in the 12 m reach) -- a ring by the eye's distance, not its tile.
 
+**5d DONE (2026-12-02).** The behind ring by the eye's distance:
+`BrickTerrain.set_behind_reach(studs)` + `set_behind_eye(stud)`; a tile has
+behind faces only if its footprint is within the reach of the eye's stud
+(XZ). The mine world sets 16 m (`MineWorld.BEHIND_REACH_M`: the overlay's
+12 m and 4 m for a tile's bake to land as you walk in) and re-checks every
+4 studs the eye moves (`BEHIND_STEP`); `-- --behind-ring` = the old ring of
+2 tiles. Reach 0 (the default: probes, bench) is the ring, so their bytes
+are unchanged (hash probe 0 of 2304 differ, bench `--check` PASS). Sections
+follow the same rule through behind_wanted. A tile that leaves the reach
+keeps its faces till 3 tiles out (`drop_behind`, as before); a relight of a
+tile whose behind state changed rebakes it (the regions' global hash).
+Gates on it (editor closed, one at a time, each started under 78 C, none
+held back): bricks far shot **1 frame in 3 of 3** (bake 9.6-11.8 ms, no
+behind stage; the first shot there 2 frames, was 3-4); near 1 frame;
+burst 30 of 30 by the next frame (4 in the shot's own frame), worst 30 ms;
+handover PASS; multibreak every case ok, holes 34-56 ms, Mega Pickaxe 83 ms;
+collapse PASS; seams PASS 0 px. The instant holes are gone (d823442e).
+Open: the behind faces of a tile entered at more than ~4 m a rebake (a
+vehicle, flying at 50 m/s) arrive a frame or two after it is in reach; a
+shot hole there in that window shows no walls behind it.
+
 ### Step 6 -- one edit batch a frame; the glue in C++
 
 **What.** Everything that runs per edit on the main thread, once a frame for
