@@ -767,8 +767,8 @@ static var _queue: Array = []
 ## all from the seed. Up to 3 x 3 plots round a spot near the region's
 ## middle, each a tower of 2..10 floors (taller nearer the middle),
 ## footprints 16..24 studs.
-static func town_at(seed: int, r: Vector2i) -> Dictionary:
-	var s := seed & 0x3FFFFFFF
+static func town_at(sd: int, r: Vector2i) -> Dictionary:
+	var s := sd & 0x3FFFFFFF
 	if BrickTerrain.hashf(r.x, r.y, s ^ 0x70E1) >= TOWN_CHANCE:
 		return {}
 	var half := TOWN_REGION >> 1
@@ -799,7 +799,7 @@ static func town_at(seed: int, r: Vector2i) -> Dictionary:
 ## one stamped a call (~0.1 s each), on level dry land only (a plot over the
 ## sea or up a slope is left empty). `sea_plate`: the sea's surface plate.
 ## Returns how many it stamped.
-static func tend_towns(host: Node, seed: int, at: Vector2i, sea_plate: int) -> int:
+static func tend_towns(host: Node, sd: int, at: Vector2i, sea_plate: int) -> int:
 	if _queue.is_empty():
 		var r0 := Vector2i(floori(float(at.x) / TOWN_REGION), floori(float(at.y) / TOWN_REGION))
 		for dz in range(-1, 2):
@@ -808,7 +808,7 @@ static func tend_towns(host: Node, seed: int, at: Vector2i, sea_plate: int) -> i
 				var key := "%d,%d" % [r.x, r.y]
 				if towns_done.has(key):
 					continue
-				var t := town_at(seed, r)
+				var t := town_at(sd, r)
 				if t.is_empty():
 					towns_done[key] = true
 					continue

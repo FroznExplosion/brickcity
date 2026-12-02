@@ -54,13 +54,13 @@ static func of_plan(lib: Array, plan: Dictionary, r: BuildRecipe, shift: Vector3
 	sec.resize(n)
 	sec.fill(-1)
 	var sizes := []
-	for seed: int in order:
-		if int(sec[seed]) >= 0:
+	for sd: int in order:
+		if int(sec[sd]) >= 0:
 			continue
 		var id := sizes.size()
-		var sum := int(count[seed])
-		sec[seed] = id
-		var q := [seed]
+		var sum := int(count[sd])
+		sec[sd] = id
+		var q := [sd]
 		while not q.is_empty():
 			var a: int = q.pop_front()
 			for b: int in u.adj[a]:
@@ -265,22 +265,22 @@ static func _units(lib: Array, plan: Dictionary, shift: Vector3i) -> Dictionary:
 		# A ship: the stretches between its bulkheads, the bridge's (plan.root_x) the root.
 		var segs: Array = plan.segments
 		var n := segs.size() + 1
-		var adj := []
+		var seg_adj := []
 		for k in n:
-			adj.append(([k - 1] if k > 0 else []) + ([k + 1] if k < n - 1 else []))
+			seg_adj.append(([k - 1] if k > 0 else []) + ([k + 1] if k < n - 1 else []))
 		var root := n - 1 if int(plan.get("fore", 1)) > 0 else 0
 		if plan.has("root_x"):
 			root = 0
 			for b in segs:
 				if int(b) < int(plan.root_x):
 					root += 1
-		return {"kind": "bulkhead", "n": n, "segments": segs, "x0": shift.x, "adj": adj, "root": root}
+		return {"kind": "bulkhead", "n": n, "segments": segs, "x0": shift.x, "adj": seg_adj, "root": root}
 	if String(plan.get("generator", "grow")) == "shell":
 		var n := maxi(int(plan.stats.storeys), 1)
-		var adj := []
+		var storey_adj := []
 		for s in n:
-			adj.append(([s - 1] if s > 0 else []) + ([s + 1] if s < n - 1 else []))
-		return {"kind": "storey", "n": n, "pitch": int(plan.stats.pitch), "y0": shift.y, "root": 0, "adj": adj}
+			storey_adj.append(([s - 1] if s > 0 else []) + ([s + 1] if s < n - 1 else []))
+		return {"kind": "storey", "n": n, "pitch": int(plan.stats.pitch), "y0": shift.y, "root": 0, "adj": storey_adj}
 	var cols := {}
 	for i in placed.size():
 		var pl: Dictionary = placed[i]
@@ -308,11 +308,11 @@ static func _units(lib: Array, plan: Dictionary, shift: Vector3i) -> Dictionary:
 
 static func _unit_of(u: Dictionary, c: Vector3i) -> int:
 	if String(u.kind) == "bulkhead":
-		var k := 0
+		var bk := 0
 		for b in u.segments:
 			if int(b) + int(u.x0) < c.x:
-				k += 1
-		return k
+				bk += 1
+		return bk
 	if String(u.kind) == "storey":
 		@warning_ignore("integer_division")
 		return clampi((c.y - int(u.y0)) / maxi(int(u.pitch), 1), 0, int(u.n) - 1)

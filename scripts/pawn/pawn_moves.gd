@@ -529,7 +529,7 @@ func _try_ladder(wish: Vector3) -> bool:
 ## On the ladder: forward climbs, back climbs down, held to its face; over its top
 ## on to what it leads to (a mantle); off its foot on to the floor; jump springs
 ## off it, crouch lets go.
-func _ladder_tick(delta: float, wish: Vector3, crouch_edge: bool) -> void:
+func _ladder_tick(_delta: float, wish: Vector3, crouch_edge: bool) -> void:
 	var b := pawn.body
 	var l := _ladder
 	if l == null or not is_instance_valid(l) or not l.is_inside_tree():

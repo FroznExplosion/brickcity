@@ -474,10 +474,10 @@ func fell(cell: Vector2i) -> int:
 
 
 ## The planted trees whose trunks stand in `rect` (studs), as spots.
-func _planted_in(rect: Rect2i) -> Array:
+func _planted_in(p_rect: Rect2i) -> Array:
 	var out := []
 	for c in planted:
-		if rect.has_point(c):
+		if p_rect.has_point(c):
 			out.append({"cell": Vector3i(c.x, int(planted[c][0]), c.y), "variant": int(planted[c][1]), "planted": true})
 	return out
 

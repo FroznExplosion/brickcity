@@ -3504,7 +3504,7 @@ func _offhand_gun_checks(check: Callable, rifle: ItemStack) -> void:
 		if ps != null and MineHands.is_gun(ps) and ItemCatalog.get_def(ps.id).hand == "any":
 			pistol = ps
 			pistol_at = i
-	check.call("4b: a one-handed gun in the kit (%s)" % (pistol.id if pistol != null else "none"), pistol != null)
+	check.call("4b: a one-handed gun in the kit (%s)" % (String(pistol.id) if pistol != null else "none"), pistol != null)
 	check.call("4b: the rifle is two-handed: not allowed in the off-hand", Inventory.two_handed(rifle)
 			and not inv.slot_accepts(Inventory.addr(&"offhand", 1), rifle))
 	if pistol == null:
@@ -4155,10 +4155,10 @@ func _run_inventory_gate() -> void:
 		await _frames(10)
 		# Only what the shot makes counts: generating again may have topped up
 		# the farming kit, and what did not fit lies at the spawn already.
-		var before: Array = drops.drops.duplicate()
+		var before_drops: Array = drops.drops.duplicate()
 		_mine(to_global(box.get_center()), Vector3.DOWN, null)
 		await _frames(5)
-		var fresh: Array = drops.drops.filter(func(d): return not before.has(d))
+		var fresh: Array = drops.drops.filter(func(d): return not before_drops.has(d))
 		check.call("a shot breaks the chest, its soil drops (creative: not the chest) (chests %d, new drops %s)" % [
 				chests.count(), str(fresh.map(func(d): return (d.stack as ItemStack).id))],
 				chests.count() == 0 and fresh.size() == 1
@@ -4696,10 +4696,10 @@ func _run_pbrwood_gate() -> void:
 	await _shot(UserPaths.DEV + "pbr_terrain_near.png")
 	var near_on := vp.get_texture().get_image()
 	# Where the wall's face is in that picture.
-	var cam := _eye_camera()
-	var rect := Rect2(cam.unproject_position(to_global(face_lo)), Vector2.ZERO)
+	var eye_cam := _eye_camera()
+	var rect := Rect2(eye_cam.unproject_position(to_global(face_lo)), Vector2.ZERO)
 	for corner in [Vector3(face_hi.x, face_lo.y, face_lo.z), Vector3(face_lo.x, face_hi.y, face_lo.z), face_hi]:
-		rect = rect.expand(cam.unproject_position(to_global(corner)))
+		rect = rect.expand(eye_cam.unproject_position(to_global(corner)))
 	# The same view with the sets off (the overlay copies the ground's
 	# parameters once a second); the camera has not moved.
 	_mat.set_shader_parameter("pbr_far_range", 0.0)
@@ -5336,7 +5336,6 @@ func _gpu_ladder(view_name: String) -> void:
 	var vp := get_viewport()
 	var env := _rig.env
 	var sun := _rig.sun
-	var undo: Array[Callable] = []
 	var env0 := {}
 	for k in ["glow_enabled", "ssao_enabled", "ssil_enabled", "ssr_enabled", "sdfgi_enabled",
 			"fog_enabled", "volumetric_fog_enabled"]:
@@ -5460,13 +5459,13 @@ var _gpu_far_mats := {}
 
 func _gpu_far_plain(on: bool) -> void:
 	if on:
-		var plain := StandardMaterial3D.new()
-		plain.vertex_color_use_as_albedo = true
-		plain.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
-		plain.roughness = 1.0
+		var plain_mat := StandardMaterial3D.new()
+		plain_mat.vertex_color_use_as_albedo = true
+		plain_mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
+		plain_mat.roughness = 1.0
 		for mi: MeshInstance3D in _far.find_children("*", "MeshInstance3D", true, false):
 			_gpu_far_mats[mi] = mi.material_override
-			mi.material_override = plain
+			mi.material_override = plain_mat
 	else:
 		for mi in _gpu_far_mats:
 			if is_instance_valid(mi):
@@ -5688,6 +5687,20 @@ func _run_gpu_gate() -> void:
 	print("[gpu] trees: real bricks to %.0f m, cards past it" % _trees.near_m)
 	print("[gpu] far tier: %d meshes (%d hidden), %d blocks, %d rings, %d tris, blocks a node up to %d tiles, detail %d (built at %d)" % [_far.mesh_count(), _far.hidden_count(), _far.block_count(), _far.ring_count(), _far.triangle_count(), _far._split_to, TerrainCoarse.detail, _far.built_detail])
 	if "--header-only" in OS.get_cmdline_user_args():
+		# The far tier's blocks by size and by distance from the eye (it sat
+		# after the picture's return from 2026-11-25 and never printed).
+		var hist := {}
+		var eye_t := _tile_of(_eye())
+		var far_d := {}
+		for i in _far._far_nodes.size():
+			if _far._far_nodes[i] == null:
+				continue
+			var r: Rect2i = _far._far_rects[i]
+			hist[r.size.x] = int(hist.get(r.size.x, 0)) + 1
+			@warning_ignore("integer_division")
+			var d := maxi(absi(r.get_center().x - eye_t.x), absi(r.get_center().y - eye_t.y)) / 8 * 8
+			far_d[d] = int(far_d.get(d, 0)) + 1
+		print("[gpu] far node blocks by size (tiles): %s; by distance from the eye (tiles, 8s): %s; anchor %s eye tile %s" % [hist, far_d, _far.anchor, eye_t])
 		# A look at the far ground from just over the trees, across where the
 		# detail hands over to it (Distant Ground Detail's pictures).
 		_hud_layer.visible = false
@@ -5703,19 +5716,6 @@ func _run_gpu_gate() -> void:
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png(UserPaths.DEV + ("mine_far_detail_off.png" if ground_off()
 				else "mine_far_detail_%d.png" % TerrainCoarse.detail))
-		get_tree().quit()
-		return
-		var hist := {}
-		var eye_t := _tile_of(_eye())
-		var far_d := {}
-		for i in _far._far_nodes.size():
-			if _far._far_nodes[i] == null:
-				continue
-			var r: Rect2i = _far._far_rects[i]
-			hist[r.size.x] = int(hist.get(r.size.x, 0)) + 1
-			var d := maxi(absi(r.get_center().x - eye_t.x), absi(r.get_center().y - eye_t.y)) / 8 * 8
-			far_d[d] = int(far_d.get(d, 0)) + 1
-		print("[gpu] far node blocks by size (tiles): %s; by distance from the eye (tiles, 8s): %s; anchor %s eye tile %s" % [hist, far_d, _far.anchor, eye_t])
 		get_tree().quit()
 		return
 	print("[gpu] mine world, %dx%d at render scale %.2f, msaa %d, GI %d, sun shadow %.0f m mode %d, radiance %d, glow %s, near %d tiles" % [
@@ -6765,29 +6765,29 @@ func _handover_deep(dev: String) -> int:
 	for r in range(0, 320, 3):
 		for k in 8:
 			var a := TAU * k / 8.0 + r * 0.37
-			var x := c0.x + int(r * cos(a))
-			var z := c0.y + int(r * sin(a))
-			var t := Vector2i(floori(float(x) / tile), floori(float(z) / tile))
+			var cx := c0.x + int(r * cos(a))
+			var cz := c0.y + int(r * sin(a))
+			var t := Vector2i(floori(float(cx) / tile), floori(float(cz) / tile))
 			var top := BrickTerrain.deep_top(t.x, t.y)
 			var yp := top - 4
-			var lo := top - 2 * sec
-			while yp > lo and BrickTerrain.solid_at(x, yp, z) != 0:
+			var ylo := top - 2 * sec
+			while yp > ylo and BrickTerrain.solid_at(cx, yp, cz) != 0:
 				yp -= 1
-			var hi := yp
-			while yp > lo and BrickTerrain.solid_at(x, yp, z) == 0:
+			var yhi := yp
+			while yp > ylo and BrickTerrain.solid_at(cx, yp, cz) == 0:
 				yp -= 1
-			if yp <= lo or hi - yp < 24:
+			if yp <= ylo or yhi - yp < 24:
 				continue
-			var b := (floori(float(yp + 1) / 3.0) + 3) * 3
+			var band := (floori(float(yp + 1) / 3.0) + 3) * 3
 			var room := true
 			for dz in range(-1, 3):
 				for dx in range(-1, 3):
-					for py in range(b - 1, b + 7):
-						if BrickTerrain.solid_at(x + dx, py, z + dz) != 0:
+					for py in range(band - 1, band + 7):
+						if BrickTerrain.solid_at(cx + dx, py, cz + dz) != 0:
 							room = false
-			if not room or b + 12 > hi:
+			if not room or band + 12 > yhi:
 				continue
-			found = {"x": x, "z": z, "floor": yp, "b": b}
+			found = {"x": cx, "z": cz, "floor": yp, "b": band}
 			break
 		if not found.is_empty():
 			break
@@ -6925,12 +6925,12 @@ func _cave_shot_frames() -> void:
 		frames.append(f)
 		named.append(want.size())
 		if f >= 3:
-			var tr: Array[String] = []
+			var trail: Array[String] = []
 			for k in want:
 				var t: Array = _deep.trace.get(k, [-1, -1, -1])
-				tr.append("%s start %+d land %+d drawn %+d stale-at %+d" % [k, int(t[0]) - shot_f, int(t[1]) - shot_f, int(t[2]) - shot_f,
+				trail.append("%s start %+d land %+d drawn %+d stale-at %+d" % [k, int(t[0]) - shot_f, int(t[1]) - shot_f, int(t[2]) - shot_f,
 						int(_deep.stale_trace.get(k, -100000)) - shot_f])
-			print("[handover]    cave shot %d, %d frames: %s" % [frames.size(), f, "; ".join(tr)])
+			print("[handover]    cave shot %d, %d frames: %s" % [frames.size(), f, "; ".join(trail)])
 		await _frames(8)
 	var n := maxi(frames.size(), 1)
 	var sum := 0
@@ -7422,14 +7422,14 @@ func _gate_cave() -> void:
 	# The overlay's pick in the cave (Docs/HandoffEditCells.md step 6): looking
 	# round, a pick a frame, overlay_pick and overlay_pick_fast on the same
 	# lists (TerrainBricks.pick_check): the time of each, and fills that differ.
-	var cam := get_viewport().get_camera_3d()
-	if bricks != null and bricks.enabled and cam != null:
+	var vcam := get_viewport().get_camera_3d()
+	if bricks != null and bricks.enabled and vcam != null:
 		bricks.pick_check = true
-		var eye := to_local(cam.global_position)
+		var eye := to_local(vcam.global_position)
 		for f in 120:
 			var a := TAU * f / 120.0
 			var p := -0.5 if f % 2 == 1 else 0.1
-			bricks.fill(eye, Vector3(cos(a) * cos(p), sin(p), sin(a) * cos(p)), cam)
+			bricks.fill(eye, Vector3(cos(a) * cos(p), sin(p), sin(a) * cos(p)), vcam)
 			await get_tree().process_frame
 		bricks.pick_check = false
 		var n := float(maxi(bricks.picks_checked, 1))
@@ -8521,6 +8521,7 @@ func _run_multibreak_gate() -> void:
 	for way in ways:
 		k += 1
 		# Fresh ground, a tile and a half on each time (mid tile: one tile's edit).
+		@warning_ignore("integer_division")
 		var c := c0 + Vector2i(k * tile + tile / 2, tile / 2)
 		var g := _ground_m(c.x, c.y)
 		_fly_to(Vector3((c.x + 0.5) * stud, g + 2.0, (c.y + 0.5) * stud), Vector3(0, 0, -1))
@@ -8639,7 +8640,6 @@ func _run_multibreak_gate() -> void:
 		if slow > 0:
 			print("[multibreak]    slowest: %s" % _slow_last)
 		for ed: Dictionary in edit_log:
-			var dr := -1.0
 			print("[multibreak]    edit +%.0f ms, %d tiles, by %s" % [(int(ed.t) - t0) / 1000.0,
 					(ed.get("want", {}) as Dictionary).size(), ed.who])
 		summary.append(line)
@@ -9268,8 +9268,8 @@ func _run_buildings_gate() -> void:
 			if layer != null:
 				layer.visible = false
 	var fails := 0
-	var check := func(ok: bool, what: String) -> void:
-		print("[mine-buildings] %s  %s" % ["ok  " if ok else "FAIL", what])
+	var check := func(passed: bool, what: String) -> void:
+		print("[mine-buildings] %s  %s" % ["ok  " if passed else "FAIL", what])
 	var floors := 6
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--floors="):
@@ -9370,14 +9370,14 @@ func _run_buildings_gate() -> void:
 	var centre := Vector3((lo.x + 10) * stud, base * plate, (lo.z + 10) * stud)
 	var height := (hi.y - base + 1) * plate
 	var cam0 := get_viewport().get_camera_3d()
-	var cam := Camera3D.new()
-	add_child(cam)
-	cam.attributes = cam0.attributes
-	cam.near = 0.05
-	cam.fov = cam0.fov
-	cam.current = true
+	var shot_cam := Camera3D.new()
+	add_child(shot_cam)
+	shot_cam.attributes = cam0.attributes
+	shot_cam.near = 0.05
+	shot_cam.fov = cam0.fov
+	shot_cam.current = true
 	var shoot_pic := func(tag: String, from: Vector3, at: Vector3) -> void:
-		cam.global_transform = Transform3D(Basis(), to_global(from)).looking_at(to_global(at))
+		shot_cam.global_transform = Transform3D(Basis(), to_global(from)).looking_at(to_global(at))
 		_streamer.settle(Vector2(from.x, from.z))
 		await _frames(30)
 		await RenderingServer.frame_post_draw
@@ -9400,7 +9400,7 @@ func _run_buildings_gate() -> void:
 	# Stage 7, the far view: from well past the near tiles the coarse tier
 	# draws it, and its facade (MineBuildingsFar) is drawn over that.
 	var far_from := centre + Vector3(-420.0, 70.0, -260.0)
-	cam.global_transform = Transform3D(Basis(), to_global(far_from)).looking_at(to_global(look))
+	shot_cam.global_transform = Transform3D(Basis(), to_global(far_from)).looking_at(to_global(look))
 	# The eye the tiles follow is the player's (the walker): taken there too.
 	_fly_to(far_from, look - far_from)
 	_streamer.settle(Vector2(far_from.x, far_from.z))
@@ -9451,7 +9451,7 @@ func _run_buildings_gate() -> void:
 	await shoot_pic.call("cottage", centre + Vector3(-40.0 * stud - 10.0, 4.0, -12.0),
 			centre + Vector3(-40.0 * stud + 3.0, 1.5, 0.0))
 	# A shot at its west wall, 3 m up, from outside.
-	cam.global_transform = Transform3D(Basis(), to_global(centre + Vector3(-12.0, 3.0, 0))).looking_at(
+	shot_cam.global_transform = Transform3D(Basis(), to_global(centre + Vector3(-12.0, 3.0, 0))).looking_at(
 			to_global(Vector3(lo.x * stud, base * plate + 3.0, centre.z)))
 	_streamer.settle(Vector2(centre.x - 12.0, centre.z))
 	await _frames(20)
@@ -9484,7 +9484,7 @@ func _run_buildings_gate() -> void:
 	var tipped0 := MineBuildings.toppled
 	terrain_edited(BrickTerrain.fill_box(g_lo, g_hi, 0, false))
 	_flush_edits()
-	cam.global_transform = Transform3D(Basis(), to_global(centre + Vector3(-34.0, 8.0, -26.0))).looking_at(
+	shot_cam.global_transform = Transform3D(Basis(), to_global(centre + Vector3(-34.0, 8.0, -26.0))).looking_at(
 			to_global(centre + Vector3(0, height * 0.3, 0)))
 	_streamer.settle(Vector2(centre.x - 34.0, centre.z - 26.0))
 	await _frames(10)
@@ -9642,11 +9642,11 @@ func _run_bricks_gate() -> void:
 			var any := false
 			for f in 6:
 				# The face's middle: on the room's inside (its box, edges in)?
-				var fc := c
+				var face_c := c
 				var ax := f >> 1
-				fc[ax] = bhi[ax] if f % 2 == 0 else blo[ax]
-				var inside := fc.x > rlo.x - 0.01 and fc.x < rhi.x + 0.01 and fc.y > rlo.y - 0.01 \
-						and fc.y < rhi.y + 0.01 and fc.z > rlo.z - 0.01 and fc.z < rhi.z + 0.01
+				face_c[ax] = bhi[ax] if f % 2 == 0 else blo[ax]
+				var inside := face_c.x > rlo.x - 0.01 and face_c.x < rhi.x + 0.01 and face_c.y > rlo.y - 0.01 \
+						and face_c.y < rhi.y + 0.01 and face_c.z > rlo.z - 0.01 and face_c.z < rhi.z + 0.01
 				for corner in 4:
 					var n := f * 4 + corner
 					var l := (int(rb[k + 16 + int(n / 6.0)]) >> (4 * (n % 6))) & 15

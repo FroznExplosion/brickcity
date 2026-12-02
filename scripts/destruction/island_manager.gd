@@ -1750,6 +1750,7 @@ class Crumbs:
 		colour.resize(last)
 		on_ground.resize(last)
 
+@warning_ignore("unused_private_class_variable")
 var _crumbs := {}            ## brick size, snapped -> Crumbs
 ## Where a crumb goes when it comes to rest, while BrickHeap.max_bricks is not 0:
 ## the bricks a collapse leaves lying (BrickHeap).
@@ -1943,7 +1944,7 @@ var _floor_on_ground := false
 ## ticks of `dt` (PlanetCrumbs too).
 static func ticks_to_floor(h: float, vy: float, g: float, dt: float) -> int:
 	var a := g * dt * dt * 0.5
-	var f := func(n: float) -> float: return h + vy * dt * n - a * n * (n + 1.0)
+	var f := func(m: float) -> float: return h + vy * dt * m - a * m * (m + 1.0)
 	var n := 1
 	if a > 0.0:
 		var b := vy * dt - a

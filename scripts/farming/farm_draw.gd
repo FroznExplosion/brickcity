@@ -112,9 +112,9 @@ func rebuild(plots: Dictionary, eye: Vector3) -> void:
 		if not by.has(key):
 			by[key] = []
 		# A quarter turn and a little size of its own, so a row is not stamped.
-		var seed := int(plot.seed)
-		var turn := Basis(Vector3.UP, (seed & 3) * PI * 0.5)
-		var s := 0.92 + 0.16 * float((seed >> 4) & 255) / 255.0
+		var sd := int(plot.seed)
+		var turn := Basis(Vector3.UP, (sd & 3) * PI * 0.5)
+		var s := 0.92 + 0.16 * float((sd >> 4) & 255) / 255.0
 		by[key].append([Transform3D(turn.scaled(Vector3(s, s, s)), at), _light(plot)])
 	drawn = 0
 	for key in _mmis.keys():

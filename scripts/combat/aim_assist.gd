@@ -194,8 +194,8 @@ func _process(delta: float) -> void:
 		if is_instance_valid(_last_owner) and target.owner == _last_owner and _last_dir != Vector3.ZERO:
 			var moved := _angles(dir) - _angles(_last_dir)
 			moved.x = wrapf(moved.x, -PI, PI)
-			var tr := _blend(TRACKING) * lv * tracking_scale * float(w[1]) * boost * k
-			turn += moved * minf(tr, 1.0)
+			var track_k := _blend(TRACKING) * lv * tracking_scale * float(w[1]) * boost * k
+			turn += moved * minf(track_k, 1.0)
 		_last_dir = dir
 		_last_owner = target.owner
 		# Centering: only while the player turns or fires, and never against them.
@@ -301,9 +301,9 @@ func describe(o: Object, from: Vector3, w: Array = DEFAULT_WEAPON) -> Dictionary
 	if weak_points:
 		var best := INF
 		for p in shape.points:
-			var a := fwd.angle_to((p as Vector3) - from)
-			if a < best:
-				best = a
+			var ang := fwd.angle_to((p as Vector3) - from)
+			if ang < best:
+				best = ang
 				column = p
 	# Lead a slow projectile: where the line will be when the round gets there.
 	var speed := float(w[2])

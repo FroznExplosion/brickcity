@@ -88,6 +88,7 @@ func select(slot: int) -> Array:
 	if slots[slot] == null:
 		return []
 	ordnance_up = false
+	@warning_ignore("integer_division")
 	group = slot / 2
 	hand[group] = slot % 2
 	return []
@@ -144,6 +145,7 @@ func keep(slot: int) -> Array:
 		return []
 	var displaced: Object = slots[slot]
 	slots[slot] = _take_third()
+	@warning_ignore("integer_division")
 	group = slot / 2
 	hand[group] = slot % 2
 	if displaced == null:

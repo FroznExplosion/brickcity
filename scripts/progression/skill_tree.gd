@@ -208,6 +208,7 @@ func tier_open(t: int) -> bool:
 
 ## The highest tier open now.
 func open_tier() -> int:
+	@warning_ignore("integer_division")
 	return clampi(spent() / TIER_STEP, 0, TIERS - 1)
 
 

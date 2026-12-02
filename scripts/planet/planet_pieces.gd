@@ -686,7 +686,7 @@ func _weak_seam(p: Piece, at: float, lo: float, hi: float, counted: Dictionary) 
 	if not counted.has("studs"):
 		counted["from"] = first
 		counted["studs"] = bricks.seam_studs(p.chunk, first, last)
-	var studs: PackedInt32Array = counted["studs"]
+	var stud_counts: PackedInt32Array = counted["studs"]
 	var skip: int = k0 - int(counted["from"])
 	var best := -1
 	var best_cost := 0
@@ -695,9 +695,9 @@ func _weak_seam(p: Piece, at: float, lo: float, hi: float, counted: Dictionary) 
 	for i in k1 - k0 + 1:
 		var j := (skip + i) * 3
 		# Where no two blocks meet there is no seam to open, whatever runs through.
-		if studs[j] <= 0:
+		if stud_counts[j] <= 0:
 			continue
-		var cost := studs[j] + studs[j + 2]
+		var cost := stud_counts[j] + stud_counts[j + 2]
 		var nearer := best < 0 or absi(k0 + i - k_at) < absi(k0 + best - k_at)
 		if best < 0 or cost < best_cost or (cost == best_cost and nearer):
 			best = i
@@ -758,13 +758,13 @@ func _weak_crack(p: Piece, axis: int, at: float, lo: float, hi: float, counted: 
 	if not counted.has(key):
 		counted[key] = [first, bricks.crack_studs(p.chunk, axis, first, last)]
 	var from: int = counted[key][0]
-	var studs: PackedInt32Array = counted[key][1]
+	var stud_counts: PackedInt32Array = counted[key][1]
 	var best := -1
 	for k in range(k0, k1 + 1):
-		var n := studs[k - from]
+		var n := stud_counts[k - from]
 		if n <= 0:
 			continue
-		if best < 0 or n < studs[best - from] or (n == studs[best - from]
+		if best < 0 or n < stud_counts[best - from] or (n == stud_counts[best - from]
 				and absi(k - k_at) < absi(best - k_at)):
 			best = k
 	return float(best) * cell if best >= 0 else INF

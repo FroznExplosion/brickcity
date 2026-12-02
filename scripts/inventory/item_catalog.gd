@@ -92,10 +92,10 @@ static func load_all(force := false) -> void:
 	# SPAWNERS (Docs/MineCreatures.md 12): one per creature -- the zombie and
 	# every CreatureBook animal, a pack's too -- for the creative Spawn tab.
 	_add_spawner(&"zombie", "Zombie", Color("5f8f4a"), "The mine world's monster.")
-	for kind in CreatureBook.ids():
-		var cd := CreatureBook.get_def(kind)
+	for cid in CreatureBook.ids():
+		var cd := CreatureBook.get_def(cid)
 		var look: Dictionary = cd.get("look", {})
-		_add_spawner(kind, str(cd.name), Color(str(look.get("colour", "#a08060"))),
+		_add_spawner(cid, str(cd.name), Color(str(look.get("colour", "#a08060"))),
 				"A %s, %s." % [str(cd.name).to_lower(), {"prey": "a herd animal", "boar": "charges when hurt",
 						"predator": "a pack hunter"}.get(str(cd.temper), "an animal")])
 	# PLASTIC BRICKS (Docs/TerrainBuildings.md 4c): one material for every

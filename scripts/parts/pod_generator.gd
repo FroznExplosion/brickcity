@@ -39,6 +39,7 @@ const MAKERS := ["korr", "vex", "ash", "lumen"]
 
 
 class Result:
+	@warning_ignore("shadowed_global_identifier")
 	var seed: int
 	var rarity: int
 	var tier: int

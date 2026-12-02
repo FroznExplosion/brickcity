@@ -316,15 +316,15 @@ func burn() -> void:
 # --- laying -------------------------------------------------------------------------
 
 ## `a` .. `b` cut into lengths of `len`, the first `first` long (0: a whole one).
-static func _cuts(a: float, b: float, len: float, first: float) -> Array:
+static func _cuts(a: float, b: float, span: float, first: float) -> Array:
 	var out := []
 	var s := a
-	var e := a + (first if first > 0.0 else len)
+	var e := a + (first if first > 0.0 else span)
 	while s < b - 0.01:
 		e = minf(e, b)
 		out.append([s, e])
 		s = e
-		e = s + len
+		e = s + span
 	return out
 
 

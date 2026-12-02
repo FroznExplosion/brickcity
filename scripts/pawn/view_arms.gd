@@ -344,15 +344,15 @@ func pose(right: Transform3D, left: Transform3D, delta: float) -> void:
 		return
 	var targets := [right, left]
 	for side in 2:
-		var hole: Transform3D = targets[side]
-		var b := hole.basis.orthonormalized()
-		var wrist := hole.origin - b.y * HOLE_Y
-		_hole[side] = hole.origin
+		var hole_xf: Transform3D = targets[side]
+		var b := hole_xf.basis.orthonormalized()
+		var wrist := hole_xf.origin - b.y * HOLE_Y
+		_hole[side] = hole_xf.origin
 		_arm(side, wrist, b)
 	_swap_hands(delta)
 
 
-func _arm(side: int, wrist: Vector3, hand_basis: Basis) -> void:
+func _arm(side: int, wrist: Vector3, p_hand_basis: Basis) -> void:
 	var s: Vector3 = SHOULDER[side]
 	var to := wrist - s
 	var d := to.length()
@@ -380,7 +380,7 @@ func _arm(side: int, wrist: Vector3, hand_basis: Basis) -> void:
 
 	var arm_xf := Transform3D(_aim(elbow - s, pole), s)
 	var fore_xf := Transform3D(_aim(w - elbow, pole), elbow)
-	var hand_xf := Transform3D(hand_basis, w)
+	var hand_xf := Transform3D(p_hand_basis, w)
 	var clav := int(_bone[bone_name(side, "Shoulder")])
 	var arm := int(_bone[bone_name(side, "Arm")])
 	var fore := int(_bone[bone_name(side, "ForeArm")])

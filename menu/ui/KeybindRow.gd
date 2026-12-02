@@ -231,7 +231,7 @@ func _normalise(event: InputEvent) -> InputEvent:
 		var src := event as InputEventKey
 		var k := InputEventKey.new()
 		k.physical_keycode = src.physical_keycode if src.physical_keycode != 0 else src.keycode
-		k.keycode = 0
+		k.keycode = KEY_NONE
 		k.alt_pressed = src.alt_pressed
 		k.shift_pressed = src.shift_pressed
 		k.ctrl_pressed = src.ctrl_pressed

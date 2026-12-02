@@ -36,7 +36,7 @@ var _check := 0.0
 var _asleep_for := 0.0
 
 
-static func create(library: GunPartLibrary, res: GunGenerator.Result) -> WorldGunPickup:
+static func create(_library: GunPartLibrary, res: GunGenerator.Result) -> WorldGunPickup:
 	var p := WorldGunPickup.new()
 	p.result = res
 	p.name = "Pickup"
