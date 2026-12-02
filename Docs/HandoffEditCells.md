@@ -1173,10 +1173,11 @@ later and the section rightly waits for that piece's handover.
 
 **5c for sections (same day, merged after):** `BrickTerrain.relight_section` (a bake from kept regions; every region the same but its light -> attribute streams, studs, overlay for `TerrainTile.apply_light`, else the bake as "full"; nothing kept -> the bake itself) and `terrain_deep.light_only` (on; `-- --deep-no-light-only`): sections named by an edit's light box alone get a "light" swap in the same batch. Bench `--deep --check --sec-region=16`: 9 rewrites == build_section_uncached, 0 differ. Gates: handover PASS (10 light rewrites, 0 fallbacks; cave shots 1.9 frames), deep standing. Not timed on a quiet machine (the user's game was running).
 
+**Height bands (2026-12-02, merged, OFF):** `BrickTerrain.set_section_band(courses)` cuts each section region into bands of that many courses (`RegionRect.y0/y1`: mask_faces, the behind pass and the detail pieces keep to the band; the region hash reads the band +- 13 plates). Exact: bench `--deep --check --sec-band=16` 598 bakes == uncached, light-only 0 differ. Not switched on: in the bench's cave (plates -61..-36, band edge at -48) nearly every edit is within 13 plates of both bands, so both rebake (cells reasons 431 -> 862) for twice the regions' overhead; and the A/B could not be timed -- the machine was throttled at night (the band-0 run 115 ms a section bake against 12 ms earlier). Retake `--deep --sec-band=0` vs `16` on a quiet, awake machine before turning it on.
+
 **Left for step 7** (B's build_section breakdown: behind cells 1.8-2.4 ms
 section-wide, light 2.8-3.5, boxes 1.1-1.3 section-wide, arrays 1.2, regions
-5): 16-course height
-bands (needs a y range in `RegionRect` / `mask_faces`); behind cells and
+5): behind cells and
 boxes per region.
 
 ### Step 8 -- the final numbers

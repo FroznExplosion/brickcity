@@ -118,6 +118,8 @@ func _run() -> void:
 			mesh_region = int(a.get_slice("=", 1))
 		elif a.begins_with("--sec-region="):
 			sec_region = int(a.get_slice("=", 1))
+		elif a.begins_with("--sec-band="):
+			BrickTerrain.set_section_band(int(a.get_slice("=", 1)))
 	BrickTerrain.set_collider_region(region)
 	# `--mesh-region=16`: step 5a's bake by region, kept regions reused.
 	BrickTerrain.set_mesh_region(mesh_region)
