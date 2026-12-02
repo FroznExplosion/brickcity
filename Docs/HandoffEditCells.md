@@ -1216,6 +1216,111 @@ run a command, on and off alternated, at least two pairs):
 - The mine `--gate`'s "swap parts" line: every part under ~1 ms (the refill
   was 15-57 ms before aecbb78b).
 
+**Step 8 DONE 2026-12-02 (main 32e6959f, DLL of 08:00 = the last C++
+commit; no code changed).** Editor closed, every run alone (no other Godot
+process at its start; two early bench runs that overlapped other chats'
+probes were thrown away and run again), each started from under 62-70 C,
+**none held back** (peaks 74-98 C), free RAM 2.4 GB or more. "Old" = every
+edit-cells switch off at once: in the bench `--region=32 --mesh-region=0
+--sec-region=0 --no-live --old-light --edge-serials` (`--deep` adds
+`--deep-names-tiles`); in the mine world `--collider-region=32
+--mesh-region=0 --sec-region=0 --swap-nodes --no-light-only --no-edit-batch
+--find-on-worker --no-warm-light --edge-serials --old-pick --batch-coupled
+--deep-swap-nodes --deep-no-light-only --deep-names-tiles --deep-start-late`
+(live cells and kept light have no mine-world switch: they stay on there).
+Instant holes ON both ways (the default). "Now" = main's defaults (bench
+`--mesh-region=16 --sec-region=16 --warm`).
+
+| target | step 0 | old, same day | now | target | verdict |
+|---|---|---|---|---|---|
+| worker time a brick (bench single, an edit: find + bakes + survey) | 21 ms (build_tile 14) | 22.3 / 21.5 ms (`--quick`) | 18.7 / 17.9 (`--quick`); 13.5 over 60 shots (build_tile 8.7, 1.48 tiles an edit) | <= 1-2 ms | **not met** (7-10x) |
+| the same in a cave (bench `--deep --quick`) | -- | 60.2 ms (1.17 tiles + 1.17 sections) | 20.9 (section bake 13.5; 0.13 tiles) | <= 1-2 ms | **not met** (3x better) |
+| hole drawn, near surface (breaklag `--burst --burst-every=1`) | 34 mean / 48 worst ms | 30 / median 27 / 83; next frame 23 of 30, 2 frames 3, later 4 | **23 / median 19 / 41; next frame 27 of 30, 2 frames 3** | the shot's frame or the next | **nearly met** (9 in 10) |
+| hole drawn, with streaming (`--streaming`) | 1 brick 27 (46), 3 bricks 43 (50) | 30 (79), 38 (45) | 21 (36), 35 (36) | | 1 brick the next frame or two; 3 bricks over 2 tiles 2 frames |
+| hole drawn, 20 m (`--gate=bricks`) | -- | -- | 2 frames (3 the first time: the gate's room fill rebakes all 13 regions once); bake 36 ms | the next | **not met** (5d's far bake) |
+| hole drawn, cave (`--gate=handover` cave shots) | -- | 2.45 frames, worst 4 | 1.91 frames, worst 4 (one-section shots: the next) | the next | **not met** on average |
+| collider changed | 2+ frames after the bake (doc) | the frame of the hole | **the frame of the hole**: `prepare_collision` finishes before `SWAP_READY`, `apply()` swaps the region bodies with the meshes; land to swap 0.6 ms; main 0.24-0.32 ms a rebuilt tile (step 0 0.29) | the frame after the hole | **met** |
+| blast, 4 tiles: worker | 27 ms (4 bakes 5.8 each) | 42 / 41 ms (bakes 9.4-9.8) | 103 / 73 (`--quick`), 71 (bakes 17-25: all 13 regions baked and relit) | <= 10 ms | **not met; worse than old** |
+| blast: worst frame vs idle's worst | -- | -- | grenades 22.6-23.6 ms vs the no-edit case 23.3-24.9 (multibreak, 2 runs) | idle + 2 ms | **met** |
+| 300/s for 10 s: terrain main a frame | 3.9 mean, 8.7 worst | 4.1 / 7.6, 4.0 / 7.3 (2 s) | 2.81 / 6.72 (10 s); 3.67 / 6.41, 2.85 / 4.67 (2 s) | <= 1.5 mean, <= 3 any | **not met** (2x) |
+| 300/s: workers | 11 cores (held back) | 12.2 / 12.3 cores | 7.3 cores (10 s); 8.5 / 7.6 (2 s) | <= 2-3 cores | **not met** (2.5-3.5x) |
+| 300/s in a cave (`--deep --quick`) | -- | main 2.06 / 3.61, 10.6 cores | main 1.93 / 3.02, 4.0 cores | as above | close on main, not on workers |
+
+The blast's "bricks" differ from step 0's (224 then, ~445 now) only because
+the bench counts cells a brick differently since the pattern library (20
+then, 9.5 now): it is the same 4,230-4,497-cell box.
+
+**A/B pairs** (`--gate=multibreak`, each run its own command, on and off
+alternated, all from 59-68 C, peaks 78-86 C):
+
+| run | frames over 25 ms | worst frame | holes: shot / pickaxe / hand / grenades / Mega Pickaxe ms |
+|---|---|---|---|
+| on #1 | 0 | 23.5 | 52 / 49 / 47 / 56, 49 / 83 |
+| `--no-light-only` #1 | 0 | 24.3 | 48 / 35 / 47 / 49, 48 / 97 |
+| `--edge-serials` #1 | 0 | 24.2 | 58 / 35 / 35 / 47, 58 / 83 |
+| on #2 | 0 | 24.9 (the no-edit case) | 52 / 49 / 48 / 49, 48 / 82 |
+| `--no-light-only` #2 | 0 | 23.5 | 47 / 35 / 48 / 56, 49 / 83 |
+| `--edge-serials` #2 | 0 | 23.8 | 48 / 35 / 47 / 57, 49 / 83 |
+
+No difference either way. The earlier pair (on 1 over 25, off 5) does not
+come back after the refill fix. The ~23 ms worst frame is the floor of
+every windowed run here, edits or not: `--gate=stop`'s quarter-second
+windows show it as "draw 20" with process 1.5 ms (the present wait), so
+"frames over 25 ms" cannot see main-thread savings under ~2 ms. A
+main-thread clock (FrameClock's process) per edit frame would.
+
+**Swap parts** (mine `--gate`): prepare_collision 0.24, collider left 0.00,
+bodies 0.21, surfaces 0.32, instances 0.69, ramps 0.66 ms worst: every part
+under 1 ms (**met**). Edit phases worst frame 23.9 ms, rapid fire 23.5.
+
+**Step 0's missing baselines, old / now:**
+- `--gate=stop`: moving 0 / 0 frames over 33 ms, near tier worst step 2.0 /
+  1.7 ms; after the stop, 32 windows: worst 23.4 / 23.5, mean 16.65 / 16.64,
+  GPU 7.14 / 7.08 ms. The same: streaming new ground is not what this
+  refactor changed.
+- `--gate=gpu --gpu-ladder`: on foot 5.22 / 5.26 ms GPU (frame 5.68 / 5.73,
+  0.78 / 0.77 M tris, 0.30k draws); 25 m up 3.37 / 3.41. Faces cut at
+  region edges cost nothing measurable.
+
+**What the numbers say.** The refactor bought latency and main-thread
+safety, not worker time: near holes the next frame 9 times in 10 (was 3
+frames' worth of ms), colliders with the hole, no frame over the idle
+floor in any multibreak case, the swap under 1 ms a part, cave edits a
+third of their old worker time. Worker time a brick is ~15-20 % lower on
+the surface and still 7-10x the target; under sustained fire workers use
+7-8 cores (was 11-12), the main thread 2.8 ms a frame (was 3.9-4.1).
+
+**Still open (in order of what the numbers say pays):**
+1. **Whole-tile bake when most regions are dirty.** A blast or a tile's
+   first edit after a fill marks all 13 regions; baking them one by one
+   costs 1.7-2.5x the whole-tile bake (blast bakes 17-25 vs 9.4-9.8 ms;
+   light 10-15 vs 3.8-4.4, faces 2.0-2.5 vs 0.35-0.46). Bake the tile whole
+   past ~8 dirty regions (then split the output into kept regions), or cut
+   the per-region light set-up. This alone would bring the blast under the
+   old way; the target (10 ms) needs more.
+2. **Light, the biggest stage under fire** (5.8 ms a bake at 300/s, relit
+   7.5 of 13 regions a tile). Of 26,504 region relights in the 10 s run,
+   10,389 were "behind walks" and 3,282 the light's log: the behind walks
+   are what to look at first.
+3. **Regions baked a brick**: 4.5-6.5 of 13 a named tile (cells, behind
+   cells and pieces reasons about equal) where a brick touches 2-4.
+4. **Behind cells kept** (step 7's design, not built): 1.1-2.8 ms a bake
+   on tiles, 1.8-2.4 on sections, made tile- or section-wide every bake.
+5. **5d's far bake** (20 m: 2 frames, its bake 36 ms: behind 11.4, regions
+   18.5) -- parallel region bakes; and then **the prune of the instant
+   holes**: they are still ON (`MineWorld.instant_holes`) and still hide 29
+   of 30 burst shots in the shot's frame. Without them 1 near shot in 10,
+   every 20 m shot and multi-section cave shots would show a frame late.
+6. **Main thread under fire**: colliders ~0.44 ms a rebuilt tile x 5.8
+   tiles a frame is most of the 2.8 ms; the 1.5 ms budget needs fewer
+   rebuilt tiles a frame (coalescing) or cheaper bodies.
+7. The bench does not time light-only relights (`relight_tile`, 1-4 ms
+   each when nothing bakes first): the game's worker time is a little over
+   the bench's.
+8. The windowed gates' ~23 ms present floor hides main-thread differences
+   under ~2 ms (above): a per-edit-frame process clock in multibreak would
+   settle A/Bs like 5c's.
+
 ## Rules to keep (CLAUDE.md)
 
 Own worktree; godot-cpp junction removed FIRST before `git worktree remove`;
