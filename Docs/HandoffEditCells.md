@@ -969,6 +969,38 @@ exposed_brick_cells by rows with per-thread views/outs ORed).
   bench `--check --quick --mesh-region=16 --warm`, mine_world /
   terrain_bricks / terrain_audit probes.
 
+**5d, later 2026-12-02 (same branch; main 4dba9f15 merged in).** The gate
+with lever 1 alone: far shot 2 frames, then 1 (bake 17.6 ms: at the frame,
+by chance). Done since, each keeping the bytes (hash probe 1 vs 4 threads
+0 of 2304 differ; bench `--check --quick --mesh-region=16 --warm` PASS):
+- **Lever 2**: `exposed_brick_cells_crew` -- the behind cells' rows (12
+  pieces of 3) on the crew, the caller into the tile's cells, each helper
+  into its own with its `CrewView` (the view it then bakes its regions
+  with), ORed. build_tile and relight_tile. behind_cells 3.1 -> 1.7 ms.
+- **Colliders beside the regions**: item 0 of the regions' crew job
+  (`stage_ms.colliders`, inside `regions`): ~2.5 ms off the serial path.
+- **Late landing** (`TerrainStreamer._late_land`, `-- --no-late-land`): an
+  edit's bake that finishes after `follow` lands and swaps at
+  frame_pre_draw (polled), the overlay re-picked there (`pick_now`). The
+  deadline was the next frame's `follow`; now it is that frame's pre-draw.
+- **The prune** (item 2 above, all of it): commit d823442e. The overlay's
+  `hid` is empty; `terrain_coarse._far_hidden` stays (far-tier blocks under
+  the detail, not holes).
+
+Gates (editor closed, one run at a time, each started under 78 C, none held
+back): bricks far shot **1 frame in 3 of 4 runs** (bakes 14.7-16.6 ms; the
+miss: bake done at 14.7, landed 21 ms later -- no frame boundary in that
+window, a long frame after the shot); near shot 1 frame every run.
+breaklag `--burst --burst-every=1`: **30 of 30 next frame** (1 in the shot's
+own frame), worst 29 ms. handover PASS (0 gaps, 0 drawn twice); multibreak
+every case ok, holes 24-56 ms, 8-edit Mega Pickaxe 104 ms (pictures: no
+flash; the edit's frame shows the ground whole, the next the hole);
+collapse PASS; seams PASS 0 px; mine_world / terrain_bricks /
+terrain_audit probes PASS. Left: a far bake is still ~15 ms, so a long frame
+after the shot makes it 2 (33 ms at 20 m). Next lever if wanted: the far
+tile's behind faces (BEHIND_RING 2 bakes them 20 m out; they are drawn only
+in the 12 m reach) -- a ring by the eye's distance, not its tile.
+
 ### Step 6 -- one edit batch a frame; the glue in C++
 
 **What.** Everything that runs per edit on the main thread, once a frame for
