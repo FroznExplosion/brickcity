@@ -357,6 +357,22 @@ that empties every loaded class's `static var` containers one by one.
 - Left unexplained: ~75 MB of the 368 (window 205, scripts and scene 32,
   shaders 41, statics 14). Next places to look: Jolt's own tables after a
   world's bodies, the RD's grown render lists.
+- **Found, 2026-12-02: Jolt's temporary buffer, 64 MB a physics space.** A
+  space reserves `jolt_physics_3d/limits/temporary_memory_buffer_size` (64 MB
+  here, 984fce02 raised it from 32 with the contact limits for big
+  collapses) the first time anything uses it -- a body, an area, a ray --
+  and gives it back when its world goes. Measured headless (a scratch
+  script, `override.cfg` A/B): a space +64.4 MB at 64, +32.4 at 32, +1.4 at
+  1; a `World3D.new()` or an own-world SubViewport +0 until a body enters it,
+  then +64.6. So ~64 of the 75 MB is the main world's space: it stays while
+  the window does, whatever is freed. A planet scene holds a second one, the
+  ghost hulls' (`GhostHulls`, made with the PlanetSystem; every system has
+  stations that use it); the mine world's harbour makes one when a boat is
+  launched. Left at 64: the user puts steady frames before memory while it
+  stays at 2-4 GB, and the buffer is one of the three changes 984fce02
+  measured together (physics 159 -> 80 ms a frame in `--big --shot`). If
+  memory is ever short, 32 MB a space is the first thing to A/B (a
+  collapse's physics ms, a quiet machine): -32 MB a space.
 
 **Video (step C).** Of the ~374 MB of video textures, the PBR arrays are 180
 (stone 61, wood 67, metal 34, print bead 8, leaf 3: the .ctexarray sizes),
@@ -1533,8 +1549,7 @@ blasts); some need collision -- a 1x1 slope will not be missed.
   back) and the windowed `--gate=details` (in the scene: a ray down stops on
   the ramp at the slope's height, 0.235 m; `_world_hit` breaks it; the ray
   then reaches the ground; the save writes the list).
-- **Open**: the broken piece drops nothing yet (no debris or item); a
-  piece can't be placed back by the player.
+- **Open**: drops and placing -- done in 14.6.
 
 ### 14.5 Streaming before memory (2026-12-02)
 
@@ -1554,3 +1569,56 @@ The user: a steady frame rate and smooth streaming matter more than memory,
 as long as the game's memory stays like Minecraft's (Java 2-4 GB at its
 defaults). So the copies are kept (~70 MB). The refill's drop was taken out
 before (edit-cells, aecbb78b).
+
+### 14.6 Drops and placed pieces (2026-12-02)
+
+The user's follow-ups to 14.4: a broken piece drops something; the player
+can place pieces.
+
+- **Items.** Each kind has a piece item (`content/base/data/items/
+  pieces.json`, kind `piece`, `detail` = the DETAIL_KINDS node name):
+  slope, gentle, curved, tall, steep tall, inside and outside corner,
+  smooth tile (a shore's wet tile breaks as a tile), spike, side stud.
+  `TerrainTile.DETAIL_ITEMS` maps a kind to its item.
+- **Breaking by hand or tool** (MineBuilder LMB): a piece in front of the
+  ground looked at (`MineWorld.detail_ray`, the tiles' own arrays, only on
+  the click -- not every frame) is taken whole: survival puts its item in
+  the inventory (what does not fit drops where it stood), creative gives
+  nothing, as with blocks.
+- **Breaking by a shot or blast**: a generated piece FALLS -- its own mesh as
+  a body (`terrain_debris.gd spawn_piece`, the debris' cap of 160 and 7 s),
+  dropping and tumbling from where it stood, not thrown (the user's
+  2026-11-20 rule: what a shot destroys is not flung). A placed piece shot
+  lands as its item instead (survival), so the player gets back what they
+  put down.
+- **Placing** (MineBuilder RMB with a piece, `_piece_frame`): in front of
+  the step face looked at -- its back against the face, on the floor there
+  (found up to 12 plates down) -- or on the top looked at, its high side
+  away from the eye; corners open toward the eye; a spike stands on a top or
+  hangs from a roof; a side stud stands out of any face. Coloured as the
+  ground it is put against. Refused where a cell it fills is not air or a
+  piece is already there.
+- **The store** (C++, `BrickTerrain.place_detail` / `get_detail_placed` /
+  `set_detail_placed`): by name (detail_key) and by tile; every bake of the
+  tile (surface regions, deep sections, sections by region) pushes its
+  placed pieces whose anchor (the middle of what it fills) is in the region
+  and plates, while that cell is air and the one it stands on solid. A
+  placement bumps the tile's detail serial (the regions' key) and refreshes
+  the tile and the sections round it. Light, the broken check, ramps
+  (gentle, curved and tall placed slopes get wedges), detail_hit and
+  breaking all work on them as on generated ones. `remove_detail` returns
+  2 for a placed piece (taken off the list, not put in the broken set).
+- **Edits**: `terrain_edited` calls `take_placed_in(box)`: a placed piece
+  whose cell an edit filled or whose floor it took leaves the list, its
+  item dropped where it stood (survival).
+- **Saved**: `<seed>_<hash>.placed_details` beside `.details` (16 floats a
+  piece: kind, X, Y, Z, origin, colour). `.pieces` is the fallen ground's.
+- **Checks**: `edge_slopes_probe` (fit on and off): a tile and a gentle slope
+  placed on a top are in the next bake, the slope with its wedge and named
+  by place_detail's key; the same piece twice is refused; the list
+  round-trips; a block laid in a piece's cell takes it; breaking a placed
+  piece takes it off the list; a broken piece makes a debris body.
+  `--gate=details` (windowed): the shot piece fell as debris; a gentle
+  slope put where it was by the builder's rule is baked with its ramp
+  (0.235 m, as the generated one); the hand takes it (its item into a
+  survival inventory, 0 -> 1); the save writes both lists.

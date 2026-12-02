@@ -14,7 +14,7 @@ extends RefCounted
 
 const KINDS := ["block", "fluid", "bucket", "source_bucket", "chest", "station", "tool", "backpack", "gun", "grenade",
 		"hoe", "seed", "scythe", "can", "fertiliser", "wire", "device", "wrench", "fence", "shield", "spawner", "arrow",
-		"food", "misc"]
+		"food", "piece", "misc"]
 ## Which hand an item may be in (zylanntest's HandUse). Since 2026-11-26
 ## only "two" limits a slot: a two-handed item never goes in the off-hand
 ## (Inventory.slot_accepts); "right" and "off" say how an item is meant to
@@ -26,7 +26,7 @@ const HANDS := ["any", "right", "off", "two"]
 ## the right trigger, grenades, buckets and fluids, farm tools, the wrench,
 ## plain materials, spawners, two-handed guns. An item table may set `offhand`.
 const OFFHAND_KINDS := ["block", "device", "wire", "chest", "station", "backpack", "seed", "fertiliser",
-		"fence", "shield", "food"]
+		"fence", "shield", "food", "piece"]
 ## The gun classes held in one hand (PlayerView.ONE_HAND draws them so).
 const ONE_HANDED_GUNS: Array[StringName] = [&"pistol", &"revolver"]
 ## Tilled soil is made with a hoe, never laid; breaking it gives soil
@@ -218,8 +218,10 @@ static func _complete(e: Dictionary) -> Dictionary:
 	# A fence's height in plates (MineFences, Docs/MineCreatures.md 5.3).
 	# A shield's damage it takes before it breaks (`durability`, round four).
 	# A locked chest (`locked`, Docs/MinePuzzles.md 3).
+	# A piece's detail layer (`detail`: TerrainTile.DETAIL_KINDS' node name,
+	# Docs/TerrainRegions.md 14.6).
 	for k in ["break_area", "break_repeat", "model", "crop", "fertility", "boost_days", "mulch", "smelter", "plates",
-			"grid", "counts_as", "durability", "gate", "creature", "locked"]:
+			"grid", "counts_as", "durability", "gate", "creature", "locked", "detail"]:
 		if e.has(k):
 			out[k] = e[k]
 	return out

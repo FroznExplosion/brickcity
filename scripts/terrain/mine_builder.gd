@@ -715,6 +715,18 @@ func break_target() -> bool:
 		return fill_can()
 	if target.is_empty() and piece_target.is_empty():
 		update_target()
+	# A detail piece in front of the ground (Docs/TerrainRegions.md 14.6):
+	# the hand or the pickaxe takes it whole, as its item.
+	if piece_target.is_empty() and host.has_method("detail_ray"):
+		var ec: Camera3D = host._eye_camera()
+		var efrom: Vector3 = host.to_local(ec.global_position)
+		var h: Dictionary = host.detail_ray(efrom, -ec.global_transform.basis.z, REACH)
+		var ground := INF if not target.has("position") else efrom.distance_to(target.position)
+		if not h.is_empty() and float(h.d) < ground + 0.05 and host.take_detail(h):
+			broken += 1
+			log_blocks.append("break detail %s" % h.kind)
+			target = {}
+			return true
 	if not piece_target.is_empty():
 		var ok: bool = host.collapse.mine_piece(piece_target[0], piece_target[1])
 		piece_target = []
@@ -765,12 +777,6 @@ func break_target() -> bool:
 	log_blocks.append("break %s" % _block_of(target.cell))
 	var at := _cell_lo(_block_of(target.cell)) + _block_size_m() * 0.5
 	host.terrain_edited(res)
-	# Its cells go now (as a pickaxe's bricks do): the box, a column each.
-	var box_runs := PackedInt32Array()
-	for z in range(c[0].z, c[1].z + 1):
-		for x in range(c[0].x, c[1].x + 1):
-			box_runs.append_array([x, z, c[0].y, c[1].y])
-	host.hide_cleared(box_runs, res)
 	MineRain.melt(material, c[0], c[1])
 	if host.farming != null:
 		host.farming.cells_changed(c[0], c[1])
@@ -913,7 +919,6 @@ func _land_pick_job(job: Array) -> void:
 	broken += 1
 	log_blocks.append("pick %d plates" % removed)
 	host.terrain_edited(res)
-	host.hide_cleared(runs, res)
 	if res.has("box_lo"):
 		MineRain.melt(int(job[2]), res.box_lo, res.box_hi)
 	var id := ItemCatalog.block_item(int(job[2]))
@@ -1052,6 +1057,8 @@ func place_target() -> bool:
 		return made
 	if k == "fence":
 		return _place_fence(d)      # a panel of posts and rails (MineFences)
+	if k == "piece":
+		return _place_piece(d)      # a slope, corner, tile... (TerrainRegions.md 14.6)
 	if k == "chest" or k == "station" or k == "backpack":
 		return _place_chest()          # a workbench, furnace or backpack stands like a chest
 	var b := _block_of(target.cell)
@@ -1084,6 +1091,117 @@ func place_target() -> bool:
 	log_blocks.append("place %s" % to)
 	host.terrain_edited(res)
 	target = {}
+	return true
+
+
+## A PIECE item's RMB (Docs/TerrainRegions.md 14.6): in front of the step
+## face looked at (its back against it, falling away from it, on the floor
+## there), or on the top looked at (falling toward the eye); corners open
+## toward the eye. A spike also hangs from a roof, a side stud stands out of
+## a face. In the colour of the ground it is put against. Refused where a
+## piece is already, or where a cell it fills is not air.
+const PIECE_PLATES := {"Slopes": 3, "SlopesLong": 3, "SlopesCurved": 3, "SlopeCornersIn": 3, "SlopeCornersOut": 3,
+		"DetailTiles": 1, "ShoreTiles": 1, "SlopesTall2": 6, "SlopesTall3": 9}
+const PIECE_DEPTH := {"SlopesLong": 2, "SlopesCurved": 2, "SlopesTall2": 2}
+
+
+func _place_piece(d: Dictionary) -> bool:
+	if rmb_repeat or not target.has("cell") or not target.has("normal"):
+		return false
+	var kind := str(d.get("detail", ""))
+	if not TerrainTile.DETAIL_KINDS.has(kind):
+		return false
+	var stud := BrickWorld.get_stud_metres()
+	var plate := BrickWorld.get_plate_metres()
+	var cell: Vector3i = target.cell
+	var n: Vector3i = target.normal
+	var mat := int(target.get("material", 0))
+	var col := BrickWorld.get_filament_colour(BrickTerrain.material_filament_index(mat)) if mat > 0 \
+			else Color(0.62, 0.6, 0.56)
+	var look: Vector3 = -host._eye_camera().global_transform.basis.z
+	var f := _piece_frame(kind, cell, n, look, stud, plate)
+	if f.is_empty():
+		return false
+	var res: Dictionary = host.place_detail(kind, f[0], f[1], f[2], f[3], col)
+	if res.is_empty():
+		log_blocks.append("refused piece %s %s" % [kind, cell])
+		return false
+	inv.consume_hand(1)
+	placed += 1
+	log_blocks.append("place piece %s %s" % [kind, cell])
+	target = {}
+	return true
+
+
+## A piece's frame [X, Y, Z, origin] (local) for the cell and face looked at,
+## or [] where it does not go (_place_piece's rules).
+func _piece_frame(kind: String, cell: Vector3i, n: Vector3i, look: Vector3, stud: float, plate: float) -> Array:
+	if kind == "SideStuds":
+		if n.y != 0:
+			return []
+		var ys := Vector3(n)
+		return [ys.cross(Vector3.UP), ys, Vector3.UP, Vector3((cell.x + 0.5 + 0.5 * n.x) * stud,
+				(cell.y + 0.5) * plate, (cell.z + 0.5 + 0.5 * n.z) * stud)]
+	if kind == "Spikes":
+		if n == Vector3i.UP and _air_at(cell + Vector3i.UP, 3):
+			return [Vector3.RIGHT, Vector3.UP, Vector3.BACK,
+					Vector3((cell.x + 0.5) * stud, (cell.y + 1) * plate, (cell.z + 0.5) * stud)]
+		if n == Vector3i.DOWN and _air_at(cell + Vector3i.DOWN * 3, 3):
+			return [Vector3.LEFT, Vector3.DOWN, Vector3.BACK,
+					Vector3((cell.x + 0.5) * stud, cell.y * plate, (cell.z + 0.5) * stud)]
+		return []
+	# The column it stands in, the plate it stands on, and the wall behind it
+	# (the side its high back is against).
+	var cx: int
+	var cz: int
+	var base: int
+	var wall := Vector2i.ZERO
+	if n == Vector3i.UP:
+		cx = cell.x
+		cz = cell.z
+		base = cell.y + 1
+		# The high side away from the eye: the way it looks, to the axis.
+		wall = Vector2i(int(signf(look.x)), 0) if absf(look.x) >= absf(look.z) else Vector2i(0, int(signf(look.z)))
+	elif n.y == 0:
+		cx = cell.x + n.x
+		cz = cell.z + n.z
+		wall = Vector2i(-n.x, -n.z)
+		base = cell.y
+		while base > cell.y - 12 and BrickTerrain.solid_at(cx, base - 1, cz) == 0:
+			base -= 1
+		if BrickTerrain.solid_at(cx, base - 1, cz) == 0:
+			return []
+	else:
+		return []
+	var h: int = PIECE_PLATES.get(kind, 3)
+	if not _air_at(Vector3i(cx, base, cz), h):
+		return []
+	if int(PIECE_DEPTH.get(kind, 1)) == 2 and not _air_at(Vector3i(cx - wall.x, base, cz - wall.y), h):
+		return []
+	var y0 := base * plate
+	if kind == "DetailTiles" or kind == "ShoreTiles":
+		return [Vector3.RIGHT, Vector3.UP, Vector3.BACK, Vector3(cx * stud, y0, cz * stud)]
+	if kind == "SlopeCornersIn" or kind == "SlopeCornersOut":
+		# X and Z away from its walls: toward the eye.
+		var sx := -1 if look.x > 0.0 else 1
+		var sz := -1 if look.z > 0.0 else 1
+		var x := Vector3(sx, 0, 0)
+		var z := Vector3(0, 0, sz)
+		if sx * sz < 0:
+			var t := x
+			x = z
+			z = t
+		return [x, Vector3.UP, z, Vector3((cx + (0.0 if sx > 0 else 1.0)) * stud, y0, (cz + (0.0 if sz > 0 else 1.0)) * stud)]
+	var zz := Vector3(-wall.x, 0, -wall.y)
+	return [Vector3.UP.cross(zz), Vector3.UP, zz,
+			Vector3((cx + 0.5 + 0.5 * wall.x) * stud, y0, (cz + 0.5 + 0.5 * wall.y) * stud)]
+
+
+## Are `plates` plate cells from `c` up all air?
+func _air_at(c: Vector3i, plates: int) -> bool:
+	for p in plates:
+		if BrickTerrain.solid_at(c.x, c.y + p, c.z) != 0:
+			return false
 	return true
 
 

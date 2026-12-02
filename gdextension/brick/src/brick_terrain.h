@@ -1032,6 +1032,11 @@ public:
     static void free_box_shapes();
     /// Behind faces only round the eye: its tile (x, z) and plate (y).
     static void set_behind_centre(Vector3i tile_plate);
+    /// ...or, with a reach (studs; 0 = the ring of 2 tiles), only tiles whose
+    /// footprint is within it of the eye's stud (x, z).
+    static void set_behind_reach(int studs);
+    static int get_behind_reach();
+    static void set_behind_eye(Vector2i stud);
     /// Would a bake now give this tile (sy = INT_MIN) or section behind faces?
     static bool behind_wanted(int tx, int sy, int tz);
     static bool get_flat_mode();
@@ -1132,6 +1137,10 @@ public:
     /// pattern library's squares; 0: the whole tile, as before).
     static void set_mesh_region(int studs);
     static int get_mesh_region();
+    /// Threads a tile bake uses for its regions, its own included (1: one
+    /// after another; Docs/HandoffEditCells.md 5d).
+    static void set_bake_threads(int n);
+    static int get_bake_threads();
     static void clear_region_cache();
     /// Frees what the module keeps in Godot types (its uninitialize).
     static void release_caches();
@@ -1233,11 +1242,27 @@ public:
     /// DetailKind / TerrainTile.DETAIL_KINDS order), world origin, Y and Z.
     static int64_t detail_key(int kind, Vector3 world_origin, Vector3 y_axis, Vector3 z_axis);
     /// Breaks a piece: left out of every bake after (tile tx, tz's regions
-    /// baked again). False if it was already.
-    static bool remove_detail(int64_t key, int tx, int tz);
+    /// baked again). 0 if it was already, 1 a generated piece (into the
+    /// broken set), 2 a placed piece (out of the placed list).
+    static int remove_detail(int64_t key, int tx, int tz);
     /// The broken pieces, for the world's save; set: loaded (every tile again).
     static PackedInt64Array get_detail_removed();
     static void set_detail_removed(PackedInt64Array keys);
+    /// PLACED PIECES (Docs/TerrainRegions.md 14.6): a piece the player put
+    /// down -- its kind, frame (X Y Z, world origin) and colour -- drawn by
+    /// every bake of its tile while the cell it fills is air and the one it
+    /// stands on solid. Returns {key, tx, tz, lo, hi (plate cells)}, or {}
+    /// when one of that name is there already.
+    static Dictionary place_detail(int kind, Vector3 x_axis, Vector3 y_axis, Vector3 z_axis,
+            Vector3 world_origin, Color colour);
+    /// Placed pieces, 16 floats each (kind, X, Y, Z, origin, r g b) for the
+    /// save; set: loaded (every tile again).
+    static PackedFloat32Array get_detail_placed();
+    static void set_detail_placed(PackedFloat32Array data);
+    /// After an edit of plate cells [lo, hi]: the placed pieces it buried (their
+    /// cell solid now) or undermined (what they stood on gone) leave the list.
+    /// Returns their kinds and anchors, 4 floats each (kind, x, y, z world).
+    static PackedFloat32Array take_placed_in(Vector3i lo, Vector3i hi);
     /// The top course laid on the ground's bond (Docs/TerrainBond.md); the
     /// mine world turns it on, every other scene keeps the packer's ladder.
     static void set_bond_top(bool on);

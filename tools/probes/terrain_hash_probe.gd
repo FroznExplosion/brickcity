@@ -13,7 +13,8 @@ extends SceneTree
 ## change that must not change the ground (a faster pass, the region bake with
 ## one region) is checked by saving with the old DLL and comparing with the
 ## new. `--region=N`: BrickTerrain.set_mesh_region(N) first (0 / 32: the
-## whole tile, as before step 5).
+## whole tile, as before step 5). `--bake-threads=N`: the threads a tile's
+## regions bake on (1: one after another; save with 1, compare with 4).
 
 const Presets := preload("res://scripts/terrain/worldgen_presets.gd")
 
@@ -38,6 +39,9 @@ func _run() -> void:
 			compare = a.get_slice("=", 1)
 		elif a.begins_with("--region="):
 			region = int(a.get_slice("=", 1))
+		elif a.begins_with("--bake-threads="):
+			# Regions baked side by side or one after another (HandoffEditCells.md 5d).
+			ClassDB.class_call_static("BrickTerrain", "set_bake_threads", int(a.get_slice("=", 1)))
 	_setup()
 	if region != 0 and ClassDB.class_has_method("BrickTerrain", "set_mesh_region"):
 		ClassDB.class_call_static("BrickTerrain", "set_mesh_region", region)

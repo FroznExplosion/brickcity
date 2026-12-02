@@ -33,6 +33,11 @@ extends SceneTree
 ##     it (the next bake has one fewer, the rest as they were), and the
 ##     broken list brought back empty brings it back. Collision: the tile's
 ##     ramps body holds one wedge a walkable piece (2 deep), none for the rest.
+##   * placing (14.6): a tile and a gentle slope put on a flat top are in
+##     the next bake (the slope with its wedge), named by place_detail's
+##     key; the save list round-trips; filling the cell a piece stands in
+##     takes it out (take_placed_in) and the bake is as before; a broken
+##     piece falls as debris (its own mesh, a body).
 ##   * caves: the deep sections get slopes (upright on cave floors, upside
 ##     down under roofs) and spikes; with the sky light on a cave's pieces
 ##     carry its darkness (lit from the faces they stand against).
@@ -158,6 +163,7 @@ func _run() -> void:
 			lowest, PieceMeshes.STUD_H])
 
 	_check_break(tiles)
+	_check_place(tiles[0])
 	_check_pit(tiles[3])
 	_check_scatter(tiles)
 	_check_caves(tiles)
@@ -496,6 +502,106 @@ func _check_break(tiles: Array[Vector2i]) -> void:
 	var back := _per_kind(BrickTerrain.build_tile(t.x, t.y))
 	_expect(back == before, "an empty broken list brings it back")
 	tile.queue_free()
+
+
+func _check_place(t: Vector2i) -> void:
+	BrickTerrain.set_detail_removed(PackedInt64Array())
+	BrickTerrain.set_detail_placed(PackedFloat32Array())
+	var before := _per_kind(BrickTerrain.build_tile(t.x, t.y))
+	# A column of the tile with 3 cells to its +x at its own height and air
+	# over them all (room for a 2-deep slope facing -x... and a tile).
+	var spot := Vector3i.ZERO
+	var have := false
+	for z in range(4, TILE - 4):
+		for x in range(4, TILE - 6):
+			var gx := t.x * TILE + x
+			var gz := t.y * TILE + z
+			var tp := BrickTerrain.surface_plate(gx, gz)
+			var ok := true
+			for dx in 4:
+				ok = ok and BrickTerrain.surface_plate(gx + dx, gz) == tp
+				for p in range(1, 10):
+					ok = ok and BrickTerrain.solid_at(gx + dx, tp + p, gz) == 0
+			if ok:
+				spot = Vector3i(gx, tp, gz)
+				have = true
+				break
+		if have:
+			break
+	if not have:
+		_expect(false, "placing: no flat spot in tile %s" % t)
+		return
+	var kinds := TerrainTile.DETAIL_KINDS.keys()
+	var y0 := (spot.y + 1) * plate
+	var col := Color(0.8, 0.2, 0.2)
+	var tile_res: Dictionary = BrickTerrain.place_detail(kinds.find("DetailTiles"), Vector3.RIGHT, Vector3.UP,
+			Vector3.BACK, Vector3(spot.x * stud, y0, spot.z * stud), col)
+	# A gentle slope two studs on: its back (wall) toward +x, falling to -x.
+	var sx := spot.x + 3
+	var zz := Vector3(-1, 0, 0)
+	var slope_res: Dictionary = BrickTerrain.place_detail(kinds.find("SlopesLong"), Vector3.UP.cross(zz), Vector3.UP,
+			zz, Vector3((sx + 1.0) * stud, y0, (spot.z + 0.5) * stud), col)
+	var again: Dictionary = BrickTerrain.place_detail(kinds.find("DetailTiles"), Vector3.RIGHT, Vector3.UP,
+			Vector3.BACK, Vector3(spot.x * stud, y0, spot.z * stud), col)
+	_expect(not tile_res.is_empty() and bool(tile_res.stands) and not slope_res.is_empty() and bool(slope_res.stands)
+			and again.is_empty() and Vector2i(int(tile_res.tx), int(tile_res.tz)) == t,
+			"placing: a tile and a gentle slope stand on a top; the same piece twice is refused (%s %s)" % [
+			tile_res, slope_res])
+	var data := BrickTerrain.build_tile(t.x, t.y)
+	var with := _per_kind(data)
+	_expect(int(with.detail_tiles) == int(before.detail_tiles) + 1
+			and int(with.slopes_long) == int(before.slopes_long) + 1,
+			"placing: the next bake has both (tiles %d -> %d, gentle %d -> %d)" % [before.detail_tiles,
+			with.detail_tiles, before.slopes_long, with.slopes_long])
+	var tile := TerrainTile.new()
+	root.add_child(tile)
+	tile.build(t.x, t.y, StandardMaterial3D.new(), data)
+	tile.add_collision()
+	var shapes := PhysicsServer3D.body_get_shape_count(tile._ramp_body) if tile._ramp_body.is_valid() else 0
+	var ss := int(data.get("stud_stride", 16))
+	var ramps := 0
+	for kind in TerrainTile.RAMP_KINDS:
+		ramps += (data.get(TerrainTile.DETAIL_KINDS[kind][0], PackedFloat32Array()) as PackedFloat32Array).size() / ss
+	_expect(shapes == ramps and ramps > 0, "placing: the placed gentle slope has its wedge (%d of %d)" % [shapes, ramps])
+	# The key TerrainTile works out for the placed slope is place_detail's.
+	var b: PackedFloat32Array = data["slopes_long"]
+	var found := false
+	for i in range(0, b.size(), ss):
+		if tile._detail_key("SlopesLong", b, i) == int(slope_res.key):
+			found = true
+	_expect(found, "placing: the tile names the placed slope by place_detail's key")
+	var saved := BrickTerrain.get_detail_placed()
+	BrickTerrain.set_detail_placed(PackedFloat32Array())
+	var gone := _per_kind(BrickTerrain.build_tile(t.x, t.y))
+	BrickTerrain.set_detail_placed(saved)
+	var back := _per_kind(BrickTerrain.build_tile(t.x, t.y))
+	_expect(saved.size() == 32 and gone == before and back == with,
+			"placing: the save list round-trips (%d floats)" % saved.size())
+	# A block laid in the tile's cell: it is taken, the slope stays placed (the
+	# generated slopes beside the new block go: not as generated there).
+	var cell := Vector3i(spot.x, spot.y + 1, spot.z)
+	var fill: Dictionary = BrickTerrain.fill_box(cell, cell, 1, true)
+	var taken := BrickTerrain.take_placed_in(cell, cell)
+	var after := _per_kind(BrickTerrain.build_tile(t.x, t.y))
+	_expect(int(fill.changed) == 1 and taken.size() == 4 and int(taken[0]) == kinds.find("DetailTiles")
+			and int(after.detail_tiles) == int(before.detail_tiles) and BrickTerrain.get_detail_placed().size() == 16,
+			"placing: a block laid in a piece's cell takes it out, the other stays (%s; tiles %d)" % [
+			taken, after.detail_tiles])
+	BrickTerrain.fill_box(cell, cell, 0, false)
+	# Breaking the placed slope: out of the list (2), not into the broken set.
+	var how := BrickTerrain.remove_detail(int(slope_res.key), t.x, t.y)
+	_expect(how == 2 and BrickTerrain.get_detail_placed().is_empty() and BrickTerrain.get_detail_removed().is_empty(),
+			"placing: breaking a placed piece takes it off the placed list (%d)" % how)
+	# A broken piece falls as debris: its own mesh, a body.
+	var debris: Node3D = preload("res://scripts/terrain/terrain_debris.gd").new()
+	root.add_child(debris)
+	var xf := Transform3D(Basis(Vector3.UP.cross(zz), Vector3.UP, zz), Vector3(1, 2, 3))
+	var body: RigidBody3D = debris.spawn_piece(TerrainTile.detail_mesh("slope2"), xf, col)
+	_expect(body != null and debris.bodies.size() == 1, "a broken piece falls as debris (its own mesh)")
+	debris.clear()
+	debris.queue_free()
+	tile.queue_free()
+	BrickTerrain.set_detail_placed(PackedFloat32Array())
 
 
 func _per_kind(d: Dictionary) -> Dictionary:
