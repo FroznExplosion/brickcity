@@ -6,7 +6,9 @@ extends RefCounted
 ##
 ## What each check is for:
 ##   chase     a zombie 12 m off walks to the player on the shared flow field
-##             and hits (a shove: the player cannot be hurt yet).
+##             and hits (a shove: the player cannot be hurt yet). Knocked up
+##             by the blow, the player lands again (Pawn.shove: the lift is
+##             one tick's; a lift that only decayed kept them in the air).
 ##   gap       a wall 2 bricks high across the arena with a 2-stud gap: the
 ##             zombie comes round through the gap.
 ##   shut out  the gap closed: it cannot get in, waits by the wall, no hits --
@@ -204,6 +206,11 @@ func _zombie_checks() -> void:
 	check("chase: a zombie 21 m off reaches the player (%.1f m, on the field %s)" % [_flat_dist(z.feet(), m.player_feet()), used_field[0]],
 			close and used_field[0])
 	check("chase: it hits the player (%d hits)" % z.hits, z.hits > 0)
+	await w.get_tree().create_timer(0.5).timeout
+	var pb: CharacterBody3D = w.pawn.body
+	var landed := await _until(func() -> bool: return pb.is_on_floor(), 2.0)
+	check("chase: knocked up by the blow, the player lands again (on the floor %s, %.2f m over the arena)"
+			% [landed, m.player_feet().y - (top + 1) * plate], landed)
 	await w._shot("user://dev/mobs_zombie.png")
 
 	# A wall 2 bricks high across the arena at x = 48, with a 2-stud gap.

@@ -44,7 +44,7 @@ long on purpose: a broken wall must leave time to build again.
 | Stud Blaster | kinetic, bricks. `TDTurret`, fast and light, 11 m. Breaks bricks, never shoots a spirit |
 | Brick Cannon | kinetic, bricks. `TDTurret`, slow, 15 m, splash (half damage round the target) |
 | Plasma Ward | plasma. `TDBlocker`, brick posts and a plasma screen, must stand on a lane. Holds spirits; possessed bricks roll through |
-| Plasma Trapper | plasma. `TDBlocker` with a `VacuumBeam` and an `AnchorTrap`: burns spirits (and the ghost inside a brick, through it), boxes what it wears down. Stands in a spirit's way only |
+| Plasma Trapper | plasma. `TDBlocker` with a `VacuumBeam` and an `AnchorTrap`: burns spirits, chips possessed bricks slowly (plasma, a quarter of kinetic), boxes what it wears down. Stands in a spirit's way only |
 | Core | `TDObjective`, 3000 health |
 
 Towers and the core have a `FIXTURE` box: the player stands against them and
@@ -189,7 +189,9 @@ kinds of tower paid from two purses.
 brick it wears (`object`) and the ghost itself (`ectoplasm`). Kinetic damage --
 the blaster, the cannon, the player's gun -- lands on the brick and breaks it;
 it never hurts the spirit. Plasma (the trapper's `VacuumBeam`, the `energy`
-element tuned to `ectoplasm`) reaches the spirit through the brick and burns it.
+element) chips the brick at a quarter of kinetic's rate and burns the spirit
+only once the brick is broken (Docs/HauntRun.md 8.1, 2026-12-01; it used to
+reach the spirit through the brick).
 A broken brick lets the spirit out, still walking the lane. A free `spirit`
 (a wave kind) comes in wearing nothing. Specials (a group's `elite_chance`)
 cannot be burnt out, only boxed by a trapper's `AnchorTrap`.
@@ -217,8 +219,8 @@ arsenal's wheel swap).
 **The player's plasma beam.** BoomerBorder's `VacuumBeam` -- the same beam a
 trapper runs -- on the player's camera, held on F (`DefenseScene.BEAM_KEY`,
 read by the scene: F is the mech order elsewhere and there is no mech here; a
-new input action would mean `project.godot`). It burns a spirit, and the ghost
-inside a brick through it; it hauls an exposed spirit in front of the player
+new input action would mean `project.godot`). It burns a spirit, and chips a possessed
+brick slowly (Docs/HauntRun.md 8.1); it hauls an exposed spirit in front of the player
 (the lane lets go of it while held); a special it wears down to its floor and
 never kills, so the player drags that one into a trapper's box. The gun holds
 fire while it is on. It burns 6 plasma a second from the purse while on
@@ -230,7 +232,7 @@ hosing the air does not.
 
 | What | Why |
 |---|---|
-| `BaseGhost` takes hits through `DamageSystem`'s `takes_packet` hook, with BoomerBorder's split routing (`take_packet`) | brick city's DamageSystem lands an element on the TOP layer (Weapons' COMBAT_DESIGN 4.2); a ghost needs plasma to reach the spirit through the brick |
+| `BaseGhost` takes hits through `DamageSystem`'s `takes_packet` hook (`take_packet`): kinetic on the top layer, an element on the object while possessed and on its tuned layer once exposed | BoomerBorder's split routing sent plasma through the brick to the spirit; since 2026-12-01 the brick must break first (Docs/HauntRun.md 8.1) |
 | `_filter_damage` gives plain bullets 0 on the spirit | brick city's HealthPool counts an empty element as 1.0 without asking the ghost's table |
 
 **The defense's own rules over the module's** (`DefenseGhosts.targets_for`,

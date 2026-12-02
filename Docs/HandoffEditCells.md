@@ -1171,10 +1171,11 @@ after the shot on average, worst 4 (all off 2.45); a shot naming one section
 is drawn the next frame; the 3-4 frame ones loosed a small piece a frame
 later and the section rightly waits for that piece's handover.
 
+**5c for sections (same day, merged after):** `BrickTerrain.relight_section` (a bake from kept regions; every region the same but its light -> attribute streams, studs, overlay for `TerrainTile.apply_light`, else the bake as "full"; nothing kept -> the bake itself) and `terrain_deep.light_only` (on; `-- --deep-no-light-only`): sections named by an edit's light box alone get a "light" swap in the same batch. Bench `--deep --check --sec-region=16`: 9 rewrites == build_section_uncached, 0 differ. Gates: handover PASS (10 light rewrites, 0 fallbacks; cave shots 1.9 frames), deep standing. Not timed on a quiet machine (the user's game was running).
+
 **Left for step 7** (B's build_section breakdown: behind cells 1.8-2.4 ms
 section-wide, light 2.8-3.5, boxes 1.1-1.3 section-wide, arrays 1.2, regions
-5): the sections' light-only rewrites (5c: sections named by `light_lo` alone
--> relight + `TerrainTile.apply_light`, a "light" swap); 16-course height
+5): 16-course height
 bands (needs a y range in `RegionRect` / `mask_faces`); behind cells and
 boxes per region.
 
@@ -1191,6 +1192,18 @@ The bench and breaklag against step 0, and the targets:
 | 300 bricks a second for 10 s | not measured | the MineWorld.md 21 budget: terrain main <= 1.5 ms mean, <= 3 ms any frame; workers <= 2-3 cores |
 
 These are guesses until step 0 and each step measure them.
+
+Also in step 8's runs (each windowed, on a quiet, awake machine -- display
+sleep and other chats' runs spoiled earlier pairs -- started under 80 C, one
+run a command, on and off alternated, at least two pairs):
+- **5c on vs off**: `--gate=multibreak` and `-- --no-light-only`; frames over
+  25 ms and worst frame each way. Only one clean pair so far (on 1 over 25 ms,
+  worst 27.5; off 5, worst 31.6), taken BEFORE the refill drop fix (main
+  aecbb78b) -- retake, the off side may look better now.
+- **Exact edge reads vs block serials**: `-- --edge-serials`, the same gate
+  (the bench numbers are in "After 5c" above; no windowed A/B was taken).
+- The mine `--gate`'s "swap parts" line: every part under ~1 ms (the refill
+  was 15-57 ms before aecbb78b).
 
 ## Rules to keep (CLAUDE.md)
 

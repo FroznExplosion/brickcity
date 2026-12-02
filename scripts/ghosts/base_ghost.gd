@@ -92,6 +92,13 @@ const SELF_ID := &"self"
 const ENERGY_ROUND_ID := &"energy_round"
 
 
+## Plasma (`energy`, the beam and the trapper) on a possessed object, when the project's
+## matrix names no rate: a fraction of kinetic. While a ghost is possessed every element lands on
+## the object, and on the spirit only once the object is broken (Docs/HauntRun.md 8.1, decided
+## 2026-12-01). Kinetic never touches the spirit. Plasma bullets are [constant ENERGY_ROUND_ID]:
+## full damage to the object, and the common inside burns as it breaks (the vaporise rule).
+const PLASMA_ON_OBJECT := 0.25
+
 ## Elements that burn a spirit rather than merely breaking its furniture. Anything in here kills
 ## the common inside the moment the shell comes off — the QoL rule that ends the double-tap.
 const ECTO_BURNING := [&"energy", ENERGY_ROUND_ID]
@@ -108,6 +115,10 @@ static var _matrix_cache: Dictionary = {}
 @export var archetype: Archetype = Archetype.MELEE
 ## Health of the ghost itself, behind the shell. 0 = derive from [member ghost_class].
 @export var ghost_hp: float = 0.0
+
+## Fling shards of the prop's mesh when its shell breaks. Off when the prop is a real brick
+## build that comes apart into its own bricks (WornBuild, Docs/HauntRun.md 2).
+@export var fling_debris: bool = true
 
 @export_group("Class balance")
 ## Ectoplasm of a COMMON. Clutter: half a second of beam and it pops.
@@ -331,6 +342,12 @@ static func _ghost_matrix(source: EffectivenessMatrix) -> EffectivenessMatrix:
 	var row: Dictionary = derived.table.get(KINETIC_ID, {})
 	row[ECTOPLASM_LAYER] = 0.0
 	derived.table[KINETIC_ID] = row
+	# Plasma on a possessed object: a fraction of kinetic (Docs/HauntRun.md 8.1), unless the
+	# source table says otherwise.
+	var erow: Dictionary = derived.table.get(&"energy", {})
+	if not erow.has(OBJECT_LAYER):
+		erow[OBJECT_LAYER] = PLASMA_ON_OBJECT
+	derived.table[&"energy"] = erow
 	# Self-inflicted damage is unscaled by construction, so `break_shell`/`banish` take off
 	# exactly what they ask for whatever the project's table says.
 	derived.table[SELF_ID] = {OBJECT_LAYER: 1.0, ECTOPLASM_LAYER: 1.0}
@@ -389,9 +406,9 @@ func _build_health() -> void:
 		_ecto_index = 1
 		pool.layer_configs = [shell, core]
 
-	# Explicit rather than the -1 default: the ghost is the vital layer, so a matched
-	# energy hit that cores it through an intact shell is a kill (Amendment A.3). That
-	# IS the design — a beam should not have to break the furniture first.
+	# Explicit rather than the -1 default: the ghost is the vital layer, so emptying it is a
+	# kill. Since 2026-12-01 nothing reaches it through an intact shell (take_packet,
+	# Docs/HauntRun.md 8.1): the furniture has to break first.
 	pool.vital_layer_index = _ecto_index
 	add_child(pool)
 
@@ -953,6 +970,10 @@ func _apply_phase_visuals() -> void:
 ## enough to do to a whole room of props at once, which is the point.
 func _shatter_prop() -> void:
 	var parent := get_tree().current_scene if get_tree() != null else get_parent()
+	if not fling_debris:
+		if _prop_visual != null:
+			_prop_visual.visible = false
+		return
 	if parent == null or prop == null:
 		return
 	var origin := global_position + Vector3(0.0, prop.get_hover_height(), 0.0)
@@ -1479,6 +1500,13 @@ func cracks_opened() -> int:
 	return _cracks
 
 
+## Does the object this ghost wears stand between every element and the spirit? True while
+## it is possessed and the object still has health.
+func possessed_shields() -> bool:
+	return phase == Phase.POSSESSED and _shell_index >= 0 and pool != null \
+			and pool.get_layer_value(_shell_index) > 0.0
+
+
 ## 0..1 of the ghost itself remaining — the number capture gates on
 ## ([AnchorTrap.capture_threshold]; GDD: traps only snap shut below 25%).
 func ghost_fraction() -> float:
@@ -1486,9 +1514,11 @@ func ghost_fraction() -> float:
 
 
 ## BRICK CITY'S DamageSystem hook (`takes_packet`, set in [method _build_health]): one hit,
-## routed the way this ghost was designed for -- BoomerBorder's split routing (SPEC
-## Amendment A.2): the kinetic part on the topmost living layer, the element part straight to
-## the element's tuned layer, so an energy beam cores the ghost through an intact shell.
+## routed by layer (Docs/HauntRun.md 8.1). The kinetic part lands on the topmost living layer.
+## The element part lands on the OBJECT while the ghost is possessed -- plasma chips furniture
+## far slower than kinetic (the matrix's energy-vs-object cell) -- and on the element's tuned
+## layer once the object is broken. BoomerBorder's split routing (SPEC Amendment A.2) let an
+## element tuned to ectoplasm core the ghost through intact furniture; that is gone.
 func take_packet(packet: DamagePacket) -> DamageSystem.DamageResult:
 	var result := DamageSystem.DamageResult.new()
 	if packet == null or pool == null or pool.is_dead():
@@ -1506,8 +1536,10 @@ func take_packet(packet: DamagePacket) -> DamageSystem.DamageResult:
 	if kinetic_amount > 0.0:
 		pool.apply_impact(kinetic_amount, KINETIC_ID, extra)
 	if has_element and elemental_amount > 0.0 and not pool.is_dead():
-		pool.apply_to_layer_type(elemental_amount * extra, packet.element.tuned_layer_type,
-				packet.element.id)
+		var layer: StringName = packet.element.tuned_layer_type
+		if possessed_shields():
+			layer = OBJECT_LAYER
+		pool.apply_to_layer_type(elemental_amount * extra, layer, packet.element.id)
 	result.was_crit = packet.crit
 	result.dealt = before - pool.total_current()
 	result.killed = pool.is_dead()

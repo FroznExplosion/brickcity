@@ -10,6 +10,11 @@ extends Node
 ##             at the world's spawn with full health. The inventory is KEPT
 ##             (nothing is dropped): what dying costs is the walk back.
 ##   creative  monsters only shove; dying (lava, a fall) still brings you back.
+##   invincible  the developer's invincible player (DevMode, Options >
+##             Gameplay; on by default while the game is built): nothing
+##             lands on the pawn's health, so no harm and no death -- the
+##             shove still comes. Never in a gate run (`_gate`): the gates
+##             measure the player being hurt and dying.
 
 const REGEN := 0.5
 const REGEN_DELAY := 6.0
@@ -58,6 +63,8 @@ func step(delta: float) -> void:
 				cfg.regen_rate = REGEN
 				cfg.regen_delay = REGEN_DELAY
 		p.health.died.connect(_on_died)
+	if not bool(host.get("_gate")):
+		p.health.invulnerable = DevMode.player_invincible()
 	if dead:
 		_dead_t += delta
 		if _label != null:

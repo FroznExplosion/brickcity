@@ -489,7 +489,8 @@ func _move(delta: float, wish: Vector3, speed: float) -> void:
 	var push := Gravity.flat(shove, pawn.up)
 	if Gravity.vert(shove, pawn.up) > 0.0 and Gravity.vert(b.velocity, pawn.up) < Gravity.vert(shove, pawn.up):
 		b.velocity = Gravity.with_vert(b.velocity, pawn.up, Gravity.vert(shove, pawn.up))
-	pawn.shove *= exp(-Pawn.SHOVE_DECAY * delta)
+	# The lift is spent on this tick (Pawn.shove); the flat push bleeds off.
+	pawn.shove = push * exp(-Pawn.SHOVE_DECAY * delta)
 	var before := b.global_position
 	b.velocity += push
 	b.move_and_slide()

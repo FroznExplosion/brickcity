@@ -1116,6 +1116,10 @@ public:
     /// absent), studs, overlay bricks, light keys and `geo_hash` (build_tile's
     /// for the same geometry); "fallback" when it cannot.
     static Dictionary relight_tile(int tx, int tz, const PackedInt32Array &layout);
+    /// Step 7: a deep section's light-only rewrite (relight_tile's third
+    /// path): bake from kept regions; every region the same but its light ->
+    /// attribute streams etc. for TerrainTile.apply_light, else "full".
+    static Dictionary relight_section(int tx, int sy, int tz, const PackedInt32Array &layout);
     static Dictionary relight_stats(bool reset = false);
     static Array kept_tile_geometry(int tx, int tz);
     /// The old edge part of the region hash (block serials over the whole
