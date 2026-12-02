@@ -1182,6 +1182,8 @@ section-wide, light 2.8-3.5, boxes 1.1-1.3 section-wide, arrays 1.2, regions
 5): the behind cells, made section-wide every bake (1.8-2.4 ms): keep them and redo only
 round the edit.
 
+**Design for the behind cells kept (read 2026-12-02, not built).** `exposed_brick_cells` marks every cell of every brick that has a cell beside open air. What one cell's mark reads: its brick's rect (`BondView::rect`: placed blocks, built cells' old-lattice brick, or the pattern brick cut to its own cells -- never past the pattern library's 16-stud square, up to 3 courses tall) and `s.open` beside every cell of that brick. `open` is a flood fill: breaking into a sealed pocket changes it over the whole pocket, so the change set must be a diff of `vox` AND `open` against the kept sample, not the cell log. Exact rule: D = cells whose vox or open differ; a mark can change only for a brick with a cell in D or beside it, so recompute the marks in B' = bbox(D) grown 17 studs / 10 plates from seeds in B'' = B' grown again by the same, and keep the old marks outside B'. With 16-stud squares B'' is the whole sample across (36 studs): the gain is in height only, ~98 -> ~45 plates for a small edit, so ~1 ms of the 1.8-2.4. Memory: vox + open + marks kept per kept section, ~380 KB x 27 = ~10 MB (40 MB with the regions: under the ~50 MB ask). Check: the bench's `--deep --check` (every key of a bake == uncached; the region hashes read the behind cells, so a wrong mark shows). Worth doing only with step 8's numbers in hand: the section bake is ~12 ms, the light pass (2.8-3.5) and the regions (5) are bigger.
+
 ### Step 8 -- the final numbers
 
 The bench and breaklag against step 0, and the targets:
