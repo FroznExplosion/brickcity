@@ -206,6 +206,8 @@ int lake_level_at(const GenParams &p, uint32_t seed, int x, int z, int *bed = nu
 /// chosen to jut, else false. Null: no juts.
 using JutBrickFn = bool (*)(int x, int yb, int z, int &bx, int &bz, int &sx, int &sz);
 void set_jut_hook(JutBrickFn f);
+/// Cell (x, yb, z) is solid only because a jut fills it (probes).
+bool is_jut(uint32_t seed, int x, int yb, int z);
 inline BColumn biome_column(uint32_t seed, int x, int z) { return biome_column(gen_params(), seed, x, z); }
 /// The material of brick `yb` (absolute brick index) of the column, 0 air.
 int biome_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z);

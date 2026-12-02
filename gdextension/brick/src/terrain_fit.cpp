@@ -1876,6 +1876,9 @@ bool jut_brick(int x, int yb, int z, int &bx, int &bz, int &sx, int &sz) {
 
 void TerrainFit::set_enabled(bool on) {
     if (!g_world) g_world = std::make_unique<World>();
+    // The calibration samples the ground WITHOUT juts (they come with the
+    // library it makes): a hook left from before would change its bricks.
+    brick::set_jut_hook(nullptr);
     if (on && !g_world->calibrated && world_params()) {
         auto p = std::make_shared<FitParams>(*world_params());
         make_world_library(*p);
@@ -2012,6 +2015,10 @@ int brick::fit_square_offset() {
     return L ? L->offset : -1;
 }
 
+bool TerrainFit::jut_at(int x, int course, int z) {
+    return brick::is_jut((uint32_t)BrickTerrain::get_seed(), x, course, z);
+}
+
 Dictionary TerrainFit::brick_at(int x, int course, int z) {
     brick::FitBrick b;
     Dictionary d;
@@ -2133,6 +2140,7 @@ void TerrainFit::_bind_methods() {
     ClassDB::bind_static_method("TerrainFit", D_METHOD("get_configured"), &TerrainFit::get_configured);
     ClassDB::bind_static_method("TerrainFit", D_METHOD("get_calibration"), &TerrainFit::get_calibration);
     ClassDB::bind_static_method("TerrainFit", D_METHOD("brick_at", "x", "course", "z"), &TerrainFit::brick_at);
+    ClassDB::bind_static_method("TerrainFit", D_METHOD("jut_at", "x", "course", "z"), &TerrainFit::jut_at);
     ClassDB::bind_static_method("TerrainFit", D_METHOD("set_enabled", "on"), &TerrainFit::set_enabled);
     ClassDB::bind_static_method("TerrainFit", D_METHOD("check_generated", "tile", "y_lo", "y_hi"), &TerrainFit::check_generated);
     ClassDB::bind_static_method("TerrainFit", D_METHOD("get_enabled"), &TerrainFit::get_enabled);
