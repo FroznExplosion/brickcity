@@ -1,0 +1,24 @@
+{
+	"items": {
+		"piece_slope": { "name": "Slope", "kind": "piece", "detail": "Slopes", "max_stack": 64, "colour": "#a89f8e", "glyph": "◢",
+			"description": "A steep slope, 1 stud deep, one brick tall. Right: in front of the step looked at (its back against it), or on the top looked at (falling toward you)." },
+		"piece_slope_long": { "name": "Gentle slope", "kind": "piece", "detail": "SlopesLong", "max_stack": 64, "colour": "#a89f8e", "glyph": "◣",
+			"description": "A slope 2 studs deep, one brick tall: walked up like a ramp. Right: in front of a step, or on a top." },
+		"piece_slope_curved": { "name": "Curved slope", "kind": "piece", "detail": "SlopesCurved", "max_stack": 64, "colour": "#a89f8e", "glyph": "◠",
+			"description": "A curved slope 2 studs deep, one brick tall: walked up like a ramp. Right: in front of a step, or on a top." },
+		"piece_slope_tall2": { "name": "Tall slope", "kind": "piece", "detail": "SlopesTall2", "max_stack": 64, "colour": "#a89f8e", "glyph": "◤",
+			"description": "A slope two bricks tall, 2 studs deep: walked up like a ramp. Right: in front of a step, or on a top." },
+		"piece_slope_tall3": { "name": "Steep tall slope", "kind": "piece", "detail": "SlopesTall3", "max_stack": 64, "colour": "#a89f8e", "glyph": "▲",
+			"description": "A 75-degree slope three bricks tall, 1 stud deep. Right: in front of a step, or on a top." },
+		"piece_corner_in": { "name": "Inside corner", "kind": "piece", "detail": "SlopeCornersIn", "max_stack": 64, "colour": "#a89f8e", "glyph": "◺",
+			"description": "A slope's inside corner, where two steps meet. Right: on the top looked at, opening toward you." },
+		"piece_corner_out": { "name": "Outside corner", "kind": "piece", "detail": "SlopeCornersOut", "max_stack": 64, "colour": "#a89f8e", "glyph": "◸",
+			"description": "A slope's outside corner, where a step turns. Right: on the top looked at, falling toward you." },
+		"piece_tile": { "name": "Smooth tile", "kind": "piece", "detail": "DetailTiles", "max_stack": 64, "colour": "#a89f8e", "glyph": "▬",
+			"description": "A 1x1 smooth tile, one plate tall. Right: on the top looked at." },
+		"piece_spike": { "name": "Spike", "kind": "piece", "detail": "Spikes", "max_stack": 64, "colour": "#8a8478", "glyph": "♦",
+			"description": "A stalagmite, or a stalactite under a roof. Right: on the top looked at, or hung from the roof looked at." },
+		"piece_side_stud": { "name": "Side stud", "kind": "piece", "detail": "SideStuds", "max_stack": 64, "colour": "#a89f8e", "glyph": "•",
+			"description": "A stud standing out of a wall. Right: on the face looked at." }
+	}
+}

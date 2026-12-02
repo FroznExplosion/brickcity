@@ -976,6 +976,19 @@ func detail_hit(from: Vector3, to: Vector3) -> Dictionary:
 	return best
 
 
+## What breaking a piece gives (Docs/TerrainRegions.md 14.6): the piece item
+## of its kind (a shore's wet tile is a tile).
+const DETAIL_ITEMS := {
+	"Slopes": &"piece_slope", "SlopesLong": &"piece_slope_long", "SlopesCurved": &"piece_slope_curved",
+	"SlopeCornersIn": &"piece_corner_in", "SlopeCornersOut": &"piece_corner_out", "DetailTiles": &"piece_tile",
+	"Spikes": &"piece_spike", "SlopesTall2": &"piece_slope_tall2", "SlopesTall3": &"piece_slope_tall3",
+	"SideStuds": &"piece_side_stud", "ShoreTiles": &"piece_tile",
+}
+## The pieces broken since the caller last took them (break_detail appends,
+## the mine world drains): {kind, xf (global), colour, placed}.
+static var broken_out: Array = []
+
+
 ## Breaks one piece (detail_hit's): gone from the screen now (its instance
 ## scaled to nothing, here and in the kept array), from every bake after
 ## (BrickTerrain.remove_detail) and from the ramps' collider.
@@ -986,8 +999,12 @@ func break_detail(kind: String, index: int) -> bool:
 	var i := index * stride
 	if i + stride > buf.size():
 		return false
-	if not BrickTerrain.remove_detail(_detail_key(kind, buf, i), tx, tz):
+	var how := int(BrickTerrain.remove_detail(_detail_key(kind, buf, i), tx, tz))
+	if how == 0:
 		return false
+	if is_inside_tree():
+		broken_out.append({"kind": kind, "xf": global_transform * _instance_xf(buf, i),
+				"colour": Color(buf[i + 12], buf[i + 13], buf[i + 14]), "placed": how == 2})
 	for k in [0, 1, 2, 4, 5, 6, 8, 9, 10]:
 		buf[i + k] = 0.0
 	_data[key] = buf
@@ -997,6 +1014,20 @@ func break_detail(kind: String, index: int) -> bool:
 	if RAMP_KINDS.has(kind) and _ramp_body.is_valid():
 		_build_ramps()
 	return true
+
+
+## Is a piece's origin within `r` of `at` (tile-local)? A placed piece is
+## refused where one stands already.
+func detail_near(at: Vector3, r: float) -> bool:
+	var stride := _detail_stride()
+	var r2 := r * r
+	for kind in DETAIL_KINDS:
+		var buf: PackedFloat32Array = _data.get(DETAIL_KINDS[kind][0], PackedFloat32Array())
+		for i in range(0, buf.size(), stride):
+			if Vector3(buf[i + 3], buf[i + 7], buf[i + 11]).distance_squared_to(at) <= r2 \
+					and _instance_xf(buf, i).basis.determinant() != 0.0:
+				return true
+	return false
 
 
 ## A blast: every piece whose origin is within `radius` of `at` (tile-local)

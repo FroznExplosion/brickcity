@@ -6456,6 +6456,83 @@ static void push_detail_k(DetailBufs &d, int kind, const Vector3 &X, const Vecto
     push_detail(d[(size_t)kind], X, Y, Z, o, c);
 }
 
+static Vector3 detail_probe(int kind, const float *b);
+
+/// PLACED PIECES (Docs/TerrainRegions.md 14.6): the player's, by name; each
+/// tile's names (its anchor's tile) for the bake. Under g_detail_rm_lock.
+struct PlacedDetail {
+    int kind = 0;
+    float b[16];          ///< push_detail's 16 floats, the origin in world (terrain) metres
+    int ax = 0, ap = 0, az = 0;   ///< the cell it fills (its anchor), plates
+    int sx = 0, sp = 0, sz = 0;   ///< the cell it stands on
+};
+static std::unordered_map<int64_t, PlacedDetail> g_detail_placed;
+static std::unordered_map<int64_t, std::vector<int64_t>> g_detail_placed_tile;   // tile key -> names
+static std::atomic<bool> g_detail_placed_any{ false };
+
+static int64_t detail_tile_key(int tx, int tz) {
+    return ((int64_t)tx << 32) ^ (int64_t)(uint32_t)tz;
+}
+
+/// Fills a placed piece's cells from its frame: the anchor is the middle of
+/// what it fills (detail_probe), the support half a cell back along -Y.
+static void placed_cells(PlacedDetail &p) {
+    const Vector3 q = detail_probe(p.kind, p.b);
+    const Vector3 yn = Vector3(p.b[1], p.b[5], p.b[9]).normalized();
+    const Vector3 o(p.b[3], p.b[7], p.b[11]);
+    p.ax = (int)std::floor(q.x / STUD_M);
+    p.ap = (int)std::floor(q.y / PLATE_M);
+    p.az = (int)std::floor(q.z / STUD_M);
+    // Upright or hung: the plate under (over) its origin, in the anchor's
+    // column; sideways (a side stud): the cell behind its face, at its height.
+    const bool vertical = std::fabs(yn.y) > 0.5f;
+    const Vector3 sp = vertical ? Vector3(q.x, o.y - yn.y * 0.5f * PLATE_M, q.z)
+                                : Vector3(o.x - yn.x * 0.5f * STUD_M, q.y, o.z - yn.z * 0.5f * STUD_M);
+    p.sx = (int)std::floor(sp.x / STUD_M);
+    p.sp = (int)std::floor(sp.y / PLATE_M);
+    p.sz = (int)std::floor(sp.z / STUD_M);
+}
+
+static bool placed_stands(const PlacedDetail &p) {
+    return g_field.solid_at(p.ax, p.ap, p.az) == MAT_AIR && g_field.solid_at(p.sx, p.sp, p.sz) != MAT_AIR;
+}
+
+/// The placed pieces of tile (tx, tz) whose anchor is in columns [x0, x1) x
+/// [z0, z1) (tile-local) and plates [lo, hi), standing: into d (tile-local).
+static void push_placed(DetailBufs &d, int tx, int tz, int x0, int z0, int x1, int z1, int lo, int hi) {
+    if (!g_detail_placed_any.load(std::memory_order_relaxed)) {
+        return;
+    }
+    std::vector<PlacedDetail> mine;
+    {
+        std::lock_guard<std::mutex> lk(g_detail_rm_lock);
+        auto it = g_detail_placed_tile.find(detail_tile_key(tx, tz));
+        if (it == g_detail_placed_tile.end()) {
+            return;
+        }
+        for (int64_t k : it->second) {
+            auto pit = g_detail_placed.find(k);
+            if (pit == g_detail_placed.end()) {
+                continue;
+            }
+            const PlacedDetail &p = pit->second;
+            const int lx = p.ax - tx * TILE, lz = p.az - tz * TILE;
+            if (lx >= x0 && lx < x1 && lz >= z0 && lz < z1 && p.ap >= lo && p.ap < hi) {
+                mine.push_back(p);
+            }
+        }
+    }
+    const float ox = (float)(tx * TILE) * STUD_M, oz = (float)(tz * TILE) * STUD_M;
+    for (const PlacedDetail &p : mine) {
+        if (!placed_stands(p)) {
+            continue;
+        }
+        const float *b = p.b;
+        push_detail(d[(size_t)p.kind], Vector3(b[0], b[4], b[8]), Vector3(b[1], b[5], b[9]),
+                Vector3(b[2], b[6], b[10]), Vector3(b[3] - ox, b[7], b[11] - oz), Color(b[12], b[13], b[14], 1.0f));
+    }
+}
+
 /// Where a detail piece reads its light: the middle of what it fills, by
 /// kind (corners and tiles have their origin at a corner of their cell).
 static Vector3 detail_probe(int kind, const float *b) {
@@ -6711,14 +6788,133 @@ void BrickTerrain::set_edge_slopes(bool on) { brick::g_edge_slopes = on; }
 int64_t BrickTerrain::detail_key(int kind, Vector3 world_origin, Vector3 y_axis, Vector3 z_axis) {
     return ::detail_key(kind, world_origin, y_axis, z_axis);
 }
-bool BrickTerrain::remove_detail(int64_t key, int tx, int tz) {
+int BrickTerrain::remove_detail(int64_t key, int tx, int tz) {
     std::lock_guard<std::mutex> lk(::g_detail_rm_lock);
-    if (!::g_detail_rm.insert(key).second) {
-        return false;
+    auto pit = ::g_detail_placed.find(key);
+    if (pit != ::g_detail_placed.end()) {
+        const int ptx = brick::floor_div(pit->second.ax, TILE), ptz = brick::floor_div(pit->second.az, TILE);
+        auto &v = ::g_detail_placed_tile[::detail_tile_key(ptx, ptz)];
+        v.erase(std::remove(v.begin(), v.end(), key), v.end());
+        ::g_detail_placed.erase(pit);
+        ++::g_detail_rm_serial[::detail_tile_key(ptx, ptz)];
+        ::g_detail_rm_any.store(true);
+        return 2;
     }
-    ++::g_detail_rm_serial[((int64_t)tx << 32) ^ (int64_t)(uint32_t)tz];
+    if (!::g_detail_rm.insert(key).second) {
+        return 0;
+    }
+    ++::g_detail_rm_serial[::detail_tile_key(tx, tz)];
     ::g_detail_rm_any.store(true);
-    return true;
+    return 1;
+}
+Dictionary BrickTerrain::place_detail(int kind, Vector3 x_axis, Vector3 y_axis, Vector3 z_axis,
+        Vector3 world_origin, Color colour) {
+    Dictionary out;
+    if (kind < 0 || kind >= ::DK_COUNT) {
+        return out;
+    }
+    ::PlacedDetail p;
+    p.kind = kind;
+    PackedFloat32Array b;
+    ::push_detail(b, x_axis, y_axis, z_axis, world_origin, colour);
+    for (int i = 0; i < 16; ++i) {
+        p.b[i] = b[i];
+    }
+    p.b[15] = 1.0f;
+    ::placed_cells(p);
+    const int64_t key = ::detail_key(kind, world_origin, y_axis, z_axis);
+    const int ptx = brick::floor_div(p.ax, TILE), ptz = brick::floor_div(p.az, TILE);
+    {
+        std::lock_guard<std::mutex> lk(::g_detail_rm_lock);
+        if (::g_detail_placed.count(key) != 0) {
+            return out;
+        }
+        ::g_detail_placed[key] = p;
+        ::g_detail_placed_tile[::detail_tile_key(ptx, ptz)].push_back(key);
+        ++::g_detail_rm_serial[::detail_tile_key(ptx, ptz)];
+        ::g_detail_rm_any.store(true);
+        ::g_detail_placed_any.store(true);
+    }
+    out["key"] = key;
+    out["tx"] = ptx;
+    out["tz"] = ptz;
+    out["lo"] = Vector3i(std::min(p.ax, p.sx), std::min(p.ap, p.sp), std::min(p.az, p.sz));
+    out["hi"] = Vector3i(std::max(p.ax, p.sx), std::max(p.ap, p.sp), std::max(p.az, p.sz));
+    out["stands"] = ::placed_stands(p);
+    return out;
+}
+PackedFloat32Array BrickTerrain::get_detail_placed() {
+    PackedFloat32Array out;
+    std::lock_guard<std::mutex> lk(::g_detail_rm_lock);
+    for (const auto &kv : ::g_detail_placed) {
+        const ::PlacedDetail &p = kv.second;
+        out.push_back((float)p.kind);
+        for (int i = 0; i < 12; ++i) {
+            out.push_back(p.b[i]);
+        }
+        out.push_back(p.b[12]);
+        out.push_back(p.b[13]);
+        out.push_back(p.b[14]);
+    }
+    return out;
+}
+void BrickTerrain::set_detail_placed(PackedFloat32Array data) {
+    {
+        std::lock_guard<std::mutex> lk(::g_detail_rm_lock);
+        ::g_detail_placed.clear();
+        ::g_detail_placed_tile.clear();
+    }
+    for (int64_t i = 0; i + 16 <= data.size(); i += 16) {
+        const float *f = data.ptr() + i;
+        const Vector3 X(f[1], f[5], f[9]), Y(f[2], f[6], f[10]), Z(f[3], f[7], f[11]), o(f[4], f[8], f[12]);
+        place_detail((int)f[0], X, Y, Z, o, Color(f[13], f[14], f[15], 1.0f));
+    }
+    {
+        std::lock_guard<std::mutex> lk(::g_detail_rm_lock);
+        ::g_detail_placed_any.store(!::g_detail_placed.empty());
+    }
+    brick::bump_field_version();   // every tile baked again with them
+}
+PackedFloat32Array BrickTerrain::take_placed_in(Vector3i lo, Vector3i hi) {
+    PackedFloat32Array out;
+    if (!::g_detail_placed_any.load(std::memory_order_relaxed)) {
+        return out;
+    }
+    auto in_box = [&](int x, int y, int z) {
+        return x >= lo.x && x <= hi.x && y >= lo.y && y <= hi.y && z >= lo.z && z <= hi.z;
+    };
+    std::vector<std::pair<int64_t, ::PlacedDetail>> near;
+    {
+        std::lock_guard<std::mutex> lk(::g_detail_rm_lock);
+        for (int tz = brick::floor_div(lo.z - 1, TILE); tz <= brick::floor_div(hi.z + 1, TILE); ++tz) {
+            for (int tx = brick::floor_div(lo.x - 1, TILE); tx <= brick::floor_div(hi.x + 1, TILE); ++tx) {
+                auto it = ::g_detail_placed_tile.find(::detail_tile_key(tx, tz));
+                if (it == ::g_detail_placed_tile.end()) {
+                    continue;
+                }
+                for (int64_t k : it->second) {
+                    const ::PlacedDetail &p = ::g_detail_placed.at(k);
+                    if (in_box(p.ax, p.ap, p.az) || in_box(p.sx, p.sp, p.sz)) {
+                        near.emplace_back(k, p);
+                    }
+                }
+            }
+        }
+    }
+    for (const auto &kp : near) {
+        const ::PlacedDetail &p = kp.second;
+        if (::placed_stands(p)) {
+            continue;
+        }
+        if (remove_detail(kp.first, 0, 0) == 2) {
+            const Vector3 q = ::detail_probe(p.kind, p.b);
+            out.push_back((float)p.kind);
+            out.push_back(q.x);
+            out.push_back(q.y);
+            out.push_back(q.z);
+        }
+    }
+    return out;
 }
 PackedInt64Array BrickTerrain::get_detail_removed() {
     PackedInt64Array out;
@@ -10654,6 +10850,7 @@ Dictionary BrickTerrain::build_section(int tx, int sy, int tz) {
             t_detail_gx0 = s.tx * TILE;
             t_detail_gz0 = s.tz * TILE;
             place_voxel_details(s, 0, 0, TILE, TILE, s.lo_owned(), s.hi_owned(), detail, nullptr);
+            push_placed(detail, s.tx, s.tz, 0, 0, TILE, TILE, s.lo_owned(), s.hi_owned());
         }
         stage("details");
         sky_light_pass(m, s, false, out, &studs);
@@ -12694,6 +12891,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         // below each column's top.
         place_voxel_details(s, R.x0, R.z0, R.x1, R.z1, s.lo_owned(), s.hi_owned(), o_detail,
                 [&](int lx, int lz) { return s.tp[TileSample::idx(lx, lz)]; });
+        push_placed(o_detail, s.tx, s.tz, R.x0, R.z0, R.x1, R.z1, s.lo_owned(), s.hi_owned());
     }
 
     // Does an n x n footprint at (lx, lz) sit on one flat, plate, unoccupied
@@ -13632,6 +13830,8 @@ static Dictionary build_section_impl(int tx, int sy, int tz, bool use_cache) {
                 t_detail_c0 = R.y0 == INT_MIN ? INT_MIN : floor_div(R.y0, PLATES_PER_CELL);
                 t_detail_c1 = R.y1 == INT_MAX ? INT_MAX : floor_div(R.y1 - 1, PLATES_PER_CELL);
                 place_voxel_details(s, R.x0, R.z0, R.x1, R.z1, s.lo_owned(), s.hi_owned(), o.detail, nullptr);
+                push_placed(o.detail, s.tx, s.tz, R.x0, R.z0, R.x1, R.z1,
+                        std::max(s.lo_owned(), R.y0), std::min(s.hi_owned(), R.y1));
                 t_detail_c0 = INT_MIN;
                 t_detail_c1 = INT_MAX;
             }
@@ -15207,6 +15407,13 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::get_detail_removed);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_detail_removed", "keys"),
         &BrickTerrain::set_detail_removed);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("place_detail", "kind", "x_axis", "y_axis", "z_axis",
+            "world_origin", "colour"), &BrickTerrain::place_detail);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_detail_placed"), &BrickTerrain::get_detail_placed);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_detail_placed", "data"),
+        &BrickTerrain::set_detail_placed);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("take_placed_in", "lo", "hi"),
+        &BrickTerrain::take_placed_in);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_region_studs"), &BrickTerrain::get_region_studs);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_tile_pack_stats", "reset"), &BrickTerrain::get_tile_pack_stats, DEFVAL(false));
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("take_dirty_regions"), &BrickTerrain::take_dirty_regions);

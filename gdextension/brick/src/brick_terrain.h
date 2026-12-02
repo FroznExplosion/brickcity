@@ -1242,11 +1242,27 @@ public:
     /// DetailKind / TerrainTile.DETAIL_KINDS order), world origin, Y and Z.
     static int64_t detail_key(int kind, Vector3 world_origin, Vector3 y_axis, Vector3 z_axis);
     /// Breaks a piece: left out of every bake after (tile tx, tz's regions
-    /// baked again). False if it was already.
-    static bool remove_detail(int64_t key, int tx, int tz);
+    /// baked again). 0 if it was already, 1 a generated piece (into the
+    /// broken set), 2 a placed piece (out of the placed list).
+    static int remove_detail(int64_t key, int tx, int tz);
     /// The broken pieces, for the world's save; set: loaded (every tile again).
     static PackedInt64Array get_detail_removed();
     static void set_detail_removed(PackedInt64Array keys);
+    /// PLACED PIECES (Docs/TerrainRegions.md 14.6): a piece the player put
+    /// down -- its kind, frame (X Y Z, world origin) and colour -- drawn by
+    /// every bake of its tile while the cell it fills is air and the one it
+    /// stands on solid. Returns {key, tx, tz, lo, hi (plate cells)}, or {}
+    /// when one of that name is there already.
+    static Dictionary place_detail(int kind, Vector3 x_axis, Vector3 y_axis, Vector3 z_axis,
+            Vector3 world_origin, Color colour);
+    /// Placed pieces, 16 floats each (kind, X, Y, Z, origin, r g b) for the
+    /// save; set: loaded (every tile again).
+    static PackedFloat32Array get_detail_placed();
+    static void set_detail_placed(PackedFloat32Array data);
+    /// After an edit of plate cells [lo, hi]: the placed pieces it buried (their
+    /// cell solid now) or undermined (what they stood on gone) leave the list.
+    /// Returns their kinds and anchors, 4 floats each (kind, x, y, z world).
+    static PackedFloat32Array take_placed_in(Vector3i lo, Vector3i hi);
     /// The top course laid on the ground's bond (Docs/TerrainBond.md); the
     /// mine world turns it on, every other scene keeps the packer's ladder.
     static void set_bond_top(bool on);
