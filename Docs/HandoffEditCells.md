@@ -949,6 +949,20 @@ each edit bake (slot, queue, bake, land, swap; build_tile's stages; bakes over
    shader-hole check. Say in the commit why (note 5). Then frame by frame
    (handover pictures, `--multibreak-shots`) for flashes, the gates below,
    "5d DONE" here, merge.
+**5d far bake, 2026-12-02 (branch edit-cells-5d, worktree C:/Users/lbaun/bc-5d,
+NOT merged).** Lever 1 done: `BakeCrew` (own helper threads; the caller works
+too, a busy crew = serial) bakes a tile's dirty regions side by side (a helper
+has its own BondView + rect memo), and `sky_light_pass` lights regions side by
+side when the light is kept and no grid was made. `BrickTerrain.set_bake_threads`
+(default 4, 1 = old order); bench and terrain_hash_probe take `--bake-threads=N`.
+Bytes: hash probe saved at 1 thread, compared at 4: 0 of 2304 differ; bench
+`--check --quick --mesh-region=16 --warm` PASS (also after merging main
+3d2e2cac). Bench (headless, editor open, relative): single build_tile mean
+11.7 -> 8.8 ms, worst 44 -> 28; blast 19 -> 12. NOT yet run: the windowed
+`--gate=bricks --no-instant-holes` (does the 20 m hole show the next frame?).
+If it still takes 2 frames: lever 2 (behind cells incremental, or split
+exposed_brick_cells by rows with per-thread views/outs ORed).
+
 - Gates for 5d: `--gate=breaklag --burst --burst-every=1` (frames line: all
   the next frame), `--gate=bricks` (near + far shot by the next frame),
   `--gate=handover`, `--gate=multibreak`, `--gate=collapse`, `--gate=seams`,
