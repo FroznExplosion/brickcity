@@ -248,6 +248,44 @@ func setup(material: Material) -> void:
 		_slot_coord.append(Vector2i.ZERO)
 		_slot_gen.append(0)
 		_free_slots.append(i)
+	if late_land and not RenderingServer.frame_pre_draw.is_connected(_late_land):
+		RenderingServer.frame_pre_draw.connect(_late_land)
+
+
+## LATE LANDING (Docs/HandoffEditCells.md 5d): an edit's bake (a drawn tile
+## rebuilt) that finished after this frame's `follow` lands and swaps at
+## frame_pre_draw, polled (never waited for). A bake that starts in the shot's
+## frame then has a frame PLUS the next frame's process to be drawn the frame
+## after the shot: a 20 m shot's ~16 ms bake sat right on the frame (1 or 2
+## frames by chance). New ground at the square's edge waits for `follow`.
+## The brick overlay (`overlay`, or this streamer's own) picks again here, so
+## the shot brick's box goes with the swap. `-- --no-late-land`: the old way.
+var late_land := not ("--no-late-land" in OS.get_cmdline_user_args())
+## The scene's brick overlay when it makes its own (the mine world's).
+var overlay: TerrainBricks = null
+## Edit bakes landed at frame_pre_draw (a count, for the gates).
+var late_landed := 0
+
+
+func _late_land() -> void:
+	if not is_inside_tree():
+		return
+	var order: Array[int] = []
+	for slot in _slot_task.size():
+		if _slot_task[slot] >= 0 and _tiles.has(_slot_coord[slot]) \
+				and WorkerThreadPool.is_task_completed(_slot_task[slot]):
+			order.append(slot)
+	if order.is_empty():
+		return
+	var v := TerrainTile.overlay_version
+	var t0 := Time.get_ticks_usec()
+	_land_slots(order, t0)
+	late_landed += order.size()
+	_swap_step(Time.get_ticks_usec())
+	if TerrainTile.overlay_version != v:
+		var o: TerrainBricks = overlay if overlay != null else bricks
+		if o != null:
+			o.pick_now()
 
 
 ## Leaving the tree with bakes in flight: wait for them, and keep nothing.
@@ -257,6 +295,8 @@ func setup(material: Material) -> void:
 ## (the combat arena's gate, twice in two runs, once the chamfered bakes ran
 ## under the city too: Docs/Terrain.md §22.15). A bake is a few milliseconds.
 func _exit_tree() -> void:
+	if RenderingServer.frame_pre_draw.is_connected(_late_land):
+		RenderingServer.frame_pre_draw.disconnect(_late_land)
 	for slot in _slot_task.size():
 		if _slot_task[slot] < 0:
 			continue

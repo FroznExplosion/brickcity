@@ -118,6 +118,10 @@ func _run() -> void:
 			mesh_region = int(a.get_slice("=", 1))
 		elif a.begins_with("--sec-region="):
 			sec_region = int(a.get_slice("=", 1))
+		elif a.begins_with("--bake-threads="):
+			# A tile's regions baked side by side (default 4) or, 1, one
+			# after another (Docs/HandoffEditCells.md 5d).
+			BrickTerrain.set_bake_threads(int(a.get_slice("=", 1)))
 		elif a.begins_with("--sec-band="):
 			BrickTerrain.set_section_band(int(a.get_slice("=", 1)))
 	BrickTerrain.set_collider_region(region)

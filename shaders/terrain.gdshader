@@ -87,12 +87,9 @@ group_uniforms overlay;
 // they still win the depth test against the face they lie on.
 uniform float overlay_reach = 0.0;
 uniform float overlay_fade = 1.5;
-// BROKEN BRICKS, AT ONCE (stage 6): a shot hides its brick's box the same
-// frame (TerrainBricks.hide_at); the flat faces of that brick fold to a point
-// here till the rebuilt tile is drawn. World space; `overlay_holes` of them.
-uniform int overlay_holes = 0;
-uniform vec3 overlay_hole_lo[32];
-uniform vec3 overlay_hole_hi[32];
+// (The instant holes -- overlay_holes, a shot brick's flat faces folded here
+// till its tile was rebuilt -- went in Docs/HandoffEditCells.md 5d: the
+// rebuilt tile is drawn the frame after the shot.)
 const float OVERLAY_RECESS = 0.013;
 const float OVERLAY_PULL = 0.002;
 /// Where a brick face's middle can lie, in a tile's or section's own frame:
@@ -374,12 +371,6 @@ void vertex() {
     COLOR = vec4(float(box_rgb & 255), float((box_rgb >> 8) & 255), float((box_rgb >> 16) & 255),
             255.0 * float(box_code & 1)) / 255.0;
     v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-#ifdef TERRAIN_CAVITY
-    // A broken brick's hole, seen from inside (TerrainBricks: the stand-in
-    // walls till its tile is rebuilt): its faces turned in.
-    NORMAL = -NORMAL;
-    v_flat_normal = -v_flat_normal;
-#endif
     vec4 box_view = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
     box_view.xyz -= normalize(box_view.xyz) * OVERLAY_PULL;
     POSITION = PROJECTION_MATRIX * box_view;
@@ -404,7 +395,7 @@ void vertex() {
     bool behind = abs(CUSTOM0.b * 255.0 - 96.0) < 0.5;
     bool glass = int(round(CUSTOM0.r * 255.0)) == TERRAIN_GLASS;
     // The reach is judged from the middle of the face's BRICK face (UV its
-    // place in it, UV2 its size, as the hole test below reads them), not the
+    // place in it, UV2 its size), not the
     // vertex: every corner of a face gets the same answer. Judged a vertex at
     // a time, a face across the reach had some corners folded to the tile's
     // origin and the rest not -- long stretched triangles to one point,
@@ -438,43 +429,10 @@ void vertex() {
     } else if (behind && (overlay_reach <= 0.0
             || distance(face_mid, INV_VIEW_MATRIX[3].xyz) >= overlay_reach)) {
         VERTEX = vec3(0.0);
-    } else if ((overlay_reach > 0.0 || (overlay_holes > 0 && !behind))
-            && (behind || abs(CUSTOM0.b * 255.0 - 64.0) < 0.5)) {
-        // Covered faces fold where a hidden brick is at ANY range (a far shot
-        // has no box, TerrainBricks._hide_far); they sink only in the reach.
+    } else if (overlay_reach > 0.0 && (behind || abs(CUSTOM0.b * 255.0 - 64.0) < 0.5)) {
+        // Covered faces sink in the reach.
         float od = distance(v_world, INV_VIEW_MATRIX[3].xyz);
-        float ok = overlay_reach > 0.0
-                ? 1.0 - smoothstep(overlay_reach - overlay_fade, overlay_reach, od) : 0.0;
-        // Where the face would lie sunk along its normal: the hole test's
-        // place in its brick (below) is measured from there.
-        vec3 sunk = VERTEX - normalize(NORMAL) * (OVERLAY_RECESS * ok);
-        bool folded = false;
-        if (!behind && overlay_holes > 0 && UV2.x > 0.0 && UV2.y > 0.0) {
-            // The middle of this face's BRICK face (UV is the place in it,
-            // UV2 its size; the mesher's axes: x faces u along z (+ on +x),
-            // z faces u along x (+ on -z), tops and bottoms u x and v z, a
-            // side's v up), a centimetre into the brick.
-            vec3 n = normalize(NORMAL);
-            vec2 d = 0.5 * UV2 - UV;
-            vec3 off;
-            if (abs(n.x) > 0.5) {
-                off = vec3(0.0, d.y, d.x * sign(n.x));
-            } else if (abs(n.z) > 0.5) {
-                off = vec3(-d.x * sign(n.z), d.y, 0.0);
-            } else {
-                off = vec3(d.x, 0.0, d.y);
-            }
-            vec3 mid = (MODEL_MATRIX * vec4(sunk + off - n * 0.01, 1.0)).xyz;
-            for (int i = 0; i < 32; i++) {
-                if (i >= overlay_holes) {
-                    break;
-                }
-                if (all(greaterThan(mid, overlay_hole_lo[i])) && all(lessThan(mid, overlay_hole_hi[i]))) {
-                    VERTEX = vec3(0.0);
-                    folded = true;
-                }
-            }
-        }
+        float ok = 1.0 - smoothstep(overlay_reach - overlay_fade, overlay_reach, od);
         // THE RECESS ALONG THE EYE'S RAY, not the face's normal (the user,
         // 2026-11-24: see-through slits at the grid; --gate=slits). Sunk
         // along its own normal each face moved apart from the next: a top
@@ -484,7 +442,7 @@ void vertex() {
         // and no slit can open; it goes back far enough to lie 13 mm under
         // the face along its normal (more at a grazing view), behind the
         // brick's box and its bevels as before.
-        if (!folded && ok > 0.0) {
+        if (ok > 0.0) {
             vec3 ray = normalize((MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
             vec3 nv = normalize(mat3(MODELVIEW_MATRIX) * NORMAL);
             push = OVERLAY_RECESS * ok / max(abs(dot(nv, ray)), 0.25);

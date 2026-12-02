@@ -1032,6 +1032,11 @@ public:
     static void free_box_shapes();
     /// Behind faces only round the eye: its tile (x, z) and plate (y).
     static void set_behind_centre(Vector3i tile_plate);
+    /// ...or, with a reach (studs; 0 = the ring of 2 tiles), only tiles whose
+    /// footprint is within it of the eye's stud (x, z).
+    static void set_behind_reach(int studs);
+    static int get_behind_reach();
+    static void set_behind_eye(Vector2i stud);
     /// Would a bake now give this tile (sy = INT_MIN) or section behind faces?
     static bool behind_wanted(int tx, int sy, int tz);
     static bool get_flat_mode();
@@ -1132,6 +1137,10 @@ public:
     /// pattern library's squares; 0: the whole tile, as before).
     static void set_mesh_region(int studs);
     static int get_mesh_region();
+    /// Threads a tile bake uses for its regions, its own included (1: one
+    /// after another; Docs/HandoffEditCells.md 5d).
+    static void set_bake_threads(int n);
+    static int get_bake_threads();
     static void clear_region_cache();
     /// Frees what the module keeps in Godot types (its uninitialize).
     static void release_caches();
