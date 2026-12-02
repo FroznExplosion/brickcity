@@ -627,6 +627,13 @@ func generate(s: Dictionary) -> void:
 	# shot brick's hole shows real bricks the frame it is hit
 	# (Docs/BrickOverlay.md 6b); `-- --no-behind` = the stand-in box instead.
 	BrickTerrain.set_behind_faces(_overlay_on and not ("--no-behind" in OS.get_cmdline_user_args()))
+	# ...only on tiles within BEHIND_REACH_M of the eye (the overlay's reach
+	# and a margin for the bake as you walk in), not 2 tiles round its tile:
+	# a 20 m shot's tile baked faces nobody could see (Docs/HandoffEditCells.md
+	# 5d). `-- --behind-ring`: the ring, for A/B.
+	var behind_reach := 0 if "--behind-ring" in OS.get_cmdline_user_args() \
+			else ceili(BEHIND_REACH_M / BrickWorld.get_stud_metres())
+	BrickTerrain.set_behind_reach(behind_reach)
 	if bricks == null:
 		bricks = TerrainBricks.new()
 		bricks.name = "Bricks"
@@ -9984,6 +9991,12 @@ func _warm_section_step(eye: Vector3, c: Vector2i) -> void:
 ## and one 2 tiles (or 64 plates) past it drops them. Every tile and section
 ## carrying them was ~200 MB more and the machine paged.
 var _behind_at := Vector3i(1 << 30, 0, 0)
+var _behind_eye_at := Vector2i(1 << 30, 0)
+## With the reach on (BrickTerrain.set_behind_reach): the overlay's 12 m and
+## 4 m for a tile's bake to land as the eye walks toward it (checked every
+## BEHIND_STEP studs the eye moves).
+const BEHIND_REACH_M := 16.0
+const BEHIND_STEP := 4
 
 func _behind_follow(eye: Vector3) -> void:
 	var stud := BrickWorld.get_stud_metres()
@@ -9994,9 +10007,14 @@ func _behind_follow(eye: Vector3) -> void:
 	if not BrickTerrain.get_behind_faces():
 		return
 	BrickTerrain.set_behind_centre(c)
-	if c.x == _behind_at.x and c.z == _behind_at.z and absi(c.y - _behind_at.y) < 32:
+	var es := Vector2i(floori(eye.x / stud), floori(eye.z / stud))
+	BrickTerrain.set_behind_eye(es)
+	var by_reach := BrickTerrain.get_behind_reach() > 0
+	if c.x == _behind_at.x and c.z == _behind_at.z and absi(c.y - _behind_at.y) < 32 \
+			and (not by_reach or maxi(absi(es.x - _behind_eye_at.x), absi(es.y - _behind_eye_at.y)) < BEHIND_STEP):
 		return
 	_behind_at = c
+	_behind_eye_at = es
 	for k in _streamer._tiles:
 		var tile: TerrainTile = _streamer._tiles[k]
 		if tile == null:

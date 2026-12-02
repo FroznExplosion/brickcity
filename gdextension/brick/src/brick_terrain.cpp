@@ -1278,9 +1278,28 @@ static int coll_region() {
 static std::atomic<int> g_behind_cx{ 0 }, g_behind_cz{ 0 }, g_behind_cy{ 0 };
 constexpr int BEHIND_RING = 2;
 constexpr int BEHIND_PLATES = 128;
+/// BY THE EYE'S DISTANCE (set_behind_reach, Docs/HandoffEditCells.md 5d):
+/// with a reach (studs) set, a tile has them only if its footprint comes
+/// within that reach of the eye's stud (set_behind_eye) -- the overlay's 12 m
+/// and a margin -- not every tile 2 from the eye's tile: a 20 m shot's tile
+/// baked behind faces nobody could see (~4 ms of its ~15 ms bake). 0: the
+/// ring above (the probes', the bench's).
+static std::atomic<int> g_behind_reach{ 0 };
+static std::atomic<int> g_behind_ex{ 0 }, g_behind_ez{ 0 };
 static bool behind_tile(int tx, int tz) {
-    return g_behind_faces.load(std::memory_order_relaxed)
-            && std::abs(tx - g_behind_cx.load(std::memory_order_relaxed)) <= BEHIND_RING
+    if (!g_behind_faces.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    const int reach = g_behind_reach.load(std::memory_order_relaxed);
+    if (reach > 0) {
+        const int ex = g_behind_ex.load(std::memory_order_relaxed);
+        const int ez = g_behind_ez.load(std::memory_order_relaxed);
+        const int x0 = tx * TILE, z0 = tz * TILE;
+        const int64_t dx = std::max({ x0 - ex, 0, ex - (x0 + TILE - 1) });
+        const int64_t dz = std::max({ z0 - ez, 0, ez - (z0 + TILE - 1) });
+        return dx * dx + dz * dz <= (int64_t)reach * reach;
+    }
+    return std::abs(tx - g_behind_cx.load(std::memory_order_relaxed)) <= BEHIND_RING
             && std::abs(tz - g_behind_cz.load(std::memory_order_relaxed)) <= BEHIND_RING;
 }
 
@@ -3828,6 +3847,15 @@ void BrickTerrain::set_behind_centre(Vector3i tile_plate) {
     g_behind_cx.store(tile_plate.x, std::memory_order_relaxed);
     g_behind_cy.store(tile_plate.y, std::memory_order_relaxed);
     g_behind_cz.store(tile_plate.z, std::memory_order_relaxed);
+}
+
+void BrickTerrain::set_behind_reach(int studs) {
+    g_behind_reach.store(std::max(studs, 0), std::memory_order_relaxed);
+}
+int BrickTerrain::get_behind_reach() { return g_behind_reach.load(std::memory_order_relaxed); }
+void BrickTerrain::set_behind_eye(Vector2i stud) {
+    g_behind_ex.store(stud.x, std::memory_order_relaxed);
+    g_behind_ez.store(stud.y, std::memory_order_relaxed);
 }
 
 bool BrickTerrain::behind_wanted(int tx, int sy, int tz) {
@@ -15248,6 +15276,9 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("find_brick_cell", "cell"), &BrickTerrain::find_brick_cell);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_behind_centre", "tile_plate"), &BrickTerrain::set_behind_centre);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("behind_wanted", "tx", "sy", "tz"), &BrickTerrain::behind_wanted);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_behind_reach", "studs"), &BrickTerrain::set_behind_reach);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_behind_reach"), &BrickTerrain::get_behind_reach);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_behind_eye", "stud"), &BrickTerrain::set_behind_eye);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("fill_box", "lo", "hi", "material", "only_air"),
         &BrickTerrain::fill_box);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("ray_cell", "from", "dir", "max_metres"),

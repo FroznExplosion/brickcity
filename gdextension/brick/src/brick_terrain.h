@@ -1032,6 +1032,11 @@ public:
     static void free_box_shapes();
     /// Behind faces only round the eye: its tile (x, z) and plate (y).
     static void set_behind_centre(Vector3i tile_plate);
+    /// ...or, with a reach (studs; 0 = the ring of 2 tiles), only tiles whose
+    /// footprint is within it of the eye's stud (x, z).
+    static void set_behind_reach(int studs);
+    static int get_behind_reach();
+    static void set_behind_eye(Vector2i stud);
     /// Would a bake now give this tile (sy = INT_MIN) or section behind faces?
     static bool behind_wanted(int tx, int sy, int tz);
     static bool get_flat_mode();
