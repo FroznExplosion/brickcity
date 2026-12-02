@@ -644,6 +644,7 @@ func generate(s: Dictionary) -> void:
 			_streamer.scatter_radius, tile_m, TerrainTile.SCATTER_RANGE + TerrainTile.RANGE_FADE])
 	# Its overlay is this world's own (`bricks`: deep sections too, shots).
 	_streamer.auto_overlay = false
+	_streamer.overlay = bricks   # picked again when an edit's bake lands late (5d)
 	# An edit's rebuild goes into the tile drawn, on screen in one frame, no
 	# new node (Docs/HandoffEditCells.md 5b). `-- --swap-nodes`: the old way
 	# (a new hidden tile swapped with the old one), for A/B.
@@ -9681,8 +9682,8 @@ func _run_bricks_gate() -> void:
 	# The steady case's own split: which stage keeps it past one frame.
 	_print_bake_split("far shot, next")
 	var nst: Dictionary = BrickTerrain.get_tile_pack_stats(false)
-	print("[mine-bricks] far shot, next: rebaked for global %d, cells %d, behind %d, pieces %d, edges %d" % [
-			int(nst.get("region_why_global", 0)), int(nst.get("region_why_cells", 0)),
+	print("[mine-bricks] far shot, next: late landed %d (all bakes so far); rebaked for global %d, cells %d, behind %d, pieces %d, edges %d" % [
+			_streamer.late_landed, int(nst.get("region_why_global", 0)), int(nst.get("region_why_cells", 0)),
 			int(nst.get("region_why_behind", 0)), int(nst.get("region_why_pieces", 0)), int(nst.get("region_why_edges", 0))])
 	_streamer.log_latency = false
 	ok = late >= 0 and late <= 1

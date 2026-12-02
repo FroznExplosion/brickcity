@@ -155,6 +155,18 @@ func _process(delta: float) -> void:
 	fill(eye, fwd, cam)
 
 
+## Pick again now if a tile's list changed since the last pick (an edit's
+## bake landed after this frame's _process: TerrainStreamer._late_land).
+func pick_now() -> void:
+	if world == null or _mm == null or not enabled or _version == TerrainTile.overlay_version:
+		return
+	var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+	if cam == null:
+		return
+	fill(world.to_local(cam.global_position),
+			world.global_transform.basis.inverse() * -cam.global_transform.basis.z, cam)
+
+
 ## Pick and upload now.
 func fill(eye: Vector3, fwd: Vector3, cam: Camera3D) -> void:
 	var t0 := Time.get_ticks_usec()
