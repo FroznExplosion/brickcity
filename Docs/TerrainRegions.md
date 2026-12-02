@@ -343,6 +343,17 @@ that empties every loaded class's `static var` containers one by one.
   `set_mesh_region(0)` at the world's exit). The tiles' kept bake grew 20 ->
   36 MB and their meshes' video 58 -> 102 MB. --gate=mem prints the cache
   ("C++ region cache") and the panel shows it.
+
+- **Looked at, 2026-12-02** (--gate=mem headless, `--mesh-region=16` against
+  `0`): the kept bake per tile and the meshes' bytes are the same either way
+  (after the flight 91.6 vs 91.7 MB of mesh; underground 34.8 vs 27.2 MB kept
+  for 175 vs 144 tiles resident). So the bake by region costs its region
+  cache only (31-43 MB, the regions kept for edits round the eye, by design);
+  the rest of the growth is more tiles resident and the detail layer's arrays
+  (~4 MB). The biggest kept key is the overlay's brick lists, `(overlay)`
+  13-16 MB: every resident tile keeps one, the overlay reads those within its
+  12 m. Keeping them only for tiles near the eye would need them made again
+  when the eye comes close (a C++ call from the packed tile): ~12 MB, not done.
 - Left unexplained: ~75 MB of the 368 (window 205, scripts and scene 32,
   shaders 41, statics 14). Next places to look: Jolt's own tables after a
   world's bodies, the RD's grown render lists.
@@ -412,6 +423,13 @@ with the icons, video in all 626 -> 457 MB. --gate=pbrwood PASS (wall detail
 0.0297, full size 0.0291), wood_probe 16 passed. Private bytes in that run
 showed no clean drop: other chats' terrain changes came in between and free
 RAM fell to 379 MB; the video counter is the measure here.
+
+**Private bytes confirmed, 2026-12-02:** the probe's last step swaps the
+arrays for 1x1 within one run, so the drop is read without another run's
+noise. --gate=mem, windowed, defaults: full size (the WebPs of ecffc6ef^,
+in a worktree only) private -608 MB, video -230; half size private -243,
+video -100. The halving saved **~365 MB of process RAM** and 130 MB of
+video. (At spawn the same runs read 3389 and 3186 MB private.)
 
 Seen on the way, not this area's (main, the ground's detail layer
 7a3c6e6d): "Cannot set a buffer on a Multimesh that is a different size"
