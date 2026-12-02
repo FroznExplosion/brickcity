@@ -637,6 +637,8 @@ func _why(label: String) -> void:
 				int(st.get("sec_region_why_global", 0)), int(st.get("sec_region_why_cells", 0)), int(st.get("sec_region_why_behind", 0)),
 				int(st.get("sec_region_why_edges", 0)), int(st.get("sec_region_light_unkept", 0)), int(st.get("sec_region_light_log", 0)),
 				int(st.get("sec_region_light_walk", 0))])
+		print("[bench] %s: section collider regions kept %d, made %d" % [label, int(st.get("sec_boxes_reused", 0)),
+				int(st.get("sec_boxes_made", 0))])
 	if mesh_region <= 0:
 		return
 	print("[bench] %s: regions baked %d, kept %d, relit %d; baked again because of: global %d, cells %d, behind cells %d, pieces %d, edge (serials or reads) %d"

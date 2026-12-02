@@ -1323,9 +1323,11 @@ func _add_instances(node_name: String, mesh: Mesh, buffer: PackedFloat32Array,
 	# One upload. C++ already emitted the engine's own buffer layout, so there
 	# is no per-instance loop on this side at all.
 	mm.set_buffer(buffer)
-	# The engine's interpolation copies (3x the buffer) let go: the ground
-	# never moves (MultiMeshCopies; Docs/TerrainRegions.md 2.3).
-	MultiMeshCopies.drop(mm)
+	# The engine's interpolation copies (3x the buffer) are KEPT: letting them
+	# go (MultiMeshCopies.drop) stalls the renderer ~23 ms a new tile for ~70
+	# MB (quiet A/B, 2026-12-02, Docs/TerrainRegions.md 14.5). The user: a
+	# steady frame rate and smooth streaming before memory, as long as the
+	# game stays in Minecraft's range.
 	if profile_instances:
 		_note_ms(node_name + " buffer", t0)
 		instance_ms[node_name + " count"] = maxf(float(instance_ms.get(node_name + " count", 0.0)), count)

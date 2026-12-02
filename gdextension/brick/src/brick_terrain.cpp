@@ -4453,6 +4453,7 @@ std::shared_ptr<const brick::TileTops> brick::packed_tops_sampled(int tx, int tz
 
 static void region_cache_stats(Dictionary &d, bool reset);
 static void sec_cache_stats(Dictionary &d, bool reset);
+static void sec_boxes_stats(Dictionary &d, bool reset);
 Dictionary BrickTerrain::get_tile_pack_stats(bool reset) {
     std::lock_guard<std::mutex> lk(g_packs.lock);
     Dictionary d;
@@ -4472,6 +4473,7 @@ Dictionary BrickTerrain::get_tile_pack_stats(bool reset) {
     light_stats_into(d, reset);
     region_cache_stats(d, reset);
     sec_cache_stats(d, reset);
+    sec_boxes_stats(d, reset);
     for (int w = 0; w < 2; ++w) {
         LiveStore &st = w == 0 ? g_live : g_live_sec;
         const String p = String(w == 0 ? "live_" : "live_sec_");
@@ -11294,13 +11296,16 @@ void BrickTerrain::set_mesh_region(int studs) {
 }
 int BrickTerrain::get_mesh_region() { return g_mesh_region.load(std::memory_order_relaxed); }
 static void sec_cache_clear();
+static void sec_boxes_clear();
 void BrickTerrain::clear_region_cache() {
     region_cache_clear();
     sec_cache_clear();
+    sec_boxes_clear();
 }
 void BrickTerrain::release_caches() {
     region_cache_clear();
     sec_cache_clear();
+    sec_boxes_clear();
     g_bake_crew->stop();
 }
 
@@ -13379,6 +13384,113 @@ static bool section_regions(std::vector<RegionRect> &out, int sy) {
     return true;
 }
 
+/// THE SECTIONS' COLLIDER REGIONS KEPT (step 7): each region's boxes with
+/// the hash of what its merge reads -- the cells and open air of its columns
+/// and one stud round them, every plate -- used again while that is the
+/// same. For the kept sections (sec_keep), SCACHE_MAX-ish at most.
+struct SecBoxes {
+    uint32_t field = 0;
+    int y0 = 0, ysize = 0, lo = 0, hi = 0;
+    std::vector<uint64_t> hash;
+    std::vector<PackedFloat32Array> boxes;
+    std::vector<int> cave;   ///< add_cave_boxes_rect's count, by region
+};
+struct SecBoxStore {
+    std::mutex lock;
+    std::unordered_map<uint64_t, std::shared_ptr<const SecBoxes>> m;
+    std::atomic<int64_t> reused{ 0 }, made{ 0 };
+};
+static SecBoxStore *g_sboxes = new SecBoxStore();
+static void sec_boxes_stats(Dictionary &d, bool reset) {
+    d["sec_boxes_reused"] = g_sboxes->reused.load();
+    d["sec_boxes_made"] = g_sboxes->made.load();
+    if (reset) {
+        g_sboxes->reused = 0;
+        g_sboxes->made = 0;
+    }
+}
+
+static int add_section_boxes_kept(const TileSample &s, uint64_t key, bool keep, PackedFloat32Array &boxes,
+        PackedInt32Array &regions) {
+    const int R = coll_region();
+    std::vector<std::array<int, 2>> rects;
+    for (int rz = 0; rz < TILE; rz += R) {
+        for (int rx = 0; rx < TILE; rx += R) {
+            rects.push_back({ rx, rz });
+        }
+    }
+    const uint32_t field = field_serial();
+    std::shared_ptr<const SecBoxes> was;
+    if (keep) {
+        std::lock_guard<std::mutex> lk(g_sboxes->lock);
+        auto it = g_sboxes->m.find(key);
+        if (it != g_sboxes->m.end()) {
+            was = it->second;
+        }
+    }
+    if (was && (was->field != field || was->y0 != s.y0 || was->ysize != s.ysize || was->lo != s.lo_owned()
+            || was->hi != s.hi_owned() || was->hash.size() != rects.size())) {
+        was = nullptr;
+    }
+    auto made = std::make_shared<SecBoxes>();
+    made->field = field;
+    made->y0 = s.y0;
+    made->ysize = s.ysize;
+    made->lo = s.lo_owned();
+    made->hi = s.hi_owned();
+    std::vector<uint8_t> col_open;
+    bool any = false, any_done = false;
+    std::vector<uint8_t> want;
+    int n = 0;
+    for (size_t i = 0; i < rects.size(); ++i) {
+        const int rx = rects[i][0], rz = rects[i][1];
+        H64 h;
+        h.u64((uint64_t)R);
+        const int x0 = std::max(rx - 1, -MARGIN), x1 = std::min(rx + R + 1, TILE + MARGIN);
+        const int z0 = std::max(rz - 1, -MARGIN), z1 = std::min(rz + R + 1, TILE + MARGIN);
+        for (int z = z0; z < z1; ++z) {
+            for (int y = s.y0; y < s.y0 + s.ysize; ++y) {
+                const size_t vi = (size_t)s.vidx(x0, y, z);
+                h.bytes(&s.vox[vi], (size_t)(x1 - x0));
+                h.bytes(&s.open[vi], (size_t)(x1 - x0));
+            }
+        }
+        regions.push_back((int32_t)(boxes.size() / 6));
+        if (was && was->hash[i] == h.h) {
+            boxes.append_array(was->boxes[i]);
+            made->boxes.push_back(was->boxes[i]);
+            made->cave.push_back(was->cave[i]);
+            n += was->cave[i];
+            g_sboxes->reused.fetch_add(1);
+        } else {
+            if (!any_done) {
+                any = cave_open_columns(s, true, col_open);
+                any_done = true;
+            }
+            PackedFloat32Array mine;
+            const int c = any ? add_cave_boxes_rect(s, mine, true, nullptr, col_open, want, rx, rz, R, R) : 0;
+            boxes.append_array(mine);
+            made->boxes.push_back(mine);
+            made->cave.push_back(c);
+            n += c;
+            g_sboxes->made.fetch_add(1);
+        }
+        made->hash.push_back(h.h);
+    }
+    regions.push_back((int32_t)(boxes.size() / 6));
+    if (keep) {
+        std::shared_ptr<const SecBoxes> old;   // freed out of the lock
+        std::lock_guard<std::mutex> lk(g_sboxes->lock);
+        if (g_sboxes->m.size() > 2 * SCACHE_MAX && g_sboxes->m.find(key) == g_sboxes->m.end()) {
+            g_sboxes->m.clear();
+        }
+        auto &slot = g_sboxes->m[key];
+        old = slot;
+        slot = made;
+    }
+    return n;
+}
+
 /// Kept regions for section (tx, sy, tz)? Round the eye: its tile and the
 /// eight round it (the light centre), its section and one over and under
 /// (the behind centre's plate) -- SCACHE_MAX of them, so a section edited
@@ -13577,8 +13689,9 @@ static Dictionary build_section_impl(int tx, int sy, int tz, bool use_cache) {
         for (const auto &r : use) {
             replay_notes(r->notes);
         }
-        // Colliders (the whole section's; per region inside).
-        cave_boxes = add_section_boxes(s, boxes, box_regions);
+        // Colliders by collider region, a region whose cells are the same
+        // keeping its boxes (step 7).
+        cave_boxes = add_section_boxes_kept(s, skey, keep, boxes, box_regions);
         stage("boxes");
 
         // LIGHT: the regions baked now, and kept ones whose light the log
@@ -13769,9 +13882,16 @@ Dictionary BrickTerrain::build_section_uncached(int tx, int sy, int tz) {
 void BrickTerrain::set_section_region(int studs) {
     g_sec_region.store(studs == 16 ? 16 : 0, std::memory_order_relaxed);
     sec_cache_clear();
+    sec_boxes_clear();
 }
 
 int BrickTerrain::get_section_region() { return g_sec_region.load(std::memory_order_relaxed); }
+
+static void sec_boxes_clear() {
+    std::unordered_map<uint64_t, std::shared_ptr<const SecBoxes>> old;
+    std::lock_guard<std::mutex> lk(g_sboxes->lock);
+    old.swap(g_sboxes->m);
+}
 
 void BrickTerrain::set_section_band(int courses) {
     g_sec_band.store(courses > 0 ? courses : 0, std::memory_order_relaxed);
