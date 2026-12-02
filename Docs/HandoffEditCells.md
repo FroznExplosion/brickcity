@@ -949,11 +949,78 @@ each edit bake (slot, queue, bake, land, swap; build_tile's stages; bakes over
    shader-hole check. Say in the commit why (note 5). Then frame by frame
    (handover pictures, `--multibreak-shots`) for flashes, the gates below,
    "5d DONE" here, merge.
+**5d far bake, 2026-12-02 (branch edit-cells-5d, worktree C:/Users/lbaun/bc-5d,
+NOT merged).** Lever 1 done: `BakeCrew` (own helper threads; the caller works
+too, a busy crew = serial) bakes a tile's dirty regions side by side (a helper
+has its own BondView + rect memo), and `sky_light_pass` lights regions side by
+side when the light is kept and no grid was made. `BrickTerrain.set_bake_threads`
+(default 4, 1 = old order); bench and terrain_hash_probe take `--bake-threads=N`.
+Bytes: hash probe saved at 1 thread, compared at 4: 0 of 2304 differ; bench
+`--check --quick --mesh-region=16 --warm` PASS (also after merging main
+3d2e2cac). Bench (headless, editor open, relative): single build_tile mean
+11.7 -> 8.8 ms, worst 44 -> 28; blast 19 -> 12. NOT yet run: the windowed
+`--gate=bricks --no-instant-holes` (does the 20 m hole show the next frame?).
+If it still takes 2 frames: lever 2 (behind cells incremental, or split
+exposed_brick_cells by rows with per-thread views/outs ORed).
+
 - Gates for 5d: `--gate=breaklag --burst --burst-every=1` (frames line: all
   the next frame), `--gate=bricks` (near + far shot by the next frame),
   `--gate=handover`, `--gate=multibreak`, `--gate=collapse`, `--gate=seams`,
   bench `--check --quick --mesh-region=16 --warm`, mine_world /
   terrain_bricks / terrain_audit probes.
+
+**5d, later 2026-12-02 (same branch; main 4dba9f15 merged in).** The gate
+with lever 1 alone: far shot 2 frames, then 1 (bake 17.6 ms: at the frame,
+by chance). Done since, each keeping the bytes (hash probe 1 vs 4 threads
+0 of 2304 differ; bench `--check --quick --mesh-region=16 --warm` PASS):
+- **Lever 2**: `exposed_brick_cells_crew` -- the behind cells' rows (12
+  pieces of 3) on the crew, the caller into the tile's cells, each helper
+  into its own with its `CrewView` (the view it then bakes its regions
+  with), ORed. build_tile and relight_tile. behind_cells 3.1 -> 1.7 ms.
+- **Colliders beside the regions**: item 0 of the regions' crew job
+  (`stage_ms.colliders`, inside `regions`): ~2.5 ms off the serial path.
+- **Late landing** (`TerrainStreamer._late_land`, `-- --no-late-land`): an
+  edit's bake that finishes after `follow` lands and swaps at
+  frame_pre_draw (polled), the overlay re-picked there (`pick_now`). The
+  deadline was the next frame's `follow`; now it is that frame's pre-draw.
+- **The prune** (item 2 above, all of it): commit d823442e. The overlay's
+  `hid` is empty; `terrain_coarse._far_hidden` stays (far-tier blocks under
+  the detail, not holes).
+
+Gates (editor closed, one run at a time, each started under 78 C, none held
+back): bricks far shot **1 frame in 3 of 4 runs** (bakes 14.7-16.6 ms; the
+miss: bake done at 14.7, landed 21 ms later -- no frame boundary in that
+window, a long frame after the shot); near shot 1 frame every run.
+breaklag `--burst --burst-every=1`: **30 of 30 next frame** (1 in the shot's
+own frame), worst 29 ms. handover PASS (0 gaps, 0 drawn twice); multibreak
+every case ok, holes 24-56 ms, 8-edit Mega Pickaxe 104 ms (pictures: no
+flash; the edit's frame shows the ground whole, the next the hole);
+collapse PASS; seams PASS 0 px; mine_world / terrain_bricks /
+terrain_audit probes PASS. Left: a far bake is still ~15 ms, so a long frame
+after the shot makes it 2 (33 ms at 20 m). Next lever if wanted: the far
+tile's behind faces (BEHIND_RING 2 bakes them 20 m out; they are drawn only
+in the 12 m reach) -- a ring by the eye's distance, not its tile.
+
+**5d DONE (2026-12-02).** The behind ring by the eye's distance:
+`BrickTerrain.set_behind_reach(studs)` + `set_behind_eye(stud)`; a tile has
+behind faces only if its footprint is within the reach of the eye's stud
+(XZ). The mine world sets 16 m (`MineWorld.BEHIND_REACH_M`: the overlay's
+12 m and 4 m for a tile's bake to land as you walk in) and re-checks every
+4 studs the eye moves (`BEHIND_STEP`); `-- --behind-ring` = the old ring of
+2 tiles. Reach 0 (the default: probes, bench) is the ring, so their bytes
+are unchanged (hash probe 0 of 2304 differ, bench `--check` PASS). Sections
+follow the same rule through behind_wanted. A tile that leaves the reach
+keeps its faces till 3 tiles out (`drop_behind`, as before); a relight of a
+tile whose behind state changed rebakes it (the regions' global hash).
+Gates on it (editor closed, one at a time, each started under 78 C, none
+held back): bricks far shot **1 frame in 3 of 3** (bake 9.6-11.8 ms, no
+behind stage; the first shot there 2 frames, was 3-4); near 1 frame;
+burst 30 of 30 by the next frame (4 in the shot's own frame), worst 30 ms;
+handover PASS; multibreak every case ok, holes 34-56 ms, Mega Pickaxe 83 ms;
+collapse PASS; seams PASS 0 px. The instant holes are gone (d823442e).
+Open: the behind faces of a tile entered at more than ~4 m a rebake (a
+vehicle, flying at 50 m/s) arrive a frame or two after it is in reach; a
+shot hole there in that window shows no walls behind it.
 
 ### Step 6 -- one edit batch a frame; the glue in C++
 
