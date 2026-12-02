@@ -72,6 +72,7 @@ var curve_cells := 0
 var _bodies: Array[RID] = []
 ## The first region's body (one region: the tile's body), for callers that
 ## knew one body a tile (planet passes, ground_tools_probe).
+@warning_ignore("unused_private_class_variable")
 var _body: RID:
 	get:
 		return _bodies[0] if not _bodies.is_empty() else RID()
@@ -970,6 +971,7 @@ func detail_hit(from: Vector3, to: Vector3) -> Dictionary:
 			var d := from.distance_to(at)
 			if d < best_d:
 				best_d = d
+				@warning_ignore("integer_division")
 				best = {"kind": kind, "index": i / stride, "at": at, "d": d}
 	return best
 
@@ -1008,6 +1010,7 @@ func break_details_in(at: Vector3, radius: float) -> int:
 		for i in range(0, buf.size(), stride):
 			var o := Vector3(buf[i + 3], buf[i + 7], buf[i + 11])
 			if o.distance_squared_to(at) <= r2 and _instance_xf(buf, i).basis.determinant() != 0.0:
+				@warning_ignore("integer_division")
 				if break_detail(kind, i / stride):
 					n += 1
 				buf = _data.get(DETAIL_KINDS[kind][0], PackedFloat32Array())

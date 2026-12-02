@@ -270,18 +270,18 @@ func _plan_more(_plan: Dictionary) -> void:
 ## stepped in by `setback` every `setback_every` storeys; its outer wall (the
 ## columns with outside next to them, corners too) and what is inside it.
 func _footprints() -> void:
-	var base := {}
+	var base_d := {}
 	var given: Array = p.footprint
 	if given.is_empty():
 		for z in int(p.depth):
 			for x in int(p.width):
-				base[Vector2i(x, z)] = true
+				base_d[Vector2i(x, z)] = true
 	else:
 		var lo := Vector2i(1 << 30, 1 << 30)
 		for c in given:
 			lo = Vector2i(mini(lo.x, c.x), mini(lo.y, c.y))
 		for c in given:
-			base[Vector2i(c.x, c.y) - lo] = true
+			base_d[Vector2i(c.x, c.y) - lo] = true
 	for s in storeys + 1:
 		var f := {}
 		if s < storeys:
@@ -289,7 +289,7 @@ func _footprints() -> void:
 			if int(p.setback_every) > 0:
 				@warning_ignore("integer_division")
 				k = int(p.setback) * (s / int(p.setback_every))
-			f = _eroded(base, k, String(p.setback_sides))
+			f = _eroded(base_d, k, String(p.setback_sides))
 		foot.append(f)
 		var rg := {}
 		var inn := {}
@@ -1050,8 +1050,8 @@ func _walls(s: int) -> void:
 ## cells that are free all three plates, plates where they are not.
 func _course_line(s: int, cells: Array, axis: String) -> void:
 	var yb := _yb(s)
-	var free := func(c: Vector2i, y: int) -> bool:
-		return not holes.has(Vector3i(c.x, y, c.y))
+	var free := func(c: Vector2i, yy: int) -> bool:
+		return not holes.has(Vector3i(c.x, yy, c.y))
 	var y := yb + 1
 	var course := 0
 	while y < yb + pitch:

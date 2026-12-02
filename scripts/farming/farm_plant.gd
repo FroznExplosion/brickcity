@@ -176,8 +176,8 @@ static func mix32(h: int) -> int:
 
 
 ## 0..1 from the plant's seed and two more numbers.
-static func roll(seed: int, a: int, b: int) -> float:
-	return float(mix32(seed ^ mix32(a * 73856093 ^ mix32(b * 19349663 + 0x5bd1e995)))) / 4294967296.0
+static func roll(sd: int, a: int, b: int) -> float:
+	return float(mix32(sd ^ mix32(a * 73856093 ^ mix32(b * 19349663 + 0x5bd1e995)))) / 4294967296.0
 
 
 static func seed_for(b: Vector3i, planted: float) -> int:
@@ -586,12 +586,12 @@ static func _pick(plot: Dictionary, crop: Dictionary, now: float) -> Dictionary:
 	# Yield trait: more of it.
 	n += roundi(n * YIELD_PER * int(plot.get("ty", 0)))
 	# Its seeds carry its traits; a well kept plant's sometimes one point more.
-	var tr := traits(plot)
+	var trt := traits(plot)
 	var chance := MUTATE_3 if st == 3 else (MUTATE_2 if st == 2 else 0.0)
 	if roll(int(plot.seed), 3000, int(plot.picks)) < chance:
 		var which := int(roll(int(plot.seed), 3100, int(plot.picks)) * 3.0) % 3
-		tr[which] = mini(tr[which] + 1, TRAIT_MAX)
-	var seed_data := traits_data(tr)
+		trt[which] = mini(trt[which] + 1, TRAIT_MAX)
+	var seed_data := traits_data(trt)
 	var out := {"produce": crop.produce, "count": n, "seed": crop.seed, "seeds": seeds, "stars": st,
 			"crop": crop.id, "seed_data": seed_data,
 			# Planted as it is (a carrot): the produce carries the traits too.

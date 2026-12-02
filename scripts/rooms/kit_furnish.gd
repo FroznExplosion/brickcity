@@ -37,7 +37,7 @@ const MIDDLE := 2
 
 ## Lays the furniture into `r`; how many items it laid. Its sections (meta)
 ## take each new brick into the section of the floor under it.
-static func furnish(r: BuildRecipe, seed: int) -> int:
+static func furnish(r: BuildRecipe, sd: int) -> int:
 	var spaces: Array = (r.meta.get("structure", {}) as Dictionary).get("spaces", [])
 	if spaces.is_empty():
 		return 0
@@ -64,7 +64,7 @@ static func furnish(r: BuildRecipe, seed: int) -> int:
 	var turns := 0
 	var first := r.size()
 	for sp: Dictionary in spaces:
-		var kind := _kind_of(String(sp.kind), seed, int(sp.id))
+		var kind := _kind_of(String(sp.kind), sd, int(sp.id))
 		if kind == "" or (sp.get("columns", []) as Array).is_empty():
 			continue
 		var cols := {}
@@ -80,7 +80,7 @@ static func furnish(r: BuildRecipe, seed: int) -> int:
 			continue
 		var room := Room.new()
 		room.kind = kind
-		room.room_seed = RoomManifest.hash3(seed, int(sp.id), 41)
+		room.room_seed = RoomManifest.hash3(sd, int(sp.id), 41)
 		room.lo = Vector3i(lo.x, floor_y + 1, lo.y)
 		room.size = Vector3i(hi.x - lo.x + 1, maxi(int(sp.ceil_y) - floor_y - 1, 1), hi.y - lo.y + 1)
 		var keep := _keep_clear(cols, lo, hi, floor_y + 1, doors)
@@ -148,7 +148,6 @@ static func light(r: BuildRecipe, spaces: Array, cells: Dictionary, of: PackedIn
 			continue   # too low a space to hang one in
 		var along_x := hi.x - lo.x >= hi.y - lo.y
 		var length := (hi.x - lo.x + 1) if along_x else (hi.y - lo.y + 1)
-		var width := (hi.y - lo.y + 1) if along_x else (hi.x - lo.x + 1)
 		var bar := 4 if length >= 6 else (2 if length >= 3 else 1)
 		var part := "undertile_1x%d" % bar
 		if bar > 1:
@@ -198,13 +197,13 @@ static func _holds(held: Dictionary, cols: Dictionary, floor_y: int, ceil_y: int
 	return false
 
 
-static func _kind_of(kind: String, seed: int, id: int) -> String:
+static func _kind_of(kind: String, sd: int, id: int) -> String:
 	if SKIP.has(kind):
 		return ""
 	if KINDS.has(kind):
 		return KINDS[kind]
 	if kind == "office":
-		return MIXED[posmod(RoomManifest.hash3(seed, id, 43), MIXED.size())]
+		return MIXED[posmod(RoomManifest.hash3(sd, id, 43), MIXED.size())]
 	return kind if Room.KINDS.has(kind) else ""
 
 

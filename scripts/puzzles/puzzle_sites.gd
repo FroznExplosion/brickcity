@@ -263,7 +263,7 @@ static func on_place(w, c: Vector3i, d: Dictionary, force: bool) -> void:
 
 ## Make a site for the solve brick at `c` facing `f`: its box in front of the
 ## brick, levelled, its puzzle laid. Returns its id.
-static func make_site(w, c: Vector3i, f: int, kind: String, seed: int, difficulty := 1) -> int:
+static func make_site(w, c: Vector3i, f: int, kind: String, sd: int, difficulty := 1) -> int:
 	var id := 1
 	while w.sites.has(id):
 		id += 1
@@ -272,7 +272,7 @@ static func make_site(w, c: Vector3i, f: int, kind: String, seed: int, difficult
 	@warning_ignore("integer_division")
 	var start: Vector3i = c + fwd * 2 - right * (SIZE / 2 - 1)
 	var far: Vector3i = start + fwd * (SIZE - 1) + right * (SIZE - 1)
-	var s := {"id": id, "kind": kind, "seed": seed, "difficulty": difficulty, "facing": f,
+	var s := {"id": id, "kind": kind, "seed": sd, "difficulty": difficulty, "facing": f,
 			"start": start, "lo": _min(start, far), "hi": _max(start, far) + Vector3i(0, CLEAR - 1, 0),
 			"solve": c, "solved": false, "latch": true, "made": [], "devs": [], "data": {},
 			"channel": int(w.devices[c].setting) if w.devices.has(c) else 0, "dirty": true}
@@ -358,7 +358,7 @@ static func _put(w, s: Dictionary, c: Vector3i, item: StringName, facing: int, s
 
 ## A new seed for the site of the solve brick at `c` (creative: the wrench's
 ## RMB on it), or the same puzzle again. Not once solved.
-static func reroll(w, id: int, seed := -1, next_kind := false) -> bool:
+static func reroll(w, id: int, sd := -1, next_kind := false) -> bool:
 	if not w.sites.has(id):
 		return false
 	var s: Dictionary = w.sites[id]
@@ -366,7 +366,7 @@ static func reroll(w, id: int, seed := -1, next_kind := false) -> bool:
 		return false
 	if next_kind:
 		s.kind = KINDS[(KINDS.find(str(s.kind)) + 1) % KINDS.size()]
-	s.seed = seed if seed >= 0 else randi() % 100000
+	s.seed = sd if sd >= 0 else randi() % 100000
 	_generate(w, s)
 	reseal(w)
 	w._logic_dirty = true
@@ -609,13 +609,13 @@ static func show(w, d: Dictionary, node: Node3D) -> void:
 
 
 ## A symbol's shape in its colour on top of a part (none: -1).
-static func _show_symbol(w, at: Node3D, sym: int) -> void:
-	if at == null:
+static func _show_symbol(w, node: Node3D, sym: int) -> void:
+	if node == null:
 		return
-	if int(at.get_meta("sym", -2)) == sym:
+	if int(node.get_meta("sym", -2)) == sym:
 		return
-	at.set_meta("sym", sym)
-	for ch in at.get_children():
+	node.set_meta("sym", sym)
+	for ch in node.get_children():
 		ch.queue_free()
 	if sym < 0:
 		return
@@ -634,15 +634,15 @@ static func _show_symbol(w, at: Node3D, sym: int) -> void:
 			mi.mesh = cyl
 			mi.material_override = mat
 			mi.position.y = h * 0.5
-			at.add_child(mi)
+			node.add_child(mi)
 		"square":
-			w._add_box(at, Vector3(stud * 0.5, h, stud * 0.5), Vector3(0, h * 0.5, 0), mat)
+			w._add_box(node, Vector3(stud * 0.5, h, stud * 0.5), Vector3(0, h * 0.5, 0), mat)
 		"diamond":
-			var dm: MeshInstance3D = w._add_box(at, Vector3(stud * 0.42, h, stud * 0.42), Vector3(0, h * 0.5, 0), mat)
+			var dm: MeshInstance3D = w._add_box(node, Vector3(stud * 0.42, h, stud * 0.42), Vector3(0, h * 0.5, 0), mat)
 			dm.rotation.y = PI * 0.25
 		"cross":
-			w._add_box(at, Vector3(stud * 0.6, h, stud * 0.18), Vector3(0, h * 0.5, 0), mat)
-			w._add_box(at, Vector3(stud * 0.18, h, stud * 0.6), Vector3(0, h * 0.5, 0), mat)
+			w._add_box(node, Vector3(stud * 0.6, h, stud * 0.18), Vector3(0, h * 0.5, 0), mat)
+			w._add_box(node, Vector3(stud * 0.18, h, stud * 0.6), Vector3(0, h * 0.5, 0), mat)
 
 
 static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:

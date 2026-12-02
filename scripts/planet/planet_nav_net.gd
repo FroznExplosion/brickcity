@@ -840,6 +840,7 @@ func service(budget_usec: int) -> int:
 			break
 		var nv := navs[(_turn + i) % navs.size()]
 		if nv.pending() > 0:
+			@warning_ignore("integer_division")
 			nv.service(maxi(100, left / 2))
 	_turn += 1
 	var t2 := Time.get_ticks_usec()
@@ -1054,6 +1055,7 @@ static func _push(heap: Array, f: float, n: int) -> void:
 	heap.append([f, n])
 	var i := heap.size() - 1
 	while i > 0:
+		@warning_ignore("integer_division")
 		var up := (i - 1) / 2
 		if float(heap[up][0]) <= f:
 			break

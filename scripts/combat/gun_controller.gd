@@ -216,6 +216,7 @@ func equip(g: GunInstance) -> void:
 ## The magazine in SHOTS -- what the trigger spends and the HUD shows. The stat is in
 ## rounds: a heavy spends two a shot (COMBAT_DESIGN 7.8), so twelve rounds are six shots.
 func mag_size() -> int:
+	@warning_ignore("integer_division")
 	return maxi(1, int(_stat(&"mag_size", 1.0) * mag_mult) / rounds_per_shot())
 
 

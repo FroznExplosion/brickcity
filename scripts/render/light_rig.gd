@@ -116,7 +116,7 @@ var sky_writes := 0
 ## screen-space contact shadow and bounce (SSAO + SSIL); GI_SDFGI, that and
 ## SDFGI. Every rig up takes it at once (set_gi).
 enum { GI_OFF, GI_SCREEN, GI_SDFGI }
-static var gi_level := GI_OFF
+static var gi_level: int = GI_OFF
 static var _live: Array = []
 
 

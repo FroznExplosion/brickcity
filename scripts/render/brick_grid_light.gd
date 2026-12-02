@@ -202,8 +202,8 @@ func release(key) -> void:
 ## one building's lamps in turn.
 func step() -> void:
 	for key in _entries.keys():
-		var e: Entry = _entries[key]
-		if not is_instance_valid(e.node) or not e.node.is_inside_tree():
+		var ent: Entry = _entries[key]
+		if not is_instance_valid(ent.node) or not ent.node.is_inside_tree():
 			release(key)
 	if _entries.is_empty():
 		return
@@ -267,8 +267,8 @@ func place_near() -> void:
 				continue
 			var xf := e.node.global_transform
 			for g in e.groups:
-				var at: Vector3 = xf * (g[0] / g[1])
-				var d2 := at.distance_squared_to(eye)
+				var pos: Vector3 = xf * (g[0] / g[1])
+				var d2 := pos.distance_squared_to(eye)
 				if d2 < 40.0 * 40.0:
 					picks.append([d2, e, g])
 		picks.sort_custom(func(a, b): return a[0] < b[0])
@@ -284,13 +284,13 @@ func place_near() -> void:
 		var e: Entry = picks[i][1]
 		var g: Array = picks[i][2]
 		var dir: int = g[2]
-		var at: Vector3 = g[0] / g[1] + Vector3(0.0, 0.03 * dir, 0.0)
+		var pos: Vector3 = g[0] / g[1] + Vector3(0.0, 0.03 * dir, 0.0)
 		var shadowed := dir != 0 and i < near_shadowed
 		var reach := NEAR_OMNI_RANGE
 		if dir != 0:
-			reach = NEAR_SPOT_RANGE if shadowed else snappedf(_reach(e, at, dir, NEAR_SPOT_RANGE), 0.05)
-		var key := "%d|%s|%d|%d|%.2f" % [e.node.get_instance_id(), at.snappedf(0.01), dir, int(shadowed), reach]
-		want[key] = [e, g, shadowed, reach, at]
+			reach = NEAR_SPOT_RANGE if shadowed else snappedf(_reach(e, pos, dir, NEAR_SPOT_RANGE), 0.05)
+		var key := "%d|%s|%d|%d|%.2f" % [e.node.get_instance_id(), pos.snappedf(0.01), dir, int(shadowed), reach]
+		want[key] = [e, g, shadowed, reach, pos]
 	for key in _near.keys():
 		if not want.has(key) or not is_instance_valid(_near[key]):
 			if is_instance_valid(_near[key]):
@@ -355,8 +355,10 @@ func at_colour(pos: Vector3) -> Color:
 				floori(l.z / BrickWorld.get_stud_metres()) + 1)
 		if c.x < 1 or c.z < 1 or c.y < 1 or c.x >= e.dims.x - 1 or c.z >= e.dims.z - 1 or c.y >= e.dims.y - 1:
 			continue
+		@warning_ignore("integer_division")
 		var per_row := SIZE / e.dims.x
 		var px := (c.y % per_row) * e.dims.x + c.x
+		@warning_ignore("integer_division")
 		var py := (c.y / per_row) * e.dims.z + c.z
 		var i := (py * SIZE + px) * 4
 		return Color(e.bytes[i] / 255.0, e.bytes[i + 1] / 255.0, e.bytes[i + 2] / 255.0,

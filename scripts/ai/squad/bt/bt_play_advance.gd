@@ -123,7 +123,6 @@ func _send_movers(q: Squad, now: float) -> void:
 
 func _next_bound(q: Squad, c: FactionKnowledge.Contact, now: float) -> void:
 	_waiting.clear()
-	var s := q.services
 	var alive := q.alive()
 	var a_half: Array[Soldier] = []
 	var b_half: Array[Soldier] = []

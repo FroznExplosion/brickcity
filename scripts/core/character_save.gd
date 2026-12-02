@@ -194,10 +194,12 @@ static func _from_parts(entry: Dictionary, lib: GunPartLibrary,
 static func loadout_dict(lo: Loadout) -> Dictionary:
 	var slots := []
 	for g in lo.slots:
+		@warning_ignore("incompatible_ternary")
 		slots.append(gun_entry(g) if g != null else null)
 	var pack := []
 	for g in lo.backpack:
 		pack.append(gun_entry(g))
+	@warning_ignore("incompatible_ternary")
 	return {"slots": slots, "ordnance": gun_entry(lo.ordnance) if lo.ordnance != null else null,
 			"backpack": pack, "backpack_size": lo.backpack_size, "group": lo.group,
 			"hand": lo.hand.duplicate()}

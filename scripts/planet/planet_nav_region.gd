@@ -48,6 +48,7 @@ func _build(u: Vector3) -> void:
 	var stud := BrickWorld.get_stud_metres()
 	step_m = step * stud
 	half = studs * 0.5 * stud
+	@warning_ignore("integer_division")
 	size = studs / step + 1
 	# The same tangent axes as Gravity.tangent_basis, at the datum first.
 	var ref := Vector3.FORWARD if absf(u.dot(Vector3.FORWARD)) < 0.9 else Vector3.RIGHT

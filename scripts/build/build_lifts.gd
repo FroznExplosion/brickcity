@@ -103,17 +103,17 @@ func resync() -> void:
 		var chunk: int = s[1]
 		var r: BuildRecipe = s[2]
 		var rebase: Vector3i = s[3]
-		var lifts := of(r)
-		if lifts.is_empty():
+		var found := of(r)
+		if found.is_empty():
 			continue
 		seen[key] = true
-		var sig := "%d %d %s" % [chunk, r.size(), str(lifts)]
+		var sig := "%d %d %s" % [chunk, r.size(), str(found)]
 		var e: Dictionary = _builds.get(key, {})
 		if e.is_empty() or String(e.sig) != sig:
 			_drop(key)
 			e = {"chunk": chunk, "sig": sig, "lifts": []}
 			var xf := world.get_chunk_transform(chunk)
-			for l: Dictionary in lifts:
+			for l: Dictionary in found:
 				e.lifts.append(_make(l, rebase, xf))
 			_builds[key] = e
 	for key in _builds.keys():

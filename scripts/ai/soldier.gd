@@ -118,7 +118,7 @@ var name_tag: Label3D
 var attack_kind := "shooter"
 var role := "line"
 var no_gun := false
-var tier_cap := AgentTier.SMART
+var tier_cap: int = AgentTier.SMART
 ## A spot it is running a path to on the directed tier (BTDirectedEngage: a type
 ## with no gun closing in), followed every tick; INF for none.
 var chase_goal := Vector3.INF
@@ -1004,7 +1004,7 @@ func _move_to(goal: Vector3, run := false) -> int:
 			_path_id = -1
 		_path_nav = want_nav
 		_repath = true
-	var nav = _path_nav
+	var path_nav = _path_nav
 	# Trapped (no way anywhere, several times running): stop asking until it is
 	# time to look again -- rubble may have made a way down since.
 	if trapped:
@@ -1018,11 +1018,11 @@ func _move_to(goal: Vector3, run := false) -> int:
 		_repath = false
 		_goal = goal
 		if _path_id >= 0:
-			nav.release(_path_id)
+			path_nav.release(_path_id)
 		# What it may cost, by how far: a spot eight metres off does not get
 		# twenty thousand nodes to prove it cannot be reached.
 		var budget := clampi(int(pawn.feet().distance_to(goal) * 500.0), 3000, 20000)
-		_path_id = nav.request_path(pawn.feet(), goal, importance, budget)
+		_path_id = path_nav.request_path(pawn.feet(), goal, importance, budget)
 		_asked_at = services.now()
 		_path = PackedVector3Array()
 		_wp = 0
@@ -1030,7 +1030,7 @@ func _move_to(goal: Vector3, run := false) -> int:
 		# picking new places to go (a strafe every second or two) is still
 		# pinned, and resetting here meant it was never counted stuck at all.
 	if _path.is_empty():
-		var st: int = nav.get_status(_path_id)
+		var st: int = path_nav.get_status(_path_id)
 		if st == AINav.PENDING:
 			pawn.intents.move = Vector3.ZERO
 			# Waiting for a path is not being stuck.
@@ -1044,8 +1044,8 @@ func _move_to(goal: Vector3, run := false) -> int:
 				return 0
 			_path_failed(now)
 			return -1
-		_path = nav.get_path(_path_id)
-		_breaches = nav.call(&"get_breaches", _path_id) if breach_way and nav.has_method(&"get_breaches") \
+		_path = path_nav.get_path(_path_id)
+		_breaches = path_nav.call(&"get_breaches", _path_id) if breach_way and path_nav.has_method(&"get_breaches") \
 				else PackedVector3Array()
 		_bi = 0
 		_plant_since = -INF
@@ -1425,16 +1425,16 @@ func set_name_tag(text: String) -> void:
 ## Where to run to, to end up `stand_off` metres short of `at` on this side:
 ## a spot a body can stand on (the target's own feet are not one).
 func approach_point(at: Vector3, stand_off: float) -> Vector3:
-	var nav = _nav()
+	var nv = _nav()
 	var feet := pawn.feet()
 	var back := Gravity.flat(feet - at, pawn.up)
 	var d := back.length()
 	var p := at + (back / d) * minf(stand_off, d) if d > 0.01 else feet
-	p = nav.snap(p)
-	if nav.can_stand(p):
+	p = nv.snap(p)
+	if nv.can_stand(p):
 		return p
-	var q: Vector3 = nav.snap(at)
-	return q if nav.can_stand(q) else Vector3.INF
+	var q: Vector3 = nv.snap(at)
+	return q if nv.can_stand(q) else Vector3.INF
 
 
 ## May it throw a grenade at `at` now: one left, not too soon after the last,

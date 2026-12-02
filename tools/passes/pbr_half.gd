@@ -32,6 +32,7 @@ static func swap(tree: SceneTree) -> Array:
 			if img.is_compressed():
 				img.decompress()
 			img.clear_mipmaps()
+			@warning_ignore("integer_division")
 			img.resize(img.get_width() / 2, img.get_height() / 2, Image.INTERPOLATE_CUBIC)
 			img.generate_mipmaps()
 			img.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_GENERIC if normal else Image.COMPRESS_SOURCE_SRGB)

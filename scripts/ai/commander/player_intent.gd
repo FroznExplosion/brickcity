@@ -110,8 +110,8 @@ func focus() -> Array:
 	if ps.is_empty():
 		return [Vector3.INF, "no players"]
 	var lead := ps[0]
-	var tr: Dictionary = _track.get(lead.get_instance_id(), {})
-	var vel: Vector3 = tr.get("vel", Vector3.ZERO)
+	var track: Dictionary = _track.get(lead.get_instance_id(), {})
+	var vel: Vector3 = track.get("vel", Vector3.ZERO)
 	if vel.length() > MOVING:
 		return [lead.feet() + vel * HEAD_AHEAD, "where they are going"]
 	return [lead.feet(), "where they are"]

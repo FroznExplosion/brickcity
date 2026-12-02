@@ -146,6 +146,7 @@ func _stats(res: GunGenerator.Result) -> void:
 		# A heavy's magazine in shots, and the rounds it takes (two a shot).
 		var rounds := int(res.stats.get(&"mag_size", 0.0))
 		var rps := wc.rounds_per_shot if wc != null else 1
+		@warning_ignore("integer_division")
 		_stat_row("Magazine", str(rounds) if rps <= 1 else "%d  (%d rounds)" % [rounds / rps, rounds])
 		_stat_row("Swap speed", "%.2f s" % (wc.swap_time() if wc != null else WeaponClass.SWAP_TIME_BASE))
 	if res.element_id != &"":
@@ -271,9 +272,9 @@ func _special_entry(title: String, body: String, colour: Color) -> void:
 	_special_box.add_child(box)
 
 
-func _mk_label(parent: Node, size: int) -> Label:
+func _mk_label(parent: Node, font_size: int) -> Label:
 	var l := Label.new()
-	l.add_theme_font_size_override(&"font_size", GameUI.px(size))
+	l.add_theme_font_size_override(&"font_size", GameUI.px(font_size))
 	parent.add_child(l)
 	return l
 

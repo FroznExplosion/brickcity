@@ -359,9 +359,9 @@ func mount_point() -> Vector3:
 	var at := feet() + back * z_sign * MOUNT_OUT
 	var s := layers.services
 	if s != null and s.ai_nav != null:
-		var snapped := s.ai_nav.snap(at)
-		if Vector2(snapped.x - at.x, snapped.z - at.z).length() < 1.5:
-			return snapped
+		var snap_at := s.ai_nav.snap(at)
+		if Vector2(snap_at.x - at.x, snap_at.z - at.z).length() < 1.5:
+			return snap_at
 	return at
 
 
@@ -377,8 +377,8 @@ func mount_spot_clear() -> bool:
 	if s.ai_world.solid_at(at + motor.up * 0.9) or s.ai_world.solid_at(at + motor.up * 1.5):
 		return false
 	if s.ai_nav != null:
-		var snapped := s.ai_nav.snap(at)
-		if Vector2(snapped.x - at.x, snapped.z - at.z).length() >= 1.5:
+		var snap_at := s.ai_nav.snap(at)
+		if Vector2(snap_at.x - at.x, snap_at.z - at.z).length() >= 1.5:
 			return false
 	return true
 
@@ -453,8 +453,8 @@ func _stow(p: Pawn) -> void:
 	var s := layers.services
 	if s != null:
 		s.pawns.erase(p)
-		for team in [0, 1]:
-			s.knowledge_of(team).contacts.erase(p.get_instance_id())
+		for side_team in [0, 1]:
+			s.knowledge_of(side_team).contacts.erase(p.get_instance_id())
 	_stowed_layers = Vector2i(p.body.collision_layer, p.body.collision_mask)
 	p.body.collision_layer = 0
 	p.body.collision_mask = 0

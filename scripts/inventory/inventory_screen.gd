@@ -731,9 +731,9 @@ func _near() -> Array:
 
 
 ## The recipe book cell of recipe `name` (the gate clicks it), or null.
-func recipe_cell(name: String) -> InvSlot:
+func recipe_cell(recipe_name: String) -> InvSlot:
 	for c in _book_grid.get_children():
-		if c.has_meta("recipe") and str(c.get_meta("recipe")) == name and not c.is_queued_for_deletion():
+		if c.has_meta("recipe") and str(c.get_meta("recipe")) == recipe_name and not c.is_queued_for_deletion():
 			return c as InvSlot
 	return null
 

@@ -63,7 +63,7 @@ static func generate(plan_name: String, design: PartDesign, gen_seed: int, cat: 
 		# Layer 2: a `same` group keeps one value. Its value is rolled once, from those every
 		# path of the group can have.
 		var group := _group_of(plan, path)
-		var rule := func(r: PartRecord) -> String: return ""
+		var rule := func(_r: PartRecord) -> String: return ""
 		if group >= 0:
 			var param := String((plan.same as Array)[group].param)
 			if not same_value.has(group):

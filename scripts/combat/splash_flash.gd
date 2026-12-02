@@ -15,12 +15,12 @@ static func spawn(parent: Node, at: Vector3, radius: float,
 	if parent == null:
 		return
 	var f := SplashFlash.new()
-	var mesh := SphereMesh.new()
-	mesh.radius = 1.0
-	mesh.height = 2.0
-	mesh.radial_segments = 16
-	mesh.rings = 8
-	f.mesh = mesh
+	var sphere := SphereMesh.new()
+	sphere.radius = 1.0
+	sphere.height = 2.0
+	sphere.radial_segments = 16
+	sphere.rings = 8
+	f.mesh = sphere
 	f._mat = StandardMaterial3D.new()
 	f._mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	f._mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA

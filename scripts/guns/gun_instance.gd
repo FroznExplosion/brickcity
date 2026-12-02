@@ -55,28 +55,28 @@ static func create(library: GunPartLibrary, gen_seed: int = -1,
 	return from_result(GunGenerator.generate(library, gen_seed), skin_library)
 
 
-static func from_result(result: GunGenerator.Result,
+static func from_result(p_result: GunGenerator.Result,
 		skin_library: GunSkinLibrary = null) -> GunInstance:
 	var gun := GunInstance.new()
-	gun.result = result
-	gun.gun_seed = result.seed
-	gun.rarity = result.rarity
-	gun.gun_name = result.gun_name
-	gun.element_id = result.element_id
-	gun.stats = result.stats
-	gun.recipe = result.recipe
-	gun.weapon_class = result.weapon_class
-	gun.tier = result.tier
-	gun.active_effects = result.active_effects
-	gun.alt_fire = result.alt_fire
-	gun.fire = result.fire
-	gun.merges = result.merges
-	gun.name = "Gun_%d" % result.seed
+	gun.result = p_result
+	gun.gun_seed = p_result.seed
+	gun.rarity = p_result.rarity
+	gun.gun_name = p_result.gun_name
+	gun.element_id = p_result.element_id
+	gun.stats = p_result.stats
+	gun.recipe = p_result.recipe
+	gun.weapon_class = p_result.weapon_class
+	gun.tier = p_result.tier
+	gun.active_effects = p_result.active_effects
+	gun.alt_fire = p_result.alt_fire
+	gun.fire = p_result.fire
+	gun.merges = p_result.merges
+	gun.name = "Gun_%d" % p_result.seed
 
-	gun._receiver_def = result.recipe.get(GunPartDef.Slot.BODY) as GunReceiverDef
-	gun._barrel_def = result.recipe.get(GunPartDef.Slot.BARREL) as GunBarrelDef
+	gun._receiver_def = p_result.recipe.get(GunPartDef.Slot.BODY) as GunReceiverDef
+	gun._barrel_def = p_result.recipe.get(GunPartDef.Slot.BARREL) as GunBarrelDef
 
-	gun._model_root = GunAssembler.assemble(result.recipe)
+	gun._model_root = GunAssembler.assemble(p_result.recipe)
 	if gun._model_root != null:
 		gun.add_child(gun._model_root)
 		gun._cache_muzzle()
@@ -84,7 +84,7 @@ static func from_result(result: GunGenerator.Result,
 		gun._setup_shot_audio()
 		# Manufacturer tint pass: the body's brand picks the default skin.
 		if skin_library != null:
-			var brand: StringName = (result.recipe[GunPartDef.Slot.BODY]
+			var brand: StringName = (p_result.recipe[GunPartDef.Slot.BODY]
 				as GunPartDef).manufacturer
 			gun.apply_skin(skin_library.default_for(brand))
 	return gun

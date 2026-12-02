@@ -1068,15 +1068,15 @@ func _try_cross(plot: Dictionary, t: float) -> void:
 			continue
 		var t1 := FarmPlant.traits(p1)
 		var t2 := FarmPlant.traits(p2)
-		var tr := Vector3i(maxi(t1.x, t2.x), maxi(t1.y, t2.y), maxi(t1.z, t2.z))
+		var top_c := Vector3i(maxi(t1.x, t2.x), maxi(t1.y, t2.y), maxi(t1.z, t2.z))
 		if randf() < 0.5:
 			var which := randi() % 3
-			tr[which] = mini(tr[which] + 1, FarmPlant.TRAIT_MAX)
-		FarmPlant.plant(plot, p1.crop, t, tr)
+			top_c[which] = mini(top_c[which] + 1, FarmPlant.TRAIT_MAX)
+		FarmPlant.plant(plot, p1.crop, t, top_c)
 		store.touch(b)
 		_draw_dirty = true
 		crossed += 1
-		log_lines.append("crossed %s at %s (G%d Y%d H%d)" % [p1.crop, b, tr.x, tr.y, tr.z])
+		log_lines.append("crossed %s at %s (G%d Y%d H%d)" % [p1.crop, b, top_c.x, top_c.y, top_c.z])
 		return
 
 
@@ -1655,9 +1655,9 @@ func look_text(target: Dictionary) -> String:
 		line += "  ·  held back: " + ", ".join(held)
 	if str(plot.get("last_event", "")) != "" and t - float(plot.get("event_at", 0.0)) < FarmPlant.DAY:
 		line += "  ·  %s %s ago" % [plot.last_event, FarmPlant.span_words(t - float(plot.event_at))]
-	var tr := FarmPlant.traits(plot)
-	if tr != Vector3i.ZERO:
-		line += "  ·  traits G%d Y%d H%d" % [tr.x, tr.y, tr.z]
+	var trt := FarmPlant.traits(plot)
+	if trt != Vector3i.ZERO:
+		line += "  ·  traits G%d Y%d H%d" % [trt.x, trt.y, trt.z]
 	if bool(plot.get("companion", false)):
 		line += "  ·  companion near (+15%)"
 	if int(plot.get("giant", 0)) != 0:

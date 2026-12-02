@@ -21,10 +21,10 @@ const BULKHEADS := 3
 
 
 ## A boat `length` x `beam` studs. `seed` picks its colours.
-static func make(seed: int, length := 40, beam := 14, bulkheads := BULKHEADS) -> Dictionary:
+static func make(sd: int, length := 40, beam := 14, bulkheads := BULKHEADS) -> Dictionary:
 	var r := BuildRecipe.new()
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash("boat %d" % seed)
+	rng.seed = hash("boat %d" % sd)
 	var hull := 4 + rng.randi_range(0, 3)
 	var deck := 2
 	var trim := 15
@@ -36,10 +36,12 @@ static func make(seed: int, length := 40, beam := 14, bulkheads := BULKHEADS) ->
 		# Half its beam at row x: full aft, down to 1 at the bow.
 		var into := x - (length - BOW)
 		if into < 0:
+			@warning_ignore("integer_division")
 			return beam / 2
 		return maxi(1, int(round(lerpf(float(beam) / 2.0, 1.0, float(into) / float(BOW - 1)))))
 	var inside := func(x: int, z: int) -> bool:
 		var h: int = hw.call(x)
+		@warning_ignore("integer_division")
 		var mid := beam / 2
 		return x >= 0 and x < length and z >= mid - h and z < mid + h
 	# A layer of plates over the whole hull at height `y`: 2x2s on a grid offset
@@ -126,6 +128,7 @@ static func make(seed: int, length := 40, beam := 14, bulkheads := BULKHEADS) ->
 	r.meta["boat"] = {"length": length, "beam": beam, "deck_y": y_wall, "hold_y": y_hold,
 			"bulkheads": walls}
 	# On deck amidships: where its crew stands to begin with.
+	@warning_ignore("integer_division")
 	var seat := Vector3i(length / 3, y_wall, beam / 2)
 	return {"ok": true, "why": "", "recipe": r, "seat": seat, "decks": 1,
 			"stats": {"modules": 1, "airlock": Vector3i(-1, -1, -1)}}

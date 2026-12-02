@@ -938,36 +938,36 @@ static func lay(library: Array, plan: Dictionary, on_ground := false) -> BuildRe
 		cuts[(c as Vector3i) + shift] = true
 	var filled := {}
 	for pl: Dictionary in plan.placed:
-		var tr: BuildRecipe = library[pl.m].turns[pl.t].recipe
+		var turned: BuildRecipe = library[pl.m].turns[pl.t].recipe
 		var off: Vector3i = (pl.off as Vector3i) + shift
-		for i in tr.size():
-			var c := tr.cell_of(i) + off
-			var s := BuildRecipe.part_size(tr.part_of(i))
+		for i in turned.size():
+			var c := turned.cell_of(i) + off
+			var s := BuildRecipe.part_size(turned.part_of(i))
 			var cells := []
-			var cut := false
+			var is_cut := false
 			var taken := false
 			for y in s.y:
 				for z in s.z:
 					for x in s.x:
 						var at := c + Vector3i(x, y, z)
-						cut = cut or cuts.has(at)
+						is_cut = is_cut or cuts.has(at)
 						taken = taken or filled.has(at)
 						cells.append(at)
 			if on_ground and c.y < 1:
 				continue
-			if taken or cut:
+			if taken or is_cut:
 				# Partly over a brick laid already (a wall two modules share) or in a
 				# cut: what is left of a box brick, column by column.
-				if _boxy(tr.part_of(i)):
-					_lay_left(out, filled, cuts, c, s, tr.colour_of(i), tr.role_of(i), tr.material_of(i))
+				if _boxy(turned.part_of(i)):
+					_lay_left(out, filled, cuts, c, s, turned.colour_of(i), turned.role_of(i), turned.material_of(i))
 				continue
 			for at in cells:
 				filled[at] = true
-			out.add(tr.part_of(i), c, tr.colour_of(i), 0, tr.role_of(i), tr.material_of(i))
-		for i in tr.fixture_count():
-			var f := tr.fixture_at(i)
+			out.add(turned.part_of(i), c, turned.colour_of(i), 0, turned.role_of(i), turned.material_of(i))
+		for i in turned.fixture_count():
+			var f := turned.fixture_at(i)
 			out.add_fixture(f.kind, (f.cell as Vector3i) + off, f.params, f.role)
-		for a in tr.placements:
+		for a in turned.placements:
 			var in_cut := false
 			for at in AssetPlacements.cells_of(str(a.asset), int(a.get("turn", 0)), BuildRecipe.cell_from(a.cell) + off):
 				in_cut = in_cut or cuts.has(at)
