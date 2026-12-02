@@ -357,6 +357,22 @@ that empties every loaded class's `static var` containers one by one.
 - Left unexplained: ~75 MB of the 368 (window 205, scripts and scene 32,
   shaders 41, statics 14). Next places to look: Jolt's own tables after a
   world's bodies, the RD's grown render lists.
+- **Found, 2026-12-02: Jolt's temporary buffer, 64 MB a physics space.** A
+  space reserves `jolt_physics_3d/limits/temporary_memory_buffer_size` (64 MB
+  here, 984fce02 raised it from 32 with the contact limits for big
+  collapses) the first time anything uses it -- a body, an area, a ray --
+  and gives it back when its world goes. Measured headless (a scratch
+  script, `override.cfg` A/B): a space +64.4 MB at 64, +32.4 at 32, +1.4 at
+  1; a `World3D.new()` or an own-world SubViewport +0 until a body enters it,
+  then +64.6. So ~64 of the 75 MB is the main world's space: it stays while
+  the window does, whatever is freed. A planet scene holds a second one, the
+  ghost hulls' (`GhostHulls`, made with the PlanetSystem; every system has
+  stations that use it); the mine world's harbour makes one when a boat is
+  launched. Left at 64: the user puts steady frames before memory while it
+  stays at 2-4 GB, and the buffer is one of the three changes 984fce02
+  measured together (physics 159 -> 80 ms a frame in `--big --shot`). If
+  memory is ever short, 32 MB a space is the first thing to A/B (a
+  collapse's physics ms, a quiet machine): -32 MB a space.
 
 **Video (step C).** Of the ~374 MB of video textures, the PBR arrays are 180
 (stone 61, wood 67, metal 34, print bead 8, leaf 3: the .ctexarray sizes),
