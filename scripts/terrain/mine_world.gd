@@ -316,6 +316,14 @@ func _ready() -> void:
 		if arg.begins_with("--sec-region="):
 			sec_r = int(arg.get_slice("=", 1))
 	BrickTerrain.set_section_region(sec_r)
+	# Height bands (an edit bakes its band again): off -- not faster in the
+	# bench's cave or the handover gate's cave shots (Docs/HandoffEditCells.md
+	# 7). `-- --sec-band=16` to try them.
+	var sec_band := 0
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--sec-band="):
+			sec_band = int(arg.get_slice("=", 1))
+	BrickTerrain.set_section_band(sec_band)
 
 	_rig = LightRig.new()
 	_rig.build_day(self, Vector3(-40, -30, 0), LightRig.SUN_ENERGY, DRY_AMBIENT)
@@ -531,6 +539,7 @@ func _exit_tree() -> void:
 	BrickTerrain.set_collider_region(0)
 	BrickTerrain.set_mesh_region(0)
 	BrickTerrain.set_section_region(0)
+	BrickTerrain.set_section_band(0)
 
 
 # ---------------------------------------------------------------------------
