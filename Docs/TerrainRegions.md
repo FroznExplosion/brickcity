@@ -199,6 +199,25 @@ bytes, more than its 50-90 MB store: its meshes' driver memory with it.
 So far water (step D) is ~50-90 MB of a ~3 GB process: worth a lighter far
 form only if the far-lake reach grows; the water chat's call.
 
+**Step D done, 2026-12-03 (no water chat active; the user asked).** Inland
+water past the let-go ring (1.5 x the sim radius + a tile, ~146 m) kept
+its sections out to the drop LOD's corner (~265 m at LOD 2, ~520 m at
+LOD 3) only so its far mesh could be built. Now the far mesh is kept
+(`g_far_kept` in brick_fluid.cpp, a few hundred bytes a tile) and the sections
+go like any far section (a written one parked, W3); a tile meshed near again
+forgets its kept mesh, one past the inland reach drops it. `fluid_probe` 13b:
+a pond 140 m off lets its sections go, 1 far mesh kept (560 bytes), the far
+mesh asked for again the same (8 vertices), the pond reads the same (fails on
+the old DLL: sections kept). The water gate's LOD and unload lines unchanged.
+**What it saves on the --gate=mem flight: nothing** -- that flight crosses
+no inland water in that band (0 far meshes kept, both DLLs ~100-110 MB,
+1,117 / 1,226 sections, run-to-run noise). The water memory measured there is
+all inside the let-go ring, not far water: the claim above that the growth
+was `set_keep_inland` does not hold at the default LOD 2. Step D caps the
+case it was written for (lakes and player water far off, LOD 3 most), not
+the flight's number; the lever for that number is `EVICT_PAST` (1.5), which
+trades memory for re-sampling when walking back (the user: streaming first).
+
 GPU (`--gate=gpu -- --gpu-user-settings --gpu-size=1920x1080
 --gpu-rows=water,sea`, the player's settings at 1920x1080 x1.0, editor
 closed, alone on the machine, 60 C start, not held back; GPU ms against a
@@ -456,11 +475,25 @@ drawn.
 
 **Not reproduced, 2026-12-01 (main 3d2e2cac):** --gate=mem and --gate=details,
 windowed, gave 0 of these errors, and a check before every set_buffer (count
-x the MultiMesh's own stride against the buffer) found no mismatch. The cause
-above was a guess: `_take_multimesh` has set custom data for the detail kinds
-since 7a3c6e6d. Likely a worktree DLL older than its scripts. If it comes
-back, that check (count x (16 + 4 if use_custom_data) == buffer size) names
-the kind and path at once.
+x the MultiMesh's own stride against the buffer) found no mismatch.
+
+**Traced, 2026-12-03 (main d90a7917):** the error is the scene-side check
+in `MultiMesh.set_buffer` (multimesh.cpp:205: buffer size against count x the
+MultiMesh's stride), so a stride and custom-data mismatch, as guessed. The
+regions chat hit it first (397 a run, `--gate=look`, 2026-11-30 08:26 local)
+before its first commit and fixed both paths: `_take_multimesh` gives the
+detail kinds custom data when their stride is 20, and `_add_instances`
+switches a recycled node's MultiMesh over when its custom data does not
+match. 7a3c6e6d and its merge 7fc0fa51 carry that fix. The metrics run that
+printed it at 15:56 that day (`--gate=pbrwood --pbr-close --pbr-half` in
+bc-metrics, at `_add_instances` from `_add_detail`) had those scripts plus
+its own uncommitted `MultiMeshCopies.drop`; which side was off there (its DLL
+or its edits) is not recoverable. Retaken on main d90a7917, windowed:
+`--gate=look`, `--gate=details` (PASS; the shot piece's instance gone in the
+drawn MultiMesh) and that same `--gate=pbrwood --pbr-close --pbr-half` (PASS):
+0 errors in all three. Closed. If it comes back, the check above
+(count x (16 + 4 if use_custom_data) == buffer size) names the kind and path
+at once.
 
 ## 3. Stage B -- bricks fitted per region, regions offset every course
 
@@ -1508,9 +1541,9 @@ generator (way 1 of the two looked at on 2026-11-30).
   drop only the 8 loose cells) but hangs on studs that cannot carry it.
   Also: the jut cells there depend on what ran before (inside the collapse
   probe they are juts; in a fresh set-up the brick has 3 air cells there
-  and is not) -- not understood yet; a first cause fixed: turning the fit on
-  again calibrated with the last juts in the ground (the hook is now
-  cleared before calibrating). `TerrainFit.jut_at(x, course, z)` says
+  and is not) -- found 2026-12-03: the library was made for another world
+  (14.7); a first cause fixed before: turning the fit on again calibrated
+  with the last juts in the ground. `TerrainFit.jut_at(x, course, z)` says
   whether a cell is a jut, for probes. Juts stay at 0 until both are
   understood.
 
@@ -1622,3 +1655,46 @@ can place pieces.
   slope put where it was by the builder's rule is baked with its ramp
   (0.235 m, as the generated one); the hand takes it (its item into a
   survival inventory, 0 -> 1); the save writes both lists.
+
+### 14.7 The library knows its world: run order (2026-12-03)
+
+Why jut cells depended on what ran before (14.3): the pattern library and its
+calibration are made from the ground (12.5, 13.2), but nothing tied them to
+the world they were made for. Every probe's `--fitted`
+(`apply_fitted_flag`) turns the fit on BEFORE the probe sets its world
+(`BrickTerrain.configure`, `set_generator(1)`, `reset_gen_params`): the
+library was made on the classic field, where the calibration finds no sample
+and gives none, and it stayed. So under `--fitted` the probes ran on
+UNCALIBRATED pattern bricks -- not the game's (mine_world.gd sets the world
+first) -- and juts, being chosen per pattern brick, came out elsewhere: 63
+cells where a fresh set-up has 71, two of them in terrain_collapse_probe's
+failing ceiling.
+
+- **The fix** (terrain_fit.cpp): the fit keeps a key of the world -- seed,
+  generator, the generator's settings (`world_key`, refreshed by
+  `brick::fit_world_changed` from `BrickTerrain.configure`, `set_generator`,
+  `set_gen_params`, `reset_gen_params`) -- and the key its library was made
+  for. A library of another world is made again on first use
+  (`world_library`, under a mutex; the thread making it reads the ground
+  with no juts and no library). A calibration kept with another world is
+  dropped first. A world change and back (reset, then the same settings)
+  costs nothing. In the game the world is set before the fit, so nothing is
+  remade during play.
+- **Checks**: `jut_probe` "run order": the fit on first under another world
+  (classic field, seed 7), then this one: the same cells as the fit set up
+  after it, and the library calibrated. Before the fix: 63 against 71.
+- **Probes that changed with it** (they now run on the game's bricks):
+  `mine_world_probe` makes the library after its world set-up
+  (`TerrainFit.get_calibration()`), not in its first timed bake (518 ms);
+  its fitted bond check reads a third pair of courses (the calibrated bricks
+  left 53 joints whole in the patch, the check wants over 60; 0 of 77 over
+  each other). `terrain_collapse_probe`'s tall-brick check tries the shelf in
+  the flat spot's four corners until one has a whole tall brick (the first
+  corner has none with the calibrated library).
+- **The ceiling check** (14.3's failing site, (-376, 219, -700)), now on the
+  calibrated library: 79 cells fall without juts (8 on the uncalibrated
+  one), 79 with juts at 0.3 too (154 before) -- under the limit of 100 both
+  ways. The 79: 8 joined to nothing, the rest the stress solve on studs.
+  Probes PASS with `--fitted`: jut, terrain_collapse, mine_world,
+  terrain_bricks, terrain_audit, edge_slopes, fluid (79), terrain_nav,
+  region_fit `--lookup`.
