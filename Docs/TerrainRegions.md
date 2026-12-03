@@ -1746,3 +1746,17 @@ The handoff's follow-up 3: more kinds, each placed by the ground's shape
   1153 inverted inside and 254 outside corners, all under a roof with their
   steps one course down, turned (not mirrored), all in the cave's dark. A
   lake's shore pieces (tiles and both plates) all at its level beside it.
+  `--gate=details` (windowed) PASS. Placing: the builder's frames for a
+  shore plate, a round plate, a bracket (on a block's face) and both
+  inverted corners (under a plate in the air) all stand.
+- **GPU cost** (`--gate=gpu`, Ground detail Medium, editor closed, 2026-12-03,
+  three runs): the "detail layer hidden" row on foot dGPU +0.04, +0.10,
+  +0.66 ms (25 m up +0.01, +0.02, +0.37) -- hiding the layer saved nothing
+  measurable, against 0.57 ms on 2026-11-30. NOT RELIABLE: every run had
+  another chat's headless probes going (jut, collapse, audit, bricks), and
+  rows that change nothing moved up to 0.9 ms. What is exact: the layer is
+  30 draw calls on foot (0.30k -> 0.27k), as on 11-30, and under 0.01 M
+  triangles; 25 m up, none. The shore and cliff kinds are rare (11 tiles: 5
+  shore plates, 9 round plates, 7 brackets); the inverted corners are in
+  caves (1407 under 11 tiles' deep sections). Take it again on a quiet
+  machine.
