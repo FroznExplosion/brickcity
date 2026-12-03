@@ -696,6 +696,42 @@ func _check_place(t: Vector2i) -> void:
 	debris.queue_free()
 	tile.queue_free()
 	BrickTerrain.set_detail_placed(PackedFloat32Array())
+	_check_place_new(spot)
+
+
+## The builder's frames for the 14.7 kinds (MineBuilder._piece_frame) stand
+## where placed: a shore plate and a round plate on the flat top, a bracket
+## on the face of a block laid there, an inverted corner hung under a plate
+## laid in the air. The edits cleared after.
+func _check_place_new(spot: Vector3i) -> void:
+	var mb: Node3D = preload("res://scripts/terrain/mine_builder.gd").new()
+	var kinds := TerrainTile.DETAIL_KINDS.keys()
+	var look := Vector3(1, -0.3, 0.2).normalized()
+	# The block beside the flat row (+z), its -z face over the row: the
+	# bracket's second cell is to that face's right (+x), on the row too.
+	var wall := Vector3i(spot.x + 1, spot.y + 1, spot.z + 1)
+	var lid := Vector3i(spot.x + 3, spot.y + 5, spot.z)
+	BrickTerrain.fill_box(wall, wall + Vector3i(0, 5, 0), 1, true)
+	BrickTerrain.fill_box(lid, lid, 1, true)
+	var tries := [
+		["ShorePlates", Vector3i(spot.x + 1, spot.y, spot.z), Vector3i.UP],
+		["RoundPlates", Vector3i(spot.x + 3, spot.y, spot.z), Vector3i.UP],
+		["Brackets", wall + Vector3i(0, 3, 0), Vector3i(0, 0, -1)],
+		["SlopeCornersInvIn", lid, Vector3i.DOWN],
+		["SlopeCornersInvOut", lid, Vector3i.DOWN],
+	]
+	var bad: Array = []
+	for t: Array in tries:
+		BrickTerrain.set_detail_placed(PackedFloat32Array())
+		var f: Array = mb._piece_frame(t[0], t[1], t[2], look, stud, plate)
+		var res: Dictionary = {} if f.is_empty() else BrickTerrain.place_detail(kinds.find(t[0]), f[0], f[1], f[2], f[3],
+				Color.WHITE)
+		if res.is_empty() or not bool(res.stands):
+			bad.append(t[0])
+	BrickTerrain.set_detail_placed(PackedFloat32Array())
+	BrickTerrain.clear_terrain_edits()   # air written back is still an edit
+	mb.free()
+	_expect(bad.is_empty(), "placing: the builder's shore plate, round plate, bracket and inverted corners stand (%s)" % [bad])
 
 
 func _per_kind(d: Dictionary) -> Dictionary:
