@@ -7433,6 +7433,93 @@ func _run_cave_gate() -> void:
 	get_tree().quit()
 
 
+## The cave's look (Docs/TerrainRegions.md 14.9), for the brick-jagged caves
+## against the noise's (`-- --fitted --jagged` and without): how many cells
+## round the landing the jagged rule changed, and four pictures from the same
+## spot down the cave's longest open runs (16 ways tried through the cells as
+## generated without jagged caves, so both runs look the same ways), lit by a
+## lamp at the eye, no HUD -- mine_cave_view_<k>.png, mine_cave_view_<k>_jagged.png
+## with the setting on.
+func _cave_views(found: Vector3) -> void:
+	var stud := BrickWorld.get_stud_metres()
+	var plate := BrickWorld.get_plate_metres()
+	var cx := floori(found.x / stud)
+	var cz := floori(found.z / stud)
+	var cc := floori(found.y / plate / 3.0)
+	var out := 0
+	var notch := 0
+	for c in range(cc - 4, cc + 12):
+		for z in range(cz - 24, cz + 25):
+			for x in range(cx - 24, cx + 25):
+				var j := TerrainFit.jag_at(x, c, z)
+				if j > 0:
+					out += 1
+				elif j < 0:
+					notch += 1
+	var jagged := bool(TerrainFit.get_configured().get("jagged_caves", false)) and TerrainFit.get_enabled()
+	print("[mine-cave] round the landing (49 x 49 studs, 16 courses): %d cells stick out, %d cut out (jagged caves %s)"
+			% [out, notch, "on" if jagged else "off"])
+	# The ways to look: the longest open runs at eye height, read where a
+	# jagged brick cannot change them (jag_at says what the rule did: a cell
+	# it filled is open, one it cut is wall, as generated without it).
+	var eye_c := floori((found.y + 1.0) / plate / 3.0)
+	var runs := []
+	for k in 16:
+		var a := TAU * k / 16.0
+		var d := 0
+		while d < 60:
+			var x := cx + roundi(sin(a) * (d + 1))
+			var z := cz + roundi(cos(a) * (d + 1))
+			var solid := BrickTerrain.solid_at(x, eye_c * 3 + 1, z) != 0
+			var j := TerrainFit.jag_at(x, eye_c, z)
+			if (solid and j <= 0) or (not solid and j < 0):
+				break
+			d += 1
+		runs.append([d, a])
+	runs.sort_custom(func(p: Array, q: Array) -> bool: return p[0] > q[0])
+	var layers: Array[CanvasLayer] = []
+	for n in get_tree().root.find_children("*", "CanvasLayer", true, false):
+		var cl := n as CanvasLayer
+		if cl.visible:
+			cl.visible = false
+			layers.append(cl)
+	# The player's own body and arms out of the pictures.
+	var hidden: Array[Node3D] = []
+	for n3 in [view.rig if view != null else null, view.arms if view != null else null, pawn]:
+		var v3 := n3 as Node3D
+		if v3 != null and v3.visible:
+			v3.visible = false
+			hidden.append(v3)
+	var cam0 := get_viewport().get_camera_3d()
+	var shot_cam := Camera3D.new()
+	add_child(shot_cam)
+	if cam0 != null:
+		shot_cam.attributes = cam0.attributes
+	shot_cam.near = 0.02
+	shot_cam.fov = 75.0
+	var lamp := OmniLight3D.new()
+	lamp.omni_range = 16.0
+	lamp.light_energy = 0.5
+	lamp.omni_attenuation = 1.5
+	shot_cam.add_child(lamp)
+	shot_cam.current = true
+	var eye := to_global(found + Vector3(0, 1.0, 0))
+	for k in 4:
+		var yaw: float = runs[k][1]
+		shot_cam.global_transform = Transform3D(Basis(), eye).looking_at(
+				eye + Vector3(sin(yaw) * stud, -0.12 * stud, cos(yaw) * stud))
+		await _frames(20)
+		await _shot(UserPaths.DEV + "mine_cave_view_%d%s.png" % [k, "_jagged" if jagged else ""])
+	shot_cam.current = false
+	if cam0 != null:
+		cam0.current = true
+	shot_cam.queue_free()
+	for cl in layers:
+		cl.visible = true
+	for v3 in hidden:
+		v3.visible = true
+
+
 ## Fly into a cave, land (F), and the pawn must still be standing on the
 ## cave floor a few seconds later: cave floors had no collider and the pawn
 ## fell through bricks it could see (Docs/MineWorld.md 13). The cave is one
@@ -7496,6 +7583,7 @@ func _gate_cave() -> void:
 			t0.y - found.y, t1.y - found.y, low - found.y,
 			"STANDING" if absf(t1.y - found.y) < 0.6 and low > found.y - 1.0 else "FELL"])
 	await _shot(UserPaths.DEV + "mine_cave_landing.png")
+	await _cave_views(found)
 	# The overlay's pick in the cave (Docs/HandoffEditCells.md step 6): looking
 	# round, a pick a frame, overlay_pick and overlay_pick_fast on the same
 	# lists (TerrainBricks.pick_check): the time of each, and fills that differ.

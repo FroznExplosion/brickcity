@@ -1505,7 +1505,7 @@ A step's run of 4 studs takes one choice (`step_choice`): 40 % none, else
   its level beside it.
 - **Open**: breaking and collision (14.4).
 
-### 14.3 Juts (built 2026-12-01; OFF until the user decides)
+### 14.3 Juts (built 2026-12-01; replaced by the jagged caves, 14.9)
 
 The user (2026-12-01): juts are real terrain, so they are part of the
 generator (way 1 of the two looked at on 2026-11-30).
@@ -1779,3 +1779,82 @@ The handoff's follow-up 3: more kinds, each placed by the ground's shape
   shore plates, 9 round plates, 7 brackets); the inverted corners are in
   caves (1407 under 11 tiles' deep sections). Take it again on a quiet
   machine.
+
+### 14.9 Brick-jagged caves (2026-12-03; OFF until the user decides)
+
+The user's idea (2026-12-02), in place of the juts (14.3): the cave carving
+itself follows the pattern bricks. A pattern brick on a cave's edge -- some
+of its cells cave air, the rest wall -- that is mostly wall stays whole and
+sticks out into the cave; one that is mostly air is cut out whole, leaving a
+notch. On tall bricks the same rule gives the odd brick sticking up or down.
+The juts' share, hook and setting are gone (`bricks.juts`, `--juts=`).
+
+- **In `biome_cell`** (terrain_biomes.cpp), the one function every reader of
+  the generator calls, as the juts were: a cell under the top course asks
+  the fit's hook (`set_cave_hook`, `cave_brick` in terrain_fit.cpp) for the
+  whole pattern brick over it (`PatternView::brick`: corner, bottom course,
+  size). The brick's cells as the noise cuts them: cave air, wall, or
+  neither. Any cell neither -- open air, the top course, the overhang band,
+  the bedrock's band, sealed against the sea -- and the brick is left as
+  the noise has it (no notch in the surface, a cliff or under the sea).
+  Otherwise, with both cave and wall in it: fewer than half its cells cave,
+  it stands whole (its cave cells take the ground's material there as if no
+  cave were cut); more than half, it is cut out whole; half and half, either
+  by the brick's hash. A function of the brick and the generator alone, so
+  every cell of a brick (every course of a tall one) agrees, whoever asks.
+- **Only ground as generated**: edits win as before (a brick sticking out
+  dug away stays dug); a cut cell is air the way a cave's is.
+- **The cost, kept down**: a thread keeps each brick's answer with all its
+  cells' materials (8192 bricks; the cells are read once a brick, and a
+  tile reads a brick's cells from several columns), the brick last found at
+  each course (most cells skip the library and the hash), and the columns
+  the rule reads (4096). The tile and section samplers lend the rule their
+  own columns (`ColumnLoan`): without it each column was made twice. The hook
+  checks one serial number for a new library instead of loading the shared
+  pointer each cell. ~1.1 MB a worker thread.
+- **Setting**: `bricks.jagged_caves` (false), `-- --jagged` / `-- --no-jagged`
+  for a probe or a gate (`fit_top_flag`). In the calibration's file key (it
+  changes the ground); the calibration samples the ground without it (the
+  thread making the library gets no jagged caves, 14.7).
+- **`TerrainFit.jag_at(x, course, z)`**: 1 a cell solid only because its
+  brick sticks out, -1 air only because its brick was cut out, 0 as the
+  noise has it.
+- **Checks**: `jut_probe` (the file keeps the juts' name): off is off (no
+  cell differs from the noise); on, in four cave boxes 793 cells stick out
+  and 568 are cut, in 560 bricks, 71 of them tall; a filled cell was cave
+  air, a cut one wall under the top course; every changed brick ends whole
+  (all solid or all air, every course); one that stands was at most half
+  air, one cut out at least half; `solid_at` sees all 1361; a brick dug away
+  stays dug; the run-order check (14.7). Probes PASS with the setting off,
+  on and the fit off: terrain_collapse, terrain_bricks, terrain_audit,
+  edge_slopes, fluid (79), terrain_nav, mine_world; region_fit `--lookup`.
+- **The cave ceilings** (terrain_collapse_probe, the user's limit of 100
+  kept): with jagged caves one shot at each of 40 sampled ceilings brings
+  down 1 cell at the most (79 without, 14.7).
+- **Cost, quiet machine** (2026-12-03, editor closed, no other Godot, 72-77 C,
+  not held back; `terrain_stream_bench_probe -- --fitted --sections`, three
+  alternating pairs, each its own process):
+
+| | a new tile, mean / median / worst | a deep section (3 under each tile), mean / median / worst |
+|---|---|---|
+| off | 13.2-13.3 / 13.4-14.2 / 22.3-23.3 ms | 5.9-6.0 / 5.0 / 13.2-13.8 ms |
+| `--jagged` | 18.9-19.2 / 19.6-19.8 / 28.0-30.5 ms | 8.4-8.5 / 7.1-7.4 / 16.9-18.2 ms |
+
+  +44 % a tile, +41 % a section. The generator's own work for a cell under
+  the ground doubles (measured 230 cycles a cell off, ~450 on): each brick
+  reads all its cells (1.15 cells read a cell asked, bricks reaching past a
+  sample), the library's brick for half the cells, the columns past the
+  sample's edge. Before the per-thread caches and the lent columns it was
+  +75 %. Taken down further only by not asking per cell (a sampler that
+  reads by brick): not done.
+- **Pictures**: `--gate=cave -- --fitted` and `-- --fitted --jagged` (one
+  windowed run each): the landing, then four views from the same spot down
+  the cave's longest open runs, lit by a lamp at the eye, no HUD --
+  `user://dev/mine_cave_view_<k>.png` and `..._jagged.png`; the gate prints
+  the cells changed round the landing (49 x 49 studs, 16 courses: 189 stick
+  out, 168 cut). With the setting on, whole bricks with their studs stand
+  out of the floor and walls and the edges step by whole bricks; without
+  it, the noise's cut.
+- **Open**: the user decides whether to turn it on (`jagged_caves`), given
+  +44 % a new tile; mixed cave/surface bricks are left as the noise has
+  them (a notch never opens the top course).

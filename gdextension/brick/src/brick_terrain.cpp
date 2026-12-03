@@ -1882,6 +1882,8 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
         }
     }
     if (biomes && !gen && !from_live) {
+        // The jagged caves read a brick's other columns from these (14.9).
+        const ColumnLoan loan(bcols.data(), gx0 - MARGIN, gz0 - MARGIN, SPAN, f.seed);
         for (int lz = -MARGIN; lz < TILE + MARGIN; ++lz) {
             for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
                 const int gx = gx0 + lx, gz = gz0 + lz;
@@ -7885,6 +7887,8 @@ static bool sample_section(int tx, int sy, int tz, TileSample &out) {
         out.vox = gen->vox;
     } else {
         out.vox.assign((size_t)SPAN * out.ysize * SPAN, (uint8_t)MAT_AIR);
+        // The jagged caves read a brick's other columns from these (14.9).
+        const ColumnLoan loan(bcols.data(), gx0 - MARGIN, gz0 - MARGIN, SPAN, g_field.seed);
         for (int lz = -MARGIN; lz < TILE + MARGIN; ++lz) {
             for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
                 const int gx = gx0 + lx, gz = gz0 + lz;
