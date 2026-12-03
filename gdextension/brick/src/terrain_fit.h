@@ -60,8 +60,10 @@ private:
     std::shared_ptr<const PatternLib> lib_;
     std::function<int(int, int)> top_;
     std::unordered_map<int64_t, int> band_;   ///< region column -> its generated top course
-    int64_t band_key_ = INT64_MIN;            ///< the last region column asked, and its top
-    int band_top_ = 0;
+    /// The last region column asked, and its top, for each course parity
+    /// (odd courses' squares are shifted: a column's cells alternate).
+    int64_t band_key_[2] = { INT64_MIN, INT64_MIN };
+    int band_top_[2] = { 0, 0 };
     /// Each brick asked: its pieces in `pieces_` (n -1: whole). Open
     /// addressing, no allocation a brick (a tile's mesh asks thousands).
     struct Slot {
@@ -191,8 +193,10 @@ public:
     /// The pattern library's whole brick over a cell, for scripts:
     /// {x, z, c, sx, sz, h, mat}, or empty (the fit off).
     static Dictionary brick_at(int x, int course, int z);
-    /// Cell (x, course, z) solid only because a jut fills it (Docs/TerrainRegions.md 14.3).
-    static bool jut_at(int x, int course, int z);
+    /// Cell (x, course, z) against the caves as the noise cuts them
+    /// (Docs/TerrainRegions.md 14.8): 1 solid only because its pattern brick
+    /// sticks out whole, -1 air only because its brick was cut out, 0 neither.
+    static int jag_at(int x, int course, int z);
     /// The game's ground bricks from the fit (off: the old pattern). Every
     /// tile is drawn again.
     static void set_enabled(bool on);

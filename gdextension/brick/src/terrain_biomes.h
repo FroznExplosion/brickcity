@@ -199,15 +199,39 @@ int cave_pool_water(const GenParams &p, uint32_t seed, int x, int yb, int z, boo
 constexpr int LAKE_REGION = 384;
 int lake_level_at(const GenParams &p, uint32_t seed, int x, int z, int *bed = nullptr);
 
-/// JUTS (Docs/TerrainRegions.md 14.3): a wall brick of the pattern library
-/// running 1-2 studs out into cave air is part of the generated ground. The
-/// fit sets this once the world's library is in: the footprint (studs, at
-/// course yb) of the pattern brick over (x, yb, z) when that brick is one
-/// chosen to jut, else false. Null: no juts.
-using JutBrickFn = bool (*)(int x, int yb, int z, int &bx, int &bz, int &sx, int &sz);
-void set_jut_hook(JutBrickFn f);
-/// Cell (x, yb, z) is solid only because a jut fills it (probes).
-bool is_jut(uint32_t seed, int x, int yb, int z);
+/// BRICK-JAGGED CAVES (Docs/TerrainRegions.md 14.8, the user's idea of
+/// 2026-12-02): the cave carving follows the pattern bricks. A pattern brick
+/// on a cave's edge -- some of its cells cave air, the rest wall -- that is
+/// mostly wall stays whole and sticks out into the cave; one mostly air is
+/// cut out whole, leaving a notch. On tall bricks the same rule gives the odd
+/// brick sticking up or down. The fit sets this once the world's library is
+/// in (when the setting is on): the whole pattern brick over (x, yb, z) --
+/// corner stud, bottom course, size -- or false. Null: caves as the noise
+/// cuts them.
+using CaveBrickFn = bool (*)(int x, int yb, int z, int &bx, int &bc, int &bz, int &sx, int &sh, int &sz);
+void set_cave_hook(CaveBrickFn f);
+/// The pattern library changed: what the generator keeps of its bricks goes.
+void bump_gen_epoch();
+/// A sampler's columns lent to the jagged caves' rule while it reads its
+/// cells (`span` x `span`, x fastest, the first at (x0, z0)): the rule reads a
+/// brick's other columns from them instead of making each again (a column
+/// is ~0.8 us; a tile's 1296 of them were made twice). Lent for the scope.
+class ColumnLoan {
+public:
+    ColumnLoan(const BColumn *cols, int x0, int z0, int span, uint32_t seed);
+    ~ColumnLoan();
+    ColumnLoan(const ColumnLoan &) = delete;
+    ColumnLoan &operator=(const ColumnLoan &) = delete;
+
+private:
+    const BColumn *cols_;
+    int x0_, z0_, span_;
+    uint32_t seed_;
+};
+/// Cell (x, yb, z) against the caves as the noise cuts them (probes): 1 solid
+/// only because its brick sticks out, -1 air only because its brick was cut
+/// out, 0 as the noise has it.
+int jag_at(uint32_t seed, int x, int yb, int z);
 inline BColumn biome_column(uint32_t seed, int x, int z) { return biome_column(gen_params(), seed, x, z); }
 /// The material of brick `yb` (absolute brick index) of the column, 0 air.
 int biome_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z);

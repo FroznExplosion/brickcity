@@ -83,9 +83,9 @@ enum BiomeId {
     B_MEADOW, B_HILLS, B_STONY_PEAKS, B_SNOWY_PEAKS, B_SNOWY_BEACH, B_COUNT
 };
 
-/// Bumped whenever the generator's settings change (the juts' column cache).
+/// Bumped whenever the generator's settings change (the jagged caves' caches).
 static std::atomic<uint32_t> g_gen_epoch{ 1 };
-static std::atomic<JutBrickFn> g_jut{ nullptr };
+static std::atomic<CaveBrickFn> g_cave{ nullptr };
 
 void reset_gen_params() {
     ++g_params_gen;
@@ -137,9 +137,14 @@ GenParams &gen_params() {
     return g_params;
 }
 
-void set_jut_hook(JutBrickFn f) {
-    g_jut.store(f);
+void bump_gen_epoch() {
     g_gen_epoch.fetch_add(1);
+}
+
+void set_cave_hook(CaveBrickFn f) {
+    if (g_cave.exchange(f) != f) {
+        g_gen_epoch.fetch_add(1);
+    }
 }
 
 // --- Dictionary <-> params ----------------------------------------------------
@@ -156,7 +161,7 @@ static int clamp_mat(int m) { return std::min(std::max(m, 1), (int)MATERIAL_COUN
 void gen_params_from_dict(const Dictionary &d) {
     apply_gen_dict(gen_params(), d);
     ++g_params_gen;     // lakes are worked out again
-    g_gen_epoch.fetch_add(1);   // and the juts' kept columns
+    g_gen_epoch.fetch_add(1);   // and the jagged caves' kept columns
 }
 
 void apply_gen_dict(GenParams &p, const Dictionary &d) {
@@ -913,8 +918,18 @@ static int stone_at(const GenParams &p, const BColumn &c, uint32_t seed, int x, 
     return ore_or(p, seed, x, yb, z, base);
 }
 
+/// Sealed against the sea (MineWater.md 9): under the sea course, a column
+/// that is sea floor or low shore keeps its caves and ravines shut, so no
+/// cave air lies under or beside sea water (a "water wall" until woken).
+/// A cliff higher than this over the sea can still open a cave to it.
+static inline bool sea_sealed(const GenParams &p, const BColumn &c, int yb) {
+    return p.water && yb <= fbrick(p.sea_m) + 1
+            && c.sb <= fbrick(p.sea_m) + fbrick(p.cave_min_depth_m) + 3;
+}
+
 /// The cell as the noise makes it. `skip_cave`: as if no cave were cut here
-/// (a jut's material); `cave_air`, when given, says a cave cut it.
+/// (a brick sticking out: its material); `cave_air`, when given, says a cave
+/// cut it.
 static int biome_cell_raw(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z,
         bool skip_cave, bool *cave_air) {
     if (yb > c.sb + c.amp) {
@@ -945,13 +960,7 @@ static int biome_cell_raw(const GenParams &p, const BColumn &c, uint32_t seed, i
         return stone_at(p, c, seed, x, yb, z);
     }
     const int depth = c.sb - yb;
-    // Sealed against the sea (MineWater.md 9): under the sea course, a column
-    // that is sea floor or low shore keeps its caves and ravines shut, so no
-    // cave air lies under or beside sea water (a "water wall" until woken).
-    // A cliff higher than this over the sea can still open a cave to it.
-    const bool sealed = p.water && yb <= fbrick(p.sea_m) + 1
-            && c.sb <= fbrick(p.sea_m) + fbrick(p.cave_min_depth_m) + 3;
-    if (!skip_cave && depth > 0 && !sealed && cave_cell(p, seed, x, yb, z, (float)depth * BRICK_M)) {
+    if (!skip_cave && depth > 0 && !sea_sealed(p, c, yb) && cave_cell(p, seed, x, yb, z, (float)depth * BRICK_M)) {
         if (cave_air != nullptr) {
             *cave_air = true;
         }
@@ -970,14 +979,38 @@ static int biome_cell_raw(const GenParams &p, const BColumn &c, uint32_t seed, i
 }
 
 namespace {
-/// The columns a jut test reads round it, kept a thread (a tile's cells ask
-/// their neighbours' again and again).
-struct JutColumns {
+/// The columns a sampler lends (ColumnLoan): plain, so no first-use check.
+struct Loan {
+    const BColumn *cols;
+    int x0, z0, span;
+    uint32_t seed;
+};
+thread_local Loan t_loan = { nullptr, 0, 0, 0, 0 };
+} // namespace
+
+ColumnLoan::ColumnLoan(const BColumn *cols, int x0, int z0, int span, uint32_t seed)
+        : cols_(t_loan.cols), x0_(t_loan.x0), z0_(t_loan.z0), span_(t_loan.span), seed_(t_loan.seed) {
+    t_loan = Loan{ cols, x0, z0, span, seed };
+}
+
+ColumnLoan::~ColumnLoan() {
+    t_loan = Loan{ cols_, x0_, z0_, span_, seed_ };
+}
+
+namespace {
+/// The columns the jagged rule reads round a cell, kept a thread (a tile's
+/// cells ask their neighbours' again and again).
+struct JagColumns {
     struct E { int x = INT_MIN, z = 0; uint32_t seed = 0, epoch = 0; BColumn c; };
-    E e[512];
+    E e[4096];
     const BColumn &at(const GenParams &p, uint32_t seed, int x, int z) {
+        const Loan &l = t_loan;
+        if (l.cols != nullptr && l.seed == seed && (unsigned)(x - l.x0) < (unsigned)l.span
+                && (unsigned)(z - l.z0) < (unsigned)l.span) {
+            return l.cols[(size_t)(z - l.z0) * l.span + (x - l.x0)];
+        }
         const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
-        E &s = e[((uint32_t)x * 73856093u ^ (uint32_t)z * 19349663u) & 511u];
+        E &s = e[((uint32_t)x * 73856093u ^ (uint32_t)z * 19349663u) & 4095u];
         if (s.x != x || s.z != z || s.seed != seed || s.epoch != ep) {
             s.c = biome_column(p, seed, x, z);
             s.x = x;
@@ -988,52 +1021,211 @@ struct JutColumns {
         return s.c;
     }
 };
-thread_local JutColumns t_jut_cols;
-} // namespace
 
-bool is_jut(uint32_t seed, int x, int yb, int z) {
-    const GenParams &p = gen_params();
-    const BColumn c = biome_column(p, seed, x, z);
-    bool cave = false;
-    return biome_cell_raw(p, c, seed, x, yb, z, false, &cave) == MAT_AIR && cave
-            && biome_cell(p, c, seed, x, yb, z) != MAT_AIR;
-}
-
-int biome_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z) {
+/// What a cell is to the jagged rule: air a cave cut, wall the rule may cut
+/// (under the top course, below the overhang band, over the bedrock's band,
+/// not sealed against the sea), or neither -- a brick with any such cell is
+/// left as the noise has it (no notch in the surface, an overhang, the
+/// bedrock or under the sea).
+enum JagClass { J_OUT = 0, J_WALL = 1, J_CAVE = 2 };
+/// The params' courses the rule asks of every cell, worked out once a call.
+struct JagLines {
+    int bed2;      ///< the bedrock's band's top course
+    int seal_hi;   ///< sealed against the sea: at or under this course...
+    int seal_sb;   ///< ...in a column whose top is at or under this one
+    explicit JagLines(const GenParams &p)
+            : bed2(fbrick(p.sea_m + p.bedrock_m) + 2),
+              seal_hi(p.water ? fbrick(p.sea_m) + 1 : INT_MIN),
+              seal_sb(fbrick(p.sea_m) + fbrick(p.cave_min_depth_m) + 3) {}
+    bool outside(const BColumn &c, int yb) const {
+        return yb >= c.sb || (c.amp > 0 && yb >= c.sb - c.amp) || yb <= bed2;
+    }
+};
+int jag_class(const GenParams &p, const JagLines &L, const BColumn &c, uint32_t seed, int x, int yb, int z,
+        int *mat) {
     bool cave = false;
     const int m = biome_cell_raw(p, c, seed, x, yb, z, false, &cave);
-    if (m != MAT_AIR || !cave) {
-        return m;
+    *mat = m;
+    if (m == MAT_AIR) {
+        return cave ? J_CAVE : J_OUT;
     }
-    // JUTS (Docs/TerrainRegions.md 14.3): cave air under a pattern brick
-    // chosen to jut, all but 1-2 of whose cells in this course are solid
-    // (most of the brick in the wall), is that brick's: solid, its material
-    // as the ground there without the cave. Every reader of the generator
-    // agrees, being this function.
-    const JutBrickFn f = g_jut.load(std::memory_order_relaxed);
-    int bx, bz, sx, sz;
-    if (f == nullptr || !f(x, yb, z, bx, bz, sx, sz)) {
-        return m;
+    if (L.outside(c, yb) || (yb <= L.seal_hi && c.sb <= L.seal_sb)) {
+        return J_OUT;
     }
-    int air = 0;
+    return J_WALL;
+}
+
+/// Each pattern brick's answer, kept a thread, with every cell's material:
+/// `d` 1 whole (sticks out), -1 cut out whole (a notch), 0 as the noise has
+/// it. A function of the brick's place and size and the generator alone, so
+/// every cell of it agrees. The cells' materials are read once, a brick (a
+/// tile's columns ask a brick's cells from several columns and rows).
+constexpr int JAG_KEEP = 64;   ///< a brick of more cells keeps its answer only
+struct JagBrick {
+    int x = INT_MIN, c = 0, z = 0;
+    uint32_t dims = 0, seed = 0, epoch = 0;
+    int8_t d = 0;
+    bool kept = false;
+    uint8_t mat[JAG_KEEP];
+};
+/// A thread's kept columns and bricks (~1.1 MB), made on its first jagged
+/// cell. Held by a plain pointer: a thread_local with a constructor is
+/// checked for its first use on every access, and the generator asks this
+/// for every cell under the ground.
+/// The brick last found at each course (a tile's columns are read bottom
+/// to top, column after column: the next column's cell at a course is
+/// mostly in the same brick) -- no library and no hash for it.
+struct JagMemo {
+    int bx = 0, bc = 0, bz = 0, sx = 0, sh = 0, sz = 0;
+    uint32_t dims = 0, seed = 0, epoch = 0;
+    const JagBrick *e = nullptr;
+};
+struct JagThread {
+    JagColumns cols;
+    JagBrick bricks[8192];
+    JagMemo memo[128];
+};
+thread_local JagThread *t_jag = nullptr;
+inline JagThread &jag_thread() {
+    if (t_jag == nullptr) {
+        t_jag = new JagThread();
+    }
+    return *t_jag;
+}
+
+const JagBrick &jag_brick(JagThread &t, const GenParams &p, const JagLines &L, uint32_t seed, int bx, int bc,
+        int bz, int sx, int sh, int sz) {
+    const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+    const uint32_t dims = (uint32_t)sx | ((uint32_t)sz << 8) | ((uint32_t)sh << 16);
+    JagBrick &s = t.bricks[((uint32_t)bx * 73856093u ^ (uint32_t)bz * 19349663u
+            ^ (uint32_t)bc * 83492791u) & 8191u];
+    if (s.x == bx && s.c == bc && s.z == bz && s.dims == dims && s.seed == seed && s.epoch == ep) {
+        return s;
+    }
+    const int n = sx * sz * sh;
+    s.kept = n <= JAG_KEEP;
+    uint8_t cls[JAG_KEEP];
+    int cave = 0, wall = 0;
+    bool out = false;
     for (int iz = bz; iz < bz + sz; ++iz) {
         for (int ix = bx; ix < bx + sx; ++ix) {
-            if (ix == x && iz == z) {
-                ++air;
-                continue;
+            const BColumn &nc = t.cols.at(p, seed, ix, iz);
+            for (int cc = bc; cc < bc + sh; ++cc) {
+                int m = MAT_AIR;
+                const int k = jag_class(p, L, nc, seed, ix, cc, iz, &m);
+                if (s.kept) {
+                    const int i = ((cc - bc) * sz + (iz - bz)) * sx + (ix - bx);
+                    s.mat[i] = (uint8_t)m;
+                    cls[i] = (uint8_t)k;
+                } else if (k == J_OUT) {
+                    out = true;   // the answer alone: no need to read on
+                    break;
+                }
+                out = out || k == J_OUT;
+                ++(k == J_CAVE ? cave : wall);
             }
-            const BColumn &nc = t_jut_cols.at(p, seed, ix, iz);
-            if (biome_cell_raw(p, nc, seed, ix, yb, iz, false, nullptr) == MAT_AIR) {
-                if (++air > 2) {
-                    return m;
+            if (out && !s.kept) {
+                break;
+            }
+        }
+        if (out && !s.kept) {
+            break;
+        }
+    }
+    int d = 0;
+    if (!out && cave > 0 && wall > 0) {
+        // Mostly wall: whole, sticking out. Mostly air: cut out. Half and
+        // half: either, by the brick.
+        const int all = cave + wall;
+        d = cave * 2 < all ? 1 : cave * 2 > all ? -1 : ((hash3(bx, bc * 7 + 0x1A9, bz) & 1U) ? 1 : -1);
+    }
+    if (s.kept && d != 0) {
+        for (int cc = bc; cc < bc + sh; ++cc) {
+            for (int iz = bz; iz < bz + sz; ++iz) {
+                for (int ix = bx; ix < bx + sx; ++ix) {
+                    const int i = ((cc - bc) * sz + (iz - bz)) * sx + (ix - bx);
+                    if (d > 0 && cls[i] == J_CAVE) {
+                        s.mat[i] = (uint8_t)biome_cell_raw(p, t.cols.at(p, seed, ix, iz), seed, ix, cc, iz,
+                                true, nullptr);
+                    } else if (d < 0 && cls[i] == J_WALL) {
+                        s.mat[i] = (uint8_t)MAT_AIR;
+                    }
                 }
             }
         }
     }
-    if (air > 2 || air * 2 >= sx * sz) {
-        return m;
+    s.x = bx;
+    s.c = bc;
+    s.z = bz;
+    s.dims = dims;
+    s.seed = seed;
+    s.epoch = ep;
+    s.d = (int8_t)d;
+    return s;
+}
+} // namespace
+
+int jag_at(uint32_t seed, int x, int yb, int z) {
+    const GenParams &p = gen_params();
+    const BColumn c = biome_column(p, seed, x, z);
+    bool cave = false;
+    const int raw = biome_cell_raw(p, c, seed, x, yb, z, false, &cave);
+    const int now = biome_cell(p, c, seed, x, yb, z);
+    if (raw == MAT_AIR && cave && now != MAT_AIR) {
+        return 1;
     }
-    return biome_cell_raw(p, c, seed, x, yb, z, true, nullptr);
+    return raw != MAT_AIR && now == MAT_AIR ? -1 : 0;
+}
+
+int biome_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z) {
+    const CaveBrickFn f = g_cave.load(std::memory_order_relaxed);
+    // JAGGED CAVES (Docs/TerrainRegions.md 14.8): a cave edge's pattern
+    // brick stands whole (mostly wall) or is cut out whole (mostly air).
+    // Every reader of the generator agrees, being this function. A cell the
+    // rule never touches (over the top course, the overhang band, bedrock)
+    // asks no brick.
+    if (f == nullptr) {
+        return biome_cell_raw(p, c, seed, x, yb, z, false, nullptr);
+    }
+    const JagLines L(p);
+    if (L.outside(c, yb)) {
+        return biome_cell_raw(p, c, seed, x, yb, z, false, nullptr);
+    }
+    JagThread &t = jag_thread();
+    const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+    JagMemo &mm = t.memo[yb & 127];
+    const JagBrick *e = mm.e;
+    if (e != nullptr && mm.epoch == ep && mm.seed == seed && x >= mm.bx && x < mm.bx + mm.sx && z >= mm.bz
+            && z < mm.bz + mm.sz && yb >= mm.bc && yb < mm.bc + mm.sh && e->x == mm.bx && e->c == mm.bc
+            && e->z == mm.bz && e->dims == mm.dims && e->epoch == ep && e->seed == seed) {
+        // the same brick as the last cell asked at this course
+    } else {
+        int bx, bc, bz, sx, sh, sz;
+        if (!f(x, yb, z, bx, bc, bz, sx, sh, sz) || sx * sz * sh < 2) {
+            return biome_cell_raw(p, c, seed, x, yb, z, false, nullptr);
+        }
+        e = &jag_brick(t, p, L, seed, bx, bc, bz, sx, sh, sz);
+        mm.bx = bx;
+        mm.bc = bc;
+        mm.bz = bz;
+        mm.sx = sx;
+        mm.sh = sh;
+        mm.sz = sz;
+        mm.dims = e->dims;
+        mm.seed = seed;
+        mm.epoch = ep;
+        mm.e = e;
+    }
+    const JagBrick &b = *e;
+    if (b.kept) {
+        return b.mat[((yb - mm.bc) * mm.sz + (z - mm.bz)) * mm.sx + (x - mm.bx)];
+    }
+    int m = MAT_AIR;
+    const int k = jag_class(p, L, c, seed, x, yb, z, &m);
+    if (b.d > 0 && k == J_CAVE) {
+        return biome_cell_raw(p, c, seed, x, yb, z, true, nullptr);
+    }
+    return b.d < 0 && k == J_WALL ? MAT_AIR : m;
 }
 
 // --- the map preview ----------------------------------------------------------------

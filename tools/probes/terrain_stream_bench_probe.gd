@@ -10,10 +10,15 @@ extends SceneTree
 ##
 ## Prints the mean and worst ms a tile and the library's set-up cost. Timing:
 ## only with the editor closed and nothing else running (CLAUDE.md).
+##
+## `-- --sections`: also each tile's first SECTIONS deep sections under its
+## floor (BrickTerrain.build_section, as terrain_deep.gd bakes them), timed
+## apart: most caves are there (`--jagged`, Docs/TerrainRegions.md 14.8).
 
 const Presets = preload("res://scripts/terrain/worldgen_presets.gd")
 const CENTRES := [Vector2i(56, 41), Vector2i(20, -58)]
 const RINGS := 3   # 7 x 7
+const SECTIONS := 3
 
 
 func _initialize() -> void:
@@ -39,6 +44,9 @@ func _initialize() -> void:
 		TerrainFit.set_enabled(true)
 	var set_ms := float(Time.get_ticks_usec() - t_set) / 1000.0
 	var times: Array[float] = []
+	var sec_times: Array[float] = []
+	var sections := "--sections" in OS.get_cmdline_user_args()
+	var sec_p := BrickTerrain.get_deep_section_plates()
 	for c: Vector2i in CENTRES:
 		for t: Vector2i in _rings(c):
 			var t0 := Time.get_ticks_usec()
@@ -46,6 +54,12 @@ func _initialize() -> void:
 			times.append(float(Time.get_ticks_usec() - t0) / 1000.0)
 			if d.is_empty():
 				print("[bench] tile %s: empty" % t)
+			if sections:
+				var sy_top := floori(float(BrickTerrain.deep_top(t.x, t.y)) / sec_p)
+				for sy in range(sy_top, sy_top - SECTIONS, -1):
+					t0 = Time.get_ticks_usec()
+					BrickTerrain.build_section(t.x, sy, t.y)
+					sec_times.append(float(Time.get_ticks_usec() - t0) / 1000.0)
 	var sum := 0.0
 	var worst := 0.0
 	for ms in times:
@@ -56,6 +70,17 @@ func _initialize() -> void:
 	print("[bench] %s: %d tiles, a tile mean %.1f ms, median %.1f, worst %.1f; set-up %.0f ms %s" % [
 			"PATTERNS (fit on)" if fitted else "old pattern (fit off)", times.size(), sum / times.size(),
 			sorted[sorted.size() / 2], worst, set_ms, TerrainFit.get_calibration() if fitted else {}])
+	if sections:
+		var ssum := 0.0
+		var sworst := 0.0
+		for ms in sec_times:
+			ssum += ms
+			sworst = maxf(sworst, ms)
+		var ssorted := sec_times.duplicate()
+		ssorted.sort()
+		print("[bench] deep sections: %d, a section mean %.1f ms, median %.1f, worst %.1f%s" % [
+				sec_times.size(), ssum / maxf(sec_times.size(), 1), ssorted[ssorted.size() / 2], sworst,
+				", jagged caves" if fitted and bool(TerrainFit.get_configured().get("jagged_caves", false)) else ""])
 	if fitted:
 		TerrainFit.set_enabled(false)
 	BrickTerrain.set_generator(0)
