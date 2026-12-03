@@ -45,7 +45,10 @@ extends SceneTree
 var failures := 0
 const TILE := 32
 const KEYS := ["slopes", "slopes_long", "slopes_curved", "slope_corners_in", "slope_corners_out",
-		"detail_tiles", "spikes", "slopes_tall2", "slopes_tall3", "side_studs", "shore_tiles"]
+		"detail_tiles", "spikes", "slopes_tall2", "slopes_tall3", "side_studs", "shore_tiles", "shore_plates",
+		"round_plates", "brackets", "slope_corners_inv_in", "slope_corners_inv_out"]
+## Caves' only (counted with the caves).
+const CAVE_KEYS := ["spikes", "slope_corners_inv_in", "slope_corners_inv_out"]
 var stud := 0.0
 var plate := 0.0
 var sea_top := 0
@@ -120,13 +123,14 @@ func _run() -> void:
 				var org := Vector3(buf[i + 3], buf[i + 7], buf[i + 11])
 				# On the column's top (the surface rule), or a cave's piece
 				# inside the tile (the voxel rule, checked with the caves).
-				var cornered: bool = key.begins_with("slope_corners") or key == "detail_tiles"
+				var cornered: bool = key.begins_with("slope_corners") or key == "detail_tiles" \
+						or key == "round_plates"
 				var probe := org + ((X.normalized() + Z.normalized()) if cornered else Z.normalized()) * stud * 0.5
 				var pc := base + Vector2i(floori(probe.x / stud), floori(probe.z / stud))
 				var on_top := absf(org.y - (BrickTerrain.surface_plate(pc.x, pc.y) + 1) * plate) < 0.001
-				if key == "side_studs":
+				if key == "side_studs" or key == "brackets":
 					on_top = true   # on a face: its own check
-				if Y.y < 0.0 or key == "spikes" or not on_top:
+				if Y.y < 0.0 or key in CAVE_KEYS or not on_top:
 					n["(caves)"] = int(n.get("(caves)", 0)) + 1
 					continue
 				n[key] = int(n.get(key, 0)) + 1
@@ -146,7 +150,7 @@ func _run() -> void:
 	print("    surface pieces in %d tiles (8 + 3 steep): %s" % [tiles.size(), n])
 	_expect(int(n.get("slopes", 0)) + int(n.get("slopes_long", 0)) > 0, "on: tiles have slopes")
 	for key in KEYS:
-		if key != "spikes":
+		if not key in CAVE_KEYS:
 			_expect(int(n.get(key, 0)) > 0, "%s occur on the surface (%d)" % [key, int(n.get(key, 0))])
 	_expect(bad == 0, "every piece where its rule puts it (%d off; %s)" % [bad, first_bad])
 	_expect(same_mesh == tiles.size(), "a layer only: surface mesh and colliders the same (%d of %d tiles)" % [same_mesh, tiles.size()])
@@ -222,7 +226,38 @@ func _check_piece(key: String, base: Vector2i, X: Vector3, Z: Vector3, org: Vect
 			if top.call(behind) <= plate_y or top.call(front) >= plate_y:
 				return "side stud at %s not on a face (behind %d, front %d, at %d)" % [behind, top.call(behind),
 						top.call(front), plate_y]
-		"shore_tiles":
+		"shore_plates":
+			# Its land stud on the shore, its far stud over the water, that
+			# water cell beside no other land.
+			var c: Vector2i = cell.call(org + zn * stud * 0.5)
+			var w: Vector2i = cell.call(org + zn * stud * 1.5)
+			if floori(top.call(c) / 3.0) != sea_top or floori(top.call(w) / 3.0) >= sea_top:
+				return "shore plate at %s: land %d, water %d, sea %d" % [c, floori(top.call(c) / 3.0),
+						floori(top.call(w) / 3.0), sea_top]
+			if absf(org.y - (top.call(c) + 1) * plate) > 0.001:
+				return "shore plate not on its shore at %s" % c
+			for dd in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				if w + dd != c and floori(top.call(w + dd) / 3.0) >= sea_top:
+					return "shore plate's water %s has land at %s too" % [w, w + dd]
+			taken[c - base] = true
+		"brackets":
+			# Two face cells side by side in one course, the face four
+			# courses or more over the ground in front, a course clear over it.
+			var out_dir := Z.cross(X).normalized()
+			var course := roundi(org.y / plate)
+			if course % 3 != 0:
+				return "bracket at %s not at a course's foot (plate %d)" % [org, course]
+			@warning_ignore("integer_division")
+			var c := course / 3
+			for q in 2:
+				var behind: Vector2i = cell.call(org + xn * stud * (0.5 + q) - out_dir * stud * 0.5)
+				var front: Vector2i = cell.call(org + xn * stud * (0.5 + q) + out_dir * stud * 0.5)
+				var bc := floori(top.call(behind) / 3.0)
+				var fc := floori(top.call(front) / 3.0)
+				if bc <= c or fc > c - 2 or bc - fc < 4 or BrickTerrain.solid_at(behind.x, course + 1, behind.y) == 0:
+					return "bracket cell %d at %s not on a cliff face (behind %d, front %d, course %d)" % [
+							q, behind, bc, fc, c]
+		"shore_tiles", "round_plates":
 			var c: Vector2i = cell.call(org + Vector3(0.5, 0.0, 0.5) * stud)
 			var lo: int = top.call(c)
 			if floori(lo / 3.0) != sea_top:
@@ -368,6 +403,10 @@ func _check_caves(tiles: Array[Vector2i]) -> void:
 	var tall := 0
 	var dark := 0
 	var all := 0
+	var inv := {}
+	var inv_bad := 0
+	var inv_dark := 0
+	var inv_first := ""
 	for t in tiles:
 		var top := BrickTerrain.deep_top(t.x, t.y)
 		var sy := floori(float(top - 1) / BrickTerrain.get_deep_section_plates())
@@ -378,6 +417,16 @@ func _check_caves(tiles: Array[Vector2i]) -> void:
 				var buf: PackedFloat32Array = d.get(key, PackedFloat32Array())
 				for i in range(0, buf.size(), ss):
 					all += 1
+					if key.begins_with("slope_corners_inv"):
+						inv[key] = int(inv.get(key, 0)) + 1
+						if ss == 20 and buf[i + 16] < 0.5:
+							inv_dark += 1
+						var why := _check_inv_corner(key, Vector2i(t.x * TILE, t.y * TILE), buf, i)
+						if why != "":
+							inv_bad += 1
+							if inv_first == "":
+								inv_first = why
+						continue
 					if key == "spikes":
 						spikes += 1
 					elif key.begins_with("slopes_tall"):
@@ -393,6 +442,44 @@ func _check_caves(tiles: Array[Vector2i]) -> void:
 	_expect(up > 0 and down > 0 and spikes > 0, "caves get floor slopes, roof slopes and spikes")
 	_expect(tall > 0, "caves' two- and three-course steps get tall slopes (%d)" % tall)
 	_expect(dark > 0, "cave pieces carry the cave's darkness")
+	print("    caves: inverted corners %s, %d in the dark" % [inv, inv_dark])
+	_expect(int(inv.get("slope_corners_inv_in", 0)) > 0 and int(inv.get("slope_corners_inv_out", 0)) > 0,
+			"caves' roofs get inverted inside and outside corners (%s)" % [inv])
+	_expect(inv_bad == 0, "every inverted corner under a roof where its rule puts it (%d off; %s)" % [inv_bad, inv_first])
+	var inv_n := int(inv.get("slope_corners_inv_in", 0)) + int(inv.get("slope_corners_inv_out", 0))
+	_expect(inv_n > 0 and inv_dark * 2 > inv_n, "inverted corners carry the cave's darkness (%d of %d)" % [inv_dark, inv_n])
+
+
+## "" when an inverted corner hangs where its rule puts it: under a roof
+## course (solid over its cell, air in it), an inside one with a step one
+## course down on both its near sides, an outside one the lower roof's corner
+## diagonal from it; else why not.
+func _check_inv_corner(key: String, base: Vector2i, b: PackedFloat32Array, i: int) -> String:
+	var X := Vector3(b[i], b[i + 4], b[i + 8])
+	var Y := Vector3(b[i + 1], b[i + 5], b[i + 9])
+	var Z := Vector3(b[i + 2], b[i + 6], b[i + 10])
+	var org := Vector3(b[i + 3], b[i + 7], b[i + 11])
+	if Y.y >= 0.0:
+		return "%s not hung (Y %s)" % [key, Y]
+	var xn := X.normalized()
+	var zn := Z.normalized()
+	if X.cross(Y).dot(Z) <= 0.0:
+		return "%s mirrored, not turned" % key
+	var cell := func(p: Vector3) -> Vector2i:
+		return base + Vector2i(floori(p.x / stud), floori(p.z / stud))
+	var roof := roundi(org.y / plate)   # the roof course's foot plate
+	var c: Vector2i = cell.call(org + (xn + zn) * stud * 0.5)
+	if BrickTerrain.solid_at(c.x, roof + 1, c.y) == 0 or BrickTerrain.solid_at(c.x, roof - 2, c.y) != 0:
+		return "%s at %s not under a roof (plate %d)" % [key, c, roof]
+	var walls: Array = []
+	if key == "slope_corners_inv_in":
+		walls = [cell.call(org + (zn - xn) * stud * 0.5), cell.call(org + (xn - zn) * stud * 0.5)]
+	else:
+		walls = [cell.call(org - (xn + zn) * stud * 0.5)]
+	for w: Vector2i in walls:
+		if BrickTerrain.solid_at(w.x, roof - 2, w.y) == 0:
+			return "%s at %s: no step down at %s" % [key, c, w]
+	return ""
 
 
 ## The `want` tiles with the most steps three courses or more high, of a
@@ -444,19 +531,26 @@ func _check_lake() -> void:
 			var t := found + Vector2i(dx, dz)
 			var d: Dictionary = BrickTerrain.build_tile(t.x, t.y)
 			var ss := int(d.get("stud_stride", 16))
-			var buf: PackedFloat32Array = d.get("shore_tiles", PackedFloat32Array())
-			for i in range(0, buf.size(), ss):
-				var c := Vector2i(t.x * TILE + floori((buf[i + 3] + 0.5 * stud) / stud),
-						t.y * TILE + floori((buf[i + 11] + 0.5 * stud) / stud))
-				var tc := floori(BrickTerrain.surface_plate(c.x, c.y) / 3.0)
-				var wet := false
-				for nd in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-					var l := BrickFluid.lake_top(c.x + nd.x, c.y + nd.y)
-					wet = wet or (l == tc and floori(BrickTerrain.surface_plate(c.x + nd.x, c.y + nd.y) / 3.0) < tc)
-				shores += 1
-				if not wet:
-					bad += 1
-	_expect(shores > 0 and bad == 0, "a lake's shore gets wet tiles at its level (%d, %d not beside the lake)" % [shores, bad])
+			for key in ["shore_tiles", "round_plates", "shore_plates"]:
+				var buf: PackedFloat32Array = d.get(key, PackedFloat32Array())
+				for i in range(0, buf.size(), ss):
+					# Its shore cell: a tile's and a round plate's origin is its
+					# corner, a shore plate's its land edge (Z toward the water).
+					var at := Vector3(buf[i + 3], 0.0, buf[i + 11])
+					if key == "shore_plates":
+						at += Vector3(buf[i + 2], 0.0, buf[i + 10]).normalized() * stud * 0.5
+					else:
+						at += Vector3(0.5, 0.0, 0.5) * stud
+					var c := Vector2i(t.x * TILE + floori(at.x / stud), t.y * TILE + floori(at.z / stud))
+					var tc := floori(BrickTerrain.surface_plate(c.x, c.y) / 3.0)
+					var wet := false
+					for nd in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+						var l := BrickFluid.lake_top(c.x + nd.x, c.y + nd.y)
+						wet = wet or (l == tc and floori(BrickTerrain.surface_plate(c.x + nd.x, c.y + nd.y) / 3.0) < tc)
+					shores += 1
+					if not wet:
+						bad += 1
+	_expect(shores > 0 and bad == 0, "a lake's shore gets wet tiles and plates at its level (%d, %d not beside the lake)" % [shores, bad])
 	BrickTerrain.reset_gen_params()
 
 
