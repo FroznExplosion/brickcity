@@ -199,6 +199,25 @@ bytes, more than its 50-90 MB store: its meshes' driver memory with it.
 So far water (step D) is ~50-90 MB of a ~3 GB process: worth a lighter far
 form only if the far-lake reach grows; the water chat's call.
 
+**Step D done, 2026-12-03 (no water chat active; the user asked).** Inland
+water past the let-go ring (1.5 x the sim radius + a tile, ~146 m) kept
+its sections out to the drop LOD's corner (~265 m at LOD 2, ~520 m at
+LOD 3) only so its far mesh could be built. Now the far mesh is kept
+(`g_far_kept` in brick_fluid.cpp, a few hundred bytes a tile) and the sections
+go like any far section (a written one parked, W3); a tile meshed near again
+forgets its kept mesh, one past the inland reach drops it. `fluid_probe` 13b:
+a pond 140 m off lets its sections go, 1 far mesh kept (560 bytes), the far
+mesh asked for again the same (8 vertices), the pond reads the same (fails on
+the old DLL: sections kept). The water gate's LOD and unload lines unchanged.
+**What it saves on the --gate=mem flight: nothing** -- that flight crosses
+no inland water in that band (0 far meshes kept, both DLLs ~100-110 MB,
+1,117 / 1,226 sections, run-to-run noise). The water memory measured there is
+all inside the let-go ring, not far water: the claim above that the growth
+was `set_keep_inland` does not hold at the default LOD 2. Step D caps the
+case it was written for (lakes and player water far off, LOD 3 most), not
+the flight's number; the lever for that number is `EVICT_PAST` (1.5), which
+trades memory for re-sampling when walking back (the user: streaming first).
+
 GPU (`--gate=gpu -- --gpu-user-settings --gpu-size=1920x1080
 --gpu-rows=water,sea`, the player's settings at 1920x1080 x1.0, editor
 closed, alone on the machine, 60 C start, not held back; GPU ms against a

@@ -344,9 +344,11 @@ an option for other computers).** Options > Video > **Water Drops At**: LOD 1 / 
 0 a detailed tile, else the coarse tier's ring by distance, TerrainCoarse.relod's rule: 1 within
 `FIRST` = 16 tiles, ~180 m, one more each doubling). At LOD 1 the water also runs on the detailed
 ground only (sim radius cut to the detail tiles + half a tile): the cheapest. At 2 and 3 inland
-water (not the open sea, which the tiers draw) keeps its sections out to that ring's corner
-(`BrickFluid.set_keep_inland`), so its frozen far mesh shows on the coarse ground; sea-only and
-dry sections still go at 1.5 x the sim radius (W3). Water gate: the `water LOD` line.
+water (not the open sea, which the tiers draw) is drawn out to that ring's corner
+(`BrickFluid.set_keep_inland`), so its frozen far mesh shows on the coarse ground. Since
+2026-12-03 (step D, Docs/TerrainRegions.md 2.2) the far mesh is what is kept there (`g_far_kept`,
+a few hundred bytes a tile), not the sections: those go at 1.5 x the sim radius like sea-only and
+dry ones (W3), a written one parked. Water gate: the `water LOD` line; `fluid_probe` 13b.
 
 **Water goes with its ground (2026-11-23).** A tile's water and lava (and its lava light) are
 drawn only while the terrain draws that tile's detail (`TerrainStreamer.has_tile`). Before, a

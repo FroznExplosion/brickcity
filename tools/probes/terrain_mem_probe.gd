@@ -93,8 +93,9 @@ func run(world: Node3D) -> void:
 		await world.get_tree().process_frame
 	await _settle(420)
 	var f2: Dictionary = BrickFluid.memory_stats()
-	print("[mem] after a second 480 m: C++ water %d sections, %.2f MB (%d parked, %.3f MB)" % [f2.sections,
-			f2.bytes / 1e6, int(f2.get("parked", 0)), int(f2.get("parked_bytes", 0)) / 1e6])
+	print("[mem] after a second 480 m: C++ water %d sections, %.2f MB (%d parked, %.3f MB; %d far meshes kept, %.3f MB)" % [f2.sections,
+			f2.bytes / 1e6, int(f2.get("parked", 0)), int(f2.get("parked_bytes", 0)) / 1e6,
+			int(f2.get("far_kept", 0)), int(f2.get("far_kept_bytes", 0)) / 1e6])
 	# Underground, so the deep tier (cave sections) is drawn and counted.
 	var e: Vector3 = w.global_position
 	var top := BrickTerrain.surface_plate(floori(e.x / stud), floori(e.z / stud)) * BrickWorld.get_plate_metres()
@@ -559,9 +560,9 @@ func _report(when: String) -> void:
 	print("[mem] C++ region cache: %d tiles, %d regions, %.2f MB (static)" % [int(lv.get("region_tiles", 0)),
 			int(lv.get("region_kept_regions", 0)), float(lv.get("region_bytes", 0)) / 1e6])
 	var f: Dictionary = BrickFluid.memory_stats()
-	print("[mem] C++ water: %d sections, %.2f MB (%d ever written, %d wet; %d evicted so far; %d parked, %.3f MB)" % [f.sections,
+	print("[mem] C++ water: %d sections, %.2f MB (%d ever written, %d wet; %d evicted so far; %d parked, %.3f MB; %d far meshes kept, %.3f MB)" % [f.sections,
 			f.bytes / 1e6, f.written, f.wet, int(BrickFluid.stats().get("evicted", 0)), int(f.get("parked", 0)),
-			int(f.get("parked_bytes", 0)) / 1e6])
+			int(f.get("parked_bytes", 0)) / 1e6, int(f.get("far_kept", 0)), int(f.get("far_kept_bytes", 0)) / 1e6])
 	print("[mem] Godot static %.1f MB; video %.1f MB (textures %.1f, buffers %.1f); objects %d, nodes %d, resources %d" % [
 			Performance.get_monitor(Performance.MEMORY_STATIC) / 1e6,
 			Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1e6,
