@@ -1780,7 +1780,7 @@ The handoff's follow-up 3: more kinds, each placed by the ground's shape
   caves (1407 under 11 tiles' deep sections). Take it again on a quiet
   machine.
 
-### 14.9 Brick-jagged caves (2026-12-03; OFF until the user decides)
+### 14.9 Brick-jagged caves (2026-12-03; OFF: the user, given +44 % a new tile)
 
 The user's idea (2026-12-02), in place of the juts (14.3): the cave carving
 itself follows the pattern bricks. A pattern brick on a cave's edge -- some
@@ -1855,6 +1855,5 @@ The juts' share, hook and setting are gone (`bricks.juts`, `--juts=`).
   out, 168 cut). With the setting on, whole bricks with their studs stand
   out of the floor and walls and the edges step by whole bricks; without
   it, the noise's cut.
-- **Open**: the user decides whether to turn it on (`jagged_caves`), given
-  +44 % a new tile; mixed cave/surface bricks are left as the noise has
+- **Decided** (the user, 2026-12-03): left off at +44 % a new tile; mixed cave/surface bricks are left as the noise has
   them (a notch never opens the top course).
