@@ -456,11 +456,25 @@ drawn.
 
 **Not reproduced, 2026-12-01 (main 3d2e2cac):** --gate=mem and --gate=details,
 windowed, gave 0 of these errors, and a check before every set_buffer (count
-x the MultiMesh's own stride against the buffer) found no mismatch. The cause
-above was a guess: `_take_multimesh` has set custom data for the detail kinds
-since 7a3c6e6d. Likely a worktree DLL older than its scripts. If it comes
-back, that check (count x (16 + 4 if use_custom_data) == buffer size) names
-the kind and path at once.
+x the MultiMesh's own stride against the buffer) found no mismatch.
+
+**Traced, 2026-12-03 (main d90a7917):** the error is the scene-side check
+in `MultiMesh.set_buffer` (multimesh.cpp:205: buffer size against count x the
+MultiMesh's stride), so a stride and custom-data mismatch, as guessed. The
+regions chat hit it first (397 a run, `--gate=look`, 2026-11-30 08:26 local)
+before its first commit and fixed both paths: `_take_multimesh` gives the
+detail kinds custom data when their stride is 20, and `_add_instances`
+switches a recycled node's MultiMesh over when its custom data does not
+match. 7a3c6e6d and its merge 7fc0fa51 carry that fix. The metrics run that
+printed it at 15:56 that day (`--gate=pbrwood --pbr-close --pbr-half` in
+bc-metrics, at `_add_instances` from `_add_detail`) had those scripts plus
+its own uncommitted `MultiMeshCopies.drop`; which side was off there (its DLL
+or its edits) is not recoverable. Retaken on main d90a7917, windowed:
+`--gate=look`, `--gate=details` (PASS; the shot piece's instance gone in the
+drawn MultiMesh) and that same `--gate=pbrwood --pbr-close --pbr-half` (PASS):
+0 errors in all three. Closed. If it comes back, the check above
+(count x (16 + 4 if use_custom_data) == buffer size) names the kind and path
+at once.
 
 ## 3. Stage B -- bricks fitted per region, regions offset every course
 
