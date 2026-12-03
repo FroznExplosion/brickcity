@@ -117,6 +117,11 @@ bool PatternView::rect(int x, int course, int z, const G &group, BondRect &out) 
 
 /// The game's ground bricks come from the fit (TerrainFit.set_enabled).
 bool fit_enabled();
+/// The world changed (seed, generator, its settings: BrickTerrain.configure,
+/// set_generator, reset_gen_params, set_gen_params). The library and its
+/// calibration were made from the old world's ground, so they go; with the
+/// fit on they are made again on first use (Docs/TerrainRegions.md 14.7).
+void fit_world_changed();
 /// The pattern library's square (studs) and how far odd courses' squares
 /// are shifted; -1 without a library (Docs/HandoffEditCells.md 5a: a tile's
 /// mesh regions are these squares, so no pattern brick crosses one).

@@ -1522,9 +1522,9 @@ generator (way 1 of the two looked at on 2026-11-30).
   drop only the 8 loose cells) but hangs on studs that cannot carry it.
   Also: the jut cells there depend on what ran before (inside the collapse
   probe they are juts; in a fresh set-up the brick has 3 air cells there
-  and is not) -- not understood yet; a first cause fixed: turning the fit on
-  again calibrated with the last juts in the ground (the hook is now
-  cleared before calibrating). `TerrainFit.jut_at(x, course, z)` says
+  and is not) -- found 2026-12-03: the library was made for another world
+  (14.7); a first cause fixed before: turning the fit on again calibrated
+  with the last juts in the ground. `TerrainFit.jut_at(x, course, z)` says
   whether a cell is a jut, for probes. Juts stay at 0 until both are
   understood.
 
@@ -1636,3 +1636,46 @@ can place pieces.
   slope put where it was by the builder's rule is baked with its ramp
   (0.235 m, as the generated one); the hand takes it (its item into a
   survival inventory, 0 -> 1); the save writes both lists.
+
+### 14.7 The library knows its world: run order (2026-12-03)
+
+Why jut cells depended on what ran before (14.3): the pattern library and its
+calibration are made from the ground (12.5, 13.2), but nothing tied them to
+the world they were made for. Every probe's `--fitted`
+(`apply_fitted_flag`) turns the fit on BEFORE the probe sets its world
+(`BrickTerrain.configure`, `set_generator(1)`, `reset_gen_params`): the
+library was made on the classic field, where the calibration finds no sample
+and gives none, and it stayed. So under `--fitted` the probes ran on
+UNCALIBRATED pattern bricks -- not the game's (mine_world.gd sets the world
+first) -- and juts, being chosen per pattern brick, came out elsewhere: 63
+cells where a fresh set-up has 71, two of them in terrain_collapse_probe's
+failing ceiling.
+
+- **The fix** (terrain_fit.cpp): the fit keeps a key of the world -- seed,
+  generator, the generator's settings (`world_key`, refreshed by
+  `brick::fit_world_changed` from `BrickTerrain.configure`, `set_generator`,
+  `set_gen_params`, `reset_gen_params`) -- and the key its library was made
+  for. A library of another world is made again on first use
+  (`world_library`, under a mutex; the thread making it reads the ground
+  with no juts and no library). A calibration kept with another world is
+  dropped first. A world change and back (reset, then the same settings)
+  costs nothing. In the game the world is set before the fit, so nothing is
+  remade during play.
+- **Checks**: `jut_probe` "run order": the fit on first under another world
+  (classic field, seed 7), then this one: the same cells as the fit set up
+  after it, and the library calibrated. Before the fix: 63 against 71.
+- **Probes that changed with it** (they now run on the game's bricks):
+  `mine_world_probe` makes the library after its world set-up
+  (`TerrainFit.get_calibration()`), not in its first timed bake (518 ms);
+  its fitted bond check reads a third pair of courses (the calibrated bricks
+  left 53 joints whole in the patch, the check wants over 60; 0 of 77 over
+  each other). `terrain_collapse_probe`'s tall-brick check tries the shelf in
+  the flat spot's four corners until one has a whole tall brick (the first
+  corner has none with the calibrated library).
+- **The ceiling check** (14.3's failing site, (-376, 219, -700)), now on the
+  calibrated library: 79 cells fall without juts (8 on the uncalibrated
+  one), 79 with juts at 0.3 too (154 before) -- under the limit of 100 both
+  ways. The 79: 8 joined to nothing, the rest the stress solve on studs.
+  Probes PASS with `--fitted`: jut, terrain_collapse, mine_world,
+  terrain_bricks, terrain_audit, edge_slopes, fluid (79), terrain_nav,
+  region_fit `--lookup`.

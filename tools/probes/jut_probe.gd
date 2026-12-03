@@ -18,6 +18,14 @@ extends SceneTree
 ##     other reader -- tile and section samples, the collapse survey, the
 ##     water -- ask the one generator function, biome_cell).
 ##   * edits win: a jut dug out stays dug.
+##   * run order: the fit turned on BEFORE the world is set (as every probe's
+##     `--fitted` does: apply_fitted_flag, then BrickTerrain.configure) gives
+##     the same cells as turned on after it. Its library was made for the
+##     world that was set then, calibrated on that ground (the classic field:
+##     no calibration at all) -- other pattern bricks, so other juts; 63 cells
+##     where 71 belong, two of them in terrain_collapse_probe's cave ceiling
+##     (Docs/TerrainRegions.md 14.7). A world change now drops the library and
+##     it is made again for the new world.
 
 var failures := 0
 const TILE := 32
@@ -102,6 +110,25 @@ func _initialize() -> void:
 			_expect(BrickTerrain.solid_at(k.x, k.y * 3 + 1, k.z) == 0, "a jut dug out stays dug")
 			break
 	BrickTerrain.clear_terrain_edits()
+
+	# Run order: the fit on first, under another world, then this one.
+	TerrainFit.set_enabled(false)
+	BrickTerrain.set_generator(0)
+	BrickTerrain.configure(7)
+	TerrainFit.configure(Presets.complete_bricks({"juts": 0.3}))
+	TerrainFit.set_enabled(true)
+	BrickTerrain.configure(424242)
+	BrickTerrain.set_generator(1)
+	BrickTerrain.reset_gen_params()
+	var late := _cells(boxes)
+	var differ := 0
+	for k in on:
+		if int(on[k]) != int(late.get(k, -1)):
+			differ += 1
+	_expect(differ == 0, "the fit turned on before the world gives the same cells (%d differ)" % differ)
+	var cal: Dictionary = TerrainFit.get_calibration()
+	_expect(cal.has("scales"), "and its library is calibrated on this world's ground")
+
 	TerrainFit.set_enabled(false)
 	BrickTerrain.set_deep_tier(false)
 	BrickTerrain.set_generator(0)
