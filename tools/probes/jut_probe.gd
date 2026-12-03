@@ -1,6 +1,6 @@
 extends SceneTree
 
-## BRICK-JAGGED CAVES (Docs/TerrainRegions.md 14.8), headless. (The file
+## BRICK-JAGGED CAVES (Docs/TerrainRegions.md 14.9), headless. (The file
 ## keeps its name from the juts, 14.3, which the jagged caves replaced.)
 ##
 ##     godot --headless --path . --script res://tools/probes/jut_probe.gd

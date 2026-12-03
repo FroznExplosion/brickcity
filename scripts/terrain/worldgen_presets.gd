@@ -62,7 +62,7 @@ const DEFAULT_BRICKS := {
 	## 13.3; off: the old pattern's tops). On since 2026-11-29: a new tile
 	## +1.7 ms (12.8 against 11.1), the same worst.
 	"fit_top": true,
-	## Brick-jagged caves (Docs/TerrainRegions.md 14.8): the caves' edges
+	## Brick-jagged caves (Docs/TerrainRegions.md 14.9): the caves' edges
 	## follow the pattern bricks -- a brick mostly in the wall stands whole
 	## and sticks out, one mostly in the air is cut out whole. Part of the
 	## generated ground. Off until the user decides.
@@ -201,7 +201,7 @@ static func fit_top_flag() -> Dictionary:
 	elif "--fit-top" in args:
 		out["fit_top"] = true
 	# -- --jagged / --no-jagged: the brick-jagged caves for an A/B
-	# (TerrainRegions.md 14.8).
+	# (TerrainRegions.md 14.9).
 	if "--jagged" in args:
 		out["jagged_caves"] = true
 	elif "--no-jagged" in args:

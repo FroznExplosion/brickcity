@@ -13,7 +13,7 @@ extends SceneTree
 ##
 ## `-- --sections`: also each tile's first SECTIONS deep sections under its
 ## floor (BrickTerrain.build_section, as terrain_deep.gd bakes them), timed
-## apart: most caves are there (`--jagged`, Docs/TerrainRegions.md 14.8).
+## apart: most caves are there (`--jagged`, Docs/TerrainRegions.md 14.9).
 
 const Presets = preload("res://scripts/terrain/worldgen_presets.gd")
 const CENTRES := [Vector2i(56, 41), Vector2i(20, -58)]

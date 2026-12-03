@@ -1179,7 +1179,7 @@ int jag_at(uint32_t seed, int x, int yb, int z) {
 
 int biome_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z) {
     const CaveBrickFn f = g_cave.load(std::memory_order_relaxed);
-    // JAGGED CAVES (Docs/TerrainRegions.md 14.8): a cave edge's pattern
+    // JAGGED CAVES (Docs/TerrainRegions.md 14.9): a cave edge's pattern
     // brick stands whole (mostly wall) or is cut out whole (mostly air).
     // Every reader of the generator agrees, being this function. A cell the
     // rule never touches (over the top course, the overhang band, bedrock)

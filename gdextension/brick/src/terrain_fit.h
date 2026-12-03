@@ -194,7 +194,7 @@ public:
     /// {x, z, c, sx, sz, h, mat}, or empty (the fit off).
     static Dictionary brick_at(int x, int course, int z);
     /// Cell (x, course, z) against the caves as the noise cuts them
-    /// (Docs/TerrainRegions.md 14.8): 1 solid only because its pattern brick
+    /// (Docs/TerrainRegions.md 14.9): 1 solid only because its pattern brick
     /// sticks out whole, -1 air only because its brick was cut out, 0 neither.
     static int jag_at(int x, int course, int z);
     /// The game's ground bricks from the fit (off: the old pattern). Every

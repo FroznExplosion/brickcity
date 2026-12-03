@@ -1314,7 +1314,7 @@ instant holes were on both ways, as at step 0). Bench "now" =
 | hole drawn, 20 m (`--gate=bricks`) | -- | -- | 2 frames (bake 36 ms) | **the next frame** (bake 16 ms); 2 frames for the first shot there after the gate fills a room (13 regions rebaked) | the next | **met** |
 | hole drawn, cave (`--gate=handover` cave shots) | -- | 2.45 frames avg, worst 4 | 1.91, worst 4 | 1.91, worst 4 (one-section shots: the next; 2-3 sections: 2-4) | the next | **not met** on average |
 | collider changed | "2+ frames after the bake" | the frame of the hole | the frame of the hole | **the frame of the hole**: `prepare_collision` finishes before `SWAP_READY`, `apply()` swaps the region bodies with the meshes (land to swap 0.5 ms); main 0.24-0.32 ms a rebuilt tile (step 0 0.29) | the frame after the hole | **met** |
-| blast, 4 tiles: worker | 27 ms (4 bakes 5.8 each) | 42 / 41 (bakes 9.4-9.8) | 103 / 73; 71 over the full run (bakes 17-25: all 13 regions baked and relit) | **68 CPU**; 51 / 56 wall (bakes 12-13) | <= 10 ms | **not met; worse than old** |
+| blast, 4 tiles: worker | 27 ms (4 bakes 5.8 each) | 42 / 41 (bakes 9.4-9.8) | 103 / 73; 71 over the full run (bakes 17-25: all 13 regions baked and relit) | 68 CPU; 51 / 56 wall (bakes 12-13) -- **but the bench did not warm the blast's light (see the correction below): 39.5 CPU, bakes 9.2** | <= 10 ms | **not met; level with old** |
 | blast: worst frame vs idle's worst | -- | -- | grenades 22.6-23.6 vs the no-edit case 23.3-24.9 | grenades 22.4-22.7 vs 22.6-23.0 | idle + 2 ms | **met** |
 | 300/s: terrain main a frame | 3.9 mean, 8.7 worst (10 s) | 4.1 / 7.6, 4.0 / 7.3 | 3.67 / 6.41, 2.85 / 4.67; 2.81 / 6.72 over 10 s | **2.35 / 4.26, 2.47 / 4.57** (3.32 / 11.0 in one run) | <= 1.5 mean, <= 3 any | **not met** (1.6x) |
 | 300/s: workers | 11 cores (10 s, held back) | 12.2 / 12.3 cores | 8.5 / 7.6; 7.3 over 10 s | **6.9 cores CPU**; 5.5-6.3 wall | <= 2-3 cores | **not met** (2.5-3x) |
@@ -1372,17 +1372,37 @@ safety, and some worker time: every near and 20 m hole by the next frame
 the idle floor in any multibreak case, the swap under 1 ms a part, cave
 edits a third of their old worker time, sustained fire 6.9 cores of CPU
 (was 11-12) and 2.4 ms of main thread (was 3.9-4.1). Worker time a brick
-is ~25 % lower (16.4 vs 21-22 ms of CPU) and still ~8x the target; a big
-first edit (the blast) costs more than before the refactor.
+is ~25 % lower (16.4 vs 21-22 ms of CPU) and still ~8x the target.
+
+**Correction (2026-12-03): the blast was never worse than the old way.**
+The bench's `--warm` warmed the kept light only round the single-shot area;
+the blast (3 tiles off) and the sustained load (4 off) made their light
+chunks in their first bakes (the blast 16, ~2.5 ms each: its light stage
+10-12 ms). The mine world warms 3 tiles round the eye (`WARM_RING`), so a
+grenade near the player never pays that. The bench now warms round each
+load's area and prints each load's "light chunks made" (`_why`). The same
+day, one bake thread, the blast area warmed, only `--mesh-region` changed
+(editor closed, nothing else running, from 56-60 C, not held back):
+
+| bench `--quick --warm --bake-threads=1`, worker CPU | regions on (16) | whole tile (0) |
+|---|---|---|
+| blast: a tile bake (all 13 regions dirty) | 9.15 ms (faces 1.97, light 2.16, arrays 0.52) | 7.55 (faces 0.36, light 1.98, arrays 0.34) |
+| blast: total (4 tiles + find + survey) | 39.5 | 32.8 |
+| single brick: a tile bake | 11.6 | 13.5 |
+| 300/s: a tile bake / cores | 20.3 / 7.65 | 28.2 / 10.5 |
+
+A fully dirty tile costs ~1.6 ms more by regions (nearly all the face pass:
+each region scans its own columns over the whole band and skips the other
+courses, and cuts its quads at the region's edges); everything else is a
+win for regions. A whole-tile fallback was looked at and NOT built: a
+whole-tile bake's bytes are not the regions' (faces not cut at region
+edges), so it could not fill the kept regions, and it would save ~1.6 ms of
+a 9 ms bake only on a tile's first or biggest edits.
 
 **Still open (in order of what the numbers say pays):**
-1. **Whole-tile bake when most regions are dirty.** A blast or a tile's
-   first edit after a fill marks all 13 regions; baked one by one they cost
-   1.7-2.5x the whole-tile bake (before 5d: blast bakes 17-25 vs 9.4-9.8
-   ms; light 10-15 vs 3.8-4.4, faces 2.0-2.5 vs 0.35-0.46). The crew hides
-   some of it in wall time (12-13 ms), not in CPU (68 ms a blast against
-   the old way's 41). Bake the tile whole past ~8 dirty regions (then split
-   the output into kept regions), or cut the per-region light set-up.
+1. **(Corrected above: not a regression.)** A fully dirty tile's face pass
+   by regions is ~1.6 ms over the whole tile's: the only per-region cost
+   left worth a look, and small.
 2. **Light, the biggest stage under fire** (5.8 ms a bake at 300/s before
    5d, relit 7.5 of 13 regions a tile). Of 26,504 region relights in the
    10 s run, 10,389 were "behind walks" and 3,282 the light's log: the

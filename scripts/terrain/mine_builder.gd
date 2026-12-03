@@ -1097,11 +1097,12 @@ func place_target() -> bool:
 ## A PIECE item's RMB (Docs/TerrainRegions.md 14.6): in front of the step
 ## face looked at (its back against it, falling away from it, on the floor
 ## there), or on the top looked at (falling toward the eye); corners open
-## toward the eye. A spike also hangs from a roof, a side stud stands out of
-## a face. In the colour of the ground it is put against. Refused where a
+## toward the eye. A spike and the inverted corners hang from a roof; a side
+## stud and a bracket stand out of a face; a shore plate lies on a top, away
+## from the eye. In the colour of the ground it is put against. Refused where a
 ## piece is already, or where a cell it fills is not air.
 const PIECE_PLATES := {"Slopes": 3, "SlopesLong": 3, "SlopesCurved": 3, "SlopeCornersIn": 3, "SlopeCornersOut": 3,
-		"DetailTiles": 1, "ShoreTiles": 1, "SlopesTall2": 6, "SlopesTall3": 9}
+		"DetailTiles": 1, "ShoreTiles": 1, "SlopesTall2": 6, "SlopesTall3": 9, "ShorePlates": 1, "RoundPlates": 1}
 const PIECE_DEPTH := {"SlopesLong": 2, "SlopesCurved": 2, "SlopesTall2": 2}
 
 
@@ -1142,6 +1143,34 @@ func _piece_frame(kind: String, cell: Vector3i, n: Vector3i, look: Vector3, stud
 		var ys := Vector3(n)
 		return [ys.cross(Vector3.UP), ys, Vector3.UP, Vector3((cell.x + 0.5 + 0.5 * n.x) * stud,
 				(cell.y + 0.5) * plate, (cell.z + 0.5 + 0.5 * n.z) * stud)]
+	if kind == "Brackets":
+		# A course tall, its middle plate on the plate looked at (what it
+		# hangs on); two face cells wide (the second to the face's right).
+		if n.y != 0:
+			return []
+		var yb := Vector3(n)
+		var xb := yb.cross(Vector3.UP)
+		var front := cell + n
+		var second := front + Vector3i(roundi(xb.x), 0, roundi(xb.z))
+		if not _air_at(front + Vector3i.DOWN, 3) or not _air_at(second + Vector3i.DOWN, 3):
+			return []
+		return [xb, yb, Vector3.UP, Vector3((cell.x + 0.5 + 0.5 * n.x - 0.5 * xb.x) * stud,
+				(cell.y - 1) * plate, (cell.z + 0.5 + 0.5 * n.z - 0.5 * xb.z) * stud)]
+	if kind == "SlopeCornersInvIn" or kind == "SlopeCornersInvOut":
+		# Hung from the roof looked at, X and Z away from its walls (toward
+		# the eye), swapped where Y down would mirror it.
+		if n != Vector3i.DOWN or not _air_at(cell + Vector3i.DOWN * 3, 3):
+			return []
+		var sx := -1 if look.x > 0.0 else 1
+		var sz := -1 if look.z > 0.0 else 1
+		var x := Vector3(sx, 0, 0)
+		var z := Vector3(0, 0, sz)
+		if sx * sz > 0:
+			var t := x
+			x = z
+			z = t
+		return [x, Vector3.DOWN, z, Vector3((cell.x + (0.0 if sx > 0 else 1.0)) * stud, cell.y * plate,
+				(cell.z + (0.0 if sz > 0 else 1.0)) * stud)]
 	if kind == "Spikes":
 		if n == Vector3i.UP and _air_at(cell + Vector3i.UP, 3):
 			return [Vector3.RIGHT, Vector3.UP, Vector3.BACK,
@@ -1179,7 +1208,15 @@ func _piece_frame(kind: String, cell: Vector3i, n: Vector3i, look: Vector3, stud
 	if int(PIECE_DEPTH.get(kind, 1)) == 2 and not _air_at(Vector3i(cx - wall.x, base, cz - wall.y), h):
 		return []
 	var y0 := base * plate
-	if kind == "DetailTiles" or kind == "ShoreTiles":
+	if kind == "ShorePlates":
+		# Running away from the eye from the near edge; its far stud may
+		# stand out over an edge (a shore's lip), so only air is asked there.
+		if n != Vector3i.UP or not _air_at(Vector3i(cx + wall.x, base, cz + wall.y), 1):
+			return []
+		var zs := Vector3(wall.x, 0, wall.y)
+		return [Vector3.UP.cross(zs), Vector3.UP, zs,
+				Vector3((cx + 0.5 - 0.5 * wall.x) * stud, y0, (cz + 0.5 - 0.5 * wall.y) * stud)]
+	if kind == "DetailTiles" or kind == "ShoreTiles" or kind == "RoundPlates":
 		return [Vector3.RIGHT, Vector3.UP, Vector3.BACK, Vector3(cx * stud, y0, cz * stud)]
 	if kind == "SlopeCornersIn" or kind == "SlopeCornersOut":
 		# X and Z away from its walls: toward the eye.

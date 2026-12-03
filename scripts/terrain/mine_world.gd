@@ -7433,7 +7433,7 @@ func _run_cave_gate() -> void:
 	get_tree().quit()
 
 
-## The cave's look (Docs/TerrainRegions.md 14.8), for the brick-jagged caves
+## The cave's look (Docs/TerrainRegions.md 14.9), for the brick-jagged caves
 ## against the noise's (`-- --fitted --jagged` and without): how many cells
 ## round the landing the jagged rule changed, and four pictures from the same
 ## spot down the cave's longest open runs (16 ways tried through the cells as

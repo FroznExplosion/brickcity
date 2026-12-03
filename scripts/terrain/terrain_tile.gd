@@ -832,6 +832,11 @@ const DETAIL_KINDS := {
 	"SlopesTall3": ["slopes_tall3", "tall3", 30.0],
 	"SideStuds": ["side_studs", "side_stud", STUD_RANGE],
 	"ShoreTiles": ["shore_tiles", "tile", 30.0],
+	"ShorePlates": ["shore_plates", "shore_plate", 30.0],
+	"RoundPlates": ["round_plates", "round_plate", STUD_RANGE],
+	"Brackets": ["brackets", "bracket", 30.0],
+	"SlopeCornersInvIn": ["slope_corners_inv_in", "corner_in", 30.0],
+	"SlopeCornersInvOut": ["slope_corners_inv_out", "corner_out", 30.0],
 }
 ## World view's Ground detail (0 High, 1 Medium, 2 Low, 3 Off): each kind's
 ## range times this (0: none drawn, no nodes made).
@@ -860,6 +865,12 @@ static func detail_mesh(id: String) -> Mesh:
 			return PieceMeshes.slope(1, 3)
 		"side_stud":
 			return PieceMeshes.stud()
+		"shore_plate":
+			return PieceMeshes.shore_plate()
+		"round_plate":
+			return PieceMeshes.detail_round_plate()
+		"bracket":
+			return PieceMeshes.bracket()
 	return PieceMeshes.spike()
 
 
@@ -982,7 +993,9 @@ const DETAIL_ITEMS := {
 	"Slopes": &"piece_slope", "SlopesLong": &"piece_slope_long", "SlopesCurved": &"piece_slope_curved",
 	"SlopeCornersIn": &"piece_corner_in", "SlopeCornersOut": &"piece_corner_out", "DetailTiles": &"piece_tile",
 	"Spikes": &"piece_spike", "SlopesTall2": &"piece_slope_tall2", "SlopesTall3": &"piece_slope_tall3",
-	"SideStuds": &"piece_side_stud", "ShoreTiles": &"piece_tile",
+	"SideStuds": &"piece_side_stud", "ShoreTiles": &"piece_tile", "ShorePlates": &"piece_shore_plate",
+	"RoundPlates": &"piece_round_plate", "Brackets": &"piece_bracket",
+	"SlopeCornersInvIn": &"piece_corner_inv_in", "SlopeCornersInvOut": &"piece_corner_inv_out",
 }
 ## The pieces broken since the caller last took them (break_detail appends,
 ## the mine world drains): {kind, xf (global), colour, placed}.

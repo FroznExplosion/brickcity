@@ -199,7 +199,7 @@ int cave_pool_water(const GenParams &p, uint32_t seed, int x, int yb, int z, boo
 constexpr int LAKE_REGION = 384;
 int lake_level_at(const GenParams &p, uint32_t seed, int x, int z, int *bed = nullptr);
 
-/// BRICK-JAGGED CAVES (Docs/TerrainRegions.md 14.8, the user's idea of
+/// BRICK-JAGGED CAVES (Docs/TerrainRegions.md 14.9, the user's idea of
 /// 2026-12-02): the cave carving follows the pattern bricks. A pattern brick
 /// on a cave's edge -- some of its cells cave air, the rest wall -- that is
 /// mostly wall stays whole and sticks out into the cave; one mostly air is

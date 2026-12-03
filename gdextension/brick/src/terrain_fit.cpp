@@ -246,7 +246,7 @@ struct FitParams {
     double cross = 1.0;         ///< chance a tile edge / section boundary may be crossed
     int float_cells = 500;      ///< a group let go this big floats (0: never)
     bool fit_top = false;       ///< the top course from the fit too (deferred: 12.3)
-    bool jagged = false;        ///< brick-jagged caves (14.8; off until the user decides)
+    bool jagged = false;        ///< brick-jagged caves (14.9; off until the user decides)
     int medium_max = 8;         ///< the biggest footprint (cells) in medium ground
     int offset = 7;             ///< odd courses' squares shifted by this
     bool merge = true;          ///< 1x1s merged into a 1-wide neighbour after a region
@@ -1814,7 +1814,7 @@ std::unique_ptr<World> g_world;
 /// Held while the library is made.
 std::mutex g_remake;
 /// Set on the thread making the library: its own reads of the ground get no
-/// jagged caves (the calibration samples the ground without them, 14.8) and
+/// jagged caves (the calibration samples the ground without them, 14.9) and
 /// no library (so nothing waits on itself).
 thread_local bool t_making = false;
 /// Bumped whenever `lib` is swapped: a thread's kept view checks this one
@@ -1853,7 +1853,7 @@ void make_world_library(FitParams &p) {
     g_world->calibrated = true;
     std::atomic_store(&g_world->lib, lib);
     g_lib_serial.fetch_add(1);
-    brick::bump_gen_epoch();   // the jagged caves' kept bricks (14.8)
+    brick::bump_gen_epoch();   // the jagged caves' kept bricks (14.9)
     t_making = was;
 }
 
@@ -1887,7 +1887,7 @@ std::shared_ptr<const brick::PatternLib> world_library() {
 } // namespace
 
 namespace {
-/// JAGGED CAVES (Docs/TerrainRegions.md 14.8): the generator's hook. The
+/// JAGGED CAVES (Docs/TerrainRegions.md 14.9): the generator's hook. The
 /// whole pattern brick over (x, yb, z) -- a pure function of the world, no
 /// cells read -- for the generator to keep whole or cut out whole.
 bool cave_brick(int x, int yb, int z, int &bx, int &bc, int &bz, int &sx, int &sh, int &sz) {
