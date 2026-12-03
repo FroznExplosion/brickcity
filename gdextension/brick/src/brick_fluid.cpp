@@ -279,6 +279,62 @@ inline bool c_lava(const Cell &c) { return c_wet(c) && c_fluid(c) == F_LAVA; }
 std::unordered_set<int64_t> g_mesh_requests;
 std::unordered_set<int64_t> g_far_requests;   ///< tiles wanting the coarse mesh
 
+/// FAR MESHES KEPT, NOT THEIR SECTIONS (Docs/TerrainRegions.md 2.2, step D).
+/// Inland water past the sim ring is frozen, and all that is drawn of it is
+/// its far mesh (a quad per 4 x 4 studs): a few KB a tile, against ~90 KB a
+/// section kept only to build it. So a tile's far mesh is kept here and its
+/// sections go like any far section (a written one parked, W3). A far
+/// request takes the kept mesh; a tile meshed near again forgets it (its
+/// water may have moved); one past the inland reach goes. Water thread only.
+struct FarKept { Array water, lava; int64_t bytes = 0; };
+std::unordered_map<int64_t, FarKept> g_far_kept;
+std::atomic<int64_t> g_far_kept_n{ 0 }, g_far_kept_bytes{ 0 };
+
+int64_t arrays_bytes(const Array &a) {
+    int64_t n = 0;
+    for (int i = 0; i < a.size(); ++i) {
+        const Variant &v = a[i];
+        switch (v.get_type()) {
+            case Variant::PACKED_VECTOR3_ARRAY: n += (int64_t)PackedVector3Array(v).size() * 12; break;
+            case Variant::PACKED_VECTOR2_ARRAY: n += (int64_t)PackedVector2Array(v).size() * 8; break;
+            case Variant::PACKED_COLOR_ARRAY: n += (int64_t)PackedColorArray(v).size() * 16; break;
+            case Variant::PACKED_FLOAT32_ARRAY: n += (int64_t)PackedFloat32Array(v).size() * 4; break;
+            case Variant::PACKED_INT32_ARRAY: n += (int64_t)PackedInt32Array(v).size() * 4; break;
+            default: break;
+        }
+    }
+    return n;
+}
+
+void far_keep(int64_t k, const Array &water, const Array &lava) {
+    auto it = g_far_kept.find(k);
+    if (it != g_far_kept.end()) {
+        g_far_kept_bytes -= it->second.bytes;
+        g_far_kept.erase(it);
+    }
+    FarKept f;
+    f.water = water;
+    f.lava = lava;
+    f.bytes = arrays_bytes(water) + arrays_bytes(lava) + 64;
+    g_far_kept_bytes += f.bytes;
+    g_far_kept[k] = f;
+    g_far_kept_n = (int64_t)g_far_kept.size();
+}
+
+void far_forget(int64_t k) {
+    auto it = g_far_kept.find(k);
+    if (it == g_far_kept.end()) return;
+    g_far_kept_bytes -= it->second.bytes;
+    g_far_kept.erase(it);
+    g_far_kept_n = (int64_t)g_far_kept.size();
+}
+
+void far_forget_all() {
+    g_far_kept.clear();
+    g_far_kept_n = 0;
+    g_far_kept_bytes = 0;
+}
+
 /// LEVELLING (stage P, Docs/MineWaterNext.md 4): still water has no
 /// pressure -- poured down one arm of a U-bend it stood there; a sealed room
 /// filled unevenly. A still cell resting on full still water (a head on it)
@@ -2386,6 +2442,20 @@ void evict_far() {
     if (g_tick % EVICT_EVERY != 0) return;
     const double tile_m = (double)SX * STUD_M;
     const double r = g_sim_r * EVICT_PAST + tile_m;
+    // Kept far meshes past the inland reach go (their tiles are not drawn).
+    const double keep_r = std::max(g_keep_inland_m, r) + tile_m;
+    for (auto it = g_far_kept.begin(); it != g_far_kept.end();) {
+        const double cx = ((double)tile_coord(it->first, false) + 0.5) * tile_m - g_cx;
+        const double cz = ((double)tile_coord(it->first, true) + 0.5) * tile_m - g_cz;
+        if (cx * cx + cz * cz > keep_r * keep_r) {
+            g_far_kept_bytes -= it->second.bytes;
+            it = g_far_kept.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    g_far_kept_n = (int64_t)g_far_kept.size();
+    std::unordered_set<int64_t> need_far;
     std::vector<int64_t> gone;
     for (const auto &e : g_sec) {
         const Section *s = e.second.get();
@@ -2394,19 +2464,34 @@ void evict_far() {
         const double d2 = cx * cx + cz * cz;
         if (d2 <= r * r) continue;
         if (g_keep_inland_m > r && d2 <= g_keep_inland_m * g_keep_inland_m && s->wet > 0) {
-            // Inland water out to the chosen LOD stays, to be drawn (its
-            // far mesh reads sections); a section of only open sea goes.
-            bool inland = false;
-            for (const Cell &c : s->c) {
-                if (c_wet(c) && !c_ocean(c)) { inland = true; break; }
+            // Inland water out to the chosen LOD is drawn by its far mesh,
+            // which reads sections: that mesh is kept, and then the section
+            // goes like any other (step D; it used to stay, ~90 KB each, to
+            // the drop LOD's corner). A tile with none kept yet has it built
+            // after this walk (building samples, which makes sections) and
+            // its sections go at the next pass.
+            const int64_t tk = tkey(s->sx, s->sz);
+            if (!g_far_kept.count(tk)) {
+                bool inland = false;
+                for (const Cell &c : s->c) {
+                    if (c_wet(c) && !c_ocean(c)) { inland = true; break; }
+                }
+                if (inland) {
+                    need_far.insert(tk);
+                    continue;
+                }
             }
-            if (inland) continue;
         }
         bool queued = false;
         for (uint8_t q : s->queued) {
             if (q) { queued = true; break; }
         }
         if (!queued) gone.push_back(e.first);
+    }
+    for (int64_t tk : need_far) {
+        Array w, l;
+        mesh_tile_far(tile_coord(tk, false), tile_coord(tk, true), w, l);
+        far_keep(tk, w, l);
     }
     if (gone.empty()) return;
     std::lock_guard<std::recursive_mutex> lk(g_state);
@@ -2697,6 +2782,7 @@ void do_tick() {
             continue;
         }
         g_tile_meshed_at[k] = g_tick;
+        far_forget(k);   // its water may have moved: the next far mesh is built afresh
         MeshOut mo;
         mo.tx = tx;
         mo.tz = tz;
@@ -2714,7 +2800,15 @@ void do_tick() {
         mo.tz = tile_coord(k, true);
         mo.is_far = true;
         mo.built_s = clock_s();
-        mesh_tile_far(mo.tx, mo.tz, mo.water, mo.lava);
+        auto kept = g_far_kept.find(k);
+        if (kept != g_far_kept.end()) {
+            // Its sections may be gone (let go far away): the kept mesh.
+            mo.water = kept->second.water;
+            mo.lava = kept->second.lava;
+        } else {
+            mesh_tile_far(mo.tx, mo.tz, mo.water, mo.lava);
+            if (!mo.water.is_empty() || !mo.lava.is_empty()) far_keep(k, mo.water, mo.lava);
+        }
         g_out_meshes.push_back(mo);
         ++meshed;
     }
@@ -2808,6 +2902,7 @@ double BrickFluid::reset(double sea_m, bool sea_on) {
     g_sec.clear();
     g_parked.clear();
     g_parked_bytes = 0;
+    far_forget_all();
     g_level_due.clear();
     g_cold_tiles.clear();
     g_sec_epoch.fetch_add(1);
@@ -3580,6 +3675,9 @@ Dictionary BrickFluid::memory_stats() {
     d["parked"] = (int64_t)g_parked.size();
     d["parked_bytes"] = g_parked_bytes + (int64_t)g_parked.size() * 64;
     bytes += g_parked_bytes + (int64_t)g_parked.size() * 64;
+    d["far_kept"] = g_far_kept_n.load();
+    d["far_kept_bytes"] = g_far_kept_bytes.load();
+    bytes += g_far_kept_bytes.load();
     d["bytes"] = bytes;
     d["written"] = written;
     d["wet"] = wet;

@@ -42,6 +42,8 @@ extends SceneTree
 ##   sea runs out 2 studs and its water goes back to the sea once it is gone;
 ## - W3: a written section far away is parked (its changed cells only),
 ##   reads and saves the same, and is whole again when the player is back;
+## - step D: far inland water (past the let-go ring, inside the drop LOD)
+##   keeps its far mesh, not its sections; the mesh and the pond the same;
 ## - S3: a lake's open top rides a wave (rim flat, a lone source flat), the
 ##   surface asked for is that wave, a ray through a crest hits the lake; a
 ##   brick laid in it and broken heals, in the middle and at its shore (R4);
@@ -890,6 +892,55 @@ func _run() -> void:
 			and BrickFluid.active_count() == 0,
 			"%d units (want %d), parked %d, %d awake" % [_region_units(6009, 6011, -1, 1, W), pond_near, int(mem2.parked),
 			BrickFluid.active_count()])
+	BrickFluid.reset(20.0, false)
+	BrickTerrain.clear_terrain_edits()
+
+	# 13b. Far inland water keeps its far mesh, not its sections (step D,
+	# Docs/TerrainRegions.md 2.2): past the let-go ring but inside the inland
+	# reach (the drop LOD's corner) all that is drawn of a pond is its far
+	# mesh, so that mesh is kept and the pond's sections go (they used to stay
+	# for it, ~90 KB each); asked for again, the far mesh is the same; the
+	# pond reads the same, parked.
+	_sec("13b")
+	BrickFluid.set_centre(Vector3(0, 0, 0), 100000.0)
+	_floor(6496, -4, 6524, 10)
+	for wall in [[6508, 1, 6512, 1], [6508, 5, 6512, 5], [6508, 1, 6508, 5], [6512, 1, 6512, 5]]:
+		BrickTerrain.fill_box(Vector3i(wall[0], W * 3, wall[1]), Vector3i(wall[2], W * 3 + 2, wall[3]), 4, false)
+	BrickFluid.terrain_changed(Vector3i(6508, W * 3, 1), Vector3i(6512, W * 3 + 2, 5))
+	for x in range(6509, 6512):
+		for z in range(2, 5):
+			BrickFluid.place(Vector3i(x, W, z), 1, BrickFluid.STILL, 3)
+	_settle(50)
+	var pond_d := _region_units(6509, 6511, 2, 4, W)
+	var d_tx := floori(6510 / 32.0)
+	var far_vn := func() -> int:
+		BrickFluid.take()
+		BrickFluid.request_far_mesh(d_tx, 0)
+		BrickFluid.tick_now(1)
+		for mo in BrickFluid.take().meshes:
+			if bool(mo.far) and mo.tile == Vector2i(d_tx, 0):
+				var arr: Array = mo.water
+				return 0 if arr.is_empty() else (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+		return -1
+	var far_v0: int = far_vn.call()
+	var d_drawn0: bool = BrickFluid.drawn_tiles().has(Vector2i(d_tx, 0))
+	# The player ~140 m off, a 60 m sim radius (let go past ~101 m), inland
+	# water kept to 300 m: two let-go passes (every 50 ticks).
+	BrickFluid.set_keep_inland(300.0)
+	BrickFluid.set_centre(Vector3((6510 - 400) * 0.35, 0, 0), 60.0)
+	BrickFluid.tick_now(110)
+	var mem_d: Dictionary = BrickFluid.memory_stats()
+	var d_drawn1: bool = BrickFluid.drawn_tiles().has(Vector2i(d_tx, 0))
+	_ok("far inland water lets its sections go, its far mesh kept", d_drawn0 and not d_drawn1
+			and int(mem_d.get("far_kept", 0)) >= 1,
+			"pond tile's sections %s -> %s, %d far meshes kept (%d bytes)" % [d_drawn0, d_drawn1,
+			int(mem_d.get("far_kept", 0)), int(mem_d.get("far_kept_bytes", 0))])
+	var far_v1: int = far_vn.call()
+	_ok("asked for again, the far mesh is the same", far_v0 > 0 and far_v1 == far_v0,
+			"%d vertices (was %d)" % [far_v1, far_v0])
+	_ok("the pond reads the same, parked", _region_units(6509, 6511, 2, 4, W) == pond_d,
+			"%d units (want %d)" % [_region_units(6509, 6511, 2, 4, W), pond_d])
+	BrickFluid.set_keep_inland(0.0)
 	BrickFluid.reset(20.0, false)
 	BrickTerrain.clear_terrain_edits()
 
