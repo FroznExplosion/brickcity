@@ -422,6 +422,124 @@ static func detail_tile() -> ArrayMesh:
 	return _slopes["tile"]
 
 
+## A shore plate (TerrainRegions.md 14.8): a 1x2 plate with its two studs,
+## the slope's frame -- x across (a hair under a stud), z from the origin
+## (its land edge) two studs out (its far stud over the water), one plate
+## tall. Its bottom is drawn (seen over the water). 2 x 22 + 12 triangles.
+static func shore_plate() -> ArrayMesh:
+	if _slopes.has("shore_plate"):
+		return _slopes["shore_plate"]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var w := STUD * 0.49
+	var e := STUD * 0.01
+	var d := STUD * 2.0 - e
+	_box_into(st, Vector3(-w, 0.0, e), Vector3(w, PLATE, d), true)
+	_stud_into(st, Vector3(0.0, PLATE, STUD * 0.5), Vector3.UP)
+	_stud_into(st, Vector3(0.0, PLATE, STUD * 1.5), Vector3.UP)
+	_slopes["shore_plate"] = st.commit()
+	return _slopes["shore_plate"]
+
+
+## A 1x1 round plate with its stud (TerrainRegions.md 14.8): a pebble at the
+## water's edge, its origin at a corner of its cell as a tile's. Eight
+## sides, no bottom. 16 + 6 + 22 triangles.
+static func detail_round_plate() -> ArrayMesh:
+	if _slopes.has("round_plate"):
+		return _slopes["round_plate"]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c := Vector3(STUD * 0.5, 0.0, STUD * 0.5)
+	var r := STUD * 0.46
+	for i in SIDES:
+		var a0 := TAU * float(i) / SIDES
+		var a1 := TAU * float(i + 1) / SIDES
+		var c0 := Vector3(cos(a0), 0.0, sin(a0))
+		var c1 := Vector3(cos(a1), 0.0, sin(a1))
+		_quad_n(st, (c0 + c1).normalized(), c + c0 * r, c + c1 * r,
+				c + c1 * r + Vector3(0.0, PLATE, 0.0), c + c0 * r + Vector3(0.0, PLATE, 0.0))
+	for i in range(1, SIDES - 1):
+		var top := c + Vector3(0.0, PLATE, 0.0)
+		_tri_n(st, Vector3.UP, top + Vector3(r, 0.0, 0.0),
+				top + Vector3(cos(TAU * i / SIDES), 0.0, sin(TAU * i / SIDES)) * r,
+				top + Vector3(cos(TAU * (i + 1) / SIDES), 0.0, sin(TAU * (i + 1) / SIDES)) * r)
+	_stud_into(st, c + Vector3(0.0, PLATE, 0.0), Vector3.UP)
+	_slopes["round_plate"] = st.commit()
+	return _slopes["round_plate"]
+
+
+## A 1x2 bracket on a face (TerrainRegions.md 14.8), the side stud's frame:
+## y out of the face, z up, x along it from the origin (two studs, a hair
+## in). A plate against the face a course tall, and the shelf at its top a
+## stud out with its two studs up -- LEGO's 1x2 - 1x2 bracket hung by its
+## plate. No face against the wall. 22 + 2 x 22 triangles.
+static func bracket() -> ArrayMesh:
+	if _slopes.has("bracket"):
+		return _slopes["bracket"]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var e := STUD * 0.01
+	var x0 := e
+	var x1 := STUD * 2.0 - e
+	var t := PLATE          # the hung plate's thickness
+	var out := STUD - e     # the shelf's reach
+	var h := PLATE * 3.0
+	var s0 := PLATE * 2.0   # the shelf's underside
+	# The hung plate under the shelf: its front and its foot.
+	_quad_n(st, Vector3(0, 1, 0), Vector3(x0, t, 0.0), Vector3(x1, t, 0.0), Vector3(x1, t, s0), Vector3(x0, t, s0))
+	_quad_n(st, Vector3(0, 0, -1), Vector3(x0, 0.0, 0.0), Vector3(x1, 0.0, 0.0), Vector3(x1, t, 0.0), Vector3(x0, t, 0.0))
+	# The shelf: under, front, top.
+	_quad_n(st, Vector3(0, 0, -1), Vector3(x0, t, s0), Vector3(x1, t, s0), Vector3(x1, out, s0), Vector3(x0, out, s0))
+	_quad_n(st, Vector3(0, 1, 0), Vector3(x0, out, s0), Vector3(x1, out, s0), Vector3(x1, out, h), Vector3(x0, out, h))
+	_quad_n(st, Vector3(0, 0, 1), Vector3(x0, 0.0, h), Vector3(x1, 0.0, h), Vector3(x1, out, h), Vector3(x0, out, h))
+	# Its ends: an L each (the plate's full height, the shelf's reach).
+	for x in [x0, x1]:
+		var n := Vector3(-1, 0, 0) if x == x0 else Vector3(1, 0, 0)
+		_quad_n(st, n, Vector3(x, 0.0, 0.0), Vector3(x, t, 0.0), Vector3(x, t, h), Vector3(x, 0.0, h))
+		_quad_n(st, n, Vector3(x, t, s0), Vector3(x, out, s0), Vector3(x, out, h), Vector3(x, t, h))
+	_stud_into(st, Vector3(STUD * 0.5, STUD * 0.5, h), Vector3(0, 0, 1))
+	_stud_into(st, Vector3(STUD * 1.5, STUD * 0.5, h), Vector3(0, 0, 1))
+	_slopes["bracket"] = st.commit()
+	return _slopes["bracket"]
+
+
+## A plain stud (no rim bevel, as stud_plain) into `st`: its foot's middle
+## at `at`, growing along the unit axis `up`. 22 triangles.
+static func _stud_into(st: SurfaceTool, at: Vector3, up: Vector3) -> void:
+	var side := Vector3.RIGHT if absf(up.x) < 0.5 else Vector3.BACK
+	var b := Basis(side, up, side.cross(up))
+	var top_r := STUD_R * STUD_TAPER
+	for i in SIDES:
+		var a0 := TAU * float(i) / SIDES
+		var a1 := TAU * float(i + 1) / SIDES
+		var c0 := Vector3(cos(a0), 0.0, sin(a0))
+		var c1 := Vector3(cos(a1), 0.0, sin(a1))
+		_quad_n(st, b * (c0 + c1).normalized(), at + b * (c0 * STUD_R), at + b * (c1 * STUD_R),
+				at + b * (c1 * top_r + Vector3(0.0, STUD_H, 0.0)), at + b * (c0 * top_r + Vector3(0.0, STUD_H, 0.0)))
+	var tip := Vector3(0.0, STUD_H, 0.0)
+	for i in range(1, SIDES - 1):
+		_tri_n(st, up, at + b * (tip + Vector3(top_r, 0.0, 0.0)),
+				at + b * (tip + Vector3(cos(TAU * i / SIDES), 0.0, sin(TAU * i / SIDES)) * top_r),
+				at + b * (tip + Vector3(cos(TAU * (i + 1) / SIDES), 0.0, sin(TAU * (i + 1) / SIDES)) * top_r))
+
+
+## An axis box's faces into `st`, from `lo` to `hi`; its bottom only if asked.
+static func _box_into(st: SurfaceTool, lo: Vector3, hi: Vector3, bottom: bool) -> void:
+	_quad_n(st, Vector3.UP, Vector3(lo.x, hi.y, lo.z), Vector3(hi.x, hi.y, lo.z), Vector3(hi.x, hi.y, hi.z),
+			Vector3(lo.x, hi.y, hi.z))
+	if bottom:
+		_quad_n(st, Vector3.DOWN, Vector3(lo.x, lo.y, lo.z), Vector3(hi.x, lo.y, lo.z), Vector3(hi.x, lo.y, hi.z),
+				Vector3(lo.x, lo.y, hi.z))
+	_quad_n(st, Vector3.RIGHT, Vector3(hi.x, lo.y, lo.z), Vector3(hi.x, hi.y, lo.z), Vector3(hi.x, hi.y, hi.z),
+			Vector3(hi.x, lo.y, hi.z))
+	_quad_n(st, Vector3.LEFT, Vector3(lo.x, lo.y, lo.z), Vector3(lo.x, hi.y, lo.z), Vector3(lo.x, hi.y, hi.z),
+			Vector3(lo.x, lo.y, hi.z))
+	_quad_n(st, Vector3.BACK, Vector3(lo.x, lo.y, hi.z), Vector3(hi.x, lo.y, hi.z), Vector3(hi.x, hi.y, hi.z),
+			Vector3(lo.x, hi.y, hi.z))
+	_quad_n(st, Vector3.FORWARD, Vector3(lo.x, lo.y, lo.z), Vector3(hi.x, lo.y, lo.z), Vector3(hi.x, hi.y, lo.z),
+			Vector3(lo.x, hi.y, lo.z))
+
+
 ## A stalactite or stalagmite (TerrainRegions.md 14.2): round bricks a plate
 ## each, narrowing, then a cone; its foot at the origin, growing up +y (the
 ## layer turns it over to hang from a roof). Eight sides, flat-shaded.

@@ -1432,6 +1432,11 @@ the same data keys; each its own MultiMesh layer):
 | steep tall slope | `slopes_tall3` / SlopesTall3 | in front of a THREE-course step, 1 stud deep (LEGO's 75 degrees) |
 | side stud | `side_studs` / SideStuds | a cliff face (3+ courses over its neighbour): a stud out of 1 in 45 face cells under the top course (18 m, as the studs) |
 | shore tile | `shore_tiles` / ShoreTiles | land whose top is the sea's top course beside a column the sea covers: a darker (wet) smooth tile |
+| shore plate | `shore_plates` / ShorePlates | a shore cell (as the shore tile's), 3 runs in 10 along the shore: a 1x2 plate, its far stud over the water (14.8) |
+| round plate | `round_plates` / RoundPlates | a shore cell with no shore plate, 1 in 6: a 1x1 round plate (14.8) |
+| bracket | `brackets` / Brackets | a cliff face 4+ courses over the ground in front: a 1x2 bracket on two face cells, 1 in 40 pairs (14.8) |
+| inverted inside corner | `slope_corners_inv_in` / SlopeCornersInvIn | caves: a roof cell with one-course steps down on two sides (14.8) |
+| inverted outside corner | `slope_corners_inv_out` / SlopeCornersInvOut | caves: a roof cell whose two side cells' roof slopes meet at a lower roof's corner (14.8) |
 
 A step's run of 4 studs takes one choice (`step_choice`): 40 % none, else
 27 % steep, 18 % gentle, 15 % curved of all runs.
@@ -1611,7 +1616,9 @@ can place pieces.
 - **Items.** Each kind has a piece item (`content/base/data/items/
   pieces.json`, kind `piece`, `detail` = the DETAIL_KINDS node name):
   slope, gentle, curved, tall, steep tall, inside and outside corner,
-  smooth tile (a shore's wet tile breaks as a tile), spike, side stud.
+  smooth tile (a shore's wet tile breaks as a tile), spike, side stud; and
+  (14.8) shore plate, round plate, bracket, inverted inside and outside
+  corner.
   `TerrainTile.DETAIL_ITEMS` maps a kind to its item.
 - **Breaking by hand or tool** (MineBuilder LMB): a piece in front of the
   ground looked at (`MineWorld.detail_ray`, the tiles' own arrays, only on
@@ -1698,3 +1705,77 @@ failing ceiling.
   Probes PASS with `--fitted`: jut, terrain_collapse, mine_world,
   terrain_bricks, terrain_audit, edge_slopes, fluid (79), terrain_nav,
   region_fit `--lookup`.
+
+### 14.8 Shores, brackets, inverted corners (2026-12-03)
+
+The handoff's follow-up 3: more kinds, each placed by the ground's shape
+(never scattered), on its own layer, as generated only.
+
+- **The kinds** (11-15 in `DetailKind`, the rows of 14.2's table):
+  - **Shore plate** (ShorePlates): on a shore cell (land at the sea's or a
+    lake's top course beside water), chosen in runs of 4 studs along the
+    shore (3 runs in 10): a 1x2 studded plate from the cell's land edge, its
+    far stud standing out over the water. Only where that water cell has no
+    other land beside it, so two never cross (a cove's corner keeps its
+    tiles). Mesh `PieceMeshes.shore_plate()` (bottom drawn: it is seen over
+    the water).
+  - **Round plate** (RoundPlates): a shore cell with no shore plate, 1 in 6:
+    a 1x1 round plate with its stud, a pebble at the water.
+    `detail_round_plate()` (not `round_plate()`, the water's piece).
+  - The rest of the shore keeps its wet tile. The wet tint is all three's.
+  - The shore's neighbour must be as generated too now (a pit dug to the
+    sea's level beside the shore made the shore grow tiles before).
+  - **Bracket** (Brackets): a cliff face standing 4+ courses over the
+    ground in front (so never over a tall slope's three courses), a course
+    clear over that ground: two face cells side by side in one course take
+    a 1x2 bracket -- its plate down the face, the shelf at the course's top
+    a stud out with its two studs up (LEGO's 1x2 - 1x2 hung by its plate).
+    1 in 40 pairs; a pair starts on an even cell along the face, so two
+    never overlap; never where a side stud is. The side stud's frame (Y out
+    of the face, Z up), origin at the first cell's far edge. `bracket()`.
+  - **Inverted corners** (SlopeCornersInvIn, SlopeCornersInvOut): under a
+    cave roof (`place_voxel_details`, `roof_corner`), turned over as the
+    roof slopes are (Y down, X and Z swapped where that would mirror it):
+    a roof cell with one-course steps down on two sides, either run chosen,
+    takes an inside corner instead of a slope; a roof cell with no step,
+    whose two side cells each take a one-course roof slope toward the lower
+    roof's corner diagonal from it, takes an outside corner so the turn is
+    whole (the surface places outside corners first and forces the slopes;
+    a cave has no `take` list, so it asks what the sides take instead).
+    The surface corners' meshes.
+- **Names.** `detail_key` keeps the kind's low 4 bits where they were and
+  a fifth in bit 61, so 32 kinds fit and old keys (saved broken lists) are
+  the same; the 16 kinds today still fit in the 4.
+- **Light** (`detail_probe`): a shore plate reads at its land stud, a round
+  plate as a tile, a bracket in front of its first face cell, the inverted
+  corners as the corners (Y down: the course under the roof).
+- **Placing** (MineBuilder `_piece_frame`): a shore plate on the top looked
+  at, running away from the eye (only air asked for its far stud); a round
+  plate as a tile; a bracket on the face looked at, its middle plate on the
+  plate looked at, the second cell to the face's right; the inverted
+  corners hung from the roof looked at, opening toward the eye. A sideways
+  piece's support is now the cell one stud behind its anchor (the same
+  cell as before for a side stud; a bracket's origin is at a cell edge).
+- **Items** (pieces.json): piece_shore_plate, piece_round_plate,
+  piece_bracket, piece_corner_inv_in, piece_corner_inv_out.
+- **Checks**: `edge_slopes_probe` PASS fit off and on -- 11 tiles: 5 shore
+  plates, 9 round plates, 7 brackets (fit on the same), each where its rule
+  puts it (the shore plate's water beside no other land; both bracket cells
+  on a face 4+ courses over the ground, a course clear); deep sections:
+  1153 inverted inside and 254 outside corners, all under a roof with their
+  steps one course down, turned (not mirrored), all in the cave's dark. A
+  lake's shore pieces (tiles and both plates) all at its level beside it.
+  `--gate=details` (windowed) PASS. Placing: the builder's frames for a
+  shore plate, a round plate, a bracket (on a block's face) and both
+  inverted corners (under a plate in the air) all stand.
+- **GPU cost** (`--gate=gpu`, Ground detail Medium, editor closed, 2026-12-03,
+  three runs): the "detail layer hidden" row on foot dGPU +0.04, +0.10,
+  +0.66 ms (25 m up +0.01, +0.02, +0.37) -- hiding the layer saved nothing
+  measurable, against 0.57 ms on 2026-11-30. NOT RELIABLE: every run had
+  another chat's headless probes going (jut, collapse, audit, bricks), and
+  rows that change nothing moved up to 0.9 ms. What is exact: the layer is
+  30 draw calls on foot (0.30k -> 0.27k), as on 11-30, and under 0.01 M
+  triangles; 25 m up, none. The shore and cliff kinds are rare (11 tiles: 5
+  shore plates, 9 round plates, 7 brackets); the inverted corners are in
+  caves (1407 under 11 tiles' deep sections). Take it again on a quiet
+  machine.
