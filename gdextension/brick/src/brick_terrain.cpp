@@ -3056,6 +3056,7 @@ void bond_runs(const BondRect &r, PackedInt32Array &runs) {
 
 void BrickTerrain::configure(int64_t world_seed) {
     g_field.seed = (uint32_t)(world_seed & 0xffffffff);
+    brick::fit_world_changed();   // the pattern library was the old world's
     brick::bump_field_version();
 }
 
@@ -6783,7 +6784,7 @@ static void place_voxel_details(const TileSample &s, int x0, int z0, int x1, int
         }
         return false;
     };
-    // INVERTED CORNERS under a roof (TerrainRegions.md 14.7), the surface's
+    // INVERTED CORNERS under a roof (TerrainRegions.md 14.8), the surface's
     // corners turned over as the roof slopes are: a roof cell with one-
     // course steps down on two sides (one run chosen) takes an inside corner
     // instead of a slope; a roof cell with none, whose two side cells each
@@ -7054,16 +7055,19 @@ int BrickTerrain::get_coarse_smooth_step() { return g_coarse_smooth_step; }
 void BrickTerrain::set_generator(int mode) {
     brick::gen_params();   // built here, on the main thread, not first by a worker
     brick::set_gen_mode(mode);
+    brick::fit_world_changed();
     brick::bump_field_version();
 }
 int BrickTerrain::get_generator() { return brick::gen_mode(); }
 void BrickTerrain::set_gen_params(Dictionary params) {
     brick::gen_params_from_dict(params);
+    brick::fit_world_changed();
     brick::bump_field_version();
 }
 Dictionary BrickTerrain::get_gen_params() { return brick::gen_params_to_dict(); }
 void BrickTerrain::reset_gen_params() {
     brick::reset_gen_params();
+    brick::fit_world_changed();
     brick::bump_field_version();
 }
 int BrickTerrain::biome_at(int x, int z) {

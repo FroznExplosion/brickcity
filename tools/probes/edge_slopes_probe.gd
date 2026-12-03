@@ -699,7 +699,7 @@ func _check_place(t: Vector2i) -> void:
 	_check_place_new(spot)
 
 
-## The builder's frames for the 14.7 kinds (MineBuilder._piece_frame) stand
+## The builder's frames for the 14.8 kinds (MineBuilder._piece_frame) stand
 ## where placed: a shore plate and a round plate on the flat top, a bracket
 ## on the face of a block laid there, an inverted corner hung under a plate
 ## laid in the air. The edits cleared after.

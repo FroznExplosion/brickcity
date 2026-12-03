@@ -422,7 +422,7 @@ static func detail_tile() -> ArrayMesh:
 	return _slopes["tile"]
 
 
-## A shore plate (TerrainRegions.md 14.7): a 1x2 plate with its two studs,
+## A shore plate (TerrainRegions.md 14.8): a 1x2 plate with its two studs,
 ## the slope's frame -- x across (a hair under a stud), z from the origin
 ## (its land edge) two studs out (its far stud over the water), one plate
 ## tall. Its bottom is drawn (seen over the water). 2 x 22 + 12 triangles.
@@ -441,7 +441,7 @@ static func shore_plate() -> ArrayMesh:
 	return _slopes["shore_plate"]
 
 
-## A 1x1 round plate with its stud (TerrainRegions.md 14.7): a pebble at the
+## A 1x1 round plate with its stud (TerrainRegions.md 14.8): a pebble at the
 ## water's edge, its origin at a corner of its cell as a tile's. Eight
 ## sides, no bottom. 16 + 6 + 22 triangles.
 static func detail_round_plate() -> ArrayMesh:
@@ -468,7 +468,7 @@ static func detail_round_plate() -> ArrayMesh:
 	return _slopes["round_plate"]
 
 
-## A 1x2 bracket on a face (TerrainRegions.md 14.7), the side stud's frame:
+## A 1x2 bracket on a face (TerrainRegions.md 14.8), the side stud's frame:
 ## y out of the face, z up, x along it from the origin (two studs, a hair
 ## in). A plate against the face a course tall, and the shelf at its top a
 ## stud out with its two studs up -- LEGO's 1x2 - 1x2 bracket hung by its

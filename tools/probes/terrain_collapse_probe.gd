@@ -452,31 +452,40 @@ func _check_tall_whole() -> void:
 	var tall_fell := 0
 	var split := 0
 	var outside := 0
-	for t in [3.0, 1.0, 0.3, 0.1, 0.03, 0.01]:
-		BrickTerrain.clear_terrain_edits()
-		_fill(Vector3i(8, -24, -2), Vector3i(13, 0, 9), 0)    # the pit in front
-		_fill(Vector3i(0, -24, -2), Vector3i(7, 0, -1), 0)    # its sides
-		_fill(Vector3i(0, -24, 8), Vector3i(7, 0, 9), 0)
-		_fill(Vector3i(0, -24, 0), Vector3i(7, -16, 7), 0)    # under the shelf
-		var r := _survey(Vector3i(0, -24, -2), Vector3i(13, 0, 9), t)
-		var fell := {}
-		for g in r.groups:
-			var p: PackedInt32Array = g
-			for i in range(0, p.size(), 6):
-				fell[Vector4i(p[i], int(floor(p[i + 1] / 3.0)), p[i + 2], p[i + 3] * 64 + p[i + 4])] = true
-		for k in fell:
-			if k.x < base.x or k.x > base.x + 7 or k.z < base.z or k.z > base.z + 7 or k.y * 3 + 2 < base.y - 15:
-				outside += 1
-			var b: Dictionary = TerrainFit.brick_at(k.x, k.y, k.z)
-			if b.is_empty() or int(b.h) < 2 or int(b.x) != k.x or int(b.z) != k.z or int(b.sx) * 64 + int(b.sz) != k.w:
-				continue
-			if not _whole_solid(b):
-				continue   # cut by the pit or the top course: tiled again a course
-			tall_fell += 1
-			for c in range(int(b.c), int(b.c) + int(b.h)):
-				if not fell.has(Vector4i(k.x, c, k.z, k.w)):
-					split += 1
-					break
+	# The shelf in a corner of the flat spot where a whole tall pattern brick
+	# falls with it: which corner has one depends on the library (the game's,
+	# calibrated on this world's ground since Docs/TerrainRegions.md 14.7).
+	var home := base
+	for off in [Vector3i.ZERO, Vector3i(-14, 0, 0), Vector3i(0, 0, -12), Vector3i(-14, 0, -12)]:
+		if tall_fell > 0:
+			break
+		base = home + off
+		for t in [3.0, 1.0, 0.3, 0.1, 0.03, 0.01]:
+			BrickTerrain.clear_terrain_edits()
+			_fill(Vector3i(8, -24, -2), Vector3i(13, 0, 9), 0)    # the pit in front
+			_fill(Vector3i(0, -24, -2), Vector3i(7, 0, -1), 0)    # its sides
+			_fill(Vector3i(0, -24, 8), Vector3i(7, 0, 9), 0)
+			_fill(Vector3i(0, -24, 0), Vector3i(7, -16, 7), 0)    # under the shelf
+			var r := _survey(Vector3i(0, -24, -2), Vector3i(13, 0, 9), t)
+			var fell := {}
+			for g in r.groups:
+				var p: PackedInt32Array = g
+				for i in range(0, p.size(), 6):
+					fell[Vector4i(p[i], int(floor(p[i + 1] / 3.0)), p[i + 2], p[i + 3] * 64 + p[i + 4])] = true
+			for k in fell:
+				if k.x < base.x or k.x > base.x + 7 or k.z < base.z or k.z > base.z + 7 or k.y * 3 + 2 < base.y - 15:
+					outside += 1
+				var b: Dictionary = TerrainFit.brick_at(k.x, k.y, k.z)
+				if b.is_empty() or int(b.h) < 2 or int(b.x) != k.x or int(b.z) != k.z or int(b.sx) * 64 + int(b.sz) != k.w:
+					continue
+				if not _whole_solid(b):
+					continue   # cut by the pit or the top course: tiled again a course
+				tall_fell += 1
+				for c in range(int(b.c), int(b.c) + int(b.h)):
+					if not fell.has(Vector4i(k.x, c, k.z, k.w)):
+						split += 1
+						break
+	base = home
 	_expect(outside == 0, "shelf: only the shelf falls, the pit's walls stand on their ground (%d fallen courses outside it)" % outside)
 	_expect(tall_fell > 0 and split == 0, "tall bricks: none split between its courses (%d of %d fallen courses of tall bricks)" % [split, tall_fell])
 

@@ -456,11 +456,25 @@ drawn.
 
 **Not reproduced, 2026-12-01 (main 3d2e2cac):** --gate=mem and --gate=details,
 windowed, gave 0 of these errors, and a check before every set_buffer (count
-x the MultiMesh's own stride against the buffer) found no mismatch. The cause
-above was a guess: `_take_multimesh` has set custom data for the detail kinds
-since 7a3c6e6d. Likely a worktree DLL older than its scripts. If it comes
-back, that check (count x (16 + 4 if use_custom_data) == buffer size) names
-the kind and path at once.
+x the MultiMesh's own stride against the buffer) found no mismatch.
+
+**Traced, 2026-12-03 (main d90a7917):** the error is the scene-side check
+in `MultiMesh.set_buffer` (multimesh.cpp:205: buffer size against count x the
+MultiMesh's stride), so a stride and custom-data mismatch, as guessed. The
+regions chat hit it first (397 a run, `--gate=look`, 2026-11-30 08:26 local)
+before its first commit and fixed both paths: `_take_multimesh` gives the
+detail kinds custom data when their stride is 20, and `_add_instances`
+switches a recycled node's MultiMesh over when its custom data does not
+match. 7a3c6e6d and its merge 7fc0fa51 carry that fix. The metrics run that
+printed it at 15:56 that day (`--gate=pbrwood --pbr-close --pbr-half` in
+bc-metrics, at `_add_instances` from `_add_detail`) had those scripts plus
+its own uncommitted `MultiMeshCopies.drop`; which side was off there (its DLL
+or its edits) is not recoverable. Retaken on main d90a7917, windowed:
+`--gate=look`, `--gate=details` (PASS; the shot piece's instance gone in the
+drawn MultiMesh) and that same `--gate=pbrwood --pbr-close --pbr-half` (PASS):
+0 errors in all three. Closed. If it comes back, the check above
+(count x (16 + 4 if use_custom_data) == buffer size) names the kind and path
+at once.
 
 ## 3. Stage B -- bricks fitted per region, regions offset every course
 
@@ -1399,11 +1413,11 @@ the same data keys; each its own MultiMesh layer):
 | steep tall slope | `slopes_tall3` / SlopesTall3 | in front of a THREE-course step, 1 stud deep (LEGO's 75 degrees) |
 | side stud | `side_studs` / SideStuds | a cliff face (3+ courses over its neighbour): a stud out of 1 in 45 face cells under the top course (18 m, as the studs) |
 | shore tile | `shore_tiles` / ShoreTiles | land whose top is the sea's top course beside a column the sea covers: a darker (wet) smooth tile |
-| shore plate | `shore_plates` / ShorePlates | a shore cell (as the shore tile's), 3 runs in 10 along the shore: a 1x2 plate, its far stud over the water (14.7) |
-| round plate | `round_plates` / RoundPlates | a shore cell with no shore plate, 1 in 6: a 1x1 round plate (14.7) |
-| bracket | `brackets` / Brackets | a cliff face 4+ courses over the ground in front: a 1x2 bracket on two face cells, 1 in 40 pairs (14.7) |
-| inverted inside corner | `slope_corners_inv_in` / SlopeCornersInvIn | caves: a roof cell with one-course steps down on two sides (14.7) |
-| inverted outside corner | `slope_corners_inv_out` / SlopeCornersInvOut | caves: a roof cell whose two side cells' roof slopes meet at a lower roof's corner (14.7) |
+| shore plate | `shore_plates` / ShorePlates | a shore cell (as the shore tile's), 3 runs in 10 along the shore: a 1x2 plate, its far stud over the water (14.8) |
+| round plate | `round_plates` / RoundPlates | a shore cell with no shore plate, 1 in 6: a 1x1 round plate (14.8) |
+| bracket | `brackets` / Brackets | a cliff face 4+ courses over the ground in front: a 1x2 bracket on two face cells, 1 in 40 pairs (14.8) |
+| inverted inside corner | `slope_corners_inv_in` / SlopeCornersInvIn | caves: a roof cell with one-course steps down on two sides (14.8) |
+| inverted outside corner | `slope_corners_inv_out` / SlopeCornersInvOut | caves: a roof cell whose two side cells' roof slopes meet at a lower roof's corner (14.8) |
 
 A step's run of 4 studs takes one choice (`step_choice`): 40 % none, else
 27 % steep, 18 % gentle, 15 % curved of all runs.
@@ -1513,9 +1527,9 @@ generator (way 1 of the two looked at on 2026-11-30).
   drop only the 8 loose cells) but hangs on studs that cannot carry it.
   Also: the jut cells there depend on what ran before (inside the collapse
   probe they are juts; in a fresh set-up the brick has 3 air cells there
-  and is not) -- not understood yet; a first cause fixed: turning the fit on
-  again calibrated with the last juts in the ground (the hook is now
-  cleared before calibrating). `TerrainFit.jut_at(x, course, z)` says
+  and is not) -- found 2026-12-03: the library was made for another world
+  (14.7); a first cause fixed before: turning the fit on again calibrated
+  with the last juts in the ground. `TerrainFit.jut_at(x, course, z)` says
   whether a cell is a jut, for probes. Juts stay at 0 until both are
   understood.
 
@@ -1584,7 +1598,7 @@ can place pieces.
   pieces.json`, kind `piece`, `detail` = the DETAIL_KINDS node name):
   slope, gentle, curved, tall, steep tall, inside and outside corner,
   smooth tile (a shore's wet tile breaks as a tile), spike, side stud; and
-  (14.7) shore plate, round plate, bracket, inverted inside and outside
+  (14.8) shore plate, round plate, bracket, inverted inside and outside
   corner.
   `TerrainTile.DETAIL_ITEMS` maps a kind to its item.
 - **Breaking by hand or tool** (MineBuilder LMB): a piece in front of the
@@ -1630,7 +1644,50 @@ can place pieces.
   (0.235 m, as the generated one); the hand takes it (its item into a
   survival inventory, 0 -> 1); the save writes both lists.
 
-### 14.7 Shores, brackets, inverted corners (2026-12-03)
+### 14.7 The library knows its world: run order (2026-12-03)
+
+Why jut cells depended on what ran before (14.3): the pattern library and its
+calibration are made from the ground (12.5, 13.2), but nothing tied them to
+the world they were made for. Every probe's `--fitted`
+(`apply_fitted_flag`) turns the fit on BEFORE the probe sets its world
+(`BrickTerrain.configure`, `set_generator(1)`, `reset_gen_params`): the
+library was made on the classic field, where the calibration finds no sample
+and gives none, and it stayed. So under `--fitted` the probes ran on
+UNCALIBRATED pattern bricks -- not the game's (mine_world.gd sets the world
+first) -- and juts, being chosen per pattern brick, came out elsewhere: 63
+cells where a fresh set-up has 71, two of them in terrain_collapse_probe's
+failing ceiling.
+
+- **The fix** (terrain_fit.cpp): the fit keeps a key of the world -- seed,
+  generator, the generator's settings (`world_key`, refreshed by
+  `brick::fit_world_changed` from `BrickTerrain.configure`, `set_generator`,
+  `set_gen_params`, `reset_gen_params`) -- and the key its library was made
+  for. A library of another world is made again on first use
+  (`world_library`, under a mutex; the thread making it reads the ground
+  with no juts and no library). A calibration kept with another world is
+  dropped first. A world change and back (reset, then the same settings)
+  costs nothing. In the game the world is set before the fit, so nothing is
+  remade during play.
+- **Checks**: `jut_probe` "run order": the fit on first under another world
+  (classic field, seed 7), then this one: the same cells as the fit set up
+  after it, and the library calibrated. Before the fix: 63 against 71.
+- **Probes that changed with it** (they now run on the game's bricks):
+  `mine_world_probe` makes the library after its world set-up
+  (`TerrainFit.get_calibration()`), not in its first timed bake (518 ms);
+  its fitted bond check reads a third pair of courses (the calibrated bricks
+  left 53 joints whole in the patch, the check wants over 60; 0 of 77 over
+  each other). `terrain_collapse_probe`'s tall-brick check tries the shelf in
+  the flat spot's four corners until one has a whole tall brick (the first
+  corner has none with the calibrated library).
+- **The ceiling check** (14.3's failing site, (-376, 219, -700)), now on the
+  calibrated library: 79 cells fall without juts (8 on the uncalibrated
+  one), 79 with juts at 0.3 too (154 before) -- under the limit of 100 both
+  ways. The 79: 8 joined to nothing, the rest the stress solve on studs.
+  Probes PASS with `--fitted`: jut, terrain_collapse, mine_world,
+  terrain_bricks, terrain_audit, edge_slopes, fluid (79), terrain_nav,
+  region_fit `--lookup`.
+
+### 14.8 Shores, brackets, inverted corners (2026-12-03)
 
 The handoff's follow-up 3: more kinds, each placed by the ground's shape
 (never scattered), on its own layer, as generated only.

@@ -57,6 +57,10 @@ func _initialize() -> void:
 	BrickTerrain.set_plate_steps(false)
 	# The mine world's top course: on the ground's bond (Docs/TerrainBond.md).
 	BrickTerrain.set_bond_top(true)
+	# --fitted turned the fit on before this world was set: its library is
+	# made again for this world on first use (Docs/TerrainRegions.md 14.7) --
+	# here, not in the first timed bake.
+	TerrainFit.get_calibration()
 
 	_check_params_roundtrip()
 	_check_determinism()
@@ -1081,7 +1085,7 @@ func _check_bond() -> void:
 			break
 	var tc := int((top + 1) / 3.0) - 1
 	# Brick rectangles a course, by cell.
-	var courses := [tc, tc - 1, tc - 6, tc - 7]
+	var courses := [tc, tc - 1, tc - 6, tc - 7, tc - 12, tc - 13]
 	var rects := {}
 	var mismatched := 0
 	for c in courses:
@@ -1100,7 +1104,7 @@ func _check_bond() -> void:
 	# No seam over a seam, course over course.
 	var pairs := 0
 	var over := 0
-	for pair in [[tc, tc - 1], [tc - 6, tc - 7]]:
+	for pair in [[tc, tc - 1], [tc - 6, tc - 7], [tc - 12, tc - 13]]:
 		for dz in 9:
 			for dx in 9:
 				for step in [Vector2i(1, 0), Vector2i(0, 1)]:

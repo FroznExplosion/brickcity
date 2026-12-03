@@ -1802,8 +1802,28 @@ struct World {
     /// The game's bricks (brick::PatternView), made with the calibrated
     /// shares when the fit is on; swapped whole like `params`.
     std::shared_ptr<const brick::PatternLib> lib;
+    /// RUN ORDER (Docs/TerrainRegions.md 14.7): the world as it is now (its
+    /// seed, generator and the generator's settings: world_key), the one the
+    /// library was made for, and the one `settings` (their kept calibration)
+    /// came with. A library of another world is made again on first use.
+    std::atomic<uint32_t> now_key{ 0 }, lib_key{ 0 };
+    uint32_t settings_key = 0;
 };
 std::unique_ptr<World> g_world;
+/// Held while the library is made.
+std::mutex g_remake;
+/// Set on the thread making the library: its own reads of the ground get no
+/// juts (the calibration samples the ground without them, 14.3) and no
+/// library (so nothing waits on itself).
+thread_local bool t_making = false;
+
+/// The world the ground is generated from now (main thread: it builds the
+/// generator's settings as a Dictionary).
+uint32_t world_key() {
+    uint32_t h = (uint32_t)BrickTerrain::get_seed() * 2654435761u;
+    h ^= (uint32_t)(BrickTerrain::get_generator() + 1) * 40503u;
+    return h * 31u + (uint32_t)Variant(BrickTerrain::get_gen_params()).hash();
+}
 
 std::shared_ptr<const FitParams> world_params() {
     return g_world ? std::atomic_load(&g_world->params) : nullptr;
@@ -1811,6 +1831,8 @@ std::shared_ptr<const FitParams> world_params() {
 
 /// The settings calibrated (when asked) and the library made from them.
 void make_world_library(FitParams &p) {
+    const bool was = t_making;
+    t_making = true;
     Dictionary rep;
     if (apply_calibration(p, g_world->settings)) {
         rep = Dictionary(g_world->settings["calibrated"]).duplicate(true);
@@ -1825,25 +1847,60 @@ void make_world_library(FitParams &p) {
     g_world->calibration = rep;
     g_world->calibrated = true;
     std::atomic_store(&g_world->lib, lib);
+    t_making = was;
+}
+
+/// The settings as configured (not calibrated yet) and their library, for
+/// the world as it is now (g_remake held).
+void remake_world_library() {
+    const uint32_t key = g_world->now_key.load();
+    // A calibration kept with another world is not this one's.
+    if (g_world->settings_key != key) g_world->settings.erase("calibrated");
+    g_world->settings_key = key;
+    auto p = std::make_shared<FitParams>(parse(g_world->settings));
+    p->patterns = true;   // the game picks from the library
+    make_world_library(*p);
+    std::atomic_store(&g_world->params, std::shared_ptr<const FitParams>(p));
+    g_world->lib_key.store(key);
 }
 
 std::shared_ptr<const brick::PatternLib> world_library() {
-    return g_world ? std::atomic_load(&g_world->lib) : nullptr;
+    if (!g_world) return nullptr;
+    // RUN ORDER (14.7): a library made before the world was set (every
+    // probe's --fitted turns the fit on first) was calibrated on that other
+    // world's ground -- other bricks, other juts. Made again here, once, at
+    // set-up: the world does not change during play.
+    if (!t_making && g_world->enabled.load() && g_world->lib_key.load() != g_world->now_key.load()
+            && world_params()) {
+        std::lock_guard<std::mutex> lk(g_remake);
+        if (g_world->lib_key.load() != g_world->now_key.load()) remake_world_library();
+    }
+    return std::atomic_load(&g_world->lib);
 }
 } // namespace
 
 void TerrainFit::configure(const Dictionary &settings) {
     if (!g_world) g_world = std::make_unique<World>();
+    std::lock_guard<std::mutex> lk(g_remake);
+    g_world->now_key.store(world_key());
     g_world->settings = settings.duplicate(true);
-    auto p = std::make_shared<FitParams>(parse(settings));
-    p->patterns = true;   // the game picks from the library
+    g_world->settings_key = g_world->now_key.load();   // a kept calibration is this world's
     // The calibration and the library only when the game's bricks come from
     // the fit: off, nobody reads them (set_enabled makes them later).
     g_world->calibrated = false;
     g_world->calibration = Dictionary();
     std::atomic_store(&g_world->lib, std::shared_ptr<const brick::PatternLib>());
-    if (g_world->enabled) make_world_library(*p);
-    std::atomic_store(&g_world->params, std::shared_ptr<const FitParams>(p));
+    if (g_world->enabled) {
+        remake_world_library();
+    } else {
+        auto p = std::make_shared<FitParams>(parse(settings));
+        p->patterns = true;
+        std::atomic_store(&g_world->params, std::shared_ptr<const FitParams>(p));
+    }
+}
+
+void brick::fit_world_changed() {
+    if (g_world) g_world->now_key.store(world_key());
 }
 
 namespace {
@@ -1851,7 +1908,7 @@ namespace {
 /// brick over (x, yb, z) -- a pure function of the world, no cells read --
 /// when it is one of the share (`juts`) chosen to jut and is 2 cells or more.
 bool jut_brick(int x, int yb, int z, int &bx, int &bz, int &sx, int &sz) {
-    if (!brick::fit_enabled()) return false;
+    if (t_making || !brick::fit_enabled()) return false;
     const std::shared_ptr<const FitParams> P = world_params();
     if (!P || P->juts <= 0.0f) return false;
     const std::shared_ptr<const brick::PatternLib> lib = world_library();
@@ -1877,13 +1934,12 @@ bool jut_brick(int x, int yb, int z, int &bx, int &bz, int &sx, int &sz) {
 void TerrainFit::set_enabled(bool on) {
     if (!g_world) g_world = std::make_unique<World>();
     // The calibration samples the ground WITHOUT juts (they come with the
-    // library it makes): a hook left from before would change its bricks.
-    brick::set_jut_hook(nullptr);
-    if (on && !g_world->calibrated && world_params()) {
-        auto p = std::make_shared<FitParams>(*world_params());
-        make_world_library(*p);
-        std::atomic_store(&g_world->params, std::shared_ptr<const FitParams>(p));
-        }
+    // library it makes): the hook answers no on the thread making it.
+    if (on && world_params()
+            && (!g_world->calibrated || g_world->lib_key.load() != g_world->now_key.load())) {
+        std::lock_guard<std::mutex> lk(g_remake);
+        remake_world_library();
+    }
     // The juts come with the library (the generator's cells change with it).
     brick::set_jut_hook(on ? &jut_brick : nullptr);
     if (g_world->enabled.exchange(on) != on) {
@@ -1894,6 +1950,7 @@ void TerrainFit::set_enabled(bool on) {
 bool TerrainFit::get_enabled() { return brick::fit_enabled(); }
 
 Dictionary TerrainFit::get_calibration() {
+    if (brick::fit_enabled()) world_library();   // one of another world made again first (14.7)
     return g_world ? g_world->calibration.duplicate(true) : Dictionary();
 }
 
