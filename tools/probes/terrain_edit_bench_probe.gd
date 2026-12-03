@@ -178,6 +178,11 @@ func _run() -> void:
 	BrickTerrain.clear_terrain_edits()
 	_clear_bodies()
 	_behind_at(centre + Vector2i(0, 3))
+	# The mine world warms the light round the eye (WARM_RING 3), so a blast
+	# near the player lands on warmed light: warm round each load's own area
+	# (before 2026-12-03 only the single load's was, and the blast's and the
+	# sustained load's first bakes made their light chunks, ~3 ms each).
+	_warm(centre + Vector2i(0, 3))
 	BrickTerrain.get_tile_pack_stats(true)
 	_blast(centre + Vector2i(0, 3), cells_a_brick)
 	_why("blast")
@@ -186,6 +191,7 @@ func _run() -> void:
 	BrickTerrain.clear_terrain_edits()
 	_clear_bodies()
 	_behind_at(centre + Vector2i(0, -4))
+	_warm(centre + Vector2i(0, -4))
 	BrickTerrain.get_tile_pack_stats(true)
 	_sustained(centre + Vector2i(0, -4))
 	_why("sustained")
@@ -633,9 +639,12 @@ func _shoot(x: int, z: int) -> Dictionary:
 
 ## Why kept regions were baked again during a load (step 5a), and reset.
 func _why(label: String) -> void:
+	var st: Dictionary = BrickTerrain.get_tile_pack_stats(true)
+	# Light chunks made in the load (each ~3.5 ms, inside a bake's light stage).
+	print("[bench] %s: light chunks made %d, read %d, refused %d" % [label, int(st.get("light_made", 0)),
+			int(st.get("light_hits", 0)), int(st.get("light_refused", 0))])
 	if mesh_region <= 0 and sec_region <= 0:
 		return
-	var st: Dictionary = BrickTerrain.get_tile_pack_stats(true)
 	if sec_region > 0:
 		print("[bench] %s: section regions baked %d, kept %d, relit %d; baked again because of: global %d, cells %d, behind cells %d, edge serials %d; lit again: not kept %d, log %d, walks %d"
 				% [label, int(st.get("sec_region_baked", 0)), int(st.get("sec_region_reused", 0)), int(st.get("sec_region_relit", 0)),
