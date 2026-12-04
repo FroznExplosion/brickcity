@@ -89,6 +89,7 @@ func _initialize() -> void:
 		_with(chosen, {"name": "mixed, aim 0"}).merged({"aim": 0.0}, true),
 		_with(chosen, {"name": "CHOSEN: mixed, aim +30%"}),
 		_with(chosen, {"name": "PATTERNS: library (the game's)", "mode": "patterns"}),
+		_with(chosen, {"name": "RUNNING BOND (TerrainRegions 15)", "mode": "patterns", "bond": "running"}),
 		_with(chosen, {"name": "patterns, not calibrated", "mode": "patterns", "calibrate": false}),
 		_with(chosen, {"name": "patterns, library tries 1", "mode": "patterns", "library_tries": 1}),
 		_with(chosen, {"name": "patterns + deep band from 3 m", "mode": "patterns",
@@ -195,7 +196,9 @@ func _pick_areas() -> Array:
 ## mesher and the collapse) would disagree on it. Asked over a box at the
 ## surface and deep down, both depth bands.
 func _check_lookup(areas: Array) -> void:
-	TerrainFit.configure(Presets.complete_bricks({}))
+	# `-- --running` / `--jagged-surface`: the library and ground those give.
+	var fill: Dictionary = Presets.complete_bricks(Presets.fit_top_flag())
+	TerrainFit.configure(fill)
 	TerrainFit.set_enabled(true)
 	for a: Vector2i in areas:
 		for depth in [0, 200]:
@@ -229,6 +232,9 @@ func _check_lookup(areas: Array) -> void:
 			if wrong > 0 or checked == 0:
 				failures += 1
 	print("[fit] library: %s" % TerrainFit.get_calibration())
+	if str(fill.bond) == "running":
+		TerrainFit.set_enabled(false)
+		return   # the running bond: nothing calibrated, nothing kept
 	# A calibration kept with the world (mine_world.gd saves it beside the
 	# edits) gives the same bricks with no calibration time.
 	var fresh: Dictionary = TerrainFit.get_calibration()

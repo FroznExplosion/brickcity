@@ -2227,10 +2227,11 @@ int brick::fit_square_offset() {
     return L ? L->offset : -1;
 }
 
-Vector2i TerrainFit::surface_at(int x, int z) {
-    if (!brick::biomes_on()) return Vector2i(INT_MIN, INT_MIN);
+Vector3i TerrainFit::surface_at(int x, int z) {
+    if (!brick::biomes_on()) return Vector3i(INT_MIN, INT_MIN, 0);
     const uint32_t seed = (uint32_t)BrickTerrain::get_seed();
-    return Vector2i(brick::smooth_top(seed, x, z), brick::biome_column(seed, x, z).sb);
+    const brick::BColumn c = brick::biome_column(seed, x, z);
+    return Vector3i(brick::smooth_top(seed, x, z), c.sb, c.amp);
 }
 
 int TerrainFit::jag_at(int x, int course, int z) {

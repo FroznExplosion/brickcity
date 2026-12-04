@@ -51,7 +51,7 @@ func _initialize() -> void:
 		var c_hi := floori(float(top - 1) / 3.0) - 1
 		boxes.append([t, c_hi - 24, c_hi])
 
-	TerrainFit.configure(Presets.complete_bricks({"jagged_caves": false}))
+	TerrainFit.configure(Presets.complete_bricks(Presets.fit_top_flag().merged({"jagged_caves": false}, true)))
 	TerrainFit.set_enabled(true)
 	var off := _cells(boxes)
 	var off_changed := 0
@@ -60,7 +60,7 @@ func _initialize() -> void:
 			off_changed += 1
 	_expect(off_changed == 0, "off is off: no cell differs from the noise (%d)" % off_changed)
 	var t0 := Time.get_ticks_usec()
-	TerrainFit.configure(Presets.complete_bricks({"jagged_caves": true}))
+	TerrainFit.configure(Presets.complete_bricks(Presets.fit_top_flag().merged({"jagged_caves": true}, true)))
 	TerrainFit.set_enabled(true)
 	var on := _cells(boxes)
 	print("    read %d cells twice (%.0f ms the second, jagged on)" % [off.size(), (Time.get_ticks_usec() - t0) / 1000.0])
@@ -130,7 +130,7 @@ func _initialize() -> void:
 			wrong += 1
 	_expect(half == 0, "every changed brick ends whole: all solid or all air (%d half; %s)" % [half, first_bad])
 	_expect(wrong == 0, "a brick that stands was at most half air, one cut out at least half (%d not, of %d)" % [wrong, judged])
-	_expect(tall > 0, "tall bricks stick up or down too (%d of %d bricks)" % [tall, judged])
+	_expect(tall > 0 or str(TerrainFit.get_configured().get("bond", "quota")) == "running", "tall bricks stick up or down too (%d of %d bricks)" % [tall, judged])
 
 	var agree := 0
 	var disagree := 0
@@ -154,7 +154,7 @@ func _initialize() -> void:
 	TerrainFit.set_enabled(false)
 	BrickTerrain.set_generator(0)
 	BrickTerrain.configure(7)
-	TerrainFit.configure(Presets.complete_bricks({"jagged_caves": true}))
+	TerrainFit.configure(Presets.complete_bricks(Presets.fit_top_flag().merged({"jagged_caves": true}, true)))
 	TerrainFit.set_enabled(true)
 	BrickTerrain.configure(424242)
 	BrickTerrain.set_generator(1)
@@ -166,13 +166,140 @@ func _initialize() -> void:
 			differ += 1
 	_expect(differ == 0, "the fit turned on before the world gives the same cells (%d differ)" % differ)
 	var cal: Dictionary = TerrainFit.get_calibration()
-	_expect(cal.has("scales"), "and its library is calibrated on this world's ground")
+	if str(TerrainFit.get_configured().get("bond", "quota")) != "running":
+		_expect(cal.has("scales"), "and its library is calibrated on this world's ground")
+
+	_surface()
 
 	TerrainFit.set_enabled(false)
 	BrickTerrain.set_deep_tier(false)
 	BrickTerrain.set_generator(0)
 	print("[jagged] %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
 	quit(1 if failures > 0 else 0)
+
+
+## THE BRICK-JAGGED SURFACE (Docs/TerrainRegions.md 15): the jagged caves'
+## rule on the column's top. What each check is for:
+##   * off is off: the setting off, every column's top is the noise's.
+##   * some: on, tops move both ways (bricks standing whole over the noise's
+##     line, bricks left out under it).
+##   * whole bricks: every pattern brick the top line crosses (some of its
+##     columns' tops at or over its course, some under) in the top courses of
+##     columns outside the overhang band ends all ground or all air; a few
+##     may keep a piece where a brick said air is under one said ground (the
+##     column stays a column: 15). At most 3 %.
+##   * the readers agree: surface_plate (the tiles' and the water's top) is
+##     the rule's top, column by column.
+##   * edits win: a cell of a brick standing over the noise's line dug away
+##     stays dug.
+func _surface() -> void:
+	BrickTerrain.set_generator(1)
+	BrickTerrain.configure(424242)
+	BrickTerrain.reset_gen_params()
+	BrickTerrain.clear_terrain_edits()
+	# 48 tiles on a coarse grid: hills (no overhang band) are what the
+	# column rule acts on.
+	var areas: Array[Vector2i] = []
+	for i in 48:
+		areas.append(Vector2i((i % 8) * 7 - 28, (i / 8) * 9 - 27))
+	TerrainFit.configure(Presets.complete_bricks(Presets.fit_top_flag().merged({"jagged_surface": false}, true)))
+	TerrainFit.set_enabled(true)
+	var moved_off := 0
+	for t in areas:
+		for z in TILE:
+			for x in TILE:
+				var sa: Vector3i = TerrainFit.surface_at(t.x * TILE + x, t.y * TILE + z)
+				if sa.x != sa.y:
+					moved_off += 1
+	_expect(moved_off == 0, "surface off is off: every top the noise's (%d moved)" % moved_off)
+	TerrainFit.configure(Presets.complete_bricks(Presets.fit_top_flag().merged({"jagged_surface": true}, true)))
+	TerrainFit.set_enabled(true)
+	var up := 0
+	var down := 0
+	var cols := 0
+	var disagree := 0
+	var tops := {}
+	for t in areas:
+		for z in TILE:
+			for x in TILE:
+				var gx := t.x * TILE + x
+				var gz := t.y * TILE + z
+				var sa: Vector3i = TerrainFit.surface_at(gx, gz)
+				tops[Vector2i(gx, gz)] = sa
+				cols += 1
+				up += 1 if sa.y > sa.x else 0
+				down += 1 if sa.y < sa.x else 0
+				# Overhang columns' tops are the band's (cell by cell); the
+				# column's own top is the rule's elsewhere.
+				var sp := floori(BrickTerrain.surface_plate(gx, gz) / 3.0)
+				if sa.z == 0 and sp != sa.y and BrickTerrain.solid_at(gx, sa.y * 3 + 1, gz) != 0 						and BrickTerrain.solid_at(gx, sa.y * 3 + 4, gz) == 0:
+					disagree += 1
+	print("    surface: %d columns, %d raised, %d lowered" % [cols, up, down])
+	_expect(up > 0 and down > 0, "surface on: tops move both ways")
+	_expect(disagree == 0, "surface_plate is the rule's top (%d columns differ)" % disagree)
+	# Every brick the top line crosses, in the top two courses of each column.
+	var seen := {}
+	var whole := 0
+	var pieces := 0
+	var crossed := 0
+	for k: Vector2i in tops:
+		var sa: Vector3i = tops[k]
+		for c in [sa.y, sa.y + 1]:
+			var b: Dictionary = TerrainFit.brick_at(k.x, c, k.y)
+			if b.is_empty():
+				continue
+			var key := Vector3i(b.x, b.c, b.z)
+			if seen.has(key):
+				continue
+			seen[key] = true
+			var lo := 1 << 30
+			var hi := -(1 << 30)
+			var ground := 0
+			var n := 0
+			var all_known := true
+			for zz in range(int(b.z), int(b.z) + int(b.sz)):
+				for xx in range(int(b.x), int(b.x) + int(b.sx)):
+					var q: Vector3i = tops.get(Vector2i(xx, zz), Vector3i(1 << 30, 1 << 30, 0))
+					if q.x == 1 << 30:
+						all_known = false
+						continue
+					lo = mini(lo, q.x)
+					hi = maxi(hi, q.x)
+					for cc in range(int(b.c), int(b.c) + int(b.h)):
+						n += 1
+						ground += 1 if BrickTerrain.solid_at(xx, cc * 3 + 1, zz) != 0 else 0
+			# Crossed by the noise's line, every column known, none in the
+			# overhang band (its tops are not a column's: surface_plate over
+			# the band's top course).
+			if not all_known or lo >= int(b.c) + int(b.h) - 1 or hi < int(b.c):
+				continue
+			var band := false
+			for zz in range(int(b.z), int(b.z) + int(b.sz)):
+				for xx in range(int(b.x), int(b.x) + int(b.sx)):
+					var q: Vector3i = tops[Vector2i(xx, zz)]
+					if q.z > 0:
+						band = true
+			if band:
+				continue
+			crossed += 1
+			if ground == 0 or ground == n:
+				whole += 1
+			else:
+				pieces += 1
+	print("    surface: %d bricks the line crosses, %d whole, %d keep a piece" % [crossed, whole, pieces])
+	_expect(crossed > 100 and pieces * 100 <= crossed * 3, "surface bricks end whole (%d of %d pieces)" % [pieces, crossed])
+	# Edits win: a raised cell dug stays dug.
+	var dug := false
+	for k: Vector2i in tops:
+		var sa: Vector3i = tops[k]
+		if sa.y > sa.x and floori(BrickTerrain.surface_plate(k.x, k.y) / 3.0) == sa.y:
+			BrickTerrain.fill_box(Vector3i(k.x, sa.y * 3, k.y), Vector3i(k.x, sa.y * 3 + 2, k.y), 0, false)
+			_expect(BrickTerrain.solid_at(k.x, sa.y * 3 + 1, k.y) == 0, "a raised cell dug away stays dug")
+			dug = true
+			break
+	_expect(dug, "found a raised cell to dig")
+	BrickTerrain.clear_terrain_edits()
+	TerrainFit.configure(Presets.complete_bricks(Presets.fit_top_flag().merged({"jagged_surface": false}, true)))
 
 
 ## Each cell of the boxes (course granularity), its material at the course's
