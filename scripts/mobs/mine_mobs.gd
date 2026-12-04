@@ -120,7 +120,6 @@ var _key_kind := 0
 ## save at the world's close runs with the bodies already out of the tree.
 var _last_player := Vector3.INF
 var _host_seen := true
-var _light := 0.0
 var _light_at := Vector3.INF
 var _light_t := -INF
 var _sky_lamp := Vector2.ZERO

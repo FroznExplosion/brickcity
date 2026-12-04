@@ -55,8 +55,10 @@ static func load_for(scripted: bool, legacy: Dictionary = {}) -> void:
 					var v := arg.substr(arg.find("=") + 1)
 					if DEFAULTS[k] is bool:
 						values[k] = v == "true"
+					elif DEFAULTS[k] is int:
+						values[k] = int(v)
 					else:
-						values[k] = int(v) if DEFAULTS[k] is int else float(v)
+						values[k] = float(v)
 		_clamp()
 		_loaded = true
 		return
