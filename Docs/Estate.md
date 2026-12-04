@@ -206,7 +206,7 @@ and HauntRun.md (the mission chat's).
 | **Net** | 1, 2 | `scripts/estate/net/`, `tools/probes/estate_net_*`; during stage 2 also `haunt_room.gd` and `haunt_room_scene.gd` (the conversion to commands) | Docs/EstateNet.md |
 | **House** | 3 (and the building of the house) | `scripts/estate/house/`, `scenes/estate/estate_builder.tscn` (if made), `content/estate/rooms/` and `builds/house/`, `tools/probes/estate_house_*`; small hooks in `BrickBench` (Build mode's area: keep them small) | Docs/EstateHouse.md |
 | **Mission** | 6, 7 | new files in `scripts/estate/mission/` (director, Seal, checkpoints, lives, stand), `content/estate/builds/furniture/` and `builds/defense/`, `tools/probes/estate_mission_*` | Docs/HauntRun.md |
-| **Capture** | 8 (tug-of-war, tools) | `scripts/estate/capture/`, `tools/probes/estate_capture_*`; may extend `VacuumBeam` (scripts/ghosts/) by hooks, not edits of its behaviour | Docs/EstateCapture.md |
+| **Capture** | 8 (tug-of-war, tools) | `scripts/estate/capture/`, `tools/probes/estate_capture_*`; may extend `VacuumBeam` (scripts/ghosts/) by hooks, not edits of its behaviour. Built 2026-12-04: the tug-of-war, the four beam modes, tool locks (placeholder), `estate_capture_probe` 32/0 | Docs/EstateCapture.md |
 | **Hub** (start after Net stage 1 and House's panels) | 4, 5 | `scripts/estate/hub/`, `scenes/estate/estate_hub.tscn`, `tools/probes/estate_hub_*` | Docs/EstateHub.md |
 
 Rules between them:
