@@ -76,7 +76,7 @@ static func prop_for(p_bricks: DefenseBricks, furniture_id: StringName,
 	var p := PossessablePropData.new()
 	p.prop_id = furniture_id
 	p.display_name = String(furniture_id).capitalize()
-	p.weight = HauntFurniture.WEIGHT.get(furniture_id, PossessablePropData.Weight.MEDIUM)
+	p.weight = HauntFurniture.weight_of(furniture_id)
 	p.object_hp = maxf(w.count * HauntFurniture.HP_PER_BRICK, HauntFurniture.MIN_HP)
 	p.mesh = w.build_mesh()
 	return {"prop": p, "worn": w}

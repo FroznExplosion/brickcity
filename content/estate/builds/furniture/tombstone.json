@@ -1,0 +1,100 @@
+{
+	"block_frames": [
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0
+	],
+	"cells": [
+		0,
+		0,
+		0,
+		0,
+		1,
+		1,
+		0,
+		4,
+		1,
+		0,
+		7,
+		1,
+		0,
+		10,
+		1,
+		1,
+		13,
+		1,
+		0,
+		13,
+		1,
+		3,
+		13,
+		1
+	],
+	"colours": [
+		1,
+		7,
+		7,
+		7,
+		7,
+		7,
+		7,
+		7
+	],
+	"fixtures": [],
+	"frame_rot": [],
+	"frame_ticks": [],
+	"groups": [],
+	"interior": [
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0
+	],
+	"kind": "furniture",
+	"materials": [
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0
+	],
+	"meta": {
+		"haunt": "tombstone",
+		"pack": "estate",
+		"role": "melee",
+		"where": "garden"
+	},
+	"name": "Estate Tombstone",
+	"part_index": [
+		0,
+		1,
+		1,
+		1,
+		1,
+		2,
+		3,
+		3
+	],
+	"parts": [
+		"plate_2x4_x",
+		"brick_1x4_x",
+		"brick_1x2_x",
+		"round_1x1"
+	],
+	"placements": [],
+	"towers": [],
+	"version": 6,
+	"welds": []
+}
