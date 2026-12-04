@@ -9464,12 +9464,52 @@ static void exposed_brick_cells_crew(const TileSample &s, bool tops, CrewViews &
 /// `seg_dark` whether one read an open cell under the sky floor. `y_lo` /
 /// `y_hi`: the heights of every region of the tile (kept ones too), so the
 /// grid and light_lo / light_hi are the whole tile's.
+/// THE CELLS A BEHIND WALK READ (after Docs/HandoffEditCells.md step 8). A
+/// behind vertex's walk steps along its normal while the cell is a behind
+/// cell inside the sample; what it decides depends on nothing else. So a
+/// kept region whose geometry is the same, and whose walked cells each give
+/// the same answer, has walks that end where they did -- and the light read
+/// there is the light log's to check. Each cell packed: x and z (+64, 8 bits
+/// each, bits 40 and 32), the plate (32 bits), the answer (bit 48).
+/// set_walk_cells(false): the old check, every behind cell in the walks' box
+/// hashed (a change anywhere in the box relit the region).
+static std::atomic<bool> g_walk_cells{ true };
+static inline bool walk_in(const TileSample &s, const std::vector<uint8_t> &cells, int lx, int yp, int lz) {
+    return !(lx < -MARGIN || lz < -MARGIN || lx >= TILE + MARGIN || lz >= TILE + MARGIN)
+            && s.in_y(yp) && !cells.empty() && cells[(size_t)s.vidx(lx, yp, lz)] != 0;
+}
+static inline uint64_t walk_pack(int lx, int yp, int lz, bool in) {
+    return ((uint64_t)(uint8_t)(lx + 64) << 40) | ((uint64_t)(uint8_t)(lz + 64) << 32) | (uint64_t)(uint32_t)yp
+            | (in ? (1ULL << 48) : 0ULL);
+}
+/// Sorted, each cell once (four corners of a quad walk the same cells).
+static std::vector<uint64_t> walk_cells_done(std::vector<uint64_t> &v) {
+    std::sort(v.begin(), v.end());
+    v.erase(std::unique(v.begin(), v.end()), v.end());
+    std::vector<uint64_t> out;
+    out.swap(v);
+    return out;
+}
+static bool walk_cells_same(const TileSample &s, const std::vector<uint8_t> &cells, const std::vector<uint64_t> &w) {
+    for (const uint64_t e : w) {
+        const int lx = (int)((e >> 40) & 0xFF) - 64;
+        const int lz = (int)((e >> 32) & 0xFF) - 64;
+        const int yp = (int)(int32_t)(uint32_t)(e & 0xFFFFFFFFULL);
+        if (walk_in(s, cells, lx, yp, lz) != ((e >> 48) & 1ULL)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 struct LightSegs {
     std::vector<int> vseg, sseg;
     std::vector<std::array<int, 6>> box;
     /// The behind cells (sample plates, lx yp lz lo then hi) a region's
     /// behind vertices walked through to their light (t_behind).
     std::vector<std::array<int, 6>> wbox;
+    /// ...and each cell it stepped through, with its answer (walk_pack).
+    std::vector<std::vector<uint64_t>> wcells;
     std::vector<uint8_t> dark;
     std::vector<LightReads> reads;
     float y_lo = 1e30f, y_hi = -1e30f;
@@ -9655,6 +9695,7 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
     // that brick (stepping along the normal while the cell is that brick's).
     const uint8_t *c0 = m.custom0.ptr();
     std::array<int, 6> *walk = nullptr;   // the vertex's region's walk box (segs)
+    std::vector<uint64_t> *wcell = nullptr;   // ...and its walked cells
     auto behind_at = [&](int i) -> Vector3 {
         const Vector3 nrm = nr[i];
         const Vector3 step(nrm.x * STUD_M, nrm.y * PLATE_M, nrm.z * STUD_M);
@@ -9668,8 +9709,11 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
                 b[0] = std::min(b[0], lx); b[1] = std::min(b[1], yp); b[2] = std::min(b[2], lz);
                 b[3] = std::max(b[3], lx); b[4] = std::max(b[4], yp); b[5] = std::max(b[5], lz);
             }
-            if (lx < -MARGIN || lz < -MARGIN || lx >= TILE + MARGIN || lz >= TILE + MARGIN
-                    || !s.in_y(yp) || (*t_behind)[(size_t)s.vidx(lx, yp, lz)] == 0) {
+            const bool in = walk_in(s, *t_behind, lx, yp, lz);
+            if (wcell != nullptr) {
+                wcell->push_back(walk_pack(lx, yp, lz, in));
+            }
+            if (!in) {
                 break;
             }
             q += step;
@@ -9707,6 +9751,7 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
         segs->dark.assign((size_t)std::max(nseg, 0), 0);
         segs->reads.assign((size_t)std::max(nseg, 0), LightReads());
         segs->wbox.assign((size_t)std::max(nseg, 0), std::array<int, 6>{ INT_MAX, INT_MAX, INT_MAX, INT_MIN, INT_MIN, INT_MIN });
+        segs->wcells.assign((size_t)std::max(nseg, 0), std::vector<uint64_t>());
         segs->overlay_dark = false;
     }
     int seg_v = 0, seg_s = 0;
@@ -9829,6 +9874,7 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
                 }
             };
             std::array<int, 6> &wb = segs->wbox[(size_t)sg];
+            std::vector<uint64_t> &wc = segs->wcells[(size_t)sg];
             for (int i = segs->vseg[(size_t)sg]; i < segs->vseg[(size_t)sg + 1]; ++i) {
                 int ix, iy, iz;
                 float fx, fy, fz;
@@ -9843,8 +9889,9 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
                             const int lz = (int)std::floor(mid.z / STUD_M);
                             wb[0] = std::min(wb[0], lx); wb[1] = std::min(wb[1], yp); wb[2] = std::min(wb[2], lz);
                             wb[3] = std::max(wb[3], lx); wb[4] = std::max(wb[4], yp); wb[5] = std::max(wb[5], lz);
-                            if (lx < -MARGIN || lz < -MARGIN || lx >= TILE + MARGIN || lz >= TILE + MARGIN
-                                    || !s.in_y(yp) || (*tbh)[(size_t)s.vidx(lx, yp, lz)] == 0) {
+                            const bool in = walk_in(s, *tbh, lx, yp, lz);
+                            wc.push_back(walk_pack(lx, yp, lz, in));
+                            if (!in) {
                                 break;
                             }
                             q += step;
@@ -9893,8 +9940,10 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
         float fx, fy, fz;
         const int sg = seg_of(i);
         walk = sg >= 0 ? &segs->wbox[(size_t)sg] : nullptr;
+        wcell = sg >= 0 ? &segs->wcells[(size_t)sg] : nullptr;
         corners(i, ix, iy, iz, fx, fy, fz);
         walk = nullptr;
+        wcell = nullptr;
         seg_note(sg, ix, iy, iz);
         float sum = 0.0f, wsum = 0.0f;
         for (int k = 0; k < 8; ++k) {
@@ -10935,6 +10984,9 @@ struct RegionOut {
     /// Its behind vertices' walks (sample plates) and the behind cells there.
     std::array<int, 6> walk_box{ 0, 0, 0, -1, -1, -1 };
     uint64_t walk_hash = 0;
+    /// ...the cells they stepped through and what each read (walk_pack;
+    /// g_walk_cells: the check, in place of walk_hash).
+    std::vector<uint64_t> walk_cells;
     /// Step 5c: where each BEHIND_FACE vertex of main, glass, behind (in
     /// vertex order) read its light (LightSegs::bq); `lpts_ok` once lit so.
     std::vector<Vector3> lpts[3];
@@ -11271,6 +11323,30 @@ static uint64_t behind_box_hash(const TileSample &s, const std::vector<uint8_t> 
     return h.h;
 }
 
+/// Did a kept region's behind walks change (they would end elsewhere)?
+static bool walk_changed(const TileSample &s, const std::vector<uint8_t> &behind, const RegionOut &r) {
+    if (r.walk_box[0] > r.walk_box[3]) {
+        return false;   // no behind vertex walked
+    }
+    if (g_walk_cells.load(std::memory_order_relaxed)) {
+        return !walk_cells_same(s, behind, r.walk_cells);
+    }
+    return behind_box_hash(s, behind, r.walk_box) != r.walk_hash;
+}
+/// What a relit region keeps of its walks: the box, and the cells or the
+/// box's hash (whichever g_walk_cells checks).
+static void walk_keep(RegionOut &o, const TileSample &s, const std::vector<uint8_t> &behind, LightSegs &segs, size_t k) {
+    o.walk_box = k < segs.wbox.size() ? segs.wbox[k] : std::array<int, 6>{ 0, 0, 0, -1, -1, -1 };
+    const bool walked = o.walk_box[0] <= o.walk_box[3];
+    if (g_walk_cells.load(std::memory_order_relaxed)) {
+        o.walk_hash = 0;
+        o.walk_cells = walked && k < segs.wcells.size() ? walk_cells_done(segs.wcells[k]) : std::vector<uint64_t>();
+    } else {
+        o.walk_hash = walked ? behind_box_hash(s, behind, o.walk_box) : 0;
+        o.walk_cells.clear();
+    }
+}
+
 /// THE KEPT REGIONS: the tiles round the eye (light_ring), least recently
 /// used out. Never destroyed at exit with the engine gone: a pointer, cleared
 /// by BrickTerrain::release_caches from the module's uninitialize.
@@ -11354,6 +11430,7 @@ static void region_cache_stats(Dictionary &d, bool reset) {
                     bytes += (int64_t)db.size() * 4;
                 }
                 bytes += (int64_t)r->notes.size() * (int64_t)sizeof(NoteRec);
+                bytes += (int64_t)r->walk_cells.size() * 8;
             }
         }
         d["region_tiles"] = (int)g_rcache->tiles.size();
@@ -13276,7 +13353,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         if (sky && !need && r.walk_box[0] <= r.walk_box[3]) {
             // A behind vertex's light is read past the brick in front, which
             // the behind cells say (they may change outside the region).
-            need = behind_box_hash(s, behind, r.walk_box) != r.walk_hash;
+            need = walk_changed(s, behind, r);
             if (need) {
                 g_rcache->why_light[2].fetch_add(1);
             }
@@ -13346,8 +13423,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
             o->lit_seq = seq0;
             o->lit_box = k < segs.box.size() ? segs.box[k] : std::array<int, 6>{ 0, 0, 0, -1, -1, -1 };
             o->dark = k < segs.dark.size() && segs.dark[k] != 0;
-            o->walk_box = k < segs.wbox.size() ? segs.wbox[k] : std::array<int, 6>{ 0, 0, 0, -1, -1, -1 };
-            o->walk_hash = o->walk_box[0] <= o->walk_box[3] ? behind_box_hash(s, behind, o->walk_box) : 0;
+            walk_keep(*o, s, behind, segs, k);
         }
     }
     t_bricks = nullptr;
@@ -13528,6 +13604,7 @@ static void sec_cache_stats(Dictionary &d, bool reset) {
                 for (const auto &lp : r->lpts) {
                     bytes += (int64_t)lp.size() * 12;
                 }
+                bytes += (int64_t)r->walk_cells.size() * 8;
             }
         }
         d["sec_region_sections"] = (int)g_scache->tiles.size();
@@ -13955,7 +14032,7 @@ static Dictionary build_section_impl(int tx, int sy, int tz, bool use_cache) {
                 }
             }
             if (sky && !need && r.walk_box[0] <= r.walk_box[3]) {
-                need = behind_box_hash(s, behind, r.walk_box) != r.walk_hash;
+                need = walk_changed(s, behind, r);
                 if (need) {
                     g_scache->why_light[2].fetch_add(1);
                 }
@@ -14024,8 +14101,7 @@ static Dictionary build_section_impl(int tx, int sy, int tz, bool use_cache) {
                 o->lit_seq = seq0;
                 o->lit_box = k < segs.box.size() ? segs.box[k] : std::array<int, 6>{ 0, 0, 0, -1, -1, -1 };
                 o->dark = k < segs.dark.size() && segs.dark[k] != 0;
-                o->walk_box = k < segs.wbox.size() ? segs.wbox[k] : std::array<int, 6>{ 0, 0, 0, -1, -1, -1 };
-                o->walk_hash = o->walk_box[0] <= o->walk_box[3] ? behind_box_hash(s, behind, o->walk_box) : 0;
+                walk_keep(*o, s, behind, segs, k);
             }
         }
         relit_n = (int)relit.size();
@@ -14551,7 +14627,7 @@ Dictionary BrickTerrain::relight_tile(int tx, int tz, const PackedInt32Array &la
                 break;
             }
             const RegionOut &r = *use[i];
-            if (r.walk_box[0] <= r.walk_box[3] && behind_box_hash(s, behind, r.walk_box) != r.walk_hash) {
+            if (walk_changed(s, behind, r)) {
                 need[i] = 1;
             }
         }
@@ -14669,8 +14745,7 @@ Dictionary BrickTerrain::relight_tile(int tx, int tz, const PackedInt32Array &la
             o->lit_box = k < segs.box.size() ? segs.box[k] : std::array<int, 6>{ 0, 0, 0, -1, -1, -1 };
             o->dark = k < segs.dark.size() && segs.dark[k] != 0;
             if (walk_mode) {
-                o->walk_box = k < segs.wbox.size() ? segs.wbox[k] : std::array<int, 6>{ 0, 0, 0, -1, -1, -1 };
-                o->walk_hash = o->walk_box[0] <= o->walk_box[3] ? behind_box_hash(s, behind, o->walk_box) : 0;
+                walk_keep(*o, s, behind, segs, k);
             }
             use[(size_t)i] = o;
         }
@@ -14739,6 +14814,12 @@ Dictionary BrickTerrain::relight_tile(int tx, int tz, const PackedInt32Array &la
 void BrickTerrain::set_edge_serials(bool on) {
     g_edge_serials.store(on, std::memory_order_relaxed);
     region_cache_clear();
+}
+
+void BrickTerrain::set_walk_cells(bool on) {
+    g_walk_cells.store(on, std::memory_order_relaxed);
+    region_cache_clear();
+    sec_cache_clear();
 }
 
 Array BrickTerrain::kept_tile_geometry(int tx, int tz) {
@@ -15459,6 +15540,7 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("relight_stats", "reset"), &BrickTerrain::relight_stats, DEFVAL(false));
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("kept_tile_geometry", "tx", "tz"), &BrickTerrain::kept_tile_geometry);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_edge_serials", "on"), &BrickTerrain::set_edge_serials);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_walk_cells", "on"), &BrickTerrain::set_walk_cells);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("attribute_stream", "arrays", "layout"), &BrickTerrain::attribute_stream);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_behind_faces"), &BrickTerrain::get_behind_faces);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_collider_region", "studs"), &BrickTerrain::set_collider_region);
