@@ -668,6 +668,26 @@ foot at 1280x720, render scale 0.75), the rows' deltas held:
   -1.8, trees -1.3 (near trees -0.85), shadow to one 45 m cascade -0.5,
   far tier -0.3, the brick overlay (real bricks within 12 m) -0.24 and 30k
   triangles, detail layer and caves ~0.
+- **Trees, quiet, same settings (2026-12-03, main 446853c3):** on foot all
+  trees -1.48 ms GPU of 9.30: the near real-brick trees -1.20 (their shadow
+  -0.59 of it, ~30k shadow triangles), the cards -0.12, the cards' box
+  shadows within noise. 25 m up: all -0.74, cards -0.41, near trees -0.23.
+  The two levers are looks, the user's call: the near trees' real shadow
+  past ~12 m swapped for the cards' box shadow (ImpostorLod.shadow_proxy;
+  up to ~0.4 ms), or a shorter real-brick range than 25 m.
+- **Streaming (--gate=stop, the test window's default settings, vsynced):**
+  walking 15 s at 6 m/s and flying 8 s at 50 m/s, 0 frames over 33 ms in
+  both; the near tier's worst step 1.2 ms walking, 2.0 flying (649 tiles
+  built); 142-146 pipelines compiled on the way, none in a slow frame (the
+  pipeline cache). Walking had ~30 frames of 26-28 ms (2 flying), each with
+  nothing built and nothing compiled -- a missed vsync while the GPU is at
+  ~11 ms clocked down at eye height, not streaming. One water shore field
+  step of 7.6 ms flying (the water's, parked).
+- **The CPU (--gate=cpu, flat out, still):** frame 6.1 ms, GPU 5.6; the main
+  thread's process 1.9-2.7 ms, no node over 0.35 (PlayerKit 0.35, Water 0.28,
+  the HUD 0.23), the mine world's own parts 0.62 together; the renderer's
+  CPU ~1 ms (the F4 panel's "render"). The gate's `draw(cpu)` column is the
+  renderer AND its wait for the GPU, not CPU work: the frame is the GPU's.
 
 ## 18. Sky light in the cells (2026-11-21)
 
