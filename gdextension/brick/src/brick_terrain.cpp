@@ -2423,6 +2423,9 @@ void pack_tile(const Field &f, const TileSample &s, std::vector<Piece> &out,
         std::vector<int32_t> &owner) {
     out.clear();
     owner.assign(TILE * TILE, -1);
+    // Pieces of a brick across a step (Docs/TerrainRegions.md 15.8): their
+    // outline runs under the course above, so no plate is laid on them.
+    std::vector<int> step_pieces;
 
     const uint32_t seed = f.seed;
     const int gx0 = s.tx * TILE;
@@ -2871,6 +2874,8 @@ void pack_tile(const Field &f, const TileSample &s, std::vector<Piece> &out,
                 }
                 if (!stepped) {
                     outline = r;
+                } else {
+                    step_pieces.push_back((int)out.size());
                 }
                 emit(cx0, cz0, cx1 - cx0, cz1 - cz0, (plate || held) ? PIECE_BRICK : PIECE_TILE, 255,
                         outline.x - gx0, outline.z - gz0, outline.sx, outline.sz, held);
@@ -2889,8 +2894,13 @@ void pack_tile(const Field &f, const TileSample &s, std::vector<Piece> &out,
     // covers its brick EXACTLY, the brick's top face is culled rather than
     // drawn and hidden. Whole-piece coverage is what buys that: a partly
     // covered piece would have to keep its top and pay for both.
-    for (Piece &pc : out) {
-        if (pc.kind != PIECE_BRICK) {
+    std::vector<uint8_t> is_step(out.size(), 0);
+    for (int i : step_pieces) {
+        is_step[(size_t)i] = 1;
+    }
+    for (size_t pi = 0; pi < out.size(); ++pi) {
+        Piece &pc = out[pi];
+        if (pc.kind != PIECE_BRICK || is_step[pi]) {
             continue;
         }
         const int gx = gx0 + pc.brick_x();   // the brick's corner: both tiles agree

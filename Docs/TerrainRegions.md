@@ -2028,11 +2028,8 @@ What the numbers say:
 - **Cave walls** are the jagged caves' (14.9): with them on as well, under
   the surface 97 % of drawn bricks are whole and one-stud-wide falls to
   21 % of all bricks.
-- So at the surface the next lever is the top course: let a pattern brick
-  stand whole across a step (top cells and covered cells one brick; the
-  covered part is hidden), in the tile packer (brick_terrain.cpp's top
-  course and BondView), not the generator. Not done: a change to the packer
-  and the mesher's top course, offered to the user as the follow-up.
+- So at the surface the next lever was the top course: a pattern brick
+  whole across a step. Built the next day (15.8).
 
 ### 15.4 Checks
 
@@ -2129,3 +2126,65 @@ them, 14.9). Kept in the session's notes, not the repo.
 - **The jagged surface** leaves the solver alone: whole bricks at the top
   of column ground, the band's bricks whole or gone; tread pieces still
   break alone (15.3).
+
+### 15.8 A brick across a step stays whole (2026-12-04; with the jagged surface)
+
+The user's go-ahead after 15.3: the tread pieces were the surface's largest
+cause of pieces once the top line followed whole bricks.
+
+- **`brick::step_brick`** (brick_terrain.cpp): the pattern brick over a top
+  cell, when it is one course tall and holds both columns whose top course
+  this is and columns covered by the course over it (the foot of a step);
+  every cell as generated (no edit from this course to the course over its
+  column's top, nothing placed), bond ground, the top cells one generated
+  material, and no medium brick past `medium_max` (grass on a 2x6: the body
+  splits those anyway). Only with the bond's top course (the mine world's
+  look) and the jagged surface (`fit_whole_steps`). Kept per brick in the
+  caller's memo.
+- **The drawing**: the top pack's pieces of such a brick carry the brick's
+  whole outline (`emit`'s brick rectangle, as for a brick across a tile
+  edge); `BondView::group` takes its top cells as the body's, so the body's
+  rectangle for its covered cells is the whole brick; the overlay keys both
+  by corner and course, so they are ONE overlay brick. No second-course
+  plate is laid on it (it would cover the outline under the course above).
+- **Breaking**: `find_brick_cell` and the pickaxe's `find_bricks` take it as
+  one course-high bond brick, hit on a top or a covered cell
+  (`top_brick_runs`).
+- **The collapse survey**: a top column whose piece's outline holds a column
+  with a higher top is the bond's (`stepcol`): its top cells are not a top
+  piece, and the body lays the brick as one body.
+- **Found on the way**: `TerrainFit.configure` with the fit already on now
+  bumps the field version. Kept tiles, packs and generated tops were the
+  old settings' -- turning the jagged caves or surface on or off in a
+  running session kept the old ground's caches.
+
+**Measured** (brick_split_probe, the same 8 tiles; 15.3's numbers before):
+
+| | jagged surface (quota) | running + jagged surface | + jagged caves |
+|---|---|---|---|
+| bricks drawn a tile | 1164 (1197) | 1028 (1117) | 882 (971) |
+| triangles a tile | 3986 (4089) | 3692 (3908) | 3808 (4024) |
+| one stud wide, all bricks | 62 % (65) | 38 % (47) | **7 %** (21) |
+| one stud wide at the surface | 55 % (65) | **17 %** (49) | 17 % |
+| pieces at the surface | 28 % (45) | 41 % (72) | 41 % |
+| pieces, all bricks drawn | 44 % (48) | 55 % (66) | **15 %** (31) |
+| surface by area: 2x4 / 2x2 / 1x1 | 40 / 21 / 3 % | **77 / 17 / 1 %** | 78 / 17 / 1 % |
+| tread pieces ("top + under") | 208 (733) | 335 (1297) | 335 |
+
+Against today's fill (15.3: 54 % of the surface's bricks pieces, 72 % one
+stud wide there), the running bond with the jagged surface draws 15 % fewer
+bricks and 10 % fewer triangles, and its surface is three quarters 2x4 by
+area. What is still cut at the surface: tread bricks that are 2x6 of grass
+or hold two top materials, plates and colour classes of the top course, and
+the overhang band (cut cell by cell, its fronts uneven).
+
+**Checks**: jut_probe's surface section now runs on the bond's top course
+and adds: 60 bricks across a step (8 cells at most, one top material) each
+break as ONE brick, this course only, hit on a top cell or a covered cell
+(60 of 60, quota and running). All probes as in 15.4 (off, fitted, running,
+jagged surface: PASS; terrain_bricks PASS with both on -- the laid plate on
+a step brick overlapped the course above until left off); the same three
+with both on: terrain_collapse's moved site (b), edge_slopes' brackets (c),
+mine_world's timing line (d). terrain_collapse with both on: cave ceilings
+the most 12 cells, the long arm's survey 5201 bricks (8435 today).
+
