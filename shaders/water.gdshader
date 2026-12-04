@@ -118,6 +118,9 @@ uniform bool sheet_mode = false;
 uniform bool cull_back_faces = false;
 // L in heightfield_test: tint by LOD level (0 = studded tier, 1+ = sheet rings).
 uniform bool lod_debug = false;
+// The pieces' four neighbours sampled at every vertex, as before 2026-12-04
+// (vertex()): a measuring switch for --gate=gpu's A/B row, never on in play.
+uniform bool neighbours_all = false;
 // How far a studded tile's top leans toward the wave: 0 flat bricks, 1 a
 // smooth surface cut into tiles. Part-way keeps the tile and shrinks the
 // step between neighbours, so a swell reads as a slope of tiles.
@@ -402,11 +405,21 @@ void vertex() {
     //   one seal     closed, but all four faces to the deepest neighbour
     //   per face     this
     //
-    // The four axis neighbours, sampled once and shared by the four faces.
-    float hxm = surface_top(cell - vec2(stud, 0.0), t);
-    float hxp = surface_top(cell + vec2(stud, 0.0), t);
-    float hzm = surface_top(cell - vec2(0.0, stud), t);
-    float hzp = surface_top(cell + vec2(0.0, stud), t);
+    // Only a side's BOTTOM corner needs a neighbour, and only the one its
+    // face looks at (below): 8 of a piece's 20 vertices, one wave each. The
+    // four were sampled for every vertex, live or not -- five waves a vertex
+    // where 1.4 do (2026-12-04, Docs/MineWorld.md 17). `neighbours_all`: the
+    // old way, for --gate=gpu's A/B row only.
+    float hxm = 0.0;
+    float hxp = 0.0;
+    float hzm = 0.0;
+    float hzp = 0.0;
+    if (neighbours_all) {
+        hxm = surface_top(cell - vec2(stud, 0.0), t);
+        hxp = surface_top(cell + vec2(stud, 0.0), t);
+        hzm = surface_top(cell - vec2(0.0, stud), t);
+        hzp = surface_top(cell + vec2(0.0, stud), t);
+    }
 
     float r = length(cell - snapped_origin);
     // Whole pieces, under the beach too: only a cell whose every seabed
@@ -428,9 +441,17 @@ void vertex() {
         // beats a slit you cannot.
         float depth = 0.0;
         if (VERTEX.y < -0.5) {
-            float hf = abs(NORMAL.x) > 0.5
-                    ? (NORMAL.x > 0.0 ? hxp : hxm)
-                    : (NORMAL.z > 0.0 ? hzp : hzm);
+            float hf;
+            if (neighbours_all) {
+                hf = abs(NORMAL.x) > 0.5
+                        ? (NORMAL.x > 0.0 ? hxp : hxm)
+                        : (NORMAL.z > 0.0 ? hzp : hzm);
+            } else {
+                vec2 face = abs(NORMAL.x) > 0.5
+                        ? vec2(NORMAL.x > 0.0 ? stud : -stud, 0.0)
+                        : vec2(0.0, NORMAL.z > 0.0 ? stud : -stud);
+                hf = surface_top(cell + face, t);
+            }
             // Submerged: the seal and nothing more. Above: a plate, so the
             // sea still reads as bricks from a boat.
             float least = camera_submerged ? seam_seal : sheet_thickness;
