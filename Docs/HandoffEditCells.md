@@ -1415,7 +1415,8 @@ a 9 ms bake only on a tile's first or biggest edits.
    "Behind cells: what they cost"). The behind cells stay as they are.
 5. **Cave holes** (1.91 frames): sections have no crew; a shot naming 2-3
    sections waits for the slowest (and rightly for a loosed piece's
-   handover). The crew for `build_section`, or the behind cells above.
+   handover). **DONE 2026-12-04: the crew for sections, 1.27-1.36 frames**
+   (below, "Sections on the bake crew").
 6. **Main thread under fire**: colliders ~0.44 ms a rebuilt tile x 5.8
    tiles a frame is most of the 2.4 ms; the 1.5 ms budget needs fewer
    rebuilt tiles a frame (coalescing) or cheaper bodies.
@@ -1519,6 +1520,52 @@ a diff of vox and open air every bake. What the numbers point at instead:
 - **A tail in the lookups**: one crater bake spent 48 ms in them (likely a
   pattern square's first build in `PatternView`); worth a look before the
   memo.
+
+**Sections on the bake crew (2026-12-04, ON; `-- --no-sec-crew` / bench
+`--no-sec-crew` = one after another).** `build_section_impl` now does what
+5d made `build_tile_impl` do: the behind cells by rows on the crew
+(`exposed_brick_cells_crew`), every region hashed first and the changed
+ones baked side by side (`g_bake_crew->run`, each helper with its crew
+view, memo and edge reads; each region its own notes map and times), the
+section's colliders (`add_section_boxes_kept`) beside them as item 0, then
+joined in region order as before. The section bake now keeps a
+`RectReads` with its memo, as the tile bake does (a region taking a brick
+from the memo notes its reads past the sample). Its light already ran on
+the crew (sky_light_pass's split). `BrickTerrain.set_section_crew(false)`:
+one after another.
+- Exact: bench `--deep --check --quick --mesh-region=16 --sec-region=16
+  --warm` PASS (598 section bakes == uncached, 3 light-only == fresh, kept
+  section colliders == fresh); terrain_hash_probe `--region=16` (tiles and
+  their sections): one thread against the crew 0 of 2,589 keys differ, and
+  against main's DLL before this 0 of 2,589; mine_world, terrain_collapse,
+  terrain_audit probes PASS with `--mesh-region=16 --sec-region=16`;
+  `--gate=deep` (standing in the cave and across a tile floor),
+  `--gate=cave` (standing, picks 0 differ).
+- Bench `--deep --quick --warm` (wall time, crew of 4; one clean pair, from
+  56-57 C, not held back; crew on / off):
+
+| | on | off |
+|---|---|---|
+| single brick: a section bake | 9.92 ms | 11.90 |
+| single: the regions stage (wall) | 3.38 | 5.65 |
+| single: behind cells | 1.36 | 1.73 |
+| blast: the section bake | 7.25 | 10.62 |
+| 300/s: a section bake / workers | 9.56 / 3.08 cores | 11.65 / 3.61 |
+
+  The regions do not split cleanly: their summed face time doubles on the
+  crew (3.49 vs 1.84 ms: each helper's view starts cold), so the wall gain
+  is ~40 % of the regions stage, ~2 ms a bake.
+- **Cave holes** (`--gate=handover`'s cave shots, 11 wall shots, two pairs
+  alternated, each from 54-62 C, none held back; the first pair both beside
+  another chat's headless probe, on #2 too, off #2 alone): on 1.36 / 1.27
+  frames after the shot (worst 3 / 3), off 1.91 / 1.55 (worst 4 / 3). One-
+  and most two-section shots are drawn the next frame; a 3-frame one names
+  2 sections and waits for both (and, as before, a loosed piece's
+  handover). Section bakes 9.0-9.2 ms mean on, 10.6-10.8 off.
+- Left for caves: the helpers' cold views (warming a helper's view from the
+  caller's, or keeping helper views per section between bakes) would make
+  the crew's regions cheaper; the light (2.3 ms) and arrays (1.4-1.9 ms)
+  stages are now the biggest single parts of a section bake.
 
 ## Rules to keep (CLAUDE.md)
 

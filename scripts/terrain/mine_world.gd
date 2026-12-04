@@ -683,6 +683,9 @@ func generate(s: Dictionary) -> void:
 	# A kept region's behind walks: checked by the cells they stepped through
 	# (`-- --walk-box`, A/B: every behind cell in their box, the old way).
 	BrickTerrain.set_walk_cells(not ("--walk-box" in OS.get_cmdline_user_args()))
+	# Deep sections bake their regions on the bake crew (`-- --no-sec-crew`,
+	# A/B: one after another).
+	BrickTerrain.set_section_crew(not ("--no-sec-crew" in OS.get_cmdline_user_args()))
 	add_child(_streamer)
 	_streamer.setup(_mat)
 	_streamer.settle(spawn_xz)

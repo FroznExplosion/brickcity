@@ -147,6 +147,9 @@ func _run() -> void:
 	# `--walk-box`: a kept region's behind walks checked by every behind cell
 	# in their box (the old way) instead of the cells they stepped through.
 	BrickTerrain.set_walk_cells(not ("--walk-box" in args))
+	# `--no-sec-crew`: a deep section's regions and behind rows one after
+	# another (the old way) instead of on the bake crew.
+	BrickTerrain.set_section_crew(not ("--no-sec-crew" in args))
 	_setup()
 	space = root.get_world_3d().space
 	var centre := _pick_area()
