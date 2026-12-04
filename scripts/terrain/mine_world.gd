@@ -680,6 +680,9 @@ func generate(s: Dictionary) -> void:
 	# An edge region's reads past its tile by block serials, the old way
 	# (`-- --edge-serials`, A/B): else the cells it read, and the cell log.
 	BrickTerrain.set_edge_serials("--edge-serials" in OS.get_cmdline_user_args())
+	# A kept region's behind walks: checked by the cells they stepped through
+	# (`-- --walk-box`, A/B: every behind cell in their box, the old way).
+	BrickTerrain.set_walk_cells(not ("--walk-box" in OS.get_cmdline_user_args()))
 	add_child(_streamer)
 	_streamer.setup(_mat)
 	_streamer.settle(spawn_xz)

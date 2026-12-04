@@ -1406,7 +1406,7 @@ a 9 ms bake only on a tile's first or biggest edits.
 2. **Light, the biggest stage under fire** (5.8 ms a bake at 300/s before
    5d, relit 7.5 of 13 regions a tile). Of 26,504 region relights in the
    10 s run, 10,389 were "behind walks" and 3,282 the light's log: the
-   behind walks first.
+   behind walks first. **Behind walks: DONE 2026-12-03** (below).
 3. **Regions baked a brick**: 4.5-6.5 of 13 a named tile (cells, behind
    cells and pieces reasons about equal) where a brick touches 2-4.
 4. **Behind cells kept** (step 7's design, not built): 1.1-2.8 ms a tile
@@ -1423,6 +1423,51 @@ a 9 ms bake only on a tile's first or biggest edits.
 8. The windowed gates' ~23 ms present floor hides main-thread differences
    under ~2 ms (above): a per-edit-frame process clock in multibreak would
    settle A/Bs like 5c's.
+
+**After step 8: behind walks checked by their cells (2026-12-03, ON;
+`-- --walk-box` / bench `--walk-box` = the old way).** A kept region's
+light was redone whenever any behind cell changed in the BOX round all its
+behind vertices' walks (`walk_box` / `walk_hash`, `behind_box_hash`): the
+box spans the region and past it, so an edit in a neighbouring region
+relit it. A walk steps along its vertex's normal while the cell is a
+behind cell inside the sample, and decides nothing else; with the region's
+geometry the same (its hash), the same answers at the cells it stepped
+through mean the same end points, and the light read there is the light
+log's check (`lit_reads`). So each region now keeps the cells its walks
+stepped through and what each read (`RegionOut::walk_cells`, packed x, z,
+plate and the answer, sorted, each once; `LightSegs::wcells`, filled by
+both light paths, one thread and side by side) and is relit only when one
+reads differently (`walk_changed`, `walk_keep`; in build_tile, the
+sections' bake and relight_tile). `BrickTerrain.set_walk_cells(false)` is
+the box hash, A/B.
+- Exact: bench `--check --quick --mesh-region=16 --sec-region=16 --warm`
+  PASS (941 rebuilds from kept regions == fresh, every key; 71 light-only
+  tiles == fresh), `--deep --check` PASS (598 section bakes == uncached, 3
+  light-only sections == fresh).
+- Bench `--quick --warm --bake-threads=1`, two pairs alternated, each from
+  56-60 C, none held back (worker CPU; on / box):
+
+| | on #1 | box #1 | on #2 | box #2 |
+|---|---|---|---|---|
+| 300/s: regions relit for behind walks | 83 | 2,173 | 83 | 2,173 |
+| 300/s: light stage a bake | 4.79 ms | 5.94 | 4.56 | 5.70 |
+| 300/s: a tile bake | 20.20 | 21.08 | 19.20 | 20.19 |
+| 300/s: workers | 7.62 cores | 7.93 | 7.24 | 7.59 |
+| single brick: walk relights / worker an edit | 0 / 18.5 ms | 16 / 19.0 | 0 / 18.9 | 16 / 19.1 |
+| blast: worker | 47.0 ms | 52.3 | 47.3 | 42.3 |
+
+  The light stage under fire is ~20 % cheaper, a whole bake ~5 % (the rest
+  of the bake is faces, behind and the regions). Single shots and the
+  blast: noise-sized. (On #1 overlapped another chat's probe, on #2 a game
+  process: both still faster.)
+- Memory: kept section regions 28.0 -> 31.4 MB (27 sections); tiles' kept
+  regions about the same share (8 bytes a walked cell).
+- Gates on it (windowed, alone, from 58-67 C, none held back):
+  `--gate=handover` PASS (cave shots 1.73 frames, worst 3; were 1.91 /
+  4), `--gate=multibreak` every case ok, 0 frames over 25 ms, worst 23.9,
+  `--gate=breaklag --burst --burst-every=1` 30 of 30 by the next frame
+  (mean 21, worst 33; 3 regions relit for walks in the burst, were 13),
+  `--gate=bricks` PASS (near and 20 m holes the next frame).
 
 ## Rules to keep (CLAUDE.md)
 

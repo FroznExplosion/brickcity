@@ -144,6 +144,9 @@ func _run() -> void:
 	# `--edge-serials`: an edge region's reads past the tile by block serials
 	# (the old way) instead of its edge boxes and the cell log.
 	BrickTerrain.set_edge_serials("--edge-serials" in args)
+	# `--walk-box`: a kept region's behind walks checked by every behind cell
+	# in their box (the old way) instead of the cells they stepped through.
+	BrickTerrain.set_walk_cells(not ("--walk-box" in args))
 	_setup()
 	space = root.get_world_3d().space
 	var centre := _pick_area()
