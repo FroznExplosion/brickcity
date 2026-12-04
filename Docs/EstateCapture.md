@@ -175,7 +175,35 @@ stream on the spirit, the bar, all four locks open).
 The guardian has no behaviour here: once out it floats where it is. A
 fleeing / re-possessing guardian is the Mission chat's (section 2.3).
 
-## 6. Open
+## 6. Replacing the mission's stand-in (for the Mission chat)
+
+The mission (HauntRun.md 12.2, `MissionScene`, branch `estate-mission-land`)
+boxes a guard that has been worn to its floor and held for `BOX_AFTER` (1.5 s).
+The tug replaces that with these changes in `mission_scene.gd`:
+
+1. `_resident`: a guard is a `GuardianSpirit` (a `BaseGhost`, special from
+   the start, and its `SpecialBehavior` still drives it while it is FREE):
+   `var g: BaseGhost = GuardianSpirit.new() if special >= 0 else BaseGhost.new()`
+   (and drop `g.ghost_class = SPECIAL`, GuardianSpirit sets it).
+2. Once, at set-up: `capture = GuardianCapture.new(); add_child(capture)`;
+   `capture.players` = the party size (EstateScaling later).
+3. Where a guard is registered (`guards[g] = id`): `capture.add_guardian(g)`.
+   The existing `g.captured.connect(... director.seal_piece_found(id, at))`
+   stays as it is: a won tug ends in `capture_into`, which emits `captured`
+   where the guard was (leave `capture.vessel` unset for that).
+4. Delete `BOX_AFTER`, `_boxing` and `_box_guards` (and its call).
+5. The beam: `tool = BeamTool.attach(beam)` after `_build_beam`, and
+   `tool.press(on)` where it calls `beam.set_active(on)`: that is what holds
+   the beam off for an escape's 2.5 s while F is down. (The other modes stay
+   locked until a wing unlocks them: `tool.unlock(mode)`.)
+6. The gate's guard check: one beam, no counter, takes ~11.5 s plus any
+   surge (2.2); give its wait 30 s, or set the guard's `surge_every` very high
+   in the gate.
+7. Net: `GuardianCapture.step` and `guardian_set` are the host's. The win
+   already reaches the director as `seal_piece_found`; the bar for a client's
+   HUD is a snapshot value (`bar_of(id)`).
+
+## 7. Open
 
 1. Once a lock opens, the stream jumps to the next lock in the cone (and says
    "wrong tool" there). Fine for now; a lock could be locked on until let go.
