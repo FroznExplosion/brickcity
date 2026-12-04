@@ -40,6 +40,14 @@ extends RefCounted
 ##   spawn     (section 12) the creative Spawn tab lists a spawn item for the
 ##             zombie and every animal; RMB with one through the builder makes
 ##             one there; a second pig joins the first one's herd.
+##   crowd     (section 13) many creatures cost little: the player's light
+##             (a 31-cube flood fill under ground) is read once for all of
+##             them, not once an animal a think; the brains think spread over
+##             the ticks, not all in one; a wild herd BORN shut in (a cave, a
+##             pit) is not penned -- it stays wild, one of the wild groups,
+##             and is not saved (cave herds piled up to 105 in one save);
+##             one that was free once and is shut in now is penned; a save's
+##             herds come back one a frame, not all in one.
 ##   pictures  user://dev/mobs_zombie.png, mobs_pigs.png, mobs_fence.png,
 ##             mobs_species.png, mobs_spawn_tab.png.
 ## Preloaded by mine_world.gd (`--gate=mobs`).
@@ -79,7 +87,7 @@ func run(host: Node) -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--only="):
 			only = arg.split("=")[1]
-	for part in ["zombie", "trample", "pig", "fence", "far", "death", "gate", "save", "species", "lava", "spawn"]:
+	for part in ["zombie", "trample", "pig", "fence", "far", "death", "gate", "save", "species", "lava", "spawn", "crowd"]:
 		if only == "" or only == part:
 			await call("_%s_checks" % part)
 	print("[mobs-gate] fields built %d, last %.1f ms; nav %s" % [m.fields_built, m.last_field_ms, m.nav.get_stats()])
@@ -679,3 +687,94 @@ func _spawn_checks() -> void:
 	await w._frames(5)
 	await _kill_all()
 
+
+# ---------------------------------------------------------------------------
+# Many creatures (section 13)
+
+func _crowd_checks() -> void:
+	await _kill_all()
+	# A cave room under the arena, shut in stone: no sky over the player.
+	_edit(Vector3i(x0 + 10, top - 30, z0 + 10), Vector3i(x0 + 46, top - 13, z0 + 46), 0)
+	var cave := Vector3((x0 + 28) * stud, (top - 30) * plate, (z0 + 28) * stud)
+	await _player_to(cave)
+	await w._frames(20)
+	# Thirty calls: what thirty animals thinking in one tick asked.
+	var t0 := Time.get_ticks_usec()
+	for i in 30:
+		m.player_info()
+	var per := (Time.get_ticks_usec() - t0) / 1000.0 / 30.0
+	check("crowd: the player's info in a cave, 30 calls, %.3f ms a call" % per, per < 0.1)
+	# The ground round the cave streams in first (a 260 ms frame): not theirs.
+	await w._frames(150)
+	# Ten herds of three on the arena over the cave.
+	for i in 10:
+		@warning_ignore("integer_division")
+		m.spawn_herd(&"pig", _at(12 + (i % 5) * 16, 60 + (i / 5) * 16), 3)
+	var n := m.mobs.size()
+	var seen := {}
+	for x in m.mobs:
+		seen[x] = x._next_think
+	var most := 0
+	var worst := 0.0
+	var total := 0.0
+	var frames := 0
+	var t := Time.get_ticks_usec()
+	while frames < 150:
+		await w._frames(1)
+		var now_us := Time.get_ticks_usec()
+		var dt := (now_us - t) / 1000.0
+		t = now_us
+		worst = maxf(worst, dt)
+		total += dt
+		frames += 1
+		var thought := 0
+		for x in m.mobs:
+			if seen.get(x) != x._next_think:
+				seen[x] = x._next_think
+				thought += 1
+		most = maxi(most, thought)
+	print("[mobs-gate]   crowd of %d: frames %.1f ms mean, %.1f worst" % [n, total / frames, worst])
+	check("crowd: %d animals think spread over the ticks (at most %d in one frame)" % [n, most], most * 2 <= n)
+	await _kill_all()
+	# A wild herd born in the cave: shut in, yet wild -- not penned, not saved.
+	var wild := m.spawn_herd(&"pig", cave + Vector3(2, 0, 2), 3)
+	wild.set(&"wild_born", true)
+	wild.blind = true
+	await w._frames(10)
+	m.judge_pens_now()
+	var saved: int = (m.to_save().animals as Array).size()
+	check("crowd: a wild herd born shut in a cave is not penned (%s) nor saved (%d)" % [wild.penned, saved],
+			not wild.penned and saved == 0)
+	# Once free, then shut in: penned (livestock).
+	wild.set(&"seen_free", true)
+	m.judge_pens_now()
+	check("crowd: a wild herd that was free once and is shut in now is penned (%s)" % wild.penned, wild.penned)
+	await _kill_all()
+	# A save of ten penned herds back in an empty world: one herd a frame.
+	var animals := []
+	for i in 10:
+		for j in 3:
+			@warning_ignore("integer_division")
+			var p := _at(12 + (i % 5) * 16 + j * 2, 60 + (i / 5) * 16)
+			animals.append({"kind": "pig", "p": [p.x, p.y, p.z], "hp": 10.0, "herd": 100 + i})
+	await _player_to(_at(48, 48))
+	m.reset()
+	await w._frames(5)
+	m.restore({"v": 1, "animals": animals, "zombies": [], "gates": []})
+	var most_herds := 0
+	var last := 0
+	var spawn_worst := 0.0
+	t = Time.get_ticks_usec()
+	for i in 240:
+		await w._frames(1)
+		var now_us := Time.get_ticks_usec()
+		spawn_worst = maxf(spawn_worst, (now_us - t) / 1000.0)
+		t = now_us
+		most_herds = maxi(most_herds, m.herds.size() - last)
+		last = m.herds.size()
+		if last >= 10:
+			break
+	print("[mobs-gate]   restoring 30: worst frame %.1f ms" % spawn_worst)
+	check("crowd: a save's 10 herds come back, at most %d in one frame (%d back)" % [most_herds, last],
+			last == 10 and most_herds <= 2)
+	await _kill_all()
