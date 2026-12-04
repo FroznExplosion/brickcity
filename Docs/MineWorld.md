@@ -1612,3 +1612,8 @@ wall clock (to match the heat log's CPU speed and GPU load), fps, mean and
 worst frame, main thread, render CPU, GPU, the speed and the hold, tiles and
 deep sections in flight and built, the far tier's applies, water ms, mobs,
 and the worst of each part of the mine's `_process` since the last line.
+
+`python tools/shots/stop_windows.py <log>` turns a stop-gate run into a
+line a second after stopping. On 2026-12-04 the user found the slow stretch
+gone after sections 25-26 (fps back at 60 once the ground was loaded); the
+gate options and the log stay for the next time.
