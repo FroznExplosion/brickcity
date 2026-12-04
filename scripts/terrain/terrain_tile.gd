@@ -233,7 +233,8 @@ func add_instances() -> void:
 	# (_apply_near). A tile rebuilt by an edit is near the player, and its
 	# far set was a second node add in the same frame -- the one that
 	# sometimes took 12 ms (Docs/MineWorld.md 9).
-	_add_studs(_near)
+	if _studs_shown:
+		_add_studs(_near)
 	_apply_near()
 	if _scatter:
 		_add_scatter()
@@ -807,11 +808,12 @@ func set_scatter(on: bool) -> void:
 	_scatter = on
 	if on and _instances_done:
 		_add_scatter()
-	for c in get_children():
-		if c is MultiMeshInstance3D and (c.name == "Tufts" or c.name == "Pebbles"):
-			(c as Node3D).visible = on
-		elif c is MultiMeshInstance3D and DETAIL_KINDS.has(c.name):
-			(c as Node3D).visible = on and detail_scale > 0.0
+	if not on:
+		# Handed to the pool, not hidden: a hidden node still holds its 16
+		# slots of the shader-instance buffer (InstanceCensus), and the cave
+		# tier's sections out of reach filled it (2026-12-03).
+		_shed(func(kind: String) -> bool:
+				return kind == "Tufts" or kind == "Pebbles" or DETAIL_KINDS.has(kind))
 
 
 ## THE GROUND'S DETAIL LAYER (Docs/TerrainRegions.md 14): pieces the ground's
@@ -832,6 +834,11 @@ const DETAIL_KINDS := {
 	"SlopesTall3": ["slopes_tall3", "tall3", 30.0],
 	"SideStuds": ["side_studs", "side_stud", STUD_RANGE],
 	"ShoreTiles": ["shore_tiles", "tile", 30.0],
+	"ShorePlates": ["shore_plates", "shore_plate", 30.0],
+	"RoundPlates": ["round_plates", "round_plate", STUD_RANGE],
+	"Brackets": ["brackets", "bracket", 30.0],
+	"SlopeCornersInvIn": ["slope_corners_inv_in", "corner_in", 30.0],
+	"SlopeCornersInvOut": ["slope_corners_inv_out", "corner_out", 30.0],
 }
 ## World view's Ground detail (0 High, 1 Medium, 2 Low, 3 Off): each kind's
 ## range times this (0: none drawn, no nodes made).
@@ -860,6 +867,12 @@ static func detail_mesh(id: String) -> Mesh:
 			return PieceMeshes.slope(1, 3)
 		"side_stud":
 			return PieceMeshes.stud()
+		"shore_plate":
+			return PieceMeshes.shore_plate()
+		"round_plate":
+			return PieceMeshes.detail_round_plate()
+		"bracket":
+			return PieceMeshes.bracket()
 	return PieceMeshes.spike()
 
 
@@ -876,12 +889,8 @@ static func detail_material(sky: bool) -> ShaderMaterial:
 	if not sky:
 		return instance_material()
 	if _detail_sky_material == null:
-		var code: String = (load("res://shaders/printed.gdshader") as Shader).code
-		var at := code.find("\n") + 1
-		var sh := Shader.new()
-		sh.code = code.insert(at, "#define INSTANCE_SKY\n")
 		_detail_sky_material = ShaderMaterial.new()
-		_detail_sky_material.shader = sh
+		_detail_sky_material.shader = instance_sky_shader()
 		WeatherFx.register(_detail_sky_material)
 	return _detail_sky_material
 
@@ -982,7 +991,9 @@ const DETAIL_ITEMS := {
 	"Slopes": &"piece_slope", "SlopesLong": &"piece_slope_long", "SlopesCurved": &"piece_slope_curved",
 	"SlopeCornersIn": &"piece_corner_in", "SlopeCornersOut": &"piece_corner_out", "DetailTiles": &"piece_tile",
 	"Spikes": &"piece_spike", "SlopesTall2": &"piece_slope_tall2", "SlopesTall3": &"piece_slope_tall3",
-	"SideStuds": &"piece_side_stud", "ShoreTiles": &"piece_tile",
+	"SideStuds": &"piece_side_stud", "ShoreTiles": &"piece_tile", "ShorePlates": &"piece_shore_plate",
+	"RoundPlates": &"piece_round_plate", "Brackets": &"piece_bracket",
+	"SlopeCornersInvIn": &"piece_corner_inv_in", "SlopeCornersInvOut": &"piece_corner_inv_out",
 }
 ## The pieces broken since the caller last took them (break_detail appends,
 ## the mine world drains): {kind, xf (global), colour, placed}.
@@ -1148,6 +1159,36 @@ func set_studs_shown(on: bool) -> void:
 	_apply_near()
 
 
+## Studs made only while the tile is within their draw range (the cave tier's
+## sections, TerrainDeep._apply_reach): out of it, its stud nodes go back to
+## the pool, so they hold no shader-instance slots.
+func set_studs_in_reach(on: bool) -> void:
+	if on == _studs_shown:
+		return
+	_studs_shown = on
+	if on:
+		_apply_near()
+	else:
+		_shed(func(kind: String) -> bool: return kind.begins_with("Studs"))
+
+
+## This tile's instance nodes of the kinds `which` says, handed to the pool
+## now (as `recycle` does them all); made again from it when wanted.
+func _shed(which: Callable) -> void:
+	var kept: Array = []
+	for pair in _mms:
+		var mi = pair[2] if (pair as Array).size() > 2 else null
+		if not which.call(String(pair[0])) or mi == null or not is_instance_valid(mi) \
+				or (mi as Node).get_parent() != self:
+			kept.append(pair)
+			continue
+		remove_child(mi)
+		if not _mmi_pool.has(pair[0]):
+			_mmi_pool[pair[0]] = []
+		(_mmi_pool[pair[0]] as Array).append(mi)
+	_mms = kept
+
+
 var _near := false
 var _studs_shown := true
 
@@ -1269,18 +1310,28 @@ static func stud_material() -> ShaderMaterial:
 	return _stud_material
 
 
+## printed.gdshader with `#define INSTANCE_SKY`: ONE Shader for the sky-lit
+## studs and the detail pieces. Two Shader objects of the same code are
+## compiled twice: each its own pipelines (~0.7 MB of driver memory each) and
+## its own first-draw compile (~100 ms) (Docs/TerrainRegions.md 2.3).
+static var _instance_sky_shader: Shader
+static func instance_sky_shader() -> Shader:
+	if _instance_sky_shader == null:
+		var code: String = (load("res://shaders/printed.gdshader") as Shader).code
+		var at := code.find("\n") + 1
+		_instance_sky_shader = Shader.new()
+		_instance_sky_shader.code = code.insert(at, "#define INSTANCE_SKY\n")
+	return _instance_sky_shader
+
+
 ## The ground's studs where the bake lights them (the mine world): the stud
 ## material with `#define INSTANCE_SKY` (printed_core), which reads each
 ## stud's sky and block light from its custom data -- so a stud in a cave is
 ## as dark as the floor under it, not lit by the open sky (Docs/MineWorld.md 20).
 static func sky_stud_material() -> ShaderMaterial:
 	if _sky_stud_material == null:
-		var code: String = (load("res://shaders/printed.gdshader") as Shader).code
-		var at := code.find("\n") + 1
-		var sh := Shader.new()
-		sh.code = code.insert(at, "#define INSTANCE_SKY\n")
 		_sky_stud_material = ShaderMaterial.new()
-		_sky_stud_material.shader = sh
+		_sky_stud_material.shader = instance_sky_shader()
 		_sky_stud_material.set_shader_parameter("top_mode", 1)
 		_sky_stud_material.set_shader_parameter("contour_sides", PieceMeshes.SIDES)
 		_sky_stud_material.set_shader_parameter("contour_radius",

@@ -1249,11 +1249,20 @@ enum DetailKind {
     DK_TALL3,        ///< a slope 3 courses tall, 1 stud deep (a three-course step)
     DK_SIDE_STUD,    ///< a stud standing out of a cliff face
     DK_SHORE,        ///< a wet smooth tile on the land at the sea's edge
+    DK_SHORE_PLATE,  ///< a 1x2 plate on the shore, its far stud over the water
+    DK_ROUND_PLATE,  ///< a 1x1 round plate on the shore (a pebble at the water)
+    DK_BRACKET,      ///< a 1x2 bracket on a cliff face: a shelf hung on the face
+    DK_CORNER_INV_IN,   ///< an inside corner upside down, under a cave roof's steps
+    DK_CORNER_INV_OUT,  ///< an outside corner upside down, under a cave roof's step turning
     DK_COUNT
 };
+// detail_key stores the kind in 4 bits (5..8) and a fifth in bit 61, so 32
+// kinds fit; old keys (kinds under 16) are unchanged.
+static_assert(DK_COUNT <= 32, "detail_key holds 5 bits of kind");
 const char *const DETAIL_KEYS[DK_COUNT] = { "slopes", "slopes_long", "slopes_curved",
     "slope_corners_in", "slope_corners_out", "detail_tiles", "spikes", "slopes_tall2",
-    "slopes_tall3", "side_studs", "shore_tiles" };
+    "slopes_tall3", "side_studs", "shore_tiles", "shore_plates", "round_plates", "brackets",
+    "slope_corners_inv_in", "slope_corners_inv_out" };
 using DetailBufs = std::array<PackedFloat32Array, DK_COUNT>;
 
 // The top course on the bond, not the packer's ladder (Docs/TerrainBond.md).
@@ -1873,6 +1882,8 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
         }
     }
     if (biomes && !gen && !from_live) {
+        // The jagged caves read a brick's other columns from these (14.9).
+        const ColumnLoan loan(bcols.data(), gx0 - MARGIN, gz0 - MARGIN, SPAN, f.seed);
         for (int lz = -MARGIN; lz < TILE + MARGIN; ++lz) {
             for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
                 const int gx = gx0 + lx, gz = gz0 + lz;
@@ -6431,7 +6442,8 @@ int64_t detail_key(int kind, const Vector3 &world_o, const Vector3 &Y, const Vec
     const int64_t zx = (int64_t)std::lround(zn.x) + 1, zz = (int64_t)std::lround(zn.z) + 1;
     const int64_t ys = Y.y > 0.0f ? 1 : 0;
     return ((ix & 0x7FFFF) << 42) | ((iy & 0x3FFF) << 28) | ((iz & 0x7FFFF) << 9)
-            | ((int64_t)(kind & 15) << 5) | ((zx & 3) << 3) | ((zz & 3) << 1) | ys;
+            | ((int64_t)(kind & 15) << 5) | ((int64_t)((kind >> 4) & 1) << 61)
+            | ((zx & 3) << 3) | ((zz & 3) << 1) | ys;
 }
 
 static uint32_t detail_rm_serial(int tx, int tz) {
@@ -6488,7 +6500,7 @@ static void placed_cells(PlacedDetail &p) {
     // column; sideways (a side stud): the cell behind its face, at its height.
     const bool vertical = std::fabs(yn.y) > 0.5f;
     const Vector3 sp = vertical ? Vector3(q.x, o.y - yn.y * 0.5f * PLATE_M, q.z)
-                                : Vector3(o.x - yn.x * 0.5f * STUD_M, q.y, o.z - yn.z * 0.5f * STUD_M);
+                                : Vector3(q.x - yn.x * STUD_M, q.y, q.z - yn.z * STUD_M);
     p.sx = (int)std::floor(sp.x / STUD_M);
     p.sp = (int)std::floor(sp.y / PLATE_M);
     p.sz = (int)std::floor(sp.z / STUD_M);
@@ -6543,12 +6555,20 @@ static Vector3 detail_probe(int kind, const float *b) {
     switch (kind) {
         case DK_CORNER_IN:
         case DK_CORNER_OUT:
+        case DK_CORNER_INV_IN:
+        case DK_CORNER_INV_OUT:
             return o + (xn + zn) * (0.5f * STUD_M) + yn * (0.5f * BRICK_M);
         case DK_TILE:
         case DK_SHORE:
+        case DK_ROUND_PLATE:
             return o + (xn + zn) * (0.5f * STUD_M) + yn * (0.5f * PLATE_M);
+        case DK_SHORE_PLATE:
+            return o + zn * (0.5f * STUD_M) + yn * (0.5f * PLATE_M);   // its land stud
         case DK_SIDE_STUD:
             return o + yn * (0.5f * STUD_M);
+        case DK_BRACKET:
+            // Y out of the face, Z up, X along it: its first cell's middle.
+            return o + xn * (0.5f * STUD_M) + yn * (0.5f * STUD_M) + zn * (0.5f * BRICK_M);
         case DK_TALL2:
         case DK_TALL3:
             return o + zn * (0.5f * STUD_M) + yn * (0.5f * BRICK_M);
@@ -6708,32 +6728,53 @@ static void place_voxel_details(const TileSample &s, int x0, int z0, int x1, int
     // studs (2: the cell behind on the same floor, as open), a steep tall
     // slope (3). Upside down under a roof: Y down, X = Y x Z keeps it a turn,
     // not a mirror (the same mesh, its faces out).
-    auto cave_step = [&](int lx, int lz, int c, int sgn) -> bool {
-        auto open_k = [&](int x, int z, int k) {
-            for (int j = 1; j <= k; ++j) {
-                if (solid_c(x, c + sgn * j, z) || !unedited(x, c + sgn * j, z)) {
-                    return false;
-                }
+    auto open_k = [&](int x, int z, int c, int sgn, int k) {
+        for (int j = 1; j <= k; ++j) {
+            if (solid_c(x, c + sgn * j, z) || !unedited(x, c + sgn * j, z)) {
+                return false;
             }
-            return unedited(x, c, z) && solid_c(x, c, z);
-        };
+        }
+        return unedited(x, c, z) && solid_c(x, c, z);
+    };
+    // The step on side r of a floor or roof cell: its height in courses
+    // (0 none), as cave_step places by it.
+    auto cave_rise = [&](int lx, int lz, int c, int sgn, int r) -> int {
+        const int wx = lx + DX[r], wz = lz + DZ[r];
+        int k = 0;
+        while (k < 3 && solid_c(wx, c + sgn * (k + 1), wz) && unedited(wx, c + sgn * (k + 1), wz)) {
+            ++k;
+        }
+        if (k == 0 || solid_c(wx, c + sgn * (k + 1), wz) || !open_k(lx, lz, c, sgn, k)) {
+            return 0;
+        }
+        if (k == 2 && !open_k(lx - DX[r], lz - DZ[r], c, sgn, 2)) {
+            return 0;   // a two-course slope needs its two studs
+        }
+        return k;
+    };
+    // The run of side r's step has pieces (step_choice; floors and roofs apart).
+    auto cave_run = [&](int lx, int lz, int c, int sgn, int r) {
+        const int wx = lx + DX[r], wz = lz + DZ[r];
+        const int line = DX[r] != 0 ? gx0 + wx : gz0 + wz;
+        const int along = (DX[r] != 0 ? gz0 + lz : gx0 + lx) + (sgn > 0 ? 31 : 37) * c;
+        return step_choice(r + (sgn > 0 ? 0 : 4), line, along) != 0;
+    };
+    // The side cave_step takes (its rise in `k`), or -1.
+    auto cave_pick = [&](int lx, int lz, int c, int sgn, int &k) -> int {
         for (int r = 0; r < 4; ++r) {
+            k = cave_rise(lx, lz, c, sgn, r);
+            if (k != 0 && cave_run(lx, lz, c, sgn, r)) {
+                return r;
+            }
+        }
+        k = 0;
+        return -1;
+    };
+    auto cave_step = [&](int lx, int lz, int c, int sgn) -> bool {
+        int k = 0;
+        const int r = cave_pick(lx, lz, c, sgn, k);
+        if (r >= 0) {
             const int wx = lx + DX[r], wz = lz + DZ[r];
-            int k = 0;
-            while (k < 3 && solid_c(wx, c + sgn * (k + 1), wz) && unedited(wx, c + sgn * (k + 1), wz)) {
-                ++k;
-            }
-            if (k == 0 || solid_c(wx, c + sgn * (k + 1), wz) || !open_k(lx, lz, k)) {
-                continue;
-            }
-            if (k == 2 && !open_k(lx - DX[r], lz - DZ[r], 2)) {
-                continue;   // a two-course slope needs its two studs
-            }
-            const int line = DX[r] != 0 ? gx0 + wx : gz0 + wz;
-            const int along = (DX[r] != 0 ? gz0 + lz : gx0 + lx) + (sgn > 0 ? 31 : 37) * c;
-            if (step_choice(r + (sgn > 0 ? 0 : 4), line, along) == 0) {
-                continue;
-            }
             const Vector3 Z((float)-DX[r], 0.0f, (float)-DZ[r]);
             const Vector3 Y(0.0f, (float)sgn, 0.0f);
             const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r]) * STUD_M,
@@ -6742,6 +6783,58 @@ static void place_voxel_details(const TileSample &s, int x0, int z0, int x1, int
             const DetailKind kind = k == 1 ? DK_SLOPE1 : (k == 2 ? DK_TALL2 : DK_TALL3);
             push_detail_k(d, kind, Y.cross(Z), Y, Z, o, colour(wx, c + sgn, wz));
             return true;
+        }
+        return false;
+    };
+    // INVERTED CORNERS under a roof (TerrainRegions.md 14.8), the surface's
+    // corners turned over as the roof slopes are: a roof cell with one-
+    // course steps down on two sides (one run chosen) takes an inside corner
+    // instead of a slope; a roof cell with none, whose two side cells each
+    // take a one-course slope toward the lower roof's corner diagonal from
+    // it, takes an outside corner so the turn is whole. Y down; X and Z away
+    // from the walls, swapped where that would mirror it.
+    auto hang_corner = [&](DetailKind kind, int lx, int lz, int c, int sx, int sz, const Color &col) {
+        Vector3 X((float)sx, 0.0f, 0.0f), Z(0.0f, 0.0f, (float)sz);
+        if (sx * sz > 0) {
+            std::swap(X, Z);
+        }
+        const Vector3 o(((float)lx + (sx > 0 ? 0.0f : 1.0f)) * STUD_M, (float)(c * PLATES_PER_CELL) * PLATE_M,
+                ((float)lz + (sz > 0 ? 0.0f : 1.0f)) * STUD_M);
+        push_detail_k(d, kind, X, Vector3(0.0f, -1.0f, 0.0f), Z, o, col);
+    };
+    auto roof_corner = [&](int lx, int lz, int c) -> bool {
+        int rise[4];
+        for (int r = 0; r < 4; ++r) {
+            rise[r] = cave_rise(lx, lz, c, -1, r);
+        }
+        const int rx = rise[0] == 1 ? 0 : (rise[1] == 1 ? 1 : -1);
+        const int rz = rise[2] == 1 ? 2 : (rise[3] == 1 ? 3 : -1);
+        if (rx >= 0 && rz >= 0) {
+            if (!cave_run(lx, lz, c, -1, rx) && !cave_run(lx, lz, c, -1, rz)) {
+                return false;
+            }
+            hang_corner(DK_CORNER_INV_IN, lx, lz, c, -DX[rx], -DZ[rz], colour(lx + DX[rx], c - 1, lz));
+            return true;
+        }
+        if (rise[0] != 0 || rise[1] != 0 || rise[2] != 0 || rise[3] != 0
+                || !unedited(lx, c, lz) || !unedited(lx, c - 1, lz)) {
+            return false;
+        }
+        for (int sx = -1; sx <= 1; sx += 2) {
+            for (int sz = -1; sz <= 1; sz += 2) {
+                const int ax = lx + sx, bz = lz + sz;
+                if (!solid_c(ax, c - 1, bz) || solid_c(ax, c - 2, bz) || !unedited(ax, c - 1, bz)) {
+                    continue;   // the lower roof's corner, one course down
+                }
+                const int want_a = sz < 0 ? 2 : 3, want_b = sx < 0 ? 0 : 1;
+                int ka = 0, kb = 0;
+                if (cave_pick(ax, lz, c, -1, ka) != want_a || ka != 1
+                        || cave_pick(lx, bz, c, -1, kb) != want_b || kb != 1) {
+                    continue;
+                }
+                hang_corner(DK_CORNER_INV_OUT, lx, lz, c, -sx, -sz, colour(ax, c - 1, bz));
+                return true;
+            }
         }
         return false;
     };
@@ -6766,7 +6859,7 @@ static void place_voxel_details(const TileSample &s, int x0, int z0, int x1, int
                 }
                 // A ROOF (solid here, air under it).
                 if (here && !below) {
-                    const bool placed = cave_step(lx, lz, c, -1);
+                    const bool placed = roof_corner(lx, lz, c) || cave_step(lx, lz, c, -1);
                     // A stalactite where the cave is two courses tall under it.
                     if (!placed && !solid_c(lx, c - 2, lz) && unedited(lx, c, lz) && unedited(lx, c - 1, lz)
                             && hashf(gx0 + lx, gz0 + lz * 977 + c, 0x5A18) < 1.0f / 40.0f) {
@@ -7794,6 +7887,8 @@ static bool sample_section(int tx, int sy, int tz, TileSample &out) {
         out.vox = gen->vox;
     } else {
         out.vox.assign((size_t)SPAN * out.ysize * SPAN, (uint8_t)MAT_AIR);
+        // The jagged caves read a brick's other columns from these (14.9).
+        const ColumnLoan loan(bcols.data(), gx0 - MARGIN, gz0 - MARGIN, SPAN, g_field.seed);
         for (int lz = -MARGIN; lz < TILE + MARGIN; ++lz) {
             for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
                 const int gx = gx0 + lx, gz = gz0 + lz;
@@ -12896,6 +12991,9 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         // neighbour shows a stud on that face now and then (a headlight
         // brick's), one in 45 face cells under its top course. The column is
         // this region's, the face looks out of it.
+        auto side_stud_at = [&](int lx, int lz, int r, int c) {
+            return hashf(gx0 + lx + 977 * r, gz0 + lz, c ^ 0x51D5) < 1.0f / 45.0f;
+        };
         for (int lz = R.z0; lz < R.z1; ++lz) {
             for (int lx = R.x0; lx < R.x1; ++lx) {
                 const int i = TileSample::idx(lx, lz);
@@ -12910,8 +13008,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                         continue;
                     }
                     for (int c = nc + 1; c < top_c; ++c) {
-                        if (hashf(gx0 + lx + 977 * r, gz0 + lz, c ^ 0x51D5) >= 1.0f / 45.0f
-                                || !course_unedited(gx0 + lx, c, gz0 + lz)) {
+                        if (!side_stud_at(lx, lz, r, c) || !course_unedited(gx0 + lx, c, gz0 + lz)) {
                             continue;
                         }
                         const Vector3 Y((float)DX[r], 0.0f, (float)DZ[r]);
@@ -12928,9 +13025,68 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                 }
             }
         }
+        // BRACKETS on cliff faces: a 1x2 bracket (a shelf, its plate hung
+        // down the face) on two face cells side by side in one course, where
+        // the face stands four courses or more over the ground in front (so
+        // never over a tall slope there) and a course over that ground at the
+        // least. One in 40 pairs; a pair starts on an even cell along the
+        // face, so two never overlap; not where a side stud is.
+        for (int lz = R.z0; lz < R.z1; ++lz) {
+            for (int lx = R.x0; lx < R.x1; ++lx) {
+                const int i = TileSample::idx(lx, lz);
+                if (!as_made(lx, lz) || s.smooth[i]) {
+                    continue;
+                }
+                const int top_c = floor_div(s.tp[i], PLATES_PER_CELL);
+                for (int r = 0; r < 4; ++r) {
+                    const Vector3 Y((float)DX[r], 0.0f, (float)DZ[r]);
+                    const Vector3 Zs(0.0f, 1.0f, 0.0f);
+                    const Vector3 X = Y.cross(Zs);   // along the face
+                    const int ax = (int)std::lround(X.x), az = (int)std::lround(X.z);
+                    const int along = ax != 0 ? gx0 + lx : gz0 + lz;
+                    if ((along & 1) != 0) {
+                        continue;
+                    }
+                    const int bx = lx + ax, bz = lz + az;   // the second face cell
+                    const int bi = TileSample::idx(bx, bz);
+                    if (!as_made(bx, bz) || s.smooth[bi]) {
+                        continue;
+                    }
+                    const int b_top = floor_div(s.tp[bi], PLATES_PER_CELL);
+                    const int na = floor_div(s.tp[TileSample::idx(lx + DX[r], lz + DZ[r])], PLATES_PER_CELL);
+                    const int nb = floor_div(s.tp[TileSample::idx(bx + DX[r], bz + DZ[r])], PLATES_PER_CELL);
+                    if (top_c - na < 4 || b_top - nb < 4 || !as_made(lx + DX[r], lz + DZ[r])
+                            || !as_made(bx + DX[r], bz + DZ[r])) {
+                        continue;
+                    }
+                    const int c_lo = std::max(na, nb) + 2, c_hi = std::min(top_c, b_top) - 1;
+                    for (int c = c_lo; c <= c_hi; ++c) {
+                        if (hashf(gx0 + lx + 613 * r, gz0 + lz, c ^ 0xB4AC) >= 1.0f / 40.0f
+                                || side_stud_at(lx, lz, r, c) || side_stud_at(bx, bz, r, c)
+                                || !s.solid(lx, c * PLATES_PER_CELL + 1, lz) || !s.solid(bx, c * PLATES_PER_CELL + 1, bz)
+                                || !course_unedited(gx0 + lx, c, gz0 + lz) || !course_unedited(gx0 + bx, c, gz0 + bz)) {
+                            continue;
+                        }
+                        // The origin: on the face, at the first cell's edge
+                        // away from the second, the course's foot.
+                        const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r] - 0.5f * X.x) * STUD_M,
+                                (float)(c * PLATES_PER_CELL) * PLATE_M,
+                                ((float)lz + 0.5f + 0.5f * DZ[r] - 0.5f * X.z) * STUD_M);
+                        const int mat = s.voxel(lx, c * PLATES_PER_CELL + 1, lz);
+                        Color k = filament_colour(material_filament(mat));
+                        const float t = piece_tint(g_field.seed, gx0 + lx, gz0 + lz);
+                        push_detail_k(o_detail, DK_BRACKET, X, Y, Zs, o, Color(k.r * t, k.g * t, k.b * t, 1.0f));
+                    }
+                }
+            }
+        }
         // SHORES: land whose top is the water's top course -- the sea's, or a
         // generated lake's (lake_level_at, the generator's own) -- beside a
-        // column the water covers, takes a wet tile (darker, smooth).
+        // column the water covers (both as generated), takes a wet piece
+        // (darker): in runs of 4 studs along the shore (3 in 10 runs) a 1x2
+        // plate whose far stud stands out over the water, where that water
+        // cell has no other land beside it (two never cross); else one cell
+        // in 6 a round plate (a pebble at the water); else a smooth tile.
         {
             const bool sea = BrickFluid::get_sea_on();
             const int sea_top = sea ? BrickFluid::get_sea_course() - 1 : INT_MIN;   // the sea's top course
@@ -12944,10 +13100,11 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                         continue;
                     }
                     bool shore = false;
+                    int wr = -1;   // the water's side
                     for (int r = 0; r < 4 && !shore; ++r) {
                         const int nx = lx + DX[r], nz = lz + DZ[r];
                         const int nc = floor_div(s.tp[TileSample::idx(nx, nz)], PLATES_PER_CELL);
-                        if (nc >= tc) {
+                        if (nc >= tc || !as_made(nx, nz)) {
                             continue;
                         }
                         if (sea && tc == sea_top) {
@@ -12956,6 +13113,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                             const int l = lake_level_at(gen_params(), seed, gx0 + nx, gz0 + nz);
                             shore = l != INT_MIN && l == tc;
                         }
+                        wr = shore ? r : -1;
                     }
                     if (!shore) {
                         continue;
@@ -12963,8 +13121,32 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                     take(lx, lz);
                     Color c = colour_of(lx, lz);
                     c = Color(c.r * 0.72f, c.g * 0.72f, c.b * 0.78f, 1.0f);
-                    push_detail_k(o_detail, DK_SHORE, Vector3(1, 0, 0), UPV, Vector3(0, 0, 1),
-                            Vector3((float)lx * STUD_M, base_y(tp), (float)lz * STUD_M), c);
+                    // A shore plate: its run chosen, the water cell beside no
+                    // other land (only lower ground round it but this cell).
+                    const int wx = lx + DX[wr], wz = lz + DZ[wr];
+                    const int line = DX[wr] != 0 ? gx0 + lx : gz0 + lz;
+                    const int along = DX[wr] != 0 ? gz0 + lz : gx0 + lx;
+                    bool plate_ok = hashf(floor_div(along, 4), line * 4 + wr, 0x5B01) < 0.3f;
+                    for (int q = 0; q < 4 && plate_ok; ++q) {
+                        const int ox = wx + DX[q], oz = wz + DZ[q];
+                        if ((ox != lx || oz != lz) && floor_div(s.tp[TileSample::idx(ox, oz)], PLATES_PER_CELL) >= tc) {
+                            plate_ok = false;
+                        }
+                    }
+                    if (plate_ok) {
+                        const Vector3 Z((float)DX[wr], 0.0f, (float)DZ[wr]);
+                        push_detail_k(o_detail, DK_SHORE_PLATE, UPV.cross(Z), UPV, Z,
+                                Vector3(((float)lx + 0.5f - 0.5f * DX[wr]) * STUD_M, base_y(tp),
+                                        ((float)lz + 0.5f - 0.5f * DZ[wr]) * STUD_M), c);
+                    } else if (hashf(gx0 + lx, gz0 + lz, 0x5B02) < 1.0f / 6.0f) {
+                        const float g = 0.85f + 0.2f * hashf(gx0 + lx, gz0 + lz, 0x5B03);
+                        push_detail_k(o_detail, DK_ROUND_PLATE, Vector3(1, 0, 0), UPV, Vector3(0, 0, 1),
+                                Vector3((float)lx * STUD_M, base_y(tp), (float)lz * STUD_M),
+                                Color(c.r * g, c.g * g, c.b * g, 1.0f));
+                    } else {
+                        push_detail_k(o_detail, DK_SHORE, Vector3(1, 0, 0), UPV, Vector3(0, 0, 1),
+                                Vector3((float)lx * STUD_M, base_y(tp), (float)lz * STUD_M), c);
+                    }
                 }
             }
         }

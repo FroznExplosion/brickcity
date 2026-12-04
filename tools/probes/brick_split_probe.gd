@@ -1,0 +1,134 @@
+extends SceneTree
+## THE BRICK SPLIT THE GAME DRAWS (Docs/TerrainRegions.md 13.4). Headless; a
+## report, not checks. The mine world's fill (DEFAULT_BRICKS, patterns on,
+## the patterns' top course, calibrated), eight surface tiles and a deep
+## section under each:
+##   * every brick a tile draws a face of (build_tile's overlay_bricks), by
+##     footprint, by count and by cells covered: all of them, the studded
+##     tops, the rest (step and cliff faces); sand, red sand and gravel (1x1
+##     always) apart. One-stud-wide bricks: their ends read as 1x1 squares
+##     on a face.
+##   * what the bricks cost a tile: bricks drawn, triangles, studs, the
+##     section's bricks and triangles. Fewer bricks are fewer instances for
+##     the near overlay, fewer seams in the mesh, fewer bricks for a collapse
+##     survey and solve. Bake ms printed too, but debug build and whatever
+##     else runs: ratios between runs of one session at most.
+##
+##     godot --headless --path . --script res://tools/probes/brick_split_probe.gd [-- --shapes=2x4:0.3,1x1:0.05]
+##
+## `--shapes=` overrides shares of DEFAULT_BRICKS.shapes for an A/B.
+
+const TILES := [Vector2i(0, 0), Vector2i(3, -2), Vector2i(-5, 4), Vector2i(8, 8), Vector2i(-12, -7),
+		Vector2i(20, 3), Vector2i(-30, 15), Vector2i(41, -22)]
+
+
+func _initialize() -> void:
+	var presets = load("res://scripts/terrain/worldgen_presets.gd")
+	BrickTerrain.configure(424242)
+	BrickTerrain.set_generator(1)
+	BrickTerrain.reset_gen_params()
+	BrickTerrain.set_flat_mode("--flat" in OS.get_cmdline_user_args())
+	BrickTerrain.set_smooth_terrain(false)
+	BrickTerrain.set_bond_top(true)
+	var fill: Dictionary = presets.complete_bricks({})
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--shapes="):
+			for kv in a.substr(9).split(","):
+				var p := kv.split(":")
+				fill.shapes[p[0]] = float(p[1])
+	print("shapes asked: %s" % [fill.shapes])
+	var c0 := Time.get_ticks_msec()
+	TerrainFit.configure(fill)
+	TerrainFit.set_enabled(true)
+	print("fit set-up (library + calibration): %d ms" % (Time.get_ticks_msec() - c0))
+	var names := BrickTerrain.material_names()
+	var stud := BrickWorld.get_stud_metres()
+	var plate := BrickWorld.get_plate_metres()
+	var groups := {"visible": {}, "tops": {}, "faces": {}}
+	var cells := {"visible": {}, "tops": {}, "faces": {}}
+	var loose := 0
+	var total := 0
+	var tris := 0
+	var studs := 0
+	var ms := 0.0
+	var sec_bricks := 0
+	var sec_tris := 0
+	var one_wide := 0
+	for t: Vector2i in TILES:
+		var d: Dictionary = BrickTerrain.build_tile(t.x, t.y)
+		tris += int(d.get("triangle_count", 0))
+		studs += int(d.get("stud_count", 0))
+		ms += float(d.get("build_ms", 0.0))
+		var b: PackedFloat32Array = d.get("overlay_bricks", PackedFloat32Array())
+		for i in range(0, b.size(), 17):
+			var w := roundi((b[i + 3] - b[i]) / stud)
+			var dd := roundi((b[i + 5] - b[i + 2]) / stud)
+			var mat := int(b[i + 6])
+			total += 1
+			var nm: String = names[mat] if mat < names.size() else "building"
+			if nm in ["sand", "red sand", "gravel"]:
+				loose += 1
+				continue
+			if mini(w, dd) == 1:
+				one_wide += 1
+			var key := "%dx%d" % [mini(w, dd), maxi(w, dd)]
+			var top := b[i + 10] > 0.5
+			for g in ["visible", "tops" if top else "faces"]:
+				groups[g][key] = int(groups[g].get(key, 0)) + 1
+				cells[g][key] = int(cells[g].get(key, 0)) + w * dd
+		# A deep section under the tile (caves).
+		var top_plate := BrickTerrain.surface_plate(t.x * 32 + 16, t.y * 32 + 16)
+		var sy := floori(float(top_plate - 120) / BrickTerrain.get_deep_section_plates())
+		var s: Dictionary = BrickTerrain.build_section(t.x, sy, t.y)
+		sec_bricks += (s.get("overlay_bricks", PackedFloat32Array()) as PackedFloat32Array).size() / 17
+		sec_tris += int(s.get("triangle_count", 0))
+	# What cuts the top course (fit_top: a brick holds one column class, top
+	# plate and material): neighbouring columns that differ.
+	var pairs := 0
+	var d_plate := 0
+	var d_course := 0
+	var d_mat := 0
+	var mats := {}
+	for t: Vector2i in TILES:
+		for z in range(t.y * 32, t.y * 32 + 32):
+			for x in range(t.x * 32, t.x * 32 + 32):
+				var tp := BrickTerrain.surface_plate(x, z)
+				var m := BrickTerrain.solid_at(x, tp, z)
+				mats[m] = int(mats.get(m, 0)) + 1
+				for nb in [Vector2i(1, 0), Vector2i(0, 1)]:
+					var tp2 := BrickTerrain.surface_plate(x + nb.x, z + nb.y)
+					var m2 := BrickTerrain.solid_at(x + nb.x, tp2, z + nb.y)
+					pairs += 1
+					if tp2 != tp:
+						if floori(tp2 / 3.0) == floori(tp / 3.0):
+							d_plate += 1
+						else:
+							d_course += 1
+					elif m2 != m:
+						d_mat += 1
+	print("neighbouring columns: %d%% differ by plates within a course, %d%% by a course or more, %d%% same height other material" % [
+			roundi(100.0 * d_plate / pairs), roundi(100.0 * d_course / pairs), roundi(100.0 * d_mat / pairs)])
+	var mk: Array = mats.keys()
+	mk.sort_custom(func(a, bb): return mats[a] > mats[bb])
+	var ml := "top materials:"
+	for m in mk.slice(0, 8):
+		ml += " %s %d%%" % [names[m] if m < names.size() else str(m), roundi(100.0 * mats[m] / (TILES.size() * 1024))]
+	print(ml)
+	var n_tiles := TILES.size()
+	print("a tile: %d bricks drawn (sand/gravel %d), %d triangles, %d studs, bake %.1f ms; a deep section: %d bricks, %d triangles" % [
+			total / n_tiles, loose / n_tiles, tris / n_tiles, studs / n_tiles, ms / n_tiles,
+			sec_bricks / n_tiles, sec_tris / n_tiles])
+	print("one stud wide (ends read as 1x1 on a face): %d%% of bricks" % roundi(100.0 * one_wide / maxi(total - loose, 1)))
+	for g in ["visible", "tops", "faces"]:
+		var n := 0
+		var c := 0
+		for k in groups[g]:
+			n += groups[g][k]
+			c += cells[g][k]
+		var keys: Array = groups[g].keys()
+		keys.sort_custom(func(a, bb): return groups[g][a] > groups[g][bb])
+		var line := "%s (%d bricks):" % [g, n]
+		for k in keys.slice(0, 10):
+			line += "  %s %d%% (area %d%%)" % [k, roundi(100.0 * groups[g][k] / n), roundi(100.0 * cells[g][k] / c)]
+		print(line)
+	quit()

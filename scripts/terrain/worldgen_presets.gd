@@ -62,11 +62,11 @@ const DEFAULT_BRICKS := {
 	## 13.3; off: the old pattern's tops). On since 2026-11-29: a new tile
 	## +1.7 ms (12.8 against 11.1), the same worst.
 	"fit_top": true,
-	## Share of pattern bricks that jut 1-2 studs out of a cave wall into
-	## the air, part of the generated ground (Docs/TerrainRegions.md 14.3).
-	## 0 until the user decides (at 0.3 one shot at a cave ceiling in
-	## terrain_collapse_probe brought down 154 cells, the limit 100).
-	"juts": 0.0,
+	## Brick-jagged caves (Docs/TerrainRegions.md 14.9): the caves' edges
+	## follow the pattern bricks -- a brick mostly in the wall stands whole
+	## and sticks out, one mostly in the air is cut out whole. Part of the
+	## generated ground. Off until the user decides.
+	"jagged_caves": false,
 	"bands": [{
 		"below_m": 12.0,
 		"shapes": {
@@ -200,12 +200,12 @@ static func fit_top_flag() -> Dictionary:
 		out["fit_top"] = false
 	elif "--fit-top" in args:
 		out["fit_top"] = true
-	# -- --no-juts / --juts=0.3: the juts' share for an A/B (TerrainRegions.md 14.3).
-	if "--no-juts" in args:
-		out["juts"] = 0.0
-	for a in args:
-		if a.begins_with("--juts="):
-			out["juts"] = float(a.get_slice("=", 1))
+	# -- --jagged / --no-jagged: the brick-jagged caves for an A/B
+	# (TerrainRegions.md 14.9).
+	if "--jagged" in args:
+		out["jagged_caves"] = true
+	elif "--no-jagged" in args:
+		out["jagged_caves"] = false
 	return out
 
 

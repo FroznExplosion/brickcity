@@ -246,7 +246,7 @@ struct FitParams {
     double cross = 1.0;         ///< chance a tile edge / section boundary may be crossed
     int float_cells = 500;      ///< a group let go this big floats (0: never)
     bool fit_top = false;       ///< the top course from the fit too (deferred: 12.3)
-    float juts = 0.0f;          ///< share of pattern bricks that jut into cave air (14.3; off for now)
+    bool jagged = false;        ///< brick-jagged caves (14.9; off until the user decides)
     int medium_max = 8;         ///< the biggest footprint (cells) in medium ground
     int offset = 7;             ///< odd courses' squares shifted by this
     bool merge = true;          ///< 1x1s merged into a 1-wide neighbour after a region
@@ -1237,7 +1237,7 @@ FitParams parse(const Dictionary &d) {
     p.cross = (double)d.get("cross", 1.0);
     p.float_cells = (int)d.get("float_cells", 500);
     p.fit_top = (bool)d.get("fit_top", false);
-    p.juts = (float)(double)d.get("juts", 0.0);
+    p.jagged = (bool)d.get("jagged_caves", false);
     p.medium_max = (int)d.get("medium_max", 8);
     p.seed = (int)d.get("seed", 1);
     p.offset = (int)d.get("offset", 7);
@@ -1553,18 +1553,19 @@ bool brick::PatternView::brick(int x, int course, int z, FitBrick &out) {
         // The region's depth: its middle column's generated top over the
         // layer's middle course (a pure function of the world).
         const int64_t key = ((int64_t)(rx & 0x7FFFFFFF) << 32) | (int64_t)(uint32_t)rz;
-        if (key != band_key_) {
+        const int par = course & 1;
+        if (key != band_key_[par]) {
             auto it = band_.find(key);
             if (it == band_.end()) {
                 const int cx = rx * SQ + SQ / 2, cz = rz * SQ + SQ / 2;
-                band_top_ = top_ ? top_(cx, cz) : fdiv(BrickTerrain::generated_plate(cx, cz), 3);
-                band_.emplace(key, band_top_);
+                band_top_[par] = top_ ? top_(cx, cz) : fdiv(BrickTerrain::generated_plate(cx, cz), 3);
+                band_.emplace(key, band_top_[par]);
             } else {
-                band_top_ = it->second;
+                band_top_[par] = it->second;
             }
-            band_key_ = key;
+            band_key_[par] = key;
         }
-        band = L.band_of(band_top_ - (Ly * 3 + 1));
+        band = L.band_of(band_top_[par] - (Ly * 3 + 1));
     }
     const PatternLib::Pattern &P = L.pick(band, Ly & 1, bond_hash(rx, rz, Ly * 0x3C6EF + L.seed * 7919));
     out = lib_unpack(P.bricks[P.cell[k][z - o - rz * SQ][x - o - rx * SQ]], rx, rz, Ly);
@@ -1813,9 +1814,13 @@ std::unique_ptr<World> g_world;
 /// Held while the library is made.
 std::mutex g_remake;
 /// Set on the thread making the library: its own reads of the ground get no
-/// juts (the calibration samples the ground without them, 14.3) and no
-/// library (so nothing waits on itself).
+/// jagged caves (the calibration samples the ground without them, 14.9) and
+/// no library (so nothing waits on itself).
 thread_local bool t_making = false;
+/// Bumped whenever `lib` is swapped: a thread's kept view checks this one
+/// number, not the shared pointer (atomic_load of a shared_ptr is a lock,
+/// and the generator asks for a cell's brick millions of times).
+std::atomic<uint32_t> g_lib_serial{ 1 };
 
 /// The world the ground is generated from now (main thread: it builds the
 /// generator's settings as a Dictionary).
@@ -1847,6 +1852,8 @@ void make_world_library(FitParams &p) {
     g_world->calibration = rep;
     g_world->calibrated = true;
     std::atomic_store(&g_world->lib, lib);
+    g_lib_serial.fetch_add(1);
+    brick::bump_gen_epoch();   // the jagged caves' kept bricks (14.9)
     t_making = was;
 }
 
@@ -1868,7 +1875,7 @@ std::shared_ptr<const brick::PatternLib> world_library() {
     if (!g_world) return nullptr;
     // RUN ORDER (14.7): a library made before the world was set (every
     // probe's --fitted turns the fit on first) was calibrated on that other
-    // world's ground -- other bricks, other juts. Made again here, once, at
+    // world's ground -- other bricks, other caves. Made again here, once, at
     // set-up: the world does not change during play.
     if (!t_making && g_world->enabled.load() && g_world->lib_key.load() != g_world->now_key.load()
             && world_params()) {
@@ -1879,70 +1886,87 @@ std::shared_ptr<const brick::PatternLib> world_library() {
 }
 } // namespace
 
+namespace {
+/// JAGGED CAVES (Docs/TerrainRegions.md 14.9): the generator's hook. The
+/// whole pattern brick over (x, yb, z) -- a pure function of the world, no
+/// cells read -- for the generator to keep whole or cut out whole.
+bool cave_brick(int x, int yb, int z, int &bx, int &bc, int &bz, int &sx, int &sh, int &sz) {
+    if (t_making) return false;
+    // Plain thread_locals (a pointer, not a unique_ptr): no first-use check
+    // on each of the millions of calls. A thread's view is replaced when the
+    // library is; the last one is left at the thread's end (a few KB).
+    thread_local uint32_t t_serial = 0;
+    thread_local brick::PatternView *t_view = nullptr;
+    const uint32_t serial = g_lib_serial.load(std::memory_order_acquire);
+    if (serial != t_serial || t_view == nullptr || g_world->lib_key.load(std::memory_order_relaxed)
+            != g_world->now_key.load(std::memory_order_relaxed)) {
+        // Rarely: a new library (or one to make again for another world).
+        if (!brick::fit_enabled()) return false;
+        std::shared_ptr<const brick::PatternLib> lib = world_library();
+        if (!lib) return false;
+        delete t_view;
+        t_view = new brick::PatternView(std::move(lib));
+        t_serial = serial;
+    }
+    brick::FitBrick b;
+    if (!t_view->brick(x, yb, z, b)) return false;
+    bx = b.x;
+    bc = b.c;
+    bz = b.z;
+    sx = b.sx;
+    sh = b.h;
+    sz = b.sz;
+    return true;
+}
+
+/// The hook in while the fit is on with the setting; out, the generator
+/// pays nothing for it.
+void update_cave_hook() {
+    const std::shared_ptr<const FitParams> P = world_params();
+    brick::set_cave_hook(g_world && g_world->enabled.load() && P && P->jagged ? &cave_brick : nullptr);
+}
+} // namespace
+
 void TerrainFit::configure(const Dictionary &settings) {
     if (!g_world) g_world = std::make_unique<World>();
-    std::lock_guard<std::mutex> lk(g_remake);
-    g_world->now_key.store(world_key());
-    g_world->settings = settings.duplicate(true);
-    g_world->settings_key = g_world->now_key.load();   // a kept calibration is this world's
-    // The calibration and the library only when the game's bricks come from
-    // the fit: off, nobody reads them (set_enabled makes them later).
-    g_world->calibrated = false;
-    g_world->calibration = Dictionary();
-    std::atomic_store(&g_world->lib, std::shared_ptr<const brick::PatternLib>());
-    if (g_world->enabled) {
-        remake_world_library();
-    } else {
-        auto p = std::make_shared<FitParams>(parse(settings));
-        p->patterns = true;
-        std::atomic_store(&g_world->params, std::shared_ptr<const FitParams>(p));
+    {
+        std::lock_guard<std::mutex> lk(g_remake);
+        g_world->now_key.store(world_key());
+        g_world->settings = settings.duplicate(true);
+        g_world->settings_key = g_world->now_key.load();   // a kept calibration is this world's
+        // The calibration and the library only when the game's bricks come from
+        // the fit: off, nobody reads them (set_enabled makes them later).
+        g_world->calibrated = false;
+        g_world->calibration = Dictionary();
+        std::atomic_store(&g_world->lib, std::shared_ptr<const brick::PatternLib>()); g_lib_serial.fetch_add(1);
+        if (g_world->enabled) {
+            remake_world_library();
+        } else {
+            auto p = std::make_shared<FitParams>(parse(settings));
+            p->patterns = true;
+            std::atomic_store(&g_world->params, std::shared_ptr<const FitParams>(p));
+        }
     }
+    update_cave_hook();
 }
 
 void brick::fit_world_changed() {
     if (g_world) g_world->now_key.store(world_key());
 }
 
-namespace {
-/// JUTS (Docs/TerrainRegions.md 14.3): the generator's hook. The pattern
-/// brick over (x, yb, z) -- a pure function of the world, no cells read --
-/// when it is one of the share (`juts`) chosen to jut and is 2 cells or more.
-bool jut_brick(int x, int yb, int z, int &bx, int &bz, int &sx, int &sz) {
-    if (t_making || !brick::fit_enabled()) return false;
-    const std::shared_ptr<const FitParams> P = world_params();
-    if (!P || P->juts <= 0.0f) return false;
-    const std::shared_ptr<const brick::PatternLib> lib = world_library();
-    if (!lib) return false;
-    thread_local std::shared_ptr<const brick::PatternLib> t_lib;
-    thread_local std::unique_ptr<brick::PatternView> t_view;
-    if (t_lib != lib || !t_view) {
-        t_lib = lib;
-        t_view = std::make_unique<brick::PatternView>(lib);
-    }
-    brick::FitBrick b;
-    if (!t_view->brick(x, yb, z, b) || b.sx * b.sz < 2) return false;
-    const uint32_t h = (uint32_t)brick::bond_hash(b.x, b.z, b.c * 7 + 0x7A1) * 2654435761u;
-    if ((float)(h >> 8) / 16777216.0f >= P->juts) return false;
-    bx = b.x;
-    bz = b.z;
-    sx = b.sx;
-    sz = b.sz;
-    return true;
-}
-} // namespace
-
 void TerrainFit::set_enabled(bool on) {
     if (!g_world) g_world = std::make_unique<World>();
-    // The calibration samples the ground WITHOUT juts (they come with the
-    // library it makes): the hook answers no on the thread making it.
+    // The calibration samples the ground WITHOUT the jagged caves (they come
+    // with the library it makes): the hook answers no on the thread making it.
     if (on && world_params()
             && (!g_world->calibrated || g_world->lib_key.load() != g_world->now_key.load())) {
         std::lock_guard<std::mutex> lk(g_remake);
         remake_world_library();
     }
-    // The juts come with the library (the generator's cells change with it).
-    brick::set_jut_hook(on ? &jut_brick : nullptr);
-    if (g_world->enabled.exchange(on) != on) {
+    const bool was = g_world->enabled.exchange(on);
+    // The jagged caves come with the library (the generator's cells change with it).
+    update_cave_hook();
+    if (was != on) {
         brick::bump_field_version();   // every tile drawn again, with the other bricks
     }
 }
@@ -2072,8 +2096,8 @@ int brick::fit_square_offset() {
     return L ? L->offset : -1;
 }
 
-bool TerrainFit::jut_at(int x, int course, int z) {
-    return brick::is_jut((uint32_t)BrickTerrain::get_seed(), x, course, z);
+int TerrainFit::jag_at(int x, int course, int z) {
+    return brick::jag_at((uint32_t)BrickTerrain::get_seed(), x, course, z);
 }
 
 Dictionary TerrainFit::brick_at(int x, int course, int z) {
@@ -2197,7 +2221,7 @@ void TerrainFit::_bind_methods() {
     ClassDB::bind_static_method("TerrainFit", D_METHOD("get_configured"), &TerrainFit::get_configured);
     ClassDB::bind_static_method("TerrainFit", D_METHOD("get_calibration"), &TerrainFit::get_calibration);
     ClassDB::bind_static_method("TerrainFit", D_METHOD("brick_at", "x", "course", "z"), &TerrainFit::brick_at);
-    ClassDB::bind_static_method("TerrainFit", D_METHOD("jut_at", "x", "course", "z"), &TerrainFit::jut_at);
+    ClassDB::bind_static_method("TerrainFit", D_METHOD("jag_at", "x", "course", "z"), &TerrainFit::jag_at);
     ClassDB::bind_static_method("TerrainFit", D_METHOD("set_enabled", "on"), &TerrainFit::set_enabled);
     ClassDB::bind_static_method("TerrainFit", D_METHOD("check_generated", "tile", "y_lo", "y_hi"), &TerrainFit::check_generated);
     ClassDB::bind_static_method("TerrainFit", D_METHOD("get_enabled"), &TerrainFit::get_enabled);

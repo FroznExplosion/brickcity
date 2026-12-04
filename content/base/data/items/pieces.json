@@ -19,6 +19,16 @@
 		"piece_spike": { "name": "Spike", "kind": "piece", "detail": "Spikes", "max_stack": 64, "colour": "#8a8478", "glyph": "♦",
 			"description": "A stalagmite, or a stalactite under a roof. Right: on the top looked at, or hung from the roof looked at." },
 		"piece_side_stud": { "name": "Side stud", "kind": "piece", "detail": "SideStuds", "max_stack": 64, "colour": "#a89f8e", "glyph": "•",
-			"description": "A stud standing out of a wall. Right: on the face looked at." }
+			"description": "A stud standing out of a wall. Right: on the face looked at." },
+		"piece_shore_plate": { "name": "Shore plate", "kind": "piece", "detail": "ShorePlates", "max_stack": 64, "colour": "#8f8a7c", "glyph": "▭",
+			"description": "A 1x2 plate, its far stud standing out over the edge (a shore's lip). Right: on the top looked at, running away from you." },
+		"piece_round_plate": { "name": "Round plate", "kind": "piece", "detail": "RoundPlates", "max_stack": 64, "colour": "#8f8a7c", "glyph": "●",
+			"description": "A 1x1 round plate, a pebble at the water's edge. Right: on the top looked at." },
+		"piece_bracket": { "name": "Bracket", "kind": "piece", "detail": "Brackets", "max_stack": 64, "colour": "#a89f8e", "glyph": "⊐",
+			"description": "A 1x2 bracket: a shelf hung on a wall, its plate down the face. Right: on the face looked at." },
+		"piece_corner_inv_in": { "name": "Inverted inside corner", "kind": "piece", "detail": "SlopeCornersInvIn", "max_stack": 64, "colour": "#8a8478", "glyph": "◹",
+			"description": "An inside corner upside down, under a roof where two steps meet. Right: hung from the roof looked at, opening toward you." },
+		"piece_corner_inv_out": { "name": "Inverted outside corner", "kind": "piece", "detail": "SlopeCornersInvOut", "max_stack": 64, "colour": "#8a8478", "glyph": "◿",
+			"description": "An outside corner upside down, under a roof where a step turns. Right: hung from the roof looked at, falling toward you." }
 	}
 }

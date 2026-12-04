@@ -342,6 +342,18 @@ that empties every loaded class's `static var` containers one by one.
 - Shaders: all 38 together +41 MB static (water.gdshader alone 3.9; drawn
   last in the full run it read 38, an order effect) but **+620 MB private**:
   their pipelines live in the driver.
+  **Corrected 2026-12-03:** taken again with the pipelines counted
+  (`shader_mem_probe` now prints them): all 38 +316 MB private, of which
+  **terrain.gdshader alone 191 MB** (first draw 1.6 s) -- that is the PBR
+  texture arrays it is the first to read (the ~380 MB the teardown's PBR line
+  gives back), not its pipelines. The other 37: ~125 MB for 177 pipelines,
+  **~0.7 MB a pipeline**, ~100 ms each shader's first draw. The mine world
+  draws 17 distinct shaders (9 code families) and 4 built-in material kinds,
+  and has compiled ~200 pipelines by the underground stop (--gate=mem now
+  prints the census, `[shaders]`): **~140 MB, not 620.** One waste found and
+  fixed: printed.gdshader + `INSTANCE_SKY` was made twice (the sky-lit studs
+  and the detail pieces each built their own Shader of the same code), so it
+  compiled twice; now one (`TerrainTile.instance_sky_shader()`).
 - Headless the world-less static is 279 MB against a windowed 414: the
   window and renderer ~100 (an empty window is ~205 static against a
   headless boot's 101), the shaders ~40.
@@ -1373,6 +1385,36 @@ Measured 2026-11-29:
   bricks at the spawn: 1544 against 407, its fill 0.69 ms (worst 1.14)
   against 0.34-0.36.
 
+### 13.4 The split the game draws (2026-12-03)
+
+The user: nearly half of the terrain looks 1x1. `brick_split_probe` counts
+what a tile DRAWS (build_tile's `overlay_bricks`: every brick with a face
+drawn), eight surface tiles of seed 424242, the shipped fill:
+
+| bricks drawn | 1x2 | 1x1 | 2x2 | 2x4 | 1x3 | 1x4 | 2x3 | 2x6 |
+|---|---|---|---|---|---|---|---|---|
+| by count | 29 % | 21 % | 12 % | 10 % | 9 % | 5 % | 4 % | 2 % |
+| by area | 16 % | 6 % | 13 % | 22 % | 7 % | 5 % | 6 % | 8 % |
+
+Tops and step faces alike; sand and gravel (1x1 always) another 6 % of
+bricks drawn. 68 % of bricks are one stud wide: on a face their ends are
+studs-wide squares, so a cliff reads as about half 1x1.
+
+**Asking for bigger bricks barely moves it.** Shares 2x4 30, 2x2 20, 2x6 7,
+1x2 14, 1x1 4 (from 20 / 20 / 3 / 25 / 10): 1x1 20 % of bricks drawn, 1x2
+26 %, 2x4 13 %; a tile 1154 bricks and 3975 triangles against 1213 and 4120
+(-5 %, -4 %); the world's first set-up 5.7 s against 2.4 (calibration). The
+bricks drawn are the CUT ones: the generated heights step by whole courses,
+11 % of neighbouring column pairs, so a step every ~9 studs, and every
+pattern brick a step crosses is tiled again from its own cells (13) --
+those pieces are what is seen, whatever the library holds. Neighbours of one
+height never differ in material there (the top's class is plate and
+material, 13.3).
+
+So the levers are the cuts, not the shares: steps that follow the pattern
+bricks' outlines (14.9's rule on the surface), or cut pieces fitted together
+along a step instead of each brick alone.
+
 ## 14. Edge slopes, the detail layer, juts (2026-11-29)
 
 **The user's rule.** Slopes and juts are PART OF THE TERRAIN (placed by
@@ -1432,6 +1474,11 @@ the same data keys; each its own MultiMesh layer):
 | steep tall slope | `slopes_tall3` / SlopesTall3 | in front of a THREE-course step, 1 stud deep (LEGO's 75 degrees) |
 | side stud | `side_studs` / SideStuds | a cliff face (3+ courses over its neighbour): a stud out of 1 in 45 face cells under the top course (18 m, as the studs) |
 | shore tile | `shore_tiles` / ShoreTiles | land whose top is the sea's top course beside a column the sea covers: a darker (wet) smooth tile |
+| shore plate | `shore_plates` / ShorePlates | a shore cell (as the shore tile's), 3 runs in 10 along the shore: a 1x2 plate, its far stud over the water (14.8) |
+| round plate | `round_plates` / RoundPlates | a shore cell with no shore plate, 1 in 6: a 1x1 round plate (14.8) |
+| bracket | `brackets` / Brackets | a cliff face 4+ courses over the ground in front: a 1x2 bracket on two face cells, 1 in 40 pairs (14.8) |
+| inverted inside corner | `slope_corners_inv_in` / SlopeCornersInvIn | caves: a roof cell with one-course steps down on two sides (14.8) |
+| inverted outside corner | `slope_corners_inv_out` / SlopeCornersInvOut | caves: a roof cell whose two side cells' roof slopes meet at a lower roof's corner (14.8) |
 
 A step's run of 4 studs takes one choice (`step_choice`): 40 % none, else
 27 % steep, 18 % gentle, 15 % curved of all runs.
@@ -1500,7 +1547,7 @@ A step's run of 4 studs takes one choice (`step_choice`): 40 % none, else
   its level beside it.
 - **Open**: breaking and collision (14.4).
 
-### 14.3 Juts (built 2026-12-01; OFF until the user decides)
+### 14.3 Juts (built 2026-12-01; replaced by the jagged caves, 14.9)
 
 The user (2026-12-01): juts are real terrain, so they are part of the
 generator (way 1 of the two looked at on 2026-11-30).
@@ -1611,7 +1658,9 @@ can place pieces.
 - **Items.** Each kind has a piece item (`content/base/data/items/
   pieces.json`, kind `piece`, `detail` = the DETAIL_KINDS node name):
   slope, gentle, curved, tall, steep tall, inside and outside corner,
-  smooth tile (a shore's wet tile breaks as a tile), spike, side stud.
+  smooth tile (a shore's wet tile breaks as a tile), spike, side stud; and
+  (14.8) shore plate, round plate, bracket, inverted inside and outside
+  corner.
   `TerrainTile.DETAIL_ITEMS` maps a kind to its item.
 - **Breaking by hand or tool** (MineBuilder LMB): a piece in front of the
   ground looked at (`MineWorld.detail_ray`, the tiles' own arrays, only on
@@ -1698,3 +1747,155 @@ failing ceiling.
   Probes PASS with `--fitted`: jut, terrain_collapse, mine_world,
   terrain_bricks, terrain_audit, edge_slopes, fluid (79), terrain_nav,
   region_fit `--lookup`.
+
+### 14.8 Shores, brackets, inverted corners (2026-12-03)
+
+The handoff's follow-up 3: more kinds, each placed by the ground's shape
+(never scattered), on its own layer, as generated only.
+
+- **The kinds** (11-15 in `DetailKind`, the rows of 14.2's table):
+  - **Shore plate** (ShorePlates): on a shore cell (land at the sea's or a
+    lake's top course beside water), chosen in runs of 4 studs along the
+    shore (3 runs in 10): a 1x2 studded plate from the cell's land edge, its
+    far stud standing out over the water. Only where that water cell has no
+    other land beside it, so two never cross (a cove's corner keeps its
+    tiles). Mesh `PieceMeshes.shore_plate()` (bottom drawn: it is seen over
+    the water).
+  - **Round plate** (RoundPlates): a shore cell with no shore plate, 1 in 6:
+    a 1x1 round plate with its stud, a pebble at the water.
+    `detail_round_plate()` (not `round_plate()`, the water's piece).
+  - The rest of the shore keeps its wet tile. The wet tint is all three's.
+  - The shore's neighbour must be as generated too now (a pit dug to the
+    sea's level beside the shore made the shore grow tiles before).
+  - **Bracket** (Brackets): a cliff face standing 4+ courses over the
+    ground in front (so never over a tall slope's three courses), a course
+    clear over that ground: two face cells side by side in one course take
+    a 1x2 bracket -- its plate down the face, the shelf at the course's top
+    a stud out with its two studs up (LEGO's 1x2 - 1x2 hung by its plate).
+    1 in 40 pairs; a pair starts on an even cell along the face, so two
+    never overlap; never where a side stud is. The side stud's frame (Y out
+    of the face, Z up), origin at the first cell's far edge. `bracket()`.
+  - **Inverted corners** (SlopeCornersInvIn, SlopeCornersInvOut): under a
+    cave roof (`place_voxel_details`, `roof_corner`), turned over as the
+    roof slopes are (Y down, X and Z swapped where that would mirror it):
+    a roof cell with one-course steps down on two sides, either run chosen,
+    takes an inside corner instead of a slope; a roof cell with no step,
+    whose two side cells each take a one-course roof slope toward the lower
+    roof's corner diagonal from it, takes an outside corner so the turn is
+    whole (the surface places outside corners first and forces the slopes;
+    a cave has no `take` list, so it asks what the sides take instead).
+    The surface corners' meshes.
+- **Names.** `detail_key` keeps the kind's low 4 bits where they were and
+  a fifth in bit 61, so 32 kinds fit and old keys (saved broken lists) are
+  the same; the 16 kinds today still fit in the 4.
+- **Light** (`detail_probe`): a shore plate reads at its land stud, a round
+  plate as a tile, a bracket in front of its first face cell, the inverted
+  corners as the corners (Y down: the course under the roof).
+- **Placing** (MineBuilder `_piece_frame`): a shore plate on the top looked
+  at, running away from the eye (only air asked for its far stud); a round
+  plate as a tile; a bracket on the face looked at, its middle plate on the
+  plate looked at, the second cell to the face's right; the inverted
+  corners hung from the roof looked at, opening toward the eye. A sideways
+  piece's support is now the cell one stud behind its anchor (the same
+  cell as before for a side stud; a bracket's origin is at a cell edge).
+- **Items** (pieces.json): piece_shore_plate, piece_round_plate,
+  piece_bracket, piece_corner_inv_in, piece_corner_inv_out.
+- **Checks**: `edge_slopes_probe` PASS fit off and on -- 11 tiles: 5 shore
+  plates, 9 round plates, 7 brackets (fit on the same), each where its rule
+  puts it (the shore plate's water beside no other land; both bracket cells
+  on a face 4+ courses over the ground, a course clear); deep sections:
+  1153 inverted inside and 254 outside corners, all under a roof with their
+  steps one course down, turned (not mirrored), all in the cave's dark. A
+  lake's shore pieces (tiles and both plates) all at its level beside it.
+  `--gate=details` (windowed) PASS. Placing: the builder's frames for a
+  shore plate, a round plate, a bracket (on a block's face) and both
+  inverted corners (under a plate in the air) all stand.
+- **GPU cost** (`--gate=gpu`, Ground detail Medium, editor closed, 2026-12-03,
+  three runs): the "detail layer hidden" row on foot dGPU +0.04, +0.10,
+  +0.66 ms (25 m up +0.01, +0.02, +0.37) -- hiding the layer saved nothing
+  measurable, against 0.57 ms on 2026-11-30. NOT RELIABLE: every run had
+  another chat's headless probes going (jut, collapse, audit, bricks), and
+  rows that change nothing moved up to 0.9 ms. What is exact: the layer is
+  30 draw calls on foot (0.30k -> 0.27k), as on 11-30, and under 0.01 M
+  triangles; 25 m up, none. The shore and cliff kinds are rare (11 tiles: 5
+  shore plates, 9 round plates, 7 brackets); the inverted corners are in
+  caves (1407 under 11 tiles' deep sections). Take it again on a quiet
+  machine.
+
+### 14.9 Brick-jagged caves (2026-12-03; OFF: the user, given +44 % a new tile)
+
+The user's idea (2026-12-02), in place of the juts (14.3): the cave carving
+itself follows the pattern bricks. A pattern brick on a cave's edge -- some
+of its cells cave air, the rest wall -- that is mostly wall stays whole and
+sticks out into the cave; one that is mostly air is cut out whole, leaving a
+notch. On tall bricks the same rule gives the odd brick sticking up or down.
+The juts' share, hook and setting are gone (`bricks.juts`, `--juts=`).
+
+- **In `biome_cell`** (terrain_biomes.cpp), the one function every reader of
+  the generator calls, as the juts were: a cell under the top course asks
+  the fit's hook (`set_cave_hook`, `cave_brick` in terrain_fit.cpp) for the
+  whole pattern brick over it (`PatternView::brick`: corner, bottom course,
+  size). The brick's cells as the noise cuts them: cave air, wall, or
+  neither. Any cell neither -- open air, the top course, the overhang band,
+  the bedrock's band, sealed against the sea -- and the brick is left as
+  the noise has it (no notch in the surface, a cliff or under the sea).
+  Otherwise, with both cave and wall in it: fewer than half its cells cave,
+  it stands whole (its cave cells take the ground's material there as if no
+  cave were cut); more than half, it is cut out whole; half and half, either
+  by the brick's hash. A function of the brick and the generator alone, so
+  every cell of a brick (every course of a tall one) agrees, whoever asks.
+- **Only ground as generated**: edits win as before (a brick sticking out
+  dug away stays dug); a cut cell is air the way a cave's is.
+- **The cost, kept down**: a thread keeps each brick's answer with all its
+  cells' materials (8192 bricks; the cells are read once a brick, and a
+  tile reads a brick's cells from several columns), the brick last found at
+  each course (most cells skip the library and the hash), and the columns
+  the rule reads (4096). The tile and section samplers lend the rule their
+  own columns (`ColumnLoan`): without it each column was made twice. The hook
+  checks one serial number for a new library instead of loading the shared
+  pointer each cell. ~1.1 MB a worker thread.
+- **Setting**: `bricks.jagged_caves` (false), `-- --jagged` / `-- --no-jagged`
+  for a probe or a gate (`fit_top_flag`). In the calibration's file key (it
+  changes the ground); the calibration samples the ground without it (the
+  thread making the library gets no jagged caves, 14.7).
+- **`TerrainFit.jag_at(x, course, z)`**: 1 a cell solid only because its
+  brick sticks out, -1 air only because its brick was cut out, 0 as the
+  noise has it.
+- **Checks**: `jut_probe` (the file keeps the juts' name): off is off (no
+  cell differs from the noise); on, in four cave boxes 793 cells stick out
+  and 568 are cut, in 560 bricks, 71 of them tall; a filled cell was cave
+  air, a cut one wall under the top course; every changed brick ends whole
+  (all solid or all air, every course); one that stands was at most half
+  air, one cut out at least half; `solid_at` sees all 1361; a brick dug away
+  stays dug; the run-order check (14.7). Probes PASS with the setting off,
+  on and the fit off: terrain_collapse, terrain_bricks, terrain_audit,
+  edge_slopes, fluid (79), terrain_nav, mine_world; region_fit `--lookup`.
+- **The cave ceilings** (terrain_collapse_probe, the user's limit of 100
+  kept): with jagged caves one shot at each of 40 sampled ceilings brings
+  down 1 cell at the most (79 without, 14.7).
+- **Cost, quiet machine** (2026-12-03, editor closed, no other Godot, 72-77 C,
+  not held back; `terrain_stream_bench_probe -- --fitted --sections`, three
+  alternating pairs, each its own process):
+
+| | a new tile, mean / median / worst | a deep section (3 under each tile), mean / median / worst |
+|---|---|---|
+| off | 13.2-13.3 / 13.4-14.2 / 22.3-23.3 ms | 5.9-6.0 / 5.0 / 13.2-13.8 ms |
+| `--jagged` | 18.9-19.2 / 19.6-19.8 / 28.0-30.5 ms | 8.4-8.5 / 7.1-7.4 / 16.9-18.2 ms |
+
+  +44 % a tile, +41 % a section. The generator's own work for a cell under
+  the ground doubles (measured 230 cycles a cell off, ~450 on): each brick
+  reads all its cells (1.15 cells read a cell asked, bricks reaching past a
+  sample), the library's brick for half the cells, the columns past the
+  sample's edge. Before the per-thread caches and the lent columns it was
+  +75 %. Taken down further only by not asking per cell (a sampler that
+  reads by brick): not done.
+- **Pictures**: `--gate=cave -- --fitted` and `-- --fitted --jagged` (one
+  windowed run each): the landing, then four views from the same spot down
+  the cave's longest open runs, lit by a lamp at the eye, no HUD --
+  `user://dev/mine_cave_view_<k>.png` and `..._jagged.png`; the gate prints
+  the cells changed round the landing (49 x 49 studs, 16 courses: 189 stick
+  out, 168 cut). With the setting on, whole bricks with their studs stand
+  out of the floor and walls and the edges step by whole bricks; without
+  it, the noise's cut.
+- **Decided** (the user, 2026-12-03): left off at +44 % a new tile; mixed cave/surface bricks are left as the noise has
+  them (a notch never opens the top course).

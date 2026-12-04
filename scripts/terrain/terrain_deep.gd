@@ -167,6 +167,45 @@ func _plan() -> void:
 	for k in _secs:
 		if _secs[k] != null and _near(k):
 			_collide_pending[k] = true
+	apply_reach()
+
+
+## DRAW REACH. A section's studs, scatter and detail pieces (slopes, spikes,
+## corners) are drawn only within their ranges (TerrainTile.STUD_RANGE,
+## SCATTER_RANGE, DETAIL_KINDS times the Ground detail) of the node's middle,
+## so a section further than that makes none of their nodes, and one that
+## moves out of reach hands them back to the pool. Every section to the Cave
+## view distance used to make them all: at 8, underground, ~14,000 nodes that
+## were never drawn, which filled the engine's shader-instance buffer
+## ("Too many instances using shader instance variables", 2026-12-03).
+func apply_reach() -> void:
+	for d in [_secs, _swaps]:
+		for k in d:
+			if d[k] != null and is_instance_valid(d[k]):
+				_apply_reach(k, d[k])
+
+
+func _apply_reach(k: Vector3i, tile: TerrainTile) -> void:
+	var d := _reach_m(k)
+	tile.set_studs_in_reach(d < TerrainTile.STUD_RANGE + TerrainTile.RANGE_FADE)
+	var detail := 0.0
+	for kind in TerrainTile.DETAIL_KINDS:
+		detail = maxf(detail, float(TerrainTile.DETAIL_KINDS[kind][2]))
+	var scatter := maxf(TerrainTile.SCATTER_RANGE, detail * TerrainTile.detail_scale)
+	tile.set_scatter(d < scatter + TerrainTile.RANGE_FADE)
+
+
+## The least distance from the eye's section to section k, box to box: a
+## node's range is from the middle of what it draws, which can be anywhere in
+## its section (a section clipped by the surface, a cave in one corner), and
+## the eye anywhere in its own. Worked out again when the eye changes section.
+func _reach_m(k: Vector3i) -> float:
+	var tile_m := float(BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
+	var sec_m := float(BrickTerrain.get_deep_section_plates()) * BrickWorld.get_plate_metres()
+	var dk := (k - _centre).abs()
+	var v := Vector3(maxf(0.0, (dk.x - 1) * tile_m), maxf(0.0, (dk.y - 1) * sec_m),
+			maxf(0.0, (dk.z - 1) * tile_m))
+	return v.length()
 
 
 func _near(k: Vector3i) -> bool:
@@ -348,6 +387,7 @@ func _land(t0: int) -> void:
 			tile.set_casts_shadow(false)
 			# Studs on its cave floors (Docs/MineWorld.md 20).
 			tile.set_near(true)
+			_apply_reach(k, tile)
 			built += 1
 		if refresh:
 			# A refresh: hidden and collided now (ground just rebuilt under
