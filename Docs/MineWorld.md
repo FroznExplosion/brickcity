@@ -650,6 +650,24 @@ foot at 1280x720, render scale 0.75), the rows' deltas held:
   from 25 m up looks the same (`user://dev/mine_gpu_up_near45.png` /
   `_near25.png`); on foot inside a forest is the place a card could show.
   The heightfield scene keeps 45.
+- **2026-12-03, the player's settings at 1920x1080 (main 879fb018, editor
+  closed, alone on the machine, 60 C start):** baseline GPU 9.47 ms on foot
+  (0.75 M triangles, 300 draws; shadow 0.15 M), 6.31 ms 25 m up (0.49 M).
+  Triangles are not where the time goes. A row inside +-0.3 ms is noise.
+  On foot: near tiles hidden -1.53 (all of a tile: ground, studs, details);
+  the ground mesh alone ("Surface", new row) -0.69; its shader against a plain
+  material -0.34; the PBR arrays as 1x1 (new row) -0.42; the terrain shader's
+  stud shadows -0.19; seams, chamfers, shader studs, print lines each within
+  noise; the surface casting no shadow within noise; instanced studs/tufts/
+  pebbles -0.32; the faces behind the overlay within noise. 25 m up the
+  ground mesh -0.85 and its shader -0.54, the rest noise. An earlier run that
+  day with other chats' runs starting mid-way read the near tiles at -2.44:
+  not this. Nothing here is worth cutting; the new rows (`near surface`,
+  `terrain shader <feature> off`, `PBR arrays 1x1`) stay for the next look.
+  The same day, the whole list on foot (that disturbed run, rough): water
+  -1.8, trees -1.3 (near trees -0.85), shadow to one 45 m cascade -0.5,
+  far tier -0.3, the brick overlay (real bricks within 12 m) -0.24 and 30k
+  triangles, detail layer and caves ~0.
 
 ## 18. Sky light in the cells (2026-11-21)
 

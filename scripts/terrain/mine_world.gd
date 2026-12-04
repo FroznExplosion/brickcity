@@ -5513,6 +5513,56 @@ func _gpu_far_plain(on: bool) -> void:
 		_gpu_far_mats.clear()
 
 
+## The near tiles' ground meshes (their "Surface" nodes).
+func _gpu_surfaces() -> Array:
+	return _streamer.find_children("Surface", "MeshInstance3D", true, false)
+
+
+var _gpu_surf_mats := {}
+
+func _gpu_surface_plain(on: bool) -> void:
+	if on:
+		var plain_mat := StandardMaterial3D.new()
+		plain_mat.vertex_color_use_as_albedo = true
+		plain_mat.roughness = 1.0
+		for mi: MeshInstance3D in _gpu_surfaces():
+			_gpu_surf_mats[mi] = mi.material_override
+			mi.material_override = plain_mat
+	else:
+		for mi in _gpu_surf_mats:
+			if is_instance_valid(mi):
+				(mi as MeshInstance3D).material_override = _gpu_surf_mats[mi]
+		_gpu_surf_mats.clear()
+
+
+## A terrain shader switch on every near surface's material (and back).
+func _gpu_surface_param(key: String, value: bool) -> void:
+	var seen := {}
+	for mi: MeshInstance3D in _gpu_surfaces():
+		var m := mi.material_override as ShaderMaterial
+		if m != null and not seen.has(m):
+			seen[m] = true
+			m.set_shader_parameter(key, value)
+
+
+## The PBR texture arrays (shader globals) as 1x1 arrays: what their reads
+## cost; back from their project files.
+func _gpu_pbr_tiny(on: bool) -> void:
+	var tiny: Texture2DArray = null
+	if on:
+		tiny = Texture2DArray.new()
+		tiny.create_from_images([Image.create(1, 1, false, Image.FORMAT_RGBA8)])
+	for prop in ProjectSettings.get_property_list():
+		var pn: String = prop.name
+		if not pn.begins_with("shader_globals/"):
+			continue
+		var g: Dictionary = ProjectSettings.get_setting(pn)
+		if str(g.get("type", "")) != "sampler2DArray":
+			continue
+		var v: Texture = tiny if on else load(str(g.get("value", "")))
+		RenderingServer.global_shader_parameter_set(StringName(pn.get_slice("/", 1)), v)
+
+
 ## The faces behind the overlay's bricks (Docs/BrickOverlay.md 6b), tiles'
 ## and sections'.
 func _gpu_behind() -> Array:
@@ -5596,6 +5646,18 @@ func _gpu_toggles() -> Array:
 	t.append(["tree cards hidden", func(): _gpu_hide(_gpu_tree_tier("far")), _gpu_back])
 	t.append(["near trees hidden", func(): _gpu_hide(_gpu_tree_tier("near")), _gpu_back])
 	t.append(["near tiles hidden", func(): _gpu_hide([_streamer]), _gpu_back])
+	# The near ground's own mesh ("Surface") taken apart (2026-12-03): the mesh
+	# alone, its shadow, its shader against a plain one, the shader's
+	# features one by one (on the near surfaces' materials, which the far
+	# tier may share), and the PBR arrays' texture reads.
+	t.append(["near surface hidden", func(): _gpu_hide(_gpu_surfaces()), _gpu_back])
+	t.append(["near surface casts no shadow", func(): _gpu_shadows_off(_gpu_surfaces()), _gpu_back])
+	t.append(["near surface plain material", func(): _gpu_surface_plain(true), func(): _gpu_surface_plain(false)])
+	for k in ["seams_enabled", "chamfer_enabled", "studs_enabled", "stud_shadows_enabled", "print_lines_enabled"]:
+		var key: String = k
+		t.append(["terrain shader " + key.trim_suffix("_enabled") + " off", func(): _gpu_surface_param(key, false),
+				func(): _gpu_surface_param(key, true)])
+	t.append(["PBR arrays 1x1", func(): _gpu_pbr_tiny(true), func(): _gpu_pbr_tiny(false)])
 	t.append(["studs/tufts/pebbles hidden", func(): _gpu_hide(_gpu_instances()), _gpu_back])
 	t.append(["detail layer hidden", func(): _gpu_hide(_gpu_details()), _gpu_back])
 	if bricks != null and _overlay_on:

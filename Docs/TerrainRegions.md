@@ -342,6 +342,18 @@ that empties every loaded class's `static var` containers one by one.
 - Shaders: all 38 together +41 MB static (water.gdshader alone 3.9; drawn
   last in the full run it read 38, an order effect) but **+620 MB private**:
   their pipelines live in the driver.
+  **Corrected 2026-12-03:** taken again with the pipelines counted
+  (`shader_mem_probe` now prints them): all 38 +316 MB private, of which
+  **terrain.gdshader alone 191 MB** (first draw 1.6 s) -- that is the PBR
+  texture arrays it is the first to read (the ~380 MB the teardown's PBR line
+  gives back), not its pipelines. The other 37: ~125 MB for 177 pipelines,
+  **~0.7 MB a pipeline**, ~100 ms each shader's first draw. The mine world
+  draws 17 distinct shaders (9 code families) and 4 built-in material kinds,
+  and has compiled ~200 pipelines by the underground stop (--gate=mem now
+  prints the census, `[shaders]`): **~140 MB, not 620.** One waste found and
+  fixed: printed.gdshader + `INSTANCE_SKY` was made twice (the sky-lit studs
+  and the detail pieces each built their own Shader of the same code), so it
+  compiled twice; now one (`TerrainTile.instance_sky_shader()`).
 - Headless the world-less static is 279 MB against a windowed 414: the
   window and renderer ~100 (an empty window is ~205 static against a
   headless boot's 101), the shaders ~40.

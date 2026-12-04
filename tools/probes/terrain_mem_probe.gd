@@ -43,6 +43,7 @@ func run(world: Node3D) -> void:
 			world.get_tree().quit()
 			return
 	_report("spawn")
+	_shader_census("spawn")
 	await _panel_text()
 	# What ONE visible ReflectionProbe costs: the renderer makes its whole
 	# reflection atlas for the first one (the held-item light box under ground,
@@ -107,6 +108,7 @@ func run(world: Node3D) -> void:
 		await world.get_tree().process_frame
 	_report("25 m underground")
 	_runs_report()
+	_shader_census("25 m underground")
 	var tree := world.get_tree()
 	var keep_alive: RefCounted = self   # the world holds this probe in a meta; the teardown frees the world
 	await _teardown()
@@ -418,6 +420,64 @@ func _collect_mats(n: Node, mats: Dictionary) -> void:
 			mats[env.sky.sky_material] = true
 	for c in n.get_children():
 		_collect_mats(c, mats)
+
+
+## THE SHADERS DRAWN, AND THE PIPELINES COMPILED (Docs/TerrainRegions.md
+## 2.3: the game's shaders hold ~620 MB of private bytes in the driver, their
+## compiled pipelines). Every material on a drawn thing, by its Shader: a
+## file's path, or a variant made at run time (the file's code with a
+## `#define` put in) shown by its defines and grouped with the others of the
+## same code. Then the renderer's pipeline compilations so far, by source.
+func _shader_census(when: String) -> void:
+	var mats := {}
+	_collect_mats(_world.get_tree().root, mats)
+	for m in mats.keys():
+		var nx: Material = (m as Material).next_pass
+		while nx != null and not mats.has(nx):
+			mats[nx] = true
+			nx = nx.next_pass
+	var shaders := {}    # Shader -> materials using it
+	var base_mats := {}  # BaseMaterial3D signature -> count
+	for m in mats.keys():
+		if m is ShaderMaterial and (m as ShaderMaterial).shader != null:
+			var sh: Shader = (m as ShaderMaterial).shader
+			shaders[sh] = int(shaders.get(sh, 0)) + 1
+		elif m is BaseMaterial3D:
+			var b := m as BaseMaterial3D
+			var sig := "%s shading %d transparency %d cull %d vcolor %s tex %s" % [b.get_class(), b.shading_mode,
+					b.transparency, b.cull_mode, b.vertex_color_use_as_albedo, b.albedo_texture != null]
+			base_mats[sig] = int(base_mats.get(sig, 0)) + 1
+	var families := {}   # code without defines -> [labels]
+	for sh in shaders.keys():
+		var code: String = (sh as Shader).code
+		var defs := PackedStringArray()
+		var body := PackedStringArray()
+		for line in code.split("\n"):
+			if line.strip_edges().begins_with("#define"):
+				defs.append(line.strip_edges().trim_prefix("#define").strip_edges())
+			else:
+				body.append(line)
+		var key := "\n".join(body).hash()
+		var label: String = (sh as Shader).resource_path.get_file()
+		if label == "":
+			label = "(run time) " + (" ".join(defs) if not defs.is_empty() else "no defines")
+		if not families.has(key):
+			families[key] = []
+		(families[key] as Array).append("%s x%d" % [label, int(shaders[sh])])
+	print("[shaders] %s: %d materials, %d distinct shaders (%d code families), %d built-in material kinds" % [when,
+			mats.size(), shaders.size(), families.size(), base_mats.size()])
+	var fam_list := families.values()
+	fam_list.sort_custom(func(x: Array, y: Array) -> bool: return x.size() > y.size())
+	for f in fam_list:
+		print("[shaders]   %d: %s" % [(f as Array).size(), ", ".join(f as Array)])
+	for sig in base_mats:
+		print("[shaders]   built-in: %s x%d" % [sig, int(base_mats[sig])])
+	var names := ["canvas", "mesh", "surface", "draw", "specialization"]
+	var parts := PackedStringArray()
+	for i in names.size():
+		parts.append("%s %d" % [names[i], RenderingServer.get_rendering_info(
+				RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_CANVAS + i)])
+	print("[shaders] pipelines compiled so far: %s" % ", ".join(parts))
 
 
 func _mat_textures(m: Material, seen: Dictionary) -> void:
