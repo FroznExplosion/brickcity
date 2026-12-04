@@ -13,13 +13,18 @@ extends SceneTree
 ##                 host's state (late join = save = checkpoint); movement
 ##                 arrives smooth through lost samples; a leaver is gone
 ##                 everywhere. Then the same over real ENet on 127.0.0.1.
+##   split screen  a machine holding two local players (Estate.md 8.5): each has
+##                 its own player id, wallet and puppet elsewhere; a hit on one
+##                 reaches that one; the wallets' two pools, the chest and the
+##                 shared lives (8.2-8.4) behave and agree on every machine.
 ##   the room      scenes/estate/haunt_room.tscn as a host and N clients (1-3,
 ##                 default 2), each in its own world: the haunt gate's story
 ##                 told across machines -- a client's player wakes the room,
 ##                 the doors lock and the lights stutter on every machine, the
 ##                 ghosts are drawn where the host has them, a client's hits
 ##                 break furniture (a request), a client's beam burns a spirit
-##                 and the team's plasma, a ghost hurts a remote player, a late
+##                 and their own plasma, a ghost hurts a remote player, a
+##                 player going down costs the shared pool a life, a late
 ##                 joiner gets the room as it is, the room clears everywhere.
 
 var _ok_n := 0
@@ -51,6 +56,7 @@ func _frames(n: int) -> void:
 func _run() -> void:
 	await _link_part()
 	await _enet_part()
+	await _split_part()
 	if not "--link" in OS.get_cmdline_user_args():
 		await _room_part()
 	print("[estate-net] %d ok, %d FAIL" % [_ok_n, _fail_n])
@@ -213,6 +219,93 @@ func _enet_part() -> void:
 	await _frames(2)
 
 
+# --------------------------------------------------------------------------- split screen
+
+func _split_part() -> void:
+	print("split screen: a client holding two local players")
+	var h := _net("SHost")
+	var c := _net("SClient")
+	var parts := []
+	var made := {}
+	for pair in [["h", h], ["c", c]]:
+		var pl := EstatePlayers.new()
+		pl.net = pair[1]
+		var root3 := Node3D.new()
+		root.add_child(root3)
+		pl.puppet_parent = root3
+		root3.add_child(pl)
+		var wl := EstateWallets.new()
+		wl.net = pair[1]
+		wl.players = pl
+		root3.add_child(wl)
+		made[pair[0]] = {"players": pl, "wallets": wl, "root": root3}
+	var got := {0: 0.0, 1: 0.0}
+	var body := func(slot: int, where: Vector3) -> Node3D:
+		var b := Node3D.new()
+		(made.c.root as Node3D).add_child(b)
+		b.global_position = where
+		return b
+	var hb := Node3D.new()
+	(made.h.root as Node3D).add_child(hb)
+	var hp: EstatePlayers = made.h.players
+	var cp: EstatePlayers = made.c.players
+	var hw: EstateWallets = made.h.wallets
+	var cw: EstateWallets = made.c.wallets
+	hp.add_local(0, hb, Callable(), Callable(), Callable())
+	hw.flashback_start("clock", 5.0, 40.0, 3)
+	EstateNet.loopback(h, c)
+	for slot in 2:
+		cp.add_local(slot, body.call(slot, Vector3(slot * 2.0, 0.0, 0.0)), Callable(),
+				func() -> int: return 0,
+				func(amount: float, _el: StringName) -> float:
+					got[slot] += amount
+					return amount)
+	await _frames(20)
+	var c0 := EstatePlayers.pid_of(c.peer_id, 0)
+	var c1 := EstatePlayers.pid_of(c.peer_id, 1)
+	_ok("one machine, two players, each with its own id", hp.all_pids().size() == 3
+			and hp.has_player(c0) and hp.has_player(c1) and cp.all_pids() == hp.all_pids(), str(hp.all_pids()))
+	_ok("the host draws both as puppets, where they stand", hp.puppets.size() == 2
+			and (hp.puppets[c1] as Node3D).global_position.distance_to(Vector3(2.0, 0.0, 0.0)) < 0.05
+			and cp.puppets.size() == 1)
+	_ok("each has a wallet with fresh flashback pools", [c0, c1].all(func(pid: int) -> bool:
+			return cw.get_value(pid, "fb_bricks") == 5.0 and cw.get_value(pid, "fb_plasma") == 40.0))
+	hp.hurt(hp.puppets[c1], 7.0)
+	await _frames(6)
+	_ok("a hit on the second reaches the second only", got[1] == 7.0 and got[0] == 0.0, str(got))
+	hw.add(c1, "fb_bricks", 3.0)
+	hw.earn_gold(c1, 9.0)
+	hw.add(c0, "house_plasma", 2.0)
+	_ok("spending more than you have is refused", not hw.spend(c0, "fb_plasma", 41.0)
+			and hw.spend(c0, "fb_plasma", 10.0))
+	await _frames(12)
+	_ok("wallets change per player and agree", cw.get_value(c1, "fb_bricks") == 8.0
+			and cw.get_value(c1, "score") == 9.0 and cw.get_value(c0, "fb_plasma") == 30.0
+			and cw.get_value(c0, "fb_bricks") == 5.0 and h.state.digest() == c.state.digest())
+	hw.flashback_end()
+	await _frames(6)
+	_ok("the flashback's end empties its pools and puts each score in the chest",
+			cw.get_value(c1, "fb_bricks") == 0.0 and cw.get_value(c1, "score") == 0.0
+			and cw.chest("clock", c1) == 9.0 and cw.get_value(c0, "house_plasma") == 2.0
+			and not cw.in_flashback())
+	cw.take_chest(c1, "clock")
+	await _frames(6)
+	_ok("in the house, a player takes their gold from the chest", cw.get_value(c1, "gold") == 9.0
+			and cw.chest("clock", c1) == 0.0 and cw.get_value(c0, "gold") == 0.0)
+	_ok("lives are one pool", hw.lose_life() and hw.lose_life() and hw.lose_life() and not hw.lose_life())
+	await _frames(6)
+	_ok("...the same everywhere", cw.lives() == 0 and h.state.digest() == c.state.digest())
+	c.leave()
+	await _frames(6)
+	_ok("a machine leaving takes both its players", hp.all_pids().size() == 1 and hp.puppets.is_empty())
+	h.leave()
+	for k in made:
+		(made[k].root as Node).queue_free()
+	h.queue_free()
+	c.queue_free()
+	await _frames(2)
+
+
 # --------------------------------------------------------------------------- the room
 
 var _machines: Array = []    # [{scene, net, view}]
@@ -276,7 +369,7 @@ func _room_part() -> void:
 	c1.pawn.place(Vector3(0.6, 0.05, 6.0))
 	await _frames(40)
 	var at: Vector3 = c1.pawn.body.global_position
-	var seen: Node3D = host.players.puppets.get(c1.net.peer_id)
+	var seen: Node3D = host.players.puppets.get(c1.my_pid)
 	_ok("a client's player is drawn where it is on the host", seen != null
 			and seen.global_position.distance_to(at) < 0.3,
 			"%.2f m" % (seen.global_position.distance_to(at) if seen else -1.0))
@@ -336,12 +429,15 @@ func _room_part() -> void:
 			_every(func(s: HauntRoomScene) -> bool:
 				var g := s.ghost(table_id)
 				return g != null and g.is_exposed() and (s.worn.get(g) as WornBuild).standing() == 0))
-	_ok("...which paid bricks into the team purse, the same everywhere",
-			host.purse_bricks > 0.0 and _every(func(s: HauntRoomScene) -> bool:
-				return is_equal_approx(s.purse_bricks, host.purse_bricks)), "%d" % roundi(host.purse_bricks))
+	var p1 := c1.my_pid
+	var b1 := host.wallets.get_value(p1, "fb_bricks")
+	_ok("...which paid its breaker's bricks, the same on every machine",
+			b1 > 0.0 and _every(func(s: HauntRoomScene) -> bool:
+				return s.wallets.get_value(p1, "fb_bricks") == b1), "%d" % roundi(b1))
 
 	# Another client's beam burns the spirit.
-	var plasma_before := host.purse_plasma
+	var pl := c_last.my_pid
+	var plasma_before := host.wallets.get_value(pl, "fb_plasma")
 	c_last.beam_forced = true
 	var t := 0
 	while host.ghost(table_id) != null and t < 60 * 6:
@@ -356,9 +452,22 @@ func _room_part() -> void:
 	_ok("a client's beam burns the spirit out (%.1f s)" % (t / 60.0),
 			host.ghost(table_id) == null and _every(func(s: HauntRoomScene) -> bool:
 				return s.ghost(table_id) == null or s.ghost(table_id).phase == BaseGhost.Phase.GONE))
-	_ok("...burning the team's plasma, the same everywhere (%d -> %d)" % [roundi(plasma_before), roundi(host.purse_plasma)],
-			host.purse_plasma < plasma_before + HauntRoomScene.PLASMA_PER_BURN
-			and _every(func(s: HauntRoomScene) -> bool: return is_equal_approx(s.purse_plasma, host.purse_plasma)))
+	var pl_after := host.wallets.get_value(pl, "fb_plasma")
+	_ok("...burning its own plasma and paying it plasma and score, the same everywhere (%d -> %d, score %d)" % [
+			roundi(plasma_before), roundi(pl_after), roundi(host.wallets.get_value(pl, "score"))],
+			pl_after < plasma_before + HauntRoomScene.PLASMA_PER_BURN
+			and host.wallets.get_value(pl, "score") == HauntRoomScene.GOLD_PER_SPIRIT
+			and _every(func(s: HauntRoomScene) -> bool:
+				return s.wallets.wallet(pl) == host.wallets.wallet(pl)))
+
+	# A player goes down: one life from the shared pool.
+	c1.pawn.health.apply_impact(1e9, &"")
+	await _frames(10)
+	_ok("a client's player going down costs the shared pool a life everywhere",
+			_every(func(s: HauntRoomScene) -> bool: return s.wallets.lives() == HauntRoomScene.START_LIVES - 1),
+			"%d" % host.wallets.lives())
+	c1.pawn.health.reset()     # back up at once (the scene's own respawn waits 4 s)
+	await _frames(10)
 
 	# A ghost hits a remote player: the host sends it to them.
 	# (The ghosts are fighting too and health regenerates: the number moves by more
@@ -366,10 +475,10 @@ func _room_part() -> void:
 	var hp_before := c1.pawn.health.total_current()
 	var landed := [false]
 	var on_c1 := func(name: StringName, args: Array, _from: int) -> void:
-		if name == EstatePlayers.HURT and int(args[0]) == c1.net.peer_id and is_equal_approx(float(args[1]), 25.0):
+		if name == EstatePlayers.HURT and int(args[0]) == c1.my_pid and is_equal_approx(float(args[1]), 25.0):
 			landed[0] = true
 	c1.net.applied.connect(on_c1)
-	host._ghost_damage(host.players.puppets[c1.net.peer_id], 25.0, &"")
+	host._ghost_damage(host.players.puppets[c1.my_pid], 25.0, &"")
 	await _frames(10)
 	c1.net.applied.disconnect(on_c1)
 	_ok("a ghost's hit on a remote player lands on their machine",
@@ -384,7 +493,8 @@ func _room_part() -> void:
 		await _frames(30)
 		_ok("a late joiner gets the room as it is", late.net.is_ready() and late.room.is_awake()
 				and late.room.is_locked() and late._door_shut() and late.ghost(table_id) == null
-				and is_equal_approx(late.purse_bricks, host.purse_bricks),
+				and late.wallets.wallet(p1) == host.wallets.wallet(p1)
+				and late.purse_plasma == HauntRoomScene.START_PLASMA and late.wallets.lives() == host.wallets.lives(),
 				"room %d, table %s" % [late.room.state, late.ghost(table_id)])
 		_ok("...and everyone sees one more player", _every(func(s: HauntRoomScene) -> bool:
 				return s.players.bodies().size() == _clients + 2))
@@ -422,7 +532,7 @@ func _room_part() -> void:
 		print("    %s sent %d B/s: %s" % [pair[0], roundi(total / secs), ", ".join(parts)])
 
 	# A client leaves.
-	var gone_id := c1.net.peer_id
+	var gone_id := c1.my_pid
 	c1.net.leave()
 	await _frames(10)
 	_ok("a client leaving is gone from every other machine", _every(func(s: HauntRoomScene) -> bool:
