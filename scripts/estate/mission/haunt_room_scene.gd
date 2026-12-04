@@ -20,6 +20,12 @@ extends Node3D
 ## spirit put down pays plasma; the beam burns plasma while it is on.
 ##
 ## Keys: the player's own (move, fire, guns) . F (held) plasma beam . R restart.
+##
+## Co-op, 1-4 (Docs/EstateNet.md 6): `-- --host[=port]` hosts, `-- --join=address[:port]`
+## joins; neither is solo, a host with no clients. The host runs the ghosts and
+## decides the room, the purses and every break; clients draw the ghosts from
+## snapshots and send their hits as requests. tools/probes/estate_net_probe.gd
+## runs this scene as host + clients in one process.
 
 const PLAYER_START := Vector3(0.0, 0.0, 7.0)
 ## The parlour: x -5..5, z -9..0; doorways in the south wall (to the hall) and
@@ -34,6 +40,25 @@ const START_PLASMA := 60.0
 const BRICKS_PER_SHELL := [6.0, 10.0, 18.0]
 const PLASMA_PER_BURN := 12.0
 const RESPAWN_AFTER := 4.0
+## Ghost snapshots: host -> clients, unreliable.
+const GHOST_HZ := 20.0
+const GHOST_STREAM := &"ghosts"
+## The host sends the purses at most this often while they change.
+const PURSE_EVERY := 0.2
+
+## The co-op link. Set before the scene enters the tree (a probe's loopback),
+## else made from the command line (solo when nothing is asked).
+var net: EstateNet
+var players: EstatePlayers
+## Scripted (a gate or a probe): no mouse, no autosave, the beam by beam_forced.
+var scripted := false
+## Ghosts by id: the same id names the same ghost on every machine (made in the
+## same order from the same seed). null once gone.
+var ghost_by_id: Array = []
+var _tracks := {}         # ghost id -> EstateTrack (clients)
+var _purse_dirty := false
+var _purse_sent_at := -1.0
+var _frame := 0
 
 var bricks: DefenseBricks
 var room: HauntRoom
@@ -66,15 +91,246 @@ var _event_until := 0.0
 
 func _ready() -> void:
 	_gate = "--gate" in OS.get_cmdline_user_args()
+	var net_check := "--net-check" in OS.get_cmdline_user_args()
+	scripted = scripted or _gate or net_check
 	_rng.seed = 0x4A47
+	_make_net()
 	_build_world()
 	_build_house()
 	_build_player()
 	_build_beam()
 	_build_room()
+	_build_players()
+	_listen()
 	_build_hud()
 	if _gate:
 		_run_gate.call_deferred()
+	elif net_check:
+		var c := EstateNetCheck.new()
+		c.name = "NetCheck"
+		c.scene = self
+		add_child(c)
+
+
+# --------------------------------------------------------------------------- net
+
+func _make_net() -> void:
+	if net == null:
+		net = EstateNet.new()
+		for a in OS.get_cmdline_user_args():
+			if a == "--host" or a.begins_with("--host="):
+				var port := int(a.get_slice("=", 1)) if "=" in a else EstateNet.DEFAULT_PORT
+				var err := net.host(port)
+				print("[haunt] hosting on %d: %s" % [port, error_string(err)])
+			elif a.begins_with("--join="):
+				var where := a.get_slice("=", 1)
+				var port := int(where.get_slice(":", 1)) if ":" in where else EstateNet.DEFAULT_PORT
+				var err := net.join(where.get_slice(":", 0), port)
+				print("[haunt] joining %s: %s" % [where, error_string(err)])
+	net.name = "Net"
+	if net.get_parent() == null:
+		add_child(net)
+
+
+func _build_players() -> void:
+	players = EstatePlayers.new()
+	players.name = "Players"
+	players.net = net
+	players.puppet_parent = self
+	players.local_body = pawn.body
+	players.local_look = func() -> Vector2:
+		var a := cam.look_angles()
+		return Vector2(pawn.body.global_rotation.y + a.y, a.x)
+	players.local_flags = func() -> int:
+		return (EstatePlayers.BEAM if beam != null and beam.active else 0) \
+				| (EstatePlayers.DOWN if pawn.health.is_dead() else 0)
+	players.hurt_local = _hurt_local
+	add_child(players)
+	room.players = func() -> Array:
+		return players.bodies().filter(func(b: Node3D) -> bool:
+			return not (b.has_method("is_dead") and b.is_dead()))
+
+
+## The commands, requests and streams of this scene (Docs/EstateNet.md 6).
+func _listen() -> void:
+	net.handle(&"room_set", func(args: Array, _from: int) -> void:
+		if String(args[0]) == String(room.name):
+			room.apply_state(int(args[1]) as HauntRoom.State, String(args[2])))
+	net.handle(&"room_tell", func(args: Array, _from: int) -> void:
+		if String(args[0]) == String(room.name):
+			room.apply_tell(ghost(int(args[1])), float(args[2])))
+	net.handle(&"ghost_exposed", func(args: Array, _from: int) -> void:
+		var id := int(args[0])
+		net.state.set_value("ghost/%d" % id, 1)
+		var g := ghost(id)
+		if g != null and g.phase == BaseGhost.Phase.POSSESSED:
+			g.break_shell())
+	net.handle(&"ghost_gone", func(args: Array, _from: int) -> void:
+		var id := int(args[0])
+		net.state.set_value("ghost/%d" % id, 2)
+		var g := ghost(id)
+		if g != null and g.phase != BaseGhost.Phase.GONE:
+			g.banish())
+	net.handle(&"purse", func(args: Array, _from: int) -> void:
+		purse_bricks = float(args[0])
+		purse_plasma = float(args[1])
+		net.state.set_value("purse", [purse_bricks, purse_plasma]))
+	net.on_request(&"ghost_hit", _on_ghost_hit)
+	net.on_stream(GHOST_STREAM, _on_ghost_snapshot)
+	net.joined.connect(_catch_up)
+
+
+## The ghost `id` names, or null if it is gone.
+func ghost(id: int) -> BaseGhost:
+	if id < 0 or id >= ghost_by_id.size():
+		return null
+	var g: Variant = ghost_by_id[id]
+	if g == null or not is_instance_valid(g):
+		return null
+	return g as BaseGhost
+
+
+func _id_of(g: BaseGhost) -> int:
+	return ghost_by_id.find(g)
+
+
+## A joiner: the host's state, all at once and quietly.
+func _catch_up() -> void:
+	var r: Variant = net.state.get_value("room/" + String(room.name))
+	if r is Array:
+		room.apply_state(int(r[0]) as HauntRoom.State, String(r[1]), true)
+	for key in net.state.keys_under("ghost/"):
+		var id := int(String(key).get_slice("/", 1))
+		var g := ghost(id)
+		if g == null:
+			continue
+		match int(net.state.get_value(key)):
+			1:
+				if g.phase == BaseGhost.Phase.POSSESSED:
+					g.break_shell()
+			2:
+				ghosts.erase(g)
+				ghost_by_id[id] = null
+				g.queue_free()
+	var p: Variant = net.state.get_value("purse")
+	if p is Array:
+		purse_bricks = float(p[0])
+		purse_plasma = float(p[1])
+
+
+## Host: a player's hit on a ghost, as their machine saw it.
+func _on_ghost_hit(args: Array, _from: int) -> void:
+	var g := ghost(int(args[0]))
+	if g == null or g.phase == BaseGhost.Phase.GONE:
+		return
+	var p := DamagePacket.new()
+	p.amount = float(args[1])
+	if StringName(args[2]) == plasma.id:
+		p.element = plasma
+		p.element_ratio = float(args[3])
+	p.crit = bool(args[4])
+	p.crit_multiplier = float(args[5])
+	p.melee = bool(args[6])
+	DamageSystem.resolve(p, g)
+	var dir: Vector3 = args[7]
+	if dir != Vector3.ZERO:
+		g.react_to_hit(dir, 1.0)
+
+
+## Client: a hit on a ghost goes to the host (DamageSystem's `takes_packet`).
+func _ask_hit(g: BaseGhost, packet: DamagePacket) -> DamageSystem.DamageResult:
+	var el: StringName = packet.element.id if packet.element != null else &""
+	var dir := Vector3.ZERO
+	if cam != null:
+		dir = -cam.global_transform.basis.z
+	net.ask(&"ghost_hit", [_id_of(g), packet.amount, el, packet.element_ratio,
+			packet.crit, packet.crit_multiplier, packet.melee, dir])
+	g.react_to_hit(dir, 0.6)
+	return DamageSystem.DamageResult.new()
+
+
+## What a client's ghost hands DamageSystem instead of itself.
+class HitProxy extends RefCounted:
+	var scene: Object   # the HauntRoomScene; untyped, or the two classes cycle (exit crash)
+	var g: BaseGhost
+
+	func take_packet(packet: DamagePacket) -> DamageSystem.DamageResult:
+		return scene.call(&"_ask_hit", g, packet)
+
+
+## Host: where every ghost is and how worn, ~20 Hz.
+func _send_ghosts() -> void:
+	var list: Array = []
+	for id in ghost_by_id.size():
+		var g := ghost(id)
+		if g == null or g.phase == BaseGhost.Phase.GONE:
+			continue
+		list.append([id, g.global_position, g.rotation.y,
+				g.pool.get_layer_value(0) if g.pool != null else 0.0,
+				g.pool.get_layer_value(1) if g.pool != null else 0.0])
+	if not list.is_empty():
+		net.stream(GHOST_STREAM, [EstateNet.clock(), list])
+
+
+func _on_ghost_snapshot(_from: int, data: Variant) -> void:
+	if net.decides() or not (data is Array):
+		return
+	var stamp := float(data[0])
+	for row in data[1]:
+		var id := int(row[0])
+		var g := ghost(id)
+		if g == null:
+			continue
+		var tr: EstateTrack = _tracks.get(id)
+		if tr == null:
+			tr = EstateTrack.new()
+			_tracks[id] = tr
+		tr.push(stamp, row[1], float(row[2]), EstateNet.clock())
+		_mirror_pool(g, float(row[3]), float(row[4]))
+
+
+## Client: the host's health numbers, without the signals (a break comes as
+## its own command, ghost_exposed). The shell is kept above zero until then.
+static func _mirror_pool(g: BaseGhost, shell: float, ecto: float) -> void:
+	var pool := g.pool
+	if pool == null or pool.layer_count() < 2 or g.phase == BaseGhost.Phase.GONE:
+		return
+	if g.phase == BaseGhost.Phase.POSSESSED:
+		shell = maxf(shell, pool.layer_configs[0].max_value * 0.001)
+	pool._current[0] = minf(shell, pool.layer_configs[0].max_value)
+	pool._current[1] = maxf(minf(ecto, pool.layer_configs[1].max_value), 0.001)
+
+
+func _draw_ghosts(delta: float) -> void:
+	var now := EstateNet.clock()
+	for id in _tracks:
+		var g := ghost(int(id))
+		var tr: EstateTrack = _tracks[id]
+		if g == null or not tr.has_samples() or g.phase == BaseGhost.Phase.GONE:
+			continue
+		var s := tr.at(now, delta)
+		g.global_position = s[0]
+		g.rotation.y = float(s[1])
+
+
+## The purses, host only: the one place they change (Docs/Estate.md 9).
+func _pay(bricks_paid: float, plasma_paid: float) -> void:
+	if not net.decides():
+		return
+	purse_bricks += bricks_paid
+	purse_plasma = maxf(purse_plasma + plasma_paid, 0.0)
+	_purse_dirty = true
+
+
+func _send_purse() -> void:
+	if not _purse_dirty:
+		return
+	var now := EstateNet.clock()
+	if now - _purse_sent_at < PURSE_EVERY and _purse_sent_at >= 0.0:
+		return
+	_purse_dirty = false
+	_purse_sent_at = now
+	net.act(&"purse", [purse_bricks, purse_plasma])
 
 
 # --------------------------------------------------------------------------- world
@@ -181,7 +437,7 @@ func _build_room() -> void:
 	room.name = "Parlour"
 	room.bounds = ROOM
 	room.bricks = bricks
-	room.player = pawn.body
+	room.net = net
 	room.doors = [
 		{"at": Vector3(0.0, 0.0, ROOM.end.z), "along": Vector3.RIGHT, "width": DOOR_WIDTH + 0.4},
 		{"at": Vector3(ROOM.end.x, 0.0, -4.5), "along": Vector3.BACK, "width": DOOR_WIDTH + 0.4},
@@ -233,24 +489,45 @@ func _resident(id: StringName, kind: BaseGhost.Archetype, at: Vector3) -> BaseGh
 	b.ghost = g
 	b.mode = GhostBehavior.Mode.FREE_ROAM
 	b.player = pawn.body
+	b.target_source = func() -> Array:
+		return players.puppets.values() if players != null else []
 	b.damage_sink = _ghost_damage
 	b.rng = _rng
 	b.attack_damage = 10.0
 	g.add_child(b)
+	var gid := ghost_by_id.size()
+	ghost_by_id.append(g)
+	if not net.decides():
+		# A client's ghost is drawn from the host's snapshots: no mind of its own,
+		# and a hit on it is a request to the host.
+		b.process_mode = Node.PROCESS_MODE_DISABLED
+		var proxy := HitProxy.new()
+		proxy.scene = self
+		proxy.g = g
+		g.set_meta(&"takes_packet", proxy)
 	g.exposed.connect(func(_at: Vector3) -> void:
-		purse_bricks += BRICKS_PER_SHELL[int(made.prop.weight)])
+		if net.decides():
+			net.act(&"ghost_exposed", [gid])
+		_pay(BRICKS_PER_SHELL[int(made.prop.weight)], 0.0))
 	g.banished.connect(func(_at: Vector3) -> void:
-		purse_plasma += PLASMA_PER_BURN
+		if net.decides():
+			net.act(&"ghost_gone", [gid])
+		_pay(0.0, PLASMA_PER_BURN)
 		ghosts.erase(g))
 	g.captured.connect(func(_at: Vector3) -> void: ghosts.erase(g))
 	ghosts.append(g)
 	worn[g] = w
-	room.add_resident(g, b)
+	room.add_resident(g, b, gid)
 	return g
 
 
-func _ghost_damage(target: Node, amount: float, _element: StringName) -> float:
-	if target != pawn.body or pawn.health.is_dead():
+## Host: a ghost hit a player -- this machine's, or another's (a command to them).
+func _ghost_damage(target: Node, amount: float, element: StringName) -> float:
+	return players.hurt(target, amount, element) if players != null else 0.0
+
+
+func _hurt_local(amount: float, _element: StringName) -> float:
+	if pawn.health.is_dead():
 		return 0.0
 	var before := pawn.health.total_current()
 	pawn.health.apply_impact(amount, &"")
@@ -260,7 +537,7 @@ func _ghost_damage(target: Node, amount: float, _element: StringName) -> float:
 # --------------------------------------------------------------------------- player
 
 func _build_player() -> void:
-	var parts := FpsRig.make_player(self, PLAYER_START, 200.0, _gate)
+	var parts := FpsRig.make_player(self, PLAYER_START, 200.0, scripted)
 	cam = parts.cam
 	pawn = parts.pawn
 	player = parts.player
@@ -268,7 +545,7 @@ func _build_player() -> void:
 	view = parts.view
 	services = AIServices.new()
 	services.world3d = get_world_3d()
-	kit = PlayerKit.attach(self, player, cam, gun, services, {"scripted": _gate})
+	kit = PlayerKit.attach(self, player, cam, gun, services, {"scripted": scripted})
 	kit.enter(pawn, view)
 	FpsRig.face(cam, pawn, Vector3(0.0, 0.0, -1.0))
 	pawn.health.died.connect(_on_player_down)
@@ -300,10 +577,24 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if beam != null and beam.active:
-		var cost := minf(BEAM_PLASMA_PER_SECOND * delta, purse_plasma)
-		purse_plasma -= cost
-		beam_spent += cost
+	_frame += 1
+	if net.decides():
+		# Every player's beam burns the team's plasma, on the host.
+		var on := 0
+		for peer in net.peers():
+			if players != null and players.flags_of(peer) & EstatePlayers.BEAM:
+				on += 1
+		if on > 0 and purse_plasma > 0.0:
+			var cost := minf(BEAM_PLASMA_PER_SECOND * delta * on, purse_plasma)
+			if beam != null and beam.active:
+				beam_spent += cost / on
+			_pay(0.0, -cost)
+		_send_purse()
+		if _frame % maxi(roundi(Engine.physics_ticks_per_second / GHOST_HZ), 1) == 0 \
+				and net.peers().size() > 1:
+			_send_ghosts()
+	else:
+		_draw_ghosts(delta)
 	if room != null and room.is_awake():
 		for g in room.alive_residents():
 			var p := g.global_position
@@ -352,9 +643,10 @@ func _build_hud() -> void:
 
 func _update_hud() -> void:
 	var state: String = ["dormant", "AWAKE", "cleared"][room.state]
-	_hud.text = "Parlour: %s   (%d left)\nBricks %d    Plasma %d\n%s" % [
+	var who: String = ["solo", "host", "client"][net.mode]
+	_hud.text = "Parlour: %s   (%d left)\nBricks %d    Plasma %d\n%s, %d player(s)\n%s" % [
 		state, room.alive_residents().size(), roundi(purse_bricks), roundi(purse_plasma),
-		"[F] plasma beam   [R] restart"]
+		who, net.peers().size(), "[F] plasma beam   [R] restart"]
 	_banner.text = _event if Time.get_ticks_msec() / 1000.0 < _event_until else ""
 
 

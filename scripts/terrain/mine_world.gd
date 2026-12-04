@@ -8561,6 +8561,73 @@ func _run_sea_gate() -> void:
 	walker.pitch = -0.6
 	await _frames(40)
 	await _shot(dev + "sea_channel.png")
+	# A SOURCE ON THE BEACH running into the sea (the user, 2026-12-04: "a
+	# water source brick with water streaming into the ocean ... odd"): a
+	# source six studs up the shore from the water, its stream left to run
+	# into the sea, then how much of it lies on the sea (wet cells past the
+	# shore that are not the ocean's) and pictures from above and low.
+	# 20 studs along the coast from the channel dug above, so the stream
+	# meets the open sea and not the channel's calm water.
+	# The dry column nearest 20 studs along the coast whose neighbour is open
+	# sea (a brick deep or more), and which way that sea lies.
+	var want := shore + Vector2i((side * 20.0).round())
+	var spill_at := shore
+	var sea_dir := dir
+	var best := 1 << 30
+	for qz in range(-30, 31):
+		for qx in range(-30, 31):
+			var q := want + Vector2i(qx, qz)
+			if BrickTerrain.surface_plate(q.x, q.y) < sea_b * 3:
+				continue
+			for nd in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var n: Vector2i = q + nd
+				if BrickTerrain.surface_plate(n.x, n.y) < sea_b * 3 - 3 and qx * qx + qz * qz < best:
+					best = qx * qx + qz * qz
+					spill_at = q
+					sea_dir = Vector2(nd)
+	# Two studs up the beach from that waterline.
+	spill_at -= Vector2i((sea_dir * 2.0).round())
+	var spill_b := ceili(float(BrickTerrain.surface_plate(spill_at.x, spill_at.y)) / 3.0)
+	var spill_m := Vector3((spill_at.x + 0.5) * stud, level, (spill_at.y + 0.5) * stud)
+	var sd3 := Vector3(sea_dir.x, 0, sea_dir.y)
+	# The same view before the source: what the beach and sea there are
+	# without it.
+	_fly_to(spill_m - sd3 * 3.0 + Vector3(0, 3.5, 0), sd3)
+	walker.pitch = -0.55
+	await _frames(40)
+	await _shot(dev + "sea_spill_before.png")
+	BrickFluid.place(Vector3i(spill_at.x, spill_b, spill_at.y), 1, BrickFluid.SOURCE, 3)
+	water.step(150)
+	await _frames(30)
+	var on_sea := 0
+	var on_sea_cells := []
+	for dz in range(-12, 13):
+		for dx in range(-12, 13):
+			var q := spill_at + Vector2i(dx, dz)
+			if BrickTerrain.surface_plate(q.x, q.y) >= sea_b * 3:
+				continue   # dry land: the stream's own bed
+			for b in range(sea_b - 1, sea_b + 2):
+				var ci: Dictionary = BrickFluid.cell_info(Vector3i(q.x, b, q.y))
+				if int(ci.fluid) == 1 and not bool(ci.ocean):
+					on_sea += 1
+					if on_sea_cells.size() < 6:
+						on_sea_cells.append([q, b, int(ci.kind), int(ci.amount)])
+	print("[sea-gate] spill: a source at %s course %d (the sea's %d); %d of its cells lie over the sea's columns %s" % [
+			spill_at, spill_b, sea_b, on_sea, on_sea_cells])
+	_fly_to(spill_m - sd3 * 3.0 + Vector3(0, 3.5, 0), sd3)
+	walker.pitch = -0.55
+	await _frames(40)
+	await _shot(dev + "sea_spill.png")
+	# Who draws what: the wave tiers orange, the fluid mesher blue.
+	WaterShaders.set_debug(true)
+	await _frames(10)
+	await _shot(dev + "sea_spill_alpha.png")
+	WaterShaders.set_debug(false)
+	# Low, from out over the sea, looking back at the stream's mouth.
+	_fly_to(Vector3(spill_m.x, level + 1.3, spill_m.z) + sd3 * 6.0, -sd3)
+	walker.pitch = -0.15
+	await _frames(40)
+	await _shot(dev + "sea_spill_low.png")
 	water.manual = false
 	# Swimming: the pawn put three metres under the sea, off the coast.
 	var dc := coast
