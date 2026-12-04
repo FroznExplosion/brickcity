@@ -53,6 +53,8 @@ static func key_for(op: String, args: Array, state: HubState) -> String:
 			return "arrive_first" if int(state.data.visits) == 1 else "arrive"
 		"say":
 			return args[0]
+		"beat":
+			return "beat_" + String(args[0])     # a story beat may have its own line
 	return ""
 
 

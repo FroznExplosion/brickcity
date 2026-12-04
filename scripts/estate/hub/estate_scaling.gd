@@ -1,7 +1,7 @@
 class_name EstateScaling
 extends RefCounted
 ## The one table of numbers by player count (Docs/EstateHub.md 6, Estate.md 4):
-## ghost counts, wave size, tower caps, purse income, lives, the hub's events.
+## ghost counts, wave size, tower caps, purse income, lives.
 ## Missions and the hub read it; nobody keeps their own copy.
 ##
 ##     EstateScaling.value("wave_size", players)
@@ -23,9 +23,6 @@ const DEFAULTS := {
 	"purse_income": [1.0, 0.8, 0.7, 0.6],
 	"lives": [3, 4, 5, 6],
 	"revive_seconds": [0, 4, 4, 4],
-	"hub_event_every": [90, 75, 60, 50],
-	"events_on_return": [2, 2, 3, 3],
-	"planks_in_pile": [4, 5, 6, 7],
 }
 
 static var _table := {}

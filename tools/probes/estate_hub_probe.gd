@@ -11,18 +11,19 @@ extends SceneTree
 ##   ops        each op does what the table says, and an op that makes no sense
 ##              now (board glass, rattle a sealed relic, end no mission) is
 ##              refused and changes nothing: the host is the one judge.
-##   decay      a return runs the house down, a fix brings it back, never < 0;
-##              rot growing over a door is not a fix.
+##   progress   what a mission won is never undone: a stabilised relic cannot
+##              be sealed again, a lit wing cannot go dark (user, 2026-12-04).
 ##   save       the state round-trips through the file exactly; a missing, broken
 ##              or newer file starts fresh without overwriting; a layout grown
 ##              since the save gets its new pieces (section 3).
 ##   co-op      a client and the host wired by Callables (loopback_probe's way)
 ##              end with the same state after requests, director events and
 ##              ops delivered out of order (section 7).
-##   director   rolls repeat from the seed (a reload rolls the same), a dark
-##              wing waits, rot only at an open window and at 1.0 seals its
-##              door, relics rattle only when stabilised and in danger, the
-##              caretaker hints after a while with nothing fixed (section 4).
+##   story      the house gets worse only by story beats, never by time: each
+##              runs once when its conditions hold (also after a reload),
+##              timed ones only that far into a visit, ops that no longer make
+##              sense skipped; relics rattle only when stabilised and in
+##              danger; the caretaker hints after a while with nothing fixed (4).
 ##   mission    a relic's mission starts once, the hub holds still while it
 ##              runs, a win stabilises the relic and lights its wing (5).
 ##   scaling    the table reads by player count, clamps past 4 and under 1, and
@@ -58,10 +59,10 @@ func _init() -> void:
 		return
 	_fresh()
 	_ops()
-	_decay()
+	_progress()
 	_save()
 	_coop()
-	_director()
+	_story()
 	_mission()
 	_scaling()
 	_caretaker()
@@ -74,7 +75,7 @@ func _end() -> void:
 
 
 func _fresh() -> void:
-	var s := HubState.fresh(layout, 7)
+	var s := HubState.fresh(layout)
 	var d := s.data
 	_ok("fresh: relics sealed, wings dark, windows whole, fuses ok, rot door clear",
 			d.relics.values().all(func(v) -> bool: return v == "sealed")
@@ -82,11 +83,11 @@ func _fresh() -> void:
 			and s.panel("foyer_w1") == "intact" and s.panel("east_w1") == "intact"
 			and d.fuses.values().all(func(v) -> bool: return v == "ok")
 			and s.panel("east_door_rot") == "broken"
-			and s.seq() == 0 and float(d.decay) == 0.0 and not s.in_mission())
+			and s.seq() == 0 and not s.in_mission() and d.beats.is_empty())
 
 
 func _ops() -> void:
-	var s := HubState.fresh(layout, 7)
+	var s := HubState.fresh(layout)
 	var seen: Array = []
 	s.committed.connect(func(q: int, op: String, a: Array) -> void: seen.append([q, op, a]))
 	_ok("ops: glass cannot be boarded", not s.commit("panel_set", ["foyer_w1", "boarded"]))
@@ -116,30 +117,23 @@ func _ops() -> void:
 			seen.size() == s.seq() and seen.map(func(e) -> int: return e[0]) == range(1, s.seq() + 1))
 
 
-func _decay() -> void:
-	var s := HubState.fresh(layout, 7)
-	s.commit("visit")
-	s.commit("visit")
-	var after_two := float(s.data.decay)
-	s.commit("panel_set", ["foyer_w1", "broken"])
-	s.commit("panel_set", ["foyer_w1", "boarded"])
-	var after_fix := float(s.data.decay)
-	for i in 6:
-		s.commit("fuse_set", ["foyer", "blown"])
-		s.commit("fuse_set", ["foyer", "ok"])
-	_ok("decay: +1 a return, -0.5 a fix, never below 0 (%.1f, %.1f, %.1f)" % [
-			after_two, after_fix, float(s.data.decay)],
-			after_two == 2.0 and after_fix == 1.5 and float(s.data.decay) == 0.0)
-	s.commit("visit")
-	s.commit("panel_set", ["east_door_rot", "intact"])
-	_ok("decay: rot growing over a door is no fix (%.1f)" % float(s.data.decay),
-			float(s.data.decay) == 1.0)
-	s.commit("panel_set", ["east_door_rot", "broken"])
-	_ok("decay: ...and burning it off is (%.1f)" % float(s.data.decay), float(s.data.decay) == 0.5)
+func _progress() -> void:
+	var s := HubState.fresh(layout)
+	var dir := HubDirector.new(s, layout)
+	s.commit("mission_start", ["brickwell"])
+	dir.end_mission("brickwell", true)
+	_ok("progress: a stabilised relic is never sealed again",
+			not s.commit("relic_set", ["brickwell", "sealed"]) and s.relic("brickwell") == "stabilised")
+	_ok("progress: a lit wing never goes dark",
+			not s.commit("wing_set", ["east", "dark"]) and s.wing("east") == "lit")
+	s.commit("mission_start", ["brickwell"])
+	dir.end_mission("brickwell", false)
+	_ok("progress: losing a replay takes nothing away",
+			s.relic("brickwell") == "stabilised" and s.wing("east") == "lit")
 
 
 func _save() -> void:
-	var s := HubState.fresh(layout, 1234)
+	var s := HubState.fresh(layout)
 	s.commit("visit")
 	s.commit("panel_set", ["foyer_w2", "broken"])
 	s.commit("rot_set", ["foyer_w2", 0.5])
@@ -164,7 +158,7 @@ func _save() -> void:
 			HubState.load_or_fresh("user://dev/estate_hub_probe_new.json", layout).why == "newer")
 	var small := layout.duplicate(true)
 	small.panels = (small.panels as Array).filter(func(p) -> bool: return p.id != "east_w1")
-	var old := HubState.fresh(small, 1)
+	var old := HubState.fresh(small)
 	old.commit("panel_set", ["foyer_w1", "broken"])
 	old.save("user://dev/estate_hub_probe_old.json")
 	var grown: HubState = HubState.load_or_fresh("user://dev/estate_hub_probe_old.json", layout).state
@@ -181,7 +175,7 @@ func _write(path: String, text: String) -> void:
 
 
 func _coop() -> void:
-	var host := HubState.fresh(layout, 99)
+	var host := HubState.fresh(layout)
 	var client := HubState.from_data(host.data, layout)
 	client.is_host = false
 	var wire: Array = []        # committed ops on their way to the client
@@ -193,7 +187,7 @@ func _coop() -> void:
 		for m in wire:
 			client.apply(m[0], m[1], m[2])
 		wire.clear()
-	var dir := HubDirector.new(host, layout)
+	var dir := HubDirector.new(host, layout, HubDirector.load_story())
 	dir.arrive()
 	host.commit("panel_set", ["foyer_w1", "broken"])
 	flush.call(false)
@@ -203,11 +197,14 @@ func _coop() -> void:
 	flush.call(false)
 	_ok("co-op: ...then arrives as the host's op", client.panel("foyer_w1") == "boarded"
 			and client.data == host.data)
-	for i in 12:
-		dir.roll_event()
+	host.commit("mission_start", ["brickwell"])
+	dir.end_mission("brickwell", true)
+	dir.arrive()
+	dir.arrive()
+	dir.tick(30.0)
 	var gaps := client.gaps_seen
 	flush.call(true)
-	_ok("co-op: director events delivered backwards end the same (%d ops, %d held)" % [
+	_ok("co-op: a mission and story beats delivered backwards end the same (%d ops, %d held)" % [
 			host.seq(), client.gaps_seen - gaps],
 			client.data == host.data and client.gaps_seen > gaps)
 	client.apply(3, "panel_set", ["foyer_w2", "broken"])
@@ -216,96 +213,94 @@ func _coop() -> void:
 	_ok("co-op: a late joiner from the dictionary is the same estate", late.data == host.data)
 
 
-func _director() -> void:
-	var a := _run_director(42)
-	var b := _run_director(42)
-	var c := _run_director(43)
-	_ok("director: the same seed rolls the same (%d ops)" % a.size(), a == b and a.size() > 10)
-	_ok("director: another seed rolls otherwise", a != c)
-
-	var s := HubState.fresh(layout, 5)
-	var dir := HubDirector.new(s, layout)
-	dir.arrive()
-	for i in 40:
-		dir.roll_event()
-	_ok("director: a dark wing waits (east_w1 %s, east fuse %s)" % [s.panel("east_w1"), s.fuse("east")],
-			s.panel("east_w1") == "intact" and s.fuse("east") == "ok")
-	var rot_ok := true
-	for id in s.data.rot:
-		if s.panel(id) != "broken":
-			rot_ok = false
-	_ok("director: rot sits only at windows left open", rot_ok)
-	var full: Array = s.data.rot.keys().filter(func(id) -> bool: return s.rot(id) >= 1.0)
-	_ok("director: rot at 1.0 grows over its door (%d windows full, door %s)" % [
-			full.size(), s.panel("east_door_rot")],
-			full.is_empty() or s.panel("east_door_rot") == "intact")
-
-	var s2 := HubState.fresh(layout, 6)
-	var d2 := HubDirector.new(s2, layout)
+func _story() -> void:
+	var story := HubDirector.load_story()
+	_ok("story: the shipped beats read (%d)" % story.size(), story.size() >= 2)
+	# Our own beats, so the checks do not hang on what the story file says.
+	var beats := [
+		{"id": "b_return", "when": {"visit": 2},
+			"ops": [["panel_set", ["foyer_w1", "broken"]], ["fuse_set", ["foyer", "blown"]]]},
+		{"id": "b_won", "when": {"won": "brickwell"}, "after": 20,
+			"ops": [["panel_set", ["east_w1", "broken"]]]},
+		{"id": "b_stale", "when": {"visit": 3},
+			"ops": [["fuse_set", ["foyer", "ok"]], ["fuse_set", ["east", "blown"]]]},
+	]
+	var s := HubState.fresh(layout)
+	var dir := HubDirector.new(s, layout, beats)
 	var rattles := [0]
-	s2.committed.connect(func(_q: int, op: String, _a: Array) -> void:
+	s.committed.connect(func(_q: int, op: String, _a: Array) -> void:
 		if op == "rattle":
 			rattles[0] += 1)
-	for i in 30:
-		d2.roll_event()
-	var sealed_rattles: int = rattles[0]
-	s2.commit("mission_start", ["brickwell"])
-	d2.end_mission("brickwell", true)
-	var calm_before: int = rattles[0]
-	# A window of the east wing broken: the wing is in danger, the relic may rattle.
-	if s2.panel("east_w1") != "broken":
-		s2.commit("panel_set", ["east_w1", "broken"])
-	for i in 30:
-		d2.roll_event()
-	_ok("director: a relic rattles only once stabilised and in danger (%d sealed, %d after)" % [
-			sealed_rattles, rattles[0] - calm_before],
-			sealed_rattles == 0 and rattles[0] > calm_before)
+	dir.arrive()
+	var seq := s.seq()
+	for i in 3600:
+		dir.tick(1.0)
+	_ok("story: an hour in the hub, nothing gets worse by itself",
+			s.seq() == seq and s.panel("foyer_w1") == "intact" and s.fuse("foyer") == "ok")
+	_ok("story: a beat runs when its visit comes (window %s, fuse %s)" % [
+			s.panel("foyer_w1"), s.fuse("foyer")],
+			dir.arrive() == 1 and s.panel("foyer_w1") == "broken" and s.fuse("foyer") == "blown"
+			and s.data.beats.has("b_return"))
+	s.commit("panel_set", ["foyer_w1", "boarded"])
+	s.commit("fuse_set", ["foyer", "ok"])
+	s.commit("mission_start", ["brickwell"])
+	dir.end_mission("brickwell", true)
+	_ok("story: ...and only once (window stays boarded)", s.panel("foyer_w1") == "boarded")
+	dir.arrive()   # visit 3: b_stale; b_won waits for its seconds
+	_ok("story: an op that no longer makes sense is skipped, the rest runs",
+			s.fuse("foyer") == "ok" and s.fuse("east") == "blown"
+			and s.data.beats.has("b_stale"))
+	dir.tick(10.0)
+	var early := s.panel("east_w1")
+	dir.tick(11.0)
+	_ok("story: a timed beat waits its seconds into the visit (%s at 10 s, %s at 21 s)" % [
+			early, s.panel("east_w1")], early == "intact" and s.panel("east_w1") == "broken")
+	_ok("story: the stabilised relic rattles when its wing is broken into (%d)" % rattles[0],
+			rattles[0] == 1)
 
-	var s3 := HubState.fresh(layout, 8)
-	var d3 := HubDirector.new(s3, layout)
+	# A reload runs nothing twice.
+	s.save(DEV_SAVE)
+	var back: HubState = HubState.load_or_fresh(DEV_SAVE, layout).state
+	var d2 := HubDirector.new(back, layout, beats)
+	var seq2 := back.seq()
+	d2.arrive()
+	d2.tick(30.0)
+	_ok("story: after a reload no beat runs again (%d ops: the visit only)" % (back.seq() - seq2),
+			back.seq() - seq2 == 1)
+
+	# A sealed relic never rattles.
+	var s2 := HubState.fresh(layout)
+	var r2 := [0]
+	s2.committed.connect(func(_q: int, op: String, _a: Array) -> void:
+		if op == "rattle":
+			r2[0] += 1)
+	var d3 := HubDirector.new(s2, layout, beats)
+	d3.arrive()
+	d3.arrive()
+	_ok("story: a sealed relic does not rattle", r2[0] == 0 and s2.panel("foyer_w1") == "broken")
+
+	var s3 := HubState.fresh(layout)
+	var d4 := HubDirector.new(s3, layout)
 	var said: Array = []
 	s3.committed.connect(func(_q: int, op: String, args: Array) -> void:
 		if op == "say":
 			said.append(args[0]))
 	s3.commit("panel_set", ["foyer_w2", "broken"])
-	d3._until_event = 1.0e9     # no events in the way
 	for i in 59:
-		d3.tick(1.0)
-	var early := said.size()
+		d4.tick(1.0)
+	var none_yet := said.size()
 	for i in 3:
-		d3.tick(1.0)
-	_ok("director: the caretaker hints after a minute with a window open (%s)" % [said],
-			early == 0 and said == ["hint_window"])
+		d4.tick(1.0)
+	_ok("story: the caretaker hints after a minute with a window open (%s)" % [said],
+			none_yet == 0 and said == ["hint_window"])
 	s3.commit("panel_set", ["foyer_w2", "boarded"])
 	for i in 70:
-		d3.tick(1.0)
-	_ok("director: ...and not when all is fixed", said.size() == 1)
-	_ok("director: more decay, sooner events (%.0f s fresh, %.0f s at decay 6)" % [
-			_interval(0.0), _interval(6.0)], _interval(6.0) < _interval(0.0))
-
-
-func _interval(decay: float) -> float:
-	var s := HubState.fresh(layout, 3)
-	s.data.decay = decay
-	return HubDirector.new(s, layout).next_interval()
-
-
-func _run_director(seed: int) -> Array:
-	var s := HubState.fresh(layout, seed)
-	var ops: Array = []
-	s.committed.connect(func(q: int, op: String, a: Array) -> void: ops.append([q, op, a]))
-	var dir := HubDirector.new(s, layout)
-	dir.arrive()
-	s.commit("mission_start", ["brickwell"])
-	dir.end_mission("brickwell", true)
-	dir.arrive()
-	for i in 20:
-		dir.roll_event()
-	return ops
+		d4.tick(1.0)
+	_ok("story: ...and not when all is fixed", said.size() == 1)
 
 
 func _mission() -> void:
-	var s := HubState.fresh(layout, 11)
+	var s := HubState.fresh(layout)
 	var dir := HubDirector.new(s, layout)
 	dir.arrive()
 	_ok("mission: starts from its relic", dir.start_mission("brickwell") and s.in_mission())
@@ -321,9 +316,8 @@ func _mission() -> void:
 	_ok("mission: a win stabilises the relic and lights its wing",
 			dir.end_mission("brickwell", true) and s.relic("brickwell") == "stabilised"
 			and s.wing("east") == "lit" and not s.in_mission())
-	var back := dir.arrive()
-	_ok("mission: coming back runs the decay (%d events, visit %d)" % [back, int(s.data.visits)],
-			back >= EstateScaling.ivalue("events_on_return", 1) and int(s.data.visits) == 2)
+	dir.arrive()
+	_ok("mission: coming back counts the visit (%d)" % int(s.data.visits), int(s.data.visits) == 2)
 
 
 func _scaling() -> void:
@@ -359,7 +353,7 @@ func _caretaker() -> void:
 	var no_brief: Array = (layout.relics as Array).map(func(r) -> String: return r.id) \
 			.filter(func(id) -> bool: return c.briefing(id).is_empty())
 	_ok("caretaker: every relic has a briefing", no_brief.is_empty(), str(no_brief))
-	var host := HubState.fresh(layout, 21)
+	var host := HubState.fresh(layout)
 	var client := HubState.from_data(host.data, layout)
 	client.is_host = false
 	var host_lines: Array = []
@@ -369,10 +363,13 @@ func _caretaker() -> void:
 		client.apply(q, op, a))
 	client.committed.connect(func(q: int, op: String, a: Array) -> void:
 		client_lines.append(c.line_for(q, op, a, client)))
-	var dir := HubDirector.new(host, layout)
+	var dir := HubDirector.new(host, layout, HubDirector.load_story())
 	dir.arrive()
-	for i in 10:
-		dir.roll_event()
+	host.commit("mission_start", ["brickwell"])
+	dir.end_mission("brickwell", true)
+	dir.arrive()
+	dir.arrive()
+	dir.tick(30.0)
 	host.commit("say", ["hint_window"])
 	host.commit("say", ["hint_window"])
 	var spoken := host_lines.filter(func(l: String) -> bool: return l != "")

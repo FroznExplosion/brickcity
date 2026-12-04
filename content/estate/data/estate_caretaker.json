@@ -11,7 +11,7 @@
 			"You were missed. Not only by me."
 		],
 		"window_broke": [
-			"Glass. Something wants in. Board it before the cold gets a hold.",
+			"Glass. Something wants in. Board it up before the cold gets a hold.",
 			"Another window. Don't let the house fall apart around us.",
 			"Did you hear that? More glass."
 		],
@@ -22,6 +22,9 @@
 		],
 		"window_mended": [
 			"Whole again. I had forgotten how the light falls through it."
+		],
+		"beat_first_return": [
+			"Ah. You see what happened while you were away. They came looking for you."
 		],
 		"rot_grew": [
 			"The rot is creeping in from that open window.",
@@ -59,7 +62,7 @@
 			"Come away. We will try again."
 		],
 		"hint_window": [
-			"There is still a window open. Planks are by the door.",
+			"There is still a window open. You have planks: lay them in.",
 			"That broken window will not board itself."
 		],
 		"hint_fuse": [

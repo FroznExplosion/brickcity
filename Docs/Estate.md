@@ -133,11 +133,12 @@ Single player is a host with no clients, so there is one code path.
 
 - The estate: wings, each sealed until its relic's mission is done; a central
   workshop (loadout, upgrades); the ritual chamber at the bottom.
-- **Hub events** (an `EstateDirector` running in the hub, host only):
-  windows break (panels), rot spreads from ignored windows and seals shortcut
-  doors (panels), fuses blow and lanterns go out (a breaker or lantern to fix:
-  the wiring / lighting systems), stabilised relics rattle when a wing nearby
-  is in danger, mirrors and clocks replay the caretakers' past (hints).
+- **Hub events** (`HubDirector`, host only; Docs/EstateHub.md 4): windows
+  break (panels; planks are free, every player has them), rot grows over
+  shortcut doors (panels), fuses blow and lamps go out, stabilised relics
+  rattle when their wing is in danger, mirrors and clocks replay the
+  caretakers' past (hints). **Only by story beats, never by time, and
+  progress is never undone** (user, 2026-12-04).
 - **The caretaker:** a projection that talks: lines on events (a window
   breaks: "don't let the house fall apart"), hints, and the mission briefings.
   Text and barks first, voice later.

@@ -20,14 +20,11 @@ signal committed(seq: int, op: String, args: Array)
 
 const FORMAT := 1
 const OPS := ["panel_set", "fuse_set", "relic_set", "wing_set", "rot_set", "rattle",
-		"mission_start", "mission_end", "visit", "say"]
+		"mission_start", "mission_end", "visit", "say", "beat"]
 const PANEL_STATES := ["intact", "broken", "boarded"]
 const FUSE_STATES := ["ok", "blown"]
 const RELIC_STATES := ["sealed", "stabilised"]
 const WING_STATES := ["dark", "lit"]
-## How much one fix takes off the decay, and one return puts on (4).
-const DECAY_PER_VISIT := 1.0
-const DECAY_PER_FIX := 0.5
 
 var data := {}
 ## Panel id -> kind ("window", "rot", ...), from the layout; not saved.
@@ -43,7 +40,7 @@ var gaps_seen := 0
 
 ## A new estate from the hub's layout (content data/estate_hub.json): every
 ## relic sealed, every wing dark, every panel intact, every fuse ok.
-static func fresh(layout: Dictionary, seed: int = 1) -> HubState:
+static func fresh(layout: Dictionary) -> HubState:
 	var s := HubState.new()
 	s.set_layout(layout)
 	var panels := {}
@@ -59,9 +56,9 @@ static func fresh(layout: Dictionary, seed: int = 1) -> HubState:
 	for w in layout.get("wings", []):
 		wings[w.id] = "dark"
 	s.data = {
-		"format": FORMAT, "visits": 0, "seq": 0, "rng": seed, "decay": 0.0,
+		"format": FORMAT, "visits": 0, "seq": 0,
 		"relics": relics, "wings": wings, "panels": panels, "fuses": fuses,
-		"rot": {}, "mission": {}, "said": {},
+		"rot": {}, "mission": {}, "said": {}, "beats": {},
 	}
 	return s
 
@@ -166,12 +163,12 @@ func legal(op: String, args: Array) -> bool:
 		"fuse_set":
 			return args.size() == 2 and data.fuses.has(args[0]) and args[1] in FUSE_STATES \
 					and data.fuses[args[0]] != args[1]
+		# Progress is never undone (user, 2026-12-04): a relic only ever becomes
+		# stabilised, a wing only ever lit.
 		"relic_set":
-			return args.size() == 2 and data.relics.has(args[0]) and args[1] in RELIC_STATES \
-					and data.relics[args[0]] != args[1]
+			return args.size() == 2 and data.relics.get(args[0], "") == "sealed" and args[1] == "stabilised"
 		"wing_set":
-			return args.size() == 2 and data.wings.has(args[0]) and args[1] in WING_STATES \
-					and data.wings[args[0]] != args[1]
+			return args.size() == 2 and data.wings.get(args[0], "") == "dark" and args[1] == "lit"
 		"rot_set":
 			return args.size() == 2 and data.panels.has(args[0]) and (args[1] is float or args[1] is int)
 		"rattle":
@@ -184,6 +181,8 @@ func legal(op: String, args: Array) -> bool:
 			return args.is_empty() and not in_mission()
 		"say":
 			return args.size() == 1 and args[0] is String
+		"beat":
+			return args.size() == 1 and args[0] is String and not data.beats.has(args[0])
 	return false
 
 
@@ -194,19 +193,12 @@ func _apply(op: String, args: Array) -> void:
 			data.panels[args[0]] = args[1]
 			if args[1] == "boarded":
 				data.rot.erase(args[0])
-				_ease()
-			elif args[1] == "broken":
-				if kinds.get(args[0], "") == "rot":
-					_ease()                       # rot burnt off its door
 			elif args[1] == "intact" and before != "intact" and kinds.get(args[0], "") != "rot":
 				# A window or wall mended. (A rot panel turning intact is rot
-				# growing over its door: no fix.)
+				# growing over its door.)
 				data.rot.erase(args[0])
-				_ease()
 		"fuse_set":
 			data.fuses[args[0]] = args[1]
-			if args[1] == "ok":
-				_ease()
 		"relic_set":
 			data.relics[args[0]] = args[1]
 		"wing_set":
@@ -225,13 +217,10 @@ func _apply(op: String, args: Array) -> void:
 			data.mission = {}
 		"visit":
 			data.visits = int(data.visits) + 1
-			data.decay = float(data.decay) + DECAY_PER_VISIT
 		"say":
 			data.said[args[0]] = int(data.said.get(args[0], 0)) + 1
-
-
-func _ease() -> void:
-	data.decay = maxf(0.0, float(data.decay) - DECAY_PER_FIX)
+		"beat":
+			data.beats[args[0]] = int(data.visits)
 
 
 # --------------------------------------------------------------------------- save
@@ -255,28 +244,30 @@ func save(path: String) -> Error:
 ## The save at `path`, or a fresh estate when there is none or it does not
 ## read. {"state": HubState, "why": "" | "missing" | "broken" | "newer"}.
 ## A newer format is not overwritten: the caller plays it in memory only.
-static func load_or_fresh(path: String, layout: Dictionary, seed: int = 1) -> Dictionary:
+static func load_or_fresh(path: String, layout: Dictionary) -> Dictionary:
 	if not FileAccess.file_exists(path):
-		return {"state": fresh(layout, seed), "why": "missing"}
+		return {"state": fresh(layout), "why": "missing"}
 	var json := JSON.new()
 	var parsed = json.data if json.parse(FileAccess.get_file_as_string(path)) == OK else null
 	if not parsed is Dictionary or not (parsed as Dictionary).has("panels"):
-		return {"state": fresh(layout, seed), "why": "broken"}
+		return {"state": fresh(layout), "why": "broken"}
 	if int(parsed.get("format", 0)) > FORMAT:
-		return {"state": fresh(layout, seed), "why": "newer"}
+		return {"state": fresh(layout), "why": "newer"}
 	parsed.erase("saved_at")
 	var s := from_data(_numbers_fixed(parsed), layout)
 	s._fit(layout)
 	return {"state": s, "why": ""}
 
 
-## JSON reads every number back as a float; seq, visits and rng are ints.
+## JSON reads every number back as a float; seq and visits are ints.
 static func _numbers_fixed(d: Dictionary) -> Dictionary:
-	for k in ["format", "visits", "seq", "rng"]:
+	for k in ["format", "visits", "seq"]:
 		if d.has(k):
 			d[k] = int(d[k])
 	for k in d.get("said", {}):
 		d.said[k] = int(d.said[k])
+	for k in d.get("beats", {}):
+		d.beats[k] = int(d.beats[k])
 	if (d.get("mission", {}) as Dictionary).has("since_seq"):
 		d.mission.since_seq = int(d.mission.since_seq)
 	return d
@@ -296,6 +287,6 @@ func _fit(layout: Dictionary) -> void:
 			if not want.has(id):
 				have.erase(id)
 		data[group] = have
-	for group in ["rot", "said", "mission"]:
+	for group in ["rot", "said", "mission", "beats"]:
 		if not data.has(group):
 			data[group] = {}
