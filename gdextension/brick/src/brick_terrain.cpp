@@ -9493,6 +9493,9 @@ struct KeptLight {
 // already started, so a busy crew (another tile's bake has it) costs nothing:
 // that bake runs its regions itself, one after another, as before.
 static std::atomic<int> g_bake_threads{ 4 };   ///< threads a bake uses, the caller's included; 1: one after another
+/// Deep sections' regions and behind rows on the crew too (after
+/// Docs/HandoffEditCells.md step 8); off: one after another, as before.
+static std::atomic<bool> g_sec_crew{ true };
 class BakeCrew {
 public:
     void run(int n, const std::function<void(int)> &fn) {
@@ -14169,16 +14172,28 @@ static Dictionary build_section_impl(int tx, int sy, int tz, bool use_cache) {
         const bool behind_baked = BrickTerrain::behind_wanted(tx, sy, tz);
         BondView bake_view(s, false);
         std::vector<BondRect> bake_memo((size_t)TILE * TILE * bake_view.c_n, BondRect{ 0, 0, 0, 0 });
+        RectReads bake_rect_reads;
         t_view = &bake_view;
         t_rect_memo = &bake_memo;
-        struct ViewReset { ~ViewReset() { t_view = nullptr; t_rect_memo = nullptr; } } view_reset;
+        // What each memoised brick read past the sample, as the tiles keep
+        // it: a region taking a brick from the memo notes its reads too.
+        t_rect_reads = &bake_rect_reads;
+        struct ViewReset { ~ViewReset() { t_view = nullptr; t_rect_memo = nullptr; t_rect_reads = nullptr; } } view_reset;
+        // The crew's views for this bake: the behind rows, then the regions
+        // (as build_tile_impl, 5d); off or one thread: all on this one.
+        const bool on_crew = g_sec_crew.load(std::memory_order_relaxed);
+        CrewViews crew;
         // The behind cells (the whole section's: the behind pass's mask reads
         // past a region), and each column's lowest and highest.
         std::vector<uint8_t> behind;
         int behind_lo = 0, behind_hi = -1;
         std::vector<int16_t> bcol_lo, bcol_hi;
         if (behind_baked) {
-            exposed_brick_cells(s, false, behind, behind_lo, behind_hi);
+            if (on_crew) {
+                exposed_brick_cells_crew(s, false, crew, behind, behind_lo, behind_hi);
+            } else {
+                exposed_brick_cells(s, false, behind, behind_lo, behind_hi);
+            }
             bcol_lo.assign((size_t)SPAN * SPAN, INT16_MAX);
             bcol_hi.assign((size_t)SPAN * SPAN, INT16_MIN);
             for (int lz = -MARGIN; lz < TILE + MARGIN && behind_lo <= behind_hi; ++lz) {
@@ -14197,9 +14212,14 @@ static Dictionary build_section_impl(int tx, int sy, int tz, bool use_cache) {
         }
         struct BcolReset { ~BcolReset() { t_bcol_lo = nullptr; t_bcol_hi = nullptr; } } bcol_reset;
         stage("behind_cells");
-        std::map<std::array<int, 3>, OutBrick> unused_notes;   // t_bricks while notes are logged
         double ms_faces = 0.0, ms_behind = 0.0, ms_details = 0.0;
-        auto bake_region = [&](const RegionRect &R, RegionOut &o) {
+        // Each region's stage times (regions bake side by side), summed after.
+        struct SecTimes {
+            double faces = 0.0, behind = 0.0, details = 0.0;
+        };
+        auto bake_region = [&](const RegionRect &R, RegionOut &o, SecTimes &tm) {
+            double &ms_faces = tm.faces, &ms_behind = tm.behind, &ms_details = tm.details;
+            std::map<std::array<int, 3>, OutBrick> unused_notes;   // t_bricks while notes are logged
             o.r = R;
             MeshBuf &m = o.main;
             t_bricks = &unused_notes;
@@ -14275,6 +14295,7 @@ static Dictionary build_section_impl(int tx, int sy, int tz, bool use_cache) {
         }
         std::vector<std::shared_ptr<RegionOut>> outs(regs.size());
         use.assign(regs.size(), nullptr);
+        std::vector<int> todo;   // the regions to bake now
         for (size_t i = 0; i < regs.size(); ++i) {
             uint64_t parts[5] = { 0, 0, 0, 0, 0 };
             const uint64_t geo = regioned ? region_geo_hash(parts, s, regs[i], pieces, owner,
@@ -14297,14 +14318,75 @@ static Dictionary build_section_impl(int tx, int sy, int tz, bool use_cache) {
                 }
             }
             auto o = std::make_shared<RegionOut>();
-            bake_region(regs[i], *o);
             o->geo = geo;
             memcpy(o->geo_parts, parts, sizeof(parts));
             o->geo_ok = regioned;
             o->edge_seq = cell_seq0;
             outs[i] = o;
             use[i] = o;
+            todo.push_back((int)i);
             ++baked;
+        }
+        // The regions to bake, side by side, and the colliders beside them
+        // (item 0), as build_tile_impl does (Docs/HandoffEditCells.md 5d):
+        // each writes only its own RegionOut; a helper bakes with its own
+        // view and memo -- the same answers. Joined below in region order:
+        // the same bytes. Off (or one thread): one after another.
+        double boxes_ms = 0.0;
+        auto make_boxes = [&]() {
+            const uint64_t tb = Time::get_singleton()->get_ticks_usec();
+            // Colliders by collider region, a region whose cells are the
+            // same keeping its boxes (step 7).
+            cave_boxes = add_section_boxes_kept(s, skey, keep, boxes, box_regions);
+            boxes_ms = ms_since(tb);
+        };
+        {
+            std::vector<SecTimes> times(todo.size());
+            const std::thread::id caller = std::this_thread::get_id();
+            const std::vector<int16_t> *bl = t_bcol_lo, *bh = t_bcol_hi;
+            const std::function<void(int)> one = [&](int item) {
+                if (item == 0) {
+                    make_boxes();
+                    return;
+                }
+                const int k = item - 1;
+                const int i = todo[(size_t)k];
+                if (std::this_thread::get_id() == caller) {
+                    bake_region(regs[(size_t)i], *outs[(size_t)i], times[(size_t)k]);
+                    return;
+                }
+                CrewView &hv = crew.mine(s, false);
+                if (hv.memo.empty()) {
+                    hv.memo.assign((size_t)TILE * TILE * hv.view->c_n, BondRect{ 0, 0, 0, 0 });
+                }
+                t_cols = &cols;
+                t_view = hv.view.get();
+                t_rect_memo = &hv.memo;
+                t_rect_reads = &hv.reads;
+                t_bcol_lo = bl;
+                t_bcol_hi = bh;
+                bake_region(regs[(size_t)i], *outs[(size_t)i], times[(size_t)k]);
+                t_cols = nullptr;
+                t_view = nullptr;
+                t_rect_memo = nullptr;
+                t_rect_reads = nullptr;
+                t_bcol_lo = nullptr;
+                t_bcol_hi = nullptr;
+                t_bricks = nullptr;
+            };
+            if (on_crew) {
+                g_bake_crew->run((int)todo.size() + 1, one);
+            } else {
+                for (int item = 1; item <= (int)todo.size(); ++item) {
+                    one(item);
+                }
+                one(0);
+            }
+            for (const SecTimes &tm : times) {
+                ms_faces += tm.faces;
+                ms_behind += tm.behind;
+                ms_details += tm.details;
+            }
         }
         t_bricks = &overlay;
         stage_ms["faces"] = ms_faces;
@@ -14314,10 +14396,8 @@ static Dictionary build_section_impl(int tx, int sy, int tz, bool use_cache) {
         for (const auto &r : use) {
             replay_notes(r->notes);
         }
-        // Colliders by collider region, a region whose cells are the same
-        // keeping its boxes (step 7).
-        cave_boxes = add_section_boxes_kept(s, skey, keep, boxes, box_regions);
-        stage("boxes");
+        stage_ms["boxes"] = boxes_ms;   // beside the regions (in their wall time)
+        ts = Time::get_singleton()->get_ticks_usec();
 
         // LIGHT: the regions baked now, and kept ones whose light the log
         // says changed (or not kept / lava near / their behind walks moved),
@@ -15132,6 +15212,10 @@ void BrickTerrain::set_edge_serials(bool on) {
     region_cache_clear();
 }
 
+void BrickTerrain::set_section_crew(bool on) {
+    g_sec_crew.store(on, std::memory_order_relaxed);
+}
+
 void BrickTerrain::set_walk_cells(bool on) {
     g_walk_cells.store(on, std::memory_order_relaxed);
     region_cache_clear();
@@ -15857,6 +15941,7 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("kept_tile_geometry", "tx", "tz"), &BrickTerrain::kept_tile_geometry);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_edge_serials", "on"), &BrickTerrain::set_edge_serials);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_walk_cells", "on"), &BrickTerrain::set_walk_cells);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_section_crew", "on"), &BrickTerrain::set_section_crew);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("attribute_stream", "arrays", "layout"), &BrickTerrain::attribute_stream);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_behind_faces"), &BrickTerrain::get_behind_faces);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_collider_region", "studs"), &BrickTerrain::set_collider_region);

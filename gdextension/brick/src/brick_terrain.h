@@ -1133,6 +1133,9 @@ public:
     /// A kept region's behind walks checked by the cells they stepped
     /// through (on) or by every behind cell in their box (off, A/B).
     static void set_walk_cells(bool on);
+    /// Deep sections' regions, behind rows and colliders on the bake crew
+    /// (on), or one after another (off, A/B).
+    static void set_section_crew(bool on);
     /// The attribute stream relight_tile writes, for mesh arrays (the probe's
     /// check against RenderingServer.mesh_create_surface_data_from_arrays).
     static Dictionary attribute_stream(const Array &arrays, const PackedInt32Array &layout);
