@@ -1409,9 +1409,9 @@ a 9 ms bake only on a tile's first or biggest edits.
    behind walks first. **Behind walks: DONE 2026-12-03** (below).
 3. **Regions baked a brick**: 4.5-6.5 of 13 a named tile (cells, behind
    cells and pieces reasons about equal) where a brick touches 2-4.
-4. **Behind cells kept** (step 7's design, not built): 1.1-2.8 ms a tile
-   bake (now split over the crew: wall time down, CPU not), 1.8-2.4 on
-   sections, made tile- or section-wide every bake.
+4. **Behind cells kept** (step 7's design): **measured 2026-12-03 and NOT
+   built -- it would save next to nothing** (below, "Behind cells:
+   what they cost").
 5. **Cave holes** (1.91 frames): sections have no crew; a shot naming 2-3
    sections waits for the slowest (and rightly for a loosed piece's
    handover). The crew for `build_section`, or the behind cells above.
@@ -1468,6 +1468,39 @@ the box hash, A/B.
   `--gate=breaklag --burst --burst-every=1` 30 of 30 by the next frame
   (mean 21, worst 33; 3 regions relit for walks in the burst, were 13),
   `--gate=bricks` PASS (near and 20 m holes the next frame).
+
+**Behind cells: what they cost, and why step 7's "kept" design is not
+built (2026-12-03).** Counted inside `exposed_brick_rows` (a throwaway
+build, one bake thread, bench `--quick --warm`; another chat's runs
+overlapped, so the ms are rough, the counts exact):
+
+| a tile bake | single brick | 300/s crater |
+|---|---|---|
+| `behind_cells` | 1.29 ms | 3.86 ms |
+| cells scanned | 28.9 k | 112 k |
+| cells exposed (a brick looked up, `view.rect`) | 1.65 k | 2.8 k |
+| ms in those lookups | 0.54 | 2.41 (one bake 48 ms) |
+| cells their bricks mark | 7.9 k | 21.6 k |
+| sample height | 153 plates | 146 plates |
+
+The design assumed the scan covers the whole band (~98 plates) and that
+redoing only round the edit (B'' = the change grown 2 x 17 studs and 2 x 10
+plates) would halve it. But each column already scans only its own face
+band (`ColBands::face_range`: a few plates on flat ground, the pit's depth
+beside a pit), and B'' spans the whole 36-stud sample across and +-20
+plates round the edit -- which holds every exposed cell of a surface tile
+or a crater. The kept version would scan and look up the same cells, plus
+a diff of vox and open air every bake. What the numbers point at instead:
+- **The brick lookups are 40-60 % of it** (0.3-0.9 microseconds each:
+  `placed_at`, `built`, the pattern's `rect` with its group reads), and the
+  face passes look the same bricks up again through their own memo
+  (`brick_rect`, `t_rect_memo`). Filling that memo from the exposed pass
+  (with the edge reads it notes, `rect_reads`, or a region would miss
+  them) would pay each lookup once a bake: up to ~0.5 ms single, ~2 ms in a
+  crater, exact by construction (the same function, memoised).
+- **A tail in the lookups**: one crater bake spent 48 ms in them (likely a
+  pattern square's first build in `PatternView`); worth a look before the
+  memo.
 
 ## Rules to keep (CLAUDE.md)
 

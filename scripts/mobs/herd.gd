@@ -62,6 +62,10 @@ var flee_from := Vector3.INF
 var target = null
 ## Some member is penned in (a fence, a room, a pit): the herd is saved.
 var penned := false
+## Made by the population (MineMobs._populate), not a save, an item or a key:
+## shut in from birth it is not penned until it has been free once (seen_free).
+var wild_born := false
+var seen_free := false
 ## Senses off (a gate's crop checks): notice stays where it is.
 var blind := false
 ## For gates and the readout.
@@ -486,8 +490,8 @@ func _pick_target(p: Dictionary, now: float) -> void:
 ## What member `m` (index i) is to do: {to, speed, run, face, bite}.
 func order(m, i: int) -> Dictionary:
 	var sp: Dictionary = def.speed
-	var p: Dictionary = mobs.player_info()
-	var pf: Vector3 = p.feet if not p.is_empty() else Vector3.INF
+	# Only the feet: player_info's light, asked once a member, was the cost of a crowd.
+	var pf: Vector3 = mobs.player_feet()
 	match alert:
 		Alert.FLEE:
 			var to := slot(i, flee_to, 1.8)

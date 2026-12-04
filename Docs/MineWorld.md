@@ -675,6 +675,18 @@ foot at 1280x720, render scale 0.75), the rows' deltas held:
   The two levers are looks, the user's call: the near trees' real shadow
   past ~12 m swapped for the cards' box shadow (ImpostorLod.shadow_proxy;
   up to ~0.4 ms), or a shorter real-brick range than 25 m.
+  **Tried 2026-12-04, not kept: the box shadow past 12 m.** Built in the
+  shaders (in a sun shadow pass the near copy past 12 m from the eye
+  collapsed to a point -- set at the top of vertex(), done at its end:
+  Godot's vertex() may not `return` -- and the box proxy holding the near
+  copies too, collapsed within 12 m). A/B in one sitting, same rows:
+  "near trees cast no shadow" saved 0.61 ms with their own shadow to 25 m
+  and still 0.49 with it to 12 m, so the trees 12-25 m away were ~0.1 ms of
+  the shadow (noise): the cost is the closest trees, big in the sharpest
+  cascade. A CPU split (no vertex work either) could not save more than
+  that ~0.1, so it was not worth blockier shadows. (Both runs at night:
+  baselines 11.0-11.6 ms against 9.3 by day, driver memory climbing 4.2 ->
+  5.2 GB in the second: compare rows within a run only.)
 - **Streaming (--gate=stop, the test window's default settings, vsynced):**
   walking 15 s at 6 m/s and flying 8 s at 50 m/s, 0 frames over 33 ms in
   both; the near tier's worst step 1.2 ms walking, 2.0 flying (649 tiles
