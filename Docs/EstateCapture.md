@@ -137,18 +137,19 @@ nearest the crosshair in the outer cone when it holds no ghost; the wrong mode
 draws onto it and does nothing (`wrong_tool(with, needs)` once a second, for a
 hint).
 
-**Proposed interface with House's panels** (to agree through the user):
+**Agreed with the House chat** (2026-12-04, Docs/EstateHouse.md 9.4):
 
 - A tool lock is a panel of kind `tool_lock` with one extra field, `tool`.
-- The House's shell leaves its gap and its brick chunk like any panel; the
-  capture side only needs, per lock panel: `panel_id`, `tool`, an aim point
-  (the panel's centre) and whether it is open.
-- Opening goes through the House's host function: `ToolLock.open_sink =
-  panel_set` (called with the panel id once the work is done). Until the House
-  panels land the lock opens itself (`set_open(true)`).
-- Either House builds a `ToolLock` per lock panel (simplest: it already has
-  the fields), or exposes its panels as a list `BeamTool.lock_source` can
-  return, each with `aim_point()`, `is_open()` and `apply_tool(mode, delta)`.
+- House builds one `ToolLock` per lock panel; its aim point is the panel's
+  centre.
+- When the beam finishes working it, the lock calls `open_sink`, which House
+  sets to `panel_set(panel_id, true)` (the bool form: `panel_set(id, broken)`,
+  as in EstateNet.md). House opens the lock on every machine (`set_open(true)`)
+  when the panel-broken event arrives. With no sink set, the lock opens itself.
+- What "not broken" looks like is per kind (a window comes back boarded, a weak
+  wall as its bricks, rot sealed again: `set_open(false)`, which also starts
+  the work over); a "has been broken" flag is in the shared state for late
+  joiners.
 
 In co-op the work (progress) is each machine's; only the opening is a command.
 

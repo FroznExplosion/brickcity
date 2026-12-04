@@ -5,10 +5,12 @@ extends Node3D
 ## (tether), rot over a door (plasma burns it back). Work it with the right mode for
 ## [member work_seconds] and it opens; it stays open.
 ##
-## The panel side is the House chat's: when the House's panels land, a tool lock is a panel of
-## kind `tool_lock` and [member open_sink] is its `panel_set(panel_id, true)` -- the one host
-## function every panel goes through. Until then it opens itself (a placeholder box that
-## hides and stops colliding).
+## The panel side is the House chat's (agreed, Docs/EstateHouse.md 9.4): a tool lock is a
+## panel of kind `tool_lock` with one extra field, `tool`. House builds one ToolLock per lock
+## panel (aim point: the panel's centre) and sets [member open_sink] to its
+## `panel_set(panel_id, true)`; the opening then comes back to every machine as
+## [method set_open]. Work progress stays on each machine. With no sink it opens itself
+## (the placeholder box hides and stops colliding).
 
 signal progressed(fraction: float)
 signal opened(panel_id: StringName)
@@ -28,6 +30,7 @@ var open_sink: Callable
 
 var progress := 0.0
 var _open := false
+var _asked := false        # open_sink called; waiting for set_open to come back
 var _worked := false
 var _wrong_cool := 0.0
 var _box: MeshInstance3D
@@ -52,7 +55,7 @@ func aim_point() -> Vector3:
 
 ## A beam in mode `with` works it for `delta` seconds. True if that was the right tool.
 func apply_tool(with: StringName, delta: float) -> bool:
-	if _open:
+	if _open or _asked:
 		return false
 	if with != tool:
 		if _wrong_cool <= 0.0:
@@ -64,17 +67,24 @@ func apply_tool(with: StringName, delta: float) -> bool:
 	progressed.emit(progress)
 	if progress >= 1.0:
 		if open_sink.is_valid():
+			_asked = true
 			open_sink.call(panel_id)
 		else:
 			set_open(true)
 	return true
 
 
-## Open or shut: what the panel function (or, until panels land, this lock) calls.
+## Open or shut: what the House's panel function calls on every machine when the
+## panel's broken event arrives (`panel_set(id, broken)`, Docs/EstateHouse.md 9.4), or this
+## lock itself when no [member open_sink] is set. Shut again (rot growing back) starts the
+## work over.
 func set_open(on: bool) -> void:
 	if _open == on:
 		return
 	_open = on
+	_asked = false
+	if not on:
+		progress = 0.0
 	if _box != null:
 		_box.visible = not on
 	if _body != null:
