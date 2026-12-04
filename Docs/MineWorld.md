@@ -700,6 +700,16 @@ foot at 1280x720, render scale 0.75), the rows' deltas held:
   the HUD 0.23), the mine world's own parts 0.62 together; the renderer's
   CPU ~1 ms (the F4 panel's "render"). The gate's `draw(cpu)` column is the
   renderer AND its wait for the GPU, not CPU work: the frame is the GPU's.
+- **The sea pieces' vertex shader, 2026-12-04 (water.gdshader).** A piece is a
+  10-triangle box (20 vertices) placed in the vertex shader, and every vertex
+  worked out the wave five times: its cell and the four neighbours, though
+  only a side's bottom corner (8 of 20) uses a neighbour, the one its face
+  looks at -- and pieces off the disc sampled all four too. Now 1.4 a vertex
+  on average, the same pixels. Measured in one run with the old way as a row
+  (`neighbours_all`, "sea pieces, all four neighbours a vertex (the old
+  way)"), the player's settings at 1080p: **+0.45 ms on foot, +0.47 ms 25 m
+  up**; the sea now 0.91 ms on foot (1.36 before). Its depth pre-pass draws
+  the pieces twice, so the saving counts twice. --gate=sea pictures as before.
 
 ## 18. Sky light in the cells (2026-11-21)
 
