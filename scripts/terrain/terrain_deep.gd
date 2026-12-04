@@ -279,9 +279,12 @@ func _start_one(k: Vector3i) -> void:
 				func() -> void: holder[0] = BrickTerrain.relight_section(k.x, k.y, k.z, layout),
 				true, "deep section light")
 	if not light:
+		# A new section at low priority, a drawn one's rebake high (as the
+		# streamer's tiles, Docs/MineWorld.md 26).
+		var high := _secs.has(k) or not TerrainStreamer.low_priority_streaming
 		task = WorkerThreadPool.add_task(
 			func() -> void: holder[0] = BrickTerrain.build_section(k.x, k.y, k.z),
-			true, "deep section")
+			high, "deep section")
 	_tasks[k] = [task, holder, int(_gen.get(k, 0)), light]
 	_dirty.erase(k)
 	_cells_dirty.erase(k)

@@ -2023,6 +2023,7 @@ var _amb_base := 0.6
 var _sky_energy_base := 1.0
 ## This frame's main-thread costs, ms (the flight gate prints slow frames').
 var _ptimes := {}
+var _pworst := {}
 var _speed := 0.0
 var _speed_from := Vector3.INF
 var _fast_hold_on := not ("--no-fast-hold" in OS.get_cmdline_user_args())
@@ -2098,8 +2099,10 @@ func _process(delta: float) -> void:
 	_tend_towns(delta, eye)
 	if farming != null:
 		farming.step(delta, eye)
+	var m0 := Time.get_ticks_usec()
 	if mobs != null:
 		mobs.step(delta)
+	_ptimes["mobs"] = (Time.get_ticks_usec() - m0) / 1000.0
 	if survival_rules != null:
 		survival_rules.step(delta)
 	_autosave(delta)
@@ -2113,6 +2116,10 @@ func _process(delta: float) -> void:
 	var q1 := Time.get_ticks_usec()
 	_ptimes["post"] = (q1 - p3) / 1000.0
 	_ptimes["all"] = (q1 - q0) / 1000.0
+	# The worst of each part since the F4 log's last line (_metrics_log_counts).
+	for k in _ptimes:
+		if _ptimes[k] is float:
+			_pworst[k] = maxf(float(_pworst.get(k, 0.0)), _ptimes[k])
 
 
 ## An endless world: when the player is REANCHOR_TILES from where the far
@@ -3383,6 +3390,23 @@ func _metrics_counts() -> Dictionary:
 			"water drawn": water.drawn if water != null else 0}
 
 
+## The F4 log's line (twice a second, main thread, cheap reads only): what is
+## in flight, what landed so far, the speed, and the mine's parts at their worst
+## since the last line (ms).
+func _metrics_log_counts() -> Dictionary:
+	var w := ""
+	for k in ["all", "near", "deep", "far", "reanchor", "pre", "mobs", "post"]:
+		w += "%s=%.1f " % [k, float(_pworst.get(k, 0.0))]
+	_pworst.clear()
+	return {"speed": "%.0f" % _speed, "hold": fast_hold,
+			"tiles": "%d (%d baking, %d built)" % [_streamer.tile_count(), _streamer._tasks.size(), _streamer.built_count()],
+			"deep": "%d (%d baking, %d built)" % [_deep._secs.size(), _deep._tasks.size(), _deep.built],
+			"far": "%d applies%s" % [_far.applies, " +next" if _far_next != null else ""],
+			"water": "%.1f" % (water.last_us / 1000.0 if water != null else 0.0),
+			"mobs": mobs.mobs.size() if mobs != null else 0,
+			"worst": w.strip_edges()}
+
+
 ## On the panel's worker every 2 s: the water store under its own lock.
 static func _metrics_slow_counts() -> Dictionary:
 	var f: Dictionary = BrickFluid.memory_stats()
@@ -3405,6 +3429,7 @@ func _build_hud() -> void:
 	_metrics = MetricsPanel.new()
 	_metrics.counts = _metrics_counts
 	_metrics.slow_counts = _metrics_slow_counts
+	_metrics.log_counts = _metrics_log_counts
 	add_child(_metrics)
 	_farm_label = Label.new()
 	_farm_label.name = "FarmLook"
@@ -6003,6 +6028,19 @@ func _run_stop_gate() -> void:
 	var walk := "--walk" in OS.get_cmdline_user_args()
 	var speed := 6.0 if walk else 50.0
 	var secs := 15000 if walk else 8000
+	# -- --stop-user-settings: the player's own video settings (in memory,
+	# never saved; their view settings go in as --view-<key>=<value>).
+	# -- --stop-speed=N: that speed (m/s; past FAST_HOLD_MPS the streaming holds).
+	if "--stop-user-settings" in OS.get_cmdline_user_args():
+		print("[mine-stop] the player's video settings: %s" % ", ".join(use_user_video_settings()))
+		await _frames(30)
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--stop-speed="):
+			speed = float(arg.get_slice("=", 1))
+	print("[mine-stop] view: %s" % str(WorldView.values))
+	# -- --metrics-log: the F4 panel open, so its log (user://dev/metrics_log.txt) runs.
+	if "--metrics-log" in OS.get_cmdline_user_args():
+		_metrics.set_shown(true)
 	var stud := BrickWorld.get_stud_metres()
 	var plate := BrickWorld.get_plate_metres()
 	# --walk --cave: the walk is in a cave, 4-28 m under the ground, steered
@@ -6046,6 +6084,15 @@ func _run_stop_gate() -> void:
 	TerrainTile.instance_ms.clear()
 	var mv_worst: Array = []
 	var mv_slow := 0
+	# The main thread while moving (vsynced: the frame is pinned, its parts are
+	# not) and how far the near tier is behind (tiles wanted, not there).
+	var mv_main: Array[float] = []
+	var mv_frame: Array[float] = []
+	var mv_missing := 0
+	var mv_missing_most := 0
+	var mv_missing_n := 0
+	var mv_built0 := _streamer.built_count()
+	var mv_deep0: int = _deep.built
 	while Time.get_ticks_msec() - t0 < secs:
 		if cave:
 			var cu := Time.get_ticks_usec()
@@ -6101,10 +6148,27 @@ func _run_stop_gate() -> void:
 					_trees.last_us / 1000.0, water.last_us / 1000.0, collapse.last_us / 1000.0,
 					float(_ptimes.get("reanchor", 0.0)), float(_ptimes.get("pre", 0.0)),
 					float(_ptimes.get("post", 0.0)), float(_ptimes.get("all", 0.0))])
+		mv_main.append(float(clock.last.get("process", 0.0)) + float(clock.last.get("scripts", 0.0))
+				+ float(clock.last.get("city", 0.0)) + float(clock.last.get("step", 0.0)))
+		mv_frame.append(clock.last_ms)
+		if mv_frame.size() % 10 == 0:
+			var e := to_local(walker.global_position)
+			var miss := _streamer._wanted_missing(Vector2(e.x, e.z))
+			mv_missing += miss
+			mv_missing_most = maxi(mv_missing_most, miss)
+			mv_missing_n += 1
 		if Time.get_ticks_msec() - t0 > secs - 4000:
 			mv_gpu.append(float(clock.last.get("gpu", 0.0)))
 			mv_tris = maxf(mv_tris, float(clock.last.get("tris_M", 0.0)))
 	TerrainTile.profile_instances = false
+	mv_main.sort()
+	mv_frame.sort()
+	var q := func(a: Array[float], f: float) -> float: return a[mini(int(a.size() * f), a.size() - 1)] if not a.is_empty() else 0.0
+	var mean := func(a: Array[float]) -> float: return (a.reduce(func(s, x): return s + x, 0.0) / a.size()) if not a.is_empty() else 0.0
+	print("[mine-stop] moving, main thread (process+scripts+step) mean %.2f, 90th %.2f, 99th %.2f ms; frame mean %.2f, 99th %.1f, worst %.1f ms; near tiles missing mean %.1f, most %d; built %d tiles, %d deep sections; streaming bakes %s"
+			% [mean.call(mv_main), q.call(mv_main, 0.9), q.call(mv_main, 0.99), mean.call(mv_frame), q.call(mv_frame, 0.99),
+			mv_frame[-1] if not mv_frame.is_empty() else 0.0, float(mv_missing) / maxf(1.0, mv_missing_n), mv_missing_most,
+			_streamer.built_count() - mv_built0, _deep.built - mv_deep0, "LOW" if TerrainStreamer.low_priority_streaming else "high"])
 	mv_worst.sort_custom(func(x: Array, y: Array) -> bool: return x[0] > y[0])
 	print("[mine-stop] moving: %d frames over 33 ms; the worst (ms, process, draw, near, far, deep, scripts, step, trees, water, collapse, reanchor, pre, post, all of the mine's _process): %s" % [
 			mv_slow, mv_worst.slice(0, 6).map(func(r: Array) -> String: return "%.0f/%.0f/%.0f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f" % r)])

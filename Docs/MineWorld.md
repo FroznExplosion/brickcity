@@ -1550,3 +1550,65 @@ then check the packed bytes against `ArrayMesh._surfaces` in a probe.
 
 Earlier runs that day with another chat's GPU gate running read worst tile
 steps of 21-35 ms: those were the other run, not the streamer.
+
+## 26. New ground bakes at low priority (2026-12-04)
+
+The profiler's biggest lines after section 25 were the bake jobs
+(`terrain_streamer.gd`'s task, `TerrainTile.bake`, `terrain_deep.gd`'s
+`build_section` task): worker time, summed by the profiler across threads,
+not the main thread's. But every bake went to the WorkerThreadPool at HIGH
+priority, so streaming could take all 16 threads (and the bake crew's
+helpers) beside the main and render threads, on a chip that shares one power
+and heat budget.
+
+Now a bake of NEW ground (a tile or deep section not drawn yet) is added at
+low priority: Godot keeps those to a share of the pool
+(`threading/worker_pool/low_priority_thread_ratio`, 0.3 by default). A
+drawn tile's or section's rebake (an edit, its light, the faces behind) stays
+high. `-- --bake-high`: every bake high, the old way. Godot's own switch:
+nothing tied to the engine's insides.
+
+`--gate=stop` now prints the main thread while moving (process + scripts +
+step, mean and 90th/99th) and how many near tiles are wanted and missing.
+Editor closed, nothing else running, 47-61 C starts, one run per command:
+
+| run | main thread mean / 99th | frame 99th / worst | frames > 33 ms | tiles missing mean | built |
+|---|---|---|---|---|---|
+| fly 50 m/s, high (2 runs) | 6.37 / 17.97, 5.66 / 15.88 | 23.9 / 28.5, 23.3 / 27.2 | 0, 0 | 10.0, 9.8 | 656, 647 |
+| fly 50 m/s, LOW (2 runs) | 5.54 / 13.26, 5.43 / 12.67 | 22.9 / 23.2, 23.0 / 23.4 | 0, 0 | 10.3, 10.1 | 652, 646 |
+| cave walk, high (1st, 2nd) | 9.23 / 36.91, 7.05 / 30.37 | 50.7 / 81.6, 46.3 / 71.7 | 69, 43 | 4.1, 3.4 | 246, 223 deep |
+| cave walk, LOW (2nd, 1st) | 6.05 / 22.39, 6.09 / 22.97 | 33.7 / 57.1, 30.9 / 55.6 | 9, 6 | 4.0, 3.8 | 255, 254 deep |
+
+Streaming keeps up as well as before (the same tiles missing, as many
+built); the main thread's slow frames are what went. Underground, where the
+deep sections stream beside the tiles, the frames over 33 ms went from 43-69
+to 6-9 (the cave runs were also swapped in order: not a warm-up).
+
+## 27. Slow for ~10 s after stopping (open, 2026-12-04)
+
+The user: after moving, then stopping, the game runs slow for about 10 s,
+even once the ground round them looks loaded; then it is back at 60 fps.
+
+Not reproduced by `--gate=stop` (the 8 s after stopping, quarter-second
+windows), editor closed, alone on the machine:
+
+| run | after stopping |
+|---|---|
+| 50 m/s, test-window defaults | 60 fps every second, worst frames 22-23 ms, nothing built after 1 s |
+| 50 m/s, the user's video and view settings | the same; GPU 8-9 ms against 6.5 |
+| 120 m/s, the user's settings (the hold on) | 144 tiles land in the first 2 s, 60 fps throughout, one 67 ms frame at 3-4 s |
+
+The gate now takes `--stop-user-settings` (the player's video settings, in
+memory), `--view-<key>=<value>` for their world view, `--stop-speed=N`, and
+`--metrics-log`. Their view on 2026-12-04: detail_tiles 2, **cave_tiles 8**
+(default 4), far_tiles 50, far_detail 2, cave_light 0.15, cave_fade false,
+sun_shadows 1, ground_detail 3.
+
+What the gate does not have: walking on foot with the pawn, creatures, the
+player's own world (its water, buildings, saved animals), and the editor
+running the game. So the stretch is caught in play: **the F4 panel now logs**
+while it is open -- `user://dev/metrics_log.txt`, a line a half second: the
+wall clock (to match the heat log's CPU speed and GPU load), fps, mean and
+worst frame, main thread, render CPU, GPU, the speed and the hold, tiles and
+deep sections in flight and built, the far tier's applies, water ms, mobs,
+and the worst of each part of the mine's `_process` since the last line.

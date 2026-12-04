@@ -322,6 +322,11 @@ func _exit_tree() -> void:
 
 
 ## Call every frame with the camera's world position.
+## Bakes of new ground (tiles not drawn yet) go to the pool at low priority
+## (Docs/MineWorld.md 26). `-- --bake-high`: every bake high, the old way.
+static var low_priority_streaming := not ("--bake-high" in OS.get_cmdline_user_args())
+
+
 func follow(camera_xz: Vector2) -> void:
 	var tile_m := float(BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
 	var cx := int(floor(camera_xz.x / tile_m))
@@ -980,6 +985,10 @@ func _collect(cx: int, cz: int) -> void:
 		# With log_latency the worker stamps when it really ran (the queue
 		# wait vs the bake itself, --gate=breaklag).
 		var stamp := log_latency
+		# New ground at LOW priority (Godot keeps those to a share of the
+		# pool's threads, threading/worker_pool/low_priority_thread_ratio); a
+		# drawn tile's refresh (an edit, its light, the faces behind) high.
+		var high := _tiles.has(c) or not low_priority_streaming
 		_slot_task[slot] = WorkerThreadPool.add_task(
 			func() -> void:
 				var r0 := Time.get_ticks_usec() if stamp else 0
@@ -988,7 +997,7 @@ func _collect(cx: int, cz: int) -> void:
 					d["_run0"] = r0
 					d["_run1"] = Time.get_ticks_usec()
 				_slots[slot] = d,
-			true, "terrain tile")
+			high, "terrain tile")
 		_tasks[c] = slot
 		if log_latency and _stamps.has(c) and not _stamps[c].has("bake"):
 			_stamps[c]["bake"] = Time.get_ticks_usec()
