@@ -5348,6 +5348,17 @@ func _gpu_sea_opaque(on: bool) -> void:
 		_gpu_sea_mats.clear()
 
 
+## The sea pieces' four neighbours at every vertex, the way before
+## 2026-12-04 (water.gdshader `neighbours_all`): the A/B in one run.
+func _gpu_sea_neighbours(on: bool) -> void:
+	for tier in [water.sea.near, water.sea.mid]:
+		if tier != null and tier._mat != null:
+			tier._mat.set_shader_parameter(&"neighbours_all", on)
+			var d := tier._mat.next_pass as ShaderMaterial
+			if d != null:
+				d.set_shader_parameter(&"neighbours_all", on)
+
+
 func _gpu_sea_cull(on: bool) -> void:
 	for tier in [water.sea.near, water.sea.mid, water.sea.sheet]:
 		if tier != null:
@@ -5702,6 +5713,7 @@ func _gpu_toggles() -> Array:
 		t.append(["sea sheet hidden", func(): _gpu_hide(water.sea.sheet.get_children()), _gpu_back])
 		t.append(["sea opaque (no see-through)", func(): _gpu_sea_opaque(true), func(): _gpu_sea_opaque(false)])
 		t.append(["sea both sides (cull off)" if water.sea._culled else "sea back faces culled", func(): _gpu_sea_cull(not water.sea._culled), func(): _gpu_sea_cull(water.sea._culled)])
+		t.append(["sea pieces, all four neighbours a vertex (the old way)", func(): _gpu_sea_neighbours(true), func(): _gpu_sea_neighbours(false)])
 	t.append(["lava lights hidden", func(): _gpu_hide(water._lights.values()), _gpu_back])
 	var lod0 := vp.mesh_lod_threshold
 	t.append(["mesh LOD threshold -> 4 px", func(): vp.mesh_lod_threshold = 4.0, func(): vp.mesh_lod_threshold = lod0])
