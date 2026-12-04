@@ -1410,8 +1410,9 @@ a 9 ms bake only on a tile's first or biggest edits.
 3. **Regions baked a brick**: 4.5-6.5 of 13 a named tile (cells, behind
    cells and pieces reasons about equal) where a brick touches 2-4.
 4. **Behind cells kept** (step 7's design): **measured 2026-12-03 and NOT
-   built -- it would save next to nothing** (below, "Behind cells:
-   what they cost").
+   built -- it would save next to nothing**; the shared brick memo it
+   pointed to was built 2026-12-04 and was slower, not merged (below,
+   "Behind cells: what they cost"). The behind cells stay as they are.
 5. **Cave holes** (1.91 frames): sections have no crew; a shot naming 2-3
    sections waits for the slowest (and rightly for a loosed piece's
    handover). The crew for `build_section`, or the behind cells above.
@@ -1498,6 +1499,23 @@ a diff of vox and open air every bake. What the numbers point at instead:
   (with the edge reads it notes, `rect_reads`, or a region would miss
   them) would pay each lookup once a bake: up to ~0.5 ms single, ~2 ms in a
   crater, exact by construction (the same function, memoised).
+  **Tried 2026-12-04 and dropped: it is slower.** `memo_rect` (brick_rect's
+  memo and edge-read keeping as one function) called from
+  `exposed_brick_rows` too, the caller with the bake's memo, each crew
+  helper with its own (`set_rect_share`). Exact (bench `--check` with the
+  crew and one thread: 941 rebuilds and 71 light-only tiles == fresh;
+  terrain_hash_probe against main's DLL, `--region=16`, crew and one
+  thread: 0 of 2,589 keys differ). Bench `--quick --warm
+  --bake-threads=1`, two pairs alternated (one off run held back 6 s, one
+  on run beside another chat's gate; the same way round in every load):
+  behind_cells on 1.21 / 0.92 / 3.06, 1.21 / 0.89 / 2.82 ms against off
+  0.98 / 0.67 / 2.36, 0.99 / 0.72 / 2.31 (single / blast / 300/s); faces
+  no faster (1.48-1.50 vs 1.53-1.56 single, 2.09-2.48 vs 2.17-2.24 at
+  300/s). A memoised lookup builds an edge-read map a call and keeps its
+  reads, which costs more than the plain lookup; the face passes' lookups
+  are mostly of cells the behind pass never asked; and the profile's 0.3-0.9
+  microseconds a lookup was inflated by its own two clock reads a call.
+  The code is not merged (the patch is gone with the worktree).
 - **A tail in the lookups**: one crater bake spent 48 ms in them (likely a
   pattern square's first build in `PatternView`); worth a look before the
   memo.
