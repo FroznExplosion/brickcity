@@ -1373,6 +1373,36 @@ Measured 2026-11-29:
   bricks at the spawn: 1544 against 407, its fill 0.69 ms (worst 1.14)
   against 0.34-0.36.
 
+### 13.4 The split the game draws (2026-12-03)
+
+The user: nearly half of the terrain looks 1x1. `brick_split_probe` counts
+what a tile DRAWS (build_tile's `overlay_bricks`: every brick with a face
+drawn), eight surface tiles of seed 424242, the shipped fill:
+
+| bricks drawn | 1x2 | 1x1 | 2x2 | 2x4 | 1x3 | 1x4 | 2x3 | 2x6 |
+|---|---|---|---|---|---|---|---|---|
+| by count | 29 % | 21 % | 12 % | 10 % | 9 % | 5 % | 4 % | 2 % |
+| by area | 16 % | 6 % | 13 % | 22 % | 7 % | 5 % | 6 % | 8 % |
+
+Tops and step faces alike; sand and gravel (1x1 always) another 6 % of
+bricks drawn. 68 % of bricks are one stud wide: on a face their ends are
+studs-wide squares, so a cliff reads as about half 1x1.
+
+**Asking for bigger bricks barely moves it.** Shares 2x4 30, 2x2 20, 2x6 7,
+1x2 14, 1x1 4 (from 20 / 20 / 3 / 25 / 10): 1x1 20 % of bricks drawn, 1x2
+26 %, 2x4 13 %; a tile 1154 bricks and 3975 triangles against 1213 and 4120
+(-5 %, -4 %); the world's first set-up 5.7 s against 2.4 (calibration). The
+bricks drawn are the CUT ones: the generated heights step by whole courses,
+11 % of neighbouring column pairs, so a step every ~9 studs, and every
+pattern brick a step crosses is tiled again from its own cells (13) --
+those pieces are what is seen, whatever the library holds. Neighbours of one
+height never differ in material there (the top's class is plate and
+material, 13.3).
+
+So the levers are the cuts, not the shares: steps that follow the pattern
+bricks' outlines (14.9's rule on the surface), or cut pieces fitted together
+along a step instead of each brick alone.
+
 ## 14. Edge slopes, the detail layer, juts (2026-11-29)
 
 **The user's rule.** Slopes and juts are PART OF THE TERRAIN (placed by
