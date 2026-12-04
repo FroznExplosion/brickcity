@@ -22,8 +22,9 @@ extends Node3D
 
 const WaterSeaFx := preload("res://scripts/water/water_sea.gd")
 ## The sea's 1x1 brick pieces reach this far, its 2x2 ones this far (WaterSea
-## defaults 20 and 40 m); the smooth sheet beyond.
-const SEA_FINE_M := 12.0
+## defaults 20 and 40 m); the smooth sheet beyond. The same: 1x1 all the way,
+## no 2x2 ring (the user, 2026-12-04: "water should always be 1x1").
+const SEA_FINE_M := 24.0
 const SEA_NEAR_M := 24.0
 const FloatersFx := preload("res://scripts/water/floaters.gd")
 const LavaFireFx := preload("res://scripts/water/lava_fire.gd")

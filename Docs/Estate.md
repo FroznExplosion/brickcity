@@ -28,7 +28,7 @@ What this changes in HauntRun's decisions (sections 7 and 9):
 | HauntRun | Estate |
 |---|---|
 | Solo first, AI teammates and co-op later (7.2) | **Co-op 1-4 from the start, no AI teammates.** Solo is a host with no clients. |
-| Nothing carries over except unlocked towers (9.1) | Open (section 8): the pitch has a hub workshop with currency, permanent upgrades and blueprints. |
+| Nothing carries over except unlocked towers (9.1) | Towers still the only thing a flashback gives besides gold, which is a score there and paid out in the house (section 8). |
 | 3 rounds, a boss mission adds round 4 (9.5) | Same shape: four waves, a new lane each round, the boss in the last. |
 | The house: rooms from modules, bricks throughout | **Static shell; only furniture, items and marked wall panels break** (section 3). |
 
@@ -185,15 +185,33 @@ Each stage is merged when it works.
 8. **Later:** tug-of-war, tools and tool locks, rot, eras, the economy,
    scaling tuned with real players.
 
-## 8. Open decisions
+## 8. Decided (user, 2026-12-04)
 
-1. **What carries over between missions:** the pitch (currency, permanent
-   upgrades, blueprints from the chained chest) or HauntRun 9.1 (only towers).
-2. **Purses:** one team purse, or each player's own (with tower caps per
-   player, as the pitch's scaling says)?
-3. **Lives:** HauntRun 8.2's shared pool, plus revive a downed teammate?
-4. **Online beyond LAN / IP:** Steam lobbies, and when.
-5. **The name** ("Estate" is a working name).
+1. **Towers:** unlocked through the story, kept for good, usable in any
+   mission after they unlock (the loadout picks from them). That is the only
+   thing that carries over from a flashback, besides the gold below.
+2. **Gold (currency), each player their own:** spent only in the house.
+   Earned in the house, and in flashbacks, where it cannot be spent: there it
+   is a score. At the end of a flashback it is put in the chained chest
+   beside the relic that started it; each player takes theirs out of the
+   chest back in the house.
+3. **Bricks and plasma, each player their own, and two separate pools:**
+   - **Flashback** bricks and plasma: start fresh in each flashback, carry
+     through its six acts, and are gone at its end.
+   - **House** bricks and plasma: kept through the whole story. Nothing from
+     a flashback is ever added to them.
+4. **Lives:** one shared pool (HauntRun 8.2). A downed player comes back by
+   a teammate's act that works like a revive but fits the game; two ideas:
+   **rebuild** them (they fell apart into bricks) or **clean the slime off**
+   them. To choose later; the code calls it a revive.
+5. **Multiplayer:** LAN / IP first, Steam soon after. **Split screen** later,
+   but set up for it now: a peer can hold more than one local player (input
+   device, camera, HUD per player), and nothing assumes one player per
+   machine.
+6. **The name:** Estate, for now.
+
+Still open: upgrades and blueprints (whether gold buys permanent upgrades,
+and whether blueprints exist).
 
 ## 9. Chats working at once (2026-12-04)
 

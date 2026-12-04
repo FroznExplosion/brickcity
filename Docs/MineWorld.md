@@ -710,6 +710,19 @@ foot at 1280x720, render scale 0.75), the rows' deltas held:
   way)"), the player's settings at 1080p: **+0.45 ms on foot, +0.47 ms 25 m
   up**; the sea now 0.91 ms on foot (1.36 before). Its depth pre-pass draws
   the pieces twice, so the saving counts twice. --gate=sea pictures as before.
+- **The sea 1x1 to 24 m, no 2x2 ring (2026-12-04; the user: "water should
+  always be 1x1").** `MineWater.SEA_FINE_M` = `SEA_NEAR_M` = 24. Same
+  settings, quiet: the sea 0.94 ms on foot (0.91 with the 2x2 ring), +0.05 M
+  triangles: the vertex saving above pays for it.
+- **A source on the beach running into the sea** (--gate=sea's new `spill`
+  step: `sea_spill_before.png`, `sea_spill.png`, `sea_spill_alpha.png` with
+  the tiers orange and the mesher blue, `sea_spill_low.png` from the sea).
+  What reads odd: the stream dropping off the sand bank is a clear flat
+  pane three studs wide down the cliff, no white water and no splash where
+  it meets the sea. Nothing is left on the sea itself: the stream ends in the
+  mesher's shore band (a grey strip out there is a sandbar, in the "before"
+  picture too). Tried and not kept: running water on the open sea left to
+  the tiers' drawing (no difference in the pictures).
 
 ## 18. Sky light in the cells (2026-11-21)
 
@@ -1612,3 +1625,8 @@ wall clock (to match the heat log's CPU speed and GPU load), fps, mean and
 worst frame, main thread, render CPU, GPU, the speed and the hold, tiles and
 deep sections in flight and built, the far tier's applies, water ms, mobs,
 and the worst of each part of the mine's `_process` since the last line.
+
+`python tools/shots/stop_windows.py <log>` turns a stop-gate run into a
+line a second after stopping. On 2026-12-04 the user found the slow stretch
+gone after sections 25-26 (fps back at 60 once the ground was loaded); the
+gate options and the log stay for the next time.
