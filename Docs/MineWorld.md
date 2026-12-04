@@ -1491,3 +1491,62 @@ scatter ring shed theirs the same way. The same run: peak 32%, loading the
 cave 46 frames over 33 ms (was 66), the cave-across-a-floor step's worst
 35 ms (was 214). The buffer stays as it was: raising it would only have
 hidden the nodes nobody sees.
+
+## 25. What landing a tile costs, and C++ (2026-12-04)
+
+The user's profile showed `terrain_streamer.gd` `_assemble` and `_land_slots`
+(the profiler's line is the `func` line + 1) taking a while, and asked
+whether it should be in C++. Measured with temporary timers through every
+step of a landing, `--gate=stop` flying 8 s at 50 m/s (the hardest
+streaming; walking lands far fewer tiles), editor closed, nothing else
+running, 61-65 C starts:
+
+- **The GDScript is not the cost.** The loops and bookkeeping in
+  `_assemble`, `_land_slots`, `_finish` and `_swap_step` were under 0.05 ms a
+  frame together. What the streamer costs is engine calls it makes:
+  `ArrayMesh.add_surface_from_arrays` (0.7 ms a frame of the streamer's 1.6),
+  the collider bodies (C++ `add_boxes` already, 0.1), MultiMesh counts and
+  buffers (0.1), node adds. Written in C++ those calls cost the same.
+- **The conversion inside `add_surface_from_arrays`** (the arrays packed into
+  the GPU's vertex layout, then uploaded) is ~77 % of that call: the same
+  meshes uploaded already packed (`ArrayMesh._surfaces`) took 0.14 ms a frame
+  against 0.63 for the whole call (one run). That part could move to the
+  worker only by the C++ bake writing Godot 4.6's internal vertex layout
+  itself (`RenderingServer.mesh_create_surface_data_from_arrays` is not
+  exposed to scripts or to GDExtension; `mesh_add_surface` takes the packed
+  dictionary). See the decision below.
+- **Half the conversions were tiles already on screen.** As the eye moves,
+  each tile that comes into the ring of faces behind the overlay's bricks
+  (BrickOverlay.md 6b, `_behind_follow`) is baked again and its surfaces
+  converted again, though only its behind mesh is new: the bake makes the
+  main surface the same either way (the behind faces are split out of it).
+
+**Done: a refresh keeps a surface that did not change.** `TerrainTile.bake`
+fingerprints each surface on the worker (`hash` of the arrays and their
+sizes); `prepare` keeps the drawn mesh when the refresh's fingerprint is the
+drawn one's, and converts only what changed. An edit or new light changes
+the arrays, so it converts as before; a light-only rewrite (`apply_light`)
+forgets the fingerprint of what it rewrote. `-- --no-surface-skip`: the old
+way. Same flight, A then B:
+
+| 50 m/s, 8 s | before | after |
+|---|---|---|
+| streamer a frame (`_assemble` + late landing) | 1.61 ms | 1.27 ms |
+| conversions for in-place refreshes | 0.29 ms a frame | 0.08 |
+| surfaces converted per in-place refresh | 2.0 | 0.4 (226 kept) |
+| worst in-place refresh / late landing | 8.2 / 12.0 ms | 0.8 / 2.4 |
+| near tier's worst step | 8.3 ms | 1.7 |
+| frames over 33 ms while moving | 6 | 0 |
+
+`--gate=slits` passes (1 px whole), `--gate=breaklag` as before (15 ms from
+shot to swap).
+
+**Not done: the packed vertex layout in C++.** What it could still save is
+~77 % of the new tiles' conversions: ~0.27 ms a frame at 50 m/s, a single
+tile's worst ~1.4 -> ~0.3 ms. The frame is the GPU's (section 17), and
+writing the engine's internal layout from the bake is tied to Godot's
+version (it changed in 4.2). Worth it only if streaming shows up again;
+then check the packed bytes against `ArrayMesh._surfaces` in a probe.
+
+Earlier runs that day with another chat's GPU gate running read worst tile
+steps of 21-35 ms: those were the other run, not the streamer.
