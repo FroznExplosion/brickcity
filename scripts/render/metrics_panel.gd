@@ -15,6 +15,11 @@ extends CanvasLayer
 ##     GPU). These are RenderingServer values the renderer keeps (no GPU
 ##     read-back), but they are getters: once the renderer is threaded
 ##     (WhereWorkRuns.md 3.1) each is a sync, so they stay at 2 Hz, open only.
+##   * at each refresh, while shown: one line appended to
+##     user://dev/metrics_log.txt (LOG_FILE) -- the wall clock (to match the
+##     heat log), the frame, CPU and GPU, and the owner's `log_counts` (what
+##     its parts were doing). Open the panel, play, close it: the stretch is
+##     on file, half a second a line.
 ##   * every two seconds, on a worker: ProcessMemory.sample() (the process's
 ##     private bytes, committed memory, every process's private bytes summed;
 ##     ~1 ms of Windows calls) and the owner's `slow_counts` (the mine world's
@@ -29,6 +34,10 @@ var counts := Callable()
 ## Called on the worker every SAMPLE_S: {label: value}, for counts that take a
 ## lock or a walk (must be thread-safe).
 var slow_counts := Callable()
+## Called on the main thread at each refresh, for the log only: {label: value}.
+var log_counts := Callable()
+const LOG_FILE := "metrics_log.txt"
+var _log: FileAccess = null
 
 var _label: Label
 var _mark_at := 0
@@ -97,6 +106,7 @@ func set_shown(on: bool) -> void:
 		# The viewport's render time is measured only while it is asked for.
 		RenderingServer.viewport_set_measure_render_time(_vp, on)
 		_measuring = on
+	_open_log(on)
 	if on:
 		_reset_window()
 		_frame_start = 0
@@ -106,7 +116,34 @@ func set_shown(on: bool) -> void:
 		_label.text = "metrics ..."
 
 
+func _open_log(on: bool) -> void:
+	if on and _log == null:
+		DirAccess.make_dir_recursive_absolute(UserPaths.DEV)
+		var path := UserPaths.DEV.path_join(LOG_FILE)
+		_log = FileAccess.open(path, FileAccess.READ_WRITE if FileAccess.file_exists(path) else FileAccess.WRITE)
+		if _log != null:
+			_log.seek_end()
+			_log.store_line("--- metrics on %s" % Time.get_datetime_string_from_system(false, true))
+	elif not on and _log != null:
+		_log.store_line("--- metrics off %s" % Time.get_time_string_from_system())
+		_log.close()
+		_log = null
+
+
+func _write_log(mean: float, main_ms: float, cpu_r: float, gpu: float, wait: float) -> void:
+	if _log == null:
+		return
+	var line := "%s  fps %3.0f  mean %5.1f  worst %5.1f  main %5.2f  render %5.2f  gpu %5.2f  wait %5.2f" % [
+			Time.get_time_string_from_system(), 1000.0 / maxf(mean, 0.001), mean, _worst_ms, main_ms, cpu_r, gpu, wait]
+	var c: Dictionary = log_counts.call() if log_counts.is_valid() else {}
+	for k in c:
+		line += "  %s %s" % [k, str(c[k])]
+	_log.store_line(line)
+	_log.flush()
+
+
 func _exit_tree() -> void:
+	_open_log(false)
 	if _task >= 0:
 		# Quitting: the one place a wait is allowed (the task is ~1 ms).
 		WorkerThreadPool.wait_for_task_completion(_task)
@@ -182,6 +219,7 @@ func _text() -> String:
 	var cpu_r := RenderingServer.viewport_get_measured_render_time_cpu(_vp)
 	var gpu := RenderingServer.viewport_get_measured_render_time_gpu(_vp)
 	var main_ms: float = avg.call("physics") + avg.call("process")
+	_write_log(mean, main_ms, cpu_r, gpu, avg.call("wait"))
 	var lines: Array[String] = []
 	lines.append("frame %6.2f ms  worst %6.2f  (%3.0f fps)" % [mean, _worst_ms, 1000.0 / maxf(mean, 0.001)])
 	lines.append("CPU   %6.2f ms  scripts+physics %.2f  idle %.2f  render %.2f" % [

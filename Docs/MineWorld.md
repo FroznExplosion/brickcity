@@ -1583,3 +1583,32 @@ Streaming keeps up as well as before (the same tiles missing, as many
 built); the main thread's slow frames are what went. Underground, where the
 deep sections stream beside the tiles, the frames over 33 ms went from 43-69
 to 6-9 (the cave runs were also swapped in order: not a warm-up).
+
+## 27. Slow for ~10 s after stopping (open, 2026-12-04)
+
+The user: after moving, then stopping, the game runs slow for about 10 s,
+even once the ground round them looks loaded; then it is back at 60 fps.
+
+Not reproduced by `--gate=stop` (the 8 s after stopping, quarter-second
+windows), editor closed, alone on the machine:
+
+| run | after stopping |
+|---|---|
+| 50 m/s, test-window defaults | 60 fps every second, worst frames 22-23 ms, nothing built after 1 s |
+| 50 m/s, the user's video and view settings | the same; GPU 8-9 ms against 6.5 |
+| 120 m/s, the user's settings (the hold on) | 144 tiles land in the first 2 s, 60 fps throughout, one 67 ms frame at 3-4 s |
+
+The gate now takes `--stop-user-settings` (the player's video settings, in
+memory), `--view-<key>=<value>` for their world view, `--stop-speed=N`, and
+`--metrics-log`. Their view on 2026-12-04: detail_tiles 2, **cave_tiles 8**
+(default 4), far_tiles 50, far_detail 2, cave_light 0.15, cave_fade false,
+sun_shadows 1, ground_detail 3.
+
+What the gate does not have: walking on foot with the pawn, creatures, the
+player's own world (its water, buildings, saved animals), and the editor
+running the game. So the stretch is caught in play: **the F4 panel now logs**
+while it is open -- `user://dev/metrics_log.txt`, a line a half second: the
+wall clock (to match the heat log's CPU speed and GPU load), fps, mean and
+worst frame, main thread, render CPU, GPU, the speed and the hold, tiles and
+deep sections in flight and built, the far tier's applies, water ms, mobs,
+and the worst of each part of the mine's `_process` since the last line.
