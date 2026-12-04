@@ -53,6 +53,12 @@ const WIND_TURN := 0.05           # rad/s at most
 const TREES_NEAR := 100.0
 ## Which wild group comes next, by weight.
 const WILD_KINDS := {&"pig": 3, &"deer": 3, &"rabbit": 2, &"boar": 1, &"wolf": 1}
+## The player's light (player_info) is read again this often, or when they
+## move a metre: under ground it is a 31-cube flood fill (sky_light_at), and
+## it was read once an animal a think -- 50 ms a frame with a crowd (section 13).
+const LIGHT_EVERY := 0.5
+## Herds a save or the unparking brings back, at most this many a frame.
+const SPAWN_HERDS_A_FRAME := 1
 
 var host: Node = null
 var nav := TerrainNav.new()
@@ -114,6 +120,12 @@ var _key_kind := 0
 ## save at the world's close runs with the bodies already out of the tree.
 var _last_player := Vector3.INF
 var _host_seen := true
+var _light := 0.0
+var _light_at := Vector3.INF
+var _light_t := -INF
+var _sky_lamp := Vector2.ZERO
+## Herds to bring back ({kind, points, hps, herd, penned}), a few a frame.
+var _spawn_queue: Array = []
 
 
 func setup(p_host: Node) -> void:
@@ -154,6 +166,8 @@ func reset() -> void:
 	parked.clear()
 	gates.clear()
 	_pending = {}
+	_spawn_queue.clear()
+	_light_at = Vector3.INF
 	_take_field_job(true)
 	_take_pen_job(true)
 	if field_id != 0:
@@ -233,11 +247,14 @@ func player_info() -> Dictionary:
 		speed = Vector2(v.x, v.z).length()
 		sprinting = p.intents.run and speed > Pawn.WALK_SPEED * 1.2
 	var chest := f + Vector3(0, 1.05 if not crouched else 0.7, 0)
-	var sky := BrickTerrain.sky_light_at(chest) / 15.0
+	var t := now()
+	if t - _light_t >= LIGHT_EVERY or chest.distance_to(_light_at) > 1.0:
+		_light_t = t
+		_light_at = chest
+		_sky_lamp = Vector2(BrickTerrain.sky_light_at(chest), BrickTerrain.block_light_at(chest)) / 15.0
 	var sun := FarmPlant.sun_at(float(host.get("_time")))
-	var lamp := BrickTerrain.block_light_at(chest) / 15.0
 	return {"feet": f, "chest": chest, "crouched": crouched, "speed": speed,
-			"sprinting": sprinting, "light": maxf(sky * sun, lamp)}
+			"sprinting": sprinting, "light": maxf(_sky_lamp.x * sun, _sky_lamp.y)}
 
 
 ## A blow on the player: a shove always; health too in survival (MineSurvival
@@ -378,7 +395,9 @@ func spawn_one(kind: StringName, at: Vector3) -> bool:
 
 
 ## A floor `dist` m from the player in a random way for `body`, or INF.
-func spot_from_player(dist: float, body: Vector4i) -> Vector3:
+## `surface`: on the ground's top only (wild animals: never in a cave, where
+## they were shut in from birth), else near the player's level.
+func spot_from_player(dist: float, body: Vector4i, surface := false) -> Vector3:
 	var f := player_feet()
 	if f == Vector3.INF:
 		return Vector3.INF
@@ -390,10 +409,10 @@ func spot_from_player(dist: float, body: Vector4i) -> Vector3:
 		var top := BrickTerrain.surface_plate(floori(p.x / stud), floori(p.z / stud))
 		# Not into a cave far below or a hill far above: near the player's level.
 		var y := (top + 1) * plate
-		if absf(y - f.y) > 12.0:
+		if absf(y - f.y) > 12.0 and not surface:
 			y = f.y
 		var s := nav.stand_near(Vector3(p.x, y, p.z), body, 8)
-		if s != Vector3.INF:
+		if s != Vector3.INF and (not surface or s.y >= y - 1.0):
 			return s
 	return Vector3.INF
 
@@ -451,9 +470,11 @@ func _populate() -> void:
 		var kind: StringName = &"pig" if not populated else _wild_kind()
 		var def := CreatureBook.get_def(kind)
 		var g: Vector2i = def.group
-		var s2 := spot_from_player(_rng.randf_range(24.0, 40.0), def.body)
+		var s2 := spot_from_player(_rng.randf_range(24.0, 40.0), def.body, true)
 		if s2 != Vector3.INF:
-			spawn_herd(kind, s2, _rng.randi_range(g.x, g.y))
+			var h := spawn_herd(kind, s2, _rng.randi_range(g.x, g.y))
+			if h != null:
+				h.wild_born = true
 		_next_wild = t + (4.0 if not populated else WILD_EVERY)
 	populated = true
 
@@ -503,6 +524,7 @@ func step(delta: float) -> void:
 	if not _pending.is_empty() and _play_t > 1.0:
 		_spawn_saved(_pending)
 		_pending = {}
+	_spawn_queued()
 	if auto and _play_t > 4.0:
 		_populate()
 	_tiers(f)
@@ -564,7 +586,16 @@ func _unpark(f: Vector3) -> void:
 			groups[key].points.append(r.p)
 			groups[key].hps.append(r.hp)
 	for key in groups:
-		var g: Dictionary = groups[key]
+		_spawn_queue.append(groups[key])
+
+
+## Herds waiting to come back (a save, the unparking): SPAWN_HERDS_A_FRAME a
+## frame -- eighty animals made in one frame was a long hitch (section 13).
+func _spawn_queued() -> void:
+	for _i in SPAWN_HERDS_A_FRAME:
+		if _spawn_queue.is_empty():
+			return
+		var g: Dictionary = _spawn_queue.pop_front()
 		var h := spawn_herd(StringName(g.kind), g.points[0], 0, g.points, g.hps, int(g.herd))
 		if h != null:
 			h.penned = true
@@ -697,11 +728,7 @@ func _spawn_saved(d: Dictionary) -> void:
 			for i in g.points.size():
 				parked.append({"kind": StringName(g.kind), "p": g.points[i], "hp": g.hps[i], "herd": g.herd})
 			continue
-		var h := spawn_herd(StringName(g.kind), g.points[0], 0, g.points, g.hps, int(g.herd))
-		if h != null:
-			h.penned = true
-			for m in h.members:
-				m.penned = true
+		_spawn_queue.append(g)
 	for z in d.get("zombies", []):
 		var p2 := _p(z.get("p") if z is Dictionary else null)
 		if p2 != Vector3.INF:
@@ -746,10 +773,10 @@ func _take_pen_job(wait: bool) -> void:
 	if wait or _pen_out.is_empty() or _pen_mob == null or not is_instance_valid(_pen_mob):
 		return
 	var was: bool = _pen_mob.penned
-	_pen_mob.penned = not bool(_pen_out[0])
+	var h = _pen_mob.get("herd")
+	_pen_mob.penned = _judged_penned(h, bool(_pen_out[0]))
 	if _pen_mob.penned != was:
 		log_line("a %s is %s" % [_pen_mob.kind, "penned in" if _pen_mob.penned else "free"])
-	var h = _pen_mob.get("herd")
 	if h != null:
 		var any := false
 		for o in (h as Herd).alive():
@@ -763,9 +790,23 @@ func judge_pens_now() -> void:
 	for h in herds:
 		var any := false
 		for m in (h as Herd).alive():
-			m.penned = not nav.free_reach(m.last_feet, m.body, PEN_REACH, PEN_NODES)
+			m.penned = _judged_penned(h, nav.free_reach(m.last_feet, m.body, PEN_REACH, PEN_NODES))
 			any = any or m.penned
 		(h as Herd).penned = any
+
+
+## Penned, given whether one of herd `h` can walk out (`free`). A wild herd
+## born shut in -- a cave, a pit by the spawn -- is not penned until it has
+## been free once: penned means kept, saved with the world and not one of the
+## wild groups, and herds born in caves were kept, a new one spawned each
+## time, 105 animals in one save (section 13).
+func _judged_penned(h, free: bool) -> bool:
+	if h == null:
+		return not free
+	if free:
+		(h as Herd).seen_free = true
+		return false
+	return not (h as Herd).wild_born or (h as Herd).seen_free
 
 
 # ---------------------------------------------------------------------------

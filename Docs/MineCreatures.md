@@ -542,3 +542,43 @@ flag that turned it off near herds went with it, and so did its gate check.
 - Animals do not breed and cannot be tamed (livestock, 5.4).
 - Real models.
 
+## 13. Many creatures cost little (2026-12-03)
+
+The user's profile in terrain_test: Mob._physics_process 50 ms in one frame
+(152 calls), Pawn._physics_process 12 ms (20 calls), with "3 pigs and a
+zombie" in sight. 152 calls is 38 awake creatures x 4 physics ticks (the
+catch-up after a long frame): their world save held **105 penned animals**,
+~80 of them round one spot, many in caves 40-100 m down.
+
+What was wrong, and what changed:
+
+- **Herds born in caves were kept.** A wild group spawned near the player's
+  level -- in a cave when the player was under ground -- could not walk 32
+  studs out, so the pen job called it penned: saved with the world, and not
+  one of the WILD_GROUPS, so another group spawned 45 s later. Now a herd
+  the population makes is `wild_born`; shut in from birth it is NOT penned
+  until it has been free once (`seen_free`, MineMobs._judged_penned). A
+  fenced-in herd that once roamed is penned as before; herds from a save,
+  a spawn item or F7 are judged as before.
+- **Wild animals spawn on the surface** (spot_from_player(surface=true)):
+  never in a cave. Zombies still spawn near the player's level.
+- **The player's light was read once an animal a think.** Herd.order called
+  player_info, whose sky_light_at is a flood fill of up to 31^3 cells under
+  ground. Order now asks only the feet; player_info keeps the light for
+  LIGHT_EVERY (0.5 s) or until the player moves a metre.
+- **Everything thought in one tick.** A herd (or a save) made in one frame
+  thought in the same tick every quarter second after. A mob's first think is
+  now at a random point of the next quarter second.
+- **A save's herds came back in one frame** (~80 animals: Pawn, looks,
+  colliders). Saved and unparked herds wait in a queue, one herd a frame.
+
+Measured (--gate=mobs --only=crowd, editor open, other chats' runs going --
+relative numbers only): 30 pigs, most thinking in one frame 30 -> 5; the 30
+mobs' ticks + their pawns + herd thinks ~1.1 ms a frame together. The
+cave in the gate is small (0.01-0.09 ms a light read); a large cave is
+~0.5 ms, which x 38 animals in one tick was most of the 50 ms.
+
+Not changed: Pawn._physics_process (move_and_slide and the stand-up shape
+test) is ~0.04 ms an animal a tick here; the user's 0.6 ms a call was under
+the profiler, in a frame already caught up 4 ticks. The user's existing save
+still holds its 105 animals (kept under the old rule).

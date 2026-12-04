@@ -84,6 +84,9 @@ func attach(p_mobs, p_pawn: Pawn, p_look: Node3D) -> void:
 		look.position = Vector3.DOWN * pawn.stand_height * 0.5
 	pawn.landed.connect(_on_landed)
 	last_feet = feet()
+	# Its first think somewhere in the next quarter second: a herd (or a save)
+	# made in one frame would otherwise think in one tick, every think after.
+	_next_think = mobs.now() + randf() / THINK_HZ
 
 
 func feet() -> Vector3:
