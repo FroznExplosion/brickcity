@@ -6046,6 +6046,15 @@ func _run_stop_gate() -> void:
 	TerrainTile.instance_ms.clear()
 	var mv_worst: Array = []
 	var mv_slow := 0
+	# The main thread while moving (vsynced: the frame is pinned, its parts are
+	# not) and how far the near tier is behind (tiles wanted, not there).
+	var mv_main: Array[float] = []
+	var mv_frame: Array[float] = []
+	var mv_missing := 0
+	var mv_missing_most := 0
+	var mv_missing_n := 0
+	var mv_built0 := _streamer.built_count()
+	var mv_deep0: int = _deep.built
 	while Time.get_ticks_msec() - t0 < secs:
 		if cave:
 			var cu := Time.get_ticks_usec()
@@ -6101,10 +6110,27 @@ func _run_stop_gate() -> void:
 					_trees.last_us / 1000.0, water.last_us / 1000.0, collapse.last_us / 1000.0,
 					float(_ptimes.get("reanchor", 0.0)), float(_ptimes.get("pre", 0.0)),
 					float(_ptimes.get("post", 0.0)), float(_ptimes.get("all", 0.0))])
+		mv_main.append(float(clock.last.get("process", 0.0)) + float(clock.last.get("scripts", 0.0))
+				+ float(clock.last.get("city", 0.0)) + float(clock.last.get("step", 0.0)))
+		mv_frame.append(clock.last_ms)
+		if mv_frame.size() % 10 == 0:
+			var e := to_local(walker.global_position)
+			var miss := _streamer._wanted_missing(Vector2(e.x, e.z))
+			mv_missing += miss
+			mv_missing_most = maxi(mv_missing_most, miss)
+			mv_missing_n += 1
 		if Time.get_ticks_msec() - t0 > secs - 4000:
 			mv_gpu.append(float(clock.last.get("gpu", 0.0)))
 			mv_tris = maxf(mv_tris, float(clock.last.get("tris_M", 0.0)))
 	TerrainTile.profile_instances = false
+	mv_main.sort()
+	mv_frame.sort()
+	var q := func(a: Array[float], f: float) -> float: return a[mini(int(a.size() * f), a.size() - 1)] if not a.is_empty() else 0.0
+	var mean := func(a: Array[float]) -> float: return (a.reduce(func(s, x): return s + x, 0.0) / a.size()) if not a.is_empty() else 0.0
+	print("[mine-stop] moving, main thread (process+scripts+step) mean %.2f, 90th %.2f, 99th %.2f ms; frame mean %.2f, 99th %.1f, worst %.1f ms; near tiles missing mean %.1f, most %d; built %d tiles, %d deep sections; streaming bakes %s"
+			% [mean.call(mv_main), q.call(mv_main, 0.9), q.call(mv_main, 0.99), mean.call(mv_frame), q.call(mv_frame, 0.99),
+			mv_frame[-1] if not mv_frame.is_empty() else 0.0, float(mv_missing) / maxf(1.0, mv_missing_n), mv_missing_most,
+			_streamer.built_count() - mv_built0, _deep.built - mv_deep0, "LOW" if TerrainStreamer.low_priority_streaming else "high"])
 	mv_worst.sort_custom(func(x: Array, y: Array) -> bool: return x[0] > y[0])
 	print("[mine-stop] moving: %d frames over 33 ms; the worst (ms, process, draw, near, far, deep, scripts, step, trees, water, collapse, reanchor, pre, post, all of the mine's _process): %s" % [
 			mv_slow, mv_worst.slice(0, 6).map(func(r: Array) -> String: return "%.0f/%.0f/%.0f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f" % r)])
