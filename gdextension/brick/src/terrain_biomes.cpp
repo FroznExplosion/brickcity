@@ -86,6 +86,7 @@ enum BiomeId {
 /// Bumped whenever the generator's settings change (the jagged caves' caches).
 static std::atomic<uint32_t> g_gen_epoch{ 1 };
 static std::atomic<CaveBrickFn> g_cave{ nullptr };
+static std::atomic<CaveBrickFn> g_surf{ nullptr };
 
 void reset_gen_params() {
     ++g_params_gen;
@@ -143,6 +144,12 @@ void bump_gen_epoch() {
 
 void set_cave_hook(CaveBrickFn f) {
     if (g_cave.exchange(f) != f) {
+        g_gen_epoch.fetch_add(1);
+    }
+}
+
+void set_surface_hook(CaveBrickFn f) {
+    if (g_surf.exchange(f) != f) {
         g_gen_epoch.fetch_add(1);
     }
 }
@@ -547,6 +554,7 @@ static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z) {
     col.bound_p = (col.sb + col.amp + 1) * PLATES_PER_CELL - 1;
     const float deepest = std::max(p.caves ? p.cave_max_depth_m : 0.0f, p.ravines ? p.ravine_depth_m : 0.0f);
     col.low_p = (col.sb - col.amp - fbrick(deepest) - 2) * PLATES_PER_CELL;
+    col.sb_raw = col.sb;
     return col;
 }
 
@@ -634,13 +642,16 @@ int lake_level_at(const GenParams &p, uint32_t seed, int x, int z, int *bed) {
     return L.level;
 }
 
-BColumn biome_column(const GenParams &p, uint32_t seed, int x, int z) {
+/// The column as the noise makes it, lakes cut, before the jagged surface.
+static BColumn smooth_column(const GenParams &p, uint32_t seed, int x, int z) {
     BColumn col = column_base(p, seed, x, z);
     if (p.lakes) {
         int bed = 0;
         if (lake_level_at(p, seed, x, z, &bed) != INT_MIN && bed < col.sb) {
             // The lake's bowl: sand, no overhang over the water.
             col.sb = bed;
+            col.sb_raw = bed;
+            col.lake = true;
             col.top = MAT_SAND;
             col.under = MAT_SAND;
             col.amp = 0;
@@ -651,6 +662,215 @@ BColumn biome_column(const GenParams &p, uint32_t seed, int x, int z) {
         }
     }
     return col;
+}
+
+static int stone_at(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z);
+
+// --- the brick-jagged surface (Docs/TerrainRegions.md 15) ---------------------
+//
+// The user's plan of 2026-12-03, the jagged caves' rule (14.9) on the top:
+// where the noise's top crosses a pattern brick, the brick stands whole if
+// most of its cells are under it and is left out whole if most are over it.
+// Done to the column's top here, in the one function every reader of the
+// generator calls (tiles, surface_plate, generated_top, the water, the
+// collapse survey, solid_at), so all agree; a brick's answer is a function
+// of the brick and the noise's tops alone. The column's top is the highest
+// course its bricks say is ground (a few courses up and many down at most);
+// everything under it is ground as before, so a brick said to be air under
+// one said to be ground keeps a cell or two (a piece) rather than leave a
+// hole under a brick.
+
+namespace {
+/// The noise's top a column, kept a thread (each column is read by the
+/// bricks of every course round it).
+struct SurfCol {
+    int x = INT_MIN, z = 0;
+    uint32_t seed = 0, epoch = 0;
+    int sb = 0, amp = 0;
+    bool fixed = false;   ///< a lake's bowl: the rule leaves it
+};
+/// Each brick's answer, kept a thread: 1 ground whole, -1 air whole, 0 as the
+/// noise has it (it touches a fixed column).
+struct SurfBrick {
+    int x = INT_MIN, c = 0, z = 0;
+    uint32_t dims = 0, seed = 0, epoch = 0;
+    int8_t d = 0;
+};
+struct SurfThread {
+    SurfCol cols[8192];
+    SurfBrick bricks[8192];
+};
+/// Plain pointer, made on a thread's first jagged column (~260 KB).
+thread_local SurfThread *t_surf = nullptr;
+
+inline const SurfCol &surf_col(SurfThread &t, const GenParams &p, uint32_t seed, uint32_t ep, int x, int z) {
+    SurfCol &s = t.cols[((uint32_t)x * 73856093u ^ (uint32_t)z * 19349663u) & 8191u];
+    if (s.x != x || s.z != z || s.seed != seed || s.epoch != ep) {
+        const BColumn c = smooth_column(p, seed, x, z);
+        s.x = x;
+        s.z = z;
+        s.seed = seed;
+        s.epoch = ep;
+        s.sb = c.sb;
+        s.amp = c.amp;
+        s.fixed = c.lake;
+    }
+    return s;
+}
+
+/// The overhang band's density (biome_cell_raw's): ground where above 0.
+inline float band_density(int sb, int amp, int x, int y, int z, uint32_t seed) {
+    const float fh = STUD_M / 6.0f, fv = BRICK_M / 4.0f;
+    return (float)(sb - y) / (float)amp
+            + value_noise3((float)x * fh, (float)y * fv, (float)z * fh, seed + 1111U) * 1.6f;
+}
+
+/// Cell (x, c, z) as the noise has it, for the rule: under the top, or in
+/// the overhang band where its density says so.
+inline bool surf_ground(int sb, int amp, int x, int c, int z, uint32_t seed) {
+    if (amp <= 0) {
+        return c <= sb;
+    }
+    if (c > sb + amp) {
+        return false;
+    }
+    if (c < sb - amp) {
+        return true;
+    }
+    return band_density(sb, amp, x, c, z, seed) > 0.0f;
+}
+
+int surf_brick(SurfThread &t, const GenParams &p, uint32_t seed, uint32_t ep, int bx, int bc, int bz, int sx,
+        int sh, int sz) {
+    const uint32_t dims = (uint32_t)sx | ((uint32_t)sz << 8) | ((uint32_t)sh << 16);
+    SurfBrick &s = t.bricks[((uint32_t)bx * 73856093u ^ (uint32_t)bz * 19349663u ^ (uint32_t)bc * 83492791u)
+            & 8191u];
+    if (s.x == bx && s.c == bc && s.z == bz && s.dims == dims && s.seed == seed && s.epoch == ep) {
+        return s.d;
+    }
+    int n = 0, under = 0;
+    bool fixed = false;
+    for (int iz = bz; iz < bz + sz && !fixed; ++iz) {
+        for (int ix = bx; ix < bx + sx && !fixed; ++ix) {
+            const SurfCol &sc = surf_col(t, p, seed, ep, ix, iz);
+            const int sb = sc.sb, amp = sc.amp;
+            fixed = sc.fixed;
+            for (int cc = bc; cc < bc + sh; ++cc) {
+                ++n;
+                under += surf_ground(sb, amp, ix, cc, iz, seed) ? 1 : 0;
+            }
+        }
+    }
+    int d = 0;
+    if (!fixed) {
+        d = under == 0 ? -1 : under == n ? 1 : under * 2 > n ? 1 : under * 2 < n ? -1
+                : ((hash3(bx, bc * 7 + 0x5F3, bz) & 1U) ? 1 : -1);
+    }
+    s.x = bx;
+    s.c = bc;
+    s.z = bz;
+    s.dims = dims;
+    s.seed = seed;
+    s.epoch = ep;
+    s.d = (int8_t)d;
+    return d;
+}
+
+/// Cell (x, c, z) ground by its brick's answer (`h0`: the noise's top here).
+inline bool surf_solid(SurfThread &t, CaveBrickFn f, const GenParams &p, uint32_t seed, uint32_t ep, int x,
+        int c, int z, int h0) {
+    int bx, bc, bz, sx, sh, sz;
+    if (!f(x, c, z, bx, bc, bz, sx, sh, sz)) {
+        return c <= h0;
+    }
+    const int d = surf_brick(t, p, seed, ep, bx, bc, bz, sx, sh, sz);
+    return d == 0 ? c <= h0 : d > 0;
+}
+
+/// How far over its band an overhang column's bricks may stand (a whole brick
+/// reaching out from higher ground beside it); past it, cut.
+constexpr int BAND_OVER = 3;
+
+/// The overhang band's cell (x, yb, z) by its brick (biome_cell, with the
+/// surface hook): ground or air whole, the brick's answer; its material as
+/// the band's (the top's where the cell over it is air by the rule).
+int band_cell(CaveBrickFn f, const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z) {
+    if (t_surf == nullptr) {
+        t_surf = new SurfThread();
+    }
+    SurfThread &t = *t_surf;
+    const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+    auto ground = [&](int y) -> bool {
+        if (y > c.sb_raw + c.amp + BAND_OVER) {
+            return false;
+        }
+        int bx, bc, bz, sx, sh, sz;
+        if (f(x, y, z, bx, bc, bz, sx, sh, sz)) {
+            const int d = surf_brick(t, p, seed, ep, bx, bc, bz, sx, sh, sz);
+            if (d != 0) {
+                return d > 0;
+            }
+        }
+        return surf_ground(c.sb_raw, c.amp, x, y, z, seed);
+    };
+    if (!ground(yb)) {
+        return MAT_AIR;
+    }
+    return ground(yb + 1) ? stone_at(p, c, seed, x, yb, z) : biome_top(c);
+}
+} // namespace
+
+BColumn biome_column(const GenParams &p, uint32_t seed, int x, int z) {
+    BColumn col = smooth_column(p, seed, x, z);
+    const CaveBrickFn f = g_surf.load(std::memory_order_relaxed);
+    if (f == nullptr || col.lake) {
+        return col;
+    }
+    if (col.amp > 0) {
+        // The band is the rule's cell by cell (band_cell): bricks from beside
+        // it may stand a little over it.
+        col.bound_p = (col.sb + col.amp + BAND_OVER + 1) * PLATES_PER_CELL - 1;
+        return col;
+    }
+    if (t_surf == nullptr) {
+        t_surf = new SurfThread();
+    }
+    SurfThread &t = *t_surf;
+    const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+    const int h0 = col.sb;
+    // Up: a brick over the noise's top that is mostly ground (two courses
+    // with none end it). Else down: the first course whose brick stands.
+    constexpr int UP = 6, DOWN = 24;
+    int top = INT_MIN, miss = 0;
+    for (int c = h0 + 1; c <= h0 + UP; ++c) {
+        if (surf_solid(t, f, p, seed, ep, x, c, z, h0)) {
+            top = c;
+            miss = 0;
+        } else if (++miss >= 2) {
+            break;
+        }
+    }
+    if (top == INT_MIN) {
+        const int lowest = fbrick(p.sea_m + p.bedrock_m) + 3;
+        for (int c = h0; c >= std::max(h0 - DOWN, lowest); --c) {
+            if (surf_solid(t, f, p, seed, ep, x, c, z, h0)) {
+                top = c;
+                break;
+            }
+        }
+        if (top == INT_MIN) {
+            top = std::max(h0 - DOWN - 1, lowest - 1);
+        }
+    }
+    if (top != h0) {
+        col.sb = top;
+        col.bound_p = (col.sb + col.amp + 1) * PLATES_PER_CELL - 1;
+    }
+    return col;
+}
+
+int smooth_top(uint32_t seed, int x, int z) {
+    return smooth_column(gen_params(), seed, x, z).sb;
 }
 
 int biome_bedrock_plate() {
@@ -924,7 +1144,7 @@ static int stone_at(const GenParams &p, const BColumn &c, uint32_t seed, int x, 
 /// A cliff higher than this over the sea can still open a cave to it.
 static inline bool sea_sealed(const GenParams &p, const BColumn &c, int yb) {
     return p.water && yb <= fbrick(p.sea_m) + 1
-            && c.sb <= fbrick(p.sea_m) + fbrick(p.cave_min_depth_m) + 3;
+            && c.sb_raw <= fbrick(p.sea_m) + fbrick(p.cave_min_depth_m) + 3;
 }
 
 /// The cell as the noise makes it. `skip_cave`: as if no cave were cut here
@@ -960,7 +1180,9 @@ static int biome_cell_raw(const GenParams &p, const BColumn &c, uint32_t seed, i
         return stone_at(p, c, seed, x, yb, z);
     }
     const int depth = c.sb - yb;
-    if (!skip_cave && depth > 0 && !sea_sealed(p, c, yb) && cave_cell(p, seed, x, yb, z, (float)depth * BRICK_M)) {
+    // The caves by the noise's top (the jagged surface does not move them).
+    const int cdepth = c.sb_raw - yb;
+    if (!skip_cave && cdepth > 0 && !sea_sealed(p, c, yb) && cave_cell(p, seed, x, yb, z, (float)cdepth * BRICK_M)) {
         if (cave_air != nullptr) {
             *cave_air = true;
         }
@@ -1049,7 +1271,7 @@ int jag_class(const GenParams &p, const JagLines &L, const BColumn &c, uint32_t 
     if (m == MAT_AIR) {
         return cave ? J_CAVE : J_OUT;
     }
-    if (L.outside(c, yb) || (yb <= L.seal_hi && c.sb <= L.seal_sb)) {
+    if (L.outside(c, yb) || (yb <= L.seal_hi && c.sb_raw <= L.seal_sb)) {
         return J_OUT;
     }
     return J_WALL;
@@ -1178,6 +1400,15 @@ int jag_at(uint32_t seed, int x, int yb, int z) {
 }
 
 int biome_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z) {
+    // THE BRICK-JAGGED SURFACE in the overhang band (TerrainRegions.md 15):
+    // cell by cell, as the caves'. Outside it the column's top (biome_column)
+    // already is the rule's.
+    if (c.amp > 0 && yb >= c.sb - c.amp && yb <= c.sb + c.amp + BAND_OVER) {
+        const CaveBrickFn fs = g_surf.load(std::memory_order_relaxed);
+        if (fs != nullptr) {
+            return band_cell(fs, p, c, seed, x, yb, z);
+        }
+    }
     const CaveBrickFn f = g_cave.load(std::memory_order_relaxed);
     // JAGGED CAVES (Docs/TerrainRegions.md 14.9): a cave edge's pattern
     // brick stands whole (mostly wall) or is cut out whole (mostly air).

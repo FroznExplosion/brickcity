@@ -487,7 +487,10 @@ func _check_tall_whole() -> void:
 						break
 	base = home
 	_expect(outside == 0, "shelf: only the shelf falls, the pit's walls stand on their ground (%d fallen courses outside it)" % outside)
-	_expect(tall_fell > 0 and split == 0, "tall bricks: none split between its courses (%d of %d fallen courses of tall bricks)" % [split, tall_fell])
+	if str(TerrainFit.get_configured().get("bond", "quota")) == "running" and tall_fell == 0:
+		print("    tall bricks: none in the running bond (Docs/TerrainRegions.md 15), nothing to split")
+	else:
+		_expect(tall_fell > 0 and split == 0, "tall bricks: none split between its courses (%d of %d fallen courses of tall bricks)" % [split, tall_fell])
 
 
 ## Every cell of a pattern brick still solid, under its columns' top course.

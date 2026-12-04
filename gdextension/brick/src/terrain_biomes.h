@@ -164,6 +164,11 @@ struct BColumn {
     bool snow = false;   ///< above the snow line or a snowy biome's top
     int bound_p = 0;     ///< topmost plate anything can be solid at
     int low_p = 0;       ///< the deepest plate caves or ravines can reach
+    /// The top brick as the noise has it, before the brick-jagged surface
+    /// (Docs/TerrainRegions.md 15) moved `sb` to whole pattern bricks. The
+    /// caves and the sea's seal go by this one, so they do not move with it.
+    int sb_raw = 0;
+    bool lake = false;   ///< a lake's bowl (the jagged surface leaves it alone)
 };
 
 /// 0 classic (Field), 1 biomes.
@@ -210,6 +215,16 @@ int lake_level_at(const GenParams &p, uint32_t seed, int x, int z, int *bed = nu
 /// cuts them.
 using CaveBrickFn = bool (*)(int x, int yb, int z, int &bx, int &bc, int &bz, int &sx, int &sh, int &sz);
 void set_cave_hook(CaveBrickFn f);
+/// THE BRICK-JAGGED SURFACE (Docs/TerrainRegions.md 15): the same hook for
+/// the column's top. Where the smooth top crosses a pattern brick, the brick
+/// is ground whole if most of its cells are under the line, air whole if
+/// most are over it; `biome_column`'s `sb` is then the top of what stands.
+/// Columns of the overhang band and lake bowls, and any brick touching one,
+/// keep the noise's top. Null: the noise's top everywhere.
+void set_surface_hook(CaveBrickFn f);
+/// The column's top course as the noise has it (no jagged surface): what the
+/// pattern library's depth bands go by, so a brick never depends on itself.
+int smooth_top(uint32_t seed, int x, int z);
 /// The pattern library changed: what the generator keeps of its bricks goes.
 void bump_gen_epoch();
 /// A sampler's columns lent to the jagged caves' rule while it reads its

@@ -15,8 +15,11 @@ extends SceneTree
 ##     else runs: ratios between runs of one session at most.
 ##
 ##     godot --headless --path . --script res://tools/probes/brick_split_probe.gd [-- --shapes=2x4:0.3,1x1:0.05]
+##             [--running] [--jagged-surface]
 ##
-## `--shapes=` overrides shares of DEFAULT_BRICKS.shapes for an A/B.
+## `--shapes=` overrides shares of DEFAULT_BRICKS.shapes for an A/B;
+## `--running` the running bond, `--jagged-surface` the brick-jagged surface
+## (Docs/TerrainRegions.md 15; WorldgenPresets.fit_top_flag).
 
 const TILES := [Vector2i(0, 0), Vector2i(3, -2), Vector2i(-5, 4), Vector2i(8, 8), Vector2i(-12, -7),
 		Vector2i(20, 3), Vector2i(-30, 15), Vector2i(41, -22)]
@@ -30,7 +33,8 @@ func _initialize() -> void:
 	BrickTerrain.set_flat_mode("--flat" in OS.get_cmdline_user_args())
 	BrickTerrain.set_smooth_terrain(false)
 	BrickTerrain.set_bond_top(true)
-	var fill: Dictionary = presets.complete_bricks({})
+	var fill: Dictionary = presets.complete_bricks(presets.fit_top_flag())
+	print("bond %s, jagged surface %s" % [fill.bond, fill.jagged_surface])
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--shapes="):
 			for kv in a.substr(9).split(","):
@@ -44,8 +48,8 @@ func _initialize() -> void:
 	var names := BrickTerrain.material_names()
 	var stud := BrickWorld.get_stud_metres()
 	var plate := BrickWorld.get_plate_metres()
-	var groups := {"visible": {}, "tops": {}, "faces": {}}
-	var cells := {"visible": {}, "tops": {}, "faces": {}}
+	var groups := {"visible": {}, "tops": {}, "faces": {}, "surface": {}, "under": {}}
+	var cells := {"visible": {}, "tops": {}, "faces": {}, "surface": {}, "under": {}}
 	var loose := 0
 	var total := 0
 	var tris := 0
@@ -57,6 +61,9 @@ func _initialize() -> void:
 	# Each drawn brick against its pattern brick (TerrainFit.brick_at, uncut):
 	# whole, or a piece of one the ground cut. [whole, cut] by footprint.
 	var whole_cut := {}
+	var top_cut := {}
+	var cut_why := {}
+	var one_wide_near := [0, 0]
 	var cut_from := {}
 	for t: Vector2i in TILES:
 		var d: Dictionary = BrickTerrain.build_tile(t.x, t.y)
@@ -88,8 +95,39 @@ func _initialize() -> void:
 			if not whole and not pb.is_empty():
 				var pk := "%dx%d" % [mini(int(pb.sx), int(pb.sz)), maxi(int(pb.sx), int(pb.sz))]
 				cut_from[pk] = int(cut_from.get(pk, 0)) + 1
+				# Why it was cut: some of its pattern brick's cells are air
+				# (a step, a cave), or all ground but the brick holds the
+				# column's top course and the course under it (the top course
+				# is laid apart), or other materials.
+				var air := 0
+				var tops := 0
+				var n := 0
+				var mats := {}
+				for zz in range(int(pb.z), int(pb.z) + int(pb.sz)):
+					for xx in range(int(pb.x), int(pb.x) + int(pb.sx)):
+						for cc in range(int(pb.c), int(pb.c) + int(pb.h)):
+							n += 1
+							var m := BrickTerrain.solid_at(xx, cc * 3 + 1, zz)
+							if m == 0:
+								air += 1
+								continue
+							mats[m] = true
+							if floori(BrickTerrain.surface_plate(xx, zz) / 3.0) == cc:
+								tops += 1
+				var why := "air" if air > 0 else ("top+under" if tops > 0 and tops < n else ("materials" if mats.size() > 1 else "other"))
+				var wk := ("surface " if course >= floori(BrickTerrain.surface_plate(x0, z0) / 3.0) - 2 else "under ") + why
+				cut_why[wk] = int(cut_why.get(wk, 0)) + 1
 			var top := b[i + 10] > 0.5
-			for g in ["visible", "tops" if top else "faces"]:
+			# The surface (what is seen walking about): the brick within two
+			# courses of its column's top; under it, cave walls and overhangs.
+			var near := course >= floori(BrickTerrain.surface_plate(x0, z0) / 3.0) - 2
+			for tg in ["tops" if top else "faces", "surface" if near else "under"]:
+				var tc: Array = top_cut.get(tg, [0, 0])
+				tc[0 if whole else 1] += 1
+				top_cut[tg] = tc
+			if near:
+				one_wide_near[0 if mini(w, dd) == 1 else 1] += 1
+			for g in ["visible", "tops" if top else "faces", "surface" if near else "under"]:
 				groups[g][key] = int(groups[g].get(key, 0)) + 1
 				cells[g][key] = int(cells[g].get(key, 0)) + w * dd
 		# A deep section under the tile (caves).
@@ -149,7 +187,11 @@ func _initialize() -> void:
 			all_w += whole_cut[k][0]
 			all_c += whole_cut[k][1]
 	print("drawn bricks cut by the ground: %d%%; cut from (pattern brick): %s" % [roundi(100.0 * all_c / maxi(all_w + all_c, 1)), cut_from])
-	for g in ["visible", "tops", "faces"]:
+	print("  why cut: %s" % cut_why)
+	for g in top_cut:
+		print("  %s: %d whole, %d pieces (%d%% pieces)" % [g, top_cut[g][0], top_cut[g][1], roundi(100.0 * top_cut[g][1] / maxi(top_cut[g][0] + top_cut[g][1], 1))])
+	print("one stud wide at the surface: %d%%" % roundi(100.0 * one_wide_near[0] / maxi(one_wide_near[0] + one_wide_near[1], 1)))
+	for g in ["visible", "tops", "faces", "surface", "under"]:
 		var n := 0
 		var c := 0
 		for k in groups[g]:

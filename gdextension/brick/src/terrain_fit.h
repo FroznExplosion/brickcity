@@ -4,6 +4,7 @@
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/vector2i.hpp>
+#include <godot_cpp/variant/vector3i.hpp>
 
 using namespace godot;
 
@@ -197,6 +198,11 @@ public:
     /// (Docs/TerrainRegions.md 14.9): 1 solid only because its pattern brick
     /// sticks out whole, -1 air only because its brick was cut out, 0 neither.
     static int jag_at(int x, int course, int z);
+    /// Column (x, z)'s top course: x as the noise has it, y as the game has
+    /// it (the brick-jagged surface, Docs/TerrainRegions.md 15, moves it);
+    /// z its overhang band's half height (over 0: the band's cells are the
+    /// rule's one by one, and its top is not y).
+    static Vector3i surface_at(int x, int z);
     /// The game's ground bricks from the fit (off: the old pattern). Every
     /// tile is drawn again.
     static void set_enabled(bool on);
