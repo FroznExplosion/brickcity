@@ -2072,6 +2072,9 @@ void TerrainFit::configure(const Dictionary &settings) {
         std::atomic_store(&g_world->lib, std::shared_ptr<const brick::PatternLib>()); g_lib_serial.fetch_add(1);
         if (g_world->enabled) {
             remake_world_library();
+            // Other bricks, maybe other ground (the jagged caves and surface):
+            // every kept tile, pack and generated top is the old settings'.
+            brick::bump_field_version();
         } else {
             auto p = std::make_shared<FitParams>(parse(settings));
             p->patterns = true;
@@ -2201,6 +2204,16 @@ bool brick::generated_top(int x, int z, int &plate, int &mat) {
     plate = t->plate[i];
     mat = t->mat[i];
     return true;
+}
+
+int brick::PatternView::medium_max() const {
+    return lib_ ? lib_->medium_max : 8;
+}
+
+bool brick::fit_whole_steps() {
+    if (!g_world || !g_world->enabled.load(std::memory_order_relaxed)) return false;
+    const std::shared_ptr<const FitParams> P = world_params();
+    return P && P->jagged_surface && P->fit_top;
 }
 
 bool brick::fit_top_enabled() {
