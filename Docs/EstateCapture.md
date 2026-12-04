@@ -152,10 +152,32 @@ hint).
 
 In co-op the work (progress) is each machine's; only the opening is a command.
 
-## 5. Open
+## 5. The test room
 
-1. **A room to play it in**: a placeholder scene with a guardian, the player's
-   beam and tool, locks, and the bar on screen.
+`scenes/estate/capture_room.tscn` (`CaptureRoomScene`), placeholder boxes:
+a guardian in a brick chair (`WornBuild`), the vessel in the south-east
+corner, four locks on the north wall (torch, freeze, tether, rot/plasma).
+Shoot the chair apart, hold F on the spirit; the bar is at the top, with
+"brace..." before a surge and "SURGE!" during one. T steps the mode (Shift+T
+back), R restarts. Every mode is unlocked here.
+
+    godot --path . res://scenes/estate/capture_room.tscn
+    godot --headless --path . --fixed-fps 60 res://scenes/estate/capture_room.tscn -- --gate
+
+The gate (9/0): the beam alone only chips the chair; shot apart, the guardian
+is out; the player's own beam pulls the bar and captures it (11 s, aim kept on
+it, no counter); the Seal piece is handed over; each lock: the wrong mode
+does nothing, its own opens it in 2 s. Windowed `-- --gate --shot` writes
+`user://dev/capture_{chair,tug,locks}.png` (seen 2026-12-04: the violet
+stream on the spirit, the bar, all four locks open).
+
+The guardian has no behaviour here: once out it floats where it is. A
+fleeing / re-possessing guardian is the Mission chat's (section 2.3).
+
+## 6. Open
+
+1. Once a lock opens, the stream jumps to the next lock in the cone (and says
+   "wrong tool" there). Fine for now; a lock could be locked on until let go.
 2. A client's beam on a guardian: today the host's beams pull. Over the net a
    client's pull is a request (the Net chat): its `add_pull` per frame, batched.
 3. The tug bar on the HUD (`GuardianCapture.bar_of(id)`), the surge tell as a
