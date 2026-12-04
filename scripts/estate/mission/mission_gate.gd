@@ -1,0 +1,335 @@
+class_name MissionGate
+extends RefCounted
+## `mission_test.tscn -- --gate`: one relic mission played through by script,
+## all six acts (Docs/HauntRun.md 12.7). Headless.
+##
+## What each check is for (the beats of HauntRun.md 10.1):
+##   approach   RUSH haunts spawn ahead of the player; damage makes a peak and
+##              a horde; a death costs a life and comes back at CP0.
+##   entry      past the porch the front door slams and the foyer wakes; the
+##              foyer cleared is the gear change to EXPLORE, CP1.
+##   explore    a piece room wakes on its trigger; its guard (a special in
+##              furniture) is broken, worn down by the beam and boxed; the
+##              piece drops and is picked up. The clock is a noise trap.
+##   holdout    CP2 at the conservatory with the three pieces; set in the
+##              frame they start the holdout: three lanes, a tower built is
+##              recorded, ghosts come, the Seal assembles; whole -> DESCENT,
+##              CP3, the cellar door opens, the stand ends.
+##   descent    hordes come out of rooms already explored; a wipe loads CP3
+##              as it was (the tower, the Seal in hand, its lives).
+##   defense    CP4 at the portal door; the Seal on the portal; a lane more
+##              each round; the Seal destroyed costs a life and loads CP4;
+##              CP5 after round 3; the boss wears the boiler; the last round
+##              cleared fills the Seal: WON.
+##   replay     the whole mission's commands, replayed on a client director
+##              over JSON, give the host's state (what the Net chat sends).
+##
+## Shortened for the gate (and only here): the assembly 12 s, a defense
+## round's charge 10 s. Everything else is the mission's own numbers.
+
+var s: MissionScene
+var tally := [0, 0]
+
+
+func check(label: String, ok: bool) -> void:
+	tally[0 if ok else 1] += 1
+	print("[mission] %s  %s" % ["ok  " if ok else "FAIL", label])
+
+
+func frames(n: int) -> void:
+	for i in n:
+		await s.get_tree().physics_frame
+
+
+## Wait up to `seconds` (physics time) for `cond`; true if it came.
+func until(cond: Callable, seconds: float, each := Callable()) -> bool:
+	var t := 0
+	while t < int(seconds * 60.0):
+		if cond.call():
+			return true
+		if each.is_valid():
+			each.call()
+		await s.get_tree().physics_frame
+		t += 1
+	return bool(cond.call())
+
+
+func hit(g: BaseGhost, amount: float, with_plasma: bool) -> void:
+	if not is_instance_valid(g) or g.phase == BaseGhost.Phase.GONE:
+		return
+	var p := DamagePacket.new()
+	p.amount = amount
+	if with_plasma:
+		p.element = s.plasma
+		p.element_ratio = 1.0
+	DamageSystem.resolve(p, g)
+
+
+## Break it, burn it; a special is worn to its floor and boxed.
+func put_down(g: BaseGhost) -> void:
+	if not is_instance_valid(g) or g.phase == BaseGhost.Phase.GONE:
+		return
+	if not g.is_exposed():
+		hit(g, 1.0e6, false)
+	if not is_instance_valid(g):
+		return
+	hit(g, 1.0e6, true)
+	if is_instance_valid(g) and g.is_special() and g.phase != BaseGhost.Phase.GONE:
+		g.capture_into(g.global_position, 0.1)
+
+
+func clear_free() -> void:
+	for g in MissionScene._live(s.free_ghosts):
+		put_down(g)
+
+
+func room_residents(id: String) -> Array:
+	return (s.rooms[id] as HauntRoom).alive_residents()
+
+
+func aim_at(point: Vector3) -> void:
+	var d := (point - s.cam.global_position).normalized()
+	FpsRig.face(s.cam, s.pawn, d)
+	s.cam.add_look(0.0, asin(clampf(d.y, -1.0, 1.0)) - s.cam.look_angles().x)
+
+
+func go(at: Vector3) -> void:
+	s.pawn.place(Vector3(at.x, 0.05, at.z))
+	await frames(3)
+
+
+func run(scene: MissionScene) -> void:
+	s = scene
+	var d := s.director
+	d.assembly_seconds = 12.0
+	d.charge_seconds_a_round = 10.0
+	for c in s.pawn.health.layer_configs:
+		c.max_value = 5000.0
+	s.pawn.health.reset()
+	await frames(10)
+
+	# ---------------------------------------------------------------- approach
+	check("a mission starts: APPROACH, CP0, 3 lives, front door open, cellar shut",
+			d.act() == MissionState.Act.APPROACH and d.state.checkpoint == "cp0"
+			and int(d.state.lives) == 3 and not s.door_shut("front") and s.door_shut("cellar")
+			and d.mode() == MissionState.Mode.RUSH)
+	var ahead := await until(func() -> bool: return int(s.spawned_by_want.get(&"ambient", 0)) > 0, 15.0)
+	var free := MissionScene._live(s.free_ghosts)
+	check("RUSH: ambient haunts ahead of the player (%d)" % free.size(),
+			ahead and not free.is_empty() and free.all(func(g: BaseGhost) -> bool:
+				return g.global_position.z < s.pawn.body.global_position.z))
+	d.add_damage(150.0)
+	var peak := await until(func() -> bool: return int(s.spawned_by_want.get(&"horde", 0)) > 0, 2.0)
+	check("damage makes a PEAK and a horde (%d asked)" % int(s.spawned_by_want.get(&"horde", 0)),
+			peak and int(d.state.pace) == MissionState.Pace.PEAK)
+	clear_free()
+	await go(Vector3(0, 0, 40))
+	s.pawn.health.apply_impact(1.0e7, &"")
+	await frames(2)
+	check("a death costs a life (%d left)" % int(d.state.lives),
+			int(d.state.lives) == 2 and bool(d.state.players[MissionScene.PEER].down))
+	var up := await until(func() -> bool: return not s.pawn.health.is_dead(), HauntDirector.RESPAWN_SECONDS + 2.0)
+	check("...and the player is back at CP0",
+			up and MissionScene._flat(s.pawn.body.global_position, s.house.checkpoints.cp0) < 1.0)
+	clear_free()
+
+	# ---------------------------------------------------------------- entry
+	await go(Vector3(0, 0, MissionHouse.PORCH_Z - 1.0))
+	await frames(5)
+	check("past the porch: ENTRY, the front door slams, the foyer wakes",
+			d.act() == MissionState.Act.ENTRY and s.door_shut("front")
+			and (s.rooms.foyer as HauntRoom).is_awake() and int(d.state.pace) == MissionState.Pace.PEAK)
+	await go(Vector3(0, 0, 4))
+	for g in room_residents("foyer"):
+		put_down(g)
+	clear_free()
+	var settled := await until(func() -> bool: return d.act() == MissionState.Act.EXPLORE, 3.0)
+	check("the foyer cleared: the gear change to EXPLORE, CP1", settled and d.state.checkpoint == "cp1"
+			and d.state.rooms.get("foyer") == HauntRoom.State.CLEARED)
+
+	# ---------------------------------------------------------------- explore
+	clear_free()
+	await go(Vector3(-12, 0, -13.8))
+	var lib: HauntRoom = s.rooms.library
+	check("the library wakes on its trigger (%s)" % lib.why_woke, lib.is_awake())
+	var guard: BaseGhost = null
+	for g in s.guards:
+		if s.guards[g] == "p1":
+			guard = g
+	var broke := false
+	if guard != null:
+		hit(guard, 1.0e6, false)
+		broke = guard.is_exposed()
+	await go(Vector3(-8, 0, -9))
+	var boxed := await until(func() -> bool: return not is_instance_valid(guard) or guard.phase == BaseGhost.Phase.GONE,
+			20.0, func() -> void:
+				if is_instance_valid(guard):
+					s.beam_forced = true
+					s.pawn.place(guard.global_position + Vector3(0, -guard.global_position.y + 0.05, 3.0))
+					aim_at(guard.aim_center()))
+	s.beam_forced = false
+	check("the guard (an armchair Mimic) broken, worn down by the beam and boxed",
+			broke and boxed and d.state.pieces.p1.where == MissionState.DROPPED)
+	var p1_at := MissionState.vec(d.state.pieces.p1.at)
+	await go(p1_at)
+	await frames(2)
+	check("its piece picked up", d.state.pieces.p1.where == MissionState.CARRIED)
+	for g in room_residents("library"):
+		put_down(g)
+	await frames(5)
+	for pid in ["p2", "p3"]:
+		var rid: String = MissionHouse.PIECE_ROOMS[pid]
+		var r: HauntRoom = s.rooms[rid]
+		var b: AABB = s.house.rooms[rid].box
+		await go(b.get_center())
+		r.wake("the gate walked in")
+		for g in room_residents(rid):
+			put_down(g)
+		await frames(6)
+		await go(MissionState.vec(d.state.pieces[pid].at))
+		await frames(2)
+	check("all three pieces carried (%d), their rooms cleared" % MissionState.pieces_in(d.state, MissionState.CARRIED),
+			MissionState.pieces_in(d.state, MissionState.CARRIED) == 3
+			and (s.rooms.nursery as HauntRoom).is_cleared() and (s.rooms.attic as HauntRoom).is_cleared())
+	var clock: BaseGhost = null
+	for g in room_residents("parlour"):
+		if String(g.name).contains("Clock"):
+			clock = g
+	hit(clock, 1.0e6, false)
+	await frames(3)
+	check("the grandfather clock broken strikes: the parlour wakes", s.noise_trips == 1
+			and not (s.rooms.parlour as HauntRoom).is_dormant())
+	for g in room_residents("parlour"):
+		put_down(g)
+	clear_free()
+	await frames(5)
+
+	# ---------------------------------------------------------------- holdout
+	await go(MissionHouse.CONSERVATORY_DOOR + Vector3(0, 0, 0.5))
+	check("CP2 at the conservatory door with every piece", d.state.checkpoint == "cp2")
+	await go(MissionHouse.FRAME + Vector3(0, 0, 1.5))
+	await frames(3)
+	check("the pieces set in the frame: HOLDOUT, three lanes, its build phase",
+			d.act() == MissionState.Act.HOLDOUT and s.stand.is_running()
+			and (d.state.stand.lanes as Array).size() == 3 and d.state.stand.phase == "build")
+	var bricks_before := float(d.state.purses.bricks)
+	var builder := s.stand.builder
+	for k in builder.catalog().size():
+		if builder.entry(k).get("id") == &"wall":
+			builder.select(k)
+	builder.place(Vector3(0, 0, -45.5))
+	if builder.is_aiming():
+		builder.aim_pending(Vector3.RIGHT)
+		builder.confirm()
+	await frames(3)
+	check("a wall built on the hall lane is recorded (%d towers, %d bricks spent)" % [
+			d.state.towers.size(), roundi(bricks_before - float(d.state.purses.bricks))],
+			d.state.towers.size() == 1 and float(d.state.purses.bricks) < bricks_before)
+	s.stand.waves.begin()
+	var came := await until(func() -> bool: return s.stand.alive() > 0, 8.0)
+	check("ghosts come down the lanes for the Seal (%d)" % s.stand.alive(), came)
+	var whole := await until(func() -> bool: return bool(d.state.seal.whole), 30.0, func() -> void:
+		for g in s.stand.live_ghosts():
+			if (g as BaseGhost).global_position.distance_to(MissionHouse.FRAME) < 9.0:
+				put_down(g))
+	await frames(3)
+	check("the Seal whole: DESCENT, CP3, the cellar door open, the stand over",
+			whole and d.act() == MissionState.Act.DESCENT and d.state.checkpoint == "cp3"
+			and not s.door_shut("cellar") and not s.stand.is_running())
+	check("...and the player carries it", String(d.state.seal.carrier) == MissionScene.PEER)
+
+	# ---------------------------------------------------------------- descent
+	var hordes := int(s.spawned_by_want.get(&"horde", 0))
+	d.add_damage(150.0)
+	await until(func() -> bool: return int(s.spawned_by_want.get(&"horde", 0)) > hordes, 2.0)
+	var in_rooms := MissionScene._live(s.free_ghosts).filter(func(g: BaseGhost) -> bool:
+		for rid in ["library", "nursery", "attic", "parlour", "foyer"]:
+			if s.house.in_room(rid, g.global_position):
+				return true
+		return false)
+	check("the descent's horde comes out of the explored rooms (%d)" % in_rooms.size(), in_rooms.size() >= 5)
+	clear_free()
+	# A wipe: every life gone, then one more death.
+	while int(d.state.lives) > 0:
+		s.pawn.health.apply_impact(1.0e7, &"")
+		await until(func() -> bool: return not s.pawn.health.is_dead(), HauntDirector.RESPAWN_SECONDS + 2.0)
+		clear_free()
+	s.pawn.health.apply_impact(1.0e7, &"")
+	await frames(4)
+	check("a wipe loads CP3 as it was: lives %d, the tower standing (%d), the Seal in hand" % [
+			int(d.state.lives), s.stand.field.blockers().size()],
+			int(d.state.stats.wipes) == 1 and d.state.checkpoint == "cp3" and int(d.state.lives) >= 1
+			and d.state.towers.size() == 1 and s.stand.field.blockers().size() == 1
+			and String(d.state.seal.carrier) == MissionScene.PEER and not s.pawn.health.is_dead())
+	clear_free()
+
+	# ---------------------------------------------------------------- defense
+	await go(MissionHouse.PORTAL_DOOR)
+	await frames(3)
+	check("the portal door: CP4, DEFENSE, the Seal on the portal, one lane open",
+			d.state.checkpoint == "cp4" and d.act() == MissionState.Act.DEFENSE
+			and bool(d.state.seal.on_portal) and s.stand.is_running()
+			and d.state.stand.lanes == ["portal"])
+	var lives := int(d.state.lives)
+	var lost_once := false
+	var killer := func() -> void:
+		for g in s.stand.live_ghosts():
+			put_down(g)
+	var r := 0
+	while r < 4 and d.act() != MissionState.Act.WON:
+		var ready := await until(func() -> bool:
+			return d.state.stand.phase == "build" and int(d.state.stand.round) == r, 30.0, killer)
+		if not ready:
+			check("round %d's build phase came (round %d %s)" % [r + 1, int(d.state.stand.round),
+					d.state.stand.phase], false)
+			break
+		var open := (d.state.stand.lanes as Array).size()
+		if r <= 2:
+			check("round %d: %d lane(s) open" % [r + 1, open], open == r + 1)
+		s.stand.waves.begin()
+		await frames(2)
+		if r == 1 and not lost_once:
+			lost_once = true
+			await until(func() -> bool: return s.stand.alive() > 0, 6.0)
+			d.seal_hit(MissionState.SEAL_HEALTH * 2.0)
+			await frames(5)
+			check("the Seal destroyed: a life (%d -> %d) and CP4 as it was" % [lives, int(d.state.lives)],
+					int(d.state.lives) == lives - 1 and int(d.state.stats.seals_lost) == 1
+					and float(d.state.seal.health) == MissionState.SEAL_HEALTH
+					and float(d.state.seal.charge) == 0.0)
+			var back := await until(func() -> bool:
+				return d.act() == MissionState.Act.DEFENSE and s.stand.is_running(), 3.0)
+			check("...back in the defense from round 1", back and int(d.state.stand.round) == 0)
+			r = 0
+			continue
+		if r == 3:
+			await until(func() -> bool: return s.stand.boss != null, 4.0)
+			var boss := s.stand.boss
+			check("the boss round: the boiler, a special wearing %d bricks" % (
+					(boss.get_node(^"WornBuild") as WornBuild).count if boss != null else -1),
+					boss != null and boss.is_special() and boss.get_node_or_null(^"WornBuild") != null)
+		var over := await until(func() -> bool:
+			return int(d.state.stand.round) > r or d.state.stand.phase == "done" 					or d.act() == MissionState.Act.WON, 60.0, killer)
+		if r == 2:
+			check("round 3 cleared: CP5 before the boss", over and d.state.checkpoint == "cp5")
+		if not over:
+			check("round %d cleared" % (r + 1), false)
+			break
+		r += 1
+	await frames(5)
+	check("the last round cleared: the Seal full, the mission WON",
+			d.act() == MissionState.Act.WON and float(d.state.seal.charge) >= 1.0)
+
+	# ---------------------------------------------------------------- replay
+	var client := HauntDirector.new()
+	client.is_host = false
+	client.auto_tick = false
+	client.state = MissionState.fresh(MissionState.START_LIVES, MissionScene.START_BRICKS, MissionScene.START_PLASMA)
+	for c in d.history:
+		client.receive(JSON.parse_string(JSON.stringify(c)))
+	var hs := JSON.stringify(JSON.parse_string(JSON.stringify(d.state)), "", true)
+	var cs := JSON.stringify(JSON.parse_string(JSON.stringify(client.state)), "", true)
+	check("the mission's %d commands replayed on a client give the host's state" % d.history.size(), hs == cs)
+	client.free()
+	print("[mission] %d ok, %d FAIL" % [tally[0], tally[1]])
+	s.get_tree().quit(1 if tally[1] > 0 else 0)

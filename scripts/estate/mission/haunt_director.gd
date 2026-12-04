@@ -92,6 +92,9 @@ var seq := 0
 
 ## Host pacing. Set `auto_tick` false to drive `tick` by hand (probes).
 var auto_tick := true
+## The Seal's timings (the constants; a gate may shorten them).
+var assembly_seconds := ASSEMBLY_SECONDS
+var charge_seconds_a_round := CHARGE_SECONDS_A_ROUND
 ## `func() -> Dictionary`: {near: int (ghosts within 8 m of any player),
 ## firing: bool, wanderers: int (alive)}. Missing keys read as 0.
 var senses := Callable()
@@ -144,6 +147,7 @@ func apply(cmd: Dictionary) -> bool:
 	_mutate(c)
 	history.append(c)
 	committed.emit(c)
+	_emit_after()
 	_react(c)
 	return true
 
@@ -155,6 +159,7 @@ func receive(cmd: Dictionary) -> void:
 	_mutate(c)
 	history.append(c)
 	committed.emit(c)
+	_emit_after()
 
 
 ## Client joining late: the host's state, then its commands from here on.
@@ -241,13 +246,28 @@ func _valid(c: Dictionary) -> bool:
 	return false
 
 
+## Signals a command raises, emitted once it is committed (so a listener that
+## asks for another change gets the next number, after this one).
+var _after: Array = []
+
+
+func _emit_after() -> void:
+	var due := _after
+	_after = []
+	for a in due:
+		if a[0] == "act":
+			act_changed.emit(int(a[1]), int(a[2]))
+		else:
+			restored.emit(String(a[1]), String(a[2]))
+
+
 ## The state change itself, the same on every machine. No decisions here.
 func _mutate(c: Dictionary) -> void:
 	match String(c.do):
 		"act":
 			var old := int(state.act)
 			state.act = int(c.act)
-			act_changed.emit(old, int(state.act))
+			_after.append(["act", old, int(state.act)])
 		"pace":
 			state.pace = int(c.pace)
 		"restless":
@@ -284,8 +304,8 @@ func _mutate(c: Dictionary) -> void:
 			var old_act := int(state.act)
 			state = MissionState.copy(c.state)
 			if old_act != int(state.act):
-				act_changed.emit(old_act, int(state.act))
-			restored.emit(String(state.checkpoint), String(c.get("why", "")))
+				_after.append(["act", old_act, int(state.act)])
+			_after.append(["restored", String(state.checkpoint), String(c.get("why", ""))])
 		"stand":
 			for k in c:
 				if k in STAND_KEYS:
@@ -603,21 +623,25 @@ func _tick_explore(delta: float, s: Dictionary) -> void:
 			wants.emit(&"door_slam", 1)
 
 
-## The Seal fills while the stand fights: assembly in the holdout, charge in
-## the defense, in FILL_STEP commands.
+## The Seal fills while the stand fights: assembly in the holdout (from its
+## first combat on), charge in the defense (in combat only), in FILL_STEP
+## commands.
 func _tick_stand(delta: float) -> void:
-	if String(state.stand.phase) != "combat":
-		return
+	var phase := String(state.stand.phase)
 	match int(state.act):
 		MissionState.Act.HOLDOUT:
-			if bool(state.seal.whole):
+			# The holdout assembles from its first combat until whole, whether or
+			# not the ghosts of the moment are all down.
+			if bool(state.seal.whole) or phase in ["", "build"]:
 				return
-			var to := minf(fill_now("assembly") + delta / ASSEMBLY_SECONDS, 1.0)
+			var to := minf(fill_now("assembly") + delta / assembly_seconds, 1.0)
 			_fill("assembly", to)
 		MissionState.Act.DEFENSE:
+			if phase != "combat":
+				return
 			var rounds := maxi(int(state.stand.get("rounds", 4)), 1)
 			var cap := (int(state.stand.round) + 1) / float(rounds) - 0.001
-			var to_c := minf(fill_now("charge") + delta / (CHARGE_SECONDS_A_ROUND * rounds), cap)
+			var to_c := minf(fill_now("charge") + delta / (charge_seconds_a_round * rounds), cap)
 			_fill("charge", to_c)
 
 
