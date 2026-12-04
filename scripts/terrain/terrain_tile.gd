@@ -29,6 +29,7 @@ var behind_baked := false
 ## Its behind faces gone (the eye went away): memory back, drawn no more.
 func drop_behind() -> void:
 	behind_baked = false
+	_drawn_hash.erase("SurfaceBehind")
 	var n := get_node_or_null(^"SurfaceBehind")
 	if n != null:
 		n.queue_free()
@@ -142,7 +143,30 @@ static func glass_material() -> ShaderMaterial:
 ## thread, because `build_tile` only READS the field and returns fresh
 ## arrays. Hand the result to `build()`.
 static func bake(tile_x: int, tile_z: int) -> Dictionary:
-	return BrickTerrain.build_tile(tile_x, tile_z)
+	var d := BrickTerrain.build_tile(tile_x, tile_z)
+	# Each surface's fingerprint, on the worker: a refresh whose surface is
+	# the one drawn keeps it (prepare) -- no conversion on the main thread.
+	for k in SURFACE_KEYS:
+		var a: Array = d.get(k, [])
+		if not a.is_empty():
+			d[k + "_hash"] = _surface_hash(a)
+	return d
+
+
+## The bake's keys for each surface node.
+const SURFACE_KEYS := {"mesh": "Surface", "behind_mesh": "SurfaceBehind", "glass_mesh": "SurfaceGlass"}
+## A refresh whose surface is the one drawn keeps the drawn mesh (Docs/MineWorld.md
+## 25). `-- --no-surface-skip`: every refresh converts every surface again.
+static var surface_skip := not ("--no-surface-skip" in OS.get_cmdline_user_args())
+## Surfaces a refresh kept (for gates).
+static var surfaces_kept := 0
+
+
+## Mesh arrays' fingerprint: their contents' hash and their sizes.
+static func _surface_hash(a: Array) -> String:
+	var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+	var ix: PackedInt32Array = a[Mesh.ARRAY_INDEX] if a[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	return "%d/%d/%d" % [hash(a), v.size(), ix.size()]
 
 
 ## Build the surface only and leave the rest to `add_instances()` and
@@ -176,6 +200,8 @@ func build(tile_x: int, tile_z: int, material: Material,
 	build_ms = data["build_ms"]
 
 	_material = material
+	for k in SURFACE_KEYS:
+		_drawn_hash[SURFACE_KEYS[k]] = str(data.get(k + "_hash", ""))
 	_far_surface = _add_surface(data["mesh"], material, 0.0, 0.0)
 	# On the GPU now; nothing reads the arrays again. Kept, they were the
 	# biggest part of what every resident tile held on the CPU
@@ -391,6 +417,9 @@ func take_adopted(old: TerrainTile) -> void:
 
 var _next := {}               ## the refresh waiting for apply()
 var _next_meshes := {}        ## surface node name -> its new ArrayMesh, or null (none)
+var _next_same := {}          ## surface node name -> true: the drawn mesh is the refresh's
+## Surface node name -> the fingerprint of the mesh it draws (bake's "<key>_hash").
+var _drawn_hash := {}
 var _next_bodies: Array[RID] = []   ## changed regions' new bodies, off the space
 var _next_keep := {}          ## region -> true: the body now there stays
 var _next_r := 0
@@ -411,14 +440,19 @@ func _mesh_of(arrays: Array) -> ArrayMesh:
 func prepare(data: Dictionary) -> void:
 	discard_prepared()
 	_next = data
-	_next_meshes = {
-		"Surface": _mesh_of(data.get("mesh", [])),
-		"SurfaceBehind": _mesh_of(data.get("behind_mesh", [])),
-		"SurfaceGlass": _mesh_of(data.get("glass_mesh", [])),
-	}
-	data.erase("mesh")
-	data.erase("behind_mesh")
-	data.erase("glass_mesh")
+	_next_meshes = {}
+	for k in SURFACE_KEYS:
+		var nm: String = SURFACE_KEYS[k]
+		var h := str(data.get(k + "_hash", ""))
+		# The same surface as the one drawn (a refresh for the faces behind the
+		# overlay, which leaves the rest alone): kept, not converted again.
+		if surface_skip and h != "" and str(_drawn_hash.get(nm, "")) == h \
+				and get_node_or_null(NodePath(nm)) != null:
+			_next_same[nm] = true
+			surfaces_kept += 1
+		else:
+			_next_meshes[nm] = _mesh_of(data.get(k, []))
+		data.erase(k)
 	_next_r = 0
 	_next_coll = false
 	_next_had_coll = _collision_done
@@ -545,7 +579,11 @@ func apply() -> void:
 	_next_keep.clear()
 	tp = _apply_note("bodies", tp)
 	# The surfaces: each node takes its new mesh.
-	for nm in ["Surface", "SurfaceBehind", "SurfaceGlass"]:
+	for k in SURFACE_KEYS:
+		var nm: String = SURFACE_KEYS[k]
+		if _next_same.has(nm):
+			continue   # drawn already
+		_drawn_hash[nm] = str(data.get(k + "_hash", ""))
 		var mesh: ArrayMesh = _next_meshes.get(nm)
 		var mi := get_node_or_null(NodePath(nm)) as MeshInstance3D
 		if mesh == null:
@@ -576,6 +614,7 @@ func apply() -> void:
 		if nm == "Surface":
 			_far_surface = made
 	_next_meshes.clear()
+	_next_same.clear()
 	tp = _apply_note("surfaces", tp)
 	behind_baked = bool(data.get("behind_baked", false))
 	piece_count = data["piece_count"]
@@ -727,6 +766,8 @@ func apply_light(d: Dictionary) -> String:
 			continue
 		var mi := get_node(NodePath(pair[0])) as MeshInstance3D
 		RenderingServer.mesh_surface_update_attribute_region(mi.mesh.get_rid(), 0, 0, bytes)
+		# Its light is not the bake's any more: the next refresh converts it.
+		_drawn_hash.erase(pair[0])
 	var studs: PackedFloat32Array = d.get("studs", PackedFloat32Array())
 	_data["studs"] = studs
 	for kind in DETAIL_KINDS:
@@ -761,6 +802,7 @@ func discard_prepared() -> void:
 	_next_keep.clear()
 	_next = {}
 	_next_meshes.clear()
+	_next_same.clear()
 	_next_coll = false
 
 
