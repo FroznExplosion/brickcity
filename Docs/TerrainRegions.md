@@ -2188,3 +2188,15 @@ with both on: terrain_collapse's moved site (b), edge_slopes' brackets (c),
 mine_world's timing line (d). terrain_collapse with both on: cave ceilings
 the most 12 cells, the long arm's survey 5201 bricks (8435 today).
 
+**Cost** (`terrain_stream_bench_probe -- --fitted --sections`, two
+alternating rounds, 10:07-10:09; NOT a quiet machine: another chat's
+headless collapse probes ran during three of the six runs). The one clean
+pair: a new tile 13.0 ms today against 15.1 with the jagged surface (+16 %,
++14 % before the step bricks on a quiet machine); with the running bond
+15.4, worst 34.8-35.6 ms (as before); deep sections unchanged (5.8-6.1).
+Retake quiet before turning it on.
+
+**Pictures**: `--gate=look -- --running --jagged-surface` against today's
+(the session notes' bond-pictures/look_steps.png): rows of whole 2x4s on
+the flats, steps along whole bricks, few small pieces left at the treads.
+
