@@ -1,0 +1,78 @@
+{
+	"format": 1,
+	"about": "The caretaker's lines (Docs/EstateHub.md 9), keyed by what happened. An event's line is picked by its place in the order, a hint's by how often it was said.",
+	"lines": {
+		"arrive_first": [
+			"So you came. Good. The house remembers the Order, even if no one else does."
+		],
+		"arrive": [
+			"Back, and in one piece. The house was not so lucky while you were gone.",
+			"Mind the glass. Things got restless without you.",
+			"You were missed. Not only by me."
+		],
+		"window_broke": [
+			"Glass. Something wants in. Board it before the cold gets a hold.",
+			"Another window. Don't let the house fall apart around us.",
+			"Did you hear that? More glass."
+		],
+		"window_boarded": [
+			"That will hold. For now.",
+			"Good. A house kept is a house that keeps.",
+			"Neat work. My brother would have approved."
+		],
+		"window_mended": [
+			"Whole again. I had forgotten how the light falls through it."
+		],
+		"rot_grew": [
+			"The rot is creeping in from that open window.",
+			"Smell that? Rot. It feeds on what we leave open."
+		],
+		"door_sealed": [
+			"The rot has grown over the door. We will need the beam to burn it back.",
+			"Sealed. That is what comes of leaving a window open."
+		],
+		"rot_burnt": [
+			"Burnt clean. The door is ours again."
+		],
+		"fuse_blew": [
+			"There goes a fuse. Find the box and hold it until it catches.",
+			"Dark again. They hate the light, you know.",
+			"The lamps! The fuse box, quickly."
+		],
+		"fuse_fixed": [
+			"Light. Thank you.",
+			"Better. Keep the lamps lit and they keep their distance."
+		],
+		"relic_rattled": [
+			"The relic is shaking. Its wing is in danger. Go and see.",
+			"Listen to it rattle. It feels the house coming apart."
+		],
+		"wing_lit": [
+			"The wing is lit again. One relic quiet. Not the last."
+		],
+		"mission_won": [
+			"You held. The relic is stable, and the house is a little lighter.",
+			"It's sealed. I felt it from here."
+		],
+		"mission_lost": [
+			"It slipped away from you. The relic will wait. They always do.",
+			"Come away. We will try again."
+		],
+		"hint_window": [
+			"There is still a window open. Planks are by the door.",
+			"That broken window will not board itself."
+		],
+		"hint_fuse": [
+			"The lamps are still out. The fuse box. Hold it until it catches."
+		],
+		"hint_rot": [
+			"The rot still has that door. When you have the beam, burn it."
+		],
+		"brief_brickwell": [
+			"The Brickwell House. My brother sealed this one, long before you were born.",
+			"Touch the relic and you will stand where he stood: the night the house woke.",
+			"Find the three pieces of the Seal. Put them together. Hold the cellar until it closes.",
+			"And whatever sits still in that parlour... it is not furniture."
+		]
+	}
+}
