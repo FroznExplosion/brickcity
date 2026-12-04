@@ -28,7 +28,7 @@ What this changes in HauntRun's decisions (sections 7 and 9):
 | HauntRun | Estate |
 |---|---|
 | Solo first, AI teammates and co-op later (7.2) | **Co-op 1-4 from the start, no AI teammates.** Solo is a host with no clients. |
-| Nothing carries over except unlocked towers (9.1) | Open (section 8): the pitch has a hub workshop with currency, permanent upgrades and blueprints. |
+| Nothing carries over except unlocked towers (9.1) | Towers still the only thing a flashback gives besides gold, which is a score there and paid out in the house (section 8). |
 | 3 rounds, a boss mission adds round 4 (9.5) | Same shape: four waves, a new lane each round, the boss in the last. |
 | The house: rooms from modules, bricks throughout | **Static shell; only furniture, items and marked wall panels break** (section 3). |
 
@@ -166,11 +166,13 @@ Each stage is merged when it works.
    `scenes/estate/haunt_room.tscn`; `content/estate/pack.json`;
    `tools/probes/estate_boundary_probe.gd` 5/0; haunt gate 20/0 (as before
    the move); `content_packs_probe` 46/0.
-1. **Net skeleton.** `EstateNet` (host / join / loopback), players spawned
-   per peer, movement synced; the haunt room with two players (one headless
-   probe, one two-window check).
-2. **Ghosts and rooms over the net.** Room states and breaks as host
-   commands, ghost snapshots; the haunt room gate passes as host + client.
+1. **Net skeleton. DONE 2026-12-04** (Docs/EstateNet.md). `EstateNet`
+   (host / join on ENet / loopback), `EstateState`, players per peer
+   (`EstatePlayers`), movement synced and interpolated (`EstateTrack`).
+2. **Ghosts and rooms over the net. DONE 2026-12-04.** Room states, tells,
+   breaks and purses as host commands, ghost snapshots, a client's hits as
+   requests; `estate_net_probe` (host + 1-3 clients, 39 checks) and a
+   two-process ENet check (`--net-check`).
 3. **Static shell and panels.** Bake a room build into static mesh +
    collision; panel markers; window break and board; weak wall break and
    rebuild; all as commands.
@@ -183,15 +185,33 @@ Each stage is merged when it works.
 8. **Later:** tug-of-war, tools and tool locks, rot, eras, the economy,
    scaling tuned with real players.
 
-## 8. Open decisions
+## 8. Decided (user, 2026-12-04)
 
-1. **What carries over between missions:** the pitch (currency, permanent
-   upgrades, blueprints from the chained chest) or HauntRun 9.1 (only towers).
-2. **Purses:** one team purse, or each player's own (with tower caps per
-   player, as the pitch's scaling says)?
-3. **Lives:** HauntRun 8.2's shared pool, plus revive a downed teammate?
-4. **Online beyond LAN / IP:** Steam lobbies, and when.
-5. **The name** ("Estate" is a working name).
+1. **Towers:** unlocked through the story, kept for good, usable in any
+   mission after they unlock (the loadout picks from them). That is the only
+   thing that carries over from a flashback, besides the gold below.
+2. **Gold (currency), each player their own:** spent only in the house.
+   Earned in the house, and in flashbacks, where it cannot be spent: there it
+   is a score. At the end of a flashback it is put in the chained chest
+   beside the relic that started it; each player takes theirs out of the
+   chest back in the house.
+3. **Bricks and plasma, each player their own, and two separate pools:**
+   - **Flashback** bricks and plasma: start fresh in each flashback, carry
+     through its six acts, and are gone at its end.
+   - **House** bricks and plasma: kept through the whole story. Nothing from
+     a flashback is ever added to them.
+4. **Lives:** one shared pool (HauntRun 8.2). A downed player comes back by
+   a teammate's act that works like a revive but fits the game; two ideas:
+   **rebuild** them (they fell apart into bricks) or **clean the slime off**
+   them. To choose later; the code calls it a revive.
+5. **Multiplayer:** LAN / IP first, Steam soon after. **Split screen** later,
+   but set up for it now: a peer can hold more than one local player (input
+   device, camera, HUD per player), and nothing assumes one player per
+   machine.
+6. **The name:** Estate, for now.
+
+Still open: upgrades and blueprints (whether gold buys permanent upgrades,
+and whether blueprints exist).
 
 ## 9. Chats working at once (2026-12-04)
 
