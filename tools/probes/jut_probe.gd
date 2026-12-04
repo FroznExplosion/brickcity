@@ -193,6 +193,9 @@ func _initialize() -> void:
 ##   * edits win: a cell of a brick standing over the noise's line dug away
 ##     stays dug.
 func _surface() -> void:
+	# The mine world's top course (the bond's, BrickTerrain.set_bond_top):
+	# a brick across a step is whole only there.
+	BrickTerrain.set_bond_top(true)
 	BrickTerrain.set_generator(1)
 	BrickTerrain.configure(424242)
 	BrickTerrain.reset_gen_params()
@@ -232,7 +235,7 @@ func _surface() -> void:
 				# Overhang columns' tops are the band's (cell by cell); the
 				# column's own top is the rule's elsewhere.
 				var sp := floori(BrickTerrain.surface_plate(gx, gz) / 3.0)
-				if sa.z == 0 and sp != sa.y and BrickTerrain.solid_at(gx, sa.y * 3 + 1, gz) != 0 						and BrickTerrain.solid_at(gx, sa.y * 3 + 4, gz) == 0:
+				if sa.z == 0 and sp != sa.y and BrickTerrain.solid_at(gx, sa.y * 3 + 1, gz) != 0 and BrickTerrain.solid_at(gx, sa.y * 3 + 4, gz) == 0:
 					disagree += 1
 	print("    surface: %d columns, %d raised, %d lowered" % [cols, up, down])
 	_expect(up > 0 and down > 0, "surface on: tops move both ways")
@@ -242,6 +245,7 @@ func _surface() -> void:
 	var whole := 0
 	var pieces := 0
 	var crossed := 0
+	var steps: Array = []
 	for k: Vector2i in tops:
 		var sa: Vector3i = tops[k]
 		for c in [sa.y, sa.y + 1]:
@@ -257,6 +261,8 @@ func _surface() -> void:
 			var ground := 0
 			var n := 0
 			var all_known := true
+			var glo := 1 << 30
+			var ghi := -(1 << 30)
 			for zz in range(int(b.z), int(b.z) + int(b.sz)):
 				for xx in range(int(b.x), int(b.x) + int(b.sx)):
 					var q: Vector3i = tops.get(Vector2i(xx, zz), Vector3i(1 << 30, 1 << 30, 0))
@@ -265,9 +271,27 @@ func _surface() -> void:
 						continue
 					lo = mini(lo, q.x)
 					hi = maxi(hi, q.x)
+					glo = mini(glo, q.y)
+					ghi = maxi(ghi, q.y)
 					for cc in range(int(b.c), int(b.c) + int(b.h)):
 						n += 1
 						ground += 1 if BrickTerrain.solid_at(xx, cc * 3 + 1, zz) != 0 else 0
+			# A brick across a step (15.8): ground, one course, some of its
+			# columns' tops on it and some over it (outside the band); 8 cells at
+			# most (grass on a 2x6 is a medium brick past medium_max: the body
+			# splits it, so it is left out).
+			if all_known and ground == n and int(b.h) == 1 and glo == int(b.c) and ghi > int(b.c) and int(b.sx) * int(b.sz) <= 8 and steps.size() < 60:
+				# Outside the overhang band, its top cells one material.
+				var no_band := true
+				var top_mats := {}
+				for zz in range(int(b.z), int(b.z) + int(b.sz)):
+					for xx in range(int(b.x), int(b.x) + int(b.sx)):
+						var q: Vector3i = tops[Vector2i(xx, zz)]
+						no_band = no_band and q.z == 0
+						if q.y == int(b.c):
+							top_mats[BrickTerrain.solid_at(xx, q.y * 3 + 2, zz)] = true
+				if no_band and top_mats.size() == 1:
+					steps.append(b)
 			# Crossed by the noise's line, every column known, none in the
 			# overhang band (its tops are not a column's: surface_plate over
 			# the band's top course).
@@ -288,6 +312,43 @@ func _surface() -> void:
 				pieces += 1
 	print("    surface: %d bricks the line crosses, %d whole, %d keep a piece" % [crossed, whole, pieces])
 	_expect(crossed > 100 and pieces * 100 <= crossed * 3, "surface bricks end whole (%d of %d pieces)" % [pieces, crossed])
+	# A brick across a step breaks as ONE brick, this course only, whether a
+	# top cell or a covered cell of it is hit (find_brick_cell's runs).
+	var step_ok := 0
+	var step_bad := 0
+	for b: Dictionary in steps:
+		var want := {}
+		for zz in range(int(b.z), int(b.z) + int(b.sz)):
+			for xx in range(int(b.x), int(b.x) + int(b.sx)):
+				want[Vector2i(xx, zz)] = true
+		var good := true
+		for top_cell in [true, false]:
+			var hit := Vector2i(1 << 30, 0)
+			for k: Vector2i in want:
+				var q: Vector3i = tops[k]
+				if (q.y == int(b.c)) == top_cell:
+					hit = k
+					break
+			var d: Dictionary = BrickTerrain.find_brick_cell(Vector3i(hit.x, int(b.c) * 3 + 1, hit.y))
+			var runs: PackedInt32Array = d.get("runs", PackedInt32Array())
+			var got := {}
+			for i in range(0, runs.size(), 4):
+				got[Vector2i(runs[i], runs[i + 1])] = true
+				if runs[i + 2] != int(b.c) * 3 or runs[i + 3] != int(b.c) * 3 + 2:
+					good = false
+			if got.size() != want.size():
+				good = false
+		if good:
+			step_ok += 1
+		else:
+			step_bad += 1
+			if step_bad <= 3:
+				print("    step brick %s breaks otherwise" % b)
+	var whole_steps := str(TerrainFit.get_configured().get("bond", "")) != "" and bool(TerrainFit.get_configured().get("fit_top", true))
+	print("    surface: %d bricks across a step, %d break whole" % [steps.size(), step_ok])
+	if whole_steps:
+		_expect(steps.size() > 10 and step_bad == 0, "a brick across a step breaks as one brick, top or covered cell (%d of %d)" % [step_ok, steps.size()])
+
 	# Edits win: a raised cell dug stays dug.
 	var dug := false
 	for k: Vector2i in tops:
@@ -300,6 +361,7 @@ func _surface() -> void:
 	_expect(dug, "found a raised cell to dig")
 	BrickTerrain.clear_terrain_edits()
 	TerrainFit.configure(Presets.complete_bricks(Presets.fit_top_flag().merged({"jagged_surface": false}, true)))
+	BrickTerrain.set_bond_top(false)
 
 
 ## Each cell of the boxes (course granularity), its material at the course's
