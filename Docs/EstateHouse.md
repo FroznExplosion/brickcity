@@ -482,3 +482,29 @@ for the grounds' smaller buildings (sheds, walls, gazebos).
 
 The haunt room's walls are left alone while the Net chat converts
 `haunt_room_scene.gd`. Steps 1-4 do not touch it.
+
+### 9.4 Agreed (2026-12-04): C, the level, and the panel interface
+
+- **Option C, approved by the user.** The estate is **one level built as a
+  whole**: the house and the terrain around it are made together, with
+  the terrain shaped round the house. So nothing is stamped (9.2's
+  foundation stamp goes); the level's terrain is authored with the house
+  in place.
+- **`panel_set(id, broken: bool)`**: the bool form, as Estate.md 9 and
+  Docs/EstateNet.md already use it (`net.state` key `"panel/<id>"`). This
+  replaces 5.3's states. What `false` looks like depends on the kind, and
+  on whether the panel has ever been broken: a window that has been broken
+  closes with **boards**; a weak wall or rebuild gap with its own bricks;
+  rot grows back sealed. A tool lock, once open, stays open (nothing
+  calls it with false). The "has been broken" flag is in the state too
+  (`"panel/<id>/was"`), so a late joiner sees boards, not glass.
+- **Tool locks, Capture's proposal (Docs/EstateCapture.md 4): agreed.**
+  A tool lock is a panel of kind `tool_lock` with one extra field, `tool`
+  (torch, freeze, tether, plasma). When the beam finishes working it, the
+  lock calls `panel_set(id, true)` instead of opening itself. House makes
+  one `ToolLock` per lock panel (Capture's way 1: it already has the
+  fields): `panel_id`, `tool`, aim point = the panel's centre,
+  `open_sink = panel_set`. House calls `set_open(true)` on it when
+  `panel_changed(id, true)` comes, so every machine (and a late joiner)
+  shows it open. Work progress stays each machine's; only the opening is
+  a command.
