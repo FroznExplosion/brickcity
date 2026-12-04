@@ -1825,8 +1825,23 @@ The handoff's follow-up 3: more kinds, each placed by the ground's shape
   30 draw calls on foot (0.30k -> 0.27k), as on 11-30, and under 0.01 M
   triangles; 25 m up, none. The shore and cliff kinds are rare (11 tiles: 5
   shore plates, 9 round plates, 7 brackets); the inverted corners are in
-  caves (1407 under 11 tiles' deep sections). Take it again on a quiet
-  machine.
+  caves (1407 under 11 tiles' deep sections).
+- **GPU cost, retaken on a quiet machine** (2026-12-03 evening, main
+  f296c7dc, jagged caves off, Ground detail Medium, test window 1280x720 at
+  render scale 0.75): two clean `--gate=gpu` runs, each started at 46-47 C
+  after 3 minutes with no Godot process, editor closed, nothing else
+  running on foot (heat_sum: peak 83 and 85 C, never held back, 3.7 GB+
+  free). "Detail layer hidden" on foot dGPU **-0.06 and -0.02 ms, mean
+  -0.04 ms of a 5.1 ms GPU frame**; 25 m up -0.04 (the second run's 25 m
+  rows overlapped another chat's headless probe: -0.11, not counted). The
+  noise floor, rows that change nothing on foot (glow, FXAA, sea sheet,
+  deep tier, split count), is +-0.07 ms: the layer, with its five new kinds,
+  costs under 0.1 ms -- less than 14.2's 0.57 ms (2026-11-30), not more.
+  The same runs put studs, tufts and pebbles at 0.38 and 0.36 ms (14.2:
+  0.32), so the method reads as it did then; what changed since 11-30 is
+  not this layer's draws (still 30 calls, 0.30k -> 0.27k, under 0.01 M
+  triangles). Two earlier runs that evening were spoiled by other chats'
+  windowed gates and probes (one at 178 MB free) and are not counted.
 
 ### 14.9 Brick-jagged caves (2026-12-03; OFF: the user, given +44 % a new tile)
 
