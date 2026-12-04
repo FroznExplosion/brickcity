@@ -187,6 +187,23 @@ var _beam_mesh: ImmediateMesh
 ## up again.
 var can_target: Callable
 
+## HOOKS for an owner that turns the stream into another tool (Docs/EstateCapture.md 3: the
+## estate's cutting torch, freezing nozzle and gravity tether). All three unset = the beam
+## exactly as the defense scene has always had it; nothing below changes when they are empty.
+##
+## `func(g: BaseGhost, delta: float, zone: Zone, counter: float) -> bool` -- what one held
+## ghost gets this frame instead of (true) or as well as (false) the plasma drain. `delta` is
+## already this grip's share of the stream.
+var effect_hook: Callable
+## `func(g: BaseGhost, to: Vector3, delta: float, counter: float) -> bool` -- true: the owner
+## moved (or chose not to move) the ghost itself, so [method BaseGhost.apply_pull] is skipped.
+## `delta` is already scaled by the grip's zone.
+var pull_hook: Callable
+## `func(delta: float, from: Vector3, dir: Vector3) -> Vector3` -- asked while the stream holds
+## no ghost: a point in the world the stream is aimed at (a tool lock, rot on a wall), or
+## `Vector3.INF` for none. The stream is drawn to a returned point.
+var idle_hook: Callable
+
 var _ghost_source: Callable      # () -> Array[BaseGhost]
 
 var _prev_aim_dir: Vector3 = Vector3.ZERO
@@ -253,7 +270,7 @@ func _process(delta: float) -> void:
 
 	_sync_grips(_acquire_all())
 	if _grips.is_empty():
-		_beam.visible = false
+		_beam.visible = _draw_idle(delta)
 		return
 
 	# The haul vector is the PLAYER's motion and is shared by every grip; how well it
@@ -273,7 +290,10 @@ func _process(delta: float) -> void:
 		gr.ghost.set_hold(self, true)
 		_update_counter(gr, haul, delta)
 		# Split across everything held, so three streams are not three full-power beams.
-		_drain(gr, delta / float(_grips.size()))
+		var share := delta / float(_grips.size())
+		if not (effect_hook.is_valid()
+				and bool(effect_hook.call(gr.ghost, share, gr.zone, gr.counter))):
+			_drain(gr, share)
 		if not is_instance_valid(gr.ghost):
 			_grips.remove_at(i)
 		i -= 1
@@ -281,8 +301,11 @@ func _process(delta: float) -> void:
 	var count := _grips.size()
 	for slot in count:
 		var gr: Grip = _grips[slot]
-		gr.ghost.apply_pull(_hold_point_for(slot, count),
-			delta * _zone_factor(gr.zone, outer_grip_factor), gr.counter)
+		var to := _hold_point_for(slot, count)
+		var step := delta * _zone_factor(gr.zone, outer_grip_factor)
+		if pull_hook.is_valid() and bool(pull_hook.call(gr.ghost, to, step, gr.counter)):
+			continue
+		gr.ghost.apply_pull(to, step, gr.counter)
 	_draw_beams()
 
 
@@ -698,10 +721,45 @@ func _draw_beams() -> void:
 
 
 func _draw_one(gr: Grip) -> bool:
-	var from: Vector3 = muzzle.global_position if muzzle != null else global_position
 	var to: Vector3 = gr.point
 	if to == Vector3.ZERO:
 		to = gr.ghost.aim_center()
+	# Thicker and brighter once it actually has a grip — the beam visibly bites when the
+	# ghost is weak enough to steer, and stays thin/dim in the weak outer zone.
+	var grip: float = gr.ghost.grip_strength() * _zone_factor(gr.zone, outer_grip_factor)
+	var tint := beam_color
+	if gr.zone == Zone.OUTER:
+		tint = beam_color.darkened(0.35)
+	# A special reads violet on the stream too, so a glance at the beams tells you which
+	# one is the fight without reading a HUD.
+	if gr.ghost.is_special():
+		tint = tint.lerp(Color(0.85, 0.45, 1.0), 0.6)
+	return _draw_stream(to, grip, tint)
+
+
+## The stream with no ghost on it, aimed where [member idle_hook] says. False = nothing drawn.
+func _draw_idle(delta: float) -> bool:
+	if not idle_hook.is_valid():
+		return false
+	var dir := -aim_source.global_transform.basis.z
+	var p: Vector3 = idle_hook.call(delta, aim_source.global_position, dir)
+	if not p.is_finite():
+		return false
+	_beam_mesh.clear_surfaces()
+	return _draw_stream(p, 0.0, beam_color)
+
+
+## Change the stream's colour (a tool mode). The material is built once in [method _build_beam].
+func set_beam_color(c: Color) -> void:
+	beam_color = c
+	if _beam != null and _beam.material_override is StandardMaterial3D:
+		var mat := _beam.material_override as StandardMaterial3D
+		mat.albedo_color = Color(c.r, c.g, c.b, 0.55)
+		mat.emission = c
+
+
+func _draw_stream(to: Vector3, grip: float, tint: Color) -> bool:
+	var from: Vector3 = muzzle.global_position if muzzle != null else global_position
 	var span: float = from.distance_to(to)
 	if span < 0.05:
 		return false
@@ -711,17 +769,7 @@ func _draw_one(gr: Grip) -> bool:
 	var ctrl: Vector3 = from + aim_dir * (span * curve_bias)
 
 	var eye: Vector3 = aim_source.global_position
-	# Thicker and brighter once it actually has a grip — the beam visibly bites when the
-	# ghost is weak enough to steer, and stays thin/dim in the weak outer zone.
-	var grip: float = gr.ghost.grip_strength() * _zone_factor(gr.zone, outer_grip_factor)
 	var width: float = beam_radius * (1.0 + grip)
-	var tint := beam_color
-	if gr.zone == Zone.OUTER:
-		tint = beam_color.darkened(0.35)
-	# A special reads violet on the stream too, so a glance at the beams tells you which
-	# one is the fight without reading a HUD.
-	if gr.ghost.is_special():
-		tint = tint.lerp(Color(0.85, 0.45, 1.0), 0.6)
 
 	var segs: int = maxi(beam_segments, 2)
 	_beam_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
