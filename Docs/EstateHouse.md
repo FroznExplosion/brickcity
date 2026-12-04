@@ -2,8 +2,9 @@
 
 The House chat's doc (Docs/Estate.md 3 and 9, Docs/HandoffEstate.md 2). Started
 2026-12-04, worktree `C:\Users\lbaun\bc-estate-house`, branch `estate-house`.
-**State: investigation written, nothing built. Waiting on the user's word
-(section 8) before building the shell.**
+**State: round 2 (section 9) after the user's answers: the house stands in
+an open world, so it streams, and it has real bevels up close. Section 9
+replaces the parts of 1-8 it names. Nothing built yet.**
 
 ## 1. The short answer
 
@@ -348,3 +349,136 @@ Questions for the user:
 4. Is the city's geometric bevel up close wanted on the house? If so, it
    has to come to the panels and the furniture too, or the seams show. My
    advice: no, and the same flat-plus-shader look everywhere.
+
+## 9. Round 2: the user's answers (2026-12-04)
+
+The user's answers:
+
+1. **Floors**: smooth tiles on top of studded bricks, with some tiles
+   missing so the bricks and their studs show. So bricks must cull properly:
+   nothing is drawn or kept for what is never seen.
+2. **The builder**: yes, `estate_builder.tscn`.
+3. **Saving and streaming**: the house and the terrain round it are an
+   **open world**. Streaming is needed, maybe per room. The user asked how
+   other games stream big buildings with very detailed rooms (9.1).
+4. **Bevels**: real bevels up close, as the mine world's overlay gives them
+   (real bricks near, flat far). Max performance and max detail.
+
+### 9.1 How other games stream big detailed buildings
+
+From what is publicly known about these engines (not measured here):
+
+| Game / engine | How |
+|---|---|
+| GTA V, RDR2 (RAGE) | The exterior has a chain of LODs, always streamed by distance. Each interior is a separate asset ("MLO") made of **rooms joined by portals**. It loads when the player is near its entry; the portals decide which rooms draw. Props carry their own (smaller) streaming distances. |
+| Fallout 4, Skyrim (Creation) | The open world is a grid of cells loaded round the player. Big interiors sit behind load doors, as cells of their own. Static meshes of a cell are **merged into "precombined" meshes**, with **precomputed visibility** ("previs"). Our bake per tile is the same idea. |
+| Unreal 5 (World Partition) | A grid of cells loaded by distance from "streaming sources", HLOD meshes for cells not loaded, data layers. Buildings are often level instances whose interiors stream on a short range, with occlusion culling. |
+| Spider-Man (Insomniac) | A city of streaming tiles and HLODs. Interiors are their own zones, loaded as the player enters. |
+| Hitman (Glacier) | Each level is loaded whole; rooms and portals cull what is drawn; LODs are aggressive. |
+| Minecraft (+ Sodium) | Chunks of 16^3 sections, faces between solid blocks culled. **Cave culling**: per section, which faces connect through air, so a sealed room's sections behind walls are skipped. |
+
+What they share, and what it means here:
+
+- **Structure and contents stream separately.** The shell (walls,
+  floors) is small and loads with its area. What makes a room detailed and
+  costly (furniture, props, lights, NPCs) streams **per room**, on a
+  shorter range, by portals or visibility.
+- **Static things are merged** into a few big meshes per cell (precombines,
+  HLODs). That is our bake per tile.
+- **Visibility is by room**: portals (RAGE, Glacier) or connectivity
+  (Minecraft's cave culling). Frustum culling alone draws rooms behind
+  walls.
+- **A far stand-in** (LOD / HLOD) for the outside, past the near range.
+
+Here the house's bricks are tiny next to the terrain: 20,000 bricks is
+~40 MB of meshes, about one terrain tile's worth. So the **shell** streams
+by tile like the terrain (or simply loads with the estate), and **per-room
+streaming is for the contents**: breakable furniture, items, lamps,
+ghosts. That is the city's `RoomStreaming` rule (Interiors.md 8.15:
+8 rooms, 2 by view, 3 s linger), driven by the rooms the spaces tool finds.
+
+### 9.2 Two ways to put the house in the open world
+
+**B. Stamp the house into the terrain field** (`MineBuildings.stamp_build`,
+Docs/TerrainBuildings.md: the user's 2026-11-24 rule "the terrain is the
+one brick store"). Streaming, hidden-face culling, the overlay's real
+bevels, glass, the grid light, collision and saves all come with it.
+Measured (`MineBuildings.recipe_cells` on the content builds): a brick is
+kept as itself only where it fills whole 3-plate ground courses; every other
+brick becomes the ground's own bond pattern. Cottage: 70 of 76 kept;
+**watchtower: 63 of 215 kept (70% lose their shape)**. Plates, **tiles**
+and anything off the course grid are lost, and a slope or round brick is
+stamped as its bounding box (a stepped block). For the user's tile floors
+this needs terrain C++ first (placed bricks of any part at plate offsets:
+TerrainBuildings.md 4, still open), plus a way to make the house's cells
+unbreakable except in panels. That is the Terrain area's work, not small.
+
+**C. A shell of its own on the terrain (recommended).** The grounds are
+the terrain (a streamer as `terrain_plain.tscn` uses: tiles, overlay,
+caves off, grounds fenced). The house is its own static shell:
+
+- **Exact bricks**: every part as built: tiles, plates, slopes, round
+  bricks. It is a BrickWorld bake, the same mesher as the furniture and
+  the panels.
+- **Culled for real**: faces between bricks are culled. Studs are drawn
+  only where nothing covers them (`get_chunk_studs`: a stud under a tile
+  is gone), so a tiled floor costs its tiles' top faces, and only the
+  missing tiles show bricks and studs. A brick with every face covered
+  draws nothing. The probe's next version checks it on a tiled floor with
+  holes.
+- **Baked per tile, each tile closed on its own**: every tile is baked as
+  its own chunk, faces culled inside the tile only. A tile then never
+  shows a slit where a neighbour is drawn differently. That was the
+  overlay's lesson: memory brick-overlay, BrickOverlay.md.
+- **Real bevels near**: inside a radius (~6 m, `BrickNear.radius`) and in
+  view, a tile is drawn as bevelled boxes (`BrickNear.bevel_box_mesh`, 36
+  triangles, its instances from `get_instance_buffers` for that tile's
+  bricks). Its slopes and round parts stay its own baked faces. Past that
+  it is the flat bake with the shader's seams. The swap is a whole tile,
+  and each tile is closed, so there is no recess trick and no slit. A
+  room near you is 1-4 tiles: ~2,000-6,000 bricks bevelled, 70-220k
+  triangles, the same cap idea as `BrickNear`.
+- **Per-room content streaming** (9.1): furniture builds (breakable,
+  possessable: `DefenseBricks` / `WornBuild`), items, lamps and ghosts
+  come and go by room. Rooms come from the spaces tool's records in each
+  wing; the choice is RoomStreaming's (near rooms + rooms in view, in sight).
+- **Room visibility**: the rooms and their openings (doors, panels) are
+  the portal graph. A tile whose rooms are not visible through any open
+  doorway is skipped, the way Minecraft's cave culling and RAGE's portals
+  work. Frustum culling and occluders come first; this is added if the
+  timing pass asks for it.
+- **The far view**: past ~60 m the house is its coarse mesh (4.3) or a
+  facade like `MineBuildingsFar`.
+- **Panels** as sections 5 says. **Saving** as 6.2: a wing per build plus a
+  layout, which now also places the house in the world (a terrain
+  position and the foundation to lay).
+- The house meets the ground at a stone foundation stamped into the
+  terrain (stamp a plain box, the way `stamp_cells` lays a plot), the house
+  standing on it as a building stands on a street: one contact face, not
+  two brick meshes edge to edge.
+
+Why C over B: it keeps every brick of the build (B loses most plates and
+tiles today), and the house never breaks, so B's main gift (digging,
+collapse, tipping) is not wanted. C reuses `BrickNear`'s bevelled box and
+the bake that already exist, with no terrain C++. If the terrain later
+holds placed bricks of any shape at plate offsets, B becomes possible
+for the grounds' smaller buildings (sheds, walls, gazebos).
+
+### 9.3 Order of work (replaces 8)
+
+1. `EstateShell`: a build -> tile chunks (each baked closed), flat meshes,
+   merged-box bodies, studs, panels left out. Probe
+   `estate_house_shell_probe`: a tiled floor with holes draws only the
+   holes' bricks and studs; no brick in two tiles; panel gaps lined.
+2. The near tier for tiles: bevelled boxes in a radius and in view, under a
+   cap. Probe for the swap; one windowed look at 1 m beside a panel and a
+   piece of furniture (the heat rules).
+3. Panel marks (`WorkshopSpaces`) and `EstatePanels` (`panel_set`).
+4. `estate_builder.tscn`: BrickBench owner, save to
+   `content/estate/builds/house/`, the bake preview with its counts.
+5. The estate scene: terrain grounds (streamer, fenced, caves off) + the
+   house from its layout + per-room content streaming.
+6. The timing pass (section 7), editor closed.
+
+The haunt room's walls are left alone while the Net chat converts
+`haunt_room_scene.gd`. Steps 1-4 do not touch it.
