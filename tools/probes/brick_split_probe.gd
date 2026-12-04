@@ -54,6 +54,10 @@ func _initialize() -> void:
 	var sec_bricks := 0
 	var sec_tris := 0
 	var one_wide := 0
+	# Each drawn brick against its pattern brick (TerrainFit.brick_at, uncut):
+	# whole, or a piece of one the ground cut. [whole, cut] by footprint.
+	var whole_cut := {}
+	var cut_from := {}
 	for t: Vector2i in TILES:
 		var d: Dictionary = BrickTerrain.build_tile(t.x, t.y)
 		tris += int(d.get("triangle_count", 0))
@@ -72,6 +76,18 @@ func _initialize() -> void:
 			if mini(w, dd) == 1:
 				one_wide += 1
 			var key := "%dx%d" % [mini(w, dd), maxi(w, dd)]
+			var x0 := roundi(b[i] / stud)
+			var z0 := roundi(b[i + 2] / stud)
+			var p1 := roundi(b[i + 4] / plate)
+			var course := floori((p1 - 1) / 3.0)
+			var pb: Dictionary = TerrainFit.brick_at(x0, course, z0)
+			var whole := not pb.is_empty() and int(pb.x) == x0 and int(pb.z) == z0 					and int(pb.sx) == w and int(pb.sz) == dd
+			var wc: Array = whole_cut.get(key, [0, 0])
+			wc[0 if whole else 1] += 1
+			whole_cut[key] = wc
+			if not whole and not pb.is_empty():
+				var pk := "%dx%d" % [mini(int(pb.sx), int(pb.sz)), maxi(int(pb.sx), int(pb.sz))]
+				cut_from[pk] = int(cut_from.get(pk, 0)) + 1
 			var top := b[i + 10] > 0.5
 			for g in ["visible", "tops" if top else "faces"]:
 				groups[g][key] = int(groups[g].get(key, 0)) + 1
@@ -119,6 +135,20 @@ func _initialize() -> void:
 			total / n_tiles, loose / n_tiles, tris / n_tiles, studs / n_tiles, ms / n_tiles,
 			sec_bricks / n_tiles, sec_tris / n_tiles])
 	print("one stud wide (ends read as 1x1 on a face): %d%% of bricks" % roundi(100.0 * one_wide / maxi(total - loose, 1)))
+	var wl := "whole pattern bricks / cut pieces, by footprint:"
+	var all_w := 0
+	var all_c := 0
+	for k in ["1x1", "1x2", "1x3", "1x4", "2x2", "2x3", "2x4", "2x6"]:
+		var wc: Array = whole_cut.get(k, [0, 0])
+		all_w += wc[0]
+		all_c += wc[1]
+		wl += "  %s %d/%d" % [k, wc[0], wc[1]]
+	print(wl)
+	for k in whole_cut:
+		if not k in ["1x1", "1x2", "1x3", "1x4", "2x2", "2x3", "2x4", "2x6"]:
+			all_w += whole_cut[k][0]
+			all_c += whole_cut[k][1]
+	print("drawn bricks cut by the ground: %d%%; cut from (pattern brick): %s" % [roundi(100.0 * all_c / maxi(all_w + all_c, 1)), cut_from])
 	for g in ["visible", "tops", "faces"]:
 		var n := 0
 		var c := 0

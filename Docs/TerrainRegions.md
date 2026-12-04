@@ -1411,6 +1411,12 @@ those pieces are what is seen, whatever the library holds. Neighbours of one
 height never differ in material there (the top's class is plate and
 material, 13.3).
 
+**Cut pieces measured** (each drawn brick against its uncut pattern brick,
+`TerrainFit.brick_at`): 51 % of the bricks drawn are pieces of a brick the
+ground cut; of the 1x1s drawn 65 % are pieces (1234 of 1892), of the 1x2s
+55 %. What was cut: mostly 2x4 (1237), 2x6 (700) and 2x2 (690). Pieces sit
+over whatever is under them, so a cut edge is where the stagger is lost.
+
 So the levers are the cuts, not the shares: steps that follow the pattern
 bricks' outlines (14.9's rule on the surface), or cut pieces fitted together
 along a step instead of each brick alone.
