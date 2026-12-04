@@ -167,7 +167,8 @@ clients:
   is gone everywhere.
 
 **`--net-check`**: two real processes over ENet, host 4 checks, client 5
-(section 0's commands). Passes headless (2026-12-04).
+(the commands at the top). Passes headless and in two windows (2026-12-04,
+peak 88 C, not held back).
 
 ## 8. The API for the other estate chats
 
@@ -208,8 +209,8 @@ func panel_set(id: String, broken: bool) -> void:
 
 ## 9. Not yet
 
-1. **The two-window check** (two processes, windowed): see the merge note in
-   the chat; the headless pair passes.
+1. **Played by people**: only scripted so far. Two windows on one PC is
+   enough to try it (`--host` in one, `--join=127.0.0.1` in the other).
 2. **Host migration**: the host leaving ends the game (`lost` on clients).
 3. **A lobby / UI**: join by the command line only. Steam lobbies (Estate.md
    8.4) are one more `EstateLink`.
