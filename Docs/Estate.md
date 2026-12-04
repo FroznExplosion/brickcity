@@ -166,11 +166,13 @@ Each stage is merged when it works.
    `scenes/estate/haunt_room.tscn`; `content/estate/pack.json`;
    `tools/probes/estate_boundary_probe.gd` 5/0; haunt gate 20/0 (as before
    the move); `content_packs_probe` 46/0.
-1. **Net skeleton.** `EstateNet` (host / join / loopback), players spawned
-   per peer, movement synced; the haunt room with two players (one headless
-   probe, one two-window check).
-2. **Ghosts and rooms over the net.** Room states and breaks as host
-   commands, ghost snapshots; the haunt room gate passes as host + client.
+1. **Net skeleton. DONE 2026-12-04** (Docs/EstateNet.md). `EstateNet`
+   (host / join on ENet / loopback), `EstateState`, players per peer
+   (`EstatePlayers`), movement synced and interpolated (`EstateTrack`).
+2. **Ghosts and rooms over the net. DONE 2026-12-04.** Room states, tells,
+   breaks and purses as host commands, ghost snapshots, a client's hits as
+   requests; `estate_net_probe` (host + 1-3 clients, 39 checks) and a
+   two-process ENet check (`--net-check`).
 3. **Static shell and panels.** Bake a room build into static mesh +
    collision; panel markers; window break and board; weak wall break and
    rebuild; all as commands.
