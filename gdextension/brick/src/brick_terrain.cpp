@@ -987,6 +987,65 @@ bool placed_at(int x, int course, int z, int &rx, int &rz, int &rsx, int &rsz) {
     return true;
 }
 
+extern bool g_bond_top;   // the bond's top course (set_bond_top), defined below
+
+bool step_brick(PatternView &pat, int x, int course, int z, const std::function<int(int, int)> &bond,
+        std::unordered_map<int64_t, int8_t> &memo, FitBrick &out) {
+    // The bond's top course only (the mine world's look): the ladder's top
+    // pieces never carry the brick's outline.
+    if (!g_bond_top || !pat.on() || !fit_whole_steps() || !pat.brick(x, course, z, out) || out.h != 1) {
+        return false;
+    }
+    const int64_t key = bond_key(out.x, out.c, out.z);
+    auto it = memo.find(key);
+    if (it != memo.end()) {
+        return it->second != 0;
+    }
+    int tops = 0, covered = 0, top_mat = -1;
+    bool medium = false, ok = true;
+    const bool edits = g_edits.size() != 0;
+    for (int zz = out.z; zz < out.z + out.sz && ok; ++zz) {
+        for (int xx = out.x; xx < out.x + out.sx && ok; ++xx) {
+            int plate = 0, mat = 0;
+            if (!generated_top(xx, zz, plate, mat)) {
+                ok = false;
+                break;
+            }
+            const int tc = floor_div(plate, PLATES_PER_CELL);
+            if (tc < course) {
+                ok = false;
+                break;
+            }
+            if (tc == course) {
+                // A whole course on top, one material for all the top cells.
+                ok = plate == course * PLATES_PER_CELL + PLATES_PER_CELL - 1 && (top_mat < 0 || mat == top_mat);
+                top_mat = mat;
+                ++tops;
+            } else {
+                ++covered;
+            }
+            if (ok && edits) {
+                // As generated from this course to the course over the top.
+                for (int p = course * PLATES_PER_CELL; p < (tc + 2) * PLATES_PER_CELL && ok; ++p) {
+                    ok = edit_at(pack_cell(xx, p, zz)) < 0;
+                }
+            }
+            int a, b, c2, d;
+            if (ok && placed_at(xx, course, zz, a, b, c2, d)) {
+                ok = false;
+            }
+            if (ok) {
+                const int g = bond(xx, zz);
+                ok = g == BOND_MEDIUM || g == BOND_STRONG;
+                medium = medium || g == BOND_MEDIUM;
+            }
+        }
+    }
+    ok = ok && tops > 0 && covered > 0 && (!medium || out.sx * out.sz <= pat.medium_max());
+    memo.emplace(key, ok ? 1 : 0);
+    return ok;
+}
+
 static std::atomic<uint32_t> g_field_serial{ 1 };
 static constexpr int TILE_SERIAL_SLOTS = 4096;
 static std::atomic<uint32_t> g_tile_serial[TILE_SERIAL_SLOTS];
@@ -2364,6 +2423,9 @@ void pack_tile(const Field &f, const TileSample &s, std::vector<Piece> &out,
         std::vector<int32_t> &owner) {
     out.clear();
     owner.assign(TILE * TILE, -1);
+    // Pieces of a brick across a step (Docs/TerrainRegions.md 15.8): their
+    // outline runs under the course above, so no plate is laid on them.
+    std::vector<int> step_pieces;
 
     const uint32_t seed = f.seed;
     const int gx0 = s.tx * TILE;
@@ -2681,6 +2743,24 @@ void pack_tile(const Field &f, const TileSample &s, std::vector<Piece> &out,
             top_whole[key] = ok;
             return ok;
         };
+        // THE BRICK ACROSS A STEP (Docs/TerrainRegions.md 15.8): a top
+        // piece of a pattern brick that also runs under the course above
+        // carries the whole brick's outline (the body takes its covered
+        // cells and, BondView::group, its top cells: one brick).
+        brick::PatternView step_pat;
+        std::unordered_map<int64_t, int8_t> step_memo;
+        auto course_bond = [&](int x, int c, int z) -> int {
+            const int lx = x - gx0, lz = z - gz0;
+            const bool in = lx >= -MARGIN && lz >= -MARGIN && lx < TILE + MARGIN && lz < TILE + MARGIN;
+            for (int p = 0; p < PLATES_PER_CELL; ++p) {
+                const int yp = c * PLATES_PER_CELL + p;
+                const int m = (in && s.in_y(yp)) ? s.voxel(lx, yp, lz) : f.solid_at(x, yp, z);
+                if (m != MAT_AIR) {
+                    return bond_group(m);
+                }
+            }
+            return (int)BOND_NONE;
+        };
         // Solid at plate yp of column (x, z), absolute studs: the sample where
         // it has the cell, the field past it.
         auto solid_g = [&](int x, int yp, int z) -> bool {
@@ -2716,11 +2796,19 @@ void pack_tile(const Field &f, const TileSample &s, std::vector<Piece> &out,
                 BondRect r = q_placed ? BondRect{ px, pz, psx, psz }
                         : BondRect{ gx0 + lx, gz0 + lz, 1, 1 };
                 bool fitted = false;
+                bool stepped = false;
+                BondRect outline{ 0, 0, 0, 0 };
                 if (!q_placed && fit_top_on) {
                     brick::FitBrick fb;
                     if (fitted_top(gx0 + lx, gz0 + lz, fb)) {
                         r = BondRect{ fb.x, fb.z, fb.sx, fb.sz };
                         fitted = true;
+                        brick::FitBrick sb;
+                        if (brick::step_brick(step_pat, gx0 + lx, qc, gz0 + lz,
+                                    [&](int x, int z) { return course_bond(x, qc, z); }, step_memo, sb)) {
+                            outline = BondRect{ sb.x, sb.z, sb.sx, sb.sz };
+                            stepped = true;
+                        }
                     } else {
                         // Not as generated, or its fitted brick cut: the old
                         // pattern among the cells no whole fitted brick holds.
@@ -2784,8 +2872,13 @@ void pack_tile(const Field &f, const TileSample &s, std::vector<Piece> &out,
                         }
                     }
                 }
+                if (!stepped) {
+                    outline = r;
+                } else {
+                    step_pieces.push_back((int)out.size());
+                }
                 emit(cx0, cz0, cx1 - cx0, cz1 - cz0, (plate || held) ? PIECE_BRICK : PIECE_TILE, 255,
-                        r.x - gx0, r.z - gz0, r.sx, r.sz, held);
+                        outline.x - gx0, outline.z - gz0, outline.sx, outline.sz, held);
             }
         }
     } else {
@@ -2801,8 +2894,13 @@ void pack_tile(const Field &f, const TileSample &s, std::vector<Piece> &out,
     // covers its brick EXACTLY, the brick's top face is culled rather than
     // drawn and hidden. Whole-piece coverage is what buys that: a partly
     // covered piece would have to keep its top and pay for both.
-    for (Piece &pc : out) {
-        if (pc.kind != PIECE_BRICK) {
+    std::vector<uint8_t> is_step(out.size(), 0);
+    for (int i : step_pieces) {
+        is_step[(size_t)i] = 1;
+    }
+    for (size_t pi = 0; pi < out.size(); ++pi) {
+        Piece &pc = out[pi];
+        if (pc.kind != PIECE_BRICK || is_step[pi]) {
             continue;
         }
         const int gx = gx0 + pc.brick_x();   // the brick's corner: both tiles agree
@@ -2873,6 +2971,8 @@ struct BondView {
     /// The pattern library's bricks (Docs/HandoffBrickPatterns.md), when
     /// the game uses them (TerrainFit.set_enabled); else the old pattern.
     brick::PatternView pat;
+    /// Bricks across a step asked (brick::step_brick).
+    std::unordered_map<int64_t, int8_t> step_memo;
 
     BondView(const TileSample &p_s, bool p_tops) : s(p_s), tops(p_tops) {
         c_lo = floor_div(s.y0, PLATES_PER_CELL) - 1;
@@ -2938,7 +3038,14 @@ struct BondView {
         }
         int g = bond_group(material(x, c, z));
         if (g != BOND_NONE && tops && c >= floor_div(top_plate(x, z), PLATES_PER_CELL)) {
-            g = BOND_NONE;   // the top course: the packer's piece
+            // The top course: the packer's piece -- but for a brick across a
+            // step (Docs/TerrainRegions.md 15.8), whole with its covered cells.
+            brick::FitBrick sb;
+            if (!(c == floor_div(top_plate(x, z), PLATES_PER_CELL)
+                        && brick::step_brick(pat, x, c, z,
+                                [&](int xx, int zz) { return bond_group(material(xx, c, zz)); }, step_memo, sb))) {
+                g = BOND_NONE;
+            }
         }
         int px, pz, psx, psz;
         if (g != BOND_NONE && placed_at(x, c, z, px, pz, psx, psz)) {
@@ -3047,6 +3154,34 @@ void bond_runs(const BondRect &r, PackedInt32Array &runs) {
             runs.push_back((r.c + r.h) * PLATES_PER_CELL - 1);
         }
     }
+}
+
+/// The top course's brick of a column (TileTops `pr`, from the tile's
+/// corner; `course_plate` the column's top course's first plate): its runs
+/// added to `runs` (when given) and the key it is taken by once. A brick
+/// across a step (Docs/TerrainRegions.md 15.8) -- its outline holds columns
+/// whose top is higher -- is a bond brick of this course, with the bond's key
+/// (the body names it for its covered cells).
+int64_t top_brick_runs(const TileSample &s, const int8_t *pr, int course_plate, BondView &view,
+        PackedInt32Array *runs) {
+    const int bx = s.tx * TILE + pr[0], bz = s.tz * TILE + pr[1];
+    const int c = floor_div(course_plate, PLATES_PER_CELL);
+    bool step = false;
+    for (int dz = 0; dz < pr[3] && !step; ++dz) {
+        for (int dx = 0; dx < pr[2] && !step; ++dx) {
+            step = floor_div(view.top_plate(bx + dx, bz + dz), PLATES_PER_CELL) != c;
+        }
+    }
+    if (step) {
+        if (runs != nullptr) {
+            bond_runs(BondRect{ bx, bz, pr[2], pr[3], c, 1 }, *runs);
+        }
+        return bond_key(bx, c, bz);
+    }
+    if (runs != nullptr) {
+        piece_runs(s, pr[0], pr[1], pr[2], pr[3], view, *runs);
+    }
+    return bond_key(bx, c + (1 << 20), bz);
 }
 
 } // namespace
@@ -4283,7 +4418,7 @@ Dictionary BrickTerrain::find_brick_cell(Vector3i cell) {
         const int cz = std::max(0, std::min(TILE - 1, (int)pr[1]));
         col = piece_colour(s, cx, cz, s.mat[TileSample::idx(lx, lz)], false);
         BondView view(s, true);
-        piece_runs(s, pr[0], pr[1], pr[2], pr[3], view, runs);
+        top_brick_runs(s, pr, course, view, &runs);
         lo_m = Vector3((float)(tx * TILE + pr[0]) * STUD_M, (float)course * PLATE_M,
                 (float)(tz * TILE + pr[1]) * STUD_M);
         hi_m = lo_m + Vector3((float)pr[2] * STUD_M, (float)(col_top - course + 1) * PLATE_M,
@@ -4662,10 +4797,9 @@ Dictionary BrickTerrain::find_bricks(Vector3i lo, Vector3i hi) {
                         // The top course in the box: its whole brick, once
                         // (a brick across a tile edge is two tiles' pieces).
                         if (y1 >= course && y0 <= col_top) {
-                            const int64_t k = bond_key(tx * TILE + pr[0],
-                                    floor_div(col_top, PLATES_PER_CELL) + (1 << 20), tz * TILE + pr[1]);
+                            const int64_t k = top_brick_runs(s, pr, course, view, nullptr);
                             if (bond_taken.insert(k).second) {
-                                piece_runs(s, pr[0], pr[1], pr[2], pr[3], view, runs);
+                                top_brick_runs(s, pr, course, view, &runs);
                             }
                         }
                     }

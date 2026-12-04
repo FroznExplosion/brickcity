@@ -375,6 +375,28 @@ Attempt run(Vector3i lo, Vector3i hi, int above, int reach, bool last_up, bool l
             }
         }
     }
+    // A brick across a step (Docs/TerrainRegions.md 15.8): the packer gave a
+    // top piece the outline of a pattern brick that also runs under the
+    // course above -- its outline holds a column whose top is higher. That
+    // brick is the bond's, top cells and covered cells one body.
+    std::vector<uint8_t> stepcol((size_t)W * D, 0);
+    for (int z = 0; z < D; ++z) {
+        for (int x = 0; x < W; ++x) {
+            const TopColumn &t = tops.at(x0 + x, z0 + z);
+            const int tc = topc[(size_t)x + W * z];
+            if (!t.piece || tc == INT_MAX) {
+                continue;
+            }
+            bool step = false;
+            for (int bz = std::max(t.pz - z0, 0); bz < std::min(t.pz + t.psz - z0, D) && !step; ++bz) {
+                for (int bx = std::max(t.px - x0, 0); bx < std::min(t.px + t.psx - x0, W) && !step; ++bx) {
+                    const int oc = topc[(size_t)bx + W * bz];
+                    step = oc != INT_MAX && oc > tc;
+                }
+            }
+            stepcol[(size_t)x + W * z] = step ? 1 : 0;
+        }
+    }
     a.tops_ms = ms_since(tt0);
     a.packed = tops.packed;
     const auto tb0 = std::chrono::steady_clock::now();
@@ -410,7 +432,8 @@ Attempt run(Vector3i lo, Vector3i hi, int above, int reach, bool last_up, bool l
         if (m == MAT_PILLAR) {
             return BOND_PILLAR;
         }
-        if (y0 + y >= topc[(size_t)x + W * z]) {
+        const int tcol = topc[(size_t)x + W * z];
+        if (y0 + y > tcol || (y0 + y == tcol && !stepcol[(size_t)x + W * z])) {
             return BOND_NONE;
         }
         int px, pz, psx, psz;
@@ -429,8 +452,8 @@ Attempt run(Vector3i lo, Vector3i hi, int above, int reach, bool last_up, bool l
             for (int x = 0; x < W; ++x) {
                 const TopColumn &t = tops.at(x0 + x, z0 + z);
                 const int tc = topc[(size_t)x + W * z];
-                if (!t.piece || tc == INT_MAX) {
-                    continue;
+                if (!t.piece || tc == INT_MAX || stepcol[(size_t)x + W * z]) {
+                    continue;   // (a brick across a step: the bond's, below)
                 }
                 const int y = tc - y0;
                 if (y < 0 || y >= H) {

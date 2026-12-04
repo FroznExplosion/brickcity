@@ -42,6 +42,8 @@ public:
     PatternView(const PatternView &) = delete;
     PatternView &operator=(const PatternView &) = delete;
     bool on() const { return (bool)lib_; }
+    /// The biggest footprint (cells) a brick of medium ground stands whole at.
+    int medium_max() const;
     /// The pattern's whole brick over (x, course, z), as laid in solid
     /// ground. False without a library.
     bool brick(int x, int course, int z, FitBrick &out);
@@ -156,6 +158,23 @@ int fit_float_cells();
 /// The top course cut from the fit too (the world's "fit_top"; deferred,
 /// off: the old pattern's top course over the fitted ground).
 bool fit_top_enabled();
+/// A pattern brick across a step stands whole (Docs/TerrainRegions.md 15.8):
+/// with the brick-jagged surface on.
+bool fit_whole_steps();
+/// THE BRICK ACROSS A STEP (Docs/TerrainRegions.md 15.8): the pattern brick
+/// over top cell (x, course, z), whole, where it holds both columns whose top
+/// course this is and columns covered by the course over it (the foot of a
+/// step). Then the top course's pieces of it carry its outline and the body
+/// takes its top cells as its own, so it is ONE brick to the drawing, the
+/// collapse and a break. A pure function of the generated ground: every cell
+/// as generated (no edit from this course to its column's top and the course
+/// over it, nothing placed), one course tall, every cell bond ground (`bond`:
+/// the bond group of column (x, z)'s cell in this course as it is), the top
+/// cells one generated material, and no medium brick past medium_max (the
+/// body would split it). Off unless fit_whole_steps. `memo` (bond key of the
+/// brick -> 1 / 0) saves asking each of its cells again.
+bool step_brick(PatternView &pat, int x, int course, int z, const std::function<int(int, int)> &bond,
+        std::unordered_map<int64_t, int8_t> &memo, FitBrick &out);
 
 } // namespace brick
 
