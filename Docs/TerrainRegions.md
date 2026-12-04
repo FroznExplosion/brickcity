@@ -1920,3 +1920,212 @@ The juts' share, hook and setting are gone (`bricks.juts`, `--juts=`).
   it, the noise's cut.
 - **Decided** (the user, 2026-12-03): left off at +44 % a new tile; mixed cave/surface bricks are left as the noise has
   them (a notch never opens the top course).
+
+## 15. The running bond and the brick-jagged surface (2026-12-04; both OFF)
+
+The user's plan of 2026-12-03 after 13.4 (most bricks up close look 1x1 and
+1x2; half the bricks drawn are pieces of a pattern brick the ground cut):
+a regular bond in place of the quota library, and a surface cut along whole
+bricks the way the jagged caves cut caves (14.9). Both are settings, off
+until the user picks; heights are NOT quantised to a 2 x 2 grid.
+
+### 15.1 The running bond (`bricks.bond = "running"`; `-- --running`)
+
+- **`build_running`** (terrain_fit.cpp) lays the library instead of fitting
+  it: each course of a pattern is rows of 2-stud-deep bricks -- 2x4 mostly,
+  the odd 2x2 and 2x6 (`bond_shapes`, by count 70 / 15 / 15) -- on even studs
+  of its course's 16 x 16 square. Even layers' rows run along x, odd layers'
+  along z (a cliff face shows three courses of long sides, then three of
+  ends). Rows side by side in a course never share a seam (a running bond
+  seen from above).
+- **No seam on a seam, by construction.** Odd courses' squares are still
+  shifted 7 studs (`offset`), an ODD number: every seam of a course lies on
+  odd studs of the course under and over it, so with even-sized bricks no
+  seam ever stands on a seam and every brick holds bricks of two rows under
+  it. (The plan's "each course offset 2 studs" with every course on even
+  studs would stack every row's long seam on the one under it -- about half
+  of all joints, more than the quota library's 434 a 1000.) The faces'
+  seams step one stud a course (a raking bond), not half a brick.
+- One band, no tall bricks, **no calibration** (the world's first set-up
+  1-2 ms against ~1.5 s, nothing written to `.bricks`). Cut bricks are split
+  into 2x6 / 2x4 / 2x2, then 1x2 / 1x1 where nothing even fits.
+- `PatternView::brick` / `rect` / `split` and every reader are unchanged:
+  it is another library.
+
+### 15.2 The brick-jagged surface (`bricks.jagged_surface`; `-- --jagged-surface`)
+
+- **In the generator** (terrain_biomes.cpp), through the jagged caves' hook
+  shape (`set_surface_hook`, the same `cave_brick` in terrain_fit.cpp): for a
+  pattern brick the noise's top crosses, the brick is ground whole if most of
+  its cells are under the line, air whole if most are over it (half and half
+  by the brick's hash). A function of the brick and the noise's tops alone.
+- **Columns outside the overhang band**: `biome_column`'s `sb` becomes the
+  highest course its bricks say is ground (up to 6 courses over the noise's
+  top, two empty courses ending the search; down to 24 under it). Every
+  reader -- tiles, `surface_plate`, `generated_top`, the water, the collapse
+  survey, `solid_at` -- asks `biome_column`, so all agree. Everything under
+  the new top is ground: a brick said to be air under one said to be ground
+  keeps a cell or two rather than leave a hole under a brick.
+- **The overhang band** (cliffs, mountain flanks: 3D noise, not a column)
+  is the rule's cell by cell in `biome_cell`, as the caves': a band cell is
+  ground or air by its brick's answer, its material the top's where the cell
+  over it is air by the rule. Bricks may stand up to 3 courses over a band
+  column's own top (`bound_p` raised to match).
+- **Lake bowls** and any brick touching one keep the noise's top (a lowered
+  rim would let the lake out).
+- **Caves and the sea's seal go by the noise's top** (`BColumn.sb_raw`), so
+  turning the surface on moves no cave. The pattern library's depth bands go
+  by it too (`smooth_top`): the surface asks those bricks for its own top.
+- **Edits win**, as for caves. In the calibration's file key (it is in the
+  fill); the calibration samples the noise's ground (no hook on the thread
+  making the library).
+- `TerrainFit.surface_at(x, z)`: (noise's top, the game's top, band half
+  height).
+
+### 15.3 Measured: the split (brick_split_probe, seed 424242, 8 tiles)
+
+Eight surface tiles of seed 424242 (mostly snowy mountain flanks: the
+overhang band and caves under them), every brick a tile draws a face of.
+"Surface": within two courses of its column's top; "under": cave walls and
+overhangs. A piece: a drawn brick that is not its whole pattern brick.
+
+| | today (quota) | running | jagged surface | running + jagged surface | + jagged caves (14.9) |
+|---|---|---|---|---|---|
+| bricks drawn a tile | 1213 | 1094 (-10 %) | 1197 | 1117 (-8 %) | 971 (-20 %) |
+| triangles a tile | 4120 | 3835 (-7 %) | 4089 | 3908 (-5 %) | 4024 |
+| one stud wide (ends read 1x1) | 68 % | 47 % | 65 % | 47 % | 21 % |
+| pieces, all bricks drawn | 51 % | 66 % | 48 % | 66 % | 31 % |
+| pieces at the surface | 54 % | 74 % | 45 % | 72 % | 72 % |
+| pieces under (caves) | 49 % | 63 % | 49 % | 63 % | 3 % |
+| surface 1x1 / 1x2 by count | 26 / 32 % | 22 / 26 % | 20 / 31 % | 17 / 32 % | 17 / 32 % |
+| surface by area: 2x4 / 2x2 / 1x1 | 29 / 18 / 9 % | 58 / 23 / 5 % | 33 / 19 / 6 % | 60 / 20 / 4 % | 60 / 20 / 4 % |
+| why surface pieces: air in it / top course + under | 1114 / 443 | 1228 / 483 | 404 / 733 | 471 / 1297 | 471 / 1297 |
+
+The ground's stacked seams (region_fit_probe, the shipped settings, 3
+areas): **running bond 4.7 a 1000 joints** (old pattern 3.1, quota library
+434.5); bricks a tile 11,791 against 16,126 (-27 %), 7.15 cells a brick
+against 4.84, 1x1 3.3 % against 11.3 %, joints a brick 14.0 against 9.2.
+Its library: 2x4 61 %, 2x2 22 %, 2x6 17 % by count (rows ending on the
+square's edge make the 2x2s).
+
+What the numbers say:
+- **The running bond** makes bricks bigger and wider (2x4 holds 58-60 % of
+  the surface's area against 29 %; one-stud-wide 47 % against 68 %) and
+  takes the seams off each other, but MORE of what is drawn is a piece:
+  every even brick a step or cave wall cuts at an odd stud leaves 1-wide
+  pieces.
+- **The jagged surface** does what it says where the ground is a column:
+  in jut_probe's 48 tiles every one of 407 (quota) / 168 (running) bricks
+  the top line crosses ends whole, and pieces with air in them at the
+  surface fall by 62 % (1114 -> 404). But on this seed only ~1 % of columns
+  move (most of the relief is overhang band, done cell by cell), and the
+  pieces it removes come back as **tread pieces**: a brick under a step
+  holds the lower column's top cells and cells under the brick above; the
+  top course is packed apart from the body (12.3, 13.3: a top brick holds
+  one column class), so that brick is split along the riser (443 -> 733,
+  483 -> 1297). The tread piece's cut runs under the riser of the brick
+  above, so it is out of sight, but the piece is drawn and breaks alone.
+- **Cave walls** are the jagged caves' (14.9): with them on as well, under
+  the surface 97 % of drawn bricks are whole and one-stud-wide falls to
+  21 % of all bricks.
+- So at the surface the next lever is the top course: let a pattern brick
+  stand whole across a step (top cells and covered cells one brick; the
+  covered part is hidden), in the tile packer (brick_terrain.cpp's top
+  course and BondView), not the generator. Not done: a change to the packer
+  and the mesher's top course, offered to the user as the follow-up.
+
+### 15.4 Checks
+
+Headless, each in its own process, settings off (fit off), `--fitted`,
+`--fitted --running`, `--fitted --jagged-surface`, `--fitted --running
+--jagged-surface`:
+
+| probe | off | fitted | running | jagged surface | both |
+|---|---|---|---|---|---|
+| terrain_bricks | PASS | PASS | PASS | PASS | PASS |
+| terrain_audit | PASS | PASS | PASS | PASS | PASS |
+| terrain_collapse | PASS | PASS | PASS (a) | PASS | 2 FAIL (b) |
+| edge_slopes | PASS | PASS | PASS | PASS | 1 FAIL (c) |
+| fluid | PASS | PASS | PASS | PASS | PASS |
+| terrain_nav | PASS | PASS | PASS | PASS | PASS |
+| mine_world | PASS | PASS | PASS | timing (d) | timing (d) |
+| jut_probe (+ surface checks) | PASS | PASS | PASS | PASS | PASS |
+
+region_fit `--lookup`: PASS with today's fill and with `--running
+--jagged-surface` (every cell of every pattern brick names it).
+
+- (a) terrain_collapse's "tall bricks never split between courses" has
+  nothing to measure under the running bond (no tall bricks): it now says so
+  instead of failing (0 of 0).
+- (b) With both on, the probe's "flat spot" (first spot flat at every third
+  stud) moves: the rule moved 6 columns of the old one (-706, -633) by a
+  course. At the new one (-706, -544; its 28 x 30 studs untouched by the
+  rule) the dirt arm holds at the stone arm's strength (5.098 both, so "a
+  dirt arm needs stronger studs" fails) and the shelf test lets 16 courses
+  of the pit's walls go. The site, not the generator: reported to the
+  collapse chats' side, their probe and solver unchanged.
+- (c) edge_slopes "brackets occur on the surface": 0 with both on (7 with
+  today's fill, 6 jagged alone, 7 running alone). A bracket is 1 in 40 face
+  pairs where the face stands 4 courses over the column in front; the band's
+  whole bricks sticking out of faces raise those fronts. Every other detail
+  kind lands as before; slopes 1013 -> 964, inverted corners and shore
+  plates up (more whole-brick steps).
+- (d) mine_world "the pass costs under 50 % of a tile's bake": 52 % / 51 %
+  with the jagged surface (45 % off), with other chats' benches running:
+  see the cost below.
+
+The collapse and breaking (terrain_collapse_probe, `--fitted`):
+
+| | today | running | jagged surface | both |
+|---|---|---|---|---|
+| arm survey: bricks / ms | 828 / 37.7 | 586 / 39.1 | 822 / 33.3 | 576 / 41.1 |
+| long arm survey: bricks / ms | 8435 / 104 | 5761 / 102 | 8275 / 123 | 5409 / 113 |
+| real cave ceilings, one shot, most cells down (limit 100) | 79 | 12 | 76 | 12 |
+
+### 15.5 Cost
+
+Quiet machine (2026-12-04 01:14-01:18, editor closed, no other Godot, each
+run started under 75 C, none held back), `terrain_stream_bench_probe --
+--fitted --sections`, each run its own process, three alternating rounds
+(the jagged rows twice more after a change that did nothing, since
+reverted: the same numbers):
+
+| | a new tile: mean / median / worst | a deep section: mean / median / worst | world set-up |
+|---|---|---|---|
+| today | 12.4-12.6 / 13.0-13.3 / 20.0-20.8 ms | 5.5-5.7 / 4.4-4.7 / 11.4-15.5 ms | ~1.05 s (calibration 0.88 + library 0.18) |
+| running | 12.5-12.7 / 12.9-13.1 / 20.4-21.1 | 5.5-5.6 / 4.4-4.7 / 11.6-14.7 | **1 ms** |
+| jagged surface | 14.1-14.4 / 14.7-15.0 / 26.4-27.1 | 5.7 / 4.6-4.7 / 11.8-17.6 | ~1.05 s |
+| running + jagged surface | 14.3-14.4 / 14.2-14.5 / 33.6-36.7 | 5.6-5.7 / 4.6-4.7 / 11.2-12.4 | 1 ms |
+
+- **The running bond costs nothing a tile** and saves the calibration (a
+  world's first load ~1 s sooner, nothing kept in `.bricks`).
+- **The jagged surface: +14 % a new tile** (+1.8 ms), the deep sections as
+  before (caves untouched). The worst tile +30 % alone, +70 % with the
+  running bond (one mountain tile; not taken further: a cheaper re-read of
+  the band's cells and a 4x bigger brick memo changed nothing). The sky
+  light's pass costs 8.3 ms of a 16.9 ms bake against 6.3 of 14.6
+  (mine_world_probe's limit is half: 49 %, quiet).
+- Memory: ~460 KB a worker thread for the surface's kept columns and
+  bricks, made only once it is on.
+
+### 15.6 Pictures
+
+Windowed, one at a time, each its own process (peaks 77-97 C, none held
+back). `--gate=look` with each setting: on the flat ground the running bond
+lays rows of 2x4s where today's mix shows 1x2s and 1x1s; with the jagged
+surface the steps' outlines change to whole bricks (the edge slopes cover
+most of them). `--gate=cave`: today's and the running bond's cave walls look
+alike (chopped by the noise either way; the jagged caves are what changes
+them, 14.9). Kept in the session's notes, not the repo.
+
+### 15.7 What it changes for breaking and collapse
+
+- **Bigger bricks**: a running-bond brick holds 7.2 cells against 4.8, so
+  one shot takes ~1.5 x the ground, and a group let go falls as fewer,
+  chunkier pieces (fewer bricks for the survey: -30 % on the arms; the
+  solve's time is the same, it is the tops' walk).
+- **Stronger ground**: no seam on a seam, every brick on bricks of two rows;
+  cave ceilings let go of 12 cells at the most against 79.
+- **The jagged surface** leaves the solver alone: whole bricks at the top
+  of column ground, the band's bricks whole or gone; tread pieces still
+  break alone (15.3).
