@@ -65,14 +65,14 @@ func spawn(buf: PackedFloat32Array, origin: Vector3) -> void:
 func spawn_piece(mesh: Mesh, xf: Transform3D, col: Color, push := Vector3.ZERO) -> RigidBody3D:
 	if bodies.size() >= CAP or mesh == null or xf.basis.determinant() == 0.0:
 		return null
-	var scale := xf.basis.get_scale()
+	var sc := xf.basis.get_scale()
 	var rot := xf.basis.orthonormalized()
 	var aabb := mesh.get_aabb()
 	var centre := xf * aabb.get_center()
 	var body := RigidBody3D.new()
 	body.collision_layer = Layers.RUBBLE
 	body.collision_mask = Layers.RUBBLE_MASK
-	var size := (aabb.size * scale).max(Vector3(0.03, 0.03, 0.03))
+	var size := (aabb.size * sc).max(Vector3(0.03, 0.03, 0.03))
 	body.set_meta("colour", col)
 	body.set_meta("size", size)
 	var shape := BoxShape3D.new()
@@ -83,7 +83,7 @@ func spawn_piece(mesh: Mesh, xf: Transform3D, col: Color, push := Vector3.ZERO) 
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	# The mesh in the body's frame: its own scale, its middle at the body's.
-	mi.transform = Transform3D(Basis.from_scale(scale), -(aabb.get_center() * scale))
+	mi.transform = Transform3D(Basis.from_scale(sc), -(aabb.get_center() * sc))
 	mi.material_override = material(col)
 	body.add_child(mi)
 	add_child(body)

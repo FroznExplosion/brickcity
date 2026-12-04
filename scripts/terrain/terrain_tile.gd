@@ -233,7 +233,8 @@ func add_instances() -> void:
 	# (_apply_near). A tile rebuilt by an edit is near the player, and its
 	# far set was a second node add in the same frame -- the one that
 	# sometimes took 12 ms (Docs/MineWorld.md 9).
-	_add_studs(_near)
+	if _studs_shown:
+		_add_studs(_near)
 	_apply_near()
 	if _scatter:
 		_add_scatter()
@@ -807,11 +808,12 @@ func set_scatter(on: bool) -> void:
 	_scatter = on
 	if on and _instances_done:
 		_add_scatter()
-	for c in get_children():
-		if c is MultiMeshInstance3D and (c.name == "Tufts" or c.name == "Pebbles"):
-			(c as Node3D).visible = on
-		elif c is MultiMeshInstance3D and DETAIL_KINDS.has(c.name):
-			(c as Node3D).visible = on and detail_scale > 0.0
+	if not on:
+		# Handed to the pool, not hidden: a hidden node still holds its 16
+		# slots of the shader-instance buffer (InstanceCensus), and the cave
+		# tier's sections out of reach filled it (2026-12-03).
+		_shed(func(kind: String) -> bool:
+				return kind == "Tufts" or kind == "Pebbles" or DETAIL_KINDS.has(kind))
 
 
 ## THE GROUND'S DETAIL LAYER (Docs/TerrainRegions.md 14): pieces the ground's
@@ -1159,6 +1161,36 @@ func _apply_near() -> void:
 func set_studs_shown(on: bool) -> void:
 	_studs_shown = on
 	_apply_near()
+
+
+## Studs made only while the tile is within their draw range (the cave tier's
+## sections, TerrainDeep._apply_reach): out of it, its stud nodes go back to
+## the pool, so they hold no shader-instance slots.
+func set_studs_in_reach(on: bool) -> void:
+	if on == _studs_shown:
+		return
+	_studs_shown = on
+	if on:
+		_apply_near()
+	else:
+		_shed(func(kind: String) -> bool: return kind.begins_with("Studs"))
+
+
+## This tile's instance nodes of the kinds `which` says, handed to the pool
+## now (as `recycle` does them all); made again from it when wanted.
+func _shed(which: Callable) -> void:
+	var kept: Array = []
+	for pair in _mms:
+		var mi = pair[2] if (pair as Array).size() > 2 else null
+		if not which.call(String(pair[0])) or mi == null or not is_instance_valid(mi) \
+				or (mi as Node).get_parent() != self:
+			kept.append(pair)
+			continue
+		remove_child(mi)
+		if not _mmi_pool.has(pair[0]):
+			_mmi_pool[pair[0]] = []
+		(_mmi_pool[pair[0]] as Array).append(mi)
+	_mms = kept
 
 
 var _near := false
