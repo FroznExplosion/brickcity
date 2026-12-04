@@ -70,6 +70,11 @@ const CHARGE_SECONDS_A_ROUND := 75.0
 ## Commands for the Seal's assembly and charge are sent in steps this big.
 const FILL_STEP := 0.02
 const RESPAWN_SECONDS := 5.0
+## Co-op: a downed player waits this long for a teammate's revive (Estate.md
+## 8.4: "rebuild" or "clean the slime off", to choose; the code calls it a
+## revive), then comes back at the checkpoint. Solo, or everyone down:
+## RESPAWN_SECONDS.
+const BLEED_SECONDS := 30.0
 
 ## Mission ids the reactions use (the first house's; a grown house names its own).
 var entry_room := "foyer"
@@ -82,6 +87,11 @@ var cp_before_boss := "cp5"
 
 var state := MissionState.fresh()
 var is_host := true
+## The co-op link (Docs/EstateNet.md 8). With it, a command is acted as
+## `net.act(&"mission", [cmd])` and every machine commits it in the handler;
+## without it (probes), the director commits itself and `send_request` /
+## `receive` wire a client.
+var net: EstateNet
 ## Client: how a request reaches the host. Called with the command.
 var send_request := Callable()
 ## Host: checkpoint id -> the state as it was when it was reached.
@@ -124,10 +134,27 @@ func _process(delta: float) -> void:
 
 # --------------------------------------------------------------------------- commands
 
+## Join the co-op link: the mission's commands become `mission` commands.
+## A client asks with `mission_ask`; the host applies what it is asked (co-op,
+## no anti-cheat: EstateNet.md 8). A joiner takes the state from net.state.
+func attach_net(n: EstateNet) -> void:
+	net = n
+	is_host = n.decides()
+	n.handle(&"mission", func(args: Array, _from: int) -> void: _commit(args[0]))
+	n.on_request(&"mission_ask", func(args: Array, _from: int) -> void: apply(args[0]))
+	n.joined.connect(func() -> void:
+		var s: Variant = n.state.get_value("mission")
+		if s is Dictionary:
+			load_state(s, int(n.state.get_value("mission_seq", 0))))
+
+
 ## Ask for a change. The host applies it; a client sends it to the host.
 func request(cmd: Dictionary) -> bool:
 	if is_host:
 		return apply(cmd)
+	if net != null:
+		net.ask(&"mission_ask", [cmd.duplicate(true)])
+		return false
 	if send_request.is_valid():
 		send_request.call(cmd.duplicate(true))
 	return false
@@ -142,14 +169,27 @@ func apply(cmd: Dictionary) -> bool:
 	if not _valid(cmd):
 		return false
 	var c := cmd.duplicate(true)
+	if net != null:
+		net.act(&"mission", [c])
+	else:
+		_commit(c)
+	return true
+
+
+## Every machine: number, change, log, tell; then, on the host, what follows.
+func _commit(cmd: Dictionary) -> void:
+	var c := cmd.duplicate(true)
 	seq += 1
 	c["seq"] = seq
 	_mutate(c)
 	history.append(c)
+	if net != null:
+		net.state.set_value("mission", state)
+		net.state.set_value("mission_seq", seq)
 	committed.emit(c)
 	_emit_after()
-	_react(c)
-	return true
+	if is_host:
+		_react(c)
 
 
 ## Client: a command the host committed. Applied in the host's order.
@@ -172,7 +212,7 @@ func load_state(s: Dictionary, at_seq: int) -> void:
 
 
 const VERBS := ["act", "pace", "restless", "room", "door", "piece", "seal", "seal_hit",
-		"checkpoint", "down", "up", "restore", "stand", "tower", "purse"]
+		"checkpoint", "down", "up", "restore", "stand", "tower", "purse", "join", "rebuild", "payout"]
 const SEAL_KEYS := ["assembly", "whole", "carrier", "at", "on_portal", "charge"]
 const STAND_KEYS := ["kind", "round", "rounds", "phase", "lanes"]
 
@@ -242,7 +282,14 @@ func _valid(c: Dictionary) -> bool:
 		"tower":
 			return String(c.get("op", "")) in ["add", "remove", "level"] and c.has("id")
 		"purse":
-			return float(c.get("bricks", 0.0)) != 0.0 or float(c.get("plasma", 0.0)) != 0.0
+			return state.purses.has(String(c.get("peer", ""))) and (float(c.get("bricks", 0.0)) != 0.0
+					or float(c.get("plasma", 0.0)) != 0.0 or float(c.get("gold", 0.0)) != 0.0)
+		"join":
+			return String(c.get("peer", "")) != "" and not state.players.has(String(c.peer))
+		"payout":
+			return int(state.act) == MissionState.Act.WON and state.chest.is_empty()
+		"rebuild":
+			return c.has("id") and int(state.rebuild.get(String(c.id), -1)) != int(c.get("placed", 0))
 	return false
 
 
@@ -324,8 +371,21 @@ func _mutate(c: Dictionary) -> void:
 						if t.id == String(c.id):
 							t.level = int(c.get("level", 0))
 		"purse":
-			state.purses.bricks = maxf(float(state.purses.bricks) + float(c.get("bricks", 0.0)), 0.0)
-			state.purses.plasma = maxf(float(state.purses.plasma) + float(c.get("plasma", 0.0)), 0.0)
+			var pu: Dictionary = state.purses[String(c.peer)]
+			for k in ["bricks", "plasma", "gold"]:
+				pu[k] = maxf(float(pu.get(k, 0.0)) + float(c.get(k, 0.0)), 0.0)
+		"join":
+			var peer_j := String(c.peer)
+			state.players[peer_j] = {"down": false}
+			state.purses[peer_j] = {"bricks": float(state.start.bricks),
+					"plasma": float(state.start.plasma), "gold": 0.0}
+		"rebuild":
+			state.rebuild[String(c.id)] = int(c.get("placed", 0))
+		"payout":
+			# Each player's gold into the relic's chained chest (Estate.md 8.2):
+			# a score here; the house (the Hub chat) pays it out from the chest.
+			for peer in state.purses:
+				state.chest[peer] = float(state.purses[peer].get("gold", 0.0))
 
 
 ## Host: what a command leads to. Each consequence is another command.
@@ -365,7 +425,7 @@ func _react(c: Dictionary) -> void:
 			if bool(c.get("wipe", false)):
 				_wipe()
 			else:
-				_respawn[String(c.peer)] = mission_time + RESPAWN_SECONDS
+				_schedule_respawns(String(c.peer))
 		"stand":
 			# The defense's round 3 cleared: the checkpoint before the boss.
 			if String(state.stand.kind) == "defense" and String(state.stand.phase) == "cleared" \
@@ -374,7 +434,23 @@ func _react(c: Dictionary) -> void:
 			_fill_on_clear()
 
 
+## Solo: back in RESPAWN_SECONDS. Co-op: wait for a revive, BLEED_SECONDS at
+## most; everyone down: all back in RESPAWN_SECONDS.
+func _schedule_respawns(peer: String) -> void:
+	var down := 0
+	for p in state.players:
+		if bool(state.players[p].get("down", false)):
+			down += 1
+	var solo: bool = state.players.size() <= 1
+	_respawn[peer] = mission_time + (RESPAWN_SECONDS if solo else BLEED_SECONDS)
+	if down == state.players.size():
+		for p in _respawn:
+			_respawn[p] = minf(float(_respawn[p]), mission_time + RESPAWN_SECONDS)
+
+
 func _on_act(act: int) -> void:
+	if act == MissionState.Act.WON:
+		mission_payout()
 	intensity = 0.0
 	_pace_time = 0.0
 	_since_progress = 0.0
@@ -434,7 +510,12 @@ func _checkpoint_state() -> Dictionary:
 		push_warning("HauntDirector: no checkpoint to load")
 		return {}
 	var s := MissionState.copy(snapshots[id])
-	# Nobody stays down across a load.
+	# Nobody stays down across a load; a player who joined after the
+	# checkpoint keeps what they have.
+	for peer in state.players:
+		if not s.players.has(peer):
+			s.players[peer] = {}
+			s.purses[peer] = state.purses.get(peer, {}).duplicate()
 	for peer in s.players:
 		s.players[peer].down = false
 	return s
@@ -501,6 +582,28 @@ func player_up(peer: String) -> bool:
 	return apply({"do": "up", "peer": peer})
 
 
+## A teammate brings a downed player back where they lie (Estate.md 8.4).
+func player_revive(peer: String, by: String) -> bool:
+	_respawn.erase(peer)
+	return apply({"do": "up", "peer": peer, "by": by})
+
+
+## A player is in the mission: their purse, fresh (each player their own).
+func player_join(peer: String) -> bool:
+	return apply({"do": "join", "peer": peer})
+
+
+## The mission is won: each player's gold tallied into the relic's chest
+## (`state.chest`, peer -> gold), once. The Hub chat's house pays it out.
+func mission_payout() -> bool:
+	return apply({"do": "payout"})
+
+
+## A rebuild spot has `placed` of its bricks in (HauntRun.md 10.3).
+func rebuild_set(id: String, placed: int) -> bool:
+	return apply({"do": "rebuild", "id": id, "placed": placed})
+
+
 ## The stand reports: {kind, round, rounds, phase ("build", "combat",
 ## "cleared", "done"), lanes (open lane ids)}.
 func stand_set(fields: Dictionary) -> bool:
@@ -517,8 +620,8 @@ func tower_remove(id: String) -> bool:
 	return apply({"do": "tower", "op": "remove", "id": id})
 
 
-func purse_add(bricks: float, plasma: float) -> bool:
-	return apply({"do": "purse", "bricks": bricks, "plasma": plasma})
+func purse_add(peer: String, bricks: float, plasma: float, gold := 0.0) -> bool:
+	return apply({"do": "purse", "peer": peer, "bricks": bricks, "plasma": plasma, "gold": gold})
 
 
 ## A noise trap went off (the grandfather clock): a peak now in RUSH; in

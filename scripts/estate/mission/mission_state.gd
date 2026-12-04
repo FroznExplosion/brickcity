@@ -55,8 +55,14 @@ static func fresh(lives := START_LIVES, bricks := 0.0, plasma := 60.0) -> Dictio
 		"doors": {},            # id -> true when open
 		"stand": {"kind": "", "round": -1, "phase": "", "lanes": []},
 		"towers": [],           # {id, kind, at, yaw, level}
-		"purses": {"bricks": bricks, "plasma": plasma},
+		# Each player their own (Estate.md 8.3): this flashback's bricks and
+		# plasma, gone at its end; gold is a score here, put in the chest at the
+		# end (8.2). A player gets theirs when they join (HauntDirector.player_join).
+		"start": {"bricks": bricks, "plasma": plasma},
+		"purses": {},           # peer -> {bricks, plasma, gold}
+		"chest": {},            # peer -> gold, filled when the mission is won
 		"players": {},          # peer -> {down: bool}
+		"rebuild": {},          # rebuild spot id -> bricks placed
 		"stats": {"deaths": 0, "wipes": 0, "seals_lost": 0},
 	}
 
@@ -99,6 +105,11 @@ static func pieces_in(s: Dictionary, where: String) -> int:
 		if s.pieces[id].where == where:
 			n += 1
 	return n
+
+
+## A player's purse ({bricks, plasma, gold}); empty if they have not joined.
+static func purse(s: Dictionary, peer: String) -> Dictionary:
+	return s.purses.get(peer, {})
 
 
 static func pieces_found(s: Dictionary) -> int:

@@ -45,6 +45,8 @@ func _director() -> HauntDirector:
 	var d := HauntDirector.new()
 	d.auto_tick = false
 	d.rng.seed = 7
+	d.state = MissionState.fresh(MissionState.START_LIVES, 0.0, 60.0)
+	d.player_join("1")
 	_made.append(d)
 	return d
 
@@ -64,6 +66,7 @@ func _init() -> void:
 	_entry_and_restless()
 	_seal_and_holdout()
 	_lives()
+	_coop()
 	_defense()
 	for n in _made:
 		n.free()
@@ -78,11 +81,12 @@ func _one_door() -> void:
 			int(s.act) == MissionState.Act.APPROACH and int(s.lives) == 3
 			and MissionState.pieces_found(s) == 0 and d.mode() == MissionState.Mode.RUSH)
 	var before := JSON.stringify(d.state)
+	var seq0 := d.seq
 	var refused := not d.apply({"do": "explode"}) and not d.apply({"do": "act", "act": 0}) \
 			and not d.apply({"do": "piece", "id": "p9", "where": "frame"}) \
 			and not d.apply({"do": "seal", "volume": 3})
 	_ok("unknown, malformed and no-op commands are refused and change nothing",
-			refused and JSON.stringify(d.state) == before and d.seq == 0)
+			refused and JSON.stringify(d.state) == before and d.seq == seq0)
 	var c := _director()
 	c.is_host = false
 	var sent: Array = []
@@ -103,13 +107,13 @@ func _replay() -> void:
 	host.enter_act(MissionState.Act.ENTRY)
 	host.room_set("foyer", HauntRoom.State.AWAKE)
 	host.room_set("foyer", HauntRoom.State.CLEARED)      # -> explore, cp1
-	client.request({"do": "purse", "bricks": 25.0})
+	client.request({"do": "purse", "peer": "1", "bricks": 25.0})
 	host.seal_piece_found("p1", Vector3(1, 0, 2))
 	client.request({"do": "piece", "id": "p1", "where": "carried", "by": "2"})
 	host.tower_add("t1", "wall", Vector3(3, 0, 4), 0.5)
 	host.player_down("2")
 	_ok("the client's requests reached the host (%d commands)" % host.seq,
-			float(host.state.purses.bricks) == 25.0 and host.state.pieces.p1.where == "carried")
+			float(host.state.purses["1"].bricks) == 25.0 and host.state.pieces.p1.where == "carried")
 	var hs := JSON.stringify(host.state, "", true)
 	var cs := JSON.stringify(JSON.parse_string(JSON.stringify(client.state)), "", true)
 	var hs2 := JSON.stringify(JSON.parse_string(hs), "", true)
@@ -218,10 +222,10 @@ func _seal_and_holdout() -> void:
 func _lives() -> void:
 	var d := _director()
 	d.enter_act(MissionState.Act.EXPLORE)
-	d.purse_add(100.0, 0.0)
+	d.purse_add("1", 100.0, 0.0)
 	d.tower_add("t1", "wall", Vector3.ZERO, 0.0)
 	d.checkpoint_reached("cp2")
-	d.purse_add(-80.0, 0.0)
+	d.purse_add("1", -80.0, 0.0)
 	d.tower_add("t2", "blaster", Vector3.ONE, 0.0)
 	var got: Array = []
 	d.restored.connect(func(cp: String, why: String) -> void: got.append([cp, why]))
@@ -239,9 +243,38 @@ func _lives() -> void:
 	d.player_down("1")
 	_ok("dying with none left loads cp2 as it was: its towers, its purse, its pool (%d)" % int(d.state.lives),
 			got.size() == 1 and got[0][0] == "cp2" and d.state.towers.size() == 1
-			and float(d.state.purses.bricks) == 100.0 and int(d.state.lives) == 3
+			and float(d.state.purses["1"].bricks) == 100.0 and int(d.state.lives) == 3
 			and not bool(d.state.players.get("1", {}).get("down", false))
 			and int(d.state.stats.wipes) == 1)
+
+
+## Estate.md 8.3-8.4: each player their own purse; one pool of lives; a
+## downed teammate waits for a revive.
+func _coop() -> void:
+	var d := _director()
+	d.player_join("2")
+	d.purse_add("1", 30.0, 0.0, 5.0)
+	_ok("each player their own purse: fresh at the start, apart after (%s)" % JSON.stringify(d.state.purses),
+			float(d.state.purses["1"].bricks) == 30.0 and float(d.state.purses["2"].bricks) == 0.0
+			and float(d.state.purses["2"].plasma) == 60.0 and float(d.state.purses["1"].gold) == 5.0)
+	_ok("a purse command for a player not in the mission is refused", not d.purse_add("9", 5.0, 0.0))
+	d.player_down("2")
+	_run(d, HauntDirector.RESPAWN_SECONDS + 1.0)
+	_ok("co-op: a downed player waits for a revive (one pool: %d lives)" % int(d.state.lives),
+			bool(d.state.players["2"].down) and int(d.state.lives) == 2)
+	d.player_revive("2", "1")
+	_ok("...a teammate revives them", not bool(d.state.players["2"].down)
+			and String(d.history[d.history.size() - 1].get("by", "")) == "1")
+	d.player_down("2")
+	_run(d, HauntDirector.BLEED_SECONDS + 0.5)
+	_ok("...or they come back at the checkpoint after %ds" % roundi(HauntDirector.BLEED_SECONDS),
+			not bool(d.state.players["2"].down))
+	d.state.lives = 3     # (two lives spent above; not a wipe here)
+	d.player_down("1")
+	d.player_down("2")
+	_run(d, HauntDirector.RESPAWN_SECONDS + 0.5)
+	_ok("everyone down: all back in %ds" % roundi(HauntDirector.RESPAWN_SECONDS),
+			not bool(d.state.players["1"].down) and not bool(d.state.players["2"].down))
 
 
 func _defense() -> void:
@@ -282,3 +315,5 @@ func _defense() -> void:
 	d.stand_set({"phase": "done"})
 	_ok("the last round cleared: the Seal full, the mission WON",
 			float(d.state.seal.charge) >= 1.0 and d.act() == MissionState.Act.WON)
+	_ok("mission_payout: each player's gold in the relic's chest, once (%s)" % JSON.stringify(d.state.chest),
+			d.state.chest.has("1") and not d.mission_payout())
