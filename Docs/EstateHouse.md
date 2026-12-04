@@ -59,7 +59,7 @@ The haunt room today: walls are `BoxMesh` + `BoxShape3D` placeholders
 
 ## 3. Measured
 
-`tools/probes/estate_house_cost_probe.gd` (headless, prints only). The
+`tools/probes/shell_cost_probe.gd` (headless, prints only). The
 stand-ins are the city's generated buildings (`BuildingRegistry`: walls,
 storey slabs, windows, stairs, rooms) at the size of a manor's wings: four of
 them, 6,563 bricks, about 640 m2 of floor plan, 1-3 storeys.
@@ -508,3 +508,38 @@ The haunt room's walls are left alone while the Net chat converts
   `panel_changed(id, true)` comes, so every machine (and a late joiner)
   shows it open. Work progress stays each machine's; only the opening is
   a command.
+
+### 9.5 Built: step 1, the shell (2026-12-04)
+
+`EstateShell` (`scripts/estate/house/estate_shell.gd`): `build_from(recipe)`
+cuts the build's frame 0 into tiles of 24 studs x 24 plates (8.4 x 3.4 m).
+Each tile is its own chunk, baked closed, then:
+
+- a flat mesh (`build_chunk_mesh`, the culled slots dropped by `MeshMerge`,
+  then only the vertices a triangle uses: 4x fewer vertices on a tiled floor);
+- studs: every uncovered stud in a MultiMesh of `stud_plain` with the city's
+  grid stud material (collapsed past the near stud distance), the open ones
+  in a MultiMesh of cards; no shadows;
+- one static body of merged boxes (`add_chunk_shapes`, `Layers.WORLD`);
+- the chunk kept, its bake dropped (for the near tier and the grid light).
+
+Panel marks (5.1) take their bricks out of the shell; `panels[id].recipe`
+holds them. Sideways frames are not shell yet (warned).
+
+`estate_house_shell_probe` 10/0, on a 40 x 40 floor of 2x4s (four tiles)
+under 2x2 tiles with 4 holes, then a wall with a window panel:
+
+| | tris | verts | studs | shapes |
+|---|---|---|---|---|
+| bare floor, 200 bricks | 1,040 | 2,080 | 1,600 | 4 |
+| tiled, 4 holes (596 bricks) | 1,792 | 3,584 | **16** (the holes' only) | 19 |
+| + wall and window panel | 1,920 | 3,840 | 104 | 24 for 614 bricks |
+
+Closed tiles cost 1,792 against one chunk's 1,512 (+18% here, from the
+faces at tile edges; less on a real house, whose tiles are mostly inside
+walls and floors). Still drawn but never seen: the ground floor's
+underside where it lies on the terrain. A later cut, when the level puts
+the house on its ground.
+
+Next: step 2, the near tier (bevelled boxes per tile, in a radius and in
+view).

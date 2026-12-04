@@ -3,7 +3,7 @@ extends SceneTree
 ## What a house that never breaks costs in each way of drawing and colliding it
 ## (Docs/EstateHouse.md 2). Prints; checks nothing.
 ##
-##     godot --headless --path . --script res://tools/probes/estate_house_cost_probe.gd
+##     godot --headless --path . --script res://tools/probes/shell_cost_probe.gd
 ##
 ## The house stand-ins are the city's generated buildings (BuildingRegistry:
 ## walls, storey slabs, windows, stairs, rooms) at the size of a manor's wings.
