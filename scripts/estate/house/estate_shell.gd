@@ -195,6 +195,7 @@ func _lay_tile(r: BuildRecipe, key: Vector3i, ids: Array) -> Dictionary:
 		OS.delay_usec(50)
 	var baked: Array = world.build_chunk_mesh(chunk)
 	var drawn := int(world.get_mesh_stats(chunk).get("triangles", 0))
+	var faces := _face_masks(chunk, baked)
 	world.drop_chunk_bake(chunk)
 	# The bake keeps a slot for every face so a hit is an index patch; nothing
 	# hits the shell, so the culled slots and their vertices go (MeshMerge
@@ -255,7 +256,67 @@ func _lay_tile(r: BuildRecipe, key: Vector3i, ids: Array) -> Dictionary:
 		PhysicsServer3D.body_set_space(body, get_world_3d().space)
 	@warning_ignore("integer_division")
 	return {"chunk": chunk, "node": node, "mesh": mi, "stud_nodes": studs, "body": body, "lo": lo,
-			"bricks": placed, "tris": tris, "verts": verts, "studs": buf.size() / 16, "open_studs": open.size() / 16, "shapes": shapes}
+			"bricks": placed, "tris": tris, "verts": verts, "studs": buf.size() / 16,
+			"faces": faces, "size": Vector3(dims) * BrickWorld.get_cell_size(), "open_studs": open.size() / 16, "shapes": shapes}
+
+
+## Which faces of each block of `chunk` its bake draws: centre key
+## (centre_key) -> six bits, FACE_BITS order (+x -x +y -y +z -z); 0 when no
+## face is drawn at all (a brick inside a wall). The near tier draws a box
+## only for a brick with a drawn face turned to the eye: from above a tiled
+## floor its bricks show only their undersides, so they get none.
+func _face_masks(chunk: int, baked: Array) -> Dictionary:
+	var out := {}
+	if baked.is_empty():
+		return out
+	var idx: PackedInt32Array = baked[Mesh.ARRAY_INDEX]
+	var pos: PackedVector3Array = baked[Mesh.ARRAY_VERTEX]
+	var ts := BrickWorld.ticks_per_stud()
+	var tp := BrickWorld.ticks_per_plate()
+	var cell := BrickWorld.get_cell_size()
+	var tick := Vector3(cell.x / ts, cell.y / tp, cell.z / ts)
+	for id in world.get_block_count(chunk):
+		var box: Array = world.get_block_ticks(chunk, id)
+		if box.is_empty():
+			continue
+		var r := world.get_block_index_range(chunk, id)
+		var mask := 0
+		var k := r.x
+		while k + 2 < r.x + r.y:
+			var a := pos[idx[k]]
+			var n := (pos[idx[k + 1]] - a).cross(pos[idx[k + 2]] - a)
+			k += 3
+			if n.length_squared() <= 1e-12:
+				continue
+			mask |= face_bit(n)
+		var c := (Vector3(box[0]) + Vector3(box[1]) * 0.5) * tick
+		out[centre_key(c)] = mask
+	return out
+
+
+## The FACE_BITS bit of the axis a normal points along most.
+static func face_bit(n: Vector3) -> int:
+	var a := n.abs()
+	if a.x >= a.y and a.x >= a.z:
+		return 1 if n.x > 0.0 else 2
+	if a.y >= a.z:
+		return 4 if n.y > 0.0 else 8
+	return 16 if n.z > 0.0 else 32
+
+
+## The faces of a brick centred at `c` that an eye at `eye` (same space)
+## could see: the side of each axis the eye is on.
+static func facing_bits(c: Vector3, eye: Vector3) -> int:
+	var b := 0
+	b |= 1 if eye.x > c.x else 2
+	b |= 4 if eye.y > c.y else 8
+	b |= 16 if eye.z > c.z else 32
+	return b
+
+
+## A brick's centre (chunk metres) as a key, to the millimetre.
+static func centre_key(c: Vector3) -> Vector3i:
+	return Vector3i(roundi(c.x * 1000.0), roundi(c.y * 1000.0), roundi(c.z * 1000.0))
 
 
 ## Only the vertices some triangle uses (MeshMerge keeps every vertex of the

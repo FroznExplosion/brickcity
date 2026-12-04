@@ -543,3 +543,23 @@ the house on its ground.
 
 Next: step 2, the near tier (bevelled boxes per tile, in a radius and in
 view).
+
+### 9.6 Built: step 2, the near tier (2026-12-04)
+
+`EstateShellNear` (`scripts/estate/house/estate_shell_near.gd`): every 4
+frames, tiles within `BrickNear.radius` (6 m) and in view, or within 2.5 m
+either way, swap whole to bevelled boxes (`BrickNear.bevel_box_mesh`, from
+`get_instance_buffers`) plus their non-box parts' own faces; nearest first
+under `BrickNear.max_tris` (the menu's Near Detail Cap); 1 m hysteresis.
+A brick gets a box only if a face its bake draws is turned to the eye
+(`EstateShell` keeps a six-bit face mask a brick; refreshed every 0.5 m the
+eye moves): from above a tiled floor its bricks get none (96 of 224 in the
+probe's tile), from the room below they come back as ceiling (186 of 224).
+
+`estate_house_near_probe` 13/0, `estate_house_shell_probe` 10/0, boundary 5/0.
+Not yet seen in a window (the look at 1 m beside a panel; heat rules), not
+timed (editor). Answer on merging faces across bricks: not now (9.3 note:
+~6 tris a brick flat, near is boxes anyway); if timing asks, each tile's
+coarse mesh past ~25 m by `visibility_range`.
+
+Next: step 3, panel marks in the workshop and `EstatePanels.panel_set`.
