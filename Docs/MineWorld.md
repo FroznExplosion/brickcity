@@ -1421,3 +1421,31 @@ where it will go wrong.
   fixed 2026-11-27 by freeing 12 a frame) and script time (4.4 ms of all
   scripts on foot, `--gate=cpu`). Servers and pools instead of nodes, and C++
   for per-frame bookkeeping (item 5).
+
+## 24. The shader-instance buffer, and caves' detail by reach (2026-12-03)
+
+The user's play hit "Too many instances using shader instance variables.
+Increase buffer size in Project Settings." Every GeometryInstance3D whose
+material has an `instance uniform` (sky light, grid light, weather...) takes
+16 slots of the engine's buffer (`rendering/limits/global_shader_variables/
+buffer_size`, 262144 = 16,384 such nodes), hidden or not, pooled out of the
+tree or not; a MultiMesh node takes 16 for all its instances.
+
+`-- --census` (any mine gate) prints every 10 s who holds them
+(`InstanceCensus`), and `-- --view-<key>=<value>` runs a gate on a player's
+World view (in memory, never saved). On the user's view (Cave view distance
+8), underground, `--gate=deep --census`: 13,909 nodes, 88% and still rising --
+the deep tier made every section's studs, scatter and detail layers (slopes,
+spikes, inverted corners) out to 8 tiles and 4 sections up and down, though
+they draw only within 18-30 m. Surface tiles never had this: the streamer's
+scatter ring (`TerrainTile.set_scatter`).
+
+Now `TerrainDeep.apply_reach` (each time the eye changes section, and when
+Ground detail changes): a section further than STUD_RANGE + fade, box to box,
+makes no stud nodes; further than SCATTER_RANGE (or the detail's range) +
+fade, no scatter or detail nodes; one that moves out of reach hands them to
+the pool (`TerrainTile._shed`), not hides them. Surface tiles leaving the
+scatter ring shed theirs the same way. The same run: peak 32%, loading the
+cave 46 frames over 33 ms (was 66), the cave-across-a-floor step's worst
+35 ms (was 214). The buffer stays as it was: raising it would only have
+hidden the nodes nobody sees.

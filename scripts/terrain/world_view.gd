@@ -47,6 +47,17 @@ static var _loaded := false
 static func load_for(scripted: bool, legacy: Dictionary = {}) -> void:
 	values = DEFAULTS.duplicate()
 	if scripted:
+		# A gate on a player's view: -- --view-cave_tiles=8 (in memory only).
+		for arg in OS.get_cmdline_user_args():
+			if arg.begins_with("--view-") and arg.contains("="):
+				var k := arg.substr(7, arg.find("=") - 7)
+				if DEFAULTS.has(k):
+					var v := arg.substr(arg.find("=") + 1)
+					if DEFAULTS[k] is bool:
+						values[k] = v == "true"
+					else:
+						values[k] = int(v) if DEFAULTS[k] is int else float(v)
+		_clamp()
 		_loaded = true
 		return
 	var cf := ConfigFile.new()

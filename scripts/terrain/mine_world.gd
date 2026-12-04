@@ -229,6 +229,14 @@ func _ready() -> void:
 			_gate = true
 		if arg == "--gate=water":
 			_water_gate = true
+	# The shader-instance buffer's users every 10 s (InstanceCensus).
+	if "--census" in OS.get_cmdline_user_args():
+		var census := Timer.new()
+		census.wait_time = 10.0
+		census.autostart = true
+		census.timeout.connect(func() -> void:
+				print(InstanceCensus.report(get_tree().root, TerrainTile._mmi_pool)))
+		add_child(census)
 	_sync_far = "--sync-far" in OS.get_cmdline_user_args()
 	_coalesce = not "--no-coalesce" in OS.get_cmdline_user_args()
 	warm_light_on = not "--no-warm-light" in OS.get_cmdline_user_args()
@@ -2536,6 +2544,9 @@ func apply_view() -> void:
 		for t in all:
 			if t is TerrainTile:
 				(t as TerrainTile).apply_detail_scale()
+		# The cave sections' reach follows the detail's (TerrainDeep.apply_reach).
+		if _deep != null:
+			_deep.apply_reach()
 	var far := _camera_far()
 	if walker != null:
 		walker.camera.far = far
@@ -7466,9 +7477,9 @@ func _run_details_gate() -> void:
 		var down2 := func() -> float:
 			await get_tree().physics_frame
 			var from := to_global(pmid + Vector3(0, 1.5, 0))
-			var hit := get_world_3d().direct_space_state.intersect_ray(
+			var ray := get_world_3d().direct_space_state.intersect_ray(
 					PhysicsRayQueryParameters3D.create(from, from + Vector3.DOWN * 3.0, Layers.WORLD))
-			return INF if hit.is_empty() else to_local(hit.position).y - (f[3] as Vector3).y
+			return INF if ray.is_empty() else to_local(ray.position).y - (f[3] as Vector3).y
 		var h3: float = await down2.call()
 		check.call("the placed slope is baked with its ramp (%.3f m over the ground; gen %d -> %d)" % [h3, g0,
 				int(_streamer._gen.get(t_key, 0))], absf(h3 - want) < 0.04)
