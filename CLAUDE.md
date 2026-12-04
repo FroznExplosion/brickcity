@@ -42,7 +42,8 @@ change in another area is that area's job.
 | Build mode | `scripts/workshop/`, `scripts/build/`, materials (`scripts/render/brick_materials.gd`, `shaders/brick*.gdshader*`, the material tables in `brick_grid.h`, `textures/`), `Docs/Parts/`, `content/base/builds/` |
 | Terrain and water | `brick_terrain.*`, `scripts/terrain/`, `scripts/water/`, `heightfield_*`, `shaders/terrain*`, `shaders/water*` |
 | Weapons and effects | `scripts/guns/`, `scripts/combat/`, `scripts/loot/`, `scripts/elements/`, `scripts/effects/`, `scripts/status/`, `scripts/autoload/`, `tools/tests/` |
-| Tower defense | `scripts/td/` and `scripts/ghosts/` (the modules from BoomerBorder), `scripts/defense/`, `scenes/defense.tscn`, `tools/probes/td_probe.gd` + `td_checks/`, `Docs/Defense.md`; the haunted house: `scripts/haunt/`, `scenes/haunt_room.tscn`, `Docs/HauntRun.md` |
+| Tower defense | `scripts/td/` and `scripts/ghosts/` (the modules from BoomerBorder), `scripts/defense/`, `scenes/defense.tscn`, `tools/probes/td_probe.gd` + `td_checks/`, `Docs/Defense.md` |
+| Estate (co-op haunted house, kept apart to move to its own project; Docs/Estate.md) | `scripts/estate/`, `scenes/estate/`, `content/estate/`, `tools/probes/estate_*`, `Docs/Estate.md`, `Docs/HauntRun.md`; until stage 0 moves them: `scripts/haunt/`, `scenes/haunt_room.tscn` |
 | Disasters | `scripts/disasters/`, `shaders/disaster_*`, `tools/probes/disaster_probe.gd`, `Docs/Disasters.md` |
 | City and buildings (shared) | `scripts/city_scene.gd`, `scripts/city/`, `scripts/rooms/`, `scripts/destruction/`, `scripts/build/tower_recipe.gd` — small changes by anyone, merged soon |
 
