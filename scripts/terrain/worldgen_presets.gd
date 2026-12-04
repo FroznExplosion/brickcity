@@ -67,6 +67,18 @@ const DEFAULT_BRICKS := {
 	## and sticks out, one mostly in the air is cut out whole. Part of the
 	## generated ground. Off until the user decides.
 	"jagged_caves": false,
+	## The ground's bond (Docs/TerrainRegions.md 15): "quota" the pattern
+	## library fitted to `shapes` (13); "running" a regular running bond of
+	## 2x4s with the odd 2x2 and 2x6 (`bond_shapes`), on even studs, no seam
+	## over a seam, nothing to calibrate. Off ("quota") until the user picks.
+	"bond": "quota",
+	"bond_shapes": {"2x4": 0.70, "2x2": 0.15, "2x6": 0.15},
+	## The brick-jagged surface (TerrainRegions.md 15): where the ground's top
+	## crosses a pattern brick, the brick stands whole (mostly under it) or is
+	## left out whole (mostly over it), so the surface's bricks are whole and
+	## steps have brick-shaped teeth. Part of the generated ground. Off until
+	## the user decides.
+	"jagged_surface": false,
 	"bands": [{
 		"below_m": 12.0,
 		"shapes": {
@@ -206,6 +218,16 @@ static func fit_top_flag() -> Dictionary:
 		out["jagged_caves"] = true
 	elif "--no-jagged" in args:
 		out["jagged_caves"] = false
+	# -- --running / --quota: the ground's bond; -- --jagged-surface /
+	# --no-jagged-surface: the brick-jagged surface (TerrainRegions.md 15).
+	if "--running" in args:
+		out["bond"] = "running"
+	elif "--quota" in args:
+		out["bond"] = "quota"
+	if "--jagged-surface" in args:
+		out["jagged_surface"] = true
+	elif "--no-jagged-surface" in args:
+		out["jagged_surface"] = false
 	return out
 
 

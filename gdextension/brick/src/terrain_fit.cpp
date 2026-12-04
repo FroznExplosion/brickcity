@@ -247,6 +247,7 @@ struct FitParams {
     int float_cells = 500;      ///< a group let go this big floats (0: never)
     bool fit_top = false;       ///< the top course from the fit too (deferred: 12.3)
     bool jagged = false;        ///< brick-jagged caves (14.9; off until the user decides)
+    bool jagged_surface = false; ///< the brick-jagged surface (15; off until the user decides)
     int medium_max = 8;         ///< the biggest footprint (cells) in medium ground
     int offset = 7;             ///< odd courses' squares shifted by this
     bool merge = true;          ///< 1x1s merged into a 1-wide neighbour after a region
@@ -268,6 +269,12 @@ struct FitParams {
     int pattern_count = 64;     ///< patterns a band and layer parity (a square of 8 x 8 regions)
     int library_tries = 4;      ///< seeds a library region tries, the closest to the shares kept
     int force_band = -1;        ///< the library's fits: this band's mix whatever the depth
+    /// THE RUNNING BOND (Docs/TerrainRegions.md 15; the world's
+    /// "bond": "running"): the library laid as a regular bond of even-sized
+    /// bricks instead of fitted to the shares. Nothing to calibrate.
+    bool running = false;
+    /// The bond's shares by count of 2x2, 2x4, 2x6 ("bond_shapes").
+    double run_share[3] = { 0.15, 0.70, 0.15 };
 };
 
 struct Brick {
@@ -1238,6 +1245,7 @@ FitParams parse(const Dictionary &d) {
     p.float_cells = (int)d.get("float_cells", 500);
     p.fit_top = (bool)d.get("fit_top", false);
     p.jagged = (bool)d.get("jagged_caves", false);
+    p.jagged_surface = (bool)d.get("jagged_surface", false);
     p.medium_max = (int)d.get("medium_max", 8);
     p.seed = (int)d.get("seed", 1);
     p.offset = (int)d.get("offset", 7);
@@ -1250,6 +1258,14 @@ FitParams parse(const Dictionary &d) {
     p.patterns = String(d.get("mode", "quota")) == "patterns";
     p.pattern_count = std::max(1, (int)d.get("pattern_count", 64));
     p.library_tries = std::max(1, (int)d.get("library_tries", 4));
+    p.running = String(d.get("bond", "quota")) == "running";
+    if (d.has("bond_shapes")) {
+        const Dictionary bs = d["bond_shapes"];
+        p.run_share[0] = (double)bs.get("2x2", 0.0);
+        p.run_share[1] = (double)bs.get("2x4", 0.0);
+        p.run_share[2] = (double)bs.get("2x6", 0.0);
+        if (p.run_share[0] + p.run_share[1] + p.run_share[2] <= 0.0) p.run_share[1] = 1.0;
+    }
     const double aim = (double)d.get("aim", 0.0);
     // Every band's mix; the shapes are the union, 1x1 always among them.
     struct Raw {
@@ -1379,12 +1395,121 @@ brick::FitBrick lib_unpack(uint32_t v, int rx, int rz, int L) {
     return b;
 }
 
+/// One row of a running-bond course (build_running): lengths 2, 4 or 6
+/// summing to SQ, drawn by `share` (2x2, 2x4, 2x6), no seam where the row
+/// beside it has one (`prev`: a bit a stud). Depth first over the draws; the
+/// first row that fits wins. False when none does (`prev` seams every 2).
+struct RunRow {
+    const double *share;
+    uint32_t prev;
+    uint32_t rng;
+    int len[SQ / 2];
+    int n = 0;
+    uint32_t next() {
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        return rng;
+    }
+    bool fill(int pos) {
+        if (pos == SQ) return true;
+        // The three lengths in a weighted random order.
+        int order[3] = { 0, 1, 2 };
+        double w[3] = { share[0], share[1], share[2] };
+        for (int k = 0; k < 3; ++k) {
+            double tot = 0.0;
+            for (int j = k; j < 3; ++j) tot += w[j];
+            double r = (double)(next() & 0xFFFFFF) / (double)0x1000000 * tot;
+            int pick = k;
+            for (int j = k; j < 3; ++j) {
+                r -= w[j];
+                if (r < 0.0) { pick = j; break; }
+            }
+            std::swap(order[k], order[pick]);
+            std::swap(w[k], w[pick]);
+        }
+        for (int k = 0; k < 3; ++k) {
+            const int L = 2 + 2 * order[k];
+            const int end = pos + L;
+            if (end > SQ || (end < SQ && (prev >> end & 1U))) continue;
+            len[n++] = L;
+            if (fill(end)) return true;
+            --n;
+        }
+        return false;
+    }
+};
+
+/// THE RUNNING BOND (Docs/TerrainRegions.md 15, the user's plan of
+/// 2026-12-03): the library laid, not fitted. Each course of a pattern is
+/// rows of 2-stud-deep bricks -- 2x4 mostly, the odd 2x2 and 2x6 by
+/// `run_share` -- on even studs of its course's square; an even layer's rows
+/// run along x, an odd layer's along z. Rows side by side in a course never
+/// share a seam. Odd courses' squares are shifted an ODD number of studs
+/// (`offset`, 7), so each course's seams lie on the other parity of studs
+/// to the courses over and under it: no seam ever stands on a seam, and
+/// every brick holds bricks of two rows under it. No tall bricks, one band,
+/// nothing to calibrate; 1x2 and 1x1 come only from cuts (split's shapes).
+std::shared_ptr<const brick::PatternLib> build_running(const FitParams &p) {
+    const uint64_t t0 = godot::Time::get_singleton()->get_ticks_usec();
+    auto lib = std::make_shared<brick::PatternLib>();
+    const int R = std::max(1, (int)std::ceil(std::sqrt((double)p.pattern_count)));
+    lib->n = R * R;
+    lib->offset = p.offset;
+    lib->medium_max = p.medium_max;
+    lib->seed = p.seed;
+    lib->below_m.push_back(0.0);
+    lib->shapes = { { 2, 6 }, { 2, 4 }, { 2, 2 }, { 1, 2 }, { 1, 1 } };
+    lib->pats.resize(2 * (size_t)lib->n);
+    for (int par = 0; par < 2; ++par) {
+        const bool along_x = par == 0;
+        for (int i = 0; i < lib->n; ++i) {
+            brick::PatternLib::Pattern &P = lib->pats[(size_t)par * (size_t)lib->n + (size_t)i];
+            for (int k = 0; k < 3; ++k) {
+                const int c = par * 3 + k, o = course_off(c, p.offset);
+                uint32_t prev = 0;
+                for (int row = 0; row < SQ / 2; ++row) {
+                    RunRow rr;
+                    rr.share = p.run_share;
+                    rr.prev = prev;
+                    rr.rng = brick::bond_hash(p.seed * 31 + par, i, k * 64 + row) | 1U;
+                    if (!rr.fill(0)) {
+                        rr.prev = 0;   // never with lengths 2-6 and one row beside; kept safe
+                        rr.n = 0;
+                        rr.fill(0);
+                    }
+                    uint32_t seams = 0;
+                    int pos = 0;
+                    for (int j = 0; j < rr.n; ++j) {
+                        const int L = rr.len[j];
+                        const int u0 = along_x ? pos : row * 2, v0 = along_x ? row * 2 : pos;
+                        const int sx = along_x ? L : 2, sz = along_x ? 2 : L;
+                        Brick b{ o + u0, o + v0, c, sx, sz, 1, 0, par, 0, false };
+                        const uint16_t li = (uint16_t)P.bricks.size();
+                        P.bricks.push_back(lib_pack(b, 0, 0, par));
+                        ++lib->count[fkey(sx, sz)];
+                        ++lib->bricks0;
+                        for (int v = v0; v < v0 + sz; ++v)
+                            for (int u = u0; u < u0 + sx; ++u) P.cell[k][v][u] = li;
+                        pos += L;
+                        if (pos < SQ) seams |= 1U << pos;
+                    }
+                    prev = seams;
+                }
+            }
+        }
+    }
+    lib->ms = (double)(godot::Time::get_singleton()->get_ticks_usec() - t0) / 1000.0;
+    return lib;
+}
+
 /// The library for these settings: each band's mix fitted into a solid
 /// square of R x R regions, one layer of each parity (an odd layer's middle
 /// course is shifted the other way to an even layer's), each region one
 /// pattern. The stagger within the layer as the fit scores it; no tile edges
 /// (`cross` has nothing to cut), no cave stagger (no caves in solid ground).
 std::shared_ptr<const brick::PatternLib> build_library(const FitParams &p) {
+    if (p.running) return build_running(p);
     const uint64_t t0 = godot::Time::get_singleton()->get_ticks_usec();
     auto lib = std::make_shared<brick::PatternLib>();
     const int R = std::max(1, (int)std::ceil(std::sqrt((double)p.pattern_count)));
@@ -1558,7 +1683,11 @@ bool brick::PatternView::brick(int x, int course, int z, FitBrick &out) {
             auto it = band_.find(key);
             if (it == band_.end()) {
                 const int cx = rx * SQ + SQ / 2, cz = rz * SQ + SQ / 2;
-                band_top_[par] = top_ ? top_(cx, cz) : fdiv(BrickTerrain::generated_plate(cx, cz), 3);
+                // The noise's top, not the jagged surface's (15): the
+                // surface asks these bricks for its own top.
+                band_top_[par] = top_ ? top_(cx, cz)
+                        : brick::biomes_on() ? brick::smooth_top((uint32_t)BrickTerrain::get_seed(), cx, cz)
+                                             : fdiv(BrickTerrain::generated_plate(cx, cz), 3);
                 band_.emplace(key, band_top_[par]);
             } else {
                 band_top_[par] = it->second;
@@ -1699,7 +1828,7 @@ namespace {
 constexpr int CALIBRATION_VERSION = 1;
 
 double calibrate(FitParams &p, const Dictionary &d, Dictionary *report = nullptr) {
-    if (!(bool)d.get("calibrate", false)) return 0.0;
+    if (!(bool)d.get("calibrate", false) || p.running) return 0.0;   // the bond: nothing to aim
     const uint64_t t0 = godot::Time::get_singleton()->get_ticks_usec();
     std::vector<std::pair<std::pair<int, int>, double>> mix;
     parse_mix(d.get("shapes", Dictionary()), mix);
@@ -1771,7 +1900,7 @@ double calibrate(FitParams &p, const Dictionary &d, Dictionary *report = nullptr
 /// the same shares, none of the ~1.5 s. False when there is none, or it was
 /// made by another version of the fill (CALIBRATION_VERSION).
 bool apply_calibration(FitParams &p, const Dictionary &d) {
-    if (!(bool)d.get("calibrate", false)) return false;
+    if (!(bool)d.get("calibrate", false) || p.running) return false;
     const Dictionary kept = d.get("calibrated", Dictionary());
     if (kept.is_empty() || (int)kept.get("version", -1) != CALIBRATION_VERSION) return false;
     const Dictionary scales = kept.get("scales", Dictionary());
@@ -1924,6 +2053,8 @@ bool cave_brick(int x, int yb, int z, int &bx, int &bc, int &bz, int &sx, int &s
 void update_cave_hook() {
     const std::shared_ptr<const FitParams> P = world_params();
     brick::set_cave_hook(g_world && g_world->enabled.load() && P && P->jagged ? &cave_brick : nullptr);
+    // The brick-jagged surface (15): the same bricks for the column's top.
+    brick::set_surface_hook(g_world && g_world->enabled.load() && P && P->jagged_surface ? &cave_brick : nullptr);
 }
 } // namespace
 
@@ -2096,6 +2227,12 @@ int brick::fit_square_offset() {
     return L ? L->offset : -1;
 }
 
+Vector2i TerrainFit::surface_at(int x, int z) {
+    if (!brick::biomes_on()) return Vector2i(INT_MIN, INT_MIN);
+    const uint32_t seed = (uint32_t)BrickTerrain::get_seed();
+    return Vector2i(brick::smooth_top(seed, x, z), brick::biome_column(seed, x, z).sb);
+}
+
 int TerrainFit::jag_at(int x, int course, int z) {
     return brick::jag_at((uint32_t)BrickTerrain::get_seed(), x, course, z);
 }
@@ -2222,6 +2359,7 @@ void TerrainFit::_bind_methods() {
     ClassDB::bind_static_method("TerrainFit", D_METHOD("get_calibration"), &TerrainFit::get_calibration);
     ClassDB::bind_static_method("TerrainFit", D_METHOD("brick_at", "x", "course", "z"), &TerrainFit::brick_at);
     ClassDB::bind_static_method("TerrainFit", D_METHOD("jag_at", "x", "course", "z"), &TerrainFit::jag_at);
+    ClassDB::bind_static_method("TerrainFit", D_METHOD("surface_at", "x", "z"), &TerrainFit::surface_at);
     ClassDB::bind_static_method("TerrainFit", D_METHOD("set_enabled", "on"), &TerrainFit::set_enabled);
     ClassDB::bind_static_method("TerrainFit", D_METHOD("check_generated", "tile", "y_lo", "y_hi"), &TerrainFit::check_generated);
     ClassDB::bind_static_method("TerrainFit", D_METHOD("get_enabled"), &TerrainFit::get_enabled);
