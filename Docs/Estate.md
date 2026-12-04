@@ -1,7 +1,8 @@
 # Estate — co-op ghost containment in a brick house
 
-Planning note, started 2026-12-04. Nothing built yet beyond what
-Docs/HauntRun.md section 11 already built (the first haunted room).
+Planning note, started 2026-12-04. Built: stage 0 (the folders, the
+boundary probe, the pack) and what Docs/HauntRun.md section 11 built (the
+first haunted room). Section 9 says which chat works where.
 
 A secret order keeps unstable spirits sealed in relics, in a warded estate.
 The seal under the house cracks: one caretaker is pulled into the spirit
@@ -36,18 +37,19 @@ What this changes in HauntRun's decisions (sections 7 and 9):
 ```
 scenes/estate/            the hub, the mission scenes, test rooms
 scripts/estate/           hub, director, events, caretaker, net, tools
-scripts/estate/mission/   the haunted-room code (moved from scripts/haunt/)
+scripts/estate/mission/   the haunted-room code (moved from scripts/haunt/, incl. WornBuild)
 content/estate/           a content pack: furniture, props, towers, eras, rooms
 tools/probes/estate_*     its probes
 Docs/Estate.md            this
 ```
 
 - **Estate code may use the project's systems; nothing outside it may use
-  estate code.** (Today nothing outside `scripts/haunt/` names a haunt class
-  except in comments, so the move starts clean.)
+  estate code.**
 - `content/estate/` is a DLC-shaped pack (`pack.json`, `builds/`, `items/`,
   `rooms/`, `data/` ...). `ContentPacks` reads it with no new code, so its
-  builds show up in the workshop for editing.
+  builds show up in the workshop for editing. A shipped pack is always on, so
+  its builds and items are listed in the other modes' catalogues too: give
+  estate items their own tags so the city's furnishing never picks them.
 - **The boundary probe** (`estate_boundary_probe.gd`) reads every script under
   `scripts/estate/` and fails on any `class_name` of the project's that is not
   on the allowed list below. Adding a dependency is then a decision (add it
@@ -68,8 +70,9 @@ From what the haunt, ghost and tower-defense scripts use today:
 | Net | `WorldAuthority`, `DamageLog` | Small; section 4. |
 | Core | `Layers`, `ContentPacks`, `UserPaths`, `AIServices` | Small. |
 
-`WornBuild` moves to `scripts/ghosts/` with the ghosts (it is how a ghost
-wears furniture, used by the defense too), not into estate.
+`WornBuild` stays in estate (`scripts/estate/mission/`): it reads
+`HauntFurniture`, so in `scripts/ghosts/` it would have been the project using
+estate. The ghosts mention it only in comments.
 
 ## 3. The house: static shell, breakable parts
 
@@ -158,10 +161,11 @@ Single player is a host with no clients, so there is one code path.
 
 Each stage is merged when it works.
 
-0. **Folders and the boundary.** `scripts/haunt/` -> `scripts/estate/mission/`,
-   `scenes/haunt_room.tscn` -> `scenes/estate/`, `WornBuild` ->
-   `scripts/ghosts/`; `content/estate/pack.json`; the boundary probe; the
-   haunt room gate still passes.
+0. **Folders and the boundary. DONE 2026-12-04.** `scripts/haunt/` ->
+   `scripts/estate/mission/` (with `WornBuild`), `scenes/haunt_room.tscn` ->
+   `scenes/estate/haunt_room.tscn`; `content/estate/pack.json`;
+   `tools/probes/estate_boundary_probe.gd` 5/0; haunt gate 20/0 (as before
+   the move); `content_packs_probe` 46/0.
 1. **Net skeleton.** `EstateNet` (host / join / loopback), players spawned
    per peer, movement synced; the haunt room with two players (one headless
    probe, one two-window check).
@@ -188,3 +192,32 @@ Each stage is merged when it works.
 3. **Lives:** HauntRun 8.2's shared pool, plus revive a downed teammate?
 4. **Online beyond LAN / IP:** Steam lobbies, and when.
 5. **The name** ("Estate" is a working name).
+
+## 9. Chats working at once (2026-12-04)
+
+Each chat has its own worktree, branch and doc, and owns its folders. Shared
+files are changed in small, separate commits and merged soon: this doc
+(each chat edits only its own row in the table below and its own sections),
+the boundary probe's ALLOWED list with 2.1 (add a line, merge the same day),
+and HauntRun.md (the mission chat's).
+
+| Chat | Stages | Owns | Its doc |
+|---|---|---|---|
+| **Net** | 1, 2 | `scripts/estate/net/`, `tools/probes/estate_net_*`; during stage 2 also `haunt_room.gd` and `haunt_room_scene.gd` (the conversion to commands) | Docs/EstateNet.md |
+| **House** | 3 (and the building of the house) | `scripts/estate/house/`, `scenes/estate/estate_builder.tscn` (if made), `content/estate/rooms/` and `builds/house/`, `tools/probes/estate_house_*`; small hooks in `BrickBench` (Build mode's area: keep them small) | Docs/EstateHouse.md |
+| **Mission** | 6, 7 | new files in `scripts/estate/mission/` (director, Seal, checkpoints, lives, stand), `content/estate/builds/furniture/` and `builds/defense/`, `tools/probes/estate_mission_*` | Docs/HauntRun.md |
+| **Capture** | 8 (tug-of-war, tools) | `scripts/estate/capture/`, `tools/probes/estate_capture_*`; may extend `VacuumBeam` (scripts/ghosts/) by hooks, not edits of its behaviour | Docs/EstateCapture.md |
+| **Hub** (start after Net stage 1 and House's panels) | 4, 5 | `scripts/estate/hub/`, `scenes/estate/estate_hub.tscn`, `tools/probes/estate_hub_*` | Docs/EstateHub.md |
+
+Rules between them:
+
+- **Every change of game state goes through one function the host runs**
+  (`seal_piece_found(id)`, `panel_set(id, broken)`, `room_set(id, state)`),
+  never set from several places, so the Net chat can turn each into a
+  command without hunting. New code is written this way from the first line.
+- **Solo stays a host with no clients:** no system checks "am I online".
+- Until the House chat's shell lands, other chats test in placeholder rooms
+  (boxes, as `haunt_room_scene.gd` does).
+- Every estate probe headless where it can be (the heat rules); a windowed
+  check one at a time.
+

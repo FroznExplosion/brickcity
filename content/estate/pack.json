@@ -1,0 +1,9 @@
+{
+	"format": 1,
+	"id": "estate",
+	"name": "Estate",
+	"version": "0.1.0",
+	"author": "Printed Brick City",
+	"description": "The co-op haunted house (Docs/Estate.md): its furniture, props, towers, rooms and eras.",
+	"requires": ["base"]
+}

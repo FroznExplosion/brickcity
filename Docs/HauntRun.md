@@ -488,12 +488,12 @@ nothing carries over except towers.
 
 ## 11. Built: the first haunted room (2026-12-01)
 
-`scenes/haunt_room.tscn`, code in `scripts/haunt/`. Steps 1 and 2 of section 6.
+`scenes/estate/haunt_room.tscn`, code in `scripts/estate/mission/` (moved 2026-12-04, Docs/Estate.md 7 stage 0). Steps 1 and 2 of section 6.
 
 ```
-godot --path . res://scenes/haunt_room.tscn
-godot --headless --path . --fixed-fps 60 res://scenes/haunt_room.tscn -- --gate
-godot --path . --fixed-fps 60 res://scenes/haunt_room.tscn -- --gate --shot
+godot --path . res://scenes/estate/haunt_room.tscn
+godot --headless --path . --fixed-fps 60 res://scenes/estate/haunt_room.tscn -- --gate
+godot --path . --fixed-fps 60 res://scenes/estate/haunt_room.tscn -- --gate --shot
 ```
 
 A dark hall leads to a parlour with a bookcase and a piano (plain brick

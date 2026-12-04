@@ -1,10 +1,10 @@
 class_name HauntRoomScene
 extends Node3D
-## The first haunted room (scenes/haunt_room.tscn, Docs/HauntRun.md 6 steps 1-2):
+## The first haunted room (scenes/estate/haunt_room.tscn, Docs/HauntRun.md 6 steps 1-2):
 ## a parlour off a dark hall, its furniture made of bricks, some of it possessed.
 ##
-##     godot --path . res://scenes/haunt_room.tscn
-##     godot --headless --path . --fixed-fps 60 res://scenes/haunt_room.tscn -- --gate
+##     godot --path . res://scenes/estate/haunt_room.tscn
+##     godot --headless --path . --fixed-fps 60 res://scenes/estate/haunt_room.tscn -- --gate
 ##
 ## The room is DORMANT (HauntRoom): the possessed chair, table and lamp sit still
 ## as furniture, and now and then one gives itself away with a jolt. Walking up to
