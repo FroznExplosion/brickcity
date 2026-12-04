@@ -26,6 +26,14 @@ func _p() -> float:
 	return -1.0
 
 
+## Pipelines the renderer has compiled so far, every source together.
+func _pipes() -> int:
+	var n := 0
+	for i in 5:
+		n += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_CANVAS + i)
+	return n
+
+
 func _frames(n: int) -> void:
 	for i in n:
 		await process_frame
@@ -55,6 +63,7 @@ func _run() -> void:
 	var files := DirAccess.get_files_at("res://shaders")
 	var t_all := _s()
 	var p_all := _p()
+	var q_all := _pipes()
 	# -- --only=a,b: just these shader files (names without the folder).
 	var only := PackedStringArray()
 	for arg in OS.get_cmdline_user_args():
@@ -77,6 +86,7 @@ func _run() -> void:
 			continue
 		var b := _s()
 		var bp := _p()
+		var bq := _pipes()
 		var t0 := Time.get_ticks_usec()
 		var sh: Shader = load(path)
 		var mat := ShaderMaterial.new()
@@ -101,13 +111,15 @@ func _run() -> void:
 			node = cl
 		await _frames(6)
 		var ms := (Time.get_ticks_usec() - t0) / 1000.0
-		rows.append([_s() - b, _p() - bp, ms, f, kind])
+		rows.append([_s() - b, _p() - bp, ms, f, kind, _pipes() - bq])
 		node.queue_free()
 		await _frames(2)
 	rows.sort_custom(func(a, b): return a[0] > b[0])
-	print("[shader-mem] %d shaders drawn: static %+.1f MB, private %+.0f MB in all" % [rows.size(), _s() - t_all, _p() - p_all])
-	print("[shader-mem]   static MB  private MB   first draw ms  shader")
+	var q := _pipes() - q_all
+	print("[shader-mem] %d shaders drawn: static %+.1f MB, private %+.0f MB in all; %d pipelines compiled (%.2f MB private a pipeline)" % [
+			rows.size(), _s() - t_all, _p() - p_all, q, (_p() - p_all) / maxf(float(q), 1.0)])
+	print("[shader-mem]   static MB  private MB   first draw ms  pipelines  shader")
 	for r in rows:
-		print("[shader-mem]   %8.2f   %8.0f   %8.0f        %s (%s)" % [r[0], r[1], r[2], r[3], r[4]])
+		print("[shader-mem]   %8.2f   %8.0f   %8.0f        %4d     %s (%s)" % [r[0], r[1], r[2], r[5], r[3], r[4]])
 	print("[shader-mem] at the end: static %.1f MB, private %.0f MB" % [_s(), _p()])
 	quit()

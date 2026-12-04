@@ -887,12 +887,8 @@ static func detail_material(sky: bool) -> ShaderMaterial:
 	if not sky:
 		return instance_material()
 	if _detail_sky_material == null:
-		var code: String = (load("res://shaders/printed.gdshader") as Shader).code
-		var at := code.find("\n") + 1
-		var sh := Shader.new()
-		sh.code = code.insert(at, "#define INSTANCE_SKY\n")
 		_detail_sky_material = ShaderMaterial.new()
-		_detail_sky_material.shader = sh
+		_detail_sky_material.shader = instance_sky_shader()
 		WeatherFx.register(_detail_sky_material)
 	return _detail_sky_material
 
@@ -1282,18 +1278,28 @@ static func stud_material() -> ShaderMaterial:
 	return _stud_material
 
 
+## printed.gdshader with `#define INSTANCE_SKY`: ONE Shader for the sky-lit
+## studs and the detail pieces. Two Shader objects of the same code are
+## compiled twice: each its own pipelines (~0.7 MB of driver memory each) and
+## its own first-draw compile (~100 ms) (Docs/TerrainRegions.md 2.3).
+static var _instance_sky_shader: Shader
+static func instance_sky_shader() -> Shader:
+	if _instance_sky_shader == null:
+		var code: String = (load("res://shaders/printed.gdshader") as Shader).code
+		var at := code.find("\n") + 1
+		_instance_sky_shader = Shader.new()
+		_instance_sky_shader.code = code.insert(at, "#define INSTANCE_SKY\n")
+	return _instance_sky_shader
+
+
 ## The ground's studs where the bake lights them (the mine world): the stud
 ## material with `#define INSTANCE_SKY` (printed_core), which reads each
 ## stud's sky and block light from its custom data -- so a stud in a cave is
 ## as dark as the floor under it, not lit by the open sky (Docs/MineWorld.md 20).
 static func sky_stud_material() -> ShaderMaterial:
 	if _sky_stud_material == null:
-		var code: String = (load("res://shaders/printed.gdshader") as Shader).code
-		var at := code.find("\n") + 1
-		var sh := Shader.new()
-		sh.code = code.insert(at, "#define INSTANCE_SKY\n")
 		_sky_stud_material = ShaderMaterial.new()
-		_sky_stud_material.shader = sh
+		_sky_stud_material.shader = instance_sky_shader()
 		_sky_stud_material.set_shader_parameter("top_mode", 1)
 		_sky_stud_material.set_shader_parameter("contour_sides", PieceMeshes.SIDES)
 		_sky_stud_material.set_shader_parameter("contour_radius",
