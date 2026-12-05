@@ -1,24 +1,29 @@
 extends SceneTree
 
-## The estate hub's state, save, director, caretaker and scaling table
-## (Docs/EstateHub.md 2-6 and 9), headless, no scene.
+## The estate hub's state, save, story beats, caretaker and scaling table
+## (Docs/EstateHub.md 2-6 and 9) on the Net chat's EstateNet, headless, no
+## scene.
 ##
 ##     godot --headless --path . --script tools/probes/estate_hub_probe.gd
 ##
 ## What each check is for:
 ##   fresh      a new estate starts as section 2 says: relics sealed, wings dark,
 ##              windows whole, fuses ok, the rot door clear.
-##   ops        each op does what the table says, and an op that makes no sense
-##              now (board glass, rattle a sealed relic, end no mission) is
-##              refused and changes nothing: the host is the one judge.
+##   ops        each op does what the table says, panels in the bool form agreed
+##              with House (true breaks, false mends: a window mended shows
+##              boards), and an op that makes no sense now (mend glass, rattle a
+##              sealed relic, end no mission) is refused and changes nothing:
+##              the host is the one judge.
 ##   progress   what a mission won is never undone: a stabilised relic cannot
 ##              be sealed again, a lit wing cannot go dark (user, 2026-12-04).
-##   save       the state round-trips through the file exactly; a missing, broken
-##              or newer file starts fresh without overwriting; a layout grown
-##              since the save gets its new pieces (section 3).
-##   co-op      a client and the host wired by Callables (loopback_probe's way)
-##              end with the same state after requests, director events and
-##              ops delivered out of order (section 7).
+##   save       the hub's part of the state round-trips through the file
+##              exactly; a missing, broken or newer file starts fresh; a layout
+##              grown since the save gets its new pieces (section 3).
+##   co-op      host and client on EstateNet's loopback: a client's request
+##              changes nothing until the host's command comes back, a refused
+##              one never does, a mission and story beats leave both machines'
+##              states equal (EstateState.digest), and a late joiner's welcome
+##              is the same estate (section 7, Docs/EstateNet.md 8).
 ##   story      the house gets worse only by story beats, never by time: each
 ##              runs once when its conditions hold (also after a reload),
 ##              timed ones only that far into a visit, ops that no longer make
@@ -39,6 +44,8 @@ const DEV_SAVE := "user://dev/estate_hub_probe.json"
 var _pass := 0
 var _fail := 0
 var layout := {}
+var _nets: Array[EstateNet] = []
+var _hubs: Array[HubState] = []
 
 
 func _ok(what: String, cond: bool, detail: String = "") -> void:
@@ -59,6 +66,7 @@ func _init() -> void:
 		return
 	_fresh()
 	_ops()
+	_house_panels()
 	_progress()
 	_save()
 	_coop()
@@ -70,41 +78,81 @@ func _init() -> void:
 
 
 func _end() -> void:
+	# The checks' lambdas hold the states they listen to: undo the rings, or they leak.
+	for h in _hubs:
+		for con in h.committed.get_connections():
+			h.committed.disconnect(con.callable)
+	_hubs.clear()
+	for n in _nets:
+		n.leave()          # closes the loopback links, which hold each other
+	for n in _nets:
+		n.free()
 	print("[estate-hub] %d ok, %d FAIL" % [_pass, _fail])
 	quit(1 if _fail > 0 else 0)
 
 
+## A solo estate (a host with no clients), started fresh.
+func _solo() -> HubState:
+	var n := EstateNet.new()
+	_nets.append(n)
+	var s := HubState.new(n, layout)
+	_hubs.append(s)
+	s.start_new()
+	return s
+
+
+## A host and a client on the loopback; the client welcomed. [host, client].
+func _pair() -> Array:
+	var hn := EstateNet.new()
+	var cn := EstateNet.new()
+	_nets.append_array([hn, cn])
+	var host := HubState.new(hn, layout)
+	var client := HubState.new(cn, layout)
+	_hubs.append_array([host, client])
+	host.start_new()
+	EstateNet.loopback(hn, cn)
+	_pump([hn, cn])
+	return [host, client]
+
+
+func _pump(nets: Array) -> void:
+	for i in 6:
+		for n in nets:
+			(n as EstateNet).poll()
+
+
 func _fresh() -> void:
-	var s := HubState.fresh(layout)
-	var d := s.data
+	var s := _solo()
 	_ok("fresh: relics sealed, wings dark, windows whole, fuses ok, rot door clear",
-			d.relics.values().all(func(v) -> bool: return v == "sealed")
-			and d.wings.values().all(func(v) -> bool: return v == "dark")
+			s.is_started() and s.relic("brickwell") == "sealed" and s.wing("east") == "dark"
+			and s.wing("foyer") == "dark"
 			and s.panel("foyer_w1") == "intact" and s.panel("east_w1") == "intact"
-			and d.fuses.values().all(func(v) -> bool: return v == "ok")
-			and s.panel("east_door_rot") == "broken"
-			and s.seq() == 0 and not s.in_mission() and d.beats.is_empty())
+			and s.fuse("foyer") == "ok" and s.fuse("east") == "ok"
+			and s.panel("east_door_rot") == "broken" and s.visits() == 0 and not s.in_mission())
 
 
 func _ops() -> void:
-	var s := HubState.fresh(layout)
+	var s := _solo()
 	var seen: Array = []
 	s.committed.connect(func(q: int, op: String, a: Array) -> void: seen.append([q, op, a]))
-	_ok("ops: glass cannot be boarded", not s.commit("panel_set", ["foyer_w1", "boarded"]))
-	_ok("ops: a window breaks", s.commit("panel_set", ["foyer_w1", "broken"])
-			and s.panel("foyer_w1") == "broken" and s.seq() == 1)
-	_ok("ops: ...but not twice", not s.commit("panel_set", ["foyer_w1", "broken"]))
-	_ok("ops: a broken window is boarded", s.commit("panel_set", ["foyer_w1", "boarded"])
-			and s.panel("foyer_w1") == "boarded")
-	_ok("ops: a boarded window can break again", s.commit("panel_set", ["foyer_w1", "broken"]))
+	_ok("ops: glass cannot be mended", not s.commit("panel_set", ["foyer_w1", false]))
+	_ok("ops: a window breaks", s.commit("panel_set", ["foyer_w1", true])
+			and s.panel("foyer_w1") == "broken")
+	_ok("ops: ...but not twice", not s.commit("panel_set", ["foyer_w1", true]))
+	_ok("ops: a broken window mended shows boards", s.commit("panel_set", ["foyer_w1", false])
+			and s.panel("foyer_w1") == "boarded" and s.panel_was("foyer_w1"))
+	_ok("ops: a boarded window can break again", s.commit("panel_set", ["foyer_w1", true]))
+	_ok("ops: rot grows back over its door, and is burnt off",
+			s.commit("panel_set", ["east_door_rot", false]) and s.panel("east_door_rot") == "intact"
+			and s.commit("panel_set", ["east_door_rot", true]) and s.panel("east_door_rot") == "broken")
 	_ok("ops: a fuse blows and is fixed, once each",
 			s.commit("fuse_set", ["foyer", "blown"]) and not s.commit("fuse_set", ["foyer", "blown"])
 			and s.commit("fuse_set", ["foyer", "ok"]) and s.fuse("foyer") == "ok")
-	var before := s.data.duplicate(true)
+	var before := s.to_data()
 	var refused := [
 		["rattle", ["brickwell"]], ["mission_end", ["brickwell", true]],
-		["panel_set", ["no_such_window", "broken"]], ["panel_set", ["foyer_w2", "shattered"]],
-		["relic_set", ["brickwell", "sealed"]], ["fly_away", []], ["visit", ["extra"]],
+		["panel_set", ["no_such_window", true]], ["panel_set", ["foyer_w2", "shattered"]],
+		["fuse_set", ["attic", "blown"]], ["fly_away", []], ["visit", ["extra"]],
 	]
 	var all_refused := true
 	for r in refused:
@@ -112,13 +160,35 @@ func _ops() -> void:
 			all_refused = false
 			print("    accepted: ", r)
 	_ok("ops: senseless ops are refused and change nothing (%d tried)" % refused.size(),
-			all_refused and s.data == before and s.rejected >= refused.size())
-	_ok("ops: each committed op was emitted once, numbered in order",
-			seen.size() == s.seq() and seen.map(func(e) -> int: return e[0]) == range(1, s.seq() + 1))
+			all_refused and s.to_data() == before and s.rejected >= refused.size())
+	var seqs: Array = seen.map(func(e) -> int: return e[0])
+	var ordered := true
+	for i in range(1, seqs.size()):
+		ordered = ordered and seqs[i] > seqs[i - 1]
+	_ok("ops: each committed op was emitted once, in the net's order (%d)" % seen.size(),
+			seen.size() == 7 and ordered)
+
+
+func _house_panels() -> void:
+	# House's EstatePanels keeps no state; attached, its requests go through the
+	# hub (the host judges) and committed panels show on it. No shell here: the
+	# looks themselves are House's probe's; this checks the wiring.
+	var s := _solo()
+	var hp := EstatePanels.new()
+	s.attach_panels(hp)
+	hp.panel_set("foyer_w1", true)
+	var broke := s.panel("foyer_w1")
+	hp.panel_board("foyer_w1")
+	var boarded := s.panel("foyer_w1")
+	hp.panel_board("foyer_w2")      # glass cannot be boarded: refused by the hub
+	_ok("house panels: their requests go through the hub (%s, then %s; glass refused)" % [broke, boarded],
+			broke == "broken" and boarded == "boarded" and s.panel("foyer_w2") == "intact")
+	hp.free()
+	s.panels = null
 
 
 func _progress() -> void:
-	var s := HubState.fresh(layout)
+	var s := _solo()
 	var dir := HubDirector.new(s, layout)
 	s.commit("mission_start", ["brickwell"])
 	dir.end_mission("brickwell", true)
@@ -133,39 +203,52 @@ func _progress() -> void:
 
 
 func _save() -> void:
-	var s := HubState.fresh(layout)
+	var s := _solo()
 	s.commit("visit")
-	s.commit("panel_set", ["foyer_w2", "broken"])
+	s.commit("panel_set", ["foyer_w2", true])
 	s.commit("rot_set", ["foyer_w2", 0.5])
 	s.commit("fuse_set", ["east", "blown"])
 	s.commit("say", ["hint_window"])
+	s.commit("beat", ["probe_beat"])
 	s.commit("mission_start", ["brickwell"])
 	_ok("save: written", s.save(DEV_SAVE) == OK and FileAccess.file_exists(DEV_SAVE))
-	var back := HubState.load_or_fresh(DEV_SAVE, layout)
-	var b: HubState = back.state
-	_ok("save: read back exactly (seq %d, %d visits, mission %s)" % [b.seq(), int(b.data.visits), b.data.mission],
-			back.why == "" and b.data == s.data,
-			"%s\n    vs %s" % [JSON.stringify(b.data), JSON.stringify(s.data)])
+	var b := _loaded(DEV_SAVE)
+	_ok("save: read back exactly (%d keys, mission %s)" % [b.to_data().size(), b.mission()],
+			b.to_data() == s.to_data(),
+			"%s\n    vs %s" % [JSON.stringify(b.to_data()), JSON.stringify(s.to_data())])
 	_ok("save: a missing file starts a new estate",
-			HubState.load_or_fresh("user://dev/estate_hub_probe_none.json", layout).why == "missing")
+			_loaded_why("user://dev/estate_hub_probe_none.json") == "missing")
 	_write("user://dev/estate_hub_probe_bad.json", "{ not json")
-	_ok("save: a broken file starts a new estate",
-			HubState.load_or_fresh("user://dev/estate_hub_probe_bad.json", layout).why == "broken")
-	var newer := s.data.duplicate(true)
-	newer.format = HubState.FORMAT + 1
+	_ok("save: a broken file starts a new estate", _loaded_why("user://dev/estate_hub_probe_bad.json") == "broken")
+	var newer := s.to_data()
+	newer["hub/format"] = HubState.FORMAT + 1
 	_write("user://dev/estate_hub_probe_new.json", JSON.stringify(newer))
 	_ok("save: a newer format is not read (and so not overwritten)",
-			HubState.load_or_fresh("user://dev/estate_hub_probe_new.json", layout).why == "newer")
-	var small := layout.duplicate(true)
-	small.panels = (small.panels as Array).filter(func(p) -> bool: return p.id != "east_w1")
-	var old := HubState.fresh(small)
-	old.commit("panel_set", ["foyer_w1", "broken"])
-	old.save("user://dev/estate_hub_probe_old.json")
-	var grown: HubState = HubState.load_or_fresh("user://dev/estate_hub_probe_old.json", layout).state
+			_loaded_why("user://dev/estate_hub_probe_new.json") == "newer")
+	var old := s.to_data()
+	old.erase("panel/east_w1")
+	old.erase("panel/east_w1/was")
+	_write("user://dev/estate_hub_probe_old.json", JSON.stringify(old))
+	var grown := _loaded("user://dev/estate_hub_probe_old.json")
 	_ok("save: a layout grown since gets its new window, the rest kept",
-			grown.panel("east_w1") == "intact" and grown.panel("foyer_w1") == "broken")
+			grown.panel("east_w1") == "intact" and grown.panel("foyer_w2") == "broken")
 	_ok("save: the real slot is under saves/estate/ (not written here)",
 			HubState.save_path() == "user://saves/estate/slot1.json")
+
+
+func _loaded(path: String) -> HubState:
+	var n := EstateNet.new()
+	_nets.append(n)
+	var s := HubState.new(n, layout)
+	_hubs.append(s)
+	s.load_or_new(path)
+	return s
+
+
+func _loaded_why(path: String) -> String:
+	var n := EstateNet.new()
+	_nets.append(n)
+	return HubState.new(n, layout).load_or_new(path)
 
 
 func _write(path: String, text: String) -> void:
@@ -175,42 +258,41 @@ func _write(path: String, text: String) -> void:
 
 
 func _coop() -> void:
-	var host := HubState.fresh(layout)
-	var client := HubState.from_data(host.data, layout)
-	client.is_host = false
-	var wire: Array = []        # committed ops on their way to the client
-	host.committed.connect(func(q: int, op: String, a: Array) -> void: wire.append([q, op, a.duplicate()]))
-	client.send_to_host = func(op: String, a: Array) -> void: host.request(op, a)
-	var flush := func(shuffle: bool) -> void:
-		if shuffle:
-			wire.reverse()
-		for m in wire:
-			client.apply(m[0], m[1], m[2])
-		wire.clear()
+	var pair := _pair()
+	var host: HubState = pair[0]
+	var client: HubState = pair[1]
+	_ok("co-op: the client's welcome carries the estate",
+			client.is_started() and client.net.state.digest() == host.net.state.digest())
+	host.commit("panel_set", ["foyer_w1", true])
+	_pump([host.net, client.net])
+	var asked := client.request("panel_set", ["foyer_w1", false])
+	_ok("co-op: a client's request changes nothing until the host says",
+			not asked and client.panel("foyer_w1") == "broken")
+	_pump([host.net, client.net])
+	_ok("co-op: ...then arrives as the host's command", client.panel("foyer_w1") == "boarded"
+			and host.panel("foyer_w1") == "boarded")
+	client.request("relic_set", ["brickwell", "sealed"])
+	client.request("panel_set", ["foyer_w2", false])
+	_pump([host.net, client.net])
+	_ok("co-op: a request the host refuses never happens",
+			client.panel("foyer_w2") == "intact" and host.rejected >= 2)
 	var dir := HubDirector.new(host, layout, HubDirector.load_story())
 	dir.arrive()
-	host.commit("panel_set", ["foyer_w1", "broken"])
-	flush.call(false)
-	var asked := client.request("panel_set", ["foyer_w1", "boarded"])
-	_ok("co-op: a client's request changes nothing until the host says",
-			not asked and client.seq() == host.seq() - 1)
-	flush.call(false)
-	_ok("co-op: ...then arrives as the host's op", client.panel("foyer_w1") == "boarded"
-			and client.data == host.data)
 	host.commit("mission_start", ["brickwell"])
 	dir.end_mission("brickwell", true)
 	dir.arrive()
 	dir.arrive()
 	dir.tick(30.0)
-	var gaps := client.gaps_seen
-	flush.call(true)
-	_ok("co-op: a mission and story beats delivered backwards end the same (%d ops, %d held)" % [
-			host.seq(), client.gaps_seen - gaps],
-			client.data == host.data and client.gaps_seen > gaps)
-	client.apply(3, "panel_set", ["foyer_w2", "broken"])
-	_ok("co-op: an op seen twice is dropped", client.data == host.data)
-	var late := HubState.from_data(host.data, layout)
-	_ok("co-op: a late joiner from the dictionary is the same estate", late.data == host.data)
+	_pump([host.net, client.net])
+	_ok("co-op: a mission and story beats leave both states equal (%d commands)" % host.net.seq,
+			client.net.state.digest() == host.net.state.digest() and client.wing("east") == "lit")
+	var ln := EstateNet.new()
+	_nets.append(ln)
+	var late := HubState.new(ln, layout)
+	EstateNet.loopback(host.net, ln)
+	_pump([host.net, client.net, ln])
+	_ok("co-op: a late joiner's welcome is the same estate",
+			late.to_data() == host.to_data() and late.relic("brickwell") == "stabilised")
 
 
 func _story() -> void:
@@ -219,37 +301,37 @@ func _story() -> void:
 	# Our own beats, so the checks do not hang on what the story file says.
 	var beats := [
 		{"id": "b_return", "when": {"visit": 2},
-			"ops": [["panel_set", ["foyer_w1", "broken"]], ["fuse_set", ["foyer", "blown"]]]},
+			"ops": [["panel_set", ["foyer_w1", true]], ["fuse_set", ["foyer", "blown"]]]},
 		{"id": "b_won", "when": {"won": "brickwell"}, "after": 20,
-			"ops": [["panel_set", ["east_w1", "broken"]]]},
+			"ops": [["panel_set", ["east_w1", true]]]},
 		{"id": "b_stale", "when": {"visit": 3},
 			"ops": [["fuse_set", ["foyer", "ok"]], ["fuse_set", ["east", "blown"]]]},
 	]
-	var s := HubState.fresh(layout)
+	var s := _solo()
 	var dir := HubDirector.new(s, layout, beats)
 	var rattles := [0]
 	s.committed.connect(func(_q: int, op: String, _a: Array) -> void:
 		if op == "rattle":
 			rattles[0] += 1)
 	dir.arrive()
-	var seq := s.seq()
+	var seq := s.net.seq
 	for i in 3600:
 		dir.tick(1.0)
 	_ok("story: an hour in the hub, nothing gets worse by itself",
-			s.seq() == seq and s.panel("foyer_w1") == "intact" and s.fuse("foyer") == "ok")
+			s.net.seq == seq and s.panel("foyer_w1") == "intact" and s.fuse("foyer") == "ok")
+	var ran := dir.arrive()
 	_ok("story: a beat runs when its visit comes (window %s, fuse %s)" % [
 			s.panel("foyer_w1"), s.fuse("foyer")],
-			dir.arrive() == 1 and s.panel("foyer_w1") == "broken" and s.fuse("foyer") == "blown"
-			and s.data.beats.has("b_return"))
-	s.commit("panel_set", ["foyer_w1", "boarded"])
+			ran == 1 and s.panel("foyer_w1") == "broken" and s.fuse("foyer") == "blown"
+			and s.beat_done("b_return"))
+	s.commit("panel_set", ["foyer_w1", false])
 	s.commit("fuse_set", ["foyer", "ok"])
 	s.commit("mission_start", ["brickwell"])
 	dir.end_mission("brickwell", true)
-	_ok("story: ...and only once (window stays boarded)", s.panel("foyer_w1") == "boarded")
+	_ok("story: ...and only once (the window stays boarded)", s.panel("foyer_w1") == "boarded")
 	dir.arrive()   # visit 3: b_stale; b_won waits for its seconds
 	_ok("story: an op that no longer makes sense is skipped, the rest runs",
-			s.fuse("foyer") == "ok" and s.fuse("east") == "blown"
-			and s.data.beats.has("b_stale"))
+			s.fuse("foyer") == "ok" and s.fuse("east") == "blown" and s.beat_done("b_stale"))
 	dir.tick(10.0)
 	var early := s.panel("east_w1")
 	dir.tick(11.0)
@@ -260,16 +342,16 @@ func _story() -> void:
 
 	# A reload runs nothing twice.
 	s.save(DEV_SAVE)
-	var back: HubState = HubState.load_or_fresh(DEV_SAVE, layout).state
+	var back := _loaded(DEV_SAVE)
 	var d2 := HubDirector.new(back, layout, beats)
-	var seq2 := back.seq()
+	var seq2 := back.net.seq
 	d2.arrive()
 	d2.tick(30.0)
-	_ok("story: after a reload no beat runs again (%d ops: the visit only)" % (back.seq() - seq2),
-			back.seq() - seq2 == 1)
+	_ok("story: after a reload no beat runs again (%d commands: the visit only)" % (back.net.seq - seq2),
+			back.net.seq - seq2 == 1)
 
 	# A sealed relic never rattles.
-	var s2 := HubState.fresh(layout)
+	var s2 := _solo()
 	var r2 := [0]
 	s2.committed.connect(func(_q: int, op: String, _a: Array) -> void:
 		if op == "rattle":
@@ -279,13 +361,13 @@ func _story() -> void:
 	d3.arrive()
 	_ok("story: a sealed relic does not rattle", r2[0] == 0 and s2.panel("foyer_w1") == "broken")
 
-	var s3 := HubState.fresh(layout)
+	var s3 := _solo()
 	var d4 := HubDirector.new(s3, layout)
 	var said: Array = []
 	s3.committed.connect(func(_q: int, op: String, args: Array) -> void:
 		if op == "say":
 			said.append(args[0]))
-	s3.commit("panel_set", ["foyer_w2", "broken"])
+	s3.commit("panel_set", ["foyer_w2", true])
 	for i in 59:
 		d4.tick(1.0)
 	var none_yet := said.size()
@@ -293,23 +375,23 @@ func _story() -> void:
 		d4.tick(1.0)
 	_ok("story: the caretaker hints after a minute with a window open (%s)" % [said],
 			none_yet == 0 and said == ["hint_window"])
-	s3.commit("panel_set", ["foyer_w2", "boarded"])
+	s3.commit("panel_set", ["foyer_w2", false])
 	for i in 70:
 		d4.tick(1.0)
 	_ok("story: ...and not when all is fixed", said.size() == 1)
 
 
 func _mission() -> void:
-	var s := HubState.fresh(layout)
+	var s := _solo()
 	var dir := HubDirector.new(s, layout)
 	dir.arrive()
 	_ok("mission: starts from its relic", dir.start_mission("brickwell") and s.in_mission())
 	_ok("mission: not twice at once", not dir.start_mission("brickwell"))
-	var seq := s.seq()
+	var seq := s.net.seq
 	for i in 600:
 		dir.tick(1.0)
-	_ok("mission: the hub holds still while it runs (no visit, no events)",
-			not s.commit("visit") and s.seq() == seq)
+	_ok("mission: the hub holds still while it runs (no visit, no beats)",
+			not s.commit("visit") and s.net.seq == seq)
 	_ok("mission: a loss stabilises nothing",
 			dir.end_mission("brickwell", false) and s.relic("brickwell") == "sealed" and s.wing("east") == "dark")
 	dir.start_mission("brickwell")
@@ -317,7 +399,26 @@ func _mission() -> void:
 			dir.end_mission("brickwell", true) and s.relic("brickwell") == "stabilised"
 			and s.wing("east") == "lit" and not s.in_mission())
 	dir.arrive()
-	_ok("mission: coming back counts the visit (%d)" % int(s.data.visits), int(s.data.visits) == 2)
+	_ok("mission: coming back counts the visit (%d)" % s.visits(), s.visits() == 2)
+
+	# With the Net chat's wallets: a mission is a flashback (Estate.md 8.2-8.4).
+	var w := _solo()
+	var wl := EstateWallets.new()
+	wl.net = w.net
+	# Its two handlers this needs (its _ready also wants EstatePlayers).
+	w.net.handle(EstateWallets.FLASHBACK, wl._on_flashback)
+	w.net.handle(EstateWallets.FLASHBACK_END, wl._on_flashback_end)
+	w.net.handle(EstateWallets.LIVES, func(args: Array, _from: int) -> void:
+		w.net.state.set_value("lives", int(args[0])))
+	var wd := HubDirector.new(w, layout)
+	wd.wallets = wl
+	wd.start_mission("brickwell")
+	var during := wl.in_flashback()
+	var lives := wl.lives()
+	wd.end_mission("brickwell", true)
+	_ok("mission: with wallets it is a flashback (in one: %s, lives %d), over at its end" % [during, lives],
+			during and lives == EstateScaling.ivalue("lives", 1) and not wl.in_flashback())
+	wl.free()
 
 
 func _scaling() -> void:
@@ -344,7 +445,7 @@ func _scaling() -> void:
 
 func _caretaker() -> void:
 	var c := HubCaretaker.load_lines()
-	var keys := ["arrive_first", "arrive", "window_broke", "window_boarded", "window_mended",
+	var keys := ["arrive_first", "arrive", "window_broke", "window_boarded",
 			"rot_grew", "door_sealed", "rot_burnt", "fuse_blew", "fuse_fixed", "relic_rattled",
 			"wing_lit", "mission_won", "mission_lost", "hint_window", "hint_fuse", "hint_rot"]
 	var missing := keys.filter(func(k) -> bool: return (c.lines.get(k, []) as Array).is_empty())
@@ -353,31 +454,28 @@ func _caretaker() -> void:
 	var no_brief: Array = (layout.relics as Array).map(func(r) -> String: return r.id) \
 			.filter(func(id) -> bool: return c.briefing(id).is_empty())
 	_ok("caretaker: every relic has a briefing", no_brief.is_empty(), str(no_brief))
-	var host := HubState.fresh(layout)
-	var client := HubState.from_data(host.data, layout)
-	client.is_host = false
+	var pair := _pair()
+	var host: HubState = pair[0]
+	var client: HubState = pair[1]
 	var host_lines: Array = []
 	var client_lines: Array = []
 	host.committed.connect(func(q: int, op: String, a: Array) -> void:
-		host_lines.append(c.line_for(q, op, a, host))
-		client.apply(q, op, a))
+		host_lines.append(c.line_for(q, op, a, host)))
 	client.committed.connect(func(q: int, op: String, a: Array) -> void:
 		client_lines.append(c.line_for(q, op, a, client)))
 	var dir := HubDirector.new(host, layout, HubDirector.load_story())
 	dir.arrive()
+	dir.arrive()
+	host.commit("panel_set", ["foyer_w1", false])
 	host.commit("mission_start", ["brickwell"])
 	dir.end_mission("brickwell", true)
 	dir.arrive()
-	dir.arrive()
-	dir.tick(30.0)
 	host.commit("say", ["hint_window"])
 	host.commit("say", ["hint_window"])
+	_pump([host.net, client.net])
 	var spoken := host_lines.filter(func(l: String) -> bool: return l != "")
-	_ok("caretaker: host and client say the same lines (%d of %d ops spoke)" % [spoken.size(), host_lines.size()],
+	_ok("caretaker: host and client say the same lines (%d of %d commands spoke)" % [
+			spoken.size(), host_lines.size()],
 			host_lines == client_lines and spoken.size() >= 5)
 	_ok("caretaker: a hint said twice moves on to its next line",
 			host_lines[-1] != host_lines[-2] and host_lines[-1] != "")
-	# The lambdas above hold host and client in a ring: undo it, or they leak.
-	for st in [host, client]:
-		for con in (st as HubState).committed.get_connections():
-			(st as HubState).committed.disconnect(con.callable)
