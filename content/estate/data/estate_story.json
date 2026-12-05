@@ -1,12 +1,12 @@
 {
 	"format": 1,
-	"about": "The hub's story beats (Docs/EstateHub.md 4): the only way the house gets worse. Each runs once, when every condition in 'when' holds; 'after' runs it that many seconds into the visit. Placeholder beats until the story is written.",
+	"about": "The hub's story beats (Docs/EstateHub.md 4): the only way the house gets worse. Panels in the agreed bool form: true breaks, false mends (rot: grows over its door). Each runs once, when every condition in 'when' holds; 'after' runs it that many seconds into the visit. Placeholder beats until the story is written.",
 	"beats": [
 		{"id": "first_return", "when": {"visit": 2},
-			"ops": [["panel_set", ["foyer_w1", "broken"]], ["fuse_set", ["foyer", "blown"]]]},
+			"ops": [["panel_set", ["foyer_w1", true]], ["fuse_set", ["foyer", "blown"]]]},
 		{"id": "brickwell_aftermath", "when": {"won": "brickwell"}, "after": 20,
-			"ops": [["panel_set", ["east_w1", "broken"]]]},
+			"ops": [["panel_set", ["east_w1", true]]]},
 		{"id": "rot_reaches_east", "when": {"visit": 3},
-			"ops": [["rot_set", ["foyer_w1", 1.0]], ["panel_set", ["east_door_rot", "intact"]]]}
+			"ops": [["rot_set", ["foyer_w1", 1.0]], ["panel_set", ["east_door_rot", false]]]}
 	]
 }

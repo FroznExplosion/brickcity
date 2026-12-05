@@ -31,14 +31,12 @@ static func load_lines() -> HubCaretaker:
 static func key_for(op: String, args: Array, state: HubState) -> String:
 	match op:
 		"panel_set":
+			# The agreed bool form: true breaks, false mends (a window gets
+			# boards; a rot panel false is rot grown back over its door).
 			var rot: bool = state.kinds.get(args[0], "") == "rot"
-			match args[1]:
-				"broken":
-					return "rot_burnt" if rot else "window_broke"
-				"boarded":
-					return "window_boarded"
-				"intact":
-					return "door_sealed" if rot else "window_mended"
+			if bool(args[1]):
+				return "rot_burnt" if rot else "window_broke"
+			return "door_sealed" if rot else "window_boarded"
 		"fuse_set":
 			return "fuse_blew" if args[1] == "blown" else "fuse_fixed"
 		"rot_set":
@@ -50,7 +48,7 @@ static func key_for(op: String, args: Array, state: HubState) -> String:
 		"mission_end":
 			return "mission_won" if args[1] else "mission_lost"
 		"visit":
-			return "arrive_first" if int(state.data.visits) == 1 else "arrive"
+			return "arrive_first" if state.visits() == 1 else "arrive"
 		"say":
 			return args[0]
 		"beat":
@@ -68,7 +66,7 @@ func line_for(seq: int, op: String, args: Array, state: HubState) -> String:
 		return ""
 	# A hint cycles through its lines by how often it was said; an event's line
 	# by its place in the order.
-	var i := int(state.data.said.get(key, 1)) - 1 if op == "say" else seq
+	var i := maxi(state.said(key), 1) - 1 if op == "say" else seq
 	return String(options[posmod(i, options.size())])
 
 
