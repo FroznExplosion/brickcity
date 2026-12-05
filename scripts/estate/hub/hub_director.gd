@@ -14,10 +14,12 @@ extends RefCounted
 ##     {"id": "first_return",
 ##      "when": {"visit": 2, "won": "brickwell"},   # every condition named must hold
 ##      "after": 20,                                # optional: seconds into the visit
-##      "ops": [["panel_set", ["foyer_w1", "broken"]], ["fuse_set", ["foyer", "blown"]]]}
+##      "ops": [["panel_set", ["foyer_w1", true]], ["fuse_set", ["foyer", "blown"]]]}
 ##
-## Each beat runs once (the `beat` op marks it in the state, so a save reloaded
-## does not run it again). An op that makes no sense by then (the window is
+## Panels take the agreed bool form (Docs/EstateHouse.md 9.4): true breaks,
+## false mends (a window gets boards; a rot panel false is rot grown back over
+## its door). Each beat runs once (the `beat` op marks it in the state, so a
+## save reloaded does not run it again). An op that makes no sense by then (the window is
 ## already broken) is refused and skipped. After a beat, every stabilised
 ## relic whose wing is now in danger rattles.
 
@@ -27,11 +29,18 @@ const DANGER_ROT := 0.5
 ## Seconds with something broken and nothing fixed before the caretaker hints.
 const HINT_AFTER := 60.0
 
+## A relic's flashback starts with this much of each player's flashback
+## bricks and plasma unless its layout entry says otherwise (Estate.md 8.3).
+const FLASHBACK_BRICKS := 0.0
+const FLASHBACK_PLASMA := 60.0
+
 var state: HubState
 var layout: Dictionary
 var beats: Array = []
-## Players in the team, for the scaling table. Set by the hub (Net's count).
-var players := 1
+## The Net chat's wallets (Estate.md 8.2-8.4) when the scene has them: a
+## mission is a flashback there (fresh flashback pools, the lives pool set,
+## scores into the relic's chest at its end).
+var wallets: EstateWallets = null
 
 var _in_hub := 0.0
 var _since_fix := 0.0
@@ -81,8 +90,30 @@ func arrive() -> int:
 
 
 ## Any player at the relic: the whole team goes. False if a mission is on.
+## With wallets, the flashback starts too, the lives pool from the scaling
+## table for the team as it is now.
 func start_mission(relic: String) -> bool:
-	return state.commit("mission_start", [relic])
+	if not state.commit("mission_start", [relic]):
+		return false
+	if wallets != null:
+		var r: Dictionary = _relic(relic)
+		wallets.flashback_start(relic, float(r.get("bricks", FLASHBACK_BRICKS)),
+				float(r.get("plasma", FLASHBACK_PLASMA)), EstateScaling.ivalue("lives", team_size()))
+	return true
+
+
+## Players in the team: player ids (a machine may hold several, split
+## screen), else machines.
+func team_size() -> int:
+	var pl: Dictionary = state.net.state.get_value("players", {})
+	return maxi(1, pl.size() if not pl.is_empty() else state.net.peers().size())
+
+
+func _relic(id: String) -> Dictionary:
+	for r in layout.get("relics", []):
+		if r.id == id:
+			return r
+	return {}
 
 
 ## The host's MissionRun saw the mission end. A win stabilises the relic and
@@ -90,6 +121,8 @@ func start_mission(relic: String) -> bool:
 func end_mission(relic: String, won: bool) -> bool:
 	if not state.commit("mission_end", [relic, won]):
 		return false
+	if wallets != null:
+		wallets.flashback_end()
 	if won:
 		state.commit("relic_set", [relic, "stabilised"])
 		var w: String = _relic_wing.get(relic, "")
@@ -116,7 +149,7 @@ func tick(delta: float) -> void:
 ## Is this beat's `when` true now? (Not whether it ran; not its `after`.)
 func beat_due(b: Dictionary) -> bool:
 	var when: Dictionary = b.get("when", {})
-	if when.has("visit") and int(state.data.visits) < int(when.visit):
+	if when.has("visit") and state.visits() < int(when.visit):
 		return false
 	if when.has("won") and state.relic(when.won) != "stabilised":
 		return false
@@ -155,7 +188,7 @@ func _run_due(timed: bool) -> int:
 	var ran := 0
 	for b in beats:
 		var id: String = b.get("id", "")
-		if id == "" or state.data.beats.has(id) or not beat_due(b):
+		if id == "" or state.beat_done(id) or not beat_due(b):
 			continue
 		if b.has("after") != timed:
 			continue
@@ -178,9 +211,10 @@ func _rattle() -> void:
 
 
 func _on_committed(_seq: int, op: String, args: Array) -> void:
-	var fixed: bool = (op == "panel_set" and args[1] == "boarded") \
-			or (op == "fuse_set" and args[1] == "ok") \
-			or (op == "panel_set" and args[1] == "broken" and _rot_doors.has(args[0]))
+	# A window mended (false), a rot door burnt clear (true), a fuse fixed.
+	var fixed: bool = (op == "panel_set" and not bool(args[1]) and _window_wing.has(args[0])) \
+			or (op == "panel_set" and bool(args[1]) and _rot_doors.has(args[0])) \
+			or (op == "fuse_set" and args[1] == "ok")
 	if fixed:
 		_since_fix = 0.0
 		_hinted = false

@@ -639,11 +639,13 @@ the player carries it (a carrier going down puts it down; walked over, picked up
 again). At the portal door it is set on the portal and charges in combat.
 Health 2500, the director's: the stand's objective only forwards the hits.
 
-**Guards are pulled in by the tug-of-war** (Docs/EstateCapture.md 6, the
-Capture chat's): each guard is a `GuardianSpirit` in a `GuardianCapture`, the
-player's beam is a `BeamTool`; a won tug captures the guard where it is and
-its piece drops. **Carrying the whole Seal slows the carrier** (legs x0.7), and
-one blow of 15 or more knocks it loose a step away (E picks it up).
+**Guards are won by the tug-of-war** (2026-12-05, Docs/EstateCapture.md 2 and
+6; it replaced the stand-in that boxed a guard held 1.5 s at its floor): a
+guard is a `GuardianSpirit`; every player's beam on it pulls a bar the host
+steps (`MissionScene.capture`); the bar full, it is captured and drops its
+piece; the bar empty, it throws the beams on it off for 2.5 s.
+**Carrying the whole Seal slows the carrier** (legs x0.7), and one blow of
+15 or more knocks it loose a step away (E picks it up).
 
 ### 12.3 Checkpoints and lives
 

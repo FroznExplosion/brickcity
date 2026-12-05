@@ -79,7 +79,11 @@ func put_down(g: BaseGhost) -> void:
 		return
 	hit(g, 1.0e6, true)
 	if is_instance_valid(g) and g.is_special() and g.phase != BaseGhost.Phase.GONE:
-		g.capture_into(g.global_position, 0.1)
+		if g is GuardianSpirit:
+			# Through the host's one function, as a won tug does (EstateCapture.md 2.3).
+			s.capture.guardian_set((g as GuardianSpirit).guardian_id, GuardianCapture.State.CAPTURED)
+		else:
+			g.capture_into(g.global_position, 0.1)
 
 
 func clear_free() -> void:
@@ -228,15 +232,15 @@ func run(scene: MissionScene) -> void:
 		hit(guard, 1.0e6, false)
 		broke = guard.is_exposed()
 	await go(Vector3(-8, 0, -9))
-	# The tug-of-war (EstateCapture.md 6): one beam, ~11.5 s plus surges.
+	# The tug-of-war: one beam, no counter, ~11.5 s plus surges (EstateCapture.md 2.2).
 	var boxed := await until(func() -> bool: return not is_instance_valid(guard) or guard.phase == BaseGhost.Phase.GONE,
-			30.0, func() -> void:
+			45.0, func() -> void:
 				if is_instance_valid(guard):
 					s.beam_forced = true
 					s.pawn.place(guard.global_position + Vector3(0, -guard.global_position.y + 0.05, 3.0))
 					aim_at(guard.aim_center()))
 	s.beam_forced = false
-	check("the guard (an armchair Mimic) broken, then pulled in by the beam's tug-of-war",
+	check("the guard (an armchair Mimic) broken, and won by the beam's tug-of-war",
 			broke and boxed and d.state.pieces.p1.where == MissionState.DROPPED)
 	var p1_at := MissionState.vec(d.state.pieces.p1.at)
 	await go(p1_at)
