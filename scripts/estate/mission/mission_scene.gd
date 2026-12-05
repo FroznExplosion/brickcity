@@ -59,9 +59,11 @@ const PICKUP_RADIUS := 1.6
 const FRAME_RADIUS := 2.6
 const BUILD_REACH := 30.0
 const SECTIONS := [
-	{"name": "Kinetic", "ids": [&"wall", &"blaster"]},
+	{"name": "Kinetic", "ids": [&"wall", &"blaster", &"cannon"]},
 	{"name": "Plasma", "ids": [&"ward", &"trapper"]},
 ]
+## Holding H on a tower repairs it every REPAIR_EVERY s.
+const REPAIR_EVERY := 0.5
 
 var director: HauntDirector
 var net: EstateNet
@@ -116,6 +118,11 @@ var _e_held := 0.0
 ## Room id -> what lives there: [[furniture, archetype, at, special or -1, piece or ""]].
 var _room_specs := {}
 var screams := 0
+## The towers this machine's player has unlocked and brings (EstateTowers).
+var towers: EstateTowers
+var map: MissionMap
+var _h_held := 0.0
+var unlocked_now := &""
 ## The local player's beam modes; it is what holds the beam off after a guard breaks free.
 var tool: BeamTool
 var _section := -1
@@ -146,6 +153,7 @@ func _ready() -> void:
 	_build_player()
 	_build_players()
 	_build_beam()
+	towers = EstateTowers.load_from(UserPaths.DEV + "estate_towers_gate.json" if _gate else "")
 	_build_stand()
 	_build_rooms()
 	_build_seal()
@@ -153,8 +161,12 @@ func _ready() -> void:
 	_bar("front", false)
 	_bar("cellar", true)
 	_listen()
+	var party := maxi(players.all_pids().size(), 1)
+	director.scale = EstateScaling.value("wave_size", party)
+	_send_loadout()
 	if director.is_host:
-		wallets.flashback_start(RELIC, START_BRICKS, START_PLASMA, MissionState.START_LIVES)
+		director.state.lives = EstateScaling.ivalue("lives", party)
+		wallets.flashback_start(RELIC, START_BRICKS, START_PLASMA, int(director.state.lives))
 		for pid in players.all_pids():
 			director.player_join(str(pid))
 		director.checkpoint_reached("cp0")
@@ -756,6 +768,11 @@ func _listen() -> void:
 	net.on_request(&"mission_build", func(args: Array, from: int) -> void:
 		if EstatePlayers.peer_of(int(args[0])) == from:
 			build_for(int(args[0]), StringName(args[1]), args[2], float(args[3])))
+	net.handle(&"mission_loadout", func(args: Array, _from: int) -> void:
+		net.state.set_value("loadout/%d" % int(args[0]), args[1]), true)
+	net.on_request(&"mission_repair", func(args: Array, from: int) -> void:
+		if EstatePlayers.peer_of(int(args[0])) == from:
+			repair_for(int(args[0]), String(args[1])))
 	net.on_request(&"mission_tower", func(args: Array, from: int) -> void:
 		if EstatePlayers.peer_of(int(args[0])) == from:
 			tower_op(int(args[0]), String(args[1]), String(args[2])))
@@ -1059,8 +1076,11 @@ func _cue_act(act: int) -> void:
 		MissionState.Act.WON:
 			stand.finish()
 			_ambient(Color(0.9, 0.85, 0.7), 0.6)
-			_say("THE PORTAL FOLDS SHUT -- the relic is contained (score %d)" % roundi(
-					wallets.get_value(my_pid, "score")), 999.0)
+			unlocked_now = towers.mission_won(RELIC)
+			towers.save()
+			_say("THE PORTAL FOLDS SHUT -- the relic is contained (score %d)%s" % [roundi(
+					wallets.get_value(my_pid, "score")),
+					("  -- unlocked: %s" % unlocked_now) if unlocked_now != &"" else ""], 999.0)
 
 
 func _ambient(col: Color, energy: float) -> void:
@@ -1197,6 +1217,9 @@ func build_for(pid: int, kind: StringName, at: Vector3, yaw: float) -> TDDamagea
 	var b := stand.builder
 	if not stand.is_running():
 		return null
+	if not kind in loadout_of(pid):
+		_say("%s is not in your loadout" % kind, 2.0)
+		return null
 	if stand.field.blockers().size() >= build_limit():
 		_say("the build limit: %d towers in this stand" % build_limit(), 2.5)
 		return null
@@ -1250,7 +1273,47 @@ func _charge(pid: int, before_b: float, before_p: float) -> void:
 ## How many towers a stand may hold (HauntRun 10.5's build limit, like
 ## Dungeon Defenders' defense units): more per player. To tune.
 func build_limit() -> int:
-	return 6 + 3 * maxi(players.all_pids().size() - 1, 0)
+	var n := maxi(players.all_pids().size(), 1)
+	return EstateScaling.ivalue("tower_cap_per_player", n) * n
+
+
+## Player `pid`'s loadout (what they brought), as every machine has it.
+func loadout_of(pid: int) -> Array:
+	var l: Variant = net.state.get_value("loadout/%d" % pid)
+	if l is Array:
+		return (l as Array).map(func(x) -> StringName: return StringName(x))
+	return towers.loadout if pid == my_pid else EstateTowers.FIRST
+
+
+## This machine's loadout to everyone (a command a client may send as is).
+func _send_loadout() -> void:
+	towers.save()
+	net.act(&"mission_loadout", [my_pid, towers.loadout.map(func(x: StringName) -> String: return String(x))])
+
+
+## Host: player `pid` repairs tower `tid` from their own bricks.
+func repair_for(pid: int, tid: String) -> bool:
+	for t in stand.field.blockers():
+		if not is_instance_valid(t) or String(t.get_meta(&"tower_id", "")) != tid:
+			continue
+		if t.health_fraction() >= 0.999:
+			return false
+		var kind := _kind_of(tid)
+		var cost := StandTowers.repair_cost(t, kind)
+		if not wallets.spend(pid, wallets.bricks_field(), cost):
+			_say("not enough bricks to repair (%d)" % ceili(cost), 2.0)
+			return false
+		stand.towers.repair(t, kind)
+		_say("repaired (%d bricks)" % roundi(cost), 1.5)
+		return true
+	return false
+
+
+func _kind_of(tid: String) -> StringName:
+	for t in director.state.towers:
+		if String(t.id) == tid:
+			return StringName(t.kind)
+	return &""
 
 
 ## A client draws the host's towers from the commands.
@@ -1292,6 +1355,20 @@ func _process(_delta: float) -> void:
 			press_interact()
 	else:
 		_e_held = 0.0
+	if Input.is_physical_key_pressed(KEY_H) and stand.is_running() and not pawn.health.is_dead():
+		_h_held += _delta
+		if _h_held >= REPAIR_EVERY:
+			_h_held = 0.0
+			var at := _aim_ground()
+			var item := stand.builder.item_at(at, 2.5) if at != Vector3.INF else null
+			if item != null:
+				var tid := String(item.get_meta(&"tower_id", ""))
+				if director.is_host:
+					repair_for(my_pid, tid)
+				else:
+					net.ask(&"mission_repair", [my_pid, tid])
+	else:
+		_h_held = 0.0
 	var on := beam_forced or (_section < 0 and not pawn.health.is_dead()
 			and Input.is_physical_key_pressed(BEAM_KEY))
 	if on and wallets.get_value(my_pid, wallets.plasma_field()) <= 0.0:
@@ -1324,6 +1401,15 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_tree().reload_current_scene()
 			KEY_E:
 				press_interact()
+			KEY_M:
+				map.visible = not map.visible
+			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6:
+				# The loadout, picked before the first stand (HauntRun.md 8.3).
+				if director.act() <= MissionState.Act.EXPLORE and not stand.is_running():
+					var i := int((event as InputEventKey).physical_keycode - KEY_1)
+					if i < towers.unlocked.size():
+						if towers.toggle(towers.unlocked[i]):
+							_send_loadout()
 			KEY_B:
 				if stand.is_running():
 					_set_section(_section + 1 if _section + 1 < SECTIONS.size() else -1)
@@ -1381,7 +1467,11 @@ func _set_section(i: int) -> void:
 
 
 func _pick(n: int) -> void:
-	var ids: Array = SECTIONS[_section].ids
+	var ids: Array = SECTIONS[_section].ids.filter(func(id: StringName) -> bool:
+		return id in loadout_of(my_pid))
+	if ids.is_empty():
+		_say("nothing of this kind in your loadout", 2.0)
+		return
 	n = posmod(n, ids.size())
 	_picked[_section] = n
 	var b := stand.builder
@@ -1418,6 +1508,17 @@ func _build_hud() -> void:
 	_banner.add_theme_color_override("font_outline_color", Color.BLACK)
 	_banner.add_theme_constant_override("outline_size", 6)
 	layer.add_child(_banner)
+	map = MissionMap.new()
+	map.name = "Map"
+	map.house = house
+	map.director = director
+	map.bodies = func() -> Array: return players.bodies()
+	map.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	map.custom_minimum_size = Vector2(360, 540)
+	map.size = Vector2(360, 540)
+	map.position = Vector2(40, 60)
+	map.visible = false
+	layer.add_child(map)
 
 
 func _update_hud() -> void:
@@ -1436,6 +1537,11 @@ func _update_hud() -> void:
 		lines.append("Round %d/%d %s   Charge %d%%   Seal %d" % [int(s.stand.round) + 1,
 				int(s.stand.get("rounds", 4)), String(s.stand.phase), roundi(director.fill_now("charge") * 100.0),
 				roundi(float(s.seal.health))])
+	if stand.is_running() and String(s.stand.phase) == "build":
+		lines.append("Next: " + wave_preview())
+	if director.act() <= MissionState.Act.EXPLORE:
+		lines.append("Loadout (%d slots, keys 1-%d): %s" % [towers.slots(), towers.unlocked.size(),
+				", ".join(towers.loadout.map(func(x: StringName) -> String: return String(x)))])
 	lines.append("Bricks %d    Plasma %d    Score %d" % [
 			roundi(wallets.get_value(my_pid, wallets.bricks_field())),
 			roundi(wallets.get_value(my_pid, wallets.plasma_field())),
@@ -1447,6 +1553,30 @@ func _update_hud() -> void:
 	var shake := EstateNet.clock() < _distort_until
 	_hud.position.x = _rng.randf_range(-14.0, 14.0) if shake else 0.0
 	_hud.modulate.a = _rng.randf_range(0.3, 1.0) if shake else 1.0
+
+
+## The round coming, by lane (HauntRun.md 10.5's wave preview): what comes
+## and down which way, as Plants vs. Zombies shows it.
+func wave_preview() -> String:
+	var spec := stand.waves.current_spec()
+	if spec == null:
+		return ""
+	var by_lane := {}
+	for g in spec.groups:
+		if g == null:
+			continue
+		var kinds: Array = []
+		for e in g.entries:
+			kinds.append(String(e.kind))
+		var line: Array = by_lane.get(String(g.door_id), [0, {}])
+		line[0] = int(line[0]) + g.count.y
+		for k in kinds:
+			line[1][k] = true
+		by_lane[String(g.door_id)] = line
+	var parts: Array = []
+	for lane in by_lane:
+		parts.append("%s %d (%s)" % [lane, int(by_lane[lane][0]), ", ".join((by_lane[lane][1] as Dictionary).keys())])
+	return "  ".join(parts)
 
 
 func _say(text: String, seconds := 3.0) -> void:

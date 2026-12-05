@@ -14,6 +14,7 @@ const PLASMA := &"plasma"
 const KIT := {
 	&"wall": ["Brick Wall", 40.0, &"", [30.0, 70.0]],
 	&"blaster": ["Stud Blaster", 100.0, &"", [90.0, 200.0]],
+	&"cannon": ["Brick Cannon", 180.0, &"", [160.0, 340.0]],
 	&"ward": ["Plasma Ward", 40.0, PLASMA, [35.0, 80.0]],
 	&"trapper": ["Plasma Trapper", 110.0, PLASMA, [100.0, 220.0]],
 }
@@ -43,6 +44,8 @@ func make(id: StringName, preview: bool) -> Node3D:
 			return _wall(preview)
 		&"blaster":
 			return _blaster(preview)
+		&"cannon":
+			return _cannon(preview)
 		&"ward":
 			return _ward(preview)
 		&"trapper":
@@ -98,6 +101,66 @@ func _blaster(preview: bool) -> Node3D:
 		if on_shot.is_valid() and t.head != null and is_instance_valid(target):
 			on_shot.call(t.head.global_position + Vector3.UP * 0.35, target.global_position))
 	return t
+
+
+func _cannon(preview: bool) -> Node3D:
+	var t := TDTurret.new()
+	t.name = "BrickCannon"
+	t.max_health = 700.0
+	t.radius = 1.6
+	t.stop_gap = 1.0
+	t.fire_range = 15.0
+	t.fire_damage = 70.0
+	t.fire_interval = 1.6
+	t.set_meta(&"splash", 2.2)
+	t.element_id = &"object"
+	t.targets = [DefenseGhosts.CH_OBJECT]
+	t.stops = [DefenseGhosts.CH_OBJECT]
+	var parts := DefenseLooks.cannon(preview)
+	if preview:
+		t.add_child(parts[0])
+		return t
+	var look: Node3D = parts[0]
+	var head: Node3D = parts[1]
+	look.remove_child(head)
+	look.free()
+	var r := DefenseBricks.recipe(&"cannon")
+	head.position = Vector3.UP * (r.chunk_dims().y * BrickWorld.get_plate_metres() if r != null else 2.0)
+	t.add_child(head)
+	t.head = head
+	t.add_child(DefenseBuild.make(bricks, &"cannon", t.max_health))
+	_wire(t)
+	t.damage_sink = func(body: Node3D, amount: float, _e: StringName) -> float:
+		var dealt := ghosts.kinetic(body, amount)
+		# The cannon's shot lands on everyone near the one it hit.
+		for g in ghosts.ghosts:
+			if is_instance_valid(g) and g != body and g.global_position.distance_to(body.global_position) <= 2.2:
+				ghosts.kinetic(g, amount * 0.5)
+		return dealt
+	return t
+
+
+## What a repair costs (bricks): half the tower's price for the share of
+## its health gone (HauntRun.md 10.5's repair, Dungeon Defenders' way).
+static func repair_cost(item: TDDamageable, kind: StringName) -> float:
+	var k: Array = KIT.get(kind, ["", 0.0])
+	return float(k[1]) * 0.5 * (1.0 - item.health_fraction())
+
+
+## Build a damaged tower back to whole: its bricks laid again (a fresh
+## DefenseBuild) at its full health. The knocked-out bricks are rubble; these
+## are new ones.
+func repair(item: TDDamageable, kind: StringName) -> void:
+	var old := item.get_node_or_null(^"Bricks") as DefenseBuild
+	var top := item.max_health
+	if old != null:
+		top = old.max_hp
+		item.remove_child(old)
+		old.queue_free()
+	var fresh := DefenseBuild.make(bricks, kind, top)
+	fresh.name = "Bricks"
+	item.add_child(fresh)
+	item.set_health_delegate(fresh)
 
 
 func _ward(preview: bool) -> Node3D:
