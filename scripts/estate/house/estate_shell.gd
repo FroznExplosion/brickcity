@@ -64,14 +64,37 @@ func clear() -> void:
 	stats = {}
 
 
-## The panel marks of a build (Docs/EstateHouse.md 5.1): marks of kind "panel".
+## The panel marks of a build (Docs/EstateHouse.md 5.1, 9.8): kept in
+## recipe.meta["estate"]["panels"], apart from the rooms tool's marks (other
+## code reads those as connectors, stair links and facade spots), each
+## {id, panel (kind), lo, hi (cells, inclusive), starts, tool}.
 static func panel_marks(r: BuildRecipe) -> Array:
 	var out := []
-	var structure: Dictionary = r.meta.get("structure", {})
-	for m in structure.get("marks", []):
-		if m is Dictionary and str(m.get("kind", "")) == "panel":
+	var est: Dictionary = r.meta.get("estate", {})
+	for m in est.get("panels", []):
+		if m is Dictionary and str(m.get("id", "")) != "":
 			out.append(m)
 	return out
+
+
+## Add or replace (same id) a panel mark on `r`.
+static func set_panel_mark(r: BuildRecipe, m: Dictionary) -> void:
+	if not r.meta.has("estate"):
+		r.meta["estate"] = {}
+	var est: Dictionary = r.meta["estate"]
+	var list: Array = est.get("panels", [])
+	list = list.filter(func(x) -> bool: return str(x.get("id", "")) != str(m.get("id", "")))
+	list.append(m)
+	est["panels"] = list
+
+
+## Take panel `id` off `r`. True if it was there.
+static func remove_panel_mark(r: BuildRecipe, id: String) -> bool:
+	var est: Dictionary = r.meta.get("estate", {})
+	var list: Array = est.get("panels", [])
+	var kept := list.filter(func(x) -> bool: return str(x.get("id", "")) != id)
+	est["panels"] = kept
+	return kept.size() != list.size()
 
 
 static func _in_box(c: Vector3i, lo: Vector3i, hi: Vector3i) -> bool:

@@ -41,6 +41,8 @@ const ALLOWED := [
 	"BuildRecipe", "BrickIsland", "BodySeparator", "BuildDoors", "BrickWorld",
 	# house shell (Docs/EstateHouse.md): the city's stud meshes and materials
 	"BrickNear", "PieceMeshes", "MeshMerge",
+	# house builder (Docs/EstateHouse.md 6.1): the workshop's bench, by its hooks
+	"BrickBench",
 	# net
 	"WorldAuthority", "DamageLog",
 	# core
