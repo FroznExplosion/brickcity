@@ -18,6 +18,11 @@ extends Node3D
 ## otherwise drift through a wall.
 ##
 ## The room owns no ghost: the scene makes them and hands them in (`add_resident`).
+##
+## Co-op (Docs/EstateNet.md 6): the host decides. Waking, clearing and tells are
+## commands (`room_set`, `room_tell`) that every machine applies the same way
+## (`apply_state`, `apply_tell`); triggers, hits and the bounds clamp are read
+## on the host only. The scene routes the commands here. Solo is a host.
 
 signal woke(why: String)
 signal cleared
@@ -41,8 +46,10 @@ var bounds := AABB()
 var doors: Array = []
 var lights: Array[OmniLight3D] = []
 var bricks: DefenseBricks
-## The player's body; tells and triggers read where it is.
-var player: Node3D
+## Every player's body (-> Array[Node3D]); tells and triggers read where they are.
+var players := Callable()
+## The co-op link: the host decides, everyone applies (EstateNet).
+var net: EstateNet
 
 var residents: Array[BaseGhost] = []
 ## {at: Vector3, radius: float, label: String}
@@ -51,6 +58,7 @@ var tells := 0
 var why_woke := ""
 
 var _behaviours := {}       # BaseGhost -> GhostBehavior
+var _ids := {}              # BaseGhost -> the scene's ghost id (the same on every machine)
 var _bars: Array = []       # laid door bars (DefenseBricks.lay dicts)
 var _tell_in := 3.0
 var _rng := RandomNumberGenerator.new()
@@ -64,9 +72,11 @@ func _ready() -> void:
 
 
 ## A ghost that lives here, and the behaviour that fights for it. Put dormant.
-func add_resident(g: BaseGhost, b: GhostBehavior) -> void:
+## `id` names it on every machine (the scene's ghost id).
+func add_resident(g: BaseGhost, b: GhostBehavior, id: int = -1) -> void:
 	residents.append(g)
 	_behaviours[g] = b
+	_ids[g] = id
 	g.set_dormant(true)
 	b.set_process(false)
 	g.banished.connect(func(_at: Vector3) -> void: _gone(g))
@@ -108,44 +118,77 @@ func alive_residents() -> Array[BaseGhost]:
 	return out
 
 
-## Wake the room: lock the doors, every resident fights.
-func wake(why: String) -> void:
-	if state != State.DORMANT:
+func _decides() -> bool:
+	return net == null or net.decides()
+
+
+## The one host-run function for the room's state (Docs/Estate.md 9).
+func room_set(s: State, why: String = "") -> void:
+	if not _decides() or s == state:
 		return
-	state = State.AWAKE
-	why_woke = why
-	_lock()
-	_set_lights(LIGHT_AWAKE)
-	for g in alive_residents():
-		g.set_dormant(false)
-		var b: GhostBehavior = _behaviours.get(g)
-		if b != null and is_instance_valid(b):
-			b.set_process(true)
-	woke.emit(why)
-	if alive_residents().is_empty():
+	if net != null:
+		net.act(&"room_set", [String(name), int(s), why])
+	else:
+		apply_state(s, why)
+
+
+## Wake the room: lock the doors, every resident fights. Host only.
+func wake(why: String) -> void:
+	if state != State.DORMANT or not _decides():
+		return
+	room_set(State.AWAKE, why)
+	if state == State.AWAKE and alive_residents().is_empty():
 		_clear()
+
+
+## The command, on every machine: lock or open, the lights, the residents.
+## `quiet`: a joiner catching up (no signals, no tells).
+func apply_state(s: State, why: String = "", quiet := false) -> void:
+	if s == state:
+		return
+	state = s
+	if net != null:
+		net.state.set_value("room/" + String(name), [int(s), why])
+	match s:
+		State.AWAKE:
+			why_woke = why
+			_lock()
+			_set_lights(LIGHT_AWAKE)
+			for g in alive_residents():
+				g.set_dormant(false)
+				var b: GhostBehavior = _behaviours.get(g)
+				if b != null and is_instance_valid(b):
+					# The ghosts' minds run on the host; a client draws them from snapshots.
+					b.set_process(_decides())
+			if not quiet:
+				woke.emit(why)
+		State.CLEARED:
+			if why_woke == "":
+				why_woke = why
+			_unlock()
+			_set_lights(LIGHT_ON)
+			if not quiet:
+				cleared.emit()
 
 
 func _gone(g: BaseGhost) -> void:
 	residents.erase(g)
 	_behaviours.erase(g)
+	_ids.erase(g)
 	if state == State.AWAKE and alive_residents().is_empty():
 		_clear.call_deferred()
 
 
 func _clear() -> void:
-	if state == State.CLEARED:
-		return
-	state = State.CLEARED
-	_unlock()
-	_set_lights(LIGHT_ON)
-	cleared.emit()
+	room_set(State.CLEARED)
 
 
 func _process(delta: float) -> void:
 	_t += delta
 	match state:
 		State.DORMANT:
+			if not _decides():
+				return
 			_check_hits()
 			if state == State.DORMANT:
 				_check_triggers()
@@ -158,7 +201,7 @@ func _process(delta: float) -> void:
 
 
 func _physics_process(_delta: float) -> void:
-	if state != State.AWAKE or not bounds.has_volume():
+	if state != State.AWAKE or not bounds.has_volume() or not _decides():
 		return
 	var lo := bounds.position + Vector3(0.5, 0.0, 0.5)
 	var hi := bounds.end - Vector3(0.5, 0.0, 0.5)
@@ -177,35 +220,50 @@ func _check_hits() -> void:
 			return
 
 
+func _bodies() -> Array:
+	return players.call() if players.is_valid() else []
+
+
 func _check_triggers() -> void:
-	if player == null or not is_instance_valid(player):
-		return
-	var at := player.global_position
-	for t in triggers:
-		var d := Vector2(at.x - t.at.x, at.z - t.at.z).length()
-		if d <= float(t.radius):
-			wake(String(t.label))
-			return
+	for body in _bodies():
+		var at: Vector3 = (body as Node3D).global_position
+		for t in triggers:
+			var d := Vector2(at.x - t.at.x, at.z - t.at.z).length()
+			if d <= float(t.radius):
+				wake(String(t.label))
+				return
 
 
 func _tick_tells(delta: float) -> void:
-	if player == null or not is_instance_valid(player):
-		return
 	var live := alive_residents()
 	if live.is_empty():
 		return
-	if player.global_position.distance_to(bounds.get_center()) > TELL_RANGE:
+	var near := false
+	for body in _bodies():
+		if (body as Node3D).global_position.distance_to(bounds.get_center()) <= TELL_RANGE:
+			near = true
+	if not near:
 		return
 	_tell_in -= delta
 	if _tell_in > 0.0:
 		return
 	_tell_in = _rng.randf_range(TELL_EVERY.x, TELL_EVERY.y)
 	var g: BaseGhost = live[_rng.randi() % live.size()]
+	var turn := deg_to_rad(_rng.randf_range(6.0, 12.0)) * (1.0 if _rng.randf() < 0.5 else -1.0)
+	if net != null:
+		net.act(&"room_tell", [String(name), int(_ids.get(g, -1)), turn])
+	else:
+		apply_tell(g, turn)
+
+
+## The command, on every machine: one resident's jolt.
+func apply_tell(g: BaseGhost, turn: float) -> void:
+	if g == null or not is_instance_valid(g) or state != State.DORMANT:
+		return
 	# A jolt of the drawn furniture only: a quick turn and back. The body (its
 	# collider, its place) does not move, and it stays dormant.
 	var vis := g.get_node_or_null(^"PropVisual") as Node3D
 	if vis != null:
-		var turn := deg_to_rad(_rng.randf_range(6.0, 12.0)) * (1.0 if _rng.randf() < 0.5 else -1.0)
 		var tw := vis.create_tween()
 		tw.tween_property(vis, "rotation:y", turn, 0.06)
 		tw.tween_property(vis, "rotation:y", -turn * 0.5, 0.08)
