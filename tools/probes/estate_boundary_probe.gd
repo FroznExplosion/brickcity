@@ -39,6 +39,8 @@ const ALLOWED := [
 	"GunController",
 	# bricks
 	"BuildRecipe", "BrickIsland", "BodySeparator", "BuildDoors", "BrickWorld",
+	# house shell (Docs/EstateHouse.md): the city's stud meshes and materials
+	"BrickNear", "PieceMeshes", "MeshMerge",
 	# net
 	"WorldAuthority", "DamageLog",
 	# core

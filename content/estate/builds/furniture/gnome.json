@@ -1,0 +1,91 @@
+{
+	"block_frames": [
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0
+	],
+	"cells": [
+		0,
+		0,
+		0,
+		0,
+		1,
+		0,
+		0,
+		4,
+		0,
+		0,
+		7,
+		0,
+		0,
+		10,
+		0,
+		0,
+		11,
+		0,
+		0,
+		14,
+		0
+	],
+	"colours": [
+		7,
+		8,
+		8,
+		0,
+		4,
+		4,
+		4
+	],
+	"fixtures": [],
+	"frame_rot": [],
+	"frame_ticks": [],
+	"groups": [],
+	"interior": [
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0
+	],
+	"kind": "furniture",
+	"materials": [
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0
+	],
+	"meta": {
+		"haunt": "gnome",
+		"pack": "estate",
+		"role": "melee",
+		"where": "garden"
+	},
+	"name": "Estate Gnome",
+	"part_index": [
+		0,
+		1,
+		1,
+		1,
+		0,
+		2,
+		2
+	],
+	"parts": [
+		"plate_2x2",
+		"brick_2x2",
+		"round_1x1"
+	],
+	"placements": [],
+	"towers": [],
+	"version": 6,
+	"welds": []
+}

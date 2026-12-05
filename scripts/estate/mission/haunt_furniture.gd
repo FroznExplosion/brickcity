@@ -35,11 +35,23 @@ static func recipe(id: StringName) -> BuildRecipe:
 	var path := UserPaths.LIBRARY + rel
 	if not FileAccess.file_exists(path):
 		path = ContentPacks.resolve(rel)
+	# The mission's furniture (EstateFurniture) ships in a pack's
+	# builds/furniture/; a player's own copy goes in builds/haunt/ as above.
+	if path.is_empty() and id in EstateFurniture.IDS:
+		path = ContentPacks.resolve("builds/furniture/%s.json" % id)
 	if not path.is_empty():
 		var r := BuildRecipe.load_from(path)
 		if r != null and not r.is_empty():
 			return r
-	return make(id)
+	var made := make(id)
+	return made if made != null else EstateFurniture.make(id)
+
+
+## How heavy a piece is (PossessablePropData.Weight), this room's or the mission's.
+static func weight_of(id: StringName) -> int:
+	if WEIGHT.has(id):
+		return WEIGHT[id]
+	return EstateFurniture.WEIGHT.get(id, PossessablePropData.Weight.MEDIUM)
 
 
 static func make(id: StringName) -> BuildRecipe:

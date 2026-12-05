@@ -67,6 +67,7 @@ From what the haunt, ghost and tower-defense scripts use today:
 | Combat | `DamagePacket`, `DamageSystem`, `Element`, `Elements`, `HealthPool`, `EffectivenessMatrix`, `StatusManager`, `EffectDispatch`, `EntityTime` | Small. |
 | Player | `FpsRig`, `PlayerKit`, `Pawn`, `PlayerController`, `PlayerCamera`, `PlayerView`, `GunController` | Medium: pulls in the guns and loot. |
 | Bricks | `BuildRecipe`, `BrickIsland`, `BodySeparator`, `BuildDoors`, `BrickWorld` | **Needs the brick GDExtension (DLL)**: another project builds it too. |
+| House shell | `BrickNear`, `PieceMeshes` (stud meshes and materials, the bevelled box), `MeshMerge` (C++) | Small, but `BrickNear` is the city's near tier: copy what is used if moving. Docs/EstateHouse.md. |
 | Net | `WorldAuthority`, `DamageLog` | Small; section 4. |
 | Core | `Layers`, `ContentPacks`, `UserPaths`, `AIServices` | Small. |
 
@@ -181,8 +182,12 @@ Each stage is merged when it works.
    the relic loads the haunt room as a mission and comes back.
 5. **The caretaker and the first hub events** (windows, fuses).
 6. **The mission director** (HauntDirector's three modes, the six acts),
-   the Seal, checkpoints and the shared lives pool.
-7. **The stand moved in:** lanes per round, four waves, the boss.
+   the Seal, checkpoints and the shared lives pool. **Built 2026-12-04 in
+   placeholder box rooms** (Docs/HauntRun.md 12): every change through
+   `HauntDirector.apply`; `estate_mission_probe` 37/0, the mission gate 32/0.
+7. **The stand moved in:** lanes per round, four waves, the boss. **Built
+   2026-12-04** (`HauntStand`, HauntRun.md 12.4); possessable furniture builds
+   in `content/estate/builds/furniture/` (`estate_mission_furniture_probe` 42/0).
 8. **Later:** tug-of-war, tools and tool locks, rot, eras, the economy,
    scaling tuned with real players.
 
