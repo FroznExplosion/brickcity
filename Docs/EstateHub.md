@@ -21,10 +21,9 @@ big loud ones.
 4. The hub scene and the relic loop (section 10, steps 3-4) **wait for the
    Net and House chats**.
 
-When this was written neither Docs/EstateNet.md nor Docs/EstateHouse.md
-existed yet (both chats had just started). So this doc says what the hub
-needs from each (sections 7 and 8) as a proposal, and the hub is built so
-that it uses them through one seam each, with placeholders until they land.
+The hub runs on the Net chat's EstateNet (section 7, done 2026-12-05) and
+will draw its panels with the House chat's EstatePanels (section 8: the
+interface is agreed, a stand-in keeps the same state until it lands).
 
 ## 1. What the hub is, small first
 
@@ -57,43 +56,46 @@ The first hub (stage 4) is three rooms of placeholder boxes, like
 Later (not stage 4 or 5): the central workshop (loadout, Estate.md 5), the
 ritual chamber, more wings, mirrors and clocks with the caretakers' past.
 
-## 2. The hub's state: one dictionary, changed by one function each
+## 2. The hub's state: in EstateState, changed by EstateNet commands
 
-Everything the hub remembers is one plain dictionary the host owns
-(`HubState`, `scripts/estate/hub/hub_state.gd`). It is the hub's part of the
-Net chat's `EstateState` (Estate.md 4: one format for save, checkpoint and
-late join), under the key `"hub"`, and it is also what the save file holds.
+Everything the hub remembers lives in the Net chat's `EstateState`
+(`net.state`, Docs/EstateNet.md 3) under the prefix `hub/`, and the panels
+under House's `panel/` (Docs/EstateHouse.md 9.4). `HubState`
+(`scripts/estate/hub/hub_state.gd`) is the hub's view of it: it reads those
+keys and turns each change into an EstateNet command. So the save, a late
+joiner's welcome and every machine's copy are one thing.
 
-```
-{
-  "format": 1,
-  "visits": 3,            # times the team came back to the hub
-  "seq": 41,              # changes committed so far (the order)
-  "relics":  {"brickwell": "stabilised"},           # sealed | stabilised
-  "wings":   {"east": "lit"},                       # dark | lit
-  "panels":  {"foyer_w1": "broken", "foyer_w2": "boarded",
-              "east_door_rot": "broken"},           # intact | broken | boarded
-  "fuses":   {"foyer": "blown"},                    # ok | blown
-  "rot":     {"foyer_w1": 0.4},                     # 0..1 per window
-  "mission": {},          # while one runs: {"relic": id, "since_seq": n}
-  "said":    {"hint_window": 2},                    # hints said, per key
-  "beats":   {"first_return": 2}                    # story beats run (at visit n)
-}
-```
+| Key | Value |
+|---|---|
+| `hub/format` | 1 (a hub has been started or loaded) |
+| `hub/visits` | times the team came into the hub |
+| `hub/relic/<id>` | `"sealed"` or `"stabilised"` |
+| `hub/wing/<id>` | `"dark"` or `"lit"` |
+| `hub/fuse/<id>` | `"ok"` or `"blown"` |
+| `hub/rot/<id>` | 0..1, rot grown at a window |
+| `hub/mission` | `{}`, or `{relic, since_seq}` while one runs |
+| `hub/said/<key>` | how often a hint was said |
+| `hub/beat/<id>` | a story beat that has run (the visit it ran on) |
+| `panel/<id>`, `panel/<id>/was` | House's: broken now; ever broken |
 
-**A panel is `intact` while its bricks stand.** A window intact is glass; a
-rot panel intact is rot grown over its door (it starts `broken`: the door
-clear), so burning rot off is breaking that panel. The hub's layout (which
-panels, fuses, wings and relics there are, and what kind each panel is) is
-`content/estate/data/estate_hub.json`; `HubState.fresh(layout)` makes
-a new estate from it.
+**Panels use the bool form agreed by House, Net and Capture:**
+`panel_set(id, broken)`. True breaks; false mends, and what mended looks
+like depends on the kind and on `was`: a window broken once is mended with
+**boards**, a rot panel false is rot grown back over its door (it starts
+true: the door clear), so burning rot off is `panel_set(door, true)`.
+`HubState.panel(id)` reads them back as the hub thinks of them: a window
+`intact` / `broken` / `boarded`, a rot panel `intact` (rot standing) /
+`broken` (clear).
 
-**Every change is an op**: a name and a few plain values, applied by
-exactly one function:
+The hub's layout (which panels, fuses, wings and relics there are, and what
+kind each panel is) is `content/estate/data/estate_hub.json`.
+
+**Every change is an op**, acted as the EstateNet command `hub_<op>` (the
+panel op as House's `panel_set`):
 
 | Op | Args | Who asks | What it does |
 |---|---|---|---|
-| `panel_set` | id, state | a story beat (break, rot over a door), player (board, burn rot) | a window broken / boarded / mended, rot over a door or burnt off |
+| `panel_set` | id, broken | a story beat (break, rot over a door), player (board, burn rot) | a window broken / boarded, rot over a door or burnt off |
 | `fuse_set` | id, state | a story beat (blow), player (fix) | lamps of that circuit off / on |
 | `relic_set` | id, state | mission end | sealed -> stabilised, never back |
 | `wing_set` | id, state | follows `relic_set` | dark -> lit (bars off, lamps on), never back |
@@ -103,36 +105,42 @@ exactly one function:
 | `mission_end` | relic id, won | host, when the mission says so | back to the hub |
 | `visit` | — | host, on arriving | counts the visit; the beats due run (section 4) |
 | `beat` | beat id | director | marks a story beat run, before its ops |
-| `say` | key | host (hints) | the caretaker says a hint; counts it in `said` |
+| `say` | key | host (hints) | the caretaker says a hint; counts it |
 
-`HubState.commit(op, args)` checks the op is legal (a boarded window cannot
-be boarded again, a sealed relic does not rattle), applies it, bumps `seq`,
-and emits `committed(seq, op, args)`. On a client the same op arrives from
-the host and goes through `HubState.apply(seq, op, args)`, the same code
-without the checks. So:
-
-- **Solo is a host with no clients** (Estate.md 9): `commit` straight away.
-- **Co-op:** a client's player at a window calls `request(op, args)`; the
-  Net chat's transport sends it to the host, which commits it; every
-  machine then applies the committed op in `seq` order.
-- **Late join and the save** are the dictionary itself.
+- **Host (and solo):** `HubState.commit(op, args)` checks the hub's rules
+  (a window that stands cannot be mended, a sealed relic does not rattle,
+  progress only goes forward), then `net.act`s the command. EstateNet
+  numbers it, sends it to every client and runs its handler on every
+  machine; the handlers are the only place the `hub/` keys are set.
+- **Client:** `HubState.request(op, args)` is `net.ask("hub_ask", [op,
+  args])`: the host judges it exactly like its own and acts the command,
+  which comes back. A refused request never happens anywhere.
+- `committed(seq, op, args)` fires on every machine after each hub command
+  (and each `panel_set` of a hub panel), with EstateNet's `seq`: what the
+  scene redraws from and the caretaker speaks from.
+- **A new estate** is one command, `hub_load`, with the whole starting state
+  (`start_new()`); a save loads the same way (section 3).
 
 What the scene shows (a window's boards, a lamp off, the bars) is redrawn
-from the state after each op, never set on its own. Cosmetic things (bricks
-flying out of a broken window, the rattle's shake, the caretaker's line on
-screen) follow from the op on every machine and are not sent.
+from the state after each command, never set on its own. Cosmetic things
+(bricks flying out of a broken window, the rattle's shake, the caretaker's
+line on screen) follow from the command on every machine and are not sent.
 
 ## 3. The save
 
 - `user://saves/estate/<slot>.json` (Docs/Content.md 10: `saves/` holds
   worlds, a folder each). One slot to start, `slot1`. Probes write to
   `user://dev/estate_hub_*` instead and never touch `saves/`.
-- **Only the host saves**, the whole `HubState` dictionary plus a
-  `saved_at` time. It saves after every op that changes the state (at most
-  once a second), on `mission_start` and on `mission_end`.
-- A missing or broken file starts a new estate (everything sealed, every
-  panel intact, fuses ok, no beats run). A file from a newer `format` is not
-  overwritten: the hub says so and starts in memory only.
+- **Only the host saves**: the hub's keys (`hub/` and its panels'
+  `panel/`), plus a `saved_at` time. It saves after a change (at most once a
+  second), on `mission_start` and on `mission_end`.
+- **Loading** is `HubState.load_or_new(path)` on the host: one `hub_load`
+  command with the saved keys, so a client already joined gets it too. A
+  missing or broken file starts a new estate (everything sealed, every
+  panel as the layout starts it, fuses ok, no beats run). A file from a
+  newer `format` is not read and must not be saved over: the hub plays it in
+  memory only. A layout grown since the save gets its new pieces in their
+  starting state.
 - What carries over between missions (Estate.md 8, open 1) goes in this
   file too when it is decided: the relics stabilised already do, as the
   campaign's progress. The unlocked towers stay in `profile/` (HauntRun 8.3).
@@ -148,7 +156,7 @@ run by `HubDirector` (`scripts/estate/hub/hub_director.gd`, host only):
 {"id": "first_return",
  "when": {"visit": 2, "won": "brickwell"},   # every condition named must hold
  "after": 20,                                # optional: seconds into the visit
- "ops": [["panel_set", ["foyer_w1", "broken"]], ["fuse_set", ["foyer", "blown"]]]}
+ "ops": [["panel_set", ["foyer_w1", true]], ["fuse_set", ["foyer", "blown"]]]}
 ```
 
 - A beat runs **once**, when the team arrives (`visit`) and its `when`
@@ -167,8 +175,8 @@ What a beat can do, and the team's answer:
 
 | A beat does | Ops | The team's answer |
 |---|---|---|
-| **Breaks a window** | `panel_set(id, broken)` | lay planks in (every player always has them): `panel_set(id, boarded)` |
-| **Grows rot** at a window, over its door | `rot_set(id, amount)`, `panel_set(<door>_rot, intact)` | board the window; the beam burns rot off the door (later, Estate.md 3): `panel_set(<door>_rot, broken)` |
+| **Breaks a window** | `panel_set(id, true)` | lay planks in (every player always has them): `panel_set(id, false)`, boards |
+| **Grows rot** at a window, over its door | `rot_set(id, amount)`, `panel_set(<door>_rot, false)` | board the window; the beam burns rot off the door (later, Estate.md 3): `panel_set(<door>_rot, true)` |
 | **Blows a fuse** | `fuse_set(id, blown)`: that circuit's lamps go out | at the fuse box, hold the interact key 2 s: `fuse_set(id, ok)` |
 | *(later)* mirrors, clocks | — | replay the caretakers' past as hints |
 
@@ -186,7 +194,13 @@ Interact at the relic -> the caretaker's briefing (a few lines, section 9)
 host decides).
 
 1. The host commits `mission_start(relic)`, saves, and sets
-   `mission = {relic, since_seq}`.
+   `mission = {relic, since_seq}`. A relic's mission is a **flashback**
+   (Estate.md 8): with the Net chat's `EstateWallets` in the scene
+   (`HubDirector.wallets`), it starts the flashback too: every player's
+   flashback bricks and plasma fresh (the relic's `bricks` / `plasma` in
+   the layout, else 0 / 60), the shared lives pool from the scaling table
+   for the team (player ids, split screen counted). `mission_end` ends it:
+   scores go into the relic's chained chest.
 2. **Every machine** (the op tells them) changes scene to the relic's
    mission (the layout's `relics`: id, name, era, mission scene, wing). A small `MissionRun` node, added to the tree's root so it
    survives the change of scene, waits for the mission to say it is over.
@@ -235,47 +249,48 @@ to tune with real players (Estate.md 7, stage 8):
   reads the built-in default above, so a mod's table may name only what it
   changes. A key the table names that nobody reads is reported by the probe.
 
-## 7. What the hub needs from the Net chat (proposal)
+## 7. On the Net chat's EstateNet (done)
 
-The hub uses the network through one seam, `HubState.request(op, args)` on
-a client and `committed(seq, op, args)` on the host. What it asks of
-`EstateNet` (Docs/EstateNet.md when written):
+Docs/EstateNet.md 8 is the API; the hub uses it like this:
 
-1. **A reliable, ordered channel for ops** (host -> all, client -> host):
-   `[seq, op, args]` with plain values. The hub's ops are not `DamageLog`
-   entries (those name blocks and chunks); either EstateNet carries both,
-   or `EstateState` is the one log and the hub's ops are a kind in it.
-2. **`EstateState["hub"]` is `HubState.data`**, sent whole to a late
-   joiner, then the ops after its `seq`.
-3. **A scene change for everyone:** `mission_start` makes every machine
-   load the mission; the players re-spawn there per peer (the Net chat's
-   spawner), and again in the hub after `mission_end`.
-4. **The player count** (`EstateNet.player_count()`, solo 1) for the
-   scaling table; read when a mission starts, so a player joining mid-
-   mission does not change its numbers until the next one.
+1. **Commands:** every hub change is `net.act("hub_<op>", args)` from the
+   host, its handler registered by `HubState` (`net.handle`) on every
+   machine. Ordered and numbered by EstateNet; the hub keeps no log or
+   numbering of its own.
+2. **Requests:** a client's player at a window or the relic asks
+   (`net.ask("hub_ask", [op, args])`); the host runs it through `commit`.
+3. **State and late join:** the hub's keys are in `net.state`, so the
+   welcome carries them; nothing extra.
+4. **Still to agree with Net, for the relic loop (section 5):** EstateNet is
+   a Node in the scene. The relic changes scene for the whole team (hub ->
+   mission -> hub), so either the EstateNet (and its link) survives the
+   change of scene, or the hub stays loaded and the mission runs inside it.
+   The player count for the scaling table is `net.peers().size()`, read
+   when a mission starts.
 
-Until it lands: solo, `HubState` with no clients, and the probe wires a
-host and a client together by Callables as `loopback_probe.gd` does.
+The probe runs a host, a client and a late joiner on `EstateNet.loopback`.
 
-## 8. What the hub needs from the House chat (proposal)
+## 8. On the House chat's panels (agreed; waiting for EstatePanels)
 
-The hub uses the house through one seam too. From `EstateHouse.md` (when
-written) it needs:
+Agreed (Docs/EstateHouse.md 9.4): `panel_set(id, broken: bool)` is the only
+way a panel changes; House's `EstatePanels` owns the `panel/<id>` keys,
+draws the bricks, the boards and the rot. The hub only decides when.
 
-1. **Panels by id, with a kind** (window, weak wall, rot, ...), read from
-   the hub's build, each with a world position and the room it is in.
-2. **A panel's look set from state:** `intact`, `broken`, `boarded` (the
-   hub never moves a panel's bricks itself). The House chat's host-run
-   `panel_set(id, broken)` and the hub's op are the same thing: the hub
-   calls the house's after it has committed, and the house does not keep a
-   second copy of the state.
-3. **Lamps by circuit:** the hub's fuses switch every lamp of a circuit
-   (a group name on the lamp in the build), using the lighting rig.
-4. **The bars on a wing door** as a panel the hub opens with `wing_set`
-   (a new kind, or a `tool lock` opened by a relic instead of a tool).
+- **With House:** `HubState.new(net, layout, panels.panel_set)`; the hub
+  calls House's `panel_set` after its own checks and registers no panel
+  handler.
+- **Until then:** `HubState` registers a stand-in `panel_set` handler that
+  keeps exactly the agreed state (`panel/<id>`, `panel/<id>/was`) and draws
+  nothing. When House lands, only the constructor call changes.
 
-Until it lands: placeholder boxes, panels as a box with three looks
-(glass, hole, boards), lamps as `OmniLight3D` in groups.
+Still needed from House when the hub scene is built:
+
+1. **Panels by id with a kind and a position** in the hub's build (the
+   layout's ids are placeholders until then).
+2. **Lamps by circuit:** the hub's fuses switch every lamp of a circuit (a
+   group name on the lamp in the build), using the lighting rig.
+3. **The bars on a wing door** as a panel the hub opens with `wing_set`
+   (a new kind, or a `tool_lock` opened by a relic instead of a tool).
 
 ## 9. The caretaker
 
@@ -284,7 +299,7 @@ relic, text first, voice later.
 
 - **Lines** live in `content/estate/data/estate_caretaker.json`
   (`HubCaretaker`), keyed by what happened: `arrive_first`, `arrive`,
-  `window_broke`, `window_boarded`, `window_mended`, `fuse_blew`,
+  `window_broke`, `window_boarded`, `fuse_blew`,
   `fuse_fixed`, `rot_grew`, `door_sealed`, `rot_burnt`, `relic_rattled`,
   `wing_lit`, `mission_won`, `mission_lost`, `hint_*`, `brief_<relic>`,
   and `beat_<id>` for a story beat that has its own line.
@@ -308,7 +323,7 @@ Each step merged when it works, probes headless.
    `HubState` (ops, save), `EstateScaling`, `HubCaretaker`, `HubDirector`
    in `scripts/estate/hub/`; `estate_hub.json`, `estate_scaling.json`,
    `estate_caretaker.json`, `estate_story.json` in `content/estate/data/`.
-   Probe (50/0): `estate_hub_probe` (headless): every op legal / illegal,
+   Probe (50/0 then; 53/0 on EstateNet, step 5): `estate_hub_probe` (headless): every op legal / illegal,
    progress never undone, the save round trip, a host and a client by
    Callables ending with the same state, story beats once each (also after
    a reload) and nothing worse by time, the scaling table read and clamped,
@@ -321,8 +336,13 @@ Each step merged when it works, probes headless.
 4. **The relic loop** (waiting too): `MissionRun`, `EstateSession`, haunt room as the
    mission, back with the relic stabilised and the wing lit. Gate: the
    same scene, start -> mission -> its room cleared by script -> back.
-5. **Net and House**: the hub's ops over `EstateNet`, panels and lamps
-   from the house's shell. When those two land.
+5. **Net and House.** Net DONE 2026-12-05: the hub's state in
+   `net.state`, every change an EstateNet command, a client's through
+   `hub_ask`; panels in the agreed bool form with a stand-in handler until
+   House's `EstatePanels` (section 8). `estate_hub_probe` 53/0 (host, client
+   and late joiner on the loopback; a mission as a wallets flashback). House: when its panels land, the
+   constructor takes its `panel_set`, and the hub scene (step 3) is built
+   on its shell.
 
 ## 11. Open
 
