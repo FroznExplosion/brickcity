@@ -563,3 +563,44 @@ timed (editor). Answer on merging faces across bricks: not now (9.3 note:
 coarse mesh past ~25 m by `visibility_range`.
 
 Next: step 3, panel marks in the workshop and `EstatePanels.panel_set`.
+
+### 9.7 Built: step 3, panels (2026-12-05)
+
+`EstatePanels` (`scripts/estate/house/estate_panels.gd`), a child of the
+shell. **It keeps no state**: as Docs/EstateHub.md 8 asks, the state is the
+committer's (HubState in the hub, EstateNet's state in a mission), in
+HubState's words: `intact`, `broken`, `boarded`. This replaces 9.4's bool
+state and its "was" flag. Two sides:
+
+- **Requests**, any machine: `panel_set(id, broken: bool)` (the host-run
+  function of Estate.md 9; Capture's ToolLock calls `panel_set(id, true)`),
+  `panel_board(id)`, `panel_hit(id, amount, element)`. With `commit` set,
+  a request calls `commit.call("panel_set", [id, state])` and the host
+  decides. Unset (solo, probes), the look changes at once if legal (the
+  same rules as `HubState.legal`).
+- **The look**, every machine: `show_state(id, state)`, called by the
+  committed op. Intact: the panel's own bricks laid as a `DefenseBricks`
+  chunk at their cells. Broken: its bricks thrown out of the wall as
+  pieces (up to 24; each machine's own). Boarded: plate planks across the
+  opening, a row every three plates (`board_recipe`).
+- `panel_hit`: health is 12 a brick. A weak wall takes only kinetic
+  damage, rot only plasma (`energy`), a window anything; a tool lock
+  ignores hits.
+- **Tool locks**: one `ToolLock` per `tool_lock` panel, in the panel's box,
+  `open_sink` = `panel_set(id, true)`. `show_state(id, "broken")` calls its
+  `set_open(true)`. Its placeholder box and body are hidden, because the
+  panel's bricks are the look and the collision. **For Capture:** a
+  `placeholder := true` export on ToolLock would be cleaner than hiding its
+  children from outside (`set_open(false)` shows its box again).
+- `centre(id)` (aim point, the hub's "where") and `outward(id)`.
+
+`estate_house_panels_probe` 19/0: window broken by hits (pieces fly),
+boarded, broken again; weak wall ignores plasma, can't be boarded, breaks
+to kinetic, mended to its bricks; illegal requests do nothing; with a
+committer only the request goes out; the tool lock opens only to its tool,
+through `panel_set`.
+
+Not yet: panels are not held by their rim (a hit does not chip single
+bricks yet: it lowers the health, then the whole panel goes); the panel
+mark in the workshop (next); the grid light flooding again when a panel
+opens.
