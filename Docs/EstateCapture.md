@@ -175,33 +175,32 @@ stream on the spirit, the bar, all four locks open).
 The guardian has no behaviour here: once out it floats where it is. A
 fleeing / re-possessing guardian is the Mission chat's (section 2.3).
 
-## 6. Replacing the mission's stand-in (for the Mission chat)
+## 6. The mission's guards (done 2026-12-05)
 
-The mission (HauntRun.md 12.2, `MissionScene`, branch `estate-mission-land`)
-boxes a guard that has been worn to its floor and held for `BOX_AFTER` (1.5 s).
-The tug replaces that with these changes in `mission_scene.gd`:
+The mission's stand-in (a guard worn to its floor and held 1.5 s was boxed) is
+gone; its guards are won by the tug (`mission_scene.gd`, HauntRun.md 12.2):
 
-1. `_resident`: a guard is a `GuardianSpirit` (a `BaseGhost`, special from
-   the start, and its `SpecialBehavior` still drives it while it is FREE):
-   `var g: BaseGhost = GuardianSpirit.new() if special >= 0 else BaseGhost.new()`
-   (and drop `g.ghost_class = SPECIAL`, GuardianSpirit sets it).
-2. Once, at set-up: `capture = GuardianCapture.new(); add_child(capture)`;
-   `capture.players` = the party size (EstateScaling later).
-3. Where a guard is registered (`guards[g] = id`): `capture.add_guardian(g)`.
-   The existing `g.captured.connect(... director.seal_piece_found(id, at))`
-   stays as it is: a won tug ends in `capture_into`, which emits `captured`
-   where the guard was (leave `capture.vessel` unset for that).
-4. Delete `BOX_AFTER`, `_boxing` and `_box_guards` (and its call).
-5. The beam: `tool = BeamTool.attach(beam)` after `_build_beam`, and
-   `tool.press(on)` where it calls `beam.set_active(on)`: that is what holds
-   the beam off for an escape's 2.5 s while F is down. (The other modes stay
-   locked until a wing unlocks them: `tool.unlock(mode)`.)
-6. The gate's guard check: one beam, no counter, takes ~11.5 s plus any
-   surge (2.2); give its wait 30 s, or set the guard's `surge_every` very high
-   in the gate.
-7. Net: `GuardianCapture.step` and `guardian_set` are the host's. The win
-   already reaches the director as `seal_piece_found`; the bar for a client's
-   HUD is a snapshot value (`bar_of(id)`).
+- A guard (`_resident` with a special kind) is a `GuardianSpirit`, its
+  `SpecialBehavior` driving it while FREE; `guardian_id` and `carries` are
+  its piece id. A won tug ends in `capture_into`, whose `captured` already
+  dropped the piece (`director.seal_piece_found`), where the guard was.
+- `MissionScene.capture` (`GuardianCapture`, `auto_step` off) is stepped by
+  the host in `_physics_process` (`_tug_guards`); `players` = the party.
+- **Every player's beam pulls.** This machine's through its `VacuumBeam`;
+  another player's (a puppet with the BEAM flag) through
+  `GuardianCapture.pull_from_aim(eye, dir, delta)`, from its synced position,
+  yaw and pitch: the inner cone full, the outer weak, no counter (the host
+  cannot read that player's sweeps) and no drain (a client's hits are its own
+  requests).
+- The local beam goes through `MissionScene.tool` (`BeamTool.press`), so a
+  guard breaking free holds it off for 2.5 s. Only plasma is unlocked.
+- The mission gate's guard check waits 45 s for the tug (one beam, no counter:
+  ~11.5 s plus surges); its `put_down` captures a guard through
+  `capture.guardian_set(id, CAPTURED)`.
+
+Open: a client's player is thrown off by an escape only on the host's
+screen (the lockout is local to the machine whose beam it is): the escape as
+a command that each machine applies to its own beam (Net).
 
 ## 7. Open
 

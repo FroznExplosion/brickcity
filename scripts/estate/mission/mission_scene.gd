@@ -49,9 +49,6 @@ const NEAR := 8.0
 const MAX_FREE := 24
 const PICKUP_RADIUS := 1.6
 const FRAME_RADIUS := 2.6
-## A guard worn down and held this long by the beam is boxed: a stand-in for
-## the thrown trap and the tug-of-war (Docs/EstateCapture.md, the Capture chat).
-const BOX_AFTER := 1.5
 const BUILD_REACH := 30.0
 const SECTIONS := [
 	{"name": "Kinetic", "ids": [&"wall", &"blaster"]},
@@ -96,7 +93,10 @@ var seal_node: Node3D
 var frame_node: Node3D
 var portal_node: Node3D
 var _bars := {}             # door id -> laid bar (DefenseBricks.lay dict)
-var _boxing := {}           # guard -> seconds held subdued
+## The guards' tug-of-war (Docs/EstateCapture.md 2): stepped by the host only.
+var capture: GuardianCapture
+## The local player's beam modes; it is what holds the beam off after a guard breaks free.
+var tool: BeamTool
 var _section := -1
 var _picked := [0, 0]
 var _restoring := false
@@ -241,6 +241,11 @@ func _build_beam() -> void:
 	cam.add_child(beam)
 	beam.position = Vector3(-0.2, -0.22, -0.45)
 	beam.set_ghost_source(_all_ghosts)
+	tool = BeamTool.attach(beam)
+	capture = GuardianCapture.new()
+	capture.name = "GuardianCapture"
+	capture.auto_step = false       # the host steps it, in _physics_process
+	add_child(capture)
 
 
 func hurt_player(amount: float) -> float:
@@ -288,6 +293,9 @@ func _build_rooms() -> void:
 				b.get_center() + Vector3(0, 0, -2), gd[1])
 		if g != null:
 			guards[g] = id
+			(g as GuardianSpirit).guardian_id = StringName(id)
+			(g as GuardianSpirit).carries = StringName(id)
+			capture.add_guardian(g as GuardianSpirit)
 			g.captured.connect(func(at: Vector3) -> void:
 				director.seal_piece_found(id, Vector3(at.x, 0.0, at.z)))
 
@@ -323,14 +331,13 @@ func _resident(r: HauntRoom, id: StringName, kind: BaseGhost.Archetype, at: Vect
 	var made := WornBuild.prop_for(bricks, id, _rng.randi())
 	if made.is_empty():
 		return null
-	var g := BaseGhost.new()
+	# A guard (special >= 0) is a GuardianSpirit: special, captured by the tug-of-war.
+	var g: BaseGhost = GuardianSpirit.new() if special >= 0 else BaseGhost.new()
 	g.name = "Haunted%s" % String(id).capitalize()
 	g.matrix = matrix
 	g.collision_layer = Layers.PAWN
 	g.collision_mask = 0
 	g.archetype = kind
-	if special >= 0:
-		g.ghost_class = BaseGhost.GhostClass.SPECIAL
 	g.configure(made.prop)
 	var w: WornBuild = made.worn
 	g.add_child(w)
@@ -761,21 +768,22 @@ func _nearest_pid(at: Vector3) -> int:
 	return pid if pid >= 0 else my_pid
 
 
-## Guards worn down by the beam are boxed after BOX_AFTER s (a stand-in for
-## the thrown trap / tug-of-war: Docs/HauntRun.md 12.2).
-func _box_guards(delta: float) -> void:
+## The guards' tug-of-war, on the host (Docs/EstateCapture.md 2, HauntRun.md 12.2): this
+## machine's beam pulls through VacuumBeam itself; every other player's beam (a puppet
+## with the BEAM flag) pulls by its synced eye and aim. A won tug ends in capture_into,
+## whose `captured` drops the guard's piece (seal_piece_found).
+func _tug_guards(delta: float) -> void:
 	for g in guards.keys():
 		if not is_instance_valid(g) or (g as BaseGhost).phase == BaseGhost.Phase.GONE:
 			guards.erase(g)
+	capture.players = maxi(players.all_pids().size(), 1)
+	for p in players.puppets.values():
+		if not is_instance_valid(p) or not (p.flags & EstatePlayers.BEAM):
 			continue
-		var bg := g as BaseGhost
-		if bg.is_subdued() and _any_beam():
-			_boxing[bg] = float(_boxing.get(bg, 0.0)) + delta
-			if float(_boxing[bg]) >= BOX_AFTER:
-				_boxing.erase(bg)
-				bg.capture_into(bg.global_position)
-		else:
-			_boxing.erase(bg)
+		var eye: Vector3 = p.global_position + Vector3(0.0, 1.55, 0.0)
+		var dir := Basis.from_euler(Vector3(p.pitch, p.rotation.y, 0.0)) * Vector3.FORWARD
+		capture.pull_from_aim(eye, dir, delta)
+	capture.step(delta)
 
 
 # --------------------------------------------------------------------------- the stands
@@ -1107,7 +1115,7 @@ func _physics_process(delta: float) -> void:
 						wallets.get_value(pid, wallets.plasma_field()))
 				if cost > 0.0:
 					wallets.add(pid, wallets.plasma_field(), -cost)
-		_box_guards(delta)
+		_tug_guards(delta)
 
 
 func _process(_delta: float) -> void:
@@ -1117,8 +1125,7 @@ func _process(_delta: float) -> void:
 			and Input.is_physical_key_pressed(BEAM_KEY))
 	if on and wallets.get_value(my_pid, wallets.plasma_field()) <= 0.0:
 		on = false
-	if on != beam.active:
-		beam.set_active(on)
+	tool.press(on)      # not beam.set_active: an escaped guard's lockout holds the beam off
 	player.hold_fire = on or _section >= 0
 	player.hold_aim = on or _section >= 0
 	if _section >= 0:

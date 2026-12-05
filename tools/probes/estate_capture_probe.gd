@@ -21,6 +21,9 @@ extends SceneTree
 ##                      on until the lockout ends; FREE after                              2.3
 ##   let go             nobody holding it for LET_GO_SECONDS = FREE, bar back to start     2.3
 ##   no box             a field's suction does not move a guardian                         2.3
+##   remote beam        a beam known only by eye and aim (a client's player on the host)
+##                      pulls a guardian in its cone and adds to a local beam; one aimed
+##                      away pulls nothing                                                 2.2
 ##   scaling            rate_out_for grows with players, less than the beams do            2.2
 ##   freeze             a frozen guardian barely fights; freeze + plasma beats plasma + plasma
 ##                      on a fresh guardian                                                3.3
@@ -67,6 +70,7 @@ func _run() -> void:
 	_check_loss()
 	_check_let_go()
 	_check_no_box()
+	_check_remote()
 	_check_scaling()
 	_check_freeze()
 	_check_torch()
@@ -311,6 +315,24 @@ func _check_no_box() -> void:
 	for i in 60:
 		g.apply_suction(Vector3.ZERO, DT, 10.0)
 	_ok("no box: a field's suction does not move a guardian", g.global_position == before)
+
+
+func _check_remote() -> void:
+	_clear()
+	var g := _guardian(Vector3(0, 0, -5))
+	var cap := _capture([g])
+	var eye := Vector3(1.5, 1.6, 0)
+	cap.pull_from_aim(eye, (Vector3(5, 0, -5) - eye).normalized(), DT)
+	_ok("remote beam: aimed away, it pulls nothing", not g.is_pulled())
+	cap.pull_from_aim(eye, (g.aim_center() - eye).normalized(), DT)
+	var one := g.tug.pending_pull()
+	_ok("remote beam: aimed at a guardian, it pulls like a beam in the inner zone",
+		absf(one - DT) < 1e-6, "%.4f" % one)
+	var b := _player(Vector3(0, 1, 0), Vector3(0, 1, -5))
+	b.set_active(true)
+	b._process(DT)
+	_ok("remote beam: adds to a local beam on the same guardian", g.tug.pending_pull() > one * 1.9,
+		"%.4f" % g.tug.pending_pull())
 
 
 func _check_scaling() -> void:
