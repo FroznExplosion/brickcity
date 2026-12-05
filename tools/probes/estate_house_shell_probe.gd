@@ -60,7 +60,7 @@ func _wall(r: BuildRecipe) -> Dictionary:
 	for course in 4:
 		for x in range(0, FLOOR, 4):
 			r.add("brick_2x4_x", Vector3i(x, 3 + course * 3, 0), 2)
-	return {"kind": "panel", "panel": "window", "id": "test_window",
+	return {"panel": "window", "id": "test_window",
 			"lo": [8, 6, 0], "hi": [11, 11, 1], "starts": "intact", "tool": ""}
 
 
@@ -110,7 +110,7 @@ func _init() -> void:
 	_floor(house)
 	_tiles(house)
 	var mark := _wall(house)
-	house.meta["structure"] = {"marks": [mark]}
+	house.meta["estate"] = {"panels": [mark]}
 	var sh := EstateShell.new()
 	var s_house := sh.build_from(house)
 	print("  with wall   : %s" % str(s_house))
