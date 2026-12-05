@@ -66,6 +66,7 @@ func _init() -> void:
 		return
 	_fresh()
 	_ops()
+	_house_panels()
 	_progress()
 	_save()
 	_coop()
@@ -166,6 +167,24 @@ func _ops() -> void:
 		ordered = ordered and seqs[i] > seqs[i - 1]
 	_ok("ops: each committed op was emitted once, in the net's order (%d)" % seen.size(),
 			seen.size() == 7 and ordered)
+
+
+func _house_panels() -> void:
+	# House's EstatePanels keeps no state; attached, its requests go through the
+	# hub (the host judges) and committed panels show on it. No shell here: the
+	# looks themselves are House's probe's; this checks the wiring.
+	var s := _solo()
+	var hp := EstatePanels.new()
+	s.attach_panels(hp)
+	hp.panel_set("foyer_w1", true)
+	var broke := s.panel("foyer_w1")
+	hp.panel_board("foyer_w1")
+	var boarded := s.panel("foyer_w1")
+	hp.panel_board("foyer_w2")      # glass cannot be boarded: refused by the hub
+	_ok("house panels: their requests go through the hub (%s, then %s; glass refused)" % [broke, boarded],
+			broke == "broken" and boarded == "boarded" and s.panel("foyer_w2") == "intact")
+	hp.free()
+	s.panels = null
 
 
 func _progress() -> void:
