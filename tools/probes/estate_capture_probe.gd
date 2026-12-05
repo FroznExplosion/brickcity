@@ -30,7 +30,8 @@ extends SceneTree
 ##   torch              cuts furniture fast; never grabs a free spirit                     3.2
 ##   tether             drags furniture; pulls a guardian's bar harder than plasma         3.4
 ##   locks              the right mode opens a lock in its work time; a wrong one never;
-##                      open_sink gets the panel id; modes are gated by unlock             4
+##                      open_sink gets the panel id; modes are gated by unlock; with
+##                      placeholder off it builds no box or body, and shut again shows none 4
 
 const DT := 1.0 / 60.0
 
@@ -480,3 +481,11 @@ func _check_locks() -> void:
 		and absf(secs - lock.work_seconds) < 0.1, "%.2f s" % secs)
 	_ok("locks: open_sink gets the panel id", sunk.get("id") == &"grate_1")
 	_ok("locks: the stream is drawn onto the lock while working", sunk.get("drawn", false))
+
+	var bare := ToolLock.new()
+	bare.placeholder = false
+	_world.add_child(bare)
+	bare.set_open(true)
+	bare.set_open(false)
+	_ok("locks: placeholder off builds no box or body, opened and shut again",
+		bare.get_child_count() == 0 and not bare.is_open() and bare.progress == 0.0)
