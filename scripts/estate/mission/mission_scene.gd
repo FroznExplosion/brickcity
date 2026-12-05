@@ -45,13 +45,14 @@ const GOLD_PER_SPIRIT := 2.0
 const GOLD_PER_BOX := 5.0
 const GOLD_PER_PIECE := 25.0
 const REVIVE_RADIUS := 2.2
+## Carrying the whole Seal slows the carrier (HauntRun.md 10.1 beat 4); one
+## blow this hard knocks it out of their hands.
+const CARRY_SPEED := 0.7
+const KNOCK_DAMAGE := 15.0
 const NEAR := 8.0
 const MAX_FREE := 24
 const PICKUP_RADIUS := 1.6
 const FRAME_RADIUS := 2.6
-## A guard worn down and held this long by the beam is boxed: a stand-in for
-## the thrown trap and the tug-of-war (Docs/EstateCapture.md, the Capture chat).
-const BOX_AFTER := 1.5
 const BUILD_REACH := 30.0
 const SECTIONS := [
 	{"name": "Kinetic", "ids": [&"wall", &"blaster"]},
@@ -96,7 +97,17 @@ var seal_node: Node3D
 var frame_node: Node3D
 var portal_node: Node3D
 var _bars := {}             # door id -> laid bar (DefenseBricks.lay dict)
-var _boxing := {}           # guard -> seconds held subdued
+## The guards' tug-of-war (Docs/EstateCapture.md 6) and the beam's tool.
+var capture: GuardianCapture
+## Slows and shakes on this machine's player (the Mire, the Screamer).
+var _mire_until := 0.0
+var _mire_factor := 1.0
+var _distort_until := 0.0
+var _slowed := false
+## For the gate.
+var knocks := 0
+var screams := 0
+var tool: BeamTool
 var _section := -1
 var _picked := [0, 0]
 var _restoring := false
@@ -125,6 +136,10 @@ func _ready() -> void:
 	_build_player()
 	_build_players()
 	_build_beam()
+	tool = BeamTool.attach(beam)
+	capture = GuardianCapture.new()
+	capture.name = "GuardianCapture"
+	add_child(capture)
 	_build_stand()
 	_build_rooms()
 	_build_seal()
@@ -254,6 +269,7 @@ func hurt_player(amount: float) -> float:
 
 
 func _ghost_damage(target: Node, amount: float, element: StringName) -> float:
+	_knock(target, amount)
 	if target == pawn.body:
 		return hurt_player(amount)
 	return players.hurt(target, amount, element) if players != null else 0.0
@@ -288,6 +304,7 @@ func _build_rooms() -> void:
 				b.get_center() + Vector3(0, 0, -2), gd[1])
 		if g != null:
 			guards[g] = id
+			capture.add_guardian(g as GuardianSpirit)
 			g.captured.connect(func(at: Vector3) -> void:
 				director.seal_piece_found(id, Vector3(at.x, 0.0, at.z)))
 
@@ -323,14 +340,14 @@ func _resident(r: HauntRoom, id: StringName, kind: BaseGhost.Archetype, at: Vect
 	var made := WornBuild.prop_for(bricks, id, _rng.randi())
 	if made.is_empty():
 		return null
-	var g := BaseGhost.new()
+	# A guard is a GuardianSpirit: special from the start, pulled in by the
+	# tug-of-war (Docs/EstateCapture.md 6).
+	var g: BaseGhost = GuardianSpirit.new() if special >= 0 else BaseGhost.new()
 	g.name = "Haunted%s" % String(id).capitalize()
 	g.matrix = matrix
 	g.collision_layer = Layers.PAWN
 	g.collision_mask = 0
 	g.archetype = kind
-	if special >= 0:
-		g.ghost_class = BaseGhost.GhostClass.SPECIAL
 	g.configure(made.prop)
 	var w: WornBuild = made.worn
 	g.add_child(w)
@@ -341,6 +358,7 @@ func _resident(r: HauntRoom, id: StringName, kind: BaseGhost.Archetype, at: Vect
 	if special >= 0:
 		var s := SpecialBehavior.new()
 		s.kind = special
+		_wire_special(s)
 		b = s
 	else:
 		b = GhostBehavior.new()
@@ -761,21 +779,57 @@ func _nearest_pid(at: Vector3) -> int:
 	return pid if pid >= 0 else my_pid
 
 
-## Guards worn down by the beam are boxed after BOX_AFTER s (a stand-in for
-## the thrown trap / tug-of-war: Docs/HauntRun.md 12.2).
-func _box_guards(delta: float) -> void:
-	for g in guards.keys():
-		if not is_instance_valid(g) or (g as BaseGhost).phase == BaseGhost.Phase.GONE:
-			guards.erase(g)
-			continue
-		var bg := g as BaseGhost
-		if bg.is_subdued() and _any_beam():
-			_boxing[bg] = float(_boxing.get(bg, 0.0)) + delta
-			if float(_boxing[bg]) >= BOX_AFTER:
-				_boxing.erase(bg)
-				bg.capture_into(bg.global_position)
-		else:
-			_boxing.erase(bg)
+## Host: a blow on the Seal's carrier hard enough knocks it out of their
+## hands, where they stand (HauntRun.md 10.1 beat 4).
+func _knock(target: Node, amount: float) -> void:
+	if not director.is_host or amount < KNOCK_DAMAGE or not (target is Node3D):
+		return
+	var pid := players.pid_of_body(target)
+	if pid < 0 or String(director.state.seal.carrier) != str(pid):
+		return
+	var at := (target as Node3D).global_position
+	knocks += 1
+	director.seal_carry("", Vector3(at.x, 0.0, at.z) + Vector3(0.8, 0.0, 0.0))
+	_say("THE SEAL IS KNOCKED LOOSE -- pick it up [E]", 3.0)
+
+
+## The specials' reach into the player (SpecialBehavior's sinks): the
+## Hangman reels, the Mire slows, the Screamer shakes the HUD and calls the
+## house (a RUSH peak, the dormant rooms near wake). On this machine's player;
+## a remote player's is theirs to feel when the ghosts are streamed.
+func _wire_special(s: SpecialBehavior) -> void:
+	s.pull_sink = func(target: Node, toward: Vector3, step: float) -> void:
+		if target == pawn.body and step > 0.0:
+			var d := toward - pawn.body.global_position
+			d.y = 0.0
+			if d.length() > 0.5:
+				pawn.shove = d.normalized() * step * Engine.physics_ticks_per_second
+	s.slow_sink = func(target: Node, factor: float, seconds: float) -> void:
+		if target == pawn.body:
+			_mire_factor = minf(factor, 1.0)
+			_mire_until = Time.get_ticks_msec() / 1000.0 + seconds
+	s.ui_distort_sink = func(seconds: float, _strength: float) -> void:
+		_distort_until = Time.get_ticks_msec() / 1000.0 + seconds
+	s.screamed.connect(func(at: Vector3, reach: float) -> void:
+		screams += 1
+		director.noise()
+		for id in rooms:
+			var r: HauntRoom = rooms[id]
+			if r.is_dormant() and r.bounds.get_center().distance_to(at) <= reach + 8.0:
+				r.wake("a scream"))
+
+
+## This machine's player's legs: the Seal's weight, the Mire's slime.
+func _legs() -> void:
+	var now := Time.get_ticks_msec() / 1000.0
+	var k := 1.0
+	if String(director.state.seal.carrier) == me:
+		k *= CARRY_SPEED
+	if now < _mire_until:
+		k *= _mire_factor
+	if k < 1.0 or _slowed:
+		pawn.speed_mult = k
+	_slowed = k < 1.0
 
 
 # --------------------------------------------------------------------------- the stands
@@ -1107,18 +1161,18 @@ func _physics_process(delta: float) -> void:
 						wallets.get_value(pid, wallets.plasma_field()))
 				if cost > 0.0:
 					wallets.add(pid, wallets.plasma_field(), -cost)
-		_box_guards(delta)
 
 
 func _process(_delta: float) -> void:
 	_show_wallet()
 	_check_players()
+	_legs()
 	var on := beam_forced or (_section < 0 and not pawn.health.is_dead()
 			and Input.is_physical_key_pressed(BEAM_KEY))
 	if on and wallets.get_value(my_pid, wallets.plasma_field()) <= 0.0:
 		on = false
-	if on != beam.active:
-		beam.set_active(on)
+	tool.press(on)
+	capture.players = clampi(players.all_pids().size(), 1, 4)
 	player.hold_fire = on or _section >= 0
 	player.hold_aim = on or _section >= 0
 	if _section >= 0:
@@ -1265,6 +1319,10 @@ func _update_hud() -> void:
 	lines.append("[E] interact   [F] beam%s   [R] restart" % ("   [B] build  [Enter] send wave" if stand.is_running() else ""))
 	_hud.text = "\n".join(lines)
 	_banner.text = _event if Time.get_ticks_msec() / 1000.0 < _event_until else ""
+	# The Screamer's wail scrambles the HUD while it lasts.
+	var shake := Time.get_ticks_msec() / 1000.0 < _distort_until
+	_hud.position.x = _rng.randf_range(-14.0, 14.0) if shake else 0.0
+	_hud.modulate.a = _rng.randf_range(0.3, 1.0) if shake else 1.0
 
 
 func _say(text: String, seconds := 3.0) -> void:

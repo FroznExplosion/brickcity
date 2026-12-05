@@ -639,9 +639,11 @@ the player carries it (a carrier going down puts it down; walked over, picked up
 again). At the portal door it is set on the portal and charges in combat.
 Health 2500, the director's: the stand's objective only forwards the hits.
 
-**Guards are boxed by a stand-in:** a guard worn down to its floor by the beam
-and held there 1.5 s is boxed (`MissionScene.BOX_AFTER`). The thrown trap and
-the tug-of-war are the Capture chat's (Docs/EstateCapture.md); they replace it.
+**Guards are pulled in by the tug-of-war** (Docs/EstateCapture.md 6, the
+Capture chat's): each guard is a `GuardianSpirit` in a `GuardianCapture`, the
+player's beam is a `BeamTool`; a won tug captures the guard where it is and
+its piece drops. **Carrying the whole Seal slows the carrier** (legs x0.7), and
+one blow of 15 or more knocks it loose a step away (E picks it up).
 
 ### 12.3 Checkpoints and lives
 
@@ -732,11 +734,11 @@ a client. Shortened for the gate only: the assembly 12 s, a round's charge 10 s.
    portal) from its markers.
 2. **Rebuild spots** (the attic's stair), **the map**, the **loadout** (every stand offers
    all four towers), **repair, build limit, wave preview** (10.5).
-3. **Carrying the Seal does not slow** the carrier, and a ghost cannot knock
-   it out of their hands yet.
-4. **Specials in FREE_ROAM** have no sinks wired (the Hangman's pull, the
-   Mire's slime): they fight as plain specials. The Screamer's horde call in
-   RUSH is not wired to the director.
+3. ~~Carrying the Seal~~: done (12.2).
+4. ~~Specials' sinks~~: the room specials' Hangman pull (a shove), Mire slow,
+   Screamer HUD scramble are wired on this machine's player; a scream is a
+   noise (a RUSH peak) and wakes the dormant rooms near it. A remote player's
+   waits for the mission's ghosts to be streamed.
 5. ~~The stand's builder is local~~: builds are requests (12.0). The
    mission's ghosts are not streamed to clients yet.
 6. Rooms are not reset by a checkpoint load (12.3); `HauntRoom` has no way back

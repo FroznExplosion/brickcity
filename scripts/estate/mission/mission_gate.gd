@@ -73,6 +73,10 @@ func put_down(g: BaseGhost) -> void:
 		hit(g, 1.0e6, false)
 	if not is_instance_valid(g):
 		return
+	if g is GuardianSpirit:
+		# A guardian only goes by the host's function for it (a won tug).
+		s.capture.guardian_set((g as GuardianSpirit).guardian_id, GuardianCapture.State.CAPTURED)
+		return
 	hit(g, 1.0e6, true)
 	if is_instance_valid(g) and g.is_special() and g.phase != BaseGhost.Phase.GONE:
 		g.capture_into(g.global_position, 0.1)
@@ -96,6 +100,27 @@ func aim_at(point: Vector3) -> void:
 func go(at: Vector3) -> void:
 	s.pawn.place(Vector3(at.x, 0.05, at.z))
 	await frames(3)
+
+
+## The nursery's Hangman: its sinks reach the player (pull, slow, a scream).
+func _special_sinks(pid: String) -> void:
+	var sb: SpecialBehavior = null
+	for g in s.guards:
+		if s.guards[g] == pid and is_instance_valid(g):
+			sb = (g as Node).get_node_or_null(^"GhostBehavior") as SpecialBehavior
+	if sb == null:
+		check("the guard has its SpecialBehavior", false)
+		return
+	s.pawn.shove = Vector3.ZERO
+	sb.pull_sink.call(s.pawn.body, s.pawn.body.global_position + Vector3(4, 0, 0), 0.1)
+	var pulled := s.pawn.shove.x > 0.0
+	sb.slow_sink.call(s.pawn.body, 0.5, 1.0)
+	await frames(2)
+	var slowed := s.pawn.speed_mult < 1.0
+	sb.screamed.emit(s.pawn.body.global_position, 10.0)
+	check("a special's sinks reach the player: reeled, slowed, a scream heard (%d)" % s.screams,
+			pulled and slowed and s.screams == 1)
+	await frames(70)
 
 
 func run(scene: MissionScene) -> void:
@@ -161,14 +186,15 @@ func run(scene: MissionScene) -> void:
 		hit(guard, 1.0e6, false)
 		broke = guard.is_exposed()
 	await go(Vector3(-8, 0, -9))
+	# The tug-of-war (EstateCapture.md 6): one beam, ~11.5 s plus surges.
 	var boxed := await until(func() -> bool: return not is_instance_valid(guard) or guard.phase == BaseGhost.Phase.GONE,
-			20.0, func() -> void:
+			30.0, func() -> void:
 				if is_instance_valid(guard):
 					s.beam_forced = true
 					s.pawn.place(guard.global_position + Vector3(0, -guard.global_position.y + 0.05, 3.0))
 					aim_at(guard.aim_center()))
 	s.beam_forced = false
-	check("the guard (an armchair Mimic) broken, worn down by the beam and boxed",
+	check("the guard (an armchair Mimic) broken, then pulled in by the beam's tug-of-war",
 			broke and boxed and d.state.pieces.p1.where == MissionState.DROPPED)
 	var p1_at := MissionState.vec(d.state.pieces.p1.at)
 	await go(p1_at)
@@ -184,6 +210,8 @@ func run(scene: MissionScene) -> void:
 		var b: AABB = s.house.rooms[rid].box
 		await go(b.get_center())
 		r.wake("the gate walked in")
+		if pid == "p2":
+			await _special_sinks(pid)
 		for g in room_residents(rid):
 			put_down(g)
 		await frames(6)
@@ -234,6 +262,17 @@ func run(scene: MissionScene) -> void:
 			whole and d.act() == MissionState.Act.DESCENT and d.state.checkpoint == "cp3"
 			and not s.door_shut("cellar") and not s.stand.is_running())
 	check("...and the player carries it", String(d.state.seal.carrier) == s.me)
+	await frames(2)
+	check("carrying the Seal slows them (legs x%.2f)" % s.pawn.speed_mult,
+			is_equal_approx(s.pawn.speed_mult, MissionScene.CARRY_SPEED))
+	s._ghost_damage(s.pawn.body, MissionScene.KNOCK_DAMAGE + 1.0, &"")
+	await frames(2)
+	var loose := String(d.state.seal.carrier) == "" and s.knocks == 1
+	await go(MissionState.vec(d.state.seal.at))
+	s.interact(s.my_pid)
+	await frames(2)
+	check("a hard blow knocks it loose; E picks it up again",
+			loose and String(d.state.seal.carrier) == s.me)
 
 	# ---------------------------------------------------------------- descent
 	var hordes := int(s.spawned_by_want.get(&"horde", 0))
