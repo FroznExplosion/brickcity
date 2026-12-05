@@ -141,7 +141,8 @@ hint).
 
 - A tool lock is a panel of kind `tool_lock` with one extra field, `tool`.
 - House builds one `ToolLock` per lock panel; its aim point is the panel's
-  centre.
+  centre. House sets `placeholder = false`: the panel's bricks are the
+  lock's look and collision, so it builds no box or body of its own.
 - When the beam finishes working it, the lock calls `open_sink`, which House
   sets to `panel_set(panel_id, true)` (the bool form: `panel_set(id, broken)`,
   as in EstateNet.md). House opens the lock on every machine (`set_open(true)`)

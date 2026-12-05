@@ -23,8 +23,12 @@ signal wrong_tool(tool: StringName, needs: StringName)
 @export var work_seconds := 2.0
 ## Progress lost a second while nobody works it (rot grows back, a vent heats up).
 @export var decay_per_second := 0.15
-## The placeholder's size.
+## The size: the placeholder box's, and where [method aim_point] sits.
 @export var size := Vector3(1.6, 2.2, 0.3)
+## Build a placeholder box (look and collision) of its own. False when something else is
+## its look and its collision -- a House panel's bricks: then the lock is only the work, the
+## aim point and the open state. Set before it enters the tree.
+@export var placeholder := true
 ## `func(panel_id: StringName)` -- the host's panel function. Unset: [method set_open].
 var open_sink: Callable
 
@@ -41,7 +45,8 @@ func _ready() -> void:
 	if panel_id == &"":
 		panel_id = StringName(name)
 	add_to_group(&"estate_tool_lock")
-	_build()
+	if placeholder:
+		_build()
 
 
 func is_open() -> bool:
