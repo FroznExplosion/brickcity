@@ -45,7 +45,7 @@ func _director() -> HauntDirector:
 	var d := HauntDirector.new()
 	d.auto_tick = false
 	d.rng.seed = 7
-	d.state = MissionState.fresh(MissionState.START_LIVES, 0.0, 60.0)
+	d.state = MissionState.fresh(MissionState.START_LIVES)
 	d.player_join("1")
 	_made.append(d)
 	return d
@@ -107,13 +107,13 @@ func _replay() -> void:
 	host.enter_act(MissionState.Act.ENTRY)
 	host.room_set("foyer", HauntRoom.State.AWAKE)
 	host.room_set("foyer", HauntRoom.State.CLEARED)      # -> explore, cp1
-	client.request({"do": "purse", "peer": "1", "bricks": 25.0})
+	client.request({"do": "rebuild", "id": "attic_stair", "placed": 4})
 	host.seal_piece_found("p1", Vector3(1, 0, 2))
 	client.request({"do": "piece", "id": "p1", "where": "carried", "by": "2"})
 	host.tower_add("t1", "wall", Vector3(3, 0, 4), 0.5)
 	host.player_down("2")
 	_ok("the client's requests reached the host (%d commands)" % host.seq,
-			float(host.state.purses["1"].bricks) == 25.0 and host.state.pieces.p1.where == "carried")
+			int(host.state.rebuild.get("attic_stair", 0)) == 4 and host.state.pieces.p1.where == "carried")
 	var hs := JSON.stringify(host.state, "", true)
 	var cs := JSON.stringify(JSON.parse_string(JSON.stringify(client.state)), "", true)
 	var hs2 := JSON.stringify(JSON.parse_string(hs), "", true)
@@ -222,10 +222,9 @@ func _seal_and_holdout() -> void:
 func _lives() -> void:
 	var d := _director()
 	d.enter_act(MissionState.Act.EXPLORE)
-	d.purse_add("1", 100.0, 0.0)
+	d.snapshot_extra = func() -> Dictionary: return {"bricks": 100.0}
 	d.tower_add("t1", "wall", Vector3.ZERO, 0.0)
 	d.checkpoint_reached("cp2")
-	d.purse_add("1", -80.0, 0.0)
 	d.tower_add("t2", "blaster", Vector3.ONE, 0.0)
 	var got: Array = []
 	d.restored.connect(func(cp: String, why: String) -> void: got.append([cp, why]))
@@ -241,9 +240,9 @@ func _lives() -> void:
 	_run(d, HauntDirector.RESPAWN_SECONDS + 0.5)
 	_ok("three deaths: no life left", int(d.state.lives) == 0)
 	d.player_down("1")
-	_ok("dying with none left loads cp2 as it was: its towers, its purse, its pool (%d)" % int(d.state.lives),
+	_ok("dying with none left loads cp2 as it was: its towers, its extra (the wallets), its pool (%d)" % int(d.state.lives),
 			got.size() == 1 and got[0][0] == "cp2" and d.state.towers.size() == 1
-			and float(d.state.purses["1"].bricks) == 100.0 and int(d.state.lives) == 3
+			and float(d.state.extra.get("bricks", 0.0)) == 100.0 and int(d.state.lives) == 3
 			and not bool(d.state.players.get("1", {}).get("down", false))
 			and int(d.state.stats.wipes) == 1)
 
@@ -253,11 +252,7 @@ func _lives() -> void:
 func _coop() -> void:
 	var d := _director()
 	d.player_join("2")
-	d.purse_add("1", 30.0, 0.0, 5.0)
-	_ok("each player their own purse: fresh at the start, apart after (%s)" % JSON.stringify(d.state.purses),
-			float(d.state.purses["1"].bricks) == 30.0 and float(d.state.purses["2"].bricks) == 0.0
-			and float(d.state.purses["2"].plasma) == 60.0 and float(d.state.purses["1"].gold) == 5.0)
-	_ok("a purse command for a player not in the mission is refused", not d.purse_add("9", 5.0, 0.0))
+	_ok("a second player joins; joining twice is refused", d.state.players.has("2") and not d.player_join("2"))
 	d.player_down("2")
 	_run(d, HauntDirector.RESPAWN_SECONDS + 1.0)
 	_ok("co-op: a downed player waits for a revive (one pool: %d lives)" % int(d.state.lives),
@@ -315,5 +310,4 @@ func _defense() -> void:
 	d.stand_set({"phase": "done"})
 	_ok("the last round cleared: the Seal full, the mission WON",
 			float(d.state.seal.charge) >= 1.0 and d.act() == MissionState.Act.WON)
-	_ok("mission_payout: each player's gold in the relic's chest, once (%s)" % JSON.stringify(d.state.chest),
-			d.state.chest.has("1") and not d.mission_payout())
+	_ok("mission_payout on the win, once", bool(d.state.paid) and not d.mission_payout())

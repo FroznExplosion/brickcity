@@ -127,7 +127,7 @@ func run(scene: MissionScene) -> void:
 	s.pawn.health.apply_impact(1.0e7, &"")
 	await frames(2)
 	check("a death costs a life (%d left)" % int(d.state.lives),
-			int(d.state.lives) == 2 and bool(d.state.players[MissionScene.PEER].down))
+			int(d.state.lives) == 2 and bool(d.state.players[s.me].down))
 	var up := await until(func() -> bool: return not s.pawn.health.is_dead(), HauntDirector.RESPAWN_SECONDS + 2.0)
 	check("...and the player is back at CP0",
 			up and MissionScene._flat(s.pawn.body.global_position, s.house.checkpoints.cp0) < 1.0)
@@ -172,6 +172,7 @@ func run(scene: MissionScene) -> void:
 			broke and boxed and d.state.pieces.p1.where == MissionState.DROPPED)
 	var p1_at := MissionState.vec(d.state.pieces.p1.at)
 	await go(p1_at)
+	s.interact(s.my_pid)
 	await frames(2)
 	check("its piece picked up", d.state.pieces.p1.where == MissionState.CARRIED)
 	for g in room_residents("library"):
@@ -187,6 +188,7 @@ func run(scene: MissionScene) -> void:
 			put_down(g)
 		await frames(6)
 		await go(MissionState.vec(d.state.pieces[pid].at))
+		s.interact(s.my_pid)
 		await frames(2)
 	check("all three pieces carried (%d), their rooms cleared" % MissionState.pieces_in(d.state, MissionState.CARRIED),
 			MissionState.pieces_in(d.state, MissionState.CARRIED) == 3
@@ -208,23 +210,18 @@ func run(scene: MissionScene) -> void:
 	await go(MissionHouse.CONSERVATORY_DOOR + Vector3(0, 0, 0.5))
 	check("CP2 at the conservatory door with every piece", d.state.checkpoint == "cp2")
 	await go(MissionHouse.FRAME + Vector3(0, 0, 1.5))
+	s.interact(s.my_pid)
 	await frames(3)
 	check("the pieces set in the frame: HOLDOUT, three lanes, its build phase",
 			d.act() == MissionState.Act.HOLDOUT and s.stand.is_running()
 			and (d.state.stand.lanes as Array).size() == 3 and d.state.stand.phase == "build")
-	var bricks_before := float(d.state.purses.bricks)
-	var builder := s.stand.builder
-	for k in builder.catalog().size():
-		if builder.entry(k).get("id") == &"wall":
-			builder.select(k)
-	builder.place(Vector3(0, 0, -45.5))
-	if builder.is_aiming():
-		builder.aim_pending(Vector3.RIGHT)
-		builder.confirm()
+	var w := s.wallets
+	var bricks_before := w.get_value(s.my_pid, w.bricks_field())
+	s.build_for(s.my_pid, &"wall", Vector3(0, 0, -45.5), PI * 0.5)
 	await frames(3)
-	check("a wall built on the hall lane is recorded (%d towers, %d bricks spent)" % [
-			d.state.towers.size(), roundi(bricks_before - float(d.state.purses.bricks))],
-			d.state.towers.size() == 1 and float(d.state.purses.bricks) < bricks_before)
+	var spent := bricks_before - w.get_value(s.my_pid, w.bricks_field())
+	check("a wall built on the hall lane is recorded, paid from the player's own bricks (%d towers, %d spent)" % [
+			d.state.towers.size(), roundi(spent)], d.state.towers.size() == 1 and spent > 0.0)
 	s.stand.waves.begin()
 	var came := await until(func() -> bool: return s.stand.alive() > 0, 8.0)
 	check("ghosts come down the lanes for the Seal (%d)" % s.stand.alive(), came)
@@ -236,7 +233,7 @@ func run(scene: MissionScene) -> void:
 	check("the Seal whole: DESCENT, CP3, the cellar door open, the stand over",
 			whole and d.act() == MissionState.Act.DESCENT and d.state.checkpoint == "cp3"
 			and not s.door_shut("cellar") and not s.stand.is_running())
-	check("...and the player carries it", String(d.state.seal.carrier) == MissionScene.PEER)
+	check("...and the player carries it", String(d.state.seal.carrier) == s.me)
 
 	# ---------------------------------------------------------------- descent
 	var hordes := int(s.spawned_by_want.get(&"horde", 0))
@@ -260,7 +257,7 @@ func run(scene: MissionScene) -> void:
 			int(d.state.lives), s.stand.field.blockers().size()],
 			int(d.state.stats.wipes) == 1 and d.state.checkpoint == "cp3" and int(d.state.lives) >= 1
 			and d.state.towers.size() == 1 and s.stand.field.blockers().size() == 1
-			and String(d.state.seal.carrier) == MissionScene.PEER and not s.pawn.health.is_dead())
+			and String(d.state.seal.carrier) == s.me and not s.pawn.health.is_dead())
 	clear_free()
 
 	# ---------------------------------------------------------------- defense
@@ -319,12 +316,16 @@ func run(scene: MissionScene) -> void:
 	await frames(5)
 	check("the last round cleared: the Seal full, the mission WON",
 			d.act() == MissionState.Act.WON and float(d.state.seal.charge) >= 1.0)
+	check("mission_payout: the score into the relic's chest (%d), the flashback over" % roundi(
+			s.wallets.chest(MissionScene.RELIC, s.my_pid)),
+			bool(d.state.paid) and s.wallets.chest(MissionScene.RELIC, s.my_pid) > 0.0
+			and not s.wallets.in_flashback())
 
 	# ---------------------------------------------------------------- replay
 	var client := HauntDirector.new()
 	client.is_host = false
 	client.auto_tick = false
-	client.state = MissionState.fresh(MissionState.START_LIVES, MissionScene.START_BRICKS, MissionScene.START_PLASMA)
+	client.state = MissionState.fresh(MissionState.START_LIVES)
 	for c in d.history:
 		client.receive(JSON.parse_string(JSON.stringify(c)))
 	var hs := JSON.stringify(JSON.parse_string(JSON.stringify(d.state)), "", true)

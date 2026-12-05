@@ -30,7 +30,7 @@ const START_LIVES := 3
 const SEAL_HEALTH := 2500.0
 
 
-static func fresh(lives := START_LIVES, bricks := 0.0, plasma := 60.0) -> Dictionary:
+static func fresh(lives := START_LIVES) -> Dictionary:
 	var pieces := {}
 	for id in PIECES:
 		pieces[id] = {"where": HIDDEN, "by": "", "at": [0.0, 0.0, 0.0]}
@@ -55,14 +55,13 @@ static func fresh(lives := START_LIVES, bricks := 0.0, plasma := 60.0) -> Dictio
 		"doors": {},            # id -> true when open
 		"stand": {"kind": "", "round": -1, "phase": "", "lanes": []},
 		"towers": [],           # {id, kind, at, yaw, level}
-		# Each player their own (Estate.md 8.3): this flashback's bricks and
-		# plasma, gone at its end; gold is a score here, put in the chest at the
-		# end (8.2). A player gets theirs when they join (HauntDirector.player_join).
-		"start": {"bricks": bricks, "plasma": plasma},
-		"purses": {},           # peer -> {bricks, plasma, gold}
-		"chest": {},            # peer -> gold, filled when the mission is won
-		"players": {},          # peer -> {down: bool}
+		# Bricks, plasma and gold are each player's, in EstateWallets (the
+		# flashback pools; Estate.md 8.2-8.3), not here. A checkpoint keeps a
+		# copy of them in "extra" (HauntDirector.snapshot_extra).
+		"players": {},          # player id -> {down: bool}
 		"rebuild": {},          # rebuild spot id -> bricks placed
+		"paid": false,          # mission_payout done
+		"extra": {},
 		"stats": {"deaths": 0, "wipes": 0, "seals_lost": 0},
 	}
 
@@ -105,11 +104,6 @@ static func pieces_in(s: Dictionary, where: String) -> int:
 		if s.pieces[id].where == where:
 			n += 1
 	return n
-
-
-## A player's purse ({bricks, plasma, gold}); empty if they have not joined.
-static func purse(s: Dictionary, peer: String) -> Dictionary:
-	return s.purses.get(peer, {})
 
 
 static func pieces_found(s: Dictionary) -> int:

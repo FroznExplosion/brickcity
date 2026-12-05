@@ -570,6 +570,32 @@ godot --headless --path . --script res://tools/probes/estate_mission_furniture_p
 | `MissionGate` | The scripted play-through (12.7). |
 | `EstateFurniture` | 14 possessable builds (12.6). |
 
+### 12.0 On the co-op layer (2026-12-05)
+
+The mission runs on the Net chat's pieces (Docs/EstateNet.md 8, 8.1):
+`HauntDirector.attach_net(net)` makes each mission command one EstateNet
+command (`mission`, acted by the host, committed on every machine in its
+handler; a client asks with `mission_ask`). **Bricks, plasma and gold are
+each player's, in `EstateWallets`** (Estate.md 8.2-8.3): the mission starts a
+flashback on them (`flashback_start("brickwell", 180, 120, 3)`), pays the player
+nearest a break or a burn, burns each player's own plasma for their beam, and
+builds from the builder's own wallet. `mission_payout()` (host-run, once, on
+the win) ends the flashback: each player's score into the relic's chest, the
+flashback pools gone; the Hub chat's house pays it out. **Lives:** one pool,
+decided by the director and mirrored to the wallets (`set_lives`) so every
+HUD shows it. A checkpoint keeps a copy of every wallet (`snapshot_extra`), and
+a load puts the pools and score back. **Revive** (Estate.md 8.4): in co-op a
+downed player waits up to 30 s (`BLEED_SECONDS`) for a teammate's E beside
+them (`player_revive`), else comes back at the checkpoint; everyone down: all
+back in 5 s; solo: 5 s. **The interact key E** picks up a piece or the Seal,
+sets carried pieces in the frame, revives. A player's E, build, upgrade,
+scrap and going down are requests (`mission_interact`, `mission_build`,
+`mission_tower`, `mission_down`); clients draw the host's towers from the
+`tower` commands. Rooms use `HauntRoom.players` / `net` and its
+`room_set` / `room_tell` commands. Players are EstatePlayers' player ids.
+**Not sent yet:** the mission's ghosts (the haunt room's snapshot stream is
+the pattern), so a client does not see them.
+
 ### 12.1 One door: commands (for the Net chat)
 
 A command is `{"do": verb, ...}`. The host's `apply` checks it (unknown, malformed
@@ -704,15 +730,15 @@ a client. Shortened for the gate only: the assembly 12 s, a round's charge 10 s.
 1. **The House chat's shell**: `MissionHouse` is boxes on one floor. The real
    house gives the same data (rooms, doorways, checkpoints, lanes, frame,
    portal) from its markers.
-2. **Rebuild spots** (the attic's stair), **the map**, an **interact key**
-   (pick-ups and triggers are walking up), the **loadout** (every stand offers
+2. **Rebuild spots** (the attic's stair), **the map**, the **loadout** (every stand offers
    all four towers), **repair, build limit, wave preview** (10.5).
 3. **Carrying the Seal does not slow** the carrier, and a ghost cannot knock
    it out of their hands yet.
 4. **Specials in FREE_ROAM** have no sinks wired (the Hangman's pull, the
    Mire's slime): they fight as plain specials. The Screamer's horde call in
    RUSH is not wired to the director.
-5. **The stand's builder is local** (12.1); the Net chat makes a build a request.
+5. ~~The stand's builder is local~~: builds are requests (12.0). The
+   mission's ghosts are not streamed to clients yet.
 6. Rooms are not reset by a checkpoint load (12.3); `HauntRoom` has no way back
    from CLEARED, and it is the Net chat's file while they convert it.
 7. Music and sound for the act changes.

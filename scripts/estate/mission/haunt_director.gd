@@ -92,6 +92,13 @@ var is_host := true
 ## without it (probes), the director commits itself and `send_request` /
 ## `receive` wire a client.
 var net: EstateNet
+## The players' wallets (EstateWallets): the lives pool is mirrored there,
+## and `mission_payout` ends the flashback on them. Null in the probes.
+var wallets: EstateWallets
+## `func() -> Dictionary`: what a checkpoint keeps besides the mission state
+## (the wallets). Stored as the snapshot's "extra"; a load hands it back in
+## `state.extra` for the scene to put back.
+var snapshot_extra := Callable()
 ## Client: how a request reaches the host. Called with the command.
 var send_request := Callable()
 ## Host: checkpoint id -> the state as it was when it was reached.
@@ -189,6 +196,10 @@ func _commit(cmd: Dictionary) -> void:
 	committed.emit(c)
 	_emit_after()
 	if is_host:
+		# The one lives pool is shown from the wallets (Estate.md 8.4): the
+		# mission decides it, the wallets carry it to every HUD.
+		if wallets != null and wallets.lives() != int(state.lives):
+			wallets.set_lives(int(state.lives))
 		_react(c)
 
 
@@ -212,7 +223,7 @@ func load_state(s: Dictionary, at_seq: int) -> void:
 
 
 const VERBS := ["act", "pace", "restless", "room", "door", "piece", "seal", "seal_hit",
-		"checkpoint", "down", "up", "restore", "stand", "tower", "purse", "join", "rebuild", "payout"]
+		"checkpoint", "down", "up", "restore", "stand", "tower", "join", "rebuild", "payout"]
 const SEAL_KEYS := ["assembly", "whole", "carrier", "at", "on_portal", "charge"]
 const STAND_KEYS := ["kind", "round", "rounds", "phase", "lanes"]
 
@@ -281,13 +292,10 @@ func _valid(c: Dictionary) -> bool:
 			return changed
 		"tower":
 			return String(c.get("op", "")) in ["add", "remove", "level"] and c.has("id")
-		"purse":
-			return state.purses.has(String(c.get("peer", ""))) and (float(c.get("bricks", 0.0)) != 0.0
-					or float(c.get("plasma", 0.0)) != 0.0 or float(c.get("gold", 0.0)) != 0.0)
 		"join":
 			return String(c.get("peer", "")) != "" and not state.players.has(String(c.peer))
 		"payout":
-			return int(state.act) == MissionState.Act.WON and state.chest.is_empty()
+			return int(state.act) == MissionState.Act.WON and not bool(state.paid)
 		"rebuild":
 			return c.has("id") and int(state.rebuild.get(String(c.id), -1)) != int(c.get("placed", 0))
 	return false
@@ -370,22 +378,12 @@ func _mutate(c: Dictionary) -> void:
 					for t in state.towers:
 						if t.id == String(c.id):
 							t.level = int(c.get("level", 0))
-		"purse":
-			var pu: Dictionary = state.purses[String(c.peer)]
-			for k in ["bricks", "plasma", "gold"]:
-				pu[k] = maxf(float(pu.get(k, 0.0)) + float(c.get(k, 0.0)), 0.0)
 		"join":
-			var peer_j := String(c.peer)
-			state.players[peer_j] = {"down": false}
-			state.purses[peer_j] = {"bricks": float(state.start.bricks),
-					"plasma": float(state.start.plasma), "gold": 0.0}
+			state.players[String(c.peer)] = {"down": false}
 		"rebuild":
 			state.rebuild[String(c.id)] = int(c.get("placed", 0))
 		"payout":
-			# Each player's gold into the relic's chained chest (Estate.md 8.2):
-			# a score here; the house (the Hub chat) pays it out from the chest.
-			for peer in state.purses:
-				state.chest[peer] = float(state.purses[peer].get("gold", 0.0))
+			state.paid = true
 
 
 ## Host: what a command leads to. Each consequence is another command.
@@ -417,7 +415,15 @@ func _react(c: Dictionary) -> void:
 			if float(state.seal.health) <= 0.0:
 				_seal_lost()
 		"checkpoint":
-			snapshots[String(c.id)] = MissionState.copy(state)
+			var snap := MissionState.copy(state)
+			if snapshot_extra.is_valid():
+				snap.extra = snapshot_extra.call()
+			snapshots[String(c.id)] = snap
+		"payout":
+			# Each player's score into the relic's chained chest, the flashback
+			# pools gone (Estate.md 8.2); the house pays it out (the Hub chat).
+			if wallets != null:
+				wallets.flashback_end()
 		"restore":
 			_fill_acc.clear()
 			intensity = 0.0
@@ -515,7 +521,6 @@ func _checkpoint_state() -> Dictionary:
 	for peer in state.players:
 		if not s.players.has(peer):
 			s.players[peer] = {}
-			s.purses[peer] = state.purses.get(peer, {}).duplicate()
 	for peer in s.players:
 		s.players[peer].down = false
 	return s
@@ -588,13 +593,14 @@ func player_revive(peer: String, by: String) -> bool:
 	return apply({"do": "up", "peer": peer, "by": by})
 
 
-## A player is in the mission: their purse, fresh (each player their own).
+## A player (EstatePlayers' player id) is in the mission.
 func player_join(peer: String) -> bool:
 	return apply({"do": "join", "peer": peer})
 
 
-## The mission is won: each player's gold tallied into the relic's chest
-## (`state.chest`, peer -> gold), once. The Hub chat's house pays it out.
+## The mission is won: each player's score (the gold earned here) into the
+## relic's chest and the flashback pools gone (EstateWallets.flashback_end),
+## once. The Hub chat's house pays it out.
 func mission_payout() -> bool:
 	return apply({"do": "payout"})
 
@@ -620,8 +626,7 @@ func tower_remove(id: String) -> bool:
 	return apply({"do": "tower", "op": "remove", "id": id})
 
 
-func purse_add(peer: String, bricks: float, plasma: float, gold := 0.0) -> bool:
-	return apply({"do": "purse", "peer": peer, "bricks": bricks, "plasma": plasma, "gold": gold})
+
 
 
 ## A noise trap went off (the grandfather clock): a peak now in RUSH; in

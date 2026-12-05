@@ -24,14 +24,27 @@ extends Node3D
 ## bars across doors, the pieces, the HUD -- follows from the state, so a
 ## client fed the same commands draws the same (the Net chat's work).
 ##
-## Keys: the player's own . F (held) plasma beam . B build (kinetic, plasma,
-## off) . LMB place . RMB scrap . U upgrade . Enter send the wave . R restart.
+## Co-op (Docs/EstateNet.md 8): `-- --host[=port]` / `-- --join=address[:port]`.
+## The mission's commands go through EstateNet (HauntDirector.attach_net);
+## each player's bricks, plasma and score are EstateWallets'; what a player
+## does that changes the game (E, a build, going down) is asked of the host.
+## Not yet sent: the ghosts' snapshots (EstateNet.md 9): a client sees the
+## house, the bars, the Seal, the towers and the HUD, not the ghosts.
+##
+## Keys: the player's own . E interact (pick up, set, revive) . F (held)
+## plasma beam . B build (kinetic, plasma, off) . LMB place . RMB scrap .
+## U upgrade . Enter send the wave . R restart.
 
 const BEAM_KEY := KEY_F
 const BEAM_PLASMA_PER_SECOND := 6.0
 const START_BRICKS := 180.0
 const START_PLASMA := 120.0
-const PEER := "1"           # this machine's player (solo: the host's)
+const RELIC := "brickwell"
+## Gold earned (a score in a flashback, Estate.md 8.2). To tune.
+const GOLD_PER_SPIRIT := 2.0
+const GOLD_PER_BOX := 5.0
+const GOLD_PER_PIECE := 25.0
+const REVIVE_RADIUS := 2.2
 const NEAR := 8.0
 const MAX_FREE := 24
 const PICKUP_RADIUS := 1.6
@@ -46,6 +59,14 @@ const SECTIONS := [
 ]
 
 var director: HauntDirector
+var net: EstateNet
+var players: EstatePlayers
+var wallets: EstateWallets
+## This machine's player: its player id, and as the director's string key.
+var my_pid := 1
+var me := "1"
+## Ghost ids the same on every machine (room residents, in the order made).
+var ghost_by_id: Array = []
 var house: MissionHouse
 var bricks: DefenseBricks
 var stand: HauntStand
@@ -78,8 +99,6 @@ var _bars := {}             # door id -> laid bar (DefenseBricks.lay dict)
 var _boxing := {}           # guard -> seconds held subdued
 var _section := -1
 var _picked := [0, 0]
-var _purse_seen := {"bricks": 0.0, "plasma": 0.0}
-var _beam_owed := 0.0
 var _restoring := false
 var _hud: Label
 var _banner: Label
@@ -101,8 +120,10 @@ func _ready() -> void:
 	house = MissionHouse.new()
 	house.name = "House"
 	add_child(house)
+	_make_net()
 	_build_director()
 	_build_player()
+	_build_players()
 	_build_beam()
 	_build_stand()
 	_build_rooms()
@@ -110,8 +131,13 @@ func _ready() -> void:
 	_build_hud()
 	_bar("front", false)
 	_bar("cellar", true)
-	_purse_from_state()
-	director.checkpoint_reached("cp0")
+	_listen()
+	if director.is_host:
+		wallets.flashback_start(RELIC, START_BRICKS, START_PLASMA, MissionState.START_LIVES)
+		for pid in players.all_pids():
+			director.player_join(str(pid))
+		director.checkpoint_reached("cp0")
+	_show_wallet()
 	_cue_act(MissionState.Act.APPROACH)
 	if _gate:
 		_gate_runner = MissionGate.new()
@@ -151,8 +177,9 @@ func _build_world() -> void:
 func _build_director() -> void:
 	director = HauntDirector.new()
 	director.name = "HauntDirector"
-	director.state = MissionState.fresh(MissionState.START_LIVES, START_BRICKS, START_PLASMA)
+	director.state = MissionState.fresh(MissionState.START_LIVES)
 	add_child(director)
+	director.attach_net(net)
 	director.senses = _senses
 	director.wants.connect(_on_wants)
 	director.committed.connect(_on_committed)
@@ -162,10 +189,11 @@ func _build_director() -> void:
 
 func _senses() -> Dictionary:
 	var near := 0
-	var at := pawn.body.global_position
 	for g in _all_ghosts():
-		if g.global_position.distance_to(at) <= NEAR:
-			near += 1
+		for b in _alive_bodies():
+			if g.global_position.distance_to(b.global_position) <= NEAR:
+				near += 1
+				break
 	return {"near": near, "firing": Input.is_action_pressed(&"fire"),
 			"wanderers": _live(free_ghosts).size()}
 
@@ -198,8 +226,10 @@ func _build_player() -> void:
 	kit.enter(pawn, view)
 	FpsRig.face(cam, pawn, Vector3(0.0, 0.0, -1.0))
 	pawn.health.died.connect(func() -> void:
-		_drop_what_is_carried()
-		director.player_down(PEER))
+		if director.is_host:
+			player_down(my_pid)
+		else:
+			net.ask(&"mission_down", [my_pid]))
 
 
 func _build_beam() -> void:
@@ -223,8 +253,10 @@ func hurt_player(amount: float) -> float:
 	return took
 
 
-func _ghost_damage(target: Node, amount: float, _element: StringName) -> float:
-	return hurt_player(amount) if target == pawn.body else 0.0
+func _ghost_damage(target: Node, amount: float, element: StringName) -> float:
+	if target == pawn.body:
+		return hurt_player(amount)
+	return players.hurt(target, amount, element) if players != null else 0.0
 
 
 # --------------------------------------------------------------------------- rooms
@@ -265,7 +297,8 @@ func _room(id: String, who: Array, triggers: Array) -> void:
 	r.name = "Room_%s" % id
 	r.bounds = house.rooms[id].box
 	r.bricks = bricks
-	r.player = pawn.body
+	r.players = _alive_bodies
+	r.net = net
 	r.doors = house.rooms[id].doors
 	add_child(r)
 	for l in house.lights[id]:
@@ -323,17 +356,33 @@ func _resident(r: HauntRoom, id: StringName, kind: BaseGhost.Archetype, at: Vect
 	if id == &"grandfather_clock":
 		g.exposed.connect(func(_a: Vector3) -> void: _clock_strikes())
 	residents.append(g)
-	r.add_resident(g, b)
+	ghost_by_id.append(g)
+	r.add_resident(g, b, ghost_by_id.size() - 1)
 	return g
 
 
-## Broken furniture pays bricks, a spirit put down plasma (the purses).
+## Broken furniture pays bricks, a spirit put down plasma and gold (a score
+## here): to the player nearest it, in their own wallet (Estate.md 8.3).
 func _pay_on(g: BaseGhost) -> void:
-	g.exposed.connect(func(_a: Vector3) -> void:
+	g.exposed.connect(func(a: Vector3) -> void:
 		var w := int(g.prop.weight) if g.prop != null else 1
-		director.purse_add(HauntStand.BRICKS_PER_SHELL[clampi(w, 0, 2)], 0.0))
-	g.banished.connect(func(_a: Vector3) -> void: director.purse_add(0.0, HauntStand.PLASMA_PER_BURN))
-	g.captured.connect(func(_a: Vector3) -> void: director.purse_add(0.0, HauntStand.PLASMA_PER_BOX))
+		_pay(_nearest_pid(a), HauntStand.BRICKS_PER_SHELL[clampi(w, 0, 2)], 0.0))
+	g.banished.connect(func(a: Vector3) -> void:
+		_pay(_nearest_pid(a), 0.0, HauntStand.PLASMA_PER_BURN, GOLD_PER_SPIRIT))
+	g.captured.connect(func(a: Vector3) -> void:
+		_pay(_nearest_pid(a), 0.0, HauntStand.PLASMA_PER_BOX, GOLD_PER_BOX))
+
+
+## Host: into a player's flashback pools and score (EstateWallets).
+func _pay(pid: int, bricks_paid: float, plasma_paid: float, gold := 0.0) -> void:
+	if not director.is_host or pid < 0:
+		return
+	if bricks_paid != 0.0:
+		wallets.add(pid, wallets.bricks_field(), bricks_paid)
+	if plasma_paid != 0.0:
+		wallets.add(pid, wallets.plasma_field(), plasma_paid)
+	if gold > 0.0:
+		wallets.earn_gold(pid, gold)
 
 
 ## The noise trap (HauntRun.md 10.3): the clock strikes and every dormant room
@@ -370,7 +419,7 @@ func _on_wants(kind: StringName, count: int) -> void:
 ## the hall away from the player; the descent's hordes out of rooms already
 ## explored (HauntRun.md 10.2).
 func _spawn_point(kind: StringName) -> Vector3:
-	var p := pawn.body.global_position
+	var p := _lead_body().global_position
 	match director.act():
 		MissionState.Act.APPROACH:
 			var z := maxf(p.z - _rng.randf_range(14.0, 22.0), 13.0)
@@ -427,7 +476,7 @@ func _free_ghost(id: StringName, at: Vector3) -> BaseGhost:
 	b.name = "GhostBehavior"
 	b.ghost = g
 	b.mode = GhostBehavior.Mode.FREE_ROAM
-	b.player = pawn.body
+	b.player = _nearest_body(at)
 	b.damage_sink = _ghost_damage
 	b.rng = _rng
 	b.attack_damage = 8.0
@@ -497,54 +546,219 @@ func _show_seal() -> void:
 		seal_node.position = MissionState.vec(s.seal.at) + Vector3.UP * 0.4
 
 
-## The host's checks of where players are: pieces picked up and set, the Seal
-## carried, the doors and checkpoints walked through.
-func _check_player() -> void:
-	if pawn.health.is_dead() or _restoring or not director.is_host:
+## The host's checks of where players are: the porch, the conservatory door
+## with every piece, the portal door with the Seal. (Picking up and setting
+## are the interact key: `interact`.)
+func _check_players() -> void:
+	if _restoring or not director.is_host:
 		return
-	var p := pawn.body.global_position
 	var s := director.state
-	var act := director.act()
-	for id in s.pieces:
-		var pc: Dictionary = s.pieces[id]
-		if pc.where == MissionState.DROPPED and _flat(p, MissionState.vec(pc.at)) <= PICKUP_RADIUS:
-			director.seal_piece_taken(id, PEER)
-			_say("a piece of the Seal (%d of 3)" % MissionState.pieces_found(s), 3.0)
-	match act:
-		MissionState.Act.APPROACH:
-			if p.z < MissionHouse.PORCH_Z:
-				director.enter_act(MissionState.Act.ENTRY)
-		MissionState.Act.EXPLORE:
-			var carried := MissionState.pieces_in(s, MissionState.CARRIED)
-			var held := MissionState.pieces_in(s, MissionState.IN_FRAME) + carried
-			if held == 3 and s.checkpoint != "cp2" and _flat(p, MissionHouse.CONSERVATORY_DOOR) < 2.5:
-				director.checkpoint_reached("cp2")
-			if carried > 0 and _flat(p, MissionHouse.FRAME) <= FRAME_RADIUS:
-				for id in s.pieces:
-					if s.pieces[id].where == MissionState.CARRIED and String(s.pieces[id].by) == PEER:
-						director.seal_piece_set(id)
-		MissionState.Act.DESCENT:
-			if bool(s.seal.whole) and String(s.seal.carrier) == "" \
-					and _flat(p, MissionState.vec(s.seal.at)) <= PICKUP_RADIUS:
-				director.seal_carry(PEER)
-			if String(s.seal.carrier) == PEER and _flat(p, MissionHouse.PORTAL_DOOR) < 2.5:
-				director.checkpoint_reached("cp4")
-				director.enter_act(MissionState.Act.DEFENSE)
+	for pid in players.all_pids():
+		var body := body_of(pid)
+		var key := str(pid)
+		if body == null or bool(s.players.get(key, {}).get("down", false)):
+			continue
+		var p := body.global_position
+		match director.act():
+			MissionState.Act.APPROACH:
+				if p.z < MissionHouse.PORCH_Z:
+					director.enter_act(MissionState.Act.ENTRY)
+			MissionState.Act.EXPLORE:
+				var held := MissionState.pieces_in(s, MissionState.IN_FRAME) \
+						+ MissionState.pieces_in(s, MissionState.CARRIED)
+				if held == 3 and s.checkpoint != "cp2" and _flat(p, MissionHouse.CONSERVATORY_DOOR) < 2.5:
+					director.checkpoint_reached("cp2")
+			MissionState.Act.DESCENT:
+				if String(s.seal.carrier) == key and _flat(p, MissionHouse.PORTAL_DOOR) < 2.5:
+					director.checkpoint_reached("cp4")
+					director.enter_act(MissionState.Act.DEFENSE)
 
 
 static func _flat(a: Vector3, b: Vector3) -> float:
 	return Vector2(a.x - b.x, a.z - b.z).length()
 
 
-## A player down drops what they carry where they fell.
-func _drop_what_is_carried() -> void:
-	var at := pawn.body.global_position
+## E: this machine's player does the nearest thing (host decides).
+func press_interact() -> void:
+	if director.is_host:
+		interact(my_pid)
+	else:
+		net.ask(&"mission_interact", [my_pid])
+
+
+## Host: player `pid` pressed E. In order: revive a downed teammate near them
+## (Estate.md 8.4), pick up a piece, set their pieces in the frame, pick up
+## the Seal. True if something happened.
+func interact(pid: int) -> bool:
+	var body := body_of(pid)
 	var s := director.state
+	var key := str(pid)
+	if body == null or bool(s.players.get(key, {}).get("down", false)):
+		return false
+	var p := body.global_position
+	for other in s.players:
+		if other == key or not bool(s.players[other].get("down", false)):
+			continue
+		var ob := body_of(int(other))
+		if ob != null and _flat(p, ob.global_position) <= REVIVE_RADIUS:
+			director.player_revive(String(other), key)
+			return true
 	for id in s.pieces:
-		if s.pieces[id].where == MissionState.CARRIED and String(s.pieces[id].by) == PEER:
+		var pc: Dictionary = s.pieces[id]
+		if pc.where == MissionState.DROPPED and _flat(p, MissionState.vec(pc.at)) <= PICKUP_RADIUS:
+			director.seal_piece_taken(id, key)
+			wallets.earn_gold(pid, GOLD_PER_PIECE)
+			_say("a piece of the Seal (%d of 3)" % MissionState.pieces_found(s), 3.0)
+			return true
+	if director.act() == MissionState.Act.EXPLORE and _flat(p, MissionHouse.FRAME) <= FRAME_RADIUS:
+		var set_any := false
+		for id in s.pieces:
+			if s.pieces[id].where == MissionState.CARRIED and String(s.pieces[id].by) == key:
+				director.seal_piece_set(id)
+				set_any = true
+		return set_any
+	if director.act() == MissionState.Act.DESCENT and bool(s.seal.whole) \
+			and String(s.seal.carrier) == "" and _flat(p, MissionState.vec(s.seal.at)) <= PICKUP_RADIUS:
+		return director.seal_carry(key)
+	return false
+
+
+## Host: player `pid` is down: they drop what they carry where they fell, and
+## the pool loses a life (or it is a wipe).
+func player_down(pid: int) -> void:
+	var body := body_of(pid)
+	var at := body.global_position if body != null else Vector3.ZERO
+	var s := director.state
+	var key := str(pid)
+	for id in s.pieces:
+		if s.pieces[id].where == MissionState.CARRIED and String(s.pieces[id].by) == key:
 			director.seal_piece_lost(id, Vector3(at.x, 0.0, at.z))
-	if String(s.seal.carrier) == PEER:
+	if String(s.seal.carrier) == key:
 		director.seal_carry("", Vector3(at.x, 0.0, at.z))
+	director.player_down(key)
+
+
+# --------------------------------------------------------------------------- players
+
+func _make_net() -> void:
+	if net == null:
+		net = EstateNet.new()
+		for a in OS.get_cmdline_user_args():
+			if a == "--host" or a.begins_with("--host="):
+				var port := int(a.get_slice("=", 1)) if "=" in a else EstateNet.DEFAULT_PORT
+				print("[mission] hosting on %d: %s" % [port, error_string(net.host(port))])
+			elif a.begins_with("--join="):
+				var where := a.get_slice("=", 1)
+				var port := int(where.get_slice(":", 1)) if ":" in where else EstateNet.DEFAULT_PORT
+				print("[mission] joining %s: %s" % [where, error_string(net.join(where.get_slice(":", 0), port))])
+	net.name = "Net"
+	if net.get_parent() == null:
+		add_child(net)
+
+
+func _build_players() -> void:
+	players = EstatePlayers.new()
+	players.name = "Players"
+	players.net = net
+	players.puppet_parent = self
+	add_child(players)
+	wallets = EstateWallets.new()
+	wallets.name = "Wallets"
+	wallets.net = net
+	wallets.players = players
+	add_child(wallets)
+	my_pid = players.add_local(0, pawn.body,
+			func() -> Vector2:
+				var a := cam.look_angles()
+				return Vector2(pawn.body.global_rotation.y + a.y, a.x),
+			func() -> int:
+				return (EstatePlayers.BEAM if beam != null and beam.active else 0) \
+						| (EstatePlayers.DOWN if pawn.health.is_dead() else 0),
+			func(amount: float, _e: StringName) -> float: return hurt_player(amount),
+			[gun])
+	me = str(my_pid)
+	director.wallets = wallets
+	director.snapshot_extra = func() -> Dictionary:
+		var out := {}
+		for pid in players.all_pids():
+			out[str(pid)] = wallets.wallet(pid)
+		return out
+
+
+## The commands and requests of this scene beyond the director's.
+func _listen() -> void:
+	net.handle(&"room_set", func(args: Array, _from: int) -> void:
+		for id in rooms:
+			var r: HauntRoom = rooms[id]
+			if String(r.name) == String(args[0]):
+				r.apply_state(int(args[1]) as HauntRoom.State, String(args[2])))
+	net.handle(&"room_tell", func(args: Array, _from: int) -> void:
+		for id in rooms:
+			var r: HauntRoom = rooms[id]
+			if String(r.name) == String(args[0]):
+				var gid := int(args[1])
+				var g: BaseGhost = ghost_by_id[gid] if gid >= 0 and gid < ghost_by_id.size() \
+						and is_instance_valid(ghost_by_id[gid]) else null
+				r.apply_tell(g, float(args[2])))
+	net.on_request(&"mission_interact", func(args: Array, from: int) -> void:
+		if EstatePlayers.peer_of(int(args[0])) == from:
+			interact(int(args[0])))
+	net.on_request(&"mission_down", func(args: Array, from: int) -> void:
+		if EstatePlayers.peer_of(int(args[0])) == from:
+			player_down(int(args[0])))
+	net.on_request(&"mission_build", func(args: Array, from: int) -> void:
+		if EstatePlayers.peer_of(int(args[0])) == from:
+			build_for(int(args[0]), StringName(args[1]), args[2], float(args[3])))
+	net.on_request(&"mission_tower", func(args: Array, from: int) -> void:
+		if EstatePlayers.peer_of(int(args[0])) == from:
+			tower_op(int(args[0]), String(args[1]), String(args[2])))
+	net.state.changed.connect(func(k: String, _v: Variant) -> void:
+		if k == "players" and director.is_host:
+			for pid in players.all_pids():
+				if not director.state.players.has(str(pid)):
+					director.player_join(str(pid)))
+
+
+func body_of(pid: int) -> Node3D:
+	for b in players.bodies():
+		if players.pid_of_body(b) == pid:
+			return b
+	return null
+
+
+func _alive_bodies() -> Array:
+	var out: Array = []
+	for b in players.bodies():
+		var pid := players.pid_of_body(b)
+		if not bool(director.state.players.get(str(pid), {}).get("down", false)):
+			out.append(b)
+	return out
+
+
+## The player furthest along (RUSH haunts spawn ahead of them).
+func _lead_body() -> Node3D:
+	var best: Node3D = pawn.body
+	for b in _alive_bodies():
+		if (b as Node3D).global_position.z < best.global_position.z:
+			best = b
+	return best
+
+
+func _nearest_body(at: Vector3) -> Node3D:
+	var best: Node3D = pawn.body
+	var bd := INF
+	for b in _alive_bodies():
+		var d := (b as Node3D).global_position.distance_to(at)
+		if d < bd:
+			bd = d
+			best = b
+	return best
+
+
+func _nearest_pid(at: Vector3) -> int:
+	var b := _nearest_body(at)
+	var pid := players.pid_of_body(b) if b != null else my_pid
+	return pid if pid >= 0 else my_pid
 
 
 ## Guards worn down by the beam are boxed after BOX_AFTER s (a stand-in for
@@ -555,7 +769,7 @@ func _box_guards(delta: float) -> void:
 			guards.erase(g)
 			continue
 		var bg := g as BaseGhost
-		if bg.is_subdued() and beam.active:
+		if bg.is_subdued() and _any_beam():
 			_boxing[bg] = float(_boxing.get(bg, 0.0)) + delta
 			if float(_boxing[bg]) >= BOX_AFTER:
 				_boxing.erase(bg)
@@ -571,13 +785,14 @@ func _build_stand() -> void:
 	stand.name = "Stand"
 	stand.bricks = bricks
 	stand.player_body = pawn.body
-	stand.hurt_player = hurt_player
+	stand.hurt_player = func(amount: float) -> float: return hurt_player(amount)
 	add_child(stand)
 	stand.reported.connect(func(f: Dictionary) -> void: director.stand_set(f))
 	stand.seal_hit.connect(func(amount: float) -> void: director.seal_hit(amount))
-	stand.paid.connect(func(b: float, pl: float) -> void: director.purse_add(b, pl))
+	stand.paid.connect(func(b: float, pl: float, at: Vector3) -> void:
+		_pay(_nearest_pid(at), b, pl, GOLD_PER_SPIRIT if pl > 0.0 else 0.0))
 	stand.builder.built.connect(func(item: TDDamageable, id: StringName) -> void:
-		if _restoring:
+		if _restoring or not director.is_host:
 			return
 		var tid := "t%d" % item.get_instance_id()
 		item.set_meta(&"tower_id", tid)
@@ -612,15 +827,20 @@ func _on_committed(c: Dictionary) -> void:
 			_show_seal()
 		"door":
 			_bar(String(c.id), not bool(c.open))
-		"purse":
-			_purse_from_state()
+		"tower":
+			if not director.is_host:
+				_tower_on_client(c)
 		"checkpoint":
 			_say("checkpoint %s" % String(c.id).to_upper(), 2.5)
 		"up":
-			if String(c.peer) == PEER:
-				_respawn()
+			if String(c.peer) == me:
+				if String(c.get("by", "")) != "":
+					pawn.health.reset()
+					_say("revived", 2.0)
+				else:
+					_respawn()
 		"down":
-			if String(c.peer) == PEER and not bool(c.get("wipe", false)):
+			if String(c.peer) == me and not bool(c.get("wipe", false)):
 				_say("you are down -- %d lives left" % int(director.state.lives), 4.0)
 
 
@@ -659,7 +879,7 @@ func _cue_act(act: int) -> void:
 					(l as OmniLight3D).light_color = Color(1.0, 0.25, 0.2)
 					(l as OmniLight3D).light_energy = 0.3
 			if director.is_host and String(director.state.seal.carrier) == "":
-				director.seal_carry(PEER)
+				director.seal_carry(_seal_setter())
 			_say("THE HOUSE WAKES -- carry the Seal to the cellar", 5.0)
 		MissionState.Act.DEFENSE:
 			_ambient(Color(0.55, 0.3, 0.8), 0.3)
@@ -668,7 +888,8 @@ func _cue_act(act: int) -> void:
 		MissionState.Act.WON:
 			stand.finish()
 			_ambient(Color(0.9, 0.85, 0.7), 0.6)
-			_say("THE PORTAL FOLDS SHUT -- the relic is contained", 999.0)
+			_say("THE PORTAL FOLDS SHUT -- the relic is contained (score %d)" % roundi(
+					wallets.get_value(my_pid, "score")), 999.0)
 
 
 func _ambient(col: Color, energy: float) -> void:
@@ -692,7 +913,8 @@ func _on_restored(cp: String, why: String) -> void:
 	for id in ["front", "cellar"]:
 		_bar(id, not bool(director.state.doors.get(id, false)) if id == "cellar"
 				else director.act() >= MissionState.Act.ENTRY)
-	_purse_from_state()
+	_wallets_from_snapshot(director.state.get("extra", {}))
+	_show_wallet()
 	_show_seal()
 	pawn.health.reset()
 	pawn.place(house.checkpoints.get(cp, MissionHouse.PLAYER_START))
@@ -757,44 +979,143 @@ func door_shut(id: String) -> bool:
 	return _bars.has(id)
 
 
-# --------------------------------------------------------------------------- purses
+# --------------------------------------------------------------------------- wallets and builds
 
-## The builder's balances show the state's purses; what the builder spent or
-## a beam burnt goes back to the director as a purse command.
-func _purse_from_state() -> void:
-	var p: Dictionary = director.state.purses
-	stand.builder.set_balance(TDBuilder.MAIN, float(p.bricks))
-	stand.builder.set_balance(StandTowers.PLASMA, float(p.plasma))
-	_purse_seen = {"bricks": float(p.bricks), "plasma": float(p.plasma)}
+## The builder's balances show this machine's player's flashback pools.
+func _show_wallet() -> void:
+	stand.builder.set_balance(TDBuilder.MAIN, wallets.get_value(my_pid, wallets.bricks_field()))
+	stand.builder.set_balance(StandTowers.PLASMA, wallets.get_value(my_pid, wallets.plasma_field()))
 
 
-func _sync_purses() -> void:
-	var b := stand.builder.balance(TDBuilder.MAIN) - float(_purse_seen.bricks)
-	var pl := stand.builder.balance(StandTowers.PLASMA) - float(_purse_seen.plasma)
-	if absf(b) > 0.001 or absf(pl) > 0.001:
-		director.purse_add(b, pl)
-		_purse_from_state()
+## A checkpoint loaded: each player's pools and score back to what they were.
+func _wallets_from_snapshot(extra: Dictionary) -> void:
+	if not director.is_host:
+		return
+	for key in extra:
+		var pid := int(key)
+		var was: Dictionary = extra[key]
+		for f in [wallets.bricks_field(), wallets.plasma_field(), "score"]:
+			var d := float(was.get(f, 0.0)) - wallets.get_value(pid, f)
+			if absf(d) > 0.0001:
+				wallets.add(pid, f, d)
+
+
+## Who carries the Seal down: whoever set the last piece (the first player).
+func _seal_setter() -> String:
+	for pid in players.all_pids():
+		if not bool(director.state.players.get(str(pid), {}).get("down", false)):
+			return str(pid)
+	return me
+
+
+func _ask_build(kind: StringName, at: Vector3, yaw: float) -> void:
+	if director.is_host:
+		build_for(my_pid, kind, at, yaw)
+	else:
+		net.ask(&"mission_build", [my_pid, String(kind), at, yaw])
+
+
+## Host: player `pid` builds `kind` at `at`, facing `yaw`, from their own
+## bricks or plasma (the builder runs on their balance for the moment).
+func build_for(pid: int, kind: StringName, at: Vector3, yaw: float) -> TDDamageable:
+	var b := stand.builder
+	if not stand.is_running():
+		return null
+	if stand.field.blockers().size() >= build_limit():
+		_say("the build limit: %d towers in this stand" % build_limit(), 2.5)
+		return null
+	var before_b := wallets.get_value(pid, wallets.bricks_field())
+	var before_p := wallets.get_value(pid, wallets.plasma_field())
+	b.set_balance(TDBuilder.MAIN, before_b)
+	b.set_balance(StandTowers.PLASMA, before_p)
+	for k in b.catalog().size():
+		if b.entry(k).get("id") == kind:
+			b.select(k)
+	b.cancel()
+	var item := b.place(at)
+	if item == null and b.is_aiming():
+		b.aim_pending(Vector3(sin(yaw), 0.0, cos(yaw)))
+		item = b.confirm()
+	_charge(pid, before_b, before_p)
+	return item
+
+
+## Host: refund or upgrade the tower `tid` for player `pid`.
+func tower_op(pid: int, op: String, tid: String) -> void:
+	var item: TDDamageable = null
+	for t in stand.field.blockers():
+		if is_instance_valid(t) and String(t.get_meta(&"tower_id", "")) == tid:
+			item = t
+	if item == null:
+		return
+	var before_b := wallets.get_value(pid, wallets.bricks_field())
+	var before_p := wallets.get_value(pid, wallets.plasma_field())
+	stand.builder.set_balance(TDBuilder.MAIN, before_b)
+	stand.builder.set_balance(StandTowers.PLASMA, before_p)
+	match op:
+		"refund":
+			stand.builder.refund(item)
+			director.tower_remove(tid)
+		"upgrade":
+			stand.builder.upgrade(item)
+	_charge(pid, before_b, before_p)
+
+
+func _charge(pid: int, before_b: float, before_p: float) -> void:
+	var db := stand.builder.balance(TDBuilder.MAIN) - before_b
+	var dp := stand.builder.balance(StandTowers.PLASMA) - before_p
+	if absf(db) > 0.0001:
+		wallets.add(pid, wallets.bricks_field(), db)
+	if absf(dp) > 0.0001:
+		wallets.add(pid, wallets.plasma_field(), dp)
+	_show_wallet()
+
+
+## How many towers a stand may hold (HauntRun 10.5's build limit, like
+## Dungeon Defenders' defense units): more per player. To tune.
+func build_limit() -> int:
+	return 6 + 3 * maxi(players.all_pids().size() - 1, 0)
+
+
+## A client draws the host's towers from the commands.
+func _tower_on_client(c: Dictionary) -> void:
+	match String(c.op):
+		"add":
+			_place_free(StringName(c.get("kind", "")), MissionState.vec(c.get("at", [0, 0, 0])),
+					float(c.get("yaw", 0.0)), String(c.id))
+		"remove":
+			for t in stand.field.blockers():
+				if is_instance_valid(t) and String(t.get_meta(&"tower_id", "")) == String(c.id):
+					t.queue_free()
+
+
+func _any_beam() -> bool:
+	for pid in players.all_pids():
+		if players.flags_of(pid) & EstatePlayers.BEAM:
+			return true
+	return false
 
 
 # --------------------------------------------------------------------------- frame
 
 func _physics_process(delta: float) -> void:
-	if beam != null and beam.active:
-		_beam_owed += BEAM_PLASMA_PER_SECOND * delta
-		if _beam_owed >= 1.0:
-			var pay := minf(floorf(_beam_owed), float(director.state.purses.plasma))
-			_beam_owed -= floorf(_beam_owed)
-			if pay > 0.0:
-				director.purse_add(0.0, -pay)
-	_box_guards(delta)
+	if director.is_host:
+		# Each player's beam burns their own plasma (EstateWallets), on the host.
+		for pid in players.all_pids():
+			if players.flags_of(pid) & EstatePlayers.BEAM:
+				var cost := minf(BEAM_PLASMA_PER_SECOND * delta,
+						wallets.get_value(pid, wallets.plasma_field()))
+				if cost > 0.0:
+					wallets.add(pid, wallets.plasma_field(), -cost)
+		_box_guards(delta)
 
 
 func _process(_delta: float) -> void:
-	_sync_purses()
-	_check_player()
+	_show_wallet()
+	_check_players()
 	var on := beam_forced or (_section < 0 and not pawn.health.is_dead()
 			and Input.is_physical_key_pressed(BEAM_KEY))
-	if on and float(director.state.purses.plasma) <= 0.0:
+	if on and wallets.get_value(my_pid, wallets.plasma_field()) <= 0.0:
 		on = false
 	if on != beam.active:
 		beam.set_active(on)
@@ -823,6 +1144,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		match (event as InputEventKey).physical_keycode:
 			KEY_R:
 				get_tree().reload_current_scene()
+			KEY_E:
+				press_interact()
 			KEY_B:
 				if stand.is_running():
 					_set_section(_section + 1 if _section + 1 < SECTIONS.size() else -1)
@@ -833,23 +1156,40 @@ func _unhandled_input(event: InputEvent) -> void:
 				var at := _aim_ground()
 				var item := stand.builder.item_at(at, 2.5) if at != Vector3.INF else null
 				if item != null:
-					stand.builder.upgrade(item)
+					_ask_tower("upgrade", item)
 	elif event is InputEventMouseButton and event.pressed and _section >= 0:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
-			if stand.builder.is_aiming():
-				stand.builder.confirm()
+			var b := stand.builder
+			var kind: StringName = b.selected().get("id", &"")
+			if b.is_aiming():
+				var pos := b.pending_position()
+				var yaw := b.pending_yaw()
+				b.cancel()
+				_ask_build(kind, pos, yaw)
 			else:
 				var at := _aim_ground()
-				if at != Vector3.INF:
-					stand.builder.place(at)
+				if at == Vector3.INF:
+					return
+				if bool(b.selected().get("rotatable", false)):
+					b.place(at)          # starts aiming; the click after builds
+				else:
+					_ask_build(kind, at, 0.0)
 		elif mb.button_index == MOUSE_BUTTON_RIGHT:
 			var at := _aim_ground()
 			var item := stand.builder.item_at(at, 2.5) if at != Vector3.INF else null
 			if item != null:
-				stand.builder.refund(item)
+				_ask_tower("refund", item)
 		elif mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 			_pick(_picked[_section] + (1 if mb.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1))
+
+
+func _ask_tower(op: String, item: TDDamageable) -> void:
+	var tid := String(item.get_meta(&"tower_id", ""))
+	if director.is_host:
+		tower_op(my_pid, op, tid)
+	else:
+		net.ask(&"mission_tower", [my_pid, op, tid])
 
 
 func _set_section(i: int) -> void:
@@ -918,8 +1258,11 @@ func _update_hud() -> void:
 		lines.append("Round %d/%d %s   Charge %d%%   Seal %d" % [int(s.stand.round) + 1,
 				int(s.stand.get("rounds", 4)), String(s.stand.phase), roundi(director.fill_now("charge") * 100.0),
 				roundi(float(s.seal.health))])
-	lines.append("Bricks %d    Plasma %d" % [roundi(float(s.purses.bricks)), roundi(float(s.purses.plasma))])
-	lines.append("[F] beam%s   [R] restart" % ("   [B] build  [Enter] send wave" if stand.is_running() else ""))
+	lines.append("Bricks %d    Plasma %d    Score %d" % [
+			roundi(wallets.get_value(my_pid, wallets.bricks_field())),
+			roundi(wallets.get_value(my_pid, wallets.plasma_field())),
+			roundi(wallets.get_value(my_pid, "score"))])
+	lines.append("[E] interact   [F] beam%s   [R] restart" % ("   [B] build  [Enter] send wave" if stand.is_running() else ""))
 	_hud.text = "\n".join(lines)
 	_banner.text = _event if Time.get_ticks_msec() / 1000.0 < _event_until else ""
 

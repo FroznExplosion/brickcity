@@ -23,7 +23,7 @@ extends Node3D
 signal reported(fields: Dictionary)
 signal seal_hit(amount: float)
 ## A ghost of this stand's was put down: for the purses.
-signal paid(bricks: float, plasma: float)
+signal paid(bricks: float, plasma: float, at: Vector3)
 
 const BRICKS_PER_SHELL := [6.0, 10.0, 18.0]
 const PLASMA_PER_BURN := 12.0
@@ -65,10 +65,10 @@ func _ready() -> void:
 	ghosts.player = player_body
 	ghosts.hurt_player = hurt_player
 	add_child(ghosts)
-	ghosts.shell_broken.connect(func(_at: Vector3, w: PossessablePropData.Weight) -> void:
-		paid.emit(BRICKS_PER_SHELL[clampi(int(w), 0, 2)], 0.0))
-	ghosts.ghost_down.connect(func(_at: Vector3, boxed: bool) -> void:
-		paid.emit(0.0, PLASMA_PER_BOX if boxed else PLASMA_PER_BURN))
+	ghosts.shell_broken.connect(func(at: Vector3, w: PossessablePropData.Weight) -> void:
+		paid.emit(BRICKS_PER_SHELL[clampi(int(w), 0, 2)], 0.0, at))
+	ghosts.ghost_down.connect(func(at: Vector3, boxed: bool) -> void:
+		paid.emit(0.0, PLASMA_PER_BOX if boxed else PLASMA_PER_BURN, at))
 	lane_view = LaneView.new()
 	lane_view.name = "Lanes"
 	add_child(lane_view)
@@ -260,8 +260,8 @@ func _arm_boss(g: BaseGhost) -> void:
 		cb.attack_damage = 8.0
 		c.add_child(cb)
 		ghosts.ghosts.append(c)
-		c.exposed.connect(func(_a: Vector3) -> void: paid.emit(BRICKS_PER_SHELL[0], 0.0))
-		c.banished.connect(func(_a: Vector3) -> void: paid.emit(0.0, PLASMA_PER_BURN))
+		c.exposed.connect(func(a: Vector3) -> void: paid.emit(BRICKS_PER_SHELL[0], 0.0, a))
+		c.banished.connect(func(a: Vector3) -> void: paid.emit(0.0, PLASMA_PER_BURN, a))
 		return c
 
 
