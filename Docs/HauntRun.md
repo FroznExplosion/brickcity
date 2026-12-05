@@ -657,8 +657,16 @@ destroyed costs a life and loads the snapshot as it was (no life left: a wipe).
 On a load the scene clears the free ghosts and the stand, rebuilds the towers
 of the state free (`TDBuilder.grant_free`), puts the bars and the Seal back and
 the player at the checkpoint; a load inside a stand restarts it at its round.
-Rooms are not put back (a checkpoint always comes after its room was cleared,
-so far).
+Rooms are put back as the snapshot has them: a room woken since is dormant
+again (doors open, dark), its residents made again, a guard only while its
+piece is hidden (`_rooms_from_state`).
+
+**The rebuild spot** (10.3): the attic stands a stair above the hall (1.26 m,
+three courses). Its collapsed stair is built in front of the attic door one
+brick at a time while E is held (a brick every 0.2 s), each from the
+builder's own bricks: 24 bricks in all, laid bottom up as a growing build
+(`MissionHouse.stair_recipe`, `rebuild` command, `state.rebuild`). A pawn
+steps up one course, so the finished stair is the way in.
 
 ### 12.4 The stands
 
@@ -732,7 +740,7 @@ a client. Shortened for the gate only: the assembly 12 s, a round's charge 10 s.
 1. **The House chat's shell**: `MissionHouse` is boxes on one floor. The real
    house gives the same data (rooms, doorways, checkpoints, lanes, frame,
    portal) from its markers.
-2. **Rebuild spots** (the attic's stair), **the map**, the **loadout** (every stand offers
+2. **The map**, the **loadout** (every stand offers
    all four towers), **repair, build limit, wave preview** (10.5).
 3. ~~Carrying the Seal~~: done (12.2).
 4. ~~Specials' sinks~~: the room specials' Hangman pull (a shove), Mire slow,
@@ -741,7 +749,8 @@ a client. Shortened for the gate only: the assembly 12 s, a round's charge 10 s.
    waits for the mission's ghosts to be streamed.
 5. ~~The stand's builder is local~~: builds are requests (12.0). The
    mission's ghosts are not streamed to clients yet.
-6. Rooms are not reset by a checkpoint load (12.3); `HauntRoom` has no way back
-   from CLEARED, and it is the Net chat's file while they convert it.
+6. ~~Rooms not reset by a load~~: a room the snapshot has dormant is put back
+   (`HauntRoom.apply_state(DORMANT)`, residents made again; a guard only if its
+   piece is still hidden); a cleared one stays cleared.
 7. Music and sound for the act changes.
 8. Tuning with real play: horde sizes, the Seal's health, the boss's x6.

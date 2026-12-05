@@ -45,6 +45,15 @@ const PORTAL_DOOR := Vector3(-30.0, 0.0, 4.0)
 const PORTAL := Vector3(-44.0, 0.0, 4.0)
 ## The pieces' rooms and guards (HauntRun.md 10.3).
 const PIECE_ROOMS := {"p1": "library", "p2": "nursery", "p3": "attic"}
+## The attic stands a stair above the hall (three brick courses, 1.26 m): the
+## REBUILD SPOT (HauntRun.md 10.3) is its collapsed stair, built back from the
+## players' bricks one brick at a time in front of the attic door.
+const ATTIC_FLOOR := 1.26
+const STAIR_ID := "attic_stair"
+## The stair's low corner (west end against the attic wall, south side).
+const STAIR_CORNER := Vector3(-1.85, 0.0, -25.875)
+const STAIR_CENTRE := Vector3(-0.8, 0.0, -25.0)
+const STAIR_REACH := 2.6
 const GUARDS := {"library": [&"armchair", SpecialBehavior.Kind.MIMIC],
 		"nursery": [&"wardrobe", SpecialBehavior.Kind.HANGMAN],
 		"attic": [&"chair", SpecialBehavior.Kind.WARDEN]}
@@ -98,6 +107,26 @@ func defense_lanes() -> Array:
 	]
 
 
+## The floor height at `p` (the attic is raised).
+func floor_at(p: Vector3) -> float:
+	return ATTIC_FLOOR if in_room("attic", p) else 0.0
+
+
+## The collapsed attic stair: three courses against the attic wall, each two
+## studs shallower than the one below, five studs wide; bottom up, so a part
+## of it (`extract(0, n)`) is the first n bricks laid.
+static func stair_recipe() -> BuildRecipe:
+	var r := BuildRecipe.new()
+	r.name = "Attic stair"
+	r.kind = "building"
+	var col := HauntFurniture.colour("brown", 16)
+	for c in 3:
+		for x in 6 - 2 * c:
+			r.add("brick_1x4_z", Vector3i(x, c * 3, 0), col)
+			r.add("brick_1x1", Vector3i(x, c * 3, 4), col)
+	return r
+
+
 ## Is `p` inside room `id` (its floor box, a little grown)?
 func in_room(id: String, p: Vector3) -> bool:
 	var b: AABB = rooms[id].box
@@ -117,6 +146,11 @@ func _build() -> void:
 	_box(Vector3(4, 0.4, 37), Vector3(0.2, 0.8, 50), Color(0.8, 0.8, 0.75), "FenceE")
 	for id in rooms:
 		_walls(id, wall_col)
+	# The attic's raised floor, and the step face under its doorway.
+	var ab: AABB = rooms.attic.box
+	_box(Vector3(ab.get_center().x, ATTIC_FLOOR * 0.5, ab.get_center().z),
+			Vector3(ab.size.x, ATTIC_FLOOR, ab.size.z), Color(0.36, 0.3, 0.28), "AtticFloor")
+	_box(Vector3(-2.0, ATTIC_FLOOR * 0.5, -25.0), Vector3(WALL, ATTIC_FLOOR, DOOR_W), wall_col, "AtticStep")
 	# The hall between foyer and conservatory.
 	_wall_run(Vector3(-2, 0, -4), Vector3(-2, 0, -40), [-11.0, -25.0], wall_col, "HallW")
 	_wall_run(Vector3(2, 0, -4), Vector3(2, 0, -40), [-11.0, -25.0], wall_col, "HallE")

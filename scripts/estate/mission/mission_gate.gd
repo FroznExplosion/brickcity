@@ -98,8 +98,47 @@ func aim_at(point: Vector3) -> void:
 
 
 func go(at: Vector3) -> void:
-	s.pawn.place(Vector3(at.x, 0.05, at.z))
+	s.pawn.place(Vector3(at.x, s.house.floor_at(at) + 0.05, at.z))
 	await frames(3)
+
+
+## A checkpoint load puts a woken room back: the library woke after CP1, so
+## loading CP1 makes it dormant again, doors open, its residents (guard too)
+## made again.
+func _room_reset() -> void:
+	var d := s.director
+	var lib: HauntRoom = s.rooms.library
+	for g in lib.alive_residents():
+		if not g is GuardianSpirit:
+			put_down(g)
+	await frames(3)
+	var fewer := lib.alive_residents().size()
+	d.apply({"do": "restore", "state": d._checkpoint_state(), "why": "the gate loads CP1"})
+	await frames(4)
+	check("a checkpoint load puts the woken library back: dormant, open, %d residents (was %d)" % [
+			lib.alive_residents().size(), fewer],
+			lib.is_dormant() and not lib.is_locked() and lib.alive_residents().size() == 2 and fewer == 1
+			and d.state.checkpoint == "cp1")
+
+
+## The attic stair (the rebuild spot): built a brick at a time with E from
+## the player's own bricks; then the attic floor is reachable by steps.
+func _rebuild() -> void:
+	var w := s.wallets
+	var before := w.get_value(s.my_pid, w.bricks_field())
+	await go(MissionHouse.STAIR_CENTRE + Vector3(1.2, 0, 0))
+	var n := 0
+	while not s.stair_done() and n < 200:
+		s.interact(s.my_pid)
+		n += 1
+	await frames(3)
+	var spent := before - w.get_value(s.my_pid, w.bricks_field())
+	var top := MissionHouse.STAIR_CORNER + Vector3(0.2, 3.0, 0.9)
+	var q := PhysicsRayQueryParameters3D.create(top, top + Vector3.DOWN * 3.0, Layers.STRUCTURE)
+	var hit := s.get_world_3d().direct_space_state.intersect_ray(q)
+	var step_y: float = (hit.position as Vector3).y if not hit.is_empty() else -1.0
+	check("the attic stair built from %d of the player's bricks, its top step at %.2f m" % [roundi(spent), step_y],
+			s.stair_done() and int(spent) == s.stair_total() and absf(step_y - MissionHouse.ATTIC_FLOOR) < 0.05)
 
 
 ## The nursery's Hangman: its sinks reach the player (pull, slow, a scream).
@@ -177,6 +216,9 @@ func run(scene: MissionScene) -> void:
 	await go(Vector3(-12, 0, -13.8))
 	var lib: HauntRoom = s.rooms.library
 	check("the library wakes on its trigger (%s)" % lib.why_woke, lib.is_awake())
+	await _room_reset()
+	await go(Vector3(-12, 0, -13.8))
+	await frames(3)
 	var guard: BaseGhost = null
 	for g in s.guards:
 		if s.guards[g] == "p1":
@@ -204,6 +246,7 @@ func run(scene: MissionScene) -> void:
 	for g in room_residents("library"):
 		put_down(g)
 	await frames(5)
+	await _rebuild()
 	for pid in ["p2", "p3"]:
 		var rid: String = MissionHouse.PIECE_ROOMS[pid]
 		var r: HauntRoom = s.rooms[rid]

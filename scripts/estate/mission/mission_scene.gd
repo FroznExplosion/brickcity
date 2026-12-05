@@ -49,6 +49,10 @@ const REVIVE_RADIUS := 2.2
 ## blow this hard knocks it out of their hands.
 const CARRY_SPEED := 0.7
 const KNOCK_DAMAGE := 15.0
+## The rebuild spot: bricks from the player's own purse, one a brick, one
+## every REBUILD_EVERY s while E is held.
+const BRICKS_PER_STAIR_BRICK := 1.0
+const REBUILD_EVERY := 0.2
 const NEAR := 8.0
 const MAX_FREE := 24
 const PICKUP_RADIUS := 1.6
@@ -106,6 +110,11 @@ var _distort_until := 0.0
 var _slowed := false
 ## For the gate.
 var knocks := 0
+## The rebuild spot's laid bricks (DefenseBricks.lay), and E held.
+var _stair_laid := {}
+var _e_held := 0.0
+## Room id -> what lives there: [[furniture, archetype, at, special or -1, piece or ""]].
+var _room_specs := {}
 var screams := 0
 var tool: BeamTool
 var _section := -1
@@ -300,13 +309,28 @@ func _build_rooms() -> void:
 		var rid: String = MissionHouse.PIECE_ROOMS[id]
 		var gd: Array = MissionHouse.GUARDS[rid]
 		var b: AABB = house.rooms[rid].box
-		var g := _resident(rooms[rid], gd[0], BaseGhost.Archetype.MELEE,
-				b.get_center() + Vector3(0, 0, -2), gd[1])
-		if g != null:
-			guards[g] = id
-			capture.add_guardian(g as GuardianSpirit)
-			g.captured.connect(func(at: Vector3) -> void:
-				director.seal_piece_found(id, Vector3(at.x, 0.0, at.z)))
+		_room_specs[rid].append([gd[0], BaseGhost.Archetype.MELEE,
+				b.get_center() + Vector3(0, 0, -2), gd[1], id])
+	for rid in _room_specs:
+		_spawn_residents(rid)
+
+
+## Everything that lives in room `rid`, made from its spec (again, when a
+## checkpoint puts the room back).
+func _spawn_residents(rid: String) -> void:
+	for w in _room_specs[rid]:
+		var piece: String = w[4]
+		if piece != "" and director.state.pieces[piece].where != MissionState.HIDDEN:
+			continue      # its piece is out already: its guard is gone
+		var g := _resident(rooms[rid], w[0], w[1], w[2], w[3])
+		if g == null or piece == "":
+			continue
+		guards[g] = piece
+		# Named by its piece, so one made again replaces the old in the tug.
+		(g as GuardianSpirit).guardian_id = StringName(piece)
+		capture.add_guardian(g as GuardianSpirit)
+		g.captured.connect(func(at: Vector3) -> void:
+			director.seal_piece_found(piece, Vector3(at.x, house.floor_at(at), at.z)))
 
 
 func _room(id: String, who: Array, triggers: Array) -> void:
@@ -322,8 +346,9 @@ func _room(id: String, who: Array, triggers: Array) -> void:
 		r.add_light(l)
 	for t in triggers:
 		r.add_trigger(t[0], t[1], t[2])
+	_room_specs[id] = []
 	for w in who:
-		_resident(r, w[0], w[1], w[2])
+		_room_specs[id].append([w[0], w[1], w[2], -1, ""])
 	rooms[id] = r
 	r.woke.connect(func(why: String) -> void:
 		director.room_set(id, HauntRoom.State.AWAKE)
@@ -352,7 +377,7 @@ func _resident(r: HauntRoom, id: StringName, kind: BaseGhost.Archetype, at: Vect
 	var w: WornBuild = made.worn
 	g.add_child(w)
 	add_child(g)
-	g.global_position = at + Vector3.UP * w.half_height
+	g.global_position = at + Vector3.UP * (w.half_height + house.floor_at(at))
 	g.rotation.y = _rng.randf() * TAU
 	var b: GhostBehavior
 	if special >= 0:
@@ -628,6 +653,8 @@ func interact(pid: int) -> bool:
 			wallets.earn_gold(pid, GOLD_PER_PIECE)
 			_say("a piece of the Seal (%d of 3)" % MissionState.pieces_found(s), 3.0)
 			return true
+	if _flat(p, MissionHouse.STAIR_CENTRE) <= MissionHouse.STAIR_REACH and not stair_done():
+		return _rebuild_one(pid)
 	if director.act() == MissionState.Act.EXPLORE and _flat(p, MissionHouse.FRAME) <= FRAME_RADIUS:
 		var set_any := false
 		for id in s.pieces:
@@ -807,9 +834,9 @@ func _wire_special(s: SpecialBehavior) -> void:
 	s.slow_sink = func(target: Node, factor: float, seconds: float) -> void:
 		if target == pawn.body:
 			_mire_factor = minf(factor, 1.0)
-			_mire_until = Time.get_ticks_msec() / 1000.0 + seconds
+			_mire_until = EstateNet.clock() + seconds
 	s.ui_distort_sink = func(seconds: float, _strength: float) -> void:
-		_distort_until = Time.get_ticks_msec() / 1000.0 + seconds
+		_distort_until = EstateNet.clock() + seconds
 	s.screamed.connect(func(at: Vector3, reach: float) -> void:
 		screams += 1
 		director.noise()
@@ -821,7 +848,7 @@ func _wire_special(s: SpecialBehavior) -> void:
 
 ## This machine's player's legs: the Seal's weight, the Mire's slime.
 func _legs() -> void:
-	var now := Time.get_ticks_msec() / 1000.0
+	var now := EstateNet.clock()
 	var k := 1.0
 	if String(director.state.seal.carrier) == me:
 		k *= CARRY_SPEED
@@ -830,6 +857,76 @@ func _legs() -> void:
 	if k < 1.0 or _slowed:
 		pawn.speed_mult = k
 	_slowed = k < 1.0
+
+
+## The rebuild spot (HauntRun.md 10.3): how many of the stair's bricks.
+func stair_total() -> int:
+	return MissionHouse.stair_recipe().size()
+
+
+func stair_done() -> bool:
+	return int(director.state.rebuild.get(MissionHouse.STAIR_ID, 0)) >= stair_total()
+
+
+## Host: player `pid` lays the stair's next brick from their own bricks.
+func _rebuild_one(pid: int) -> bool:
+	if not wallets.spend(pid, wallets.bricks_field(), BRICKS_PER_STAIR_BRICK):
+		_say("no bricks to build with", 1.5)
+		return false
+	var n := int(director.state.rebuild.get(MissionHouse.STAIR_ID, 0)) + 1
+	director.rebuild_set(MissionHouse.STAIR_ID, n)
+	if n >= stair_total():
+		_say("the attic stair stands", 3.0)
+	return true
+
+
+## Every machine: the stair as far as it is built.
+func _show_stair() -> void:
+	var n := int(director.state.rebuild.get(MissionHouse.STAIR_ID, 0))
+	if not _stair_laid.is_empty():
+		PhysicsServer3D.free_rid(_stair_laid.body)
+		if is_instance_valid(_stair_laid.mesh):
+			_stair_laid.mesh.queue_free()
+		if bricks.world.is_chunk_alive(int(_stair_laid.chunk)):
+			bricks.world.release_chunk(int(_stair_laid.chunk))
+		_stair_laid = {}
+	if n <= 0:
+		return
+	var part := MissionHouse.stair_recipe().extract(0, n)
+	var d := part.chunk_dims()
+	var stud := BrickWorld.get_stud_metres()
+	var at := MissionHouse.STAIR_CORNER + Vector3(d.x * stud * 0.5, 0.0, d.z * stud * 0.5)
+	_stair_laid = bricks.lay(part, Transform3D(Basis(), at))
+
+
+## A checkpoint loaded: each room as the state says (HauntRun.md 12.3). A room
+## the snapshot has dormant that has woken since is put back, its residents
+## made again (a guard only if its piece is still hidden); a cleared one stays
+## cleared.
+func _rooms_from_state() -> void:
+	for id in rooms:
+		var r: HauntRoom = rooms[id]
+		var want := int(director.state.rooms.get(id, HauntRoom.State.DORMANT))
+		if want == HauntRoom.State.CLEARED:
+			if not r.is_cleared():
+				r.apply_state(HauntRoom.State.CLEARED, "a checkpoint", true)
+			continue
+		if r.is_dormant() and r.alive_residents().size() == _expected(id):
+			continue
+		r.apply_state(HauntRoom.State.DORMANT, "", true)
+		for g in r.alive_residents():
+			guards.erase(g)
+			residents.erase(g)
+			g.queue_free()
+		_spawn_residents(id)
+
+
+func _expected(rid: String) -> int:
+	var n := 0
+	for w in _room_specs[rid]:
+		if String(w[4]) == "" or director.state.pieces[String(w[4])].where == MissionState.HIDDEN:
+			n += 1
+	return n
 
 
 # --------------------------------------------------------------------------- the stands
@@ -881,6 +978,8 @@ func _on_committed(c: Dictionary) -> void:
 			_show_seal()
 		"door":
 			_bar(String(c.id), not bool(c.open))
+		"rebuild":
+			_show_stair()
 		"tower":
 			if not director.is_host:
 				_tower_on_client(c)
@@ -968,6 +1067,8 @@ func _on_restored(cp: String, why: String) -> void:
 		_bar(id, not bool(director.state.doors.get(id, false)) if id == "cellar"
 				else director.act() >= MissionState.Act.ENTRY)
 	_wallets_from_snapshot(director.state.get("extra", {}))
+	_show_stair()
+	_rooms_from_state()
 	_show_wallet()
 	_show_seal()
 	pawn.health.reset()
@@ -1167,6 +1268,15 @@ func _process(_delta: float) -> void:
 	_show_wallet()
 	_check_players()
 	_legs()
+	# E held at the rebuild spot lays a brick every REBUILD_EVERY s.
+	if Input.is_physical_key_pressed(KEY_E) and not pawn.health.is_dead() \
+			and _flat(pawn.body.global_position, MissionHouse.STAIR_CENTRE) <= MissionHouse.STAIR_REACH:
+		_e_held += _delta
+		if _e_held >= REBUILD_EVERY:
+			_e_held = 0.0
+			press_interact()
+	else:
+		_e_held = 0.0
 	var on := beam_forced or (_section < 0 and not pawn.health.is_dead()
 			and Input.is_physical_key_pressed(BEAM_KEY))
 	if on and wallets.get_value(my_pid, wallets.plasma_field()) <= 0.0:
@@ -1320,7 +1430,7 @@ func _update_hud() -> void:
 	_hud.text = "\n".join(lines)
 	_banner.text = _event if Time.get_ticks_msec() / 1000.0 < _event_until else ""
 	# The Screamer's wail scrambles the HUD while it lasts.
-	var shake := Time.get_ticks_msec() / 1000.0 < _distort_until
+	var shake := EstateNet.clock() < _distort_until
 	_hud.position.x = _rng.randf_range(-14.0, 14.0) if shake else 0.0
 	_hud.modulate.a = _rng.randf_range(0.3, 1.0) if shake else 1.0
 
