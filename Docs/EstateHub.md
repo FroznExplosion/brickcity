@@ -21,9 +21,8 @@ big loud ones.
 4. The hub scene and the relic loop (section 10, steps 3-4) **wait for the
    Net and House chats**.
 
-The hub runs on the Net chat's EstateNet (section 7, done 2026-12-05) and
-will draw its panels with the House chat's EstatePanels (section 8: the
-interface is agreed, a stand-in keeps the same state until it lands).
+The hub runs on the Net chat's EstateNet (section 7) and draws its panels
+with the House chat's EstatePanels (section 8), both wired 2026-12-05.
 
 ## 1. What the hub is, small first
 
@@ -270,22 +269,28 @@ Docs/EstateNet.md 8 is the API; the hub uses it like this:
 
 The probe runs a host, a client and a late joiner on `EstateNet.loopback`.
 
-## 8. On the House chat's panels (agreed; waiting for EstatePanels)
+## 8. On the House chat's panels (wired)
 
-Agreed (Docs/EstateHouse.md 9.4): `panel_set(id, broken: bool)` is the only
-way a panel changes; House's `EstatePanels` owns the `panel/<id>` keys,
-draws the bricks, the boards and the rot. The hub only decides when.
+House's `EstatePanels` (scripts/estate/house/, Docs/EstateHouse.md 5 and
+9.4) keeps **no state**: it lays each panel's bricks, throws them when
+broken, lays boards, and says it "belongs to whoever commits the game's
+state (HubState in the hub)". So in the hub:
 
-- **With House:** `HubState.new(net, layout, panels.panel_set)`; the hub
-  calls House's `panel_set` after its own checks and registers no panel
-  handler.
-- **Until then:** `HubState` registers a stand-in `panel_set` handler that
-  keeps exactly the agreed state (`panel/<id>`, `panel/<id>/was`) and draws
-  nothing. When House lands, only the constructor call changes.
+- **The state is the hub's:** the `panel_set(id, broken)` command and its
+  `panel/<id>`, `panel/<id>/was` keys are `HubState`'s handler.
+- **The look is House's:** `HubState.attach_panels(panels)` sets the
+  panels' `commit` so their requests (break, board, a hit that breaks) go
+  through `HubState.request` (the host judges; looks translated to the bool
+  form, "boarded" = mended), and calls `panels.show_state(id, look)` on every
+  machine after each committed `panel_set`, a load, or (by `show_panels()`)
+  a late joiner's welcome.
+
+The probe checks the wiring (requests through the hub, glass that cannot be
+boarded refused); House's own probes check the looks.
 
 Still needed from House when the hub scene is built:
 
-1. **Panels by id with a kind and a position** in the hub's build (the
+1. **The hub's build**, with panel marks whose ids match the layout's (the
    layout's ids are placeholders until then).
 2. **Lamps by circuit:** the hub's fuses switch every lamp of a circuit (a
    group name on the lamp in the build), using the lighting rig.
@@ -323,7 +328,7 @@ Each step merged when it works, probes headless.
    `HubState` (ops, save), `EstateScaling`, `HubCaretaker`, `HubDirector`
    in `scripts/estate/hub/`; `estate_hub.json`, `estate_scaling.json`,
    `estate_caretaker.json`, `estate_story.json` in `content/estate/data/`.
-   Probe (50/0 then; 53/0 on EstateNet, step 5): `estate_hub_probe` (headless): every op legal / illegal,
+   Probe (50/0 then; 54/0 on EstateNet, step 5): `estate_hub_probe` (headless): every op legal / illegal,
    progress never undone, the save round trip, a host and a client by
    Callables ending with the same state, story beats once each (also after
    a reload) and nothing worse by time, the scaling table read and clamped,
@@ -338,11 +343,10 @@ Each step merged when it works, probes headless.
    same scene, start -> mission -> its room cleared by script -> back.
 5. **Net and House.** Net DONE 2026-12-05: the hub's state in
    `net.state`, every change an EstateNet command, a client's through
-   `hub_ask`; panels in the agreed bool form with a stand-in handler until
-   House's `EstatePanels` (section 8). `estate_hub_probe` 53/0 (host, client
-   and late joiner on the loopback; a mission as a wallets flashback). House: when its panels land, the
-   constructor takes its `panel_set`, and the hub scene (step 3) is built
-   on its shell.
+   `hub_ask`; a mission as a wallets flashback. House's panels wired
+   2026-12-05 (`attach_panels`, section 8). `estate_hub_probe` 54/0 (host,
+   client and late joiner on the loopback). Next: the hub scene (step 3) on
+   House's shell, once the hub's build exists.
 
 ## 11. Open
 

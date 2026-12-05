@@ -12,11 +12,12 @@ extends RefCounted
 ##   client   request(op, args) asks the host (net.ask "hub_ask"); the host
 ##            judges it like its own and the command comes back.
 ##
-## Panels are the House chat's (Docs/EstateHouse.md 9.4): `panel_set(id,
-## broken: bool)`, state "panel/<id>" (broken) and "panel/<id>/was" (ever
-## broken, so a mended window shows boards). Until House's EstatePanels is in
-## the scene this registers a stand-in handler with exactly that state; with
-## House, pass its panel_set as `house_panel_set` and the stand-in is not made.
+## Panels: the state is the hub's, the look House's. The command is the
+## agreed `panel_set(id, broken: bool)` (Docs/EstateHouse.md 9.4), state
+## "panel/<id>" (broken) and "panel/<id>/was" (ever broken, so a mended window
+## shows boards). House's EstatePanels keeps no state: `attach_panels` makes
+## its requests (break, board, hit) go through `request` here, and shows each
+## committed panel_set on every machine (EstatePanels.show_state).
 ##
 ## Keys: hub/format, hub/visits, hub/relic/<id> ("sealed" | "stabilised"),
 ## hub/wing/<id> ("dark" | "lit"), hub/fuse/<id> ("ok" | "blown"),
@@ -37,23 +38,21 @@ var net: EstateNet
 var layout: Dictionary
 ## Panel id -> kind ("window", "rot", ...), from the layout.
 var kinds := {}
-## House's panel_set(id, broken) once it is in the scene; empty: the stand-in.
-var panel_sink := Callable()
+## House's panels in the scene, once attached: they draw what is committed.
+var panels: EstatePanels = null
 var rejected := 0
 
 
-func _init(estate_net: EstateNet, hub_layout: Dictionary, house_panel_set := Callable()) -> void:
+func _init(estate_net: EstateNet, hub_layout: Dictionary) -> void:
 	net = estate_net
 	layout = hub_layout
-	panel_sink = house_panel_set
 	for p in layout.get("panels", []):
 		kinds[p.id] = p.get("kind", "window")
 	for op in OPS:
 		if op != "panel_set":
 			net.handle(StringName("hub_" + op), _on_command.bind(op))
 	net.handle(&"hub_load", _on_load)
-	if not panel_sink.is_valid():
-		net.handle(&"panel_set", _on_panel_stand_in)
+	net.handle(&"panel_set", _on_panel_set)
 	net.on_request(&"hub_ask", _on_ask)
 	net.applied.connect(_on_applied)
 
@@ -143,13 +142,30 @@ func commit(op: String, args: Array = []) -> bool:
 		rejected += 1
 		return false
 	if op == "panel_set":
-		if panel_sink.is_valid():
-			panel_sink.call(StringName(args[0]), bool(args[1]))
-		else:
-			net.act(&"panel_set", [String(args[0]), bool(args[1])])
+		net.act(&"panel_set", [String(args[0]), bool(args[1])])
 	else:
 		net.act(StringName("hub_" + op), args)
 	return true
+
+
+## House's panels in the hub scene: their requests come here (the host
+## judges), and every committed panel_set, a load or a late join shows on them.
+## EstatePanels speaks in looks ("broken", "boarded", "intact"); the command is
+## the bool form: broken, or mended (boards for a window broken before).
+func attach_panels(p: EstatePanels) -> void:
+	panels = p
+	p.commit = func(op: String, args: Array) -> void:
+		if op == "panel_set" and args.size() == 2:
+			request("panel_set", [String(args[0]), String(args[1]) == "broken"])
+	show_panels()
+
+
+## Show every hub panel as the state has it (after a load or a welcome).
+func show_panels() -> void:
+	if panels == null:
+		return
+	for id in kinds:
+		panels.show_state(id, panel(id))
 
 
 ## Is this op allowed in the state as it is? Only the host asks.
@@ -321,8 +337,8 @@ func _on_command(args: Array, _from: int, op: String) -> void:
 			st.set_value(P + "beat/" + str(args[0]), visits())
 
 
-## Until House's EstatePanels: the agreed panel state, nothing drawn.
-func _on_panel_stand_in(args: Array, _from: int) -> void:
+## Every machine: the agreed panel state, then House's look.
+func _on_panel_set(args: Array, _from: int) -> void:
 	var id := String(args[0])
 	var broken := bool(args[1])
 	net.state.set_value("panel/" + id, broken)
@@ -331,6 +347,8 @@ func _on_panel_stand_in(args: Array, _from: int) -> void:
 	# A window boarded: no more rot growing there.
 	if not broken and kinds.get(id, "") == "window":
 		net.state.erase(P + "rot/" + id)
+	if panels != null and kinds.has(id):
+		panels.show_state(id, panel(id))
 
 
 func _on_load(args: Array, _from: int) -> void:
@@ -343,6 +361,7 @@ func _on_load(args: Array, _from: int) -> void:
 	var d: Dictionary = args[0]
 	for k in d:
 		st.set_value(k, d[k])
+	show_panels()
 
 
 ## Host: a client asked for a hub change; judged exactly like the host's own.
