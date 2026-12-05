@@ -168,6 +168,9 @@ func _special_sinks(pid: String) -> void:
 
 func run(scene: MissionScene) -> void:
 	s = scene
+	# A fresh profile of the gate's own (never the player's).
+	DirAccess.remove_absolute(s.towers.path)
+	s.towers = EstateTowers.load_from(s.towers.path)
 	var d := s.director
 	d.assembly_seconds = 12.0
 	d.charge_seconds_a_round = 10.0
@@ -212,8 +215,12 @@ func run(scene: MissionScene) -> void:
 		put_down(g)
 	clear_free()
 	var settled := await until(func() -> bool: return d.act() == MissionState.Act.EXPLORE, 3.0)
+	check("the music follows the acts: the rush bed in the entry, the explore pad now, %d stingers" % s.music.stingers_played,
+			s.music.current == &"explore" and s.music.stingers_played >= 2)
 	check("the foyer cleared: the gear change to EXPLORE, CP1", settled and d.state.checkpoint == "cp1"
 			and d.state.rooms.get("foyer") == HauntRoom.State.CLEARED)
+	check("the map shows the foyer lit, the rest dark (%s)" % str(s.map.lit_rooms()),
+			s.map.lit_rooms() == ["foyer"])
 
 	# ---------------------------------------------------------------- explore
 	clear_free()
@@ -291,12 +298,30 @@ func run(scene: MissionScene) -> void:
 			d.act() == MissionState.Act.HOLDOUT and s.stand.is_running()
 			and (d.state.stand.lanes as Array).size() == 3 and d.state.stand.phase == "build")
 	var w := s.wallets
+	check("the loadout: %s from %s, %d slots; the build phase shows what comes: %s" % [
+			str(s.towers.loadout), str(s.towers.unlocked), s.towers.slots(), s.wave_preview()],
+			s.towers.loadout.size() == 3 and not &"cannon" in s.towers.unlocked
+			and s.wave_preview().contains("hall"))
+	check("a tower not in the loadout is refused",
+			s.build_for(s.my_pid, &"trapper", Vector3(3, 0, -45.5), 0.0) == null)
 	var bricks_before := w.get_value(s.my_pid, w.bricks_field())
 	s.build_for(s.my_pid, &"wall", Vector3(0, 0, -45.5), PI * 0.5)
 	await frames(3)
 	var spent := bricks_before - w.get_value(s.my_pid, w.bricks_field())
 	check("a wall built on the hall lane is recorded, paid from the player's own bricks (%d towers, %d spent)" % [
 			d.state.towers.size(), roundi(spent)], d.state.towers.size() == 1 and spent > 0.0)
+	var wall: TDDamageable = s.stand.field.blockers()[0] if not s.stand.field.blockers().is_empty() else null
+	var repaired := false
+	if wall != null:
+		wall.take_damage(wall.max_health * 0.5)
+		var hurt := wall.health_fraction()
+		var b0 := w.get_value(s.my_pid, w.bricks_field())
+		repaired = s.repair_for(s.my_pid, String(wall.get_meta(&"tower_id", "")))
+		await frames(3)
+		check("a damaged wall (%.2f) repaired whole from the player's bricks (%d)" % [
+				hurt, roundi(b0 - w.get_value(s.my_pid, w.bricks_field()))],
+				repaired and hurt < 0.6 and wall.health_fraction() > 0.99
+				and w.get_value(s.my_pid, w.bricks_field()) < b0)
 	s.stand.waves.begin()
 	var came := await until(func() -> bool: return s.stand.alive() > 0, 8.0)
 	check("ghosts come down the lanes for the Seal (%d)" % s.stand.alive(), came)
@@ -400,8 +425,12 @@ func run(scene: MissionScene) -> void:
 			break
 		r += 1
 	await frames(5)
+	check("the beds fall silent at the win, its stinger plays (%s)" % s.music.current, s.music.current == &"")
 	check("the last round cleared: the Seal full, the mission WON",
 			d.act() == MissionState.Act.WON and float(d.state.seal.charge) >= 1.0)
+	check("the story's reward: the cannon unlocked for good, a fourth loadout slot",
+			s.unlocked_now == &"cannon" and &"cannon" in EstateTowers.load_from(s.towers.path).unlocked
+			and EstateTowers.load_from(s.towers.path).slots() == 4)
 	check("mission_payout: the score into the relic's chest (%d), the flashback over" % roundi(
 			s.wallets.chest(MissionScene.RELIC, s.my_pid)),
 			bool(d.state.paid) and s.wallets.chest(MissionScene.RELIC, s.my_pid) > 0.0

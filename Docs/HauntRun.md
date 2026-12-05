@@ -703,9 +703,12 @@ is a banner today). HOLDOUT: the conservatory. DESCENT: lights go red, the
 cellar door's bar goes, hordes spawn in the rooms already cleared. DEFENSE:
 the portal room, off the cellar corridor.
 
-Each act change is loud in the ways there are today: the ambient colour,
-lights, door bars, a banner. **No music or sound yet** (`MissionScene.cues`
-names the cue per act for when there is).
+Each act change is loud: the ambient colour, lights, door bars, a banner, a
+stinger and the mode's music (`MissionMusic`, synthesized at load, no audio
+files): a slow minor pad exploring, a low pulse in the rush (harder and higher
+at a peak, quieter in a relax), a march in the stands; stingers for the door
+slamming, the house settling, the Seal assembling, the house waking, the
+portal, the win. Placeholder music, to be replaced by real tracks.
 
 ### 12.6 The furniture builds
 
@@ -742,8 +745,7 @@ a client. Shortened for the gate only: the assembly 12 s, a round's charge 10 s.
 1. **The House chat's shell**: `MissionHouse` is boxes on one floor. The real
    house gives the same data (rooms, doorways, checkpoints, lanes, frame,
    portal) from its markers.
-2. **The map**, the **loadout** (every stand offers
-   all four towers), **repair, build limit, wave preview** (10.5).
+2. ~~The map, the loadout, repair, build limit, wave preview~~: done (12.9).
 3. ~~Carrying the Seal~~: done (12.2).
 4. ~~Specials' sinks~~: the room specials' Hangman pull (a shove), Mire slow,
    Screamer HUD scramble are wired on this machine's player; a scream is a
@@ -754,5 +756,28 @@ a client. Shortened for the gate only: the assembly 12 s, a round's charge 10 s.
 6. ~~Rooms not reset by a load~~: a room the snapshot has dormant is put back
    (`HauntRoom.apply_state(DORMANT)`, residents made again; a guard only if its
    piece is still hidden); a cleared one stays cleared.
-7. Music and sound for the act changes.
+7. ~~Music for the act changes~~: synthesized placeholder beds and stingers
+   (12.5); real tracks later.
 8. Tuning with real play: horde sizes, the Seal's health, the boss's x6.
+
+### 12.9 The map, the loadout, repair, the build limit, the wave preview (2026-12-05)
+
+- **The map** (M, `MissionMap`): every room dark, red (fighting) or lit
+  (cleared), from the mission state; the pieces lying found, the frame, the
+  portal, every player.
+- **The loadout** (`EstateTowers`, Estate.md 8.1, HauntRun 8.3 / 9.3): the
+  unlocked towers live in the player's profile (`user://profile/estate_towers.json`;
+  a gate uses its own under `user://dev/`): wall, blaster, ward and trapper
+  first; each relic won unlocks its reward (the Brickwell House: the Brick
+  Cannon) and a slot (3 at first, 6 at most). Keys 1-6 pick it before the
+  first stand; each player's loadout is a command any machine may send
+  (`mission_loadout`), and the host builds only what the builder brought.
+  The B menu shows only the loadout's towers.
+- **Repair** (H held on a tower, a request): the tower's bricks laid again
+  whole (a fresh `DefenseBuild`), for half its price times the share of its
+  health gone, from the repairer's bricks.
+- **The build limit**: `EstateScaling.tower_cap_per_player` times the party.
+- **The wave preview**: in a build phase the HUD shows the round coming,
+  lane by lane: how many and what kinds.
+- **Scaling** read from `EstateScaling` (the Hub chat's table): the lives
+  pool at the start, horde sizes (`wave_size`), the build limit.
