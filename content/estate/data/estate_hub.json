@@ -1,0 +1,22 @@
+{
+	"format": 1,
+	"about": "The estate hub's layout (Docs/EstateHub.md 1-2): what HubState knows by id. A panel is intact while its bricks stand: a window intact is glass, a rot panel intact is rot grown over its door.",
+	"wings": [
+		{"id": "foyer", "name": "Foyer", "always_lit": true},
+		{"id": "east", "name": "East wing"}
+	],
+	"relics": [
+		{"id": "brickwell", "name": "The Brickwell House", "wing": "east", "era": "1920s",
+			"scene": "res://scenes/estate/haunt_room.tscn"}
+	],
+	"panels": [
+		{"id": "foyer_w1", "kind": "window", "wing": "east", "rot_door": "east_door_rot"},
+		{"id": "foyer_w2", "kind": "window", "wing": "foyer", "rot_door": "east_door_rot"},
+		{"id": "east_w1", "kind": "window", "wing": "east", "rot_door": "east_door_rot"},
+		{"id": "east_door_rot", "kind": "rot", "wing": "east", "start": "broken"}
+	],
+	"fuses": [
+		{"id": "foyer", "wing": "foyer"},
+		{"id": "east", "wing": "east"}
+	]
+}

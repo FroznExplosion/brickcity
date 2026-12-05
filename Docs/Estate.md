@@ -133,11 +133,12 @@ Single player is a host with no clients, so there is one code path.
 
 - The estate: wings, each sealed until its relic's mission is done; a central
   workshop (loadout, upgrades); the ritual chamber at the bottom.
-- **Hub events** (an `EstateDirector` running in the hub, host only):
-  windows break (panels), rot spreads from ignored windows and seals shortcut
-  doors (panels), fuses blow and lanterns go out (a breaker or lantern to fix:
-  the wiring / lighting systems), stabilised relics rattle when a wing nearby
-  is in danger, mirrors and clocks replay the caretakers' past (hints).
+- **Hub events** (`HubDirector`, host only; Docs/EstateHub.md 4): windows
+  break (panels; planks are free, every player has them), rot grows over
+  shortcut doors (panels), fuses blow and lamps go out, stabilised relics
+  rattle when their wing is in danger, mirrors and clocks replay the
+  caretakers' past (hints). **Only by story beats, never by time, and
+  progress is never undone** (user, 2026-12-04).
 - **The caretaker:** a projection that talks: lines on events (a window
   breaks: "don't let the house fall apart"), hints, and the mission briefings.
   Text and barks first, voice later.
@@ -230,7 +231,7 @@ and HauntRun.md (the mission chat's).
 | **Net** | 1, 2 | `scripts/estate/net/`, `tools/probes/estate_net_*`; during stage 2 also `haunt_room.gd` and `haunt_room_scene.gd` (the conversion to commands) | Docs/EstateNet.md |
 | **House** | 3 (and the building of the house) | `scripts/estate/house/`, `scenes/estate/estate_builder.tscn` (if made), `content/estate/rooms/` and `builds/house/`, `tools/probes/estate_house_*`; small hooks in `BrickBench` (Build mode's area: keep them small) | Docs/EstateHouse.md |
 | **Mission** | 6, 7 | new files in `scripts/estate/mission/` (director, Seal, checkpoints, lives, stand), `content/estate/builds/furniture/` and `builds/defense/`, `tools/probes/estate_mission_*` | Docs/HauntRun.md |
-| **Capture** | 8 (tug-of-war, tools) | `scripts/estate/capture/`, `tools/probes/estate_capture_*`; may extend `VacuumBeam` (scripts/ghosts/) by hooks, not edits of its behaviour | Docs/EstateCapture.md |
+| **Capture** | 8 (tug-of-war, tools) | `scripts/estate/capture/`, `tools/probes/estate_capture_*`; may extend `VacuumBeam` (scripts/ghosts/) by hooks, not edits of its behaviour. Built 2026-12-04: the tug-of-war, the four beam modes, tool locks (placeholder), `estate_capture_probe` 32/0 | Docs/EstateCapture.md |
 | **Hub** (start after Net stage 1 and House's panels) | 4, 5 | `scripts/estate/hub/`, `scenes/estate/estate_hub.tscn`, `tools/probes/estate_hub_*` | Docs/EstateHub.md |
 
 Rules between them:

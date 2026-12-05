@@ -82,9 +82,13 @@ Keys are short paths; each system owns its prefix:
 | Key | Value | Owner |
 |---|---|---|
 | `peers` | `{peer_id: true}` (the host is 1) | EstateNet (`peer` command) |
+| `players` | `{pid: [peer, slot]}`: a player id is `peer * 16 + slot`; a machine may hold up to 4 local players (split screen, Estate.md 8.5) | EstatePlayers (`player`) |
+| `wallet/<pid>` | `{gold, score, fb_bricks, fb_plasma, house_bricks, house_plasma}` (Estate.md 8.2-8.3) | EstateWallets (`wallet`, `flashback`, `flashback_end`, `chest_take`) |
+| `lives` | the shared pool (8.4) | EstateWallets (`lives`) |
+| `flashback` | `{relic, bricks, plasma}` while one runs | EstateWallets |
+| `chest/<relic>/<pid>` | a flashback's score, waiting in the house | EstateWallets |
 | `room/<name>` | `[state, why]` (HauntRoom.State) | HauntRoom (`room_set`) |
 | `ghost/<id>` | 1 exposed, 2 gone | HauntRoomScene |
-| `purse` | `[bricks, plasma]` | HauntRoomScene |
 
 A new system adds its keys here.
 
@@ -206,6 +210,17 @@ func panel_set(id: String, broken: bool) -> void:
 - **Tests**: `EstateNet.loopback(host_net, client_net, wire)` before the
   scene enters the tree (`scene.net = net`), each scene in its own
   `SubViewport` world, as `estate_net_probe` does.
+
+## 8.1 Players and wallets (added 2026-12-04, Estate.md 8)
+
+- Nothing assumes one player per machine: `EstatePlayers.add_local(slot, body, look, flags, hurt, sources)`
+  per local player; ids by `pid_of(peer, slot)`; hits credited by `pid_of_source(packet.source)`.
+- `EstateWallets` host-run: `add`, `spend`, `earn_gold` (score in a flashback, gold in the house),
+  `lose_life`, `flashback_start(relic, bricks, plasma, lives)`, `flashback_end()` (scores into the
+  chest, flashback pools gone), `take_chest(pid, relic)`. Small changes are sent at most every 0.2 s.
+- The haunt room is a flashback: each player's breaks pay them, their beam burns their own plasma,
+  a player going down costs the shared pool a life.
+- Transport: `EstateLink`; Steam is one more link (`EstateSteamLink`), nothing above it changes.
 
 ## 9. Not yet
 
