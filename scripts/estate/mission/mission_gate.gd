@@ -215,6 +215,8 @@ func run(scene: MissionScene) -> void:
 		put_down(g)
 	clear_free()
 	var settled := await until(func() -> bool: return d.act() == MissionState.Act.EXPLORE, 3.0)
+	check("the music follows the acts: the rush bed in the entry, the explore pad now, %d stingers" % s.music.stingers_played,
+			s.music.current == &"explore" and s.music.stingers_played >= 2)
 	check("the foyer cleared: the gear change to EXPLORE, CP1", settled and d.state.checkpoint == "cp1"
 			and d.state.rooms.get("foyer") == HauntRoom.State.CLEARED)
 	check("the map shows the foyer lit, the rest dark (%s)" % str(s.map.lit_rooms()),
@@ -423,6 +425,7 @@ func run(scene: MissionScene) -> void:
 			break
 		r += 1
 	await frames(5)
+	check("the beds fall silent at the win, its stinger plays (%s)" % s.music.current, s.music.current == &"")
 	check("the last round cleared: the Seal full, the mission WON",
 			d.act() == MissionState.Act.WON and float(d.state.seal.charge) >= 1.0)
 	check("the story's reward: the cannon unlocked for good, a fourth loadout slot",

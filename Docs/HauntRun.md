@@ -703,9 +703,12 @@ is a banner today). HOLDOUT: the conservatory. DESCENT: lights go red, the
 cellar door's bar goes, hordes spawn in the rooms already cleared. DEFENSE:
 the portal room, off the cellar corridor.
 
-Each act change is loud in the ways there are today: the ambient colour,
-lights, door bars, a banner. **No music or sound yet** (`MissionScene.cues`
-names the cue per act for when there is).
+Each act change is loud: the ambient colour, lights, door bars, a banner, a
+stinger and the mode's music (`MissionMusic`, synthesized at load, no audio
+files): a slow minor pad exploring, a low pulse in the rush (harder and higher
+at a peak, quieter in a relax), a march in the stands; stingers for the door
+slamming, the house settling, the Seal assembling, the house waking, the
+portal, the win. Placeholder music, to be replaced by real tracks.
 
 ### 12.6 The furniture builds
 
@@ -753,7 +756,8 @@ a client. Shortened for the gate only: the assembly 12 s, a round's charge 10 s.
 6. ~~Rooms not reset by a load~~: a room the snapshot has dormant is put back
    (`HauntRoom.apply_state(DORMANT)`, residents made again; a guard only if its
    piece is still hidden); a cleared one stays cleared.
-7. Music and sound for the act changes.
+7. ~~Music for the act changes~~: synthesized placeholder beds and stingers
+   (12.5); real tracks later.
 8. Tuning with real play: horde sizes, the Seal's health, the boss's x6.
 
 ### 12.9 The map, the loadout, repair, the build limit, the wave preview (2026-12-05)

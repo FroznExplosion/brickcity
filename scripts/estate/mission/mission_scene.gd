@@ -121,6 +121,7 @@ var screams := 0
 ## The towers this machine's player has unlocked and brings (EstateTowers).
 var towers: EstateTowers
 var map: MissionMap
+var music: MissionMusic
 var _h_held := 0.0
 var unlocked_now := &""
 ## The local player's beam modes; it is what holds the beam off after a guard breaks free.
@@ -145,6 +146,9 @@ func _ready() -> void:
 	_gate = "--gate" in OS.get_cmdline_user_args()
 	_rng.seed = 0x5EA15
 	_build_world()
+	music = MissionMusic.new()
+	music.name = "Music"
+	add_child(music)
 	house = MissionHouse.new()
 	house.name = "House"
 	add_child(house)
@@ -1015,6 +1019,8 @@ func _on_committed(c: Dictionary) -> void:
 			_bar(String(c.id), not bool(c.open))
 		"rebuild":
 			_show_stair()
+		"pace":
+			music.cue_pace(int(c.pace))
 		"tower":
 			if not director.is_host:
 				_tower_on_client(c)
@@ -1033,10 +1039,11 @@ func _on_committed(c: Dictionary) -> void:
 
 
 ## The act changed: the change is LOUD (HauntRun.md 10.8): lights, doors, the
-## room's colour, a banner. (Music: a cue name here for when there is any.)
+## room's colour, a banner, a stinger and the mode's music (MissionMusic).
 func _cue_act(act: int) -> void:
 	var name := MissionState.act_name(act)
 	cues.append(name)
+	music.cue_act(act)
 	match act:
 		MissionState.Act.APPROACH:
 			_ambient(Color(0.45, 0.4, 0.6), 0.35)
