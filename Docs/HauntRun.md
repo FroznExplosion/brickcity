@@ -1,7 +1,8 @@
 # Haunt Run — rush in, explore, rush down, stand
 
 Planning note, started 2026-11-30; decisions 2026-12-01 (sections 7 and 9).
-Built so far: the damage rule (8.1) and the first haunted room (section 11). It grows the defense scene
+Built so far: the damage rule (8.1), the first haunted room (section 11) and
+one whole relic mission in placeholder box rooms (section 12). It grows the defense scene
 (Docs/Defense.md) into the game's mission shape.
 
 User, 2026-11-30: like John Carpenter's Toxic Commandos (move through an area,
@@ -446,23 +447,23 @@ In the order of section 6, with what each beat needs:
 |---|---|---|
 | Damage rule of 8.1 | every beat | **built 2026-12-01** |
 | A ghost wearing a real brick furniture build | every beat | **built** (`WornBuild`, section 11) |
-| Furniture builds (gnome, coat rack, armchair, plates, clock, barrels, boiler) | every beat | partly: room furniture exists; it needs `PossessablePropData` per build |
+| Furniture builds (gnome, coat rack, armchair, plates, clock, barrels, boiler) | every beat | **built** (`EstateFurniture`, 14 builds, section 12.6) |
 | FREE_ROAM ghosts | beats 0 to 4 | yes (`GhostBehavior`) |
 | Room states: dormant, awake (doors lock), cleared (lights on); tells; triggers | beat 2 | **built** (`HauntRoom`, section 11) |
 | The map: rooms dark or lit, pieces found | beat 2 | no |
 | Rebuild spots: a marked gap filled with bricks in build mode | beat 2 | no: build mode exists, a gap that counts as filled is new |
-| The Seal: three pieces, a frame, carried, set down, charges, can be destroyed | beats 2 to 5 | no: a `TDObjective` that charges |
+| The Seal: three pieces, a frame, carried, set down, charges, can be destroyed | beats 2 to 5 | **built** (section 12.2) |
 | A thrown `AnchorTrap` (to box a special away from a trapper) | beat 2 | BoomerBorder's trap exists; throwing it is new (Defense.md 4.2) |
-| `HauntDirector`: RUSH, EXPLORE (restless house), STAND | every beat | no |
-| Noise trap (the clock) | beat 2 | no: a possessable object whose breaking wakes rooms |
+| `HauntDirector`: RUSH, EXPLORE (restless house), STAND | every beat | **built** (section 12.1) |
+| Noise trap (the clock) | beat 2 | **built** (the clock's shell breaking wakes every dormant room, a RUSH peak) |
 | Specials in a house (Mimic, Hangman, Warden, Mire, Screamer) | beats 2 to 5 | yes for defense, untested in FREE_ROAM |
 | Loot chests, stud piles, plasma canisters, glue | every beat | the loot roller exists; pickups need wiring |
-| Lanes through rooms and doors | beats 3, 5 | no: lane nodes as module markers |
-| Holdout: auto build phase, three lanes, short stand | beat 3 | the defense module, made short |
-| Defense: lanes that open by round, a boss round | beat 5 | the defense module; lanes opening by round and the boss are new |
+| Lanes through rooms and doors | beats 3, 5 | in data (`MissionHouse.holdout_lanes` / `defense_lanes`); markers in the House chat's shell later |
+| Holdout: auto build phase, three lanes, short stand | beat 3 | **built** (`HauntStand`, section 12.4) |
+| Defense: lanes that open by round, a boss round | beat 5 | **built** (`HauntStand`, section 12.4) |
 | Repair, build limit, wave preview | beats 3, 5 | no |
-| Checkpoints: save and load mission state | every beat | no |
-| Lives pool, death and respawn | every beat | Firefight has one to copy |
+| Checkpoints: save and load mission state | every beat | **built** (`MissionState` snapshots, section 12.3) |
+| Lives pool, death and respawn | every beat | **built** (section 12.3) |
 | Loadout screen | before beat 0 | no |
 | The house itself: a path, a foyer, 6 or 7 rooms, a cellar, the portal room, by hand | every beat | rooms and modules exist; this house does not |
 
@@ -543,3 +544,202 @@ window (Linux, software Vulkan, 2026-12-01).
 5. **An interact key.** A trigger is walking up to it, for now.
 6. Seen only in this test room's block-out walls: the real house is room
    modules (section 4).
+
+## 12. Built: one whole relic mission, in box rooms (2026-12-04)
+
+Docs/Estate.md stages 6 and 7 (the Mission chat). `scenes/estate/mission_test.tscn`,
+code in `scripts/estate/mission/`. The six acts of 10.1 in **placeholder box
+rooms** (`MissionHouse`) until the House chat's static shell lands; co-op
+ready in shape (one host-run door for every change), solo today.
+
+```
+godot --path . res://scenes/estate/mission_test.tscn
+godot --headless --path . --fixed-fps 60 res://scenes/estate/mission_test.tscn -- --gate
+godot --headless --path . --script res://tools/probes/estate_mission_probe.gd
+godot --headless --path . --script res://tools/probes/estate_mission_furniture_probe.gd [-- --write]
+```
+
+| Piece | What it is |
+|---|---|
+| `MissionState` | The mission's state as plain dictionaries (string keys, positions as arrays): act, RUSH pace, restless, lives, checkpoint, the three pieces, the Seal (assembly, whole, carrier, on the portal, charge, health), rooms, doors, the stand (kind, round, rounds, phase, open lanes), towers, purses, players (down), stats. One format for a checkpoint, a late join and a save. |
+| `HauntDirector` | Runs the mission. **`apply(cmd)` is the only way the state changes** (below); the named functions (`enter_act`, `room_set`, `seal_piece_found / taken / lost / set`, `seal_carry`, `seal_set_on_portal`, `seal_hit`, `checkpoint_reached`, `player_down / up`, `stand_set`, `tower_add / remove`, `purse_add`) only build a command. Its `tick` is the pacing: RUSH, EXPLORE, and the Seal filling in a STAND. |
+| `HauntStand` | A stand: the TD module round the Seal (`TDObjective`), `DefenseGhosts` on lanes, `TDWaveDirector`, a `TDBuilder` stocked by `StandTowers`. Lanes open by round; the boss; reports to the director, never decides. |
+| `StandTowers` | The defense scene's wall, Stud Blaster, Plasma Ward and Plasma Trapper, made as DefenseScene makes them (a copy: those are DefenseScene's methods). |
+| `MissionHouse` | The placeholder house as data + boxes: rooms and doorways, checkpoint spots, the porch line, the frame, the portal, the pieces' rooms and guards, the stands' lanes. What the real shell will give from its markers. |
+| `MissionScene` | The glue: the player, the beam, the rooms (`HauntRoom` each), the guards, free ghosts for the pacing, the Seal's pieces drawn from the state, the stand, purses, the act cues, the HUD, build keys. |
+| `MissionGate` | The scripted play-through (12.7). |
+| `EstateFurniture` | 14 possessable builds (12.6). |
+
+### 12.0 On the co-op layer (2026-12-05)
+
+The mission runs on the Net chat's pieces (Docs/EstateNet.md 8, 8.1):
+`HauntDirector.attach_net(net)` makes each mission command one EstateNet
+command (`mission`, acted by the host, committed on every machine in its
+handler; a client asks with `mission_ask`). **Bricks, plasma and gold are
+each player's, in `EstateWallets`** (Estate.md 8.2-8.3): the mission starts a
+flashback on them (`flashback_start("brickwell", 180, 120, 3)`), pays the player
+nearest a break or a burn, burns each player's own plasma for their beam, and
+builds from the builder's own wallet. `mission_payout()` (host-run, once, on
+the win) ends the flashback: each player's score into the relic's chest, the
+flashback pools gone; the Hub chat's house pays it out. **Lives:** one pool,
+decided by the director and mirrored to the wallets (`set_lives`) so every
+HUD shows it. A checkpoint keeps a copy of every wallet (`snapshot_extra`), and
+a load puts the pools and score back. **Revive** (Estate.md 8.4): in co-op a
+downed player waits up to 30 s (`BLEED_SECONDS`) for a teammate's E beside
+them (`player_revive`), else comes back at the checkpoint; everyone down: all
+back in 5 s; solo: 5 s. **The interact key E** picks up a piece or the Seal,
+sets carried pieces in the frame, revives. A player's E, build, upgrade,
+scrap and going down are requests (`mission_interact`, `mission_build`,
+`mission_tower`, `mission_down`); clients draw the host's towers from the
+`tower` commands. Rooms use `HauntRoom.players` / `net` and its
+`room_set` / `room_tell` commands. Players are EstatePlayers' player ids.
+**Not sent yet:** the mission's ghosts (the haunt room's snapshot stream is
+the pattern), so a client does not see them.
+
+### 12.1 One door: commands (for the Net chat)
+
+A command is `{"do": verb, ...}`. The host's `apply` checks it (unknown, malformed
+or no-change commands are refused), changes the state in `_mutate` (no decisions
+there), numbers it (`seq`), logs it (`history`), emits `committed`, then the
+signals it raises (`act_changed`, `restored`: emitted after the commit, so a
+listener that asks for more gets the next number), then `_react`: what follows
+on the host, each consequence another command (the third piece set -> the
+holdout; the foyer cleared in the entry -> EXPLORE + CP1; the Seal whole ->
+DESCENT + CP3 + the cellar door; the Seal at 0 -> a life and the checkpoint; a
+wipe -> the checkpoint; round 3 cleared -> CP5; the Seal full -> WON).
+
+A client: `is_host = false`; `request(cmd)` calls `send_request` (to the host);
+`receive(cmd)` applies the host's command in its order (no `_react`);
+`load_state(state, seq)` for a late join. The probe wires host and client by
+Callables over JSON; the gate replays the whole mission's ~400 commands on a
+client and gets the host's state.
+
+Verbs: `act, pace, restless, room, door, piece, seal, seal_hit, checkpoint,
+down, up, restore, stand, tower, purse`. `restore` carries the whole state.
+The Seal's assembly and charge go out in 0.02 steps (about 50 commands each),
+not every frame; the beam's plasma is paid a whole unit at a time.
+
+**What is the host's alone in the scene** (guarded by `director.is_host`): the
+checks of where players are (pieces picked up, checkpoints, doors), waking the
+foyer, the stand (its ghosts are host-run; clients get them as snapshots),
+picking up the Seal at the descent. What every machine does from the commands:
+the pieces and the Seal drawn, the door bars, lights and colour per act, the
+HUD, respawn. Not networked yet: the stand's builder places towers locally and
+the scene turns that into `tower_add` / `purse_add`; a client's build will be
+a request (the Net chat).
+
+### 12.2 The Seal
+
+Three pieces (`p1..p3`): HIDDEN, DROPPED (its guard boxed: it lies where the
+guard was), CARRIED (walked over: picked up), IN FRAME (carried to the frame in
+the conservatory). A piece in the frame stays there; a carrier who goes down
+drops what they carry. The third set starts the holdout; the assembly fills
+from the holdout's first combat (60 s) whatever the ghosts of the moment; whole,
+the player carries it (a carrier going down puts it down; walked over, picked up
+again). At the portal door it is set on the portal and charges in combat.
+Health 2500, the director's: the stand's objective only forwards the hits.
+
+**Guards are boxed by a stand-in:** a guard worn down to its floor by the beam
+and held there 1.5 s is boxed (`MissionScene.BOX_AFTER`). The thrown trap and
+the tug-of-war are the Capture chat's (Docs/EstateCapture.md); they replace it.
+
+### 12.3 Checkpoints and lives
+
+CP0 the garden path's start, CP1 the foyer settled, CP2 the conservatory door
+with every piece, CP3 the Seal whole, CP4 the portal room's door, CP5 after
+defense round 3. `checkpoint` snapshots the whole state (towers, purses,
+lives, pieces, the Seal). A death costs a life; the player comes back after
+5 s at the last checkpoint and the mission keeps its state. Dying with no life
+left is a wipe: the snapshot comes back, its lives at least 1. The Seal
+destroyed costs a life and loads the snapshot as it was (no life left: a wipe).
+On a load the scene clears the free ghosts and the stand, rebuilds the towers
+of the state free (`TDBuilder.grant_free`), puts the bars and the Seal back and
+the player at the checkpoint; a load inside a stand restarts it at its round.
+Rooms are not put back (a checkpoint always comes after its room was cleared,
+so far).
+
+### 12.4 The stands
+
+The holdout: lanes `hall`, `garden_w`, `garden_e`, all at once; a 15 s build
+that starts by itself; three groups over more than a minute and a special late
+(the waves have no Screamer of their own: `elite_chance` picks one of four).
+The director ends it when the Seal is whole: every ghost left bursts.
+
+The defense: lanes `portal` (round 1), `chute` (round 2), `stair` (round 3,
+behind you); 45 s build, then 15 s; four rounds:
+possessed bricks and cellar barrels (exploders wearing the barrel), throwers and
+free spirits, exploders and a special, then **the boiler**: a special BROOD
+wearing EstateFurniture's boiler, object health x6, opening into four commons
+that hunt the player when broken, its spirit to be boxed. The Seal charges in
+combat at 1/4 of the Seal per 75 s, never past a round's quarter before that
+round is cleared, so it is full exactly when the boss round is cleared: WON.
+
+Purses: the state's; the builder's balances show them, and what it spends goes
+back as `purse_add`. Payouts as the defense's (bricks 6/10/18 a shell, plasma
+12 a burn, 30 a box).
+
+### 12.5 The acts in the box house
+
+APPROACH: start at CP0, RUSH: ambient haunts spawn 14-22 m ahead on the path
+(garden furniture), a horde at a peak. ENTRY: past z = 10 the front door's
+bar drops, the foyer (coat rack, umbrella stand, portrait, chandelier exploder)
+wakes, at a peak. EXPLORE: the hall's rooms: library (piece 1, the armchair
+Mimic), nursery (piece 2, the wardrobe Hangman), attic (piece 3, a chair
+Warden), parlour (the clock, plates); rooms wake on a trigger or a hit (`HauntRoom`);
+wanderers in the hall; restless after 3 minutes without progress (a door slam
+is a banner today). HOLDOUT: the conservatory. DESCENT: lights go red, the
+cellar door's bar goes, hordes spawn in the rooms already cleared. DEFENSE:
+the portal room, off the cellar corridor.
+
+Each act change is loud in the ways there are today: the ambient colour,
+lights, door bars, a banner. **No music or sound yet** (`MissionScene.cues`
+names the cue per act for when there is).
+
+### 12.6 The furniture builds
+
+`EstateFurniture`: garden (gnome, fence post, tombstone, wheelbarrow), foyer
+(coat rack, umbrella stand, portrait, chandelier), the guards' (armchair,
+wardrobe), dining plates, the grandfather clock, the cellar barrel, the boiler.
+JSON in `content/estate/builds/furniture/` (the workshop opens them; a player's
+copy in `builds/haunt/<id>.json` overrides), read through
+`HauntFurniture.recipe`; weights in `EstateFurniture.WEIGHT`
+(`HauntFurniture.weight_of`), where and what for in `EstateFurniture.USE`.
+`estate_mission_furniture_probe` (42 checks): each lays whole, is one piece,
+is wearable, and the JSON is the code's (`-- --write` rewrites it).
+
+### 12.7 The checks
+
+`estate_mission_probe` (37, headless, no scene): the one door, client replay
+over JSON and a late join, RUSH build-up / peak / relax, the entry's gear
+change, the restless house, the pieces and the holdout's assembly, lives and a
+wipe, the Seal lost, the defense's charge per round and the win.
+
+The gate (`mission_test.tscn -- --gate`, 32, headless, ~1.5 min): all six acts
+by script: haunts ahead and a horde; a death and the respawn at CP0; the door
+slams and the foyer wakes; the gear change and CP1; the library's trigger, its
+guard broken, worn down by the beam and boxed, the piece picked up; all three
+pieces; the clock strikes; CP2; the holdout's three lanes, a wall built and
+recorded, ghosts on the lanes, the Seal whole, DESCENT, CP3, the cellar open;
+the descent's horde in the explored rooms; a wipe back to CP3 with its tower
+and the Seal in hand; CP4 and the defense; a lane more per round; the Seal
+destroyed costs a life and CP4; CP5; the boiler; WON; the whole log replayed on
+a client. Shortened for the gate only: the assembly 12 s, a round's charge 10 s.
+
+### 12.8 Not yet
+
+1. **The House chat's shell**: `MissionHouse` is boxes on one floor. The real
+   house gives the same data (rooms, doorways, checkpoints, lanes, frame,
+   portal) from its markers.
+2. **Rebuild spots** (the attic's stair), **the map**, the **loadout** (every stand offers
+   all four towers), **repair, build limit, wave preview** (10.5).
+3. **Carrying the Seal does not slow** the carrier, and a ghost cannot knock
+   it out of their hands yet.
+4. **Specials in FREE_ROAM** have no sinks wired (the Hangman's pull, the
+   Mire's slime): they fight as plain specials. The Screamer's horde call in
+   RUSH is not wired to the director.
+5. ~~The stand's builder is local~~: builds are requests (12.0). The
+   mission's ghosts are not streamed to clients yet.
+6. Rooms are not reset by a checkpoint load (12.3); `HauntRoom` has no way back
+   from CLEARED, and it is the Net chat's file while they convert it.
+7. Music and sound for the act changes.
+8. Tuning with real play: horde sizes, the Seal's health, the boss's x6.
