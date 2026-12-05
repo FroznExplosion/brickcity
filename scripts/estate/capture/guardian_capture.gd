@@ -73,6 +73,24 @@ func bar_of(id: StringName) -> float:
 	return g.tug.bar if g != null else 0.0
 
 
+## A beam this machine has no VacuumBeam for (a client's player, seen on the host as a
+## synced eye, aim and BEAM flag): it pulls every exposed guardian inside its cone the way a
+## beam does (inner 10 deg full, outer 30 deg weak, 22 m), with no counter -- the host cannot
+## read that player's sweeps. It does not drain: a client's hit is its own request (Net).
+func pull_from_aim(eye: Vector3, dir: Vector3, delta: float) -> void:
+	for id in _guardians:
+		var g := guardian(id)
+		if g == null or not g.is_exposed() or _state.get(id) == State.CAPTURED:
+			continue
+		var to := g.aim_center() - eye
+		if to.length() > 22.0 or to.length() < 0.01:
+			continue
+		var ang := rad_to_deg(dir.angle_to(to))
+		if ang > 30.0:
+			continue
+		g.apply_pull(eye + dir * 3.2, delta * (1.0 if ang < 10.0 else 0.35), 0.0)
+
+
 func _process(delta: float) -> void:
 	if auto_step:
 		step(delta)

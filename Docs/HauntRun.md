@@ -639,9 +639,11 @@ the player carries it (a carrier going down puts it down; walked over, picked up
 again). At the portal door it is set on the portal and charges in combat.
 Health 2500, the director's: the stand's objective only forwards the hits.
 
-**Guards are boxed by a stand-in:** a guard worn down to its floor by the beam
-and held there 1.5 s is boxed (`MissionScene.BOX_AFTER`). The thrown trap and
-the tug-of-war are the Capture chat's (Docs/EstateCapture.md); they replace it.
+**Guards are won by the tug-of-war** (2026-12-05, Docs/EstateCapture.md 2 and
+6; it replaced the stand-in that boxed a guard held 1.5 s at its floor): a
+guard is a `GuardianSpirit`; every player's beam on it pulls a bar the host
+steps (`MissionScene.capture`); the bar full, it is captured and drops its
+piece; the bar empty, it throws the beams on it off for 2.5 s.
 
 ### 12.3 Checkpoints and lives
 
