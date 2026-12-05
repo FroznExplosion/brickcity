@@ -45,6 +45,14 @@ const GOLD_PER_SPIRIT := 2.0
 const GOLD_PER_BOX := 5.0
 const GOLD_PER_PIECE := 25.0
 const REVIVE_RADIUS := 2.2
+## Carrying the whole Seal slows the carrier (HauntRun.md 10.1 beat 4); one
+## blow this hard knocks it out of their hands.
+const CARRY_SPEED := 0.7
+const KNOCK_DAMAGE := 15.0
+## The rebuild spot: bricks from the player's own purse, one a brick, one
+## every REBUILD_EVERY s while E is held.
+const BRICKS_PER_STAIR_BRICK := 1.0
+const REBUILD_EVERY := 0.2
 const NEAR := 8.0
 const MAX_FREE := 24
 const PICKUP_RADIUS := 1.6
@@ -95,6 +103,19 @@ var portal_node: Node3D
 var _bars := {}             # door id -> laid bar (DefenseBricks.lay dict)
 ## The guards' tug-of-war (Docs/EstateCapture.md 2): stepped by the host only.
 var capture: GuardianCapture
+## Slows and shakes on this machine's player (the Mire, the Screamer).
+var _mire_until := 0.0
+var _mire_factor := 1.0
+var _distort_until := 0.0
+var _slowed := false
+## For the gate.
+var knocks := 0
+## The rebuild spot's laid bricks (DefenseBricks.lay), and E held.
+var _stair_laid := {}
+var _e_held := 0.0
+## Room id -> what lives there: [[furniture, archetype, at, special or -1, piece or ""]].
+var _room_specs := {}
+var screams := 0
 ## The local player's beam modes; it is what holds the beam off after a guard breaks free.
 var tool: BeamTool
 var _section := -1
@@ -259,6 +280,7 @@ func hurt_player(amount: float) -> float:
 
 
 func _ghost_damage(target: Node, amount: float, element: StringName) -> float:
+	_knock(target, amount)
 	if target == pawn.body:
 		return hurt_player(amount)
 	return players.hurt(target, amount, element) if players != null else 0.0
@@ -289,15 +311,29 @@ func _build_rooms() -> void:
 		var rid: String = MissionHouse.PIECE_ROOMS[id]
 		var gd: Array = MissionHouse.GUARDS[rid]
 		var b: AABB = house.rooms[rid].box
-		var g := _resident(rooms[rid], gd[0], BaseGhost.Archetype.MELEE,
-				b.get_center() + Vector3(0, 0, -2), gd[1])
-		if g != null:
-			guards[g] = id
-			(g as GuardianSpirit).guardian_id = StringName(id)
-			(g as GuardianSpirit).carries = StringName(id)
-			capture.add_guardian(g as GuardianSpirit)
-			g.captured.connect(func(at: Vector3) -> void:
-				director.seal_piece_found(id, Vector3(at.x, 0.0, at.z)))
+		_room_specs[rid].append([gd[0], BaseGhost.Archetype.MELEE,
+				b.get_center() + Vector3(0, 0, -2), gd[1], id])
+	for rid in _room_specs:
+		_spawn_residents(rid)
+
+
+## Everything that lives in room `rid`, made from its spec (again, when a
+## checkpoint puts the room back).
+func _spawn_residents(rid: String) -> void:
+	for w in _room_specs[rid]:
+		var piece: String = w[4]
+		if piece != "" and director.state.pieces[piece].where != MissionState.HIDDEN:
+			continue      # its piece is out already: its guard is gone
+		var g := _resident(rooms[rid], w[0], w[1], w[2], w[3])
+		if g == null or piece == "":
+			continue
+		guards[g] = piece
+		# Named by its piece, so one made again replaces the old in the tug.
+		(g as GuardianSpirit).guardian_id = StringName(piece)
+		(g as GuardianSpirit).carries = StringName(piece)
+		capture.add_guardian(g as GuardianSpirit)
+		g.captured.connect(func(at: Vector3) -> void:
+			director.seal_piece_found(piece, Vector3(at.x, house.floor_at(at), at.z)))
 
 
 func _room(id: String, who: Array, triggers: Array) -> void:
@@ -313,8 +349,9 @@ func _room(id: String, who: Array, triggers: Array) -> void:
 		r.add_light(l)
 	for t in triggers:
 		r.add_trigger(t[0], t[1], t[2])
+	_room_specs[id] = []
 	for w in who:
-		_resident(r, w[0], w[1], w[2])
+		_room_specs[id].append([w[0], w[1], w[2], -1, ""])
 	rooms[id] = r
 	r.woke.connect(func(why: String) -> void:
 		director.room_set(id, HauntRoom.State.AWAKE)
@@ -342,12 +379,13 @@ func _resident(r: HauntRoom, id: StringName, kind: BaseGhost.Archetype, at: Vect
 	var w: WornBuild = made.worn
 	g.add_child(w)
 	add_child(g)
-	g.global_position = at + Vector3.UP * w.half_height
+	g.global_position = at + Vector3.UP * (w.half_height + house.floor_at(at))
 	g.rotation.y = _rng.randf() * TAU
 	var b: GhostBehavior
 	if special >= 0:
 		var s := SpecialBehavior.new()
 		s.kind = special
+		_wire_special(s)
 		b = s
 	else:
 		b = GhostBehavior.new()
@@ -617,6 +655,8 @@ func interact(pid: int) -> bool:
 			wallets.earn_gold(pid, GOLD_PER_PIECE)
 			_say("a piece of the Seal (%d of 3)" % MissionState.pieces_found(s), 3.0)
 			return true
+	if _flat(p, MissionHouse.STAIR_CENTRE) <= MissionHouse.STAIR_REACH and not stair_done():
+		return _rebuild_one(pid)
 	if director.act() == MissionState.Act.EXPLORE and _flat(p, MissionHouse.FRAME) <= FRAME_RADIUS:
 		var set_any := false
 		for id in s.pieces:
@@ -768,6 +808,127 @@ func _nearest_pid(at: Vector3) -> int:
 	return pid if pid >= 0 else my_pid
 
 
+## Host: a blow on the Seal's carrier hard enough knocks it out of their
+## hands, where they stand (HauntRun.md 10.1 beat 4).
+func _knock(target: Node, amount: float) -> void:
+	if not director.is_host or amount < KNOCK_DAMAGE or not (target is Node3D):
+		return
+	var pid := players.pid_of_body(target)
+	if pid < 0 or String(director.state.seal.carrier) != str(pid):
+		return
+	var at := (target as Node3D).global_position
+	knocks += 1
+	director.seal_carry("", Vector3(at.x, 0.0, at.z) + Vector3(0.8, 0.0, 0.0))
+	_say("THE SEAL IS KNOCKED LOOSE -- pick it up [E]", 3.0)
+
+
+## The specials' reach into the player (SpecialBehavior's sinks): the
+## Hangman reels, the Mire slows, the Screamer shakes the HUD and calls the
+## house (a RUSH peak, the dormant rooms near wake). On this machine's player;
+## a remote player's is theirs to feel when the ghosts are streamed.
+func _wire_special(s: SpecialBehavior) -> void:
+	s.pull_sink = func(target: Node, toward: Vector3, step: float) -> void:
+		if target == pawn.body and step > 0.0:
+			var d := toward - pawn.body.global_position
+			d.y = 0.0
+			if d.length() > 0.5:
+				pawn.shove = d.normalized() * step * Engine.physics_ticks_per_second
+	s.slow_sink = func(target: Node, factor: float, seconds: float) -> void:
+		if target == pawn.body:
+			_mire_factor = minf(factor, 1.0)
+			_mire_until = EstateNet.clock() + seconds
+	s.ui_distort_sink = func(seconds: float, _strength: float) -> void:
+		_distort_until = EstateNet.clock() + seconds
+	s.screamed.connect(func(at: Vector3, reach: float) -> void:
+		screams += 1
+		director.noise()
+		for id in rooms:
+			var r: HauntRoom = rooms[id]
+			if r.is_dormant() and r.bounds.get_center().distance_to(at) <= reach + 8.0:
+				r.wake("a scream"))
+
+
+## This machine's player's legs: the Seal's weight, the Mire's slime.
+func _legs() -> void:
+	var now := EstateNet.clock()
+	var k := 1.0
+	if String(director.state.seal.carrier) == me:
+		k *= CARRY_SPEED
+	if now < _mire_until:
+		k *= _mire_factor
+	if k < 1.0 or _slowed:
+		pawn.speed_mult = k
+	_slowed = k < 1.0
+
+
+## The rebuild spot (HauntRun.md 10.3): how many of the stair's bricks.
+func stair_total() -> int:
+	return MissionHouse.stair_recipe().size()
+
+
+func stair_done() -> bool:
+	return int(director.state.rebuild.get(MissionHouse.STAIR_ID, 0)) >= stair_total()
+
+
+## Host: player `pid` lays the stair's next brick from their own bricks.
+func _rebuild_one(pid: int) -> bool:
+	if not wallets.spend(pid, wallets.bricks_field(), BRICKS_PER_STAIR_BRICK):
+		_say("no bricks to build with", 1.5)
+		return false
+	var n := int(director.state.rebuild.get(MissionHouse.STAIR_ID, 0)) + 1
+	director.rebuild_set(MissionHouse.STAIR_ID, n)
+	if n >= stair_total():
+		_say("the attic stair stands", 3.0)
+	return true
+
+
+## Every machine: the stair as far as it is built.
+func _show_stair() -> void:
+	var n := int(director.state.rebuild.get(MissionHouse.STAIR_ID, 0))
+	if not _stair_laid.is_empty():
+		PhysicsServer3D.free_rid(_stair_laid.body)
+		if is_instance_valid(_stair_laid.mesh):
+			_stair_laid.mesh.queue_free()
+		if bricks.world.is_chunk_alive(int(_stair_laid.chunk)):
+			bricks.world.release_chunk(int(_stair_laid.chunk))
+		_stair_laid = {}
+	if n <= 0:
+		return
+	var part := MissionHouse.stair_recipe().extract(0, n)
+	var d := part.chunk_dims()
+	var stud := BrickWorld.get_stud_metres()
+	var at := MissionHouse.STAIR_CORNER + Vector3(d.x * stud * 0.5, 0.0, d.z * stud * 0.5)
+	_stair_laid = bricks.lay(part, Transform3D(Basis(), at))
+
+
+## A checkpoint loaded: each room as the state says (HauntRun.md 12.3). A room
+## the snapshot has dormant that has woken since is put back, its residents
+## made again (a guard only if its piece is still hidden); a cleared one stays
+## cleared.
+func _rooms_from_state() -> void:
+	for id in rooms:
+		var r: HauntRoom = rooms[id]
+		var want := int(director.state.rooms.get(id, HauntRoom.State.DORMANT))
+		if want == HauntRoom.State.CLEARED:
+			if not r.is_cleared():
+				r.apply_state(HauntRoom.State.CLEARED, "a checkpoint", true)
+			continue
+		if r.is_dormant() and r.alive_residents().size() == _expected(id):
+			continue
+		r.apply_state(HauntRoom.State.DORMANT, "", true)
+		for g in r.alive_residents():
+			guards.erase(g)
+			residents.erase(g)
+			g.queue_free()
+		_spawn_residents(id)
+
+
+func _expected(rid: String) -> int:
+	var n := 0
+	for w in _room_specs[rid]:
+		if String(w[4]) == "" or director.state.pieces[String(w[4])].where == MissionState.HIDDEN:
+			n += 1
+	return n
 ## The guards' tug-of-war, on the host (Docs/EstateCapture.md 2, HauntRun.md 12.2): this
 ## machine's beam pulls through VacuumBeam itself; every other player's beam (a puppet
 ## with the BEAM flag) pulls by its synced eye and aim. A won tug ends in capture_into,
@@ -835,6 +996,8 @@ func _on_committed(c: Dictionary) -> void:
 			_show_seal()
 		"door":
 			_bar(String(c.id), not bool(c.open))
+		"rebuild":
+			_show_stair()
 		"tower":
 			if not director.is_host:
 				_tower_on_client(c)
@@ -922,6 +1085,8 @@ func _on_restored(cp: String, why: String) -> void:
 		_bar(id, not bool(director.state.doors.get(id, false)) if id == "cellar"
 				else director.act() >= MissionState.Act.ENTRY)
 	_wallets_from_snapshot(director.state.get("extra", {}))
+	_show_stair()
+	_rooms_from_state()
 	_show_wallet()
 	_show_seal()
 	pawn.health.reset()
@@ -981,6 +1146,9 @@ func _bar(id: String, shut: bool) -> void:
 func _exit_tree() -> void:
 	for id in _bars.keys():
 		_bar(id, false)
+	if not _stair_laid.is_empty():
+		PhysicsServer3D.free_rid(_stair_laid.body)
+		_stair_laid = {}
 
 
 func door_shut(id: String) -> bool:
@@ -1097,13 +1265,6 @@ func _tower_on_client(c: Dictionary) -> void:
 					t.queue_free()
 
 
-func _any_beam() -> bool:
-	for pid in players.all_pids():
-		if players.flags_of(pid) & EstatePlayers.BEAM:
-			return true
-	return false
-
-
 # --------------------------------------------------------------------------- frame
 
 func _physics_process(delta: float) -> void:
@@ -1121,6 +1282,16 @@ func _physics_process(delta: float) -> void:
 func _process(_delta: float) -> void:
 	_show_wallet()
 	_check_players()
+	_legs()
+	# E held at the rebuild spot lays a brick every REBUILD_EVERY s.
+	if Input.is_physical_key_pressed(KEY_E) and not pawn.health.is_dead() \
+			and _flat(pawn.body.global_position, MissionHouse.STAIR_CENTRE) <= MissionHouse.STAIR_REACH:
+		_e_held += _delta
+		if _e_held >= REBUILD_EVERY:
+			_e_held = 0.0
+			press_interact()
+	else:
+		_e_held = 0.0
 	var on := beam_forced or (_section < 0 and not pawn.health.is_dead()
 			and Input.is_physical_key_pressed(BEAM_KEY))
 	if on and wallets.get_value(my_pid, wallets.plasma_field()) <= 0.0:
@@ -1272,6 +1443,10 @@ func _update_hud() -> void:
 	lines.append("[E] interact   [F] beam%s   [R] restart" % ("   [B] build  [Enter] send wave" if stand.is_running() else ""))
 	_hud.text = "\n".join(lines)
 	_banner.text = _event if Time.get_ticks_msec() / 1000.0 < _event_until else ""
+	# The Screamer's wail scrambles the HUD while it lasts.
+	var shake := EstateNet.clock() < _distort_until
+	_hud.position.x = _rng.randf_range(-14.0, 14.0) if shake else 0.0
+	_hud.modulate.a = _rng.randf_range(0.3, 1.0) if shake else 1.0
 
 
 func _say(text: String, seconds := 3.0) -> void:
