@@ -490,23 +490,21 @@ The haunt room's walls are left alone while the Net chat converts
   the terrain shaped round the house. So nothing is stamped (9.2's
   foundation stamp goes); the level's terrain is authored with the house
   in place.
-- **`panel_set(id, broken: bool)`**: the bool form, as Estate.md 9 and
-  Docs/EstateNet.md already use it (`net.state` key `"panel/<id>"`). This
-  replaces 5.3's states. What `false` looks like depends on the kind, and
-  on whether the panel has ever been broken: a window that has been broken
-  closes with **boards**; a weak wall or rebuild gap with its own bricks;
-  rot grows back sealed. A tool lock, once open, stays open (nothing
-  calls it with false). The "has been broken" flag is in the state too
-  (`"panel/<id>/was"`), so a late joiner sees boards, not glass.
+- **Panel state** (superseded 2026-12-05 by 9.7): the state is a string,
+  `intact`, `broken` or `boarded` (HubState's words, and Net's
+  `EstatePanelState`, `net.state` key `"panel/<id>"`), kept by the
+  committer, not by House. `panel_set(id, broken: bool)` stays as the
+  request a caller makes (break / mend); `panel_board(id)` asks for boards.
+  No "was broken" flag: a boarded window is its own state.
 - **Tool locks, Capture's proposal (Docs/EstateCapture.md 4): agreed.**
   A tool lock is a panel of kind `tool_lock` with one extra field, `tool`
   (torch, freeze, tether, plasma). When the beam finishes working it, the
   lock calls `panel_set(id, true)` instead of opening itself. House makes
   one `ToolLock` per lock panel (Capture's way 1: it already has the
   fields): `panel_id`, `tool`, aim point = the panel's centre,
-  `open_sink = panel_set`. House calls `set_open(true)` on it when
-  `panel_changed(id, true)` comes, so every machine (and a late joiner)
-  shows it open. Work progress stays each machine's; only the opening is
+  `open_sink = panel_set`. House calls `set_open(true)` on it when the
+  committed state `broken` is shown (`show_state`), so every machine (and
+  a late joiner) shows it open. Work progress stays each machine's; only the opening is
   a command.
 
 ### 9.5 Built: step 1, the shell (2026-12-04)
@@ -681,3 +679,33 @@ top). The heightfield test still opens its own world.
 
 **Not yet**: per-room content streaming (5b: rooms from the spaces tool,
 furniture and lamps by room); a windowed look; the timing pass.
+
+### 9.10 Built: play mode for the hub (2026-12-05)
+
+Docs/EstateHub.md 8 item 1: the level as an editing scene brought a free
+camera that took the mouse, the terrain editor on the number keys and
+terrain that followed that camera. Now:
+
+- `EstateLevel.play` (set before it enters the tree; `-- --play` too): the
+  grounds open in **play mode**: no terrain editor, no dev keys or readout,
+  the free camera built but off (never current, never takes the mouse). The
+  level does not move any camera.
+- `EstateLevel.set_view(camera)`: the player's camera. Terrain streaming,
+  the far tier, water and trees follow it. The house's near tier follows
+  the viewport's camera anyway. `EstateLevel.spawn_point()`: the layout's
+  spawn, above the ground there.
+- The Terrain-area half: `heightfield_scene.gd` got `play_mode`, `view`,
+  `set_view`, `_focus()` (view if set, else the free camera). Edit mode is
+  as it was.
+- `estate_house_level_probe` 10/0 (adds: no editor, free camera off, the
+  terrain streaming round the view handed over, spawn above the ground).
+
+Hosting it (the hub): instance `scenes/estate/estate_level.tscn`, set
+`play = true`, add it, spawn the player at `spawn_point()`, then
+`set_view(player_camera)`. Alone with `-- --play` nothing is current
+(no player): the screen stays dark.
+
+Next for the hub (EstateHub.md 8): the hub's own build (foyer, a wing
+door, a relic; panels by id with kind, position and room); **lamps by fuse
+circuit** (a group name on each lamp in the build, switched through the
+lighting rig); **the bars on a wing door** as a panel opened by `wing_set`.

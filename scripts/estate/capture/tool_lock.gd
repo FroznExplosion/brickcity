@@ -8,9 +8,11 @@ extends Node3D
 ## The panel side is the House chat's (agreed, Docs/EstateHouse.md 9.4): a tool lock is a
 ## panel of kind `tool_lock` with one extra field, `tool`. House builds one ToolLock per lock
 ## panel (aim point: the panel's centre) and sets [member open_sink] to its
-## `panel_set(panel_id, true)`; the opening then comes back to every machine as
-## [method set_open]. Work progress stays on each machine. With no sink it opens itself
-## (the placeholder box hides and stops colliding).
+## `panel_set(panel_id, true)` -- a request: the host commits the panel's state "broken"
+## (the state is a string, intact / broken / boarded, kept by the committer: HubState,
+## EstatePanelState; EstateHouse.md 9.7), and every machine's EstatePanels.show_state
+## then calls [method set_open]. Work progress stays on each machine. With no sink it opens
+## itself (the placeholder box hides and stops colliding).
 
 signal progressed(fraction: float)
 signal opened(panel_id: StringName)

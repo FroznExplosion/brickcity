@@ -8,7 +8,9 @@ extends SceneTree
 ##     editor's Ctrl+S writes there), not the heightfield test's;
 ##   - every wing of the layout is laid, standing on the ground under its middle;
 ##   - its panels are laid intact, its tool lock is there;
-##   - the shell's collision is in the physics space: a ray down onto the floor hits it.
+##   - the shell's collision is in the physics space: a ray down onto the floor hits it;
+##   - PLAY mode: no terrain editor, the free camera off (never current, no
+##     mouse), and the terrain follows the view handed over (set_view).
 
 var _pass := 0
 var _fail := 0
@@ -63,7 +65,37 @@ func _run() -> void:
 	var hit := space.intersect_ray(q)
 	check(not hit.is_empty() and absf(float(hit.position.y) - (shell.global_position.y + 4 * cell.y)) < 0.2,
 			"the floor collides (hit at %s)" % str(hit.get("position", "nothing")))
+	level.queue_free()
+	await process_frame
+	await _play()
 	_end()
+
+
+func _play() -> void:
+	var level := (load("res://scenes/estate/estate_level.tscn") as PackedScene).instantiate() as EstateLevel
+	level.play = true
+	root.add_child(level)
+	var g := level.grounds
+	check(g.get("_editor") == null, "play: no terrain editor")
+	var free_cam: Camera3D = g.get("_camera")
+	check(free_cam != null and not free_cam.current and not bool(free_cam.get("capture_mouse")),
+			"play: the free camera is off (not current, no mouse)")
+	var view := Camera3D.new()
+	root.add_child(view)
+	view.current = true
+	var stud := BrickWorld.get_stud_metres()
+	var tile_m := BrickTerrain.get_tile_studs() * stud
+	view.global_position = Vector3(tile_m * 3.5, 30.0, tile_m * 2.5)
+	level.set_view(view)
+	for i in 20:
+		await process_frame
+	var centre: Vector2i = g.get("_streamer").get("_centre")
+	check(centre.x >= 2 and centre.y >= 1,
+			"play: the terrain streams round the view, not the free camera (centre tile %s)" % str(centre))
+	var sp := level.spawn_point()
+	check(sp.y > EstateLevel.ground_height(Vector2(sp.x, sp.z)), "spawn point above the ground (%s)" % str(sp))
+	level.queue_free()
+	view.queue_free()
 
 
 func _end() -> void:
