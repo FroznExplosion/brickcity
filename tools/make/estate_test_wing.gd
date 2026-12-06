@@ -72,13 +72,25 @@ func _initialize() -> void:
 				var b := mini(z + 4, D - 1)
 				_run_z(r, xw, y, a, b - a, WALL_COLOUR)
 				z += 4
+	# The ceiling: plates on top of the walls, the whole footprint (a flat
+	# roof outside: its studs are open).
+	_ceiling(r, 3 + COURSES * 3)
 	# Glass in the window boxes: what was laid there becomes glass.
 	for i in r.size():
 		var cell := r.cell_of(i)
 		for box in [west_window, north_window]:
 			if _in(cell, box[0], box[1]) and glass > 0:
 				r.set_material(i, glass)
-	r.meta["estate"] = {"panels": [
+	r.meta["estate"] = {
+		"rooms": [{"id": "room", "lo": [1, 3, 1], "hi": [W - 2, 3 + COURSES * 3 - 1, D - 2]}],
+		"lamps": [{"id": "room_l1", "circuit": "room", "at": [12, 3 + COURSES * 3 - 2, 8]}],
+		"furniture": [
+			{"id": "table", "kind": "table", "at": [12, 4, 8], "turn": 0},
+			{"id": "chair_1", "kind": "chair", "at": [9, 4, 8], "turn": 1},
+			{"id": "chair_2", "kind": "chair", "at": [16, 4, 9], "turn": 3},
+			{"id": "bookcase", "kind": "bookcase", "at": [2, 4, 12], "turn": 1},
+		],
+		"panels": [
 		{"id": "window_1", "panel": "window", "lo": _arr(west_window[0]), "hi": _arr(west_window[1]), "starts": "intact"},
 		{"id": "window_2", "panel": "window", "lo": _arr(north_window[0]), "hi": _arr(north_window[1]), "starts": "intact"},
 		{"id": "weak_wall_1", "panel": "weak_wall", "lo": [W - 1, 3, 6], "hi": [W - 1, 14, 11], "starts": "intact"},
@@ -116,3 +128,16 @@ static func _run_z(r: BuildRecipe, x: int, y: int, a: int, len: int, col: int) -
 		r.add("brick_1x%d_z" % l if l > 1 else "brick_1x1", Vector3i(x, y, z), col)
 		z += l
 		len -= l
+
+
+static func _ceiling(r: BuildRecipe, y: int) -> void:
+	for z in range(0, D, 4):
+		for x in range(0, W, 4):
+			var w := mini(4, W - x)
+			var d := mini(4, D - z)
+			if w == 4 and d == 4:
+				r.add("plate_4x4", Vector3i(x, y, z), 3)
+			else:
+				for zz in range(z, z + d):
+					for xx in range(x, x + w):
+						r.add("plate_1x1", Vector3i(xx, y, zz), 3)

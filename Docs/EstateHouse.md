@@ -753,3 +753,69 @@ and `set_circuit("east", true)`; on `fuse_set`, `set_circuit(fuse, state ==
 
 Not yet: a lamp tool in the builder (lamps and points are written by the
 generators only); shadowed near lamps through the lighting rig; a ceiling.
+
+### 9.12 Measured: the hub level, first timing (2026-12-06)
+
+`estate_level.tscn -- --layout=hub --estate-bench` (`EstateBench`,
+`scripts/estate/house/estate_bench.gd`; `--bench` is the heightfield
+scene's own terrain bench). Windowed 1280x720, vsync off, editor closed,
+started at 63 C; peak 96 C, not held back. **Other chats' headless gates
+ran during it (capture, mission): read as approximate.** The hub build
+before ceilings (700 shell bricks, 3,326 triangles).
+
+| view | near | frame mean / worst ms | GPU ms | draws | tris |
+|---|---|---|---|---|---|
+| outside | on | 7.47 / 14.07 | 6.82 | 571 | 1.63 M |
+| foyer | on | 7.31 / 12.02 | 6.35 | 553 | 1.71 M |
+| window at 1 m | on | 6.03 / 8.62 | 5.13 | 370 | 1.11 M |
+| wing door | on | 7.40 / 11.99 | 6.44 | 545 | 1.70 M |
+| east wing | on | 6.68 / 8.93 | 5.71 | 529 | 1.60 M |
+| fuse box | on | 7.31 / 9.32 | 6.31 | 534 | 1.61 M |
+| outside | off | 8.03 / 9.33 | 7.02 | 586 | 1.66 M |
+| foyer | off | 7.35 / 8.88 | 6.38 | 568 | 1.66 M |
+
+(near off: `BrickNear.max_tris` 0; the nearest tile is still let in, so
+"off" means one tile instead of up to four.)
+
+What it says:
+
+- The level costs 6-7.5 ms a frame, 5-7 ms GPU at 720p, flat out: ~9 ms
+  of the 16.6 ms budget is left for a fight.
+- **The house is noise in it**: 3,326 of 1.6 M triangles. The cost is the
+  terrain: the heightfield scene's own bench, the same run, says 568k
+  triangles, 237 draw calls and 4.3 ms for the terrain, its far tier going
+  out to 560 m (615k triangles).
+- **The near tier costs nothing that shows** (on vs off within 0.1 ms
+  GPU).
+- The worst frames (12-14 ms) are the first views, while tiles settle.
+
+The cheapest win is the grounds: an estate is a fenced level, so its far
+tier need not reach 560 m (the heightfield scene's `FAR_TILES`, a
+play-mode setting to add) and its draw calls (530-570) are the terrain's.
+To be re-measured on a quiet machine, and with a fight (the mission's stand
+in the house).
+
+### 9.13 Built: ceilings, lamps and points in the builder, rooms streamed (2026-12-06)
+
+- **Ceilings**: both stand-in builds get a plate ceiling over the walls
+  (`_ceiling` in the generators). Test wing 435 bricks, hub 879.
+- **Builder**: **F3** lamp tool (LMB puts a lamp in the empty cell in
+  front of the face clicked; Shift+F3 cycles its circuit through the ones
+  in the build, then a new one; RMB takes the nearest away), **F4** point
+  tool (spawn, relic, fuse, loot; Shift+F4 the kind). Drawn as yellow /
+  violet boxes with their ids. `estate_house_builder_probe` 18/0.
+- **Rooms streamed** (`EstateRooms`, `scripts/estate/house/estate_rooms.gd`,
+  one per wing): rooms are boxes in the build (`meta.estate.rooms`:
+  `{id, lo, hi}`), furniture is `meta.estate.furniture`
+  (`{id, kind: HauntFurniture id, at, turn}`), each in the room holding it,
+  and so are the lamps. The city's rule (RoomStreaming): the room the eye
+  is in, up to 6 within 20 m, 2 more in view, 3 s linger; every 250 ms
+  from the viewport's camera. Up: its furniture laid as breakable builds in
+  the level's `DefenseBricks`, its lamps lit (if their circuit is on: a lamp
+  shows when circuit on AND room up). Down: furniture released, lamps out.
+  The stand-ins: hub foyer 4 pieces, east wing 4; test wing 4, one lamp.
+  `estate_house_rooms_probe` 13/0.
+- Not yet: furniture that was hit is released with its room like any other
+  (its state is the mission's when it has one); a furniture tool in the
+  builder (the asset placer's, filtered to estate pieces); rooms from the
+  spaces tool instead of hand boxes.

@@ -45,7 +45,7 @@ func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--layout="):
 			layout_name = arg.split("=")[1]
-		elif arg == "--play":
+		elif arg == "--play" or arg == "--estate-bench":
 			play = true
 	layout = load_layout(layout_name)
 	grounds = (load(GROUNDS_SCENE) as PackedScene).instantiate() as Node3D
@@ -59,6 +59,8 @@ func _ready() -> void:
 		var made := lay_wing(w)
 		if not made.is_empty():
 			wings.append(made)
+	if "--estate-bench" in OS.get_cmdline_user_args():
+		add_child(EstateBench.new(self))
 	var cam = grounds.get("_camera")
 	if not play and cam is Node3D:
 		(cam as Node3D).global_position = spawn_point()
@@ -132,9 +134,12 @@ func lay_wing(w: Dictionary) -> Dictionary:
 	var lamps := EstateLamps.new()
 	shell.add_child(lamps)
 	lamps.setup(shell, r)
+	var rooms := EstateRooms.new()
+	shell.add_child(rooms)
+	rooms.setup(shell, r, bricks, lamps)
 	status += "%s: %d bricks, %d tiles, %d tris, %d panels; " % [w.build, s.bricks, s.tiles, s.tris, s.panels]
 	return {"build": str(w.build), "shell": shell, "near": near, "panels": panels, "lamps": lamps,
-			"recipe": r}
+			"rooms": rooms, "recipe": r}
 
 
 ## A named point of a wing's build (meta.estate.points: {id, kind, at: cell}),

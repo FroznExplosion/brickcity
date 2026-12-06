@@ -60,7 +60,8 @@ func _run() -> void:
 	check(has_lock, "the tool lock is there")
 	# A ray down onto the middle of the floor.
 	var space := level.get_world_3d().direct_space_state
-	var top := shell.global_position + Vector3(size.x * cell.x * 0.5, 5.0, size.z * cell.z * 0.5)
+	# A clear patch of floor (tiled, no furniture): cell (4, 4).
+	var top := shell.global_position + Vector3(4.5 * cell.x, 1.5, 4.5 * cell.z)
 	var q := PhysicsRayQueryParameters3D.create(top, top + Vector3.DOWN * 10.0)
 	var hit := space.intersect_ray(q)
 	check(not hit.is_empty() and absf(float(hit.position.y) - (shell.global_position.y + 4 * cell.y)) < 0.2,

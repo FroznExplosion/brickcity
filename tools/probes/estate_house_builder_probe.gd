@@ -67,5 +67,19 @@ func _initialize() -> void:
 	shell.free()
 	check(EstateShell.remove_panel_mark(back, "window_1") and EstateShell.panel_marks(back).is_empty(),
 			"a panel removed")
+
+	# Lamps and points (F3, F4).
+	var lr := BuildRecipe.new()
+	check(EstateBuilder.next_circuit(lr, "") == "circuit_1", "no lamps: the first circuit is circuit_1")
+	var l1 := EstateBuilder.add_lamp(lr, Vector3i(4, 20, 4), "foyer")
+	var l2 := EstateBuilder.add_lamp(lr, Vector3i(8, 20, 4), "foyer")
+	check(l1 == "foyer_l1" and l2 == "foyer_l2" and EstateLamps.lamp_marks(lr).size() == 2, "lamps foyer_l1, foyer_l2")
+	check(EstateBuilder.next_circuit(lr, "foyer") == "circuit_1", "after foyer: a new circuit")
+	check(EstateBuilder.next_circuit(lr, "circuit_1") == "foyer", "and round again")
+	var p1 := EstateBuilder.add_point(lr, Vector3i(10, 3, 10), "spawn")
+	var p2 := EstateBuilder.add_point(lr, Vector3i(12, 3, 10), "spawn")
+	check(p1 == "spawn" and p2 == "spawn_2", "points spawn, spawn_2")
+	check(EstateBuilder.remove_near(lr, "lamps", Vector3i(5, 20, 4)) == "foyer_l1", "RMB takes the nearest lamp")
+	check(EstateBuilder.remove_near(lr, "points", Vector3i(40, 3, 10)) == "", "nothing near: nothing taken")
 	print("\n%d ok, %d failed" % [_pass, _fail])
 	quit(1 if _fail > 0 else 0)

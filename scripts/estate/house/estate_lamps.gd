@@ -20,7 +20,7 @@ const FADE_M := 28.0
 const SHADE_SIZE := Vector3(0.5, 0.18, 0.5)
 
 var shell: EstateShell
-## id -> {mark, circuit, light, shade, on}
+## id -> {mark, circuit, light, shade, on (its circuit), up (its room streamed in)}
 var lamps := {}
 
 
@@ -83,7 +83,7 @@ func setup(p_shell: EstateShell, r: BuildRecipe) -> void:
 		shade.position = at
 		add_child(shade)
 		lamps[str(m.id)] = {"mark": m, "circuit": str(m.get("circuit", "")), "light": light,
-				"shade": shade, "on": true}
+				"shade": shade, "on": true, "up": true}
 
 
 ## Every circuit with at least one lamp.
@@ -108,13 +108,25 @@ func lamps_of(circuit: String) -> PackedStringArray:
 func set_circuit(circuit: String, on: bool) -> int:
 	var n := 0
 	for id in lamps_of(circuit):
-		var l: Dictionary = lamps[id]
-		l.on = on
-		(l.light as OmniLight3D).visible = on
-		var mat := (l.shade as MeshInstance3D).material_override as StandardMaterial3D
-		mat.emission_enabled = on
+		lamps[id].on = on
+		_show(lamps[id])
 		n += 1
 	return n
+
+
+## EstateRooms: a lamp's room streamed in or out. Its light shows only when
+## its circuit is on AND its room is up; the shade stays (it is furniture-sized
+## and cheap), dark when off.
+func set_up(id: String, up: bool) -> void:
+	if lamps.has(id):
+		lamps[id].up = up
+		_show(lamps[id])
+
+
+func _show(l: Dictionary) -> void:
+	(l.light as OmniLight3D).visible = bool(l.on) and bool(l.up)
+	var mat := (l.shade as MeshInstance3D).material_override as StandardMaterial3D
+	mat.emission_enabled = bool(l.on)
 
 
 func is_on(id: String) -> bool:
