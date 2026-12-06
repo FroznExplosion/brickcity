@@ -754,9 +754,11 @@ a client. Shortened for the gate only: the assembly 12 s, a round's charge 10 s.
 
 ### 12.8 Not yet
 
-1. **The House chat's shell**: `MissionHouse` is boxes on one floor. The real
-   house gives the same data (rooms, doorways, checkpoints, lanes, frame,
-   portal) from its markers.
+1. **The House chat's shell**: `MissionHouse` is boxes on one floor. The
+   shell (`EstateShell`, `EstatePanels`, `estate_builder.tscn`) is built, but
+   no house build or wing layout exists yet (EstateHouse.md 9.3 step 5). When
+   it does, the mission reads from it exactly what `MissionHouse` gives today
+   (12.10), and `MissionHouse` becomes a reader of the layout.
 2. ~~The map, the loadout, repair, build limit, wave preview~~: done (12.9).
 3. ~~Carrying the Seal~~: done (12.2).
 4. ~~Specials' sinks~~: the room specials' Hangman pull (a shove), Mire slow,
@@ -793,3 +795,26 @@ a client. Shortened for the gate only: the assembly 12 s, a round's charge 10 s.
   lane by lane: how many and what kinds.
 - **Scaling** read from `EstateScaling` (the Hub chat's table): the lives
   pool at the start, horde sizes (`wave_size`), the build limit.
+
+### 12.10 What the mission needs from the real house (for the House chat)
+
+Everything the mission reads from `MissionHouse` today, by name, so a
+house built in `estate_builder.tscn` and laid from its layout can replace the
+boxes without the mission changing:
+
+| Data | Today (`MissionHouse`) | From the house (suggested) |
+|---|---|---|
+| Rooms: id, floor box, doorways `{at, along, width}`, floor height | `rooms`, `floor_at` | the spaces tool's rooms (their ids), connector marks as doorways |
+| Room lights | `lights[id]` | the lighting rig's lamps per room |
+| Checkpoints `cp0..cp5` (where a player comes back) | `checkpoints` | a mark kind `checkpoint` with its id |
+| The porch line (entry act), the conservatory door (CP2), the portal door (CP4) | `PORCH_Z`, `CONSERVATORY_DOOR`, `PORTAL_DOOR` | trigger marks: `entry`, `holdout_door`, `portal_door` |
+| The front door and the cellar door (bars) | `FRONT_DOOR`, `CELLAR_DOOR` | doorway marks with ids `front`, `cellar` (or door panels) |
+| The Seal's frame, the portal | `FRAME`, `PORTAL` | marks `seal_frame`, `portal` |
+| The stands' lanes: `{id, door, markers, opens}` | `holdout_lanes`, `defense_lanes` | lane-node marks per room (HauntRun 5), with the round each opens |
+| The pieces' rooms and their guards | `PIECE_ROOMS`, `GUARDS` | room tags `piece:p1` + a guard furniture placed there |
+| The rebuild spot (the attic stair) | `stair_recipe`, `STAIR_CORNER` | a **rebuild gap** panel (EstateHouse 5, Estate.md 3) that starts broken; its bricks are the recipe; `panel_set(id, false)` when the last brick is in |
+| Room residents (furniture, archetype, where) | `MissionScene._build_rooms` | the furniture placed in each room, tagged possessed / its archetype |
+
+The mission's state changes stay the mission's (`HauntDirector.apply`); a
+panel's intact / broken is EstatePanels' `panel_set`, which the mission would
+call for the rebuild gap.
