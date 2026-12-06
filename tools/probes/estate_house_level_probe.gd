@@ -39,6 +39,9 @@ func _run() -> void:
 	check(wp.contains("content/estate/worlds/estate_grounds"), "grounds open the estate's world (%s)" % wp)
 	check(level.wings.size() == (level.layout.get("wings", []) as Array).size() and level.wings.size() > 0,
 			"every wing laid (%d)" % level.wings.size())
+	var far_want := int(level.layout.get("far_tiles", 50))
+	var far_got := int(load("res://scripts/terrain/heightfield_scene.gd").get("FAR_TILES"))
+	check(far_got == far_want, "the far ground reaches the layout's far_tiles (%d)" % far_got)
 	if level.wings.is_empty():
 		_end()
 		return

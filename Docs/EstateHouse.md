@@ -867,3 +867,26 @@ as sea, and the far trees and hills are gone. A fenced estate (a hedge, a
 wall, a wood) would hide it. Whether to cap it is the user's call: once
 decided, `"far_tiles": 12` in `rooms/hub.json` and `manor.json` does it.
 Its GPU saving is to be timed on a quiet machine.
+
+### 9.16 Built: the far ground capped, furniture state, rooms from the rooms tool (2026-12-06)
+
+- **Far ground capped** (user: yes): `"far_tiles": 12` in `rooms/hub.json`
+  (its generator) and `rooms/manor.json`: the coarse ground ends at ~135 m.
+  `estate_house_level_probe` checks the layout's value reaches the grounds.
+- **Furniture state**, as panels (EstatePanels) have it: `intact` /
+  `broken`, kept by the committer (`furniture/<id>`), not by House. A laid
+  piece that loses bricks asks `furniture_set(id, "broken")` (through
+  `commit` when set, else at once); `EstateRooms.show_furniture(id, state)`
+  is the look on every machine: a broken piece is never laid again when its
+  room streams back in (its wreck lies as rubble); `intact` lays it again if
+  its room is up. `EstateLevel.set_commit(c)` hands one committer to every
+  wing's panels and furniture; `furniture_with(id)` finds a piece's rooms.
+  `estate_house_rooms_probe` 18/0.
+- **Rooms from the rooms tool (O)**: a space it found
+  (`meta.structure.spaces`: columns, floor_y, ceil_y) is a room too, named
+  `<kind>_<id>`, its exact floor: a piece is in it when it stands on one of
+  its columns, else, as a fallback, in its box (the finder leaves a missing
+  tile's lower floor out of the columns, and a piece may stand there). F8
+  boxes still work beside them. `estate_house_spaces_probe` 6/0 (the test
+  wing's room found by the real finder: its 4 pieces and lamp in it, a piece
+  outside the walls in none). Boundary: `StructureSpaces` allowed.

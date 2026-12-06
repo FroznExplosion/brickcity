@@ -139,7 +139,9 @@ func _initialize() -> void:
 	var path := "res://content/estate/builds/house/hub.json"
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	var err := r.save_to(path)
-	var layout := {"world": "estate_grounds", "spawn": [0, 2, 24],
+	# far_tiles: the coarse ground ends at ~135 m (user, 2026-12-06: an estate
+	# is a fenced level; -35% triangles and draw calls, EstateHouse.md 9.15).
+	var layout := {"world": "estate_grounds", "spawn": [0, 2, 24], "far_tiles": 12,
 			"wings": [{"build": "house/hub", "at": [-17, -18], "turn": 0}]}
 	var lf := FileAccess.open("res://content/estate/rooms/hub.json", FileAccess.WRITE)
 	lf.store_string(JSON.stringify(layout, "\t"))

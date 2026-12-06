@@ -1,7 +1,19 @@
 {
 	"world": "estate_grounds",
-	"spawn": [0, 4, 30],
+	"spawn": [
+		0,
+		4,
+		30
+	],
 	"wings": [
-		{"build": "house/test_wing", "at": [-20, -12], "turn": 0}
-	]
+		{
+			"build": "house/test_wing",
+			"at": [
+				-20,
+				-12
+			],
+			"turn": 0
+		}
+	],
+	"far_tiles": 12
 }
