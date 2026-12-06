@@ -816,7 +816,18 @@ int band_cell(CaveBrickFn f, const GenParams &p, const BColumn &c, uint32_t seed
     if (!ground(yb)) {
         return MAT_AIR;
     }
-    return ground(yb + 1) ? stone_at(p, c, seed, x, yb, z) : biome_top(c);
+    if (ground(yb + 1)) {
+        return stone_at(p, c, seed, x, yb, z);
+    }
+    // Open over it: the top's material only where it is this column's own
+    // surface (TerrainRegions.md 15.10) -- the noise's top here, or a brick
+    // raised a course on it. A brick standing out of a cliff face from
+    // beside, or a course cut into the face over the noise's ground, is the
+    // face's stone: else every tooth of a jagged face wore grass.
+    const bool own = surf_ground(c.sb_raw, c.amp, x, yb, z, seed);
+    const bool surface = own ? !surf_ground(c.sb_raw, c.amp, x, yb + 1, z, seed)
+            : surf_ground(c.sb_raw, c.amp, x, yb - 1, z, seed);
+    return surface ? biome_top(c) : stone_at(p, c, seed, x, yb, z);
 }
 } // namespace
 
