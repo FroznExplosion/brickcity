@@ -70,6 +70,10 @@ var origin: Callable
 var release: Callable
 
 var field: TDField
+## Optional. `func() -> bool` — true holds the release (its timer waits): a live cap.
+var hold: Callable
+## Optional. `func() -> float` — scales the release timer (slow motion, fast forward).
+var time_scale: Callable
 
 var _left: int = 0
 var _timer: float = 0.0
@@ -123,6 +127,10 @@ func remaining() -> int:
 func _process(delta: float) -> void:
 	if not _running:
 		return
+	if hold.is_valid() and bool(hold.call()):
+		return
+	if time_scale.is_valid():
+		delta *= float(time_scale.call())
 	_timer -= delta
 	if _timer > 0.0:
 		return

@@ -241,7 +241,11 @@ func load_state(s: Dictionary, at_seq: int) -> void:
 const VERBS := ["act", "pace", "restless", "room", "door", "piece", "seal", "seal_hit",
 		"checkpoint", "down", "up", "restore", "stand", "tower", "join", "rebuild", "payout"]
 const SEAL_KEYS := ["assembly", "whole", "carrier", "at", "on_portal", "charge"]
-const STAND_KEYS := ["kind", "round", "rounds", "phase", "lanes"]
+## The stand's own keys, and the difficulty's (Docs/HauntRun.md 13): the wave
+## preview and the round's modifiers, the emergency builds left and bought,
+## whether one is on, the world speed (fast forward), the Seal's one pulse.
+const STAND_KEYS := ["kind", "round", "rounds", "phase", "lanes", "preview", "mods",
+		"emergency", "bought", "emergency_on", "speed", "pulsed"]
 
 
 func _valid(c: Dictionary) -> bool:
@@ -751,6 +755,9 @@ func _tick_explore(delta: float, s: Dictionary) -> void:
 ## first combat on), charge in the defense (in combat only), in FILL_STEP
 ## commands.
 func _tick_stand(delta: float) -> void:
+	# The Seal fills on the world's clock: slow in an emergency build, fast in
+	# fast forward (HauntRun.md 13.3, 13.7).
+	delta *= EntityTime.world_scale
 	var phase := String(state.stand.phase)
 	match int(state.act):
 		MissionState.Act.HOLDOUT:

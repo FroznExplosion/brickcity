@@ -2,7 +2,7 @@
 
 Planning note, started 2026-11-30; decisions 2026-12-01 (sections 7 and 9);
 difficulty, boons, the spawn director and the emergency build planned
-2026-12-06 (section 13).
+2026-12-06 (section 13); all but boons built the same day (13.10).
 Built so far: the damage rule (8.1), the first haunted room (section 11) and
 one whole relic mission in placeholder box rooms (section 12). It grows the defense scene
 (Docs/Defense.md) into the game's mission shape.
@@ -1186,3 +1186,98 @@ tell, the tower turned on the team, left before it breaks.
 
 Each step: the mission gate (`mission_gate.gd`) gets its checks, td_probe
 runs when scripts/td/ changes, and the step merges into main on its own.
+(Built in one go instead, 2026-12-06: 13.10.)
+
+### 13.10 Built (2026-12-06): steps 1-8
+
+All eight steps, merged together. Boons stay deferred.
+
+**Where it lives.**
+
+| Piece | File | What it does |
+|---|---|---|
+| The tiers, costs, sizes, templates, modifiers | `content/estate/data/estate_difficulty.json`, `EstateDifficulty` (scripts/estate/hub/) | Read from every pack like `EstateScaling`; `value(key, tier)`, `cost(kind)`, `size_of(kind)`, `fits(kind, door_size)` |
+| The planner | `SpawnPlanner` (scripts/estate/spawn/) | Pure. `spend(budget, doors, rules, rng)` -> `[{door, kind}]`; `roll_round(plan, doors, ctx)` -> the `WaveSpec`, the orders, the preview; `mods_for(rounds, tier, seed)` |
+| The Brickwell plans | `content/estate/data/brickwell_rounds.json` | The holdout and the four defense rounds as budgets and timed waves; the boiler as a `fixed` entry |
+| Pacing | `TDWaveDirector.early_share`, `early_gap`, `live_cap`, `body_cost`, `time_scale`, `launch_next()`; `TDSpawner.hold`, `time_scale` | All off by default (the baseplate defense is unchanged). Waiting waves move forward together when the round is down to `early_share` alive |
+| The stand | `HauntStand.begin_plan(kind, lanes, plan, ctx, at, ...)`, `spawn_doors(lanes)` | Rolls every round from the seed, makes ghosts by kind (light / medium / heavy by brick weight, special), the tier's health and speed, walls seeps behind tells, specials in towers |
+| The mission | `MissionScene` | The tier (`--tier=`, else the hub's pick) into the state and the lives; the stands from the plan file; X emergency build, Y fast forward, Enter call early; the Seal's pulse; the preview from the state on every machine |
+| The hub | `HubScene` T at a relic steps the tier; `mission_start [relic, tier]` | The hub save keeps `tier` (an int after a load) |
+
+**The rules as built.**
+
+- **Tier into the state:** `MissionState.tier` (0 easy .. 3 extreme), set by
+  the host before its first command, like the lives. Lives =
+  `EstateScaling.lives` + the tier's `lives_add`, at least 1.
+- **Seed:** `hash([relic, tier, attempt])`, attempt = wipes + Seals lost.
+  Every round of a stand is rolled when the stand begins; a checkpoint load
+  rolls the same rounds unless the load was a wipe or a lost Seal.
+- **Doors:** a lane gives a door its `size` and `weight` (`MissionHouse`'s
+  lanes now carry them: the portal BOSS, the chute S, the stair and the garden
+  doors M, the hall L). `HauntStand.spawn_doors` adds `walls`.
+- **Specials:** at most one a round (a round's `specials` chance × the tier's
+  `elite`), in its biggest wave. A small wave is never all one special.
+- **Walls:** the round's walls budget (the tier's share, from its round) goes
+  to the waves that name `walls`, else the last wave. A walls spawn is a
+  PERIMETER group round the Seal; the spirit is held frozen, hidden and
+  untargetable (`seeping` channel) for `TELL_SECONDS` (4) behind a frost disc
+  and a cold light.
+- **Health and speed:** object and ghost health × the tier's `ghost_health` ×
+  `EstateScaling.ghost_health` (party); Armored × 2 on the object; lane speed
+  × `ghost_speed`.
+- **World speed:** `EntityTime.world_scale`, set every frame on every machine
+  from the state (`stand.emergency_on` -> 0.2, else `stand.speed`). Ghosts, the
+  lane field, towers, spawners, the wave director, thrown projectiles and the
+  Seal's fill read it; **the players do not**, so they move and build at full
+  speed in an emergency. Reset to 1 when the mission scene leaves.
+- **Emergency build (X):** in a fight only. 15 s real time; slow motion;
+  weapons and beam held; build mode on; `refund_fraction` 1.0 (sold towers
+  return their price, upgrades included). `stand.emergency` (left) starts at
+  the tier's `emergency_free` per stand; with none left, X buys one for 60
+  plasma, doubling (`stand.bought`); none bought on extreme. Kept in checkpoint
+  snapshots.
+- **Fast forward (Y):** the world at 1.5× when every player asks (solo: at
+  once); Y again takes the ask back.
+- **Call early (Enter):** a build phase ends early (as before); in a fight the
+  waiting waves come now, +5 bricks to the caller.
+- **The Seal's pulse:** once a stand, when the Seal falls under 25%: ghosts
+  within 8 m pushed back 2.5 m and stunned 3 s.
+- **Specials in towers:** hard 15%, extreme 25% a try, a try every 6 s for a
+  live special (not the boss) within 9 m of a tower. One at a time; hidden
+  inside; the tower glows, rots (4% a second) and hurts players within 6 m
+  (6 a second); the special comes out beside it at 50% of the tower's health
+  or after 20 s. A brick tower can fall before its health is gone
+  (`DefenseBuild.dead_share`, its key course), hence 50%, not lower.
+
+**Using it somewhere else** (the user, 2026-12-06: the house's own spawner
+later, by its own rules; stands in areas of the house, not only dedicated
+rooms):
+
+- A stand needs only lanes (`[{id, door, markers, opens, size, weight}]`) and
+  a point to defend; `begin_plan` takes any. Lanes can come from module
+  markers, a room's doors, or a corridor the team chose.
+- `SpawnPlanner.spend` is the part another set of rules reuses: the house's
+  RUSH hordes and EXPLORE wanderers can give it a budget (per peak, per minute
+  of restlessness) and the doors of the rooms near the player, and place what
+  it returns themselves. Those rules would be a new section of
+  `estate_difficulty.json` (say `house: {...}`) read by a house director; the
+  stand rules stay as they are.
+
+**Checks.**
+
+```
+godot --headless --path . --script res://tools/probes/estate_spawn_probe.gd    # 32: tiers, sizes, budget, seed, waves, modifiers, the plan
+godot --headless --path . --fixed-fps 60 res://scenes/estate/mission_test.tscn -- --gate   # 59 at medium
+```
+
+The mission gate asserts medium's numbers; `--tier=extreme` plays the whole
+mission (holdout 59 ghosts against medium's 23, 57 walls spawns all behind
+tells, waves pulled forward 6 times) but fails five checks that name medium's
+numbers (3 lives, the hall in the preview, buying an emergency build). Also
+run: td_probe (all sets), the defense gate (44), estate_hub_probe (54).
+
+**Not yet / to tune:** the numbers are first guesses; a tier picker in a real
+menu (today T at the relic and `--tier=`); a co-op test of the emergency and
+fast forward over the net (built on state keys and requests like the rest);
+a possessed tower does not shoot (it hurts players near it); the house's own
+rules (above).

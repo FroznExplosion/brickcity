@@ -117,7 +117,9 @@ static func _make_plasma() -> Node3D:
 func _process(delta: float) -> void:
 	if _done:
 		return
-	step(delta)
+	# The world's clock (EntityTime.world_scale): a slow-motion emergency build
+	# or fast forward slows or speeds what is in the air too.
+	step(delta * EntityTime.world_scale)
 
 
 ## One integration step. Public so a headless test can drive flight without waiting on frames.

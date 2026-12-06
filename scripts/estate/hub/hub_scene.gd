@@ -150,11 +150,25 @@ func _process(delta: float) -> void:
 			_line_label.text = ""
 
 
+## The difficulty the team goes in at (Docs/HauntRun.md 13.1): T at a relic
+## steps through the tiers; mission_start carries it.
+var tier := EstateDifficulty.MEDIUM
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if scripted:
 		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_E:
 		interact()
+	elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_T:
+		if String(what_is_near().get("op", "")) == "mission_start":
+			step_tier()
+
+
+## T at a relic: the next tier (easy -> medium -> hard -> extreme -> easy).
+func step_tier() -> int:
+	tier = (tier + 1) % EstateDifficulty.NAMES.size()
+	return tier
 
 
 ## E: do what is offered here, asked of the host. True if there was something.
@@ -178,7 +192,8 @@ func what_is_near() -> Dictionary:
 		var at := level.point("relic_" + String(r.id))
 		if at != Vector3.INF and _flat_dist(feet, at) < best_d:
 			best_d = _flat_dist(feet, at)
-			best = {"op": "mission_start", "args": [String(r.id)], "text": "enter " + String(r.get("name", r.id))}
+			best = {"op": "mission_start", "args": [String(r.id), tier],
+					"text": "enter %s on %s  [T] tier" % [String(r.get("name", r.id)), EstateDifficulty.tier_name(tier)]}
 	for f in layout.get("fuses", []):
 		var at := level.point("fuse_" + String(f.id))
 		if at != Vector3.INF and hub.fuse(String(f.id)) == "blown" and _flat_dist(feet, at) < best_d:
