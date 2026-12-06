@@ -43,6 +43,7 @@ Three kinds of message (`EstateNet`):
 |---|---|---|---|---|
 | **command** | `net.act(name, args)` | host: given the next `seq`, sent to every client, applied (its handler runs) on every machine. Client: sent to the host as a request, if the command allows it (`from_clients`); applied when the host's command comes back | reliable, ordered, applied in `seq` order (an early one waits for the gap) | every game-state change |
 | **request** | `net.ask(name, args)` | client -> host; the host runs the handler (on the host itself: at once) | reliable | what a player DID that the host judges: a hit on a ghost |
+| **merged request** | `net.ask_merged(name, args, key, sum_at)` | as a request, but a client holds it: asks with the same key until the next send (every 0.1 s) become one row, `args[sum_at]` summed, the rest the newest; all rows go as one packet (8.3) | reliable | what happens every tick: a beam's hits, its pull on a guard |
 | **stream** | `net.stream(kind, data)` | client -> host (and on to the others if the kind relays); host -> every client | unreliable, newest wins | movement (~30 Hz), ghost snapshots (~15-20 Hz) |
 
 Plus the **welcome**: when a peer joins, the host first commits `peer`
@@ -66,9 +67,9 @@ would carry, minus ENet's own headers):
 | a client sends | 3.1 KB/s: movement 2.9, hits 0.2 | 2.9 KB/s |
 
 Movement is ~95 B a sample; a ghost snapshot ~60 B a ghost. Commands are
-tens of bytes and a few a second: they do not matter. The beam sends one hit
-request a physics tick while it is on a ghost (~3 KB/s); worth batching if
-four beams at once ever shows.
+tens of bytes and a few a second: they do not matter. The beam used to send
+one hit request a physics tick while on a ghost; since 8.3 its hits are summed
+and sent ~10 times a second, all of a machine's in one packet.
 
 ## 3. EstateState
 
@@ -244,6 +245,31 @@ bool on the wire). `EstatePanelState` (net folder) owns it:
   before the command. Old saves with the bool and `/was` keys are read into
   the word.
 
+## 8.3 Every-tick requests: beam hits and guard pulls (added 2026-12-06)
+
+`ask_merged` (above) is for a request made every tick. A client keeps one row
+per `key`; every `MERGE_EVERY` (0.1 s) all its rows leave as ONE packet
+(`M_REQS`), and the host runs each row's request handler once, as if asked
+once. On the host it runs at once, like `ask`. `merged_rows` counts them.
+
+- **Beam hits** (`ghost_drain`, haunt room and mission): VacuumBeam marks its
+  packet (`meta beam`). The scene sends `[gid, total, element, energy, crit,
+  mult, melee, dir, pid]` keyed by ghost, element and player, total and
+  energy summed (the energy share changes tick to tick, so it is summed as an
+  amount, not a ratio). The host turns energy back into a ratio and runs the
+  usual `ghost_hit`. Gun hits stay plain `ghost_hit` asks, at once.
+- **Guard pulls** (`guard_pull [gid, weight, to]`, mission): on a client, a
+  guard's copy has `pull_sink` set; its `apply_pull` (what every VacuumBeam
+  holding it calls, grip zone and counter included) sends
+  `CaptureTug.weight(step, counter)` instead of touching the copy. Weights sum
+  exactly. The host applies the sum to its guard's tug. A puppet with the BEAM
+  flag still pulls by its synced aim, but only while its machine has sent no
+  `guard_pull` for `PULL_FRESH` (0.4 s), so a beam is never counted twice.
+
+Measured (probes): 60 drain asks over one second for two ghosts left as 10
+packets (1840 B); a client's 45 ticks of pull on a guard arrived as 15 rows
+and moved the host's bar 0.30 -> 0.57.
+
 ## 9. Not yet
 
 1. **Played by people**: only scripted so far. Two windows on one PC is
@@ -251,11 +277,11 @@ bool on the wire). `EstatePanelState` (net folder) owns it:
 2. **Host migration**: the host leaving ends the game (`lost` on clients).
 3. **A lobby / UI**: join by the command line only. Steam lobbies (Estate.md
    8.4) are one more `EstateLink`.
-4. **Thrown props, captures, specials**: `apply_pull` (the beam hauling a
-   special) runs on whichever machine's beam it is; the host's snapshot wins.
-   The capture chat should make the pull a request when tug-of-war lands.
+4. **Thrown props, specials**: `apply_pull` hauling an ordinary ghost or a
+   special runs on whichever machine's beam it is; the host's snapshot wins.
+   A guard's tug is the host's (8.3). capture_room_scene is not networked.
 5. **Rubble is per machine** by design; pieces settle differently on each.
    Nothing may depend on where a brick landed (Multiplayer.md 1).
-6. **Beam hits** are one request a tick; batch if it shows.
+6. ~~Beam hits one request a tick~~: summed (8.3).
 7. **Respawn** is each machine's own (4 s); the shared lives pool
    (HauntRun 8.2) should be a command when the Mission chat builds it.

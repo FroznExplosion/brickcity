@@ -33,6 +33,9 @@ extends BaseGhost
 
 ## Pull gathered from the beams since the host last stepped. Several beams add up.
 var tug := CaptureTug.new()
+## On a client (co-op): func(to: Vector3, weight: float). A beam's pull goes
+## there -- a request to the host, whose tug it is -- instead of onto this copy.
+var pull_sink := Callable()
 var _anchor := Vector3.INF
 var _hold_sum := Vector3.ZERO
 var _hold_n := 0
@@ -62,6 +65,9 @@ func _ready() -> void:
 ## A beam pulls: onto the bar, not the body. Called by every [VacuumBeam] holding it.
 func apply_pull(to: Vector3, delta: float, counter: float = 0.0) -> void:
 	if phase != Phase.EXPOSED:
+		return
+	if pull_sink.is_valid():
+		pull_sink.call(to, tug.weight(delta, counter))
 		return
 	_aim_struggle(to)          # the lunge stays "away from the beam", for the counter
 	tug.add_pull(delta, counter)

@@ -625,6 +625,7 @@ func _drain(gr: Grip, delta: float) -> void:
 	# the original ratio no longer describes this packet, and passing the stale one would
 	# quietly re-inflate the drain past the floor.
 	packet.element_ratio = energy_amount / total
+	packet.set_meta(&"beam", true)     # a hit every tick (co-op sends these summed)
 	var res := DamageSystem.resolve(packet, g)
 	if res.killed:
 		ghost_burst.emit(g.global_position)

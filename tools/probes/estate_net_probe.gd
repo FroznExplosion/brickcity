@@ -17,6 +17,9 @@ extends SceneTree
 ##                 its own player id, wallet and puppet elsewhere; a hit on one
 ##                 reaches that one; the wallets' two pools, the chest and the
 ##                 shared lives (8.2-8.4) behave and agree on every machine.
+##   merged asks   a request made every tick (a beam's hits, its pull on a
+##                 guard: EstateNet.md 8.3) leaves a client as one packet about
+##                 every 0.1 s, the summed parts adding up to what was asked.
 ##   the room      scenes/estate/haunt_room.tscn as a host and N clients (1-3,
 ##                 default 2), each in its own world: the haunt gate's story
 ##                 told across machines -- a client's player wakes the room,
@@ -58,6 +61,7 @@ func _run() -> void:
 	await _enet_part()
 	await _split_part()
 	await _panel_part()
+	await _merge_part()
 	if not "--link" in OS.get_cmdline_user_args():
 		await _room_part()
 	print("[estate-net] %d ok, %d FAIL" % [_ok_n, _fail_n])
@@ -365,6 +369,54 @@ func _panel_part() -> void:
 	await _frames(2)
 
 
+# --------------------------------------------------------------------------- merged asks
+
+func _merge_part() -> void:
+	print("merged asks: a beam's every-tick requests, summed")
+	var h := _net("MHost")
+	var c := _net("MClient")
+	var rows: Array = []
+	h.on_request(&"drain", func(args: Array, from: int) -> void:
+		rows.append([args, from]))
+	var id := EstateNet.loopback(h, c, EstateLoopLink.Wire.new(2, 0, 0.0, 5))
+	await _frames(6)
+	var sent0 := c.requests_sent
+	var bytes0 := int(c.bytes_out.get(&"merged", 0))
+	# Two ghosts drained for 30 ticks (1 s); one gun shot in the middle, not merged.
+	for i in 30:
+		c.ask_merged(&"drain", [3, 2.0, "plasma", 0.5, i], 3, [1, 3])
+		c.ask_merged(&"drain", [4, 1.0, "plasma", 0.25, i], 4, [1, 3])
+		if i == 15:
+			c.ask(&"ping", [1])
+		await physics_frame
+	await _frames(12)
+	var by3 := rows.filter(func(r: Array) -> bool: return int(r[0][0]) == 3)
+	var by4 := rows.filter(func(r: Array) -> bool: return int(r[0][0]) == 4)
+	var sum := func(list: Array, i: int) -> float:
+		var t := 0.0
+		for r in list:
+			t += float(r[0][i])
+		return t
+	_ok("summed parts add up to everything asked (ghost 3: %.0f and %.1f, ghost 4: %.0f and %.1f)" % [
+			sum.call(by3, 1), sum.call(by3, 3), sum.call(by4, 1), sum.call(by4, 3)],
+			is_equal_approx(sum.call(by3, 1), 60.0) and is_equal_approx(sum.call(by3, 3), 15.0)
+			and is_equal_approx(sum.call(by4, 1), 30.0) and is_equal_approx(sum.call(by4, 3), 7.5))
+	var packets := c.requests_sent - sent0 - 1
+	_ok("60 asks left as %d packets, both ghosts in each (about 10 a second)" % packets,
+			packets >= 8 and packets <= 12 and by3.size() == packets and by4.size() == packets,
+			"%d B" % (int(c.bytes_out.get(&"merged", 0)) - bytes0))
+	_ok("the newest of the other args is kept, and who asked", by3.size() > 0
+			and int(by3[-1][0][4]) == 29 and rows.all(func(r: Array) -> bool: return int(r[1]) == id))
+	_ok("a plain ask is not held back", int(h.state.get_value("pings", 0)) == 1)
+	rows.clear()
+	h.ask_merged(&"drain", [9, 1.0, "", 0.0, 0], 9, [1, 3])
+	_ok("on the host it runs at once", rows.size() == 1)
+	h.leave()
+	for n in [h, c]:
+		(n as Node).queue_free()
+	await _frames(2)
+
+
 # --------------------------------------------------------------------------- the room
 
 var _machines: Array = []    # [{scene, net, view}]
@@ -497,6 +549,7 @@ func _room_part() -> void:
 	# Another client's beam burns the spirit.
 	var pl := c_last.my_pid
 	var plasma_before := host.wallets.get_value(pl, "fb_plasma")
+	var merged_before := host.net.merged_rows
 	c_last.beam_forced = true
 	var t := 0
 	while host.ghost(table_id) != null and t < 60 * 6:
@@ -508,7 +561,9 @@ func _room_part() -> void:
 		t += 1
 	c_last.beam_forced = false
 	await _frames(30)
-	_ok("a client's beam burns the spirit out (%.1f s)" % (t / 60.0),
+	_ok("a client's beam burns the spirit out (%.1f s), its hits summed (%d rows)" % [
+			t / 60.0, host.net.merged_rows - merged_before],
+			host.net.merged_rows > merged_before and
 			host.ghost(table_id) == null and _every(func(s: HauntRoomScene) -> bool:
 				return s.ghost(table_id) == null or s.ghost(table_id).phase == BaseGhost.Phase.GONE))
 	var pl_after := host.wallets.get_value(pl, "fb_plasma")

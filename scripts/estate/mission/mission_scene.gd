@@ -79,6 +79,10 @@ var me := "1"
 var ghost_by_id: Array = []
 ## Host: ghost id -> the player id whose gun or beam hit it last (payouts).
 var _hitter := {}
+## Host: peer -> clock of its last guard_pull. A puppet's aim stands in for its
+## beam only while its machine sends none (PULL_FRESH).
+var _pulled_at := {}
+const PULL_FRESH := 0.4
 ## Client: ghost id -> EstateTrack of the host's snapshots.
 var _tracks := {}
 var _frame := 0
@@ -1018,17 +1022,23 @@ func _expected(rid: String) -> int:
 			n += 1
 	return n
 ## The guards' tug-of-war, on the host (Docs/EstateCapture.md 2, HauntRun.md 12.2): this
-## machine's beam pulls through VacuumBeam itself; every other player's beam (a puppet
-## with the BEAM flag) pulls by its synced eye and aim. A won tug ends in capture_into,
-## whose `captured` drops the guard's piece (seal_piece_found).
+## machine's beam pulls through VacuumBeam itself; a client's beam the same way on its
+## machine, its pull (grip zone and counter included) sent here as `guard_pull`
+## (EstateNet.md 8.3). A puppet with the BEAM flag whose machine has sent none lately
+## pulls by its synced eye and aim. A won tug ends in capture_into, whose `captured`
+## drops the guard's piece (seal_piece_found).
 func _tug_guards(delta: float) -> void:
 	for g in guards.keys():
 		if not is_instance_valid(g) or (g as BaseGhost).phase == BaseGhost.Phase.GONE:
 			guards.erase(g)
 	capture.players = maxi(players.all_pids().size(), 1)
-	for p in players.puppets.values():
+	var now := EstateNet.clock()
+	for pid in players.puppets:
+		var p = players.puppets[pid]
 		if not is_instance_valid(p) or not (p.flags & EstatePlayers.BEAM):
 			continue
+		if now - float(_pulled_at.get(EstatePlayers.peer_of(pid), -INF)) < PULL_FRESH:
+			continue      # its own pulls arrive (guard_pull)
 		var eye: Vector3 = p.global_position + Vector3(0.0, 1.55, 0.0)
 		var dir := Basis.from_euler(Vector3(p.pitch, p.rotation.y, 0.0)) * Vector3.FORWARD
 		capture.pull_from_aim(eye, dir, delta)
@@ -1047,6 +1057,10 @@ func _tug_guards(delta: float) -> void:
 func _register(g: BaseGhost, spec: Dictionary, gid := -1) -> int:
 	if gid < 0:
 		gid = ghost_by_id.size()
+	if g is GuardianSpirit and not director.is_host:
+		# This machine's beam on a guard: its pull is the host's to apply.
+		(g as GuardianSpirit).pull_sink = func(to: Vector3, w: float) -> void:
+			net.ask_merged(&"guard_pull", [gid, w, to], gid, 1)
 	while ghost_by_id.size() <= gid:
 		ghost_by_id.append(null)
 	ghost_by_id[gid] = g
@@ -1107,6 +1121,12 @@ func _listen_ghosts() -> void:
 		else:
 			g.banish())
 	net.on_request(&"ghost_hit", _on_ghost_hit)
+	net.on_request(&"ghost_drain", func(args: Array, from: int) -> void:
+		# A beam's hits summed: the energy back into a ratio.
+		var row := args.duplicate()
+		row[3] = float(args[3]) / float(args[1]) if float(args[1]) > 0.0 else 0.0
+		_on_ghost_hit(row, from))
+	net.on_request(&"guard_pull", _on_guard_pull)
 	net.on_stream(GHOST_STREAM, _on_ghost_snapshot)
 	net.joined.connect(_catch_up_ghosts)
 
@@ -1159,10 +1179,26 @@ func ask_hit(g: BaseGhost, packet: DamagePacket) -> DamageSystem.DamageResult:
 		return g.take_packet(packet)
 	var el: StringName = packet.element.id if packet.element != null else &""
 	var dir := -cam.global_transform.basis.z if cam != null else Vector3.ZERO
-	net.ask(&"ghost_hit", [gid, packet.amount, el, packet.element_ratio,
-			packet.crit, packet.crit_multiplier, packet.melee, dir, pid])
+	var row := [gid, packet.amount, el, packet.element_ratio,
+			packet.crit, packet.crit_multiplier, packet.melee, dir, pid]
+	if packet.has_meta(&"beam"):
+		# A beam hits every tick: summed and sent ~10 times a second (EstateNet.md 8.3).
+		var drain := row.duplicate()
+		drain[3] = packet.amount * packet.element_ratio      # energy, summed beside the total
+		net.ask_merged(&"ghost_drain", drain, [row[0], el, pid], [1, 3])
+	else:
+		net.ask(&"ghost_hit", row)
 	g.react_to_hit(dir, 0.6)
 	return DamageSystem.DamageResult.new()
+
+
+## Host: a client's beam pulled a guard (its pull since the last send, summed).
+func _on_guard_pull(args: Array, from: int) -> void:
+	var g := ghost(int(args[0])) as GuardianSpirit
+	if g == null:
+		return
+	_pulled_at[from] = EstateNet.clock()
+	g.apply_pull(args[2], float(args[1]), 0.0)
 
 
 ## Host: a player's hit, as their machine saw it.
