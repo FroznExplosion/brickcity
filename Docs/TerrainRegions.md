@@ -2320,3 +2320,57 @@ brick hangs over long runs of air, or the face alternates solid and air
 course by course in the overhang band (`#.#.#.` down a column). 2
 brackets in all the probe's bakes (11 without it). Open: whether the
 overhang band should be that lacy -- the user to look first.
+
+### 15.10 Jagged cliffs, brackets, and the collapse probe's checks (2026-12-06)
+
+**Pictures** (`--gate=cliff`, tools/shots/cliff_gate.gd: of the cliffs near
+the spawn found with the jagged surface off, the one it changes most;
+`--cliff-at=74,-1345,0,-1` for the same spot again). Off: a clean stone
+ravine wall. On, before this: the wall a jumble of green stairs.
+
+What the jagged surface does to a cliff face (cross-sections through it,
+headless): the face is **toothed** -- each course's pattern bricks stand a
+stud out of it or are cut a stud back, alternate courses differing (the
+running bond's shift), a few 1-2 stud ledges, now and then a course cut
+deeper. That is the whole-brick rule, and a brick wall's edge looks so.
+The "floating slabs" a scan found (35 of 18,000 columns gaining an air run
+under their top) were Dark Forest canopies: trees stand elsewhere when the
+ground's top moves. No ground floats.
+
+**Fix**: every tooth had air over it, so `band_cell` gave it the biome's
+top (grass, snow) and the wall read as stairs. An open band cell now takes
+the top only where it is the column's own surface: the noise's top there,
+or a brick raised a course on it. A brick standing out of a face, or a
+course cut into the face over the noise's ground, is the face's stone.
+The walls are grey with toothed edges; tops and real ledges keep grass.
+Cost unchanged (14.1 / 25.1 ms a new tile, running + jagged).
+
+**Brackets**: a course picked (1 in 40) where the toothed face is not
+solid now takes the nearest solid course of the same pair; one a course.
+Unchanged without the jagged surface where the face was solid (11 in
+edge_slopes). With it: 1. Still rare: a jagged face's outer column is
+often a tooth over air, the real face a stud behind; a bracket there would
+need its own placing (and the probe's check, which reads the column in
+front's top) -- not done.
+
+**terrain_collapse_probe** (its two fails with the jagged surface, 15.8):
+- "bond: a dirt arm needs stronger studs": the dirt arm hangs off a STONE
+  pillar, so by the bricks that cross the joint between them -- where the
+  pattern's joints fall. At the old site a joint is right at the pillar
+  (dirt never holds, 400); one course higher (the jagged surface's site)
+  the running bond's shift puts a brick across it (holds as stone, 5.098).
+  Arms of dirt and stone off pillars of their own material hold alike in
+  every mode, the fit off too: the solver gives no material its own
+  strength. The check is now "a dirt arm off a stone pillar holds no better
+  than a stone arm" (dirt >= stone), true at every site.
+- "shelf: only the shelf falls": all 16 courses came from the fourth corner
+  tried, whose pit wall reaches past the flat square over lower ground (a
+  sliver that falls). The corners are only for finding a tall pattern
+  brick, and the running bond has none: under it the home corner only.
+- `_find_flat` also wants open air 60 plates over the square and ground 30
+  under it (a tree or cave there would spoil the arm and shelf tests); the
+  same site is found in every mode.
+- PASS: fitted, fitted + jagged, quota, quota + jagged, fit off.
+
+**With both on** every terrain probe passes: terrain_bricks, terrain_audit,
+jut, edge_slopes, terrain_collapse, mine_world, terrain_nav, fluid.
