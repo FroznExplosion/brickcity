@@ -1921,6 +1921,74 @@ The juts' share, hook and setting are gone (`bricks.juts`, `--juts=`).
 - **Decided** (the user, 2026-12-03): left off at +44 % a new tile; mixed cave/surface bricks are left as the noise has
   them (a notch never opens the top course).
 
+### 14.10 Does Ground detail stutter while moving? (2026-12-05)
+
+The user felt the mine world run smoother with Ground detail Off. 14.8 put
+the layer's GPU cost at under 0.1 ms. That gate stands still, so it never
+measured the CPU side: making each new tile's detail nodes and uploading
+their MultiMeshes as ground streams in.
+
+**What Off skips.** The pieces are placed in the C++ tile bake, on a worker,
+whatever the setting is (`_data` holds the buffers either way). Off
+(`detail_scale` 0) only skips `_add_detail`: the main thread's node, MultiMesh
+and `set_buffer` for each detail kind of each new tile. So Off can only save
+main-thread time, never bake time.
+
+**Runs.** `--gate=stop --stop-user-settings` with the user's view settings
+(detail_tiles 2, cave_tiles 8, far_tiles 50, far_detail 2, sun_shadows 1),
+Ground detail Medium (1) vs Off (3), in the order Medium, Off, Off, Medium.
+Each run started at 43-49 C after 3 minutes with no Godot process (editor
+closed, no other chat's runs). heat_sum: peak 74-80 C, never held back,
+1.8-2.4 GB free at the least, driver memory steady at ~5.1 GB. Main
+32eec706, test window 1280x720.
+
+| run | detail | main mean | 90th | 99th ms | frames >33 ms | near missing mean/most |
+|---|---|---|---|---|---|---|
+| walk 1 | Medium | 3.17 | 4.30 | 11.99 | 0 | 1.3 / 48 |
+| walk 2 | Off | 3.31 | 4.60 | 10.57 | 0 | 1.1 / 41 |
+| walk 3 | Off | 2.99 | 4.10 | 8.88 | 0 | 1.0 / 48 |
+| walk 4 | Medium | 3.00 | 4.16 | 9.48 | 0 | 1.0 / 48 |
+| fly 1 | Medium | 5.74 | 10.69 | 19.34 | 0 | 9.3 / 52 |
+| fly 2 | Off | 5.50 | 10.19 | 16.90 | 0 | 9.6 / 51 |
+| fly 3 | Off | 5.49 | 10.15 | 16.87 | 0 | 9.1 / 49 |
+| fly 4 | Medium | 5.83 | 10.91 | 18.32 | 0 | 9.4 / 53 |
+
+The walk is `--walk` (15 s at 6 m/s, ~63 new tiles). The flight is the default
+(8 s at 50 m/s, ~650 tiles built). Frame mean is 16.66-16.86 ms in every run
+(vsync), and the 8 s after stopping peak at 22-25 ms a second in all eight.
+The one exception is walk 1's first second: 219 ms, all draw, not seen in
+walk 4.
+
+- **Walking: no difference.** Medium 3.09 ms mean (both runs averaged), Off
+  3.15. The order of the runs moves the 99th percentile (12.0 and 10.6 first,
+  8.9 and 9.5 later) more than the setting does. No hitch either way.
+- **Flying at 50 m/s: a small, steady cost.** Medium 5.79 ms mean, Off 5.50
+  (+0.3 ms). 90th +0.6 ms, 99th +1.9 ms (18.8 vs 16.9). Both pairs agree
+  despite the order. Still no frame over 33 ms, and as many near tiles
+  missing.
+- **Which step: none stands out.** The instance steps line (worst ms per
+  kind and step, `TerrainTile.instance_ms`) has no detail kind over 0.1 ms
+  in a single alloc, node or buffer step (Slopes, SlopesLong, corners,
+  spikes), and no step at all over 3 ms. The near tier's worst `inst` is 0.5-0.6 ms
+  on Medium and 0.3 ms Off. The cost is many small per-kind node and
+  MultiMesh makes, about a dozen kinds a tile, spread over the frames. At
+  ~80 tiles a second it adds up to 0.3 ms. At a walk's ~4 tiles a second it
+  is too small to measure.
+
+**Answer.** At a player's pace, Ground detail costs no measurable main-thread
+time and causes no hitches. Only flying across new ground at 50 m/s does it
+add ~0.3 ms mean (1.9 ms at the 99th percentile), and even then no frame goes
+long. The smoother feel with it Off is not shown by these runs. If the user
+still feels it, the next step is the play test (F4 in play, ~15 s walking
+with Ground detail Medium, then Off, `user://dev/metrics_log.txt`): their
+own scene, settings and machine state. If a fix is wanted for fast flight,
+the place is merging the detail kinds' nodes per tile (one MultiMesh per mesh
+family), a separate task.
+
+(The `instance steps` line used to sort tallies, " n", " count" and so on,
+together with the worst-ms keys, so its top 10 were all tallies. It now lists
+only the ms keys, plus any step over 3 ms.)
+
 ## 15. The running bond and the brick-jagged surface (2026-12-04; both OFF)
 
 The user's plan of 2026-12-03 after 13.4 (most bricks up close look 1x1 and
