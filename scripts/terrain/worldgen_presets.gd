@@ -78,9 +78,9 @@ const DEFAULT_BRICKS := {
 	## The brick-jagged surface (TerrainRegions.md 15): where the ground's top
 	## crosses a pattern brick, the brick stands whole (mostly under it) or is
 	## left out whole (mostly over it), so the surface's bricks are whole and
-	## steps have brick-shaped teeth. Part of the generated ground. Off until
-	## the user decides.
-	"jagged_surface": false,
+	## steps have brick-shaped teeth. Part of the generated ground. On since
+	## 2026-12-06 (the user's pick; TerrainRegions.md 15.9-15.11).
+	"jagged_surface": true,
 	"bands": [{
 		"below_m": 12.0,
 		"shapes": {
