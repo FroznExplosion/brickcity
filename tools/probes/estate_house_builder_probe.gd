@@ -81,5 +81,27 @@ func _initialize() -> void:
 	check(p1 == "spawn" and p2 == "spawn_2", "points spawn, spawn_2")
 	check(EstateBuilder.remove_near(lr, "lamps", Vector3i(5, 20, 4)) == "foyer_l1", "RMB takes the nearest lamp")
 	check(EstateBuilder.remove_near(lr, "points", Vector3i(40, 3, 10)) == "", "nothing near: nothing taken")
+
+	# Furniture and rooms (F7, F8).
+	var f1 := EstateBuilder.add_furniture(lr, Vector3i(6, 4, 6), "chair", 1)
+	var f2 := EstateBuilder.add_furniture(lr, Vector3i(9, 4, 6), "chair", 0)
+	check(f1 == "chair_1" and f2 == "chair_2", "furniture chair_1, chair_2")
+	var room := EstateBuilder.add_room(lr, Vector3i(12, 4, 12), Vector3i(1, 4, 1))
+	var rm: Dictionary = (lr.meta.estate.rooms as Array)[0]
+	check(room == "room_1" and BuildRecipe.cell_from(rm.lo) == Vector3i(1, 4, 1)
+			and BuildRecipe.cell_from(rm.hi) == Vector3i(12, 4 + EstateBuilder.ROOM_PLATES - 1, 12),
+			"a room from two floor corners, a storey tall")
+	check(EstateBuilder.room_at(lr, Vector3i(6, 10, 6)) == "room_1", "room_at finds it")
+	# The level's rooms take them: the chairs are in room_1.
+	var shell2 := EstateShell.new()
+	lr.add("brick_2x4_x", Vector3i(0, 0, 0), 1)
+	shell2.build_from(lr)
+	var rooms := EstateRooms.new()
+	rooms.setup(shell2, lr, null, null)
+	check((rooms.rooms.room_1.furniture as Array).size() == 2, "EstateRooms puts both chairs in room_1")
+	rooms.free()
+	shell2.free()
+	EstateBuilder.remove_room(lr, "room_1")
+	check(EstateBuilder.room_at(lr, Vector3i(6, 10, 6)) == "", "a room removed")
 	print("\n%d ok, %d failed" % [_pass, _fail])
 	quit(1 if _fail > 0 else 0)

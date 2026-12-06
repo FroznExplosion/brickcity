@@ -18,6 +18,12 @@ extends Node3D
 ##              then a new one). A circuit is what a fuse switches.
 ##   F4         the point tool: LMB a point of the kind chosen (spawn, relic,
 ##              fuse, loot) in the cell in front, RMB takes it away. Shift+F4: kind.
+##   F7         the furniture tool: LMB a piece of the kind chosen (HauntFurniture:
+##              chair, table, lamp, bookcase, piano) in the cell in front, RMB takes
+##              the nearest away. Shift+F7 the kind, Ctrl+F7 turns the next piece.
+##   F8         the room tool: LMB on the floor at one corner, again at the
+##              opposite one -> a room a storey tall (ROOM_PLATES); RMB in a room
+##              removes it. Rooms are what furniture and lamps stream by.
 ##   F2         the bake preview: the build as the game draws it (EstateShell:
 ##              closed tiles, studs, panels out), beside the build, with its
 ##              counts.
@@ -41,6 +47,12 @@ var point_tool := false
 var circuit := "circuit_1"
 var point_kind := "spawn"
 const POINT_KINDS := ["spawn", "relic", "fuse", "loot"]
+var furniture_tool := false
+var room_tool := false
+var furniture_kind := "chair"
+var furniture_turn := 0
+## A room's height when made with F8, in plates (7 courses).
+const ROOM_PLATES := 21
 var panel_kind := "window"
 var lock_tool := "torch"
 var preview: EstateShell = null
@@ -105,10 +117,7 @@ func _builder_input(e: InputEvent) -> bool:
 			_next_kind()
 			return true
 		if k.keycode == KEY_Y:
-			panel_tool = not panel_tool
-			if panel_tool:
-				lamp_tool = false
-				point_tool = false
+			_only_tool("panel")
 			_has_corner = false
 			message = "panel tool %s (%s)" % ["ON" if panel_tool else "off", _kind_text()]
 			return true
@@ -120,10 +129,7 @@ func _builder_input(e: InputEvent) -> bool:
 			message = "lamp circuit: " + circuit
 			return true
 		if k.keycode == KEY_F3:
-			lamp_tool = not lamp_tool
-			if lamp_tool:
-				panel_tool = false
-				point_tool = false
+			_only_tool("lamp")
 			message = "lamp tool %s (circuit %s)" % ["ON" if lamp_tool else "off", circuit]
 			return true
 		if k.keycode == KEY_F4 and k.shift_pressed:
@@ -131,12 +137,57 @@ func _builder_input(e: InputEvent) -> bool:
 			message = "point kind: " + point_kind
 			return true
 		if k.keycode == KEY_F4:
-			point_tool = not point_tool
-			if point_tool:
-				panel_tool = false
-				lamp_tool = false
+			_only_tool("point")
 			message = "point tool %s (%s)" % ["ON" if point_tool else "off", point_kind]
 			return true
+	if e is InputEventKey and e.pressed and not e.echo:
+		var k := e as InputEventKey
+		if k.keycode == KEY_F7 and k.shift_pressed:
+			var kinds := HauntFurniture.IDS
+			furniture_kind = String(kinds[(kinds.find(StringName(furniture_kind)) + 1) % kinds.size()])
+			message = "furniture: %s, turn %d" % [furniture_kind, furniture_turn]
+			return true
+		if k.keycode == KEY_F7 and k.ctrl_pressed:
+			furniture_turn = (furniture_turn + 1) % 4
+			message = "furniture: %s, turn %d" % [furniture_kind, furniture_turn]
+			return true
+		if k.keycode == KEY_F7:
+			_only_tool("furniture")
+			message = "furniture tool %s (%s)" % ["ON" if furniture_tool else "off", furniture_kind]
+			return true
+		if k.keycode == KEY_F8:
+			_only_tool("room")
+			_has_corner = false
+			message = "room tool %s" % ("ON" if room_tool else "off")
+			return true
+	if (furniture_tool or room_tool) and e is InputEventMouseButton and e.pressed:
+		var mb := e as InputEventMouseButton
+		var front := _cursor_front()
+		if front.is_empty():
+			message = "aim at a brick"
+			return true
+		var c: Vector3i = front.cell
+		if furniture_tool and mb.button_index == MOUSE_BUTTON_LEFT:
+			message = "furniture %s" % add_furniture(bench.recipe, c, furniture_kind, furniture_turn)
+		elif furniture_tool and mb.button_index == MOUSE_BUTTON_RIGHT:
+			var gone := remove_near(bench.recipe, "furniture", c)
+			message = ("%s removed" % gone) if gone != "" else "nothing there"
+		elif room_tool and mb.button_index == MOUSE_BUTTON_LEFT:
+			if not _has_corner:
+				_corner = c
+				_has_corner = true
+				message = "room corner %s: now the opposite corner" % str(c)
+			else:
+				var id := add_room(bench.recipe, _corner, c)
+				_has_corner = false
+				message = "room %s" % id
+		elif room_tool and mb.button_index == MOUSE_BUTTON_RIGHT:
+			var id := room_at(bench.recipe, c)
+			if id != "":
+				remove_room(bench.recipe, id)
+				message = "room %s removed" % id
+			_has_corner = false
+		return true
 	if (lamp_tool or point_tool) and e is InputEventMouseButton and e.pressed:
 		var mb := e as InputEventMouseButton
 		var front := _cursor_front()
@@ -214,6 +265,72 @@ func _cursor_front() -> Dictionary:
 		return {}
 	var back: Vector3 = hit.point - (ray[1] as Vector3) * BrickWorld.get_cell_size().y * 0.6
 	return {"cell": bench._cell_in(int(hit.frame), back)}
+
+
+## One tool on at a time: `which` toggled, the others off.
+func _only_tool(which: String) -> void:
+	var was := {"panel": panel_tool, "lamp": lamp_tool, "point": point_tool,
+			"furniture": furniture_tool, "room": room_tool}
+	panel_tool = which == "panel" and not was.panel
+	lamp_tool = which == "lamp" and not was.lamp
+	point_tool = which == "point" and not was.point
+	furniture_tool = which == "furniture" and not was.furniture
+	room_tool = which == "room" and not was.room
+
+
+# --------------------------------------------------------------------------- furniture and rooms
+
+## A piece of estate furniture (HauntFurniture `kind`) at `cell`, turned. Returns its id.
+static func add_furniture(r: BuildRecipe, cell: Vector3i, kind: String, turn: int) -> String:
+	var est := _estate(r)
+	var list: Array = est.get("furniture", [])
+	var used := {}
+	for f in list:
+		used[str(f.get("id", ""))] = true
+	var n := 1
+	while used.has("%s_%d" % [kind, n]):
+		n += 1
+	var id := "%s_%d" % [kind, n]
+	list.append({"id": id, "kind": kind, "at": [cell.x, cell.y, cell.z], "turn": turn})
+	est["furniture"] = list
+	return id
+
+
+## A room from floor corner `a` to `b`, ROOM_PLATES tall. Returns its id.
+static func add_room(r: BuildRecipe, a: Vector3i, b: Vector3i) -> String:
+	var est := _estate(r)
+	var list: Array = est.get("rooms", [])
+	var lo := a.min(b)
+	var hi := a.max(b)
+	hi.y = lo.y + ROOM_PLATES - 1
+	var used := {}
+	for m in list:
+		used[str(m.get("id", ""))] = true
+	var n := 1
+	while used.has("room_%d" % n):
+		n += 1
+	var id := "room_%d" % n
+	list.append({"id": id, "lo": [lo.x, lo.y, lo.z], "hi": [hi.x, hi.y, hi.z]})
+	est["rooms"] = list
+	return id
+
+
+static func room_at(r: BuildRecipe, cell: Vector3i) -> String:
+	for m in (r.meta.get("estate", {}) as Dictionary).get("rooms", []):
+		if EstateShell._in_box(cell, BuildRecipe.cell_from(m.lo), BuildRecipe.cell_from(m.hi)):
+			return str(m.id)
+	return ""
+
+
+static func remove_room(r: BuildRecipe, id: String) -> void:
+	var est := _estate(r)
+	est["rooms"] = (est.get("rooms", []) as Array).filter(func(m) -> bool: return str(m.get("id", "")) != id)
+
+
+static func _estate(r: BuildRecipe) -> Dictionary:
+	if not r.meta.has("estate"):
+		r.meta["estate"] = {}
+	return r.meta["estate"]
 
 
 # --------------------------------------------------------------------------- lamps and points
@@ -412,7 +529,9 @@ func _draw_marks() -> void:
 	var est: Dictionary = bench.recipe.meta.get("estate", {})
 	var lamps: Array = est.get("lamps", [])
 	var points: Array = est.get("points", [])
-	var version := hash([marks, lamps, points]) + (1 if _has_corner else 0) + (2 if panel_tool else 0)
+	var furn: Array = est.get("furniture", [])
+	var room_list: Array = est.get("rooms", [])
+	var version := hash([marks, lamps, points, furn, room_list]) + (1 if _has_corner else 0) + (2 if panel_tool else 0)
 	if version == _drawn_version:
 		return
 	_drawn_version = version
@@ -421,7 +540,8 @@ func _draw_marks() -> void:
 	_labels.clear()
 	var im := ImmediateMesh.new()
 	_marks_mesh.mesh = im
-	if marks.is_empty() and lamps.is_empty() and points.is_empty() and not _has_corner:
+	if marks.is_empty() and lamps.is_empty() and points.is_empty() and furn.is_empty() \
+			and room_list.is_empty() and not _has_corner:
 		return
 	var f := int(bench.asm.frames[0])
 	var xf := bench.world.get_chunk_transform(f)
@@ -450,6 +570,16 @@ func _draw_marks() -> void:
 		var a := Vector3(BuildRecipe.cell_from(l.at)) * cell
 		_wire(im, xf, a, a + cell, Color(1.0, 0.9, 0.3))
 		_label(xf * (a + cell * 0.5 + Vector3(0, 0.2, 0)), "%s (%s)" % [l.id, l.circuit], Color(1.0, 0.9, 0.3))
+	for fu in furn:
+		var a := Vector3(BuildRecipe.cell_from(fu.at)) * cell
+		_wire(im, xf, a, a + Vector3(cell.x * 2, cell.y * 6, cell.z * 2), Color(0.6, 0.4, 0.2))
+		_label(xf * (a + Vector3(cell.x, cell.y * 7, cell.z)), "%s (%d)" % [fu.id, int(fu.get("turn", 0))],
+				Color(0.9, 0.7, 0.4))
+	for m in room_list:
+		var a := Vector3(BuildRecipe.cell_from(m.lo)) * cell
+		var b := Vector3(BuildRecipe.cell_from(m.hi) + Vector3i.ONE) * cell
+		_wire(im, xf, a, b, Color(0.3, 1.0, 0.9))
+		_label(xf * Vector3((a.x + b.x) * 0.5, b.y, (a.z + b.z) * 0.5), str(m.id), Color(0.3, 1.0, 0.9))
 	for p in points:
 		var a := Vector3(BuildRecipe.cell_from(p.at)) * cell
 		_wire(im, xf, a, a + cell, Color(1.0, 0.3, 1.0))
@@ -481,6 +611,8 @@ static func _wire(im: ImmediateMesh, xf: Transform3D, a: Vector3, b: Vector3, co
 
 func _update_hud() -> void:
 	var n := EstateShell.panel_marks(bench.recipe).size()
-	_hud.text = "ESTATE BUILDER   Y panels: %s (%s)   F3 lamps: %s (%s)   F4 points: %s (%s)   F2 preview: %s   panels: %d\n%s" % [
+	_hud.text = ("ESTATE BUILDER   Y panels: %s (%s)   F3 lamps: %s (%s)   F4 points: %s (%s)\n"
+			+ "F7 furniture: %s (%s, turn %d)   F8 rooms: %s   F2 preview: %s   panels: %d\n%s") % [
 			"ON" if panel_tool else "off", _kind_text(), "ON" if lamp_tool else "off", circuit,
-			"ON" if point_tool else "off", point_kind, "on" if preview != null else "off", n, message]
+			"ON" if point_tool else "off", point_kind, "ON" if furniture_tool else "off", furniture_kind,
+			furniture_turn, "ON" if room_tool else "off", "on" if preview != null else "off", n, message]

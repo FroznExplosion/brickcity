@@ -20,7 +20,7 @@ extends Node3D
 ## terrain is shaped by hand with the house standing in it.
 ##
 ## The HOUSE is a layout (content/estate/rooms/<layout>.json):
-##     {"world": "estate_grounds", "spawn": [x, y, z] metres,
+##     {"world": "estate_grounds", "spawn": [x, y, z] metres, "far_tiles": n,
 ##      "wings": [{"build": "house/<name>", "at": [stud x, stud z], "turn": 0-3}]}
 ## Each wing is an EstateShell (closed tiles, studs, merged collision) with its
 ## near tier (bevelled bricks up close), its panels (EstatePanels, laid in
@@ -48,7 +48,15 @@ func _ready() -> void:
 		elif arg == "--play" or arg == "--estate-bench":
 			play = true
 	layout = load_layout(layout_name)
-	grounds = (load(GROUNDS_SCENE) as PackedScene).instantiate() as Node3D
+	# How far the coarse ground reaches, in tiles (the layout's "far_tiles";
+	# an estate is a fenced level: it need not see 560 m). Absent: the
+	# heightfield scene's own (50), or its `-- --far=N`.
+	var far := int(layout.get("far_tiles", 0))
+	var packed := load(GROUNDS_SCENE) as PackedScene
+	if far > 0 and not _arg_has("--far="):
+		var script := load("res://scripts/terrain/heightfield_scene.gd")
+		script.set("FAR_TILES", far)
+	grounds = packed.instantiate() as Node3D
 	grounds.name = "Grounds"
 	grounds.set("world_name", str(layout.get("world", "estate_grounds")))
 	grounds.set("play_mode", play)
@@ -66,6 +74,13 @@ func _ready() -> void:
 		(cam as Node3D).global_position = spawn_point()
 		(cam as Node3D).look_at(wings[0].shell.global_position if not wings.is_empty() else Vector3.ZERO)
 	print("[estate-level] %s%s" % ["PLAY: " if play else "", status])
+
+
+static func _arg_has(prefix: String) -> bool:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with(prefix):
+			return true
+	return false
 
 
 ## Where a player starts: the layout's spawn, metres above the ground there.
