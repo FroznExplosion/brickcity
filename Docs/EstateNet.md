@@ -224,6 +224,26 @@ func panel_set(id: String, broken: bool) -> void:
   a player going down costs the shared pool a life.
 - Transport: `EstateLink`; Steam is one more link (`EstateSteamLink`), nothing above it changes.
 
+## 8.2 Panels (added 2026-12-05)
+
+One command for the hub and every mission: `panel_set [id, state]`, state
+`"intact"`, `"broken"` or `"boarded"` (HubState's and EstatePanels' words; no
+bool on the wire). `EstatePanelState` (net folder) owns it:
+
+- `add(id, kind, start)` for each panel; state key `panel/<id>` = the word.
+- Host: `panel_set(id, state)` checks the rules (broken from anything not
+  broken; boarded only a broken window; intact from anything not intact;
+  plus the owner's `check`) and acts it. A client: `request(id, state)`, asked
+  of the host as `panel_ask`.
+- Every machine, in the command: the state set, then
+  `EstatePanels.show_state(id, state)`, then the signal `changed`.
+- `attach(panels)`: House's requests (break, board, hit) go through it; a late
+  joiner calls it after the welcome and sees the panels as they are.
+- HubState uses it (`hub_state.panel_state`); its ops may still say a bool
+  (true breaks, false mends: boards for a window), turned into the word
+  before the command. Old saves with the bool and `/was` keys are read into
+  the word.
+
 ## 9. Not yet
 
 1. **Played by people**: only scripted so far. Two windows on one PC is

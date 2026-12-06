@@ -141,7 +141,8 @@ hint).
 
 - A tool lock is a panel of kind `tool_lock` with one extra field, `tool`.
 - House builds one `ToolLock` per lock panel; its aim point is the panel's
-  centre.
+  centre. House sets `placeholder = false`: the panel's bricks are the
+  lock's look and collision, so it builds no box or body of its own.
 - When the beam finishes working it, the lock calls `open_sink`, which House
   sets to `panel_set(panel_id, true)` (the bool form: `panel_set(id, broken)`,
   as in EstateNet.md). House opens the lock on every machine (`set_open(true)`)
@@ -206,8 +207,10 @@ a command that each machine applies to its own beam (Net).
 
 1. Once a lock opens, the stream jumps to the next lock in the cone (and says
    "wrong tool" there). Fine for now; a lock could be locked on until let go.
-2. A client's beam on a guardian: today the host's beams pull. Over the net a
-   client's pull is a request (the Net chat): its `add_pull` per frame, batched.
+2. Over the net (the Net chat): a client's beam pulls on the host from its
+   synced aim (section 6) but without its counter; an escape throws off only
+   the host's own beam -- it should be a command each machine applies to its
+   own beam.
 3. The tug bar on the HUD (`GuardianCapture.bar_of(id)`), the surge tell as a
    sound and a flash, an overload shock on the player.
 4. Tune in play: rate_in / rate_out, surge rhythm, guardian ectoplasm, torch
