@@ -47,6 +47,7 @@ var unlocked: Array[Mode] = [Mode.PLASMA]
 var lock_source: Callable
 
 var _locked_left := 0.0
+var _on_lock: ToolLock      # the lock this press works; kept until let go
 var _want := false
 var _plasma_color := MODE_COLORS[0]
 
@@ -105,6 +106,8 @@ func cycle(step: int = 1) -> void:
 ## Trigger held / released. The beam comes on only while not overloaded.
 func press(on: bool) -> void:
 	_want = on
+	if not on:
+		_on_lock = null
 	_sync_active()
 
 
@@ -202,8 +205,17 @@ func _tether(g: BaseGhost, to: Vector3, delta: float, counter: float) -> bool:
 # ------------------------------------------------------------------------ world (locks)
 
 ## The stream with no ghost on it: the lock nearest the crosshair inside the outer cone
-## gets this mode's work. Returns where to draw the stream (INF = nothing).
+## gets this mode's work. Returns where to draw the stream (INF = nothing). The stream stays
+## on that lock until the trigger is let go: once it opens, the stream goes to nothing rather
+## than jumping to the next lock in the cone (and saying "wrong tool" there).
 func _idle(delta: float, from: Vector3, dir: Vector3) -> Vector3:
+	if is_instance_valid(_on_lock):
+		if _on_lock.is_open():
+			return Vector3.INF
+		if _in_cone(_on_lock, from, dir):
+			_on_lock.apply_tool(mode_id(), delta)
+			return _on_lock.aim_point()
+	_on_lock = null
 	var best: ToolLock = null
 	var best_ang := deg_to_rad(beam.outer_cone_degrees)
 	for l in _locks():
@@ -219,8 +231,14 @@ func _idle(delta: float, from: Vector3, dir: Vector3) -> Vector3:
 			best = l
 	if best == null:
 		return Vector3.INF
+	_on_lock = best
 	best.apply_tool(mode_id(), delta)
 	return best.aim_point()
+
+
+func _in_cone(l: ToolLock, from: Vector3, dir: Vector3) -> bool:
+	var d := l.aim_point() - from
+	return d.length() <= beam.max_range and d.length() >= 0.01 		and dir.angle_to(d) < deg_to_rad(beam.outer_cone_degrees)
 
 
 func _locks() -> Array:
