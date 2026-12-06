@@ -8238,6 +8238,55 @@ bool brick::generated_cells(int tx, int tz, int y_lo, int y_hi, std::vector<uint
     return true;
 }
 
+bool brick::generated_tops(int tx, int tz, int16_t *plate, uint8_t *mat) {
+    if (!biomes_on()) {
+        return false;
+    }
+    const uint32_t field = (uint32_t)(tile_version(tx, tz) >> 32);
+    const std::shared_ptr<const GenTile> gen = t_gen_made_only ? nullptr
+            : gen_find(g_gen, (uint64_t)tile_key(tx, tz), field);
+    const uint32_t seed = g_field.seed;
+    const int bed = biome_bedrock_plate();
+    const int floor_b = floor_div(bed, PLATES_PER_CELL);
+    for (int lz = 0; lz < TILE; ++lz) {
+        for (int lx = 0; lx < TILE; ++lx) {
+            const int i = lx + TILE * lz;
+            const int gx = tx * TILE + lx, gz = tz * TILE + lz;
+            if (gen) {
+                // The kept sample: its top, and its cell there while it holds it.
+                const int tp = gen->top[TileSample::idx(lx, lz)];
+                plate[i] = (int16_t)tp;
+                if (tp >= gen->gy0 && tp < gen->gy0 + gen->gys) {
+                    mat[i] = gen->vox[(size_t)(MARGIN + lx) + SPAN * ((size_t)(tp - gen->gy0) + (size_t)gen->gys * (lz + MARGIN))];
+                } else if (tp < bed) {
+                    mat[i] = 255;
+                } else {
+                    const BColumn c = biome_column(seed, gx, gz);
+                    mat[i] = tp <= c.bound_p ? (uint8_t)biome_cell(c, seed, gx, floor_div(tp, PLATES_PER_CELL), gz)
+                            : (uint8_t)MAT_AIR;
+                }
+                continue;
+            }
+            // generated_cells' top: the highest solid course under the
+            // bound; the cell that ends the walk is the material there.
+            const BColumn c = biome_column(seed, gx, gz);
+            int yb = floor_div(c.bound_p, PLATES_PER_CELL);
+            int m = MAT_AIR;
+            while (yb >= floor_b && (m = biome_cell(c, seed, gx, yb, gz)) == MAT_AIR) {
+                --yb;
+            }
+            if (yb >= floor_b) {
+                plate[i] = (int16_t)std::min(c.bound_p, yb * PLATES_PER_CELL + PLATES_PER_CELL - 1);
+                mat[i] = (uint8_t)m;
+            } else {
+                plate[i] = (int16_t)(bed - 1);
+                mat[i] = 255;
+            }
+        }
+    }
+    return true;
+}
+
 // --- sky light in the cells (Docs/MineWorld.md 18) ----------------------------------
 
 namespace {
