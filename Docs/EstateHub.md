@@ -192,34 +192,48 @@ Interact at the relic -> the caretaker's briefing (a few lines, section 9)
 -> hold the interact key 1.5 s to go (any player; it is a request, the
 host decides).
 
-1. The host commits `mission_start(relic)`, saves, and sets
-   `mission = {relic, since_seq}`. A relic's mission is a **flashback**
-   (Estate.md 8): with the Net chat's `EstateWallets` in the scene
-   (`HubDirector.wallets`), it starts the flashback too: every player's
-   flashback bricks and plasma fresh (the relic's `bricks` / `plasma` in
-   the layout, else 0 / 60), the shared lives pool from the scaling table
-   for the team (player ids, split screen counted). `mission_end` ends it:
-   scores go into the relic's chained chest.
-2. **Every machine** (the op tells them) changes scene to the relic's
-   mission (the layout's `relics`: id, name, era, mission scene, wing). A small `MissionRun` node, added to the tree's root so it
-   survives the change of scene, waits for the mission to say it is over.
-3. **How a mission says it is over**, without the hub's code in it: the
-   mission's root node has a signal `mission_over(won: bool)`. The haunt
-   room has none yet, so for it `MissionRun` uses a fallback: the scene's
-   `room` emitting `cleared` counts as a win. The Mission chat adds the
-   signal to its director, and then the fallback goes.
-4. Only the host's `MissionRun` decides: it commits `mission_end(relic,
-   won)`. A win also commits `relic_set(relic, stabilised)` and
-   `wing_set(wing, lit)`; a loss takes nothing away (a relic already
-   stabilised stays so). Every machine goes back to the hub scene, which
-   is built again from `HubState` (the state lives in a static holder,
-   `EstateSession`, across the change of scene, and in the save).
-5. The `visit` op runs the story beats now due (section 4), and the
-   caretaker says how the house fared.
+`MissionRun` (`scripts/estate/hub/mission_run.gd`) does the trip. It lives
+under the tree's root, not in a scene, and holds what must survive the
+change of scene: the EstateNet (reparented under it), `HubState` and
+`HubDirector`. The hub scene hands them over once (`adopt`) and takes them
+from it when it is made again (`MissionRun.of(tree)`). Every machine runs one.
 
-A mission given up (a menu choice later; in testing a key) is
+1. The host commits `mission_start(relic)` (and saves); the hub state says
+   `mission = {relic, since_seq}`.
+2. **Every machine**, on that command, makes the relic's mission scene (the
+   layout's `relics[].scene`: `scenes/estate/mission_test.tscn` for the
+   Brickwell House), **gives it the hub's own net before it enters the
+   tree** (MissionScene and HauntRoomScene take an injected `net`; nothing
+   in EstateNet had to change), and makes it the current scene; the hub
+   scene goes. One connection throughout, so nobody rejoins.
+3. The mission is a **flashback** (Estate.md 8) and runs it itself: its
+   `EstateWallets` start fresh flashback pools and the lives pool, and put
+   the scores into the relic's chest at the end. The hub does not.
+4. **How a mission says it is won**, read without naming the mission's
+   classes: its `director` reaching act WON (MissionScene's HauntDirector,
+   `act_changed`), or, for the haunt room, its `room` emitting `cleared`.
+   Only the host's MissionRun decides: after `RETURN_AFTER` (6 s, so the
+   team sees it) it commits `mission_end(relic, true)`, then
+   `relic_set(relic, stabilised)` and `wing_set(wing, lit)`.
+5. **Every machine**, on `mission_end`, makes the hub scene again (drawn
+   from the state); the host's director commits `visit`, which runs the
+   story beats now due (section 4), and the caretaker says how the house
+   fared.
+
+A mission given up (`MissionRun.give_up()`; a menu choice later) is
 `mission_end(relic, false)`: back to the hub, nothing stabilised, nothing
 lost.
+
+Known, for when the hub scene is built:
+
+- The mission registers its own handlers on the shared net (EstatePlayers,
+  EstateWallets, the mission's director). They stay registered after it is
+  freed; the hub scene's own EstatePlayers and EstateWallets register theirs
+  again when it is made, which replaces them (`net.handle` overwrites).
+  Until then nothing in the hub acts those commands.
+- MissionScene's R (restart) is `reload_current_scene()`: from the hub it
+  would reload the mission without the hub's net. For the Mission chat: R
+  should ask MissionRun (or be off) when the scene was given a net.
 
 ## 6. The scaling table
 
@@ -260,12 +274,11 @@ Docs/EstateNet.md 8 is the API; the hub uses it like this:
    (`net.ask("hub_ask", [op, args])`); the host runs it through `commit`.
 3. **State and late join:** the hub's keys are in `net.state`, so the
    welcome carries them; nothing extra.
-4. **Still to agree with Net, for the relic loop (section 5):** EstateNet is
-   a Node in the scene. The relic changes scene for the whole team (hub ->
-   mission -> hub), so either the EstateNet (and its link) survives the
-   change of scene, or the hub stays loaded and the mission runs inside it.
-   The player count for the scaling table is `net.peers().size()`, read
-   when a mission starts.
+4. **Across a change of scene:** the EstateNet is reparented under
+   `MissionRun` (at the root) and handed to each scene before it is ready
+   (section 5), so the link survives hub -> mission -> hub with no change
+   to EstateNet. The team's size for the scaling table:
+   `HubDirector.team_size()` (player ids, split screen counted).
 
 The probe runs a host, a client and a late joiner on `EstateNet.loopback`.
 
@@ -328,7 +341,7 @@ Each step merged when it works, probes headless.
    `HubState` (ops, save), `EstateScaling`, `HubCaretaker`, `HubDirector`
    in `scripts/estate/hub/`; `estate_hub.json`, `estate_scaling.json`,
    `estate_caretaker.json`, `estate_story.json` in `content/estate/data/`.
-   Probe (50/0 then; 54/0 on EstateNet, step 5): `estate_hub_probe` (headless): every op legal / illegal,
+   Probe (50/0 then; 53/0 on EstateNet, step 5): `estate_hub_probe` (headless): every op legal / illegal,
    progress never undone, the save round trip, a host and a client by
    Callables ending with the same state, story beats once each (also after
    a reload) and nothing worse by time, the scaling table read and clamped,
@@ -338,14 +351,17 @@ Each step merged when it works, probes headless.
    door, caretaker; interact key; the scene redrawn from the state. Gate:
    `estate_hub.tscn -- --gate` headless (board a window, fix a fuse, see
    the lamps, a story beat breaking a window).
-4. **The relic loop** (waiting too): `MissionRun`, `EstateSession`, haunt room as the
-   mission, back with the relic stabilised and the wing lit. Gate: the
-   same scene, start -> mission -> its room cleared by script -> back.
+4. **The relic loop. DONE 2026-12-05** (section 5): `MissionRun`, with the
+   real mission scene and the haunt room. Probe: `estate_hub_run_probe`
+   (headless, 11/0): the net under the root, the mission handed the hub's
+   net and starting its flashback, a win back after the pause with the
+   relic stabilised and the wing lit, give up, the haunt room's fallback.
 5. **Net and House.** Net DONE 2026-12-05: the hub's state in
    `net.state`, every change an EstateNet command, a client's through
-   `hub_ask`; a mission as a wallets flashback. House's panels wired
-   2026-12-05 (`attach_panels`, section 8). `estate_hub_probe` 54/0 (host,
-   client and late joiner on the loopback). Next: the hub scene (step 3) on
+   `hub_ask`. House's panels wired 2026-12-05 (`attach_panels`, section 8;
+   the Net chat then moved the panel command into `EstatePanelState`,
+   state words). `estate_hub_probe` 53/0 (host, client and late joiner on
+   the loopback). Next: the hub scene (step 3) on
    House's shell, once the hub's build exists.
 
 ## 11. Open

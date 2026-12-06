@@ -7,7 +7,7 @@
 	],
 	"relics": [
 		{"id": "brickwell", "name": "The Brickwell House", "wing": "east", "era": "1920s",
-			"scene": "res://scenes/estate/haunt_room.tscn"}
+			"scene": "res://scenes/estate/mission_test.tscn"}
 	],
 	"panels": [
 		{"id": "foyer_w1", "kind": "window", "wing": "east", "rot_door": "east_door_rot"},

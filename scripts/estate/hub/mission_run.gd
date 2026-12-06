@@ -1,0 +1,158 @@
+class_name MissionRun
+extends Node
+## The relic loop (Docs/EstateHub.md 5): hub -> a relic's mission -> hub, for
+## the whole team, with one EstateNet throughout.
+##
+## It lives under the tree's root, not in a scene, so it survives the change
+## of scene, and it holds what must: the EstateNet (reparented here), the hub's
+## HubState and HubDirector. The hub scene takes them from here (`of(tree)`).
+##
+## Every machine runs one. The scene changes follow the hub's commands, so all
+## machines change together:
+##
+##   mission_start(relic)  -> the relic's mission scene (the layout's `scene`)
+##                            is made, given this net BEFORE it enters the tree
+##                            (MissionScene and HauntRoomScene take an injected
+##                            `net`), and replaces the current scene.
+##   mission_end(relic, w) -> the hub scene comes back; the host's director
+##                            counts the visit and runs the beats due.
+##
+## Only the host decides the end. A mission says it is won by its director's
+## `act_changed` reaching WON (MissionScene), or, for the haunt room, its
+## `room` emitting `cleared`. `give_up()` ends it lost (nothing is taken away).
+##
+## The mission starts and ends its own flashback (EstateWallets): not done here.
+
+const NAME := "MissionRun"
+## Seconds between a win and the way back, so the team sees it.
+const RETURN_AFTER := 6.0
+## MissionState.Act.WON (MissionScene's director). Read by number so the hub
+## does not name the mission's classes.
+const ACT_WON := 6
+
+var net: EstateNet
+var hub: HubState
+var director: HubDirector
+## What the hub is when it comes back.
+var hub_scene: PackedScene
+var return_after := RETURN_AFTER
+## The mission scene while one runs.
+var mission: Node = null
+var relic := ""
+
+var _won_at := -1.0
+
+
+## The run of this tree (made the first time).
+static func of(tree: SceneTree) -> MissionRun:
+	var r := tree.root.get_node_or_null(NAME) as MissionRun
+	if r == null:
+		r = MissionRun.new()
+		r.name = NAME
+		tree.root.add_child(r)
+	return r
+
+
+## The hub hands over what has to survive a change of scene. Once only: a hub
+## scene made again (after a mission) takes them from here instead.
+func adopt(p_net: EstateNet, p_hub: HubState, p_director: HubDirector, p_hub_scene: PackedScene) -> void:
+	if net != null:
+		return
+	net = p_net
+	hub = p_hub
+	director = p_director
+	hub_scene = p_hub_scene
+	if net.get_parent() != null:
+		net.reparent(self, false)
+	else:
+		add_child(net)
+	hub.committed.connect(_on_committed)
+
+
+func in_mission() -> bool:
+	return mission != null
+
+
+## Host: end the mission lost (a menu choice later; a key in testing).
+func give_up() -> void:
+	if net.decides() and hub.in_mission():
+		director.end_mission(hub.mission().relic, false)
+
+
+func _process(delta: float) -> void:
+	if _won_at < 0.0:
+		return
+	_won_at -= delta
+	if _won_at < 0.0 and net.decides() and hub.in_mission():
+		director.end_mission(relic, true)
+
+
+func _on_committed(_seq: int, op: String, args: Array) -> void:
+	match op:
+		"mission_start":
+			_go_mission(String(args[0]))
+		"mission_end":
+			_go_hub()
+
+
+func _go_mission(id: String) -> void:
+	var path := _scene_of(id)
+	var packed := load(path) as PackedScene if path != "" else null
+	if packed == null:
+		push_error("MissionRun: relic '%s' has no mission scene (%s)" % [id, path])
+		return
+	relic = id
+	_won_at = -1.0
+	var m := packed.instantiate()
+	if "net" in m:
+		m.set("net", net)
+	_swap(m)
+	mission = m
+	if net.decides():
+		_watch(m)
+
+
+func _go_hub() -> void:
+	mission = null
+	relic = ""
+	_won_at = -1.0
+	if hub_scene != null:
+		_swap(hub_scene.instantiate())
+	if net.decides():
+		director.arrive()
+
+
+## The mission says it is won: the director's act (MissionScene), or the haunt
+## room's room cleared. Read by duck typing: the hub names no mission class.
+## Called once the scene is in the tree (and so ready: its director and room
+## are made in _ready).
+func _watch(m: Node) -> void:
+	var d: Variant = m.get("director")
+	if d is Node and (d as Node).has_signal("act_changed"):
+		(d as Node).connect("act_changed", func(_old: int, act: int) -> void:
+			if act == ACT_WON:
+				_won())
+	var room: Variant = m.get("room")
+	if room is Node and (room as Node).has_signal("cleared"):
+		(room as Node).connect("cleared", _won)
+
+
+func _won() -> void:
+	if _won_at < 0.0:
+		_won_at = return_after
+
+
+func _swap(next: Node) -> void:
+	var tree := get_tree()
+	var old := tree.current_scene
+	tree.root.add_child(next)
+	tree.current_scene = next
+	if old != null and old != next:
+		old.queue_free()
+
+
+func _scene_of(id: String) -> String:
+	for r in hub.layout.get("relics", []):
+		if r.id == id:
+			return String(r.get("scene", ""))
+	return ""
