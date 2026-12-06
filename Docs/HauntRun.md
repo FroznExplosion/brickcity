@@ -675,6 +675,17 @@ Rooms are put back as the snapshot has them: a room woken since is dormant
 again (doors open, dark), its residents made again, a guard only while its
 piece is hidden (`_rooms_from_state`).
 
+**Panels** (2026-12-05, House's and Net's: EstateHouse.md 5, EstateNet.md
+8.2): the mission makes `EstatePanelState.new(net)`, adds each panel of the
+house (`MissionHouse.panel_recipe`'s marks), builds House's `EstateShell` +
+`EstatePanels` from that build and `attach`es them. Panel states are
+`panel_set [id, state]` commands; checkpoints keep them (`snapshot_extra`)
+and a load puts them back. In the box house: the attic stair is a
+**rebuild gap** (starts broken; when its last brick is in, `panel_set
+intact` and House's panel stands in place of the partial build), and the
+conservatory's north wall has two **windows** that burst in when the holdout
+starts and that E boards (4 bricks from the boarder's own).
+
 **The rebuild spot** (10.3): the attic stands a stair above the hall (1.26 m,
 three courses). Its collapsed stair is built in front of the attic door one
 brick at a time while E is held (a brick every 0.2 s), each from the

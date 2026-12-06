@@ -143,6 +143,9 @@ func _rebuild() -> void:
 	var step_y: float = (hit.position as Vector3).y if not hit.is_empty() else -1.0
 	check("the attic stair built from %d of the player's bricks, its top step at %.2f m" % [roundi(spent), step_y],
 			s.stair_done() and int(spent) == s.stair_total() and absf(step_y - MissionHouse.ATTIC_FLOOR) < 0.05)
+	check("...and its rebuild-gap panel is intact (EstatePanelState: %s)" % s.panel_state.state_of(MissionHouse.STAIR_ID),
+			s.panel_state.state_of(MissionHouse.STAIR_ID) == "intact"
+			and s.panels.look(MissionHouse.STAIR_ID) == "intact")
 
 
 ## The nursery's Hangman: its sinks reach the player (pull, slow, a scream).
@@ -294,6 +297,15 @@ func run(scene: MissionScene) -> void:
 	await go(MissionHouse.FRAME + Vector3(0, 0, 1.5))
 	s.interact(s.my_pid)
 	await frames(3)
+	check("the holdout bursts the conservatory's windows (panels %s, %s)" % [
+			s.panel_state.state_of("window_w"), s.panel_state.state_of("window_e")],
+			s.panel_state.state_of("window_w") == "broken" and s.panel_state.state_of("window_e") == "broken")
+	await go(s.panels.centre("window_w") + Vector3(0, 0, 1.2))
+	var wb := s.wallets.get_value(s.my_pid, s.wallets.bricks_field())
+	s.interact(s.my_pid)
+	await frames(2)
+	check("E boards a broken window from the player's bricks (%d)" % roundi(wb - s.wallets.get_value(s.my_pid, s.wallets.bricks_field())),
+			s.panel_state.state_of("window_w") == "boarded" and s.panels.look("window_w") == "boarded")
 	check("the pieces set in the frame: HOLDOUT, three lanes, its build phase",
 			d.act() == MissionState.Act.HOLDOUT and s.stand.is_running()
 			and (d.state.stand.lanes as Array).size() == 3 and d.state.stand.phase == "build")

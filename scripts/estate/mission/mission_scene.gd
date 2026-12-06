@@ -137,6 +137,13 @@ var map: MissionMap
 var music: MissionMusic
 var _h_held := 0.0
 var unlocked_now := &""
+## The house's panels (House's EstateShell + EstatePanels) and their state
+## over the net (EstatePanelState, EstateNet.md 8.2).
+var panel_state: EstatePanelState
+var panel_shell: EstateShell
+var panels: EstatePanels
+const BOARD_BRICKS := 4.0
+const BOARD_REACH := 2.4
 ## The local player's beam modes; it is what holds the beam off after a guard breaks free.
 var tool: BeamTool
 var _section := -1
@@ -179,6 +186,7 @@ func _ready() -> void:
 	_bar("cellar", true)
 	_listen()
 	_listen_ghosts()
+	_build_panels()
 	var party := maxi(players.all_pids().size(), 1)
 	director.scale = EstateScaling.value("wave_size", party)
 	_send_loadout()
@@ -713,6 +721,12 @@ func interact(pid: int) -> bool:
 			wallets.earn_gold(pid, GOLD_PER_PIECE)
 			_say("a piece of the Seal (%d of 3)" % MissionState.pieces_found(s), 3.0)
 			return true
+	for wid in MissionHouse.WINDOWS:
+		if panel_state.state_of(wid) == "broken" and _flat(p, panels.centre(wid)) <= BOARD_REACH:
+			if wallets.spend(pid, wallets.bricks_field(), BOARD_BRICKS):
+				panel_state.panel_set(wid, "boarded")
+				_say("boarded up", 1.5)
+				return true
 	if _flat(p, MissionHouse.STAIR_CENTRE) <= MissionHouse.STAIR_REACH and not stair_done():
 		return _rebuild_one(pid)
 	if director.act() == MissionState.Act.EXPLORE and _flat(p, MissionHouse.FRAME) <= FRAME_RADIUS:
@@ -787,6 +801,11 @@ func _build_players() -> void:
 		var out := {}
 		for pid in players.all_pids():
 			out[str(pid)] = wallets.wallet(pid)
+		var ps := {}
+		if panel_state != null:
+			for id in panel_state.kinds:
+				ps[id] = panel_state.state_of(id)
+		out["panels"] = ps
 		return out
 
 
@@ -942,6 +961,8 @@ func _rebuild_one(pid: int) -> bool:
 	var n := int(director.state.rebuild.get(MissionHouse.STAIR_ID, 0)) + 1
 	director.rebuild_set(MissionHouse.STAIR_ID, n)
 	if n >= stair_total():
+		# The rebuild gap is whole: House's panel takes over the bricks.
+		panel_state.panel_set(MissionHouse.STAIR_ID, "intact")
 		_say("the attic stair stands", 3.0)
 	return true
 
@@ -956,12 +977,15 @@ func _show_stair() -> void:
 		if bricks.world.is_chunk_alive(int(_stair_laid.chunk)):
 			bricks.world.release_chunk(int(_stair_laid.chunk))
 		_stair_laid = {}
-	if n <= 0:
+	# Built part way: the bricks laid so far, where House's panel lays them;
+	# whole, the panel itself stands (EstatePanels, "intact").
+	if n <= 0 or n >= stair_total():
 		return
 	var part := MissionHouse.stair_recipe().extract(0, n)
 	var d := part.chunk_dims()
 	var stud := BrickWorld.get_stud_metres()
-	var at := MissionHouse.STAIR_CORNER + Vector3(d.x * stud * 0.5, 0.0, d.z * stud * 0.5)
+	var at := Vector3(MissionHouse.stair_cell()) * MissionHouse.CELL \
+			+ Vector3(d.x * stud * 0.5, 0.0, d.z * stud * 0.5)
 	_stair_laid = bricks.lay(part, Transform3D(Basis(), at))
 
 
@@ -1219,6 +1243,46 @@ func _draw_ghosts(delta: float) -> void:
 		g.rotation.y = float(smp[1])
 
 
+## The house's panels: House's shell and panels for the look, their state
+## over the net (EstatePanelState.new(net), each panel added, attach).
+func _build_panels() -> void:
+	panel_state = EstatePanelState.new(net)
+	var r := MissionHouse.panel_recipe()
+	for m in EstateShell.panel_marks(r):
+		panel_state.add(str(m.id), str(m.panel), str(m.get("starts", "intact")))
+	panel_shell = EstateShell.new()
+	panel_shell.name = "PanelShell"
+	add_child(panel_shell)
+	panel_shell.position = MissionHouse.shell_position(r)
+	panel_shell.build_from(r)
+	panels = EstatePanels.new()
+	panel_shell.add_child(panels)
+	var states := {}
+	for id in panel_state.kinds:
+		states[id] = panel_state.state_of(id)
+	panels.setup(panel_shell, bricks, states)
+	panel_state.attach(panels)
+	panel_state.changed.connect(func(id: String, st: String) -> void:
+		if id == MissionHouse.STAIR_ID:
+			_show_stair()
+		elif st == "broken":
+			_say("glass bursts in -- board it up [E]", 2.5))
+
+
+## A checkpoint loaded: each panel back to its state then (host).
+func _panels_from_snapshot(want: Dictionary) -> void:
+	if not director.is_host or panel_state == null:
+		return
+	for id in want:
+		var to := str(want[id])
+		var now := panel_state.state_of(id)
+		if now == to:
+			continue
+		if to == "boarded" and now != "broken":
+			panel_state.panel_set(id, "broken")
+		panel_state.panel_set(id, to)
+
+
 # --------------------------------------------------------------------------- the stands
 
 func _build_stand() -> void:
@@ -1318,6 +1382,10 @@ func _cue_act(act: int) -> void:
 		MissionState.Act.HOLDOUT:
 			_ambient(Color(0.6, 0.35, 0.85), 0.3)
 			_say("THE SEAL ASSEMBLES -- hold the conservatory", 5.0)
+			if director.is_host:
+				# The house sends its ghosts in through the glass.
+				for wid in MissionHouse.WINDOWS:
+					panel_state.panel_set(wid, "broken")
 			_start_stand()
 		MissionState.Act.DESCENT:
 			stand.finish()
@@ -1365,6 +1433,7 @@ func _on_restored(cp: String, why: String) -> void:
 		_bar(id, not bool(director.state.doors.get(id, false)) if id == "cellar"
 				else director.act() >= MissionState.Act.ENTRY)
 	_wallets_from_snapshot(director.state.get("extra", {}))
+	_panels_from_snapshot((director.state.get("extra", {}) as Dictionary).get("panels", {}))
 	_show_stair()
 	_rooms_from_state()
 	_show_wallet()
@@ -1448,6 +1517,8 @@ func _wallets_from_snapshot(extra: Dictionary) -> void:
 	if not director.is_host:
 		return
 	for key in extra:
+		if key == "panels":
+			continue
 		var pid := int(key)
 		var was: Dictionary = extra[key]
 		for f in [wallets.bricks_field(), wallets.plasma_field(), "score"]:
