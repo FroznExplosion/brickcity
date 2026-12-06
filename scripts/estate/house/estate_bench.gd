@@ -86,12 +86,100 @@ func _run() -> void:
 			rows.append("%-11s %-4s  frame %6.2f mean %7.2f worst   GPU %6.2f   draws %5d   tris %8d   near tiles %d" % [
 					v[0], "on" if near_on else "off", r.mean, r.worst, r.gpu, r.draws, r.tris, r.near])
 	BrickNear.max_tris = keep
+	if level.point("relic_brickwell") != Vector3.INF:
+		await _fight(vp)
 	print("\n[estate-bench] %s, %s" % [level.layout_name, str(level.wings[0].shell.stats)])
 	for row in rows:
 		print("[estate-bench] ", row)
 	for p in shots:
 		print("[estate-bench] shot ", p)
 	get_tree().quit(0)
+
+
+## The FIGHT (EstateHouse.md 7): the mission's holdout (HauntStand) started in
+## the hub's foyer, the Seal at the relic, ghosts on three lanes (the mission's
+## ids: hall = the wing door, garden_w = the west window, garden_e = the front
+## door). Its 15 s build first, then FIGHT_S measured from the foyer while
+## panels and furniture are hit every HIT_EVERY_S, so bricks fly.
+const FIGHT_WAIT_S := 22.0
+const FIGHT_S := 20.0
+const HIT_EVERY_S := 0.7
+
+func _fight(vp: RID) -> void:
+	var seal := level.point("relic_brickwell")
+	var front := level.point("spawn")
+	var win := level.panels_with("foyer_w1")
+	var bars := level.panels_with("east_door_bars")
+	if win == null or bars == null:
+		return
+	var w_c := win.centre("foyer_w1")
+	var b_c := bars.centre("east_door_bars")
+	var floor_y := seal.y - 1.3
+	var at := func(v: Vector3) -> Vector3: return Vector3(v.x, floor_y, v.z)
+	var lanes := [
+		{"id": "hall", "door": at.call(b_c + Vector3(0, 0, -4.0)), "markers": [at.call(b_c), at.call(seal + Vector3(0, 0, -1.5))], "opens": 0},
+		{"id": "garden_w", "door": at.call(w_c + Vector3(-6.0, 0, 0)), "markers": [at.call(w_c), at.call(seal + Vector3(-1.5, 0, 0))], "opens": 0},
+		{"id": "garden_e", "door": at.call(front + Vector3(0, 0, 4.0)), "markers": [at.call(front + Vector3(0, 0, -3.0)), at.call(seal + Vector3(0, 0, 1.5))], "opens": 0},
+	]
+	var dummy := Node3D.new()
+	dummy.name = "BenchPlayer"
+	add_child(dummy)
+	dummy.global_position = seal + Vector3(0, 0, 3.0)
+	var stand := HauntStand.new()
+	stand.name = "BenchStand"
+	stand.bricks = level.bricks
+	stand.player_body = dummy
+	stand.hurt_player = func(_a: float) -> float: return 0.0
+	level.add_child(stand)
+	stand.begin("holdout", lanes, HauntStand.holdout_rounds(), at.call(seal), 5000.0, 5000.0)
+	# Inside the foyer, south-east of the pedestal, looking across it at the
+	# wing door and the west window (two of the lanes).
+	_cam.global_position = seal + Vector3(3.0, 0.4, 1.8)
+	_cam.look_at(seal, Vector3.UP)
+	await _wait(FIGHT_WAIT_S)
+	# Hits on panels and furniture while it is measured.
+	var targets := ["foyer_w1", "foyer_w2"]
+	var rooms: EstateRooms = level.wings[0].rooms
+	var hit_t := Time.get_ticks_msec()
+	var until := Time.get_ticks_msec() + int(FIGHT_S * 1000.0)
+	var n := 0
+	var sum := 0.0
+	var worst := 0.0
+	var gpu := 0.0
+	var draws := 0
+	var tris := 0
+	var most_ghosts := 0
+	var last := Time.get_ticks_usec()
+	var k := 0
+	while Time.get_ticks_msec() < until:
+		await get_tree().process_frame
+		var now := Time.get_ticks_usec()
+		var ms := float(now - last) / 1000.0
+		last = now
+		n += 1
+		sum += ms
+		worst = maxf(worst, ms)
+		gpu += RenderingServer.viewport_get_measured_render_time_gpu(vp)
+		draws = maxi(draws, int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
+		tris = maxi(tris, int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)))
+		most_ghosts = maxi(most_ghosts, stand.alive())
+		if Time.get_ticks_msec() - hit_t > int(HIT_EVERY_S * 1000.0):
+			hit_t = Time.get_ticks_msec()
+			k += 1
+			if k % 3 == 0:
+				var id: String = targets[(k / 3) % targets.size()]
+				win.panel_hit(id, 40.0)
+			else:
+				for room_id: String in rooms.rooms:
+					for f: Dictionary in rooms.rooms[room_id].furniture:
+						if not (f.laid as Dictionary).is_empty() and randf() < 0.3:
+							var xf := level.bricks.world.get_chunk_transform(int(f.laid.chunk))
+							level.bricks.world.apply_hit(int(f.laid.chunk), xf * Vector3(0.4, 0.4, 0.4), 0.35)
+	await _shot("fight")
+	rows.append("%-11s %-4s  frame %6.2f mean %7.2f worst   GPU %6.2f   draws %5d   tris %8d   ghosts up to %d, pieces %d" % [
+			"fight", "on", sum / maxi(n, 1), worst, gpu / maxi(n, 1), draws, tris, most_ghosts,
+			level.bricks.pieces.size()])
+	stand.finish(false)
 
 
 ## A picture of the view as it is now: user://dev/estate_<view>.png.
