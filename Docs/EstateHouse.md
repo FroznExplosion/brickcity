@@ -604,3 +604,39 @@ Not yet: panels are not held by their rim (a hit does not chip single
 bricks yet: it lowers the health, then the whole panel goes); the panel
 mark in the workshop (next); the grid light flooding again when a panel
 opens.
+
+### 9.8 Built: step 4, the builder; panel marks moved (2026-12-05)
+
+**Panel marks moved** out of the rooms tool's marks into
+`recipe.meta["estate"]["panels"]`: the rooms tool already has a mark kind
+`panel` (a station's solar wing), and other code (room modules, the grower)
+reads every mark there as a connector, stair link or facade spot. A mark is
+`{id, panel (kind), lo, hi (cells, inclusive), starts, tool}`; saved with
+the build (recipe meta). `EstateShell.panel_marks`, `set_panel_mark`,
+`remove_panel_mark`. This replaces 5.1's place.
+
+`scenes/estate/estate_builder.tscn` (`EstateBuilder`,
+`scripts/estate/house/estate_builder.gd`): owns a `BrickBench` with every
+workshop tool, through its hooks:
+
+- **Y**: the panel tool. LMB on a wall brick = one corner, LMB again = the
+  opposite corner. The box grows through the wall's thickness (`panel_box`)
+  and becomes a panel of the chosen kind (ids `window_1`, ...). RMB on a
+  panel removes it. Drawn as wire boxes by kind, with their ids.
+- **Shift+Y**: the next kind; on a tool lock, the next tool each press.
+- **F2**: the bake preview, the build as `EstateShell` draws it, beside the
+  build, with its counts printed and on the HUD.
+- **Save** (the bench's own save-as, hooked): `content/estate/builds/house/`
+  (in an exported game, which cannot write res://, the player's library).
+- Boundary: `BrickBench` allowed (Estate.md 2.1).
+
+`estate_house_builder_probe` 11/0 (the box through the wall both ways,
+ids, panel_at, save and load, the preview leaving the panel out). **Not
+yet opened in a window**: the machine was held back (100 C) by other runs.
+A first look at the keys and clicks is owed.
+
+Not yet: the furniture catalogue filtered to estate tags; the layout file
+of wings (6.2).
+
+Next: step 5, the estate scene (terrain grounds + the house + per-room
+content streaming), then the timing pass.

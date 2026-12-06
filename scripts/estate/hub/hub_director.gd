@@ -187,9 +187,10 @@ func _rattle() -> void:
 
 
 func _on_committed(_seq: int, op: String, args: Array) -> void:
-	# A window mended (false), a rot door burnt clear (true), a fuse fixed.
-	var fixed: bool = (op == "panel_set" and not bool(args[1]) and _window_wing.has(args[0])) \
-			or (op == "panel_set" and bool(args[1]) and _rot_doors.has(args[0])) \
+	# A window mended (boarded), a rot door burnt clear (broken), a fuse fixed.
+	var broke: bool = op == "panel_set" and state.panel_word(str(args[0]), args[1]) == "broken"
+	var fixed: bool = (op == "panel_set" and not broke and _window_wing.has(args[0])) \
+			or (broke and _rot_doors.has(args[0])) \
 			or (op == "fuse_set" and args[1] == "ok")
 	if fixed:
 		_since_fix = 0.0

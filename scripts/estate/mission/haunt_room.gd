@@ -169,6 +169,17 @@ func apply_state(s: State, why: String = "", quiet := false) -> void:
 			_set_lights(LIGHT_ON)
 			if not quiet:
 				cleared.emit()
+		State.DORMANT:
+			# Back to before it woke (a mission checkpoint loaded,
+			# Docs/HauntRun.md 12.3): doors open, dark, residents still.
+			why_woke = ""
+			_unlock()
+			_set_lights(0.0)
+			for g in alive_residents():
+				g.set_dormant(true)
+				var b: GhostBehavior = _behaviours.get(g)
+				if b != null and is_instance_valid(b):
+					b.set_process(false)
 
 
 func _gone(g: BaseGhost) -> void:

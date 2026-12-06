@@ -73,9 +73,17 @@ func put_down(g: BaseGhost) -> void:
 		hit(g, 1.0e6, false)
 	if not is_instance_valid(g):
 		return
+	if g is GuardianSpirit:
+		# A guardian only goes by the host's function for it (a won tug).
+		s.capture.guardian_set((g as GuardianSpirit).guardian_id, GuardianCapture.State.CAPTURED)
+		return
 	hit(g, 1.0e6, true)
 	if is_instance_valid(g) and g.is_special() and g.phase != BaseGhost.Phase.GONE:
-		g.capture_into(g.global_position, 0.1)
+		if g is GuardianSpirit:
+			# Through the host's one function, as a won tug does (EstateCapture.md 2.3).
+			s.capture.guardian_set((g as GuardianSpirit).guardian_id, GuardianCapture.State.CAPTURED)
+		else:
+			g.capture_into(g.global_position, 0.1)
 
 
 func clear_free() -> void:
@@ -94,12 +102,75 @@ func aim_at(point: Vector3) -> void:
 
 
 func go(at: Vector3) -> void:
-	s.pawn.place(Vector3(at.x, 0.05, at.z))
+	s.pawn.place(Vector3(at.x, s.house.floor_at(at) + 0.05, at.z))
 	await frames(3)
+
+
+## A checkpoint load puts a woken room back: the library woke after CP1, so
+## loading CP1 makes it dormant again, doors open, its residents (guard too)
+## made again.
+func _room_reset() -> void:
+	var d := s.director
+	var lib: HauntRoom = s.rooms.library
+	for g in lib.alive_residents():
+		if not g is GuardianSpirit:
+			put_down(g)
+	await frames(3)
+	var fewer := lib.alive_residents().size()
+	d.apply({"do": "restore", "state": d._checkpoint_state(), "why": "the gate loads CP1"})
+	await frames(4)
+	check("a checkpoint load puts the woken library back: dormant, open, %d residents (was %d)" % [
+			lib.alive_residents().size(), fewer],
+			lib.is_dormant() and not lib.is_locked() and lib.alive_residents().size() == 2 and fewer == 1
+			and d.state.checkpoint == "cp1")
+
+
+## The attic stair (the rebuild spot): built a brick at a time with E from
+## the player's own bricks; then the attic floor is reachable by steps.
+func _rebuild() -> void:
+	var w := s.wallets
+	var before := w.get_value(s.my_pid, w.bricks_field())
+	await go(MissionHouse.STAIR_CENTRE + Vector3(1.2, 0, 0))
+	var n := 0
+	while not s.stair_done() and n < 200:
+		s.interact(s.my_pid)
+		n += 1
+	await frames(3)
+	var spent := before - w.get_value(s.my_pid, w.bricks_field())
+	var top := MissionHouse.STAIR_CORNER + Vector3(0.2, 3.0, 0.9)
+	var q := PhysicsRayQueryParameters3D.create(top, top + Vector3.DOWN * 3.0, Layers.STRUCTURE)
+	var hit := s.get_world_3d().direct_space_state.intersect_ray(q)
+	var step_y: float = (hit.position as Vector3).y if not hit.is_empty() else -1.0
+	check("the attic stair built from %d of the player's bricks, its top step at %.2f m" % [roundi(spent), step_y],
+			s.stair_done() and int(spent) == s.stair_total() and absf(step_y - MissionHouse.ATTIC_FLOOR) < 0.05)
+
+
+## The nursery's Hangman: its sinks reach the player (pull, slow, a scream).
+func _special_sinks(pid: String) -> void:
+	var sb: SpecialBehavior = null
+	for g in s.guards:
+		if s.guards[g] == pid and is_instance_valid(g):
+			sb = (g as Node).get_node_or_null(^"GhostBehavior") as SpecialBehavior
+	if sb == null:
+		check("the guard has its SpecialBehavior", false)
+		return
+	s.pawn.shove = Vector3.ZERO
+	sb.pull_sink.call(s.pawn.body, s.pawn.body.global_position + Vector3(4, 0, 0), 0.1)
+	var pulled := s.pawn.shove.x > 0.0
+	sb.slow_sink.call(s.pawn.body, 0.5, 1.0)
+	await frames(2)
+	var slowed := s.pawn.speed_mult < 1.0
+	sb.screamed.emit(s.pawn.body.global_position, 10.0)
+	check("a special's sinks reach the player: reeled, slowed, a scream heard (%d)" % s.screams,
+			pulled and slowed and s.screams == 1)
+	await frames(70)
 
 
 func run(scene: MissionScene) -> void:
 	s = scene
+	# A fresh profile of the gate's own (never the player's).
+	DirAccess.remove_absolute(s.towers.path)
+	s.towers = EstateTowers.load_from(s.towers.path)
 	var d := s.director
 	d.assembly_seconds = 12.0
 	d.charge_seconds_a_round = 10.0
@@ -144,14 +215,21 @@ func run(scene: MissionScene) -> void:
 		put_down(g)
 	clear_free()
 	var settled := await until(func() -> bool: return d.act() == MissionState.Act.EXPLORE, 3.0)
+	check("the music follows the acts: the rush bed in the entry, the explore pad now, %d stingers" % s.music.stingers_played,
+			s.music.current == &"explore" and s.music.stingers_played >= 2)
 	check("the foyer cleared: the gear change to EXPLORE, CP1", settled and d.state.checkpoint == "cp1"
 			and d.state.rooms.get("foyer") == HauntRoom.State.CLEARED)
+	check("the map shows the foyer lit, the rest dark (%s)" % str(s.map.lit_rooms()),
+			s.map.lit_rooms() == ["foyer"])
 
 	# ---------------------------------------------------------------- explore
 	clear_free()
 	await go(Vector3(-12, 0, -13.8))
 	var lib: HauntRoom = s.rooms.library
 	check("the library wakes on its trigger (%s)" % lib.why_woke, lib.is_awake())
+	await _room_reset()
+	await go(Vector3(-12, 0, -13.8))
+	await frames(3)
 	var guard: BaseGhost = null
 	for g in s.guards:
 		if s.guards[g] == "p1":
@@ -161,14 +239,15 @@ func run(scene: MissionScene) -> void:
 		hit(guard, 1.0e6, false)
 		broke = guard.is_exposed()
 	await go(Vector3(-8, 0, -9))
+	# The tug-of-war: one beam, no counter, ~11.5 s plus surges (EstateCapture.md 2.2).
 	var boxed := await until(func() -> bool: return not is_instance_valid(guard) or guard.phase == BaseGhost.Phase.GONE,
-			20.0, func() -> void:
+			45.0, func() -> void:
 				if is_instance_valid(guard):
 					s.beam_forced = true
 					s.pawn.place(guard.global_position + Vector3(0, -guard.global_position.y + 0.05, 3.0))
 					aim_at(guard.aim_center()))
 	s.beam_forced = false
-	check("the guard (an armchair Mimic) broken, worn down by the beam and boxed",
+	check("the guard (an armchair Mimic) broken, and won by the beam's tug-of-war",
 			broke and boxed and d.state.pieces.p1.where == MissionState.DROPPED)
 	var p1_at := MissionState.vec(d.state.pieces.p1.at)
 	await go(p1_at)
@@ -178,12 +257,15 @@ func run(scene: MissionScene) -> void:
 	for g in room_residents("library"):
 		put_down(g)
 	await frames(5)
+	await _rebuild()
 	for pid in ["p2", "p3"]:
 		var rid: String = MissionHouse.PIECE_ROOMS[pid]
 		var r: HauntRoom = s.rooms[rid]
 		var b: AABB = s.house.rooms[rid].box
 		await go(b.get_center())
 		r.wake("the gate walked in")
+		if pid == "p2":
+			await _special_sinks(pid)
 		for g in room_residents(rid):
 			put_down(g)
 		await frames(6)
@@ -216,12 +298,30 @@ func run(scene: MissionScene) -> void:
 			d.act() == MissionState.Act.HOLDOUT and s.stand.is_running()
 			and (d.state.stand.lanes as Array).size() == 3 and d.state.stand.phase == "build")
 	var w := s.wallets
+	check("the loadout: %s from %s, %d slots; the build phase shows what comes: %s" % [
+			str(s.towers.loadout), str(s.towers.unlocked), s.towers.slots(), s.wave_preview()],
+			s.towers.loadout.size() == 3 and not &"cannon" in s.towers.unlocked
+			and s.wave_preview().contains("hall"))
+	check("a tower not in the loadout is refused",
+			s.build_for(s.my_pid, &"trapper", Vector3(3, 0, -45.5), 0.0) == null)
 	var bricks_before := w.get_value(s.my_pid, w.bricks_field())
 	s.build_for(s.my_pid, &"wall", Vector3(0, 0, -45.5), PI * 0.5)
 	await frames(3)
 	var spent := bricks_before - w.get_value(s.my_pid, w.bricks_field())
 	check("a wall built on the hall lane is recorded, paid from the player's own bricks (%d towers, %d spent)" % [
 			d.state.towers.size(), roundi(spent)], d.state.towers.size() == 1 and spent > 0.0)
+	var wall: TDDamageable = s.stand.field.blockers()[0] if not s.stand.field.blockers().is_empty() else null
+	var repaired := false
+	if wall != null:
+		wall.take_damage(wall.max_health * 0.5)
+		var hurt := wall.health_fraction()
+		var b0 := w.get_value(s.my_pid, w.bricks_field())
+		repaired = s.repair_for(s.my_pid, String(wall.get_meta(&"tower_id", "")))
+		await frames(3)
+		check("a damaged wall (%.2f) repaired whole from the player's bricks (%d)" % [
+				hurt, roundi(b0 - w.get_value(s.my_pid, w.bricks_field()))],
+				repaired and hurt < 0.6 and wall.health_fraction() > 0.99
+				and w.get_value(s.my_pid, w.bricks_field()) < b0)
 	s.stand.waves.begin()
 	var came := await until(func() -> bool: return s.stand.alive() > 0, 8.0)
 	check("ghosts come down the lanes for the Seal (%d)" % s.stand.alive(), came)
@@ -234,6 +334,17 @@ func run(scene: MissionScene) -> void:
 			whole and d.act() == MissionState.Act.DESCENT and d.state.checkpoint == "cp3"
 			and not s.door_shut("cellar") and not s.stand.is_running())
 	check("...and the player carries it", String(d.state.seal.carrier) == s.me)
+	await frames(2)
+	check("carrying the Seal slows them (legs x%.2f)" % s.pawn.speed_mult,
+			is_equal_approx(s.pawn.speed_mult, MissionScene.CARRY_SPEED))
+	s._ghost_damage(s.pawn.body, MissionScene.KNOCK_DAMAGE + 1.0, &"")
+	await frames(2)
+	var loose := String(d.state.seal.carrier) == "" and s.knocks == 1
+	await go(MissionState.vec(d.state.seal.at))
+	s.interact(s.my_pid)
+	await frames(2)
+	check("a hard blow knocks it loose; E picks it up again",
+			loose and String(d.state.seal.carrier) == s.me)
 
 	# ---------------------------------------------------------------- descent
 	var hordes := int(s.spawned_by_want.get(&"horde", 0))
@@ -314,8 +425,12 @@ func run(scene: MissionScene) -> void:
 			break
 		r += 1
 	await frames(5)
+	check("the beds fall silent at the win, its stinger plays (%s)" % s.music.current, s.music.current == &"")
 	check("the last round cleared: the Seal full, the mission WON",
 			d.act() == MissionState.Act.WON and float(d.state.seal.charge) >= 1.0)
+	check("the story's reward: the cannon unlocked for good, a fourth loadout slot",
+			s.unlocked_now == &"cannon" and &"cannon" in EstateTowers.load_from(s.towers.path).unlocked
+			and EstateTowers.load_from(s.towers.path).slots() == 4)
 	check("mission_payout: the score into the relic's chest (%d), the flashback over" % roundi(
 			s.wallets.chest(MissionScene.RELIC, s.my_pid)),
 			bool(d.state.paid) and s.wallets.chest(MissionScene.RELIC, s.my_pid) > 0.0

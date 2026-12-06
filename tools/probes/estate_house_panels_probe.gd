@@ -33,10 +33,10 @@ func _house() -> BuildRecipe:
 	for course in 6:
 		for x in range(0, 32, 4):
 			r.add("brick_2x4_x", Vector3i(x, 3 + course * 3, 0), 2)
-	r.meta["structure"] = {"marks": [
-		{"kind": "panel", "panel": "window", "id": "win", "lo": [4, 6, 0], "hi": [7, 11, 1]},
-		{"kind": "panel", "panel": "weak_wall", "id": "weak", "lo": [12, 3, 0], "hi": [19, 11, 1]},
-		{"kind": "panel", "panel": "tool_lock", "id": "lock", "tool": "torch",
+	r.meta["estate"] = {"panels": [
+		{"panel": "window", "id": "win", "lo": [4, 6, 0], "hi": [7, 11, 1]},
+		{"panel": "weak_wall", "id": "weak", "lo": [12, 3, 0], "hi": [19, 11, 1]},
+		{"panel": "tool_lock", "id": "lock", "tool": "torch",
 				"lo": [24, 3, 0], "hi": [27, 11, 1]},
 	]}
 	return r

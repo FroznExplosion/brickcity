@@ -270,16 +270,9 @@ func _make_lock(id: String) -> void:
 	lock.tool = StringName(str(p.tool) if str(p.tool) != "" else "torch")
 	var cell := BrickWorld.get_cell_size()
 	lock.size = Vector3((p.hi as Vector3i) - (p.lo as Vector3i) + Vector3i.ONE) * cell
+	# The panel's bricks are its look and its collision: no placeholder box.
+	lock.placeholder = false
 	add_child(lock)
-	# The panel's bricks are its look and its collision: the placeholder goes.
-	for c in lock.get_children():
-		if c is MeshInstance3D:
-			(c as MeshInstance3D).visible = false
-		elif c is StaticBody3D:
-			(c as StaticBody3D).process_mode = Node.PROCESS_MODE_DISABLED
-			for s in c.get_children():
-				if s is CollisionShape3D:
-					(s as CollisionShape3D).disabled = true
 	# In the shell's space (this node is the shell's child): its foot under the middle.
 	var lo: Vector3i = p.lo
 	var mid := shell.cell_position(lo) + lock.size * 0.5

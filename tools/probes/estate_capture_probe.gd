@@ -21,13 +21,17 @@ extends SceneTree
 ##                      on until the lockout ends; FREE after                              2.3
 ##   let go             nobody holding it for LET_GO_SECONDS = FREE, bar back to start     2.3
 ##   no box             a field's suction does not move a guardian                         2.3
+##   remote beam        a beam known only by eye and aim (a client's player on the host)
+##                      pulls a guardian in its cone and adds to a local beam; one aimed
+##                      away pulls nothing                                                 2.2
 ##   scaling            rate_out_for grows with players, less than the beams do            2.2
 ##   freeze             a frozen guardian barely fights; freeze + plasma beats plasma + plasma
 ##                      on a fresh guardian                                                3.3
 ##   torch              cuts furniture fast; never grabs a free spirit                     3.2
 ##   tether             drags furniture; pulls a guardian's bar harder than plasma         3.4
 ##   locks              the right mode opens a lock in its work time; a wrong one never;
-##                      open_sink gets the panel id; modes are gated by unlock             4
+##                      open_sink gets the panel id; modes are gated by unlock; with
+##                      placeholder off it builds no box or body, and shut again shows none 4
 
 const DT := 1.0 / 60.0
 
@@ -67,6 +71,7 @@ func _run() -> void:
 	_check_loss()
 	_check_let_go()
 	_check_no_box()
+	_check_remote()
 	_check_scaling()
 	_check_freeze()
 	_check_torch()
@@ -313,6 +318,24 @@ func _check_no_box() -> void:
 	_ok("no box: a field's suction does not move a guardian", g.global_position == before)
 
 
+func _check_remote() -> void:
+	_clear()
+	var g := _guardian(Vector3(0, 0, -5))
+	var cap := _capture([g])
+	var eye := Vector3(1.5, 1.6, 0)
+	cap.pull_from_aim(eye, (Vector3(5, 0, -5) - eye).normalized(), DT)
+	_ok("remote beam: aimed away, it pulls nothing", not g.is_pulled())
+	cap.pull_from_aim(eye, (g.aim_center() - eye).normalized(), DT)
+	var one := g.tug.pending_pull()
+	_ok("remote beam: aimed at a guardian, it pulls like a beam in the inner zone",
+		absf(one - DT) < 1e-6, "%.4f" % one)
+	var b := _player(Vector3(0, 1, 0), Vector3(0, 1, -5))
+	b.set_active(true)
+	b._process(DT)
+	_ok("remote beam: adds to a local beam on the same guardian", g.tug.pending_pull() > one * 1.9,
+		"%.4f" % g.tug.pending_pull())
+
+
 func _check_scaling() -> void:
 	var r := []
 	for n in [1, 2, 4]:
@@ -458,3 +481,11 @@ func _check_locks() -> void:
 		and absf(secs - lock.work_seconds) < 0.1, "%.2f s" % secs)
 	_ok("locks: open_sink gets the panel id", sunk.get("id") == &"grate_1")
 	_ok("locks: the stream is drawn onto the lock while working", sunk.get("drawn", false))
+
+	var bare := ToolLock.new()
+	bare.placeholder = false
+	_world.add_child(bare)
+	bare.set_open(true)
+	bare.set_open(false)
+	_ok("locks: placeholder off builds no box or body, opened and shut again",
+		bare.get_child_count() == 0 and not bare.is_open() and bare.progress == 0.0)

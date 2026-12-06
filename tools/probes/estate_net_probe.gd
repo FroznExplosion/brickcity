@@ -57,6 +57,7 @@ func _run() -> void:
 	await _link_part()
 	await _enet_part()
 	await _split_part()
+	await _panel_part()
 	if not "--link" in OS.get_cmdline_user_args():
 		await _room_part()
 	print("[estate-net] %d ok, %d FAIL" % [_ok_n, _fail_n])
@@ -303,6 +304,64 @@ func _split_part() -> void:
 		(made[k].root as Node).queue_free()
 	h.queue_free()
 	c.queue_free()
+	await _frames(2)
+
+
+# --------------------------------------------------------------------------- panels
+
+## House's panels with the look only recorded (no shell needed).
+class FakePanels extends EstatePanels:
+	var shown: Array = []
+
+	func show_state(id: String, state: String) -> void:
+		shown.append([id, state])
+
+
+func _panel_part() -> void:
+	print("panels: panel_set with the state word, shown on every machine")
+	var h := _net("PHost")
+	var c := _net("PClient")
+	var hs := EstatePanelState.new(h)
+	var cs := EstatePanelState.new(c)
+	for st in [hs, cs]:
+		(st as EstatePanelState).add("w1", "window")
+		(st as EstatePanelState).add("wall", "weak_wall")
+	var hp := FakePanels.new()
+	var cp := FakePanels.new()
+	hs.attach(hp)
+	cs.attach(cp)
+	EstateNet.loopback(h, c, EstateLoopLink.Wire.new(2, 0, 0.0, 3))
+	await _frames(6)
+	_ok("glass cannot be boarded before it breaks", not hs.panel_set("w1", "boarded"))
+	_ok("a window breaks (host)", hs.panel_set("w1", "broken") and hs.state_of("w1") == "broken")
+	cp.panel_board("w1")    # House's request on the client: boards in
+	await _frames(8)
+	_ok("a client's boards come back as the host's command", hs.state_of("w1") == "boarded"
+			and cs.state_of("w1") == "boarded", "%s / %s" % [hs.state_of("w1"), cs.state_of("w1")])
+	_ok("the command carries the word, not a bool", h.get_meta(&"log").any(func(e: Array) -> bool:
+			return e[0] == &"panel_set" and e[1] == ["w1", "boarded"]))
+	_ok("a weak wall cannot be boarded, only rebuilt", not hs.panel_set("wall", "boarded")
+			and hs.panel_set("wall", "broken") and hs.panel_set("wall", "intact"))
+	_ok("nothing undefined", not hs.panel_set("w1", "shattered") and not hs.panel_set("nope", "broken"))
+	await _frames(6)
+	var want := [["w1", "broken"], ["w1", "boarded"], ["wall", "broken"], ["wall", "intact"]]
+	_ok("show_state runs on every machine, in order", hp.shown.slice(-4) == want and cp.shown.slice(-4) == want,
+			str(cp.shown))
+	var l := _net("PLate")
+	var ls := EstatePanelState.new(l)
+	ls.add("w1", "window")
+	ls.add("wall", "weak_wall")
+	var lp := FakePanels.new()
+	EstateNet.loopback(h, l)
+	await _frames(6)
+	ls.attach(lp)
+	_ok("a late joiner shows the panels as they are", lp.shown.has(["w1", "boarded"])
+			and lp.shown.has(["wall", "intact"]) and l.state.digest() == h.state.digest())
+	h.leave()
+	for n in [h, c, l]:
+		(n as Node).queue_free()
+	for f in [hp, cp, lp]:
+		(f as Node).free()
 	await _frames(2)
 
 
