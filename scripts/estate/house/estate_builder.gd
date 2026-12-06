@@ -24,6 +24,11 @@ extends Node3D
 ##   F8         the room tool: LMB on the floor at one corner, again at the
 ##              opposite one -> a room a storey tall (ROOM_PLATES); RMB in a room
 ##              removes it. Rooms are what furniture and lamps stream by.
+##   F12        USE IN THE LEVEL: save the build (into the house folder, under
+##              its name) and make it wing 0 of the layout (`layout_name`,
+##              content/estate/rooms/<layout>.json), where the stand-in was:
+##              its place and turn kept. Shift+F12 adds it as a new wing beside
+##              the last. Then estate_level.tscn -- --layout=<layout> shows it.
 ##   F2         the bake preview: the build as the game draws it (EstateShell:
 ##              closed tiles, studs, panels out), beside the build, with its
 ##              counts.
@@ -47,6 +52,8 @@ var point_tool := false
 var circuit := "circuit_1"
 var point_kind := "spawn"
 const POINT_KINDS := ["spawn", "relic", "fuse", "loot"]
+## The layout F12 puts this build into.
+@export var layout_name := "manor"
 var furniture_tool := false
 var room_tool := false
 var furniture_kind := "chair"
@@ -142,6 +149,15 @@ func _builder_input(e: InputEvent) -> bool:
 			return true
 	if e is InputEventKey and e.pressed and not e.echo:
 		var k := e as InputEventKey
+		if k.keycode == KEY_F12:
+			var nm := bench.recipe.name if bench.recipe.name != "untitled" else "house_wing"
+			var path := _save_as(nm)
+			if path == "":
+				message = "could not save %s" % nm
+			else:
+				var lp := layout_path(layout_name)
+				message = use_in_layout(lp, "house/" + path.get_file().get_basename(), k.shift_pressed)
+			return true
 		if k.keycode == KEY_F7 and k.shift_pressed:
 			var kinds := HauntFurniture.IDS
 			furniture_kind = String(kinds[(kinds.find(StringName(furniture_kind)) + 1) % kinds.size()])
@@ -276,6 +292,56 @@ func _only_tool(which: String) -> void:
 	point_tool = which == "point" and not was.point
 	furniture_tool = which == "furniture" and not was.furniture
 	room_tool = which == "room" and not was.room
+
+
+# --------------------------------------------------------------------------- the level
+
+## Where layout `name` is written: the pack's file if there is one (in the
+## editor), else the estate pack's own path.
+static func layout_path(name: String) -> String:
+	var found := ContentPacks.resolve("rooms/%s.json" % name)
+	return found if found != "" else "res://content/estate/rooms/%s.json" % name
+
+
+## Put build `build` (e.g. "house/east_wing") into the layout at `path`: as
+## wing 0 (its place and turn kept: where the stand-in stood), or with `add`
+## as a new wing beside the last (12 studs further along x). A build already
+## in the layout is left where it is. Returns what happened, for the HUD.
+static func use_in_layout(path: String, build: String, add: bool) -> String:
+	var layout := {}
+	if FileAccess.file_exists(path):
+		var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if parsed is Dictionary:
+			layout = parsed
+	if layout.is_empty():
+		layout = {"world": "estate_grounds", "spawn": [0, 2, 24], "far_tiles": 12, "wings": []}
+	var wings: Array = layout.get("wings", [])
+	for w in wings:
+		if str(w.get("build", "")) == build:
+			return "%s is already in %s" % [build, path.get_file()]
+	if add or wings.is_empty():
+		var at := [0, 0]
+		if not wings.is_empty():
+			var last: Array = wings[wings.size() - 1].get("at", [0, 0])
+			at = [int(last[0]) + 48, int(last[1])]
+		wings.append({"build": build, "at": at, "turn": 0})
+	else:
+		var was := str(wings[0].get("build", ""))
+		wings[0]["build"] = build
+		layout["wings"] = wings
+		_write_layout(path, layout)
+		return "%s replaces %s in %s" % [build, was, path.get_file()]
+	layout["wings"] = wings
+	_write_layout(path, layout)
+	return "%s added to %s" % [build, path.get_file()]
+
+
+static func _write_layout(path: String, layout: Dictionary) -> void:
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(layout, "\t") + "\n")
+		f.close()
 
 
 # --------------------------------------------------------------------------- furniture and rooms
@@ -612,7 +678,7 @@ static func _wire(im: ImmediateMesh, xf: Transform3D, a: Vector3, b: Vector3, co
 func _update_hud() -> void:
 	var n := EstateShell.panel_marks(bench.recipe).size()
 	_hud.text = ("ESTATE BUILDER   Y panels: %s (%s)   F3 lamps: %s (%s)   F4 points: %s (%s)\n"
-			+ "F7 furniture: %s (%s, turn %d)   F8 rooms: %s   F2 preview: %s   panels: %d\n%s") % [
+			+ "F7 furniture: %s (%s, turn %d)   F8 rooms: %s   F2 preview: %s   F12 use in %s   panels: %d\n%s") % [
 			"ON" if panel_tool else "off", _kind_text(), "ON" if lamp_tool else "off", circuit,
 			"ON" if point_tool else "off", point_kind, "ON" if furniture_tool else "off", furniture_kind,
-			furniture_turn, "ON" if room_tool else "off", "on" if preview != null else "off", n, message]
+			furniture_turn, "ON" if room_tool else "off", "on" if preview != null else "off", layout_name, n, message]

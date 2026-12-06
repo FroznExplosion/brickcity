@@ -101,6 +101,21 @@ func _initialize() -> void:
 	check((rooms.rooms.room_1.furniture as Array).size() == 2, "EstateRooms puts both chairs in room_1")
 	rooms.free()
 	shell2.free()
+	# F12: into a layout (a scratch copy under user://dev, never the pack's).
+	var lp := UserPaths.DEV + "estate_builder_probe_layout.json"
+	var f0 := FileAccess.open(lp, FileAccess.WRITE)
+	f0.store_string(JSON.stringify({"world": "estate_grounds", "far_tiles": 12,
+			"wings": [{"build": "house/test_wing", "at": [-20, -12], "turn": 1}]}))
+	f0.close()
+	var said := EstateBuilder.use_in_layout(lp, "house/my_wing", false)
+	var lay = JSON.parse_string(FileAccess.get_file_as_string(lp))
+	check(lay.wings.size() == 1 and lay.wings[0].build == "house/my_wing" and int(lay.wings[0].turn) == 1
+			and int(lay.wings[0].at[0]) == -20, "F12: my wing replaces the stand-in where it stood (%s)" % said)
+	EstateBuilder.use_in_layout(lp, "house/second_wing", true)
+	lay = JSON.parse_string(FileAccess.get_file_as_string(lp))
+	check(lay.wings.size() == 2 and lay.wings[1].build == "house/second_wing" and int(lay.far_tiles) == 12,
+			"Shift+F12: a second wing beside it, the rest of the layout kept")
+	check(EstateBuilder.use_in_layout(lp, "house/my_wing", true).contains("already"), "a wing already in it is left")
 	EstateBuilder.remove_room(lr, "room_1")
 	check(EstateBuilder.room_at(lr, Vector3i(6, 10, 6)) == "", "a room removed")
 	print("\n%d ok, %d failed" % [_pass, _fail])
