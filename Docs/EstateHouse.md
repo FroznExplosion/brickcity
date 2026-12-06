@@ -826,3 +826,26 @@ in the house).
 - Not yet: furniture that was hit is released with its room like any other
   (its state is the mission's when it has one); rooms from the spaces tool
   instead of hand boxes.
+
+### 9.14 Seen in a window: two fixes (2026-12-06)
+
+The bench's pictures (`user://dev/estate_<view>.png`) showed:
+
+- **Bricks dropped up close** beside the hub's wing door: the near tier's
+  face masks took a face's direction from its triangle winding, which gave
+  the wrong side. A brick whose only open face was its front got no box,
+  and the wall looked stepped. The masks now come from the baked normals.
+  The near probe's "from below" check had been written to the wrong masks:
+  now every floor brick's underside is drawn from below (72 in tile 0), and
+  none of the tiles'.
+- **Glass drawn opaque**: the window panels' PETG bricks were solid.
+  `BrickMaterials.add_glass` now gives the shell's and the panels'
+  material the see-through pass. Seen through the foyer window: glass
+  with its seams, the grounds beyond.
+
+A second timing run was spoiled: another chat's terrain stream benches and
+the game started during it (frames 10-16 ms). The clean run (06:20,
+nothing else running, peak 83 C, not held back) stands: frame 5.7-7.3 ms,
+GPU 4.7-6.5 ms at 720p, the house ~4k of 1.6 M triangles, the near tier
+free. A `--far=12` comparison (an estate-sized horizon) is still to take
+on a quiet machine.

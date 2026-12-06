@@ -62,6 +62,8 @@ func _ready() -> void:
 	grounds.set("play_mode", play)
 	add_child(grounds)
 	bricks = DefenseBricks.new()
+	# The panels' windows are glass (PETG): their see-through pass.
+	BrickMaterials.add_glass(bricks.material)
 	add_child(bricks)
 	for w: Dictionary in layout.get("wings", []):
 		var made := lay_wing(w)
