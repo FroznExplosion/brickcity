@@ -268,8 +268,8 @@ the defense gate passed unchanged (44/44).
 ## 9. Decided (user, 2026-12-01, later)
 
 1. Nothing carries over between missions except the unlocked towers.
-   **Changed 2026-12-06:** boons earned by clearing missions on a difficulty
-   carry over too (section 13.2). Guns and in-mission upgrades still do not.
+   Boons earned by clearing missions on a difficulty would carry over too
+   (section 13.2), but they are **deferred** (user, 2026-12-06), so this stands.
 2. **Tower upgrades are bought in the mission** (U, as today) and are gone
    when it ends. The permanent side is the boons of section 13.2.
 3. Loadout slots: 3 at the start, rising to 6.
@@ -867,6 +867,9 @@ for the generator to buy. A hard mission 1 is easier than a hard mission 5.
 
 ### 13.2 Boons: rewards that carry over
 
+**Deferred (user, 2026-12-06):** not sure the game wants a boon system. Kept
+here as written, not built; decision 9.1 stands until it is picked up.
+
 A **boon** is a permanent perk earned by clearing a mission: a small buff
 (more health, a stronger beam, cheaper repairs...) that stays in the
 player's profile after the mission, unlike guns and U upgrades. It changes
@@ -1086,18 +1089,100 @@ Planned around it (to tune):
 - Directors that buy enemies with a budget (Risk of Rain 2's, Left 4 Dead's):
   13.3.
 
-### 13.9 Order of work (when built)
+### 13.9 Build plan (2026-12-06)
 
-1. The `difficulty` table and the tier picked before a mission (the mission
-   screen beside the loadout); tier read wherever `EstateScaling` is.
-2. The spawn director: costs, doors with size and weight, rounds of timed
-   waves, pacing by what is alive, the live cap, templates; host roll sent
-   to all; the wave preview reading the roll. The Brickwell House's four
-   rounds re-expressed as budgets (the boss round kept as it is).
-3. The walls door and its tells.
-4. Call early and fast forward.
-5. The emergency build.
-6. Boons: profile record, the pick after a clear, slots, Purist.
-7. Modifiers, a few at a time (Over Budget, Focused, Thin Walls, Heavy
-   Night, Swarm first).
-8. Specials in towers.
+Boons are deferred (13.2). The rest is built in eight steps, each one merged
+when its checks pass, in the worktree `bc-haunt-diff` (branch
+`haunt-difficulty`). What exists to build on:
+
+- `TDWaveDirector` (scripts/td/) already runs a round as groups. A group can
+  name **several doors at once** (`SpawnGroup.doors`), start on a **delay**
+  or **after the previous wave at its door** (`Trigger`), and spawn on a
+  **perimeter ring** instead of a door (`Source.PERIMETER`: that is the
+  walls door, 13.4). It counts what is alive per group.
+- `HauntStand.round_spec` / `defense_rounds` write the Brickwell rounds by
+  hand. `MissionHouse.holdout_lanes` / `defense_lanes` hold the doors
+  (`id`, `door`, `markers`, `opens`).
+- `DefenseGhosts.make` rolls a ghost's archetype; its brick weight
+  (light/medium/heavy) is picked at random by `GhostPropPool.pick_for`.
+- `EntityTime` has a world-wide multiplier: slow motion and fast forward
+  without `Engine.time_scale` (which would also slow the UI and the net).
+- `TDBuilder` stamps every tower with `td_cost`, upgrades included:
+  `refund_fraction` 1.0 is a full refund with upgrades.
+- `EstateScaling` reads a table per player count from every pack: the
+  difficulty table is read the same way.
+
+**Step 1 — Difficulty tiers.** `content/estate/data/estate_difficulty.json`
+and `EstateDifficulty` (beside `EstateScaling`, same lookup rules: missing
+key = built-in default, mods may name only what they change). The tier is
+part of the hub's `mission_start` (relic, tier), kept in `MissionState` and
+in checkpoint snapshots. Picked at the relic before going (keys or a small
+list in the briefing). Applied at once to the **hand-written** rounds that
+exist, before the generator: ghost health and speed, `elite_chance`, wave
+counts (by `budget`), lives. Checks: the table's lookups; a hard mission
+has more and tougher ghosts than an easy one; the tier survives a
+checkpoint load.
+
+**Step 2 — Ghost costs and door sizes.** Ghost kinds get a weight the
+generator can pay for: `light`, `medium`, `heavy` possessed bricks (the
+weight given, not rolled), plus `thrower`, `exploder`, `spirit`, `barrel`,
+specials, the boss. A cost table in the difficulty data file (13.3's
+prices). Doors gain `size` (S/M/L/BOSS) and `weight` in
+`MissionHouse`'s lanes (later markers in the House chat's shell). Checks: a
+door makes nothing bigger than its size; costs add up to what was paid.
+
+**Step 3 — The round plan and the generator.** A mission's rounds as data
+(`content/estate/missions/<mission>_rounds.json`): per round its budget,
+build time, and its timed waves (`start`, `spawn_over`, `share`, `doors`).
+`HauntSpawnPlan` (scripts/estate/mission/) turns plan + tier + party +
+seed + modifiers into the `WaveSpec`s the wave director already runs: per
+wave a template (13.3), then the budget spent door by door within size and
+weight; `spawn_over` becomes the group's interval. A pure function, tested
+headless. The host rolls each round at the start of its build phase and
+sends the roll (`WaveSpec.to_dict`) to every machine; the wave preview
+reads the roll. The Brickwell House's holdout and four rounds rewritten as
+plans; the boss entry kept fixed. Checks: same seed same roll; budget
+never overspent; the preview matches what comes.
+
+**Step 4 — Pacing by what is alive.** In `TDWaveDirector`, a small generic
+addition (the tower defense area's module; behind options, default off so
+the baseplate scene is unchanged): a wave starts at its time **or earlier**
+when the waves before it are down to a share of what they sent (about 25%),
+never sooner than a short gap after the previous one; a wave whose ghosts
+live long waits for its timer. A **live cap** in budget points holds a
+door's release while the level is full. Checks (td_probe, mission gate):
+fast kills pull the next wave forward; slow kills do not; the cap is never
+passed.
+
+**Step 5 — The walls door.** A plan's door `walls` becomes a PERIMETER
+group round the Seal that buys spirits only. Each spawn point is rolled
+ahead and shown 3–5 s before (a cold spot, frost on the nearest wall, a
+sound). Off on easy, from the round the tier says. Checks: walls spawn only
+spirits; every walls spawn had its tell first.
+
+**Step 6 — Call early and fast forward.** Call early: in combat, launch
+the next wave now for a small bonus (a request; the host decides). Fast
+forward: the world multiplier at about 1.5× on every machine (the host
+sends it); solo freely, in co-op only when every player asks. First check
+which stand systems already read `EntityTime` (the lane field does) and
+wire the ones that do not (towers, projectiles, the Seal's charge, the
+build timer). Checks: a round under fast forward ends the same, sooner.
+
+**Step 7 — The emergency build** (13.7). A key in a stand's combat: 15 s at
+a world multiplier of about 0.2 (slow motion), the player's weapons and
+beam locked, build mode on, building instant, `refund_fraction` 1.0 (sold
+towers return their price with upgrades). One per stand, counted in the
+mission state (and in snapshots); more bought for plasma, doubling each
+time, none bought on extreme. The Seal's one shield pulse under 25%. In
+co-op any player may ask; the host decides; one pool. Checks: the timer
+ends it; refunds are full only inside it; the count goes down and survives
+a checkpoint.
+
+**Step 8 — Modifiers, then specials in towers.** Modifiers as data the
+generator reads, shown in the preview; first Over Budget (always on in
+extreme), Focused, Thin Walls, Heavy Night, Swarm; then the rest of 13.5 a
+few at a time. Last, specials possessing towers (13.6): one at a time, a
+tell, the tower turned on the team, left before it breaks.
+
+Each step: the mission gate (`mission_gate.gd`) gets its checks, td_probe
+runs when scripts/td/ changes, and the step merges into main on its own.
