@@ -87,11 +87,11 @@ var _edit_shot := false
 ## PLAY MODE (a game scene hosting this one: the estate's hub, Docs/EstateHouse.md
 ## 9.10): no terrain editor, no dev keys or readout, and the free camera is
 ## made but switched off (never current, never takes the mouse). The terrain,
-## far tier, water and trees follow `view` -- the player's camera, set by
-## set_view -- instead.
+## far tier, water and trees follow `view` -- the player (its pawn or its
+## camera), set by set_view -- instead.
 @export var play_mode := false
 ## What the tiers follow in play mode (set_view). Null: the free camera.
-var view: Camera3D = null
+var view: Node3D = null
 ## The level: which file, which seed, how much of it is sea.
 var _world_path := ""
 var _seed := WORLD_SEED
@@ -195,7 +195,7 @@ func _ready() -> void:
 		_trees = TerrainTrees.new()
 		_trees.name = "Trees"
 		add_child(_trees)
-		_trees.setup(view if view != null else _camera, _brick_material())
+		_trees.setup(view as Camera3D if view is Camera3D else _camera, _brick_material())
 		var half := maxi(FAR_TILES, NEAR_TILES) * BrickTerrain.get_tile_studs()
 		_trees.build(Rect2i(-half, -half, half * 2, half * 2), _seed)
 	# The editing tools, on everything above. Not in a bench or a capture:
@@ -447,10 +447,15 @@ func _focus() -> Vector3:
 	return _camera.global_position
 
 
-## Play mode: the tiers follow `cam` (the player's camera) from now on.
-func set_view(cam: Camera3D) -> void:
-	view = cam
-	if _trees != null and cam != null:
+## Play mode: the tiers follow `node` (the player's pawn or camera) from now
+## on. The trees draw round a camera: `node` if it is one, else the
+## viewport's (the player's, once it is current).
+func set_view(node: Node3D) -> void:
+	view = node
+	if _trees == null or node == null:
+		return
+	var cam: Camera3D = node as Camera3D if node is Camera3D else get_viewport().get_camera_3d()
+	if cam != null:
 		_trees.camera = cam
 
 

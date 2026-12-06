@@ -23,9 +23,9 @@ extends Node3D
 ##     {"world": "estate_grounds", "spawn": [x, y, z] metres,
 ##      "wings": [{"build": "house/<name>", "at": [stud x, stud z], "turn": 0-3}]}
 ## Each wing is an EstateShell (closed tiles, studs, merged collision) with its
-## near tier (bevelled bricks up close) and its panels (EstatePanels, laid in
-## one DefenseBricks for the level). A wing stands on the ground under its
-## middle: re-shape the pad and it follows on the next load.
+## near tier (bevelled bricks up close), its panels (EstatePanels, laid in
+## one DefenseBricks for the level) and its lamps by circuit (EstateLamps).
+## A wing stands on the ground under its middle: re-shape the pad and it follows on the next load.
 
 const GROUNDS_SCENE := "res://scenes/heightfield_test.tscn"
 
@@ -74,11 +74,12 @@ func spawn_point() -> Vector3:
 	return at
 
 
-## Play mode: the terrain, water and trees follow `cam` (the player's camera)
-## from now on. The house's near tier always follows the viewport's camera.
-func set_view(cam: Camera3D) -> void:
+## Play mode: the terrain, water and trees follow `node` (the player's pawn
+## or camera) from now on. The house's near tier always follows the
+## viewport's camera.
+func set_view(node: Node3D) -> void:
 	if grounds != null and grounds.has_method("set_view"):
-		grounds.call("set_view", cam)
+		grounds.call("set_view", node)
 
 
 ## The layout `name` from the content packs, or {} (with a warning).
@@ -128,8 +129,41 @@ func lay_wing(w: Dictionary) -> Dictionary:
 	var panels := EstatePanels.new()
 	shell.add_child(panels)
 	panels.setup(shell, bricks)
+	var lamps := EstateLamps.new()
+	shell.add_child(lamps)
+	lamps.setup(shell, r)
 	status += "%s: %d bricks, %d tiles, %d tris, %d panels; " % [w.build, s.bricks, s.tiles, s.tris, s.panels]
-	return {"build": str(w.build), "shell": shell, "near": near, "panels": panels}
+	return {"build": str(w.build), "shell": shell, "near": near, "panels": panels, "lamps": lamps,
+			"recipe": r}
+
+
+## A named point of a wing's build (meta.estate.points: {id, kind, at: cell}),
+## world space -- a relic's pedestal, a fuse box, a spawn. Vector3.INF if none.
+func point(id: String) -> Vector3:
+	for w: Dictionary in wings:
+		var shell: EstateShell = w.shell
+		for p in (w.recipe as BuildRecipe).meta.get("estate", {}).get("points", []):
+			if str(p.get("id", "")) == id:
+				var cell := BrickWorld.get_cell_size()
+				var local := shell.cell_position(BuildRecipe.cell_from(p.at)) + Vector3(cell.x, 0.0, cell.z) * 0.5
+				return shell.global_transform * local
+	return Vector3.INF
+
+
+## The EstatePanels holding panel `id` (ids are unique across a level), or null.
+func panels_with(id: String) -> EstatePanels:
+	for w: Dictionary in wings:
+		if (w.panels as EstatePanels).panels.has(id):
+			return w.panels
+	return null
+
+
+## Every machine: a circuit's lamps on or off in every wing. Returns how many.
+func set_circuit(circuit: String, on: bool) -> int:
+	var n := 0
+	for w: Dictionary in wings:
+		n += (w.lamps as EstateLamps).set_circuit(circuit, on)
+	return n
 
 
 # The pause menu's scene hooks: the grounds answer.
