@@ -23,7 +23,13 @@ extends Node3D
 signal reported(fields: Dictionary)
 signal seal_hit(amount: float)
 ## A ghost of this stand's was put down: for the purses.
-signal paid(bricks: float, plasma: float, at: Vector3)
+## A ghost of this stand's broke or was put down: what it pays, and which
+## ghost (the scene credits the player who hit it).
+signal paid(bricks: float, plasma: float, g: BaseGhost)
+## Host: a ghost of this stand's came into the world, and what another machine
+## needs to make the same one (`spec`: {worn, seed, hp} or {prop}, with arch
+## and special).
+signal ghost_made(g: BaseGhost, spec: Dictionary)
 
 const BRICKS_PER_SHELL := [6.0, 10.0, 18.0]
 const PLASMA_PER_BURN := 12.0
@@ -65,10 +71,6 @@ func _ready() -> void:
 	ghosts.player = player_body
 	ghosts.hurt_player = hurt_player
 	add_child(ghosts)
-	ghosts.shell_broken.connect(func(at: Vector3, w: PossessablePropData.Weight) -> void:
-		paid.emit(BRICKS_PER_SHELL[clampi(int(w), 0, 2)], 0.0, at))
-	ghosts.ghost_down.connect(func(at: Vector3, boxed: bool) -> void:
-		paid.emit(0.0, PLASMA_PER_BOX if boxed else PLASMA_PER_BURN, at))
 	lane_view = LaneView.new()
 	lane_view.name = "Lanes"
 	add_child(lane_view)
@@ -94,6 +96,7 @@ func _ready() -> void:
 	waves.configure = func(body: Node3D, agent: LaneAgent, g: SpawnGroup) -> void:
 		ghosts.configure(body, agent, g)
 		spawned += 1
+		_watch(body as BaseGhost)
 		if body == boss:
 			_arm_boss(body as BaseGhost)
 	waves.alive_count = alive
@@ -217,7 +220,8 @@ func _make(group: SpawnGroup, entry: SpawnEntry) -> Node3D:
 
 ## A ghost wearing one of the house's furniture builds.
 func _worn(id: StringName, archetype: BaseGhost.Archetype, special: bool) -> BaseGhost:
-	var made := WornBuild.prop_for(bricks, id, _rng.randi())
+	var seed_value := _rng.randi()
+	var made := WornBuild.prop_for(bricks, id, seed_value)
 	if made.is_empty():
 		return null
 	var g := BaseGhost.new()
@@ -233,6 +237,61 @@ func _worn(id: StringName, archetype: BaseGhost.Archetype, special: bool) -> Bas
 		prop.object_hp *= BOSS_HP_SCALE
 	g.configure(prop)
 	g.add_child(made.worn)
+	g.set_meta(&"spec", {"worn": String(id), "seed": seed_value, "hp": prop.object_hp,
+			"arch": int(archetype), "special": special})
+	return g
+
+
+## What it pays when it breaks and when it is put down; and, made, it is
+## announced (the scene gives it an id every machine knows).
+func _watch(g: BaseGhost) -> void:
+	if g == null:
+		return
+	g.exposed.connect(func(_a: Vector3) -> void:
+		var w := int(g.prop.weight) if g.prop != null else 0
+		paid.emit(BRICKS_PER_SHELL[clampi(w, 0, 2)], 0.0, g))
+	g.banished.connect(func(_a: Vector3) -> void: paid.emit(0.0, PLASMA_PER_BURN, g))
+	g.captured.connect(func(_a: Vector3) -> void: paid.emit(0.0, PLASMA_PER_BOX, g))
+	var spec: Dictionary = g.get_meta(&"spec", {})
+	if spec.is_empty():
+		spec = {"prop": String(g.prop.prop_id) if g.prop != null else "",
+				"arch": int(g.archetype), "special": g.is_special()}
+	ghost_made.emit(g, spec)
+
+
+## A client's copy of a stand ghost from its spec (no mind, no lane: drawn
+## from the host's snapshots). Null if the spec names nothing this has.
+func make_copy(spec: Dictionary) -> BaseGhost:
+	var g: BaseGhost
+	if spec.has("worn"):
+		var made := WornBuild.prop_for(bricks, StringName(spec.worn), int(spec.get("seed", 0)))
+		if made.is_empty():
+			return null
+		g = BaseGhost.new()
+		var prop: PossessablePropData = made.prop
+		prop.object_hp = float(spec.get("hp", prop.object_hp))
+		g.archetype = int(spec.get("arch", 0)) as BaseGhost.Archetype
+		if bool(spec.get("special", false)):
+			g.ghost_class = BaseGhost.GhostClass.SPECIAL
+		g.configure(prop)
+		g.add_child(made.worn)
+	else:
+		g = BaseGhost.new()
+		g.archetype = int(spec.get("arch", 0)) as BaseGhost.Archetype
+		if bool(spec.get("special", false)):
+			g.ghost_class = BaseGhost.GhostClass.SPECIAL
+		var pid := StringName(spec.get("prop", ""))
+		var prop: PossessablePropData = null
+		for p in ghosts.props.props:
+			if p.prop_id == pid:
+				prop = p
+		if prop == null:
+			g.configure_naked()
+		else:
+			g.configure(prop)
+	g.matrix = ghosts.matrix
+	g.collision_layer = Layers.PAWN
+	g.collision_mask = 0
 	return g
 
 
@@ -260,8 +319,7 @@ func _arm_boss(g: BaseGhost) -> void:
 		cb.attack_damage = 8.0
 		c.add_child(cb)
 		ghosts.ghosts.append(c)
-		c.exposed.connect(func(a: Vector3) -> void: paid.emit(BRICKS_PER_SHELL[0], 0.0, a))
-		c.banished.connect(func(a: Vector3) -> void: paid.emit(0.0, PLASMA_PER_BURN, a))
+		_watch(c)
 		return c
 
 
