@@ -75,22 +75,23 @@ joiner's welcome and every machine's copy are one thing.
 | `hub/mission` | `{}`, or `{relic, since_seq}` while one runs |
 | `hub/said/<key>` | how often a hint was said |
 | `hub/beat/<id>` | a story beat that has run (the visit it ran on) |
-| `panel/<id>`, `panel/<id>/was` | House's: broken now; ever broken |
+| `panel/<id>` | `"intact"`, `"broken"` or `"boarded"` (EstatePanelState, Docs/EstateNet.md 8.2) |
 
-**Panels use the bool form agreed by House, Net and Capture:**
-`panel_set(id, broken)`. True breaks; false mends, and what mended looks
-like depends on the kind and on `was`: a window broken once is mended with
-**boards**, a rot panel false is rot grown back over its door (it starts
-true: the door clear), so burning rot off is `panel_set(door, true)`.
-`HubState.panel(id)` reads them back as the hub thinks of them: a window
-`intact` / `broken` / `boarded`, a rot panel `intact` (rot standing) /
-`broken` (clear).
+**Panels: one command for the hub and every mission,** `panel_set [id,
+state]` with the state word `"intact"`, `"broken"` or `"boarded"`, owned by
+the Net chat's `EstatePanelState` (Docs/EstateNet.md 8.2; HubState holds
+one, `hub_state.panel_state`). A window: glass, broken, boards. A rot panel:
+`intact` while rot stands over its door, `broken` once burnt off (it starts
+`broken`: the door clear). The hub's ops (the story file, the director) may
+still say a bool, true breaks and false mends (boards for a window, intact
+for anything else); `HubState.panel_word` turns it into the word before the
+command. `HubState.panel(id)` reads the word back.
 
 The hub's layout (which panels, fuses, wings and relics there are, and what
 kind each panel is) is `content/estate/data/estate_hub.json`.
 
 **Every change is an op**, acted as the EstateNet command `hub_<op>` (the
-panel op as House's `panel_set`):
+panel op as EstatePanelState's `panel_set`):
 
 | Op | Args | Who asks | What it does |
 |---|---|---|---|
@@ -174,8 +175,8 @@ What a beat can do, and the team's answer:
 
 | A beat does | Ops | The team's answer |
 |---|---|---|
-| **Breaks a window** | `panel_set(id, true)` | lay planks in (every player always has them): `panel_set(id, false)`, boards |
-| **Grows rot** at a window, over its door | `rot_set(id, amount)`, `panel_set(<door>_rot, false)` | board the window; the beam burns rot off the door (later, Estate.md 3): `panel_set(<door>_rot, true)` |
+| **Breaks a window** | `panel_set(id, broken)` | lay planks in (every player always has them): `panel_set(id, boarded)` |
+| **Grows rot** at a window, over its door | `rot_set(id, amount)`, `panel_set(<door>_rot, intact)` | board the window; the beam burns rot off the door (later, Estate.md 3): `panel_set(<door>_rot, broken)` |
 | **Blows a fuse** | `fuse_set(id, blown)`: that circuit's lamps go out | at the fuse box, hold the interact key 2 s: `fuse_set(id, ok)` |
 | *(later)* mirrors, clocks | — | replay the caretakers' past as hints |
 
@@ -289,14 +290,15 @@ House's `EstatePanels` (scripts/estate/house/, Docs/EstateHouse.md 5 and
 broken, lays boards, and says it "belongs to whoever commits the game's
 state (HubState in the hub)". So in the hub:
 
-- **The state is the hub's:** the `panel_set(id, broken)` command and its
-  `panel/<id>`, `panel/<id>/was` keys are `HubState`'s handler.
-- **The look is House's:** `HubState.attach_panels(panels)` sets the
-  panels' `commit` so their requests (break, board, a hit that breaks) go
-  through `HubState.request` (the host judges; looks translated to the bool
-  form, "boarded" = mended), and calls `panels.show_state(id, look)` on every
-  machine after each committed `panel_set`, a load, or (by `show_panels()`)
-  a late joiner's welcome.
+- **The state is the hub's, the command the Net's:** `panel_set [id,
+  state]` and its `panel/<id>` key are `EstatePanelState`'s (Docs/EstateNet.md
+  8.2), held by `HubState`; the hub's rules (`HubState.legal`) are checked
+  before it.
+- **The look is House's:** `HubState.attach_panels(panels)` makes the
+  panels' requests (break, board, a hit that breaks) go through
+  `HubState.request` (the host judges), and `EstatePanelState` shows every
+  committed `panel_set` on them (`show_state`) on every machine; a late
+  joiner calls `show_panels()` after the welcome.
 
 The probe checks the wiring (requests through the hub, glass that cannot be
 boarded refused); House's own probes check the looks.
