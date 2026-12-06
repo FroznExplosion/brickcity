@@ -593,8 +593,20 @@ scrap and going down are requests (`mission_interact`, `mission_build`,
 `mission_tower`, `mission_down`); clients draw the host's towers from the
 `tower` commands. Rooms use `HauntRoom.players` / `net` and its
 `room_set` / `room_tell` commands. Players are EstatePlayers' player ids.
-**Not sent yet:** the mission's ghosts (the haunt room's snapshot stream is
-the pattern), so a client does not see them.
+**Ghosts on every machine** (2026-12-05, the haunt room's way): every ghost
+has an id every machine knows. Room residents are made in the same order
+everywhere; a ghost the host makes later (a RUSH horde, a stand's wave, the
+boiler's brood) is announced (`ghost_spawn` with what a client needs to make
+the same one: the furniture and its seed, or the brick prop). The host sends
+where each is and how worn ~20 Hz (`mission_ghosts`); a break and a death are
+commands (`ghost_exposed`, `ghost_gone`); a client's ghosts have no mind. Every
+hit goes through `MissionScene.ask_hit` (a `takes_packet` proxy): the host
+credits the player whose gun or beam made it (`players.pid_of_source`) and
+pays them; a client's hit is a request (`ghost_hit`). A joiner makes the
+ghosts made before it came from `net.state` (`mghost/<id>`). **A client may
+ask no mission command as it is** (`HauntDirector.CLIENT_VERBS` is empty):
+acts, checkpoints, rooms, the Seal and lives are the host's; what a player
+does reaches the host as the scene's requests.
 
 ### 12.1 One door: commands (for the Net chat)
 
@@ -751,8 +763,8 @@ a client. Shortened for the gate only: the assembly 12 s, a round's charge 10 s.
    Screamer HUD scramble are wired on this machine's player; a scream is a
    noise (a RUSH peak) and wakes the dormant rooms near it. A remote player's
    waits for the mission's ghosts to be streamed.
-5. ~~The stand's builder is local~~: builds are requests (12.0). The
-   mission's ghosts are not streamed to clients yet.
+5. ~~The stand's builder is local, the ghosts not streamed~~: done (12.0).
+   `estate_mission_net_probe` (12): a host and a client by loopback.
 6. ~~Rooms not reset by a load~~: a room the snapshot has dormant is put back
    (`HauntRoom.apply_state(DORMANT)`, residents made again; a guard only if its
    piece is still hidden); a cleared one stays cleared.

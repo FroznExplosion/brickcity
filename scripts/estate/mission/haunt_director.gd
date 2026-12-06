@@ -148,11 +148,27 @@ func attach_net(n: EstateNet) -> void:
 	net = n
 	is_host = n.decides()
 	n.handle(&"mission", func(args: Array, _from: int) -> void: _commit(args[0]))
-	n.on_request(&"mission_ask", func(args: Array, _from: int) -> void: apply(args[0]))
+	n.on_request(&"mission_ask", func(args: Array, _from: int) -> void: receive_ask(args[0]))
 	n.joined.connect(func() -> void:
 		var s: Variant = n.state.get_value("mission")
 		if s is Dictionary:
 			load_state(s, int(n.state.get_value("mission_seq", 0))))
+
+
+## Commands a client may ask for as they are. None today: what a player does
+## reaches the host as the scene's own requests (E, a build, going down),
+## which the host judges and turns into commands. Everything else (acts,
+## checkpoints, rooms, the Seal, lives) is the host's to decide, as
+## EstateNet.act refuses a client's host-only command.
+const CLIENT_VERBS: Array[String] = []
+
+
+## Host: a client's ask. Applied only if its verb is one a client may ask.
+func receive_ask(cmd: Dictionary) -> bool:
+	if not String(cmd.get("do", "")) in CLIENT_VERBS:
+		push_warning("HauntDirector: a client may not ask '%s' (the host decides it)" % cmd.get("do", ""))
+		return false
+	return apply(cmd)
 
 
 ## Ask for a change. The host applies it; a client sends it to the host.

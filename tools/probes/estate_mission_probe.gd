@@ -103,16 +103,21 @@ func _replay() -> void:
 	host.committed.connect(func(cmd: Dictionary) -> void:
 		# Over the wire: JSON both ways.
 		client.receive(JSON.parse_string(JSON.stringify(cmd))))
-	client.send_request = func(cmd: Dictionary) -> void: host.apply(cmd)
+	client.send_request = func(cmd: Dictionary) -> void: host.receive_ask(cmd)
 	host.enter_act(MissionState.Act.ENTRY)
 	host.room_set("foyer", HauntRoom.State.AWAKE)
 	host.room_set("foyer", HauntRoom.State.CLEARED)      # -> explore, cp1
+	var seq_before := host.seq
+	client.request({"do": "checkpoint", "id": "cp9"})
 	client.request({"do": "rebuild", "id": "attic_stair", "placed": 4})
+	var refused_asks := host.seq == seq_before
+	host.rebuild_set("attic_stair", 4)
 	host.seal_piece_found("p1", Vector3(1, 0, 2))
-	client.request({"do": "piece", "id": "p1", "where": "carried", "by": "2"})
+	host.seal_piece_taken("p1", "2")
 	host.tower_add("t1", "wall", Vector3(3, 0, 4), 0.5)
 	host.player_down("2")
-	_ok("the client's requests reached the host (%d commands)" % host.seq,
+	_ok("a client's ask of a host-only command is refused (a checkpoint, a rebuild)", refused_asks)
+	_ok("the host's commands (%d)" % host.seq,
 			int(host.state.rebuild.get("attic_stair", 0)) == 4 and host.state.pieces.p1.where == "carried")
 	var hs := JSON.stringify(host.state, "", true)
 	var cs := JSON.stringify(JSON.parse_string(JSON.stringify(client.state)), "", true)
