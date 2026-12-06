@@ -1,0 +1,18 @@
+{
+	"spawn": [
+		0,
+		2,
+		24
+	],
+	"wings": [
+		{
+			"at": [
+				-17,
+				-18
+			],
+			"build": "house/hub",
+			"turn": 0
+		}
+	],
+	"world": "estate_grounds"
+}

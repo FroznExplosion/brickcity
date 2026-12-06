@@ -27,7 +27,9 @@ extends Node3D
 
 signal panel_shown(id: String, state: String)
 
-const KINDS := ["window", "weak_wall", "rebuild_gap", "rot", "tool_lock"]
+## `bars`: bars across a wing door (Docs/EstateHub.md 8): no hit opens them;
+## the hub asks for "broken" when the wing's relic is stabilised (wing_set).
+const KINDS := ["window", "weak_wall", "rebuild_gap", "rot", "tool_lock", "bars"]
 const STATES := ["intact", "broken", "boarded"]
 ## A panel's health a brick (panel_hit), in the defense's numbers.
 const HP_PER_BRICK := 12.0
@@ -80,6 +82,11 @@ func setup(p_shell: EstateShell, p_bricks: DefenseBricks, states: Dictionary = {
 
 func kind(id: String) -> String:
 	return str(panels.get(id, {}).get("kind", ""))
+
+
+## The room a panel is in (the mark's "room"; "" when not given).
+func room(id: String) -> String:
+	return str(panels.get(id, {}).get("mark", {}).get("room", ""))
 
 
 func look(id: String) -> String:

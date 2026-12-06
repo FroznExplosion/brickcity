@@ -709,3 +709,47 @@ Next for the hub (EstateHub.md 8): the hub's own build (foyer, a wing
 door, a relic; panels by id with kind, position and room); **lamps by fuse
 circuit** (a group name on each lamp in the build, switched through the
 lighting rig); **the bars on a wing door** as a panel opened by `wing_set`.
+
+### 9.11 Built: what the hub asked for, items 1-3 (2026-12-05)
+
+EstateHub.md 8 items 1-3, after play mode (9.10). Also: `set_view` takes
+any Node3D (the player's pawn, as the hub asked, or a camera); the trees
+then draw round the viewport's camera.
+
+- **The hub's build** `content/estate/builds/house/hub.json` and layout
+  `content/estate/rooms/hub.json` (`estate_level.tscn -- --layout=hub`),
+  written by `tools/make/estate_hub_build.gd` (a stand-in until the real
+  hub is built in the builder). 735 bricks; 700 in the shell, 4 tiles,
+  3,326 triangles. A foyer (tiled, 4 tiles missing) and the east wing
+  north of it, behind a 2-stud wall:
+  - panels with the ids of `content/estate/data/estate_hub.json`:
+    `foyer_w1`, `foyer_w2`, `east_w1` (glass windows), `east_door_rot` (rot,
+    starts `broken`: the door clear), and **`east_door_bars`** (new; for
+    the hub's layout file);
+  - every panel carries its room (`"room": "foyer" | "east"`;
+    `EstatePanels.room(id)`);
+  - lamps `foyer_l1`, `foyer_l2` (circuit `foyer`), `east_l1`, `east_l2`
+    (circuit `east`);
+  - points: `relic_brickwell` (the pedestal's top), `fuse_foyer`,
+    `fuse_east`, `spawn` (outside the front door).
+- **Bars**: panel kind `bars` (`EstatePanels.KINDS`). No hit opens them,
+  whatever the element; a request does (`panel_set(id, true)`, which the
+  hub makes when `wing_set` lights the wing). Broken, the bars come off as
+  pieces.
+- **Lamps by circuit**: `EstateLamps` (`scripts/estate/house/estate_lamps.gd`),
+  one per wing. Lamp marks are kept in `recipe.meta["estate"]["lamps"]`:
+  `{id, circuit, at (cell), colour, range, energy}`. Each lamp is a glowing
+  shade plus an unshadowed `OmniLight3D`, distance-faded at 28 m.
+  `set_circuit(circuit, on)` is the look on every machine; the fuse state
+  stays the hub's. `EstateLevel.set_circuit` switches every wing;
+  `EstateLevel.panels_with(id)` and `point(id)` find panels and points
+  across wings.
+- `estate_house_hub_probe` 21/0.
+
+For the hub: add `{"id": "east_door_bars", "kind": "bars", "wing": "east"}`
+to its layout; on `wing_set east lit` ask `panel_set("east_door_bars", true)`
+and `set_circuit("east", true)`; on `fuse_set`, `set_circuit(fuse, state ==
+"ok")`. Points for the relic, the fuse boxes and the spawn: `level.point(id)`.
+
+Not yet: a lamp tool in the builder (lamps and points are written by the
+generators only); shadowed near lamps through the lighting rig; a ceiling.
