@@ -117,6 +117,12 @@ func _take(r: MissionRun) -> void:
 	else:
 		push_warning("HubScene: the level has none of the hub's panels")
 	hub.show_panels()
+	# House's furniture (EstateRooms): a hit piece asks the hub; the hub's
+	# furniture_set shows it broken on every machine, and in a save.
+	level.set_furniture_commit(func(op: String, args: Array) -> void:
+		if op == "furniture_set" and args.size() == 2:
+			hub.request("furniture_set", [String(args[0]), String(args[1])]))
+	_show_furniture()
 	_show_lamps()
 	hub.committed.connect(_on_committed)
 
@@ -126,6 +132,8 @@ func _exit_tree() -> void:
 		if hub.committed.is_connected(_on_committed):
 			hub.committed.disconnect(_on_committed)
 		hub.detach_panels()
+	if level != null and is_instance_valid(level):
+		level.set_furniture_commit(Callable())
 
 
 func _process(delta: float) -> void:
@@ -193,9 +201,17 @@ func _show_lamps() -> void:
 		level.set_circuit(String(f.id), hub.circuit_on(String(f.id)))
 
 
+## The furniture as the state has it (after a load or a welcome).
+func _show_furniture() -> void:
+	for id in hub.broken_furniture():
+		level.show_furniture(String(id), "broken")
+
+
 func _on_committed(seq: int, op: String, args: Array) -> void:
 	if op == "fuse_set" or op == "wing_set":
 		_show_lamps()
+	if op == "furniture_set":
+		level.show_furniture(String(args[0]), String(args[1]))
 	var said := caretaker.line_for(seq, op, args, hub)
 	if said != "":
 		say(said)

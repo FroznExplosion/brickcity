@@ -75,6 +75,7 @@ joiner's welcome and every machine's copy are one thing.
 | `hub/mission` | `{}`, or `{relic, since_seq}` while one runs |
 | `hub/said/<key>` | how often a hint was said |
 | `hub/beat/<id>` | a story beat that has run (the visit it ran on) |
+| `hub/furniture/<id>` | `"broken"` (absent: intact): House's furniture (EstateRooms), 2026-12-06 |
 | `panel/<id>` | `"intact"`, `"broken"` or `"boarded"` (EstatePanelState, Docs/EstateNet.md 8.2) |
 
 **Panels: one command for the hub and every mission,** `panel_set [id,
@@ -325,6 +326,16 @@ What House gave the hub (2026-12-06, EstateHouse.md 9.11), all used by
    a bare `panel_ask` is held to it too): bars only come off, and only when
    their wing is lit. `HubDirector.end_mission` takes a wing's bars off
    right after `wing_set lit`.
+4. **Furniture state** (added 2026-12-06 by the House chat, taking over this
+   doc's open item): the op `furniture_set [id, "intact" | "broken"]`, key
+   `hub/furniture/<id>` (saved with the hub). House's `EstateRooms` asks it
+   when a laid piece loses bricks (`level.set_furniture_commit`, wired in
+   `HubScene._take`; the panels keep `attach_panels`'s own hook); every
+   machine shows the committed state (`level.show_furniture`), and a new hub
+   scene shows the broken pieces after a load or a welcome
+   (`HubScene._show_furniture`). A broken piece is not laid again when its
+   room streams back in. `estate_hub_scene_probe` 26/0 (a hit table broken
+   through the hub, still broken in the next hub scene).
 
 ## 9. The caretaker
 
