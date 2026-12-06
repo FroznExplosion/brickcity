@@ -54,6 +54,15 @@ const STAIR_ID := "attic_stair"
 const STAIR_CORNER := Vector3(-1.85, 0.0, -25.875)
 const STAIR_CENTRE := Vector3(-0.8, 0.0, -25.0)
 const STAIR_REACH := 2.6
+## The house's panels (Docs/EstateHouse.md 5, Estate.md 3), as House's
+## EstateShell takes them: one brick build in world cells (a cell is a stud
+## by a plate by a stud), its panel marks in meta. The attic stair is a
+## REBUILD GAP (starts broken); the conservatory's north wall has two WINDOWS.
+const CELL := Vector3(0.35, 0.14, 0.35)
+const WINDOWS := {"window_w": -4.0, "window_e": 4.0}
+const WINDOW_WALL_Z := -56.0
+const WINDOW_SILL := 7          # plates: 0.98 m
+const WINDOW_COURSES := 3       # 1.26 m of glass
 const GUARDS := {"library": [&"armchair", SpecialBehavior.Kind.MIMIC],
 		"nursery": [&"wardrobe", SpecialBehavior.Kind.HANGMAN],
 		"attic": [&"chair", SpecialBehavior.Kind.WARDEN]}
@@ -127,6 +136,51 @@ static func stair_recipe() -> BuildRecipe:
 	return r
 
 
+## The panels as one build for EstateShell (world cells; the shell is placed
+## at its origin cell, `shell_position`).
+static func panel_recipe() -> BuildRecipe:
+	var r := BuildRecipe.new()
+	r.name = "Brickwell panels"
+	r.kind = "building"
+	var marks: Array = []
+	var s0 := stair_cell()
+	var st := stair_recipe()
+	var hi := Vector3i.ZERO
+	for i in st.size():
+		r.add(st.part_of(i), st.cell_of(i) + s0, st.colour_of(i))
+	var d := st.chunk_dims()
+	marks.append({"panel": "rebuild_gap", "id": STAIR_ID, "starts": "broken",
+			"lo": [s0.x, s0.y, s0.z], "hi": [s0.x + d.x - 1, s0.y + d.y - 1, s0.z + d.z - 1]})
+	var glass := HauntFurniture.colour("white", 0)
+	var cz := floori(WINDOW_WALL_Z / CELL.z)
+	for id in WINDOWS:
+		var cx := roundi(float(WINDOWS[id]) / CELL.x) - 2
+		for c in WINDOW_COURSES:
+			r.add("brick_1x4_x", Vector3i(cx, WINDOW_SILL + c * 3, cz), glass)
+		marks.append({"panel": "window", "id": id, "lo": [cx, WINDOW_SILL, cz],
+				"hi": [cx + 3, WINDOW_SILL + WINDOW_COURSES * 3 - 1, cz]})
+	r.meta["estate"] = {"panels": marks}
+	var _h := hi
+	return r
+
+
+static func stair_cell() -> Vector3i:
+	return Vector3i(roundi(STAIR_CORNER.x / CELL.x), 0, roundi(STAIR_CORNER.z / CELL.z))
+
+
+## Where the shell goes for `panel_recipe` (its origin cell in the world).
+static func shell_position(r: BuildRecipe) -> Vector3:
+	var o := r.origin()
+	return Vector3(o.x * CELL.x, o.y * CELL.y, o.z * CELL.z)
+
+
+## A window's opening in its wall (x from, x to, y from, y to), metres.
+static func window_opening(id: String) -> Array:
+	var cx := roundi(float(WINDOWS[id]) / CELL.x) - 2
+	return [cx * CELL.x, (cx + 4) * CELL.x, WINDOW_SILL * CELL.y,
+			(WINDOW_SILL + WINDOW_COURSES * 3) * CELL.y]
+
+
 ## Is `p` inside room `id` (its floor box, a little grown)?
 func in_room(id: String, p: Vector3) -> bool:
 	var b: AABB = rooms[id].box
@@ -189,6 +243,9 @@ func _walls(id: String, col: Color) -> void:
 				gaps.append(at.x)
 			elif i >= 2 and absf(at.x - a.x) < 0.01:
 				gaps.append(at.z)
+		if id == "conservatory" and i == 0:
+			_window_wall(a, c, col)
+			continue
 		_wall_run(a, c, gaps, col, "%s_%d" % [id, i])
 
 
@@ -213,6 +270,26 @@ func _wall_run(a: Vector3, b: Vector3, gaps: Array, col: Color, label: String) -
 		cur = g1
 	if s1 > cur:
 		_segment(along_x, fixed, cur, s1, 0.0, H, col, "%s%d" % [label, n])
+
+
+## The conservatory's north wall: two window openings (the panels' bricks
+## stand in them), boxes round them.
+func _window_wall(a: Vector3, b: Vector3, col: Color) -> void:
+	var z := a.z
+	var cur := minf(a.x, b.x)
+	var end := maxf(a.x, b.x)
+	var n := 0
+	var ops: Array = []
+	for id in WINDOWS:
+		ops.append(window_opening(id))
+	ops.sort_custom(func(p: Array, q: Array) -> bool: return float(p[0]) < float(q[0]))
+	for o in ops:
+		_segment(true, z, cur, float(o[0]), 0.0, H, col, "ConsN%d" % n)
+		_segment(true, z, float(o[0]), float(o[1]), 0.0, float(o[2]), col, "ConsSill%d" % n)
+		_segment(true, z, float(o[0]), float(o[1]), float(o[3]), H, col, "ConsHead%d" % n)
+		cur = float(o[1])
+		n += 1
+	_segment(true, z, cur, end, 0.0, H, col, "ConsN%d" % n)
 
 
 func _segment(along_x: bool, fixed: float, s0: float, s1: float, y0: float, y1: float,
