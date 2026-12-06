@@ -36,8 +36,10 @@ const FUSE_STATES := ["ok", "blown"]
 
 var net: EstateNet
 var layout: Dictionary
-## Panel id -> kind ("window", "rot", ...), from the layout.
+## Panel id -> kind ("window", "rot", "bars", ...), from the layout.
 var kinds := {}
+## Panel id -> its wing id, from the layout ("" if none).
+var panel_wing := {}
 ## House's panels in the scene, once attached: they draw what is committed.
 var panels: EstatePanels = null
 ## The panels' command and state (the Net's).
@@ -51,14 +53,26 @@ func _init(estate_net: EstateNet, hub_layout: Dictionary) -> void:
 	panel_state = EstatePanelState.new(net)
 	for p in layout.get("panels", []):
 		kinds[p.id] = p.get("kind", "window")
+		panel_wing[p.id] = str(p.get("wing", ""))
 		panel_state.add(p.id, kinds[p.id], p.get("start", "intact"))
+	# The hub's own panel rules, on top of EstatePanelState's: checked for the
+	# hub's ops and for a client's panel_ask alike.
+	panel_state.check = panel_rule
 	panel_state.changed.connect(_on_panel_changed)
+	listen()
+	net.applied.connect(_on_applied)
+
+
+## Register (again) the hub's commands and requests, and its panels', on the
+## net. A mission on the same net registers its own (its EstatePanelState
+## takes panel_set over); the hub scene calls this when it comes back.
+func listen() -> void:
 	for op in OPS:
 		if op != "panel_set":
 			net.handle(StringName("hub_" + op), _on_command.bind(op))
 	net.handle(&"hub_load", _on_load)
 	net.on_request(&"hub_ask", _on_ask)
-	net.applied.connect(_on_applied)
+	panel_state.listen()
 
 
 # --------------------------------------------------------------------------- reads
@@ -124,6 +138,40 @@ func panel(id: String) -> String:
 	return panel_state.state_of(id)
 
 
+## The hub's rules for a panel change, beyond EstatePanelState's. Bars on a
+## wing door (House's kind "bars": no hit opens them) come off only when
+## their wing is lit, and never go back (progress is never undone).
+func panel_rule(id: String, state: String) -> bool:
+	if kinds.get(id, "") == "bars":
+		return state == "broken" and wing(panel_wing.get(id, "")) == "lit"
+	return true
+
+
+## The bars panels of a wing (the director takes them off when it is lit).
+func bars_of(wing_id: String) -> Array:
+	var out: Array = []
+	for id in kinds:
+		if kinds[id] == "bars" and panel_wing.get(id, "") == wing_id:
+			out.append(id)
+	return out
+
+
+## Is a fuse's circuit lit? Its fuse ok and its wing lit (or always lit).
+## The circuit's id is the fuse's (House's lamps by circuit). The hub scene
+## shows it with EstateLevel.set_circuit.
+func circuit_on(fuse_id: String) -> bool:
+	if fuse(fuse_id) != "ok":
+		return false
+	for f in layout.get("fuses", []):
+		if str(f.id) == fuse_id:
+			var w := str(f.get("wing", ""))
+			for wd in layout.get("wings", []):
+				if str(wd.id) == w and bool(wd.get("always_lit", false)):
+					return true
+			return wing(w) == "lit"
+	return false
+
+
 ## A hub op's panel state: the string, or the bool form (true breaks, false
 ## mends: boards for a window, intact for anything else). "" if neither.
 func panel_word(id: String, v: Variant) -> String:
@@ -170,6 +218,14 @@ func attach_panels(p: EstatePanels) -> void:
 	p.commit = func(op: String, args: Array) -> void:
 		if op == "panel_set" and args.size() == 2:
 			request("panel_set", [String(args[0]), String(args[1])])
+
+
+## The hub scene is going (a mission starts): its panels are no longer drawn.
+func detach_panels() -> void:
+	if panels != null and is_instance_valid(panels):
+		panels.commit = Callable()
+	panels = null
+	panel_state.panels = null
 
 
 ## Show every hub panel as the state has it (after a load or a welcome).
