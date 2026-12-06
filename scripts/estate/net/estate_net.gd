@@ -46,7 +46,11 @@ const DEFAULT_PORT := 24680
 ## Four players: the host and three.
 const MAX_CLIENTS := 3
 
-enum { M_CMD, M_REQ, M_WELCOME, M_STREAM }
+enum { M_CMD, M_REQ, M_WELCOME, M_STREAM, M_REQS }
+
+## Merged requests (`ask_merged`) leave a client at most this often: one packet
+## holding every merged request since the last.
+const MERGE_EVERY := 0.1
 
 var mode := Mode.SOLO
 var peer_id := HOST_ID
@@ -72,6 +76,10 @@ var _link: EstateLink = null
 var _applying := false
 var _welcomed := false
 var _next_loop_id := 2
+var _merged := {}        # client: key -> [name, args, sum_at]
+var _merge_t := 0.0
+## Merged requests the host ran (each row counts once, however many asks it summed).
+var merged_rows := 0
 
 
 func _init() -> void:
@@ -160,6 +168,9 @@ func leave() -> void:
 	if mode == Mode.HOST:
 		for id in _clients.duplicate():
 			_peer_down(id)
+	if mode == Mode.CLIENT:
+		flush_merged()
+	_merged.clear()
 	if _link != null:
 		_link.close()
 	_link = null
@@ -218,6 +229,43 @@ func ask(name: StringName, args: Array = []) -> void:
 	requests_sent += 1
 
 
+## Ask, merged: for a request made every tick (a beam's hits). On the host it
+## runs at once, like `ask`. On a client, asks with the same `key` until the
+## next send (MERGE_EVERY) become one: `args[sum_at]` summed (an index, or an
+## Array of them), every other arg the newest. All of a client's merged asks then go as ONE packet, and the host
+## runs each row's request as if it had been asked once.
+func ask_merged(name: StringName, args: Array, key: Variant, sum_at: Variant = 1) -> void:
+	if mode != Mode.CLIENT:
+		_run_request(name, args, peer_id)
+		return
+	if not _welcomed:
+		return
+	var k := "%s|%s" % [name, str(key)]
+	var had: Variant = _merged.get(k)
+	if had == null:
+		_merged[k] = [name, args.duplicate(), sum_at]
+		return
+	var row := args.duplicate()
+	for i in (sum_at if sum_at is Array else [sum_at]):
+		row[i] = float((had[1] as Array)[i]) + float(args[i])
+	had[1] = row
+
+
+## Send every merged ask now (also done by itself every MERGE_EVERY).
+func flush_merged() -> void:
+	_merge_t = 0.0
+	if _merged.is_empty():
+		return
+	var rows: Array = []
+	for k in _merged:
+		var e: Array = _merged[k]
+		rows.append([e[0], e[1]])
+	_merged.clear()
+	if mode == Mode.CLIENT and _welcomed:
+		_send(HOST_ID, [M_REQS, rows], true, &"merged")
+		requests_sent += 1
+
+
 ## Unreliable: host -> every client; client -> host.
 func stream(kind: StringName, data: Variant) -> void:
 	if mode == Mode.HOST:
@@ -230,8 +278,12 @@ func stream(kind: StringName, data: Variant) -> void:
 
 # --------------------------------------------------------------------------- inside
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	poll()
+	if not _merged.is_empty():
+		_merge_t += delta
+		if _merge_t >= MERGE_EVERY:
+			flush_merged()
 
 
 ## Deliver what arrived. Called every physics frame; a probe may call it too.
@@ -336,6 +388,11 @@ func _receive(from: int, bytes: PackedByteArray) -> void:
 		M_REQ:
 			if mode == Mode.HOST and from in _clients:
 				_run_request(m[1], m[2], from)
+		M_REQS:
+			if mode == Mode.HOST and from in _clients:
+				for row in m[1]:
+					merged_rows += 1
+					_run_request(row[0], row[1], from)
 		M_WELCOME:
 			if mode == Mode.CLIENT and from == HOST_ID:
 				peer_id = int(m[1])

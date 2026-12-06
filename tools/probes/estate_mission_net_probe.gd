@@ -133,6 +133,35 @@ func _run() -> void:
 	var gone := await _until(func() -> bool: return not is_instance_valid(cg) or cg.phase == BaseGhost.Phase.GONE, 30)
 	_ok("put down on the host, it is gone on the client", gone)
 
+	# A client's beam on a guard: its pull goes to the host's tug (guard_pull).
+	var hguard: GuardianSpirit = null
+	for g in host.guards:
+		if is_instance_valid(g) and g is GuardianSpirit:
+			hguard = g
+			break
+	var ggid := int(hguard.get_meta(&"gid", -1)) if hguard != null else -1
+	var cguard := client.ghost(ggid) as GuardianSpirit
+	if hguard != null:
+		hguard.break_shell()
+	var exposed := await _until(func() -> bool:
+		return cguard != null and cguard.phase == BaseGhost.Phase.EXPOSED, 60)
+	var rows0 := hn.merged_rows
+	var bar_top := hguard.tug.bar if hguard != null else 0.0
+	for i in 45:
+		if cguard != null:
+			# What the client's VacuumBeam does each tick it holds the guard.
+			cguard.apply_pull(cguard.global_position + Vector3(0, 0, 3), 1.0 / 30.0, 1.0)
+		await physics_frame
+		if hguard != null:
+			bar_top = maxf(bar_top, hguard.tug.bar)
+	await _frames(10)
+	_ok("a client's beam on a guard pulls the host's tug (bar %.2f -> %.2f, %d summed pulls)" % [
+			CaptureTug.START, bar_top, hn.merged_rows - rows0],
+			exposed and bar_top > CaptureTug.START + 0.02 and hn.merged_rows > rows0
+			and hn.merged_rows - rows0 <= 17)    # 1.5 s at ~10 sends a second, not 45
+	_ok("...and not the client's copy (it has no tug of its own)",
+			cguard != null and cguard.tug.pending_pull() == 0.0)
+
 	# Host-only asks.
 	var cp := String(host.director.state.checkpoint)
 	client.director.request({"do": "checkpoint", "id": "cp9"})
