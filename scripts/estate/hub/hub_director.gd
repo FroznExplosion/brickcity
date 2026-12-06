@@ -29,18 +29,9 @@ const DANGER_ROT := 0.5
 ## Seconds with something broken and nothing fixed before the caretaker hints.
 const HINT_AFTER := 60.0
 
-## A relic's flashback starts with this much of each player's flashback
-## bricks and plasma unless its layout entry says otherwise (Estate.md 8.3).
-const FLASHBACK_BRICKS := 0.0
-const FLASHBACK_PLASMA := 60.0
-
 var state: HubState
 var layout: Dictionary
 var beats: Array = []
-## The Net chat's wallets (Estate.md 8.2-8.4) when the scene has them: a
-## mission is a flashback there (fresh flashback pools, the lives pool set,
-## scores into the relic's chest at its end).
-var wallets: EstateWallets = null
 
 var _in_hub := 0.0
 var _since_fix := 0.0
@@ -89,17 +80,11 @@ func arrive() -> int:
 	return _run_due(false)
 
 
-## Any player at the relic: the whole team goes. False if a mission is on.
-## With wallets, the flashback starts too, the lives pool from the scaling
-## table for the team as it is now.
+## Any player at the relic: the whole team goes (MissionRun changes scene on
+## every machine). False if a mission is on. The mission starts its own
+## flashback (EstateWallets: fresh pools, the lives pool) and ends it.
 func start_mission(relic: String) -> bool:
-	if not state.commit("mission_start", [relic]):
-		return false
-	if wallets != null:
-		var r: Dictionary = _relic(relic)
-		wallets.flashback_start(relic, float(r.get("bricks", FLASHBACK_BRICKS)),
-				float(r.get("plasma", FLASHBACK_PLASMA)), EstateScaling.ivalue("lives", team_size()))
-	return true
+	return state.commit("mission_start", [relic])
 
 
 ## Players in the team: player ids (a machine may hold several, split
@@ -109,20 +94,11 @@ func team_size() -> int:
 	return maxi(1, pl.size() if not pl.is_empty() else state.net.peers().size())
 
 
-func _relic(id: String) -> Dictionary:
-	for r in layout.get("relics", []):
-		if r.id == id:
-			return r
-	return {}
-
-
 ## The host's MissionRun saw the mission end. A win stabilises the relic and
 ## lights its wing. Nothing is taken away by a loss.
 func end_mission(relic: String, won: bool) -> bool:
 	if not state.commit("mission_end", [relic, won]):
 		return false
-	if wallets != null:
-		wallets.flashback_end()
 	if won:
 		state.commit("relic_set", [relic, "stabilised"])
 		var w: String = _relic_wing.get(relic, "")

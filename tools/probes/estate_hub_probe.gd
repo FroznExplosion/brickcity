@@ -401,24 +401,6 @@ func _mission() -> void:
 	dir.arrive()
 	_ok("mission: coming back counts the visit (%d)" % s.visits(), s.visits() == 2)
 
-	# With the Net chat's wallets: a mission is a flashback (Estate.md 8.2-8.4).
-	var w := _solo()
-	var wl := EstateWallets.new()
-	wl.net = w.net
-	# Its two handlers this needs (its _ready also wants EstatePlayers).
-	w.net.handle(EstateWallets.FLASHBACK, wl._on_flashback)
-	w.net.handle(EstateWallets.FLASHBACK_END, wl._on_flashback_end)
-	w.net.handle(EstateWallets.LIVES, func(args: Array, _from: int) -> void:
-		w.net.state.set_value("lives", int(args[0])))
-	var wd := HubDirector.new(w, layout)
-	wd.wallets = wl
-	wd.start_mission("brickwell")
-	var during := wl.in_flashback()
-	var lives := wl.lives()
-	wd.end_mission("brickwell", true)
-	_ok("mission: with wallets it is a flashback (in one: %s, lives %d), over at its end" % [during, lives],
-			during and lives == EstateScaling.ivalue("lives", 1) and not wl.in_flashback())
-	wl.free()
 
 
 func _scaling() -> void:
