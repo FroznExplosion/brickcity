@@ -15,8 +15,9 @@ extends SceneTree
 ##   pack      content/estate/ is a pack ContentPacks finds.
 ##
 ## Estate's own files: scripts/estate/, scenes/estate/, content/estate/ and
-## tools/probes/estate_*. Words are matched whole, in code with comments
-## stripped, against every class_name in the project.
+## tools/probes/estate_* and tools/make/estate_* (its content generators).
+## Words are matched whole, in code with comments stripped, against every
+## class_name in the project.
 
 const ESTATE_SCRIPTS := "res://scripts/estate/"
 const ESTATE_PROBE_PREFIX := "estate_"
@@ -43,6 +44,8 @@ const ALLOWED := [
 	"BrickNear", "PieceMeshes", "MeshMerge",
 	# house builder (Docs/EstateHouse.md 6.1): the workshop's bench, by its hooks
 	"BrickBench",
+	# the level's grounds (Docs/EstateHouse.md 9.9): the heightfield scene, by path
+	"BrickTerrain",
 	# net
 	"WorldAuthority", "DamageLog",
 	# core
@@ -145,7 +148,8 @@ func _init() -> void:
 
 func _is_estate(p: String) -> bool:
 	return p.begins_with(ESTATE_SCRIPTS) \
-			or (p.begins_with("res://tools/probes/") and p.get_file().begins_with(ESTATE_PROBE_PREFIX))
+			or (p.begins_with("res://tools/probes/") and p.get_file().begins_with(ESTATE_PROBE_PREFIX)) \
+			or (p.begins_with("res://tools/make/") and p.get_file().begins_with(ESTATE_PROBE_PREFIX))
 
 
 func _walk(dir: String, out: Array[String]) -> void:

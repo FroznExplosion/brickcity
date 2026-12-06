@@ -1,0 +1,113 @@
+class_name EstateLevel
+extends Node3D
+## The estate as one level (Docs/EstateHouse.md 9.4, 9.9): the hand-built
+## terrain and the house on it.
+##
+##     godot --path . res://scenes/estate/estate_level.tscn
+##     godot --path . res://scenes/estate/estate_level.tscn -- --layout=manor
+##
+## The GROUNDS are the heightfield scene (scenes/heightfield_test.tscn) on the
+## level's own world file (content/estate/worlds/<world>.json): its terrain,
+## water, trees, camera and its terrain editor (Terrain.md 20: pads, paint,
+## raise / lower / flatten / smooth brushes; Ctrl+S saves the world). So the
+## terrain is shaped by hand with the house standing in it.
+##
+## The HOUSE is a layout (content/estate/rooms/<layout>.json):
+##     {"world": "estate_grounds", "spawn": [x, y, z] metres,
+##      "wings": [{"build": "house/<name>", "at": [stud x, stud z], "turn": 0-3}]}
+## Each wing is an EstateShell (closed tiles, studs, merged collision) with its
+## near tier (bevelled bricks up close) and its panels (EstatePanels, laid in
+## one DefenseBricks for the level). A wing stands on the ground under its
+## middle: re-shape the pad and it follows on the next load.
+
+const GROUNDS_SCENE := "res://scenes/heightfield_test.tscn"
+
+@export var layout_name := "manor"
+
+var layout := {}
+var grounds: Node3D
+var bricks: DefenseBricks
+## One entry a wing: {build, shell, near, panels}.
+var wings: Array[Dictionary] = []
+var status := ""
+
+
+func _ready() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--layout="):
+			layout_name = arg.split("=")[1]
+	layout = load_layout(layout_name)
+	grounds = (load(GROUNDS_SCENE) as PackedScene).instantiate() as Node3D
+	grounds.name = "Grounds"
+	grounds.set("world_name", str(layout.get("world", "estate_grounds")))
+	add_child(grounds)
+	bricks = DefenseBricks.new()
+	add_child(bricks)
+	for w: Dictionary in layout.get("wings", []):
+		var made := lay_wing(w)
+		if not made.is_empty():
+			wings.append(made)
+	var spawn: Array = layout.get("spawn", [])
+	var cam = grounds.get("_camera")
+	if spawn.size() == 3 and cam is Node3D:
+		var at := Vector3(float(spawn[0]), float(spawn[1]), float(spawn[2]))
+		at.y += ground_height(Vector2(at.x, at.z))
+		(cam as Node3D).global_position = at
+		(cam as Node3D).look_at(wings[0].shell.global_position if not wings.is_empty() else Vector3.ZERO)
+	print("[estate-level] %s" % status)
+
+
+## The layout `name` from the content packs, or {} (with a warning).
+static func load_layout(layout: String) -> Dictionary:
+	var path := ContentPacks.resolve("rooms/%s.json" % layout)
+	if path == "":
+		push_warning("EstateLevel: no layout rooms/%s.json" % layout)
+		return {}
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
+	return parsed if parsed is Dictionary else {}
+
+
+## Metres up to the top of the ground at (x, z) metres.
+static func ground_height(xz: Vector2) -> float:
+	var cell := BrickWorld.get_cell_size()
+	var sp := BrickTerrain.surface_plate(roundi(xz.x / cell.x), roundi(xz.y / cell.z))
+	return (sp + 1) * cell.y
+
+
+## One wing of the layout laid: its shell placed on the ground, its near tier
+## and its panels. {} when its build is missing.
+func lay_wing(w: Dictionary) -> Dictionary:
+	var rel := "builds/%s.json" % str(w.get("build", ""))
+	var path := ContentPacks.resolve(rel)
+	if path == "":
+		push_warning("EstateLevel: no build %s" % rel)
+		status += "missing %s; " % rel
+		return {}
+	var r := BuildRecipe.load_from(path)
+	var turn := int(w.get("turn", 0))
+	if turn != 0:
+		r = r.turned(turn)
+	var shell := EstateShell.new()
+	shell.name = "Wing_" + str(w.build).get_file()
+	var s := shell.build_from(r)
+	var cell := BrickWorld.get_cell_size()
+	var at: Array = w.get("at", [0, 0])
+	var corner := Vector2(float(at[0]) * cell.x, float(at[1]) * cell.z)
+	var b: Array = r.bounds()
+	var size: Vector3i = b[1]
+	var middle := corner + Vector2(size.x * cell.x, size.z * cell.z) * 0.5
+	# Placed before it enters the tree: its bodies join the space where it stands.
+	shell.position = Vector3(corner.x, ground_height(middle), corner.y)
+	add_child(shell)
+	var near := EstateShellNear.new(shell)
+	shell.add_child(near)
+	var panels := EstatePanels.new()
+	shell.add_child(panels)
+	panels.setup(shell, bricks)
+	status += "%s: %d bricks, %d tiles, %d tris, %d panels; " % [w.build, s.bricks, s.tiles, s.tris, s.panels]
+	return {"build": str(w.build), "shell": shell, "near": near, "panels": panels}
+
+
+# The pause menu's scene hooks: the grounds answer.
+func pause_allowed() -> bool:
+	return grounds != null and grounds.has_method("pause_allowed") and bool(grounds.call("pause_allowed"))
