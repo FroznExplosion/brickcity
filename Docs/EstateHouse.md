@@ -588,10 +588,9 @@ state and its "was" flag. Two sides:
   ignores hits.
 - **Tool locks**: one `ToolLock` per `tool_lock` panel, in the panel's box,
   `open_sink` = `panel_set(id, true)`. `show_state(id, "broken")` calls its
-  `set_open(true)`. Its placeholder box and body are hidden, because the
-  panel's bricks are the look and the collision. **For Capture:** a
-  `placeholder := true` export on ToolLock would be cleaner than hiding its
-  children from outside (`set_open(false)` shows its box again).
+  `set_open(true)`. `lock.placeholder = false` (Capture's switch, added
+  2026-12-05 in 8e15865a, which also changed this file): the lock builds
+  no box or body of its own; the panel's bricks are its look and collision.
 - `centre(id)` (aim point, the hub's "where") and `outward(id)`.
 
 `estate_house_panels_probe` 19/0: window broken by hits (pieces fly),
