@@ -637,6 +637,11 @@ void bump_field_version();
 bool generated_cells(int tx, int tz, int y_lo, int y_hi, std::vector<uint8_t> &vox,
         std::vector<int16_t> &gtop, uint32_t *field = nullptr,
         int lx0 = 0, int lx1 = TILE, int lz0 = 0, int lz1 = TILE);
+/// Each column's generated top plate and the material there (255 under the
+/// bedrock) of tile (tx, tz), plate[lx + TILE * lz]: generated_cells' gtop
+/// and its cell at that plate, without making the courses between the
+/// tile's lowest and highest tops (Docs/TerrainRegions.md 15.9). Any thread.
+bool generated_tops(int tx, int tz, int16_t *plate, uint8_t *mat);
 /// This thread's generated_cells make every cell (never the kept tiles):
 /// region_fit_probe's check that both give the same cells.
 void set_generated_made_only(bool on);
