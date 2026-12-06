@@ -956,3 +956,24 @@ real house is built. To replace them:
 5. Time it: `-- --estate-bench` (editor closed, nothing else running).
 
 `estate_house_builder_probe` 26/0 (F12 into a scratch layout).
+
+### 9.19 Measured: the heavy fight (2026-12-06)
+
+The bench's second fight: the mission's **defense from its last round**
+(`HauntStand.defense_rounds()`, round 4 "THE BOILER": the boss -- a brood
+wearing the boiler -- and 18 more on three lanes), in the hub's foyer, the
+same camera. Run at 16:22, editor closed, nothing else running, start
+72 C, peak 83 C, not held back:
+
+| fight | frame mean / worst ms | GPU ms | draws | tris | |
+|---|---|---|---|---|---|
+| holdout | 5.48 / 9.90 | 4.73 | 381 | 0.95 M | 13 ghosts, 6 pieces |
+| defense, round 4 | 5.49 / **23.29** | 4.64 | 365 | 0.97 M | 13 ghosts at most, the boss up |
+
+- The house with a full fight in it is **~5.5 ms a frame** at 720p: two
+  thirds of the 16.6 ms budget left. The house itself is not what costs.
+- **One frame over budget (23 ms) in the boss round**: a spawn (the boss's
+  or its brood's worn build laid and baked when it comes) is the likely
+  cause. That is the mission's (HauntStand / WornBuild), for the Mission
+  chat to trace (a spike log round the boss's arrival).
+- Picture: `user://dev/estate_fight_defense.png`.
