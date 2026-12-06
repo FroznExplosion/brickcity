@@ -31,10 +31,10 @@ static func load_lines() -> HubCaretaker:
 static func key_for(op: String, args: Array, state: HubState) -> String:
 	match op:
 		"panel_set":
-			# The agreed bool form: true breaks, false mends (a window gets
-			# boards; a rot panel false is rot grown back over its door).
+			# The committed state word (EstatePanelState): broken, or mended
+			# (a window boarded; a rot panel intact is rot grown back over its door).
 			var rot: bool = state.kinds.get(args[0], "") == "rot"
-			if bool(args[1]):
+			if state.panel_word(str(args[0]), args[1]) == "broken":
 				return "rot_burnt" if rot else "window_broke"
 			return "door_sealed" if rot else "window_boarded"
 		"fuse_set":
