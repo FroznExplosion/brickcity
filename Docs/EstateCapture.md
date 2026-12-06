@@ -135,7 +135,8 @@ tether, plasma for rot), `panel_id`, `work_seconds` (2), progress that decays
 0.15 a second when nobody works it (rot grows back). The stream works the lock
 nearest the crosshair in the outer cone when it holds no ghost; the wrong mode
 draws onto it and does nothing (`wrong_tool(with, needs)` once a second, for a
-hint).
+hint). The stream stays on the lock it took until the trigger is let go: once
+that lock opens the stream goes to nothing, not to the next lock in the cone.
 
 **Agreed with the House chat** (2026-12-04, Docs/EstateHouse.md 9.4):
 
@@ -205,8 +206,7 @@ a command that each machine applies to its own beam (Net).
 
 ## 7. Open
 
-1. Once a lock opens, the stream jumps to the next lock in the cone (and says
-   "wrong tool" there). Fine for now; a lock could be locked on until let go.
+1. (Done 2026-12-06: the stream stays on its lock until let go.)
 2. Over the net (the Net chat): a client's beam pulls on the host from its
    synced aim (section 6) but without its counter; an escape throws off only
    the host's own beam -- it should be a command each machine applies to its

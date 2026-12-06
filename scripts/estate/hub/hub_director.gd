@@ -104,6 +104,9 @@ func end_mission(relic: String, won: bool) -> bool:
 		var w: String = _relic_wing.get(relic, "")
 		if w != "":
 			state.commit("wing_set", [w, "lit"])
+			# The wing's door bars come off with it (House's "bars").
+			for id in state.bars_of(w):
+				state.commit("panel_set", [id, "broken"])
 	return true
 
 

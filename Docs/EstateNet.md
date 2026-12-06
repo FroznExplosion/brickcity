@@ -244,6 +244,10 @@ bool on the wire). `EstatePanelState` (net folder) owns it:
   (true breaks, false mends: boards for a window), turned into the word
   before the command. Old saves with the bool and `/was` keys are read into
   the word.
+- Two on one net (the hub's waits while a mission's runs) share the
+  command name, so the last made holds it. `listen()` registers it again:
+  the hub scene calls it, through `HubState.listen()`, when it comes back
+  (Docs/EstateHub.md 5; added by the Hub chat 2026-12-06).
 
 ## 8.3 Every-tick requests: beam hits and guard pulls (added 2026-12-06)
 
