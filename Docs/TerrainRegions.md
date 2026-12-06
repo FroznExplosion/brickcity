@@ -2414,3 +2414,35 @@ surface's toothed faces are more to light (pass ~8.6 -> ~11 ms a tile). The
 user to decide: a higher line, or the pass made cheaper.
 
 **Cost**: not taken quiet (other chats' runs going); retake.
+
+### 15.12 The sky-light pass made cheaper (2026-12-06)
+
+The jagged surface put the sky-light pass at 51-53 % of a tile's bake
+(mine_world_probe's line: 50 %). Profiled (temporary timers, a tile of the
+probe's 12): ~9.2 ms in all -- the fill 3.8 ms, of it 3.6 ms the sky floors
+of ~3,600 columns (the tile and its 17-stud pad, SKY_PAD: light reaches 15
+cells), the bounds pass over every point 3.5 ms, the light loops 1.7 ms,
+the overlay bricks and the grid's set-up the rest.
+
+**Fix**: a pad column's floor asked `BrickTerrain::surface_plate`, which
+works the column out again (the jagged surface's walk is most of its
+cost), then asked the generator a second time whether that top course is
+opaque. `SkyGrid::surface_scan` does surface_plate's scan on the grid's
+own kept column, and a top course the generator gave whole (no edit in its
+plates, not glass) is opaque as it stands. Floors 3.6 -> 2.5 ms, the
+generator's opacity asks halved; the same floors (checked against the old
+way on every column the probe bakes). The pass is 8.0-8.6 ms a tile, its
+share 46-47 % in four runs (was 51-53); light seams tile to tile 0 of 404.
+
+**Tried and dropped**: keeping each column's floor across bakes (a column
+in the pad is worked out by the 4-5 bakes round it). Exact, but no gain on
+`terrain_stream_bench_probe -- --fitted --sky` (22.2-22.6 ms a tile with
+and without, 3 rounds): with surface_scan a floor is cheap. The bench has
+`-- --sky` for the lit bake now (a tile 22 ms lit against 14 unlit).
+
+**Left, if more is wanted**: the bounds pass and the light loops both work
+out every point's eight corners (the bounds pass only to find the fill's
+box): kept per point from the first, the second would only read them; the
+grid's first-touch opacity reads (bit-parallel, 64 cells at once, as
+voxel-dig's notes have it for flood fills); or the sun's light on the GPU
+(a cached light-space shadow map, voxel-dig's plan) instead of CPU sky light.
