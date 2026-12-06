@@ -301,10 +301,21 @@ state (HubState in the hub)". So in the hub:
 The probe checks the wiring (requests through the hub, glass that cannot be
 boarded refused); House's own probes check the looks.
 
-Still needed from House when the hub scene is built:
+Still needed from House when the hub scene is built (looked at 2026-12-05:
+House has the level, `EstateLevel` with `rooms/manor.json`, and a stand-in
+`test_wing` with panels `window_1`, `window_2`, `weak_wall_1`,
+`tool_lock_1`):
 
+0. **A play mode for `EstateLevel`.** Today it is an editing scene: its
+   grounds (the heightfield scene) bring a walking / flying `DebugCamera`
+   that captures the mouse, the terrain editor on the number keys, and
+   terrain streaming that follows that camera. The hub needs the level with
+   no editor, no camera of its own, and streaming that follows a node it is
+   given (the player's pawn), so the hub can put its players (FpsRig,
+   EstatePlayers, EstateWallets) in it as the mission does.
 1. **The hub's build**, with panel marks whose ids match the layout's (the
-   layout's ids are placeholders until then).
+   layout's ids are placeholders until then; the test wing's would do for a
+   first hub).
 2. **Lamps by circuit:** the hub's fuses switch every lamp of a circuit (a
    group name on the lamp in the build), using the lighting rig.
 3. **The bars on a wing door** as a panel the hub opens with `wing_set`
@@ -346,8 +357,9 @@ Each step merged when it works, probes headless.
    Callables ending with the same state, story beats once each (also after
    a reload) and nothing worse by time, the scaling table read and clamped,
    the caretaker the same on every machine.
-3. **The hub scene** (`scenes/estate/estate_hub.tscn`) **waiting for Net
-   and House** (user, 2026-12-04): foyer, windows, fuse box, relic, wing
+3. **The hub scene** (`scenes/estate/estate_hub.tscn`) **waiting for
+   House**: Net is in, and House's level is too, but the level needs a play
+   mode first (section 8, item 0). Then: foyer, windows, fuse box, relic, wing
    door, caretaker; interact key; the scene redrawn from the state. Gate:
    `estate_hub.tscn -- --gate` headless (board a window, fix a fuse, see
    the lamps, a story beat breaking a window).
