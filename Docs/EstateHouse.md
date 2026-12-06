@@ -890,3 +890,37 @@ Its GPU saving is to be timed on a quiet machine.
   boxes still work beside them. `estate_house_spaces_probe` 6/0 (the test
   wing's room found by the real finder: its 4 pieces and lamp in it, a piece
   outside the walls in none). Boundary: `StructureSpaces` allowed.
+
+### 9.17 Measured: capped ground, and a fight (2026-12-06)
+
+`--estate-bench` now ends with a **fight**: the mission's holdout
+(`HauntStand`) started in the hub's foyer, the Seal at the relic, ghosts on
+three lanes (the mission's ids: hall = the wing door, garden_w = the west
+window, garden_e = the front door), its 15 s build, then 20 s measured
+while window panels and furniture are hit every 0.7 s.
+
+Run at 11:07, editor closed, nothing else running, start under 78 C, peak
+85 C, not held back. The hub level with the far ground capped (12 tiles):
+
+| view | near | frame mean / worst ms | GPU ms | draws | tris |
+|---|---|---|---|---|---|
+| outside | on | 5.03 / 12.05 | 4.43 | 422 | 0.89 M |
+| foyer | on | 5.31 / 13.10 | 4.67 | 406 | 1.12 M |
+| window at 1 m | on | 4.09 / 5.37 | 3.39 | 211 | 0.63 M |
+| wing door | on | 5.23 / 6.17 | 4.38 | 381 | 1.09 M |
+| east wing | on | 4.76 / 6.96 | 4.00 | 358 | 0.94 M |
+| fuse box | on | 5.50 / 8.20 | 4.62 | 364 | 0.93 M |
+| **fight** | on | **5.29 / 8.76** | **4.49** | 448 | 1.15 M (13 ghosts at most, 6 pieces) |
+
+- **The cap pays**: frame 4.1-5.5 ms against 5.7-7.3 ms at 560 m (the clean
+  06:20 run), GPU 3.4-4.7 against 4.7-6.5: ~1.5 ms.
+- **The fight fits**: 5.3 ms mean, 8.8 ms worst against the 16.6 ms budget.
+  This fight is a light one (13 ghosts, 6 pieces); the mission's defense
+  with its boss is the heavy case, to be timed in the mission's scene.
+- In that run the fight's camera stood just outside the foyer's south wall.
+  Moved inside and run again at 11:23 (peak 84 C, not held back; another
+  chat's headless probes overlapped, so approximate): **fight 4.85 ms mean,
+  8.38 ms worst, GPU 4.10 ms**, 381 draws, 0.95 M triangles, 13 ghosts, 6
+  pieces. The picture (`user://dev/estate_fight.png`): a chair, the blue
+  possessed bricks crossing the foyer, a lamp, the bars in the wing door,
+  the west window already broken by the hits.
