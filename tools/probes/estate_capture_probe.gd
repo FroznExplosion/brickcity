@@ -30,7 +30,8 @@ extends SceneTree
 ##   torch              cuts furniture fast; never grabs a free spirit                     3.2
 ##   tether             drags furniture; pulls a guardian's bar harder than plasma         3.4
 ##   locks              the right mode opens a lock in its work time; a wrong one never;
-##                      open_sink gets the panel id; modes are gated by unlock; with
+##                      open_sink gets the panel id; held on, it does not jump to the next lock;
+##                      modes are gated by unlock; with
 ##                      placeholder off it builds no box or body, and shut again shows none 4
 
 const DT := 1.0 / 60.0
@@ -481,6 +482,26 @@ func _check_locks() -> void:
 		and absf(secs - lock.work_seconds) < 0.1, "%.2f s" % secs)
 	_ok("locks: open_sink gets the panel id", sunk.get("id") == &"grate_1")
 	_ok("locks: the stream is drawn onto the lock while working", sunk.get("drawn", false))
+
+	# Docs/EstateCapture.md 4: once a lock opens, the held stream does not jump to the next.
+	var next := ToolLock.new()
+	next.tool = &"freeze"
+	_world.add_child(next)
+	next.global_position = Vector3(1.5, 0, -6)
+	next.set_process(false)
+	var wrongs := [0]
+	next.wrong_tool.connect(func(_w: StringName, _n: StringName) -> void: wrongs[0] += 1)
+	tool.lock_source = func() -> Array: return [lock, next]
+	for i in 60:
+		_frame([b], [], null, [tool])
+	_ok("locks: held on after it opens, the stream does not jump to the next lock",
+		wrongs[0] == 0 and not (b.get_node(^"BeamMesh") as Node3D).visible)
+	tool.press(false)
+	_frame([b], [], null, [tool])
+	tool.press(true)
+	for i in 5:
+		_frame([b], [], null, [tool])
+	_ok("locks: let go and pressed again, it takes the next lock", wrongs[0] == 1)
 
 	var bare := ToolLock.new()
 	bare.placeholder = false
