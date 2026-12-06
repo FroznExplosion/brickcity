@@ -81,6 +81,9 @@ func _initialize() -> void:
 	# Fuse boxes: a 1x2 on the wall's inside, 4 courses up.
 	r.add("brick_1x2_z", Vector3i(W - 2, 15, 31), 0)
 	r.add("brick_1x2_z", Vector3i(W - 2, 15, 4), 0)
+	# The ceiling: plates on top of the walls, the whole footprint (a flat
+	# roof outside: its studs are open).
+	_ceiling(r, 3 + COURSES * 3)
 	# Glass in the window boxes.
 	var windows := {
 		"foyer_w1": [Vector3i(0, 9, 22), Vector3i(0, 14, 27), "foyer"],
@@ -115,7 +118,24 @@ func _initialize() -> void:
 		{"id": "fuse_east", "kind": "fuse", "at": [W - 2, 15, 5]},
 		{"id": "spawn", "kind": "spawn", "at": [DOOR_X + 2, 3, D + 4]},
 	]
-	r.meta["estate"] = {"panels": panels, "lamps": lamps, "points": points}
+	# Rooms (EstateRooms streams their furniture and lamps) and the furniture
+	# (HauntFurniture kinds; on the foyer's tiles a plate up, on the wing's bricks).
+	var rooms := [
+		{"id": "foyer", "lo": [1, 3, DIVIDE + 2], "hi": [W - 2, 3 + COURSES * 3 - 1, D - 2]},
+		{"id": "east", "lo": [1, 3, 1], "hi": [W - 2, 3 + COURSES * 3 - 1, DIVIDE - 1]},
+	]
+	var furniture := [
+		{"id": "foyer_bookcase", "kind": "bookcase", "at": [3, 4, 30], "turn": 1},
+		{"id": "foyer_table", "kind": "table", "at": [25, 4, 30], "turn": 0},
+		{"id": "foyer_chair_1", "kind": "chair", "at": [22, 4, 30], "turn": 1},
+		{"id": "foyer_chair_2", "kind": "chair", "at": [28, 4, 30], "turn": 3},
+		{"id": "east_piano", "kind": "piano", "at": [8, 3, 3], "turn": 0},
+		{"id": "east_chair", "kind": "chair", "at": [12, 3, 7], "turn": 2},
+		{"id": "east_lamp", "kind": "lamp", "at": [27, 3, 12], "turn": 0},
+		{"id": "east_bookcase", "kind": "bookcase", "at": [3, 3, 9], "turn": 1},
+	]
+	r.meta["estate"] = {"panels": panels, "lamps": lamps, "points": points, "rooms": rooms,
+			"furniture": furniture}
 	var path := "res://content/estate/builds/house/hub.json"
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	var err := r.save_to(path)
@@ -174,3 +194,16 @@ static func _in(c: Vector3i, lo: Vector3i, hi: Vector3i) -> bool:
 
 static func _arr(v: Vector3i) -> Array:
 	return [v.x, v.y, v.z]
+
+
+static func _ceiling(r: BuildRecipe, y: int) -> void:
+	for z in range(0, D, 4):
+		for x in range(0, W, 4):
+			var w := mini(4, W - x)
+			var d := mini(4, D - z)
+			if w == 4 and d == 4:
+				r.add("plate_4x4", Vector3i(x, y, z), 3)
+			else:
+				for zz in range(z, z + d):
+					for xx in range(x, x + w):
+						r.add("plate_1x1", Vector3i(xx, y, zz), 3)
