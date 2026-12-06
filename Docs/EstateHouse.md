@@ -815,7 +815,14 @@ in the house).
   shows when circuit on AND room up). Down: furniture released, lamps out.
   The stand-ins: hub foyer 4 pieces, east wing 4; test wing 4, one lamp.
   `estate_house_rooms_probe` 13/0.
+- **Builder, F7 / F8**: the furniture tool (LMB a HauntFurniture piece in
+  front of the face clicked; Shift+F7 the kind, Ctrl+F7 the next piece's
+  turn; RMB the nearest away) and the room tool (two floor corners -> a
+  room a storey tall, 21 plates; RMB in a room removes it). One tool on at
+  a time. `estate_house_builder_probe` 23/0.
+- **`far_tiles`** in a layout: how far the coarse ground reaches (tiles);
+  absent, the heightfield scene's 50 (560 m). Not set in any layout yet:
+  to be chosen after a look and a timing with it short (9.12).
 - Not yet: furniture that was hit is released with its room like any other
-  (its state is the mission's when it has one); a furniture tool in the
-  builder (the asset placer's, filtered to estate pieces); rooms from the
-  spaces tool instead of hand boxes.
+  (its state is the mission's when it has one); rooms from the spaces tool
+  instead of hand boxes.
