@@ -159,6 +159,8 @@ func _run() -> void:
 			roundi(b1), roundi(host.wallets.get_value(client.my_pid, host.wallets.bricks_field()))],
 			built and d.act() == MissionState.Act.HOLDOUT
 			and host.wallets.get_value(client.my_pid, host.wallets.bricks_field()) < b1)
+	_ok("the holdout's broken windows are broken on the client too (EstatePanelState)",
+			client.panel_state.state_of("window_w") == "broken" and client.panels.look("window_w") == "broken")
 	host.stand.finish()
 
 	# Lives and revive.
