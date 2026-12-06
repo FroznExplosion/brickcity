@@ -13246,13 +13246,38 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                         continue;
                     }
                     const int c_lo = std::max(na, nb) + 2, c_hi = std::min(top_c, b_top) - 1;
-                    for (int c = c_lo; c <= c_hi; ++c) {
-                        if (hashf(gx0 + lx + 613 * r, gz0 + lz, c ^ 0xB4AC) >= 1.0f / 40.0f
-                                || side_stud_at(lx, lz, r, c) || side_stud_at(bx, bz, r, c)
-                                || !s.solid(lx, c * PLATES_PER_CELL + 1, lz) || !s.solid(bx, c * PLATES_PER_CELL + 1, bz)
-                                || !course_unedited(gx0 + lx, c, gz0 + lz) || !course_unedited(gx0 + bx, c, gz0 + bz)) {
+                    // A course picked where the face is not solid there (a
+                    // jagged face's teeth: TerrainRegions.md 15.10) takes the
+                    // nearest one of this pair that is, so a toothed face keeps
+                    // its brackets; one bracket a course.
+                    int used_n = 0;
+                    int used[8];
+                    auto bracket_ok = [&](int cc) {
+                        for (int u = 0; u < used_n; ++u) {
+                            if (used[u] == cc) {
+                                return false;
+                            }
+                        }
+                        return !side_stud_at(lx, lz, r, cc) && !side_stud_at(bx, bz, r, cc)
+                                && s.solid(lx, cc * PLATES_PER_CELL + 1, lz) && s.solid(bx, cc * PLATES_PER_CELL + 1, bz)
+                                && course_unedited(gx0 + lx, cc, gz0 + lz) && course_unedited(gx0 + bx, cc, gz0 + bz);
+                    };
+                    for (int pick = c_lo; pick <= c_hi && used_n < 8; ++pick) {
+                        if (hashf(gx0 + lx + 613 * r, gz0 + lz, pick ^ 0xB4AC) >= 1.0f / 40.0f) {
                             continue;
                         }
+                        int c = INT_MIN;
+                        for (int d = 0; d <= c_hi - c_lo && c == INT_MIN; ++d) {
+                            if (pick - d >= c_lo && bracket_ok(pick - d)) {
+                                c = pick - d;
+                            } else if (d > 0 && pick + d <= c_hi && bracket_ok(pick + d)) {
+                                c = pick + d;
+                            }
+                        }
+                        if (c == INT_MIN) {
+                            continue;
+                        }
+                        used[used_n++] = c;
                         // The origin: on the face, at the first cell's edge
                         // away from the second, the course's foot.
                         const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r] - 0.5f * X.x) * STUD_M,
