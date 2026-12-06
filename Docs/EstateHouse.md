@@ -917,6 +917,10 @@ Run at 11:07, editor closed, nothing else running, start under 78 C, peak
 - **The fight fits**: 5.3 ms mean, 8.8 ms worst against the 16.6 ms budget.
   This fight is a light one (13 ghosts, 6 pieces); the mission's defense
   with its boss is the heavy case, to be timed in the mission's scene.
-- In this run the fight's camera stood just outside the foyer's south wall
-  (the picture showed the outside of the house): moved inside for the next
-  run; the numbers above are the stand's cost seen from there.
+- In that run the fight's camera stood just outside the foyer's south wall.
+  Moved inside and run again at 11:23 (peak 84 C, not held back; another
+  chat's headless probes overlapped, so approximate): **fight 4.85 ms mean,
+  8.38 ms worst, GPU 4.10 ms**, 381 draws, 0.95 M triangles, 13 ghosts, 6
+  pieces. The picture (`user://dev/estate_fight.png`): a chair, the blue
+  possessed bricks crossing the foyer, a lamp, the bars in the wing door,
+  the west window already broken by the hits.
