@@ -84,6 +84,14 @@ var _edit_shot := false
 ## The level to open when no `-- --world=` is given (a scene that hosts
 ## this one picks its own level: the estate's grounds). Empty: "heightfield".
 @export var world_name := ""
+## PLAY MODE (a game scene hosting this one: the estate's hub, Docs/EstateHouse.md
+## 9.10): no terrain editor, no dev keys or readout, and the free camera is
+## made but switched off (never current, never takes the mouse). The terrain,
+## far tier, water and trees follow `view` -- the player's camera, set by
+## set_view -- instead.
+@export var play_mode := false
+## What the tiers follow in play mode (set_view). Null: the free camera.
+var view: Camera3D = null
 ## The level: which file, which seed, how much of it is sea.
 var _world_path := ""
 var _seed := WORLD_SEED
@@ -187,12 +195,12 @@ func _ready() -> void:
 		_trees = TerrainTrees.new()
 		_trees.name = "Trees"
 		add_child(_trees)
-		_trees.setup(_camera, _brick_material())
+		_trees.setup(view if view != null else _camera, _brick_material())
 		var half := maxi(FAR_TILES, NEAR_TILES) * BrickTerrain.get_tile_studs()
 		_trees.build(Rect2i(-half, -half, half * 2, half * 2), _seed)
 	# The editing tools, on everything above. Not in a bench or a capture:
 	# those measure and photograph the terrain, not an editor's markers.
-	if not _bench_mode and not _shot_mode:
+	if not _bench_mode and not _shot_mode and not play_mode:
 		_editor = EditTools.new()
 		_editor.name = "Editor"
 		add_child(_editor)
@@ -229,8 +237,8 @@ func _build_scenery() -> void:
 
 	_camera = DebugCamera.new()
 	_camera.name = "DebugCamera"
-	_camera.capture_mouse = not _shot_mode
-	_camera.allow_walk = not _shot_mode
+	_camera.capture_mouse = not _shot_mode and not play_mode
+	_camera.allow_walk = not _shot_mode and not play_mode
 	# The clip plane has to clear the far tier or the ground stops in mid-air
 	# at 600 m whatever the LOD does.
 	_camera.far = maxf(600.0, _far_metres() + 200.0)
@@ -238,6 +246,9 @@ func _build_scenery() -> void:
 	_camera.rotation = Vector3(-0.38, -2.36, 0.0)
 	add_child(_camera)
 	camera = _camera
+	if play_mode:
+		_camera.current = false
+		_camera.process_mode = Node.PROCESS_MODE_DISABLED
 
 	var layer := CanvasLayer.new()
 	_label = Label.new()
@@ -248,6 +259,7 @@ func _build_scenery() -> void:
 	layer.add_child(_label)
 	add_child(layer)
 	_hud_layer = layer
+	layer.visible = not play_mode
 
 
 func _build_terrain() -> void:
@@ -273,7 +285,8 @@ func _build_terrain() -> void:
 	add_child(_streamer)
 	_streamer.setup(_mat)
 	# A capture or a bench must not photograph a half-built world.
-	_streamer.settle(Vector2(_camera.position.x, _camera.position.z))
+	var settle_at := _focus()
+	_streamer.settle(Vector2(settle_at.x, settle_at.z))
 	_tiles.assign(_streamer.tiles())
 	_bake_ms = float(Time.get_ticks_usec() - t0) / 1000.0
 
@@ -427,6 +440,20 @@ func _brick_material() -> ShaderMaterial:
 	return _brick_mat
 
 
+## Where the tiers are laid out round: the view in play mode, else the free camera.
+func _focus() -> Vector3:
+	if view != null and is_instance_valid(view) and view.is_inside_tree():
+		return view.global_position
+	return _camera.global_position
+
+
+## Play mode: the tiers follow `cam` (the player's camera) from now on.
+func set_view(cam: Camera3D) -> void:
+	view = cam
+	if _trees != null and cam != null:
+		_trees.camera = cam
+
+
 ## What the editing tools are handed (terrain_editor.gd's header).
 func edit_context() -> Dictionary:
 	return {
@@ -500,14 +527,14 @@ func _set_water(on: bool) -> void:
 	if _sea == null:
 		return
 	_sea.enabled = on
-	_sea.follow(_camera.global_position, 0.0)
+	_sea.follow(_focus(), 0.0)
 
 
 func _process(delta: float) -> void:
 	_frame_ms = lerpf(_frame_ms, delta * 1000.0, 0.1)
 	# Frozen, the tiers are laid out for where the camera WAS: the detail
 	# square, the far tier's hiding and the water rings all hold still.
-	var lod_at: Vector3 = _frozen_at if _lod_frozen else _camera.global_position
+	var lod_at: Vector3 = _frozen_at if _lod_frozen else _focus()
 	if _streamer != null:
 		if not _lod_frozen:
 			_streamer.follow(Vector2(lod_at.x, lod_at.z))
@@ -516,8 +543,7 @@ func _process(delta: float) -> void:
 		_tiles.assign(_streamer.tiles())
 	if _sea != null and _sea.enabled:
 		_sea.follow(lod_at, delta)
-		_under.set_submerged(_env, _sea.submerged_at(_camera.global_position),
-				DRY_AMBIENT)
+		_under.set_submerged(_env, _sea.submerged_at(_focus()), DRY_AMBIENT)
 	elif _sea != null:
 		# Hiding the water has to take the underwater look with it. It did
 		# not, and every capture taken after a submerged one came out fogged
@@ -532,7 +558,7 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not (event is InputEventKey and event.pressed and not event.echo):
+	if play_mode or not (event is InputEventKey and event.pressed and not event.echo):
 		return
 	match (event as InputEventKey).keycode:
 		KEY_F1:

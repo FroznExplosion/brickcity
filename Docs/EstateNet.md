@@ -88,7 +88,7 @@ Keys are short paths; each system owns its prefix:
 | `flashback` | `{relic, bricks, plasma}` while one runs | EstateWallets |
 | `chest/<relic>/<pid>` | a flashback's score, waiting in the house | EstateWallets |
 | `hub/...` | the hub: visits, relics, wings, fuses, rot, mission, hints said, story beats run (Docs/EstateHub.md 2) | HubState (`hub_<op>`, `hub_load`; requests `hub_ask`) |
-| `panel/<id>`, `panel/<id>/was` | broken now; ever broken (Docs/EstateHouse.md 9.4) | HubState (`panel_set`) in the hub; House's EstatePanels draws it (`attach_panels`) |
+| `panel/<id>` | `"intact"`, `"broken"` or `"boarded"` (8.2) | EstatePanelState (`panel_set`, requests `panel_ask`); HubState holds it in the hub; House's EstatePanels draws it |
 | `room/<name>` | `[state, why]` (HauntRoom.State) | HauntRoom (`room_set`) |
 | `ghost/<id>` | 1 exposed, 2 gone | HauntRoomScene |
 
