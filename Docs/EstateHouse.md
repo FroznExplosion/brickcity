@@ -849,3 +849,21 @@ nothing else running, peak 83 C, not held back) stands: frame 5.7-7.3 ms,
 GPU 4.7-6.5 ms at 720p, the house ~4k of 1.6 M triangles, the near tier
 free. A `--far=12` comparison (an estate-sized horizon) is still to take
 on a quiet machine.
+
+### 9.15 The far ground cut to an estate's size (2026-12-06)
+
+`--estate-bench --far=12`: the coarse ground ends at 12 tiles (~135 m)
+instead of 50 (560 m). Another chat's terrain stream bench ran during it,
+so frame and GPU times are not usable. Counts are:
+
+| | default (50 tiles) | 12 tiles |
+|---|---|---|
+| triangles a view | 1.6-1.8 M | 0.9-1.1 M (-35%) |
+| draw calls a view | 580-640 | 360-410 (-35%) |
+
+Look (`user://dev/estate_outside_far50.png` against `estate_outside.png`):
+the world ends at 135 m in every direction; at the horizon the edge shows
+as sea, and the far trees and hills are gone. A fenced estate (a hedge, a
+wall, a wood) would hide it. Whether to cap it is the user's call: once
+decided, `"far_tiles": 12` in `rooms/hub.json` and `manor.json` does it.
+Its GPU saving is to be timed on a quiet machine.
