@@ -639,3 +639,45 @@ of wings (6.2).
 
 Next: step 5, the estate scene (terrain grounds + the house + per-room
 content streaming), then the timing pass.
+
+### 9.9 Built: step 5a, the level (2026-12-05)
+
+The user: the terrain is **hand-built** with the heightfield test's terrain
+editor (Terrain.md 20), not generated.
+
+`scenes/estate/estate_level.tscn` (`EstateLevel`,
+`scripts/estate/house/estate_level.gd`):
+
+- **Grounds**: the heightfield scene (`scenes/heightfield_test.tscn`,
+  loaded by path) on the layout's world, `content/estate/worlds/<world>.json`.
+  Its terrain, water, trees, camera and **terrain editor** come with it, so
+  the terrain is shaped with the house standing in it: the editor's tools
+  (1 pad, 2 paint, 4-7 raise / lower / flatten / smooth, 8 paint brush,
+  9 brick brush; Ctrl+S saves the world into the estate pack). Without the
+  house: `godot --path . scenes/heightfield_test.tscn -- --world=estate_grounds`.
+  For this the heightfield scene got `@export var world_name` (the level to
+  open when no `--world=` is given; empty = "heightfield", as before): a
+  5-line change in the Terrain area.
+- **Starter world** `content/estate/worlds/estate_grounds.json`: the
+  heightfield seed with one pad (radius 40 studs, 18.9 m) under the house,
+  no sites. Everything else is the user's to shape.
+- **House**: a layout, `content/estate/rooms/manor.json`
+  (`{"world", "spawn" [x, y, z] m above the ground, "wings": [{"build":
+  "house/<name>", "at": [stud x, stud z], "turn"}]}`). Each wing is an
+  `EstateShell` + `EstateShellNear` + `EstatePanels` (one `DefenseBricks` for
+  the level), standing on the ground under its middle (`surface_plate`):
+  re-shape the pad and the wing follows on the next load.
+- **Stand-in wing** `content/estate/builds/house/test_wing.json`, written by
+  `tools/make/estate_test_wing.gd`: one room 24 x 16 studs, tiled floor with
+  4 tiles missing, 1-stud walls in running bond, a doorway, two glass window
+  panels, a weak wall, a torch lock. 307 shell bricks, 2 tiles, 1,464
+  triangles, 4 panels (20 bricks). To be replaced by the user's house.
+- Boundary: `BrickTerrain` allowed; `tools/make/estate_*` counts as estate's
+  own (the probe).
+
+`estate_house_level_probe` 6/0 (the estate's world opened, the wing laid on
+the ground, panels intact, the tool lock, the floor colliding at the tiles'
+top). The heightfield test still opens its own world.
+
+**Not yet**: per-room content streaming (5b: rooms from the spaces tool,
+furniture and lamps by room); a windowed look; the timing pass.

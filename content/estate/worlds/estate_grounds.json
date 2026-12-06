@@ -1,0 +1,19 @@
+{
+	"version": 3,
+	"seed": 20260921,
+	"drowned": 0.0,
+	"ground": "brick",
+	"pads": [
+		{
+			"height": 18.9,
+			"radius": 40,
+			"radius_z": 40,
+			"skirt": 12,
+			"x": 0,
+			"z": 0
+		}
+	],
+	"paints": [],
+	"sculpt": [],
+	"sites": []
+}

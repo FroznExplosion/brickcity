@@ -50,6 +50,14 @@ func _init() -> void:
 	_rng.seed = 0x9A1E
 
 
+## Laid panels own a body each in DefenseBricks' world: freed with the panels.
+func _exit_tree() -> void:
+	if bricks == null or not is_instance_valid(bricks):
+		return
+	for p: Dictionary in panels.values():
+		_clear(p)
+
+
 ## Take the shell's panels and show each in the state it starts in (the
 ## mark's "starts", or `states` -- a committed state -- where it has one).
 func setup(p_shell: EstateShell, p_bricks: DefenseBricks, states: Dictionary = {}) -> void:

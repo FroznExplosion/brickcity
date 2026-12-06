@@ -81,6 +81,9 @@ var _water_sheet = null
 const EditTools := preload("res://scripts/terrain/terrain_editor.gd")
 var _editor = null
 var _edit_shot := false
+## The level to open when no `-- --world=` is given (a scene that hosts
+## this one picks its own level: the estate's grounds). Empty: "heightfield".
+@export var world_name := ""
 ## The level: which file, which seed, how much of it is sea.
 var _world_path := ""
 var _seed := WORLD_SEED
@@ -153,7 +156,7 @@ func _ready() -> void:
 	# painted material, sculpt and building sites (TerrainWorld.open_world,
 	# the same call the city makes). `-- --world=<name>` picks the level.
 	# Curved ground is on C: it works (§18.5), but it has no pieces in it.
-	_world_path = World.world_path()
+	_world_path = World.world_path(world_name if world_name != "" else "heightfield")
 	var loaded := World.open_world(_world_path, WORLD_SEED)
 	if loaded.is_empty():
 		# Never edited: the generator's default sites.
