@@ -5,6 +5,13 @@ extends Node3D
 ##
 ##     godot --path . res://scenes/estate/estate_level.tscn
 ##     godot --path . res://scenes/estate/estate_level.tscn -- --layout=manor
+##     godot --path . res://scenes/estate/estate_level.tscn -- --play
+##
+## EDIT (the default) or PLAY. Play mode is for a game scene that hosts the
+## level (the hub): no terrain editor, no free camera of its own, no dev keys;
+## the terrain, water, trees and the house's near tier follow the player's
+## camera, handed over with set_view(camera). Set `play` before the level
+## enters the tree.
 ##
 ## The GROUNDS are the heightfield scene (scenes/heightfield_test.tscn) on the
 ## level's own world file (content/estate/worlds/<world>.json): its terrain,
@@ -23,6 +30,8 @@ extends Node3D
 const GROUNDS_SCENE := "res://scenes/heightfield_test.tscn"
 
 @export var layout_name := "manor"
+## Play mode (see above). `-- --play` too.
+@export var play := false
 
 var layout := {}
 var grounds: Node3D
@@ -36,10 +45,13 @@ func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--layout="):
 			layout_name = arg.split("=")[1]
+		elif arg == "--play":
+			play = true
 	layout = load_layout(layout_name)
 	grounds = (load(GROUNDS_SCENE) as PackedScene).instantiate() as Node3D
 	grounds.name = "Grounds"
 	grounds.set("world_name", str(layout.get("world", "estate_grounds")))
+	grounds.set("play_mode", play)
 	add_child(grounds)
 	bricks = DefenseBricks.new()
 	add_child(bricks)
@@ -47,14 +59,26 @@ func _ready() -> void:
 		var made := lay_wing(w)
 		if not made.is_empty():
 			wings.append(made)
-	var spawn: Array = layout.get("spawn", [])
 	var cam = grounds.get("_camera")
-	if spawn.size() == 3 and cam is Node3D:
-		var at := Vector3(float(spawn[0]), float(spawn[1]), float(spawn[2]))
-		at.y += ground_height(Vector2(at.x, at.z))
-		(cam as Node3D).global_position = at
+	if not play and cam is Node3D:
+		(cam as Node3D).global_position = spawn_point()
 		(cam as Node3D).look_at(wings[0].shell.global_position if not wings.is_empty() else Vector3.ZERO)
-	print("[estate-level] %s" % status)
+	print("[estate-level] %s%s" % ["PLAY: " if play else "", status])
+
+
+## Where a player starts: the layout's spawn, metres above the ground there.
+func spawn_point() -> Vector3:
+	var spawn: Array = layout.get("spawn", [0, 2, 0])
+	var at := Vector3(float(spawn[0]), float(spawn[1]), float(spawn[2]))
+	at.y += ground_height(Vector2(at.x, at.z))
+	return at
+
+
+## Play mode: the terrain, water and trees follow `cam` (the player's camera)
+## from now on. The house's near tier always follows the viewport's camera.
+func set_view(cam: Camera3D) -> void:
+	if grounds != null and grounds.has_method("set_view"):
+		grounds.call("set_view", cam)
 
 
 ## The layout `name` from the content packs, or {} (with a warning).
