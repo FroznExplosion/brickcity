@@ -22,6 +22,11 @@ extends Node
 ## `room` emitting `cleared`. `give_up()` ends it lost (nothing is taken away).
 ##
 ## The mission starts and ends its own flashback (EstateWallets): not done here.
+##
+## The SAVE is here too, since this is what lives through every scene: the
+## host writes the hub's state to `save_path` (EstateHub.md 3) on
+## mission_start and mission_end and at most once a second after any other
+## change. "" saves nothing (probes; a save from a newer format).
 
 const NAME := "MissionRun"
 ## Seconds between a win and the way back, so the team sees it.
@@ -29,6 +34,7 @@ const RETURN_AFTER := 6.0
 ## MissionState.Act.WON (MissionScene's director). Read by number so the hub
 ## does not name the mission's classes.
 const ACT_WON := 6
+const SAVE_EVERY := 1.0
 
 var net: EstateNet
 var hub: HubState
@@ -39,8 +45,12 @@ var return_after := RETURN_AFTER
 ## The mission scene while one runs.
 var mission: Node = null
 var relic := ""
+## Where the host saves the hub ("" = nowhere). Set by the hub scene.
+var save_path := ""
+var saves := 0
 
 var _won_at := -1.0
+var _save_in := -1.0
 
 
 ## The run of this tree (made the first time).
@@ -80,6 +90,10 @@ func give_up() -> void:
 
 
 func _process(delta: float) -> void:
+	if _save_in >= 0.0:
+		_save_in -= delta
+		if _save_in < 0.0:
+			save_now()
 	if _won_at < 0.0:
 		return
 	_won_at -= delta
@@ -87,12 +101,26 @@ func _process(delta: float) -> void:
 		director.end_mission(relic, true)
 
 
+## Host: write the hub now (nothing if there is no save path).
+func save_now() -> void:
+	_save_in = -1.0
+	if save_path == "" or net == null or not net.decides():
+		return
+	if hub.save(save_path) == OK:
+		saves += 1
+
+
 func _on_committed(_seq: int, op: String, args: Array) -> void:
 	match op:
 		"mission_start":
+			save_now()
 			_go_mission(String(args[0]))
 		"mission_end":
+			save_now()
 			_go_hub()
+		_:
+			if _save_in < 0.0:
+				_save_in = SAVE_EVERY
 
 
 func _go_mission(id: String) -> void:

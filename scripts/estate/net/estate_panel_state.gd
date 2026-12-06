@@ -37,6 +37,13 @@ var rejected := 0
 
 func _init(estate_net: EstateNet) -> void:
 	net = estate_net
+	listen()
+
+
+## Register (again) this state's command and request on the net. Another
+## EstatePanelState on the same net (a mission's, while the hub's waits) takes
+## them over; the hub calls this when its scene comes back (EstateHub.md 5).
+func listen() -> void:
 	net.handle(SET, _on_set)
 	net.on_request(ASK, func(args: Array, _from: int) -> void:
 		if args.size() == 2:
