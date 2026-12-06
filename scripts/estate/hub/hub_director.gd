@@ -83,8 +83,8 @@ func arrive() -> int:
 ## Any player at the relic: the whole team goes (MissionRun changes scene on
 ## every machine). False if a mission is on. The mission starts its own
 ## flashback (EstateWallets: fresh pools, the lives pool) and ends it.
-func start_mission(relic: String) -> bool:
-	return state.commit("mission_start", [relic])
+func start_mission(relic: String, tier := 1) -> bool:
+	return state.commit("mission_start", [relic, tier])
 
 
 ## Players in the team: player ids (a machine may hold several, split

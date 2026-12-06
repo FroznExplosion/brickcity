@@ -1,0 +1,36 @@
+{
+	"format": 1,
+	"about": "The Brickwell House's stands as budget plans (Docs/HauntRun.md 13.3; SpawnPlanner). Budgets are medium for one player; the tier and EstateScaling.wave_size multiply them. A wave's doors are lane ids; 'walls' is the whole area round the Seal (spirits only).",
+	"holdout": [
+		{"label": "They come for the Seal", "build": 15, "budget": 34, "specials": 0.35,
+		 "waves": [
+			{"start": 0,  "spawn_over": 22, "share": 0.35, "doors": ["hall", "garden_w"]},
+			{"start": 20, "spawn_over": 22, "share": 0.35, "doors": ["garden_w", "garden_e", "walls"]},
+			{"start": 42, "spawn_over": 22, "share": 0.30, "doors": ["hall", "garden_w", "garden_e", "walls"]}
+		 ]}
+	],
+	"defense": [
+		{"label": "Possessed bricks and cellar junk", "build": 45, "budget": 14, "specials": 0.0,
+		 "waves": [
+			{"start": 0,  "spawn_over": 10, "share": 0.5, "doors": ["portal"]},
+			{"start": 16, "spawn_over": 10, "share": 0.5, "doors": ["portal"]}
+		 ]},
+		{"label": "Throwers and free spirits; the coal chute opens", "build": 15, "budget": 24, "specials": 0.0,
+		 "waves": [
+			{"start": 0,  "spawn_over": 12, "share": 0.4, "doors": ["portal", "chute"]},
+			{"start": 18, "spawn_over": 12, "share": 0.6, "doors": ["portal", "chute", "walls"]}
+		 ]},
+		{"label": "Exploders and a Warden; the cellar stair opens", "build": 15, "budget": 32, "specials": 0.4,
+		 "waves": [
+			{"start": 0,  "spawn_over": 12, "share": 0.3, "doors": ["portal", "chute"]},
+			{"start": 15, "spawn_over": 12, "share": 0.3, "doors": ["portal", "stair"]},
+			{"start": 30, "spawn_over": 14, "share": 0.4, "doors": ["portal", "chute", "stair", "walls"]}
+		 ]},
+		{"label": "THE BOILER", "build": 15, "budget": 26, "specials": 0.0,
+		 "fixed": [{"door": "portal", "kind": "boss", "delay": 0}],
+		 "waves": [
+			{"start": 6,  "spawn_over": 12, "share": 0.5, "doors": ["portal", "chute", "stair"]},
+			{"start": 24, "spawn_over": 12, "share": 0.5, "doors": ["portal", "chute", "stair", "walls"]}
+		 ]}
+	]
+}

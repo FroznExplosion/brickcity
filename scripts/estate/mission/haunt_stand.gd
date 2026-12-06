@@ -19,6 +19,13 @@ extends Node3D
 ## &"boss" (the boiler, a special BROOD wearing EstateFurniture's boiler:
 ## its shell takes a long time, breaking it lets a brood out, its spirit has
 ## to be boxed).
+##
+## Rounds come from the budget spawn director (HauntRun.md 13.3): `begin_plan`
+## rolls a mission's round plans (SpawnPlanner) at the tier and party, and the
+## wave director paces them by what is alive. The doors are the lanes plus
+## `walls` (13.4): spirits from anywhere round the Seal, each held frozen and
+## hidden inside the wall behind a tell for TELL_SECONDS first. `begin` with
+## hand-written WaveSpecs still works (no pacing, no tells).
 
 signal reported(fields: Dictionary)
 signal seal_hit(amount: float)
@@ -36,6 +43,21 @@ const PLASMA_PER_BURN := 12.0
 const PLASMA_PER_BOX := 30.0
 const LANE_WIDTH := 2.0
 const BOSS_HP_SCALE := 6.0
+## A walls spawn waits this long, frozen and hidden, behind its tell (13.4).
+const TELL_SECONDS := 4.0
+## The tower-possessing special (13.6): how often a live special may try, how
+## close a tower must be, how long it holds one at most.
+const POSSESS_EVERY := 6.0
+const POSSESS_REACH := 9.0
+const POSSESS_HOLD := 20.0
+## It lets go when the tower is down to this share of its health (a brick
+## build can fall well before its health is gone: DefenseBuild.dead_share).
+const POSSESS_LEAVE_AT := 0.5
+## What a possessed tower does to players near it, a second.
+const POSSESS_HURT := 6.0
+const POSSESS_HURT_REACH := 6.0
+## Share of its health a possessed tower loses a second (it rots from inside).
+const POSSESS_DRAIN := 0.04
 
 var bricks: DefenseBricks
 var player_body: Node3D
@@ -57,6 +79,29 @@ var seal_at := Vector3.ZERO
 var boss: BaseGhost
 var spawned := 0
 var _rng := RandomNumberGenerator.new()
+
+## The tier and the party this stand was rolled for (HauntRun.md 13.1).
+var tier := EstateDifficulty.MEDIUM
+var party := 1
+## Per round: the planner's roll ({spec, orders, preview, mods, health ...});
+## empty for hand-written rounds.
+var rolls: Array = []
+var _pending_rolls: Array = []
+## Walls spawns behind their tells: [{g, left, tell}].
+var _seeps: Array = []
+## Counters the gate reads: walls spawns made, and how many waited out a tell.
+var seeps_made := 0
+var seeps_told := 0
+## Kinds made this stand (the gate checks door sizes): [{door, kind}].
+var made_log: Array = []
+## The tower a special holds, if any (13.6): {g, tower, left, hurt}.
+var possessed := {}
+## Chance a live special tries for a tower, per try (the tier's).
+var possess_chance := 0.0
+var possessions := 0
+var _possess_in := POSSESS_EVERY
+## func(at: Vector3, radius: float, amount: float): hurt players near `at`.
+var hurt_near := Callable()
 
 
 func _ready() -> void:
@@ -95,11 +140,19 @@ func _ready() -> void:
 	waves.factory = _make
 	waves.configure = func(body: Node3D, agent: LaneAgent, g: SpawnGroup) -> void:
 		ghosts.configure(body, agent, g)
+		agent.speed *= EstateDifficulty.value("ghost_speed", tier) if not rolls.is_empty() else 1.0
+		made_log.append({"door": "walls" if g.is_perimeter() else String(g.door_id),
+				"kind": String(body.get_meta(&"kind", ""))})
+		if g.is_perimeter() and not rolls.is_empty():
+			_seep(body as BaseGhost, agent)
 		spawned += 1
 		_watch(body as BaseGhost)
 		if body == boss:
 			_arm_boss(body as BaseGhost)
 	waves.alive_count = alive
+	waves.time_scale = func() -> float: return EntityTime.world_scale
+	waves.body_cost = func(b: Node3D) -> float:
+		return EstateDifficulty.cost(String(b.get_meta(&"kind", "light"))) if is_instance_valid(b) else 0.0
 	add_child(waves)
 	waves.build_started.connect(_on_build)
 	waves.round_started.connect(func(i: int, _s: WaveSpec) -> void:
@@ -121,6 +174,13 @@ func is_running() -> bool:
 func begin(p_kind: String, p_lanes: Array, rounds: Array[WaveSpec], at: Vector3,
 		health: float, max_health: float, from := 0) -> void:
 	finish(false)
+	rolls = _pending_rolls
+	_pending_rolls = []
+	if rolls.is_empty():
+		waves.early_share = 0.0
+		waves.live_cap = 0.0
+		possess_chance = 0.0
+	made_log.clear()
 	kind = p_kind
 	lanes = p_lanes
 	seal_at = at
@@ -142,6 +202,54 @@ func begin(p_kind: String, p_lanes: Array, rounds: Array[WaveSpec], at: Vector3,
 	lane_view.visible = true
 
 
+## Start a stand from a mission's round plans (SpawnPlanner, HauntRun.md
+## 13.3): `ctx` {tier, party, seed, wave_size, forced_mods}. Every round is
+## rolled now from the seed (the same seed, the same stand), each with the
+## modifiers the tier gives it; the wave director paces them.
+func begin_plan(p_kind: String, p_lanes: Array, plan: Array, ctx: Dictionary, at: Vector3,
+		health: float, max_health: float, from := 0) -> void:
+	tier = int(ctx.get("tier", EstateDifficulty.MEDIUM))
+	party = maxi(int(ctx.get("party", 1)), 1)
+	var doors := spawn_doors(p_lanes)
+	var mods := SpawnPlanner.mods_for(plan.size(), tier, int(ctx.get("seed", 0)), ctx.get("forced_mods", []))
+	var specs: Array[WaveSpec] = []
+	_pending_rolls = []
+	for i in plan.size():
+		var c := ctx.duplicate()
+		c["round"] = i
+		c["mods"] = mods[i]
+		var r := SpawnPlanner.roll_round(plan[i], doors, c)
+		_pending_rolls.append(r)
+		specs.append(r.spec)
+	if _pending_rolls.is_empty():
+		_pending_rolls = []
+	begin(p_kind, p_lanes, specs, at, health, max_health, from)
+	waves.early_share = EstateDifficulty.value("early_share", tier)
+	waves.live_cap = EstateDifficulty.value("live_cap", tier) * EstateScaling.value("ghost_count", party)
+	possess_chance = EstateDifficulty.value("tower_possess", tier)
+
+
+## The doors a planner spends at, from a stand's lanes: each lane with its
+## size and weight, and the walls (HauntRun.md 13.4). Any map's lanes will do.
+static func spawn_doors(p_lanes: Array) -> Array:
+	var out: Array = []
+	for l in p_lanes:
+		out.append({"id": String(l.id), "size": String(l.get("size", "M")),
+				"weight": float(l.get("weight", 1.0)), "opens": int(l.get("opens", 0))})
+	out.append({"id": "walls", "walls": true, "size": "S", "weight": 0.0, "opens": 0})
+	return out
+
+
+## The planner's roll of round `i`, or {} (hand-written rounds).
+func roll_of(i: int) -> Dictionary:
+	return rolls[i] if i >= 0 and i < rolls.size() else {}
+
+
+## Send the next wave now (the player's call early, HauntRun.md 13.3).
+func call_early() -> bool:
+	return waves.launch_next()
+
+
 ## End the stand: the waves stop, every ghost of it left bursts (the Seal
 ## whole, the portal shut, or a checkpoint loaded), the lanes go.
 func finish(burst := true) -> void:
@@ -156,6 +264,11 @@ func finish(burst := true) -> void:
 		objective.queue_free()
 	objective = null
 	boss = null
+	_release_tower()
+	for s in _seeps:
+		if is_instance_valid(s.tell):
+			s.tell.queue_free()
+	_seeps.clear()
 	kind = ""
 	if lane_view != null:
 		lane_view.visible = false
@@ -185,7 +298,12 @@ func open_lanes(round_index: int) -> Array:
 
 func _on_build(i: int, seconds: float) -> void:
 	_set_graph(i)
-	reported.emit({"round": i, "phase": "build", "lanes": open_lanes(i)})
+	var r := roll_of(i)
+	var f := {"round": i, "phase": "build", "lanes": open_lanes(i)}
+	if not r.is_empty():
+		f["preview"] = String(r.preview)
+		f["mods"] = (r.mods as Array).duplicate()
+	reported.emit(f)
 	var _s := seconds
 
 
@@ -209,13 +327,223 @@ func _set_graph(i: int) -> void:
 
 func _make(group: SpawnGroup, entry: SpawnEntry) -> Node3D:
 	var k: StringName = entry.kind if entry != null else &""
+	var g: BaseGhost
 	match k:
 		&"boss":
 			boss = _worn(&"boiler", BaseGhost.Archetype.BROOD, true)
-			return boss
+			g = boss
 		&"barrel":
-			return _worn(&"barrel", BaseGhost.Archetype.EXPLODER, false)
-	return ghosts.make(group, entry)
+			g = _worn(&"barrel", BaseGhost.Archetype.EXPLODER, false)
+		&"light":
+			g = ghosts.make(group, SpawnEntry.make(&"melee"), PossessablePropData.Weight.LIGHT) as BaseGhost
+		&"medium":
+			g = ghosts.make(group, SpawnEntry.make(&"melee"), PossessablePropData.Weight.MEDIUM) as BaseGhost
+		&"heavy":
+			g = ghosts.make(group, SpawnEntry.make(&"melee"), PossessablePropData.Weight.HEAVY) as BaseGhost
+		&"special":
+			var arch := &"thrower" if _rng.randf() < 0.4 else &"melee"
+			g = ghosts.make(group, SpawnEntry.make(arch), -1, true) as BaseGhost
+		_:
+			g = ghosts.make(group, entry) as BaseGhost
+	if g == null:
+		return null
+	g.set_meta(&"kind", String(k) if k != &"" else "light")
+	if not rolls.is_empty():
+		_toughen(g)
+	return g
+
+
+## The tier's and the party's health (HauntRun.md 13.1; EstateScaling), and
+## the round's modifiers on the object layer (Armored).
+func _toughen(g: BaseGhost) -> void:
+	var m := EstateDifficulty.value("ghost_health", tier) * EstateScaling.value("ghost_health", party)
+	var obj := m * float(roll_of(waves.index).get("health", 1.0))
+	if g.prop != null:
+		var p := g.prop.duplicate() as PossessablePropData
+		p.object_hp = g.prop.get_object_hp() * obj
+		g.prop = p
+		if g.has_meta(&"spec"):
+			var spec: Dictionary = g.get_meta(&"spec")
+			spec["hp"] = p.object_hp
+	g.common_ghost_hp *= m
+	g.special_ghost_hp *= m
+
+
+# --------------------------------------------------------------------------- the walls (13.4)
+
+## A walls spawn: frozen, hidden and out of reach inside the wall behind a
+## tell (frost and a cold light where it will come through) for TELL_SECONDS.
+func _seep(g: BaseGhost, agent: LaneAgent) -> void:
+	if g == null:
+		return
+	seeps_made += 1
+	var tell := _tell_at(g.global_position)
+	g.visible = false
+	g.set_meta(&"seep_layer", g.collision_layer)
+	g.collision_layer = 0
+	agent.set_meta(&"seep_channel", agent.channel)
+	agent.channel = &"seeping"
+	if g.entity_time != null:
+		g.entity_time.set_source(&"seep", 0.0)
+	_seeps.append({"g": g, "agent": agent, "left": TELL_SECONDS, "tell": tell})
+
+
+func _tell_at(at: Vector3) -> Node3D:
+	var n := Node3D.new()
+	n.name = "SeepTell"
+	add_child(n)
+	n.global_position = at
+	var disc := MeshInstance3D.new()
+	var m := CylinderMesh.new()
+	m.top_radius = 0.9
+	m.bottom_radius = 0.9
+	m.height = 0.05
+	disc.mesh = m
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.7, 0.9, 1.0, 0.6)
+	mat.emission_enabled = true
+	mat.emission = Color(0.5, 0.8, 1.0)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	disc.material_override = mat
+	disc.position = Vector3(0.0, 0.05, 0.0)
+	n.add_child(disc)
+	var light := OmniLight3D.new()
+	light.light_color = Color(0.6, 0.85, 1.0)
+	light.light_energy = 1.5
+	light.omni_range = 3.5
+	light.position = Vector3(0.0, 1.2, 0.0)
+	n.add_child(light)
+	return n
+
+
+func _process(delta: float) -> void:
+	var d := delta * EntityTime.world_scale
+	var i := _seeps.size() - 1
+	while i >= 0:
+		var s: Dictionary = _seeps[i]
+		s.left = float(s.left) - d
+		var g: BaseGhost = s.g if is_instance_valid(s.g) else null
+		if g == null or float(s.left) <= 0.0:
+			if g != null:
+				g.visible = true
+				g.collision_layer = int(g.get_meta(&"seep_layer", Layers.PAWN))
+				if g.entity_time != null:
+					g.entity_time.clear_source(&"seep")
+				if is_instance_valid(s.agent):
+					(s.agent as LaneAgent).channel = (s.agent as LaneAgent).get_meta(&"seep_channel", DefenseGhosts.CH_SPIRIT)
+				seeps_told += 1
+			if is_instance_valid(s.tell):
+				(s.tell as Node).queue_free()
+			_seeps.remove_at(i)
+		i -= 1
+	if kind != "" and (waves.phase == TDWaveDirector.Phase.SPAWNING or waves.phase == TDWaveDirector.Phase.CLEARING):
+		_tick_possess(d)
+
+
+func seeping() -> int:
+	return _seeps.size()
+
+
+# --------------------------------------------------------------------------- specials in towers (13.6)
+
+## Host: a live special now and then takes a tower near it (the tier's
+## chance; never on easy or medium). One at a time. It hides inside, the tower
+## glows and hurts players near it; when the tower is down to
+## POSSESS_LEAVE_AT of its health (or after POSSESS_HOLD) the special comes out
+## beside it, and the tower stands, damaged, to be repaired.
+func _tick_possess(d: float) -> void:
+	if not possessed.is_empty():
+		var t: TDDamageable = possessed.tower if is_instance_valid(possessed.tower) else null
+		possessed.left = float(possessed.left) - d
+		if t == null or not is_instance_valid(possessed.g) \
+				or t.health_fraction() <= POSSESS_LEAVE_AT or float(possessed.left) <= 0.0:
+			_release_tower()
+			return
+		# The special rots the tower from inside; it comes out before it breaks.
+		t.take_damage(full_health(t) * POSSESS_DRAIN * d)
+		if hurt_near.is_valid():
+			hurt_near.call(t.global_position, POSSESS_HURT_REACH, POSSESS_HURT * d)
+		return
+	if possess_chance <= 0.0:
+		return
+	_possess_in -= d
+	if _possess_in > 0.0:
+		return
+	_possess_in = POSSESS_EVERY
+	if _rng.randf() >= possess_chance:
+		return
+	for g in live_ghosts():
+		var bg := g as BaseGhost
+		if not bg.is_special() or bg == boss or bg.is_held() or bg.is_exposed():
+			continue
+		var t := _tower_near(bg.global_position)
+		if t != null:
+			possess_tower(bg, t)
+			return
+
+
+func _tower_near(at: Vector3) -> TDDamageable:
+	var best: TDDamageable = null
+	var best_d := POSSESS_REACH
+	for b in field.blockers():
+		var t := b as TDDamageable
+		if t == null or not is_instance_valid(t) or t.health_fraction() <= POSSESS_LEAVE_AT + 0.1:
+			continue
+		var dd := t.global_position.distance_to(at)
+		if dd < best_d:
+			best = t
+			best_d = dd
+	return best
+
+
+## `g` takes `t` (13.6). The gate calls it straight.
+func possess_tower(g: BaseGhost, t: TDDamageable) -> void:
+	_release_tower()
+	possessions += 1
+	g.visible = false
+	g.set_meta(&"seep_layer", g.collision_layer)
+	g.collision_layer = 0
+	if g.entity_time != null:
+		g.entity_time.set_source(&"possess", 0.0)
+	var glow := OmniLight3D.new()
+	glow.name = "PossessGlow"
+	glow.light_color = Color(0.6, 1.0, 0.5)
+	glow.light_energy = 3.0
+	glow.omni_range = 4.0
+	glow.position = Vector3(0.0, 1.5, 0.0)
+	t.add_child(glow)
+	possessed = {"g": g, "tower": t, "left": POSSESS_HOLD, "glow": glow}
+	t.set_meta(&"possessed", true)
+
+
+## The special comes out of its tower, beside it; the tower stays standing.
+func _release_tower() -> void:
+	if possessed.is_empty():
+		return
+	var g: BaseGhost = possessed.g if is_instance_valid(possessed.g) else null
+	var t: Node3D = possessed.tower if is_instance_valid(possessed.tower) else null
+	if is_instance_valid(possessed.glow):
+		(possessed.glow as Node).queue_free()
+	if t != null:
+		t.remove_meta(&"possessed")
+	if g != null:
+		g.visible = true
+		g.collision_layer = int(g.get_meta(&"seep_layer", Layers.PAWN))
+		if g.entity_time != null:
+			g.entity_time.clear_source(&"possess")
+		if t != null:
+			g.global_position = t.global_position + Vector3(1.5, 0.0, 0.0)
+	possessed = {}
+
+
+## A tower's whole health (a DefenseBuild's comes from its delegate, not
+## `max_health`).
+static func full_health(t: TDDamageable) -> float:
+	return t.health() / maxf(t.health_fraction(), 0.001)
+
+
+func tower_possessed() -> bool:
+	return not possessed.is_empty()
 
 
 ## A ghost wearing one of the house's furniture builds.

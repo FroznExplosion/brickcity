@@ -122,7 +122,11 @@ func _prop(id: StringName, label: String, w: PossessablePropData.Weight, m: Mesh
 ## The wave director's factory: one ghost, in a brick unless the wave asked for a
 ## free spirit. A group's `elite_chance` makes specials -- they cannot be burnt
 ## out, only boxed by a trapper.
-func make(group: SpawnGroup, entry: SpawnEntry) -> Node3D:
+##
+## `weight` (a PossessablePropData.Weight, -1 = the archetype's own pick) and
+## `special` let a caller that bought a heavy or a special get one (the haunt
+## stands' budget director, Docs/HauntRun.md 13.3).
+func make(group: SpawnGroup, entry: SpawnEntry, weight := -1, special := false) -> Node3D:
 	var g := BaseGhost.new()
 	g.matrix = matrix
 	g.collision_layer = Layers.PAWN     # the player's gun hits it, the player walks through
@@ -141,11 +145,19 @@ func make(group: SpawnGroup, entry: SpawnEntry) -> Node3D:
 			archetype = BaseGhost.Archetype.THROWER
 		&"exploder":
 			archetype = BaseGhost.Archetype.EXPLODER
-	if group != null and group.elite_chance > 0.0 and group.roll_elite(rng) \
+	if (special or (group != null and group.elite_chance > 0.0 and group.roll_elite(rng))) \
 			and archetype != BaseGhost.Archetype.EXPLODER:
 		g.ghost_class = BaseGhost.GhostClass.SPECIAL
 	g.archetype = archetype
-	var prop := props.pick_for(rng, archetype)
+	var prop: PossessablePropData = null
+	if weight >= 0:
+		var of_weight := props.candidates_of_weight(BaseGhost.archetype_name(archetype), weight)
+		if of_weight.is_empty():
+			of_weight = props.candidates_of_weight(&"common", weight)
+		if not of_weight.is_empty():
+			prop = of_weight[rng.randi_range(0, of_weight.size() - 1)]
+	if prop == null:
+		prop = props.pick_for(rng, archetype)
 	if prop == null:
 		g.free()
 		return null
