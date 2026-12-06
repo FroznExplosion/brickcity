@@ -2175,17 +2175,10 @@ bool brick::generated_top(int x, int z, int &plate, int &mat) {
         }
     }
     if (!t) {
-        std::vector<uint8_t> vox;
-        std::vector<int16_t> gtop;
-        if (!brick::generated_cells(tx, tz, 0, 1, vox, gtop)) return false;
-        int lo = INT_MAX, hi = INT_MIN;
-        for (int16_t g : gtop) { lo = std::min(lo, (int)g); hi = std::max(hi, (int)g); }
-        if (!brick::generated_cells(tx, tz, lo, hi + 1, vox, gtop)) return false;
         auto made = std::make_shared<TopTile>();
+        if (!brick::generated_tops(tx, tz, made->plate, made->mat)) return false;
         for (int i = 0; i < TILE * TILE; ++i) {
-            made->plate[i] = gtop[(size_t)i];
-            const uint8_t m = vox[(size_t)i + (size_t)TILE * TILE * (size_t)(gtop[(size_t)i] - lo)];
-            made->mat[i] = m == 255 ? 0 : m;
+            if (made->mat[i] == 255) made->mat[i] = 0;
         }
         t = made;
         std::lock_guard<std::mutex> lk(tc.lock);
