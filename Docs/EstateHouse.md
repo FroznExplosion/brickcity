@@ -924,3 +924,57 @@ Run at 11:07, editor closed, nothing else running, start under 78 C, peak
   pieces. The picture (`user://dev/estate_fight.png`): a chair, the blue
   possessed bricks crossing the foyer, a lamp, the bars in the wing door,
   the west window already broken by the hits.
+
+### 9.18 Your house in the level: how to (2026-12-06)
+
+The stand-ins (`house/test_wing`, `house/hub`) hold the places until the
+real house is built. To replace them:
+
+1. `godot --path . res://scenes/estate/estate_builder.tscn` (the workshop's
+   bench with the estate's tools; every estate key is listed in the panel
+   at the top right, F11 hides it). Build a wing. A storey is 7 courses (21
+   plates). Floors: bricks with tiles on top, leave tiles out where the studs
+   should show. A plate ceiling over each storey.
+2. Mark what the house needs:
+   - **Y**: panels (two corners on a wall). Shift+Y picks the kind: window
+     (make its bricks glass: PETG), weak wall, rebuild gap, rot, tool lock
+     (Shift+Y again for its tool), bars.
+   - **O** (the workshop's rooms tool): click each room's floor; or **F8**
+     to draw a room box. Rooms are what furniture and lamps stream by.
+   - **F7**: furniture (Shift+F7 kind, Ctrl+F7 turn). **F3**: lamps (Shift+F3
+     circuit: a circuit is what a fuse switches). **F4**: points (spawn,
+     relic, fuse; the hub looks them up by id).
+   - **F2**: the bake preview beside the build, with its counts.
+3. Name the build and press **F12**: it is saved to
+   `content/estate/builds/house/<name>.json` and becomes wing 0 of
+   `rooms/manor.json`, where the stand-in stood. Shift+F12 adds another wing
+   beside the last. (`layout_name` on the builder for another layout, e.g.
+   "hub": the hub's ids then have to match its layout file, EstateHub.md.)
+4. `godot --path . res://scenes/estate/estate_level.tscn` (or `-- --layout=hub`):
+   the house on its grounds; shape the terrain round it with the editor's
+   tools (Ctrl+S saves the world). A wing stands on the ground under its
+   middle; move it with `"at"` in the layout.
+5. Time it: `-- --estate-bench` (editor closed, nothing else running).
+
+`estate_house_builder_probe` 26/0 (F12 into a scratch layout).
+
+### 9.19 Measured: the heavy fight (2026-12-06)
+
+The bench's second fight: the mission's **defense from its last round**
+(`HauntStand.defense_rounds()`, round 4 "THE BOILER": the boss -- a brood
+wearing the boiler -- and 18 more on three lanes), in the hub's foyer, the
+same camera. Run at 16:22, editor closed, nothing else running, start
+72 C, peak 83 C, not held back:
+
+| fight | frame mean / worst ms | GPU ms | draws | tris | |
+|---|---|---|---|---|---|
+| holdout | 5.48 / 9.90 | 4.73 | 381 | 0.95 M | 13 ghosts, 6 pieces |
+| defense, round 4 | 5.49 / **23.29** | 4.64 | 365 | 0.97 M | 13 ghosts at most, the boss up |
+
+- The house with a full fight in it is **~5.5 ms a frame** at 720p: two
+  thirds of the 16.6 ms budget left. The house itself is not what costs.
+- **One frame over budget (23 ms) in the boss round**: a spawn (the boss's
+  or its brood's worn build laid and baked when it comes) is the likely
+  cause. That is the mission's (HauntStand / WornBuild), for the Mission
+  chat to trace (a spike log round the boss's arrival).
+- Picture: `user://dev/estate_fight_defense.png`.

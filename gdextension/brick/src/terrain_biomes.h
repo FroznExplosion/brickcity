@@ -52,6 +52,10 @@ struct BiomeDef {
     int top = 1, under = 2, under2 = 2, stone = 4;   ///< materials
     int under_depth = 3, under2_depth = 0;           ///< bricks
     float hilliness = 0.5f;                          ///< local relief multiplier
+    /// How much of its ground terraces into cliffs, 0..1 (TerrainRegions.md
+    /// 15.11): the land biomes' blended by climate, as hilliness is, and the
+    /// peaks' on mountains. Scales the terraces and their overhangs.
+    float cliffs = 0.8f;
     int map_colour = 0;                              ///< filament index, the map's biome view
 };
 
@@ -99,7 +103,8 @@ struct GenParams {
     bool far_lands = false;
     float far_lands_intensity = 0.0f;
     // --- cliffs and overhangs
-    float cliff_amount = 0.45f;       ///< share of hill/mountain ground that terraces
+    float cliff_amount = 0.85f;       ///< share of the ground the cliff mask lets terrace (15.11: ~all)
+    float cliff_floor_m = 1.0f;       ///< over the sea line, where terraces start (fully by 3 m more)
     float cliff_step_m = 5.0f;
     float overhang_amount = 0.6f;
     float overhang_size_m = 5.0f;

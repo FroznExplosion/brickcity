@@ -3,6 +3,7 @@ extends Node
 ## The estate level's timing pass (Docs/EstateHouse.md 7, 9.12):
 ##
 ##     godot --path . res://scenes/estate/estate_level.tscn -- --layout=hub --estate-bench
+##     ... --estate-bench --fight-only   (the two fights alone, with their spike log)
 ##
 ## Windowed (it measures the renderer). Timing rules (CLAUDE.md): the editor
 ## closed, nothing else running, a cool start; read the heat log after.
@@ -74,7 +75,8 @@ func _run() -> void:
 	_cam.current = true
 	level.set_view(_cam)
 	var keep := BrickNear.max_tris
-	for near_on in [true, false]:
+	var views_on := not ("--fight-only" in OS.get_cmdline_user_args())
+	for near_on in ([true, false] if views_on else []):
 		BrickNear.max_tris = keep if near_on else 0
 		for v: Array in views():
 			_cam.global_position = v[1]
@@ -87,7 +89,8 @@ func _run() -> void:
 					v[0], "on" if near_on else "off", r.mean, r.worst, r.gpu, r.draws, r.tris, r.near])
 	BrickNear.max_tris = keep
 	if level.point("relic_brickwell") != Vector3.INF:
-		await _fight(vp)
+		await _fight(vp, "holdout")
+		await _fight(vp, "defense")
 	print("\n[estate-bench] %s, %s" % [level.layout_name, str(level.wings[0].shell.stats)])
 	for row in rows:
 		print("[estate-bench] ", row)
@@ -105,7 +108,10 @@ const FIGHT_WAIT_S := 22.0
 const FIGHT_S := 20.0
 const HIT_EVERY_S := 0.7
 
-func _fight(vp: RID) -> void:
+## "holdout": the mission's holdout (three lanes, ~25 ghosts). "defense": the
+## mission's defense from its last round (THE BOILER: the boss, a brood, and
+## 18 more on three lanes) -- the heavy case.
+func _fight(vp: RID, kind: String) -> void:
 	var seal := level.point("relic_brickwell")
 	var front := level.point("spawn")
 	var win := level.panels_with("foyer_w1")
@@ -116,11 +122,18 @@ func _fight(vp: RID) -> void:
 	var b_c := bars.centre("east_door_bars")
 	var floor_y := seal.y - 1.3
 	var at := func(v: Vector3) -> Vector3: return Vector3(v.x, floor_y, v.z)
-	var lanes := [
+	var lanes := [] if kind == "defense" else [
 		{"id": "hall", "door": at.call(b_c + Vector3(0, 0, -4.0)), "markers": [at.call(b_c), at.call(seal + Vector3(0, 0, -1.5))], "opens": 0},
 		{"id": "garden_w", "door": at.call(w_c + Vector3(-6.0, 0, 0)), "markers": [at.call(w_c), at.call(seal + Vector3(-1.5, 0, 0))], "opens": 0},
 		{"id": "garden_e", "door": at.call(front + Vector3(0, 0, 4.0)), "markers": [at.call(front + Vector3(0, 0, -3.0)), at.call(seal + Vector3(0, 0, 1.5))], "opens": 0},
 	]
+	if kind == "defense":
+		# The defense's lane ids, on the same three ways in.
+		lanes = [
+			{"id": "portal", "door": at.call(b_c + Vector3(0, 0, -4.0)), "markers": [at.call(b_c), at.call(seal + Vector3(0, 0, -1.5))], "opens": 0},
+			{"id": "chute", "door": at.call(w_c + Vector3(-6.0, 0, 0)), "markers": [at.call(w_c), at.call(seal + Vector3(-1.5, 0, 0))], "opens": 1},
+			{"id": "stair", "door": at.call(front + Vector3(0, 0, 4.0)), "markers": [at.call(front + Vector3(0, 0, -3.0)), at.call(seal + Vector3(0, 0, 1.5))], "opens": 2},
+		]
 	var dummy := Node3D.new()
 	dummy.name = "BenchPlayer"
 	add_child(dummy)
@@ -131,12 +144,15 @@ func _fight(vp: RID) -> void:
 	stand.player_body = dummy
 	stand.hurt_player = func(_a: float) -> float: return 0.0
 	level.add_child(stand)
-	stand.begin("holdout", lanes, HauntStand.holdout_rounds(), at.call(seal), 5000.0, 5000.0)
+	if kind == "defense":
+		stand.begin("defense", lanes, HauntStand.defense_rounds(), at.call(seal), 50000.0, 50000.0, 3)
+	else:
+		stand.begin("holdout", lanes, HauntStand.holdout_rounds(), at.call(seal), 5000.0, 5000.0)
 	# Inside the foyer, south-east of the pedestal, looking across it at the
 	# wing door and the west window (two of the lanes).
 	_cam.global_position = seal + Vector3(3.0, 0.4, 1.8)
 	_cam.look_at(seal, Vector3.UP)
-	await _wait(FIGHT_WAIT_S)
+	await _wait(FIGHT_WAIT_S + (6.0 if kind == "defense" else 0.0))
 	# Hits on panels and furniture while it is measured.
 	var targets := ["foyer_w1", "foyer_w2"]
 	var rooms: EstateRooms = level.wings[0].rooms
@@ -151,11 +167,25 @@ func _fight(vp: RID) -> void:
 	var most_ghosts := 0
 	var last := Time.get_ticks_usec()
 	var k := 0
+	var t0 := Time.get_ticks_msec()
+	var spikes: Array[String] = []
+	var hit_now := ""
 	while Time.get_ticks_msec() < until:
+		var was_alive := stand.alive()
+		var was_spawned := stand.spawned
+		var was_pieces := level.bricks.pieces_made
+		var was_hit := hit_now
+		hit_now = ""
 		await get_tree().process_frame
 		var now := Time.get_ticks_usec()
 		var ms := float(now - last) / 1000.0
 		last = now
+		# What happened round a frame over budget: spawns, ghosts gone,
+		# pieces made, the bench's own hits.
+		if ms > 16.6 and spikes.size() < 12:
+			spikes.append("t %5.1f s  %5.1f ms  ghosts %d->%d  spawned +%d  pieces +%d  %s" % [
+					float(Time.get_ticks_msec() - t0) / 1000.0, ms, was_alive, stand.alive(),
+					stand.spawned - was_spawned, level.bricks.pieces_made - was_pieces, was_hit])
 		n += 1
 		sum += ms
 		worst = maxf(worst, ms)
@@ -169,17 +199,27 @@ func _fight(vp: RID) -> void:
 			if k % 3 == 0:
 				var id: String = targets[(k / 3) % targets.size()]
 				win.panel_hit(id, 40.0)
+				hit_now = "panel hit " + id
 			else:
 				for room_id: String in rooms.rooms:
 					for f: Dictionary in rooms.rooms[room_id].furniture:
 						if not (f.laid as Dictionary).is_empty() and randf() < 0.3:
 							var xf := level.bricks.world.get_chunk_transform(int(f.laid.chunk))
 							level.bricks.world.apply_hit(int(f.laid.chunk), xf * Vector3(0.4, 0.4, 0.4), 0.35)
-	await _shot("fight")
+							hit_now = "furniture hit"
+	await _shot("fight_" + kind)
 	rows.append("%-11s %-4s  frame %6.2f mean %7.2f worst   GPU %6.2f   draws %5d   tris %8d   ghosts up to %d, pieces %d" % [
-			"fight", "on", sum / maxi(n, 1), worst, gpu / maxi(n, 1), draws, tris, most_ghosts,
+			"fight " + kind.left(4), "on", sum / maxi(n, 1), worst, gpu / maxi(n, 1), draws, tris, most_ghosts,
 			level.bricks.pieces.size()])
+	for sp in spikes:
+		rows.append("            spike " + sp)
+	if kind == "defense":
+		rows.append("            boss %s" % ("up" if stand.boss != null and is_instance_valid(stand.boss) else "not up"))
 	stand.finish(false)
+	dummy.queue_free()
+	stand.queue_free()
+	for i in 30:
+		await get_tree().process_frame
 
 
 ## A picture of the view as it is now: user://dev/estate_<view>.png.

@@ -198,6 +198,22 @@ func set_commit(c: Callable) -> void:
 		(w.rooms as EstateRooms).commit = c
 
 
+## The furniture's committer alone, every wing (a scene whose panels already
+## have theirs: the hub's HubState.attach_panels).
+func set_furniture_commit(c: Callable) -> void:
+	for w: Dictionary in wings:
+		(w.rooms as EstateRooms).commit = c
+
+
+## Every machine: show piece `id` as `state` wherever it is. False if no wing has it.
+func show_furniture(id: String, state: String) -> bool:
+	var rooms := furniture_with(id)
+	if rooms == null:
+		return false
+	rooms.show_furniture(id, state)
+	return true
+
+
 ## Every machine: a circuit's lamps on or off in every wing. Returns how many.
 func set_circuit(circuit: String, on: bool) -> int:
 	var n := 0

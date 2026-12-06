@@ -108,6 +108,22 @@ func _run() -> void:
 			s.hub.panel("east_door_bars") == "intact" and p.look("east_door_bars") == "intact"
 			and s.hub.rejected == rej + 1)
 
+	# Furniture: a hit piece asks the hub; its furniture_set breaks it on every
+	# machine and in the state (so a save and the next hub scene keep it).
+	var rooms: EstateRooms = s.level.wings[0].rooms
+	var eye := s.level.point("relic_brickwell") + Vector3(0, 0.5, 2.0)
+	rooms.apply(rooms.choose(eye, [], 1000000), 1000000)
+	var table := rooms.find_furniture("foyer_table")
+	var laid_ok := not (table.laid as Dictionary).is_empty()
+	if laid_ok:
+		var bw := s.level.bricks.world
+		var tx := bw.get_chunk_transform(int(table.laid.chunk))
+		bw.apply_hit(int(table.laid.chunk), tx * Vector3(0.5, 0.3, 0.5), 0.4)
+		rooms.check_hits()
+	_ok("furniture: a hit table is broken through the hub (%s, %s)" % [s.hub.furniture("foyer_table"),
+			rooms.furniture_look("foyer_table")],
+			laid_ok and s.hub.furniture("foyer_table") == "broken" and rooms.furniture_look("foyer_table") == "broken")
+
 	run.return_after = 0.5
 	s.pawn.body.global_position = s.level.point("relic_brickwell")
 	o = s.what_is_near()
@@ -129,6 +145,9 @@ func _run() -> void:
 	var p2 := s2.level.panels_with("foyer_w1")
 	_ok("relic: ...its panels drawn as the state",
 			p2 != null and s2.hub.panels == p2 and p2.look("foyer_w2") == "boarded")
+	_ok("furniture: the new hub scene shows the table broken",
+			s2.level.furniture_with("foyer_table") != null
+			and s2.level.furniture_with("foyer_table").furniture_look("foyer_table") == "broken")
 	s2.hub.commit("panel_set", ["foyer_w1", true])
 	_ok("relic: ...and the panel command the hub's again", p2.look("foyer_w1") == "broken")
 

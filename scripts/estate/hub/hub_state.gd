@@ -21,7 +21,9 @@ extends RefCounted
 ##
 ## Keys: hub/format, hub/visits, hub/relic/<id> ("sealed" | "stabilised"),
 ## hub/wing/<id> ("dark" | "lit"), hub/fuse/<id> ("ok" | "blown"),
-## hub/rot/<id> (0..1), hub/mission ({} or {relic, since_seq, tier}),
+## hub/rot/<id> (0..1), hub/furniture/<id> ("broken"; absent = intact:
+## House's EstateRooms furniture, its look shown by the hub scene),
+## hub/mission ({} or {relic, since_seq, tier}),
 ## hub/said/<key> (hints said), hub/beat/<id> (story beat run, at visit n).
 
 ## A hub command (or a hub panel's panel_set) was applied on this machine, in
@@ -31,7 +33,8 @@ signal committed(seq: int, op: String, args: Array)
 const FORMAT := 1
 const P := "hub/"
 const OPS := ["panel_set", "fuse_set", "relic_set", "wing_set", "rot_set", "rattle",
-		"mission_start", "mission_end", "visit", "say", "beat"]
+		"mission_start", "mission_end", "visit", "say", "beat", "furniture_set"]
+const FURNITURE_STATES := ["intact", "broken"]
 const FUSE_STATES := ["ok", "blown"]
 
 var net: EstateNet
@@ -96,6 +99,19 @@ func relic(id: String) -> String:
 
 func wing(id: String) -> String:
 	return value("wing/" + id, "")
+
+
+## A piece of the hub's furniture: "intact" or "broken".
+func furniture(id: String) -> String:
+	return value("furniture/" + id, "intact")
+
+
+## Every piece the state has broken.
+func broken_furniture() -> Array:
+	var out := []
+	for k in net.state.keys_under(P + "furniture/"):
+		out.append(String(k).trim_prefix(P + "furniture/"))
+	return out
 
 
 func fuse(id: String) -> String:
@@ -251,6 +267,10 @@ func legal(op: String, args: Array) -> bool:
 			return args.size() == 2 and wing(str(args[0])) == "dark" and args[1] == "lit"
 		"rot_set":
 			return args.size() == 2 and kinds.has(args[0]) and (args[1] is float or args[1] is int)
+		"furniture_set":
+			# Broken by a hit; mended (between missions) back to intact.
+			return args.size() == 2 and str(args[0]) != "" and args[1] in FURNITURE_STATES \
+					and furniture(str(args[0])) != args[1]
 		"rattle":
 			return args.size() == 1 and relic(str(args[0])) == "stabilised"
 		"mission_start":
@@ -424,6 +444,11 @@ func _on_command(args: Array, _from: int, op: String) -> void:
 			st.set_value(P + "said/" + str(args[0]), said(str(args[0])) + 1)
 		"beat":
 			st.set_value(P + "beat/" + str(args[0]), visits())
+		"furniture_set":
+			if args[1] == "broken":
+				st.set_value(P + "furniture/" + str(args[0]), "broken")
+			else:
+				st.erase(P + "furniture/" + str(args[0]))
 
 
 ## Every machine, in the panel_set command (EstatePanelState has set the
