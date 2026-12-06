@@ -29,6 +29,7 @@ extends Node3D
 ##              content/estate/rooms/<layout>.json), where the stand-in was:
 ##              its place and turn kept. Shift+F12 adds it as a new wing beside
 ##              the last. Then estate_level.tscn -- --layout=<layout> shows it.
+##   F11        the controls panel (top right, on from the start) hidden / shown.
 ##   F2         the bake preview: the build as the game draws it (EstateShell:
 ##              closed tiles, studs, panels out), beside the build, with its
 ##              counts.
@@ -70,6 +71,24 @@ var _has_corner := false
 var _marks_mesh: MeshInstance3D
 var _labels: Array[Label3D] = []
 var _hud: Label
+var _help: PanelContainer
+## The estate's keys, shown in the panel at the top right (F11 hides it). The
+## workshop's own keys (building, tools, O rooms, menus) work as in the workshop.
+const CONTROLS := """ESTATE BUILDER  (F11 hides this)
+Y          panel tool: LMB corner, LMB opposite corner; RMB removes
+Shift+Y    panel kind (window, weak wall, rebuild gap, rot,
+           tool lock + its tool, bars)
+F3         lamp tool: LMB places, RMB removes
+Shift+F3   lamp circuit (what a fuse switches)
+F4         point tool (spawn, relic, fuse, loot); Shift+F4 kind
+F7         furniture tool: LMB places, RMB removes
+Shift+F7   furniture kind     Ctrl+F7  turn
+F8         room tool: LMB two floor corners; RMB removes
+O          the workshop's rooms tool (click a room's floor)
+F2         bake preview (the house as the game draws it)
+F12        save + use as wing 0 of the layout
+Shift+F12  save + add as a new wing
+Everything else: the workshop's keys"""
 var _drawn_version := -1
 
 
@@ -92,6 +111,20 @@ func _ready() -> void:
 	_hud.position = Vector2(12, 120)
 	_hud.add_theme_color_override("font_shadow_color", Color.BLACK)
 	layer.add_child(_hud)
+	# The estate's keys, always on screen (F11 hides them): top right.
+	_help = PanelContainer.new()
+	_help.name = "EstateControls"
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.06, 0.09, 0.78)
+	sb.set_content_margin_all(10)
+	sb.set_corner_radius_all(6)
+	_help.add_theme_stylebox_override("panel", sb)
+	var text := Label.new()
+	text.text = CONTROLS
+	text.add_theme_font_size_override("font_size", 13)
+	_help.add_child(text)
+	layer.add_child(_help)
+	_help.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
 
 
 func _process(dt: float) -> void:
@@ -149,6 +182,9 @@ func _builder_input(e: InputEvent) -> bool:
 			return true
 	if e is InputEventKey and e.pressed and not e.echo:
 		var k := e as InputEventKey
+		if k.keycode == KEY_F11:
+			_help.visible = not _help.visible
+			return true
 		if k.keycode == KEY_F12:
 			var nm := bench.recipe.name if bench.recipe.name != "untitled" else "house_wing"
 			var path := _save_as(nm)

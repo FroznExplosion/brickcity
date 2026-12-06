@@ -116,6 +116,9 @@ func _initialize() -> void:
 	check(lay.wings.size() == 2 and lay.wings[1].build == "house/second_wing" and int(lay.far_tiles) == 12,
 			"Shift+F12: a second wing beside it, the rest of the layout kept")
 	check(EstateBuilder.use_in_layout(lp, "house/my_wing", true).contains("already"), "a wing already in it is left")
+	# The controls panel names every estate key.
+	for key in ["Y ", "Shift+Y", "F3", "F4", "F7", "F8", "F2", "F11", "F12", "Shift+F12", "O "]:
+		check(EstateBuilder.CONTROLS.contains(key), "the controls panel names %s" % key.strip_edges())
 	EstateBuilder.remove_room(lr, "room_1")
 	check(EstateBuilder.room_at(lr, Vector3i(6, 10, 6)) == "", "a room removed")
 	print("\n%d ok, %d failed" % [_pass, _fail])

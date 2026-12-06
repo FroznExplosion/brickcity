@@ -931,7 +931,8 @@ The stand-ins (`house/test_wing`, `house/hub`) hold the places until the
 real house is built. To replace them:
 
 1. `godot --path . res://scenes/estate/estate_builder.tscn` (the workshop's
-   bench with the estate's tools). Build a wing. A storey is 7 courses (21
+   bench with the estate's tools; every estate key is listed in the panel
+   at the top right, F11 hides it). Build a wing. A storey is 7 courses (21
    plates). Floors: bricks with tiles on top, leave tiles out where the studs
    should show. A plate ceiling over each storey.
 2. Mark what the house needs:
