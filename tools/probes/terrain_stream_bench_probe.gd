@@ -34,6 +34,8 @@ func _initialize() -> void:
 	# (Docs/TerrainRegions.md 14).
 	BrickTerrain.set_edge_slopes("--edge-slopes" in OS.get_cmdline_user_args())
 	BrickTerrain.set_bond_top(true)
+	# -- --sky: the sky light on, as the mine world bakes (Docs/MineWorld.md 18).
+	BrickTerrain.set_sky_light("--sky" in OS.get_cmdline_user_args())
 	BrickTerrain.clear_terrain_edits()
 	BrickTerrain.configure(int(s.seed))
 	BrickTerrain.set_generator(1)
@@ -93,6 +95,7 @@ func _initialize() -> void:
 	if fitted:
 		TerrainFit.set_enabled(false)
 	BrickTerrain.set_generator(0)
+	BrickTerrain.set_sky_light(false)
 	BrickTerrain.set_bond_top(false)
 	BrickTerrain.set_deep_tier(false)
 	quit(0)
