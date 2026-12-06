@@ -2276,3 +2276,47 @@ memo changed nothing. Deep sections 5.8-6.3 ms in all.
 (the session notes' bond-pictures/look_steps.png): rows of whole 2x4s on
 the flats, steps along whole bricks, few small pieces left at the treads.
 
+
+### 15.9 The running bond on by default; the worst tile found (2026-12-06)
+
+**Running bond by default** (`bricks.bond = "running"`, the user's pick;
+`-- --quota` for the old fitted library). Probes need `-- --fitted` to
+take the fit at all: with it, terrain_bricks, terrain_audit, jut,
+edge_slopes, terrain_collapse, mine_world, terrain_nav and fluid all PASS
+on the running bond (terrain_nav's kept-sections line 168-217 ms of 400 in
+an A/B with quota; a 622 ms fail came from a clocked-down CPU).
+
+**The worst tile** (15.8's unexplained ~35 ms with both on):
+`terrain_stream_bench_probe -- --stages` prints build_tile's stages for
+the five worst tiles. The worst was `pack` 24-28 ms, and 25 ms of it
+`generated_top`: the fitted top course asks it for columns of neighbour
+tiles not baked yet, and it made that whole tile's generated cells twice,
+the second time every course between the tile's lowest and highest top,
+to read one material a column. On steep ground with the jagged surface
+(each band cell a pattern brick judged) that is ~100 courses x 1024
+columns. `brick::generated_tops` now walks each column down to its top
+once and takes the cell that ends the walk (the kept sample's when there
+is one); checked equal to the old path on every tile the bench builds.
+
+**Cost** after it (three alternating rounds, 2026-12-06 10:56-10:57, editor
+closed, no other Godot; peak 88 C, not held back). A new tile, mean / worst:
+
+| | round 1 | round 2 | round 3 |
+|---|---|---|---|
+| quota | 12.9 / 22.6 ms | 12.7 / 24.0 | 12.6 / 22.8 |
+| running | 12.7 / 24.3 | 12.7 / 21.6 | 12.4 / 23.9 |
+| running + jagged surface | 14.2 / 23.6 | 14.2 / 26.2 | 14.0 / 27.5 |
+
+The jagged surface now costs ~+12 % mean and its worst tile is today's
+(was +50-60 %). Deep sections 6.0-6.2 ms in all. Tile bakes run on the
+worker pool at low priority (terrain_streamer.gd), so a slow tile delays
+when it shows, not a frame.
+
+**Brackets with the jagged surface** (edge_slopes "brackets occur", 0):
+the bracket rule is right -- one in 40 face pairs a course, on face cells
+that are solid. The candidates are as many as without it (~800 pairs in
+the probe's bakes), but most jagged cliff faces are not solid: the top
+brick hangs over long runs of air, or the face alternates solid and air
+course by course in the overhang band (`#.#.#.` down a column). 2
+brackets in all the probe's bakes (11 without it). Open: whether the
+overhang band should be that lacy -- the user to look first.
