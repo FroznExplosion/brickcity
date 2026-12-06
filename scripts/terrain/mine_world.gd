@@ -6188,7 +6188,14 @@ func _run_stop_gate() -> void:
 	if cave:
 		print("[mine-stop] cave walk: reached %.0f m from the start, %d turns, %d dead ends, %d frames in rock (no way found), steering worst %.2f ms (in process); deep tier %s"
 				% [cave_far, cave_turns, cave_back, cave_rock, cave_us / 1000.0, _deep.report()])
-	var inst_keys := TerrainTile.instance_ms.keys()
+	# Worst ms per "<kind> <step>" only: the tallies (" n", " count", ...) are
+	# in the same dictionary and, sorted with them, filled the top 10 alone.
+	var inst_keys := TerrainTile.instance_ms.keys().filter(func(k) -> bool:
+			return not (k.ends_with(" n") or k.ends_with(" count") or k.ends_with(" reused")
+					or k.ends_with(" new") or k.ends_with(" >3ms")))
+	var inst_slow := TerrainTile.instance_ms.keys().filter(func(k) -> bool: return k.ends_with(" >3ms"))
+	if not inst_slow.is_empty():
+		print("[mine-stop] moving: instance steps over 3 ms %s" % [inst_slow.map(func(k) -> String: return "%s %d" % [k, int(TerrainTile.instance_ms[k])])])
 	inst_keys.sort_custom(func(x, y) -> bool: return float(TerrainTile.instance_ms[x]) > float(TerrainTile.instance_ms[y]))
 	print("[mine-stop] moving: instance steps %s" % [inst_keys.slice(0, 10).map(func(k) -> String: return "%s %.1f" % [k, float(TerrainTile.instance_ms[k])])])
 	mv_gpu.sort()
