@@ -180,6 +180,24 @@ func panels_with(id: String) -> EstatePanels:
 	return null
 
 
+## The EstateRooms holding furniture `id`, or null.
+func furniture_with(id: String) -> EstateRooms:
+	for w: Dictionary in wings:
+		if not (w.rooms as EstateRooms).find_furniture(id).is_empty():
+			return w.rooms
+	return null
+
+
+## The state's committer for every wing's panels and furniture (the hub's
+## HubState / the mission's state through EstateNet): func(op, args), op
+## "panel_set" or "furniture_set". The committed op then calls
+## panels_with(id).show_state / furniture_with(id).show_furniture on every machine.
+func set_commit(c: Callable) -> void:
+	for w: Dictionary in wings:
+		(w.panels as EstatePanels).commit = c
+		(w.rooms as EstateRooms).commit = c
+
+
 ## Every machine: a circuit's lamps on or off in every wing. Returns how many.
 func set_circuit(circuit: String, on: bool) -> int:
 	var n := 0

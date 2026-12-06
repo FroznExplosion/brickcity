@@ -67,7 +67,7 @@ From what the haunt, ghost and tower-defense scripts use today:
 | Combat | `DamagePacket`, `DamageSystem`, `Element`, `Elements`, `HealthPool`, `EffectivenessMatrix`, `StatusManager`, `EffectDispatch`, `EntityTime` | Small. |
 | Player | `FpsRig`, `PlayerKit`, `Pawn`, `PlayerController`, `PlayerCamera`, `PlayerView`, `GunController` | Medium: pulls in the guns and loot. |
 | Bricks | `BuildRecipe`, `BrickIsland`, `BodySeparator`, `BuildDoors`, `BrickWorld` | **Needs the brick GDExtension (DLL)**: another project builds it too. |
-| House shell | `BrickNear`, `PieceMeshes` (stud meshes and materials, the bevelled box), `MeshMerge` (C++), `BrickMaterials` (the glass pass); the builder: `BrickBench` (the workshop's bench, by its hooks); the level: `BrickTerrain` and the heightfield scene (`scenes/heightfield_test.tscn`, by path: terrain, water, trees, the terrain editor) | Small, but `BrickNear` is the city's near tier: copy what is used if moving. Docs/EstateHouse.md. |
+| House shell | `BrickNear`, `PieceMeshes` (stud meshes and materials, the bevelled box), `MeshMerge` (C++), `BrickMaterials` (the glass pass); the builder: `BrickBench` (the workshop's bench, by its hooks), `StructureSpaces` (the rooms tool's finder, for rooms); the level: `BrickTerrain` and the heightfield scene (`scenes/heightfield_test.tscn`, by path: terrain, water, trees, the terrain editor) | Small, but `BrickNear` is the city's near tier: copy what is used if moving. Docs/EstateHouse.md. |
 | Net | `WorldAuthority`, `DamageLog` | Small; section 4. |
 | Core | `Layers`, `ContentPacks`, `UserPaths`, `AIServices` | Small. |
 
