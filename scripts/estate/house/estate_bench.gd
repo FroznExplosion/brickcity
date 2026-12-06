@@ -3,6 +3,7 @@ extends Node
 ## The estate level's timing pass (Docs/EstateHouse.md 7, 9.12):
 ##
 ##     godot --path . res://scenes/estate/estate_level.tscn -- --layout=hub --estate-bench
+##     ... --estate-bench --fight-only   (the two fights alone, with their spike log)
 ##
 ## Windowed (it measures the renderer). Timing rules (CLAUDE.md): the editor
 ## closed, nothing else running, a cool start; read the heat log after.
@@ -74,7 +75,8 @@ func _run() -> void:
 	_cam.current = true
 	level.set_view(_cam)
 	var keep := BrickNear.max_tris
-	for near_on in [true, false]:
+	var views_on := not ("--fight-only" in OS.get_cmdline_user_args())
+	for near_on in ([true, false] if views_on else []):
 		BrickNear.max_tris = keep if near_on else 0
 		for v: Array in views():
 			_cam.global_position = v[1]
@@ -165,11 +167,25 @@ func _fight(vp: RID, kind: String) -> void:
 	var most_ghosts := 0
 	var last := Time.get_ticks_usec()
 	var k := 0
+	var t0 := Time.get_ticks_msec()
+	var spikes: Array[String] = []
+	var hit_now := ""
 	while Time.get_ticks_msec() < until:
+		var was_alive := stand.alive()
+		var was_spawned := stand.spawned
+		var was_pieces := level.bricks.pieces_made
+		var was_hit := hit_now
+		hit_now = ""
 		await get_tree().process_frame
 		var now := Time.get_ticks_usec()
 		var ms := float(now - last) / 1000.0
 		last = now
+		# What happened round a frame over budget: spawns, ghosts gone,
+		# pieces made, the bench's own hits.
+		if ms > 16.6 and spikes.size() < 12:
+			spikes.append("t %5.1f s  %5.1f ms  ghosts %d->%d  spawned +%d  pieces +%d  %s" % [
+					float(Time.get_ticks_msec() - t0) / 1000.0, ms, was_alive, stand.alive(),
+					stand.spawned - was_spawned, level.bricks.pieces_made - was_pieces, was_hit])
 		n += 1
 		sum += ms
 		worst = maxf(worst, ms)
@@ -183,16 +199,20 @@ func _fight(vp: RID, kind: String) -> void:
 			if k % 3 == 0:
 				var id: String = targets[(k / 3) % targets.size()]
 				win.panel_hit(id, 40.0)
+				hit_now = "panel hit " + id
 			else:
 				for room_id: String in rooms.rooms:
 					for f: Dictionary in rooms.rooms[room_id].furniture:
 						if not (f.laid as Dictionary).is_empty() and randf() < 0.3:
 							var xf := level.bricks.world.get_chunk_transform(int(f.laid.chunk))
 							level.bricks.world.apply_hit(int(f.laid.chunk), xf * Vector3(0.4, 0.4, 0.4), 0.35)
+							hit_now = "furniture hit"
 	await _shot("fight_" + kind)
 	rows.append("%-11s %-4s  frame %6.2f mean %7.2f worst   GPU %6.2f   draws %5d   tris %8d   ghosts up to %d, pieces %d" % [
 			"fight " + kind.left(4), "on", sum / maxi(n, 1), worst, gpu / maxi(n, 1), draws, tris, most_ghosts,
 			level.bricks.pieces.size()])
+	for sp in spikes:
+		rows.append("            spike " + sp)
 	if kind == "defense":
 		rows.append("            boss %s" % ("up" if stand.boss != null and is_instance_valid(stand.boss) else "not up"))
 	stand.finish(false)
