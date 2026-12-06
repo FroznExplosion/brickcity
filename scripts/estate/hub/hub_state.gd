@@ -12,12 +12,12 @@ extends RefCounted
 ##   client   request(op, args) asks the host (net.ask "hub_ask"); the host
 ##            judges it like its own and the command comes back.
 ##
-## Panels: the state is the hub's, the look House's. The command is the
-## agreed `panel_set(id, broken: bool)` (Docs/EstateHouse.md 9.4), state
-## "panel/<id>" (broken) and "panel/<id>/was" (ever broken, so a mended window
-## shows boards). House's EstatePanels keeps no state: `attach_panels` makes
-## its requests (break, board, hit) go through `request` here, and shows each
-## committed panel_set on every machine (EstatePanels.show_state).
+## Panels: the state is the hub's, the look House's, the command the Net's:
+## EstatePanelState's `panel_set [id, state]`, state "intact" | "broken" |
+## "boarded" in "panel/<id>" (Docs/EstateNet.md 8.2), which shows each
+## committed change on every machine (EstatePanels.show_state). The hub's ops
+## may still say it as a bool (the story file, the director): true breaks,
+## false mends -- boards for a window, intact for anything else.
 ##
 ## Keys: hub/format, hub/visits, hub/relic/<id> ("sealed" | "stabilised"),
 ## hub/wing/<id> ("dark" | "lit"), hub/fuse/<id> ("ok" | "blown"),
@@ -40,19 +40,23 @@ var layout: Dictionary
 var kinds := {}
 ## House's panels in the scene, once attached: they draw what is committed.
 var panels: EstatePanels = null
+## The panels' command and state (the Net's).
+var panel_state: EstatePanelState
 var rejected := 0
 
 
 func _init(estate_net: EstateNet, hub_layout: Dictionary) -> void:
 	net = estate_net
 	layout = hub_layout
+	panel_state = EstatePanelState.new(net)
 	for p in layout.get("panels", []):
 		kinds[p.id] = p.get("kind", "window")
+		panel_state.add(p.id, kinds[p.id], p.get("start", "intact"))
+	panel_state.changed.connect(_on_panel_changed)
 	for op in OPS:
 		if op != "panel_set":
 			net.handle(StringName("hub_" + op), _on_command.bind(op))
 	net.handle(&"hub_load", _on_load)
-	net.handle(&"panel_set", _on_panel_set)
 	net.on_request(&"hub_ask", _on_ask)
 	net.applied.connect(_on_applied)
 
@@ -105,22 +109,31 @@ func in_mission() -> bool:
 
 
 func panel_broken(id: String) -> bool:
-	return bool(net.state.get_value("panel/" + id, false))
+	return panel(id) == "broken"
 
 
+## Ever broken: a window broken or boarded.
 func panel_was(id: String) -> bool:
-	return bool(net.state.get_value("panel/%s/was" % id, false))
+	return panel(id) == "broken" or panel(id) == "boarded"
 
 
 ## The panel as the hub thinks of it. A window: "intact" (glass), "broken",
 ## "boarded" (mended after a break: House shows boards). A rot panel: "intact"
 ## while rot stands over its door, "broken" once burnt off (the door clear).
 func panel(id: String) -> String:
-	if not kinds.has(id):
-		return ""
-	if panel_broken(id):
-		return "broken"
-	return "boarded" if panel_was(id) and kinds[id] == "window" else "intact"
+	return panel_state.state_of(id)
+
+
+## A hub op's panel state: the string, or the bool form (true breaks, false
+## mends: boards for a window, intact for anything else). "" if neither.
+func panel_word(id: String, v: Variant) -> String:
+	if v is bool:
+		if v:
+			return "broken"
+		return "boarded" if kinds.get(id, "") == "window" else "intact"
+	if v is String or v is StringName:
+		return String(v)
+	return ""
 
 
 # --------------------------------------------------------------------------- changes
@@ -142,39 +155,35 @@ func commit(op: String, args: Array = []) -> bool:
 		rejected += 1
 		return false
 	if op == "panel_set":
-		net.act(&"panel_set", [String(args[0]), bool(args[1])])
+		panel_state.panel_set(String(args[0]), panel_word(String(args[0]), args[1]))
 	else:
 		net.act(StringName("hub_" + op), args)
 	return true
 
 
 ## House's panels in the hub scene: their requests come here (the host
-## judges), and every committed panel_set, a load or a late join shows on them.
-## EstatePanels speaks in looks ("broken", "boarded", "intact"); the command is
-## the bool form: broken, or mended (boards for a window broken before).
+## judges, with the hub's rules), and every committed panel_set, a load or a
+## late join shows on them.
 func attach_panels(p: EstatePanels) -> void:
 	panels = p
+	panel_state.attach(p)
 	p.commit = func(op: String, args: Array) -> void:
 		if op == "panel_set" and args.size() == 2:
-			request("panel_set", [String(args[0]), String(args[1]) == "broken"])
-	show_panels()
+			request("panel_set", [String(args[0]), String(args[1])])
 
 
 ## Show every hub panel as the state has it (after a load or a welcome).
 func show_panels() -> void:
-	if panels == null:
-		return
-	for id in kinds:
-		panels.show_state(id, panel(id))
+	panel_state.show_all()
 
 
 ## Is this op allowed in the state as it is? Only the host asks.
 func legal(op: String, args: Array) -> bool:
 	match op:
 		"panel_set":
-			# Break what stands, mend what is broken: the agreed bool form.
-			return args.size() == 2 and kinds.has(args[0]) and args[1] is bool \
-					and panel_broken(args[0]) != args[1]
+			# Break what stands, mend what is broken (glass gets boards).
+			return args.size() == 2 and kinds.has(args[0]) \
+					and panel_state.legal(String(args[0]), panel_word(String(args[0]), args[1]))
 		"fuse_set":
 			return args.size() == 2 and net.state.has(P + "fuse/" + str(args[0])) \
 					and args[1] in FUSE_STATES and fuse(str(args[0])) != args[1]
@@ -213,9 +222,8 @@ func to_data() -> Dictionary:
 	for k in net.state.keys_under(P):
 		out[k] = net.state.get_value(k)
 	for id in kinds:
-		for k in ["panel/" + id, "panel/%s/was" % id]:
-			if net.state.has(k):
-				out[k] = net.state.get_value(k)
+		if net.state.has("panel/" + id):
+			out["panel/" + id] = net.state.get_value("panel/" + id)
 	return out.duplicate(true)
 
 
@@ -229,9 +237,29 @@ static func fresh_data(hub_layout: Dictionary) -> Dictionary:
 	for f in hub_layout.get("fuses", []):
 		d[P + "fuse/" + f.id] = "ok"
 	for p in hub_layout.get("panels", []):
-		var broken: bool = p.get("start", "intact") == "broken"
-		d["panel/" + p.id] = broken
-		d["panel/%s/was" % p.id] = broken
+		d["panel/" + p.id] = p.get("start", "intact")
+	return d
+
+
+## A save from before the string form: "panel/<id>" a bool, "panel/<id>/was"
+## beside it. Turned into the state word.
+static func _panels_fixed(d: Dictionary, hub_layout: Dictionary) -> Dictionary:
+	var kind := {}
+	for p in hub_layout.get("panels", []):
+		kind["panel/" + p.id] = p.get("kind", "window")
+	for k in d.keys():
+		var s := String(k)
+		if s.begins_with("panel/") and s.ends_with("/was"):
+			continue
+		if s.begins_with("panel/") and d[k] is bool:
+			var was := bool(d.get(s + "/was", false))
+			if d[k]:
+				d[k] = "broken"
+			else:
+				d[k] = "boarded" if was and kind.get(s, "window") == "window" else "intact"
+	for k in d.keys():
+		if String(k).begins_with("panel/") and String(k).ends_with("/was"):
+			d.erase(k)
 	return d
 
 
@@ -270,7 +298,7 @@ func load_or_new(path: String) -> String:
 		elif int(json.data[P + "format"]) > FORMAT:
 			why = "newer"
 		else:
-			d = _fit(_numbers_fixed(json.data), layout)
+			d = _fit(_panels_fixed(_numbers_fixed(json.data), layout), layout)
 	if why != "":
 		d = fresh_data(layout)
 	net.act(&"hub_load", [d])
@@ -337,18 +365,11 @@ func _on_command(args: Array, _from: int, op: String) -> void:
 			st.set_value(P + "beat/" + str(args[0]), visits())
 
 
-## Every machine: the agreed panel state, then House's look.
-func _on_panel_set(args: Array, _from: int) -> void:
-	var id := String(args[0])
-	var broken := bool(args[1])
-	net.state.set_value("panel/" + id, broken)
-	if broken:
-		net.state.set_value("panel/%s/was" % id, true)
-	# A window boarded: no more rot growing there.
-	if not broken and kinds.get(id, "") == "window":
+## Every machine, in the panel_set command (EstatePanelState has set the
+## state and shown the look): a window boarded grows no more rot.
+func _on_panel_changed(id: String, state: String) -> void:
+	if state != "broken" and kinds.get(id, "") == "window":
 		net.state.erase(P + "rot/" + id)
-	if panels != null and kinds.has(id):
-		panels.show_state(id, panel(id))
 
 
 func _on_load(args: Array, _from: int) -> void:
@@ -357,8 +378,7 @@ func _on_load(args: Array, _from: int) -> void:
 		st.erase(k)
 	for id in kinds:
 		st.erase("panel/" + id)
-		st.erase("panel/%s/was" % id)
-	var d: Dictionary = args[0]
+	var d: Dictionary = _panels_fixed((args[0] as Dictionary).duplicate(true), layout)
 	for k in d:
 		st.set_value(k, d[k])
 	show_panels()

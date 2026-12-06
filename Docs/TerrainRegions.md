@@ -2188,13 +2188,21 @@ with both on: terrain_collapse's moved site (b), edge_slopes' brackets (c),
 mine_world's timing line (d). terrain_collapse with both on: cave ceilings
 the most 12 cells, the long arm's survey 5201 bricks (8435 today).
 
-**Cost** (`terrain_stream_bench_probe -- --fitted --sections`, two
-alternating rounds, 10:07-10:09; NOT a quiet machine: another chat's
-headless collapse probes ran during three of the six runs). The one clean
-pair: a new tile 13.0 ms today against 15.1 with the jagged surface (+16 %,
-+14 % before the step bricks on a quiet machine); with the running bond
-15.4, worst 34.8-35.6 ms (as before); deep sections unchanged (5.8-6.1).
-Retake quiet before turning it on.
+**Cost** (`terrain_stream_bench_probe -- --fitted --sections`, three
+alternating rounds, 2026-12-04 15:21-15:43, editor closed, no other Godot
+running except once: round 1 with both on had another Godot start during it).
+A new tile, mean / worst:
+
+| | round 1 | round 2 | round 3 |
+|---|---|---|---|
+| today | 13.3 / 24.8 ms | 14.5 / 27.0 | 13.0 / 21.2 |
+| jagged surface | 15.9 / 30.3 | 15.1 / 27.7 | 15.3 / 27.9 |
+| running + jagged surface | 16.1 / 38.5 (overlapped) | 15.0 / 34.5 | 14.9 / 34.2 |
+
+The jagged surface costs about +12 % a tile; with the running bond about
++10 % mean but the worst tile +50-60 % (~35 ms against ~22). That worst
+tile is unexplained: a cheaper re-read of band cells and a 4x bigger brick
+memo changed nothing. Deep sections 5.8-6.3 ms in all.
 
 **Pictures**: `--gate=look -- --running --jagged-surface` against today's
 (the session notes' bond-pictures/look_steps.png): rows of whole 2x4s on
