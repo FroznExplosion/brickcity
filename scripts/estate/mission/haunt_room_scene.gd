@@ -192,6 +192,11 @@ func _listen() -> void:
 		if g != null and g.phase != BaseGhost.Phase.GONE:
 			g.banish())
 	net.on_request(&"ghost_hit", _on_ghost_hit)
+	net.on_request(&"ghost_drain", func(args: Array, from: int) -> void:
+		# A beam's hits summed: the energy back into a ratio.
+		var row := args.duplicate()
+		row[3] = float(args[3]) / float(args[1]) if float(args[1]) > 0.0 else 0.0
+		_on_ghost_hit(row, from))
 	net.on_request(&"player_down", func(args: Array, from: int) -> void:
 		if EstatePlayers.peer_of(int(args[0])) == from:
 			wallets.lose_life())
@@ -267,8 +272,15 @@ func _ask_hit(g: BaseGhost, packet: DamagePacket) -> DamageSystem.DamageResult:
 	var dir := Vector3.ZERO
 	if cam != null:
 		dir = -cam.global_transform.basis.z
-	net.ask(&"ghost_hit", [_id_of(g), packet.amount, el, packet.element_ratio,
-			packet.crit, packet.crit_multiplier, packet.melee, dir, pid])
+	var row := [_id_of(g), packet.amount, el, packet.element_ratio,
+			packet.crit, packet.crit_multiplier, packet.melee, dir, pid]
+	if packet.has_meta(&"beam"):
+		# A beam hits every tick: summed and sent ~10 times a second (EstateNet.md 8.3).
+		var drain := row.duplicate()
+		drain[3] = packet.amount * packet.element_ratio      # energy, summed beside the total
+		net.ask_merged(&"ghost_drain", drain, [row[0], el, pid], [1, 3])
+	else:
+		net.ask(&"ghost_hit", row)
 	g.react_to_hit(dir, 0.6)
 	return DamageSystem.DamageResult.new()
 
