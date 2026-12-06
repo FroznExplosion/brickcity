@@ -2374,3 +2374,43 @@ front's top) -- not done.
 
 **With both on** every terrain probe passes: terrain_bricks, terrain_audit,
 jut, edge_slopes, terrain_collapse, mine_world, terrain_nav, fluid.
+
+### 15.11 Jagged surface on; cliffs everywhere, set per biome (2026-12-06)
+
+**The jagged surface is on by default** (`bricks.jagged_surface`, the
+user's pick). A saved world's settings keep their own value.
+
+**Cliffs everywhere** (the user: "cliffs should be everywhere and editable
+in the Biomes tab"). Cliffs are the generator's terraces (column_base): the
+ground's height snapped to steps of `cliff_step_m`, a riser between.
+- Each biome has **Cliffs** (0-1; the Biomes tab, for land biomes and the
+  peaks). A column blends the land biomes' by climate, as Hilliness is
+  blended, and the peaks' on mountain ground. It sets the riser: 0 no
+  terraces, 0.25 a slope over 28 % of the step (the old terraces), 1 near
+  upright (3 %). Defaults: land 0.8; Plains, Meadow, Snowy Plains 0.6;
+  Badlands and both peaks 1.0; water's edges 0.
+- The mask's patches cover ~all ground (`cliff_amount` 0.85, was 0.45) and
+  terraces start `cliff_floor_m` over the sea line (1 m, fully by 4; was
+  3-9 m): the Shape tab has both ("Cliffs start").
+- **Overhangs only at the cliffs**: the overhang band's strength was the
+  whole mask, which now covers all land: flat ground would have grown the
+  band's lumps and jut_probe found its sample all band (15 bricks of 100).
+  It is now the riser and the lip over it (`cliff_edge`), or mountain
+  flanks as before.
+- Columns at a 3+ course drop round the default spawn: 2.9 % -> 3.8 %
+  (Taiga 0 -> 3.9 %); every land biome has them. One cliff line a step
+  (5 m) of rise: flat lowland stays mostly flat (Cliff step sets it).
+- **A world made before keeps nothing of its own here**: the start world is
+  default.json under the current defaults, and its save is keyed by the
+  generator's settings, so the default world starts anew (its old files
+  stay, under the old key).
+
+**Checks** (`-- --fitted`, i.e. the game's defaults now): terrain_bricks,
+terrain_audit, jut, edge_slopes (brackets 11; its pit search now the whole
+tile: the middle 14 x 14 had no 5 x 5 flat), terrain_collapse, terrain_nav,
+fluid PASS. **mine_world FAILS one line**: the sky-light pass is 51-53 % of
+a tile's bake (limit 50 %), main with the old cliffs alike: the jagged
+surface's toothed faces are more to light (pass ~8.6 -> ~11 ms a tile). The
+user to decide: a higher line, or the pass made cheaper.
+
+**Cost**: not taken quiet (other chats' runs going); retake.
