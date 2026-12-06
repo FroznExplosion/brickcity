@@ -70,8 +70,10 @@ const DEFAULT_BRICKS := {
 	## The ground's bond (Docs/TerrainRegions.md 15): "quota" the pattern
 	## library fitted to `shapes` (13); "running" a regular running bond of
 	## 2x4s with the odd 2x2 and 2x6 (`bond_shapes`), on even studs, no seam
-	## over a seam, nothing to calibrate. Off ("quota") until the user picks.
-	"bond": "quota",
+	## over a seam, nothing to calibrate. "running" since 2026-12-06 (user):
+	## 4.7 stacked seams per 1000 joints against 434, 27 % fewer bricks, the
+	## same cost a tile; every terrain probe passes with it.
+	"bond": "running",
 	"bond_shapes": {"2x4": 0.70, "2x2": 0.15, "2x6": 0.15},
 	## The brick-jagged surface (TerrainRegions.md 15): where the ground's top
 	## crosses a pattern brick, the brick stands whole (mostly under it) or is
