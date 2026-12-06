@@ -858,6 +858,26 @@ func set_scatter(on: bool) -> void:
 				return kind == "Tufts" or kind == "Pebbles" or DETAIL_KINDS.has(kind))
 
 
+## The detail layer (below) on this tile: the streamer's call, by the tile's
+## ring and Ground detail's range (TerrainStreamer.detail_radius). Its pieces
+## reach 30 m x detail_scale + RANGE_FADE, short of the scatter's 36 m on
+## Medium and Low, so the scatter's outer ring made detail nodes never drawn:
+## about half the layer's node-and-upload work at 50 m/s
+## (Docs/TerrainRegions.md 14.11). Off, its nodes go back to the pool.
+var _detail := true
+
+
+func set_detail(on: bool) -> void:
+	if on == _detail:
+		return
+	_detail = on
+	if on and _scatter and _instances_done and not _data.is_empty():
+		for kind in DETAIL_KINDS:
+			_add_detail(kind)
+	if not on:
+		_shed(func(kind: String) -> bool: return DETAIL_KINDS.has(kind))
+
+
 ## THE GROUND'S DETAIL LAYER (Docs/TerrainRegions.md 14): pieces the ground's
 ## shape places (BrickTerrain.set_edge_slopes), each kind its own instanced
 ## layer, drawn and faded like the scatter: node name -> [build_tile's data
@@ -938,7 +958,7 @@ static func detail_material(sky: bool) -> ShaderMaterial:
 
 
 func _add_detail(kind: String) -> void:
-	if detail_scale <= 0.0 or has_node(NodePath(kind)):
+	if detail_scale <= 0.0 or not _detail or has_node(NodePath(kind)):
 		return
 	var k: Array = DETAIL_KINDS[kind]
 	var stride := _detail_stride()
@@ -953,10 +973,10 @@ func apply_detail_scale() -> void:
 	for kind in DETAIL_KINDS:
 		var mi := get_node_or_null(NodePath(kind)) as MultiMeshInstance3D
 		if mi == null:
-			if _scatter and _instances_done and not _data.is_empty():
+			if _scatter and _detail and _instances_done and not _data.is_empty():
 				_add_detail(kind)
 			continue
-		mi.visible = _scatter and detail_scale > 0.0
+		mi.visible = _scatter and _detail and detail_scale > 0.0
 		if detail_scale > 0.0:
 			mi.visibility_range_end = float(DETAIL_KINDS[kind][2]) * detail_scale
 
