@@ -670,6 +670,14 @@ func generate(s: Dictionary) -> void:
 	_streamer.scatter_radius = -2 if plain else floori((TerrainTile.SCATTER_RANGE + TerrainTile.RANGE_FADE) / tile_m)
 	print("[mine] scatter on tiles within %d of the camera's (%.1f m tiles, drawn to %.0f m)" % [
 			_streamer.scatter_radius, tile_m, TerrainTile.SCATTER_RANGE + TerrainTile.RANGE_FADE])
+	# The detail layer: its own ring, made from a queue a budget a frame,
+	# none while fast (Docs/TerrainRegions.md 14.12). `-- --detail-old`: made
+	# where asked, on every scatter tile, the way before (A/B).
+	_detail_old = "--detail-old" in OS.get_cmdline_user_args()
+	TerrainTile.detail_queue_on = not _detail_old
+	_streamer.detail_radius = -2 if plain else _detail_radius()
+	print("[mine] ground detail on tiles within %d of the camera's%s" % [_streamer.detail_radius,
+			" (old way)" if _detail_old else ""])
 	# Its overlay is this world's own (`bricks`: deep sections too, shots).
 	_streamer.auto_overlay = false
 	_streamer.overlay = bricks   # picked again when an edit's bake lands late (5d)
@@ -2033,6 +2041,48 @@ var _speed_from := Vector3.INF
 var _fast_hold_on := not ("--no-fast-hold" in OS.get_cmdline_user_args())
 
 
+## QUEUED DETAIL (Docs/TerrainRegions.md 14.12): tiles' detail nodes made a
+## budget a frame, nearest first; none while the camera is faster than
+## DETAIL_DEFER_MPS (back under DETAIL_RESUME_MPS) -- a slope 20 m off is
+## passed before it is seen, and the work waits for the stop.
+const DETAIL_DEFER_MPS := 20.0
+const DETAIL_RESUME_MPS := 15.0
+const DETAIL_BUDGET_US := 300
+var _detail_old := false
+var _detail_deferred := false
+## Tiles drained since the stop gate zeroed it.
+var _details_drained := 0
+
+
+func _detail_step(eye: Vector3) -> void:
+	if _detail_old:
+		return
+	if _speed > DETAIL_DEFER_MPS:
+		_detail_deferred = true
+	elif _speed < DETAIL_RESUME_MPS:
+		_detail_deferred = false
+	if not _detail_deferred:
+		_details_drained += TerrainTile.drain_details(_eye_render(), DETAIL_BUDGET_US)
+	elif TerrainTile.details_waiting() > 256:
+		TerrainTile.prune_details()
+
+
+## The tiles round the camera's that get the ground's detail layer
+## (TerrainStreamer.detail_radius): those whose centre can come within its
+## longest kind's reach, 30 m x Ground detail + RANGE_FADE -- the scatter's
+## rule (Medium 27 m: 2 tiles, against the scatter's 3). Off: none (-2).
+func _detail_radius() -> int:
+	if TerrainTile.detail_scale <= 0.0:
+		return -2
+	if _detail_old:
+		return -1
+	var reach := 0.0
+	for kind in TerrainTile.DETAIL_KINDS:
+		reach = maxf(reach, float(TerrainTile.DETAIL_KINDS[kind][2]))
+	var tile_m := float(BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
+	return floori((reach * TerrainTile.detail_scale + TerrainTile.RANGE_FADE) / tile_m)
+
+
 func _speed_step(eye: Vector3, delta: float) -> void:
 	var moved := eye.distance_to(_speed_from) if _speed_from != Vector3.INF else 0.0
 	_speed_from = eye
@@ -2080,6 +2130,7 @@ func _process(delta: float) -> void:
 	_behind_follow(eye)
 	_warm_light_step(eye)
 	_streamer.follow(Vector2(eye.x, eye.z))
+	_detail_step(eye)
 	var pd := Time.get_ticks_usec()
 	_deep.follow(eye)
 	var p1 := Time.get_ticks_usec()
@@ -2558,6 +2609,9 @@ func apply_view() -> void:
 		var all: Array = _streamer.tiles() if _streamer != null else []
 		if _deep != null:
 			all.append_array(_deep.get_children())
+		if _streamer != null and _streamer.scatter_radius >= -1:
+			_streamer.detail_radius = _detail_radius()
+			_streamer.apply_detail_ring()
 		for t in all:
 			if t is TerrainTile:
 				(t as TerrainTile).apply_detail_scale()
@@ -6086,6 +6140,8 @@ func _run_stop_gate() -> void:
 	_streamer.reset_stats()
 	TerrainTile.profile_instances = true
 	TerrainTile.instance_ms.clear()
+	TerrainTile.details_made = 0
+	_details_drained = 0
 	var mv_worst: Array = []
 	var mv_slow := 0
 	# The main thread while moving (vsynced: the frame is pinned, its parts are
@@ -6165,6 +6221,8 @@ func _run_stop_gate() -> void:
 			mv_gpu.append(float(clock.last.get("gpu", 0.0)))
 			mv_tris = maxf(mv_tris, float(clock.last.get("tris_M", 0.0)))
 	TerrainTile.profile_instances = false
+	print("[mine-stop] moving: detail nodes made %d, tiles drained %d, waiting at the stop %d (deferred %s)" % [
+			TerrainTile.details_made, _details_drained, TerrainTile.details_waiting(), _detail_deferred])
 	mv_main.sort()
 	mv_frame.sort()
 	var q := func(a: Array[float], f: float) -> float: return a[mini(int(a.size() * f), a.size() - 1)] if not a.is_empty() else 0.0
@@ -6258,6 +6316,8 @@ func _run_stop_gate() -> void:
 				% [(i + 1) * 0.25, x.worst, x.sum / maxf(x.n, 1), x.gpu, x.process, x.scripts, x.step,
 				x.draw, x.near, x.deep, x.far, x.trees, x.water, x.coll, x.water_max, x.built, x.far_n, x.deep_n])
 	print("[mine-stop] %s | water %s" % [_streamer.report(), water.report()])
+	print("[mine-stop] after the stop: detail nodes made %d in all, tiles drained %d, waiting %d" % [
+			TerrainTile.details_made, _details_drained, TerrainTile.details_waiting()])
 	get_tree().quit()
 
 

@@ -2023,6 +2023,67 @@ peak 81-87 C, never held back, 3.4 GB+ free.
   streamer's budget, for example by queueing ring changes into the instances phase,
   not making them in the ring loop.
 
+### 14.12 Detail from a queue, none while fast, shared corner nodes (2026-12-07)
+
+Four changes, together:
+
+1. **Queued, nearest first.** In the mine world (`TerrainTile.detail_queue_on`)
+   a tile no longer makes its detail nodes where they are asked for: in
+   `add_instances`, on a ring change, on a Ground detail change, or after an
+   edit's refill. It joins a queue (`_want_details`). Each frame
+   `MineWorld._detail_step` drains it (`TerrainTile.drain_details`), nearest
+   tile first, for up to 0.3 ms (`DETAIL_BUDGET_US`, at least one tile). This
+   fixes what sank 14.11: a ring change no longer makes a whole row at once.
+2. **None while fast.** Above 20 m/s (`DETAIL_DEFER_MPS`; back under 15)
+   nothing drains: a piece 20 m away is passed before it is seen. Waiting
+   tiles that left the ring, were rebuilt or were freed are pruned while
+   fast (`prune_details`, past 256 entries).
+3. **14.11's ring, kept now that it is queued.** `TerrainStreamer.detail_radius`
+   (Medium 2 tiles, Low 1, High the scatter's 3). Off is -2: the nodes go back
+   to the pool, not just hidden.
+4. **Inverted corners in the upright corners' node** (`DETAIL_GUESTS`: same
+   mesh, same range). The guest's instances follow the host's in one
+   MultiMesh (`_detail_buffer`). Arrays, hits, breaking and save keys stay
+   per kind; `break_detail` finds a guest at the host's count plus its index.
+   That is one node fewer per cave section that has them. edge_slopes_probe
+   checks it ("shared corner node"). Detail tiles and shore tiles share a
+   mesh but not a range (18 m vs 30 m), so they stay apart.
+
+`-- --detail-old`: none of 1-3 (made where asked, every scatter tile), for
+A/B. The stop gate prints the detail nodes made while moving, the tiles
+drained, the tiles waiting at the stop, and the same after the 8 s still.
+
+**Measured** (main 994a78d7 + this; flight 50 m/s, the user's settings,
+Ground detail Medium; old, new, new, old; each started at 39-44 C after 3
+quiet minutes, no other Godot, editor closed; heat_sum peak 84-88 C, never
+held back, 2.5 GB+ free). Main has since turned the jagged surface and
+cliffs on, so the baseline is higher than 14.10's.
+
+| run | way | main mean | 90th | 99th ms | frames >33 ms | detail nodes made moving / after the stop |
+|---|---|---|---|---|---|---|
+| 1 | old | 7.55 | 13.63 | 28.35 | 7 | 1705 / 1845 in all |
+| 2 | new | 6.48 | 11.17 | 20.87 | 0 | 0 (317 waiting) / 178 |
+| 3 | new | 6.61 | 11.59 | 24.65 | 4 | 0 (85 waiting, pruned) / 178 |
+| 4 | old | 6.70 | 12.48 | 24.69 | 2 | 1808 / 1839 in all |
+
+- **-0.6 ms mean** (6.55 vs 7.13), -1.7 ms at the 90th, -3.8 ms at the 99th.
+  That is more than 14.10's 0.3 ms: today's ground has more pieces (cliff
+  brackets).
+- The frames over 33 ms in both ways are the deep tier's (40-46 ms in its
+  column), not the detail's.
+- **After the stop:** the queue empties within the first second (178 nodes,
+  92-128 tiles). The first second's worst frame is 41.5 and 73.7 ms new
+  against 64.7 and 48.9 old, both dominated by the same deep and near work;
+  seconds 2-8 are the same either way (22-23 ms worst).
+- Run 3 had the pruning, run 2 did not: it only changes how many entries wait.
+- **Not measured: a walk.** The walk check was stopped by Claude Code for
+  low memory before it started. A walk is under 20 m/s, so it drains every
+  frame, the same path as after the stop. 14.10's walk showed no detail cost
+  to lose.
+
+Option 4 (no nodes at all): Docs/HandoffDetailNodes.md -- not recommended
+for now.
+
 ## 15. The running bond and the brick-jagged surface (2026-12-04; both OFF)
 
 The user's plan of 2026-12-03 after 13.4 (most bricks up close look 1x1 and
