@@ -2396,6 +2396,9 @@ static const int LADDER_COUNT = (int)(sizeof(LADDER) / sizeof(LADDER[0]));
 /// their studs. Runtime so a scene can turn it off and compare.
 static float g_overlay_chance = OVERLAY_CHANCE;
 static std::atomic<bool> g_overlay_facing{ true };
+/// Metres a radian off the view's middle added to a brick's distance when
+/// the overlay picks fewer than are in reach (0: nearest first).
+static std::atomic<float> g_overlay_aim{ 0.0f };
 
 
 /// A slope piece's top height at `s` studs from its back edge, in metres.
@@ -4068,6 +4071,8 @@ double BrickTerrain::get_overlay_chance() { return (double)g_overlay_chance; }
 
 void BrickTerrain::set_overlay_facing(bool on) { g_overlay_facing.store(on, std::memory_order_relaxed); }
 bool BrickTerrain::get_overlay_facing() { return g_overlay_facing.load(std::memory_order_relaxed); }
+void BrickTerrain::set_overlay_aim(double m) { g_overlay_aim.store((float)std::max(m, 0.0), std::memory_order_relaxed); }
+double BrickTerrain::get_overlay_aim() { return g_overlay_aim.load(std::memory_order_relaxed); }
 bool BrickTerrain::get_flat_mode() { return g_flat_mode; }
 
 Dictionary BrickTerrain::carve(Vector3 world_point, double radius_m) {
@@ -10922,7 +10927,23 @@ Dictionary BrickTerrain::overlay_pick(const Array &lists, Vector3 eye, Vector3 f
     const int64_t total = (int64_t)cands.size();
     const int64_t take = std::min<int64_t>(total, std::max(0, max_bricks));
     float far_m = r;
-    if (take < total) {
+    const float aim = g_overlay_aim.load(std::memory_order_relaxed);
+    if (take < total && aim > 0.0f) {
+        // AIMED (the user, 2026-12-07: a few real bricks, those looked at
+        // first; past 3-4 bricks the shader's bevel looks the same): a
+        // brick's distance plus `aim` metres a radian off the view's middle.
+        // The ground's recess still reaches range_m (far_m): a face sunk
+        // along the eye's ray with no box on it draws on the same pixel.
+        for (Cand &c : cands) {
+            const float *b = c.b;
+            const Vector3 to = Vector3((b[0] + b[3]) * 0.5f, (b[1] + b[4]) * 0.5f, (b[2] + b[5]) * 0.5f) - eye;
+            const float tl = to.length();
+            const float ang = tl > 1e-4f ? std::acos(std::clamp(to.dot(f) / tl, -1.0f, 1.0f)) : 0.0f;
+            c.d2 = std::sqrt(c.d2) + aim * ang;   // a rank from here on, not a distance
+        }
+        std::nth_element(cands.begin(), cands.begin() + take, cands.end(),
+                [](const Cand &x, const Cand &y) { return x.d2 < y.d2; });
+    } else if (take < total) {
         std::nth_element(cands.begin(), cands.begin() + take, cands.end(),
                 [](const Cand &x, const Cand &y) { return x.d2 < y.d2; });
         far_m = std::sqrt(cands[(size_t)take].d2);
@@ -11129,7 +11150,23 @@ Dictionary BrickTerrain::overlay_pick_fast(const Array &lists, Vector3 eye, Vect
     const int64_t total = (int64_t)cands.size();
     const int64_t take = std::min<int64_t>(total, std::max(0, max_bricks));
     float far_m = r;
-    if (take < total) {
+    const float aim = g_overlay_aim.load(std::memory_order_relaxed);
+    if (take < total && aim > 0.0f) {
+        // AIMED (the user, 2026-12-07: a few real bricks, those looked at
+        // first; past 3-4 bricks the shader's bevel looks the same): a
+        // brick's distance plus `aim` metres a radian off the view's middle.
+        // The ground's recess still reaches range_m (far_m): a face sunk
+        // along the eye's ray with no box on it draws on the same pixel.
+        for (Cand &c : cands) {
+            const float *b = c.b;
+            const Vector3 to = Vector3((b[0] + b[3]) * 0.5f, (b[1] + b[4]) * 0.5f, (b[2] + b[5]) * 0.5f) - eye;
+            const float tl = to.length();
+            const float ang = tl > 1e-4f ? std::acos(std::clamp(to.dot(f) / tl, -1.0f, 1.0f)) : 0.0f;
+            c.d2 = std::sqrt(c.d2) + aim * ang;   // a rank from here on, not a distance
+        }
+        std::nth_element(cands.begin(), cands.begin() + take, cands.end(),
+                [](const Cand &x, const Cand &y) { return x.d2 < y.d2; });
+    } else if (take < total) {
         std::nth_element(cands.begin(), cands.begin() + take, cands.end(),
                 [](const Cand &x, const Cand &y) { return x.d2 < y.d2; });
         far_m = std::sqrt(cands[(size_t)take].d2);
@@ -16007,6 +16044,9 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::set_overlay_chance);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_overlay_facing", "on"),
         &BrickTerrain::set_overlay_facing);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_overlay_aim", "metres_a_radian"),
+        &BrickTerrain::set_overlay_aim);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_overlay_aim"), &BrickTerrain::get_overlay_aim);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_overlay_facing"),
         &BrickTerrain::get_overlay_facing);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_overlay_chance"),

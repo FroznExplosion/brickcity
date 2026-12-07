@@ -2570,3 +2570,22 @@ floor reads, which item 2 (bits, 64 cells at once) is about.
 **Baseline with the cliffs** (the same runs, before the change): 20.2-20.6
 ms a tile mean, worst 41-43, lit; deep sections 7.4-7.5 ms. Before the
 cliffs (2026-12-06) it was 14.0-14.2 / 23.6-27.5 unlit, 22 lit.
+
+### 15.14 Smooth far ground in the mine world: measured, not taken (2026-12-07)
+
+heightfield_test builds far blocks sampled every 8 studs or coarser smooth
+(Terrain.md 19.14: -30 % far triangles there); the mine world keeps every
+ring blocky (`set_coarse_smooth_step(0)`). `-- --far-smooth=8` builds it the
+heightfield's way, for the A/B. `--gate=gpu`, test window (1280x720, render
+scale 0.75, Distant ground Medium), one run each, not held back:
+
+| | far tris | GPU on foot | GPU 25 m up | far tier hidden saves |
+|---|---|---|---|---|
+| blocky (now) | 92,080 | 4.32 ms | 3.01 ms | 0.19 / 0.26 ms |
+| smooth from step 8 | 110,080 | 4.35 ms | 2.89 ms | 0.20 / 0.43 ms |
+
+Smooth is **more** triangles here (+20 %), not fewer: at Medium the far tier
+is two rings of coarse blocks, whose blocky cells are few, and a smooth
+block pays a vertex a sample and its skirt. The whole far tier costs about
+0.2-0.4 ms of GPU, so there is nothing for it to win. Left blocky; the flag
+stays for a later look (High detail, a wider `far_tiles`).

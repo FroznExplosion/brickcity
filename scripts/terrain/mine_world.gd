@@ -287,7 +287,14 @@ func _ready() -> void:
 	# The top course laid on the ground's bond, so it sits staggered on the
 	# courses under it like real LEGO (Docs/TerrainBond.md).
 	BrickTerrain.set_bond_top(true)
-	BrickTerrain.set_coarse_smooth_step(0)
+	# Far blocks blocky at every ring; -- --far-smooth=8 builds those sampled
+	# every 8 studs or coarser smooth, as heightfield_test does (Terrain.md
+	# 19.14; the A/B of 2026-12-07).
+	var far_smooth := 0
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--far-smooth="):
+			far_smooth = maxi(int(arg.get_slice("=", 1)), 0)
+	BrickTerrain.set_coarse_smooth_step(far_smooth)
 	# The sun moves, so nothing bakes it into the ground (set_sun_direction
 	# zero); the detail tiles cast into the shadow map instead.
 	BrickTerrain.set_sun_direction(Vector3.ZERO)
@@ -5765,11 +5772,15 @@ func _gpu_toggles() -> Array:
 		# flat ground, against the flat ground alone.
 		t.append(["brick overlay off", func(): bricks.set_enabled(false), func(): bricks.set_enabled(true)])
 		var r0 := bricks.range_m
+		var m0 := bricks.max_bricks
 		var c0 := bricks.cone_margin_deg
-		t.append(["overlay range %.0f -> 8 m" % r0, func():
-			bricks.range_m = 8.0
+		# Against the overlay before 2026-12-07 (12 m, up to 6000 bricks).
+		t.append(["overlay as before: %.0f m, %d -> 12 m, 6000" % [r0, m0], func():
+			bricks.range_m = 12.0
+			bricks.max_bricks = 6000
 			bricks.refresh(), func():
 			bricks.range_m = r0
+			bricks.max_bricks = m0
 			bricks.refresh()])
 		t.append(["overlay facing cull off", func():
 			BrickTerrain.set_overlay_facing(false)
@@ -10147,10 +10158,11 @@ func _run_bricks_gate() -> void:
 	ok = intrude == 0
 	check.call(ok, "no brick's box in the room's air (%d)" % intrude)
 	fails += 0 if ok else 1
-	ok = room_count > 50
+	# A handful by design since 2026-12-07 (TerrainBricks.max_bricks 10).
+	ok = room_count >= mini(bricks.max_bricks, 5)
 	check.call(ok, "bricks laid in the room (%d)" % room_count)
 	fails += 0 if ok else 1
-	ok = out_count > 50
+	ok = out_count >= mini(bricks.max_bricks, 5)
 	check.call(ok, "bricks laid on the open ground (%d)" % out_count)
 	fails += 0 if ok else 1
 	# The turn: 24 picks, one a frame, from the room's middle.
