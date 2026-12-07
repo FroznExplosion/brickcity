@@ -654,7 +654,7 @@ func _refill_instances() -> void:
 		elif kind == "Tufts" or kind == "Pebbles":
 			buf = _data.get(kind.to_lower(), PackedFloat32Array())
 		elif DETAIL_KINDS.has(kind):
-			buf = _data.get(DETAIL_KINDS[kind][0], PackedFloat32Array())
+			buf = _detail_buffer(kind)
 			stride = _detail_stride()
 		elif kind == "Bricks":
 			buf = _data.get("bricks", PackedFloat32Array())
@@ -674,8 +674,9 @@ func _refill_instances() -> void:
 		_add_studs(_near)
 	if _scatter:
 		for kind in DETAIL_KINDS:
-			if not have.has(kind):
-				_add_detail(kind)
+			if not have.has(kind) and not DETAIL_GUESTS.has(kind):
+				_want_details()
+				break
 		if not have.has("Tufts"):
 			_add_instances("Tufts", PieceMeshes.tuft(), _data.get("tufts", PackedFloat32Array()),
 					SCATTER_RANGE, tuft_material())
@@ -778,7 +779,7 @@ func apply_light(d: Dictionary) -> String:
 		if kind.begins_with("StudsSky"):
 			buf = studs
 		elif DETAIL_KINDS.has(kind):
-			buf = _data[DETAIL_KINDS[kind][0]]
+			buf = _detail_buffer(kind)
 		else:
 			continue
 		if not buf.is_empty():
@@ -858,6 +859,115 @@ func set_scatter(on: bool) -> void:
 				return kind == "Tufts" or kind == "Pebbles" or DETAIL_KINDS.has(kind))
 
 
+## A detail node's instances: its kind's array, then its guests'
+## (DETAIL_GUESTS) in order.
+func _detail_buffer(kind: String) -> PackedFloat32Array:
+	var buf: PackedFloat32Array = _data.get(DETAIL_KINDS[kind][0], PackedFloat32Array())
+	for g in DETAIL_GUESTS:
+		if DETAIL_GUESTS[g] == kind:
+			var more: PackedFloat32Array = _data.get(DETAIL_KINDS[g][0], PackedFloat32Array())
+			if not more.is_empty():
+				buf = buf + more
+	return buf
+
+
+## QUEUED DETAIL (Docs/TerrainRegions.md 14.12). Making a tile's detail nodes
+## was done where it was asked for: in add_instances (inside the streamer's
+## budget), and on a ring change for a whole row of tiles in one frame. With
+## `detail_queue_on` (the mine world) a tile only asks (_want_details) and
+## drain_details makes them, nearest tile first, a budget a frame -- and not
+## at all while the camera is fast (the caller does not drain then), as a
+## piece 20 m off at 50 m/s is gone before it is seen.
+static var detail_queue_on := false
+## Detail nodes made (not refilled) since the gate zeroed it.
+static var details_made := 0
+static var _detail_queue: Array = []
+var _detail_due := false
+## The detail layer on this tile: the streamer's call, by its ring
+## (TerrainStreamer.detail_radius, Ground detail's reach).
+var _detail := true
+
+
+func _want_details() -> void:
+	if not detail_queue_on:
+		_make_details()
+		return
+	if _detail_due:
+		return
+	_detail_due = true
+	_detail_queue.append(self)
+
+
+func _make_details() -> void:
+	if not (_scatter and _detail and _instances_done) or _data.is_empty() or detail_scale <= 0.0:
+		return
+	for kind in DETAIL_KINDS:
+		_add_detail(kind)
+
+
+## Tiles waiting for their detail nodes (the gate prints it).
+static func details_waiting() -> int:
+	return _detail_queue.size()
+
+
+## Drops waiting entries that no longer want detail (tiles freed, rebuilt or
+## out of the ring): while the camera is fast nothing drains, and a long
+## flight would otherwise keep every tile it passed.
+static func prune_details() -> void:
+	var kept: Array = []
+	for t in _detail_queue:
+		if is_instance_valid(t) and (t as TerrainTile)._detail_due and (t as TerrainTile)._detail \
+				and (t as TerrainTile).is_inside_tree():
+			kept.append(t)
+		elif is_instance_valid(t):
+			(t as TerrainTile)._detail_due = false
+	_detail_queue = kept
+
+
+## Makes waiting tiles' detail nodes, nearest `eye` first, until `budget_us`
+## is spent (one tile at least). Returns how many tiles.
+static func drain_details(eye: Vector3, budget_us: int) -> int:
+	var t0 := Time.get_ticks_usec()
+	var n := 0
+	while not _detail_queue.is_empty():
+		var best := -1
+		var best_d := INF
+		var i := 0
+		while i < _detail_queue.size():
+			var t = _detail_queue[i]
+			if not is_instance_valid(t) or not (t as TerrainTile)._detail_due \
+					or not (t as TerrainTile).is_inside_tree():
+				if is_instance_valid(t):
+					(t as TerrainTile)._detail_due = false
+				_detail_queue.remove_at(i)
+				continue
+			var d := eye.distance_squared_to((t as TerrainTile).global_position)
+			if d < best_d:
+				best_d = d
+				best = i
+			i += 1
+		if best < 0:
+			break
+		var tile: TerrainTile = _detail_queue[best]
+		_detail_queue.remove_at(best)
+		tile._detail_due = false
+		tile._make_details()
+		n += 1
+		if Time.get_ticks_usec() - t0 >= budget_us:
+			break
+	return n
+
+
+func set_detail(on: bool) -> void:
+	if on == _detail:
+		return
+	_detail = on
+	if on and _scatter and _instances_done:
+		_want_details()
+	if not on:
+		_shed(func(kind: String) -> bool: return DETAIL_KINDS.has(kind))
+
+
 ## THE GROUND'S DETAIL LAYER (Docs/TerrainRegions.md 14): pieces the ground's
 ## shape places (BrickTerrain.set_edge_slopes), each kind its own instanced
 ## layer, drawn and faded like the scatter: node name -> [build_tile's data
@@ -881,6 +991,14 @@ const DETAIL_KINDS := {
 	"Brackets": ["brackets", "bracket", 30.0],
 	"SlopeCornersInvIn": ["slope_corners_inv_in", "corner_in", 30.0],
 	"SlopeCornersInvOut": ["slope_corners_inv_out", "corner_out", 30.0],
+}
+## Kinds drawn in another kind's node (same mesh, same range): one MultiMesh
+## the fewer a tile, for the cave corners (Docs/TerrainRegions.md 14.12).
+## Their arrays, hits, breaking and save keys stay their own; only the node is
+## shared -- the host's buffer, then the guest's (_detail_buffer).
+const DETAIL_GUESTS := {
+	"SlopeCornersInvIn": "SlopeCornersIn",
+	"SlopeCornersInvOut": "SlopeCornersOut",
 }
 ## World view's Ground detail (0 High, 1 Medium, 2 Low, 3 Off): each kind's
 ## range times this (0: none drawn, no nodes made).
@@ -938,27 +1056,35 @@ static func detail_material(sky: bool) -> ShaderMaterial:
 
 
 func _add_detail(kind: String) -> void:
-	if detail_scale <= 0.0 or has_node(NodePath(kind)):
+	if detail_scale <= 0.0 or not _detail or DETAIL_GUESTS.has(kind) or has_node(NodePath(kind)):
 		return
 	var k: Array = DETAIL_KINDS[kind]
 	var stride := _detail_stride()
-	_add_instances(kind, detail_mesh(k[1]), _data.get(k[0], PackedFloat32Array()),
+	var buf := _detail_buffer(kind)
+	if buf.is_empty():
+		return
+	_add_instances(kind, detail_mesh(k[1]), buf,
 			float(k[2]) * detail_scale, detail_material(stride == FLOATS_PER_SKY_STUD), 0.0,
 			RANGE_FADE, stride)
+	details_made += 1
 
 
 ## Ground detail changed (World view): each kind's range, made if it was
 ## Off, hidden if it is now.
 func apply_detail_scale() -> void:
+	var missing := false
 	for kind in DETAIL_KINDS:
+		if DETAIL_GUESTS.has(kind):
+			continue
 		var mi := get_node_or_null(NodePath(kind)) as MultiMeshInstance3D
 		if mi == null:
-			if _scatter and _instances_done and not _data.is_empty():
-				_add_detail(kind)
+			missing = true
 			continue
-		mi.visible = _scatter and detail_scale > 0.0
+		mi.visible = _scatter and _detail and detail_scale > 0.0
 		if detail_scale > 0.0:
 			mi.visibility_range_end = float(DETAIL_KINDS[kind][2]) * detail_scale
+	if missing:
+		_want_details()
 
 
 ## BREAKING AND COLLISION (Docs/TerrainRegions.md 14.4). The kinds a player
@@ -1061,9 +1187,14 @@ func break_detail(kind: String, index: int) -> bool:
 	for k in [0, 1, 2, 4, 5, 6, 8, 9, 10]:
 		buf[i + k] = 0.0
 	_data[key] = buf
-	var mi := get_node_or_null(NodePath(kind)) as MultiMeshInstance3D
-	if mi != null and mi.multimesh != null and index < mi.multimesh.instance_count:
-		mi.multimesh.set_instance_transform(index, _instance_xf(buf, i))
+	var node_kind: String = DETAIL_GUESTS.get(kind, kind)
+	var at := index
+	if node_kind != kind:
+		@warning_ignore("integer_division")
+		at += (_data.get(DETAIL_KINDS[node_kind][0], PackedFloat32Array()) as PackedFloat32Array).size() / stride
+	var mi := get_node_or_null(NodePath(node_kind)) as MultiMeshInstance3D
+	if mi != null and mi.multimesh != null and at < mi.multimesh.instance_count:
+		mi.multimesh.set_instance_transform(at, _instance_xf(buf, i))
 	if RAMP_KINDS.has(kind) and _ramp_body.is_valid():
 		_build_ramps()
 	return true
@@ -1156,8 +1287,7 @@ func _free_ramps() -> void:
 func _add_scatter() -> void:
 	if _data.is_empty():
 		return
-	for kind in DETAIL_KINDS:
-		_add_detail(kind)
+	_want_details()
 	if has_node(^"Tufts"):
 		return
 	_add_instances("Tufts", PieceMeshes.tuft(), _data["tufts"], SCATTER_RANGE,

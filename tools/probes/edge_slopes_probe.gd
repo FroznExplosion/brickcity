@@ -41,6 +41,9 @@ extends SceneTree
 ##   * caves: the deep sections get slopes (upright on cave floors, upside
 ##     down under roofs) and spikes; with the sky light on a cave's pieces
 ##     carry its darkness (lit from the faces they stand against).
+##   * shared corner node (14.12): inverted corners are drawn in the upright
+##     corners' node (TerrainTile.DETAIL_GUESTS), after its own instances,
+##     and make no node of their own -- one MultiMesh fewer a cave section.
 
 var failures := 0
 const TILE := 32
@@ -457,6 +460,48 @@ func _check_caves(tiles: Array[Vector2i]) -> void:
 	_expect(inv_bad == 0, "every inverted corner under a roof where its rule puts it (%d off; %s)" % [inv_bad, inv_first])
 	var inv_n := int(inv.get("slope_corners_inv_in", 0)) + int(inv.get("slope_corners_inv_out", 0))
 	_expect(inv_n > 0 and inv_dark * 2 > inv_n, "inverted corners carry the cave's darkness (%d of %d)" % [inv_dark, inv_n])
+	_check_shared_corners(tiles)
+
+
+## One node for two kinds (TerrainRegions.md 14.12): an inverted corner is
+## drawn in its upright kind's node (TerrainTile.DETAIL_GUESTS), after that
+## kind's own, so the guest makes no node of its own and a broken guest's
+## instance is found at that offset.
+func _check_shared_corners(tiles: Array[Vector2i]) -> void:
+	var d := {}
+	for t in tiles:
+		var top := BrickTerrain.deep_top(t.x, t.y)
+		var sy := floori(float(top - 1) / BrickTerrain.get_deep_section_plates())
+		for k in 4:
+			var s: Dictionary = BrickTerrain.build_section(t.x, sy - k, t.y)
+			if (s.get("slope_corners_inv_in", PackedFloat32Array()) as PackedFloat32Array).size() > 0:
+				d = s
+				break
+		if not d.is_empty():
+			break
+	if d.is_empty():
+		_expect(false, "shared corner node: a cave section with inverted corners to test")
+		return
+	var tile := TerrainTile.new()
+	root.add_child(tile)
+	tile.build(0, 0, StandardMaterial3D.new(), d)
+	var ss := int(d.get("stud_stride", 16))
+	var own: PackedFloat32Array = d.get("slope_corners_in", PackedFloat32Array())
+	var guest: PackedFloat32Array = d.get("slope_corners_inv_in", PackedFloat32Array())
+	var mi := tile.get_node_or_null(^"SlopeCornersIn") as MultiMeshInstance3D
+	var n: int = mi.multimesh.instance_count if mi != null else -1
+	_expect(tile.get_node_or_null(^"SlopeCornersInvIn") == null and tile.get_node_or_null(^"SlopeCornersInvOut") == null,
+			"shared corner node: inverted corners make no node of their own")
+	@warning_ignore("integer_division")
+	_expect(n == (own.size() + guest.size()) / ss,
+			"shared corner node: the inside corners' node holds both kinds (%d, want %d + %d)" % [n, own.size() / ss, guest.size() / ss])
+	# The node's buffer as uploaded (headless, the MultiMesh reads back blank).
+	var joined := tile._detail_buffer("SlopeCornersIn")
+	var want := tile._instance_xf(guest, 0)
+	var got := tile._instance_xf(joined, own.size()) if joined.size() > own.size() else Transform3D()
+	_expect(got.origin.is_equal_approx(want.origin) and got.basis.is_equal_approx(want.basis),
+			"shared corner node: the first inverted corner is right after the upright ones (%s vs %s)" % [got.origin, want.origin])
+	tile.queue_free()
 
 
 ## "" when an inverted corner hangs where its rule puts it: under a roof
