@@ -136,10 +136,6 @@ var _finish_pending := true
 ## (TerrainTile.set_scatter); -1: every tile, -2: none. Past it a tile's scatter would
 ## be past its own visibility range anyway.
 var scatter_radius := -1
-## The ground's detail layer (TerrainTile.set_detail) on tiles within this
-## many of the camera's: -1 wherever there is scatter, -2 on none (Ground
-## detail Off). The mine world sets it from Ground detail's reach.
-var detail_radius := -1
 var _near_centre := Vector2i(1 << 30, 0)
 ## The centre pinned tiles were last shown or hidden for.
 var _shown_centre := Vector2i(1 << 30, 0)
@@ -356,7 +352,6 @@ func follow(camera_xz: Vector2) -> void:
 			(_tiles[c] as TerrainTile).set_near(absi(c.x - cx) <= near_show_radius
 					and absi(c.y - cz) <= near_show_radius)
 			(_tiles[c] as TerrainTile).set_scatter(_scatter_at(c))
-			(_tiles[c] as TerrainTile).set_detail(_detail_at(c))
 	if _shadow_centre != _centre:
 		_shadow_centre = _centre
 		for c in _tiles:
@@ -728,7 +723,6 @@ func _swap_now(c: Vector2i) -> void:
 		old.set_near(absi(c.x - _centre.x) <= near_show_radius
 				and absi(c.y - _centre.y) <= near_show_radius)
 		old.set_scatter(_scatter_at(c))
-		old.set_detail(_detail_at(c))
 		tiles_version += 1
 		drawn_gen[c] = int(job.get("gen", 0))
 		if log_latency:
@@ -743,7 +737,6 @@ func _swap_now(c: Vector2i) -> void:
 	tile.set_near(absi(c.x - _centre.x) <= near_show_radius
 			and absi(c.y - _centre.y) <= near_show_radius)
 	tile.set_scatter(_scatter_at(c))
-	tile.set_detail(_detail_at(c))
 	old.recycle()
 	tile.take_adopted(old)
 	tile.add_instances()
@@ -831,20 +824,6 @@ func worst_phase_ms() -> float:
 
 func tile_count() -> int:
 	return _tiles.size()
-
-
-func _detail_at(c: Vector2i) -> bool:
-	if detail_radius < -1:
-		return false
-	return detail_radius < 0 or (absi(c.x - _centre.x) <= detail_radius
-			and absi(c.y - _centre.y) <= detail_radius)
-
-
-## Ground detail's reach changed (detail_radius): each tile's layer made or
-## handed back to match.
-func apply_detail_ring() -> void:
-	for c in _tiles:
-		(_tiles[c] as TerrainTile).set_detail(_detail_at(c))
 
 
 func _scatter_at(c: Vector2i) -> bool:
@@ -1114,7 +1093,6 @@ func _land_slots(slots: Array[int], t0: int) -> bool:
 		add_child(tile)
 		tile.build(c.x, c.y, _material, data)
 		tile.set_scatter(_scatter_at(c))
-		tile.set_detail(_detail_at(c))
 		var near := absi(c.x - _centre.x) <= near_show_radius and absi(c.y - _centre.y) <= near_show_radius
 		if old != null:
 			# A REFRESH (an edit): made hidden and finished over the next

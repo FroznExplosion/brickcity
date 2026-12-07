@@ -666,8 +666,6 @@ func generate(s: Dictionary) -> void:
 	_streamer.scatter_radius = -2 if plain else floori((TerrainTile.SCATTER_RANGE + TerrainTile.RANGE_FADE) / tile_m)
 	print("[mine] scatter on tiles within %d of the camera's (%.1f m tiles, drawn to %.0f m)" % [
 			_streamer.scatter_radius, tile_m, TerrainTile.SCATTER_RANGE + TerrainTile.RANGE_FADE])
-	_streamer.detail_radius = -2 if plain else _detail_radius()
-	print("[mine] ground detail on tiles within %d of the camera's" % _streamer.detail_radius)
 	# Its overlay is this world's own (`bricks`: deep sections too, shots).
 	_streamer.auto_overlay = false
 	_streamer.overlay = bricks   # picked again when an edit's bake lands late (5d)
@@ -2556,9 +2554,6 @@ func apply_view() -> void:
 		var all: Array = _streamer.tiles() if _streamer != null else []
 		if _deep != null:
 			all.append_array(_deep.get_children())
-		if _streamer != null and _streamer.scatter_radius >= -1:
-			_streamer.detail_radius = _detail_radius()
-			_streamer.apply_detail_ring()
 		for t in all:
 			if t is TerrainTile:
 				(t as TerrainTile).apply_detail_scale()
@@ -6021,24 +6016,6 @@ var _stop_overlay_most := 0
 var _stop_overlay_sum := 0
 var _stop_overlay_n := 0
 var _stop_slow_notes: Array[String] = []
-
-
-## The tiles round the camera's that get the ground's detail layer
-## (TerrainStreamer.detail_radius): those whose centre can come within its
-## longest kind's reach, 30 m x Ground detail + RANGE_FADE -- the scatter's
-## rule (Medium 27 m: 2 tiles, against the scatter's 3). Off: none (-2).
-## Docs/TerrainRegions.md 14.11.
-func _detail_radius() -> int:
-	if TerrainTile.detail_scale <= 0.0:
-		return -2
-	# `-- --detail-all`: on every tile with scatter, the old way (A/B).
-	if "--detail-all" in OS.get_cmdline_user_args():
-		return -1
-	var reach := 0.0
-	for kind in TerrainTile.DETAIL_KINDS:
-		reach = maxf(reach, float(TerrainTile.DETAIL_KINDS[kind][2]))
-	var tile_m := float(BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
-	return floori((reach * TerrainTile.detail_scale + TerrainTile.RANGE_FADE) / tile_m)
 
 
 func _run_stop_gate() -> void:
