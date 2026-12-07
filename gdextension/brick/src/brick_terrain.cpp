@@ -9861,6 +9861,16 @@ struct LightSegs {
     bool rec = false;
     std::vector<Vector3> bq;
 };
+/// A point's eight cells as the bounds pass found them (TerrainRegions
+/// 15.13): its corner cell, weights, and which of the eight are opaque and
+/// which see the sky -- so the light loops need not work them out again.
+struct SkyCorner {
+    int ix, iy, iz;
+    float fx, fy, fz;
+    uint8_t opq, sky;
+};
+static thread_local std::vector<SkyCorner> t_sky_corners;
+
 static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictionary &out,
         PackedFloat32Array *studs = nullptr, LightSegs *segs = nullptr) {
     if (!g_sky_light.load(std::memory_order_relaxed)) {
@@ -10129,6 +10139,13 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
             segs->overlay_dark = true;
         }
     };
+    // Each point's corners, kept from the bounds pass for the light loops.
+    // OPQ and SKY never both hold (OPQ is opaque and not sky), and neither
+    // changes with the fill: the masks answer for the loops below.
+    std::vector<SkyCorner> &pc = t_sky_corners;
+    if (bounds) {
+        pc.resize((size_t)(n + ns + nb));
+    }
     for (int i = 0; bounds && i < n + ns + nb; ++i) {
         int ix, iy, iz;
         float fx, fy, fz;
@@ -10139,14 +10156,21 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
         } else {
             corners_at(bpts[(size_t)(i - n - ns)], bnrm[(size_t)(i - n - ns)], ix, iy, iz, fx, fy, fz);
         }
+        SkyCorner &p = pc[(size_t)i];
+        p.ix = ix; p.iy = iy; p.iz = iz;
+        p.fx = fx; p.fy = fy; p.fz = fz;
+        p.opq = 0;
+        p.sky = 0;
         for (int k = 0; k < 8; ++k) {
             const int x = ix + (k & 1), c = iy + ((k >> 1) & 1), z = iz + ((k >> 2) & 1);
             if (OPQ(x, c, z)) {
+                p.opq |= (uint8_t)(1u << k);
                 continue;
             }
             blo = Vector3i(std::min(blo.x, x), std::min(blo.y, c), std::min(blo.z, z));
             bhi = Vector3i(std::max(bhi.x, x), std::max(bhi.y, c), std::max(bhi.z, z));
             if (SKY(x, c, z)) {
+                p.sky |= (uint8_t)(1u << k);
                 continue;
             }
             dark = true;
@@ -10275,25 +10299,45 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
             dark = dark || dark_k[(size_t)k] != 0;
         }
     }
+    // With the bounds pass run (`bounds`), a point's corners and masks are
+    // kept (pc); else each is worked out here, as before.
+    auto opq_k = [&](const SkyCorner &p, int k, int x, int c, int z) -> bool {
+        return bounds ? ((p.opq >> k) & 1) != 0 : OPQ(x, c, z);
+    };
+    auto lit_k = [&](const SkyCorner &p, int k, int x, int c, int z) -> int {
+        return bounds && ((p.sky >> k) & 1) != 0 ? SKY_MAX : LIT(x, c, z);
+    };
+    auto sky_k = [&](const SkyCorner &p, int k, int x, int c, int z) -> bool {
+        return bounds ? ((p.sky >> k) & 1) != 0 : SKY(x, c, z);
+    };
+    const SkyCorner none_pc{};
     for (int i = 0; !split && i < n; ++i) {
         int ix, iy, iz;
         float fx, fy, fz;
         const int sg = seg_of(i);
-        walk = sg >= 0 ? &segs->wbox[(size_t)sg] : nullptr;
-        wcell = sg >= 0 ? &segs->wcells[(size_t)sg] : nullptr;
-        corners(i, ix, iy, iz, fx, fy, fz);
-        walk = nullptr;
-        wcell = nullptr;
+        const SkyCorner &p = bounds ? pc[(size_t)i] : none_pc;
+        // A behind vertex walking its brick again: the walk boxes and cells
+        // are noted on this walk only (the bounds pass notes none).
+        if (bounds && !(c0[(size_t)i * 4 + 2] == BEHIND_FACE && t_behind != nullptr)) {
+            ix = p.ix; iy = p.iy; iz = p.iz;
+            fx = p.fx; fy = p.fy; fz = p.fz;
+        } else {
+            walk = sg >= 0 ? &segs->wbox[(size_t)sg] : nullptr;
+            wcell = sg >= 0 ? &segs->wcells[(size_t)sg] : nullptr;
+            corners(i, ix, iy, iz, fx, fy, fz);
+            walk = nullptr;
+            wcell = nullptr;
+        }
         seg_note(sg, ix, iy, iz);
         float sum = 0.0f, wsum = 0.0f;
         for (int k = 0; k < 8; ++k) {
             const int x = ix + (k & 1), c = iy + ((k >> 1) & 1), z = iz + ((k >> 2) & 1);
-            if (OPQ(x, c, z)) {
+            if (opq_k(p, k, x, c, z)) {
                 continue;
             }
             const float w = ((k & 1) ? fx : 1.0f - fx) * (((k >> 1) & 1) ? fy : 1.0f - fy)
                     * (((k >> 2) & 1) ? fz : 1.0f - fz);
-            const int lit_here = LIT(x, c, z);
+            const int lit_here = lit_k(p, k, x, c, z);
             if (!bounds && lit_here != SKY_MAX) {   // as the bounds pass says it
                 dark = true;
                 seg_dark(sg);
@@ -10307,8 +10351,9 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
         } else {
             // All eight opaque (a face inside a part-filled course): the
             // nearest cell's own answer.
+            const int kn = (fx > 0.5f ? 1 : 0) | (fy > 0.5f ? 2 : 0) | (fz > 0.5f ? 4 : 0);
             const int x = ix + (fx > 0.5f), c = iy + (fy > 0.5f), z = iz + (fz > 0.5f);
-            lv = SKY(x, c, z) ? (float)SKY_MAX : 0.0f;
+            lv = sky_k(p, kn, x, c, z) ? (float)SKY_MAX : 0.0f;
         }
         cu[(size_t)i * 4 + 3] = (uint8_t)std::lround(std::clamp(lv / (float)SKY_MAX, 0.0f, 1.0f) * 255.0f);
         if (!lit) {
@@ -10320,7 +10365,7 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
         float bs = 0.0f, bw = 0.0f;
         for (int k = 0; k < 8; ++k) {
             const int x = ix + (k & 1), c = iy + ((k >> 1) & 1), z = iz + ((k >> 2) & 1);
-            if (OPQ(x, c, z)) {
+            if (opq_k(p, k, x, c, z)) {
                 continue;
             }
             const float w = ((k & 1) ? fx : 1.0f - fx) * (((k >> 1) & 1) ? fy : 1.0f - fy)
@@ -10335,18 +10380,24 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
     for (int k = 0; !split && k < ns; ++k) {
         int ix, iy, iz;
         float fx, fy, fz;
-        corners_at(stud_at(k), UP, ix, iy, iz, fx, fy, fz);
+        const SkyCorner &p = bounds ? pc[(size_t)(n + k)] : none_pc;
+        if (bounds) {
+            ix = p.ix; iy = p.iy; iz = p.iz;
+            fx = p.fx; fy = p.fy; fz = p.fz;
+        } else {
+            corners_at(stud_at(k), UP, ix, iy, iz, fx, fy, fz);
+        }
         const int sg = seg_of(n + k);
         seg_note(sg, ix, iy, iz);
         float sum = 0.0f, wsum = 0.0f, bs = 0.0f;
         for (int c8 = 0; c8 < 8; ++c8) {
             const int x = ix + (c8 & 1), c = iy + ((c8 >> 1) & 1), z = iz + ((c8 >> 2) & 1);
-            if (OPQ(x, c, z)) {
+            if (opq_k(p, c8, x, c, z)) {
                 continue;
             }
             const float w = ((c8 & 1) ? fx : 1.0f - fx) * (((c8 >> 1) & 1) ? fy : 1.0f - fy)
                     * (((c8 >> 2) & 1) ? fz : 1.0f - fz);
-            const int lit_here = LIT(x, c, z);
+            const int lit_here = lit_k(p, c8, x, c, z);
             if (!bounds && lit_here != SKY_MAX) {
                 dark = true;
                 seg_dark(sg);
@@ -10366,17 +10417,23 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
     for (int k = 0; k < nb; ++k) {
         int ix, iy, iz;
         float fx, fy, fz;
-        corners_at(bpts[(size_t)k], bnrm[(size_t)k], ix, iy, iz, fx, fy, fz);
+        const SkyCorner &p = bounds ? pc[(size_t)(n + ns + k)] : none_pc;
+        if (bounds) {
+            ix = p.ix; iy = p.iy; iz = p.iz;
+            fx = p.fx; fy = p.fy; fz = p.fz;
+        } else {
+            corners_at(bpts[(size_t)k], bnrm[(size_t)k], ix, iy, iz, fx, fy, fz);
+        }
         const int sg = -1;
         float sum = 0.0f, wsum = 0.0f, bs = 0.0f;
         for (int c8 = 0; c8 < 8; ++c8) {
             const int x = ix + (c8 & 1), c = iy + ((c8 >> 1) & 1), z = iz + ((c8 >> 2) & 1);
-            if (OPQ(x, c, z)) {
+            if (opq_k(p, c8, x, c, z)) {
                 continue;
             }
             const float w = ((c8 & 1) ? fx : 1.0f - fx) * (((c8 >> 1) & 1) ? fy : 1.0f - fy)
                     * (((c8 >> 2) & 1) ? fz : 1.0f - fz);
-            const int lit_here = LIT(x, c, z);
+            const int lit_here = lit_k(p, c8, x, c, z);
             if (!bounds && lit_here != SKY_MAX) {
                 dark = true;
                 seg_dark(sg);

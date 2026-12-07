@@ -2480,3 +2480,32 @@ box): kept per point from the first, the second would only read them; the
 grid's first-touch opacity reads (bit-parallel, 64 cells at once, as
 voxel-dig's notes have it for flood fills); or the sun's light on the GPU
 (a cached light-space shadow map, voxel-dig's plan) instead of CPU sky light.
+
+### 15.13 Sky light: each point's corners worked out once (2026-12-07)
+
+Docs/HandoffVoxelDigPerf.md item 1. The bounds pass works out every
+vertex's, stud's and overlay corner's eight cells, weights and which are
+opaque or open to the sky; the light loops did it all again. Now the bounds
+pass keeps them per point (`SkyCorner`: the corner cell, weights and two
+8-bit masks), and the loops read the levels of the dark cells only. OPQ and
+SKY never both hold and the fill changes neither, so the masks answer for
+the loops. A behind vertex whose brick is walked (`t_behind`) still walks
+in the loop, so the region walk boxes and cells are noted as before; the
+split region path (kept light, side by side) is unchanged.
+
+**Same bytes**: a temporary check against the old way over 152 tiles
+(mine_world, terrain_bricks, edge_slopes; all `-- --fitted`): 0 differ.
+All terrain probes pass.
+
+**Gain**, quiet machine (no other Godot, editor closed, cpu_perf 105-139 %,
+peak 98 C, not held back), three alternating rounds:
+`terrain_stream_bench_probe -- --fitted --sky --sections` a tile mean
+20.2 / 20.6 / 20.2 ms before, 19.5 / 19.8 / 19.2 after (about 0.8 ms, 4 %);
+worst 41-43 either way. mine_world's pass 7.2-7.7 -> 6.7-7.6 ms, its share
+48-49 % -> 47-48 %. Less than the 1-2 ms hoped for: the corner work was the
+cheap part of the bounds pass; its cost is the first-touch opacity and
+floor reads, which item 2 (bits, 64 cells at once) is about.
+
+**Baseline with the cliffs** (the same runs, before the change): 20.2-20.6
+ms a tile mean, worst 41-43, lit; deep sections 7.4-7.5 ms. Before the
+cliffs (2026-12-06) it was 14.0-14.2 / 23.6-27.5 unlit, 22 lit.
