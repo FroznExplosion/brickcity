@@ -216,6 +216,10 @@ func _save() -> void:
 	_ok("save: read back exactly (%d keys, mission %s)" % [b.to_data().size(), b.mission()],
 			b.to_data() == s.to_data(),
 			"%s\n    vs %s" % [JSON.stringify(b.to_data()), JSON.stringify(s.to_data())])
+	# The difficulty the team went in at (Docs/HauntRun.md 13.1): medium when
+	# mission_start names none, an int after a load.
+	_ok("save: the mission's tier kept (%s)" % str(b.mission().get("tier")),
+			typeof(b.mission().get("tier")) == TYPE_INT and int(b.mission().tier) == 1)
 	_ok("save: a missing file starts a new estate",
 			_loaded_why("user://dev/estate_hub_probe_none.json") == "missing")
 	_write("user://dev/estate_hub_probe_bad.json", "{ not json")

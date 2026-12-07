@@ -8528,6 +8528,19 @@ struct SkyGrid {
                 }
             }
             top_c = std::min(c1(), lim);
+        } else if (biomes) {
+            // BrickTerrain::surface_plate's scan on the grid's kept column
+            // (it worked the column out again: the jagged surface's walk is
+            // most of a pad column's cost, 15.12); and a top course the
+            // generator gave whole -- no edit in its plates, not glass -- is
+            // opaque as it stands: no second ask.
+            int mat = MAT_AIR;
+            bool whole = false;
+            const int yp = surface_scan(x, z, mat, whole);
+            top_c = floor_div(yp, PLATES_PER_CELL);
+            if (whole && top_c >= c0 && mat != MAT_AIR && !material_is_glass(mat)) {
+                return top_c + 1;
+            }
         } else {
             top_c = floor_div(BrickTerrain::surface_plate(x, z), PLATES_PER_CELL);
         }
@@ -8536,6 +8549,52 @@ struct SkyGrid {
             --c;
         }
         return c + 1;
+    }
+
+    /// BrickTerrain::surface_plate (biomes) on column(x, z). `mat` the
+    /// material there; `whole`: the generator's for all of that course's
+    /// plates (no edit among them), so its opacity is the material's.
+    int surface_scan(int x, int z, int &mat, bool &whole) {
+        const BColumn c = column(x, z);
+        int floor_p = c.low_p - SECTION_BELOW;
+        const int dug = deepest_edit_near(floor_div(x, TILE), floor_div(z, TILE));
+        if (dug != INT_MAX) {
+            floor_p = std::min(floor_p, dug - 6);
+        }
+        int last_b = INT_MIN;
+        int last_v = MAT_AIR;
+        const int placed = highest_edit_near(floor_div(x, TILE), floor_div(z, TILE));
+        const int from = std::max(c.bound_p, placed);
+        whole = false;
+        for (int yp = from; yp > floor_p; --yp) {
+            int v;
+            const int e = any_edits ? edit_at(pack_cell(x, yp, z)) : -1;
+            if (e >= 0) {
+                v = e;
+            } else {
+                const int yb = floor_div(yp, PLATES_PER_CELL);
+                if (yb != last_b) {
+                    last_b = yb;
+                    last_v = biome_cell(c, g_field.seed, x, yb, z);
+                }
+                v = last_v;
+            }
+            if (v != MAT_AIR) {
+                mat = v;
+                if (e < 0) {
+                    whole = true;
+                    const int b0 = floor_div(yp, PLATES_PER_CELL) * PLATES_PER_CELL;
+                    for (int p = 0; any_edits && p < PLATES_PER_CELL; ++p) {
+                        if (edit_at(pack_cell(x, b0 + p, z)) >= 0) {
+                            whole = false;
+                        }
+                    }
+                }
+                return yp;
+            }
+        }
+        mat = MAT_AIR;
+        return floor_p;
     }
 
     int sky_floor(int x, int z) {

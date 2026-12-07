@@ -23,7 +23,7 @@ extends RefCounted
 ## hub/wing/<id> ("dark" | "lit"), hub/fuse/<id> ("ok" | "blown"),
 ## hub/rot/<id> (0..1), hub/furniture/<id> ("broken"; absent = intact:
 ## House's EstateRooms furniture, its look shown by the hub scene),
-## hub/mission ({} or {relic, since_seq}),
+## hub/mission ({} or {relic, since_seq, tier}),
 ## hub/said/<key> (hints said), hub/beat/<id> (story beat run, at visit n).
 
 ## A hub command (or a hub panel's panel_set) was applied on this machine, in
@@ -274,7 +274,9 @@ func legal(op: String, args: Array) -> bool:
 		"rattle":
 			return args.size() == 1 and relic(str(args[0])) == "stabilised"
 		"mission_start":
-			return args.size() == 1 and relic(str(args[0])) != "" and not in_mission()
+			# [relic] or [relic, tier] (Docs/HauntRun.md 13.1; medium when left out).
+			return args.size() in [1, 2] and relic(str(args[0])) != "" and not in_mission() \
+					and (args.size() == 1 or (args[1] is int or args[1] is float))
 		"mission_end":
 			return args.size() == 2 and in_mission() and mission().relic == args[0] and args[1] is bool
 		"visit":
@@ -391,6 +393,8 @@ static func _numbers_fixed(d: Dictionary) -> Dictionary:
 	var m: Dictionary = d.get(P + "mission", {})
 	if m.has("since_seq"):
 		m.since_seq = int(m.since_seq)
+	if m.has("tier"):
+		m.tier = int(m.tier)
 	return d
 
 
@@ -430,7 +434,8 @@ func _on_command(args: Array, _from: int, op: String) -> void:
 		"rattle":
 			pass
 		"mission_start":
-			st.set_value(P + "mission", {"relic": args[0], "since_seq": net.seq})
+			st.set_value(P + "mission", {"relic": args[0], "since_seq": net.seq,
+					"tier": clampi(int(args[1]), 0, 3) if args.size() > 1 else 1})
 		"mission_end":
 			st.set_value(P + "mission", {})
 		"visit":

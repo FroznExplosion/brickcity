@@ -21,6 +21,14 @@ extends RefCounted
 ##              each round; the Seal destroyed costs a life and loads CP4;
 ##              CP5 after round 3; the boss wears the boiler; the last round
 ##              cleared fills the Seal: WON.
+##   difficulty (HauntRun.md 13) the tier (medium unless --tier=) in the state;
+##              the stands rolled from the plan file, the preview from the
+##              roll; a special takes a tower and leaves it standing; call
+##              early sends the next wave with a bonus; the emergency build
+##              (slow motion, build mode, full refunds, one free then bought
+##              for plasma); fast forward; the Seal's one pulse; walls spawns
+##              each behind a tell; ghosts fit their doors; waves pulled
+##              forward when the defense kills fast.
 ##   replay     the whole mission's commands, replayed on a client director
 ##              over JSON, give the host's state (what the Net chat sends).
 ##
@@ -104,6 +112,93 @@ func aim_at(point: Vector3) -> void:
 func go(at: Vector3) -> void:
 	s.pawn.place(Vector3(at.x, s.house.floor_at(at) + 0.05, at.z))
 	await frames(3)
+
+
+## A special takes the wall (HauntRun.md 13.6): hidden, the wall glowing; it
+## rots the wall from inside and comes out before the wall breaks.
+func _possess_check(wall: TDDamageable) -> void:
+	if wall == null or not is_instance_valid(wall):
+		check("a special takes a tower: no wall to take", false)
+		return
+	var g := s.stand.ghosts.make(null, SpawnEntry.make(&"melee"), -1, true) as BaseGhost
+	s.stand.add_child(g)
+	g.global_position = wall.global_position + Vector3(2.0, 0.0, 0.0)
+	await frames(2)
+	s.stand.possess_tower(g, wall)
+	await frames(2)
+	var inside := s.stand.tower_possessed() and not g.visible and wall.has_meta(&"possessed")
+	var f0 := wall.health_fraction()
+	await frames(30)
+	var f1 := wall.health_fraction() if is_instance_valid(wall) else -1.0
+	var rotting := f1 < f0 and f1 > 0.0
+	# Its hold runs out (as it would at POSSESS_LEAVE_AT of the tower's health):
+	# it comes out beside the tower, which still stands.
+	s.stand.possessed.left = 0.01
+	await frames(2)
+	check("a special takes a tower (hidden, glowing), rots it (%.2f -> %.2f) and leaves it standing at %.2f" % [
+			f0, f1, wall.health_fraction() if is_instance_valid(wall) else -1.0],
+			inside and rotting and not s.stand.tower_possessed() and is_instance_valid(wall)
+			and wall.health_fraction() > 0.0 and g.visible and not wall.has_meta(&"possessed"))
+	put_down(g)
+	if is_instance_valid(wall):
+		s.repair_for(s.my_pid, String(wall.get_meta(&"tower_id", "")))
+	await frames(2)
+
+
+## In the defense's first fight: call early, the emergency build (free, then
+## bought), fast forward (HauntRun.md 13.3, 13.7).
+func _tools_check() -> void:
+	await until(func() -> bool: return d_state().stand.phase == "combat", 3.0)
+	var w := s.wallets
+	var b0 := w.get_value(s.my_pid, w.bricks_field())
+	var called := s.call_early_for(s.my_pid)
+	check("call early sends the next wave now, with a bonus (+%d bricks)" % roundi(w.get_value(s.my_pid, w.bricks_field()) - b0),
+			called and s.calls_early == 1 and w.get_value(s.my_pid, w.bricks_field()) > b0)
+	var ok := s.emergency_for(s.my_pid)
+	await frames(2)
+	check("the emergency build: slow motion x%.2f, build mode, weapons held, full refunds, none left" % EntityTime.world_scale,
+			ok and is_equal_approx(EntityTime.world_scale, MissionScene.EMERGENCY_SCALE) and s.in_emergency()
+			and s._section >= 0 and s.player.hold_fire and is_equal_approx(s.stand.builder.refund_fraction, 1.0)
+			and int(d_state().stand.emergency) == 0)
+	s.emergency_left = 0.01
+	await frames(3)
+	check("...ends on its timer: real time again, refunds as before",
+			not s.in_emergency() and is_equal_approx(EntityTime.world_scale, 1.0)
+			and s.stand.builder.refund_fraction < 1.0)
+	w.add(s.my_pid, w.plasma_field(), 200.0)
+	var p0 := w.get_value(s.my_pid, w.plasma_field())
+	var again := s.emergency_for(s.my_pid)
+	await frames(2)
+	check("none left: one more is bought for %d plasma (and the next costs %d)" % [
+			roundi(p0 - w.get_value(s.my_pid, w.plasma_field())), roundi(s.emergency_price(1))],
+			again and s.in_emergency() and is_equal_approx(p0 - w.get_value(s.my_pid, w.plasma_field()), MissionScene.EMERGENCY_PRICE)
+			and int(d_state().stand.bought) == 1 and s.emergency_price(1) == MissionScene.EMERGENCY_PRICE * 2.0)
+	s.emergency_left = 0.01
+	await frames(3)
+	s.fast_for(s.my_pid, true)
+	await frames(2)
+	var fast := EntityTime.world_scale
+	s.fast_for(s.my_pid, false)
+	await frames(2)
+	check("fast forward: the world at x%.2f while every player asks, then x%.2f" % [fast, EntityTime.world_scale],
+			is_equal_approx(fast, MissionScene.FAST_SCALE) and is_equal_approx(EntityTime.world_scale, 1.0))
+
+
+## Round 3: the Seal falls under a quarter; it pulses once, never twice.
+func _pulse_check() -> void:
+	await until(func() -> bool: return s.stand.alive() > 0, 6.0)
+	var d := s.director
+	d.seal_hit(float(d.state.seal.health) - MissionState.SEAL_HEALTH * 0.2)
+	await frames(2)
+	var once := s.pulses
+	d.seal_hit(10.0)
+	await frames(2)
+	check("the Seal under a quarter pulses once (%d), not twice (%d)" % [once, s.pulses],
+			once == 1 and s.pulses == 1 and bool(d.state.stand.get("pulsed", false)))
+
+
+func d_state() -> Dictionary:
+	return s.director.state
 
 
 ## A checkpoint load puts a woken room back: the library woke after CP1, so
@@ -314,6 +409,11 @@ func run(scene: MissionScene) -> void:
 			str(s.towers.loadout), str(s.towers.unlocked), s.towers.slots(), s.wave_preview()],
 			s.towers.loadout.size() == 3 and not &"cannon" in s.towers.unlocked
 			and s.wave_preview().contains("hall"))
+	check("the tier in the state (%s), the holdout rolled from the plan: %s" % [
+			EstateDifficulty.tier_name(int(d.state.tier)), String(d.state.stand.get("preview", ""))],
+			int(d.state.tier) == s.tier and s.stand.rolls.size() == 1
+			and String(d.state.stand.get("preview", "")) != ""
+			and int(d.state.stand.get("emergency", -1)) == EstateDifficulty.ivalue("emergency_free", s.tier))
 	check("a tower not in the loadout is refused",
 			s.build_for(s.my_pid, &"trapper", Vector3(3, 0, -45.5), 0.0) == null)
 	var bricks_before := w.get_value(s.my_pid, w.bricks_field())
@@ -337,6 +437,7 @@ func run(scene: MissionScene) -> void:
 	s.stand.waves.begin()
 	var came := await until(func() -> bool: return s.stand.alive() > 0, 8.0)
 	check("ghosts come down the lanes for the Seal (%d)" % s.stand.alive(), came)
+	await _possess_check(wall)
 	var whole := await until(func() -> bool: return bool(d.state.seal.whole), 30.0, func() -> void:
 		for g in s.stand.live_ghosts():
 			if (g as BaseGhost).global_position.distance_to(MissionHouse.FRAME) < 9.0:
@@ -392,9 +493,11 @@ func run(scene: MissionScene) -> void:
 			and d.state.stand.lanes == ["portal"])
 	var lives := int(d.state.lives)
 	var lost_once := false
+	# Spirits still behind their tell in a wall are left to come out (13.4).
 	var killer := func() -> void:
 		for g in s.stand.live_ghosts():
-			put_down(g)
+			if (g as BaseGhost).visible:
+				put_down(g)
 	var r := 0
 	while r < 4 and d.act() != MissionState.Act.WON:
 		var ready := await until(func() -> bool:
@@ -408,6 +511,10 @@ func run(scene: MissionScene) -> void:
 			check("round %d: %d lane(s) open" % [r + 1, open], open == r + 1)
 		s.stand.waves.begin()
 		await frames(2)
+		if r == 0 and not lost_once:
+			await _tools_check()
+		if r == 2:
+			await _pulse_check()
 		if r == 1 and not lost_once:
 			lost_once = true
 			await until(func() -> bool: return s.stand.alive() > 0, 6.0)
@@ -437,6 +544,18 @@ func run(scene: MissionScene) -> void:
 			break
 		r += 1
 	await frames(5)
+	check("walls spawns on round 3: every one waited out its tell (%d made, %d told)" % [
+			s.stand.seeps_made, s.stand.seeps_told],
+			s.stand.seeps_made > 0 and s.stand.seeps_told == s.stand.seeps_made)
+	var lanes_by := {}
+	for l in s.house.defense_lanes():
+		lanes_by[String(l.id)] = String(l.size)
+	var misfit := s.stand.made_log.filter(func(m) -> bool:
+		return lanes_by.has(m.door) and m.kind != "" and not EstateDifficulty.fits(m.kind, lanes_by[m.door]))
+	check("every ghost of the defense fit its door (%d made, %d too big)" % [s.stand.made_log.size(), misfit.size()],
+			not s.stand.made_log.is_empty() and misfit.is_empty())
+	check("waves pulled forward when the defense killed fast (%d times)" % s.stand.waves.early_launches,
+			s.stand.waves.early_launches > 0)
 	check("the beds fall silent at the win, its stinger plays (%s)" % s.music.current, s.music.current == &"")
 	check("the last round cleared: the Seal full, the mission WON",
 			d.act() == MissionState.Act.WON and float(d.state.seal.charge) >= 1.0)
@@ -452,7 +571,10 @@ func run(scene: MissionScene) -> void:
 	var client := HauntDirector.new()
 	client.is_host = false
 	client.auto_tick = false
-	client.state = MissionState.fresh(MissionState.START_LIVES)
+	# What the host set before its first command: the tier and the lives it gives.
+	client.state = MissionState.fresh(maxi(EstateScaling.ivalue("lives", 1)
+			+ EstateDifficulty.ivalue("lives_add", s.tier), 1))
+	client.state.tier = s.tier
 	for c in d.history:
 		client.receive(JSON.parse_string(JSON.stringify(c)))
 	var hs := JSON.stringify(JSON.parse_string(JSON.stringify(d.state)), "", true)

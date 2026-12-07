@@ -301,11 +301,20 @@ func _check_piece(key: String, base: Vector2i, X: Vector3, Z: Vector3, org: Vect
 ## course under its rim all round -- a step on every side -- and must get no
 ## piece (edited ground).
 func _check_pit(t: Vector2i) -> void:
+	# Anywhere in the tile but its 2-stud edge, from the middle out: with
+	# cliffs everywhere (Docs/TerrainRegions.md 15.11) the middle 14 x 14
+	# had no 5 x 5 flat.
 	var c := Vector2i(t.x * TILE + 16, t.y * TILE + 16)
 	var found := false
-	for k in 200:
-		var x := c.x + (k % 14) - 7
-		var z := c.y + int(k / 14) - 7
+	var spots: Array[Vector2i] = []
+	for z in range(t.y * TILE + 2, t.y * TILE + TILE - 2):
+		for x in range(t.x * TILE + 2, t.x * TILE + TILE - 2):
+			spots.append(Vector2i(x, z))
+	var mid := c
+	spots.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return (a - mid).length_squared() < (b - mid).length_squared())
+	for sp in spots:
+		var x := sp.x
+		var z := sp.y
 		var tp := BrickTerrain.surface_plate(x, z)
 		var flat := true
 		for dz in range(-2, 3):

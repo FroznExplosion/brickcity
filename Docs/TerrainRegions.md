@@ -2374,3 +2374,75 @@ front's top) -- not done.
 
 **With both on** every terrain probe passes: terrain_bricks, terrain_audit,
 jut, edge_slopes, terrain_collapse, mine_world, terrain_nav, fluid.
+
+### 15.11 Jagged surface on; cliffs everywhere, set per biome (2026-12-06)
+
+**The jagged surface is on by default** (`bricks.jagged_surface`, the
+user's pick). A saved world's settings keep their own value.
+
+**Cliffs everywhere** (the user: "cliffs should be everywhere and editable
+in the Biomes tab"). Cliffs are the generator's terraces (column_base): the
+ground's height snapped to steps of `cliff_step_m`, a riser between.
+- Each biome has **Cliffs** (0-1; the Biomes tab, for land biomes and the
+  peaks). A column blends the land biomes' by climate, as Hilliness is
+  blended, and the peaks' on mountain ground. It sets the riser: 0 no
+  terraces, 0.25 a slope over 28 % of the step (the old terraces), 1 near
+  upright (3 %). Defaults: land 0.8; Plains, Meadow, Snowy Plains 0.6;
+  Badlands and both peaks 1.0; water's edges 0.
+- The mask's patches cover ~all ground (`cliff_amount` 0.85, was 0.45) and
+  terraces start `cliff_floor_m` over the sea line (1 m, fully by 4; was
+  3-9 m): the Shape tab has both ("Cliffs start").
+- **Overhangs only at the cliffs**: the overhang band's strength was the
+  whole mask, which now covers all land: flat ground would have grown the
+  band's lumps and jut_probe found its sample all band (15 bricks of 100).
+  It is now the riser and the lip over it (`cliff_edge`), or mountain
+  flanks as before.
+- Columns at a 3+ course drop round the default spawn: 2.9 % -> 3.8 %
+  (Taiga 0 -> 3.9 %); every land biome has them. One cliff line a step
+  (5 m) of rise: flat lowland stays mostly flat (Cliff step sets it).
+- **A world made before keeps nothing of its own here**: the start world is
+  default.json under the current defaults, and its save is keyed by the
+  generator's settings, so the default world starts anew (its old files
+  stay, under the old key).
+
+**Checks** (`-- --fitted`, i.e. the game's defaults now): terrain_bricks,
+terrain_audit, jut, edge_slopes (brackets 11; its pit search now the whole
+tile: the middle 14 x 14 had no 5 x 5 flat), terrain_collapse, terrain_nav,
+fluid PASS. **mine_world FAILS one line**: the sky-light pass is 51-53 % of
+a tile's bake (limit 50 %), main with the old cliffs alike: the jagged
+surface's toothed faces are more to light (pass ~8.6 -> ~11 ms a tile). The
+user to decide: a higher line, or the pass made cheaper.
+
+**Cost**: not taken quiet (other chats' runs going); retake.
+
+### 15.12 The sky-light pass made cheaper (2026-12-06)
+
+The jagged surface put the sky-light pass at 51-53 % of a tile's bake
+(mine_world_probe's line: 50 %). Profiled (temporary timers, a tile of the
+probe's 12): ~9.2 ms in all -- the fill 3.8 ms, of it 3.6 ms the sky floors
+of ~3,600 columns (the tile and its 17-stud pad, SKY_PAD: light reaches 15
+cells), the bounds pass over every point 3.5 ms, the light loops 1.7 ms,
+the overlay bricks and the grid's set-up the rest.
+
+**Fix**: a pad column's floor asked `BrickTerrain::surface_plate`, which
+works the column out again (the jagged surface's walk is most of its
+cost), then asked the generator a second time whether that top course is
+opaque. `SkyGrid::surface_scan` does surface_plate's scan on the grid's
+own kept column, and a top course the generator gave whole (no edit in its
+plates, not glass) is opaque as it stands. Floors 3.6 -> 2.5 ms, the
+generator's opacity asks halved; the same floors (checked against the old
+way on every column the probe bakes). The pass is 8.0-8.6 ms a tile, its
+share 46-47 % in four runs (was 51-53); light seams tile to tile 0 of 404.
+
+**Tried and dropped**: keeping each column's floor across bakes (a column
+in the pad is worked out by the 4-5 bakes round it). Exact, but no gain on
+`terrain_stream_bench_probe -- --fitted --sky` (22.2-22.6 ms a tile with
+and without, 3 rounds): with surface_scan a floor is cheap. The bench has
+`-- --sky` for the lit bake now (a tile 22 ms lit against 14 unlit).
+
+**Left, if more is wanted**: the bounds pass and the light loops both work
+out every point's eight corners (the bounds pass only to find the fill's
+box): kept per point from the first, the second would only read them; the
+grid's first-touch opacity reads (bit-parallel, 64 cells at once, as
+voxel-dig's notes have it for flood fills); or the sun's light on the GPU
+(a cached light-space shadow map, voxel-dig's plan) instead of CPU sky light.

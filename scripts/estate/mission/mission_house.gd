@@ -100,9 +100,9 @@ func _rooms() -> void:
 ## The holdout's lanes (HauntRun.md 10.4): the hall door, the two garden doors.
 func holdout_lanes() -> Array:
 	return [
-		{"id": "hall", "door": Vector3(0, 0, -30), "markers": [Vector3(0, 0, -40), Vector3(0, 0, -44)], "opens": 0},
-		{"id": "garden_w", "door": Vector3(-16, 0, -48), "markers": [Vector3(-8, 0, -48), Vector3(-4, 0, -48)], "opens": 0},
-		{"id": "garden_e", "door": Vector3(16, 0, -48), "markers": [Vector3(8, 0, -48), Vector3(4, 0, -48)], "opens": 0},
+		{"id": "hall", "door": Vector3(0, 0, -30), "markers": [Vector3(0, 0, -40), Vector3(0, 0, -44)], "opens": 0, "size": "L", "weight": 1.5},
+		{"id": "garden_w", "door": Vector3(-16, 0, -48), "markers": [Vector3(-8, 0, -48), Vector3(-4, 0, -48)], "opens": 0, "size": "M", "weight": 1.0},
+		{"id": "garden_e", "door": Vector3(16, 0, -48), "markers": [Vector3(8, 0, -48), Vector3(4, 0, -48)], "opens": 0, "size": "M", "weight": 1.0},
 	]
 
 
@@ -110,9 +110,9 @@ func holdout_lanes() -> Array:
 ## chute from 2, the cellar stair behind you from 3.
 func defense_lanes() -> Array:
 	return [
-		{"id": "portal", "door": Vector3(-44, 0, -8), "markers": [Vector3(-44, 0, -3)], "opens": 0},
-		{"id": "chute", "door": Vector3(-50, 0, 14), "markers": [Vector3(-48, 0, 9)], "opens": 1},
-		{"id": "stair", "door": Vector3(-24, 0, 4), "markers": [Vector3(-31, 0, 4), Vector3(-38, 0, 4)], "opens": 2},
+		{"id": "portal", "door": Vector3(-44, 0, -8), "markers": [Vector3(-44, 0, -3)], "opens": 0, "size": "BOSS", "weight": 2.0},
+		{"id": "chute", "door": Vector3(-50, 0, 14), "markers": [Vector3(-48, 0, 9)], "opens": 1, "size": "S", "weight": 1.0},
+		{"id": "stair", "door": Vector3(-24, 0, 4), "markers": [Vector3(-31, 0, 4), Vector3(-38, 0, 4)], "opens": 2, "size": "M", "weight": 1.0},
 	]
 
 

@@ -119,6 +119,25 @@ var group_alive_count: Callable
 ## graph's objective nodes, which is what a wave coming over the wall is coming for.
 var perimeter_center: Callable
 
+## ─── Pacing by what is alive (Docs/HauntRun.md 13.3; brick city's haunt stands) ──────
+## All off by default: a night that never sets them runs exactly as before.
+##
+## [member early_share] > 0: when every spawner has finished and what the round has released is
+## down to that share alive, the time-triggered waves still waiting are pulled forward — all of
+## them by the same amount, so a wave's doors keep their stagger and later waves their spacing —
+## never sooner than [member early_gap] after the last launch. A defense that kills fast gets
+## less dead time; one that only holds the wave waits for the clock as authored.
+@export_range(0.0, 1.0, 0.05) var early_share: float = 0.0
+@export var early_gap: float = 3.0
+## > 0: while the bodies alive cost this much or more, no spawner releases (their timers wait).
+## The cost of one body is [member body_cost], or 1.
+@export var live_cap: float = 0.0
+## Optional. `func(body: Node3D) -> float` — what one live body counts against [member live_cap].
+var body_cost: Callable
+## Optional. `func() -> float` — scales every timer here and in the spawners (a world slow
+## motion or fast forward). Defaults to 1.
+var time_scale: Callable
+
 var phase: Phase = Phase.IDLE
 var index: int = -1
 
@@ -127,6 +146,9 @@ var _timer: float = 0.0
 var _waves: Array[Wave] = []      ## one per group of the current round, in beat order
 var _running: Array[TDSpawner] = []
 var _clear_timer: float = 0.0
+var _since_launch: float = 0.0
+## How many times waiting waves were pulled forward by [member early_share] (a readout).
+var early_launches: int = 0
 
 
 ## One group of the current round, and how far along it is.
@@ -145,6 +167,8 @@ class Wave extends RefCounted:
 	var armed: bool = false
 	var timer: float = 0.0
 	var launched: bool = false
+	## Bodies this wave has put in the level so far (alive or not): the pacing's "released".
+	var sent: int = 0
 	var spawners: Array[TDSpawner] = []
 	## Nodes this wave put in the level, for AFTER_PREVIOUS_CLEARED. Pruned as they die.
 	var bodies: Array = []
@@ -287,6 +311,8 @@ func wave_total_at(id: StringName) -> int:
 
 
 func _process(delta: float) -> void:
+	if time_scale.is_valid():
+		delta *= float(time_scale.call())
 	match phase:
 		Phase.BUILD: _tick_build(delta)
 		Phase.SPAWNING: _tick_spawning(delta)
@@ -303,6 +329,8 @@ func _tick_build(delta: float) -> void:
 
 
 func _tick_spawning(delta: float) -> void:
+	_since_launch += delta
+	_pace_early()
 	# Waves waiting on their trigger, then on their delay. Counted down here rather than by giving
 	# each spawner a warmup, so `left_to_release` can see them and a stop() cancels them.
 	#
@@ -459,6 +487,7 @@ func _resolve_predecessors(spec: WaveSpec) -> void:
 ## is what keeps its interval, warmup and remaining-count honest.
 func _launch(w: Wave) -> void:
 	w.launched = true
+	_since_launch = 0.0
 	var group := w.group
 	var ids := group.door_list()
 	if group.is_perimeter() or ids.size() <= 1:
@@ -494,6 +523,9 @@ func _launch_one(w: Wave, count: int, door_id: StringName) -> void:
 	# Interval is re-rolled per spawn below; this is the first gap only.
 	s.interval = group.roll_interval(_rng)
 	s.set_seed(_rng.randi())
+	s.hold = over_cap
+	if time_scale.is_valid():
+		s.time_scale = time_scale
 	# Dealt from, not re-rolled: in exact mode this list IS the authored roster, and asking the
 	# group per body would hand out a fresh random kind every time and lose the amounts.
 	#
@@ -529,6 +561,7 @@ func _launch_one(w: Wave, count: int, door_id: StringName) -> void:
 		# Remembered so a later wave can wait for THIS one to be dead. Nothing else reads it, and
 		# `Wave.alive()` prunes as it counts, so it is not a round-long list of dead references.
 		w.bodies.append(body)
+		w.sent += 1
 		released.emit(body, group))
 	# The cadence must keep wobbling for a group that releases no nodes at all, or an Outbreak
 	# wave arrives as a metronome while every other group trickles.
@@ -546,6 +579,65 @@ func _launch_one(w: Wave, count: int, door_id: StringName) -> void:
 ## Middle of the ring an outbreak arrives around. The objectives, because that is what a wave
 ## that ignores the routes is coming for — averaged rather than nearest, so a level with two
 ## anchors gets one ring around both instead of a ring around whichever was authored first.
+## Send the next wave now (the player's "call early"): in a build phase that is [method begin];
+## while spawning, every time-triggered wave still waiting moves forward by the earliest one's
+## wait. False when there is nothing to send.
+func launch_next() -> bool:
+	if phase == Phase.BUILD:
+		begin()
+		return true
+	if phase != Phase.SPAWNING:
+		return false
+	return _shift_waiting()
+
+
+## Live bodies' cost is at or over [member live_cap].
+func over_cap() -> bool:
+	return live_cap > 0.0 and live_cost() >= live_cap
+
+
+func live_cost() -> float:
+	var sum := 0.0
+	for w in _waves:
+		w.alive()
+		for b in w.bodies:
+			sum += float(body_cost.call(b)) if body_cost.is_valid() else 1.0
+	return sum
+
+
+func _pace_early() -> void:
+	if early_share <= 0.0 or _since_launch < early_gap:
+		return
+	_prune_running()
+	if not _running.is_empty():
+		return
+	var sent := 0
+	var alive := 0
+	for w in _waves:
+		if w.launched:
+			sent += w.sent
+			alive += w.alive()
+	if sent <= 0 or float(alive) > early_share * float(sent):
+		return
+	if _shift_waiting():
+		early_launches += 1
+
+
+## Every armed, time-triggered wave still waiting moves forward by the shortest wait among them.
+func _shift_waiting() -> bool:
+	var least := INF
+	for w in _waves:
+		if not w.launched and w.armed and w.group.trigger == SpawnGroup.Trigger.ROUND_START:
+			least = minf(least, w.timer)
+	if least == INF:
+		return false
+	for w in _waves:
+		if not w.launched and w.armed and w.group.trigger == SpawnGroup.Trigger.ROUND_START:
+			w.timer -= least
+	_since_launch = 0.0
+	return true
+
+
 func _ring_center() -> Vector3:
 	if perimeter_center.is_valid():
 		return perimeter_center.call()

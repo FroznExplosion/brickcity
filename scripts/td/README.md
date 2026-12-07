@@ -169,6 +169,14 @@ every kind. **A value equal to the declared default is not written to the file**
 should record what its author changed, so retuning a default later is not silently frozen into
 every map saved before the retune.
 
+**Pacing by what is alive** (added for brick city's haunt stands, Docs/HauntRun.md 13.3; all
+off by default). `early_share` > 0 pulls the time-triggered waves still waiting forward — all
+by the same amount — once every spawner is done and the round is down to that share alive,
+never sooner than `early_gap` after the last launch. `live_cap` holds every spawner while the
+bodies alive cost that much (`body_cost`, default 1 each). `time_scale` scales the director's
+and the spawners' timers (slow motion, fast forward). `launch_next()` is "send the next wave
+now".
+
 **Renaming a gate is a rewire, not a relabel.** Groups bind to doors by authored id, so a
 rename must carry every group with it — including the ids inside a multi-door set, or the wave
 still runs, one entrance short. `WaveConfigMenu.rewire_door(list, from, to)` is static so a
