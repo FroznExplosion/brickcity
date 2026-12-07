@@ -144,6 +144,9 @@ func _process(delta: float) -> void:
 	offer = what_is_near()
 	if _offer_label != null:
 		_offer_label.text = ("E: " + String(offer.text)) if not offer.is_empty() else ""
+		# At a relic: the tiers, what each changes, the one picked (T steps).
+		if String(offer.get("op", "")) == "mission_start":
+			_offer_label.text += "\n" + EstateDifficulty.list_text(tier)
 	if _line_left > 0.0:
 		_line_left -= delta
 		if _line_left <= 0.0 and _line_label != null:

@@ -1244,10 +1244,14 @@ All eight steps, merged together. Boons stay deferred.
   within 8 m pushed back 2.5 m and stunned 3 s.
 - **Specials in towers:** hard 15%, extreme 25% a try, a try every 6 s for a
   live special (not the boss) within 9 m of a tower. One at a time; hidden
-  inside; the tower glows, rots (4% a second) and hurts players within 6 m
-  (6 a second); the special comes out beside it at 50% of the tower's health
-  or after 20 s. A brick tower can fall before its health is gone
-  (`DefenseBuild.dead_share`, its key course), hence 50%, not lower.
+  inside; the tower glows, **stops defending** (its process off) and **shoots
+  plasma bolts** (every 1.4 s, 10 damage, 14 m) at the nearest player, else at
+  the nearest other tower; the bolts can be dodged. The special comes out
+  beside it after 20 s, or when the team's hits bring the tower to 50%. It
+  does not wear the tower down itself: a brick tower whose bricks are knocked
+  out can collapse at 80% health (`DefenseBuild.dead_share`, its key course),
+  so a rot would break the "leaves it standing" rule. (Changed 2026-12-07:
+  the first build rotted it and hurt players near it.)
 
 **Using it somewhere else** (the user, 2026-12-06: the house's own spawner
 later, by its own rules; stands in areas of the house, not only dedicated
@@ -1267,17 +1271,21 @@ rooms):
 
 ```
 godot --headless --path . --script res://tools/probes/estate_spawn_probe.gd    # 32: tiers, sizes, budget, seed, waves, modifiers, the plan
-godot --headless --path . --fixed-fps 60 res://scenes/estate/mission_test.tscn -- --gate   # 59 at medium
+godot --headless --path . --fixed-fps 60 res://scenes/estate/mission_test.tscn -- --gate   # 60, medium
+godot --headless --path . --fixed-fps 60 res://scenes/estate/mission_test.tscn -- --gate --tier=extreme   # 60 on every tier
+godot --headless --path . --script res://tools/probes/estate_mission_net_probe.gd   # 20: the tools over the net
 ```
 
-The mission gate asserts medium's numbers; `--tier=extreme` plays the whole
-mission (holdout 59 ghosts against medium's 23, 57 walls spawns all behind
-tells, waves pulled forward 6 times) but fails five checks that name medium's
-numbers (3 lives, the hall in the preview, buying an emergency build). Also
-run: td_probe (all sets), the defense gate (44), estate_hub_probe (54).
+The gate reads the tier's own lives, buying rule and walls round, so it
+passes the same 60 checks on easy, medium, hard and extreme (2026-12-07). At
+extreme the holdout is 59 ghosts against medium's 23, with every walls spawn
+behind its tell. The net probe (host and client in one process) checks the
+client sees the host's rolled preview, and that its call early, emergency
+build and fast forward are requests the host decides: call early pays the
+client, the emergency puts the client in build mode with weapons held, fast
+forward waits for every player. Also run: td_probe (all sets), the defense
+gate (44), estate_hub_probe (54).
 
 **Not yet / to tune:** the numbers are first guesses; a tier picker in a real
-menu (today T at the relic and `--tier=`); a co-op test of the emergency and
-fast forward over the net (built on state keys and requests like the rest);
-a possessed tower does not shoot (it hurts players near it); the house's own
-rules (above).
+menu (today T at the relic shows the four tiers and what each changes,
+and `--tier=`); the house's own rules (above).

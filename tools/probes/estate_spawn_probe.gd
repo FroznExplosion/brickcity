@@ -54,6 +54,11 @@ func _table() -> void:
 	_ok("table: tower possession never on easy or medium",
 			EstateDifficulty.value("tower_possess", 0) == 0.0 and EstateDifficulty.value("tower_possess", 1) == 0.0
 			and EstateDifficulty.value("tower_possess", 2) > 0.0)
+	_ok("table: the hub's tier list says what each tier changes",
+			EstateDifficulty.summary(0).contains("no spirits through walls")
+			and EstateDifficulty.summary(3).contains("Over Budget")
+			and EstateDifficulty.list_text(2).split("\n").size() == 4
+			and EstateDifficulty.list_text(2).split("\n")[2].begins_with(">"))
 	_ok("table: no emergency build to buy on extreme",
 			EstateDifficulty.ivalue("emergency_buy", 3) == 0 and EstateDifficulty.ivalue("emergency_buy", 1) > 0)
 

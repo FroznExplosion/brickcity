@@ -129,12 +129,22 @@ func _run() -> void:
 	o = s.what_is_near()
 	_ok("relic: at the pedestal E offers the mission (%s)" % str(o.get("text", "")),
 			o.get("op", "") == "mission_start")
+	# T steps the tier (Docs/HauntRun.md 13.1): medium -> hard, carried by mission_start.
+	s.step_tier()
+	o = s.what_is_near()
+	_ok("relic: T picks the tier (%s), the offer carries it" % EstateDifficulty.tier_name(s.tier),
+			s.tier == EstateDifficulty.HARD and int((o.get("args", []) as Array)[1]) == EstateDifficulty.HARD
+			and String(o.text).contains("hard"))
 	var hub := s.hub
 	s.interact()
 	await _wait(0.3)
 	var m := current_scene
 	_ok("relic: E takes the team on the mission", m is MissionScene and hub.in_mission()
 			and not is_instance_valid(s))
+	_ok("relic: ...at the tier picked (the mission reads %s)" % (
+			EstateDifficulty.tier_name((m as MissionScene).tier) if m is MissionScene else "-"),
+			int(hub.mission().get("tier", -1)) == EstateDifficulty.HARD
+			and m is MissionScene and (m as MissionScene).tier == EstateDifficulty.HARD)
 	run.give_up()
 	await _wait(0.3)
 	var s2 := _hub_scene()

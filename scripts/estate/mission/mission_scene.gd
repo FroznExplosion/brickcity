@@ -1383,10 +1383,8 @@ func _build_stand() -> void:
 	stand.bricks = bricks
 	stand.player_body = pawn.body
 	stand.hurt_player = func(amount: float) -> float: return hurt_player(amount)
-	stand.hurt_near = func(at: Vector3, radius: float, amount: float) -> void:
-		for b in _alive_bodies():
-			if (b as Node3D).global_position.distance_to(at) <= radius:
-				_ghost_damage(b, amount, &"")
+	stand.player_bodies = func() -> Array: return _alive_bodies()
+	stand.hurt_body = func(b: Node3D, amount: float) -> float: return _ghost_damage(b, amount, &"energy")
 	add_child(stand)
 	stand.reported.connect(func(f: Dictionary) -> void: director.stand_set(f))
 	stand.seal_hit.connect(func(amount: float) -> void: director.seal_hit(amount))
@@ -1568,9 +1566,13 @@ func _maybe_pulse() -> void:
 		bg.global_position += away.normalized() * 2.5 if away.length() > 0.01 else Vector3.ZERO
 		if bg.entity_time != null:
 			bg.entity_time.set_source(&"pulse", 0.0)
+			# By id, not the node: a lambda holding a ghost freed before the
+			# timer fires is an engine error.
+			var gid := bg.get_instance_id()
 			get_tree().create_timer(PULSE_STUN).timeout.connect(func() -> void:
-				if is_instance_valid(bg) and bg.entity_time != null:
-					bg.entity_time.clear_source(&"pulse"))
+				var again := instance_from_id(gid) as BaseGhost
+				if again != null and again.entity_time != null:
+					again.entity_time.clear_source(&"pulse"))
 
 
 ## Every machine: the world's speed from the state (slow in an emergency
