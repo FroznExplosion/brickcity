@@ -2061,7 +2061,7 @@ var _detail_deferred := false
 var _details_drained := 0
 
 
-func _detail_step(eye: Vector3) -> void:
+func _detail_step() -> void:
 	if _detail_old:
 		return
 	if _speed > DETAIL_DEFER_MPS:
@@ -2137,7 +2137,7 @@ func _process(delta: float) -> void:
 	_behind_follow(eye)
 	_warm_light_step(eye)
 	_streamer.follow(Vector2(eye.x, eye.z))
-	_detail_step(eye)
+	_detail_step()
 	var pd := Time.get_ticks_usec()
 	_deep.follow(eye)
 	var p1 := Time.get_ticks_usec()
