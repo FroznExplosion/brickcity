@@ -77,5 +77,33 @@ func _run() -> void:
 	rooms.apply(rooms.choose(far, [], t), t)
 	check(not rooms.is_up("foyer") and rooms.laid_count == 0, "after the linger: down, furniture released")
 	check(not (lamps.lamps.foyer_l1.light as OmniLight3D).visible, "and its lamps out")
+	# Furniture state: a hit piece asks to be broken; broken is never laid again.
+	t += 250
+	rooms.apply(rooms.choose(inside, [], t), t)
+	var table := rooms.find_furniture("foyer_table")
+	var w := level.bricks.world
+	var before := w.get_alive_block_count(int(table.laid.chunk))
+	var tx := w.get_chunk_transform(int(table.laid.chunk))
+	w.apply_hit(int(table.laid.chunk), tx * Vector3(0.5, 0.3, 0.5), 0.4)
+	rooms.check_hits()
+	check(w.get_alive_block_count(int(table.laid.chunk)) < before and rooms.furniture_look("foyer_table") == "broken",
+			"a hit table asks to be broken (no committer: broken at once)")
+	t += EstateRooms.LINGER_MS + 500
+	rooms.apply(rooms.choose(far, [], t), t)
+	t += 250
+	rooms.apply(rooms.choose(inside, [], t), t)
+	check((rooms.find_furniture("foyer_table").laid as Dictionary).is_empty() and rooms.laid_count == 7,
+			"back in the room: the broken table is not laid again (%d pieces)" % rooms.laid_count)
+	rooms.show_furniture("foyer_table", "intact")
+	check(not (rooms.find_furniture("foyer_table").laid as Dictionary).is_empty(), "mended: laid again")
+	var asked := []
+	level.set_commit(func(op: String, args: Array) -> void: asked.append([op, args]))
+	var chair2 := rooms.find_furniture("foyer_chair_2")
+	var cx := w.get_chunk_transform(int(chair2.laid.chunk))
+	w.apply_hit(int(chair2.laid.chunk), cx * Vector3(0.3, 0.3, 0.3), 0.4)
+	rooms.check_hits()
+	check(asked.size() == 1 and asked[0][0] == "furniture_set" and rooms.furniture_look("foyer_chair_2") == "intact",
+			"with a committer the hit only asks (%s)" % str(asked))
+	check(level.furniture_with("east_piano") == rooms, "furniture_with finds a piece")
 	print("\n%d ok, %d failed" % [_pass, _fail])
 	quit(1 if _fail > 0 else 0)

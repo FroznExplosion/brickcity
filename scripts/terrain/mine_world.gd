@@ -462,6 +462,10 @@ func _ready() -> void:
 			_run_inventory_gate()
 		elif "--gate=pbrwood" in OS.get_cmdline_user_args():
 			_run_pbrwood_gate()
+		elif "--gate=cliff" in OS.get_cmdline_user_args():
+			# A cliff face's picture (Docs/TerrainRegions.md 15.10).
+			_farm_gate = preload("res://tools/shots/cliff_gate.gd").new()
+			_farm_gate.run(self)
 		elif "--gate=look" in OS.get_cmdline_user_args():
 			_run_look_gate()
 		elif "--gate=cave" in OS.get_cmdline_user_args():

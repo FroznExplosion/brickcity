@@ -21,7 +21,9 @@ extends RefCounted
 ##
 ## Keys: hub/format, hub/visits, hub/relic/<id> ("sealed" | "stabilised"),
 ## hub/wing/<id> ("dark" | "lit"), hub/fuse/<id> ("ok" | "blown"),
-## hub/rot/<id> (0..1), hub/mission ({} or {relic, since_seq}),
+## hub/rot/<id> (0..1), hub/furniture/<id> ("broken"; absent = intact:
+## House's EstateRooms furniture, its look shown by the hub scene),
+## hub/mission ({} or {relic, since_seq, tier}),
 ## hub/said/<key> (hints said), hub/beat/<id> (story beat run, at visit n).
 
 ## A hub command (or a hub panel's panel_set) was applied on this machine, in
@@ -31,13 +33,16 @@ signal committed(seq: int, op: String, args: Array)
 const FORMAT := 1
 const P := "hub/"
 const OPS := ["panel_set", "fuse_set", "relic_set", "wing_set", "rot_set", "rattle",
-		"mission_start", "mission_end", "visit", "say", "beat"]
+		"mission_start", "mission_end", "visit", "say", "beat", "furniture_set"]
+const FURNITURE_STATES := ["intact", "broken"]
 const FUSE_STATES := ["ok", "blown"]
 
 var net: EstateNet
 var layout: Dictionary
-## Panel id -> kind ("window", "rot", ...), from the layout.
+## Panel id -> kind ("window", "rot", "bars", ...), from the layout.
 var kinds := {}
+## Panel id -> its wing id, from the layout ("" if none).
+var panel_wing := {}
 ## House's panels in the scene, once attached: they draw what is committed.
 var panels: EstatePanels = null
 ## The panels' command and state (the Net's).
@@ -51,14 +56,26 @@ func _init(estate_net: EstateNet, hub_layout: Dictionary) -> void:
 	panel_state = EstatePanelState.new(net)
 	for p in layout.get("panels", []):
 		kinds[p.id] = p.get("kind", "window")
+		panel_wing[p.id] = str(p.get("wing", ""))
 		panel_state.add(p.id, kinds[p.id], p.get("start", "intact"))
+	# The hub's own panel rules, on top of EstatePanelState's: checked for the
+	# hub's ops and for a client's panel_ask alike.
+	panel_state.check = panel_rule
 	panel_state.changed.connect(_on_panel_changed)
+	listen()
+	net.applied.connect(_on_applied)
+
+
+## Register (again) the hub's commands and requests, and its panels', on the
+## net. A mission on the same net registers its own (its EstatePanelState
+## takes panel_set over); the hub scene calls this when it comes back.
+func listen() -> void:
 	for op in OPS:
 		if op != "panel_set":
 			net.handle(StringName("hub_" + op), _on_command.bind(op))
 	net.handle(&"hub_load", _on_load)
 	net.on_request(&"hub_ask", _on_ask)
-	net.applied.connect(_on_applied)
+	panel_state.listen()
 
 
 # --------------------------------------------------------------------------- reads
@@ -82,6 +99,19 @@ func relic(id: String) -> String:
 
 func wing(id: String) -> String:
 	return value("wing/" + id, "")
+
+
+## A piece of the hub's furniture: "intact" or "broken".
+func furniture(id: String) -> String:
+	return value("furniture/" + id, "intact")
+
+
+## Every piece the state has broken.
+func broken_furniture() -> Array:
+	var out := []
+	for k in net.state.keys_under(P + "furniture/"):
+		out.append(String(k).trim_prefix(P + "furniture/"))
+	return out
 
 
 func fuse(id: String) -> String:
@@ -122,6 +152,40 @@ func panel_was(id: String) -> bool:
 ## while rot stands over its door, "broken" once burnt off (the door clear).
 func panel(id: String) -> String:
 	return panel_state.state_of(id)
+
+
+## The hub's rules for a panel change, beyond EstatePanelState's. Bars on a
+## wing door (House's kind "bars": no hit opens them) come off only when
+## their wing is lit, and never go back (progress is never undone).
+func panel_rule(id: String, state: String) -> bool:
+	if kinds.get(id, "") == "bars":
+		return state == "broken" and wing(panel_wing.get(id, "")) == "lit"
+	return true
+
+
+## The bars panels of a wing (the director takes them off when it is lit).
+func bars_of(wing_id: String) -> Array:
+	var out: Array = []
+	for id in kinds:
+		if kinds[id] == "bars" and panel_wing.get(id, "") == wing_id:
+			out.append(id)
+	return out
+
+
+## Is a fuse's circuit lit? Its fuse ok and its wing lit (or always lit).
+## The circuit's id is the fuse's (House's lamps by circuit). The hub scene
+## shows it with EstateLevel.set_circuit.
+func circuit_on(fuse_id: String) -> bool:
+	if fuse(fuse_id) != "ok":
+		return false
+	for f in layout.get("fuses", []):
+		if str(f.id) == fuse_id:
+			var w := str(f.get("wing", ""))
+			for wd in layout.get("wings", []):
+				if str(wd.id) == w and bool(wd.get("always_lit", false)):
+					return true
+			return wing(w) == "lit"
+	return false
 
 
 ## A hub op's panel state: the string, or the bool form (true breaks, false
@@ -172,6 +236,14 @@ func attach_panels(p: EstatePanels) -> void:
 			request("panel_set", [String(args[0]), String(args[1])])
 
 
+## The hub scene is going (a mission starts): its panels are no longer drawn.
+func detach_panels() -> void:
+	if panels != null and is_instance_valid(panels):
+		panels.commit = Callable()
+	panels = null
+	panel_state.panels = null
+
+
 ## Show every hub panel as the state has it (after a load or a welcome).
 func show_panels() -> void:
 	panel_state.show_all()
@@ -195,10 +267,16 @@ func legal(op: String, args: Array) -> bool:
 			return args.size() == 2 and wing(str(args[0])) == "dark" and args[1] == "lit"
 		"rot_set":
 			return args.size() == 2 and kinds.has(args[0]) and (args[1] is float or args[1] is int)
+		"furniture_set":
+			# Broken by a hit; mended (between missions) back to intact.
+			return args.size() == 2 and str(args[0]) != "" and args[1] in FURNITURE_STATES \
+					and furniture(str(args[0])) != args[1]
 		"rattle":
 			return args.size() == 1 and relic(str(args[0])) == "stabilised"
 		"mission_start":
-			return args.size() == 1 and relic(str(args[0])) != "" and not in_mission()
+			# [relic] or [relic, tier] (Docs/HauntRun.md 13.1; medium when left out).
+			return args.size() in [1, 2] and relic(str(args[0])) != "" and not in_mission() \
+					and (args.size() == 1 or (args[1] is int or args[1] is float))
 		"mission_end":
 			return args.size() == 2 and in_mission() and mission().relic == args[0] and args[1] is bool
 		"visit":
@@ -315,6 +393,8 @@ static func _numbers_fixed(d: Dictionary) -> Dictionary:
 	var m: Dictionary = d.get(P + "mission", {})
 	if m.has("since_seq"):
 		m.since_seq = int(m.since_seq)
+	if m.has("tier"):
+		m.tier = int(m.tier)
 	return d
 
 
@@ -354,7 +434,8 @@ func _on_command(args: Array, _from: int, op: String) -> void:
 		"rattle":
 			pass
 		"mission_start":
-			st.set_value(P + "mission", {"relic": args[0], "since_seq": net.seq})
+			st.set_value(P + "mission", {"relic": args[0], "since_seq": net.seq,
+					"tier": clampi(int(args[1]), 0, 3) if args.size() > 1 else 1})
 		"mission_end":
 			st.set_value(P + "mission", {})
 		"visit":
@@ -363,6 +444,11 @@ func _on_command(args: Array, _from: int, op: String) -> void:
 			st.set_value(P + "said/" + str(args[0]), said(str(args[0])) + 1)
 		"beat":
 			st.set_value(P + "beat/" + str(args[0]), visits())
+		"furniture_set":
+			if args[1] == "broken":
+				st.set_value(P + "furniture/" + str(args[0]), "broken")
+			else:
+				st.erase(P + "furniture/" + str(args[0]))
 
 
 ## Every machine, in the panel_set command (EstatePanelState has set the

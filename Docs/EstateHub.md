@@ -75,6 +75,7 @@ joiner's welcome and every machine's copy are one thing.
 | `hub/mission` | `{}`, or `{relic, since_seq}` while one runs |
 | `hub/said/<key>` | how often a hint was said |
 | `hub/beat/<id>` | a story beat that has run (the visit it ran on) |
+| `hub/furniture/<id>` | `"broken"` (absent: intact): House's furniture (EstateRooms), 2026-12-06 |
 | `panel/<id>` | `"intact"`, `"broken"` or `"boarded"` (EstatePanelState, Docs/EstateNet.md 8.2) |
 
 **Panels: one command for the hub and every mission,** `panel_set [id,
@@ -133,7 +134,8 @@ line on screen) follow from the command on every machine and are not sent.
   `user://dev/estate_hub_*` instead and never touch `saves/`.
 - **Only the host saves**: the hub's keys (`hub/` and its panels'
   `panel/`), plus a `saved_at` time. It saves after a change (at most once a
-  second), on `mission_start` and on `mission_end`.
+  second), on `mission_start` and on `mission_end`. `MissionRun` does it
+  (`save_path`, set by the hub scene), since it lives through every scene.
 - **Loading** is `HubState.load_or_new(path)` on the host: one `hub_load`
   command with the saved keys, so a client already joined gets it too. A
   missing or broken file starts a new estate (everything sealed, every
@@ -225,13 +227,14 @@ A mission given up (`MissionRun.give_up()`; a menu choice later) is
 `mission_end(relic, false)`: back to the hub, nothing stabilised, nothing
 lost.
 
-Known, for when the hub scene is built:
+Known:
 
 - The mission registers its own handlers on the shared net (EstatePlayers,
-  EstateWallets, the mission's director). They stay registered after it is
-  freed; the hub scene's own EstatePlayers and EstateWallets register theirs
-  again when it is made, which replaces them (`net.handle` overwrites).
-  Until then nothing in the hub acts those commands.
+  EstateWallets, the mission's director, its EstatePanelState's
+  `panel_set`). They stay registered after it is freed. The hub scene made
+  again registers the hub's again (`HubState.listen()`, its own
+  EstatePlayers); `net.handle` overwrites. The hub acts none of the
+  mission's other commands.
 - MissionScene's R (restart) is `reload_current_scene()`: from the hub it
   would reload the mission without the hub's net. For the Mission chat: R
   should ask MissionRun (or be off) when the scene was given a net.
@@ -283,7 +286,7 @@ Docs/EstateNet.md 8 is the API; the hub uses it like this:
 
 The probe runs a host, a client and a late joiner on `EstateNet.loopback`.
 
-## 8. On the House chat's panels (wired)
+## 8. On the House chat's level and panels (wired)
 
 House's `EstatePanels` (scripts/estate/house/, Docs/EstateHouse.md 5 and
 9.4) keeps **no state**: it lays each panel's bricks, throws them when
@@ -303,25 +306,36 @@ state (HubState in the hub)". So in the hub:
 The probe checks the wiring (requests through the hub, glass that cannot be
 boarded refused); House's own probes check the looks.
 
-Still needed from House when the hub scene is built (looked at 2026-12-05:
-House has the level, `EstateLevel` with `rooms/manor.json`, and a stand-in
-`test_wing` with panels `window_1`, `window_2`, `weak_wall_1`,
-`tool_lock_1`):
+What House gave the hub (2026-12-06, EstateHouse.md 9.11), all used by
+`HubScene`:
 
-0. **A play mode for `EstateLevel`.** Today it is an editing scene: its
-   grounds (the heightfield scene) bring a walking / flying `DebugCamera`
-   that captures the mouse, the terrain editor on the number keys, and
-   terrain streaming that follows that camera. The hub needs the level with
-   no editor, no camera of its own, and streaming that follows a node it is
-   given (the player's pawn), so the hub can put its players (FpsRig,
-   EstatePlayers, EstateWallets) in it as the mission does.
-1. **The hub's build**, with panel marks whose ids match the layout's (the
-   layout's ids are placeholders until then; the test wing's would do for a
-   first hub).
-2. **Lamps by circuit:** the hub's fuses switch every lamp of a circuit (a
-   group name on the lamp in the build), using the lighting rig.
-3. **The bars on a wing door** as a panel the hub opens with `wing_set`
-   (a new kind, or a `tool_lock` opened by a relic instead of a tool).
+0. **Play mode:** `level.play = true` before it enters the tree; no
+   terrain editor, no dev keys, its free camera never current; terrain,
+   water and trees follow the node given to `level.set_view` (the player's
+   camera). The player stands at `level.spawn_point()`.
+1. **The hub's build** (`rooms/hub.json`, build `house/hub`, a stand-in made
+   by `tools/make/estate_hub_build.gd` until the real one is built): the
+   layout's panel ids, `panels.room(id)`, `level.panels_with(id)`, and named
+   points `level.point(id)`: `relic_brickwell`, `fuse_foyer`, `fuse_east`,
+   `spawn`.
+2. **Lamps by circuit:** `level.set_circuit(circuit, on)`; circuit ids are
+   the fuse ids. The state stays the hub's: a circuit is on when its fuse is
+   ok and its wing lit or always lit (`HubState.circuit_on`).
+3. **Bars:** a panel kind `bars` (`east_door_bars`) that no hit opens. The
+   hub's rule (`HubState.panel_rule`, set as EstatePanelState's `check`, so
+   a bare `panel_ask` is held to it too): bars only come off, and only when
+   their wing is lit. `HubDirector.end_mission` takes a wing's bars off
+   right after `wing_set lit`.
+4. **Furniture state** (added 2026-12-06 by the House chat, taking over this
+   doc's open item): the op `furniture_set [id, "intact" | "broken"]`, key
+   `hub/furniture/<id>` (saved with the hub). House's `EstateRooms` asks it
+   when a laid piece loses bricks (`level.set_furniture_commit`, wired in
+   `HubScene._take`; the panels keep `attach_panels`'s own hook); every
+   machine shows the committed state (`level.show_furniture`), and a new hub
+   scene shows the broken pieces after a load or a welcome
+   (`HubScene._show_furniture`). A broken piece is not laid again when its
+   room streams back in. `estate_hub_scene_probe` 26/0 (a hit table broken
+   through the hub, still broken in the next hub scene).
 
 ## 9. The caretaker
 
@@ -359,12 +373,21 @@ Each step merged when it works, probes headless.
    Callables ending with the same state, story beats once each (also after
    a reload) and nothing worse by time, the scaling table read and clamped,
    the caretaker the same on every machine.
-3. **The hub scene** (`scenes/estate/estate_hub.tscn`) **waiting for
-   House**: Net is in, and House's level is too, but the level needs a play
-   mode first (section 8, item 0). Then: foyer, windows, fuse box, relic, wing
-   door, caretaker; interact key; the scene redrawn from the state. Gate:
-   `estate_hub.tscn -- --gate` headless (board a window, fix a fuse, see
-   the lamps, a story beat breaking a window).
+3. **The hub scene. DONE 2026-12-06:** `scenes/estate/hub.tscn`
+   (`HubScene`, scripts/estate/hub/hub_scene.gd). House's level in play
+   mode with the hub's build, the player (FpsRig, PlayerKit, EstatePlayers),
+   the panels attached, the lamps by circuit, the caretaker's line on the
+   screen, and E at a thing: the relic's pedestal (the mission), a blown
+   fuse box (mended), a broken window (planks). The first hub of a session
+   makes the net, state and director and hands them to `MissionRun`; one
+   made again takes them back, re-registers the hub's handlers
+   (`HubState.listen`: a mission's EstatePanelState had taken `panel_set`
+   over) and redraws. `--host` / `--join=` as the mission. Probe:
+   `estate_hub_scene_probe` (headless, 24/0): boot and first visit, the
+   level and panels drawn, lamps and a fuse mended by E, a window boarded
+   by E, the bars refused while dark, E at the relic to the mission and
+   back by giving up (panels drawn, the command the hub's), a win back with
+   the wing lit, bars off, lamps on, the caretaker speaking, the save.
 4. **The relic loop. DONE 2026-12-05** (section 5): `MissionRun`, with the
    real mission scene and the haunt room. Probe: `estate_hub_run_probe`
    (headless, 11/0): the net under the root, the mission handed the hub's
@@ -375,8 +398,8 @@ Each step merged when it works, probes headless.
    `hub_ask`. House's panels wired 2026-12-05 (`attach_panels`, section 8;
    the Net chat then moved the panel command into `EstatePanelState`,
    state words). `estate_hub_probe` 53/0 (host, client and late joiner on
-   the loopback). Next: the hub scene (step 3) on
-   House's shell, once the hub's build exists.
+   the loopback). House's play mode, hub build, lamps and bars used by
+   the hub scene (step 3, section 8).
 
 ## 11. Open
 

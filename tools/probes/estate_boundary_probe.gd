@@ -41,9 +41,9 @@ const ALLOWED := [
 	# bricks
 	"BuildRecipe", "BrickIsland", "BodySeparator", "BuildDoors", "BrickWorld",
 	# house shell (Docs/EstateHouse.md): the city's stud meshes and materials
-	"BrickNear", "PieceMeshes", "MeshMerge",
+	"BrickNear", "PieceMeshes", "MeshMerge", "BrickMaterials",
 	# house builder (Docs/EstateHouse.md 6.1): the workshop's bench, by its hooks
-	"BrickBench",
+	"BrickBench", "StructureSpaces",
 	# the level's grounds (Docs/EstateHouse.md 9.9): the heightfield scene, by path
 	"BrickTerrain",
 	# net

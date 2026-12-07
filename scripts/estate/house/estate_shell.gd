@@ -46,6 +46,8 @@ func _init() -> void:
 	material = ShaderMaterial.new()
 	material.shader = load("res://shaders/brick.gdshader")
 	material.set_shader_parameter("seams_enabled", true)
+	# PETG (glass) bricks drawn see-through by a second pass.
+	BrickMaterials.add_glass(material)
 
 
 func _exit_tree() -> void:
@@ -294,6 +296,9 @@ func _face_masks(chunk: int, baked: Array) -> Dictionary:
 		return out
 	var idx: PackedInt32Array = baked[Mesh.ARRAY_INDEX]
 	var pos: PackedVector3Array = baked[Mesh.ARRAY_VERTEX]
+	# The face's own normal from the mesh: the winding's cross product is not
+	# a safe guide to which way a face looks.
+	var nrm: PackedVector3Array = baked[Mesh.ARRAY_NORMAL]
 	var ts := BrickWorld.ticks_per_stud()
 	var tp := BrickWorld.ticks_per_plate()
 	var cell := BrickWorld.get_cell_size()
@@ -307,9 +312,10 @@ func _face_masks(chunk: int, baked: Array) -> Dictionary:
 		var k := r.x
 		while k + 2 < r.x + r.y:
 			var a := pos[idx[k]]
-			var n := (pos[idx[k + 1]] - a).cross(pos[idx[k + 2]] - a)
+			var area := (pos[idx[k + 1]] - a).cross(pos[idx[k + 2]] - a)
+			var n := nrm[idx[k]]
 			k += 3
-			if n.length_squared() <= 1e-12:
+			if area.length_squared() <= 1e-12:
 				continue
 			mask |= face_bit(n)
 		var c := (Vector3(box[0]) + Vector3(box[1]) * 0.5) * tick

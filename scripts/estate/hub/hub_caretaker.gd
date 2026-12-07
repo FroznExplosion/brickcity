@@ -33,6 +33,8 @@ static func key_for(op: String, args: Array, state: HubState) -> String:
 		"panel_set":
 			# The committed state word (EstatePanelState): broken, or mended
 			# (a window boarded; a rot panel intact is rot grown back over its door).
+			if state.kinds.get(args[0], "") == "bars":
+				return ""      # they come off with the wing: "wing_lit" speaks
 			var rot: bool = state.kinds.get(args[0], "") == "rot"
 			if state.panel_word(str(args[0]), args[1]) == "broken":
 				return "rot_burnt" if rot else "window_broke"

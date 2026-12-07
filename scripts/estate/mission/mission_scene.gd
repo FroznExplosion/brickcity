@@ -40,6 +40,10 @@ const BEAM_PLASMA_PER_SECOND := 6.0
 const START_BRICKS := 180.0
 const START_PLASMA := 120.0
 const RELIC := "brickwell"
+## The mission's stands as budget plans (SpawnPlanner, HauntRun.md 13.3).
+const ROUNDS_FILE := "data/brickwell_rounds.json"
+## Modifiers on every round of every stand (a gate; a weekly seed later).
+var forced_mods: Array = []
 ## Gold earned (a score in a flashback, Estate.md 8.2). To tune.
 const GOLD_PER_SPIRIT := 2.0
 const GOLD_PER_BOX := 5.0
@@ -160,7 +164,33 @@ var _event_until := 0.0
 var _gate := false
 var _gate_runner: MissionGate
 var _rng := RandomNumberGenerator.new()
+## The difficulty tier (Docs/HauntRun.md 13.1): `--tier=<easy|medium|hard|extreme|0-3>`,
+## else the hub's pick (mission_start). The state's copy is the one every machine reads.
+var tier := EstateDifficulty.MEDIUM
+## The emergency build (HauntRun.md 13.7): this long, at this world speed.
+const EMERGENCY_SECONDS := 15.0
+const EMERGENCY_SCALE := 0.2
+const EMERGENCY_KEY := KEY_X
+## One more, bought in a stand: plasma, doubling each time.
+const EMERGENCY_PRICE := 60.0
+## Fast forward (13.3): the world at this speed; every player must ask.
+const FAST_SCALE := 1.5
+const FAST_KEY := KEY_Y
+## Call early (Enter in combat, 13.3): bricks to whoever called.
+const CALL_EARLY_BONUS := 5.0
+## The Seal's one pulse (13.7): under this share of its health, ghosts this
+## near are stunned this long.
+const PULSE_AT := 0.25
+const PULSE_REACH := 8.0
+const PULSE_STUN := 3.0
+## Host: real seconds left of an emergency build on.
+var emergency_left := 0.0
+## Host: players asking for fast forward.
+var fast_votes := {}
+var _refund_was := 0.65
 ## Counters the gate reads.
+var calls_early := 0
+var pulses := 0
 var spawned_by_want := {}
 var noise_trips := 0
 var cues: Array[String] = []
@@ -194,8 +224,11 @@ func _ready() -> void:
 	var party := maxi(players.all_pids().size(), 1)
 	director.scale = EstateScaling.value("wave_size", party)
 	_send_loadout()
+	tier = _tier_wanted()
 	if director.is_host:
-		director.state.lives = EstateScaling.ivalue("lives", party)
+		director.state.tier = tier
+		director.state.lives = maxi(EstateScaling.ivalue("lives", party)
+				+ EstateDifficulty.ivalue("lives_add", tier), 1)
 		wallets.flashback_start(RELIC, START_BRICKS, START_PLASMA, int(director.state.lives))
 		for pid in players.all_pids():
 			director.player_join(str(pid))
@@ -205,6 +238,20 @@ func _ready() -> void:
 	if _gate:
 		_gate_runner = MissionGate.new()
 		_gate_runner.run.call_deferred(self)
+
+
+## The tier asked for: `--tier=` on the command line, else the hub's pick
+## (the relic loop's mission_start), else medium. Untyped: MissionRun.of would
+## make a run in a scene played on its own.
+func _tier_wanted() -> int:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--tier="):
+			return EstateDifficulty.parse(a.substr(7))
+	var run = get_tree().root.get_node_or_null(NodePath(MissionRun.NAME))
+	if run != null and run.get("hub") != null and run.hub.in_mission():
+		return clampi(int(run.hub.mission().get("tier", EstateDifficulty.MEDIUM)),
+				EstateDifficulty.EASY, EstateDifficulty.EXTREME)
+	return EstateDifficulty.MEDIUM
 
 
 # --------------------------------------------------------------------------- world
@@ -842,6 +889,15 @@ func _listen() -> void:
 	net.on_request(&"mission_repair", func(args: Array, from: int) -> void:
 		if EstatePlayers.peer_of(int(args[0])) == from:
 			repair_for(int(args[0]), String(args[1])))
+	net.on_request(&"mission_emergency", func(args: Array, from: int) -> void:
+		if EstatePlayers.peer_of(int(args[0])) == from:
+			emergency_for(int(args[0])))
+	net.on_request(&"mission_fast", func(args: Array, from: int) -> void:
+		if EstatePlayers.peer_of(int(args[0])) == from:
+			fast_for(int(args[0]), bool(args[1])))
+	net.on_request(&"mission_call", func(args: Array, from: int) -> void:
+		if EstatePlayers.peer_of(int(args[0])) == from:
+			call_early_for(int(args[0])))
 	net.on_request(&"mission_tower", func(args: Array, from: int) -> void:
 		if EstatePlayers.peer_of(int(args[0])) == from:
 			tower_op(int(args[0]), String(args[1]), String(args[2])))
@@ -1327,6 +1383,10 @@ func _build_stand() -> void:
 	stand.bricks = bricks
 	stand.player_body = pawn.body
 	stand.hurt_player = func(amount: float) -> float: return hurt_player(amount)
+	stand.hurt_near = func(at: Vector3, radius: float, amount: float) -> void:
+		for b in _alive_bodies():
+			if (b as Node3D).global_position.distance_to(at) <= radius:
+				_ghost_damage(b, amount, &"")
 	add_child(stand)
 	stand.reported.connect(func(f: Dictionary) -> void: director.stand_set(f))
 	stand.seal_hit.connect(func(amount: float) -> void: director.seal_hit(amount))
@@ -1348,17 +1408,193 @@ func _start_stand() -> void:
 	if not director.is_host:
 		return
 	var s := director.state
+	var plan := SpawnPlanner.load_plan(ROUNDS_FILE)
+	var party := maxi(players.all_pids().size(), 1)
+	# The same tier, attempt and mission roll the same stand; a retry after a
+	# wipe or a lost Seal rolls a new one (HauntRun.md 13.3).
+	var attempt := int(s.stats.get("wipes", 0)) + int(s.stats.get("seals_lost", 0))
+	var ctx := {"tier": int(s.get("tier", tier)), "party": party,
+			"seed": hash([RELIC, int(s.get("tier", tier)), attempt]),
+			"wave_size": EstateScaling.value("wave_size", party), "forced_mods": forced_mods}
 	match director.act():
 		MissionState.Act.HOLDOUT:
-			stand.begin("holdout", house.holdout_lanes(), HauntStand.holdout_rounds(),
-					MissionHouse.FRAME, float(s.seal.health), float(s.seal.max))
+			if plan.has("holdout"):
+				stand.begin_plan("holdout", house.holdout_lanes(), plan.holdout, ctx,
+						MissionHouse.FRAME, float(s.seal.health), float(s.seal.max))
+			else:
+				stand.begin("holdout", house.holdout_lanes(), HauntStand.holdout_rounds(),
+						MissionHouse.FRAME, float(s.seal.health), float(s.seal.max))
+			_fresh_stand_extras()
 		MissionState.Act.DEFENSE:
 			var from := 0
 			if String(s.stand.kind) == "defense" and int(s.stand.round) >= 0:
 				from = int(s.stand.round) + (1 if String(s.stand.phase) == "cleared" else 0)
 			director.seal_set_on_portal(MissionHouse.PORTAL)
-			stand.begin("defense", house.defense_lanes(), HauntStand.defense_rounds(),
-					MissionHouse.PORTAL, float(s.seal.health), float(s.seal.max), from)
+			if plan.has("defense"):
+				stand.begin_plan("defense", house.defense_lanes(), plan.defense, ctx,
+						MissionHouse.PORTAL, float(s.seal.health), float(s.seal.max), from)
+			else:
+				stand.begin("defense", house.defense_lanes(), HauntStand.defense_rounds(),
+						MissionHouse.PORTAL, float(s.seal.health), float(s.seal.max), from)
+			if from == 0:
+				_fresh_stand_extras()
+
+
+## A stand's own pool of emergency builds and its Seal pulse, fresh (13.7). A
+## stand resumed from a checkpoint keeps what the checkpoint had.
+func _fresh_stand_extras() -> void:
+	var t := int(director.state.get("tier", tier))
+	emergency_left = 0.0
+	fast_votes.clear()
+	director.stand_set({"emergency": EstateDifficulty.ivalue("emergency_free", t), "bought": 0,
+			"emergency_on": false, "speed": 1.0, "pulsed": false})
+
+
+# --------------------------------------------------------------------------- the difficulty's tools (13.3, 13.7)
+
+## Any player: start an emergency build (a request; the host decides). If none
+## is left and the tier allows buying, the asker buys one for plasma.
+func ask_emergency(pid: int) -> void:
+	if director.is_host:
+		emergency_for(pid)
+	else:
+		net.ask(&"mission_emergency", [pid])
+
+
+## Host: 15 s of slow motion, weapons locked, build mode, full refunds.
+func emergency_for(pid: int) -> bool:
+	var st: Dictionary = director.state.stand
+	if not stand.is_running() or bool(st.get("emergency_on", false)):
+		return false
+	if String(st.get("phase", "")) != "combat":
+		_say("an emergency build is for a fight, not a build phase", 2.0)
+		return false
+	var left := int(st.get("emergency", 0))
+	var bought := int(st.get("bought", 0))
+	if left <= 0:
+		if EstateDifficulty.ivalue("emergency_buy", int(director.state.get("tier", tier))) <= 0:
+			_say("no emergency builds left (none to buy on this tier)", 2.5)
+			return false
+		var price := emergency_price(bought)
+		if wallets.get_value(pid, wallets.plasma_field()) < price:
+			_say("an emergency build costs %d plasma" % roundi(price), 2.5)
+			return false
+		wallets.add(pid, wallets.plasma_field(), -price)
+		bought += 1
+		left += 1
+	emergency_left = EMERGENCY_SECONDS
+	_refund_was = stand.builder.refund_fraction
+	stand.builder.refund_fraction = 1.0
+	director.stand_set({"emergency": left - 1, "bought": bought, "emergency_on": true})
+	return true
+
+
+## What the next bought emergency build costs (doubling).
+func emergency_price(bought: int) -> float:
+	return EMERGENCY_PRICE * pow(2.0, float(bought))
+
+
+func _end_emergency() -> void:
+	emergency_left = 0.0
+	stand.builder.refund_fraction = _refund_was
+	if bool(director.state.stand.get("emergency_on", false)):
+		director.stand_set({"emergency_on": false})
+
+
+## Any player: ask for fast forward, or take the ask back. On when every
+## player asks (solo: at once).
+func ask_fast(pid: int, on: bool) -> void:
+	if director.is_host:
+		fast_for(pid, on)
+	else:
+		net.ask(&"mission_fast", [pid, on])
+
+
+func fast_for(pid: int, on: bool) -> void:
+	if on:
+		fast_votes[pid] = true
+	else:
+		fast_votes.erase(pid)
+	var all_ask := not players.all_pids().is_empty()
+	for p in players.all_pids():
+		if not fast_votes.has(p):
+			all_ask = false
+	var want := FAST_SCALE if all_ask else 1.0
+	if stand.is_running() and not is_equal_approx(float(director.state.stand.get("speed", 1.0)), want):
+		director.stand_set({"speed": want})
+	if on and not all_ask:
+		_say("fast forward when every player asks (%d/%d)" % [fast_votes.size(), players.all_pids().size()], 2.5)
+
+
+## Any player: send the next wave now (Enter in combat).
+func ask_call_early(pid: int) -> void:
+	if director.is_host:
+		call_early_for(pid)
+	else:
+		net.ask(&"mission_call", [pid])
+
+
+func call_early_for(pid: int) -> bool:
+	if not stand.is_running():
+		return false
+	var in_combat := String(director.state.stand.get("phase", "")) == "combat"
+	if not stand.call_early():
+		return false
+	if in_combat:
+		calls_early += 1
+		wallets.add(pid, wallets.bricks_field(), CALL_EARLY_BONUS)
+		_say("the next wave is called early (+%d bricks)" % roundi(CALL_EARLY_BONUS), 2.0)
+	return true
+
+
+## Host: the Seal's one pulse in a stand when it falls under PULSE_AT.
+func _maybe_pulse() -> void:
+	if not director.is_host or not stand.is_running():
+		return
+	var st: Dictionary = director.state.stand
+	var sm := maxf(float(director.state.seal.max), 1.0)
+	if bool(st.get("pulsed", true)) or float(director.state.seal.health) / sm >= PULSE_AT \
+			or float(director.state.seal.health) <= 0.0:
+		return
+	pulses += 1
+	director.stand_set({"pulsed": true})
+	_say("THE SEAL PULSES", 2.5)
+	for g in stand.live_ghosts():
+		var bg := g as BaseGhost
+		var away := bg.global_position - stand.seal_at
+		away.y = 0.0
+		if away.length() > PULSE_REACH:
+			continue
+		bg.global_position += away.normalized() * 2.5 if away.length() > 0.01 else Vector3.ZERO
+		if bg.entity_time != null:
+			bg.entity_time.set_source(&"pulse", 0.0)
+			get_tree().create_timer(PULSE_STUN).timeout.connect(func() -> void:
+				if is_instance_valid(bg) and bg.entity_time != null:
+					bg.entity_time.clear_source(&"pulse"))
+
+
+## Every machine: the world's speed from the state (slow in an emergency
+## build, fast forward, else 1), and the local player's lock in one.
+func _apply_world_speed() -> void:
+	var st: Dictionary = director.state.stand
+	var on_stand := String(st.get("kind", "")) != ""
+	var emergency := on_stand and bool(st.get("emergency_on", false))
+	var want := 1.0
+	if emergency:
+		want = EMERGENCY_SCALE
+	elif on_stand:
+		want = float(st.get("speed", 1.0))
+	EntityTime.world_scale = want
+	if emergency and _section < 0 and not pawn.health.is_dead():
+		_set_section(0)
+		_say("EMERGENCY BUILD -- %d s: instant towers, full refunds" % roundi(EMERGENCY_SECONDS), 3.0)
+
+
+func in_emergency() -> bool:
+	return bool(director.state.stand.get("emergency_on", false)) and String(director.state.stand.get("kind", "")) != ""
+
+
+# --------------------------------------------------------------------------- what the commands say
 
 
 # --------------------------------------------------------------------------- what the commands say
@@ -1374,6 +1610,9 @@ func _on_committed(c: Dictionary) -> void:
 			_show_stair()
 		"pace":
 			music.cue_pace(int(c.pace))
+		"seal_hit":
+			if director.is_host:
+				_maybe_pulse()
 		"tower":
 			if not director.is_host:
 				_tower_on_client(c)
@@ -1529,6 +1768,9 @@ func _bar(id: String, shut: bool) -> void:
 
 
 func _exit_tree() -> void:
+	# The world speed is a static: a scene that leaves mid-emergency must not
+	# leave the next one slowed.
+	EntityTime.world_scale = 1.0
 	for id in _bars.keys():
 		_bar(id, false)
 	if not _stair_laid.is_empty():
@@ -1717,6 +1959,11 @@ func _physics_process(delta: float) -> void:
 
 
 func _process(_delta: float) -> void:
+	if director.is_host and emergency_left > 0.0:
+		emergency_left -= _delta
+		if emergency_left <= 0.0 or not stand.is_running():
+			_end_emergency()
+	_apply_world_speed()
 	_show_wallet()
 	_check_players()
 	_legs()
@@ -1743,13 +1990,13 @@ func _process(_delta: float) -> void:
 					net.ask(&"mission_repair", [my_pid, tid])
 	else:
 		_h_held = 0.0
-	var on := beam_forced or (_section < 0 and not pawn.health.is_dead()
+	var on := beam_forced or (_section < 0 and not pawn.health.is_dead() and not in_emergency()
 			and Input.is_physical_key_pressed(BEAM_KEY))
 	if on and wallets.get_value(my_pid, wallets.plasma_field()) <= 0.0:
 		on = false
 	tool.press(on)      # not beam.set_active: an escaped guard's lockout holds the beam off
-	player.hold_fire = on or _section >= 0
-	player.hold_aim = on or _section >= 0
+	player.hold_fire = on or _section >= 0 or in_emergency()
+	player.hold_aim = on or _section >= 0 or in_emergency()
 	if _section >= 0:
 		var at := _aim_ground()
 		if stand.builder.is_aiming():
@@ -1788,8 +2035,15 @@ func _unhandled_input(event: InputEvent) -> void:
 				if stand.is_running():
 					_set_section(_section + 1 if _section + 1 < SECTIONS.size() else -1)
 			KEY_ENTER, KEY_KP_ENTER:
-				if stand.is_running():
-					stand.waves.begin()
+				# A build phase ends early; in a fight, the next wave comes now.
+				if String(director.state.stand.get("kind", "")) != "":
+					ask_call_early(my_pid)
+			EMERGENCY_KEY:
+				if String(director.state.stand.get("kind", "")) != "":
+					ask_emergency(my_pid)
+			FAST_KEY:
+				if String(director.state.stand.get("kind", "")) != "":
+					ask_fast(my_pid, float(director.state.stand.get("speed", 1.0)) <= 1.0)
 			KEY_U:
 				var at := _aim_ground()
 				var item := stand.builder.item_at(at, 2.5) if at != Vector3.INF else null
@@ -1902,7 +2156,8 @@ func _update_hud() -> void:
 	var pace := (" (%s)" % MissionState.PACE_NAMES[int(s.pace)]) if director.mode() == MissionState.Mode.RUSH else ""
 	lines.append("%s -- %s%s%s" % [MissionState.act_name(int(s.act)).to_upper(), mode_name, pace,
 			"  RESTLESS" if s.restless else ""])
-	lines.append("Lives %d    checkpoint %s" % [int(s.lives), String(s.checkpoint).to_upper()])
+	lines.append("%s    Lives %d    checkpoint %s" % [EstateDifficulty.tier_name(int(s.get("tier", tier))).to_upper(),
+			int(s.lives), String(s.checkpoint).to_upper()])
 	lines.append("Seal pieces %d/3 found, %d set" % [MissionState.pieces_found(s),
 			MissionState.pieces_in(s, MissionState.IN_FRAME)])
 	if director.act() == MissionState.Act.HOLDOUT:
@@ -1911,8 +2166,12 @@ func _update_hud() -> void:
 		lines.append("Round %d/%d %s   Charge %d%%   Seal %d" % [int(s.stand.round) + 1,
 				int(s.stand.get("rounds", 4)), String(s.stand.phase), roundi(director.fill_now("charge") * 100.0),
 				roundi(float(s.seal.health))])
-	if stand.is_running() and String(s.stand.phase) == "build":
+	if String(s.stand.kind) != "" and String(s.stand.phase) == "build":
 		lines.append("Next: " + wave_preview())
+	if String(s.stand.kind) != "":
+		var em := "EMERGENCY BUILD" if in_emergency() else "emergency builds %d [X]" % int(s.stand.get("emergency", 0))
+		var sp := "  FAST" if float(s.stand.get("speed", 1.0)) > 1.0 else ""
+		lines.append("%s%s   [Y] fast forward   [Enter] call early" % [em, sp])
 	if director.act() <= MissionState.Act.EXPLORE:
 		lines.append("Loadout (%d slots, keys 1-%d): %s" % [towers.slots(), towers.unlocked.size(),
 				", ".join(towers.loadout.map(func(x: StringName) -> String: return String(x)))])
@@ -1932,6 +2191,10 @@ func _update_hud() -> void:
 ## The round coming, by lane (HauntRun.md 10.5's wave preview): what comes
 ## and down which way, as Plants vs. Zombies shows it.
 func wave_preview() -> String:
+	# The host's roll, from the state, on every machine (HauntRun.md 13.3).
+	var rolled := String(director.state.stand.get("preview", ""))
+	if rolled != "":
+		return rolled
 	var spec := stand.waves.current_spec()
 	if spec == null:
 		return ""

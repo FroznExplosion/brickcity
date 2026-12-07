@@ -62,6 +62,8 @@ func _ready() -> void:
 	grounds.set("play_mode", play)
 	add_child(grounds)
 	bricks = DefenseBricks.new()
+	# The panels' windows are glass (PETG): their see-through pass.
+	BrickMaterials.add_glass(bricks.material)
 	add_child(bricks)
 	for w: Dictionary in layout.get("wings", []):
 		var made := lay_wing(w)
@@ -176,6 +178,40 @@ func panels_with(id: String) -> EstatePanels:
 		if (w.panels as EstatePanels).panels.has(id):
 			return w.panels
 	return null
+
+
+## The EstateRooms holding furniture `id`, or null.
+func furniture_with(id: String) -> EstateRooms:
+	for w: Dictionary in wings:
+		if not (w.rooms as EstateRooms).find_furniture(id).is_empty():
+			return w.rooms
+	return null
+
+
+## The state's committer for every wing's panels and furniture (the hub's
+## HubState / the mission's state through EstateNet): func(op, args), op
+## "panel_set" or "furniture_set". The committed op then calls
+## panels_with(id).show_state / furniture_with(id).show_furniture on every machine.
+func set_commit(c: Callable) -> void:
+	for w: Dictionary in wings:
+		(w.panels as EstatePanels).commit = c
+		(w.rooms as EstateRooms).commit = c
+
+
+## The furniture's committer alone, every wing (a scene whose panels already
+## have theirs: the hub's HubState.attach_panels).
+func set_furniture_commit(c: Callable) -> void:
+	for w: Dictionary in wings:
+		(w.rooms as EstateRooms).commit = c
+
+
+## Every machine: show piece `id` as `state` wherever it is. False if no wing has it.
+func show_furniture(id: String, state: String) -> bool:
+	var rooms := furniture_with(id)
+	if rooms == null:
+		return false
+	rooms.show_furniture(id, state)
+	return true
 
 
 ## Every machine: a circuit's lamps on or off in every wing. Returns how many.

@@ -90,6 +90,9 @@ func _top(x: int, z: int) -> int:
 
 
 ## 28 x 28 studs whose tops are all one plate, nothing over them.
+## Nothing over them up to 60 plates (a tree: an arm built here leaned on
+## it), and solid ground 30 plates under (the shelf's pit is dug 24 deep:
+## a cave under it let the pit's walls fall).
 func _find_flat() -> bool:
 	for i in 400:
 		var x := (i % 20) * 97 - 900
@@ -98,7 +101,7 @@ func _find_flat() -> bool:
 		var flat := true
 		for dz in range(-14, 14, 3):
 			for dx in range(-14, 14, 3):
-				if _top(x + dx, z + dz) != t:
+				if _top(x + dx, z + dz) != t or not _open_and_solid(x + dx, t, z + dz):
 					flat = false
 					break
 			if not flat:
@@ -109,6 +112,16 @@ func _find_flat() -> bool:
 			print("  flat spot at %s" % base)
 			return true
 	return false
+
+
+func _open_and_solid(x: int, t: int, z: int) -> bool:
+	for yp in range(t + 1, t + 61, 3):
+		if BrickTerrain.solid_at(x, yp, z) != 0:
+			return false
+	for yp in range(t, t - 31, -3):
+		if BrickTerrain.solid_at(x, yp, z) == 0:
+			return false
+	return true
 
 
 func _fill(lo: Vector3i, hi: Vector3i, mat: int) -> void:
@@ -227,7 +240,15 @@ func _check_bond() -> void:
 	var stone := _holds_at(10, 4)   # MAT_STONE
 	var dirt := _holds_at(10, 2)    # MAT_DIRT
 	print("    a 10-stud arm holds from: stone %.3f, dirt %.3f a stud" % [stone, dirt])
-	_expect(dirt > stone, "bond: a dirt arm needs stronger studs than a stone one")
+	# A dirt arm off the stone pillar hangs by the bricks that cross the
+	# joint between them (Docs/TerrainBond.md: a half may cross a rock/dirt
+	# border), so where the pattern's joints fall: at one site a joint is
+	# right at the pillar and it never holds (dirt 400), at another a brick
+	# crosses it and it holds as stone does. An arm of dirt off a dirt pillar
+	# holds just as one of stone (the solver gives no material its own
+	# strength), so "stronger studs" never was the material's (2026-12-06,
+	# Docs/TerrainRegions.md 15.10). What holds at every site: never better.
+	_expect(dirt >= stone, "bond: a dirt arm off a stone pillar holds no better than a stone arm")
 
 
 ## An arm 40 studs long -- past the region a survey starts with -- on its
@@ -455,8 +476,15 @@ func _check_tall_whole() -> void:
 	# The shelf in a corner of the flat spot where a whole tall pattern brick
 	# falls with it: which corner has one depends on the library (the game's,
 	# calibrated on this world's ground since Docs/TerrainRegions.md 14.7).
+	# The running bond has no tall bricks (Docs/TerrainRegions.md 15): no
+	# corner to look for, so the home one only. The others reach the flat
+	# spot's edge, where a pit wall over lower ground beside it is a sliver
+	# that falls (with the jagged surface: 16 courses, 2026-12-06, 15.10).
 	var home := base
-	for off in [Vector3i.ZERO, Vector3i(-14, 0, 0), Vector3i(0, 0, -12), Vector3i(-14, 0, -12)]:
+	var corners := [Vector3i.ZERO, Vector3i(-14, 0, 0), Vector3i(0, 0, -12), Vector3i(-14, 0, -12)]
+	if str(TerrainFit.get_configured().get("bond", "quota")) == "running" and TerrainFit.get_enabled():
+		corners = [Vector3i.ZERO]
+	for off in corners:
 		if tall_fell > 0:
 			break
 		base = home + off

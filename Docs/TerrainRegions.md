@@ -2310,3 +2310,173 @@ memo changed nothing. Deep sections 5.8-6.3 ms in all.
 (the session notes' bond-pictures/look_steps.png): rows of whole 2x4s on
 the flats, steps along whole bricks, few small pieces left at the treads.
 
+
+### 15.9 The running bond on by default; the worst tile found (2026-12-06)
+
+**Running bond by default** (`bricks.bond = "running"`, the user's pick;
+`-- --quota` for the old fitted library). Probes need `-- --fitted` to
+take the fit at all: with it, terrain_bricks, terrain_audit, jut,
+edge_slopes, terrain_collapse, mine_world, terrain_nav and fluid all PASS
+on the running bond (terrain_nav's kept-sections line 168-217 ms of 400 in
+an A/B with quota; a 622 ms fail came from a clocked-down CPU).
+
+**The worst tile** (15.8's unexplained ~35 ms with both on):
+`terrain_stream_bench_probe -- --stages` prints build_tile's stages for
+the five worst tiles. The worst was `pack` 24-28 ms, and 25 ms of it
+`generated_top`: the fitted top course asks it for columns of neighbour
+tiles not baked yet, and it made that whole tile's generated cells twice,
+the second time every course between the tile's lowest and highest top,
+to read one material a column. On steep ground with the jagged surface
+(each band cell a pattern brick judged) that is ~100 courses x 1024
+columns. `brick::generated_tops` now walks each column down to its top
+once and takes the cell that ends the walk (the kept sample's when there
+is one); checked equal to the old path on every tile the bench builds.
+
+**Cost** after it (three alternating rounds, 2026-12-06 10:56-10:57, editor
+closed, no other Godot; peak 88 C, not held back). A new tile, mean / worst:
+
+| | round 1 | round 2 | round 3 |
+|---|---|---|---|
+| quota | 12.9 / 22.6 ms | 12.7 / 24.0 | 12.6 / 22.8 |
+| running | 12.7 / 24.3 | 12.7 / 21.6 | 12.4 / 23.9 |
+| running + jagged surface | 14.2 / 23.6 | 14.2 / 26.2 | 14.0 / 27.5 |
+
+The jagged surface now costs ~+12 % mean and its worst tile is today's
+(was +50-60 %). Deep sections 6.0-6.2 ms in all. Tile bakes run on the
+worker pool at low priority (terrain_streamer.gd), so a slow tile delays
+when it shows, not a frame.
+
+**Brackets with the jagged surface** (edge_slopes "brackets occur", 0):
+the bracket rule is right -- one in 40 face pairs a course, on face cells
+that are solid. The candidates are as many as without it (~800 pairs in
+the probe's bakes), but most jagged cliff faces are not solid: the top
+brick hangs over long runs of air, or the face alternates solid and air
+course by course in the overhang band (`#.#.#.` down a column). 2
+brackets in all the probe's bakes (11 without it). Open: whether the
+overhang band should be that lacy -- the user to look first.
+
+### 15.10 Jagged cliffs, brackets, and the collapse probe's checks (2026-12-06)
+
+**Pictures** (`--gate=cliff`, tools/shots/cliff_gate.gd: of the cliffs near
+the spawn found with the jagged surface off, the one it changes most;
+`--cliff-at=74,-1345,0,-1` for the same spot again). Off: a clean stone
+ravine wall. On, before this: the wall a jumble of green stairs.
+
+What the jagged surface does to a cliff face (cross-sections through it,
+headless): the face is **toothed** -- each course's pattern bricks stand a
+stud out of it or are cut a stud back, alternate courses differing (the
+running bond's shift), a few 1-2 stud ledges, now and then a course cut
+deeper. That is the whole-brick rule, and a brick wall's edge looks so.
+The "floating slabs" a scan found (35 of 18,000 columns gaining an air run
+under their top) were Dark Forest canopies: trees stand elsewhere when the
+ground's top moves. No ground floats.
+
+**Fix**: every tooth had air over it, so `band_cell` gave it the biome's
+top (grass, snow) and the wall read as stairs. An open band cell now takes
+the top only where it is the column's own surface: the noise's top there,
+or a brick raised a course on it. A brick standing out of a face, or a
+course cut into the face over the noise's ground, is the face's stone.
+The walls are grey with toothed edges; tops and real ledges keep grass.
+Cost unchanged (14.1 / 25.1 ms a new tile, running + jagged).
+
+**Brackets**: a course picked (1 in 40) where the toothed face is not
+solid now takes the nearest solid course of the same pair; one a course.
+Unchanged without the jagged surface where the face was solid (11 in
+edge_slopes). With it: 1. Still rare: a jagged face's outer column is
+often a tooth over air, the real face a stud behind; a bracket there would
+need its own placing (and the probe's check, which reads the column in
+front's top) -- not done.
+
+**terrain_collapse_probe** (its two fails with the jagged surface, 15.8):
+- "bond: a dirt arm needs stronger studs": the dirt arm hangs off a STONE
+  pillar, so by the bricks that cross the joint between them -- where the
+  pattern's joints fall. At the old site a joint is right at the pillar
+  (dirt never holds, 400); one course higher (the jagged surface's site)
+  the running bond's shift puts a brick across it (holds as stone, 5.098).
+  Arms of dirt and stone off pillars of their own material hold alike in
+  every mode, the fit off too: the solver gives no material its own
+  strength. The check is now "a dirt arm off a stone pillar holds no better
+  than a stone arm" (dirt >= stone), true at every site.
+- "shelf: only the shelf falls": all 16 courses came from the fourth corner
+  tried, whose pit wall reaches past the flat square over lower ground (a
+  sliver that falls). The corners are only for finding a tall pattern
+  brick, and the running bond has none: under it the home corner only.
+- `_find_flat` also wants open air 60 plates over the square and ground 30
+  under it (a tree or cave there would spoil the arm and shelf tests); the
+  same site is found in every mode.
+- PASS: fitted, fitted + jagged, quota, quota + jagged, fit off.
+
+**With both on** every terrain probe passes: terrain_bricks, terrain_audit,
+jut, edge_slopes, terrain_collapse, mine_world, terrain_nav, fluid.
+
+### 15.11 Jagged surface on; cliffs everywhere, set per biome (2026-12-06)
+
+**The jagged surface is on by default** (`bricks.jagged_surface`, the
+user's pick). A saved world's settings keep their own value.
+
+**Cliffs everywhere** (the user: "cliffs should be everywhere and editable
+in the Biomes tab"). Cliffs are the generator's terraces (column_base): the
+ground's height snapped to steps of `cliff_step_m`, a riser between.
+- Each biome has **Cliffs** (0-1; the Biomes tab, for land biomes and the
+  peaks). A column blends the land biomes' by climate, as Hilliness is
+  blended, and the peaks' on mountain ground. It sets the riser: 0 no
+  terraces, 0.25 a slope over 28 % of the step (the old terraces), 1 near
+  upright (3 %). Defaults: land 0.8; Plains, Meadow, Snowy Plains 0.6;
+  Badlands and both peaks 1.0; water's edges 0.
+- The mask's patches cover ~all ground (`cliff_amount` 0.85, was 0.45) and
+  terraces start `cliff_floor_m` over the sea line (1 m, fully by 4; was
+  3-9 m): the Shape tab has both ("Cliffs start").
+- **Overhangs only at the cliffs**: the overhang band's strength was the
+  whole mask, which now covers all land: flat ground would have grown the
+  band's lumps and jut_probe found its sample all band (15 bricks of 100).
+  It is now the riser and the lip over it (`cliff_edge`), or mountain
+  flanks as before.
+- Columns at a 3+ course drop round the default spawn: 2.9 % -> 3.8 %
+  (Taiga 0 -> 3.9 %); every land biome has them. One cliff line a step
+  (5 m) of rise: flat lowland stays mostly flat (Cliff step sets it).
+- **A world made before keeps nothing of its own here**: the start world is
+  default.json under the current defaults, and its save is keyed by the
+  generator's settings, so the default world starts anew (its old files
+  stay, under the old key).
+
+**Checks** (`-- --fitted`, i.e. the game's defaults now): terrain_bricks,
+terrain_audit, jut, edge_slopes (brackets 11; its pit search now the whole
+tile: the middle 14 x 14 had no 5 x 5 flat), terrain_collapse, terrain_nav,
+fluid PASS. **mine_world FAILS one line**: the sky-light pass is 51-53 % of
+a tile's bake (limit 50 %), main with the old cliffs alike: the jagged
+surface's toothed faces are more to light (pass ~8.6 -> ~11 ms a tile). The
+user to decide: a higher line, or the pass made cheaper.
+
+**Cost**: not taken quiet (other chats' runs going); retake.
+
+### 15.12 The sky-light pass made cheaper (2026-12-06)
+
+The jagged surface put the sky-light pass at 51-53 % of a tile's bake
+(mine_world_probe's line: 50 %). Profiled (temporary timers, a tile of the
+probe's 12): ~9.2 ms in all -- the fill 3.8 ms, of it 3.6 ms the sky floors
+of ~3,600 columns (the tile and its 17-stud pad, SKY_PAD: light reaches 15
+cells), the bounds pass over every point 3.5 ms, the light loops 1.7 ms,
+the overlay bricks and the grid's set-up the rest.
+
+**Fix**: a pad column's floor asked `BrickTerrain::surface_plate`, which
+works the column out again (the jagged surface's walk is most of its
+cost), then asked the generator a second time whether that top course is
+opaque. `SkyGrid::surface_scan` does surface_plate's scan on the grid's
+own kept column, and a top course the generator gave whole (no edit in its
+plates, not glass) is opaque as it stands. Floors 3.6 -> 2.5 ms, the
+generator's opacity asks halved; the same floors (checked against the old
+way on every column the probe bakes). The pass is 8.0-8.6 ms a tile, its
+share 46-47 % in four runs (was 51-53); light seams tile to tile 0 of 404.
+
+**Tried and dropped**: keeping each column's floor across bakes (a column
+in the pad is worked out by the 4-5 bakes round it). Exact, but no gain on
+`terrain_stream_bench_probe -- --fitted --sky` (22.2-22.6 ms a tile with
+and without, 3 rounds): with surface_scan a floor is cheap. The bench has
+`-- --sky` for the lit bake now (a tile 22 ms lit against 14 unlit).
+
+**Left, if more is wanted**: the bounds pass and the light loops both work
+out every point's eight corners (the bounds pass only to find the fill's
+box): kept per point from the first, the second would only read them; the
+grid's first-touch opacity reads (bit-parallel, 64 cells at once, as
+voxel-dig's notes have it for flood fills); or the sun's light on the GPU
+(a cached light-space shadow map, voxel-dig's plan) instead of CPU sky light.

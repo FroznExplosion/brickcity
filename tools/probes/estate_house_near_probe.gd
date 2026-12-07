@@ -102,7 +102,12 @@ func _initialize() -> void:
 			"far away: every tile flat again")
 	# From below (the ceiling side) the floor's bricks get their boxes back.
 	near.apply(near.choose(Vector3(2.0, -1.0, 2.0), []), Vector3(2.0, -1.0, 2.0))
-	check(int(t.box_live) > int(t.bricks) * 3 / 4, "from below, the floor's undersides are drawn near (%d of %d)" % [t.box_live, t.bricks])
+	# From below only the floor bricks' undersides show (the tiles sit on them):
+	# every floor brick of the tile gets its box, 6 x 12 of them in tile 0.
+	var floor_bricks := (EstateShell.TILE_STUDS / 4) * (EstateShell.TILE_STUDS / 2)
+	check(int(t.box_live) >= floor_bricks and int(t.box_live) < int(t.bricks),
+			"from below, the floor's undersides are drawn near (%d live, %d floor bricks, %d in the tile)" % [
+			t.box_live, floor_bricks, t.bricks])
 	print("  swaps %d" % near.swaps)
 	shell.queue_free()
 	print("\n%d ok, %d failed" % [_pass, _fail])

@@ -281,6 +281,8 @@ func _build_shape_tab() -> void:
 	_section(p, "Cliffs and overhangs")
 	_float_slider(p, "Cliff amount", g, "cliff_amount", 0, 1, 0.01)
 	_float_slider(p, "Cliff step (m)", g, "cliff_step_m", 1, 20, 0.5)
+	_float_slider(p, "Cliffs start (m over the sea)", g, "cliff_floor_m", 0, 30, 0.5)
+	p.add_child(_note("Cliff amount: how much of the ground the cliff pattern reaches (1: all of it). How steep each biome's are: its Cliffs on the Biomes tab."))
 	_float_slider(p, "Overhang amount", g, "overhang_amount", 0, 1, 0.01)
 	_float_slider(p, "Overhang size (m)", g, "overhang_size_m", 0, 20, 0.5)
 	_section(p, "Far Lands (alien distortion)")
@@ -332,6 +334,12 @@ func _build_ores_tab() -> void:
 		_float_slider(p, "To (m)", ore, "max_m", -200, 150, 1)
 
 
+## Biome kinds whose Cliffs slider does something: land, peaks, snowy peaks
+## (terrain_biomes.h BiomeKind). Hills and water's edges are picked by the
+## ground the cliffs already made: the land blend's cliffs are theirs.
+const CLIFF_KINDS := [0, 6, 7]
+
+
 func _build_biomes_tab() -> void:
 	var p := _page("Biomes")
 	var g: Dictionary = s.gen
@@ -361,6 +369,12 @@ func _build_biomes_tab() -> void:
 		_int_slider(p, "Second under depth (bricks)", b, "under2_depth", 0, 12)
 		_material_row(p, "Stone", b, "stone")
 		_float_slider(p, "Hilliness", b, "hilliness", 0, 3, 0.05)
+		# Cliffs (Docs/TerrainRegions.md 15.11): land biomes blend theirs by
+		# climate, the peaks' count on mountain ground.
+		if int(b.kind) in CLIFF_KINDS:
+			if not b.has("cliffs"):
+				b["cliffs"] = 0.8
+			_float_slider(p, "Cliffs", b, "cliffs", 0, 1, 0.01)
 		var name_key := str(b.name)
 		if not trees.has(name_key):
 			trees[name_key] = 0.0

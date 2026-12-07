@@ -13,7 +13,8 @@
 		{"id": "foyer_w1", "kind": "window", "wing": "east", "rot_door": "east_door_rot"},
 		{"id": "foyer_w2", "kind": "window", "wing": "foyer", "rot_door": "east_door_rot"},
 		{"id": "east_w1", "kind": "window", "wing": "east", "rot_door": "east_door_rot"},
-		{"id": "east_door_rot", "kind": "rot", "wing": "east", "start": "broken"}
+		{"id": "east_door_rot", "kind": "rot", "wing": "east", "start": "broken"},
+		{"id": "east_door_bars", "kind": "bars", "wing": "east"}
 	],
 	"fuses": [
 		{"id": "foyer", "wing": "foyer"},

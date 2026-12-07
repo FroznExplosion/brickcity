@@ -126,6 +126,17 @@ void reset_gen_params() {
     p.biomes[B_STONY_PEAKS] = bdef("Stony Peaks", BK_PEAKS, 0, 0, 0, MAT_STONE, MAT_STONE, 2, MAT_STONE, 0, MAT_STONE, 1.00f, 2);
     p.biomes[B_SNOWY_PEAKS] = bdef("Snowy Peaks", BK_SNOWY_PEAKS, 0, 0, 0, MAT_SNOW, MAT_SNOW, 2, MAT_STONE, 0, MAT_STONE, 1.00f, 12);
     p.biomes[B_SNOWY_BEACH] = bdef("Snowy Beach", BK_SNOWY_BEACH, 0, 0, 0, MAT_SNOW, MAT_SAND, 3, MAT_SANDSTONE, 1, MAT_STONE, 0.0f, 32);
+    // Cliffs (15.11): every land biome has them; flat ones fewer, badlands
+    // and the peaks most. Water's edges (ocean, beaches, shore, river) none.
+    for (BiomeDef &b : p.biomes) {
+        b.cliffs = (b.kind == BK_LAND || b.kind == BK_HILLS || b.kind == BK_PEAKS || b.kind == BK_SNOWY_PEAKS) ? 0.8f : 0.0f;
+    }
+    p.biomes[B_PLAINS].cliffs = 0.6f;
+    p.biomes[B_MEADOW].cliffs = 0.6f;
+    p.biomes[B_SNOWY_PLAINS].cliffs = 0.6f;
+    p.biomes[B_BADLANDS].cliffs = 1.0f;
+    p.biomes[B_STONY_PEAKS].cliffs = 1.0f;
+    p.biomes[B_SNOWY_PEAKS].cliffs = 1.0f;
     g_params = p;
     g_params_ready = true;
     g_gen_epoch.fetch_add(1);
@@ -196,6 +207,7 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     GP_FLOAT("far_lands_intensity", far_lands_intensity)
     GP_FLOAT("cliff_amount", cliff_amount)
     GP_FLOAT("cliff_step_m", cliff_step_m)
+    GP_FLOAT("cliff_floor_m", cliff_floor_m)
     GP_FLOAT("overhang_amount", overhang_amount)
     GP_FLOAT("overhang_size_m", overhang_size_m)
     GP_FLOAT("beach_width_m", beach_width_m)
@@ -275,6 +287,7 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
             b.under_depth = std::max((int)o.get("under_depth", b.under_depth), 0);
             b.under2_depth = std::max((int)o.get("under2_depth", b.under2_depth), 0);
             b.hilliness = clampf((float)(double)o.get("hilliness", b.hilliness), 0.0f, 3.0f);
+            b.cliffs = clampf((float)(double)o.get("cliffs", b.cliffs), 0.0f, 1.0f);
         }
     }
 }
@@ -306,6 +319,7 @@ Dictionary gen_params_to_dict() {
     d["far_lands_intensity"] = p.far_lands_intensity;
     d["cliff_amount"] = p.cliff_amount;
     d["cliff_step_m"] = p.cliff_step_m;
+    d["cliff_floor_m"] = p.cliff_floor_m;
     d["overhang_amount"] = p.overhang_amount;
     d["overhang_size_m"] = p.overhang_size_m;
     d["beach_width_m"] = p.beach_width_m;
@@ -370,6 +384,7 @@ Dictionary gen_params_to_dict() {
         e["under_depth"] = b.under_depth;
         e["under2_depth"] = b.under2_depth;
         e["hilliness"] = b.hilliness;
+        e["cliffs"] = b.cliffs;
         e["map_colour"] = b.map_colour;
         biomes.push_back(e);
     }
@@ -420,6 +435,31 @@ static float climate_hilliness(const GenParams &p, float t, float h, float w) {
         wsum += k;
     }
     return wsum > 1e-6f ? sum / wsum : 0.5f;
+}
+
+/// The land biomes' cliffs, weighted as climate_hilliness weighs theirs;
+/// toward the peaks' on mountain ground (`mt`).
+static float climate_cliffs(const GenParams &p, float t, float h, float w, float mt) {
+    float sum = 0.0f, wsum = 0.0f;
+    for (const BiomeDef &b : p.biomes) {
+        if (b.kind != BK_LAND || !b.enabled) {
+            continue;
+        }
+        const float dt = t - b.temp, dh = h - b.humid, dw = (w - b.weird) * 0.7f;
+        const float k = std::exp(-(dt * dt + dh * dh + dw * dw) * 14.0f);
+        sum += b.cliffs * k;
+        wsum += k;
+    }
+    const float land = wsum > 1e-6f ? sum / wsum : 0.5f;
+    float peaks = 0.0f;
+    int n = 0;
+    for (const BiomeDef &b : p.biomes) {
+        if ((b.kind == BK_PEAKS || b.kind == BK_SNOWY_PEAKS) && b.enabled) {
+            peaks += b.cliffs;
+            ++n;
+        }
+    }
+    return n > 0 ? land + (peaks / (float)n - land) * clampf(mt * 2.0f, 0.0f, 1.0f) : land;
 }
 
 static bool usable(const GenParams &p, int id) {
@@ -488,14 +528,25 @@ static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z) {
     // --- cliffs: terraces on raised ground where the mask says so
     const float cm_raw = clampf((spread(fbm(fx / 260.0f, fz / 260.0f, seed + 909U, 2, 2.0f, 0.5f))
             + (p.cliff_amount * 2.0f - 1.0f)) * 2.0f, 0.0f, 1.0f);
-    const float raised = smoothstep(3.0f, 9.0f, h);
-    const float cm = cm_raw * raised;
+    // Everywhere (15.11): from cliff_floor_m over the sea line (fully 3 m
+    // higher), by the biome's cliffs (blended by climate, the peaks' on
+    // mountains); the mask's patches only where cliff_amount leaves them.
+    // A biome's cliffs set how sharp a terrace's riser is: 0 none, 0.25 a
+    // slope over 28 % of the step (the old terraces), 1 near upright (3 %).
+    const float raised = smoothstep(p.cliff_floor_m, p.cliff_floor_m + 3.0f, h);
+    const float bc = climate_cliffs(p, temp, humid, weird, mt);
+    const float cm = cm_raw * raised * smoothstep(0.0f, 0.25f, bc);
+    // Where a terrace's riser is (its face, and the lip over it): the
+    // overhangs lean out there, not over the whole terraced ground.
+    float cliff_edge = 0.0f;
     if (cm > 0.0f && p.cliff_amount > 0.0f) {
         const float step = p.cliff_step_m;
         const float q = std::floor(h / step) * step;
         const float f = (h - q) / step;
-        const float terraced = q + step * smoothstep(0.72f, 1.0f, f);
+        const float riser = 0.72f + 0.25f * clampf((bc - 0.25f) / 0.75f, 0.0f, 1.0f);
+        const float terraced = q + step * smoothstep(riser, 1.0f, f);
         h = h + (terraced - h) * cm;
+        cliff_edge = cm * std::max(smoothstep(riser - 0.06f, riser, f), 1.0f - smoothstep(0.0f, 0.1f, f));
     }
 
     BColumn col;
@@ -548,7 +599,7 @@ static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z) {
     // --- overhangs: cliffs and mountain flanks get a 3D band above the surface
     float oh = 0.0f;
     if (!col.basin && id != B_BEACH && id != B_RIVER && id != B_SNOWY_BEACH) {
-        oh = std::max(cm, mt * 0.8f * raised);
+        oh = std::max(cliff_edge, mt * 0.8f * raised);
     }
     col.amp = (int)std::lround(p.overhang_amount * oh * p.overhang_size_m / BRICK_M);
     col.bound_p = (col.sb + col.amp + 1) * PLATES_PER_CELL - 1;
@@ -816,7 +867,18 @@ int band_cell(CaveBrickFn f, const GenParams &p, const BColumn &c, uint32_t seed
     if (!ground(yb)) {
         return MAT_AIR;
     }
-    return ground(yb + 1) ? stone_at(p, c, seed, x, yb, z) : biome_top(c);
+    if (ground(yb + 1)) {
+        return stone_at(p, c, seed, x, yb, z);
+    }
+    // Open over it: the top's material only where it is this column's own
+    // surface (TerrainRegions.md 15.10) -- the noise's top here, or a brick
+    // raised a course on it. A brick standing out of a cliff face from
+    // beside, or a course cut into the face over the noise's ground, is the
+    // face's stone: else every tooth of a jagged face wore grass.
+    const bool own = surf_ground(c.sb_raw, c.amp, x, yb, z, seed);
+    const bool surface = own ? !surf_ground(c.sb_raw, c.amp, x, yb + 1, z, seed)
+            : surf_ground(c.sb_raw, c.amp, x, yb - 1, z, seed);
+    return surface ? biome_top(c) : stone_at(p, c, seed, x, yb, z);
 }
 } // namespace
 

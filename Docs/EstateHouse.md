@@ -826,3 +826,187 @@ in the house).
 - Not yet: furniture that was hit is released with its room like any other
   (its state is the mission's when it has one); rooms from the spaces tool
   instead of hand boxes.
+
+### 9.14 Seen in a window: two fixes (2026-12-06)
+
+The bench's pictures (`user://dev/estate_<view>.png`) showed:
+
+- **Bricks dropped up close** beside the hub's wing door: the near tier's
+  face masks took a face's direction from its triangle winding, which gave
+  the wrong side. A brick whose only open face was its front got no box,
+  and the wall looked stepped. The masks now come from the baked normals.
+  The near probe's "from below" check had been written to the wrong masks:
+  now every floor brick's underside is drawn from below (72 in tile 0), and
+  none of the tiles'.
+- **Glass drawn opaque**: the window panels' PETG bricks were solid.
+  `BrickMaterials.add_glass` now gives the shell's and the panels'
+  material the see-through pass. Seen through the foyer window: glass
+  with its seams, the grounds beyond.
+
+A second timing run was spoiled: another chat's terrain stream benches and
+the game started during it (frames 10-16 ms). The clean run (06:20,
+nothing else running, peak 83 C, not held back) stands: frame 5.7-7.3 ms,
+GPU 4.7-6.5 ms at 720p, the house ~4k of 1.6 M triangles, the near tier
+free. A `--far=12` comparison (an estate-sized horizon) is still to take
+on a quiet machine.
+
+### 9.15 The far ground cut to an estate's size (2026-12-06)
+
+`--estate-bench --far=12`: the coarse ground ends at 12 tiles (~135 m)
+instead of 50 (560 m). Another chat's terrain stream bench ran during it,
+so frame and GPU times are not usable. Counts are:
+
+| | default (50 tiles) | 12 tiles |
+|---|---|---|
+| triangles a view | 1.6-1.8 M | 0.9-1.1 M (-35%) |
+| draw calls a view | 580-640 | 360-410 (-35%) |
+
+Look (`user://dev/estate_outside_far50.png` against `estate_outside.png`):
+the world ends at 135 m in every direction; at the horizon the edge shows
+as sea, and the far trees and hills are gone. A fenced estate (a hedge, a
+wall, a wood) would hide it. Whether to cap it is the user's call: once
+decided, `"far_tiles": 12` in `rooms/hub.json` and `manor.json` does it.
+Its GPU saving is to be timed on a quiet machine.
+
+### 9.16 Built: the far ground capped, furniture state, rooms from the rooms tool (2026-12-06)
+
+- **Far ground capped** (user: yes): `"far_tiles": 12` in `rooms/hub.json`
+  (its generator) and `rooms/manor.json`: the coarse ground ends at ~135 m.
+  `estate_house_level_probe` checks the layout's value reaches the grounds.
+- **Furniture state**, as panels (EstatePanels) have it: `intact` /
+  `broken`, kept by the committer (`furniture/<id>`), not by House. A laid
+  piece that loses bricks asks `furniture_set(id, "broken")` (through
+  `commit` when set, else at once); `EstateRooms.show_furniture(id, state)`
+  is the look on every machine: a broken piece is never laid again when its
+  room streams back in (its wreck lies as rubble); `intact` lays it again if
+  its room is up. `EstateLevel.set_commit(c)` hands one committer to every
+  wing's panels and furniture; `furniture_with(id)` finds a piece's rooms.
+  `estate_house_rooms_probe` 18/0.
+- **Rooms from the rooms tool (O)**: a space it found
+  (`meta.structure.spaces`: columns, floor_y, ceil_y) is a room too, named
+  `<kind>_<id>`, its exact floor: a piece is in it when it stands on one of
+  its columns, else, as a fallback, in its box (the finder leaves a missing
+  tile's lower floor out of the columns, and a piece may stand there). F8
+  boxes still work beside them. `estate_house_spaces_probe` 6/0 (the test
+  wing's room found by the real finder: its 4 pieces and lamp in it, a piece
+  outside the walls in none). Boundary: `StructureSpaces` allowed.
+
+### 9.17 Measured: capped ground, and a fight (2026-12-06)
+
+`--estate-bench` now ends with a **fight**: the mission's holdout
+(`HauntStand`) started in the hub's foyer, the Seal at the relic, ghosts on
+three lanes (the mission's ids: hall = the wing door, garden_w = the west
+window, garden_e = the front door), its 15 s build, then 20 s measured
+while window panels and furniture are hit every 0.7 s.
+
+Run at 11:07, editor closed, nothing else running, start under 78 C, peak
+85 C, not held back. The hub level with the far ground capped (12 tiles):
+
+| view | near | frame mean / worst ms | GPU ms | draws | tris |
+|---|---|---|---|---|---|
+| outside | on | 5.03 / 12.05 | 4.43 | 422 | 0.89 M |
+| foyer | on | 5.31 / 13.10 | 4.67 | 406 | 1.12 M |
+| window at 1 m | on | 4.09 / 5.37 | 3.39 | 211 | 0.63 M |
+| wing door | on | 5.23 / 6.17 | 4.38 | 381 | 1.09 M |
+| east wing | on | 4.76 / 6.96 | 4.00 | 358 | 0.94 M |
+| fuse box | on | 5.50 / 8.20 | 4.62 | 364 | 0.93 M |
+| **fight** | on | **5.29 / 8.76** | **4.49** | 448 | 1.15 M (13 ghosts at most, 6 pieces) |
+
+- **The cap pays**: frame 4.1-5.5 ms against 5.7-7.3 ms at 560 m (the clean
+  06:20 run), GPU 3.4-4.7 against 4.7-6.5: ~1.5 ms.
+- **The fight fits**: 5.3 ms mean, 8.8 ms worst against the 16.6 ms budget.
+  This fight is a light one (13 ghosts, 6 pieces); the mission's defense
+  with its boss is the heavy case, to be timed in the mission's scene.
+- In that run the fight's camera stood just outside the foyer's south wall.
+  Moved inside and run again at 11:23 (peak 84 C, not held back; another
+  chat's headless probes overlapped, so approximate): **fight 4.85 ms mean,
+  8.38 ms worst, GPU 4.10 ms**, 381 draws, 0.95 M triangles, 13 ghosts, 6
+  pieces. The picture (`user://dev/estate_fight.png`): a chair, the blue
+  possessed bricks crossing the foyer, a lamp, the bars in the wing door,
+  the west window already broken by the hits.
+
+### 9.18 Your house in the level: how to (2026-12-06)
+
+The stand-ins (`house/test_wing`, `house/hub`) hold the places until the
+real house is built. To replace them:
+
+1. `godot --path . res://scenes/estate/estate_builder.tscn` (the workshop's
+   bench with the estate's tools; every estate key is listed in the panel
+   at the top right, F11 hides it). Build a wing. A storey is 7 courses (21
+   plates). Floors: bricks with tiles on top, leave tiles out where the studs
+   should show. A plate ceiling over each storey.
+2. Mark what the house needs:
+   - **Y**: panels (two corners on a wall). Shift+Y picks the kind: window
+     (make its bricks glass: PETG), weak wall, rebuild gap, rot, tool lock
+     (Shift+Y again for its tool), bars.
+   - **O** (the workshop's rooms tool): click each room's floor; or **F8**
+     to draw a room box. Rooms are what furniture and lamps stream by.
+   - **F7**: furniture (Shift+F7 kind, Ctrl+F7 turn). **F3**: lamps (Shift+F3
+     circuit: a circuit is what a fuse switches). **F4**: points (spawn,
+     relic, fuse; the hub looks them up by id).
+   - **F2**: the bake preview beside the build, with its counts.
+3. Name the build and press **F12**: it is saved to
+   `content/estate/builds/house/<name>.json` and becomes wing 0 of
+   `rooms/manor.json`, where the stand-in stood. Shift+F12 adds another wing
+   beside the last. (`layout_name` on the builder for another layout, e.g.
+   "hub": the hub's ids then have to match its layout file, EstateHub.md.)
+4. `godot --path . res://scenes/estate/estate_level.tscn` (or `-- --layout=hub`):
+   the house on its grounds; shape the terrain round it with the editor's
+   tools (Ctrl+S saves the world). A wing stands on the ground under its
+   middle; move it with `"at"` in the layout.
+5. Time it: `-- --estate-bench` (editor closed, nothing else running).
+
+`estate_house_builder_probe` 26/0 (F12 into a scratch layout).
+
+### 9.19 Measured: the heavy fight (2026-12-06)
+
+The bench's second fight: the mission's **defense from its last round**
+(`HauntStand.defense_rounds()`, round 4 "THE BOILER": the boss -- a brood
+wearing the boiler -- and 18 more on three lanes), in the hub's foyer, the
+same camera. Run at 16:22, editor closed, nothing else running, start
+72 C, peak 83 C, not held back:
+
+| fight | frame mean / worst ms | GPU ms | draws | tris | |
+|---|---|---|---|---|---|
+| holdout | 5.48 / 9.90 | 4.73 | 381 | 0.95 M | 13 ghosts, 6 pieces |
+| defense, round 4 | 5.49 / **23.29** | 4.64 | 365 | 0.97 M | 13 ghosts at most, the boss up |
+
+- The house with a full fight in it is **~5.5 ms a frame** at 720p: two
+  thirds of the 16.6 ms budget left. The house itself is not what costs.
+- **One frame over budget (23 ms) in the boss round**: a spawn (the boss's
+  or its brood's worn build laid and baked when it comes) is the likely
+  cause. That is the mission's (HauntStand / WornBuild), for the Mission
+  chat to trace (a spike log round the boss's arrival).
+- Picture: `user://dev/estate_fight_defense.png`.
+
+### 9.20 The boss round's slow frames: found and fixed (2026-12-07)
+
+Taken over from the closed Mission chat (9.19's 23 ms frame). Traced with
+the bench's spike log (`--estate-bench --fight-only`: every frame over
+12 ms with its renderer CPU / GPU time, physics steps, nodes added and
+what the stand did):
+
+- Not a spawn (laying the boiler's worn build: 1.8 ms; a barrel 3.2),
+  not the boss (it arrives inside the warm-up), not the renderer (its CPU
+  0.5-1 ms and GPU ~4.7 ms in the slow frames), not physics, and nothing
+  headless (no slow frames there at all).
+- Every slow frame created one `MeshInstance3D` and ~6 resources, every
+  ~1.1 s; with the ghosts' shots switched off (`--no-shots`) they stayed.
+  The cadence was **the Mire special's ring pulse** (`SpecialBehavior._ring`,
+  `_pulse = 1.1`): each pulse made a new `TorusMesh` and a new
+  `StandardMaterial3D` to fade one ring: 14-24 ms a frame.
+- **Fix** (`scripts/ghosts/special_behavior.gd`, the Tower defense area's,
+  a small change): one shared torus, one shared material a colour; each
+  ring fades by its node's own `transparency`. The ring also sits on the
+  ghost's floor (`ghost.global_position.y + 0.08`), not at world height
+  0.08, where it was drawn under an upper storey (the estate's floor is at
+  ~19 m).
+- After, same bench: holdout 4.73 ms mean / 9.75 worst, **boss round 5.20 /
+  9.63 (was 21-24)**, no frame over 12 ms in either.
+- Checks: td_probe 1032 / 0 failed, defense gate 44/0, haunt gate 20/0,
+  estate_mission 44/0, mission gate 48/0, capture 38/0, boundary 5/0.
+
+Other per-effect builders of the same kind are left as they are (no slow
+frame traced to them): `GhostBehavior._blast_flash` (an exploder's blast,
+a SphereMesh + material), `GhostProjectile._make_plasma` (measured
+0.4 ms), `SpecialBehavior._draw_hook`, the decoys. Same cure if one shows.

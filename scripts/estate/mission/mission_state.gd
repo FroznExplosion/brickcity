@@ -54,6 +54,8 @@ static func fresh(lives := START_LIVES) -> Dictionary:
 		"rooms": {},            # id -> HauntRoom.State as int
 		"doors": {},            # id -> true when open
 		"stand": {"kind": "", "round": -1, "phase": "", "lanes": []},
+		# The difficulty tier (EstateDifficulty: 0 easy .. 3 extreme), HauntRun.md 13.1.
+		"tier": 1,
 		"towers": [],           # {id, kind, at, yaw, level}
 		# Bricks, plasma and gold are each player's, in EstateWallets (the
 		# flashback pools; Estate.md 8.2-8.3), not here. A checkpoint keeps a

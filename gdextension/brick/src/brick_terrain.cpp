@@ -8238,6 +8238,55 @@ bool brick::generated_cells(int tx, int tz, int y_lo, int y_hi, std::vector<uint
     return true;
 }
 
+bool brick::generated_tops(int tx, int tz, int16_t *plate, uint8_t *mat) {
+    if (!biomes_on()) {
+        return false;
+    }
+    const uint32_t field = (uint32_t)(tile_version(tx, tz) >> 32);
+    const std::shared_ptr<const GenTile> gen = t_gen_made_only ? nullptr
+            : gen_find(g_gen, (uint64_t)tile_key(tx, tz), field);
+    const uint32_t seed = g_field.seed;
+    const int bed = biome_bedrock_plate();
+    const int floor_b = floor_div(bed, PLATES_PER_CELL);
+    for (int lz = 0; lz < TILE; ++lz) {
+        for (int lx = 0; lx < TILE; ++lx) {
+            const int i = lx + TILE * lz;
+            const int gx = tx * TILE + lx, gz = tz * TILE + lz;
+            if (gen) {
+                // The kept sample: its top, and its cell there while it holds it.
+                const int tp = gen->top[TileSample::idx(lx, lz)];
+                plate[i] = (int16_t)tp;
+                if (tp >= gen->gy0 && tp < gen->gy0 + gen->gys) {
+                    mat[i] = gen->vox[(size_t)(MARGIN + lx) + SPAN * ((size_t)(tp - gen->gy0) + (size_t)gen->gys * (lz + MARGIN))];
+                } else if (tp < bed) {
+                    mat[i] = 255;
+                } else {
+                    const BColumn c = biome_column(seed, gx, gz);
+                    mat[i] = tp <= c.bound_p ? (uint8_t)biome_cell(c, seed, gx, floor_div(tp, PLATES_PER_CELL), gz)
+                            : (uint8_t)MAT_AIR;
+                }
+                continue;
+            }
+            // generated_cells' top: the highest solid course under the
+            // bound; the cell that ends the walk is the material there.
+            const BColumn c = biome_column(seed, gx, gz);
+            int yb = floor_div(c.bound_p, PLATES_PER_CELL);
+            int m = MAT_AIR;
+            while (yb >= floor_b && (m = biome_cell(c, seed, gx, yb, gz)) == MAT_AIR) {
+                --yb;
+            }
+            if (yb >= floor_b) {
+                plate[i] = (int16_t)std::min(c.bound_p, yb * PLATES_PER_CELL + PLATES_PER_CELL - 1);
+                mat[i] = (uint8_t)m;
+            } else {
+                plate[i] = (int16_t)(bed - 1);
+                mat[i] = 255;
+            }
+        }
+    }
+    return true;
+}
+
 // --- sky light in the cells (Docs/MineWorld.md 18) ----------------------------------
 
 namespace {
@@ -8479,6 +8528,19 @@ struct SkyGrid {
                 }
             }
             top_c = std::min(c1(), lim);
+        } else if (biomes) {
+            // BrickTerrain::surface_plate's scan on the grid's kept column
+            // (it worked the column out again: the jagged surface's walk is
+            // most of a pad column's cost, 15.12); and a top course the
+            // generator gave whole -- no edit in its plates, not glass -- is
+            // opaque as it stands: no second ask.
+            int mat = MAT_AIR;
+            bool whole = false;
+            const int yp = surface_scan(x, z, mat, whole);
+            top_c = floor_div(yp, PLATES_PER_CELL);
+            if (whole && top_c >= c0 && mat != MAT_AIR && !material_is_glass(mat)) {
+                return top_c + 1;
+            }
         } else {
             top_c = floor_div(BrickTerrain::surface_plate(x, z), PLATES_PER_CELL);
         }
@@ -8487,6 +8549,52 @@ struct SkyGrid {
             --c;
         }
         return c + 1;
+    }
+
+    /// BrickTerrain::surface_plate (biomes) on column(x, z). `mat` the
+    /// material there; `whole`: the generator's for all of that course's
+    /// plates (no edit among them), so its opacity is the material's.
+    int surface_scan(int x, int z, int &mat, bool &whole) {
+        const BColumn c = column(x, z);
+        int floor_p = c.low_p - SECTION_BELOW;
+        const int dug = deepest_edit_near(floor_div(x, TILE), floor_div(z, TILE));
+        if (dug != INT_MAX) {
+            floor_p = std::min(floor_p, dug - 6);
+        }
+        int last_b = INT_MIN;
+        int last_v = MAT_AIR;
+        const int placed = highest_edit_near(floor_div(x, TILE), floor_div(z, TILE));
+        const int from = std::max(c.bound_p, placed);
+        whole = false;
+        for (int yp = from; yp > floor_p; --yp) {
+            int v;
+            const int e = any_edits ? edit_at(pack_cell(x, yp, z)) : -1;
+            if (e >= 0) {
+                v = e;
+            } else {
+                const int yb = floor_div(yp, PLATES_PER_CELL);
+                if (yb != last_b) {
+                    last_b = yb;
+                    last_v = biome_cell(c, g_field.seed, x, yb, z);
+                }
+                v = last_v;
+            }
+            if (v != MAT_AIR) {
+                mat = v;
+                if (e < 0) {
+                    whole = true;
+                    const int b0 = floor_div(yp, PLATES_PER_CELL) * PLATES_PER_CELL;
+                    for (int p = 0; any_edits && p < PLATES_PER_CELL; ++p) {
+                        if (edit_at(pack_cell(x, b0 + p, z)) >= 0) {
+                            whole = false;
+                        }
+                    }
+                }
+                return yp;
+            }
+        }
+        mat = MAT_AIR;
+        return floor_p;
     }
 
     int sky_floor(int x, int z) {
@@ -13197,13 +13305,38 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                         continue;
                     }
                     const int c_lo = std::max(na, nb) + 2, c_hi = std::min(top_c, b_top) - 1;
-                    for (int c = c_lo; c <= c_hi; ++c) {
-                        if (hashf(gx0 + lx + 613 * r, gz0 + lz, c ^ 0xB4AC) >= 1.0f / 40.0f
-                                || side_stud_at(lx, lz, r, c) || side_stud_at(bx, bz, r, c)
-                                || !s.solid(lx, c * PLATES_PER_CELL + 1, lz) || !s.solid(bx, c * PLATES_PER_CELL + 1, bz)
-                                || !course_unedited(gx0 + lx, c, gz0 + lz) || !course_unedited(gx0 + bx, c, gz0 + bz)) {
+                    // A course picked where the face is not solid there (a
+                    // jagged face's teeth: TerrainRegions.md 15.10) takes the
+                    // nearest one of this pair that is, so a toothed face keeps
+                    // its brackets; one bracket a course.
+                    int used_n = 0;
+                    int used[8];
+                    auto bracket_ok = [&](int cc) {
+                        for (int u = 0; u < used_n; ++u) {
+                            if (used[u] == cc) {
+                                return false;
+                            }
+                        }
+                        return !side_stud_at(lx, lz, r, cc) && !side_stud_at(bx, bz, r, cc)
+                                && s.solid(lx, cc * PLATES_PER_CELL + 1, lz) && s.solid(bx, cc * PLATES_PER_CELL + 1, bz)
+                                && course_unedited(gx0 + lx, cc, gz0 + lz) && course_unedited(gx0 + bx, cc, gz0 + bz);
+                    };
+                    for (int pick = c_lo; pick <= c_hi && used_n < 8; ++pick) {
+                        if (hashf(gx0 + lx + 613 * r, gz0 + lz, pick ^ 0xB4AC) >= 1.0f / 40.0f) {
                             continue;
                         }
+                        int c = INT_MIN;
+                        for (int d = 0; d <= c_hi - c_lo && c == INT_MIN; ++d) {
+                            if (pick - d >= c_lo && bracket_ok(pick - d)) {
+                                c = pick - d;
+                            } else if (d > 0 && pick + d <= c_hi && bracket_ok(pick + d)) {
+                                c = pick + d;
+                            }
+                        }
+                        if (c == INT_MIN) {
+                            continue;
+                        }
+                        used[used_n++] = c;
                         // The origin: on the face, at the first cell's edge
                         // away from the second, the course's foot.
                         const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r] - 0.5f * X.x) * STUD_M,
