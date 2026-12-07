@@ -11,8 +11,8 @@ extends Node3D
 ## The bricks are the bakes' own lists (TerrainTile.overlay, every drawn
 ## surface tile and deep section); BrickTerrain.overlay_pick dedupes them (a
 ## brick across a tile edge is in both tiles' lists), keeps those in range and
-## in a cone a margin wider than the view, nearest first, up to `max_bricks`,
-## and writes the MultiMesh buffer. Picked again when the eye moves `move_m`,
+## in a cone a margin wider than the view, up to `max_bricks` (those looked
+## at first: `aim_m`), and writes the MultiMesh buffer. Picked again when the eye moves `move_m`,
 ## turns `turn_deg`, or a tile changes (TerrainTile.overlay_version). Main
 ## thread, CPU arrays only: nothing read back from the renderer.
 ##
@@ -28,11 +28,17 @@ extends Node3D
 ## On for every scene with ground (TerrainStreamer.setup makes one).
 static var overlay_default := true
 
-## How far round the eye bricks are laid (metres, to the brick's box).
-@export var range_m := 12.0
-## The most instances drawn; past it the farthest are left out (and `far_m`
-## says how far the overlay reached).
-@export var max_bricks := 6000
+## How far round the eye bricks are laid (metres, to the brick's box). The
+## user, 2026-12-07: the real bevel is only worth it near; 3-4 bricks out the
+## shader's painted bevel looks the same (was 12 m).
+@export var range_m := 5.0
+## The most instances drawn (was 6000). Past it, those the eye looks at most
+## are kept (`aim_m`).
+@export var max_bricks := 10
+## When more are in reach than `max_bricks`: metres a radian off the view's
+## middle added to a brick's distance (BrickTerrain.set_overlay_aim), so the
+## bricks looked at win over the ones under the feet. 0: nearest first.
+@export var aim_m := 3.0
 ## Degrees added round the view's half diagonal: turning, the bricks coming
 ## into view are already there for a pick or two.
 @export var cone_margin_deg := 18.0
@@ -105,6 +111,7 @@ static func box_shader(sky_light: bool) -> Shader:
 func setup(w: Node3D, ground: ShaderMaterial, sky_light: bool) -> void:
 	world = w
 	_ground = ground
+	BrickTerrain.set_overlay_aim(aim_m)
 	_mat = ground.duplicate() as ShaderMaterial
 	_mat.shader = box_shader(sky_light)
 	WeatherFx.register(_mat)

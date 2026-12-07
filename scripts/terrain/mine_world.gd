@@ -5765,11 +5765,15 @@ func _gpu_toggles() -> Array:
 		# flat ground, against the flat ground alone.
 		t.append(["brick overlay off", func(): bricks.set_enabled(false), func(): bricks.set_enabled(true)])
 		var r0 := bricks.range_m
+		var m0 := bricks.max_bricks
 		var c0 := bricks.cone_margin_deg
-		t.append(["overlay range %.0f -> 8 m" % r0, func():
-			bricks.range_m = 8.0
+		# Against the overlay before 2026-12-07 (12 m, up to 6000 bricks).
+		t.append(["overlay as before: %.0f m, %d -> 12 m, 6000" % [r0, m0], func():
+			bricks.range_m = 12.0
+			bricks.max_bricks = 6000
 			bricks.refresh(), func():
 			bricks.range_m = r0
+			bricks.max_bricks = m0
 			bricks.refresh()])
 		t.append(["overlay facing cull off", func():
 			BrickTerrain.set_overlay_facing(false)
@@ -10147,10 +10151,11 @@ func _run_bricks_gate() -> void:
 	ok = intrude == 0
 	check.call(ok, "no brick's box in the room's air (%d)" % intrude)
 	fails += 0 if ok else 1
-	ok = room_count > 50
+	# A handful by design since 2026-12-07 (TerrainBricks.max_bricks 10).
+	ok = room_count >= mini(bricks.max_bricks, 5)
 	check.call(ok, "bricks laid in the room (%d)" % room_count)
 	fails += 0 if ok else 1
-	ok = out_count > 50
+	ok = out_count >= mini(bricks.max_bricks, 5)
 	check.call(ok, "bricks laid on the open ground (%d)" % out_count)
 	fails += 0 if ok else 1
 	# The turn: 24 picks, one a frame, from the room's middle.
