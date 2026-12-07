@@ -168,23 +168,45 @@ func _fight(vp: RID, kind: String) -> void:
 	var last := Time.get_ticks_usec()
 	var k := 0
 	var t0 := Time.get_ticks_msec()
+	var no_shots := "--no-shots" in OS.get_cmdline_user_args()
 	var spikes: Array[String] = []
 	var hit_now := ""
+	var added: Array[String] = []
+	var on_added := func(nd: Node) -> void:
+		if added.size() < 6:
+			added.append("%s(%s)" % [nd.name, nd.get_class()])
+	get_tree().node_added.connect(on_added)
 	while Time.get_ticks_msec() < until:
 		var was_alive := stand.alive()
 		var was_spawned := stand.spawned
 		var was_pieces := level.bricks.pieces_made
 		var was_hit := hit_now
+		var was_objs := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+		var was_nodes := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
 		hit_now = ""
+		added.clear()
+		if no_shots:
+			# The experiment: no ghost shoots (does a shot make the slow frame?).
+			for g in stand.live_ghosts():
+				var gb := (g as Node).get_node_or_null(^"GhostBehavior") as GhostBehavior
+				if gb != null:
+					gb.throw_interval = 1.0e9
+					gb.set("_cooldown", 1.0e9)
+		var was_phys := Engine.get_physics_frames()
 		await get_tree().process_frame
 		var now := Time.get_ticks_usec()
 		var ms := float(now - last) / 1000.0
 		last = now
 		# What happened round a frame over budget: spawns, ghosts gone,
 		# pieces made, the bench's own hits.
-		if ms > 16.6 and spikes.size() < 12:
-			spikes.append("t %5.1f s  %5.1f ms  ghosts %d->%d  spawned +%d  pieces +%d  %s" % [
-					float(Time.get_ticks_msec() - t0) / 1000.0, ms, was_alive, stand.alive(),
+		if ms > 12.0 and spikes.size() < 16:
+			spikes.append(Time.get_time_string_from_system() + "  t %5.1f s  %5.1f ms  physics steps %d  render cpu %.1f gpu %.1f  objects %+d nodes %+d %s  ghosts %d->%d  spawned +%d  pieces +%d  %s" % [
+					float(Time.get_ticks_msec() - t0) / 1000.0, ms, Engine.get_physics_frames() - was_phys,
+					RenderingServer.viewport_get_measured_render_time_cpu(vp),
+					RenderingServer.viewport_get_measured_render_time_gpu(vp),
+					int(Performance.get_monitor(Performance.OBJECT_COUNT)) - was_objs,
+					int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)) - was_nodes,
+					str(added) if not added.is_empty() else "", was_alive, stand.alive(),
 					stand.spawned - was_spawned, level.bricks.pieces_made - was_pieces, was_hit])
 		n += 1
 		sum += ms
@@ -211,6 +233,7 @@ func _fight(vp: RID, kind: String) -> void:
 	rows.append("%-11s %-4s  frame %6.2f mean %7.2f worst   GPU %6.2f   draws %5d   tris %8d   ghosts up to %d, pieces %d" % [
 			"fight " + kind.left(4), "on", sum / maxi(n, 1), worst, gpu / maxi(n, 1), draws, tris, most_ghosts,
 			level.bricks.pieces.size()])
+	get_tree().node_added.disconnect(on_added)
 	for sp in spikes:
 		rows.append("            spike " + sp)
 	if kind == "defense":

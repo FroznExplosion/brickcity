@@ -978,3 +978,35 @@ same camera. Run at 16:22, editor closed, nothing else running, start
   cause. That is the mission's (HauntStand / WornBuild), for the Mission
   chat to trace (a spike log round the boss's arrival).
 - Picture: `user://dev/estate_fight_defense.png`.
+
+### 9.20 The boss round's slow frames: found and fixed (2026-12-07)
+
+Taken over from the closed Mission chat (9.19's 23 ms frame). Traced with
+the bench's spike log (`--estate-bench --fight-only`: every frame over
+12 ms with its renderer CPU / GPU time, physics steps, nodes added and
+what the stand did):
+
+- Not a spawn (laying the boiler's worn build: 1.8 ms; a barrel 3.2),
+  not the boss (it arrives inside the warm-up), not the renderer (its CPU
+  0.5-1 ms and GPU ~4.7 ms in the slow frames), not physics, and nothing
+  headless (no slow frames there at all).
+- Every slow frame created one `MeshInstance3D` and ~6 resources, every
+  ~1.1 s; with the ghosts' shots switched off (`--no-shots`) they stayed.
+  The cadence was **the Mire special's ring pulse** (`SpecialBehavior._ring`,
+  `_pulse = 1.1`): each pulse made a new `TorusMesh` and a new
+  `StandardMaterial3D` to fade one ring: 14-24 ms a frame.
+- **Fix** (`scripts/ghosts/special_behavior.gd`, the Tower defense area's,
+  a small change): one shared torus, one shared material a colour; each
+  ring fades by its node's own `transparency`. The ring also sits on the
+  ghost's floor (`ghost.global_position.y + 0.08`), not at world height
+  0.08, where it was drawn under an upper storey (the estate's floor is at
+  ~19 m).
+- After, same bench: holdout 4.73 ms mean / 9.75 worst, **boss round 5.20 /
+  9.63 (was 21-24)**, no frame over 12 ms in either.
+- Checks: td_probe 1032 / 0 failed, defense gate 44/0, haunt gate 20/0,
+  estate_mission 44/0, mission gate 48/0, capture 38/0, boundary 5/0.
+
+Other per-effect builders of the same kind are left as they are (no slow
+frame traced to them): `GhostBehavior._blast_flash` (an exploder's blast,
+a SphereMesh + material), `GhostProjectile._make_plasma` (measured
+0.4 ms), `SpecialBehavior._draw_hook`, the decoys. Same cure if one shows.
