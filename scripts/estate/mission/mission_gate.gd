@@ -32,6 +32,9 @@ extends RefCounted
 ##   replay     the whole mission's commands, replayed on a client director
 ##              over JSON, give the host's state (what the Net chat sends).
 ##
+## Any tier (`-- --gate --tier=<name>`, HauntRun.md 13.1): the checks read the
+## tier's own lives and rules, so every tier passes the same gate.
+##
 ## Shortened for the gate (and only here): the assembly 12 s, a defense
 ## round's charge 10 s. Everything else is the mission's own numbers.
 
@@ -114,8 +117,8 @@ func go(at: Vector3) -> void:
 	await frames(3)
 
 
-## A special takes the wall (HauntRun.md 13.6): hidden, the wall glowing; it
-## rots the wall from inside and comes out before the wall breaks.
+## A special takes the wall (HauntRun.md 13.6): hidden, the wall glowing and
+## shooting the player instead of defending; it comes out, the wall standing.
 func _possess_check(wall: TDDamageable) -> void:
 	if wall == null or not is_instance_valid(wall):
 		check("a special takes a tower: no wall to take", false)
@@ -128,20 +131,33 @@ func _possess_check(wall: TDDamageable) -> void:
 	await frames(2)
 	var inside := s.stand.tower_possessed() and not g.visible and wall.has_meta(&"possessed")
 	var f0 := wall.health_fraction()
-	await frames(30)
+	var shots0 := s.stand.possessed_shots
+	# The player stands in its range: it turns on them.
+	await go(wall.global_position + Vector3(0, 0, 5.0))
+	# The holdout's other ghosts are put down meanwhile: only the special works on the wall.
+	await until(func() -> bool: return false, 2.5, func() -> void:
+		for o in s.stand.live_ghosts():
+			if o != g and (o as BaseGhost).visible:
+				put_down(o))
+	var shot := s.stand.possessed_shots > shots0
+	var off := wall.process_mode == Node.PROCESS_MODE_DISABLED if is_instance_valid(wall) else false
 	var f1 := wall.health_fraction() if is_instance_valid(wall) else -1.0
-	var rotting := f1 < f0 and f1 > 0.0
 	# Its hold runs out (as it would at POSSESS_LEAVE_AT of the tower's health):
 	# it comes out beside the tower, which still stands.
-	s.stand.possessed.left = 0.01
+	if s.stand.tower_possessed():
+		s.stand.possessed.left = 0.01
 	await frames(2)
-	check("a special takes a tower (hidden, glowing), rots it (%.2f -> %.2f) and leaves it standing at %.2f" % [
+	check("a special takes a tower (hidden, glowing) and leaves it standing (%.2f -> %.2f -> %.2f)" % [
 			f0, f1, wall.health_fraction() if is_instance_valid(wall) else -1.0],
-			inside and rotting and not s.stand.tower_possessed() and is_instance_valid(wall)
+			inside and f1 > 0.0 and not s.stand.tower_possessed() and is_instance_valid(wall)
 			and wall.health_fraction() > 0.0 and g.visible and not wall.has_meta(&"possessed"))
+	check("...while in it the tower stops defending and shoots the team (%d bolts); after, it works again" % (
+			s.stand.possessed_shots - shots0),
+			shot and off and is_instance_valid(wall) and wall.process_mode != Node.PROCESS_MODE_DISABLED)
 	put_down(g)
 	if is_instance_valid(wall):
 		s.repair_for(s.my_pid, String(wall.get_meta(&"tower_id", "")))
+	await go(MissionHouse.FRAME + Vector3(0, 0, 1.5))
 	await frames(2)
 
 
@@ -169,10 +185,14 @@ func _tools_check() -> void:
 	var p0 := w.get_value(s.my_pid, w.plasma_field())
 	var again := s.emergency_for(s.my_pid)
 	await frames(2)
-	check("none left: one more is bought for %d plasma (and the next costs %d)" % [
+	if EstateDifficulty.ivalue("emergency_buy", s.tier) <= 0:
+		check("none left, and none to buy on %s" % EstateDifficulty.tier_name(s.tier),
+				not again and not s.in_emergency() and is_equal_approx(p0, w.get_value(s.my_pid, w.plasma_field())))
+	else:
+		check("none left: one more is bought for %d plasma (and the next costs %d)" % [
 			roundi(p0 - w.get_value(s.my_pid, w.plasma_field())), roundi(s.emergency_price(1))],
-			again and s.in_emergency() and is_equal_approx(p0 - w.get_value(s.my_pid, w.plasma_field()), MissionScene.EMERGENCY_PRICE)
-			and int(d_state().stand.bought) == 1 and s.emergency_price(1) == MissionScene.EMERGENCY_PRICE * 2.0)
+				again and s.in_emergency() and is_equal_approx(p0 - w.get_value(s.my_pid, w.plasma_field()), MissionScene.EMERGENCY_PRICE)
+				and int(d_state().stand.bought) == 1 and s.emergency_price(1) == MissionScene.EMERGENCY_PRICE * 2.0)
 	s.emergency_left = 0.01
 	await frames(3)
 	s.fast_for(s.my_pid, true)
@@ -278,9 +298,11 @@ func run(scene: MissionScene) -> void:
 	await frames(10)
 
 	# ---------------------------------------------------------------- approach
-	check("a mission starts: APPROACH, CP0, 3 lives, front door open, cellar shut",
+	var start_lives := maxi(EstateScaling.ivalue("lives", 1) + EstateDifficulty.ivalue("lives_add", s.tier), 1)
+	check("a mission starts: APPROACH, CP0, %d lives (%s), front door open, cellar shut" % [
+			start_lives, EstateDifficulty.tier_name(s.tier)],
 			d.act() == MissionState.Act.APPROACH and d.state.checkpoint == "cp0"
-			and int(d.state.lives) == 3 and not s.door_shut("front") and s.door_shut("cellar")
+			and int(d.state.lives) == start_lives and not s.door_shut("front") and s.door_shut("cellar")
 			and d.mode() == MissionState.Mode.RUSH)
 	var ahead := await until(func() -> bool: return int(s.spawned_by_want.get(&"ambient", 0)) > 0, 15.0)
 	var free := MissionScene._live(s.free_ghosts)
@@ -296,7 +318,7 @@ func run(scene: MissionScene) -> void:
 	s.pawn.health.apply_impact(1.0e7, &"")
 	await frames(2)
 	check("a death costs a life (%d left)" % int(d.state.lives),
-			int(d.state.lives) == 2 and bool(d.state.players[s.me].down))
+			int(d.state.lives) == start_lives - 1 and bool(d.state.players[s.me].down))
 	var up := await until(func() -> bool: return not s.pawn.health.is_dead(), HauntDirector.RESPAWN_SECONDS + 2.0)
 	check("...and the player is back at CP0",
 			up and MissionScene._flat(s.pawn.body.global_position, s.house.checkpoints.cp0) < 1.0)
@@ -408,7 +430,7 @@ func run(scene: MissionScene) -> void:
 	check("the loadout: %s from %s, %d slots; the build phase shows what comes: %s" % [
 			str(s.towers.loadout), str(s.towers.unlocked), s.towers.slots(), s.wave_preview()],
 			s.towers.loadout.size() == 3 and not &"cannon" in s.towers.unlocked
-			and s.wave_preview().contains("hall"))
+			and ["hall", "garden_w", "garden_e"].any(func(l: String) -> bool: return s.wave_preview().contains(l)))
 	check("the tier in the state (%s), the holdout rolled from the plan: %s" % [
 			EstateDifficulty.tier_name(int(d.state.tier)), String(d.state.stand.get("preview", ""))],
 			int(d.state.tier) == s.tier and s.stand.rolls.size() == 1
@@ -544,9 +566,11 @@ func run(scene: MissionScene) -> void:
 			break
 		r += 1
 	await frames(5)
-	check("walls spawns on round 3: every one waited out its tell (%d made, %d told)" % [
-			s.stand.seeps_made, s.stand.seeps_told],
-			s.stand.seeps_made > 0 and s.stand.seeps_told == s.stand.seeps_made)
+	# Walls from the tier's round (13.1): never on easy, by round 3 on the rest.
+	var walls_due := EstateDifficulty.ivalue("walls_from_round", s.tier) <= 2
+	check("walls spawns (%s): every one waited out its tell (%d made, %d told)" % [
+			"due by round 3" if walls_due else "none on this tier", s.stand.seeps_made, s.stand.seeps_told],
+			(s.stand.seeps_made > 0) == walls_due and s.stand.seeps_told == s.stand.seeps_made)
 	var lanes_by := {}
 	for l in s.house.defense_lanes():
 		lanes_by[String(l.id)] = String(l.size)

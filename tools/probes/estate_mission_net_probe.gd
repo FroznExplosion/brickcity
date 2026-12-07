@@ -18,6 +18,11 @@ extends SceneTree
 ##   host only  a client cannot ask for a host-only mission command.
 ##   builds     a client's build is a request: the host checks their bricks
 ##              and the cap, builds, charges them; the client draws the tower.
+##   difficulty (HauntRun.md 13.10) the client shows the host's rolled wave
+##              preview; its call early, emergency build and fast forward are
+##              requests the host decides: call early pays the client, the
+##              emergency puts the client in build mode with its weapons held,
+##              fast forward waits until every player asks.
 ##   lives      a client going down costs the shared pool a life on both; a
 ##              host player's E beside their body revives them.
 ##   same       both machines end with the same mission state.
@@ -69,6 +74,44 @@ func _machine(net: EstateNet) -> MissionScene:
 static func _same_state(a: MissionScene, b: MissionScene) -> bool:
 	return JSON.stringify(JSON.parse_string(JSON.stringify(a.director.state)), "", true) \
 			== JSON.stringify(JSON.parse_string(JSON.stringify(b.director.state)), "", true)
+
+
+## The difficulty's tools over the net (HauntRun.md 13.10), in the holdout.
+func _difficulty(host: MissionScene, client: MissionScene) -> void:
+	var preview := String(host.director.state.stand.get("preview", ""))
+	_ok("the client shows the host's rolled preview (%s)" % client.wave_preview(),
+			preview != "" and client.wave_preview() == preview)
+	host.stand.waves.begin()
+	var fight := await _until(func() -> bool: return String(client.director.state.stand.phase) == "combat", 60)
+	var w := host.wallets
+	var b0 := w.get_value(client.my_pid, w.bricks_field())
+	client.ask_call_early(client.my_pid)
+	var called := await _until(func() -> bool: return host.calls_early == 1, 60)
+	_ok("a client's call early: the host sends the wave, the client is paid (%d -> %d)" % [
+			roundi(b0), roundi(w.get_value(client.my_pid, w.bricks_field()))],
+			fight and called and w.get_value(client.my_pid, w.bricks_field()) > b0)
+	client.ask_fast(client.my_pid, true)
+	await _until(func() -> bool: return host.fast_votes.has(client.my_pid), 60)
+	await _frames(5)
+	var half := float(client.director.state.stand.get("speed", 1.0))
+	host.ask_fast(host.my_pid, true)
+	var fast := await _until(func() -> bool:
+		return float(client.director.state.stand.get("speed", 1.0)) > 1.0, 60)
+	_ok("fast forward only when every player asks (one: x%.1f, both: x%.1f)" % [
+			half, float(client.director.state.stand.get("speed", 1.0))], is_equal_approx(half, 1.0) and fast)
+	client.ask_fast(client.my_pid, false)
+	await _until(func() -> bool: return float(client.director.state.stand.get("speed", 1.0)) <= 1.0, 60)
+	host.ask_fast(host.my_pid, false)
+	client.ask_emergency(client.my_pid)
+	var on := await _until(func() -> bool: return client.in_emergency(), 60)
+	await _frames(3)
+	_ok("a client's emergency build: on for both, the client in build mode, weapons held",
+			on and host.in_emergency() and client._section >= 0 and client.player.hold_fire
+			and int(client.director.state.stand.get("emergency", -1)) == 0)
+	host.emergency_left = 0.01
+	var off := await _until(func() -> bool: return not client.in_emergency(), 60)
+	_ok("...and off on both when its time is up", off and not host.in_emergency()
+			and is_equal_approx(EntityTime.world_scale, 1.0))
 
 
 func _init() -> void:
@@ -190,6 +233,7 @@ func _run() -> void:
 			and host.wallets.get_value(client.my_pid, host.wallets.bricks_field()) < b1)
 	_ok("the holdout's broken windows are broken on the client too (EstatePanelState)",
 			client.panel_state.state_of("window_w") == "broken" and client.panels.look("window_w") == "broken")
+	await _difficulty(host, client)
 	host.stand.finish()
 
 	# Lives and revive.
