@@ -53,11 +53,12 @@ const POSSESS_HOLD := 20.0
 ## It lets go when the tower is down to this share of its health (a brick
 ## build can fall well before its health is gone: DefenseBuild.dead_share).
 const POSSESS_LEAVE_AT := 0.5
-## What a possessed tower does to players near it, a second.
-const POSSESS_HURT := 6.0
-const POSSESS_HURT_REACH := 6.0
-## Share of its health a possessed tower loses a second (it rots from inside).
-const POSSESS_DRAIN := 0.04
+## A possessed tower turns on the team: a plasma bolt this often (world
+## time), at the nearest player in range, else the nearest other tower.
+const POSSESS_SHOT_EVERY := 1.4
+const POSSESS_SHOT_RANGE := 14.0
+const POSSESS_SHOT_DAMAGE := 10.0
+const POSSESS_SHOT_SPEED := 14.0
 
 var bricks: DefenseBricks
 var player_body: Node3D
@@ -100,8 +101,12 @@ var possessed := {}
 var possess_chance := 0.0
 var possessions := 0
 var _possess_in := POSSESS_EVERY
-## func(at: Vector3, radius: float, amount: float): hurt players near `at`.
-var hurt_near := Callable()
+## Bolts a possessed tower has fired (the gate reads it).
+var possessed_shots := 0
+## func() -> Array: the players' bodies a possessed tower may shoot.
+var player_bodies := Callable()
+## func(body: Node3D, amount: float) -> float: a bolt hit a player.
+var hurt_body := Callable()
 
 
 func _ready() -> void:
@@ -448,21 +453,24 @@ func seeping() -> int:
 
 ## Host: a live special now and then takes a tower near it (the tier's
 ## chance; never on easy or medium). One at a time. It hides inside, the tower
-## glows and hurts players near it; when the tower is down to
+## glows, stops defending and shoots plasma at the team (players first, then
+## other towers). It does not wear the tower down itself (a brick tower whose
+## bricks are knocked out can fall long before its health is gone); when the
+## team's hits bring it down to
 ## POSSESS_LEAVE_AT of its health (or after POSSESS_HOLD) the special comes out
 ## beside it, and the tower stands, damaged, to be repaired.
 func _tick_possess(d: float) -> void:
 	if not possessed.is_empty():
-		var t: TDDamageable = possessed.tower if is_instance_valid(possessed.tower) else null
-		possessed.left = float(possessed.left) - d
-		if t == null or not is_instance_valid(possessed.g) \
+		var t: TDDamageable = possessed.get("tower") if is_instance_valid(possessed.get("tower")) else null
+		possessed.left = float(possessed.get("left", 0.0)) - d
+		if t == null or not is_instance_valid(possessed.get("g")) \
 				or t.health_fraction() <= POSSESS_LEAVE_AT or float(possessed.left) <= 0.0:
 			_release_tower()
 			return
-		# The special rots the tower from inside; it comes out before it breaks.
-		t.take_damage(full_health(t) * POSSESS_DRAIN * d)
-		if hurt_near.is_valid():
-			hurt_near.call(t.global_position, POSSESS_HURT_REACH, POSSESS_HURT * d)
+		possessed.shot_in = float(possessed.shot_in) - d
+		if float(possessed.shot_in) <= 0.0:
+			possessed.shot_in = POSSESS_SHOT_EVERY
+			_possessed_shot(t)
 		return
 	if possess_chance <= 0.0:
 		return
@@ -512,8 +520,45 @@ func possess_tower(g: BaseGhost, t: TDDamageable) -> void:
 	glow.omni_range = 4.0
 	glow.position = Vector3(0.0, 1.5, 0.0)
 	t.add_child(glow)
-	possessed = {"g": g, "tower": t, "left": POSSESS_HOLD, "glow": glow}
+	# It stops defending while the special is in it (its own process off).
+	var mode_was := t.process_mode
+	t.process_mode = Node.PROCESS_MODE_DISABLED
+	possessed = {"g": g, "tower": t, "left": POSSESS_HOLD, "glow": glow,
+			"shot_in": POSSESS_SHOT_EVERY * 0.5, "mode_was": mode_was}
 	t.set_meta(&"possessed", true)
+
+
+## One bolt from the possessed tower `t`: at the nearest player in range, else
+## the nearest other tower. Aimed where the target is; it can be dodged.
+func _possessed_shot(t: TDDamageable) -> void:
+	var from := t.global_position + Vector3(0.0, 2.2, 0.0)
+	var target: Node3D = null
+	var best := POSSESS_SHOT_RANGE
+	var bodies: Array = player_bodies.call() if player_bodies.is_valid() else []
+	for b in bodies:
+		if is_instance_valid(b) and (b as Node3D).global_position.distance_to(from) < best:
+			best = (b as Node3D).global_position.distance_to(from)
+			target = b
+	if target == null:
+		for o in field.blockers():
+			if o != t and is_instance_valid(o) and (o as Node3D).global_position.distance_to(from) < best:
+				best = (o as Node3D).global_position.distance_to(from)
+				target = o
+	if target == null:
+		return
+	var aim := target.global_position + Vector3(0.0, 0.9, 0.0)
+	var p := GhostProjectile.launch(self, from, (aim - from).normalized() * POSSESS_SHOT_SPEED)
+	if p == null:
+		return
+	p.gravity = 0.0
+	p.damage = POSSESS_SHOT_DAMAGE
+	p.element_id = &"energy"
+	p.victims.append(target)
+	p.damage_sink = func(v: Node3D, amount: float, _e: StringName) -> float:
+		if v is TDDamageable:
+			return (v as TDDamageable).take_damage(amount)
+		return float(hurt_body.call(v, amount)) if hurt_body.is_valid() else 0.0
+	possessed_shots += 1
 
 
 ## The special comes out of its tower, beside it; the tower stays standing.
@@ -526,6 +571,7 @@ func _release_tower() -> void:
 		(possessed.glow as Node).queue_free()
 	if t != null:
 		t.remove_meta(&"possessed")
+		t.process_mode = int(possessed.get("mode_was", Node.PROCESS_MODE_INHERIT)) as Node.ProcessMode
 	if g != null:
 		g.visible = true
 		g.collision_layer = int(g.get_meta(&"seep_layer", Layers.PAWN))

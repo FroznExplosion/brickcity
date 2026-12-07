@@ -96,6 +96,37 @@ static func fits(kind: String, door_size: String) -> bool:
 	return SIZES.find(size_of(kind)) <= maxi(SIZES.find(door_size), 0)
 
 
+## One line on what a tier changes, from the table (the hub's tier list):
+## "ghosts x1.4, heavies from round 1, specials x1.5, 1 modifier, walls from round 2".
+static func summary(tier: int) -> String:
+	var parts: Array = ["ghosts x%.1f" % value("budget", tier)]
+	var la := ivalue("lives_add", tier)
+	if la != 0:
+		parts.append("%+d life" % la)
+	parts.append("heavies from round %d" % (ivalue("heavy_from_round", tier) + 1))
+	parts.append("tougher x%.2f" % value("ghost_health", tier))
+	var wr := ivalue("walls_from_round", tier)
+	parts.append("no spirits through walls" if wr > 8 else "walls from round %d" % (wr + 1))
+	var m := ivalue("modifiers", tier)
+	if m > 0:
+		parts.append("%d modifier%s" % [m, "" if m == 1 else "s"])
+	if tier >= EXTREME:
+		parts.append("always Over Budget")
+	if value("tower_possess", tier) > 0.0:
+		parts.append("specials take towers")
+	if ivalue("emergency_buy", tier) <= 0:
+		parts.append("no emergency builds to buy")
+	return ", ".join(parts)
+
+
+## The four tiers as a list, `current` marked (the hub at a relic).
+static func list_text(current: int) -> String:
+	var lines: Array = []
+	for t in NAMES.size():
+		lines.append("%s %-8s %s" % [">" if t == current else " ", NAMES[t].to_upper(), summary(t)])
+	return "\n".join(lines)
+
+
 static func kinds() -> Array:
 	_load()
 	return _costs.keys()
