@@ -209,3 +209,25 @@ sunken face is hard to see for that time.
     and the exposed-brick search the same. Output byte for byte the same
     (30 tiles and their sections, after shots, behind faces on and off); a
     rebuild with behind faces 7.2 -> 3.5 ms (sky light 1.4 of it now).
+
+## 6. A handful of real bricks, those looked at (2026-12-07)
+
+The user: 6000 real bricks out to 12 m is overkill; 3-4 bricks out the real
+bevel can hardly be told from the shader's painted one. TerrainBricks now
+lays **up to 10 within 5 m** (`max_bricks`, `range_m`). When more are in
+reach, `BrickTerrain.set_overlay_aim(aim_m)` (3 m a radian) ranks a brick by
+its distance plus that much per radian off the view's middle, so the bricks
+looked at win over those under the feet; 0 keeps nearest first, byte for
+byte. The recess still reaches `range_m`: a flat face sunk along the eye's
+ray with no box over it draws on the same pixel, so a partial set leaves no
+hole.
+
+`--gate=bricks` passes (10 laid in every view; fill 0.3 ms, was 0.4-0.7 with
+~1,500). The GPU ladder's step "overlay as before (12 m, 6000)" measures the
+old way against it: +0.02 / +0.16 ms GPU on the two views, within noise --
+the boxes were never the cost; the point is fewer instances and picks.
+
+**Seen, not fixed**: in the gate's dark room every real brick's top and left
+grooves draw a bright white line (`mine_bricks_room_wall_on.png`); with the
+old 6000 the whole wall had it. Something in the box shader's bevel lights
+the groove in the dark (not sky light: the gate's check of that passes).

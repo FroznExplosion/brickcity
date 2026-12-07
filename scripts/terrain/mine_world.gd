@@ -287,7 +287,14 @@ func _ready() -> void:
 	# The top course laid on the ground's bond, so it sits staggered on the
 	# courses under it like real LEGO (Docs/TerrainBond.md).
 	BrickTerrain.set_bond_top(true)
-	BrickTerrain.set_coarse_smooth_step(0)
+	# Far blocks blocky at every ring; -- --far-smooth=8 builds those sampled
+	# every 8 studs or coarser smooth, as heightfield_test does (Terrain.md
+	# 19.14; the A/B of 2026-12-07).
+	var far_smooth := 0
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--far-smooth="):
+			far_smooth = maxi(int(arg.get_slice("=", 1)), 0)
+	BrickTerrain.set_coarse_smooth_step(far_smooth)
 	# The sun moves, so nothing bakes it into the ground (set_sun_direction
 	# zero); the detail tiles cast into the shadow map instead.
 	BrickTerrain.set_sun_direction(Vector3.ZERO)
