@@ -13,6 +13,11 @@ a memory of how that relic was first contained, in its own era (past or
 future). Every relic stabilised lights a wing; all of them open the way to
 the spirit world for the finale.
 
+**The story** (2026-12-07): Docs/EstateStory.md -- the menu, the prologue
+as the couple, the robbers, the ghost, the ending, the epilogue. Where it
+differs from this opening (all four are pulled in; the husband guides
+through a watch), it wins; its section 11 lists the changes.
+
 This scene lives inside Printed Brick City, uses its systems, and is kept
 apart so that it could move to its own project later (section 2).
 
