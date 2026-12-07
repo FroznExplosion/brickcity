@@ -160,9 +160,41 @@ editor closed (memory rebuild-main-dll-after-cpp-merge).
 
 ## 4. State when written
 
-main 1e155dd4 (2026-12-06): running bond and jagged surface on by default, cliffs
-everywhere (per-biome Cliffs in the Biomes tab), the sky-light floors cheaper
-(15.12). All terrain probes pass `-- --fitted`. The cliff generator's terrain cost
-has not been benched on a quiet machine yet (other chats were running): take
-`terrain_stream_bench_probe -- --fitted --sections` three rounds before item 1 to
-have a baseline.
+main c5d144aa (2026-12-07): the running bond and the jagged surface are on by
+default, cliffs reach all land (each biome's Cliffs slider, Biomes tab), and the
+sky light's floors are cheaper (TerrainRegions 15.9-15.12). Every terrain probe
+passes with `-- --fitted`: terrain_bricks, terrain_audit, jut, edge_slopes,
+terrain_collapse, mine_world, terrain_nav, fluid.
+
+## 5. Things to know
+
+- **No quiet baseline yet.** The terrain's build cost under the new cliff
+  generator was never benched on a quiet machine (other chats' Godot runs were
+  going: 19-23 ms a tile, not trustworthy). Before item 1, take
+  `terrain_stream_bench_probe -- --fitted --sections` (and `--sky`), three rounds,
+  editor closed, no other Godot. Last quiet numbers, before the cliffs
+  (2026-12-06): running + jagged 14.0-14.2 / 23.6-27.5 ms a tile, mean / worst.
+- **The sky-light line has little margin.** mine_world_probe's "the pass costs
+  under 50% of a tile's bake" reads 46-47 % (was 51-53 % before 15.12). Terrain
+  changes that add faces push it back up; item 1 is the fix. The permission check
+  refused raising the line to 60 %: the user decides that, not a chat.
+- **The user's default mine world starts fresh** after these changes: the start
+  world is default.json under the current defaults, and saves are filed by a hash
+  of the generator settings (`MineWorld.save_path`). Any change to a generator
+  default does this again: say so in chat before merging one.
+- **Probes need `-- --fitted`** to use the game's ground. Without it the fit is
+  off, and the bond and jagged settings do nothing (a whole round of "passes"
+  was meaningless once, 2026-12-06).
+- **Brackets on jagged cliffs**: edge_slopes finds 11 now. They were down to 0-1
+  while overhangs covered every cliff; if they drop again, see TerrainRegions 15.10.
+- **Pictures of cliffs**: `--gate=cliff` (tools/shots/cliff_gate.gd) finds the
+  cliff the jagged surface changes most near the spawn and shoots it near and far;
+  `--cliff-at=x,z,dx,dz` repeats a spot. Windowed: copy override.cfg first.
+- **Power states fake slowdowns**: once every run became 5x slower with the chip at
+  50 °C; the heat log's `cpu_perf` fell 115 -> 33 %. Check that column before
+  believing a slow run.
+- **The bricks stay LEGO-sized.** The user ruled out cube cells (2026-12-06): the
+  estimate was 10-20 % off sampling and memory at most, for the cost of every
+  build, part and printable brick.
+- **Owned elsewhere**: items 4 (City and buildings) and 5 (Disasters) are
+  measure-and-prototype here, then handed to their area's chat (CLAUDE.md Areas).
