@@ -1989,6 +1989,40 @@ family), a separate task.
 together with the worst-ms keys, so its top 10 were all tallies. It now lists
 only the ms keys, plus any step over 3 ms.)
 
+### 14.11 Tried: detail only within its reach (2026-12-07; NOT kept)
+
+14.10's flight cost (+0.3 ms mean on Medium) came from making each new
+tile's detail nodes. The tried fix (branch commit 87b86731, reverted in
+08538ae7): the layer got its own ring round the camera, sized from its
+reach (30 m x Ground detail + RANGE_FADE: Medium 2 tiles, Low 1), instead
+of the scatter's 3. Tiles in the outer ring had made detail nodes that were
+never drawn. `-- --detail-all` kept the old way for the A/B.
+
+Same build, flight (`--gate=stop`, 50 m/s, the user's settings, Ground
+detail Medium), in the order old, new, new, old. Each run started at
+39-49 C after 3 quiet minutes, editor closed, no other Godot. heat_sum:
+peak 81-87 C, never held back, 3.4 GB+ free.
+
+| run | way | main mean | 90th | 99th ms | frames >33 ms |
+|---|---|---|---|---|---|
+| 1 | old | 6.09 | 11.66 | 20.06 | 0 |
+| 2 | ring | 6.11 | 11.31 | 22.01 | 0 |
+| 3 | ring | 5.86 | 11.05 | 21.43 | 0 |
+| 4 | old | 5.84 | 10.72 | 19.69 | 1 (44 ms, all draw) |
+
+- **No gain.** Mean 5.99 with the ring against 5.97 old. In straight flight
+  the ring only drops 2 of 7 columns of tiles (about 30 % of a 0.3 ms
+  cost, ~0.1 ms), which is below the run-to-run noise (0.25 ms).
+- **The 99th percentile got worse,** +1.8 ms in both ring runs (21.7 vs
+  19.9). When the camera crosses into a new tile, a whole row of tiles enters
+  the ring in that frame and makes its detail nodes at once, outside the
+  streamer's per-frame budget. The old way made them inside it, in
+  `add_instances`.
+- **Kept as it was.** 0.3 ms at 50 m/s, with no frame over 33 ms (14.10),
+  is not worth more here. A later fix would have to keep the work inside the
+  streamer's budget, for example by queueing ring changes into the instances phase,
+  not making them in the ring loop.
+
 ## 15. The running bond and the brick-jagged surface (2026-12-04; both OFF)
 
 The user's plan of 2026-12-03 after 13.4 (most bricks up close look 1x1 and
