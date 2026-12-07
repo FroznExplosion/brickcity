@@ -203,3 +203,62 @@ terrain_collapse, mine_world, terrain_nav, fluid.
   build, part and printable brick.
 - **Owned elsewhere**: items 4 (City and buildings) and 5 (Disasters) are
   measure-and-prototype here, then handed to their area's chat (CLAUDE.md Areas).
+
+## 6. Handoff 2026-12-07 (second chat): done, asked for, left
+
+### Done in that chat (main 3f57c7a3, DLL rebuilt)
+
+- **Item 1** (TerrainRegions 15.13): same bytes, ~0.8 ms a tile.
+- **Quiet baseline** (15.13): lit, with cliffs, 20.2-20.6 ms a tile, worst 41-43.
+- **Overlay cut to a handful** (BrickOverlay.md 6): up to 10 real bricks
+  within 5 m (were 6000 within 12 m), ranked by distance + 3 m a radian off
+  the view's middle (`BrickTerrain.set_overlay_aim`, `TerrainBricks.aim_m`).
+  The user: "much better with less real bricks".
+- **Smooth far ground measured** (15.14): +20 % triangles in the mine world,
+  same GPU; left blocky. `-- --far-smooth=8` stays for the A/B.
+- The user's world_view.cfg fixed: Distant ground Medium (was Off: that is
+  what fogged LOD 1+ away), cave tiles 4 (was 8). Ground detail is still
+  Off (their choice, told).
+
+### Asked for by the user, not started (do these first)
+
+1. **Real bricks by view only, out to 12 m again.** Range back to 12 m,
+   keep a small max (~10). Pick only what the eye is looking at (the
+   middle of the view, by angle, not nearest-to-feet). If the looked-at
+   ground is past 12 m, lay NO real bricks -- do not fall back to near
+   bricks at the view's edge -- until the eye looks at near ground again.
+   Where: `overlay_pick` / `overlay_pick_fast` (brick_terrain.cpp, the
+   AIMED block before nth_element) and terrain_bricks.gd. Likely: rank by
+   angle only within a narrow cone (a few degrees round the middle), drop
+   candidates outside it. Keep `--gate=bricks` passing (its views look at
+   near ground; "bricks laid >= min(max, 5)").
+2. **Stud shadows: how many are drawn, and a distance cut.** They look
+   drawn everywhere but can't be told past ~10 m: count them (the terrain
+   shader's `stud_shadows`, terrain.gdshader; studs as instances in
+   TerrainTile), then fade/skip past ~10 m. The GPU ladder row "terrain
+   shader stud_shadows off" was +0.19 / -0.01 ms (noise) -- measure on a
+   quiet machine, flat out.
+3. **Stud shadows are round; studs are hexagons** (octagonal-looking in
+   pictures). Make the shadow the stud's shape.
+4. **Stud shadows never update.** They don't follow light sources (lamps,
+   lava, torch) or the sun turning. The user's idea: for the sun, don't use a
+   real shadow -- slide a shadow image by the sun's direction (cheap: a
+   uniform `sun_dir` the shader already gets). For point lights, maybe the
+   nearest one or two the same way.
+
+### Issue found, not fixed
+
+- **White grooves on real bricks in dark rooms** (BrickOverlay.md 6):
+  `--gate=bricks` room_wall picture, every real brick's top/left groove is
+  a bright line; was on every brick with 6000 too. Box shader's bevel lit
+  in the dark, not sky light (that check passes).
+
+### Still left from the plan (section 1)
+
+Item 3 dynamic resolution next, then item 2 (bits, 64 cells; the bounds
+pass's cost is the first-touch opacity and floor reads, 15.13), then 4 and
+5 (measure, prototype, hand over), then 6 (spike doc only). The sky-light
+test line still reads 47-48 % of 50 %.
+
+Starting prompt: "Read Docs/HandoffVoxelDigPerf.md (section 6 first) and
+CLAUDE.md, then do section 6's asks 1-4, then item 3."
