@@ -31,6 +31,9 @@ how to measure, done when.
 
 ### 1. Sky light: work each point's corners out once (Terrain)
 
+**DONE 2026-12-07** (TerrainRegions 15.13): same bytes, about 0.8 ms a
+tile (4 %), the pass share 48-49 % -> 47-48 %. Next: item 3, then 2.
+
 - **What**: `sky_light_pass` (brick_terrain.cpp) walks every vertex, stud and
   overlay-brick corner twice. The bounds pass finds the fill's box; the light loops
   then do the same `corners()` / `OPQ` / `SKY` again. Keep, per point, its cell
@@ -168,6 +171,8 @@ terrain_collapse, mine_world, terrain_nav, fluid.
 
 ## 5. Things to know
 
+- **Quiet baseline taken 2026-12-07** (TerrainRegions 15.13): lit, with the
+  cliffs, 20.2-20.6 ms a tile mean, worst 41-43. The note below is history.
 - **No quiet baseline yet.** The terrain's build cost under the new cliff
   generator was never benched on a quiet machine (other chats' Godot runs were
   going: 19-23 ms a tile, not trustworthy). Before item 1, take
