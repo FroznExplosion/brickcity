@@ -680,30 +680,44 @@ func _drop_patch() -> GhostSlimePatch:
 
 ## An expanding ring on the floor. Additive, like every other effect here: it can only brighten,
 ## so whatever is standing inside it stays readable through it.
+##
+## One torus and one material a colour, shared by every ring (a Mire pulses one every 1.1 s:
+## a fresh TorusMesh and StandardMaterial3D each time cost a 14-21 ms frame,
+## Docs/EstateHouse.md 9.20); each ring fades by its own node's `transparency`. On the ghost's
+## floor, not at world height 0, so it shows on an upper storey too.
+static var _ring_mesh: TorusMesh = null
+static var _ring_mats := {}
+
 func _ring(at: Vector3, radius: float, col: Color) -> void:
 	var parent := _world()
 	if parent == null:
 		return
+	if _ring_mesh == null:
+		_ring_mesh = TorusMesh.new()
+		_ring_mesh.inner_radius = 0.86
+		_ring_mesh.outer_radius = 1.0
+	var mat: StandardMaterial3D = _ring_mats.get(col)
+	if mat == null:
+		mat = StandardMaterial3D.new()
+		mat.albedo_color = col
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		mat.emission_enabled = true
+		mat.emission = col
+		mat.emission_energy_multiplier = 2.2
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_ring_mats[col] = mat
 	var mi := MeshInstance3D.new()
-	var m := TorusMesh.new()
-	m.inner_radius = 0.86
-	m.outer_radius = 1.0
-	mi.mesh = m
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = col
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	mat.emission_enabled = true
-	mat.emission = col
-	mat.emission_energy_multiplier = 2.2
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mi.mesh = _ring_mesh
 	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
-	mi.global_position = Vector3(at.x, 0.08, at.z)
+	var floor_y := ghost.global_position.y if ghost != null and is_instance_valid(ghost) else 0.0
+	mi.global_position = Vector3(at.x, floor_y + 0.08, at.z)
 	mi.scale = Vector3(0.2, 1.0, 0.2)
 	var tw := mi.create_tween()
 	tw.tween_property(mi, "scale", Vector3(radius, 1.0, radius), 0.5)
-	tw.parallel().tween_property(mat, "albedo_color:a", 0.0, 0.6)
+	tw.parallel().tween_property(mi, "transparency", 1.0, 0.6)
 	tw.tween_callback(mi.queue_free)
 
 
