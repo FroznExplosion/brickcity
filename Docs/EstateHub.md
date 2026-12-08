@@ -11,12 +11,25 @@ break, fuses blow, rot grows over a door, the stabilised relics rattle when
 their wing is in danger. Fixing things is the small calm loop between the
 big loud ones.
 
+**The story** (Docs/EstateStory.md; brought in line 2026-12-08): the
+players are the robbers, trapped on the grounds. The **caretakers are the
+homeowners, the couple** (the husband and the wife, names undecided); both,
+and their two friends, were pulled into the portal in the prologue. The
+caretaker who talks is **the husband**, through the pocket watch and at the
+clocks and mirrors (section 9). The **pedestals start empty**: each relic
+is taken out of its era by its mission and brought back (section 5). The
+story beats are the ghost's **decay** (section 4), and the house **cannot
+be restored**, for now. **Ghosts roam the house** Luigi's Mansion-style,
+appearing at times while the team is in a room; how they spawn is not
+decided (EstateStory.md 6.1).
+
 **Decided (user, 2026-12-04):**
 
 1. **The house never gets worse by time.** No clock, no dice: it changes
    only by story beats we write (section 4).
 2. **Progress is never undone.** A stabilised relic stays stabilised, a lit
-   wing stays lit; a lost replay takes nothing away.
+   wing stays lit; a lost replay takes nothing away. (And the reverse holds
+   too, user 2026-12-08: the house is never made whole again, for now.)
 3. **Planks are free:** every player always has them. No pile, no cost.
 4. The hub scene and the relic loop (section 10, steps 3-4) **wait for the
    Net and House chats**.
@@ -152,7 +165,15 @@ line on screen) follow from the command on every machine and are not sent.
 The house never gets worse by itself (user, 2026-12-04): no clock, no
 dice, nothing while a mission is on. It changes only by **story beats** we
 write, in `content/estate/data/estate_story.json` (every pack's, in order),
-run by `HubDirector` (`scripts/estate/hub/hub_director.gd`, host only):
+run by `HubDirector` (`scripts/estate/hub/hub_director.gd`, host only).
+
+**In the story** (EstateStory.md 2.2, 6) the beats are the ghost's
+**decay**, after each relic brought back: locks and hinges rust, dust
+hangs in the air, wood greys, clocks run backwards, the couple's photos
+fade, and the windows, fuses and rot below are how that reaches the
+team's hands. It only ever gets worse: the house **cannot be restored**,
+for now (user, 2026-12-08; EstateStory.md 9 has the parked restored end
+state).
 
 ```
 {"id": "first_return",
@@ -180,7 +201,7 @@ What a beat can do, and the team's answer:
 | **Breaks a window** | `panel_set(id, broken)` | lay planks in (every player always has them): `panel_set(id, boarded)` |
 | **Grows rot** at a window, over its door | `rot_set(id, amount)`, `panel_set(<door>_rot, intact)` | board the window; the beam burns rot off the door (later, Estate.md 3): `panel_set(<door>_rot, broken)` |
 | **Blows a fuse** | `fuse_set(id, blown)`: that circuit's lamps go out | at the fuse box, hold the interact key 2 s: `fuse_set(id, ok)` |
-| *(later)* mirrors, clocks | — | replay the caretakers' past as hints |
+| *(later)* mirrors, clocks | — | the husband appears at them (section 9); later they replay the couple's past as hints |
 
 **A relic rattles** when a beat leaves its wing in danger (a broken window,
 or rot over 0.5) and it is stabilised: a warning to go and look. It costs
@@ -190,6 +211,13 @@ nothing if ignored. A sealed relic never rattles.
 says what (section 9). That is help, not a cost.
 
 ## 5. The relic: a mission for the whole team, and back
+
+**In the story** (EstateStory.md 6): the ghost stole the relics, so the
+**pedestals stand empty** from the start, and each pedestal's painting is
+the door into its relic's era. A mission takes the relic **out** of the
+moment it was first used and brings it back; "stabilised" in the state
+means the relic is back on its pedestal. (Until the paintings exist, the
+team uses the pedestal itself, as below.)
 
 Interact at the relic -> the caretaker's briefing (a few lines, section 9)
 -> hold the interact key 1.5 s to go (any player; it is a request, the
@@ -339,8 +367,22 @@ What House gave the hub (2026-12-06, EstateHouse.md 9.11), all used by
 
 ## 9. The caretaker
 
-A projection bound to the house (Estate.md, the opening): a pale glowing figure by the
-relic, text first, voice later.
+**The caretakers are the homeowners, the couple** (user, 2026-12-08); the
+one who talks to the team is **the husband**, from the other side of the
+portal (EstateStory.md 5.2):
+
+- **The pocket watch** is his radio: the robbers picked it up in the
+  intro, and he speaks through it anywhere (the house, the eras, the
+  finale).
+- **Grandfather clocks and mirrors** are where he can appear: near a new
+  wing or a puzzle the nearest clock chimes and his figure stands by it to
+  point at a locked door, a lever, a window to board. (Not built: no clocks
+  or mirrors in the house yet.)
+- He never fights. Text first, voice later. His name is undecided: the
+  screen says "The Husband" until it is.
+
+(Before the story it was a projection by the relic, "The Caretaker". The
+class keeps its name: `HubCaretaker` is whoever the caretaker is.)
 
 - **Lines** live in `content/estate/data/estate_caretaker.json`
   (`HubCaretaker`), keyed by what happened: `arrive_first`, `arrive`,
@@ -406,5 +448,8 @@ Each step merged when it works, probes headless.
 1. What carries over between missions (Estate.md 8, open 1): the save has room
    for it; the hub only keeps the relics today.
 2. One save slot or several (co-op: the host's estate is the one played).
-3. The story beats themselves: `estate_story.json` holds three placeholders
-   until the campaign's story is written.
+3. The story beats themselves: the story is written (EstateStory.md); the
+   decay beats replace the three placeholders in `estate_story.json`
+   (EstateStory plan, step 2).
+4. Ghosts roaming the house (EstateStory.md 6.1): how they spawn, and
+   whether they may break things (today only beats do).
