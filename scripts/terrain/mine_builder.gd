@@ -1392,7 +1392,7 @@ func pick_target() -> void:
 		inv.pick(host.wiring.devices[target.device].item)
 		return
 	if target.has("cable"):
-		inv.pick(&"cable")
+		inv.pick(&"pipe" if host.wiring.pipes.has(target.cable) else &"cable")
 		return
 	# The material that lays it, set to that colour.
 	var m := int(target.material)
@@ -1435,7 +1435,7 @@ func _place_wiring(k: String, id: StringName) -> bool:
 	var cell: Vector3i = Vector3i(target.cell) + Vector3i(target.normal)
 	var ok := false
 	if k == "wire":
-		ok = host.wiring.place_cable(cell)
+		ok = host.wiring.place_cable(cell, false, id == &"pipe")
 	else:
 		# A device faces away from the player placing it.
 		var cam: Camera3D = host._eye_camera()

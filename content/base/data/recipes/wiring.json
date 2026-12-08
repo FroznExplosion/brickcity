@@ -38,6 +38,10 @@
 		{ "name": "Dial", "inputs": { "#stone": 3, "cable": 2 }, "station": "workbench", "output": "dial", "category": "items" },
 		{ "name": "Clue tablet", "inputs": { "#stone": 6 }, "station": "workbench", "output": "clue_tile", "category": "items" },
 		{ "name": "Puzzle plate", "inputs": { "#stone": 6, "glass": 3, "cable": 1 }, "station": "workbench", "output": "puzzle_plate", "category": "items" },
-		{ "name": "Locked chest", "inputs": { "chest": 1, "iron_ingot": 2, "cable": 1 }, "station": "workbench", "output": "locked_chest", "category": "items" }
+		{ "name": "Locked chest", "inputs": { "chest": 1, "iron_ingot": 2, "cable": 1 }, "station": "workbench", "output": "locked_chest", "category": "items" },
+		{ "name": "Pipes", "inputs": { "iron_ingot": 1, "glass": 1 }, "station": "workbench", "output": "pipe", "count": 8, "category": "items" },
+		{ "name": "Intake", "inputs": { "#stone": 3, "iron_ingot": 2 }, "station": "workbench", "output": "intake", "category": "items" },
+		{ "name": "Valve", "inputs": { "iron_ingot": 2, "cable": 1 }, "station": "workbench", "output": "valve", "category": "items" },
+		{ "name": "Pressure sensor", "inputs": { "#stone": 3, "glass": 3, "iron_ingot": 1, "cable": 2 }, "station": "workbench", "output": "pressure_sensor", "category": "items" }
 	]
 }
