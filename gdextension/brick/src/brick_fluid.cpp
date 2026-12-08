@@ -1816,7 +1816,7 @@ inline double clock_s() { return (double)Time::get_singleton()->get_ticks_usec()
 /// short sides on the band's outer edge where the tiers' pieces meet it.
 /// Marks the drawn sea studs for the tiers' mask; true if any mark changed.
 constexpr float SKIRT_M = 0.42f;   ///< a piece's sides, as deep as a brick
-bool mesh_sea_tops(int tx, int tz, const bool *top, const bool *ocean, MeshBuf &m) {
+bool mesh_sea_tops(int tx, int tz, const bool *top, const bool *ocean, const float *splash, MeshBuf &m) {
     constexpr int M = REAL_BAND, W = SX + 2 * M, OUT_D = REAL_BAND + 1;
     uint8_t d[W * W];
     const int sb = g_sea_b - 1;
@@ -1873,7 +1873,6 @@ bool mesh_sea_tops(int tx, int tz, const bool *top, const bool *ocean, MeshBuf &
     // AT the sea level, as the tiers' tops: 1.5 cm under it (TOP_SINK) their
     // sides showed along the seam as a bright line (the user, 2026-11-25).
     const float y = (float)(g_sea_b * 3) * PLATE_M;
-    const Color cc(1.0f, 0.0f, 1.0f, 0.5f);   // b: sky level, open (sky_levels_into)
     const Vector3 dn(0.0f, SKIRT_M, 0.0f);
     for (int lz = 0; lz < SX; ++lz) {
         for (int lx = 0; lx < SX; ++lx) {
@@ -1881,6 +1880,8 @@ bool mesh_sea_tops(int tx, int tz, const bool *top, const bool *ocean, MeshBuf &
             const float x0 = (float)(tx * SX + lx) * STUD_M, x1 = (float)(tx * SX + lx + 1) * STUD_M;
             const float z0 = (float)(tz * SX + lz) * STUD_M, z1 = (float)(tz * SX + lz + 1) * STUD_M;
             const Vector2 mid((x0 + x1) * 0.5f, (z0 + z1) * 0.5f);
+            // b: sky level, open (sky_levels_into); a: the splash of a fall.
+            const Color cc(1.0f, 0.0f, 1.0f, splash[lx + SX * lz]);
             const Vector3 a(x0, y, z0), b(x0, y, z1), cq(x1, y, z1), d(x1, y, z0);
             m.sea_quad(a, b, cq, d, Vector3(0, 1, 0), cc, mid);
             m.sea_quad(d, cq, cq - dn, d - dn, Vector3(1, 0, 0), cc, mid, SKIRT_M);
@@ -1952,6 +1953,52 @@ double mesh_tile(int tx, int tz, Array &water, Array &lava) {
     bool sea_ocean[SX * SX] = {};
     bool any_sea = false;
     auto it = g_tile_secs.find(tkey(tx, tz));
+    // SPLASH (2026-12-04; the user: a stream falling into the sea read as a
+    // glass brick, no splash): the feet of this tile's waterfalls -- a falling
+    // water cell over anything but more of the fall: water, or the sand of the
+    // shallows under the shore's water -- and, for each open top, how
+    // much white water it carries (COLOR.a, water_fluid.gdshader): a stud from
+    // a foot full, two studs half. One value a stud, as the sea's 1x1 pieces.
+    std::vector<Vector3i> feet;
+    if (it != g_tile_secs.end()) {
+        for (int sb : it->second) {
+            Section *s = sec_find(tx, sb, tz);
+            if (s == nullptr || s->wet <= 0) continue;
+            for (int lb = 0; lb < SB; ++lb) {
+                for (int col = 0; col < SX * SX; ++col) {
+                    if (!s->ready[col]) continue;
+                    const int lx = col % SX, lz = col / SX;
+                    const Cell &c = s->c[Section::idx(lx, lb, lz)];
+                    if (!c_wet(c) || c_fluid(c) != F_WATER || c_kind(c) != K_FALL) continue;
+                    const int x = tx * SX + lx, z = tz * SX + lz, b = sb * SB + lb;
+                    const Cell &d = wcell(x, b - 1, z);
+                    if (!(c_wet(d) && c_fluid(d) == F_WATER && c_kind(d) == K_FALL)) feet.push_back(Vector3i(x, b, z));
+                }
+            }
+        }
+    }
+    // A top at course b: a foot in its own course (the water spread round
+    // the fall's last cell), the one above (the pool the fall lands in) or
+    // the one below (water a course up beside the foot: a stream's run-out
+    // over the sea lies a course over a fall's foot in the sea's own course).
+    auto splash_at = [&](int x, int b, int z) -> float {
+        float sp = 0.0f;
+        for (const Vector3i &ft : feet) {
+            if (ft.y < b - 1 || ft.y > b + 1) continue;
+            const int dd = std::max(std::abs(ft.x - x), std::abs(ft.z - z));
+            if (dd == 0 || dd > 2) continue;
+            sp = std::max(sp, dd == 1 ? 1.0f : 0.5f);
+        }
+        return sp;
+    };
+    float band_splash[SX * SX] = {};
+    if (!feet.empty()) {
+        for (int lz = 0; lz < SX; ++lz) {
+            for (int lx = 0; lx < SX; ++lx) {
+                band_splash[lx + SX * lz] = splash_at(tx * SX + lx, g_sea_b - 1, tz * SX + lz);
+            }
+        }
+    }
     if (it != g_tile_secs.end()) {
         std::vector<int> sbs = it->second;
         for (int sb : sbs) {
@@ -2007,22 +2054,12 @@ double mesh_tile(int tx, int tz, Array &water, Array &lava) {
                             if (!c_wet(d) || c_fluid(d) != f) break;
                             depth += d.amt;
                         }
-                        float fx = 0.0f, fz = 0.0f;
-                        if (c_kind(c) == K_FLOW) {
-                            for (int i = 0; i < 4; ++i) {
-                                const Cell &n = cell(x + DX[i], b, z + DZ[i]);
-                                int nd;
-                                if (c_wet(n) && c_fluid(n) == f) nd = c_fed(n) ? c_dist(n) : c_dist(c) + 1;
-                                else if (c_cap(n) > 0) nd = c_dist(c) + 2;
-                                else continue;
-                                fx += (float)DX[i] * (float)(nd - c_dist(c));
-                                fz += (float)DZ[i] * (float)(nd - c_dist(c));
-                            }
-                            const float l = std::sqrt(fx * fx + fz * fz);
-                            if (l > 0.001f) { fx /= l; fz /= l; }
-                        }
                         const float kind = c_kind(c) == K_FLOW ? 0.5f : c_kind(c) == K_FALL ? 1.0f : 0.0f;
-                        const Color cc(std::min(1.0f, (float)depth / (float)(4 * CU)), kind, 1.0f, fz * 0.5f + 0.5f);   // b: sky level (sky_levels_into)
+                        // a: the splash round a fall's foot (water_fluid's foam);
+                        // it was the flow's direction, which the shader no
+                        // longer reads (one texture the same way everywhere).
+                        const Color cc(std::min(1.0f, (float)depth / (float)(4 * CU)), kind, 1.0f,
+                                f == F_WATER ? splash_at(x, b, z) : 0.0f);   // b: sky level (sky_levels_into)
                         const float x0 = (float)x * STUD_M, x1 = (float)(x + 1) * STUD_M;
                         const float z0 = (float)z * STUD_M, z1 = (float)(z + 1) * STUD_M;
                         const float P = UNIT_M;
@@ -2199,7 +2236,7 @@ double mesh_tile(int tx, int tz, Array &water, Array &lava) {
         }
     }
     if (any_sea) {
-        if (mesh_sea_tops(tx, tz, sea_top, sea_ocean, buf[F_WATER])) g_out_mask = true;
+        if (mesh_sea_tops(tx, tz, sea_top, sea_ocean, band_splash, buf[F_WATER])) g_out_mask = true;
     } else if (clear_real_marks(tx, tz)) {
         g_out_mask = true;
     }
@@ -2249,7 +2286,7 @@ void mesh_tile_far(int tx, int tz, Array &water, Array &lava) {
                 const float x0 = (float)(tx * SX + bx) * STUD_M, x1 = (float)(tx * SX + bx + FAR_B) * STUD_M;
                 const float z0 = (float)(tz * SX + bz) * STUD_M, z1 = (float)(tz * SX + bz + FAR_B) * STUD_M;
                 const float y = (float)top * UNIT_M - TOP_SINK;
-                const Color cc(std::min(1.0f, (float)(depth + CU) / (float)(4 * CU)), 0.0f, 1.0f, 0.5f);   // b: sky level, open
+                const Color cc(std::min(1.0f, (float)(depth + CU) / (float)(4 * CU)), 0.0f, 1.0f, 0.0f);   // b: sky level, open; a: no splash
                 buf[fl].quad(Vector3(x0, y, z0), Vector3(x0, y, z1), Vector3(x1, y, z1), Vector3(x1, y, z0),
                         Vector3(0, 1, 0), cc);
             }
