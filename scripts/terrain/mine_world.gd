@@ -473,6 +473,10 @@ func _ready() -> void:
 			# A cliff face's picture (Docs/TerrainRegions.md 15.10).
 			_farm_gate = preload("res://tools/shots/cliff_gate.gd").new()
 			_farm_gate.run(self)
+		elif "--gate=studshadow" in OS.get_cmdline_user_args():
+			# The studs' painted shadows (Docs/HandoffVoxelDigPerf.md 6).
+			_farm_gate = preload("res://tools/shots/stud_shadow_gate.gd").new()
+			_farm_gate.run(self)
 		elif "--gate=look" in OS.get_cmdline_user_args():
 			_run_look_gate()
 		elif "--gate=cave" in OS.get_cmdline_user_args():
@@ -10087,6 +10091,9 @@ func _run_bricks_gate() -> void:
 	var eye_out := Vector3(gx * stud, (gy + 1) * plate + 1.7, gz * stud)
 	views.append(["ground", Transform3D(Basis(), eye_out).looking_at(eye_out + Vector3(-3.0, -1.6, 1.0))])
 	views.append(["ground_far", Transform3D(Basis(), eye_out).looking_at(eye_out + Vector3(-4.0, -0.4, -2.0))])
+	# Over the horizon: the view's middle meets no brick within reach, so none
+	# is laid (view only, the user 2026-12-08), not those at the view's foot.
+	views.append(["sky", Transform3D(Basis(), eye_out).looking_at(eye_out + Vector3(-4.0, 1.2, -2.0))])
 	# The dark room's own bricks, from each room view's pick: none lit by the
 	# sky on a face inside it (the light is the bake's, of the faces it drew),
 	# and no box reaching into its air.
@@ -10132,6 +10139,9 @@ func _run_bricks_gate() -> void:
 		return [n_lit, n_in]
 	var room_count := 0
 	var out_count := 0
+	var past_laid := 0      # bricks laid in views whose middle looked past the reach
+	var past_views := 0
+	var off_middle := 0     # laid bricks (not the one looked at) outside the look angle
 	for v: Array in views:
 		var t: Transform3D = v[1]
 		shot_cam.global_transform = t
@@ -10145,6 +10155,18 @@ func _run_bricks_gate() -> void:
 		bricks.set_enabled(true)
 		await _frames(3)
 		print("[mine-bricks] %-11s %s" % [v[0], bricks.readout()])
+		if bricks.look_m < 0.0:
+			past_views += 1
+			past_laid += bricks.count
+		var e0 := to_local(shot_cam.global_position)
+		var f0 := (global_transform.basis.inverse() * -shot_cam.global_transform.basis.z).normalized()
+		var off_here := 0
+		for i in bricks.count:
+			var k := i * TerrainBricks.STRIDE
+			var to := Vector3(bricks.buffer[k + 3], bricks.buffer[k + 7], bricks.buffer[k + 11]) - e0
+			if rad_to_deg(to.angle_to(f0)) > bricks.look_deg + 0.01:
+				off_here += 1
+		off_middle += maxi(off_here - 1, 0)   # the brick hit may sit off-angle (a big box close by)
 		if str(v[0]).begins_with("room"):
 			room_count = maxi(room_count, bricks.count)
 			var got: Array = scan.call(str(v[0]))
@@ -10152,7 +10174,13 @@ func _run_bricks_gate() -> void:
 			intrude += int(got[1])
 		else:
 			out_count = maxi(out_count, bricks.count)
-	var ok: bool = lit == 0
+	var ok: bool = past_views >= 1 and past_laid == 0
+	check.call(ok, "looking past %.0f m lays no brick (%d views, %d laid)" % [bricks.range_m, past_views, past_laid])
+	fails += 0 if ok else 1
+	ok = off_middle == 0
+	check.call(ok, "every brick laid within %.0f deg of the view's middle (%d outside)" % [bricks.look_deg, off_middle])
+	fails += 0 if ok else 1
+	ok = lit == 0
 	check.call(ok, "no sky light on the dark room's corners (%d bricks lit)" % lit)
 	fails += 0 if ok else 1
 	ok = intrude == 0

@@ -2399,6 +2399,9 @@ static std::atomic<bool> g_overlay_facing{ true };
 /// Metres a radian off the view's middle added to a brick's distance when
 /// the overlay picks fewer than are in reach (0: nearest first).
 static std::atomic<float> g_overlay_aim{ 0.0f };
+/// VIEW ONLY (overlay_rank): the half angle (radians) round the view's middle
+/// the overlay lays bricks in, those the eye looks at only; 0: off (aimed).
+static std::atomic<float> g_overlay_look{ 0.0f };
 
 
 /// A slope piece's top height at `s` studs from its back edge, in metres.
@@ -4073,6 +4076,10 @@ void BrickTerrain::set_overlay_facing(bool on) { g_overlay_facing.store(on, std:
 bool BrickTerrain::get_overlay_facing() { return g_overlay_facing.load(std::memory_order_relaxed); }
 void BrickTerrain::set_overlay_aim(double m) { g_overlay_aim.store((float)std::max(m, 0.0), std::memory_order_relaxed); }
 double BrickTerrain::get_overlay_aim() { return g_overlay_aim.load(std::memory_order_relaxed); }
+void BrickTerrain::set_overlay_look(double deg) {
+    g_overlay_look.store((float)(std::max(deg, 0.0) * Math_PI / 180.0), std::memory_order_relaxed);
+}
+double BrickTerrain::get_overlay_look() { return g_overlay_look.load(std::memory_order_relaxed) * 180.0 / Math_PI; }
 bool BrickTerrain::get_flat_mode() { return g_flat_mode; }
 
 Dictionary BrickTerrain::carve(Vector3 world_point, double radius_m) {
@@ -10810,6 +10817,105 @@ static inline float pack_rgb(float r, float g, float b) {
     return (float)(q(r) | (q(g) << 8) | (q(b) << 16));
 }
 
+/// The overlay's ranking, shared by overlay_pick and overlay_pick_fast (their
+/// answers stay byte for byte the same). `cands` are those in reach, in the
+/// cone and facing the eye; the first `take` (returned) are laid.
+///
+/// VIEW ONLY (the user, 2026-12-08; set_overlay_look): the bricks the eye
+/// looks at, out to the whole reach, and none elsewhere. The eye's middle ray
+/// finds the first brick box it enters. None within `r` (the eye looks past
+/// the reach, at the sky, or far ground): NO brick is laid -- not the near
+/// ones at the view's edge -- until it looks at near ground again. Else those
+/// within `look` of the middle and no deeper than a metre past the hit (not
+/// behind a crest), the smallest angle first, the hit brick before all.
+///
+/// Else AIMED (2026-12-07): distance plus `aim` metres a radian off the
+/// middle, or nearest first with aim 0.
+template <class C>
+static int64_t overlay_rank(std::vector<C> &cands, const Vector3 &eye, const Vector3 &f, float r,
+        int max_bricks, float &far_m, float &look_m) {
+    const int64_t total = (int64_t)cands.size();
+    int64_t take = std::min<int64_t>(total, std::max(0, max_bricks));
+    far_m = r;
+    look_m = -1.0f;
+    const float look = g_overlay_look.load(std::memory_order_relaxed);
+    if (look > 0.0f) {
+        constexpr float DEPTH = 1.0f;
+        float th = std::numeric_limits<float>::infinity();
+        size_t hit = SIZE_MAX;
+        for (size_t i = 0; i < cands.size(); ++i) {
+            const float *b = cands[i].b;
+            float t0 = 0.0f, t1 = th;
+            bool in = true;
+            for (int ax = 0; ax < 3 && in; ++ax) {
+                const float o = eye[ax], d = f[ax], lo = b[ax], hi = b[3 + ax];
+                if (std::fabs(d) < 1e-8f) {
+                    in = o >= lo && o <= hi;
+                    continue;
+                }
+                float ta = (lo - o) / d, tb = (hi - o) / d;
+                if (ta > tb) {
+                    std::swap(ta, tb);
+                }
+                t0 = std::max(t0, ta);
+                t1 = std::min(t1, tb);
+                in = t0 <= t1;
+            }
+            if (in && t0 < th) {
+                th = t0;
+                hit = i;
+            }
+        }
+        if (hit == SIZE_MAX || th > r) {
+            return 0;
+        }
+        look_m = th;
+        const float cos_cap = std::cos(look);
+        size_t w = 0;
+        for (size_t i = 0; i < cands.size(); ++i) {
+            C c = cands[i];
+            const float *b = c.b;
+            const Vector3 to = Vector3((b[0] + b[3]) * 0.5f, (b[1] + b[4]) * 0.5f, (b[2] + b[5]) * 0.5f) - eye;
+            const float tl = to.length();
+            const float cs = tl > 1e-4f ? to.dot(f) / tl : 1.0f;
+            if (i != hit && (std::sqrt(c.d2) > th + DEPTH || cs < cos_cap)) {
+                continue;
+            }
+            c.d2 = i == hit ? -2.0f : -cs;   // a rank from here on: the hit, then the smallest angle
+            cands[w++] = c;
+        }
+        cands.resize(w);
+        take = std::min<int64_t>((int64_t)w, std::max(0, max_bricks));
+        if (take < (int64_t)w) {
+            std::nth_element(cands.begin(), cands.begin() + take, cands.end(),
+                    [](const C &x, const C &y) { return x.d2 < y.d2; });
+        }
+        return take;
+    }
+    const float aim = g_overlay_aim.load(std::memory_order_relaxed);
+    if (take < total && aim > 0.0f) {
+        // AIMED (the user, 2026-12-07: a few real bricks, those looked at
+        // first; past 3-4 bricks the shader's bevel looks the same): a
+        // brick's distance plus `aim` metres a radian off the view's middle.
+        // The ground's recess still reaches range_m (far_m): a face sunk
+        // along the eye's ray with no box on it draws on the same pixel.
+        for (C &c : cands) {
+            const float *b = c.b;
+            const Vector3 to = Vector3((b[0] + b[3]) * 0.5f, (b[1] + b[4]) * 0.5f, (b[2] + b[5]) * 0.5f) - eye;
+            const float tl = to.length();
+            const float ang = tl > 1e-4f ? std::acos(std::clamp(to.dot(f) / tl, -1.0f, 1.0f)) : 0.0f;
+            c.d2 = std::sqrt(c.d2) + aim * ang;   // a rank from here on, not a distance
+        }
+        std::nth_element(cands.begin(), cands.begin() + take, cands.end(),
+                [](const C &x, const C &y) { return x.d2 < y.d2; });
+    } else if (take < total) {
+        std::nth_element(cands.begin(), cands.begin() + take, cands.end(),
+                [](const C &x, const C &y) { return x.d2 < y.d2; });
+        far_m = std::sqrt(cands[(size_t)take].d2);
+    }
+    return take;
+}
+
 Dictionary BrickTerrain::overlay_pick(const Array &lists, Vector3 eye, Vector3 forward, double range_m,
         double cos_half, int max_bricks, const PackedVector3Array &hidden) {
     constexpr int IN = 17, OUT = 20;
@@ -10925,29 +11031,8 @@ Dictionary BrickTerrain::overlay_pick(const Array &lists, Vector3 eye, Vector3 f
         cands.resize(w);
     }
     const int64_t total = (int64_t)cands.size();
-    const int64_t take = std::min<int64_t>(total, std::max(0, max_bricks));
-    float far_m = r;
-    const float aim = g_overlay_aim.load(std::memory_order_relaxed);
-    if (take < total && aim > 0.0f) {
-        // AIMED (the user, 2026-12-07: a few real bricks, those looked at
-        // first; past 3-4 bricks the shader's bevel looks the same): a
-        // brick's distance plus `aim` metres a radian off the view's middle.
-        // The ground's recess still reaches range_m (far_m): a face sunk
-        // along the eye's ray with no box on it draws on the same pixel.
-        for (Cand &c : cands) {
-            const float *b = c.b;
-            const Vector3 to = Vector3((b[0] + b[3]) * 0.5f, (b[1] + b[4]) * 0.5f, (b[2] + b[5]) * 0.5f) - eye;
-            const float tl = to.length();
-            const float ang = tl > 1e-4f ? std::acos(std::clamp(to.dot(f) / tl, -1.0f, 1.0f)) : 0.0f;
-            c.d2 = std::sqrt(c.d2) + aim * ang;   // a rank from here on, not a distance
-        }
-        std::nth_element(cands.begin(), cands.begin() + take, cands.end(),
-                [](const Cand &x, const Cand &y) { return x.d2 < y.d2; });
-    } else if (take < total) {
-        std::nth_element(cands.begin(), cands.begin() + take, cands.end(),
-                [](const Cand &x, const Cand &y) { return x.d2 < y.d2; });
-        far_m = std::sqrt(cands[(size_t)take].d2);
-    }
+    float far_m = r, look_m = -1.0f;
+    const int64_t take = overlay_rank(cands, eye, f, r, max_bricks, far_m, look_m);
     PackedFloat32Array buf;
     buf.resize(take * OUT);
     float *w = buf.ptrw();
@@ -10968,6 +11053,7 @@ Dictionary BrickTerrain::overlay_pick(const Array &lists, Vector3 eye, Vector3 f
     out["buffer"] = buf;
     out["count"] = take;
     out["far_m"] = far_m;
+    out["look_m"] = look_m;
     out["seen"] = seen;
     out["away"] = away;
     out["inside"] = total;
@@ -11148,29 +11234,8 @@ Dictionary BrickTerrain::overlay_pick_fast(const Array &lists, Vector3 eye, Vect
         cands.resize(w);
     }
     const int64_t total = (int64_t)cands.size();
-    const int64_t take = std::min<int64_t>(total, std::max(0, max_bricks));
-    float far_m = r;
-    const float aim = g_overlay_aim.load(std::memory_order_relaxed);
-    if (take < total && aim > 0.0f) {
-        // AIMED (the user, 2026-12-07: a few real bricks, those looked at
-        // first; past 3-4 bricks the shader's bevel looks the same): a
-        // brick's distance plus `aim` metres a radian off the view's middle.
-        // The ground's recess still reaches range_m (far_m): a face sunk
-        // along the eye's ray with no box on it draws on the same pixel.
-        for (Cand &c : cands) {
-            const float *b = c.b;
-            const Vector3 to = Vector3((b[0] + b[3]) * 0.5f, (b[1] + b[4]) * 0.5f, (b[2] + b[5]) * 0.5f) - eye;
-            const float tl = to.length();
-            const float ang = tl > 1e-4f ? std::acos(std::clamp(to.dot(f) / tl, -1.0f, 1.0f)) : 0.0f;
-            c.d2 = std::sqrt(c.d2) + aim * ang;   // a rank from here on, not a distance
-        }
-        std::nth_element(cands.begin(), cands.begin() + take, cands.end(),
-                [](const Cand &x, const Cand &y) { return x.d2 < y.d2; });
-    } else if (take < total) {
-        std::nth_element(cands.begin(), cands.begin() + take, cands.end(),
-                [](const Cand &x, const Cand &y) { return x.d2 < y.d2; });
-        far_m = std::sqrt(cands[(size_t)take].d2);
-    }
+    float far_m = r, look_m = -1.0f;
+    const int64_t take = overlay_rank(cands, eye, f, r, max_bricks, far_m, look_m);
     PackedFloat32Array buf;
     buf.resize(take * OUT);
     float *w = buf.ptrw();
@@ -11191,6 +11256,7 @@ Dictionary BrickTerrain::overlay_pick_fast(const Array &lists, Vector3 eye, Vect
     out["buffer"] = buf;
     out["count"] = take;
     out["far_m"] = far_m;
+    out["look_m"] = look_m;
     out["seen"] = seen;
     out["away"] = away;
     out["inside"] = total;
@@ -16046,6 +16112,9 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::set_overlay_facing);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_overlay_aim", "metres_a_radian"),
         &BrickTerrain::set_overlay_aim);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_overlay_look", "half_angle_deg"),
+        &BrickTerrain::set_overlay_look);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_overlay_look"), &BrickTerrain::get_overlay_look);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_overlay_aim"), &BrickTerrain::get_overlay_aim);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_overlay_facing"),
         &BrickTerrain::get_overlay_facing);
