@@ -65,6 +65,8 @@ extends RefCounted
 ## (wiring_traps_gate.gd), at the end; `-- --gate=wiring --traps` runs it alone.
 ## The gaps after stage 4 (Docs/MineWiring.md 21-27): wiring_gaps_gate.gd,
 ## before the kit; `--gaps` runs it alone.
+## Hydraulics part a (Docs/MineWiring.md 32): wiring_pipes_gate.gd, after the
+## kit; `--pipes` runs it alone.
 ## Preloaded by mine_world.gd (`--gate=wiring`).
 
 var w: Node = null
@@ -88,6 +90,10 @@ func run(host: Node) -> void:
 	w.builder.aim_trees = false
 	if "--traps" in OS.get_cmdline_user_args():
 		await _traps()   # the traps kit alone (Docs/MineWiring.md 19)
+		_finish()
+		return
+	if "--pipes" in OS.get_cmdline_user_args():
+		await _pipes()   # hydraulics part a alone (Docs/MineWiring.md 32)
 		_finish()
 		return
 	if "--gaps" in OS.get_cmdline_user_args():
@@ -609,6 +615,7 @@ func run(host: Node) -> void:
 
 	await _gaps()
 	await _traps()
+	await _pipes()
 	_finish()
 
 
@@ -621,6 +628,11 @@ func _gaps() -> void:
 ## Stages 5-6, the traps kit: scripts/wiring/wiring_traps_gate.gd.
 func _traps() -> void:
 	await preload("res://scripts/wiring/wiring_traps_gate.gd").new().run(self)
+
+
+## Hydraulics part a: scripts/wiring/wiring_pipes_gate.gd.
+func _pipes() -> void:
+	await preload("res://scripts/wiring/wiring_pipes_gate.gd").new().run(self)
 
 
 func _finish() -> void:

@@ -308,7 +308,9 @@ Small stages, each with a probe and a gate, each merged:
 6. Release brick (collapse), alarm (AI). **Built 2026-11-27** (section 19).
 6b. Hydraulics (section 11), finite water only: pipes as a second medium of
    the same nets, hydraulic budget (12), hose reel,
-   intake, pump, valve, outlet, pressure sensor, hydraulic piston.
+   intake, pump, valve, outlet, pressure sensor, hydraulic piston. **Part a
+   built 2026-12-08** (section 32: pipes, intake, valve, pressure sensor);
+   part b pump + hydraulic piston, part c outlets, jets, leaks, lava pipes.
 7. Transmitter/receiver, channel = two antenna colours; conductive brick variants.
 8. Later: traps the world generates (dungeons, towers stamped into the field).
 
@@ -1271,6 +1273,62 @@ RMB 9 off, shift + RMB 8 on; round 1 <-> 15; the readout and the floating
 number; a lever's 15 at its left against a back of 8 off, of 15 on; nothing at
 the back off; saved). `--gate=wiring`: a light sensor -> comparator -> lamp,
 lit at noon, RMB x7 to 15 shown over it, dark just after sunrise.
+
+## 32. Hydraulics, part a: pipes, intake, valve, pressure sensor (2026-12-08)
+
+The first of three steps of stage 6b (section 11; HandoffWiring.md 3): the
+pipe nets and what reads and joins them. Pumps and the hydraulic piston are
+part b; outlets, jets, leaks and lava pipes part c. Code:
+`scripts/wiring/wiring_pipes.gd` (`WiringPipes`, static, `w` untyped, like
+the traps kit), with small hooks in `MineWiring`.
+
+- **Pipe** (item `pipe`, kind `wire`): a hose tile laid like a wire, on the
+  top of the ground, joining pipes at its sides and up or down a brick. It
+  is a cable cell of the same sparse layer that is also in `pipes`, so
+  placing, breaking, shots, blasts, the ground going, riding a piston and
+  saving are the wire's. A pipe **never joins a wire or a wire brick**: the
+  flood follows one medium (`links`), and a net remembers which (`pipe`).
+- **A pipe net's level is its pressure, 0-15**, drawn as a blue glow that
+  grows with it. Electric parts never see pipe nets and hydraulic parts never
+  see wire nets: `side_nets(c, s, pipe)` takes the medium, the wire one by
+  default, so nothing built before changes. The pressure sensor is the
+  bridge.
+- **Intake** (a brick): pressure = the STILL water standing over it, in
+  whole bricks (a course of water, 6 half tiles), from its own course up to
+  the first course that is not full, 15 at most (6.3 m). Water only; a source,
+  running or falling water in its course gives 0 -- the sea, a lake, a
+  river, a spring or a source bucket has no pressure (section 11.2). It reads
+  the water again every 5 ticks (the water's last applied state,
+  `BrickFluid.cell_info`), and drives the pipe nets at its four sides.
+- **Valve** (a brick): open while powered by a wire or a part beside it, or
+  opened and shut by hand (RMB) between -- the door's rule. Open, it joins
+  the pipe nets at its sides, and an intake right beside it: they all take
+  the highest pressure among them. Shut, they are apart. It reads its power
+  from the tick before (a valve takes a tick, as a gate does).
+- **Pressure sensor** (a brick): the highest pressure of the pipe nets at its
+  sides (and an intake right beside it), given as a wire level out of every
+  side. A comparator, a number display or a lamp then reads pressure.
+- One tick: intakes read, valves turn from their power, the pipe nets'
+  pressures are worked out over the open valves, the sensors take theirs,
+  then the wire nets as before.
+- In the guide's new group **Water pressure** (and a ninth how-to line),
+  with recipes at a workbench: pipes (8 from an iron ingot and glass), intake,
+  valve, pressure sensor. First-pass numbers.
+
+Tests: `tools/probes/wiring_pipes_probe.gd` (headless, its own ground and
+water) -- 46 ok: pipes one net, never joined to a wire, climbing a brick;
+the intake's 2 for 2.5 bricks, 15 at most, 0 for a puddle, a source, running
+or falling water and still lava, the still courses under a source counted,
+read again within 5 ticks; a lamp beside a pipe dark, a lever beside one no
+pressure, a cut; the valve shut / powered / unpowered / by hand, an intake
+beside it, two in a row; the sensor's wire level, a lamp, a comparator
+against it, drained to 0, an intake beside it; the readouts; saved.
+`wiring_probe` 201 ok, `wiring_traps_probe` 113 ok, `puzzle_probe` 135 ok
+(unchanged). `--gate=wiring` (`--pipes` alone, `wiring_pipes_gate.gd`): a
+stone cistern in the real world, still water poured 3 bricks deep with
+`BrickFluid.place`, a lever outside opening the valve through a wire brick
+in the wall, the sensor lighting a lamp outside through another; drained a
+course; a shot cutting the pipe. Picture `user://dev/wiring_pipes.png`.
 
 ## Sources
 

@@ -269,12 +269,13 @@ static func links(w, c: Vector3i, out: Array[Vector3i]) -> void:
 			if w.wires.has(c + s):
 				out.append(c + s)
 			for dy in COURSE:
-				if w.cables.has(c + s + Vector3i(0, dy, 0)):
-					out.append(c + s + Vector3i(0, dy, 0))
+				var n: Vector3i = c + s + Vector3i(0, dy, 0)
+				if w.cables.has(n) and not w.pipes.has(n):   # never a pipe (MineWiring.md 32)
+					out.append(n)
 		for v in [Vector3i(0, COURSE, 0), Vector3i(0, -COURSE, 0)]:
 			if w.wires.has(c + v):
 				out.append(c + v)
-		if w.cables.has(c + Vector3i(0, COURSE, 0)):
+		if w.cables.has(c + Vector3i(0, COURSE, 0)) and not w.pipes.has(c + Vector3i(0, COURSE, 0)):
 			out.append(c + Vector3i(0, COURSE, 0))
 		return
 	var under := key(c + Vector3i.DOWN)
