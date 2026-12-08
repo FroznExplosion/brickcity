@@ -2,6 +2,8 @@ class_name HubCaretaker
 extends RefCounted
 ## What the caretaker says (Docs/EstateHub.md 9): a line for each op that
 ## matters, hints, and the briefing at a relic. Text first, voice later.
+## The caretakers are the couple; the one who talks is the husband, through
+## the pocket watch (Docs/EstateStory.md 5.2). Names undecided.
 ##
 ## The line for an op is picked from the op's own `seq`, and a hint (the `say`
 ## op) from the state's count of that key, so every machine shows the same
@@ -11,7 +13,7 @@ extends RefCounted
 ## replacing the earlier one's.
 
 const REL := "data/estate_caretaker.json"
-const NAME := "The Caretaker"
+const NAME := "The Husband"
 
 var lines := {}
 
@@ -43,6 +45,8 @@ static func key_for(op: String, args: Array, state: HubState) -> String:
 			return "fuse_blew" if args[1] == "blown" else "fuse_fixed"
 		"rot_set":
 			return "rot_grew" if float(args[1]) > 0.0 else ""
+		"decay_set":
+			return "decay_grew"
 		"rattle":
 			return "relic_rattled"
 		"wing_set":

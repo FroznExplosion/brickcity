@@ -13,6 +13,7 @@ extends RefCounted
 ## A beat:
 ##     {"id": "first_return",
 ##      "when": {"visit": 2, "won": "brickwell"},   # every condition named must hold
+##                                                  # (also "relics_back": n, any n relics)
 ##      "after": 20,                                # optional: seconds into the visit
 ##      "ops": [["panel_set", ["foyer_w1", true]], ["fuse_set", ["foyer", "blown"]]]}
 ##
@@ -131,6 +132,10 @@ func beat_due(b: Dictionary) -> bool:
 	if when.has("visit") and state.visits() < int(when.visit):
 		return false
 	if when.has("won") and state.relic(when.won) != "stabilised":
+		return false
+	# At least n relics back, whichever: the decay follows the count, not an
+	# era (their order is open, Docs/EstateStory.md 12.3).
+	if when.has("relics_back") and state.relics_back() < int(when.relics_back):
 		return false
 	return true
 

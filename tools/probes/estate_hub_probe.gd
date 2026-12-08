@@ -29,7 +29,13 @@ extends SceneTree
 ##              timed ones only that far into a visit, ops that no longer make
 ##              sense skipped; relics rattle only when stabilised and in
 ##              danger; the caretaker hints after a while with nothing fixed (4).
-##   mission    a relic's mission starts once, the hub holds still while it
+##   decay      the ghost's decay (Docs/EstateStory.md 2.2) only ever grows,
+##              since the house cannot be restored (user, 2026-12-08); it
+##              survives a save; a beat keyed by "relics_back" waits for that
+##              many relics, any of them; the shipped decay beats run on this
+##              layout without one refused op (a beat naming a window or a
+##              wing the hub does not have would be skipped silently).
+##   mission   a relic's mission starts once, the hub holds still while it
 ##              runs, a win stabilises the relic and lights its wing (5).
 ##   scaling    the table reads by player count, clamps past 4 and under 1, and
 ##              the shipped file agrees with the doc's defaults (6).
@@ -71,6 +77,7 @@ func _init() -> void:
 	_save()
 	_coop()
 	_story()
+	_decay()
 	_mission()
 	_scaling()
 	_caretaker()
@@ -297,6 +304,52 @@ func _coop() -> void:
 	_pump([host.net, client.net, ln])
 	_ok("co-op: a late joiner's welcome is the same estate",
 			late.to_data() == host.to_data() and late.relic("brickwell") == "stabilised")
+
+
+func _decay() -> void:
+	var s := _solo()
+	_ok("decay: a new estate has none", s.decay("foyer") == 0.0 and s.decay("east") == 0.0)
+	var up := s.commit("decay_set", ["foyer", 0.4])
+	var down := s.commit("decay_set", ["foyer", 0.2])
+	var same := s.commit("decay_set", ["foyer", 0.4])
+	var nowing := s.commit("decay_set", ["attic", 0.5])
+	_ok("decay: it grows, never shrinks (the house cannot be restored), only on a wing it has",
+			up and not down and not same and not nowing and is_equal_approx(s.decay("foyer"), 0.4))
+	s.commit("decay_set", ["east", 3.0])
+	_ok("decay: past 1 is 1", s.decay("east") == 1.0)
+	s.save(DEV_SAVE)
+	var back := _loaded(DEV_SAVE)
+	_ok("decay: it survives a save", is_equal_approx(back.decay("foyer"), 0.4) and back.decay("east") == 1.0)
+
+	# relics_back: any n relics, whichever.
+	var s2 := _solo()
+	var d2 := HubDirector.new(s2, layout, [
+		{"id": "b_one", "when": {"relics_back": 1}, "ops": [["decay_set", ["foyer", 0.5]]]}])
+	d2.arrive()
+	var before := s2.beat_done("b_one")
+	s2.commit("mission_start", ["brickwell"])
+	d2.end_mission("brickwell", true)
+	d2.arrive()
+	_ok("decay: a relics_back beat waits for its relics (%d back)" % s2.relics_back(),
+			not before and s2.beat_done("b_one") and s2.relics_back() == 1
+			and is_equal_approx(s2.decay("foyer"), 0.5))
+
+	# The shipped story on this layout: one relic home, an hour in the hub.
+	var s3 := _solo()
+	var d3 := HubDirector.new(s3, layout, HubDirector.load_story())
+	d3.arrive()
+	var first := s3.decay("east")
+	s3.commit("mission_start", ["brickwell"])
+	d3.end_mission("brickwell", true)
+	d3.arrive()
+	for i in 60:
+		d3.tick(1.0)
+	var ran := s3.net.state.keys_under(HubState.P + "beat/").size()
+	_ok("decay: the shipped beats decay the house on arrival and after a relic (east %.2f -> %.2f, %d beats ran)" % [
+			first, s3.decay("east"), ran],
+			first > 0.0 and s3.decay("east") > first and s3.panel("east_w1") == "broken"
+			and s3.fuse("foyer") == "blown")
+	_ok("decay: ...with no op refused (%d refused)" % s3.rejected, s3.rejected == 0)
 
 
 func _story() -> void:

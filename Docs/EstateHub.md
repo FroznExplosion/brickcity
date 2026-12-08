@@ -85,6 +85,7 @@ joiner's welcome and every machine's copy are one thing.
 | `hub/wing/<id>` | `"dark"` or `"lit"` |
 | `hub/fuse/<id>` | `"ok"` or `"blown"` |
 | `hub/rot/<id>` | 0..1, rot grown at a window |
+| `hub/decay/<wing>` | 0..1, the ghost's decay over a wing; only ever rises (absent: 0), 2026-12-08 |
 | `hub/mission` | `{}`, or `{relic, since_seq}` while one runs |
 | `hub/said/<key>` | how often a hint was said |
 | `hub/beat/<id>` | a story beat that has run (the visit it ran on) |
@@ -114,6 +115,7 @@ panel op as EstatePanelState's `panel_set`):
 | `relic_set` | id, state | mission end | sealed -> stabilised, never back |
 | `wing_set` | id, state | follows `relic_set` | dark -> lit (bars off, lamps on), never back |
 | `rot_set` | id, amount | a story beat | how far rot has grown at a window |
+| `decay_set` | wing, amount | a story beat | the wing's decay, only upward (the house cannot be restored); its lamps dimmer and colder |
 | `rattle` | relic id | director, after a beat | a stabilised relic shakes (nothing is stored) |
 | `mission_start` | relic id | a player at the relic | the whole team goes (section 5) |
 | `mission_end` | relic id, won | host, when the mission says so | back to the hub |
@@ -175,6 +177,25 @@ team's hands. It only ever gets worse: the house **cannot be restored**,
 for now (user, 2026-12-08; EstateStory.md 9 has the parked restored end
 state).
 
+**The shipped beats** (2026-12-08), keyed by how many relics are back
+(`relics_back`), not by era, because the eras' order is open:
+
+| Beat | When | Does |
+|---|---|---|
+| `years_later` | first visit | decay: foyer 0.2, east 0.3 (the house the robbers find) |
+| `decay_1` | 1 relic back, on arrival | decay: foyer 0.4, east 0.45; the husband: the dust is thicker, that's him |
+| `decay_1_glass` | 1 relic back, 15 s in | the east window breaks (the relic rattles: its wing is lit) |
+| `decay_1_fuse` | 1 relic back, 45 s in | the foyer fuse blows (rusted through) |
+| `decay_2`, `decay_2_rot` | 2 back; 20 s in | decay 0.6 / 0.65; a foyer window breaks, rot grows from it over the east door |
+| `decay_3`, `decay_3_dark` | 3 back; 30 s in | decay 0.8 / 0.85; another window, the east fuse |
+
+With one relic built, only the first four can run. **Decay is drawn** today
+only as the lamps of the wing's circuits: dimmer and drained toward a cold
+grey-green (`EstateLamps.set_decay`; at 1, half the light). Rust, dust,
+greying wood, backward clocks and fading photos need those props in the
+house first (the House chat's level). Decay is silent (no line), so an
+arrival beat's own line is what is heard.
+
 ```
 {"id": "first_return",
  "when": {"visit": 2, "won": "brickwell"},   # every condition named must hold
@@ -187,7 +208,8 @@ state).
   breaking while the team is standing there). The `beat` op marks it in the
   state first, so a save reloaded never runs it again.
 - `when` today: `visit` (at least the n-th time in the hub), `won` (that
-  relic is stabilised). More conditions as the story needs them.
+  relic is stabilised), `relics_back` (at least n relics stabilised, any of
+  them; 2026-12-08). More conditions as the story needs them.
 - An op that no longer makes sense (the fuse is already blown) is refused
   and skipped; the rest of the beat runs.
 - A beat may have a caretaker line: `beat_<id>` in the lines (section 9).
@@ -201,6 +223,7 @@ What a beat can do, and the team's answer:
 | **Breaks a window** | `panel_set(id, broken)` | lay planks in (every player always has them): `panel_set(id, boarded)` |
 | **Grows rot** at a window, over its door | `rot_set(id, amount)`, `panel_set(<door>_rot, intact)` | board the window; the beam burns rot off the door (later, Estate.md 3): `panel_set(<door>_rot, broken)` |
 | **Blows a fuse** | `fuse_set(id, blown)`: that circuit's lamps go out | at the fuse box, hold the interact key 2 s: `fuse_set(id, ok)` |
+| **Decays a wing** | `decay_set(wing, amount)`: its lamps dimmer and colder | none: decay never goes back |
 | *(later)* mirrors, clocks | — | the husband appears at them (section 9); later they replay the couple's past as hints |
 
 **A relic rattles** when a beat leaves its wing in danger (a broken window,
@@ -389,7 +412,7 @@ class keeps its name: `HubCaretaker` is whoever the caretaker is.)
   `window_broke`, `window_boarded`, `fuse_blew`,
   `fuse_fixed`, `rot_grew`, `door_sealed`, `rot_burnt`, `relic_rattled`,
   `wing_lit`, `mission_won`, `mission_lost`, `hint_*`, `brief_<relic>`,
-  and `beat_<id>` for a story beat that has its own line.
+  and `beat_<id>` for a story beat that has its own line (`decay_set` speaks under `decay_grew`, which has no lines: decay is silent).
   Each key has a few lines. An event's line is picked by its op's `seq`, a
   hint's by how often it was said (`said`), so every machine shows the same
   line and the line itself is never sent.
@@ -397,7 +420,7 @@ class keeps its name: `HubCaretaker` is whoever the caretaker is.)
   **hint** after 60 s with nothing fixed while something is broken (the
   host commits a `say` op with the hint key, so all see it); the **briefing**
   at the relic.
-- **On screen:** a subtitle at the bottom, the caretaker's name, 4 s (longer
+- **On screen:** a subtitle at the bottom, the speaker's name (`HubCaretaker.NAME`, "The Husband" until named) before the line, 4 s (longer
   lines longer); a new line replaces the old. No line during a mission.
 - `say` is the one op that changes only `said`.
 

@@ -1,12 +1,26 @@
 {
 	"format": 1,
-	"about": "The hub's story beats (Docs/EstateHub.md 4): the only way the house gets worse. Panels in the agreed bool form: true breaks, false mends (rot: grows over its door). Each runs once, when every condition in 'when' holds; 'after' runs it that many seconds into the visit. Placeholder beats until the story is written.",
+	"about": "The hub's story beats (Docs/EstateHub.md 4): the only way the house gets worse, and nothing makes it better again (the house cannot be restored, user 2026-12-08). The beats are the ghost's decay after each relic brought back (Docs/EstateStory.md 2.2): decay_set dims and chills a wing's lamps and only ever rises; windows, fuses and rot are how it reaches the team's hands. Keyed by relics_back (any n relics), not by era: the eras' order is open. Panels in the agreed bool form: true breaks, false mends (rot: grows over its door). Each runs once, when every condition in 'when' holds; 'after' runs it that many seconds into the visit. A beat's line is beat_<id> in estate_caretaker.json; a later op in the same beat that speaks (a window, a fuse) speaks over it, so the arrival beats hold only decay, which is silent.",
 	"beats": [
-		{"id": "first_return", "when": {"visit": 2},
-			"ops": [["panel_set", ["foyer_w1", true]], ["fuse_set", ["foyer", "blown"]]]},
-		{"id": "brickwell_aftermath", "when": {"won": "brickwell"}, "after": 20,
+		{"id": "years_later", "when": {"visit": 1},
+			"ops": [["decay_set", ["foyer", 0.2]], ["decay_set", ["east", 0.3]]]},
+
+		{"id": "decay_1", "when": {"relics_back": 1},
+			"ops": [["decay_set", ["foyer", 0.4]], ["decay_set", ["east", 0.45]]]},
+		{"id": "decay_1_glass", "when": {"relics_back": 1}, "after": 15,
 			"ops": [["panel_set", ["east_w1", true]]]},
-		{"id": "rot_reaches_east", "when": {"visit": 3},
-			"ops": [["rot_set", ["foyer_w1", 1.0]], ["panel_set", ["east_door_rot", false]]]}
+		{"id": "decay_1_fuse", "when": {"relics_back": 1}, "after": 45,
+			"ops": [["fuse_set", ["foyer", "blown"]]]},
+
+		{"id": "decay_2", "when": {"relics_back": 2},
+			"ops": [["decay_set", ["foyer", 0.6]], ["decay_set", ["east", 0.65]]]},
+		{"id": "decay_2_rot", "when": {"relics_back": 2}, "after": 20,
+			"ops": [["panel_set", ["foyer_w2", true]], ["rot_set", ["foyer_w2", 0.7]],
+				["panel_set", ["east_door_rot", false]]]},
+
+		{"id": "decay_3", "when": {"relics_back": 3},
+			"ops": [["decay_set", ["foyer", 0.8]], ["decay_set", ["east", 0.85]]]},
+		{"id": "decay_3_dark", "when": {"relics_back": 3}, "after": 30,
+			"ops": [["panel_set", ["foyer_w1", true]], ["fuse_set", ["east", "blown"]]]}
 	]
 }

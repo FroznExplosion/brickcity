@@ -17,8 +17,10 @@ extends Node3D
 ##   panels   House's EstatePanels, attached to HubState (requests go to the
 ##            host; committed panel_set shows on them);
 ##   lamps    a circuit lit when its fuse is ok and its wing lit
-##            (HubState.circuit_on -> EstateLevel.set_circuit);
-##   lines    the caretaker's line for each committed op (HubCaretaker).
+##            (HubState.circuit_on -> EstateLevel.set_circuit), dimmer and
+##            colder by its wing's decay (EstateLevel.set_decay);
+##   lines    the caretaker's line for each committed op (HubCaretaker),
+##            under his name.
 ##
 ## E at a thing: a relic's pedestal takes the team on its mission; a blown
 ## fuse box is mended; a broken window gets planks (every player always has
@@ -217,6 +219,7 @@ func what_is_near() -> Dictionary:
 func _show_lamps() -> void:
 	for f in layout.get("fuses", []):
 		level.set_circuit(String(f.id), hub.circuit_on(String(f.id)))
+		level.set_decay(String(f.id), hub.decay(String(f.get("wing", f.id))))
 
 
 ## The furniture as the state has it (after a load or a welcome).
@@ -226,7 +229,7 @@ func _show_furniture() -> void:
 
 
 func _on_committed(seq: int, op: String, args: Array) -> void:
-	if op == "fuse_set" or op == "wing_set":
+	if op == "fuse_set" or op == "wing_set" or op == "decay_set":
 		_show_lamps()
 	if op == "furniture_set":
 		level.show_furniture(String(args[0]), String(args[1]))
@@ -239,7 +242,7 @@ func say(text: String) -> void:
 	line = text
 	_line_left = LINE_SECONDS
 	if _line_label != null:
-		_line_label.text = text
+		_line_label.text = HubCaretaker.NAME + ": " + text
 
 
 # --------------------------------------------------------------------------- making
