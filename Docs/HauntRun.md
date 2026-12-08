@@ -405,7 +405,9 @@ late in it. When the Seal is whole the stand ends, and the descent begins.
 ### 10.5 The defense
 
 Three rounds, and a boss round when the mission has a boss (this one does).
-Lanes: the **portal** (centre, always), the **coal chute** (left, from
+**The boss is always one of the ghost's creatures** (here a big special in
+the boiler), never the ghost himself: he never fights before the ghost
+realm finale (Docs/EstateStory.md 2, 7; 2026-12-08). Lanes: the **portal** (centre, always), the **coal chute** (left, from
 round 2), and the **cellar stair** behind you (round 3: the house you came
 through re-haunts).
 
