@@ -10114,17 +10114,26 @@ func _run_bricks_gate() -> void:
 			var lv := []
 			var any := false
 			for f in 6:
-				# The face's middle: on the room's inside (its box, edges in)?
-				var face_c := c
-				var ax := f >> 1
-				face_c[ax] = bhi[ax] if f % 2 == 0 else blo[ax]
-				var inside := face_c.x > rlo.x - 0.01 and face_c.x < rhi.x + 0.01 and face_c.y > rlo.y - 0.01 \
-						and face_c.y < rhi.y + 0.01 and face_c.z > rlo.z - 0.01 and face_c.z < rhi.z + 0.01
 				for corner in 4:
 					var n := f * 4 + corner
 					var l := (int(rb[k + 16 + int(n / 6.0)]) >> (4 * (n % 6))) & 15
 					lv.append(l)
-					if inside and l >= 6:
+					# Every face's corner that is a corner of the box on the
+					# room's surface (edges in), hidden faces too: a bevel
+					# facet leaning to a hidden face draws its light there
+					# (2026-12-08: a wall brick's top and left read the
+					# outside's 15, white lines in the dark). Its corners
+					# deeper in the wall may be the far side's light.
+					var hi := f % 2 == 0
+					var cu := corner & 1
+					var cv := (corner >> 1) & 1
+					var vx := (1 if hi else 0) if f < 2 else cu
+					var vy := cv if f < 2 else ((1 if hi else 0) if f < 4 else cv)
+					var vz := cu if f < 2 else (cv if f < 4 else (1 if hi else 0))
+					var vp := Vector3(bhi.x if vx == 1 else blo.x, bhi.y if vy == 1 else blo.y, bhi.z if vz == 1 else blo.z)
+					var on_room := vp.x > rlo.x - 0.01 and vp.x < rhi.x + 0.01 and vp.y > rlo.y - 0.01 \
+							and vp.y < rhi.y + 0.01 and vp.z > rlo.z - 0.01 and vp.z < rhi.z + 0.01
+					if on_room and l >= 6:
 						any = true
 			# Into the room's air (it is all air, 1 cm in from its faces)?
 			if blo.x < rhi.x - 0.01 and bhi.x > rlo.x + 0.01 and blo.y < rhi.y - 0.01 and bhi.y > rlo.y + 0.01 \
@@ -10181,7 +10190,7 @@ func _run_bricks_gate() -> void:
 	check.call(ok, "every brick laid within %.0f deg of the view's middle (%d outside)" % [bricks.look_deg, off_middle])
 	fails += 0 if ok else 1
 	ok = lit == 0
-	check.call(ok, "no sky light on the dark room's corners (%d bricks lit)" % lit)
+	check.call(ok, "no sky light at the dark room's brick corners, hidden faces too (%d bricks lit)" % lit)
 	fails += 0 if ok else 1
 	ok = intrude == 0
 	check.call(ok, "no brick's box in the room's air (%d)" % intrude)

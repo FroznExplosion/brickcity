@@ -10817,6 +10817,84 @@ static inline float pack_rgb(float r, float g, float b) {
     return (float)(q(r) | (q(g) << 8) | (q(b) << 16));
 }
 
+/// A box face's corner as a corner of the box (bit 0 x max, bit 1 y max,
+/// bit 2 z max), and back. Face f: +x -x +y -y +z -z; a face's corner c: bit
+/// 0 its u max, bit 1 its v max (x faces u z, v y; y faces u x, v z; z faces
+/// u x, v y).
+static inline int box_vertex(int f, int c) {
+    const int a = f >> 1, hi = (f & 1) == 0 ? 1 : 0, cu = c & 1, cv = (c >> 1) & 1;
+    if (a == 0) {
+        return hi | (cv << 1) | (cu << 2);
+    }
+    if (a == 1) {
+        return cu | (hi << 1) | (cv << 2);
+    }
+    return cu | (cv << 1) | (hi << 2);
+}
+/// The corner of face f at box vertex v, or -1 if f does not touch it.
+static inline int face_corner(int f, int v) {
+    const int a = f >> 1, hi = (f & 1) == 0 ? 1 : 0;
+    const int sx = v & 1, sy = (v >> 1) & 1, sz = (v >> 2) & 1;
+    if ((a == 0 ? sx : a == 1 ? sy : sz) != hi) {
+        return -1;
+    }
+    return a == 0 ? (sz | (sy << 1)) : a == 1 ? (sx | (sz << 1)) : (sx | (sy << 1));
+}
+
+/// A laid brick's faces no list drew: each corner takes the light the drawn
+/// faces have at that same corner of the box (the brightest of them), else
+/// the brick's brightest drawn face's. The bevel's facets draw a hidden
+/// face's light (the vertex shader takes a facet's face by its normal, y
+/// first): a wall brick through a one-brick wall has a dark face in the
+/// room and a lit one outside, and its hidden top took the outside's 15 all
+/// over -- its top and left facets drew bright lines in a dark room (the
+/// bricks gate's room_wall, BrickOverlay.md 6). Its top's front corners now
+/// take the room face's light and its back corners the outside's. A brick
+/// with no face drawn in any list (a surface piece's side, drawn whole) is
+/// left as it is.
+static void overlay_fill_undrawn(int sky[4], int &blk, int drawn) {
+    if (drawn == 0) {
+        return;
+    }
+    auto lv = [&](int f, int c) { const int n = f * 4 + c; return (sky[n / 6] >> (4 * (n % 6))) & 15; };
+    int top = 0, top_blk = 0;
+    for (int f = 0; f < 6; ++f) {
+        if (((drawn >> (4 * f)) & 15) == 0) {
+            continue;
+        }
+        for (int c = 0; c < 4; ++c) {
+            top = std::max(top, lv(f, c));
+        }
+        top_blk = std::max(top_blk, (blk >> (4 * f)) & 15);
+    }
+    int out[4] = { sky[0], sky[1], sky[2], sky[3] };
+    for (int f = 0; f < 6; ++f) {
+        if (((drawn >> (4 * f)) & 15) != 0) {
+            continue;
+        }
+        for (int c = 0; c < 4; ++c) {
+            const int v = box_vertex(f, c);
+            int best = -1;
+            for (int g = 0; g < 6; ++g) {
+                if (g == f || ((drawn >> (4 * g)) & 15) == 0) {
+                    continue;
+                }
+                const int gc = face_corner(g, v);
+                if (gc >= 0) {
+                    best = std::max(best, lv(g, gc));
+                }
+            }
+            const int l = best >= 0 ? best : top;
+            const int n = f * 4 + c, wq = n / 6, sh = 4 * (n % 6);
+            out[wq] = (out[wq] & ~(15 << sh)) | (l << sh);
+        }
+        blk = (blk & ~(15 << (4 * f))) | (top_blk << (4 * f));
+    }
+    for (int q = 0; q < 4; ++q) {
+        sky[q] = out[q];
+    }
+}
+
 /// The overlay's ranking, shared by overlay_pick and overlay_pick_fast (their
 /// answers stay byte for byte the same). `cands` are those in reach, in the
 /// cone and facing the eye; the first `take` (returned) are laid.
@@ -11037,7 +11115,8 @@ Dictionary BrickTerrain::overlay_pick(const Array &lists, Vector3 eye, Vector3 f
     buf.resize(take * OUT);
     float *w = buf.ptrw();
     for (int64_t i = 0; i < take; ++i) {
-        const Cand &cd = cands[(size_t)i];
+        Cand cd = cands[(size_t)i];
+        overlay_fill_undrawn(cd.sky, cd.blk, cd.drawn);
         const float *b = cd.b;
         const float sx = b[3] - b[0], sy = b[4] - b[1], sz = b[5] - b[2];
         const float o[OUT] = {
@@ -11240,7 +11319,8 @@ Dictionary BrickTerrain::overlay_pick_fast(const Array &lists, Vector3 eye, Vect
     buf.resize(take * OUT);
     float *w = buf.ptrw();
     for (int64_t i = 0; i < take; ++i) {
-        const Cand &cd = cands[(size_t)i];
+        Cand cd = cands[(size_t)i];
+        overlay_fill_undrawn(cd.sky, cd.blk, cd.drawn);
         const float *b = cd.b;
         const float sx = b[3] - b[0], sy = b[4] - b[1], sz = b[5] - b[2];
         const float o[OUT] = {
