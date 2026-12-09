@@ -220,7 +220,26 @@ terrain_collapse, mine_world, terrain_nav, fluid.
   what fogged LOD 1+ away), cave tiles 4 (was 8). Ground detail is still
   Off (their choice, told).
 
-### Asked for by the user, not started (do these first)
+### 2026-12-08 (third chat): asks 1-4 and the grooves DONE (branch view-perf)
+
+- **1** view only to 12 m: BrickOverlay.md 7.
+- **2-4** stud shadows (terrain.gdshader): the stud's own octagon (its foot
+  and tapered top, PieceMeshes.stud) swept away from the sun; they take the
+  SUN's light only (l_sun), so none in caves, roofed rooms, a tree's or
+  cliff's shade, or at night -- lamps, lava and the flashlight light studs
+  as they are, the sky's ambient casts none (the user, 2026-12-08); not
+  worked out past 10 m (fade 8-10). `sun_dir` is the way the light SHINES
+  (every scene set it so; the shader read it as surface -> light, so the old
+  shadow fell TOWARD the sun -- why it "never followed" it). Scenes without
+  sky light darken the colour as before, while the sun is up.
+  `--gate=studshadow` (tools/shots/stud_shadow_gate.gd): studs in view by
+  distance (walk view 52,865, 634 within 10 m; horizon 82,031, 511), pixels
+  working a shadow out, before -> now: walk 8.6 -> 6.8 %, horizon 5.3 ->
+  3.6 %, dark room 16.8 -> 0 %. Pictures studshadow_close_<time>.png. GPU
+  cost not measured yet (needs a quiet machine, flat out).
+- **Grooves**: fixed, BrickOverlay.md 6.
+
+### Asked for by the user (2026-12-07; done 2026-12-08, above)
 
 1. **Real bricks by view only, out to 12 m again.** Range back to 12 m,
    keep a small max (~10). Pick only what the eye is looking at (the
