@@ -133,8 +133,10 @@ Minecraft's method on our lookup, with ReTerraForged's knobs (Research 2.6,
 
 The user likes that turned-up cliffs give floating bits; make it a biome on
 purpose. Islands are a **second band** over the column, its own 3D field:
-- Where: a biome (`Floating Islands`) chosen like any land biome, plus a
-  global "islands everywhere" amount; islands over oceans optional.
+- Where: **a setting of every biome** (the user, 2026-12-08: any biome may
+  have islands over it), not a biome of its own. Each BiomeDef gets its
+  island settings (below; amount 0 = none), blended over nearby climate as
+  hilliness is, plus a global multiplier; ocean biomes too.
 - Settings: **amount** (share of the sky band with islands), **density**
   (islands per km²), **size** min/max and **size variation**, **height**
   min/max over the ground, **thickness**, **underside** (flat, tapered,
@@ -273,3 +275,64 @@ Deep Caves, Flat.
 
 - 2026-12-08: plan written (this doc). Research in TerrainGenResearch.md.
   Stage 1 started in worktree `bc-tgen`, branch `terrain-gen2`.
+- 2026-12-09: **stages 1 and 2 built** (sections 10, 11).
+
+## 10. Stage 1 as built (2026-12-09)
+
+- `continent_value`: jittered grid cells of `continent_size_m` (12 km),
+  warped (2 octaves; the fBm only reaches about a third of its range, so the
+  warp is scaled x1.5 -- with 3 octaves at x2.2 the continents broke into
+  archipelagos), edge = distance to the Voronoi border, minus a per-cell
+  size variance, plus coast roughness (5 octaves at `coast_detail_m` 1.6 km,
+  0.3 of a cell x `coast_roughness` 0.4). Value = edge / 0.45. Skipped cells
+  return 0 (open ocean). Islands: their own cells (`island_size_m` 1.2 km),
+  `island_amount` x 0.6 of them get a rough blob.
+- Height from the control points (deep 0.10, shelf 0.22, shore 0.30, coast
+  0.38, inland 0.50), plus `uplift_m` toward the middle. `land` (0 at the
+  shore point, 1 inland) scales the landforms.
+- Climate: `biome_scale_m` 1600 (temperature x1.5 of it), contrast, min/max,
+  `climate_warp_m` 220, `climate_edge_m` 18, `coast_humidity` 0.15.
+- `landforms_at`: warped cells of `landform_region_m` (1.1 km), the three
+  nearest blended by `max(0, 1 - (d - d1) / blend)^2`. Steppe, Plains,
+  Hills, Dales (billows), Plateau (three steps), Badlands (ridged, terraced),
+  Torridonian (flat + terraced hills), Mountains (ridged multifractal,
+  per-range variety, massifs), Volcano (cone + crater round its region's
+  point). Biome hilliness now scales only `detail_height_m` bumps; the
+  landform's `cliffs` multiplies the biome's.
+- Biome rules: peaks need the mountain weight; Windswept Hills the hills /
+  torridonian weight; Badlands is preferred on the badlands landform when
+  warm; stony shore where a patch noise or mountains reach the coast.
+- Kept for now: the dry valleys (stage 5 replaces them), far lands, cliffs,
+  overhangs. Old shape params deleted; FIELD_VERSION 3.
+- Measured (mine_world_probe, 12 km table): land 51 %, heights p50 0 m,
+  p90 20 m, p99 53 m, max ~110 m; every biome present. Column ~2.6x the old
+  cost (map preview 192 px: 45 ms, was 17; coarse 4x4 block 4.6 ms, was
+  2.9); tile bakes unchanged (15-20 ms). Probe 77/77 (the pickaxe check now
+  looks for a spot flat over its whole box: it had found a terraced peak).
+- `tools/shots/worldgen_map_shot.gd`: maps at 70 / 17.5 / 4.2 m a pixel,
+  ground and biomes, and a land / biome / height table; `--caves` for the
+  cave table and a vertical slice.
+
+## 11. Stage 2 as built (2026-12-09)
+
+- `cave_cell` rewritten: a value-noise warp (`cave_warp_m` 6), then
+  spaghetti (gradient noise, `spaghetti_size_m` 14, width swelling and
+  pinching x0.5..1.7 along a tunnel), noodles (`noodle_size_m` 7, in regions
+  only), cheese (`cheese_size_m` 34, from `cheese_from_m` 9 m down, Y
+  squashed x1.5, a second octave for rough walls, rock pillars), entrances
+  (`cave_entrances`: tunnels allowed to the surface where a 2D mask says),
+  ravines with jagged walls. Every test rejects early.
+- Air (worldgen_map_shot --caves, 400 columns): 12 / 18 / 16 / 13 % at
+  0-18 / 18-40 / 40-80 / 80-150 m under (the old: 17 / 23 / 20 / 15).
+  Evaluation cost per cell about the same as before (1.8 against 1.55 us
+  with the solid_at call round it).
+- **The cost is geometry**: more, smaller, twistier caves have more wall.
+  40 tiles: 18.4k cave boxes (old 10.1k); deep sections 15.7 ms, 353 boxes,
+  3.5k triangles each (old 9.9 ms, 179, 2.6k); surface tiles 24-28 ms (old
+  15-23). Noodles off saves only ~10 % (16.9k boxes, 13.8 ms), so they stay
+  at 0.25. Tried and kept out: a third cheese octave and a deeper pinch
+  (more one-brick pockets, more boxes).
+- Probe: the lava light check now looks for a box of solid rock to dig
+  (a natural cave under it let the lava run out).
+- Not yet: underground rivers and lava tunnels (they need stage 5's water
+  levels), worm caves (stage 7).

@@ -1,0 +1,15 @@
+{
+	"format": 1,
+	"about": "The prologue's stand (Docs/EstateStory.md 4; SpawnPlanner, Docs/HauntRun.md 13.3): two short rounds at the portal. Round 1 teaches the beam (commons only, a short build); round 2's long build phase is for mending the wrecked towers with bricks from the pile, then a short hold. Budgets are for one player on easy; the tier and EstateScaling.wave_size multiply them. Only the portal lane is open.",
+	"defense": [
+		{"label": "They come through the portal", "build": 4, "budget": 8, "specials": 0.0,
+		 "waves": [
+			{"start": 0, "spawn_over": 12, "share": 1.0, "doors": ["portal"]}
+		 ]},
+		{"label": "Mend the towers, then hold", "build": 40, "budget": 14, "specials": 0.0,
+		 "waves": [
+			{"start": 0,  "spawn_over": 12, "share": 0.5, "doors": ["portal"]},
+			{"start": 16, "spawn_over": 12, "share": 0.5, "doors": ["portal"]}
+		 ]}
+	]
+}

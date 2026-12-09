@@ -153,6 +153,9 @@ const DEVICES := {
 	# pipe pressure, pushing a brick a level (15 at most).
 	&"pump": {"kind": "pump", "plates": 3},
 	&"hydraulic_piston": {"kind": "piston", "plates": 3, "facing": true, "up": true, "hydraulic": true},
+	# Part c (section 34): outlets and jets pour real water (or lava).
+	&"outlet": {"kind": "outlet", "plates": 3, "facing": true, "up": true},
+	&"water_jet": {"kind": "jet", "plates": 3, "facing": true, "up": true},
 	# Puzzles (Docs/MinePuzzles.md 9): scripts/puzzles/puzzle_sites.gd.
 	&"solve_brick": {"kind": "solve", "plates": 3, "w": 2, "d": 2, "facing": true, "omni": true},
 	&"dial": {"kind": "dial", "plates": 3, "facing": true, "omni": true},
@@ -210,6 +213,13 @@ var cables := {}
 var wires := {}
 ## The cable cells that are pipes (section 32): cell -> true.
 var pipes := {}
+## Part c (section 34): broken pipes pouring (cell -> {flow_t, moved}); each
+## pipe net's feed (net -> intakes and pumps), worked out each tick; tiles
+## moved at a cell since the water last showed it ([cell, what] -> [units,
+## tiles]).
+var leaks := {}
+var pipe_feed := {}
+var fluid_seen := {}
 ## bottom cell -> {"item", "on", "facing", "setting", "timer", "out", "lit",
 ## "prev", "queue", "node"}
 var devices := {}
@@ -499,8 +509,10 @@ func tick() -> void:
 	WiringTraps.flush(self)
 
 
-## Anything that changes by itself: a sensor, a timer, a gate.
+## Anything that changes by itself: a sensor, a timer, a gate, a leak.
 func _live() -> bool:
+	if not leaks.is_empty():
+		return true
 	for c in devices:
 		var d: Dictionary = devices[c]
 		var k: String = DEVICES[d.item].kind
@@ -715,6 +727,7 @@ func place_cable(c: Vector3i, force := false, pipe := false) -> bool:
 	cables[c] = true
 	if pipe:
 		pipes[c] = true
+	leaks.erase(c)   # a pipe laid in a leak mends it
 	_queue_light(c)
 	_changed_cells.append(c)
 	_pairs_dirty = true
@@ -749,6 +762,7 @@ func place_device(c0: Vector3i, item: StringName, on := false, force := false, f
 			"out": 0, "lit": false, "prev": 0, "queue": [], "step": 0, "node": node}
 	for k in cells_of(c, item, f):
 		_occupied[k] = c
+		leaks.erase(k)
 	WiringTraps.on_place(self, c, devices[c], force)
 	PuzzleSites.on_place(self, c, devices[c], force)
 	if not sites.is_empty() and not force:
@@ -840,9 +854,13 @@ func use_device(c: Vector3i, how := "use") -> bool:
 	return true
 
 
-func remove_cable(c: Vector3i, drop := true) -> bool:
+## `leak`: broken by a shot, a blast or the ground (not taken by hand): a
+## pipe of a pressured net leaks there (section 34).
+func remove_cable(c: Vector3i, drop := true, leak := false) -> bool:
 	if not cables.has(c):
 		return false
+	if leak and pipes.has(c) and level_at(c) > 0:
+		leaks[c] = {}
 	cables.erase(c)
 	var was_pipe := pipes.erase(c)
 	cell_light.erase(c)
@@ -955,7 +973,7 @@ func shot(p: Vector3) -> bool:
 	# cable's bottom face.
 	for k in [cell_of(p), cell_of(p + Vector3(0, _plate * 0.4, 0))]:
 		if cables.has(k) and cable_box(k).grow(0.04).has_point(p):
-			remove_cable(k)
+			remove_cable(k, true, true)
 			return true
 	return false
 
@@ -969,7 +987,7 @@ func blast(c: Vector3, radius: float) -> int:
 	var r2 := (radius + 0.2) * (radius + 0.2)
 	for k in cables.keys():
 		if cable_box(k).get_center().distance_squared_to(c) <= r2:
-			remove_cable(k)
+			remove_cable(k, true, true)
 			n += 1
 	return n
 
@@ -986,7 +1004,7 @@ func check(lo := Vector3i(-WHOLE, -WHOLE, -WHOLE), hi := Vector3i(WHOLE, WHOLE, 
 		if riding.has(c):
 			continue
 		if _inside(c, lo2, hi2) and (_solid(c) or not _solid(c + Vector3i.DOWN)):
-			remove_cable(c)
+			remove_cable(c, true, true)
 			gone += 1
 	for c in devices.keys():
 		if not _inside(c, lo2, hi2) or riding.has(c):
@@ -1087,6 +1105,9 @@ func clear() -> void:
 	PuzzleSites.boxes = []
 	cables.clear()
 	pipes.clear()
+	leaks.clear()
+	pipe_feed.clear()
+	fluid_seen.clear()
 	cell_light.clear()
 	if not lamp_light_of.is_empty():
 		_lamps_dirty = true
@@ -2766,7 +2787,7 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringTraps.build(self, root, str(def.kind), box, facing)
 		"transmitter", "receiver":
 			WiringLinks.build(self, root, str(def.kind), box)
-		"intake", "valve", "psensor", "pump":
+		"intake", "valve", "psensor", "pump", "outlet", "jet":
 			WiringPipes.build(self, root, str(def.kind), box)
 		"solve", "dial", "clue", "pplate":
 			PuzzleSites.build(self, root, item, box, facing)
@@ -3150,7 +3171,7 @@ func _show_device(c: Vector3i) -> void:
 			WiringTraps.show(self, c, d, node)
 		"transmitter", "receiver":
 			WiringLinks.show(self, d, node)
-		"intake", "valve", "psensor", "pump":
+		"intake", "valve", "psensor", "pump", "outlet", "jet":
 			WiringPipes.show(self, c, d, node)
 		"solve", "dial", "clue", "pplate":
 			PuzzleSites.show(self, d, node)
@@ -3257,6 +3278,11 @@ func to_save() -> Dictionary:
 		for c in pipes:
 			pflat.append_array([c.x, c.y, c.z])
 		out["pipes"] = pflat
+	if not leaks.is_empty():
+		var lflat: Array = []
+		for c in leaks:
+			lflat.append_array([c.x, c.y, c.z])
+		out["leaks"] = lflat
 	if not sites.is_empty():
 		out["puzzles"] = PuzzleSites.to_save(self)
 	return out
@@ -3274,6 +3300,10 @@ func restore(saved) -> void:
 	if pflat is Array:
 		for i in range(0, pflat.size() - 2, 3):
 			place_cable(Vector3i(int(pflat[i]), int(pflat[i + 1]), int(pflat[i + 2])), true, true)
+	var lflat = saved.get("leaks", [])
+	if lflat is Array:
+		for i in range(0, lflat.size() - 2, 3):
+			leaks[Vector3i(int(lflat[i]), int(lflat[i + 1]), int(lflat[i + 2]))] = {}
 	# Wire bricks as saved (the ground may not be laid yet; the next check
 	# over them sets them right).
 	var wflat = saved.get("wires", [])

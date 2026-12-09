@@ -446,7 +446,10 @@ func _check_block_light() -> void:
 		for x in range(tx * 32 - 14, tx * 32 + 14):
 			for z in range(tz * 32 + 10, tz * 32 + 20):
 				low = mini(low, BrickTerrain.surface_plate(x, z))
-		if low > yb + 24:
+		# Solid rock round the box to be dug (and under it): a natural cave
+		# beside or under it lets the lava run out and takes the floor this
+		# measures (TerrainGen2.md 2: the new caves found one).
+		if low > yb + 24 and _solid_box(Vector3i(tx * 32 - 13, yb - 3, tz * 32 + 12), Vector3i(tx * 32 + 12, yb + 11, tz * 32 + 18)):
 			found = true
 			break
 	_expect(found, "found a tile pair with room for a cave over the deep tier")
@@ -593,6 +596,16 @@ func _check_block_light() -> void:
 ## A cave 24 studs along X across the seam, 5 wide, 3 courses tall from
 ## plate `yb`, and a lava source at `lava`. [take()'s result, the lava cells
 ## in the cave after one tick].
+## Every plate cell in the box (inclusive) solid.
+func _solid_box(lo: Vector3i, hi: Vector3i) -> bool:
+	for x in range(lo.x, hi.x + 1):
+		for z in range(lo.z, hi.z + 1):
+			for yp in range(lo.y, hi.y + 1):
+				if BrickTerrain.solid_at(x, yp, z) == 0:
+					return false
+	return true
+
+
 func _block_cave(seam: int, yb: int, z0: int, lava: Vector3i) -> Array:
 	BrickTerrain.fill_box(Vector3i(seam - 12, yb, z0 - 2), Vector3i(seam + 11, yb + 8, z0 + 2), 0, false)
 	BrickFluid.place(lava, 2, 0, 3)  # lava, a source
@@ -738,13 +751,15 @@ func _classic_sample() -> Array:
 
 func _check_params_roundtrip() -> void:
 	var d: Dictionary = BrickTerrain.get_gen_params()
-	d["peak_height_m"] = 91.0
+	d["uplift_m"] = 91.0
 	d["caves"] = false
 	(d["biomes"] as Array)[4]["hilliness"] = 0.33
 	(d["ores"] as Array)[0]["chance"] = 0.21
+	(d["landforms"] as Array)[7]["height_m"] = 77.0
 	BrickTerrain.set_gen_params(d)
 	var back: Dictionary = BrickTerrain.get_gen_params()
-	var ok := is_equal_approx(float(back["peak_height_m"]), 91.0) and not bool(back["caves"]) \
+	var ok := is_equal_approx(float(back["uplift_m"]), 91.0) and not bool(back["caves"]) \
+			and is_equal_approx(float((back["landforms"] as Array)[7]["height_m"]), 77.0) \
 			and is_equal_approx(float((back["biomes"] as Array)[4]["hilliness"]), 0.33) \
 			and is_equal_approx(float((back["ores"] as Array)[0]["chance"]), 0.21)
 	var missing := []
@@ -905,7 +920,7 @@ func _check_regenerate() -> void:
 	var before := []
 	for i in 30:
 		before.append(BrickTerrain.surface_plate(i * 300, i * 170))
-	BrickTerrain.set_gen_params({"height_scale": 2.0, "cont_weight_m": 40.0})
+	BrickTerrain.set_gen_params({"height_scale": 2.0, "uplift_m": 40.0})
 	var after := []
 	for i in 30:
 		after.append(BrickTerrain.surface_plate(i * 300, i * 170))
@@ -1195,7 +1210,17 @@ func _check_pick_area() -> void:
 		x = tx * 32 + 16
 		z = tz * 32 + 16
 		var t := BrickTerrain.surface_plate(x, z)
-		if t > sea_p + 6 and BrickTerrain.surface_plate(x + 3, z) == t and BrickTerrain.surface_plate(x, z + 3) == t:
+		if t <= sea_p + 6:
+			continue
+		# The whole box (and a stud round it) one height: on a terrace's step
+		# the box takes pieces of two courses and the count below is wrong
+		# (TerrainGen2.md 1: the new ground found a step under the old test).
+		var flat := true
+		for dz in range(-3, 4):
+			for dx in range(-3, 4):
+				if BrickTerrain.surface_plate(x + dx, z + dz) != t:
+					flat = false
+		if flat:
 			break
 	var top := BrickTerrain.surface_plate(x, z)
 	var lo := Vector3i(x - 2, top - 2, z - 2)

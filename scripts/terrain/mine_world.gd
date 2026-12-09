@@ -481,6 +481,10 @@ func _ready() -> void:
 			# The studs' painted shadows (Docs/HandoffVoxelDigPerf.md 6).
 			_farm_gate = preload("res://tools/shots/stud_shadow_gate.gd").new()
 			_farm_gate.run(self)
+		elif "--gate=tgen" in OS.get_cmdline_user_args():
+			# The generated land's pictures (Docs/TerrainGen2.md).
+			_farm_gate = preload("res://tools/shots/tgen_gate.gd").new()
+			_farm_gate.run(self)
 		elif "--gate=look" in OS.get_cmdline_user_args():
 			_run_look_gate()
 		elif "--gate=cave" in OS.get_cmdline_user_args():

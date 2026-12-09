@@ -158,6 +158,32 @@ start and the finish always match.
 | Hold | A couple of minutes of tower defence. | 3-5 min total |
 | The grab | The portal does something strange; objective: go near it. **One spectral hand per character** (up to four, though the ghost has two) reaches out and pulls everyone in. Each camera detaches and pulls back to show its character dragged in; after the last, the portal flickers and goes out. Black. | |
 
+### 4.1 Built (2026-12-09): the prologue in the box house
+
+`PrologueScene` (scripts/estate/mission/prologue_scene.gd,
+scenes/estate/prologue.tscn) is a **story scene** (`StoryScene`: the relic
+mission's scene, `MissionScene`, with its own start and stages), played in
+the mission's placeholder box house until the real house exists. Start and
+New Game on the menu play it; Resume plays it again only if the save never
+got past it.
+
+| Stage | What is built | Placeholder / later |
+|---|---|---|
+| fire | The four by a fireplace in the foyer (the living room for now), talking; no walking. Players take the roles in player order; the roles nobody plays are figures with a name tag. | Capsules for figures. The menu exterior, the lock and gate (the table's first two rows) are not built: Start fades to "Loading..." and the prologue opens by the fire. |
+| storm | Lightning (the light flashes), the house lights die, the mug falls and spills. | No sound, no camera cut. |
+| cellar | Control; each player's character says its line; the cellar door opens, purple light in the doorway. | |
+| ghost | At the portal room's door: a glowing figure walks into the portal (line 1). | A capsule; no hands, no face. |
+| gear | The gear rack (E): until a player takes it they cannot fire or use the beam. The fight starts when every player has it (or after 25 s). | |
+| fight | The Seal stands in for the console on the portal; a two-round stand (`content/estate/data/prologue_rounds.json`, easy): round 1 commons (the beam), round 2's long build phase for **mending the two wrecked towers** (bricks from the pile, E; hold H on a tower), then the hold. Lives, revives and checkpoints as in a mission; the score lands in a "prologue" chest nobody sees. | The console is the Seal's mesh. |
+| grab | The Seal full does not win (`HauntDirector.win_on_full_seal` off): the stand bursts, the portal flickers, the figures walk up; objective: go near it (or 10 s). | |
+| pull | A glowing hand from the portal to each of the four; each is dragged in. | Boxes for hands; the cameras do not pull back yet. |
+| gone | Black. The host marks the hub's beat `prologue` and the team goes on to the robbers (`MissionRun.story_done`, 5.3). | |
+
+The lines are `content/estate/data/prologue.json` (text banners; voice
+later). Every machine shows the host's stage (`story_stage`, state
+`story/prologue/stage`): a friend joining mid-prologue goes straight into it.
+Probe: `estate_prologue_probe` (a host and a friend through every stage).
+
 ## 5. Years later — the robbers (playable)
 
 | Beat | What happens | Time |
@@ -200,6 +226,32 @@ Three hooks, one after another:
 - **Grandfather clocks and mirrors** are where he can appear: near a new
   wing or a puzzle the nearest clock chimes and his figure stands by it, to
   point at a locked door, a lever, a window to board.
+
+### 5.3 Built (2026-12-09): the robbers in the box house
+
+`RobbersScene` (scripts/estate/mission/robbers_scene.gd,
+scenes/estate/robbers.tscn) is the second story scene, played after the
+prologue in the same box house, abandoned: dark, the spilled mug still by
+the side table, the front door barred. One robber per player (no figures).
+
+| Stage | What is built | Placeholder / later |
+|---|---|---|
+| black | Thunder lines over black. | No piano, no thunder sound. |
+| hop | One shared camera: a robber figure per player runs up the outside of the garden fence and hops it. | The garden of the box house, not the menu's abandoned exterior; capsules. |
+| breakin | Cut to the portal room: they climb out of the coal chute, where the ghost broke in; a grey decay scar round it. | A box for the scar. |
+| loot | Control. Take what looks valuable (E): the dusty gear on the rack (one each), candlesticks, a toolbox, copper pipes. The gear does nothing yet. The chute crumbles: the way out is up. Every player with the gear, at the top of the cellar corridor: on. | Loot is boxes and pays nothing. |
+| spook | A chair slides across the foyer by itself; something comes out of the hall. | A capsule for the ghost. |
+| run | To the front door. | |
+| trapped | It will not open (rusted shut, the wards turned inward). | |
+| watch | Cornered in the living room by the old coffee stain: the pocket watch glints on the side table (E). | |
+| catch | The watch wakes the husband: "The copper thing. Point it. Pull the trigger." The gear works now; one possessed chair to put down (the first catch). | |
+| explain | "The wards keep ghosts in. You're in. Congratulations." and the promise of the estate's gold. | |
+| gone | Black. The hub's beat `robbers` is marked and the team goes to the hub (its first visit, "years later" there). | |
+
+The lines are `content/estate/data/robbers.json` (the husband is "A Voice
+in the Watch" until the robbers know him). The order of story scenes is
+`MissionRun.STORY`. Probe: `estate_robbers_probe` (a host and a friend
+through every stage).
 
 ## 6. The campaign — the paintings
 

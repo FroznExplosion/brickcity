@@ -26,7 +26,17 @@ extends RefCounted
 ##   pump      a pump on the ram's pipe, a lever outside through a wire brick
 ##             in the wall, a little still water poured round it: the lever
 ##             on, the pump gives 15 and the ram goes out again.
-##   pictures  user://dev/wiring_pipes.png.
+## Part c (Docs/MineWiring.md 34), beside it: a pond dug into the ground, an
+## intake on its floor, a pipe climbing out up two steps to the surface, a jet
+## facing +x and (behind a valve) an outlet facing -z:
+##   jet       the player standing on foot a stud in front of the jet is
+##             pushed away along +x.
+##   outlet    the valve opened by hand: real water runs out of the outlet's
+##             front onto the ground, taken from the pond (its pressure falls).
+##   leak      the pond filled again, the valve shut: a shot breaking a pipe
+##             of the pressured run leaks water into its cell.
+##   pictures  user://dev/wiring_pipes.png, wiring_pipes_ram.png,
+##             wiring_pipes_out.png.
 
 var g = null   # the wiring gate: check, _hold, _picture, _lay_brick, w
 var w: Node = null
@@ -191,3 +201,105 @@ func run(gate) -> void:
 		for x in range(a, a + 4):
 			for z in range(b, b + 2):
 				BrickFluid.remove(Vector3i(x, course + cy, z), 3)
+	await _part_c(x0, z0, y, top)
+
+
+## Part c: a pond, a jet, an outlet, a leak (Docs/MineWiring.md 34).
+func _part_c(x0: int, z0: int, y: int, top: int) -> void:
+	var wr: MineWiring = w.wiring
+	var stud := BrickWorld.get_stud_metres()
+	var plate := BrickWorld.get_plate_metres()
+	var course := floori(y / 3.0)
+	var a := x0 + 1
+	var b := z0 + 13
+	# The pond: 2 x 2 studs, 2 courses deep; its east column a course up (a
+	# step), the ground east of that the second step.
+	w.terrain_edited(BrickTerrain.fill_box(Vector3i(a, y - 6, b), Vector3i(a + 1, y - 1, b + 1), 0, false))
+	w.terrain_edited(BrickTerrain.fill_box(Vector3i(a + 1, y - 6, b), Vector3i(a + 1, y - 4, b + 1), BrickTerrain.MAT_STONE, false))
+	await w._frames(10)
+	var intake := Vector3i(a, y - 6, b)
+	var jet := Vector3i(a + 5, y, b)
+	var valve := Vector3i(a + 3, y, b - 1)
+	var outlet := Vector3i(a + 3, y, b - 3)
+	var placed: Array[bool] = [wr.place_device(intake, &"intake"), wr.place_cable(Vector3i(a + 1, y - 3, b), false, true),
+			wr.place_cable(Vector3i(a + 2, y, b), false, true), wr.place_cable(Vector3i(a + 3, y, b), false, true),
+			wr.place_cable(Vector3i(a + 4, y, b), false, true), wr.place_device(jet, &"water_jet", false, false, 0),
+			wr.place_device(valve, &"valve"), wr.place_cable(Vector3i(a + 3, y, b - 2), false, true),
+			wr.place_device(outlet, &"outlet", false, false, 3)]
+	g.check("part c: the pond's intake, the pipe up its steps, a jet, a valve and an outlet placed (%s)" % [placed],
+			not placed.has(false))
+	await _fill_pond(a, b, course)
+	var got := 0
+	for i in 60:
+		await w._frames(4)
+		got = int(wr.devices[intake].out)
+		if got == 2 and int(wr.devices[jet].out) == 2:
+			break
+	g.check("part c: the pond 2 deep, its pipe up the steps carries 2 to the jet (%d, %d)" % [got, int(wr.devices[jet].out)],
+			got == 2 and int(wr.devices[jet].out) == 2)
+	# --- the jet pushes the player on foot standing a stud in front of it.
+	var stand := Vector3((a + 6.5) * stud, y * plate + 0.02, (b + 0.5) * stud)
+	w.set_on_foot(true, stand)
+	await w._frames(6)
+	var x_start: float = w.player_feet_local().x
+	var far := x_start
+	for i in 40:
+		await w._frames(2)
+		far = maxf(far, float(w.player_feet_local().x))
+	g.check("jet: the player standing in front of it is pushed away along +x (%.2f m, pushed %d times)"
+			% [far - x_start, int(wr.devices[jet].get("pushed", 0))], far - x_start > 0.3 and int(wr.devices[jet].get("pushed", 0)) > 0)
+	w.set_on_foot(false)
+	w._fly_to(Vector3((a + 3.0) * stud, y * plate + 2.2, (b + 4.0) * stud), Vector3(0, 0, -1))
+	w.walker.pitch = -0.7
+	await w._frames(4)
+	# --- the outlet: the valve opened, water out onto the ground.
+	wr.use_device(valve)
+	var front := Vector3i(a + 3, course, b - 4)
+	var wet := false
+	for i in 60:
+		await w._frames(4)
+		if int(BrickFluid.cell_info(front).get("fluid", 0)) == BrickFluid.WATER:
+			wet = true
+		if wet and int(wr.devices[outlet].get("moved", 0)) >= 4:
+			break
+	g.check("outlet: the valve opened, real water runs out of its front onto the ground (%d tiles)"
+			% int(wr.devices[outlet].get("moved", 0)), wet and int(wr.devices[outlet].get("moved", 0)) >= 4)
+	await g._picture(Vector3((a + 3) * stud, y * plate, (b - 2) * stud), Vector3(-1.4, 2.4, 2.2), "wiring_pipes_out.png")
+	var fell := false
+	for i in 80:
+		await w._frames(4)
+		if int(wr.devices[intake].out) < 2:
+			fell = true
+			break
+	g.check("outlet: taken from the pond, its pressure falls (%d)" % int(wr.devices[intake].out), fell)
+	# --- a leak: the pond filled again, the valve shut, a pipe shot.
+	wr.use_device(valve)
+	await _fill_pond(a, b, course)
+	for i in 60:
+		await w._frames(4)
+		if int(wr.devices[intake].out) == 2 and wr.level_at(Vector3i(a + 4, y, b)) == 2:
+			break
+	var cut := Vector3i(a + 4, y, b)
+	g.check("leak: a shot breaks a pipe of the pressured run: it leaks", wr.shot(wr.cable_box(cut).get_center()) and wr.leaks.has(cut))
+	var leaked := false
+	for i in 60:
+		await w._frames(4)
+		if int(BrickFluid.cell_info(Vector3i(cut.x, course, cut.z)).get("fluid", 0)) == BrickFluid.WATER 				and int(wr.leaks.get(cut, {}).get("moved", 0)) > 0:
+			leaked = true
+			break
+	g.check("leak: water pours out where the pipe was (%d tiles)" % int(wr.leaks.get(cut, {}).get("moved", 0)), leaked)
+	# Leave no water standing: the pond and what ran out round it.
+	wr.place_cable(cut, false, true)
+	for x in range(a - 3, a + 12):
+		for z in range(b - 10, b + 5):
+			for cy in range(course - 2, course + 1):
+				BrickFluid.remove(Vector3i(x, cy, z), -1)
+	await w._frames(10)
+
+
+func _fill_pond(a: int, b: int, course: int) -> void:
+	for z in range(b, b + 2):
+		BrickFluid.place(Vector3i(a, course - 2, z), BrickFluid.WATER, BrickFluid.STILL, 3)
+		BrickFluid.place(Vector3i(a, course - 1, z), BrickFluid.WATER, BrickFluid.STILL, 3)
+		BrickFluid.place(Vector3i(a + 1, course - 1, z), BrickFluid.WATER, BrickFluid.STILL, 3)
+	await w._frames(4)

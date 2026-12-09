@@ -45,8 +45,10 @@ LMB, facing, wrench) and `mine_world.gd` (setup, check, shot, blast, save,
 ## 3. Next to build (the rest of MineWiring.md 10, in order)
 
 1. **6b Hydraulics** (MineWiring.md 11 has the whole design; 12 adds the
-   budget). **Parts (a) and (b) are built** (MineWiring.md 32, 33,
-   2026-12-08): next is (c), then the budget and hose reel. Pipes are a second medium of the same
+   budget). **Parts (a), (b) and (c) are built** (MineWiring.md 32-34,
+   2026-12-08). Left of 6b: the hydraulic budget (pumps and rams drawing on
+   a finite volume, section 12) and the hose reel; a pipe brick through
+   walls would help too (pipes cannot cross a wall today). Pipes are a second medium of the same
    nets (a pipe never joins a wire); a pipe net's level is pressure 0-15.
    - Intake: pressure = depth of STILL water over it in bricks, cap 15;
      sources give 0. Several intakes: the highest.

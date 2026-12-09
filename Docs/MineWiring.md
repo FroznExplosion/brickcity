@@ -310,8 +310,9 @@ Small stages, each with a probe and a gate, each merged:
    the same nets, hydraulic budget (12), hose reel,
    intake, pump, valve, outlet, pressure sensor, hydraulic piston. **Part a
    built 2026-12-08** (section 32: pipes, intake, valve, pressure sensor);
-   **part b built 2026-12-08** (section 33: pump, hydraulic piston); part c
-   outlets, jets, leaks, lava pipes.
+   **part b built 2026-12-08** (section 33: pump, hydraulic piston); **part
+   c built 2026-12-08** (section 34: outlets, jets, leaks, lava pipes). Left:
+   the hydraulic budget (12) and the hose reel.
 7. Transmitter/receiver, channel = two antenna colours; conductive brick variants.
 8. Later: traps the world generates (dungeons, towers stamped into the field).
 
@@ -1371,6 +1372,66 @@ bricks on it stalls at pressure 2, pushes them a course up when a course of
 water is poured in, comes in when the cistern is emptied; a pump on its pipe,
 powered from outside through a wire brick, with a little still water round
 it, sends it out again. Picture `user://dev/wiring_pipes_ram.png`.
+
+## 34. Hydraulics, part c: outlets, jets, leaks, lava (2026-12-08)
+
+The third step of stage 6b (section 11.2's open parts). In `wiring_pipes.gd`
+(`flow`, run at the end of the pipes' tick), with small hooks in `MineWiring`.
+
+- **Outlet** (a brick facing a way, or up): while the pipes at its sides
+  but the front have pressure, it moves **a tile of real water a tick** out
+  of its front (the stud in front at its course, or the course over it
+  facing up), with `BrickFluid.place`, and takes the same tile from the
+  net's feed with `BrickFluid.remove`: still water is conserved -- draining a
+  cistern into a room floods it by exactly the cistern's volume, and a pipe
+  never carries a source's water. The **feed** of a pipe net is the intakes
+  and pumps giving it pressure, joined over open valves (`w.pipe_feed`,
+  worked out each tick); the tile comes from the feed with the most
+  pressure: an intake's column from its real top down (climbing past a
+  stale top first), a pump's puddle. A full cell in front (still water on
+  flat ground spreads slowly) piles the pour into the course over it, as
+  `BrickFluid.place` piles a bucket (`STACK`, 2 courses); nothing goes into a
+  solid stud, into the other fluid or running water; two moves before the
+  water's next tick are never taken from (or given to) one tile
+  (`w.fluid_seen`: tiles moved at a cell since the water last showed it).
+  A valve before it is its tap.
+- **Water jet** (a brick facing a way, or up): an outlet with force. It
+  pushes whoever stands in front of it -- `REACH0 + p / 3` studs out (2 at no
+  pressure to speak of, 7 at 15), a stud wide, ended by the first wall --
+  along its line at `2 + 0.6 p` m/s with 2 m/s of lift; facing up it throws
+  them up. The push is the pawn's own `shove` (the tornado's), so the player
+  and creatures still collide and it fades by itself. It sprays a tile every
+  3 ticks.
+- **Leaks**: a pipe of a pressured net broken by a shot, a blast or the
+  ground going (`remove_cable(c, drop, leak)`; never one taken by hand)
+  becomes a leak (`w.leaks`): its cell pours like an outlet while a pipe
+  beside it has pressure, from that net's feed, until the net is valved off
+  or runs dry. A pipe laid there again, or a device, mends it; the cell
+  filled, or no pipe left beside it, ends it. Saved; while there are leaks
+  the wiring keeps ticking.
+- **Lava pipes**: an intake or a pump in still lava gives lava pressure by
+  the same rules (the intake reads whichever fluid its own course holds; the
+  column stops at the other); outlets, jets and leaks then pour lava, at
+  lava's pace -- a tile every 5 ticks (2 Hz). Pipes are iron: nothing burns
+  (section 11.2's wooden pipes do not exist).
+- Recipes at a workbench; both in the guide's Water pressure group with
+  tips, and the guide's ninth line says outlets, jets, leaks and lava.
+
+Tests: `wiring_pipes_probe` 97 ok, its water moved by the probe's own place
+and remove -- the outlet's tile a tick with the still water's total kept,
+piling into the course over a full cell, stopping when both are full and
+going on when they drain, a shut
+valve, a wall, lava in front, facing up, a pump's puddle used up and then 0;
+still lava's pressure and an outlet pouring lava every 5 ticks; a shot pipe
+leaking with the total kept, saved, mended by a pipe, none when taken by hand
+or with no pressure; the jet pushing a body in front (not behind, past its
+reach or past a wall), farther at 15, up when facing up, spraying.
+`wiring_probe` 201, `wiring_traps_probe` 113, `puzzle_probe` 135 ok
+(unchanged). `--gate=wiring --pipes`, in the real world: a pond dug into the
+ground, its pipe climbing two steps out, a jet pushing the player on foot
+away, an outlet behind a valve pouring real water onto the ground until the
+pond's pressure falls, and a shot pipe leaking. Picture
+`user://dev/wiring_pipes_out.png`.
 
 ## Sources
 

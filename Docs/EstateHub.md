@@ -517,27 +517,35 @@ godot --path . res://scenes/estate/menu.tscn -- --menu-shot [--look=abandoned]
   before the host's first command. The host loads its save at once (a friend
   who joins is welcomed with it). **Start** and **New Game**
   start the estate new (`start_new`, saved at once over the old one);
-  **Resume** plays the loaded one. Then `MissionRun.enter()`: the host acts
-  `estate_enter`, and every machine changes to the hub scene together (the
-  same `_go_hub` as a mission's end), the host's director counting the visit.
-  The state keeps `estate/in_game`, so a friend joining later is sent
-  straight into the hub, or the mission running (`MissionRun.catch_up`).
+  **Resume** plays the loaded one. Then `MissionRun.enter(where)`: the host
+  acts `estate_enter`, and every machine changes scene together. Start and
+  New Game go to the **story scenes** in order (`MissionRun.STORY`: the
+  prologue, then the robbers; EstateStory.md 4.1, 5.3); Resume goes on with
+  the first one the save has not finished (its beat not marked), or to the
+  hub scene (the same `_go_hub` as a mission's end, the host's director
+  counting the visit). A save with a visit is past them all. A story
+  scene's end (`MissionRun.story_done(id)`) marks the beat of its id and
+  sends the team to the next one, or the hub. The state keeps
+  `estate/in_game` and `estate/in_story`, so a friend joining later is sent
+  straight into the hub, the story scene, or the mission running
+  (`MissionRun.catch_up`).
 - **The house shown** is the host's command `estate_menu_look` (state
   `estate/menu_look`), so a friend sees the host's house, not their own.
 - **Invite Players** is LAN / IP for now (Estate.md 8.5): "Open my game to
   friends" hosts on the default port and shows this machine's addresses; an
   address field joins one. The team list shows the host and every friend
   (up to 4). Steam invites later.
-- **Until the prologue exists** (EstateStory.md 4) Start goes straight to
-  the hub, and the hub's level is made fresh behind a "Loading..." screen
+- The story scenes and the hub are made fresh behind a "Loading..." screen
   (the story wants the exterior to keep moving while the interior loads:
   that needs the level made in parts, later).
 - `hub.tscn` on its own still works as before (its own net, `--host` /
   `--join`), for testing.
 
-Probe: `estate_menu_probe` (headless, 18/0): the session in MissionRun; the
-kept house and its buttons with no save; Start into the hub (first visit,
-the save written); the abandoned house and its buttons with a save, loaded
+Probe: `estate_menu_probe` (headless, 22/0): the session in MissionRun; the
+kept house and its buttons with no save; Start into the prologue (the save
+written, no visit yet), the prologue's end into the robbers; Resume of that
+save into the robbers, their end into the hub (both beats marked, the first
+visit counted); the abandoned house and its buttons with a save, loaded
 in the menu; Resume going on from it; New Game starting over; a friend in
 the lobby on the team list, seeing the host's house, reached by Start; a
 friend joining after Start told the team is in the game.

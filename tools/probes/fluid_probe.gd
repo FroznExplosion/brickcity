@@ -779,26 +779,32 @@ func _run() -> void:
 	# tile is primed (the main thread only reads what it knows).
 	gp["cave_pool_chance"] = 1.0
 	BrickTerrain.set_gen_params(gp)
-	BrickFluid.reset(20.0, false)
-	BrickFluid.set_centre(Vector3.ZERO, 100000.0)
-	for tz in range(0, 2):
-		for tx in range(0, 2):
-			BrickFluid.prime_tile(tx, tz, 0, 150)
-	BrickFluid.tick_now(1)
+	# A few 2x2-tile squares, until one has a pool: whether a given square's
+	# caves have a closed dip is the generator's luck (TerrainGen2.md 2: the
+	# new caves left none in the first one).
 	var pools := 0
 	var walls := 0
-	for px in range(0, 64):
-		for pz in range(0, 64):
-			var top := floori(BrickTerrain.surface_plate(px, pz) / 3.0)
-			for b in range(0, top):
-				var pc: Dictionary = _info(px, b, pz)
-				if int(pc.fluid) != 1 or int(pc.solid) != 0:
-					continue
-				pools += 1
-				for o in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-					var nc: Dictionary = _info(px + o.x, b, pz + o.y)
-					if int(nc.fluid) == 0 and int(nc.capacity) > 0:
-						walls += 1
+	for o0 in [Vector2i(0, 0), Vector2i(4, 1), Vector2i(-5, 3), Vector2i(2, -6), Vector2i(-3, -4), Vector2i(7, 7)]:
+		BrickFluid.reset(20.0, false)
+		BrickFluid.set_centre(Vector3.ZERO, 100000.0)
+		for tz in range(o0.y, o0.y + 2):
+			for tx in range(o0.x, o0.x + 2):
+				BrickFluid.prime_tile(tx, tz, 0, 150)
+		BrickFluid.tick_now(1)
+		for px in range(o0.x * 32, o0.x * 32 + 64):
+			for pz in range(o0.y * 32, o0.y * 32 + 64):
+				var top := floori(BrickTerrain.surface_plate(px, pz) / 3.0)
+				for b in range(0, top):
+					var pc: Dictionary = _info(px, b, pz)
+					if int(pc.fluid) != 1 or int(pc.solid) != 0:
+						continue
+					pools += 1
+					for o in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+						var nc: Dictionary = _info(px + o.x, b, pz + o.y)
+						if int(nc.fluid) == 0 and int(nc.capacity) > 0:
+							walls += 1
+		if pools > 0:
+			break
 	_ok("cave pools are generated", pools > 0, "%d pool cells found" % pools)
 	_ok("no pool water beside cave air (closed pockets only)", walls == 0, "%d sides open" % walls)
 

@@ -15,7 +15,7 @@ const HOW := [
 	"6  THE WRENCH: hold it and every wire shows through walls; look at a wire or part to read its level, inputs and output. Right-click a facing part to turn it a quarter; shift + right-click any part to take it back.",
 	"7  TIME: the wiring works in ticks, ten a second. A gate takes one tick; a delay 1-10; a sequencer runs a program of ticks.",
 	"8  BREAKING: left-click a wire or part to take it. A shot cuts a wire or breaks a part, a grenade clears what is round it, and a part whose ground is dug out breaks -- so every trap can be disarmed by shooting its wire.",
-	"9  WATER PRESSURE: pipes are a second kind of circuit that never joins a wire. An intake under water you gathered gives them pressure (0-15, one a brick of water over it); a valve joins two pipe runs while it is powered; a pressure sensor turns pressure back into a wire level.",
+	"9  WATER PRESSURE: pipes are a second kind of circuit that never joins a wire. An intake under water you gathered gives them pressure (0-15, one a brick of water over it); a valve joins two pipe runs while it is powered; a pressure sensor turns pressure back into a wire level; an outlet lets the gathered water out, a jet blasts with it, and a shot pipe leaks. Still lava works the same, slower.",
 ]
 
 ## The groups of the page, in order: [title, ids].
@@ -28,7 +28,7 @@ const GROUPS := [
 	["Moves bricks", [&"piston", &"sticky_piston", &"release_brick"]],
 	["Traps", [&"dispenser", &"arrow", &"dropper", &"alarm"]],
 	["Wireless", [&"wire_transmitter", &"wire_receiver"]],
-	["Water pressure", [&"pipe", &"intake", &"pump", &"valve", &"pressure_sensor", &"hydraulic_piston"]],
+	["Water pressure", [&"pipe", &"intake", &"pump", &"valve", &"pressure_sensor", &"hydraulic_piston", &"outlet", &"water_jet"]],
 	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest"]],
 ]
 
@@ -61,6 +61,8 @@ const TIPS := {
 	&"pressure_sensor": "Behind a comparator: an alarm when the cistern runs low, or a door that opens only once the tank is full.",
 	&"pump": "A bucket of water in a pit beside it is enough: the pump gives 15 while its lever is on.",
 	&"hydraulic_piston": "A cistern 15 bricks deep pushes 15 bricks; drain it (or shoot its pipe) and the ram comes in.",
+	&"outlet": "A cistern up a hill, a valve on a pressure tile, outlets in the ceiling: the room floods with exactly the cistern's water. A shot pipe leaks the same way.",
+	&"water_jet": "Facing across a bridge, on a motion sensor and a pump: whoever crosses is blown off. Facing up: a fountain that throws you up a ledge.",
 	&"wire_transmitter": "Same two antenna colours = same channel. Use it to fire a trap far away with no wire to follow.",
 	&"solve_brick": "Set a wire receiver to its channel beside a door, a gate tile or a dropper: that is what the puzzle opens. It is sealed with the puzzle, and from then on only the puzzle opens it -- no lever or wire of yours. The wrench's right-click lays the next kind of puzzle.",
 	&"puzzle_plate": "Puzzles made of plates: light them all, light each once in a line, step them in the tablet's order, or play back the tune.",
