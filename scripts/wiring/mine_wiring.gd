@@ -71,6 +71,11 @@ extends Node3D
 ##
 ## Wires and devices take the sky light of their cells (dark in caves, 22).
 ##
+## PIPES (hydraulics, sections 11, 32; scripts/wiring/wiring_pipes.gd): a
+## pipe is a cable cell also in `pipes`. It joins only pipes, and its net's
+## level is pressure (from intakes, joined by valves, read by pressure
+## sensors). Electric parts never see pipe nets: `side_nets` takes the medium.
+##
 ## Broken by LMB, a shot, a blast, or the ground going (`check`). Saved with
 ## the world's items (`to_save` / `restore`). A child of the mine world with
 ## no transform: positions are the terrain frame (plate cells).
@@ -139,6 +144,15 @@ const DEVICES := {
 	# every side (omni); a transmitter drives nothing.
 	&"wire_transmitter": {"kind": "transmitter", "plates": 3},
 	&"wire_receiver": {"kind": "receiver", "plates": 3, "omni": true},
+	# Hydraulics, part a (section 32): scripts/wiring/wiring_pipes.gd. A
+	# pressure sensor drives wires out of every side (omni).
+	&"intake": {"kind": "intake", "plates": 3},
+	&"valve": {"kind": "valve", "plates": 3},
+	&"pressure_sensor": {"kind": "psensor", "plates": 3, "omni": true},
+	# Part b (section 33): a pump; a hydraulic piston is a piston driven by
+	# pipe pressure, pushing a brick a level (15 at most).
+	&"pump": {"kind": "pump", "plates": 3},
+	&"hydraulic_piston": {"kind": "piston", "plates": 3, "facing": true, "up": true, "hydraulic": true},
 	# Puzzles (Docs/MinePuzzles.md 9): scripts/puzzles/puzzle_sites.gd.
 	&"solve_brick": {"kind": "solve", "plates": 3, "w": 2, "d": 2, "facing": true, "omni": true},
 	&"dial": {"kind": "dial", "plates": 3, "facing": true, "omni": true},
@@ -163,6 +177,9 @@ const SIDE_NAMES := ["+x", "-x", "+z", "-z"]
 const COL_TILE := Color(0.24, 0.25, 0.27)
 const COL_OFF := Color(0.42, 0.24, 0.13, 0.0)
 const COL_ON := Color(1.0, 0.32, 0.12, 1.0)
+const COL_PIPE_TILE := Color(0.2, 0.23, 0.29)
+const COL_PIPE_OFF := Color(0.22, 0.3, 0.42, 0.0)
+const COL_PIPE_ON := Color(0.25, 0.62, 1.0)
 
 var host: Node = null
 var drops: DroppedItems = null
@@ -191,6 +208,8 @@ var cables := {}
 ## A wire brick's stud of a course, keyed by its bottom plate cell -> true
 ## (stage 7, WiringLinks): nodes of the nets as cables are.
 var wires := {}
+## The cable cells that are pipes (section 32): cell -> true.
+var pipes := {}
 ## bottom cell -> {"item", "on", "facing", "setting", "timer", "out", "lit",
 ## "prev", "queue", "node"}
 var devices := {}
@@ -690,10 +709,12 @@ func can_place_cable(c: Vector3i) -> bool:
 			and not _in_head(c)
 
 
-func place_cable(c: Vector3i, force := false) -> bool:
+func place_cable(c: Vector3i, force := false, pipe := false) -> bool:
 	if not force and not can_place_cable(c):
 		return false
 	cables[c] = true
+	if pipe:
+		pipes[c] = true
 	_queue_light(c)
 	_changed_cells.append(c)
 	_pairs_dirty = true
@@ -788,7 +809,7 @@ func use_device(c: Vector3i, how := "use") -> bool:
 				d.on = not bool(d.on)
 			"button":
 				d.timer = BUTTON_TICKS
-			"door", "trapdoor":
+			"door", "trapdoor", "valve":
 				d.on = not bool(d.on)
 			"dispenser", "dropper", "motion", "light", "fluidsense":
 				return WiringTraps.use(self, c, d)
@@ -823,12 +844,13 @@ func remove_cable(c: Vector3i, drop := true) -> bool:
 	if not cables.has(c):
 		return false
 	cables.erase(c)
+	var was_pipe := pipes.erase(c)
 	cell_light.erase(c)
 	_changed_cells.append(c)
 	_pairs_dirty = true
 	_poke(c, c)
 	if drop:
-		_drop(&"cable", cable_box(c).get_center())
+		_drop(&"pipe" if was_pipe else &"cable", cable_box(c).get_center())
 	_changed()
 	return true
 
@@ -1064,6 +1086,7 @@ func clear() -> void:
 	puzzle_chan = {}
 	PuzzleSites.boxes = []
 	cables.clear()
+	pipes.clear()
 	cell_light.clear()
 	if not lamp_light_of.is_empty():
 		_lamps_dirty = true
@@ -1090,14 +1113,15 @@ func _changed() -> void:
 ## The cables `c` joins: four sides, up to a brick up or down.
 func links(c: Vector3i) -> Array[Vector3i]:
 	var out: Array[Vector3i] = []
-	if not wires.is_empty():
+	var pipe := pipes.has(c)
+	if not wires.is_empty() and not pipe:
 		WiringLinks.links(self, c, out)
 		if wires.has(c):
 			return out
 	for s in SIDES:
 		for dy in range(-STEP, STEP + 1):
 			var n := c + s + Vector3i(0, dy, 0)
-			if cables.has(n):
+			if cables.has(n) and pipes.has(n) == pipe:   # a pipe never joins a wire
 				out.append(n)
 	return out
 
@@ -1136,29 +1160,30 @@ func _rebuild(changed: Array[Vector3i]) -> void:
 					net_of[n] = id
 					cells.append(n)
 			i += 1
-		nets[id] = {"cells": cells, "level": 0}
+		nets[id] = {"cells": cells, "level": 0, "pipe": pipes.has(c)}
 		last_flooded += cells.size()
 
 
-## The nets at one side of a device: cables there, a step up or down.
-func side_nets(c: Vector3i, s: Vector3i) -> Array:
+## The nets at one side of a device: cables there, a step up or down. Wire
+## nets, or with `pipe` pipe nets (section 32): a part sees one medium only.
+func side_nets(c: Vector3i, s: Vector3i, pipe := false) -> Array:
 	var out := []
 	for dy in range(-STEP, STEP + 1):
 		var n := c + s + Vector3i(0, dy, 0)
-		if net_of.has(n) and not out.has(net_of[n]):
+		if net_of.has(n) and pipes.has(n) == pipe and not out.has(net_of[n]):
 			out.append(net_of[n])
-	if not wires.is_empty():
+	if not wires.is_empty() and not pipe:
 		var dk := str(DEVICES[devices[c].item].kind) if devices.has(c) else ""
 		WiringLinks.side_nets(self, c, s, plates_of(devices[c].item) if devices.has(c) else COURSE, out,
 				dk != "gate" and dk != "observer")
 	return out
 
 
-## Every net at the sides of a device.
-func device_nets(c: Vector3i) -> Array:
+## Every net at the sides of a device (wire nets, or with `pipe` pipe nets).
+func device_nets(c: Vector3i, pipe := false) -> Array:
 	var out := []
 	for s in SIDES:
-		for id in side_nets(c, s):
+		for id in side_nets(c, s, pipe):
 			if not out.has(id):
 				out.append(id)
 	return out
@@ -1253,9 +1278,15 @@ func _evaluate() -> void:
 		if devices.has(c) and devices.has(pairs[c]):
 			var o := maxi(int(devices[c].out), int(devices[pairs[c]].out))
 			devices[c].out = o
+	# 1b. Pipes: intakes, valves, the pipe nets' pressure, pressure sensors
+	# (section 32).
+	WiringPipes.evaluate(self)
 	# 2. Net levels from every driver's output (gates' from the last tick).
+	# Pipe nets keep the pressure just worked out.
 	var old := {}
 	for id in nets:
+		if bool(nets[id].get("pipe", false)):
+			continue
 		old[id] = int(nets[id].level)
 		nets[id].level = 0
 	for c in devices:
@@ -1265,8 +1296,8 @@ func _evaluate() -> void:
 		for s in _drive_sides(c):
 			for id in side_nets(c, s):
 				nets[id].level = maxi(int(nets[id].level), out)
-	for id in nets:
-		if int(nets[id].level) != int(old.get(id, -1)):
+	for id in old:
+		if int(nets[id].level) != int(old[id]):
 			_draw_dirty = true
 	# 3. Lamps.
 	for c in devices:
@@ -1616,15 +1647,26 @@ static func head_cells(c: Vector3i, f: int, reach: int) -> Array[Vector3i]:
 	return out
 
 
-## The power reaching a piston: any side but its front (its head's side).
+## The power reaching a piston: any side but its front (its head's side). A
+## hydraulic one's is the pipe pressure there (section 33).
 func piston_power(c: Vector3i) -> int:
 	var f := int(devices[c].facing)
+	if bool(DEVICES[devices[c].item].get("hydraulic", false)):
+		return WiringPipes.piston_pressure(self, c, f)
 	var lvl := 0
 	for s in SIDES:
 		if f != FACE_UP and s == SIDES[f]:
 			continue
 		lvl = maxi(lvl, int(side_input(c, s)[0]))
 	return lvl
+
+
+## The most bricks a piston pushes: PISTON_LIMIT, a hydraulic one its
+## pressure (a brick a level, section 33).
+func piston_limit(c: Vector3i) -> int:
+	if bool(DEVICES[devices[c].item].get("hydraulic", false)):
+		return piston_power(c)
+	return PISTON_LIMIT
 
 
 func _metres(step: Vector3i) -> Vector3:
@@ -1766,7 +1808,8 @@ func _head_meets(c: Vector3i, f: int, reach: int) -> Dictionary:
 ## The group one move of `step` (plate cells) takes, from the bricks the head
 ## meets: {"bricks": [...]} or {"stall": why}. With `line` (a push), a placed
 ## brick in the way comes too; a pull takes only what is clutched on top.
-func piston_group(seeds: Array, step: Vector3i, line: bool, pusher := Vector3i(WHOLE, WHOLE, WHOLE)) -> Dictionary:
+func piston_group(seeds: Array, step: Vector3i, line: bool, pusher := Vector3i(WHOLE, WHOLE, WHOLE),
+		limit := PISTON_LIMIT) -> Dictionary:
 	var group := {}
 	var order: Array = []
 	var queue: Array = seeds.duplicate()
@@ -1780,8 +1823,8 @@ func piston_group(seeds: Array, step: Vector3i, line: bool, pusher := Vector3i(W
 			for k in brick_cells(b):
 				if PuzzleSites.cell_sealed(k):
 					return {"stall": "sealed by a puzzle"}
-		if order.size() > PISTON_LIMIT:
-			return {"stall": "more than %d bricks" % PISTON_LIMIT}
+		if order.size() > limit:
+			return {"stall": "more than %d bricks" % limit}
 		for col: Vector2i in b.cols:
 			# Clutched on its top studs: comes along.
 			var up := Vector3i(col.x, (int(b.course) + 1) * COURSE, col.y)
@@ -1955,7 +1998,7 @@ func _piston_push(c: Vector3i) -> bool:
 		var hc := head_cells(c, f, 1)
 		shove_pieces(hc[0], hc[hc.size() - 1], piston_step(f))
 		return true          # the head goes out into the air
-	var g := piston_group(seeds, piston_step(f), true, c)
+	var g := piston_group(seeds, piston_step(f), true, c, piston_limit(c))
 	if g.has("stall"):
 		return _stalled(d, g.stall)
 	_move(g, piston_step(f))
@@ -2148,13 +2191,18 @@ func _land(m: Dictionary) -> void:
 func _shift_riders(m: Dictionary) -> void:
 	var step: Vector3i = m.step
 	var moved_cables: Array = []
+	var moved_pipes := {}
 	for c in m.get("cables", []):
 		if cables.has(c):
 			cables.erase(c)
+			if pipes.erase(c):
+				moved_pipes[c] = true
 			_changed_cells.append(c)
 			moved_cables.append(c)
 	for c in moved_cables:
 		cables[c + step] = true
+		if moved_pipes.has(c):
+			pipes[c + step] = true
 		_changed_cells.append(c + step)
 	var moved := {}
 	for dc in m.get("devices", []):
@@ -2522,13 +2570,17 @@ func readout(target: Dictionary) -> String:
 			parts.append("watches %s" % key_of(_watched(c)[0]))
 		if str(def.kind) == "piston":
 			parts.append("extended" if bool(d.on) else "retracted")
-			parts.append("power %d" % piston_power(c))
+			if bool(def.get("hydraulic", false)):
+				parts.append("pressure %d: pushes up to %d bricks" % [piston_power(c), piston_limit(c)])
+			else:
+				parts.append("power %d" % piston_power(c))
 			if bool(def.get("sticky", false)):
 				parts.append("sticky")
 			if (int(d.prev) > 0) != bool(d.on) and str(d.get("stall", "")) != "":
 				parts.append("stalled: %s" % d.stall)
 		parts.append_array(WiringTraps.readout(self, c, d))
 		parts.append_array(WiringLinks.readout(self, c, d))
+		parts.append_array(WiringPipes.readout(self, c, d))
 		if PuzzleSites.is_part(d.item) or PuzzleSites.device_sealed(self, c):
 			parts.append_array(PuzzleSites.readout(self, c, d))
 		return " | ".join(parts)
@@ -2539,10 +2591,14 @@ func readout(target: Dictionary) -> String:
 			return "Wire brick -- net level %d | %d parts" % [int(nets[wid].level), nets[wid].cells.size()]
 	if target.has("cable") and net_of.has(target.cable):
 		var id: int = net_of[target.cable]
+		var pipe := pipes.has(target.cable)
 		var n_dev := 0
 		for c in devices:
-			if device_nets(c).has(id):
+			if device_nets(c, pipe).has(id):
 				n_dev += 1
+		if pipe:
+			return "Pipe -- pressure %d | %d pipes | %d parts on it" % [int(nets[id].level),
+					nets[id].cells.size(), n_dev]
 		return "Wire -- level %d | %d wires | %d devices on it" % [int(nets[id].level),
 				nets[id].cells.size(), n_dev]
 	return ""
@@ -2636,26 +2692,36 @@ func _redraw() -> void:
 		var base := Vector3((c.x + 0.5) * _stud, c.y * _plate, (c.z + 0.5) * _stud)
 		tiles.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(_stud, _plate, _stud)),
 				base + Vector3(0, tile_h * 0.5, 0)))
-		tiles.set_instance_color(i, COL_TILE)
+		var pipe := pipes.has(c)
+		tiles.set_instance_color(i, COL_PIPE_TILE if pipe else COL_TILE)
 		var lc := _light_col(c) if lit else Color()
 		if lit:
 			tiles.set_instance_custom_data(i, lc)
 		i += 1
-		var col := COL_ON if level_at(c) > 0 else COL_OFF
-		var top := base.y + tile_h + cab_h * 0.5
-		parts.append([Transform3D(Basis.from_scale(Vector3(cab_w, cab_h, cab_w)), Vector3(base.x, top, base.z)), col, lc])
+		var lvl := level_at(c)
+		var col := COL_ON if lvl > 0 else COL_OFF
+		var w_c := cab_w
+		var h_c := cab_h
+		if pipe:
+			# A hose, thicker, blue: its glow grows with the pressure.
+			col = COL_PIPE_OFF if lvl <= 0 else Color(COL_PIPE_ON, 0.25 + 0.75 * float(lvl) / LEVEL_MAX)
+			w_c = cab_w * 1.5
+			h_c = cab_h * 1.6
+		var top := base.y + tile_h + h_c * 0.5
+		parts.append([Transform3D(Basis.from_scale(Vector3(w_c, h_c, w_c)), Vector3(base.x, top, base.z)), col, lc])
 		for s in SIDES:
 			var linked := false
 			for dy in range(-STEP, STEP + 1):
-				if cables.has(c + s + Vector3i(0, dy, 0)):
+				var n: Vector3i = c + s + Vector3i(0, dy, 0)
+				if cables.has(n) and pipes.has(n) == pipe:
 					linked = true
 			if not linked:
 				continue
 			var half := _stud * 0.5
-			var len_x := half if s.x != 0 else cab_w
-			var len_z := half if s.z != 0 else cab_w
+			var len_x := half if s.x != 0 else w_c
+			var len_z := half if s.z != 0 else w_c
 			var mid := Vector3(base.x + s.x * half * 0.5, top, base.z + s.z * half * 0.5)
-			parts.append([Transform3D(Basis.from_scale(Vector3(len_x, cab_h, len_z)), mid), col, lc])
+			parts.append([Transform3D(Basis.from_scale(Vector3(len_x, h_c, len_z)), mid), col, lc])
 	arms.instance_count = parts.size()
 	for k in parts.size():
 		arms.set_instance_transform(k, parts[k][0])
@@ -2700,6 +2766,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringTraps.build(self, root, str(def.kind), box, facing)
 		"transmitter", "receiver":
 			WiringLinks.build(self, root, str(def.kind), box)
+		"intake", "valve", "psensor", "pump":
+			WiringPipes.build(self, root, str(def.kind), box)
 		"solve", "dial", "clue", "pplate":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
@@ -2890,12 +2958,15 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			else:
 				pturn.rotation.y = _yaw(facing)
 			root.add_child(pturn)
+			var hyd := bool(def.get("hydraulic", false))
 			_add_box(pturn, Vector3(len_f * 0.7, h * 0.96, _stud * 0.96), Vector3(-len_f * 0.15, 0, 0),
-					_mat(Color(0.33, 0.34, 0.37), 0.6))
+					_mat(Color(0.27, 0.33, 0.42) if hyd else Color(0.33, 0.34, 0.37), 0.6))
 			var head := Node3D.new()
 			head.name = "Head"
 			pturn.add_child(head)
 			var face := Color(0.36, 0.66, 0.3) if bool(def.get("sticky", false)) else Color(0.76, 0.62, 0.4)
+			if hyd:
+				face = Color(0.7, 0.74, 0.8)   # a steel ram
 			_add_box(head, Vector3(len_f * 0.26, h * 0.98, _stud * 0.98), Vector3(len_f * 0.36, 0, 0), _mat(face, 0.55))
 			var rod := _add_box(head, Vector3(len_f, minf(h, _stud) * 0.22, _stud * 0.22), Vector3(-len_f * 0.24, 0, 0),
 					_mat(Color(0.7, 0.7, 0.72), 0.3))
@@ -3079,6 +3150,8 @@ func _show_device(c: Vector3i) -> void:
 			WiringTraps.show(self, c, d, node)
 		"transmitter", "receiver":
 			WiringLinks.show(self, d, node)
+		"intake", "valve", "psensor", "pump":
+			WiringPipes.show(self, c, d, node)
 		"solve", "dial", "clue", "pplate":
 			PuzzleSites.show(self, d, node)
 		"switch":
@@ -3164,7 +3237,8 @@ func to_save() -> Dictionary:
 	finish_moves()
 	var flat: Array = []
 	for c in cables:
-		flat.append_array([c.x, c.y, c.z])
+		if not pipes.has(c):
+			flat.append_array([c.x, c.y, c.z])
 	var devs := {}
 	for c in devices:
 		var d: Dictionary = devices[c]
@@ -3178,6 +3252,11 @@ func to_save() -> Dictionary:
 	for k in wires:
 		wflat.append_array([k.x, k.y, k.z])
 	var out := {"cables": flat, "devices": devs, "wires": wflat}
+	if not pipes.is_empty():
+		var pflat: Array = []
+		for c in pipes:
+			pflat.append_array([c.x, c.y, c.z])
+		out["pipes"] = pflat
 	if not sites.is_empty():
 		out["puzzles"] = PuzzleSites.to_save(self)
 	return out
@@ -3191,6 +3270,10 @@ func restore(saved) -> void:
 	if flat is Array:
 		for i in range(0, flat.size() - 2, 3):
 			place_cable(Vector3i(int(flat[i]), int(flat[i + 1]), int(flat[i + 2])), true)
+	var pflat = saved.get("pipes", [])
+	if pflat is Array:
+		for i in range(0, pflat.size() - 2, 3):
+			place_cable(Vector3i(int(pflat[i]), int(pflat[i + 1]), int(pflat[i + 2])), true, true)
 	# Wire bricks as saved (the ground may not be laid yet; the next check
 	# over them sets them right).
 	var wflat = saved.get("wires", [])

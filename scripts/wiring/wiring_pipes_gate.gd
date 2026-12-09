@@ -1,0 +1,193 @@
+extends RefCounted
+## -- --gate=wiring, hydraulics part a (Docs/MineWiring.md 32), in the real
+## mine world with the real water: a stone cistern with an intake, a pipe, a
+## valve, a pipe and a pressure sensor on its floor; a wire brick in each
+## long wall -- a lever outside powers the valve through one, the sensor
+## lights a lamp outside through the other. Run after the traps kit, or alone
+## with `-- --gate=wiring --pipes`.
+##
+## What each check is for:
+##   lay       RMB with pipes in the hand lays a pipe (not a wire).
+##   dry       an empty cistern: the intake 0.
+##   filled    still water poured 3 bricks deep (BrickFluid.place, STILL):
+##             the intake reads 3 from the real water, the pipe beside it 3;
+##             the valve shut: the pipe past it 0, the sensor 0, the lamp dark.
+##   valve     the lever outside on (through the wall's wire brick): the valve
+##             opens, the sensor reads 3, the wire brick's net carries 3 out,
+##             the lamp outside is lit.
+##   drained   the top course of water taken (BrickFluid.remove): 2.
+##   shot      a shot cuts the pipe by the sensor: 0, the lamp dark.
+## Part b (Docs/MineWiring.md 33), in the same cistern:
+##   ram       a hydraulic piston facing up, 3 real placed bricks on it, a
+##             pipe then laid from the intake's: at pressure 2 it stalls
+##             ("more than 2");
+##             a course of water poured in (3): it pushes them a course up,
+##             still placed bricks; the cistern emptied: it comes in.
+##   pump      a pump on the ram's pipe, a lever outside through a wire brick
+##             in the wall, a little still water poured round it: the lever
+##             on, the pump gives 15 and the ram goes out again.
+##   pictures  user://dev/wiring_pipes.png.
+
+var g = null   # the wiring gate: check, _hold, _picture, _lay_brick, w
+var w: Node = null
+
+
+func run(gate) -> void:
+	g = gate
+	w = gate.w
+	var wr: MineWiring = w.wiring
+	var stud := BrickWorld.get_stud_metres()
+	var plate := BrickWorld.get_plate_metres()
+	w.set_on_foot(false)
+	w.builder.set_active(false)
+	await w._frames(10)
+	# A flat patch of stone 16 x 16 studs in front of the eye.
+	var eye: Vector3 = w._eye()
+	var x0 := floori(eye.x / stud) - 4
+	var z0 := floori(eye.z / stud) + 10
+	var s0 := BrickTerrain.surface_plate(x0, z0)
+	var top := floori(float(s0 + 1) / 3.0) * 3 - 1
+	for res in [BrickTerrain.fill_box(Vector3i(x0 - 2, top + 1, z0 - 2), Vector3i(x0 + 17, top + 60, z0 + 17), 0, false),
+			BrickTerrain.fill_box(Vector3i(x0 - 2, top - 15, z0 - 2), Vector3i(x0 + 17, top, z0 + 17), BrickTerrain.MAT_STONE, false)]:
+		w.terrain_edited(res)
+	await w._frames(30)
+	var y := top + 1
+	var course := floori(y / 3.0)
+	# The cistern: inside 4 x 2 studs (a..a+3, b..b+1), stone walls 4 courses
+	# high around it.
+	var a := x0 + 6
+	var b := z0 + 6
+	w.terrain_edited(BrickTerrain.fill_box(Vector3i(a - 1, y, b - 1), Vector3i(a + 4, y + 11, b + 2), BrickTerrain.MAT_STONE, false))
+	w.terrain_edited(BrickTerrain.fill_box(Vector3i(a, y, b), Vector3i(a + 3, y + 11, b + 1), 0, false))
+	await w._frames(10)
+	var wire := BrickTerrain.MAT_WIRE_BRICK
+	g._lay_brick(Vector3i(a + 2, y, b - 1), 1, 1, wire)   # the valve's, in the near wall
+	g._lay_brick(Vector3i(a + 3, y, b + 2), 1, 1, wire)   # the sensor's, in the far wall
+	await w._frames(4)
+	var intake := Vector3i(a, y, b)
+	var p1 := Vector3i(a + 1, y, b)
+	var valve := Vector3i(a + 2, y, b)
+	var p2 := Vector3i(a + 3, y, b)
+	var sensor := Vector3i(a + 3, y, b + 1)
+	var lever := Vector3i(a + 2, y, b - 2)
+	var lamp := Vector3i(a + 3, y, b + 3)
+	# The first pipe laid with the builder, as a player would.
+	w._fly_to(Vector3((a + 1.5) * stud, y * plate + 1.0, (b - 4.0) * stud), Vector3(0, 0, 1))
+	w.walker.pitch = -0.6
+	await w._frames(4)
+	g._hold(&"pipe")
+	w.builder.target = {"cell": Vector3i(p1.x, top, p1.z), "normal": Vector3i.UP}
+	g.check("pipes: RMB with pipes lays a pipe, not a wire", w.builder.place_target()
+			and wr.cables.has(p1) and wr.pipes.has(p1))
+	var placed: Array[bool] = [wr.place_device(intake, &"intake"), wr.place_device(valve, &"valve"),
+			wr.place_cable(p2, false, true), wr.place_device(sensor, &"pressure_sensor"),
+			wr.place_device(lever, &"lever"), wr.place_device(lamp, &"lamp")]
+	g.check("pipes: the intake, valve, pipe, sensor, lever and lamp placed (%s)" % [placed], not placed.has(false))
+	await w._frames(20)
+	g.check("pipes: an empty cistern, the intake 0 (%d)" % int(wr.devices[intake].out), int(wr.devices[intake].out) == 0)
+	# Still water, a full course in each stud, 3 courses deep.
+	for cy in 3:
+		for x in range(a, a + 4):
+			for z in range(b, b + 2):
+				BrickFluid.place(Vector3i(x, course + cy, z), BrickFluid.WATER, BrickFluid.STILL, 3)
+	var got := 0
+	for i in 60:
+		await w._frames(4)
+		got = int(wr.devices[intake].out)
+		if got == 3 and wr.level_at(p1) == 3:
+			break
+	g.check("pipes: 3 bricks of still water, the intake reads 3 from the real water (%d)" % got, got == 3)
+	g.check("pipes: the pipe beside it carries 3 (%d)" % wr.level_at(p1), wr.level_at(p1) == 3)
+	g.check("pipes: the valve shut, past it 0 and the sensor 0, the lamp dark (%d, %d)" % [wr.level_at(p2),
+			int(wr.devices[sensor].out)], wr.level_at(p2) == 0 and int(wr.devices[sensor].out) == 0 and not wr.is_lit(lamp))
+	wr.use_device(lever)
+	await w._frames(16)
+	var wnode := Vector3i(a + 3, y, b + 2)
+	g.check("pipes: the lever through the wall opens the valve; the sensor reads 3 (%s, %d)" % [bool(wr.devices[valve].on),
+			int(wr.devices[sensor].out)], bool(wr.devices[valve].on) and int(wr.devices[sensor].out) == 3)
+	g.check("pipes: out through the far wall's wire brick (%d), the lamp lit" % wr.level_at(wnode),
+			wr.level_at(wnode) == 3 and wr.is_lit(lamp))
+	await g._picture(Vector3((a + 2) * stud, y * plate + 0.3, (b + 1) * stud), Vector3(0.4, 3.6, -1.4), "wiring_pipes.png")
+	# The top course of water taken out: 2 bricks left.
+	for x in range(a, a + 4):
+		for z in range(b, b + 2):
+			BrickFluid.remove(Vector3i(x, course + 2, z), 3)
+	got = 3
+	for i in 60:
+		await w._frames(4)
+		got = int(wr.devices[sensor].out)
+		if got == 2:
+			break
+	g.check("pipes: the top course drained, the sensor reads 2 (%d)" % got, got == 2)
+	# A shot cuts the pipe beside the sensor.
+	g.check("pipes: a shot cuts the pipe by the sensor", wr.shot(wr.cable_box(p2).get_center()) and not wr.cables.has(p2))
+	await w._frames(16)
+	g.check("pipes: cut, the sensor 0, the lamp dark (%d)" % int(wr.devices[sensor].out),
+			int(wr.devices[sensor].out) == 0 and not wr.is_lit(lamp))
+	# --- part b: a hydraulic piston facing up (no pipe beside it yet)
+	var ram := Vector3i(a + 2, y, b + 1)
+	g.check("ram: a hydraulic piston placed facing up", wr.place_device(ram, &"hydraulic_piston", false, false, MineWiring.FACE_UP))
+	var dark := BrickTerrain.MAT_DARK_STONE
+	for k in 3:
+		g._lay_brick(ram + Vector3i(0, 3 + 3 * k, 0), 1, 1, dark)
+	await w._frames(20)
+	g.check("ram: no pipe yet, it stays in under its bricks", not bool(wr.devices[ram].on)
+			and g._is_brick(ram + Vector3i(0, 3, 0), 1, 1))
+	var p3 := Vector3i(a + 1, y, b + 1)
+	wr.place_cable(p3, false, true)   # joins the intake's pipe beside it
+	await w._frames(20)
+	g.check("ram: pressure 2 under 3 bricks: stalled (%d, %s)" % [wr.piston_power(ram), str(wr.devices[ram].get("stall", ""))],
+			wr.piston_power(ram) == 2 and not bool(wr.devices[ram].on)
+			and str(wr.devices[ram].get("stall", "")).contains("more than 2") and g._is_brick(ram + Vector3i(0, 3, 0), 1, 1))
+	for x in range(a, a + 4):
+		for z in range(b, b + 2):
+			BrickFluid.place(Vector3i(x, course + 2, z), BrickFluid.WATER, BrickFluid.STILL, 3)
+	var pushed := false
+	for i in 80:
+		await w._frames(4)
+		if bool(wr.devices[ram].on) and wr._moves.is_empty():
+			pushed = true
+			break
+	await g._settle()
+	g.check("ram: a course of water more, pressure %d: the 3 bricks pushed a course up, still placed bricks"
+			% wr.piston_power(ram), pushed and g._is_brick(ram + Vector3i(0, 6, 0), 1, 1)
+			and g._is_brick(ram + Vector3i(0, 12, 0), 1, 1))
+	# Empty the cistern: no pressure, it comes in.
+	for cy in 4:
+		for x in range(a, a + 4):
+			for z in range(b, b + 2):
+				BrickFluid.remove(Vector3i(x, course + cy, z), 3)
+	var came_in := false
+	for i in 80:
+		await w._frames(4)
+		if not bool(wr.devices[ram].on):
+			came_in = true
+			break
+	g.check("ram: the cistern emptied, it comes in (pressure %d)" % wr.piston_power(ram), came_in)
+	await g._settle()
+	# --- a pump on the ram's pipe, its lever outside through the far wall.
+	var pump := Vector3i(a, y, b + 1)
+	g._lay_brick(Vector3i(a, y, b + 2), 1, 1, wire)
+	var plev := Vector3i(a, y, b + 3)
+	var ok_p: bool = wr.place_device(pump, &"pump") and wr.place_device(plev, &"lever")
+	g.check("pump: placed on the ram's pipe, its lever outside", ok_p)
+	for x in range(a, a + 2):
+		BrickFluid.place(Vector3i(x, course, b + 1), BrickFluid.WATER, BrickFluid.STILL, 1)
+	await w._frames(30)
+	g.check("pump: unpowered, the ram stays in", not bool(wr.devices[ram].on))
+	wr.use_device(plev)
+	var out := false
+	for i in 60:
+		await w._frames(4)
+		if int(wr.devices[pump].out) == 15 and bool(wr.devices[ram].on):
+			out = true
+			break
+	g.check("pump: the lever on, a little still water touching it: 15, the ram out (%d, %s)" % [int(wr.devices[pump].out),
+			wr.readout({"device": pump})], out)
+	await g._settle()
+	await g._picture(Vector3((a + 2) * stud, y * plate + 0.3, (b + 1) * stud), Vector3(0.4, 3.6, -1.4), "wiring_pipes_ram.png")
+	# Leave no water standing for the sections after.
+	for cy in 4:
+		for x in range(a, a + 4):
+			for z in range(b, b + 2):
+				BrickFluid.remove(Vector3i(x, course + cy, z), 3)

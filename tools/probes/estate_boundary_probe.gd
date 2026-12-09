@@ -27,7 +27,7 @@ const ALLOWED := [
 	# ghosts, lanes, towers
 	"BaseGhost", "GhostBehavior", "SpecialBehavior", "VacuumBeam", "AnchorTrap",
 	"PossessablePropData", "GhostPropPool", "LaneAgent", "LaneAuthor",
-	"LaneView", "SpawnEntry", "SpawnGroup", "WaveSpec",
+	"LaneView", "SpawnEntry", "SpawnGroup", "WaveSpec", "GhostProjectile",
 	"TDBlocker", "TDBuilder", "TDDamageable", "TDField", "TDObjective", "TDTurret",
 	"TDWaveDirector", "TDStasis", "TDFlowAgent",
 	# defense glue
@@ -50,6 +50,9 @@ const ALLOWED := [
 	"WorldAuthority", "DamageLog",
 	# core
 	"Layers", "ContentPacks", "UserPaths", "AIServices",
+	# the menu kit (menu/, made to be ported; and its MenuManager autoload):
+	# the main menu's look, its question box (Docs/EstateHub.md 12)
+	"MenuTheme", "MenuModal",
 ]
 
 var _pass := 0
@@ -71,6 +74,7 @@ func _init() -> void:
 	_walk("res://scripts/", all_scripts)
 	_walk("res://tools/", all_scripts)
 	_walk("res://addons/workshop_kit/", all_scripts)
+	_walk("res://menu/", all_scripts)
 	for p in all_scripts:
 		var cn := _class_name_of(p)
 		if cn != "":

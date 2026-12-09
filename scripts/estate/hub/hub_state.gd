@@ -21,7 +21,9 @@ extends RefCounted
 ##
 ## Keys: hub/format, hub/visits, hub/relic/<id> ("sealed" | "stabilised"),
 ## hub/wing/<id> ("dark" | "lit"), hub/fuse/<id> ("ok" | "blown"),
-## hub/rot/<id> (0..1), hub/furniture/<id> ("broken"; absent = intact:
+## hub/rot/<id> (0..1), hub/decay/<wing> (0..1, only ever rises: the
+## ghost's decay, Docs/EstateStory.md 2.2; the house cannot be restored,
+## user 2026-12-08), hub/furniture/<id> ("broken"; absent = intact:
 ## House's EstateRooms furniture, its look shown by the hub scene),
 ## hub/mission ({} or {relic, since_seq, tier}),
 ## hub/said/<key> (hints said), hub/beat/<id> (story beat run, at visit n).
@@ -33,7 +35,7 @@ signal committed(seq: int, op: String, args: Array)
 const FORMAT := 1
 const P := "hub/"
 const OPS := ["panel_set", "fuse_set", "relic_set", "wing_set", "rot_set", "rattle",
-		"mission_start", "mission_end", "visit", "say", "beat", "furniture_set"]
+		"mission_start", "mission_end", "visit", "say", "beat", "furniture_set", "decay_set"]
 const FURNITURE_STATES := ["intact", "broken"]
 const FUSE_STATES := ["ok", "blown"]
 
@@ -120,6 +122,20 @@ func fuse(id: String) -> String:
 
 func rot(id: String) -> float:
 	return float(value("rot/" + id, 0.0))
+
+
+## How far the ghost's decay has taken a wing: 0 (as the couple kept it) to 1.
+func decay(wing_id: String) -> float:
+	return float(value("decay/" + wing_id, 0.0))
+
+
+## Relics back on their pedestals ("stabilised"), in any order.
+func relics_back() -> int:
+	var n := 0
+	for r in layout.get("relics", []):
+		if relic(String(r.id)) == "stabilised":
+			n += 1
+	return n
 
 
 func said(key: String) -> int:
@@ -267,6 +283,11 @@ func legal(op: String, args: Array) -> bool:
 			return args.size() == 2 and wing(str(args[0])) == "dark" and args[1] == "lit"
 		"rot_set":
 			return args.size() == 2 and kinds.has(args[0]) and (args[1] is float or args[1] is int)
+		"decay_set":
+			# Decay only ever grows (the house cannot be restored, user 2026-12-08).
+			return args.size() == 2 and wing(str(args[0])) != "" \
+					and (args[1] is float or args[1] is int) \
+					and clampf(float(args[1]), 0.0, 1.0) > decay(str(args[0]))
 		"furniture_set":
 			# Broken by a hit; mended (between missions) back to intact.
 			return args.size() == 2 and str(args[0]) != "" and args[1] in FURNITURE_STATES \
@@ -431,6 +452,8 @@ func _on_command(args: Array, _from: int, op: String) -> void:
 				st.erase(P + "rot/" + str(args[0]))
 			else:
 				st.set_value(P + "rot/" + str(args[0]), v)
+		"decay_set":
+			st.set_value(P + "decay/" + str(args[0]), clampf(float(args[1]), 0.0, 1.0))
 		"rattle":
 			pass
 		"mission_start":

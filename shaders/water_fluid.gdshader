@@ -16,6 +16,12 @@ shader_type spatial;
 //
 // Vertex colour, from the mesher (brick_fluid.cpp mesh_tile):
 //   g  kind: 0 still or source, 0.5 flowing, 1 falling
+//   a  splash: 1 a stud from a waterfall's foot, 0.5 two studs, else 0
+//
+// WHITE WATER (2026-12-04; the user: a stream falling into the sea read as a
+// glass brick): a fall is mostly white, streaks running down it and nearly
+// opaque, and the water round its foot churns with foam (`fall_white`,
+// `splash_white`).
 #ifdef SEE_THROUGH
 // See-through (WaterShaders): drawn over its own depth pass (SEE_DEPTH), so
 // only the nearest water surface shows, not every face behind it.
@@ -47,6 +53,9 @@ uniform vec3 lava_hot : source_color = vec3(1.0, 0.55, 0.08);
 uniform vec3 lava_crust : source_color = vec3(0.12, 0.07, 0.06);
 uniform float lava_glow = 2.5;
 uniform float fall_speed = 3.0;     // studs a second down a fall
+uniform float fall_white = 0.95;    // how white a fall's streaks are at most
+uniform float splash_white = 0.9;   // how white the foam at a fall's foot is at most
+varying float v_splash;
 uniform float stud = 0.35;
 // The same thin line on every stud boundary the sea has (its tile grid).
 uniform float grid_line = 0.035;
@@ -135,7 +144,24 @@ float lake_wave(vec2 p, float t) {
 	return 0.55 * sin(a) + 0.45 * sin(b);
 }
 
+// Foam churning round a fall's foot: `amount` the mesher's splash (COLOR.a),
+// moving noise so it boils rather than sits.
+float churn(vec2 p, float amount, float t) {
+	if (amount <= 0.0) {
+		return 0.0;
+	}
+	float n = noise(p * 1.7 + vec2(0.0, -t * 1.1)) * 0.6 + noise(p * 4.1 + vec2(t * 0.9, 0.3)) * 0.4;
+	return amount * smoothstep(0.3, 0.7, n + 0.2 * amount);
+}
+
+// A fall's white water: streaks long down the face, `uv` already scrolling.
+float fall_streaks(vec2 uv) {
+	float s = noise(vec2(uv.x * 2.6, uv.y * 0.3)) * 0.65 + noise(vec2(uv.x * 6.3 + 3.1, uv.y * 0.8)) * 0.35;
+	return mix(0.4, 1.0, smoothstep(0.35, 0.65, s));
+}
+
 void vertex() {
+	v_splash = COLOR.a;
 	v_h01 = 0.5;
 	v_sea = 0.0;
 	v_amp = 0.0;
@@ -197,6 +223,9 @@ void vertex() {
 #define water_light_level(spec) { 		float wb = sky_light ? sky_lit_raw(15.0 * clamp(COLOR.b, 0.0, 1.0)) : 1.0; 		AO = mix(sky_light ? sky_light_floor : 1.0, 1.0, wb); 		AO_LIGHT_AFFECT = 0.0; 		SPECULAR = spec * sqrt(AO); 		sl_sun = pow(wb, sky_sun_power); 		sl_spec = spec; 		sl_rim = 0.0; 		sl_metal = 0.0; 	}
 
 void fragment() {
+	// White water this fragment shows (a fall, a splash): it also makes the
+	// water less see-through (SEE_THROUGH, below).
+	float white = 0.0;
 	NORMAL = normalize((VIEW_MATRIX * vec4(v_nrm, 0.0)).xyz);
 	vec3 wn = normalize(v_nrm);
 	bool side = abs(wn.y) < 0.5;
@@ -246,6 +275,10 @@ void fragment() {
 			vec2 line = 1.0 - smoothstep(w * 0.5, w * 0.5 + 1.0, dist_to / fw);
 			float fade = 1.0 - smoothstep(0.06, 0.16, max(fw.x, fw.y));
 			albedo *= 1.0 - max(line.x, line.y) * fade * grid_line_darken;
+		}
+		if (up && v_splash > 0.0) {
+			white = churn(wpos.xz / stud, v_splash, TIME) * splash_white;
+			albedo = mix(albedo, foam_colour, white);
 		}
 		if (debug_band) {
 			albedo = mix(albedo, vec3(0.9, 0.15, 0.1), 0.6);
@@ -299,7 +332,11 @@ void fragment() {
 			float line = 1.0 - smoothstep(0.5 - grid_line, 0.5, max(g.x, g.y));
 			c *= mix(0.88, 1.0, line);
 		}
-		float foam = kind > 0.75 ? 0.3 * smoothstep(0.4, 0.9, r) : 0.0;
+		float foam = kind > 0.75 ? fall_streaks(uv) * fall_white : 0.0;
+		if (!side && v_splash > 0.0) {
+			foam = max(foam, churn(wpos.xz / stud, v_splash, TIME) * splash_white);
+		}
+		white = foam;
 		ALBEDO = mix(c, foam_colour, foam);
 		// Not a mirror: under a dark sky a glossy top read as black.
 		ROUGHNESS = water_roughness + foam * 0.5;
@@ -316,6 +353,8 @@ void fragment() {
 #ifdef SEE_THROUGH
 	// The water material only (the lava's is the plain shader).
 	ALPHA = see_alpha(SCREEN_UV, VERTEX, INV_PROJECTION_MATRIX);
+	// White water is not clear: as opaque as it is white.
+	ALPHA = max(ALPHA, white);
 	if (see_debug) { EMISSION = vec3(0.0, ALPHA * 0.6, ALPHA); ALBEDO = vec3(0.0); ALPHA = 1.0; }
 #endif
 #ifdef SEE_DEPTH

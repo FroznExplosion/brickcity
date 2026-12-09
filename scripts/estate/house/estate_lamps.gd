@@ -18,6 +18,9 @@ extends Node3D
 
 const FADE_M := 28.0
 const SHADE_SIZE := Vector3(0.5, 0.18, 0.5)
+## Full decay: the lamps' colour moves this way, and lose this share of light.
+const DECAY_COLOUR := Color(0.6, 0.66, 0.6)
+const DECAY_DIM := 0.5
 
 var shell: EstateShell
 ## id -> {mark, circuit, light, shade, on (its circuit), up (its room streamed in)}
@@ -83,7 +86,8 @@ func setup(p_shell: EstateShell, r: BuildRecipe) -> void:
 		shade.position = at
 		add_child(shade)
 		lamps[str(m.id)] = {"mark": m, "circuit": str(m.get("circuit", "")), "light": light,
-				"shade": shade, "on": true, "up": true}
+				"shade": shade, "on": true, "up": true, "colour": col,
+				"energy": light.light_energy, "decay": 0.0}
 
 
 ## Every circuit with at least one lamp.
@@ -114,6 +118,18 @@ func set_circuit(circuit: String, on: bool) -> int:
 	return n
 
 
+## Every machine: the ghost's decay over a circuit's lamps (0..1; HubState's
+## `hub/decay/<wing>`, Docs/EstateHub.md 4): dimmer and colder as it grows,
+## from the colour and energy the mark gave. Returns how many lamps.
+func set_decay(circuit: String, amount: float) -> int:
+	var n := 0
+	for id in lamps_of(circuit):
+		lamps[id].decay = clampf(amount, 0.0, 1.0)
+		_show(lamps[id])
+		n += 1
+	return n
+
+
 ## EstateRooms: a lamp's room streamed in or out. Its light shows only when
 ## its circuit is on AND its room is up; the shade stays (it is furniture-sized
 ## and cheap), dark when off.
@@ -124,9 +140,17 @@ func set_up(id: String, up: bool) -> void:
 
 
 func _show(l: Dictionary) -> void:
-	(l.light as OmniLight3D).visible = bool(l.on) and bool(l.up)
+	var light := l.light as OmniLight3D
+	light.visible = bool(l.on) and bool(l.up)
 	var mat := (l.shade as MeshInstance3D).material_override as StandardMaterial3D
 	mat.emission_enabled = bool(l.on)
+	# Decay: the colour drains toward a cold grey-green, the light weakens.
+	var a: float = l.decay
+	var col: Color = (l.colour as Color).lerp(DECAY_COLOUR, a * 0.7)
+	light.light_color = col
+	light.light_energy = float(l.energy) * (1.0 - DECAY_DIM * a)
+	mat.emission = col
+	mat.emission_energy_multiplier = 2.0 * (1.0 - DECAY_DIM * a)
 
 
 func is_on(id: String) -> bool:

@@ -723,6 +723,17 @@ foot at 1280x720, render scale 0.75), the rows' deltas held:
   mesher's shore band (a grey strip out there is a sandbar, in the "before"
   picture too). Tried and not kept: running water on the open sea left to
   the tiers' drawing (no difference in the pictures).
+- **White water and splash (2026-12-08, main 3052d7df; the user chose 1 and
+  2).** water_fluid.gdshader: a fall's sides carry white streaks running down
+  (`fall_white`, `fall_streaks`) and are as opaque as they are white. The
+  mesher (brick_fluid.cpp mesh_tile) finds each fall's lowest cell (over water
+  or the shallows' sand) and gives open water tops within 2 studs, a course
+  either side, a splash amount in COLOR.a (1 a stud away, 0.5 two; COLOR.a was
+  the flow direction nobody read): the shader churns foam there (`churn`,
+  `splash_white`), the shore band's tops too. --gate=sea's spill pictures and
+  --gate=water's `water_fall.png` show both; fluid_probe 82/82. The first
+  version found no feet in the sea: the run-out over the sea lies a course
+  over a fall's foot, so a top matches a foot a course below as well.
 
 ## 18. Sky light in the cells (2026-11-21)
 

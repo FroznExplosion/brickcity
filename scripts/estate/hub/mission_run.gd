@@ -16,6 +16,8 @@ extends Node
 ##                            `net`), and replaces the current scene.
 ##   mission_end(relic, w) -> the hub scene comes back; the host's director
 ##                            counts the visit and runs the beats due.
+##   estate_enter          -> the main menu's Start / Resume (EstateMenu,
+##                            Docs/EstateHub.md 12): the hub scene, as above.
 ##
 ## Only the host decides the end. A mission says it is won by its director's
 ## `act_changed` reaching WON (MissionScene), or, for the haunt room, its
@@ -35,6 +37,9 @@ const RETURN_AFTER := 6.0
 ## does not name the mission's classes.
 const ACT_WON := 6
 const SAVE_EVERY := 1.0
+## The menu's command into the hub, and the state key it leaves.
+const ENTER := &"estate_enter"
+const IN_GAME := "estate/in_game"
 
 var net: EstateNet
 var hub: HubState
@@ -77,6 +82,34 @@ func adopt(p_net: EstateNet, p_hub: HubState, p_director: HubDirector, p_hub_sce
 	else:
 		add_child(net)
 	hub.committed.connect(_on_committed)
+	# The main menu's Start / Resume: every machine goes into the hub together.
+	net.handle(ENTER, func(_args: Array, _from: int) -> void:
+		net.state.set_value(IN_GAME, true)
+		_go_hub())
+
+
+## Host, from the main menu (Docs/EstateHub.md 12): the team leaves the menu
+## for the hub, every machine at once. The hub's state is already loaded or
+## started new. The host's director counts the visit when it arrives.
+func enter() -> void:
+	if net != null and net.decides():
+		net.act(ENTER)
+
+
+## Has the team left the menu? (A friend joining late goes straight in.)
+func in_game() -> bool:
+	return net != null and bool(net.state.get_value(IN_GAME, false))
+
+
+## A client that joined a team already playing: into the scene they are in
+## (the hub, or the mission that runs), no command needed.
+func catch_up() -> void:
+	if net == null or net.decides() or not in_game():
+		return
+	if hub.in_mission():
+		_go_mission(String(hub.mission().relic))
+	else:
+		_go_hub()
 
 
 func in_mission() -> bool:

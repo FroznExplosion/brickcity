@@ -4,11 +4,27 @@ Story note, written 2026-12-07 from the user's design talk. Design only:
 nothing here is built yet. Docs/Estate.md is the game (hub, co-op, eras),
 Docs/EstateHub.md the house between missions, Docs/HauntRun.md one relic
 mission. This doc is what happens in them and why. Where it changes those
-docs, section 11 says so.
+docs, section 11 says so (and since 2026-12-08 those docs say it too).
+
+**Decided 2026-12-08 (user):**
+
+- **The caretakers are the homeowners: the couple**, the husband and the
+  wife. Their names are undecided; the docs and the game say "the husband"
+  and "the wife" until then. "Caretaker" in the other docs and the code
+  (`HubCaretaker`) means them; in the hub it is the husband who talks.
+- **The two extra prologue characters are friends** of the couple, visiting
+  that night. All four are pulled into the portal at the end of the
+  prologue.
+- **The house cannot be restored**, for now. Story beats only make it
+  worse, and nothing makes it whole again, not even the ending. This may
+  change later; the restored end state (sections 3 and 9) is parked.
+- **Ghosts roam the house**, Luigi's Mansion-style: they appear at times
+  while the team is in a room. How and when they spawn is not decided and
+  will change once the missions and the real house exist (section 6.1).
 
 **In one line:** a ghost stranded in our world for a thousand years breaks
 into a ghost-keeping couple's basement to go home; the couple and their
-family are pulled into the ghost realm; years later a crew of robbers breaks
+friends are pulled into the ghost realm; years later a crew of robbers breaks
 in for the copper, gets trapped on the grounds, and ends up saving them —
 and finds out, too late, that the ghost they killed only needed help.
 
@@ -95,6 +111,10 @@ The players must want him dead until he dies. Nothing reveals him early:
 
 ## 3. The main menu
 
+*Built 2026-12-08 as far as the house allows: EstateHub.md 12
+(`scenes/estate/menu.tscn`). Not yet: the front gate camera, overgrowth and
+the padlock, the exterior moving while the interior loads.*
+
 The menu is the **live 3D estate exterior** (the hub's own level, a fixed
 camera at the front gate), never a video: moving cloud sky, window lights
 that come on and flicker at random. The lobby lives here: 1 to 4 players
@@ -111,12 +131,14 @@ join before Start.
   and the prologue starts as from Start.
 - **Invite Players** stays in both, so friends can join a campaign under
   way.
-- A save from after the ending shows the **restored** house (section 9).
+- *(Parked, 2026-12-08: the house cannot be restored for now.)* A save
+  from after the ending would show a **restored** house (section 9); until
+  that is decided it shows the abandoned one like any other save.
 
 ## 4. The prologue — the night it happened (playable, 3 to 5 minutes)
 
 **The four characters are always there:** the husband, the wife, and two
-more (their kids, or friends visiting — to choose). Players take the slots
+**friends** visiting that night (decided 2026-12-08). Players take the slots
 in that order: one player is the husband, two are husband and wife, and so
 on. **Empty slots are passive NPCs**: they never fight (this keeps Estate's
 "no AI teammates" rule), stay at the back, and walk up to be grabbed at the
@@ -167,8 +189,8 @@ Three hooks, one after another:
 - **Trapped:** they have to stay.
 - **Treasure:** they want to. The husband promises the estate's gold, and
   each relic mission's chest pays it out (Estate.md 8).
-- **Caring:** later, on its own. Photos and the kids' drawings around the
-  house show the four prologue characters. **The players are saving the
+- **Caring:** later, on its own. Photos around the house show the four
+  prologue characters: the couple and their friends. **The players are saving the
   people they played** in the first minutes.
 
 ### 5.2 How the husband talks
@@ -196,6 +218,18 @@ Three hooks, one after another:
   decays further (2.2).
 - The hub between paintings: boarding windows, fuses, rot, tools from one
   wing opening sealed rooms in the next (EstateHub.md 4; Estate.md 3).
+
+### 6.1 Ghosts in the house (direction, 2026-12-08)
+
+The loose ghosts (section 2) **roam the house**, in the manner of Luigi's
+Mansion: the team walks into a room and, at times, ghosts appear there —
+a room is quiet or it is haunted, and the haunting comes and goes. Not
+decided: what makes a room haunted, how many come, from where, whether
+they can break things (today only story beats make the house worse,
+EstateHub.md 4), and how it ties to the wing being lit. It will change once
+the missions and the real house exist, so nothing is built for it yet.
+The spawn director's `SpawnPlanner.spend` (HauntRun.md 13.10, "Using it
+somewhere else") is the part such rules would reuse.
 
 **Eras (open, 12.3):** ideas so far — Pompeii, an 1880s manor, the 1916
 trenches, a Moon station in 2300; the one built relic is "The Brickwell
@@ -230,8 +264,9 @@ is the one where the ghost was shut out.
 
 ## 9. After the credits — return the relics
 
-- The players are back in the house, **restored and sunlit** (a new end
-  state of the hub: today story beats only make it worse).
+- The players are back in the house **as it is**: it cannot be restored
+  (user, 2026-12-08: for now; a restored, sunlit end state may come later,
+  and would be the one thing that makes the house whole again).
 - **The wife** greets them in the foyer (she is always there: section 4):
   the husband jumped back into the paintings to put the relics back so
   history does not unravel, and he is pinned down in one. A **note on the
@@ -265,17 +300,21 @@ the campaign.
 
 ## 11. What this changes in the other docs
 
-| Doc | Says today | Story says |
+All five brought in line 2026-12-08 (those docs now say what the right
+column says).
+
+| Doc | Said before | Story says |
 |---|---|---|
 | Estate.md (opening) | One caretaker pulled in, the other left as a projection | **All four** pulled in; the husband speaks through the watch and the clocks |
 | Estate.md (opening), EstateHub.md 5 | Each relic mission is "a memory of how that relic was first contained" | Still true, and the relic is **taken out** of that moment; the pedestals start **empty** |
-| EstateHub.md 4 | The house worsens by beats; three placeholder beats | The beats are the **decay** after each mission; plus the restored end state |
+| EstateHub.md 4 | The house worsens by beats; three placeholder beats | The beats are the **decay** after each mission (no restored end state for now, 2026-12-08) |
 | EstateHub.md 9 | The caretaker: a figure by the relic | The husband: watch everywhere, figure at clocks and mirrors |
 | HauntRun.md | The mission's boss round | In the eras the boss round is one of the ghost's creatures, never the ghost himself (he never fights before the finale) |
 
 ## 12. Open
 
-1. The two extra prologue characters: kids or friends?
+1. ~~The two extra prologue characters: kids or friends?~~ Friends
+   (2026-12-08).
 2. The ghost's keepsake.
 3. The eras and their order (and Brickwell: 1920s as built, or the 1880s
    manor).
@@ -283,4 +322,8 @@ the campaign.
 5. The menu and prologue need: a scripted camera for the fence hop and
    break-in, the portal grab cameras, a lobby on the menu (EstateNet join
    UI, Estate open list).
-6. The names: the couple, the ghost, the Order.
+6. The names: the couple ("the husband" and "the wife" until then), their
+   friends, the ghost, the Order.
+7. Whether the house can ever be restored (parked 2026-12-08: not for now).
+8. How ghosts roam the house (6.1): spawning, counts, whether they break
+   things. Decided once the missions and the real house exist.

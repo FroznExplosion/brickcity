@@ -1,41 +1,47 @@
 {
 	"format": 1,
-	"about": "The caretaker's lines (Docs/EstateHub.md 9), keyed by what happened. An event's line is picked by its place in the order, a hint's by how often it was said.",
+	"about": "The caretaker's lines (Docs/EstateHub.md 9), keyed by what happened. The caretakers are the couple; the one who talks is the husband, from the other side of the portal, through the pocket watch (Docs/EstateStory.md 5.2); his name is undecided (the screen says HubCaretaker.NAME). He believes the ghost is evil. An event's line is picked by its place in the order, a hint's by how often it was said.",
 	"lines": {
 		"arrive_first": [
-			"So you came. Good. The house remembers the Order, even if no one else does."
+			"Still here? Of course you are. The wards keep ghosts in. You're in. Congratulations."
 		],
 		"arrive": [
 			"Back, and in one piece. The house was not so lucky while you were gone.",
 			"Mind the glass. Things got restless without you.",
-			"You were missed. Not only by me."
+			"You're back. The watch was ticking slower without you. I'm choosing not to think about that."
 		],
 		"window_broke": [
 			"Glass. Something wants in. Board it up before the cold gets a hold.",
-			"Another window. Don't let the house fall apart around us.",
+			"Another window. Don't let the house fall apart around you.",
 			"Did you hear that? More glass."
 		],
 		"window_boarded": [
 			"That will hold. For now.",
 			"Good. A house kept is a house that keeps.",
-			"Neat work. My brother would have approved."
+			"Neat work. For burglars."
 		],
-		"beat_first_return": [
-			"Ah. You see what happened while you were away. They came looking for you."
+		"beat_decay_1": [
+			"Look at the dust. It's thicker than when you left. That's him. Every relic you bring back, he takes something from the house."
+		],
+		"beat_decay_2": [
+			"The clocks are running backwards again. He's angry. Good. Angry means we're hurting him."
+		],
+		"beat_decay_3": [
+			"I can barely see the house from here. Grey, all of it. Hurry. Whatever he is, he isn't done."
 		],
 		"rot_grew": [
 			"The rot is creeping in from that open window.",
 			"Smell that? Rot. It feeds on what we leave open."
 		],
 		"door_sealed": [
-			"The rot has grown over the door. We will need the beam to burn it back.",
+			"The rot has grown over the door. You'll need the beam to burn it back.",
 			"Sealed. That is what comes of leaving a window open."
 		],
 		"rot_burnt": [
 			"Burnt clean. The door is ours again."
 		],
 		"fuse_blew": [
-			"There goes a fuse. Find the box and hold it until it catches.",
+			"There goes a fuse. Rusted through, I'd bet. Find the box and hold it until it catches.",
 			"Dark again. They hate the light, you know.",
 			"The lamps! The fuse box, quickly."
 		],
@@ -48,11 +54,11 @@
 			"Listen to it rattle. It feels the house coming apart."
 		],
 		"wing_lit": [
-			"The wing is lit again. One relic quiet. Not the last."
+			"The wing is lit again. One relic home. Not the last."
 		],
 		"mission_won": [
-			"You held. The relic is stable, and the house is a little lighter.",
-			"It's sealed. I felt it from here."
+			"You brought it back. It's on its pedestal, and I can feel the seal again. Faintly.",
+			"That's one home. He'll have noticed."
 		],
 		"mission_lost": [
 			"It slipped away from you. The relic will wait. They always do.",
@@ -69,8 +75,8 @@
 			"The rot still has that door. When you have the beam, burn it."
 		],
 		"brief_brickwell": [
-			"The Brickwell House. My brother sealed this one, long before you were born.",
-			"Touch the relic and you will stand where he stood: the night the house woke.",
+			"The Brickwell House. The Order sealed something there, long before you were born, and locked it with this relic.",
+			"Touch the pedestal and you will stand there, the night the house woke. He hid the relic in that night. Take it back out.",
 			"Find the three pieces of the Seal. Put them together. Hold the cellar until it closes.",
 			"And whatever sits still in that parlour... it is not furniture."
 		]

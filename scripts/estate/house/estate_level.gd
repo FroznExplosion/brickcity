@@ -222,6 +222,15 @@ func set_circuit(circuit: String, on: bool) -> int:
 	return n
 
 
+## Every machine: the ghost's decay (0..1) over a circuit's lamps in every
+## wing (EstateLamps.set_decay). Returns how many lamps.
+func set_decay(circuit: String, amount: float) -> int:
+	var n := 0
+	for w: Dictionary in wings:
+		n += (w.lamps as EstateLamps).set_decay(circuit, amount)
+	return n
+
+
 # The pause menu's scene hooks: the grounds answer.
 func pause_allowed() -> bool:
 	return grounds != null and grounds.has_method("pause_allowed") and bool(grounds.call("pause_allowed"))

@@ -11,12 +11,25 @@ break, fuses blow, rot grows over a door, the stabilised relics rattle when
 their wing is in danger. Fixing things is the small calm loop between the
 big loud ones.
 
+**The story** (Docs/EstateStory.md; brought in line 2026-12-08): the
+players are the robbers, trapped on the grounds. The **caretakers are the
+homeowners, the couple** (the husband and the wife, names undecided); both,
+and their two friends, were pulled into the portal in the prologue. The
+caretaker who talks is **the husband**, through the pocket watch and at the
+clocks and mirrors (section 9). The **pedestals start empty**: each relic
+is taken out of its era by its mission and brought back (section 5). The
+story beats are the ghost's **decay** (section 4), and the house **cannot
+be restored**, for now. **Ghosts roam the house** Luigi's Mansion-style,
+appearing at times while the team is in a room; how they spawn is not
+decided (EstateStory.md 6.1).
+
 **Decided (user, 2026-12-04):**
 
 1. **The house never gets worse by time.** No clock, no dice: it changes
    only by story beats we write (section 4).
 2. **Progress is never undone.** A stabilised relic stays stabilised, a lit
-   wing stays lit; a lost replay takes nothing away.
+   wing stays lit; a lost replay takes nothing away. (And the reverse holds
+   too, user 2026-12-08: the house is never made whole again, for now.)
 3. **Planks are free:** every player always has them. No pile, no cost.
 4. The hub scene and the relic loop (section 10, steps 3-4) **wait for the
    Net and House chats**.
@@ -72,6 +85,7 @@ joiner's welcome and every machine's copy are one thing.
 | `hub/wing/<id>` | `"dark"` or `"lit"` |
 | `hub/fuse/<id>` | `"ok"` or `"blown"` |
 | `hub/rot/<id>` | 0..1, rot grown at a window |
+| `hub/decay/<wing>` | 0..1, the ghost's decay over a wing; only ever rises (absent: 0), 2026-12-08 |
 | `hub/mission` | `{}`, or `{relic, since_seq}` while one runs |
 | `hub/said/<key>` | how often a hint was said |
 | `hub/beat/<id>` | a story beat that has run (the visit it ran on) |
@@ -101,6 +115,7 @@ panel op as EstatePanelState's `panel_set`):
 | `relic_set` | id, state | mission end | sealed -> stabilised, never back |
 | `wing_set` | id, state | follows `relic_set` | dark -> lit (bars off, lamps on), never back |
 | `rot_set` | id, amount | a story beat | how far rot has grown at a window |
+| `decay_set` | wing, amount | a story beat | the wing's decay, only upward (the house cannot be restored); its lamps dimmer and colder |
 | `rattle` | relic id | director, after a beat | a stabilised relic shakes (nothing is stored) |
 | `mission_start` | relic id | a player at the relic | the whole team goes (section 5) |
 | `mission_end` | relic id, won | host, when the mission says so | back to the hub |
@@ -152,7 +167,34 @@ line on screen) follow from the command on every machine and are not sent.
 The house never gets worse by itself (user, 2026-12-04): no clock, no
 dice, nothing while a mission is on. It changes only by **story beats** we
 write, in `content/estate/data/estate_story.json` (every pack's, in order),
-run by `HubDirector` (`scripts/estate/hub/hub_director.gd`, host only):
+run by `HubDirector` (`scripts/estate/hub/hub_director.gd`, host only).
+
+**In the story** (EstateStory.md 2.2, 6) the beats are the ghost's
+**decay**, after each relic brought back: locks and hinges rust, dust
+hangs in the air, wood greys, clocks run backwards, the couple's photos
+fade, and the windows, fuses and rot below are how that reaches the
+team's hands. It only ever gets worse: the house **cannot be restored**,
+for now (user, 2026-12-08; EstateStory.md 9 has the parked restored end
+state).
+
+**The shipped beats** (2026-12-08), keyed by how many relics are back
+(`relics_back`), not by era, because the eras' order is open:
+
+| Beat | When | Does |
+|---|---|---|
+| `years_later` | first visit | decay: foyer 0.2, east 0.3 (the house the robbers find) |
+| `decay_1` | 1 relic back, on arrival | decay: foyer 0.4, east 0.45; the husband: the dust is thicker, that's him |
+| `decay_1_glass` | 1 relic back, 15 s in | the east window breaks (the relic rattles: its wing is lit) |
+| `decay_1_fuse` | 1 relic back, 45 s in | the foyer fuse blows (rusted through) |
+| `decay_2`, `decay_2_rot` | 2 back; 20 s in | decay 0.6 / 0.65; a foyer window breaks, rot grows from it over the east door |
+| `decay_3`, `decay_3_dark` | 3 back; 30 s in | decay 0.8 / 0.85; another window, the east fuse |
+
+With one relic built, only the first four can run. **Decay is drawn** today
+only as the lamps of the wing's circuits: dimmer and drained toward a cold
+grey-green (`EstateLamps.set_decay`; at 1, half the light). Rust, dust,
+greying wood, backward clocks and fading photos need those props in the
+house first (the House chat's level). Decay is silent (no line), so an
+arrival beat's own line is what is heard.
 
 ```
 {"id": "first_return",
@@ -166,7 +208,8 @@ run by `HubDirector` (`scripts/estate/hub/hub_director.gd`, host only):
   breaking while the team is standing there). The `beat` op marks it in the
   state first, so a save reloaded never runs it again.
 - `when` today: `visit` (at least the n-th time in the hub), `won` (that
-  relic is stabilised). More conditions as the story needs them.
+  relic is stabilised), `relics_back` (at least n relics stabilised, any of
+  them; 2026-12-08). More conditions as the story needs them.
 - An op that no longer makes sense (the fuse is already blown) is refused
   and skipped; the rest of the beat runs.
 - A beat may have a caretaker line: `beat_<id>` in the lines (section 9).
@@ -180,7 +223,8 @@ What a beat can do, and the team's answer:
 | **Breaks a window** | `panel_set(id, broken)` | lay planks in (every player always has them): `panel_set(id, boarded)` |
 | **Grows rot** at a window, over its door | `rot_set(id, amount)`, `panel_set(<door>_rot, intact)` | board the window; the beam burns rot off the door (later, Estate.md 3): `panel_set(<door>_rot, broken)` |
 | **Blows a fuse** | `fuse_set(id, blown)`: that circuit's lamps go out | at the fuse box, hold the interact key 2 s: `fuse_set(id, ok)` |
-| *(later)* mirrors, clocks | — | replay the caretakers' past as hints |
+| **Decays a wing** | `decay_set(wing, amount)`: its lamps dimmer and colder | none: decay never goes back |
+| *(later)* mirrors, clocks | — | the husband appears at them (section 9); later they replay the couple's past as hints |
 
 **A relic rattles** when a beat leaves its wing in danger (a broken window,
 or rot over 0.5) and it is stabilised: a warning to go and look. It costs
@@ -190,6 +234,13 @@ nothing if ignored. A sealed relic never rattles.
 says what (section 9). That is help, not a cost.
 
 ## 5. The relic: a mission for the whole team, and back
+
+**In the story** (EstateStory.md 6): the ghost stole the relics, so the
+**pedestals stand empty** from the start, and each pedestal's painting is
+the door into its relic's era. A mission takes the relic **out** of the
+moment it was first used and brings it back; "stabilised" in the state
+means the relic is back on its pedestal. (Until the paintings exist, the
+team uses the pedestal itself, as below.)
 
 Interact at the relic -> the caretaker's briefing (a few lines, section 9)
 -> hold the interact key 1.5 s to go (any player; it is a request, the
@@ -339,15 +390,29 @@ What House gave the hub (2026-12-06, EstateHouse.md 9.11), all used by
 
 ## 9. The caretaker
 
-A projection bound to the house (Estate.md, the opening): a pale glowing figure by the
-relic, text first, voice later.
+**The caretakers are the homeowners, the couple** (user, 2026-12-08); the
+one who talks to the team is **the husband**, from the other side of the
+portal (EstateStory.md 5.2):
+
+- **The pocket watch** is his radio: the robbers picked it up in the
+  intro, and he speaks through it anywhere (the house, the eras, the
+  finale).
+- **Grandfather clocks and mirrors** are where he can appear: near a new
+  wing or a puzzle the nearest clock chimes and his figure stands by it to
+  point at a locked door, a lever, a window to board. (Not built: no clocks
+  or mirrors in the house yet.)
+- He never fights. Text first, voice later. His name is undecided: the
+  screen says "The Husband" until it is.
+
+(Before the story it was a projection by the relic, "The Caretaker". The
+class keeps its name: `HubCaretaker` is whoever the caretaker is.)
 
 - **Lines** live in `content/estate/data/estate_caretaker.json`
   (`HubCaretaker`), keyed by what happened: `arrive_first`, `arrive`,
   `window_broke`, `window_boarded`, `fuse_blew`,
   `fuse_fixed`, `rot_grew`, `door_sealed`, `rot_burnt`, `relic_rattled`,
   `wing_lit`, `mission_won`, `mission_lost`, `hint_*`, `brief_<relic>`,
-  and `beat_<id>` for a story beat that has its own line.
+  and `beat_<id>` for a story beat that has its own line (`decay_set` speaks under `decay_grew`, which has no lines: decay is silent).
   Each key has a few lines. An event's line is picked by its op's `seq`, a
   hint's by how often it was said (`said`), so every machine shows the same
   line and the line itself is never sent.
@@ -355,7 +420,7 @@ relic, text first, voice later.
   **hint** after 60 s with nothing fixed while something is broken (the
   host commits a `say` op with the hint key, so all see it); the **briefing**
   at the relic.
-- **On screen:** a subtitle at the bottom, the caretaker's name, 4 s (longer
+- **On screen:** a subtitle at the bottom, the speaker's name (`HubCaretaker.NAME`, "The Husband" until named) before the line, 4 s (longer
   lines longer); a new line replaces the old. No line during a mission.
 - `say` is the one op that changes only `said`.
 
@@ -406,5 +471,73 @@ Each step merged when it works, probes headless.
 1. What carries over between missions (Estate.md 8, open 1): the save has room
    for it; the hub only keeps the relics today.
 2. One save slot or several (co-op: the host's estate is the one played).
-3. The story beats themselves: `estate_story.json` holds three placeholders
-   until the campaign's story is written.
+3. ~~The story beats themselves~~: the decay beats (section 4), 2026-12-08.
+4. Ghosts roaming the house (EstateStory.md 6.1): how they spawn, and
+   whether they may break things (today only beats do).
+
+## 12. The main menu (built 2026-12-08)
+
+EstateStory.md 3 made real, as far as the house allows today.
+`scenes/estate/menu.tscn` (`EstateMenu`, scripts/estate/hub/estate_menu.gd):
+
+```
+godot --path . res://scenes/estate/menu.tscn
+godot --path . res://scenes/estate/menu.tscn -- --host[=port]
+godot --path . res://scenes/estate/menu.tscn -- --join=address[:port]
+godot --path . res://scenes/estate/menu.tscn -- --menu-shot [--look=abandoned]
+```
+
+- **The live estate behind the buttons:** the hub's own level (House's
+  `EstateLevel`, layout `hub`, play mode) seen by a fixed camera from the
+  grounds in front of the house: 15 m out from the relic's room on the
+  spawn's side, the house right of the middle (the buttons are on the left),
+  unless the hub build marks `menu_camera` and `menu_look` points (there is
+  no front gate in the build yet). **Evening**: the grounds' sun low and
+  warm, the sky dark (its direction kept: the terrain's shadows are baked
+  for it). The grounds' water and trees move as in play. Pictures:
+  `-- --menu-shot [--look=kept|abandoned]` (user://dev/estate_menu_*.png;
+  not `--shot`, which is the grounds scene's own). On the placeholder hub
+  build the two looks differ only through the doorway: this side has no
+  windows yet.
+- **Kept or abandoned**, drawn on that level as a look only (nothing in the
+  hub's state changes): **kept** (no save): every lamp lit, windows whole,
+  no decay, a lamp blinking off now and then; **abandoned** (a save): lamps
+  dark, windows boarded, decay 1, now and then a lamp coming on, dim and
+  cold. Not yet: overgrowth, the gate's padlock (props the house does not
+  have). A restored house after the ending is parked (section 4).
+- **Buttons**, as the story's table: no save: Start, Invite Players,
+  Options, Quit; a save: Resume, New Game, Invite Players, Options, Quit;
+  a friend who joined: Leave, Options, Quit (the host starts). New Game asks
+  "Start over? This erases the estate." (`MenuModal`), then fades to black,
+  shows the house kept, fades in and starts as Start. Options is the game's
+  options overlay (`MenuManager.open_options_overlay`).
+- **The session starts in the menu:** every machine makes its EstateNet,
+  HubState and HubDirector when the menu opens and hands them to MissionRun
+  (section 5), so a friend can join before Start and every handler is there
+  before the host's first command. The host loads its save at once (a friend
+  who joins is welcomed with it). **Start** and **New Game**
+  start the estate new (`start_new`, saved at once over the old one);
+  **Resume** plays the loaded one. Then `MissionRun.enter()`: the host acts
+  `estate_enter`, and every machine changes to the hub scene together (the
+  same `_go_hub` as a mission's end), the host's director counting the visit.
+  The state keeps `estate/in_game`, so a friend joining later is sent
+  straight into the hub, or the mission running (`MissionRun.catch_up`).
+- **The house shown** is the host's command `estate_menu_look` (state
+  `estate/menu_look`), so a friend sees the host's house, not their own.
+- **Invite Players** is LAN / IP for now (Estate.md 8.5): "Open my game to
+  friends" hosts on the default port and shows this machine's addresses; an
+  address field joins one. The team list shows the host and every friend
+  (up to 4). Steam invites later.
+- **Until the prologue exists** (EstateStory.md 4) Start goes straight to
+  the hub, and the hub's level is made fresh behind a "Loading..." screen
+  (the story wants the exterior to keep moving while the interior loads:
+  that needs the level made in parts, later).
+- `hub.tscn` on its own still works as before (its own net, `--host` /
+  `--join`), for testing.
+
+Probe: `estate_menu_probe` (headless, 18/0): the session in MissionRun; the
+kept house and its buttons with no save; Start into the hub (first visit,
+the save written); the abandoned house and its buttons with a save, loaded
+in the menu; Resume going on from it; New Game starting over; a friend in
+the lobby on the team list, seeing the host's house, reached by Start; a
+friend joining after Start told the team is in the game.

@@ -4,19 +4,25 @@ Planning note, started 2026-12-04. Built: stage 0 (the folders, the
 boundary probe, the pack) and what Docs/HauntRun.md section 11 built (the
 first haunted room). Section 9 says which chat works where.
 
-A secret order keeps unstable spirits sealed in relics, in a warded estate.
-The seal under the house cracks: one caretaker is pulled into the spirit
-world, the other is left as a projection bound to the house and guides the
-players. **1 to 4 players, co-op from the start, no AI teammates.** The
-estate is a hub that falls apart between missions; each relic is a mission,
-a memory of how that relic was first contained, in its own era (past or
-future). Every relic stabilised lights a wing; all of them open the way to
-the spirit world for the finale.
+A secret order keeps the ghost realm sealed with relics; the estate's
+basement portal is its last door, and the caretakers are the homeowners,
+**the couple** (the husband and the wife; names undecided). A ghost breaks
+in, goes through the portal and steals the relics, hiding each in its own
+era; **all four** in the house that night (the couple and two friends) are
+pulled into the portal after him. Years later a crew of robbers breaks in,
+is trapped on the grounds by the wards, and becomes the players. The
+husband guides them from the other side: through his **pocket watch**
+anywhere, and as a figure at the house's grandfather clocks and mirrors.
+**1 to 4 players, co-op from the start, no AI teammates.** The estate is a
+hub that falls apart between missions; each relic is a mission, a memory of
+how that relic was first contained, in its own era (past or future), and
+the relic is **taken out** of that moment: the pedestals stand empty at the
+start. Every relic brought back lights a wing; all of them open the way to
+the ghost realm for the finale.
 
-**The story** (2026-12-07): Docs/EstateStory.md -- the menu, the prologue
-as the couple, the robbers, the ghost, the ending, the epilogue. Where it
-differs from this opening (all four are pulled in; the husband guides
-through a watch), it wins; its section 11 lists the changes.
+**The story** (2026-12-07, decisions 2026-12-08): Docs/EstateStory.md --
+the menu, the prologue as the couple and their friends, the robbers, the
+ghost, the ending, the epilogue. Where this doc and it differ, it wins.
 
 This scene lives inside Printed Brick City, uses its systems, and is kept
 apart so that it could move to its own project later (section 2).
@@ -67,7 +73,7 @@ From what the haunt, ghost and tower-defense scripts use today:
 
 | Group | Classes | To take it elsewhere |
 |---|---|---|
-| Ghosts, lanes, towers | `BaseGhost`, `GhostBehavior`, `SpecialBehavior`, `VacuumBeam`, `AnchorTrap`, `PossessablePropData`, `GhostPropPool`, `LaneAgent`, `LaneAuthor`, `LaneView`, `SpawnEntry`, `SpawnGroup`, `WaveSpec`, `TD*` | Self-contained already (they came from BoomerBorder as modules). |
+| Ghosts, lanes, towers | `BaseGhost`, `GhostBehavior`, `SpecialBehavior`, `VacuumBeam`, `AnchorTrap`, `PossessablePropData`, `GhostPropPool`, `LaneAgent`, `LaneAuthor`, `LaneView`, `SpawnEntry`, `SpawnGroup`, `WaveSpec`, `GhostProjectile` (a possessed tower's bolts, HauntRun.md 13.10), `TD*` | Self-contained already (they came from BoomerBorder as modules). |
 | Defense glue | `DefenseBricks`, `DefenseBuild`, `DefenseGhosts`, `DefenseLooks`, `TowerRecipe` | Small; some may be copied into estate instead. |
 | Combat | `DamagePacket`, `DamageSystem`, `Element`, `Elements`, `HealthPool`, `EffectivenessMatrix`, `StatusManager`, `EffectDispatch`, `EntityTime` | Small. |
 | Player | `FpsRig`, `PlayerKit`, `Pawn`, `PlayerController`, `PlayerCamera`, `PlayerView`, `GunController` | Medium: pulls in the guns and loot. |
@@ -75,6 +81,7 @@ From what the haunt, ghost and tower-defense scripts use today:
 | House shell | `BrickNear`, `PieceMeshes` (stud meshes and materials, the bevelled box), `MeshMerge` (C++), `BrickMaterials` (the glass pass); the builder: `BrickBench` (the workshop's bench, by its hooks), `StructureSpaces` (the rooms tool's finder, for rooms); the level: `BrickTerrain` and the heightfield scene (`scenes/heightfield_test.tscn`, by path: terrain, water, trees, the terrain editor) | Small, but `BrickNear` is the city's near tier: copy what is used if moving. Docs/EstateHouse.md. |
 | Net | `WorldAuthority`, `DamageLog` | Small; section 4. |
 | Core | `Layers`, `ContentPacks`, `UserPaths`, `AIServices` | Small. |
+| Menu kit (2026-12-08, the main menu) | `MenuTheme`, `MenuModal`, and the `MenuManager` autoload (the options overlay) | The `menu/` folder is written to be ported whole (menu/docs). |
 
 `WornBuild` stays in estate (`scripts/estate/mission/`): it reads
 `HauntFurniture`, so in `scripts/ghosts/` it would have been the project using
@@ -144,10 +151,17 @@ Single player is a host with no clients, so there is one code path.
   shortcut doors (panels), fuses blow and lamps go out, stabilised relics
   rattle when their wing is in danger, mirrors and clocks replay the
   caretakers' past (hints). **Only by story beats, never by time, and
-  progress is never undone** (user, 2026-12-04).
-- **The caretaker:** a projection that talks: lines on events (a window
-  breaks: "don't let the house fall apart"), hints, and the mission briefings.
-  Text and barks first, voice later.
+  progress is never undone** (user, 2026-12-04). The beats are the ghost's
+  **decay** after each mission (rust, dust, backward clocks, the couple's
+  photos fading; EstateStory.md 2.2). The house **cannot be restored**, for
+  now (user, 2026-12-08).
+- **Ghosts roam the house** (user, 2026-12-08), Luigi's Mansion-style: they
+  appear at times while the team is in a room. Spawning not decided yet
+  (EstateStory.md 6.1).
+- **The caretaker -- the husband:** talks through the pocket watch (lines on
+  events: a window breaks, "don't let the house fall apart"; hints; the
+  mission briefings) and appears as a figure at a grandfather clock or a
+  mirror near what he points at. Text and barks first, voice later.
 - **Relics:** interact -> the mission for that relic (its era) loads for the
   whole team; finishing it returns to the hub, lights the wing, opens the
   chained chest.
