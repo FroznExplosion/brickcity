@@ -111,6 +111,10 @@ The players must want him dead until he dies. Nothing reveals him early:
 
 ## 3. The main menu
 
+*Built 2026-12-08 as far as the house allows: EstateHub.md 12
+(`scenes/estate/menu.tscn`). Not yet: the front gate camera, overgrowth and
+the padlock, the exterior moving while the interior loads.*
+
 The menu is the **live 3D estate exterior** (the hub's own level, a fixed
 camera at the front gate), never a video: moving cloud sky, window lights
 that come on and flicker at random. The lobby lives here: 1 to 4 players

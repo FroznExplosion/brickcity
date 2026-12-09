@@ -471,8 +471,67 @@ Each step merged when it works, probes headless.
 1. What carries over between missions (Estate.md 8, open 1): the save has room
    for it; the hub only keeps the relics today.
 2. One save slot or several (co-op: the host's estate is the one played).
-3. The story beats themselves: the story is written (EstateStory.md); the
-   decay beats replace the three placeholders in `estate_story.json`
-   (EstateStory plan, step 2).
+3. ~~The story beats themselves~~: the decay beats (section 4), 2026-12-08.
 4. Ghosts roaming the house (EstateStory.md 6.1): how they spawn, and
    whether they may break things (today only beats do).
+
+## 12. The main menu (built 2026-12-08)
+
+EstateStory.md 3 made real, as far as the house allows today.
+`scenes/estate/menu.tscn` (`EstateMenu`, scripts/estate/hub/estate_menu.gd):
+
+```
+godot --path . res://scenes/estate/menu.tscn
+godot --path . res://scenes/estate/menu.tscn -- --host[=port]
+godot --path . res://scenes/estate/menu.tscn -- --join=address[:port]
+godot --path . res://scenes/estate/menu.tscn -- --shot [--look=abandoned]
+```
+
+- **The live estate behind the buttons:** the hub's own level (House's
+  `EstateLevel`, layout `hub`, play mode) seen by a fixed camera from the
+  grounds in front of the house: from behind the spawn, looking at the
+  relic's room, unless the hub build marks `menu_camera` and `menu_look`
+  points (there is no front gate in the build yet). The grounds' sky and
+  water move as in play.
+- **Kept or abandoned**, drawn on that level as a look only (nothing in the
+  hub's state changes): **kept** (no save): every lamp lit, windows whole,
+  no decay, a lamp blinking off now and then; **abandoned** (a save): lamps
+  dark, windows boarded, decay 1, now and then a lamp coming on, dim and
+  cold. Not yet: overgrowth, the gate's padlock (props the house does not
+  have). A restored house after the ending is parked (section 4).
+- **Buttons**, as the story's table: no save: Start, Invite Players,
+  Options, Quit; a save: Resume, New Game, Invite Players, Options, Quit;
+  a friend who joined: Leave, Options, Quit (the host starts). New Game asks
+  "Start over? This erases the estate." (`MenuModal`), then fades to black,
+  shows the house kept, fades in and starts as Start. Options is the game's
+  options overlay (`MenuManager.open_options_overlay`).
+- **The session starts in the menu:** every machine makes its EstateNet,
+  HubState and HubDirector when the menu opens and hands them to MissionRun
+  (section 5), so a friend can join before Start and every handler is there
+  before the host's first command. The host loads its save at once (a friend
+  who joins is welcomed with it). **Start** and **New Game**
+  start the estate new (`start_new`, saved at once over the old one);
+  **Resume** plays the loaded one. Then `MissionRun.enter()`: the host acts
+  `estate_enter`, and every machine changes to the hub scene together (the
+  same `_go_hub` as a mission's end), the host's director counting the visit.
+  The state keeps `estate/in_game`, so a friend joining later is sent
+  straight into the hub, or the mission running (`MissionRun.catch_up`).
+- **The house shown** is the host's command `estate_menu_look` (state
+  `estate/menu_look`), so a friend sees the host's house, not their own.
+- **Invite Players** is LAN / IP for now (Estate.md 8.5): "Open my game to
+  friends" hosts on the default port and shows this machine's addresses; an
+  address field joins one. The team list shows the host and every friend
+  (up to 4). Steam invites later.
+- **Until the prologue exists** (EstateStory.md 4) Start goes straight to
+  the hub, and the hub's level is made fresh behind a "Loading..." screen
+  (the story wants the exterior to keep moving while the interior loads:
+  that needs the level made in parts, later).
+- `hub.tscn` on its own still works as before (its own net, `--host` /
+  `--join`), for testing.
+
+Probe: `estate_menu_probe` (headless, 18/0): the session in MissionRun; the
+kept house and its buttons with no save; Start into the hub (first visit,
+the save written); the abandoned house and its buttons with a save, loaded
+in the menu; Resume going on from it; New Game starting over; a friend in
+the lobby on the team list, seeing the host's house, reached by Start; a
+friend joining after Start told the team is in the game.

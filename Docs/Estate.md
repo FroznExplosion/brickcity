@@ -73,7 +73,7 @@ From what the haunt, ghost and tower-defense scripts use today:
 
 | Group | Classes | To take it elsewhere |
 |---|---|---|
-| Ghosts, lanes, towers | `BaseGhost`, `GhostBehavior`, `SpecialBehavior`, `VacuumBeam`, `AnchorTrap`, `PossessablePropData`, `GhostPropPool`, `LaneAgent`, `LaneAuthor`, `LaneView`, `SpawnEntry`, `SpawnGroup`, `WaveSpec`, `TD*` | Self-contained already (they came from BoomerBorder as modules). |
+| Ghosts, lanes, towers | `BaseGhost`, `GhostBehavior`, `SpecialBehavior`, `VacuumBeam`, `AnchorTrap`, `PossessablePropData`, `GhostPropPool`, `LaneAgent`, `LaneAuthor`, `LaneView`, `SpawnEntry`, `SpawnGroup`, `WaveSpec`, `GhostProjectile` (a possessed tower's bolts, HauntRun.md 13.10), `TD*` | Self-contained already (they came from BoomerBorder as modules). |
 | Defense glue | `DefenseBricks`, `DefenseBuild`, `DefenseGhosts`, `DefenseLooks`, `TowerRecipe` | Small; some may be copied into estate instead. |
 | Combat | `DamagePacket`, `DamageSystem`, `Element`, `Elements`, `HealthPool`, `EffectivenessMatrix`, `StatusManager`, `EffectDispatch`, `EntityTime` | Small. |
 | Player | `FpsRig`, `PlayerKit`, `Pawn`, `PlayerController`, `PlayerCamera`, `PlayerView`, `GunController` | Medium: pulls in the guns and loot. |
@@ -81,6 +81,7 @@ From what the haunt, ghost and tower-defense scripts use today:
 | House shell | `BrickNear`, `PieceMeshes` (stud meshes and materials, the bevelled box), `MeshMerge` (C++), `BrickMaterials` (the glass pass); the builder: `BrickBench` (the workshop's bench, by its hooks), `StructureSpaces` (the rooms tool's finder, for rooms); the level: `BrickTerrain` and the heightfield scene (`scenes/heightfield_test.tscn`, by path: terrain, water, trees, the terrain editor) | Small, but `BrickNear` is the city's near tier: copy what is used if moving. Docs/EstateHouse.md. |
 | Net | `WorldAuthority`, `DamageLog` | Small; section 4. |
 | Core | `Layers`, `ContentPacks`, `UserPaths`, `AIServices` | Small. |
+| Menu kit (2026-12-08, the main menu) | `MenuTheme`, `MenuModal`, and the `MenuManager` autoload (the options overlay) | The `menu/` folder is written to be ported whole (menu/docs). |
 
 `WornBuild` stays in estate (`scripts/estate/mission/`): it reads
 `HauntFurniture`, so in `scripts/ghosts/` it would have been the project using
