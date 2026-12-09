@@ -588,6 +588,14 @@ func generate(s: Dictionary) -> void:
 	# Surface tiles stop at their floor; the deep tier draws under it
 	# (Docs/MineWorld.md 16).
 	BrickTerrain.set_deep_tier(true)
+	# The floor a 5 m skin under the tile's lowest surface: the caves under it
+	# are the deep tier's (Docs/TerrainVisibility.md A1). `-- --skin=<m>`:
+	# another depth; 0, down to the deepest cave as before (A/B).
+	var skin := 5.0
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--skin="):
+			skin = float(a.get_slice("=", 1))
+	BrickTerrain.set_skin_depth(skin)
 	BrickTerrain.reset_gen_params()
 	BrickTerrain.set_gen_params(settings.gen)
 	# The ground's brick fill (Docs/TerrainRegions.md 11). Stage B: held, not
@@ -738,6 +746,10 @@ func generate(s: Dictionary) -> void:
 	# Sections whose light alone changed are relit, not baked (5c for
 	# sections). `-- --deep-no-light-only`: baked whole (A/B).
 	_deep.light_only = _deep.in_place and not ("--deep-no-light-only" in OS.get_cmdline_user_args())
+	# The sections under a cave mouth near the eye, before it goes under
+	# (Docs/TerrainVisibility.md A1). `-- --no-prefetch`: off (A/B).
+	_deep.prefetch = not ("--no-prefetch" in OS.get_cmdline_user_args())
+	_deep.entrances = _streamer.entrances
 	add_child(_deep)
 	_deep.setup(_mat)
 

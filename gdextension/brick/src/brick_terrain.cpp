@@ -1373,16 +1373,46 @@ static bool behind_tile(int tx, int tz) {
 
 bool g_deep_tier = false;
 
+/// THE SKIN (Docs/TerrainVisibility.md A1). With the deep tier on, a surface
+/// tile's mask stops this far (metres) under its lowest surface, not under
+/// its columns' deepest cave (cave_max_depth_m, 18 m): every cave below is
+/// the deep tier's, loaded once the eye goes under or nears an entrance
+/// (TerrainDeep.prefetch). A tile with a column a ravine can open at keeps
+/// that column's full depth: a ravine is open to the sky. 0: off, the floor
+/// as before (SECTION_BELOW under the lowest surface, or the deepest cave).
+static std::atomic<float> g_skin_m{ 5.0f };
+static bool skin_on() {
+    return g_deep_tier && g_skin_m.load(std::memory_order_relaxed) > 0.0f;
+}
+/// Plates kept under the lowest surface: the skin (whole bricks), or
+/// SECTION_BELOW.
+static int below_plates() {
+    if (!skin_on()) {
+        return SECTION_BELOW;
+    }
+    const int bricks = std::max(1, (int)std::ceil(g_skin_m.load(std::memory_order_relaxed) / BRICK_M));
+    return bricks * PLATES_PER_CELL;
+}
+/// A tile's mask floor from its lowest surface (`lo`, the overhang band's
+/// bottom less a plate), its columns' deepest cave (`deep`) and its ravine
+/// columns' (`deep_rav`).
+static int mask_floor(int lo, int deep, int deep_rav) {
+    return std::min(lo + 1 - below_plates(), skin_on() ? deep_rav : deep);
+}
+
 /// A surface tile's mask floor from the generator alone (never from edits):
 /// what the deep tier partitions on. The same rule sample_tile has always
 /// used for its mask's bottom.
 static int tile_floor_of(const std::vector<BColumn> &bcols) {
-    int lo = 1000000, deep = 1000000;
+    int lo = 1000000, deep = 1000000, deep_rav = 1000000;
     for (const BColumn &c : bcols) {
         lo = std::min(lo, (c.sb - c.amp + 1) * PLATES_PER_CELL - 1);
         deep = std::min(deep, c.low_p);
+        if (c.ravine) {
+            deep_rav = std::min(deep_rav, c.low_p);
+        }
     }
-    return std::min(lo + 1 - SECTION_BELOW, deep);
+    return mask_floor(lo, deep, deep_rav);
 }
 
 /// EACH TILE'S FLOOR, as the deep tier partitions on it (step 7,
@@ -1432,6 +1462,7 @@ static bool tile_below_floor(int tx, int tz, int plate_hi) {
 namespace {
 struct GenTile {
     int lo = 0, hi = 0, deep = 0;   ///< sample_tile's bounds from the columns
+    int deep_rav = 1000000;         ///< `deep` over its ravine columns (the skin)
     int gy0 = 0, gys = 0;           ///< the plates `vox` holds
     std::vector<uint8_t> vox;       ///< SPAN * gys * SPAN, TileSample's layout
     std::vector<int16_t> top;       ///< generated top plate a column, gy0 - 1: none
@@ -1502,6 +1533,7 @@ void gen_keep(GenStore &st, uint64_t k, uint32_t field, std::shared_ptr<const Ge
 struct LiveCells {
     int tx = 0, tz = 0;
     int lo = 0, hi = 0, deep = 0;   ///< sample_tile's bounds (a section: hi = its top)
+    int deep_rav = 1000000;         ///< `deep` over its ravine columns (the skin)
     int gy0 = 0, gys = 0;           ///< the plates `vox` holds
     std::shared_ptr<const std::vector<uint8_t>> vox;
     std::shared_ptr<const std::vector<int16_t>> top;   ///< generated top a column (tiles)
@@ -1813,7 +1845,7 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
     // noise a plate.
     const bool biomes = biomes_on();
     std::vector<BColumn> bcols;
-    int deep = 1000000;
+    int deep = 1000000, deep_rav = 1000000;
     // The field's serial: configure, the generator and its params bump it.
     const uint64_t ver0 = tile_version(tx, tz);
     const uint32_t field = (uint32_t)(ver0 >> 32);
@@ -1826,10 +1858,12 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
         hi = live.hi;
         lo = live.lo;
         deep = live.deep;
+        deep_rav = live.deep_rav;
     } else if (gen) {
         hi = gen->hi;
         lo = gen->lo;
         deep = gen->deep;
+        deep_rav = gen->deep_rav;
     } else if (biomes) {
         bcols.resize((size_t)SPAN * SPAN);
         for (int lz = -MARGIN; lz < TILE + MARGIN; ++lz) {
@@ -1839,6 +1873,9 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
                 hi = std::max(hi, c.bound_p);
                 lo = std::min(lo, (c.sb - c.amp + 1) * PLATES_PER_CELL - 1);
                 deep = std::min(deep, c.low_p);
+                if (c.ravine) {
+                    deep_rav = std::min(deep_rav, c.low_p);
+                }
             }
         }
     } else {
@@ -1858,7 +1895,7 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
     const int top_plate = hi + 1;
     out.y0 = lo + 1 - SECTION_BELOW;
     if (biomes) {
-        out.y0 = std::min(out.y0, deep);
+        out.y0 = mask_floor(lo, deep, deep_rav);
     }
     // The deep tier owns everything under the generated floor: the mask
     // stops there (plus one guard plate, sampled, not drawn), and what is dug
@@ -1972,6 +2009,7 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
         made->lo = lo;
         made->hi = hi;
         made->deep = deep;
+        made->deep_rav = deep_rav;
         made->gy0 = out.y0;
         made->gys = out.ysize;
         made->vox = out.vox;
@@ -1988,6 +2026,7 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
         made.lo = lo;
         made.hi = hi;
         made.deep = deep;
+        made.deep_rav = deep_rav;
         made.gy0 = out.y0;
         made.gys = out.ysize;
         made.vox = std::make_shared<std::vector<uint8_t>>(out.vox);
@@ -2052,14 +2091,40 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
             out.open[i] = 1;
             stack.push_back(i);
         };
+        auto drain = [&](bool sky_pass) {
+            while (!stack.empty()) {
+                const int i = stack.back();
+                stack.pop_back();
+                // Unpack vidx: i = (lx+M) + SPAN * ((yp-y0) + ysize * (lz+M))
+                const int a = i % SPAN;
+                const int rest = i / SPAN;
+                const int b = rest % out.ysize;
+                const int c = rest / out.ysize;
+                const int lx = a - MARGIN, yp = b + out.y0, lz = c - MARGIN;
+                if (sky_pass && !out.entrance && lx >= 0 && lz >= 0 && lx < TILE && lz < TILE
+                        && (yp < out.gtp[TileSample::idx(lx, lz)] - 2 * PLATES_PER_CELL
+                            || yp < out.y0 + PLATES_PER_CELL)) {
+                    out.entrance = true;
+                }
+                push(lx - 1, yp, lz);
+                push(lx + 1, yp, lz);
+                push(lx, yp - 1, lz);
+                push(lx, yp + 1, lz);
+                push(lx, yp, lz - 1);
+                push(lx, yp, lz + 1);
+            }
+        };
         // Seed: the top layer is sky, and the four sides of the sampled span
-        // are open to whatever the neighbouring tile holds.
+        // are open to whatever the neighbouring tile holds. The sky first,
+        // alone: what it reaches says whether the tile has an entrance
+        // (TileSample::entrance); the open set is the same either way.
         const int ytop = out.y0 + out.ysize - 1;
         for (int lz = -MARGIN; lz < TILE + MARGIN; ++lz) {
             for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
                 push(lx, ytop, lz);
             }
         }
+        drain(true);
         // Seed the SIDES of the span as well as the sky, and this is not an
         // optimisation choice -- it is the only version that is correct.
         //
@@ -2094,22 +2159,7 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
                 }
             }
         }
-        while (!stack.empty()) {
-            const int i = stack.back();
-            stack.pop_back();
-            // Unpack vidx: i = (lx+M) + SPAN * ((yp-y0) + ysize * (lz+M))
-            const int a = i % SPAN;
-            const int rest = i / SPAN;
-            const int b = rest % out.ysize;
-            const int c = rest / out.ysize;
-            const int lx = a - MARGIN, yp = b + out.y0, lz = c - MARGIN;
-            push(lx - 1, yp, lz);
-            push(lx + 1, yp, lz);
-            push(lx, yp - 1, lz);
-            push(lx, yp + 1, lz);
-            push(lx, yp, lz - 1);
-            push(lx, yp, lz + 1);
-        }
+        drain(false);
     }
 
     // --- derive the surface -------------------------------------------------
@@ -7979,6 +8029,149 @@ int BrickTerrain::deep_top(int tx, int tz) {
     const int f = tile_floor_of(bcols);
     tile_floor_note(tx, tz, (uint32_t)(tile_version(tx, tz) >> 32), f);
     return f;
+}
+
+void BrickTerrain::set_skin_depth(double metres) {
+    const float m = std::max(0.0f, (float)metres);
+    if (m != g_skin_m.load(std::memory_order_relaxed)) {
+        g_skin_m.store(m, std::memory_order_relaxed);
+        brick::bump_field_version();
+    }
+}
+double BrickTerrain::get_skin_depth() { return g_skin_m.load(std::memory_order_relaxed); }
+
+Dictionary BrickTerrain::survey_deep_box(Vector3i eye, int radius, int up, int down) {
+    Dictionary out;
+    if (!biomes_on()) {
+        return out;
+    }
+    const uint64_t t0 = Time::get_singleton()->get_ticks_usec();
+    const int ctx = floor_div(eye.x, TILE), ctz = floor_div(eye.z, TILE);
+    const int csy = floor_div(eye.y, DEEP_SECTION_PLATES);
+    const int nt = 2 * radius + 1, ns = up + down + 1;
+    const int x0 = (ctx - radius) * TILE, z0 = (ctz - radius) * TILE;
+    const int sx = nt * TILE, sz = nt * TILE;
+    // Bricks: sections are 32 bricks, floors and the bedrock brick-aligned.
+    constexpr int SB = DEEP_SECTION_PLATES / PLATES_PER_CELL;
+    const int yb0 = (csy - down) * SB, sy = ns * SB;
+    const int bed_b = floor_div(biome_bedrock_plate() + PLATES_PER_CELL - 1, PLATES_PER_CELL);
+    std::vector<int> floor_b((size_t)nt * nt);
+    for (int j = 0; j < nt; ++j) {
+        for (int i = 0; i < nt; ++i) {
+            // Cells at or over the floor are the tile's.
+            floor_b[(size_t)j * nt + i] = floor_div(deep_top(ctx - radius + i, ctz - radius + j), PLATES_PER_CELL);
+        }
+    }
+    std::vector<BColumn> cols((size_t)sx * sz);
+    for (int z = 0; z < sz; ++z) {
+        for (int x = 0; x < sx; ++x) {
+            cols[(size_t)z * sx + x] = biome_column(g_field.seed, x0 + x, z0 + z);
+        }
+    }
+    // 0 unknown, 1 solid or not the tier's, 2 air, 3 air reached.
+    std::vector<uint8_t> st((size_t)sx * sy * sz, 0);
+    auto at = [&](int x, int y, int z) -> size_t { return ((size_t)z * sy + y) * sx + x; };
+    auto tier = [&](int x, int y, int z) -> bool {
+        const int yb = yb0 + y;
+        return yb >= bed_b && yb < floor_b[(size_t)(z / TILE) * nt + x / TILE];
+    };
+    auto air = [&](int x, int y, int z) -> bool {
+        uint8_t &v = st[at(x, y, z)];
+        if (v == 0) {
+            v = (tier(x, y, z) && biome_cell(cols[(size_t)z * sx + x], g_field.seed, x0 + x, yb0 + y, z0 + z) == MAT_AIR)
+                    ? 2 : 1;
+        }
+        return v >= 2;
+    };
+    // Sections: owning plates, any air.
+    int owning = 0, with_air = 0;
+    std::vector<uint8_t> sec_air((size_t)nt * nt * ns, 0);
+    for (int j = 0; j < nt; ++j) {
+        for (int i = 0; i < nt; ++i) {
+            for (int k = 0; k < ns; ++k) {
+                bool owns = false, any = false;
+                for (int y = k * SB; y < (k + 1) * SB && !any; ++y) {
+                    if (!tier(i * TILE, y, j * TILE)) {
+                        // The floor is the tile's; the bedrock the world's.
+                        if (yb0 + y >= bed_b) {
+                            break;
+                        }
+                        continue;
+                    }
+                    owns = true;
+                    for (int z = j * TILE; z < (j + 1) * TILE && !any; ++z) {
+                        for (int x = i * TILE; x < (i + 1) * TILE && !any; ++x) {
+                            any = air(x, y, z);
+                        }
+                    }
+                }
+                owning += owns ? 1 : 0;
+                with_air += any ? 1 : 0;
+                sec_air[((size_t)j * nt + i) * ns + k] = any ? 1 : 0;
+            }
+        }
+    }
+    // The eye's air: the eye's cell, or the nearest air a few cells round.
+    int ex = eye.x - x0, ey = floor_div(eye.y, PLATES_PER_CELL) - yb0, ez = eye.z - z0;
+    bool found = false;
+    for (int r = 0; r <= 3 && !found; ++r) {
+        for (int dy = -r; dy <= r && !found; ++dy) {
+            for (int dz = -r; dz <= r && !found; ++dz) {
+                for (int dx = -r; dx <= r && !found; ++dx) {
+                    const int x = ex + dx, y = ey + dy, z = ez + dz;
+                    if (x >= 0 && y >= 0 && z >= 0 && x < sx && y < sy && z < sz && air(x, y, z)) {
+                        ex = x; ey = y; ez = z;
+                        found = true;
+                    }
+                }
+            }
+        }
+    }
+    int64_t reached = 0;
+    std::vector<uint8_t> sec_joined((size_t)nt * nt * ns, 0);
+    if (found) {
+        std::vector<int32_t> q;
+        q.reserve(1 << 16);
+        auto visit = [&](int x, int y, int z) {
+            if (x < 0 || y < 0 || z < 0 || x >= sx || y >= sy || z >= sz || !air(x, y, z)) {
+                return;
+            }
+            uint8_t &v = st[at(x, y, z)];
+            if (v == 3) {
+                return;
+            }
+            v = 3;
+            ++reached;
+            sec_joined[((size_t)(z / TILE) * nt + x / TILE) * ns + y / SB] = 1;
+            q.push_back(x);
+            q.push_back(y);
+            q.push_back(z);
+        };
+        visit(ex, ey, ez);
+        while (!q.empty()) {
+            const int z = q.back(); q.pop_back();
+            const int y = q.back(); q.pop_back();
+            const int x = q.back(); q.pop_back();
+            visit(x - 1, y, z);
+            visit(x + 1, y, z);
+            visit(x, y - 1, z);
+            visit(x, y + 1, z);
+            visit(x, y, z - 1);
+            visit(x, y, z + 1);
+        }
+    }
+    int joined = 0;
+    for (uint8_t b : sec_joined) {
+        joined += b;
+    }
+    out["box"] = nt * nt * ns;
+    out["owning"] = owning;
+    out["with_air"] = with_air;
+    out["joined"] = joined;
+    out["eye_found"] = found;
+    out["air_reached"] = (int64_t)reached;
+    out["ms"] = (double)(Time::get_singleton()->get_ticks_usec() - t0) / 1000.0;
+    return out;
 }
 
 /// Section (tx, sy, tz): the plates [sy, sy + 1) * DEEP_SECTION_PLATES of the
@@ -14198,6 +14391,8 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     }
     out["curve_cells"] = curve_cells;
     out["owned_cells"] = owned_cells;
+    out["entrance"] = s.entrance;
+    out["mask_floor"] = s.lo_owned();
     out["stud_count"] = stud_count;
     out["scatter_count"] = scatter_count;
     g_rcache->builds.fetch_add(1);
@@ -16238,6 +16433,12 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("block_light_at", "point"), &BrickTerrain::block_light_at);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("deep_top", "tx", "tz"),
         &BrickTerrain::deep_top);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_skin_depth", "metres"),
+        &BrickTerrain::set_skin_depth);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_skin_depth"),
+        &BrickTerrain::get_skin_depth);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("survey_deep_box", "eye", "radius", "up", "down"),
+        &BrickTerrain::survey_deep_box);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_deep_section_plates"),
         &BrickTerrain::get_deep_section_plates);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_bedrock_plate"),
