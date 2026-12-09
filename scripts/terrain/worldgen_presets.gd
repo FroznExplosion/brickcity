@@ -144,7 +144,7 @@ static func complete(d: Dictionary) -> Dictionary:
 	var gen: Dictionary = BrickTerrain.get_gen_params()
 	var over: Dictionary = d.get("gen", {})
 	for k in over:
-		if k == "biomes" or k == "ores" or k == "bands":
+		if k == "biomes" or k == "ores" or k == "bands" or k == "landforms":
 			continue
 		gen[k] = over[k]
 	if over.has("bands"):
@@ -164,9 +164,9 @@ static func complete(d: Dictionary) -> Dictionary:
 		gen["lakes"] = true
 	if not over.has("cave_pools"):
 		gen["cave_pools"] = true
-	# Biomes and ores by NAME, so a preset can name only the ones it changes
+	# Biomes, ores and landforms by NAME, so a preset can name only the ones it changes
 	# and a file outlives a reordering.
-	for key in ["biomes", "ores"]:
+	for key in ["biomes", "ores", "landforms"]:
 		if not over.has(key):
 			continue
 		for row in over[key]:

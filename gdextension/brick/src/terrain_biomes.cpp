@@ -137,6 +137,29 @@ void reset_gen_params() {
     p.biomes[B_BADLANDS].cliffs = 1.0f;
     p.biomes[B_STONY_PEAKS].cliffs = 1.0f;
     p.biomes[B_SNOWY_PEAKS].cliffs = 1.0f;
+    // Landforms (TerrainGen2.md 1): ReTerraForged's nine, in metres.
+    auto lf = [](const char *name, int kind, float w, float base, float height, float size, float cliffs) {
+        LandformDef L;
+        L.name = name;
+        L.kind = kind;
+        L.weight = w;
+        L.base_m = base;
+        L.height_m = height;
+        L.size_m = size;
+        L.cliffs = cliffs;
+        return L;
+    };
+    p.landforms = {
+        lf("Steppe", LF_STEPPE, 0.8f, 1.0f, 4.0f, 500.0f, 0.3f),
+        lf("Plains", LF_PLAINS, 1.2f, 1.0f, 7.0f, 350.0f, 0.5f),
+        lf("Hills", LF_HILLS, 1.0f, 2.0f, 20.0f, 260.0f, 0.8f),
+        lf("Dales", LF_DALES, 0.8f, 2.0f, 16.0f, 320.0f, 0.7f),
+        lf("Plateau", LF_PLATEAU, 0.5f, 4.0f, 26.0f, 520.0f, 1.3f),
+        lf("Badlands", LF_BADLANDS, 0.4f, 3.0f, 26.0f, 300.0f, 1.5f),
+        lf("Torridonian", LF_TORRIDONIAN, 0.5f, 2.0f, 22.0f, 300.0f, 1.2f),
+        lf("Mountains", LF_MOUNTAINS, 0.9f, 8.0f, 70.0f, 650.0f, 1.0f),
+        lf("Volcano", LF_VOLCANO, 0.08f, 2.0f, 70.0f, 420.0f, 0.6f),
+    };
     g_params = p;
     g_params_ready = true;
     g_gen_epoch.fetch_add(1);
@@ -185,21 +208,39 @@ void gen_params_from_dict(const Dictionary &d) {
 void apply_gen_dict(GenParams &p, const Dictionary &d) {
     GP_FLOAT("height_scale", height_scale)
     GP_FLOAT("sea_m", sea_m)
-    GP_FLOAT("continent_scale_m", continent_scale_m)
-    GP_FLOAT("ocean_threshold", ocean_threshold)
+    GP_FLOAT("continent_size_m", continent_size_m)
+    GP_FLOAT("continent_jitter", continent_jitter)
+    GP_FLOAT("continent_skip", continent_skip)
+    GP_FLOAT("continent_variance", continent_variance)
+    GP_FLOAT("continent_warp", continent_warp)
+    GP_FLOAT("coast_roughness", coast_roughness)
+    GP_FLOAT("coast_detail_m", coast_detail_m)
+    GP_FLOAT("deep_ocean_pt", deep_ocean_pt)
+    GP_FLOAT("shelf_pt", shelf_pt)
+    GP_FLOAT("shore_pt", shore_pt)
+    GP_FLOAT("coast_pt", coast_pt)
+    GP_FLOAT("inland_pt", inland_pt)
+    GP_FLOAT("land_height_m", land_height_m)
+    GP_FLOAT("uplift_m", uplift_m)
+    GP_FLOAT("island_amount", island_amount)
+    GP_FLOAT("island_size_m", island_size_m)
     GP_FLOAT("ocean_depth_m", ocean_depth_m)
-    GP_FLOAT("deep_ocean_from", deep_ocean_from)
     GP_FLOAT("deep_ocean_m", deep_ocean_m)
     GP_FLOAT("trench_m", trench_m)
-    GP_FLOAT("base_height_m", base_height_m)
-    GP_FLOAT("cont_weight_m", cont_weight_m)
-    GP_FLOAT("erosion_scale_m", erosion_scale_m)
-    GP_FLOAT("hill_height_m", hill_height_m)
-    GP_FLOAT("hill_scale_m", hill_scale_m)
-    GP_FLOAT("peak_height_m", peak_height_m)
-    GP_FLOAT("mountain_threshold", mountain_threshold)
-    GP_FLOAT("mountain_gain", mountain_gain)
-    GP_FLOAT("ridge_scale_m", ridge_scale_m)
+    GP_FLOAT("landform_region_m", landform_region_m)
+    GP_FLOAT("landform_blend", landform_blend)
+    GP_FLOAT("landform_scale", landform_scale)
+    GP_FLOAT("mountain_variety", mountain_variety)
+    GP_FLOAT("detail_height_m", detail_height_m)
+    GP_FLOAT("temp_contrast", temp_contrast)
+    GP_FLOAT("humid_contrast", humid_contrast)
+    GP_FLOAT("temp_min", temp_min)
+    GP_FLOAT("temp_max", temp_max)
+    GP_FLOAT("humid_min", humid_min)
+    GP_FLOAT("humid_max", humid_max)
+    GP_FLOAT("climate_warp_m", climate_warp_m)
+    GP_FLOAT("climate_edge_m", climate_edge_m)
+    GP_FLOAT("coast_humidity", coast_humidity)
     GP_FLOAT("valley_depth_m", valley_depth_m)
     GP_FLOAT("valley_width", valley_width)
     GP_FLOAT("valley_scale_m", valley_scale_m)
@@ -236,10 +277,18 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     GP_FLOAT("bedrock_m", bedrock_m)
     GP_FLOAT("stone_patches", stone_patches)
     // Guard rails: a zero scale is a division by zero and a world of NaN.
-    p.continent_scale_m = std::max(p.continent_scale_m, 50.0f);
-    p.erosion_scale_m = std::max(p.erosion_scale_m, 30.0f);
-    p.hill_scale_m = std::max(p.hill_scale_m, 10.0f);
-    p.ridge_scale_m = std::max(p.ridge_scale_m, 20.0f);
+    p.continent_size_m = std::max(p.continent_size_m, 200.0f);
+    p.continent_jitter = clampf(p.continent_jitter, 0.0f, 1.0f);
+    p.island_size_m = std::max(p.island_size_m, 50.0f);
+    p.coast_detail_m = std::max(p.coast_detail_m, 20.0f);
+    p.landform_region_m = std::max(p.landform_region_m, 50.0f);
+    p.landform_scale = std::max(p.landform_scale, 0.05f);
+    // The control points in order, each at least a little past the last.
+    p.deep_ocean_pt = clampf(p.deep_ocean_pt, 0.0f, 0.95f);
+    p.shelf_pt = clampf(p.shelf_pt, p.deep_ocean_pt + 0.005f, 0.96f);
+    p.shore_pt = clampf(p.shore_pt, p.shelf_pt + 0.005f, 0.97f);
+    p.coast_pt = clampf(p.coast_pt, p.shore_pt + 0.005f, 0.98f);
+    p.inland_pt = clampf(p.inland_pt, p.coast_pt + 0.005f, 0.99f);
     p.valley_scale_m = std::max(p.valley_scale_m, 50.0f);
     p.biome_scale_m = std::max(p.biome_scale_m, 50.0f);
     p.cliff_step_m = std::max(p.cliff_step_m, 1.0f);
@@ -290,6 +339,18 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
             b.cliffs = clampf((float)(double)o.get("cliffs", b.cliffs), 0.0f, 1.0f);
         }
     }
+    if (d.has("landforms")) {
+        const Array a = d["landforms"];
+        for (int i = 0; i < a.size() && i < (int)p.landforms.size(); ++i) {
+            const Dictionary o = a[i];
+            LandformDef &L = p.landforms[(size_t)i];
+            L.weight = clampf((float)(double)o.get("weight", L.weight), 0.0f, 10.0f);
+            L.base_m = clampf((float)(double)o.get("base_m", L.base_m), -20.0f, 100.0f);
+            L.height_m = clampf((float)(double)o.get("height_m", L.height_m), 0.0f, 300.0f);
+            L.size_m = clampf((float)(double)o.get("size_m", L.size_m), 20.0f, 5000.0f);
+            L.cliffs = clampf((float)(double)o.get("cliffs", L.cliffs), 0.0f, 2.0f);
+        }
+    }
 }
 
 Dictionary gen_params_to_dict() {
@@ -297,21 +358,39 @@ Dictionary gen_params_to_dict() {
     Dictionary d;
     d["height_scale"] = p.height_scale;
     d["sea_m"] = p.sea_m;
-    d["continent_scale_m"] = p.continent_scale_m;
-    d["ocean_threshold"] = p.ocean_threshold;
+    d["continent_size_m"] = p.continent_size_m;
+    d["continent_jitter"] = p.continent_jitter;
+    d["continent_skip"] = p.continent_skip;
+    d["continent_variance"] = p.continent_variance;
+    d["continent_warp"] = p.continent_warp;
+    d["coast_roughness"] = p.coast_roughness;
+    d["coast_detail_m"] = p.coast_detail_m;
+    d["deep_ocean_pt"] = p.deep_ocean_pt;
+    d["shelf_pt"] = p.shelf_pt;
+    d["shore_pt"] = p.shore_pt;
+    d["coast_pt"] = p.coast_pt;
+    d["inland_pt"] = p.inland_pt;
+    d["land_height_m"] = p.land_height_m;
+    d["uplift_m"] = p.uplift_m;
+    d["island_amount"] = p.island_amount;
+    d["island_size_m"] = p.island_size_m;
     d["ocean_depth_m"] = p.ocean_depth_m;
-    d["deep_ocean_from"] = p.deep_ocean_from;
     d["deep_ocean_m"] = p.deep_ocean_m;
     d["trench_m"] = p.trench_m;
-    d["base_height_m"] = p.base_height_m;
-    d["cont_weight_m"] = p.cont_weight_m;
-    d["erosion_scale_m"] = p.erosion_scale_m;
-    d["hill_height_m"] = p.hill_height_m;
-    d["hill_scale_m"] = p.hill_scale_m;
-    d["peak_height_m"] = p.peak_height_m;
-    d["mountain_threshold"] = p.mountain_threshold;
-    d["mountain_gain"] = p.mountain_gain;
-    d["ridge_scale_m"] = p.ridge_scale_m;
+    d["landform_region_m"] = p.landform_region_m;
+    d["landform_blend"] = p.landform_blend;
+    d["landform_scale"] = p.landform_scale;
+    d["mountain_variety"] = p.mountain_variety;
+    d["detail_height_m"] = p.detail_height_m;
+    d["temp_contrast"] = p.temp_contrast;
+    d["humid_contrast"] = p.humid_contrast;
+    d["temp_min"] = p.temp_min;
+    d["temp_max"] = p.temp_max;
+    d["humid_min"] = p.humid_min;
+    d["humid_max"] = p.humid_max;
+    d["climate_warp_m"] = p.climate_warp_m;
+    d["climate_edge_m"] = p.climate_edge_m;
+    d["coast_humidity"] = p.coast_humidity;
     d["valley_depth_m"] = p.valley_depth_m;
     d["valley_width"] = p.valley_width;
     d["valley_scale_m"] = p.valley_scale_m;
@@ -389,6 +468,19 @@ Dictionary gen_params_to_dict() {
         biomes.push_back(e);
     }
     d["biomes"] = biomes;
+    Array landforms;
+    for (const LandformDef &L : p.landforms) {
+        Dictionary e;
+        e["name"] = String(L.name.c_str());
+        e["kind"] = L.kind;
+        e["weight"] = L.weight;
+        e["base_m"] = L.base_m;
+        e["height_m"] = L.height_m;
+        e["size_m"] = L.size_m;
+        e["cliffs"] = L.cliffs;
+        landforms.push_back(e);
+    }
+    d["landforms"] = landforms;
     return d;
 }
 
@@ -396,6 +488,398 @@ PackedStringArray biome_names() {
     PackedStringArray out;
     for (const BiomeDef &b : gen_params().biomes) {
         out.push_back(String(b.name.c_str()));
+    }
+    return out;
+}
+
+// --- gradient noise (Docs/TerrainGen2.md 1) -------------------------------------
+//
+// Perlin noise: a random gradient at each lattice corner, so features have no
+// favoured size on the lattice and no grid look (value noise's blobs sit on
+// its lattice -- part of why the old caves looked samey, TerrainGen2.md 2).
+
+static inline uint32_t nhash(int32_t x, int32_t y, int32_t z, uint32_t seed) {
+    uint32_t h = (uint32_t)x * 0x8DA6B343U ^ (uint32_t)y * 0xD8163841U ^ (uint32_t)z * 0xCB1AB31FU ^ seed * 0x165667B1U;
+    h ^= h >> 15;
+    h *= 0x2C1B3C6DU;
+    h ^= h >> 12;
+    h *= 0x297A2D39U;
+    h ^= h >> 15;
+    return h;
+}
+static inline float nhash01(int32_t x, int32_t y, uint32_t seed) {
+    return (float)(nhash(x, y, 0x5bd1e995, seed) >> 8) * (1.0f / 16777216.0f);
+}
+static inline float qfade(float t) { return t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f); }
+static inline float lerpf(float a, float b, float t) { return a + (b - a) * t; }
+
+static inline float grad2(uint32_t h, float dx, float dy) {
+    switch (h & 7U) {
+        case 0: return dx + dy;
+        case 1: return -dx + dy;
+        case 2: return dx - dy;
+        case 3: return -dx - dy;
+        case 4: return dx * 1.41421f;
+        case 5: return -dx * 1.41421f;
+        case 6: return dy * 1.41421f;
+        default: return -dy * 1.41421f;
+    }
+}
+
+float perlin2(float x, float y, uint32_t seed) {
+    const float fx = std::floor(x), fy = std::floor(y);
+    const int ix = (int)fx, iy = (int)fy;
+    const float dx = x - fx, dy = y - fy;
+    const float n00 = grad2(nhash(ix, iy, 0, seed), dx, dy);
+    const float n10 = grad2(nhash(ix + 1, iy, 0, seed), dx - 1.0f, dy);
+    const float n01 = grad2(nhash(ix, iy + 1, 0, seed), dx, dy - 1.0f);
+    const float n11 = grad2(nhash(ix + 1, iy + 1, 0, seed), dx - 1.0f, dy - 1.0f);
+    const float u = qfade(dx), v = qfade(dy);
+    return lerpf(lerpf(n00, n10, u), lerpf(n01, n11, u), v);
+}
+
+static inline float grad3(uint32_t h, float x, float y, float z) {
+    switch (((h >> 8) & 0xFFFFU) * 12U >> 16) {
+        case 0: return x + y;
+        case 1: return -x + y;
+        case 2: return x - y;
+        case 3: return -x - y;
+        case 4: return x + z;
+        case 5: return -x + z;
+        case 6: return x - z;
+        case 7: return -x - z;
+        case 8: return y + z;
+        case 9: return -y + z;
+        case 10: return y - z;
+        default: return -y - z;
+    }
+}
+
+float perlin3(float x, float y, float z, uint32_t seed) {
+    const float fx = std::floor(x), fy = std::floor(y), fz = std::floor(z);
+    const int ix = (int)fx, iy = (int)fy, iz = (int)fz;
+    const float dx = x - fx, dy = y - fy, dz = z - fz;
+    const float u = qfade(dx), v = qfade(dy), w = qfade(dz);
+    const float n000 = grad3(nhash(ix, iy, iz, seed), dx, dy, dz);
+    const float n100 = grad3(nhash(ix + 1, iy, iz, seed), dx - 1.0f, dy, dz);
+    const float n010 = grad3(nhash(ix, iy + 1, iz, seed), dx, dy - 1.0f, dz);
+    const float n110 = grad3(nhash(ix + 1, iy + 1, iz, seed), dx - 1.0f, dy - 1.0f, dz);
+    const float n001 = grad3(nhash(ix, iy, iz + 1, seed), dx, dy, dz - 1.0f);
+    const float n101 = grad3(nhash(ix + 1, iy, iz + 1, seed), dx - 1.0f, dy, dz - 1.0f);
+    const float n011 = grad3(nhash(ix, iy + 1, iz + 1, seed), dx, dy - 1.0f, dz - 1.0f);
+    const float n111 = grad3(nhash(ix + 1, iy + 1, iz + 1, seed), dx - 1.0f, dy - 1.0f, dz - 1.0f);
+    const float x00 = lerpf(n000, n100, u), x10 = lerpf(n010, n110, u);
+    const float x01 = lerpf(n001, n101, u), x11 = lerpf(n011, n111, u);
+    return lerpf(lerpf(x00, x10, v), lerpf(x01, x11, v), w);
+}
+
+float pfbm2(float x, float y, uint32_t seed, int octaves, float gain) {
+    float sum = 0.0f, amp = 1.0f, norm = 0.0f;
+    for (int i = 0; i < octaves; ++i) {
+        sum += perlin2(x, y, seed + (uint32_t)i * 7919U) * amp;
+        norm += amp;
+        amp *= gain;
+        // A turn between octaves so their lattices never line up.
+        const float nx = x * 1.6f - y * 1.2f, ny = x * 1.2f + y * 1.6f;
+        x = nx + 17.3f;
+        y = ny - 9.1f;
+    }
+    return norm > 0.0f ? sum / norm : 0.0f;
+}
+
+float pfbm3(float x, float y, float z, uint32_t seed, int octaves, float gain) {
+    float sum = 0.0f, amp = 1.0f, norm = 0.0f;
+    for (int i = 0; i < octaves; ++i) {
+        sum += perlin3(x, y, z, seed + (uint32_t)i * 7919U) * amp;
+        norm += amp;
+        amp *= gain;
+        const float nx = x * 1.6f - z * 1.2f, nz = x * 1.2f + z * 1.6f;
+        x = nx + 17.3f;
+        z = nz - 9.1f;
+        y = y * 2.0f + 5.7f;
+    }
+    return norm > 0.0f ? sum / norm : 0.0f;
+}
+
+/// Perlin fBm sits well inside -1..1 (about +-0.45 for three octaves):
+/// spread back out where a full range is wanted (climate).
+static inline float pspread(float v) { return clampf(v * 2.2f, -1.0f, 1.0f); }
+
+// --- cells: continents, islands, landform regions ---------------------------------
+
+struct CellHit {
+    int cx = 0, cz = 0;        ///< the nearest point's cell
+    float px = 0, pz = 0;      ///< the nearest point, cell units
+    float edge = 0;            ///< distance to its Voronoi border, cell units
+    int n = 0;                 ///< the nearest points, nearest first
+    int ncx[3] = { 0, 0, 0 }, ncz[3] = { 0, 0, 0 };
+    float nd[3] = { 0, 0, 0 };
+    float npx[3] = { 0, 0, 0 }, npz[3] = { 0, 0, 0 };
+};
+
+static inline void cell_point(int cx, int cz, uint32_t seed, float jitter, float &px, float &pz) {
+    const uint32_t h = nhash(cx, cz, 0x2545F491, seed);
+    px = (float)cx + 0.5f + ((float)(h & 0xFFFFU) * (1.0f / 65535.0f) - 0.5f) * jitter;
+    pz = (float)cz + 0.5f + ((float)(h >> 16) * (1.0f / 65535.0f) - 0.5f) * jitter;
+}
+
+/// The jittered grid's nearest points to (u, v) (cell units) and the distance
+/// to the nearest one's border (the bisectors with the other eight).
+static void cells_near(float u, float v, uint32_t seed, float jitter, CellHit &o) {
+    const int bx = (int)std::floor(u), bz = (int)std::floor(v);
+    float px[9], pz[9], d[9];
+    int cx[9], cz[9];
+    int best = 0;
+    for (int k = 0; k < 9; ++k) {
+        cx[k] = bx + k % 3 - 1;
+        cz[k] = bz + k / 3 - 1;
+        cell_point(cx[k], cz[k], seed, jitter, px[k], pz[k]);
+        const float dx = px[k] - u, dz = pz[k] - v;
+        d[k] = dx * dx + dz * dz;
+        if (d[k] < d[best]) {
+            best = k;
+        }
+    }
+    float edge = 1e9f;
+    for (int k = 0; k < 9; ++k) {
+        if (k == best) {
+            continue;
+        }
+        const float nx = px[k] - px[best], nz = pz[k] - pz[best];
+        const float len = std::sqrt(nx * nx + nz * nz);
+        if (len < 1e-6f) {
+            continue;
+        }
+        const float mx = (px[k] + px[best]) * 0.5f, mz = (pz[k] + pz[best]) * 0.5f;
+        edge = std::min(edge, ((mx - u) * nx + (mz - v) * nz) / len);
+    }
+    o.cx = cx[best];
+    o.cz = cz[best];
+    o.px = px[best];
+    o.pz = pz[best];
+    o.edge = std::max(edge, 0.0f);
+    // The three nearest, for the landforms' blend.
+    int idx[9];
+    for (int k = 0; k < 9; ++k) {
+        idx[k] = k;
+    }
+    std::partial_sort(idx, idx + 3, idx + 9, [&](int a, int b) { return d[a] < d[b]; });
+    o.n = 3;
+    for (int i = 0; i < 3; ++i) {
+        o.ncx[i] = cx[idx[i]];
+        o.ncz[i] = cz[idx[i]];
+        o.nd[i] = std::sqrt(d[idx[i]]);
+        o.npx[i] = px[idx[i]];
+        o.npz[i] = pz[idx[i]];
+    }
+}
+
+/// THE CONTINENT VALUE (ReTerraForged's AdvancedContinentGenerator): 0 on the
+/// border between two continent cells (mid-ocean), about 1 in a continent's
+/// middle. Cell (0, 0) is centred on the world's origin and never skipped, so
+/// the spawn is inland.
+static float continent_value(const GenParams &p, uint32_t seed, float fx, float fz) {
+    const float cell = p.continent_size_m;
+    float wx = fx, wz = fz;
+    if (p.continent_warp > 0.0f) {
+        const float ws = cell * 0.225f, wa = cell * p.continent_warp * 1.5f;
+        // Pinned: the warp at the origin is taken off, so the origin stays at
+        // cell (0, 0)'s point.
+        wx += wa * (pfbm2(fx / ws, fz / ws, seed + 111U, 2) - pfbm2(0.0f, 0.0f, seed + 111U, 2));
+        wz += wa * (pfbm2(fx / ws + 31.7f, fz / ws - 12.9f, seed + 121U, 2)
+                - pfbm2(31.7f, -12.9f, seed + 121U, 2));
+    }
+    float p0x, p0z;
+    cell_point(0, 0, seed + 101U, p.continent_jitter, p0x, p0z);
+    CellHit hit;
+    cells_near(wx / cell + p0x, wz / cell + p0z, seed + 101U, p.continent_jitter, hit);
+    float e = hit.edge;
+    if (hit.cx != 0 || hit.cz != 0) {
+        if (nhash01(hit.cx, hit.cz, seed + 131U) < p.continent_skip) {
+            return 0.0f;
+        }
+        e -= p.continent_variance * 0.22f * nhash01(hit.cx, hit.cz, seed + 137U);
+    }
+    // Bays and capes: roughness noise, strongest round the coast.
+    const float cd = std::max(p.coast_detail_m, 20.0f);
+    e += p.coast_roughness * 0.30f * pfbm2(fx / cd, fz / cd, seed + 151U, 5, 0.55f);
+    float c = clampf(e / 0.45f, 0.0f, 1.0f);
+    // Islands in the ocean: their own sparse cells, a rough round blob each.
+    if (p.island_amount > 0.0f && c < p.coast_pt) {
+        const float is = std::max(p.island_size_m, 50.0f);
+        CellHit ih;
+        cells_near(fx / is, fz / is, seed + 161U, 0.9f, ih);
+        if (nhash01(ih.cx, ih.cz, seed + 163U) < p.island_amount * 0.6f) {
+            const float r = 0.22f + 0.24f * nhash01(ih.cx, ih.cz, seed + 167U);
+            const float dd = ih.nd[0] + 0.10f * pfbm2(fx / (is * 0.25f), fz / (is * 0.25f), seed + 171U, 3);
+            const float ci = clampf(1.0f - dd / r, 0.0f, 1.0f);
+            c = std::max(c, ci * (p.inland_pt + 0.12f));
+        }
+    }
+    return c;
+}
+
+/// One landform's height over the land (metres) at (fx, fz): `pdx`, `pdz`
+/// are metres from its region's point (the volcano's cone), `rh` its region's
+/// own random (mountain variety).
+static float landform_height(const LandformDef &L, const GenParams &p, uint32_t seed, float fx, float fz,
+        float pdx, float pdz, float rh) {
+    const float s = std::max(L.size_m * p.landform_scale, 10.0f);
+    const float x = fx / s, z = fz / s;
+    const uint32_t sd = seed + 7000U + (uint32_t)L.kind * 131U;
+    const float H = L.height_m;
+    switch (L.kind) {
+        case LF_STEPPE: {
+            const float n = pfbm2(x, z, sd, 3);
+            return L.base_m + H * clampf(0.5f + n, 0.0f, 1.0f);
+        }
+        case LF_PLAINS: {
+            const float n = clampf(0.5f + pfbm2(x, z, sd, 4), 0.0f, 1.0f);
+            return L.base_m + H * n * n;
+        }
+        case LF_HILLS: {
+            const float t = clampf(0.5f + 1.1f * pfbm2(x, z, sd, 5), 0.0f, 1.0f);
+            return L.base_m + H * t * t * (3.0f - 2.0f * t);
+        }
+        case LF_DALES: {
+            // Billows: rounded rises with creased valleys between.
+            const float b = clampf(std::fabs(pfbm2(x, z, sd, 4)) * 2.2f, 0.0f, 1.0f);
+            return L.base_m + H * std::sqrt(b);
+        }
+        case LF_PLATEAU: {
+            const float n = pfbm2(x, z, sd, 3);
+            float m = smoothstep(-0.08f, 0.10f, n) * 3.0f;     // three steps up to the top
+            const float q = std::floor(std::min(m, 2.999f));
+            m = (q + smoothstep(0.7f, 1.0f, m - q)) / 3.0f;
+            const float rough = 0.06f * H * pfbm2(x * 4.0f, z * 4.0f, sd + 7U, 2);
+            return L.base_m + H * (0.15f + 0.85f * m) + rough;
+        }
+        case LF_BADLANDS: {
+            float r = 1.0f - std::fabs(pfbm2(x, z, sd, 4) * 1.8f);
+            r = clampf(r, 0.0f, 1.0f);
+            float h = H * r * r;
+            const float step = std::max(2.0f, H / 7.0f);
+            const float q = std::floor(h / step) * step;
+            h = q + step * smoothstep(0.72f, 1.0f, (h - q) / step);
+            return L.base_m + h;
+        }
+        case LF_TORRIDONIAN: {
+            const float n = pfbm2(x, z, sd, 4);
+            const float flat = H * 0.08f * (0.5f + pfbm2(x * 3.0f, z * 3.0f, sd + 3U, 2));
+            float hill = std::pow(clampf((n - 0.02f) * 2.4f, 0.0f, 1.0f), 0.8f) * H;
+            const float step = std::max(2.0f, H / 5.0f);
+            const float q = std::floor(hill / step) * step;
+            hill = q + step * smoothstep(0.65f, 1.0f, (hill - q) / step);
+            return L.base_m + flat + hill;
+        }
+        case LF_MOUNTAINS: {
+            // Ridged multifractal: sharp ridges, each octave weighted by the last.
+            float sum = 0.0f, amp = 1.0f, norm = 0.0f, w = 1.0f, fxo = x, fzo = z;
+            for (int i = 0; i < 5; ++i) {
+                float r = 1.0f - std::fabs(perlin2(fxo, fzo, sd + (uint32_t)i * 17U) * 1.5f);
+                r = clampf(r, 0.0f, 1.0f);
+                r *= r;
+                r *= w;
+                w = clampf(r * 1.8f, 0.0f, 1.0f);
+                sum += r * amp;
+                norm += amp;
+                amp *= 0.5f;
+                const float nx = fxo * 1.7f - fzo * 1.1f, nz = fxo * 1.1f + fzo * 1.7f;
+                fxo = nx + 3.1f;
+                fzo = nz - 7.7f;
+            }
+            const float m = clampf(sum / norm / 0.55f, 0.0f, 1.2f);
+            const float variety = 1.0f + p.mountain_variety * (rh - 0.5f) * 1.2f;
+            const float massif = 0.55f + 0.45f * clampf(0.5f + pfbm2(x * 0.4f, z * 0.4f, sd + 99U, 2), 0.0f, 1.0f);
+            return L.base_m + H * variety * massif * std::pow(m, 1.35f);
+        }
+        case LF_VOLCANO: {
+            const float r = std::sqrt(pdx * pdx + pdz * pdz);
+            const float R = s;
+            const float rough = 1.0f + 0.10f * pfbm2(fx / 40.0f, fz / 40.0f, sd + 5U, 3);
+            if (r >= R) {
+                return L.base_m;
+            }
+            float h = H * std::pow(1.0f - r / R, 1.6f) * rough;
+            const float cr = R * 0.16f;
+            if (r < cr) {
+                const float rim = H * std::pow(1.0f - cr / R, 1.6f) * rough;
+                h = rim - H * 0.30f * (1.0f - (r / cr) * (r / cr));
+            }
+            return L.base_m + h;
+        }
+        default:
+            return L.base_m;
+    }
+}
+
+struct LandformMix {
+    float h = 0.0f;         ///< metres over the land
+    float cliffs = 1.0f;    ///< the landforms' cliff factor, blended
+    float mountain = 0.0f;  ///< weight of mountains and volcanoes
+    float hills = 0.0f;     ///< of hills, torridonian
+    float badlands = 0.0f;
+};
+
+static int landform_pick(const GenParams &p, uint32_t seed, int cx, int cz) {
+    float total = 0.0f;
+    for (const LandformDef &L : p.landforms) {
+        total += std::max(L.weight, 0.0f);
+    }
+    if (total <= 0.0f) {
+        return -1;
+    }
+    float r = nhash01(cx, cz, seed + 211U) * total;
+    for (size_t i = 0; i < p.landforms.size(); ++i) {
+        r -= std::max(p.landforms[i].weight, 0.0f);
+        if (r < 0.0f) {
+            return (int)i;
+        }
+    }
+    return (int)p.landforms.size() - 1;
+}
+
+static LandformMix landforms_at(const GenParams &p, uint32_t seed, float fx, float fz) {
+    LandformMix out;
+    if (p.landforms.empty()) {
+        return out;
+    }
+    const float R = std::max(p.landform_region_m, 50.0f);
+    // Region borders wander: the cells are looked up a little off.
+    const float wx = fx + R * 0.18f * pfbm2(fx / (R * 0.35f), fz / (R * 0.35f), seed + 221U, 3);
+    const float wz = fz + R * 0.18f * pfbm2(fx / (R * 0.35f) + 9.4f, fz / (R * 0.35f) - 3.3f, seed + 223U, 3);
+    CellHit hit;
+    cells_near(wx / R, wz / R, seed + 201U, 0.85f, hit);
+    const float blend = std::max(p.landform_blend, 0.01f);
+    float wsum = 0.0f;
+    float w[3];
+    for (int i = 0; i < hit.n; ++i) {
+        const float t = clampf(1.0f - (hit.nd[i] - hit.nd[0]) / blend, 0.0f, 1.0f);
+        w[i] = t * t;
+        wsum += w[i];
+    }
+    out.cliffs = 0.0f;
+    for (int i = 0; i < hit.n; ++i) {
+        if (w[i] <= 0.0f) {
+            continue;
+        }
+        const float wi = w[i] / wsum;
+        const int id = landform_pick(p, seed, hit.ncx[i], hit.ncz[i]);
+        if (id < 0) {
+            out.cliffs += wi;
+            continue;
+        }
+        const LandformDef &L = p.landforms[(size_t)id];
+        const float pdx = (wx / R - hit.npx[i]) * R, pdz = (wz / R - hit.npz[i]) * R;
+        out.h += wi * landform_height(L, p, seed, fx, fz, pdx, pdz, nhash01(hit.ncx[i], hit.ncz[i], seed + 227U));
+        out.cliffs += wi * L.cliffs;
+        if (L.kind == LF_MOUNTAINS || L.kind == LF_VOLCANO) {
+            out.mountain += wi;
+        } else if (L.kind == LF_HILLS || L.kind == LF_TORRIDONIAN) {
+            out.hills += wi;
+        } else if (L.kind == LF_BADLANDS) {
+            out.badlands += wi;
+        }
     }
     return out;
 }
@@ -470,54 +954,75 @@ static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z) {
     const float fx = (float)x * STUD_M;
     const float fz = (float)z * STUD_M;
 
-    const float c = spread(fbm(fx / p.continent_scale_m, fz / p.continent_scale_m, seed + 101U, 5, 2.0f, 0.5f));
-    const float e = spread(fbm(fx / p.erosion_scale_m, fz / p.erosion_scale_m, seed + 202U, 3, 2.0f, 0.5f));
-    const float e01 = clampf(e * 0.5f + 0.5f, 0.0f, 1.0f);
-    float ridge = 1.0f - std::fabs(spread(fbm(fx / p.ridge_scale_m, fz / p.ridge_scale_m, seed + 303U, 4, 2.0f, 0.5f)));
-    ridge = ridge * ridge;
-    const float hn = spread(fbm(fx / p.hill_scale_m, fz / p.hill_scale_m, seed + 404U, 4, 2.0f, 0.5f));
-
-    const float temp = spread(fbm(fx / p.biome_scale_m, fz / p.biome_scale_m, seed + 505U, 3, 2.0f, 0.5f)) + p.temp_offset;
-    const float humid = spread(fbm(fx / p.biome_scale_m, fz / p.biome_scale_m, seed + 606U, 3, 2.0f, 0.5f)) + p.humid_offset;
-    const float weird = spread(fbm(fx / (p.biome_scale_m * 0.7f), fz / (p.biome_scale_m * 0.7f), seed + 707U, 2, 2.0f, 0.5f));
-
-    // --- macro height, metres above the sea line
-    float h = 0.0f;
-    float mt = 0.0f;
-    float river = 0.0f;
-    const bool ocean = c < p.ocean_threshold;
-    if (ocean) {
-        const float out = p.ocean_threshold - c;
-        const float t = smooth01(out / 0.30f);
-        h = -1.2f - p.ocean_depth_m * t + hn * 1.5f;
-        // The deep ocean (Docs/MineOcean.md 2.1): past the shelf a drop-off
-        // to the deep plains, which roll more, and trenches along the ridges.
-        if (p.deep_ocean_m > p.ocean_depth_m) {
-            const float dd = smoothstep(p.deep_ocean_from, p.deep_ocean_from + 0.10f, out);
-            if (dd > 0.0f) {
-                const float tr = clampf((ridge - 0.78f) / 0.22f, 0.0f, 1.0f);
-                h -= dd * ((p.deep_ocean_m - p.ocean_depth_m) + p.trench_m * tr * tr + hn * 4.0f);
-                h = std::max(h, p.bedrock_m + 24.0f);
-            }
+    // --- the continent (TerrainGen2.md 1): sea floor, shelf, shore, coast, inland
+    const float c = continent_value(p, seed, fx, fz);
+    const float deep_floor = std::max(p.deep_ocean_m, p.ocean_depth_m);
+    float h;
+    if (c < p.deep_ocean_pt) {
+        h = -deep_floor;
+        if (p.deep_ocean_m > p.ocean_depth_m && p.trench_m > 0.0f) {
+            // Trenches along ridged lines of the deep floor.
+            float tr = 1.0f - std::fabs(pfbm2(fx / 900.0f, fz / 900.0f, seed + 303U, 3) * 2.2f);
+            tr = clampf((tr - 0.75f) / 0.25f, 0.0f, 1.0f);
+            h -= p.trench_m * tr * tr;
         }
+    } else if (c < p.shelf_pt) {
+        h = lerpf(-deep_floor, -p.ocean_depth_m, smoothstep(p.deep_ocean_pt, p.shelf_pt, c));
+    } else if (c < p.shore_pt) {
+        const float t = (c - p.shelf_pt) / std::max(p.shore_pt - p.shelf_pt, 1e-4f);
+        h = lerpf(-p.ocean_depth_m, -0.6f, std::sqrt(clampf(t, 0.0f, 1.0f)));
+    } else if (c < p.coast_pt) {
+        h = lerpf(-0.6f, std::max(p.beach_width_m, 0.8f), smoothstep(p.shore_pt, p.coast_pt, c));
     } else {
-        const float land = c - p.ocean_threshold;
-        const float hill_mult = climate_hilliness(p, temp, humid, weird);
-        h = 0.6f + p.base_height_m * smoothstep(0.0f, 0.12f, land) + p.cont_weight_m * land;
-        h += hn * p.hill_height_m * hill_mult * (1.15f - e01) * smoothstep(0.0f, 0.10f, land);
-        mt = clampf((c - p.mountain_threshold) * p.mountain_gain, 0.0f, 1.0f);
-        mt = mt * mt * clampf(1.3f - e01 * 1.2f, 0.0f, 1.0f);
-        h += ridge * p.peak_height_m * mt;
-        // Dry rivers: valleys cut down to just under the sea line, in the
-        // lowlands only, fading out as the ground climbs.
-        if (p.valley_depth_m > 0.0f) {
-            const float v = spread(fbm(fx / p.valley_scale_m, fz / p.valley_scale_m, seed + 808U, 3, 2.0f, 0.5f));
-            float vv = clampf(1.0f - std::fabs(v) * p.valley_width, 0.0f, 1.0f);
-            vv = vv * vv;
-            const float k = vv * clampf(1.0f - (h - p.valley_depth_m) / (p.valley_depth_m * 2.0f), 0.0f, 1.0f);
-            h = h + (-0.6f - h) * k;
-            river = k;
-        }
+        h = lerpf(std::max(p.beach_width_m, 0.8f), p.land_height_m, smoothstep(p.coast_pt, p.inland_pt, c));
+        h += p.uplift_m * smoothstep(p.inland_pt, 1.0f, c);
+    }
+    // How much of the landforms stand here: none at sea, all from inland.
+    const float land = smoothstep(p.shore_pt, p.inland_pt, c);
+    if (land < 1.0f) {
+        h += (1.0f - land) * 1.5f * pfbm2(fx / 120.0f, fz / 120.0f, seed + 404U, 3);
+    }
+
+    // --- climate: warped so biome borders bend, edged so they are ragged
+    float cx = fx, cz = fz;
+    if (p.climate_warp_m > 0.0f) {
+        const float s = p.climate_warp_m * 4.0f;
+        cx += p.climate_warp_m * pfbm2(fx / s, fz / s, seed + 515U, 3);
+        cz += p.climate_warp_m * pfbm2(fx / s + 5.1f, fz / s - 8.3f, seed + 525U, 3);
+    }
+    if (p.climate_edge_m > 0.0f) {
+        const float s = p.climate_edge_m * 3.0f;
+        cx += p.climate_edge_m * perlin2(fx / s, fz / s, seed + 535U);
+        cz += p.climate_edge_m * perlin2(fx / s + 2.7f, fz / s + 6.1f, seed + 545U);
+    }
+    const float bs = p.biome_scale_m;
+    const float temp = clampf(pspread(pfbm2(cx / (bs * 1.5f), cz / (bs * 1.5f), seed + 505U, 3)) * p.temp_contrast + p.temp_offset,
+            p.temp_min, p.temp_max);
+    const float humid = clampf(pspread(pfbm2(cx / bs, cz / bs, seed + 606U, 3)) * p.humid_contrast + p.humid_offset
+            + p.coast_humidity * (1.0f - smoothstep(p.coast_pt, p.inland_pt + 0.2f, c)),
+            p.humid_min, p.humid_max);
+    const float weird = pspread(pfbm2(cx / (bs * 0.7f), cz / (bs * 0.7f), seed + 707U, 2));
+
+    // --- landforms (ReTerraForged's terrain types), over the land only
+    LandformMix lf;
+    if (land > 0.0f) {
+        lf = landforms_at(p, seed, fx, fz);
+        h += land * lf.h;
+        // Small bumps, by the biomes' hilliness (blended by climate).
+        h += land * p.detail_height_m * climate_hilliness(p, temp, humid, weird)
+                * pfbm2(fx / 70.0f, fz / 70.0f, seed + 414U, 3);
+    }
+    float mt = clampf(lf.mountain * smoothstep(12.0f, 35.0f, h), 0.0f, 1.0f);
+
+    // Dry valleys (until the rivers, TerrainGen2.md 5): lowlands only.
+    float river = 0.0f;
+    if (p.valley_depth_m > 0.0f && land > 0.0f) {
+        const float v = pspread(pfbm2(fx / p.valley_scale_m, fz / p.valley_scale_m, seed + 808U, 3));
+        float vv = clampf(1.0f - std::fabs(v) * p.valley_width, 0.0f, 1.0f);
+        vv = vv * vv;
+        const float k = vv * land * clampf(1.0f - (h - p.valley_depth_m) / (p.valley_depth_m * 2.0f), 0.0f, 1.0f);
+        h = h + (-0.6f - h) * k;
+        river = k;
     }
     if (p.far_lands && p.far_lands_intensity > 0.0f) {
         const float r2 = 1.0f - std::fabs(spread(fbm(fx / 45.0f, fz / 45.0f, seed + 1212U, 3, 2.0f, 0.5f)));
@@ -526,15 +1031,16 @@ static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z) {
     h *= p.height_scale;
 
     // --- cliffs: terraces on raised ground where the mask says so
-    const float cm_raw = clampf((spread(fbm(fx / 260.0f, fz / 260.0f, seed + 909U, 2, 2.0f, 0.5f))
+    const float cm_raw = clampf((pspread(pfbm2(fx / 260.0f, fz / 260.0f, seed + 909U, 2))
             + (p.cliff_amount * 2.0f - 1.0f)) * 2.0f, 0.0f, 1.0f);
-    // Everywhere (15.11): from cliff_floor_m over the sea line (fully 3 m
-    // higher), by the biome's cliffs (blended by climate, the peaks' on
-    // mountains); the mask's patches only where cliff_amount leaves them.
-    // A biome's cliffs set how sharp a terrace's riser is: 0 none, 0.25 a
-    // slope over 28 % of the step (the old terraces), 1 near upright (3 %).
+    // Everywhere (TerrainRegions.md 15.11): from cliff_floor_m over the sea
+    // line (fully 3 m higher), by the biome's cliffs (blended by climate, the
+    // peaks' on mountains) times the landform's; the mask's patches only
+    // where cliff_amount leaves them. A biome's cliffs set how sharp a
+    // terrace's riser is: 0 none, 0.25 a slope over 28 % of the step, 1 near
+    // upright (3 %).
     const float raised = smoothstep(p.cliff_floor_m, p.cliff_floor_m + 3.0f, h);
-    const float bc = climate_cliffs(p, temp, humid, weird, mt);
+    const float bc = clampf(climate_cliffs(p, temp, humid, weird, mt) * lf.cliffs, 0.0f, 1.0f);
     const float cm = cm_raw * raised * smoothstep(0.0f, 0.25f, bc);
     // Where a terrace's riser is (its face, and the lip over it): the
     // overhangs lean out there, not over the whole terraced ground.
@@ -555,16 +1061,19 @@ static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z) {
 
     // --- biome
     int id = -1;
+    const float patch = pfbm2(fx / 180.0f, fz / 180.0f, seed + 1111U, 2);
     if (col.basin) {
         id = B_OCEAN;
     } else if (river > 0.55f) {
         id = B_RIVER;
-    } else if (h < p.beach_width_m && c < p.ocean_threshold + 0.09f) {
-        id = e01 < 0.28f ? B_SHORE : (temp < -0.5f ? B_SNOWY_BEACH : B_BEACH);
+    } else if (h < p.beach_width_m * p.height_scale && c < p.coast_pt + 0.04f) {
+        id = (patch < -0.22f || lf.mountain > 0.3f) ? B_SHORE : (temp < -0.5f ? B_SNOWY_BEACH : B_BEACH);
     } else if (mt > 0.45f && h > 32.0f * p.height_scale) {
         id = (temp < -0.25f || h > p.snow_line_m * p.height_scale) ? B_SNOWY_PEAKS : B_STONY_PEAKS;
-    } else if (e01 < 0.25f && h > 14.0f * p.height_scale && hn > 0.15f) {
+    } else if (lf.hills > 0.5f && h > 14.0f * p.height_scale && patch > 0.12f) {
         id = B_HILLS;
+    } else if (lf.badlands > 0.55f && temp > 0.05f) {
+        id = B_BADLANDS;
     }
     if (!usable(p, id)) {
         id = climate_pick(p, temp, humid, weird);

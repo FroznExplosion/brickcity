@@ -93,7 +93,9 @@ constexpr bool RAMPS_ENABLED = false;
 /// tile and brick reads as a surface someone laid.
 constexpr float TILE_CHANCE = 0.22f;
 
-constexpr int FIELD_VERSION = 2;
+/// 3: terrain generation 2 (Docs/TerrainGen2.md): saves of the old generator's
+/// worlds are refused, not misread.
+constexpr int FIELD_VERSION = 3;
 
 enum Material {
     MAT_AIR = 0,
