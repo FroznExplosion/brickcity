@@ -7222,6 +7222,12 @@ int BrickTerrain::biome_at(int x, int z) {
     return brick::biome_column(g_field.seed, x, z).biome;
 }
 PackedStringArray BrickTerrain::biome_names() { return brick::biome_names(); }
+int BrickTerrain::cave_biome_at(int x, int yb, int z) {
+    const brick::GenParams &p = brick::gen_params();
+    const brick::BColumn c = brick::biome_column(p, g_field.seed, x, z);
+    return brick::cave_biome_at(p, c, g_field.seed, x, yb, z);
+}
+PackedStringArray BrickTerrain::cave_biome_names() { return brick::cave_biome_names(); }
 PackedByteArray BrickTerrain::gen_preview(int64_t seed, Dictionary params, int cx, int cz, int w,
         int h, int step, int mode) {
     return brick::gen_preview((uint32_t)(seed & 0xffffffff), params, cx, cz, w, h, step, mode);
@@ -16370,6 +16376,10 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::biome_at);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("biome_names"),
         &BrickTerrain::biome_names);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("cave_biome_at", "x", "yb", "z"),
+        &BrickTerrain::cave_biome_at);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("cave_biome_names"),
+        &BrickTerrain::cave_biome_names);
     ClassDB::bind_static_method("BrickTerrain",
         D_METHOD("gen_preview", "seed", "params", "cx", "cz", "w", "h", "step", "mode"),
         &BrickTerrain::gen_preview);
