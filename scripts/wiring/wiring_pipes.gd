@@ -344,9 +344,8 @@ static func flow(w, spouts: Array[Vector3i]) -> void:
 			continue
 		var into := spout_cell(c, f)
 		if _due(d, k, _feed_fluid(w, feeds)):
-			if not w._solid(Vector3i(into.x, into.y * COURSE, into.z)):
-				if move_tile(w, feeds, into):
-					d["moved"] = int(d.get("moved", 0)) + 1
+			if move_tile(w, feeds, into):
+				d["moved"] = int(d.get("moved", 0)) + 1
 		if k == "jet":
 			var box := jet_box(w, c, f, p)
 			if box.size != Vector3.ZERO:
@@ -427,26 +426,43 @@ static func move_tile(w, feeds: Array, into: Vector3i) -> bool:
 		var from := _draw_cell(w, fc, d, fl)
 		if from == Vector3i(WHOLE_X, 0, 0):
 			continue
-		var into_info := _info(w, into)
-		var ifl := int(into_info.get("fluid", 0))
-		if ifl != 0 and (ifl != fl or int(into_info.get("kind", -1)) != BrickFluid.STILL):
-			return false   # the other fluid, or running water: nothing goes
-		var room := int(into_info.get("capacity", COURSE)) * 2 - int(into_info.get("units", 0))
-		if _count(w, into, into_info, "give") * 2 + 2 > room:
-			return false   # full
+		var to := _target(w, into, fl)
+		if to == Vector3i(WHOLE_X, 0, 0):
+			return false
 		_take(w, from, "draw")
-		_take(w, into, "give")
+		_take(w, to, "give")
 		if place_fn.is_valid():
-			place_fn.call(into, fl, 1)
+			place_fn.call(to, fl, 1)
 			remove_fn.call(from, 1)
 		else:
-			BrickFluid.place(into, fl, BrickFluid.STILL, 1)
+			BrickFluid.place(to, fl, BrickFluid.STILL, 1)
 			BrickFluid.remove(from, 1)
 		return true
 	return false
 
 
+## Where a tile poured at course cell `into` goes: there, or -- that cell
+## full and the water slow to spread from it -- piled into the course over it
+## (as BrickFluid.place piles a pour). Not into a solid stud, the other fluid
+## or running water.
+static func _target(w, into: Vector3i, fl: int) -> Vector3i:
+	for up in STACK:
+		var cell := into + Vector3i(0, up, 0)
+		if w._solid(Vector3i(cell.x, cell.y * COURSE, cell.z)):
+			break
+		var info := _info(w, cell)
+		var ifl := int(info.get("fluid", 0))
+		if ifl != 0 and (ifl != fl or int(info.get("kind", -1)) != BrickFluid.STILL):
+			break   # the other fluid, or running water: nothing goes
+		var room := int(info.get("capacity", COURSE)) * 2 - int(info.get("units", 0))
+		if _count(w, cell, info, "give") * 2 + 2 <= room:
+			return cell
+	return Vector3i(WHOLE_X, 0, 0)
+
+
 const WHOLE_X := -(1 << 30)
+## How many courses a pour piles up at an outlet's mouth.
+const STACK := 2
 
 
 ## Where a feed gives a tile from: an intake's column from its top down to

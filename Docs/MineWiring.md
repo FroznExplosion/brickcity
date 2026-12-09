@@ -1388,8 +1388,10 @@ The third step of stage 6b (section 11.2's open parts). In `wiring_pipes.gd`
   and pumps giving it pressure, joined over open valves (`w.pipe_feed`,
   worked out each tick); the tile comes from the feed with the most
   pressure: an intake's column from its real top down (climbing past a
-  stale top first), a pump's puddle. Nothing goes into a solid stud, into the
-  other fluid or running water, or into a full cell; two moves before the
+  stale top first), a pump's puddle. A full cell in front (still water on
+  flat ground spreads slowly) piles the pour into the course over it, as
+  `BrickFluid.place` piles a bucket (`STACK`, 2 courses); nothing goes into a
+  solid stud, into the other fluid or running water; two moves before the
   water's next tick are never taken from (or given to) one tile
   (`w.fluid_seen`: tiles moved at a cell since the water last showed it).
   A valve before it is its tap.
@@ -1415,9 +1417,10 @@ The third step of stage 6b (section 11.2's open parts). In `wiring_pipes.gd`
 - Recipes at a workbench; both in the guide's Water pressure group with
   tips, and the guide's ninth line says outlets, jets, leaks and lava.
 
-Tests: `wiring_pipes_probe` 96 ok, its water moved by the probe's own place
+Tests: `wiring_pipes_probe` 97 ok, its water moved by the probe's own place
 and remove -- the outlet's tile a tick with the still water's total kept,
-stopping when the cell in front is full and going on when it drains, a shut
+piling into the course over a full cell, stopping when both are full and
+going on when they drain, a shut
 valve, a wall, lava in front, facing up, a pump's puddle used up and then 0;
 still lava's pressure and an outlet pouring lava every 5 ticks; a shot pipe
 leaking with the total kept, saved, mended by a pipe, none when taken by hand

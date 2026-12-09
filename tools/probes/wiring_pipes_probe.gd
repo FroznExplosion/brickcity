@@ -578,9 +578,12 @@ func _outlet(w: MineWiring) -> void:
 	_ok("pressure 3: a tile poured in front of it (%d units there)" % _units(4, 0, 0), _units(4, 0, 0) >= 2)
 	_ok("taken from the cistern: the still water's total the same (%d, %d)" % [total, _total()], _total() == total)
 	_ticks(w, 8)
-	_ok("the cell in front full (6): it stops, total still %d (%d)" % [total, _total()],
-			_units(4, 0, 0) == 6 and _total() == total)
+	_ok("the cell in front full: it piles into the course over it, total still %d (%d; %d over)" % [total, _total(), _units(4, 1, 0)],
+			_units(4, 0, 0) == 6 and _units(4, 1, 0) > 0 and _total() == total)
+	_ticks(w, 8)
+	_ok("both full (2 courses): it stops, total still kept", _units(4, 0, 0) == 6 and _units(4, 1, 0) == 6 and _total() == total)
 	_fluid.erase(Vector3i(4, 0, 0))   # the water in front ran off
+	_fluid.erase(Vector3i(4, 1, 0))
 	total = _total()
 	_ticks(w, 2)
 	_ok("drained in front: it pours again", _units(4, 0, 0) >= 2 and _total() == total)
