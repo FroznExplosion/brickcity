@@ -151,6 +151,14 @@ func _arena() -> void:
 		_press(menu, "Real chamfers near the camera")
 		streamer.settle(Vector2(cam.global_position.x, cam.global_position.z))
 		await _frames(4)
+		# Real bricks are laid only where the view's middle meets ground
+		# within reach (TerrainBricks.look_deg, 2026-12-08); the arena's
+		# camera looks out over it, so pick once looking down at the ground
+		# by the camera.
+		var ov: TerrainBricks = streamer.bricks
+		if ov != null and ov.enabled and ov.world != null:
+			var down := Vector3(0.3, -1.0, 0.2).normalized()
+			ov.fill(ov.world.to_local(cam.global_position), ov.world.global_transform.basis.inverse() * down, cam)
 		var on := _chamfer(streamer)
 		_ok("and on again: real bricks again", bool(on.on) and int(on.bricks) > 0,
 				"%d bricks" % on.bricks)

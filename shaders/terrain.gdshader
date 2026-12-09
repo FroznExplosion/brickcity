@@ -120,9 +120,33 @@ group_uniforms stud_shadow;
 // draws it instead, analytically, from the same cell maths the dome uses --
 // which also means it is still there under tier 1, where no stud geometry
 // exists at all.
+//
+// The user, 2026-12-08 (Docs/HandoffVoxelDigPerf.md 6): the shadow is the
+// stud's own shape (an octagon, PieceMeshes.stud, its foot and its tapered
+// top), it falls from the SUN only and takes the sun's light away, not the
+// colour: where the sun does not reach (a cave, a roofed room, a tree's or
+// a cliff's shadow, the night) a stud casts none -- lamps, lava and the
+// flashlight light it as they are, and the sky's ambient casts no shadow.
+// Past `stud_shadow_end` it is not worked out at all: it cannot be told
+// there (~10 m), and that was every studded pixel to the horizon.
 uniform bool stud_shadows_enabled = true;
-uniform vec3 sun_dir = vec3(0.55, 0.72, 0.42);  // surface -> light, world space
+// The way the sun's light SHINES (world space), as every scene sets it
+// (TerrainTile.ground_material: -sun.basis.z). Until 2026-12-08 this said
+// "surface -> light" and the shadow was worked out that way: it fell toward
+// the sun, and turned the wrong way as the sun moved.
+uniform vec3 sun_dir = vec3(-0.55, -0.72, -0.42);
+// Scenes without the sky light (the city, the heightfield): the shadow
+// darkens the colour by this much instead, while the sun is up.
 uniform float contact_darken : hint_range(0.0, 1.0) = 0.72;
+// The sun's share a stud's shadow takes away (sky-lit ground).
+uniform float stud_shadow_sun : hint_range(0.0, 1.0) = 0.9;
+uniform float stud_shadow_begin = 8.0;
+uniform float stud_shadow_end = 10.0;
+// --gate=studshadow: 1 paints every pixel that works out a stud's shadow, by
+// its distance (red under 10 m, green to 25, blue to 60, magenta past), so
+// the gate can count them; 2 the same for the shader before 2026-12-08
+// (every studded pixel); 0 off.
+uniform int stud_shadow_debug = 0;
 
 group_uniforms print;
 // Layer lines and nozzle paths. Spec section 2 asks for these procedurally
@@ -476,14 +500,43 @@ float ngon_depth(vec2 p, int n, float radius) {
     return apothem - worst;
 }
 
-// Distance from p to the segment a..b. The stud's shadow is its disc swept
-// along the light's horizontal offset, which is a stadium, and a stadium is
-// one segment distance and one radius compare.
-float seg_dist(vec2 p, vec2 a, vec2 b) {
-    vec2 ab = b - a;
-    float len2 = max(dot(ab, ab), 1e-8);
-    float t = clamp(dot(p - a, ab) / len2, 0.0, 1.0);
-    return length(p - (a + ab * t));
+// A stud's shadow on its plate, q from the stud's middle (XZ): the hull of
+// its foot (an octagon of radius rb, a corner on +x, as PieceMeshes.stud
+// builds it) and its top (radius rt) moved by `off`, the top's shadow.
+// Signed distance, below zero inside: exact inside, a hair short outside
+// past a corner, which only softens a pixel's edge. Its 8 sides' normals
+// come in 4 opposite pairs; the two sides along the sweep are the 5th pair.
+float stud_shadow_sd(vec2 q, vec2 off, float rb, float rt) {
+    const float CA = 0.92387953;   // cos 22.5: the octagon's apothem / radius
+    const float SA = 0.38268343;
+    float ab = rb * CA;
+    float at = rt * CA;
+    float d = -1e9;
+    vec2 n0 = vec2(CA, SA);
+    vec2 n1 = vec2(SA, CA);
+    vec2 n2 = vec2(-SA, CA);
+    vec2 n3 = vec2(-CA, SA);
+    float o0 = dot(off, n0);
+    float o1 = dot(off, n1);
+    float o2 = dot(off, n2);
+    float o3 = dot(off, n3);
+    float q0 = dot(q, n0);
+    float q1 = dot(q, n1);
+    float q2 = dot(q, n2);
+    float q3 = dot(q, n3);
+    d = max(d, max(q0 - max(ab, at + o0), -q0 - max(ab, at - o0)));
+    d = max(d, max(q1 - max(ab, at + o1), -q1 - max(ab, at - o1)));
+    d = max(d, max(q2 - max(ab, at + o2), -q2 - max(ab, at - o2)));
+    d = max(d, max(q3 - max(ab, at + o3), -q3 - max(ab, at - o3)));
+    float ol = length(off);
+    if (ol > 1e-5) {
+        vec2 m = vec2(-off.y, off.x) / ol;
+        vec2 am = abs(m);
+        // The octagon's reach across the sweep: its corner or its side.
+        float reach = max(max(am.x, am.y), (am.x + am.y) * 0.70710678);
+        d = max(d, abs(dot(q, m)) - rb * reach);
+    }
+    return d;
 }
 
 // The LOD debug palette: 0 red, 1 orange, 2 yellow, 3 green, 4 cyan, 5 blue,
@@ -624,6 +677,22 @@ void fragment() {
     // Read by the print pass: two dark patterns multiplied over each other
     // at a grazing angle is noise, not detail.
     float stud_shade = 0.0;
+    vec3 shadow_dbg = vec3(-1.0);
+    // The sun's share left by a stud's shadow (light(), via l_sun).
+    float stud_sun = 1.0;
+#ifdef SKY_LIGHT
+    // The sky light's brightness here (also the ambient's and the sun's,
+    // at the end): worked out first, so a stud's shadow is skipped where the
+    // sun does not reach.
+    float sky_k0 = pow(sky_light_curve, 15.0);
+    // Clamped: at level 0 the difference rounds a hair under zero, and pow()
+    // of a negative number is NaN -- every level-0 face drew black.
+    float sky_b = clamp((pow(sky_light_curve, 15.0 - 15.0 * clamp(v_sky, 0.0, 1.0)) - sky_k0)
+            / (1.0 - sky_k0), 0.0, 1.0);
+    float sun_here = pow(sky_b, sky_sun_power);
+#else
+    float sun_here = 1.0;
+#endif
 
     if (has_stud > 0.5) {
         // The stud cell this fragment is in, in world XZ, so studs line up
@@ -633,24 +702,41 @@ void fragment() {
         vec2 rel = v_world.xz - c;
         float r = length(rel);
 
-        if (stud_shadows_enabled) {
+        if (stud_shadow_debug == 2 && stud_shadows_enabled) {
+            // Where the shader before 2026-12-08 worked it out: every studded pixel.
+            shadow_dbg = dist < 10.0 ? vec3(1.0, 0.0, 0.0) : dist < 25.0 ? vec3(0.0, 1.0, 0.0)
+                    : dist < 60.0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 1.0);
+        }
+        // Near, the sun up, and the sun reaching here: else nothing to work out.
+        float sh_w = (1.0 - smoothstep(stud_shadow_begin, stud_shadow_end, dist))
+                * smoothstep(0.02, 0.1, -sun_dir.y);
+        if (stud_shadows_enabled && sh_w > 0.0 && sun_here > 0.01) {
+            if (stud_shadow_debug == 1) {
+                shadow_dbg = dist < 10.0 ? vec3(1.0, 0.0, 0.0) : dist < 25.0 ? vec3(0.0, 1.0, 0.0)
+                        : dist < 60.0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 1.0);
+            }
             // Where the top of the stud's shadow lands. Clamped to one cell so
             // a low sun never needs more than the two taps below; the error at
             // sunset hides inside the building shadows that dominate anyway.
-            vec2 off = -sun_dir.xz / max(sun_dir.y, 0.2) * stud_height;
+            vec2 off = sun_dir.xz / max(-sun_dir.y, 0.2) * stud_height;
             float m = length(off);
             if (m > stud_pitch) {
                 off *= stud_pitch / m;
             }
             // This cell, and the one the shadow could be reaching in from.
+            // The top's radius: PieceMeshes.STUD_TAPER.
             vec2 c2 = (floor((v_world.xz - off) / stud_pitch) + 0.5) * stud_pitch;
-            float t1 = seg_dist(v_world.xz, c, c + off);
-            float t2 = seg_dist(v_world.xz, c2, c2 + off);
-            float t = min(t1, t2);
+            float rt = stud_radius * 0.86;
+            float t = min(stud_shadow_sd(v_world.xz - c, off, stud_radius, rt),
+                    stud_shadow_sd(v_world.xz - c2, off, stud_radius, rt));
             float aa = max(fwidth(t), 1e-5);
-            float shade = 1.0 - smoothstep(stud_radius, stud_radius + aa + 0.01, t);
+            float shade = (1.0 - smoothstep(-0.5 * aa, 0.5 * aa + 0.004, t)) * sh_w;
             stud_shade = shade;
+#ifdef SKY_LIGHT
+            stud_sun = 1.0 - shade * stud_shadow_sun;
+#else
             albedo *= mix(1.0, contact_darken, shade);
+#endif
         }
 
         if (studs_enabled && has_frame) {
@@ -984,11 +1070,6 @@ void fragment() {
     RIM_TINT = 0.4;
     AO = under_occ;
 #ifdef SKY_LIGHT
-    float sky_k0 = pow(sky_light_curve, 15.0);
-    // Clamped: at level 0 the difference rounds a hair under zero, and pow()
-    // of a negative number is NaN -- every level-0 face drew black.
-    float sky_b = clamp((pow(sky_light_curve, 15.0 - 15.0 * clamp(v_sky, 0.0, 1.0)) - sky_k0)
-            / (1.0 - sky_k0), 0.0, 1.0);
     float blk_b = clamp((pow(sky_light_curve, 15.0 - 15.0 * clamp(v_block, 0.0, 1.0)) - sky_k0)
             / (1.0 - sky_k0), 0.0, 1.0);
     AO = mix(sky_light_floor, 1.0, max(sky_b, blk_b * block_light_ao)) * under_occ;
@@ -999,7 +1080,7 @@ void fragment() {
     // sqrt(AO) takes them down about as AO takes the ambient. light() keeps
     // the surface's own specular for lamps, lava and the flashlight.
     SPECULAR = out_spec * sqrt(AO);
-    l_sun = pow(sky_b, sky_sun_power);
+    l_sun = sun_here * stud_sun;
     l_spec = out_spec;
     l_rim = surface_rim * mtl.z;
     if (sky_debug > 0) {
@@ -1011,6 +1092,16 @@ void fragment() {
         l_sun = 0.0;
     }
 #endif
+    if (stud_shadow_debug > 0) {
+        ALBEDO = vec3(0.0);
+        AO = 0.0;
+        EMISSION = max(shadow_dbg, vec3(0.0));
+        SPECULAR = 0.0;
+        RIM = 0.0;
+#ifdef SKY_LIGHT
+        l_sun = 0.0;
+#endif
+    }
 }
 
 #ifdef SKY_LIGHT
