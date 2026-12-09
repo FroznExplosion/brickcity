@@ -1,0 +1,45 @@
+{
+	"format": 1,
+	"about": "The prologue's lines (Docs/EstateStory.md 4), shown in turn as banners; text first, voice later. A later pack's key replaces this one's. Speakers: husband, wife, friend (either friend), ghost, or '' for a stage line. Names are undecided (EstateStory.md 12): the roles stand in.",
+	"roles": ["husband", "wife", "friend", "friend"],
+	"names": {"husband": "The Husband", "wife": "The Wife", "friend": "A Friend", "ghost": "???"},
+	"lines": {
+		"fire": [
+			["friend", "Thanks for having us. Some storm out there."],
+			["wife", "It has been like this all week."],
+			["husband", "More coffee, anyone?"]
+		],
+		"storm": [
+			["", "Lightning. The lights die."],
+			["", "The husband's mug hits the floor."],
+			["friend", "...what was that? Under us?"]
+		],
+		"control": {
+			"husband": "It's happening.",
+			"wife": "It's here.",
+			"friend": "What is happening?"
+		},
+		"cellar": [
+			["", "Purple light under the basement door."]
+		],
+		"ghost": [
+			["ghost", "I have waited long enough."],
+			["", "It steps through, and is gone. Something else is coming the other way."]
+		],
+		"gear": [
+			["wife", "The gear! On the rack -- take it!"]
+		],
+		"fight": [
+			["husband", "Point it at them and hold the trigger."]
+		],
+		"mend": [
+			["wife", "The towers -- it wrecked them. Bricks from the pile, then hold H on a tower."]
+		],
+		"grab": [
+			["", "The portal shudders. It is not closing -- it is reaching."]
+		],
+		"pull": [
+			["", "Hands. One for each of you."]
+		]
+	}
+}

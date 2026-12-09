@@ -84,6 +84,11 @@ var cellar_door := "cellar"
 var cp_entry := "cp1"
 var cp_after_holdout := "cp3"
 var cp_before_boss := "cp5"
+## The defense's rounds, and whether the Seal full wins the mission. The
+## prologue (Docs/EstateStory.md 4) holds two rounds and is not won: the
+## portal grabs everyone instead.
+var defense_rounds := 4
+var win_on_full_seal := true
 
 var state := MissionState.fresh()
 var is_host := true
@@ -429,7 +434,8 @@ func _react(c: Dictionary) -> void:
 				enter_act(MissionState.Act.DESCENT)
 				checkpoint_reached(cp_after_holdout)
 				door_set(cellar_door, true)
-			if float(c.get("charge", 0.0)) >= 1.0 and int(state.act) == MissionState.Act.DEFENSE:
+			if float(c.get("charge", 0.0)) >= 1.0 and int(state.act) == MissionState.Act.DEFENSE \
+					and win_on_full_seal:
 				enter_act(MissionState.Act.WON)
 		"seal_hit":
 			if float(state.seal.health) <= 0.0:
@@ -493,7 +499,7 @@ func _on_act(act: int) -> void:
 		MissionState.Act.HOLDOUT:
 			stand_set({"kind": "holdout", "round": 0, "rounds": 1, "phase": "build"})
 		MissionState.Act.DEFENSE:
-			stand_set({"kind": "defense", "round": 0, "rounds": 4, "phase": "build"})
+			stand_set({"kind": "defense", "round": 0, "rounds": defense_rounds, "phase": "build"})
 
 
 func _progress() -> void:

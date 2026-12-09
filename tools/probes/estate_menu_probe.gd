@@ -11,14 +11,17 @@ extends SceneTree
 ##             to MissionRun at once, so friends can join before Start.
 ##   no save   the KEPT house (lamps lit, windows whole, no decay) and Start,
 ##             Invite Players, Options, Quit (EstateStory.md 3's table).
-##   start     Start takes the menu into the hub scene on the same session: a
-##             new estate, its first visit counted, the save written.
+##   start     Start takes the menu into the prologue on the same session (a
+##             new estate, saved, no visit yet: EstateStory.md 4); the
+##             prologue's end marks the hub's "prologue" beat and takes the
+##             team into the hub scene, its first visit counted.
 ##   a save    the ABANDONED house (lamps dark, windows boarded, decayed) and
 ##             Resume, New Game, Invite Players, Options, Quit; the host's
 ##             estate is loaded in the menu already.
-##   resume    Resume plays the saved estate (its visits go on).
+##   resume    Resume plays the saved estate (its visits go on), in the hub:
+##             it is past the prologue.
 ##   new game  New Game starts over: the house shows kept again, the estate
-##             is new, the old save is written over.
+##             is new (from the prologue), the old save is written over.
 ##   lobby     a friend joining in the menu is on the team list, gets the
 ##             host's house look, and the host's Start reaches them; a friend
 ##             joining after Start is told the team is already in the game
@@ -99,11 +102,19 @@ func _run() -> void:
 	_ok("lobby: the host alone (%s)" % ", ".join(m.team()), m.team().size() == 1)
 	m.press("start")
 	await _frames()
+	var pro := current_scene as PrologueScene
+	_ok("start: into the prologue on the menu's session",
+			pro != null and pro.net == run.net and run.in_game() and run.in_prologue()
+			and not is_instance_valid(m))
+	_ok("start: a new estate, saved, no visit yet (%d)" % run.hub.visits(),
+			run.hub.visits() == 0 and run.hub.relic("brickwell") == "sealed" and FileAccess.file_exists(SAVE))
+	run.prologue_done()
+	await _frames()
 	var h := current_scene as HubScene
-	_ok("start: into the hub scene on the menu's session",
-			h != null and h.net == run.net and run.in_game() and not is_instance_valid(m))
-	_ok("start: a new estate, its first visit counted (%d)" % (run.hub.visits()),
-			run.hub.visits() == 1 and run.hub.relic("brickwell") == "sealed")
+	_ok("start: the prologue's end takes the team into the hub scene",
+			h != null and h.net == run.net and not run.in_prologue() and not is_instance_valid(pro))
+	_ok("start: the prologue's beat marked, the first visit counted (%d)" % run.hub.visits(),
+			run.hub.beat_done(MissionRun.PROLOGUE_BEAT) and run.hub.visits() == 1)
 	_ok("start: the hub drawn (panels attached)", h != null and run.hub.panels != null)
 	run.save_now()
 	_ok("start: the save written", FileAccess.file_exists(SAVE))
@@ -135,10 +146,10 @@ func _run() -> void:
 	await _frames()
 	var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE))
 	_ok("new game: the house shown kept, then a new estate (visits %d -> %d)" % [was, run.hub.visits()],
-			was == 2 and current_scene is HubScene and run.hub.visits() == 1
+			was == 2 and current_scene is PrologueScene and run.hub.visits() == 0
 			and run.net.state.get_value(EstateMenu.LOOK_KEY) == "kept")
 	_ok("new game: the old save written over",
-			d is Dictionary and int((d as Dictionary).get("hub/visits", -1)) <= 1)
+			d is Dictionary and int((d as Dictionary).get("hub/visits", 0)) == 0)
 	await _teardown()
 
 	# --- the lobby: a friend in the menu, a friend after Start ---
