@@ -36,6 +36,21 @@ extends SceneTree
 ##            ("more than 5") and goes once the cistern is 6 deep; at 15 it
 ##            pushes 13 (past a wired piston's 12); a pump drives it; the
 ##            readout says the pressure and the limit.
+## Part c (Docs/MineWiring.md 34), the probe's water moved by place/remove:
+##   outlet   pours a tile a tick out of its front, taken from the intake's
+##            column: the still water's total never changes; it stops when
+##            the cell in front is full, goes on when it drains; a shut valve
+##            stops it; not into a solid stud, not into the other fluid;
+##            facing up it pours into the course over it; fed by a pump, it
+##            takes the pump's puddle and stops when that is dry.
+##   lava     still lava gives pressure (4 deep: 4); an outlet pours lava, a
+##            tile every 5 ticks.
+##   leak     a shot pipe of a pressured net leaks into its cell (total kept);
+##            one taken by hand does not; a pipe laid there mends it; no
+##            pressure, no leak; a leak is saved.
+##   jet      pushes a body in front along its line (and up a little); not
+##            one behind it, past its reach or past a wall; more pressure
+##            reaches farther; facing up it throws up; it sprays a little.
 
 var _pass := 0
 var _fail := 0
@@ -92,6 +107,9 @@ func _init() -> void:
 	_w.lay_fn = _box_edit
 	_w.mark_fn = _mark
 	WiringPipes.fluid_fn = func(cell: Vector3i) -> Dictionary: return _fluid.get(cell, {})
+	WiringPipes.place_fn = _place
+	WiringPipes.remove_fn = _remove
+	WiringPipes.push_fn = _push
 	root.add_child(_w)
 	_pipes(_w)
 	_intake(_w)
@@ -101,7 +119,13 @@ func _init() -> void:
 	_save(_w)
 	_pump(_w)
 	_ram(_w)
+	_outlet(_w)
+	_leak(_w)
+	_jet(_w)
 	WiringPipes.fluid_fn = Callable()
+	WiringPipes.place_fn = Callable()
+	WiringPipes.remove_fn = Callable()
+	WiringPipes.push_fn = Callable()
 	_w.queue_free()
 	print("WIRING-PIPES-PROBE %s (%d ok, %d fail)" % ["PASS" if _fail == 0 else "FAIL", _pass, _fail])
 	quit(0 if _fail == 0 else 1)
@@ -181,7 +205,8 @@ func _intake(w: MineWiring) -> void:
 	for course in 4:
 		_water(0, course, 0, 6, BrickFluid.STILL, BrickFluid.LAVA)
 	_ticks(w, WiringPipes.READ_EVERY + 1)
-	_ok("still lava: 0 (water only in part a)", int(w.devices[c].out) == 0)
+	_ok("still lava 4 deep: lava pressure 4 (part c; %d)" % int(w.devices[c].out), int(w.devices[c].out) == 4
+			and int(w.devices[c].fluid) == BrickFluid.LAVA)
 	_fluid.clear()
 	_pond(0, 0, 3.0)
 	_water(0, 3, 0, 6, BrickFluid.SOURCE)
@@ -493,3 +518,214 @@ func _ram(w: MineWiring) -> void:
 	w.use_device(pl)
 	_ticks(w, 4)
 	_ok("the pump's lever on: the ram pushes", bool(w.devices[p].on) and _is_brick(40, 2, 80))
+
+
+# --- part c: outlets, leaks, jets, lava -------------------------------------
+
+var _bodies: Array = []
+var _pushes: Array = []
+
+
+## BrickFluid.place for the probe: still fluid into a course cell, what does
+## not fit is lost (as the real one's, which this never asks it to do).
+func _place(cell: Vector3i, fluid: int, tiles: int) -> void:
+	var e: Dictionary = _fluid.get(cell, {})
+	var u := int(e.get("units", 0)) if int(e.get("fluid", 0)) == fluid else 0
+	_water(cell.x, cell.y, cell.z, mini(u + tiles * 2, 6), BrickFluid.STILL, fluid)
+
+
+func _remove(cell: Vector3i, tiles: int) -> void:
+	var e: Dictionary = _fluid.get(cell, {})
+	var u := maxi(int(e.get("units", 0)) - tiles * 2, 0)
+	if u == 0:
+		_fluid.erase(cell)
+	else:
+		_water(cell.x, cell.y, cell.z, u, int(e.kind), int(e.fluid))
+
+
+func _push(_w2, box: AABB, v: Vector3) -> int:
+	var n := 0
+	for f in _bodies:
+		if box.grow(0.1).has_point(f + Vector3(0, 0.1, 0)):
+			n += 1
+			_pushes.append(v)
+	return n
+
+
+## The still fluid of one kind in all the probe's water (units).
+func _total(fluid := BrickFluid.WATER) -> int:
+	var t := 0
+	for k in _fluid:
+		if int(_fluid[k].fluid) == fluid:
+			t += int(_fluid[k].units)
+	return t
+
+
+func _units(x: int, course: int, z: int) -> int:
+	return int(_fluid.get(Vector3i(x, course, z), {}).get("units", 0))
+
+
+func _outlet(w: MineWiring) -> void:
+	print("outlet")
+	_fresh(w)
+	_pond(0, 0, 3.0)
+	w.place_device(Vector3i(0, 0, 0), &"intake")
+	_run(w, Vector3i(1, 0, 0), 2)
+	var o := Vector3i(3, 0, 0)
+	_ok("an outlet is placed facing +x", w.place_device(o, &"outlet", false, false, 0))
+	var total := _total()
+	_ticks(w, 2)
+	_ok("pressure 3: a tile poured in front of it (%d units there)" % _units(4, 0, 0), _units(4, 0, 0) >= 2)
+	_ok("taken from the cistern: the still water's total the same (%d, %d)" % [total, _total()], _total() == total)
+	_ticks(w, 8)
+	_ok("the cell in front full: it piles into the course over it, total still %d (%d; %d over)" % [total, _total(), _units(4, 1, 0)],
+			_units(4, 0, 0) == 6 and _units(4, 1, 0) > 0 and _total() == total)
+	_ticks(w, 8)
+	_ok("both full (2 courses): it stops, total still kept", _units(4, 0, 0) == 6 and _units(4, 1, 0) == 6 and _total() == total)
+	_fluid.erase(Vector3i(4, 0, 0))   # the water in front ran off
+	_fluid.erase(Vector3i(4, 1, 0))
+	total = _total()
+	_ticks(w, 2)
+	_ok("drained in front: it pours again", _units(4, 0, 0) >= 2 and _total() == total)
+	_ok("its readout: pressure and tiles out (%s)" % w.readout({"device": o}), w.readout({"device": o}).contains("tiles out"))
+	# A shut valve before it.
+	_fresh(w)
+	_pond(0, 0, 3.0)
+	w.place_device(Vector3i(0, 0, 0), &"intake")
+	w.place_cable(Vector3i(1, 0, 0), false, true)
+	var v := Vector3i(2, 0, 0)
+	w.place_device(v, &"valve")
+	w.place_cable(Vector3i(3, 0, 0), false, true)
+	w.place_device(Vector3i(4, 0, 0), &"outlet", false, false, 0)
+	_ticks(w, 6)
+	_ok("a shut valve before it: nothing out", _units(5, 0, 0) == 0)
+	w.use_device(v)
+	_ticks(w, 3)
+	_ok("opened: it pours", _units(5, 0, 0) > 0)
+	# Into a solid stud, into the other fluid: nothing.
+	_fresh(w)
+	_pond(0, 0, 3.0)
+	w.place_device(Vector3i(0, 0, 0), &"intake")
+	w.place_cable(Vector3i(1, 0, 0), false, true)
+	w.place_device(Vector3i(2, 0, 0), &"outlet", false, false, 0)
+	for y in 3:
+		_extra[Vector3i(3, y, 0)] = true
+	total = _total()
+	_ticks(w, 5)
+	_ok("a wall in front: nothing out, nothing taken", _total() == total and _units(3, 0, 0) == 0)
+	_extra.clear()
+	_water(3, 0, 0, 2, BrickFluid.STILL, BrickFluid.LAVA)
+	_ticks(w, 5)
+	_ok("lava in front: no water goes into it", _units(3, 0, 0) == 2 and int(_fluid[Vector3i(3, 0, 0)].fluid) == BrickFluid.LAVA
+			and _total() == total)
+	# Facing up: into the course over it.
+	_fresh(w)
+	_pond(0, 0, 3.0)
+	w.place_device(Vector3i(0, 0, 0), &"intake")
+	w.place_cable(Vector3i(1, 0, 0), false, true)
+	w.place_device(Vector3i(2, 0, 0), &"outlet", false, false, MineWiring.FACE_UP)
+	_ticks(w, 3)
+	_ok("facing up: it pours into the course over it (%d)" % _units(2, 1, 0), _units(2, 1, 0) > 0)
+	# A pump's puddle: 2 tiles, then dry.
+	_fresh(w)
+	var pump := Vector3i(0, 0, 0)
+	w.place_device(pump, &"pump")
+	var lev := Vector3i(0, 0, -1)
+	w.place_device(lev, &"lever")
+	w.use_device(lev)
+	_water(0, 0, 0, 4)
+	w.place_cable(Vector3i(1, 0, 0), false, true)
+	w.place_device(Vector3i(2, 0, 0), &"outlet", false, false, 0)
+	_ticks(w, 3)
+	_ok("fed by a pump: it takes the pump's puddle (%d left, %d out)" % [_units(0, 0, 0), _units(3, 0, 0)],
+			_units(3, 0, 0) > 0 and _units(0, 0, 0) + _units(3, 0, 0) == 4)
+	_ticks(w, WiringPipes.READ_EVERY * 3)
+	_ok("the puddle gone: it stops, 4 units out, none made (%d)" % _units(3, 0, 0), _units(3, 0, 0) == 4 and _units(0, 0, 0) == 0)
+	_ok("and the pump, dry, gives 0", int(w.devices[pump].out) == 0)
+	# Lava: pressure, poured at lava's pace.
+	print("lava")
+	_fresh(w)
+	for course in 4:
+		_water(0, course, 0, 6, BrickFluid.STILL, BrickFluid.LAVA)
+	w.place_device(Vector3i(0, 0, 0), &"intake")
+	w.place_cable(Vector3i(1, 0, 0), false, true)
+	w.place_device(Vector3i(2, 0, 0), &"outlet", false, false, 0)
+	var lava0 := _total(BrickFluid.LAVA)
+	_ticks(w, 11)
+	_ok("an outlet on lava pressure pours lava, a tile every 5 ticks (%d units in 11 ticks)" % _units(3, 0, 0),
+			int(_fluid.get(Vector3i(3, 0, 0), {}).get("fluid", 0)) == BrickFluid.LAVA and _units(3, 0, 0) == 4
+			and _total(BrickFluid.LAVA) == lava0)
+
+
+func _leak(w: MineWiring) -> void:
+	print("leak")
+	_fresh(w)
+	_pond(0, 0, 3.0)
+	w.place_device(Vector3i(0, 0, 0), &"intake")
+	_run(w, Vector3i(1, 0, 0), 4)
+	_ticks(w, 2)
+	var total := _total()
+	var cut := Vector3i(3, 0, 0)
+	_ok("a shot breaks a pressured pipe: it leaks", w.shot(w.cable_box(cut).get_center()) and w.leaks.has(cut))
+	_ticks(w, 3)
+	_ok("the leak pours into its cell, taken from the cistern (%d there, total %d = %d)" % [_units(3, 0, 0), _total(), total],
+			_units(3, 0, 0) > 0 and _total() == total)
+	_ok("the wiring keeps ticking while it leaks", w._live())
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(w.to_save()))
+	w.restore(saved)
+	_ok("the leak is saved", w.leaks.has(cut))
+	w.place_cable(cut, false, true)
+	_ticks(w, 1)
+	var after := _units(3, 0, 0)
+	_ticks(w, 3)
+	_ok("a pipe laid there again mends it", not w.leaks.has(cut) and _units(3, 0, 0) == after)
+	w.remove_cable(cut, false)   # by hand
+	_ok("a pipe taken by hand does not leak", not w.leaks.has(cut))
+	w.place_cable(cut, false, true)
+	_fluid.clear()
+	_ticks(w, WiringPipes.READ_EVERY + 2)
+	w.shot(w.cable_box(cut).get_center())
+	_ok("a shot pipe with no pressure: no leak", not w.leaks.has(cut))
+
+
+func _jet(w: MineWiring) -> void:
+	print("jet")
+	_fresh(w)
+	var st := w._stud
+	_pond(-1, 0, 3.0)
+	w.place_device(Vector3i(-1, 0, 0), &"intake")
+	var j := Vector3i(0, 0, 0)
+	_ok("a water jet is placed facing +x", w.place_device(j, &"water_jet", false, false, 0))
+	_bodies = [Vector3(2.5 * st, 0.0, 0.5 * st)]
+	_pushes.clear()
+	_ticks(w, 2)
+	_ok("pressure 3: a body 2 studs in front is pushed along +x and up (%s)" % [_pushes.back() if not _pushes.is_empty() else "none"],
+			not _pushes.is_empty() and (_pushes.back() as Vector3).x > 3.0 and (_pushes.back() as Vector3).y > 0.0)
+	_bodies = [Vector3(-2.5 * st, 0.0, 0.5 * st)]
+	_pushes.clear()
+	_ticks(w, 2)
+	_ok("one behind it is not", _pushes.is_empty())
+	_bodies = [Vector3(5.5 * st, 0.0, 0.5 * st)]
+	_ticks(w, 2)
+	_ok("one 5 studs out: past its reach at pressure 3 (3 studs)", _pushes.is_empty())
+	_pond(-1, 0, 15.0)
+	_ticks(w, WiringPipes.READ_EVERY + 2)
+	_ok("at 15 it reaches 7 studs: pushed, harder (%s)" % [_pushes.back() if not _pushes.is_empty() else "none"],
+			not _pushes.is_empty() and (_pushes.back() as Vector3).x > 10.0)
+	for y in 3:
+		_extra[Vector3i(3, y, 0)] = true
+	_pushes.clear()
+	_ticks(w, 2)
+	_ok("a wall at 3 studs: the body past it is not pushed", _pushes.is_empty())
+	_ok("it sprays a little water in front (%d)" % _units(1, 0, 0), _units(1, 0, 0) > 0)
+	_extra.clear()
+	_fresh(w)
+	_pond(-1, 0, 6.0)
+	w.place_device(Vector3i(-1, 0, 0), &"intake")
+	w.place_device(j, &"water_jet", false, false, MineWiring.FACE_UP)
+	_bodies = [Vector3(0.5 * st, 5.0 * w._plate, 0.5 * st)]
+	_pushes.clear()
+	_ticks(w, 2)
+	_ok("facing up: a body over it is thrown up (%s)" % [_pushes.back() if not _pushes.is_empty() else "none"],
+			not _pushes.is_empty() and (_pushes.back() as Vector3).y > 5.0)
+	_bodies = []
