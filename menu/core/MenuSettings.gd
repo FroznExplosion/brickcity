@@ -88,6 +88,9 @@ const DEFS := [
 	{"id": &"render_scale", "tab": "video", "type": T_SLIDER, "label": "Render Scale", "default": 0.75,
 		"min": 0.5, "max": 2.0, "step": 0.05, "suffix": "x", "needs_rd": true,
 		"hint": "Renders the 3D world above or below screen resolution. The UI stays sharp."},
+	{"id": &"dynamic_res", "tab": "video", "type": T_INT, "label": "Dynamic Resolution", "default": 0,
+		"min": 0.0, "max": 240.0, "step": 5.0, "suffix": " FPS", "min_nonzero": 30, "needs_rd": true,
+		"hint": "Holds this frame rate by drawing the 3D world at a lower scale when the GPU falls behind (down to 0.55x), back to your Render Scale when it keeps up. 0 is off."},
 	{"id": &"max_3d_lines", "tab": "video", "type": T_ENUM, "label": "3D Resolution Cap", "default": 3,
 		"choices": ["Off", "720p", "900p", "1080p", "1440p"], "needs_rd": true,
 		"hint": "The 3D world is never drawn taller than this, whatever the window: a big screen upscales instead (Upscaler). The UI stays sharp."},
@@ -190,6 +193,9 @@ var _filter_layer: CanvasLayer = null
 var _filter_rect: ColorRect = null
 var _fps_layer: CanvasLayer = null
 var _fps_label: Label = null
+## Dynamic Resolution (scripts/render/dynamic_resolution.gd): owns the root's
+## scaling_3d_scale; _apply_render_scale hands it the player's own scale.
+var _dyn: DynamicResolution = null
 
 
 func _ready() -> void:
@@ -203,6 +209,9 @@ func _ready() -> void:
 	_load()
 	# The window and root viewport are not addressable during autoload _ready in every
 	# configuration; one frame in, they always are.
+	_dyn = DynamicResolution.new()
+	_dyn.name = "DynamicResolution"
+	add_child(_dyn)
 	apply_all.call_deferred()
 	_watch_window.call_deferred()
 
@@ -230,7 +239,19 @@ func _apply_render_scale() -> void:
 	var h := root.get_visible_rect().size.y
 	if cap > 0 and h > 0.0:
 		sc = minf(sc, float(cap) / h)
-	root.scaling_3d_scale = clampf(sc, 0.25, 2.0)
+	if _dyn != null:
+		_dyn.set_base(clampf(sc, 0.25, 2.0))
+	else:
+		root.scaling_3d_scale = clampf(sc, 0.25, 2.0)
+
+
+## The scale drawn now (under Dynamic Resolution, maybe below Render Scale).
+func current_render_scale() -> float:
+	return _dyn.scale if _dyn != null else float(get_value(&"render_scale"))
+
+
+func dynamic_resolution() -> DynamicResolution:
+	return _dyn
 
 
 # =====================================================================
@@ -430,6 +451,9 @@ func _apply_one(id: StringName, value: Variant) -> void:
 			Engine.max_fps = maxi(int(value), 0)
 		&"render_scale", &"max_3d_lines":
 			_apply_render_scale()
+		&"dynamic_res":
+			if _dyn != null:
+				_dyn.set_target(int(value))
 		&"scaling_mode":
 			var root2 := _root()
 			if root2 != null:

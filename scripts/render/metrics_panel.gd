@@ -103,8 +103,11 @@ func set_shown(on: bool) -> void:
 	visible = on
 	set_process(on)
 	if on != _measuring:
-		# The viewport's render time is measured only while it is asked for.
-		RenderingServer.viewport_set_measure_render_time(_vp, on)
+		# The viewport's render time is measured only while it is asked for
+		# (Dynamic Resolution asks for it too: left on while that is on).
+		var dyn: DynamicResolution = MenuSettings.dynamic_resolution()
+		if on or dyn == null or dyn.target_fps <= 0:
+			RenderingServer.viewport_set_measure_render_time(_vp, on)
 		_measuring = on
 	_open_log(on)
 	if on:
@@ -135,6 +138,8 @@ func _write_log(mean: float, main_ms: float, cpu_r: float, gpu: float, wait: flo
 		return
 	var line := "%s  fps %3.0f  mean %5.1f  worst %5.1f  main %5.2f  render %5.2f  gpu %5.2f  wait %5.2f" % [
 			Time.get_time_string_from_system(), 1000.0 / maxf(mean, 0.001), mean, _worst_ms, main_ms, cpu_r, gpu, wait]
+	# The 3D scale drawn (Dynamic Resolution may hold it under Render Scale).
+	line += "  scale %.2f" % get_tree().root.scaling_3d_scale
 	var c: Dictionary = log_counts.call() if log_counts.is_valid() else {}
 	for k in c:
 		line += "  %s %s" % [k, str(c[k])]
@@ -224,7 +229,8 @@ func _text() -> String:
 	lines.append("frame %6.2f ms  worst %6.2f  (%3.0f fps)" % [mean, _worst_ms, 1000.0 / maxf(mean, 0.001)])
 	lines.append("CPU   %6.2f ms  scripts+physics %.2f  idle %.2f  render %.2f" % [
 			main_ms + cpu_r, avg.call("physics"), avg.call("process"), cpu_r])
-	lines.append("GPU   %6.2f ms  draw+swap wait %.2f  after %.2f" % [gpu, avg.call("draw"), avg.call("wait")])
+	lines.append("GPU   %6.2f ms  draw+swap wait %.2f  after %.2f  scale %.2f" % [gpu, avg.call("draw"),
+			avg.call("wait"), get_tree().root.scaling_3d_scale])
 	var stat := Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0
 	var vid := Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0
 	var tex := Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0

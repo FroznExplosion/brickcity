@@ -473,6 +473,10 @@ func _ready() -> void:
 			# A cliff face's picture (Docs/TerrainRegions.md 15.10).
 			_farm_gate = preload("res://tools/shots/cliff_gate.gd").new()
 			_farm_gate.run(self)
+		elif "--gate=bigfall" in OS.get_cmdline_user_args():
+			# Where a big fall's frames go (Docs/HandoffExportPerf.md 3.5).
+			_farm_gate = preload("res://tools/shots/big_fall_gate.gd").new()
+			_farm_gate.run(self)
 		elif "--gate=studshadow" in OS.get_cmdline_user_args():
 			# The studs' painted shadows (Docs/HandoffVoxelDigPerf.md 6).
 			_farm_gate = preload("res://tools/shots/stud_shadow_gate.gd").new()
@@ -6110,6 +6114,16 @@ func _run_stop_gate() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--stop-speed="):
 			speed = float(arg.get_slice("=", 1))
+		# -- --stop-dynres=N: Dynamic Resolution holding N fps (in memory,
+		# never saved), for its A/B (Docs/HandoffVoxelDigPerf.md item 3).
+		# -- --stop-mobs: wild creatures and zombies spawn as in play (gates
+		# have none); the spawns' parts are printed (MineMobs.spawn_ms).
+		if arg == "--stop-mobs" and mobs != null:
+			mobs._play_t = 5.0
+			print("[mine-stop] creatures on (auto %s)" % mobs.auto)
+		if arg.begins_with("--stop-dynres="):
+			MenuSettings.set_value(&"dynamic_res", int(arg.get_slice("=", 1)), false)
+			print("[mine-stop] dynamic resolution: holding %d fps" % int(arg.get_slice("=", 1)))
 	print("[mine-stop] view: %s" % str(WorldView.values))
 	# -- --metrics-log: the F4 panel open, so its log (user://dev/metrics_log.txt) runs.
 	if "--metrics-log" in OS.get_cmdline_user_args():
@@ -6159,6 +6173,9 @@ func _run_stop_gate() -> void:
 	_details_drained = 0
 	var mv_worst: Array = []
 	var mv_slow := 0
+	var mv_over25 := 0
+	var mv_frames := 0
+	var mv_mobs_worst := 0.0
 	# The main thread while moving (vsynced: the frame is pinned, its parts are
 	# not) and how far the near tier is behind (tiles wanted, not there).
 	var mv_main: Array[float] = []
@@ -6215,6 +6232,10 @@ func _run_stop_gate() -> void:
 			_stop_slow_notes.append("%.0f ms: draw %.0f, %d pipelines compiled, %d tiles built so far%s" % [
 					clock.last_ms, float(clock.last.get("draw", 0.0)), pc_new, _streamer.built_count(),
 					"; water %.0f ms: %s" % [water.last_us / 1000.0, water.last_parts] if water.last_us > 5000 else ""])
+		mv_frames += 1
+		mv_mobs_worst = maxf(mv_mobs_worst, float(_ptimes.get("mobs", 0.0)))
+		if clock.last_ms > 25.0:
+			mv_over25 += 1
 		if clock.last_ms > 33.3:
 			mv_slow += 1
 			mv_worst.append([clock.last_ms, float(clock.last.get("process", 0.0)), float(clock.last.get("draw", 0.0)),
@@ -6247,6 +6268,13 @@ func _run_stop_gate() -> void:
 			mv_frame[-1] if not mv_frame.is_empty() else 0.0, float(mv_missing) / maxf(1.0, mv_missing_n), mv_missing_most,
 			_streamer.built_count() - mv_built0, _deep.built - mv_deep0, "LOW" if TerrainStreamer.low_priority_streaming else "high"])
 	mv_worst.sort_custom(func(x: Array, y: Array) -> bool: return x[0] > y[0])
+	var dyn: DynamicResolution = MenuSettings.dynamic_resolution()
+	print("[mine-stop] moving: %d frames, %d over 25 ms; render scale %.2f now%s" % [mv_frames, mv_over25,
+			get_tree().root.scaling_3d_scale, (", dynamic resolution %d fps: %d drops, %d raises, lowest %.2f"
+			% [dyn.target_fps, dyn.drops, dyn.raises, dyn.lowest]) if dyn != null and dyn.target_fps > 0 else ""])
+	if mobs != null and mobs.auto:
+		print("[mine-stop] moving: creatures %d, their worst frame %.1f ms; spawns: %s" % [mobs.mobs.size(),
+				mv_mobs_worst, mobs.spawn_report()])
 	print("[mine-stop] moving: %d frames over 33 ms; the worst (ms, process, draw, near, far, deep, scripts, step, trees, water, collapse, reanchor, pre, post, all of the mine's _process): %s" % [
 			mv_slow, mv_worst.slice(0, 6).map(func(r: Array) -> String: return "%.0f/%.0f/%.0f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f" % r)])
 	print("[mine-stop] moving: near tier %s" % _streamer.report())
