@@ -16,8 +16,13 @@ extends Node
 ##                            `net`), and replaces the current scene.
 ##   mission_end(relic, w) -> the hub scene comes back; the host's director
 ##                            counts the visit and runs the beats due.
-##   estate_enter          -> the main menu's Start / Resume (EstateMenu,
-##                            Docs/EstateHub.md 12): the hub scene, as above.
+##   estate_enter(where)   -> the main menu's Start / Resume (EstateMenu,
+##                            Docs/EstateHub.md 12): "prologue" plays the
+##                            prologue (PrologueScene, Docs/EstateStory.md 4,
+##                            given the net as a mission is), else the hub
+##                            scene, as above. The prologue's end
+##                            (prologue_done) marks the hub's beat "prologue"
+##                            and sends estate_enter("hub").
 ##
 ## Only the host decides the end. A mission says it is won by its director's
 ## `act_changed` reaching WON (MissionScene), or, for the haunt room, its
@@ -40,6 +45,10 @@ const SAVE_EVERY := 1.0
 ## The menu's command into the hub, and the state key it leaves.
 const ENTER := &"estate_enter"
 const IN_GAME := "estate/in_game"
+const IN_PROLOGUE := "estate/in_prologue"
+const PROLOGUE_SCENE := "res://scenes/estate/prologue.tscn"
+## The hub's beat the prologue's end marks (HubState "beat").
+const PROLOGUE_BEAT := "prologue"
 
 var net: EstateNet
 var hub: HubState
@@ -82,18 +91,41 @@ func adopt(p_net: EstateNet, p_hub: HubState, p_director: HubDirector, p_hub_sce
 	else:
 		add_child(net)
 	hub.committed.connect(_on_committed)
-	# The main menu's Start / Resume: every machine goes into the hub together.
-	net.handle(ENTER, func(_args: Array, _from: int) -> void:
+	# The main menu's Start / Resume, the prologue's end: every machine goes
+	# into the prologue or the hub together.
+	net.handle(ENTER, func(args: Array, _from: int) -> void:
+		var prologue := not args.is_empty() and String(args[0]) == "prologue"
 		net.state.set_value(IN_GAME, true)
-		_go_hub())
+		net.state.set_value(IN_PROLOGUE, prologue)
+		if prologue:
+			_go_prologue()
+		else:
+			_go_hub())
 
 
 ## Host, from the main menu (Docs/EstateHub.md 12): the team leaves the menu
-## for the hub, every machine at once. The hub's state is already loaded or
-## started new. The host's director counts the visit when it arrives.
-func enter() -> void:
+## for the prologue (`where` "prologue") or the hub, every machine at once.
+## The hub's state is already loaded or started new. The host's director
+## counts the visit when the team arrives in the hub.
+func enter(where := "") -> void:
 	if net != null and net.decides():
-		net.act(ENTER)
+		net.act(ENTER, [where])
+
+
+## Is the team in the prologue?
+func in_prologue() -> bool:
+	return net != null and bool(net.state.get_value(IN_PROLOGUE, false))
+
+
+## Host: the prologue is over (PrologueScene): its beat is marked in the hub
+## (saved) and the team goes to the hub.
+func prologue_done() -> void:
+	if net == null or not net.decides():
+		return
+	if not hub.beat_done(PROLOGUE_BEAT):
+		hub.commit("beat", [PROLOGUE_BEAT])
+	save_now()
+	net.act(ENTER, ["hub"])
 
 
 ## Has the team left the menu? (A friend joining late goes straight in.)
@@ -108,6 +140,8 @@ func catch_up() -> void:
 		return
 	if hub.in_mission():
 		_go_mission(String(hub.mission().relic))
+	elif in_prologue():
+		_go_prologue()
 	else:
 		_go_hub()
 
@@ -171,6 +205,22 @@ func _go_mission(id: String) -> void:
 	mission = m
 	if net.decides():
 		_watch(m)
+
+
+## The prologue, given this net (it is a MissionScene). It is not a relic's
+## mission: the hub has no mission running, and it ends by prologue_done.
+func _go_prologue() -> void:
+	var packed := load(PROLOGUE_SCENE) as PackedScene
+	if packed == null:
+		push_error("MissionRun: no prologue scene (%s)" % PROLOGUE_SCENE)
+		return
+	relic = ""
+	_won_at = -1.0
+	var m := packed.instantiate()
+	if "net" in m:
+		m.set("net", net)
+	_swap(m)
+	mission = m
 
 
 func _go_hub() -> void:

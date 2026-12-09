@@ -44,6 +44,13 @@ const RELIC := "brickwell"
 const ROUNDS_FILE := "data/brickwell_rounds.json"
 ## Modifiers on every round of every stand (a gate; a weekly seed later).
 var forced_mods: Array = []
+## What this scene plays: the relic (its flashback and chest), its stands'
+## plans and the purses it starts with. A scene built on this one sets them in
+## its _init (the prologue, PrologueScene, Docs/EstateStory.md 4).
+var relic := RELIC
+var rounds_file := ROUNDS_FILE
+var start_bricks := START_BRICKS
+var start_plasma := START_PLASMA
 ## Gold earned (a score in a flashback, Estate.md 8.2). To tune.
 const GOLD_PER_SPIRIT := 2.0
 const GOLD_PER_BOX := 5.0
@@ -229,15 +236,33 @@ func _ready() -> void:
 		director.state.tier = tier
 		director.state.lives = maxi(EstateScaling.ivalue("lives", party)
 				+ EstateDifficulty.ivalue("lives_add", tier), 1)
-		wallets.flashback_start(RELIC, START_BRICKS, START_PLASMA, int(director.state.lives))
+		wallets.flashback_start(relic, start_bricks, start_plasma, int(director.state.lives))
 		for pid in players.all_pids():
 			director.player_join(str(pid))
-		director.checkpoint_reached("cp0")
 	_show_wallet()
+	_begin()
+
+
+## The scene is built: the mission starts (the host's first checkpoint, the
+## first act's cue). A scene built on this one starts its own way.
+func _begin() -> void:
+	if director.is_host:
+		director.checkpoint_reached("cp0")
 	_cue_act(MissionState.Act.APPROACH)
 	if _gate:
 		_gate_runner = MissionGate.new()
 		_gate_runner.run.call_deferred(self)
+
+
+## The lanes of a stand (`kind` holdout or defense): the house's.
+func _lanes(kind: String) -> Array:
+	return house.holdout_lanes() if kind == "holdout" else house.defense_lanes()
+
+
+## May this machine's player fire and use the beam? (The prologue: once they
+## have the gear.)
+func _armed() -> bool:
+	return true
 
 
 ## The tier asked for: `--tier=` on the command line, else the hub's pick
@@ -1406,21 +1431,21 @@ func _start_stand() -> void:
 	if not director.is_host:
 		return
 	var s := director.state
-	var plan := SpawnPlanner.load_plan(ROUNDS_FILE)
+	var plan := SpawnPlanner.load_plan(rounds_file)
 	var party := maxi(players.all_pids().size(), 1)
 	# The same tier, attempt and mission roll the same stand; a retry after a
 	# wipe or a lost Seal rolls a new one (HauntRun.md 13.3).
 	var attempt := int(s.stats.get("wipes", 0)) + int(s.stats.get("seals_lost", 0))
 	var ctx := {"tier": int(s.get("tier", tier)), "party": party,
-			"seed": hash([RELIC, int(s.get("tier", tier)), attempt]),
+			"seed": hash([relic, int(s.get("tier", tier)), attempt]),
 			"wave_size": EstateScaling.value("wave_size", party), "forced_mods": forced_mods}
 	match director.act():
 		MissionState.Act.HOLDOUT:
 			if plan.has("holdout"):
-				stand.begin_plan("holdout", house.holdout_lanes(), plan.holdout, ctx,
+				stand.begin_plan("holdout", _lanes("holdout"), plan.holdout, ctx,
 						MissionHouse.FRAME, float(s.seal.health), float(s.seal.max))
 			else:
-				stand.begin("holdout", house.holdout_lanes(), HauntStand.holdout_rounds(),
+				stand.begin("holdout", _lanes("holdout"), HauntStand.holdout_rounds(),
 						MissionHouse.FRAME, float(s.seal.health), float(s.seal.max))
 			_fresh_stand_extras()
 		MissionState.Act.DEFENSE:
@@ -1429,10 +1454,10 @@ func _start_stand() -> void:
 				from = int(s.stand.round) + (1 if String(s.stand.phase) == "cleared" else 0)
 			director.seal_set_on_portal(MissionHouse.PORTAL)
 			if plan.has("defense"):
-				stand.begin_plan("defense", house.defense_lanes(), plan.defense, ctx,
+				stand.begin_plan("defense", _lanes("defense"), plan.defense, ctx,
 						MissionHouse.PORTAL, float(s.seal.health), float(s.seal.max), from)
 			else:
-				stand.begin("defense", house.defense_lanes(), HauntStand.defense_rounds(),
+				stand.begin("defense", _lanes("defense"), HauntStand.defense_rounds(),
 						MissionHouse.PORTAL, float(s.seal.health), float(s.seal.max), from)
 			if from == 0:
 				_fresh_stand_extras()
@@ -1681,7 +1706,7 @@ func _cue_act(act: int) -> void:
 		MissionState.Act.WON:
 			stand.finish()
 			_ambient(Color(0.9, 0.85, 0.7), 0.6)
-			unlocked_now = towers.mission_won(RELIC)
+			unlocked_now = towers.mission_won(relic)
 			towers.save()
 			_say("THE PORTAL FOLDS SHUT -- the relic is contained (score %d)%s" % [roundi(
 					wallets.get_value(my_pid, "score")),
@@ -1993,11 +2018,11 @@ func _process(_delta: float) -> void:
 	else:
 		_h_held = 0.0
 	var on := beam_forced or (_section < 0 and not pawn.health.is_dead() and not in_emergency()
-			and Input.is_physical_key_pressed(BEAM_KEY))
+			and _armed() and Input.is_physical_key_pressed(BEAM_KEY))
 	if on and wallets.get_value(my_pid, wallets.plasma_field()) <= 0.0:
 		on = false
 	tool.press(on)      # not beam.set_active: an escaped guard's lockout holds the beam off
-	player.hold_fire = on or _section >= 0 or in_emergency()
+	player.hold_fire = on or _section >= 0 or in_emergency() or not _armed()
 	player.hold_aim = on or _section >= 0 or in_emergency()
 	if _section >= 0:
 		var at := _aim_ground()
