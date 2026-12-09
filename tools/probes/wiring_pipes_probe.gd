@@ -26,6 +26,16 @@ extends SceneTree
 ##   wrench   the readouts say pipe, pressure, open or shut.
 ##   save     pipes stay pipes (not wires), a valve opened by hand stays open,
 ##            the pressure comes back.
+## Part b (Docs/MineWiring.md 33):
+##   pump     powered and touching still water (its own course, beside it or
+##            over it): 15 to its pipes however shallow; unpowered 0; dry 0;
+##            touching only a source 0; it feeds a valve right beside it.
+##   ram      a hydraulic piston (facing up, the probe's own placed bricks):
+##            no pressure, in; a lever beside it does nothing; pressure 5
+##            pushes a stack of 5, comes in at 0; a stack of 6 stalls at 5
+##            ("more than 5") and goes once the cistern is 6 deep; at 15 it
+##            pushes 13 (past a wired piston's 12); a pump drives it; the
+##            readout says the pressure and the limit.
 
 var _pass := 0
 var _fail := 0
@@ -43,11 +53,16 @@ func _ok(what: String, cond: bool, detail: String = "") -> void:
 
 
 var _extra := {}
+var _holes := {}
+var _placed := {}
 
 
 func _solid(x: int, y: int, z: int) -> int:
-	if _extra.has(Vector3i(x, y, z)):
-		return 1
+	var c := Vector3i(x, y, z)
+	if _holes.has(c):
+		return 0
+	if _extra.has(c):
+		return int(_extra[c]) if _extra[c] is int else 1
 	return 1 if y < 0 else 0
 
 
@@ -72,6 +87,10 @@ func _init() -> void:
 	_w = MineWiring.new()
 	_w.solid_fn = _solid
 	_w.bodies_fn = func() -> Array: return []
+	_w.rect_fn = func(x: int, course: int, z: int) -> Vector4i: return _placed.get(Vector3i(x, course, z), Vector4i())
+	_w.clear_fn = func(lo: Vector3i, hi: Vector3i) -> Dictionary: return _box_edit(lo, hi, 0)
+	_w.lay_fn = _box_edit
+	_w.mark_fn = _mark
 	WiringPipes.fluid_fn = func(cell: Vector3i) -> Dictionary: return _fluid.get(cell, {})
 	root.add_child(_w)
 	_pipes(_w)
@@ -80,6 +99,8 @@ func _init() -> void:
 	_valve(_w)
 	_sensor(_w)
 	_save(_w)
+	_pump(_w)
+	_ram(_w)
 	WiringPipes.fluid_fn = Callable()
 	_w.queue_free()
 	print("WIRING-PIPES-PROBE %s (%d ok, %d fail)" % ["PASS" if _fail == 0 else "FAIL", _pass, _fail])
@@ -95,6 +116,8 @@ func _fresh(w: MineWiring) -> void:
 	w.clear()
 	_fluid.clear()
 	_extra.clear()
+	_holes.clear()
+	_placed.clear()
 	_ticks(w, 1)
 
 
@@ -308,3 +331,165 @@ func _save(w: MineWiring) -> void:
 	_ok("the valve opened by hand is still open", bool(w.devices[v].on))
 	_ok("the pressure comes back through it (%d)" % w.level_at(Vector3i(4, 0, 0)), w.level_at(Vector3i(4, 0, 0)) == 5)
 	_ok("the wire is not a pipe net", not bool(w.nets[w.net_of[Vector3i(3, 0, 1)]].pipe))
+
+
+# --- part b: the pump and the hydraulic piston -------------------------------
+
+## Any edit to a cell makes it ground again (BrickTerrain's set_edit), as in
+## wiring_probe.
+func _box_edit(lo: Vector3i, hi: Vector3i, mat: int) -> Dictionary:
+	var n := 0
+	for x in range(lo.x, hi.x + 1):
+		for y in range(lo.y, hi.y + 1):
+			for z in range(lo.z, hi.z + 1):
+				var c := Vector3i(x, y, z)
+				_placed.erase(Vector3i(x, floori(y / 3.0), z))
+				if mat == 0:
+					_extra.erase(c)
+					_holes[c] = true
+				else:
+					_holes.erase(c)
+					_extra[c] = mat
+				n += 1
+	return {"tiles": PackedInt32Array(), "changed": n, "box_lo": lo, "box_hi": hi}
+
+
+func _mark(lo: Vector3i, hi: Vector3i, mat: int) -> int:
+	var n := 0
+	for course in range(floori(lo.y / 3.0), floori(hi.y / 3.0) + 1):
+		for x in range(lo.x, hi.x + 1):
+			for z in range(lo.z, hi.z + 1):
+				var all := true
+				for p in 3:
+					all = all and _solid(x, course * 3 + p, z) == mat
+				if all:
+					_placed[Vector3i(x, course, z)] = Vector4i(lo.x, lo.z, hi.x - lo.x + 1, hi.z - lo.z + 1)
+					n += 1
+	return n
+
+
+## A placed 1x1 brick at (x, course, z).
+func _brick(x: int, course: int, z: int) -> void:
+	var lo := Vector3i(x, course * 3, z)
+	var hi := Vector3i(x, course * 3 + 2, z)
+	_box_edit(lo, hi, 5)
+	_mark(lo, hi, 5)
+
+
+func _is_brick(x: int, course: int, z: int) -> bool:
+	if _placed.get(Vector3i(x, course, z), Vector4i()) != Vector4i(x, z, 1, 1):
+		return false
+	for p in 3:
+		if _solid(x, course * 3 + p, z) == 0:
+			return false
+	return true
+
+
+func _pump(w: MineWiring) -> void:
+	print("pump")
+	_fresh(w)
+	var pump := Vector3i(0, 0, 0)
+	_ok("a pump is placed", w.place_device(pump, &"pump"))
+	var lever := Vector3i(0, 0, -1)
+	w.place_device(lever, &"lever")
+	_run(w, Vector3i(1, 0, 0), 3)
+	_water(0, 0, 0, 2)   # a shallow puddle of still water round it
+	_ticks(w, WiringPipes.READ_EVERY + 2)
+	_ok("unpowered: its pipes 0 (%d)" % w.level_at(Vector3i(3, 0, 0)), w.level_at(Vector3i(3, 0, 0)) == 0)
+	w.use_device(lever)
+	_ticks(w, 3)
+	_ok("powered, a puddle touching it: its pipes 15 however shallow (%d)" % w.level_at(Vector3i(3, 0, 0)),
+			w.level_at(Vector3i(3, 0, 0)) == 15)
+	_ok("its readout: powered, wet, gives 15 (%s)" % w.readout({"device": pump}),
+			w.readout({"device": pump}).contains("gives 15"))
+	_fluid.clear()
+	_ticks(w, WiringPipes.READ_EVERY + 2)
+	_ok("dry: 0 (%d)" % w.level_at(Vector3i(3, 0, 0)), w.level_at(Vector3i(3, 0, 0)) == 0)
+	_water(0, 0, 1, 6)   # beside it
+	_ticks(w, WiringPipes.READ_EVERY + 2)
+	_ok("still water beside it: 15 again", w.level_at(Vector3i(3, 0, 0)) == 15)
+	_fluid.clear()
+	_water(0, 1, 0, 6)   # over it
+	_ticks(w, WiringPipes.READ_EVERY + 2)
+	_ok("still water over it: 15", w.level_at(Vector3i(3, 0, 0)) == 15)
+	_fluid.clear()
+	for o in [Vector3i(0, 0, 0), Vector3i(0, 0, 1), Vector3i(-1, 0, 0), Vector3i(0, 1, 0)]:
+		_water(o.x, o.y, o.z, 6, BrickFluid.SOURCE)
+	_ticks(w, WiringPipes.READ_EVERY + 2)
+	_ok("in the sea (source water all round): 0 (%d)" % w.level_at(Vector3i(3, 0, 0)), w.level_at(Vector3i(3, 0, 0)) == 0)
+	w.use_device(lever)
+	_fluid.clear()
+	_water(0, 0, 0, 6)
+	_ticks(w, WiringPipes.READ_EVERY + 2)
+	_ok("the lever off again: 0", w.level_at(Vector3i(3, 0, 0)) == 0)
+	# Right beside a valve: it feeds through.
+	var pump2 := Vector3i(10, 0, 0)
+	w.place_device(pump2, &"pump")
+	var lev2 := Vector3i(10, 0, -1)
+	w.place_device(lev2, &"lever")
+	w.use_device(lev2)
+	var v := Vector3i(11, 0, 0)
+	w.place_device(v, &"valve", true)
+	w.place_cable(Vector3i(12, 0, 0), false, true)
+	_water(10, 0, 0, 6)
+	_ticks(w, WiringPipes.READ_EVERY + 3)
+	_ok("a pump right beside an open valve feeds through it (%d)" % w.level_at(Vector3i(12, 0, 0)),
+			w.level_at(Vector3i(12, 0, 0)) == 15)
+
+
+func _ram(w: MineWiring) -> void:
+	print("hydraulic piston")
+	var up := MineWiring.FACE_UP
+	var p := Vector3i(40, 0, 80)
+	# A hydraulic piston facing up, a pipe beside it to an intake.
+	var setup := func(n: int, bricks: float) -> void:
+		_fresh(w)
+		w.place_device(p, &"hydraulic_piston", false, false, up)
+		w.place_cable(Vector3i(41, 0, 80), false, true)
+		w.place_device(Vector3i(42, 0, 80), &"intake")
+		for k in n:
+			_brick(40, 1 + k, 80)
+		if bricks > 0.0:
+			_pond(42, 80, bricks)
+	setup.call(5, 0.0)
+	_ok("a hydraulic piston may face up", w.devices.has(p) and int(w.devices[p].facing) == up)
+	var lever := Vector3i(39, 0, 80)
+	w.place_device(lever, &"lever")
+	w.use_device(lever)
+	_ticks(w, WiringPipes.READ_EVERY + 2)
+	_ok("no pressure, a lever on beside it: in, the stack where it was", not bool(w.devices[p].on) and _is_brick(40, 1, 80))
+	_pond(42, 80, 5.0)
+	_ticks(w, WiringPipes.READ_EVERY + 2)
+	_ok("pressure 5: out, the stack of 5 a course up", bool(w.devices[p].on) and _is_brick(40, 2, 80)
+			and _is_brick(40, 6, 80) and _solid(40, 3, 80) == 0)
+	_ok("its readout: pressure 5, up to 5 bricks (%s)" % w.readout({"device": p}),
+			w.readout({"device": p}).contains("pressure 5: pushes up to 5"))
+	_fluid.clear()
+	_ticks(w, WiringPipes.READ_EVERY + 2)
+	_ok("the cistern drained: it comes in, the stack stays", not bool(w.devices[p].on) and _is_brick(40, 2, 80))
+	setup.call(6, 5.0)
+	_ticks(w, WiringPipes.READ_EVERY + 2)
+	_ok("6 bricks at pressure 5: stalled, nothing moved (%s)" % w.last_stall, not bool(w.devices[p].on)
+			and _is_brick(40, 1, 80) and str(w.devices[p].get("stall", "")).contains("more than 5"))
+	_pond(42, 80, 6.0)
+	_ticks(w, WiringPipes.READ_EVERY + 2)
+	_ok("filled to 6: it tries again and pushes", bool(w.devices[p].on) and _is_brick(40, 7, 80))
+	setup.call(13, 15.0)
+	_ticks(w, WiringPipes.READ_EVERY + 2)
+	_ok("pressure 15 pushes 13 bricks (a wired piston stalls past 12)", bool(w.devices[p].on)
+			and _is_brick(40, 2, 80) and _is_brick(40, 14, 80))
+	# A pump drives it.
+	_fresh(w)
+	w.place_device(p, &"hydraulic_piston", false, false, up)
+	w.place_cable(Vector3i(41, 0, 80), false, true)
+	var pump := Vector3i(42, 0, 80)
+	w.place_device(pump, &"pump")
+	var pl := Vector3i(42, 0, 81)
+	w.place_device(pl, &"lever")
+	_water(42, 0, 80, 3)
+	_brick(40, 1, 80)
+	_ticks(w, WiringPipes.READ_EVERY + 2)
+	_ok("a pump, unpowered: in", not bool(w.devices[p].on))
+	w.use_device(pl)
+	_ticks(w, 4)
+	_ok("the pump's lever on: the ram pushes", bool(w.devices[p].on) and _is_brick(40, 2, 80))

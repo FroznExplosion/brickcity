@@ -17,6 +17,15 @@ extends RefCounted
 ##             the lamp outside is lit.
 ##   drained   the top course of water taken (BrickFluid.remove): 2.
 ##   shot      a shot cuts the pipe by the sensor: 0, the lamp dark.
+## Part b (Docs/MineWiring.md 33), in the same cistern:
+##   ram       a hydraulic piston facing up, 3 real placed bricks on it, a
+##             pipe then laid from the intake's: at pressure 2 it stalls
+##             ("more than 2");
+##             a course of water poured in (3): it pushes them a course up,
+##             still placed bricks; the cistern emptied: it comes in.
+##   pump      a pump on the ram's pipe, a lever outside through a wire brick
+##             in the wall, a little still water poured round it: the lever
+##             on, the pump gives 15 and the ram goes out again.
 ##   pictures  user://dev/wiring_pipes.png.
 
 var g = null   # the wiring gate: check, _hold, _picture, _lay_brick, w
@@ -115,8 +124,70 @@ func run(gate) -> void:
 	await w._frames(16)
 	g.check("pipes: cut, the sensor 0, the lamp dark (%d)" % int(wr.devices[sensor].out),
 			int(wr.devices[sensor].out) == 0 and not wr.is_lit(lamp))
+	# --- part b: a hydraulic piston facing up (no pipe beside it yet)
+	var ram := Vector3i(a + 2, y, b + 1)
+	g.check("ram: a hydraulic piston placed facing up", wr.place_device(ram, &"hydraulic_piston", false, false, MineWiring.FACE_UP))
+	var dark := BrickTerrain.MAT_DARK_STONE
+	for k in 3:
+		g._lay_brick(ram + Vector3i(0, 3 + 3 * k, 0), 1, 1, dark)
+	await w._frames(20)
+	g.check("ram: no pipe yet, it stays in under its bricks", not bool(wr.devices[ram].on)
+			and g._is_brick(ram + Vector3i(0, 3, 0), 1, 1))
+	var p3 := Vector3i(a + 1, y, b + 1)
+	wr.place_cable(p3, false, true)   # joins the intake's pipe beside it
+	await w._frames(20)
+	g.check("ram: pressure 2 under 3 bricks: stalled (%d, %s)" % [wr.piston_power(ram), str(wr.devices[ram].get("stall", ""))],
+			wr.piston_power(ram) == 2 and not bool(wr.devices[ram].on)
+			and str(wr.devices[ram].get("stall", "")).contains("more than 2") and g._is_brick(ram + Vector3i(0, 3, 0), 1, 1))
+	for x in range(a, a + 4):
+		for z in range(b, b + 2):
+			BrickFluid.place(Vector3i(x, course + 2, z), BrickFluid.WATER, BrickFluid.STILL, 3)
+	var pushed := false
+	for i in 80:
+		await w._frames(4)
+		if bool(wr.devices[ram].on) and wr._moves.is_empty():
+			pushed = true
+			break
+	await g._settle()
+	g.check("ram: a course of water more, pressure %d: the 3 bricks pushed a course up, still placed bricks"
+			% wr.piston_power(ram), pushed and g._is_brick(ram + Vector3i(0, 6, 0), 1, 1)
+			and g._is_brick(ram + Vector3i(0, 12, 0), 1, 1))
+	# Empty the cistern: no pressure, it comes in.
+	for cy in 4:
+		for x in range(a, a + 4):
+			for z in range(b, b + 2):
+				BrickFluid.remove(Vector3i(x, course + cy, z), 3)
+	var came_in := false
+	for i in 80:
+		await w._frames(4)
+		if not bool(wr.devices[ram].on):
+			came_in = true
+			break
+	g.check("ram: the cistern emptied, it comes in (pressure %d)" % wr.piston_power(ram), came_in)
+	await g._settle()
+	# --- a pump on the ram's pipe, its lever outside through the far wall.
+	var pump := Vector3i(a, y, b + 1)
+	g._lay_brick(Vector3i(a, y, b + 2), 1, 1, wire)
+	var plev := Vector3i(a, y, b + 3)
+	var ok_p: bool = wr.place_device(pump, &"pump") and wr.place_device(plev, &"lever")
+	g.check("pump: placed on the ram's pipe, its lever outside", ok_p)
+	for x in range(a, a + 2):
+		BrickFluid.place(Vector3i(x, course, b + 1), BrickFluid.WATER, BrickFluid.STILL, 1)
+	await w._frames(30)
+	g.check("pump: unpowered, the ram stays in", not bool(wr.devices[ram].on))
+	wr.use_device(plev)
+	var out := false
+	for i in 60:
+		await w._frames(4)
+		if int(wr.devices[pump].out) == 15 and bool(wr.devices[ram].on):
+			out = true
+			break
+	g.check("pump: the lever on, a little still water touching it: 15, the ram out (%d, %s)" % [int(wr.devices[pump].out),
+			wr.readout({"device": pump})], out)
+	await g._settle()
+	await g._picture(Vector3((a + 2) * stud, y * plate + 0.3, (b + 1) * stud), Vector3(0.4, 3.6, -1.4), "wiring_pipes_ram.png")
 	# Leave no water standing for the sections after.
-	for cy in 3:
+	for cy in 4:
 		for x in range(a, a + 4):
 			for z in range(b, b + 2):
 				BrickFluid.remove(Vector3i(x, course + cy, z), 3)

@@ -149,6 +149,10 @@ const DEVICES := {
 	&"intake": {"kind": "intake", "plates": 3},
 	&"valve": {"kind": "valve", "plates": 3},
 	&"pressure_sensor": {"kind": "psensor", "plates": 3, "omni": true},
+	# Part b (section 33): a pump; a hydraulic piston is a piston driven by
+	# pipe pressure, pushing a brick a level (15 at most).
+	&"pump": {"kind": "pump", "plates": 3},
+	&"hydraulic_piston": {"kind": "piston", "plates": 3, "facing": true, "up": true, "hydraulic": true},
 	# Puzzles (Docs/MinePuzzles.md 9): scripts/puzzles/puzzle_sites.gd.
 	&"solve_brick": {"kind": "solve", "plates": 3, "w": 2, "d": 2, "facing": true, "omni": true},
 	&"dial": {"kind": "dial", "plates": 3, "facing": true, "omni": true},
@@ -1643,15 +1647,26 @@ static func head_cells(c: Vector3i, f: int, reach: int) -> Array[Vector3i]:
 	return out
 
 
-## The power reaching a piston: any side but its front (its head's side).
+## The power reaching a piston: any side but its front (its head's side). A
+## hydraulic one's is the pipe pressure there (section 33).
 func piston_power(c: Vector3i) -> int:
 	var f := int(devices[c].facing)
+	if bool(DEVICES[devices[c].item].get("hydraulic", false)):
+		return WiringPipes.piston_pressure(self, c, f)
 	var lvl := 0
 	for s in SIDES:
 		if f != FACE_UP and s == SIDES[f]:
 			continue
 		lvl = maxi(lvl, int(side_input(c, s)[0]))
 	return lvl
+
+
+## The most bricks a piston pushes: PISTON_LIMIT, a hydraulic one its
+## pressure (a brick a level, section 33).
+func piston_limit(c: Vector3i) -> int:
+	if bool(DEVICES[devices[c].item].get("hydraulic", false)):
+		return piston_power(c)
+	return PISTON_LIMIT
 
 
 func _metres(step: Vector3i) -> Vector3:
@@ -1793,7 +1808,8 @@ func _head_meets(c: Vector3i, f: int, reach: int) -> Dictionary:
 ## The group one move of `step` (plate cells) takes, from the bricks the head
 ## meets: {"bricks": [...]} or {"stall": why}. With `line` (a push), a placed
 ## brick in the way comes too; a pull takes only what is clutched on top.
-func piston_group(seeds: Array, step: Vector3i, line: bool, pusher := Vector3i(WHOLE, WHOLE, WHOLE)) -> Dictionary:
+func piston_group(seeds: Array, step: Vector3i, line: bool, pusher := Vector3i(WHOLE, WHOLE, WHOLE),
+		limit := PISTON_LIMIT) -> Dictionary:
 	var group := {}
 	var order: Array = []
 	var queue: Array = seeds.duplicate()
@@ -1807,8 +1823,8 @@ func piston_group(seeds: Array, step: Vector3i, line: bool, pusher := Vector3i(W
 			for k in brick_cells(b):
 				if PuzzleSites.cell_sealed(k):
 					return {"stall": "sealed by a puzzle"}
-		if order.size() > PISTON_LIMIT:
-			return {"stall": "more than %d bricks" % PISTON_LIMIT}
+		if order.size() > limit:
+			return {"stall": "more than %d bricks" % limit}
 		for col: Vector2i in b.cols:
 			# Clutched on its top studs: comes along.
 			var up := Vector3i(col.x, (int(b.course) + 1) * COURSE, col.y)
@@ -1982,7 +1998,7 @@ func _piston_push(c: Vector3i) -> bool:
 		var hc := head_cells(c, f, 1)
 		shove_pieces(hc[0], hc[hc.size() - 1], piston_step(f))
 		return true          # the head goes out into the air
-	var g := piston_group(seeds, piston_step(f), true, c)
+	var g := piston_group(seeds, piston_step(f), true, c, piston_limit(c))
 	if g.has("stall"):
 		return _stalled(d, g.stall)
 	_move(g, piston_step(f))
@@ -2554,7 +2570,10 @@ func readout(target: Dictionary) -> String:
 			parts.append("watches %s" % key_of(_watched(c)[0]))
 		if str(def.kind) == "piston":
 			parts.append("extended" if bool(d.on) else "retracted")
-			parts.append("power %d" % piston_power(c))
+			if bool(def.get("hydraulic", false)):
+				parts.append("pressure %d: pushes up to %d bricks" % [piston_power(c), piston_limit(c)])
+			else:
+				parts.append("power %d" % piston_power(c))
 			if bool(def.get("sticky", false)):
 				parts.append("sticky")
 			if (int(d.prev) > 0) != bool(d.on) and str(d.get("stall", "")) != "":
@@ -2747,7 +2766,7 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringTraps.build(self, root, str(def.kind), box, facing)
 		"transmitter", "receiver":
 			WiringLinks.build(self, root, str(def.kind), box)
-		"intake", "valve", "psensor":
+		"intake", "valve", "psensor", "pump":
 			WiringPipes.build(self, root, str(def.kind), box)
 		"solve", "dial", "clue", "pplate":
 			PuzzleSites.build(self, root, item, box, facing)
@@ -2939,12 +2958,15 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			else:
 				pturn.rotation.y = _yaw(facing)
 			root.add_child(pturn)
+			var hyd := bool(def.get("hydraulic", false))
 			_add_box(pturn, Vector3(len_f * 0.7, h * 0.96, _stud * 0.96), Vector3(-len_f * 0.15, 0, 0),
-					_mat(Color(0.33, 0.34, 0.37), 0.6))
+					_mat(Color(0.27, 0.33, 0.42) if hyd else Color(0.33, 0.34, 0.37), 0.6))
 			var head := Node3D.new()
 			head.name = "Head"
 			pturn.add_child(head)
 			var face := Color(0.36, 0.66, 0.3) if bool(def.get("sticky", false)) else Color(0.76, 0.62, 0.4)
+			if hyd:
+				face = Color(0.7, 0.74, 0.8)   # a steel ram
 			_add_box(head, Vector3(len_f * 0.26, h * 0.98, _stud * 0.98), Vector3(len_f * 0.36, 0, 0), _mat(face, 0.55))
 			var rod := _add_box(head, Vector3(len_f, minf(h, _stud) * 0.22, _stud * 0.22), Vector3(-len_f * 0.24, 0, 0),
 					_mat(Color(0.7, 0.7, 0.72), 0.3))
@@ -3128,7 +3150,7 @@ func _show_device(c: Vector3i) -> void:
 			WiringTraps.show(self, c, d, node)
 		"transmitter", "receiver":
 			WiringLinks.show(self, d, node)
-		"intake", "valve", "psensor":
+		"intake", "valve", "psensor", "pump":
 			WiringPipes.show(self, c, d, node)
 		"solve", "dial", "clue", "pplate":
 			PuzzleSites.show(self, d, node)

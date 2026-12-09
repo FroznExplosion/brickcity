@@ -310,7 +310,8 @@ Small stages, each with a probe and a gate, each merged:
    the same nets, hydraulic budget (12), hose reel,
    intake, pump, valve, outlet, pressure sensor, hydraulic piston. **Part a
    built 2026-12-08** (section 32: pipes, intake, valve, pressure sensor);
-   part b pump + hydraulic piston, part c outlets, jets, leaks, lava pipes.
+   **part b built 2026-12-08** (section 33: pump, hydraulic piston); part c
+   outlets, jets, leaks, lava pipes.
 7. Transmitter/receiver, channel = two antenna colours; conductive brick variants.
 8. Later: traps the world generates (dungeons, towers stamped into the field).
 
@@ -1329,6 +1330,47 @@ stone cistern in the real world, still water poured 3 bricks deep with
 `BrickFluid.place`, a lever outside opening the valve through a wire brick
 in the wall, the sensor lighting a lamp outside through another; drained a
 course; a shot cutting the pipe. Picture `user://dev/wiring_pipes.png`.
+
+## 33. Hydraulics, part b: pump and hydraulic piston (2026-12-08)
+
+The second step of stage 6b (section 11). In `wiring_pipes.gd`, plus the
+piston's two hooks in `MineWiring`.
+
+- **Pump** (a brick): while a wire (or a part) powers it and STILL water
+  touches it -- in its own course, a course beside it or the one over it --
+  it gives **full pressure, 15**, to the pipes beside it, however shallow the
+  water: the bridge from electric to hydraulic, where the pressure sensor is
+  the way back. Water from a source (the sea, a lake, a spring), running or
+  falling gives nothing. It reads the water every 5 ticks, its power each
+  tick (the tick before's wires, as a valve). An open valve or a hydraulic
+  piston right beside a pump takes its 15, as with an intake. In part b it
+  uses no water; the budget of section 12 (pumps and rams drawing on a finite
+  volume) is for later.
+- **Hydraulic piston** (item `hydraulic_piston`): a piston in every way
+  (facing up or sideways, the group, the hop, riders, the stand-in, the
+  collapse hook), whose power is the **pipe pressure** at its sides but its
+  front (and an intake or pump right beside it there), never a wire. Its
+  push limit is that pressure: **a brick a level**, so a puddle pushes
+  nothing and a cistern 15 deep pushes 15 bricks, past a wired piston's 12
+  (`piston_limit`; `piston_group` takes the limit). Too heavy for the
+  pressure, it stalls ("more than 5 bricks") and tries again each tick, so
+  filling the cistern starts it. The pressure gone, it comes in. A steel ram
+  on a blue-grey body. Closed: it uses no water (section 11.2).
+- Recipes at a workbench; both in the guide's Water pressure group with a
+  tip.
+
+Tests: `wiring_pipes_probe` 66 ok -- the pump: unpowered 0, powered beside a
+puddle 15, dry 0, water beside or over it 15, only source water round it 0,
+the lever off 0, feeding through a valve beside it; the hydraulic piston on
+the probe's own placed bricks: no pressure (a lever beside it does nothing),
+5 pushes a stack of 5, drained it comes in, a stack of 6 stalls at 5 and goes
+at 6, 15 pushes 13, a pump drives it, the readout. `wiring_probe` 201,
+`wiring_traps_probe` 113, `puzzle_probe` 135 ok (unchanged). `--gate=wiring
+--pipes`, in the cistern of section 32: a hydraulic piston with 3 real placed
+bricks on it stalls at pressure 2, pushes them a course up when a course of
+water is poured in, comes in when the cistern is emptied; a pump on its pipe,
+powered from outside through a wire brick, with a little still water round
+it, sends it out again. Picture `user://dev/wiring_pipes_ram.png`.
 
 ## Sources
 

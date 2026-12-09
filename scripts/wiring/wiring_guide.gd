@@ -28,7 +28,7 @@ const GROUPS := [
 	["Moves bricks", [&"piston", &"sticky_piston", &"release_brick"]],
 	["Traps", [&"dispenser", &"arrow", &"dropper", &"alarm"]],
 	["Wireless", [&"wire_transmitter", &"wire_receiver"]],
-	["Water pressure", [&"pipe", &"intake", &"valve", &"pressure_sensor"]],
+	["Water pressure", [&"pipe", &"intake", &"pump", &"valve", &"pressure_sensor", &"hydraulic_piston"]],
 	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest"]],
 ]
 
@@ -59,6 +59,8 @@ const TIPS := {
 	&"intake": "Only water you gathered has pressure: a cistern up a hill is a charge you can see -- and shoot the dam, and it is gone.",
 	&"valve": "Wired to a pressure tile: step on it and the pipes behind it fill.",
 	&"pressure_sensor": "Behind a comparator: an alarm when the cistern runs low, or a door that opens only once the tank is full.",
+	&"pump": "A bucket of water in a pit beside it is enough: the pump gives 15 while its lever is on.",
+	&"hydraulic_piston": "A cistern 15 bricks deep pushes 15 bricks; drain it (or shoot its pipe) and the ram comes in.",
 	&"wire_transmitter": "Same two antenna colours = same channel. Use it to fire a trap far away with no wire to follow.",
 	&"solve_brick": "Set a wire receiver to its channel beside a door, a gate tile or a dropper: that is what the puzzle opens. It is sealed with the puzzle, and from then on only the puzzle opens it -- no lever or wire of yours. The wrench's right-click lays the next kind of puzzle.",
 	&"puzzle_plate": "Puzzles made of plates: light them all, light each once in a line, step them in the tablet's order, or play back the tune.",

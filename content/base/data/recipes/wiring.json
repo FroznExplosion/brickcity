@@ -42,6 +42,8 @@
 		{ "name": "Pipes", "inputs": { "iron_ingot": 1, "glass": 1 }, "station": "workbench", "output": "pipe", "count": 8, "category": "items" },
 		{ "name": "Intake", "inputs": { "#stone": 3, "iron_ingot": 2 }, "station": "workbench", "output": "intake", "category": "items" },
 		{ "name": "Valve", "inputs": { "iron_ingot": 2, "cable": 1 }, "station": "workbench", "output": "valve", "category": "items" },
-		{ "name": "Pressure sensor", "inputs": { "#stone": 3, "glass": 3, "iron_ingot": 1, "cable": 2 }, "station": "workbench", "output": "pressure_sensor", "category": "items" }
+		{ "name": "Pressure sensor", "inputs": { "#stone": 3, "glass": 3, "iron_ingot": 1, "cable": 2 }, "station": "workbench", "output": "pressure_sensor", "category": "items" },
+		{ "name": "Pump", "inputs": { "iron_ingot": 3, "cable": 3 }, "station": "workbench", "output": "pump", "category": "items" },
+		{ "name": "Hydraulic piston", "inputs": { "#stone": 12, "iron_ingot": 3, "glass": 1 }, "station": "workbench", "output": "hydraulic_piston", "category": "items" }
 	]
 }

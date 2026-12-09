@@ -13,6 +13,13 @@ extends RefCounted
 ##                    the pipe nets at its sides; shut, they are apart.
 ##   pressure sensor  a brick: the pressure at its sides as a wire level, out
 ##                    of every side (hydraulic to electric).
+## Part b (Docs/MineWiring.md 33):
+##   pump             a brick: powered by a wire, with STILL water touching
+##                    it, it gives full pressure (15) to the pipes beside it,
+##                    whatever the head (electric to hydraulic). Next to a
+##                    source it does nothing.
+##   hydraulic piston a piston (MineWiring's) driven by the pipe pressure at
+##                    its sides but the front; it pushes a brick a level.
 
 const SIDES: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]
 const LEVEL := 15
@@ -22,7 +29,7 @@ const COURSE_UNITS := 6
 ## How often an intake reads the water again (ticks).
 const READ_EVERY := 5
 
-const KINDS := {&"intake": "intake", &"valve": "valve", &"pressure_sensor": "psensor"}
+const KINDS := {&"intake": "intake", &"valve": "valve", &"pressure_sensor": "psensor", &"pump": "pump"}
 
 const COL_BODY := Color(0.36, 0.4, 0.46)
 const COL_WATER := Color(0.25, 0.6, 1.0)
@@ -80,7 +87,7 @@ static func evaluate(w) -> void:
 	var sensors: Array[Vector3i] = []
 	for c in w.devices:
 		match kind(w.devices[c].item):
-			"intake": intakes.append(c)
+			"intake", "pump": intakes.append(c)   # both make pressure
 			"valve": valves.append(c)
 			"psensor": sensors.append(c)
 	var lv := {}
@@ -93,11 +100,23 @@ static func evaluate(w) -> void:
 	# never reaches 0 between, so the wiring keeps ticking while one is there).
 	for c in intakes:
 		var d: Dictionary = w.devices[c]
+		var pump := kind(d.item) == "pump"
 		d.timer = int(d.timer) - 1
 		if int(d.timer) <= 0:
 			d.timer = READ_EVERY
-			var p := head(w, c)
-			if p != int(d.out):
+			if pump:
+				d["wet"] = touches_still(w, c)
+			else:
+				var p := head(w, c)
+				if p != int(d.out):
+					d.out = p
+					w._show_device(c)
+		if pump:
+			# Powered (the tick before's wires, as a valve) and wet: 15.
+			var on: bool = w.power_in(c) > 0
+			var p := LEVEL if on and bool(d.get("wet", false)) else 0
+			if on != bool(d.on) or p != int(d.out):
+				d.on = on
 				d.out = p
 				w._show_device(c)
 		for s in SIDES:
@@ -172,13 +191,43 @@ static func _find(parent: Dictionary, id: int) -> int:
 	return r
 
 
-## The highest pressure of an intake standing right beside device `c`.
-static func intake_beside(w, c: Vector3i) -> int:
+## The highest pressure of an intake or a pump standing right beside device
+## `c` (not at its side `skip`).
+static func intake_beside(w, c: Vector3i, skip := Vector3i.ZERO) -> int:
 	var p := 0
 	for s in SIDES:
+		if s == skip:
+			continue
 		for n in w.side_devices(c, s):
-			if kind(w.devices[n].item) == "intake":
+			var k := kind(w.devices[n].item)
+			if k == "intake" or k == "pump":
 				p = maxi(p, int(w.devices[n].out))
+	return p
+
+
+## Is STILL water touching a pump at plate cell `c`: in its own course, the
+## courses beside it or the one over it? Source, running or falling water
+## does not count (only finite water has pressure).
+static func touches_still(w, c: Vector3i) -> bool:
+	var cell := Vector3i(c.x, floori(c.y / float(COURSE)), c.z)
+	for o in [Vector3i.ZERO, Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1), Vector3i(0, 1, 0)]:
+		var info := _info(w, cell + o)
+		if int(info.get("fluid", 0)) == BrickFluid.WATER and int(info.get("kind", -1)) == BrickFluid.STILL \
+				and int(info.get("units", 0)) > 0:
+			return true
+	return false
+
+
+## A hydraulic piston's pressure: the pipe nets at its sides but its front
+## (its head's), and an intake or a pump right beside it there.
+static func piston_pressure(w, c: Vector3i, f: int) -> int:
+	var front: Vector3i = SIDES[f] if f < 4 else Vector3i(0, 1, 0)
+	var p := intake_beside(w, c, front)
+	for s in SIDES:
+		if s == front:
+			continue
+		for id in w.side_nets(c, s, true):
+			p = maxi(p, int(w.nets[id].level))
 	return p
 
 
@@ -233,6 +282,17 @@ static func build(w, root: Node3D, k: String, _box: AABB) -> void:
 			var red: StandardMaterial3D = w._mat(Color(0.75, 0.12, 0.1), 0.4)
 			w._add_box(pivot, Vector3(stud * 0.12, plate * 0.6, stud * 0.12), Vector3(0, plate * 0.3, 0), red)
 			w._add_box(pivot, Vector3(stud * 0.8, plate * 0.18, stud * 0.14), Vector3(0, plate * 0.65, 0), red)
+		"pump":
+			# A body, a motor drum on top that turns while it pumps, a window.
+			w._add_box(root, Vector3(stud * 0.96, plate * 2.0, stud * 0.96), Vector3(0, plate * 1.0, 0), metal)
+			var g: MeshInstance3D = w._add_box(root, Vector3(stud * 1.0, plate * 0.4, stud * 0.5), Vector3(0, plate * 1.0, 0), water)
+			g.name = "Glow"
+			var drum := Node3D.new()
+			drum.name = "Drum"
+			drum.position = Vector3(0, plate * 2.0, 0)
+			root.add_child(drum)
+			w._add_box(drum, Vector3(stud * 0.7, plate * 0.9, stud * 0.7), Vector3(0, plate * 0.45, 0), w._mat(Color(0.55, 0.42, 0.22), 0.5))
+			w._add_box(drum, Vector3(stud * 0.78, plate * 0.25, stud * 0.12), Vector3(0, plate * 0.95, 0), w._mat(Color(0.2, 0.2, 0.22), 0.5))
 		"psensor":
 			# A gauge: a body with a dial face and a needle.
 			w._add_box(root, Vector3(stud * 0.96, plate * 2.9, stud * 0.96), Vector3(0, plate * 1.45, 0), metal)
@@ -254,6 +314,10 @@ static func show(w, c: Vector3i, d: Dictionary, node: Node3D) -> void:
 		var wheel := node.get_node_or_null("Wheel") as Node3D
 		if wheel != null:
 			wheel.rotation = Vector3(0, PI * 0.5 if bool(d.on) else 0.0, 0)
+	if k == "pump":
+		var drum := node.get_node_or_null("Drum") as Node3D
+		if drum != null:
+			drum.rotation = Vector3(0, PI * 0.25 if p > 0 else 0.0, 0)
 	if k == "psensor":
 		var needle := node.get_node_or_null("Needle") as Node3D
 		if needle != null:
@@ -274,4 +338,8 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 			out.append("pressure %d" % pressure_at(w, c))
 		"psensor":
 			out.append("reads pressure %d" % int(d.out))
+		"pump":
+			out.append("powered" if bool(d.on) else "no power")
+			out.append("still water touching it" if bool(d.get("wet", false)) else "no still water touching it")
+			out.append("gives %d" % int(d.out))
 	return out
