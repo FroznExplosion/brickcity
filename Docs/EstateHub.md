@@ -484,15 +484,21 @@ EstateStory.md 3 made real, as far as the house allows today.
 godot --path . res://scenes/estate/menu.tscn
 godot --path . res://scenes/estate/menu.tscn -- --host[=port]
 godot --path . res://scenes/estate/menu.tscn -- --join=address[:port]
-godot --path . res://scenes/estate/menu.tscn -- --shot [--look=abandoned]
+godot --path . res://scenes/estate/menu.tscn -- --menu-shot [--look=abandoned]
 ```
 
 - **The live estate behind the buttons:** the hub's own level (House's
   `EstateLevel`, layout `hub`, play mode) seen by a fixed camera from the
-  grounds in front of the house: from behind the spawn, looking at the
-  relic's room, unless the hub build marks `menu_camera` and `menu_look`
-  points (there is no front gate in the build yet). The grounds' sky and
-  water move as in play.
+  grounds in front of the house: 15 m out from the relic's room on the
+  spawn's side, the house right of the middle (the buttons are on the left),
+  unless the hub build marks `menu_camera` and `menu_look` points (there is
+  no front gate in the build yet). **Evening**: the grounds' sun low and
+  warm, the sky dark (its direction kept: the terrain's shadows are baked
+  for it). The grounds' water and trees move as in play. Pictures:
+  `-- --menu-shot [--look=kept|abandoned]` (user://dev/estate_menu_*.png;
+  not `--shot`, which is the grounds scene's own). On the placeholder hub
+  build the two looks differ only through the doorway: this side has no
+  windows yet.
 - **Kept or abandoned**, drawn on that level as a look only (nothing in the
   hub's state changes): **kept** (no save): every lamp lit, windows whole,
   no decay, a lamp blinking off now and then; **abandoned** (a save): lamps
