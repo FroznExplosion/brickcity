@@ -172,7 +172,18 @@ struct GenParams {
     /// Caves below cave_max_depth_m too, down to just over the bedrock: the
     /// deep tier draws them (Docs/MineWorld.md 16).
     bool deep_caves = true;
-    float cave_intensity = 0.5f;
+    // The cave families (Docs/TerrainGen2.md 2): amounts 0..1, sizes in metres.
+    float cave_warp_m = 6.0f;         ///< how far the caves wander off their noise
+    float cave_entrances = 0.35f;     ///< tunnels that reach the surface
+    float spaghetti = 0.6f;           ///< winding tunnels
+    float spaghetti_size_m = 14.0f;   ///< their bends
+    float spaghetti_width = 0.5f;
+    float noodles = 0.25f;            ///< thin squiggly passages
+    float noodle_size_m = 7.0f;
+    float cheese = 0.65f;             ///< caverns
+    float cheese_size_m = 34.0f;
+    float cheese_from_m = 9.0f;       ///< no caverns nearer the surface
+    float pillars = 0.5f;             ///< rock columns in caverns
     float cave_min_depth_m = 1.8f;
     float cave_max_depth_m = 18.0f;
     bool ravines = true;

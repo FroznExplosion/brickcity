@@ -446,7 +446,10 @@ func _check_block_light() -> void:
 		for x in range(tx * 32 - 14, tx * 32 + 14):
 			for z in range(tz * 32 + 10, tz * 32 + 20):
 				low = mini(low, BrickTerrain.surface_plate(x, z))
-		if low > yb + 24:
+		# Solid rock round the box to be dug (and under it): a natural cave
+		# beside or under it lets the lava run out and takes the floor this
+		# measures (TerrainGen2.md 2: the new caves found one).
+		if low > yb + 24 and _solid_box(Vector3i(tx * 32 - 13, yb - 3, tz * 32 + 12), Vector3i(tx * 32 + 12, yb + 11, tz * 32 + 18)):
 			found = true
 			break
 	_expect(found, "found a tile pair with room for a cave over the deep tier")
@@ -593,6 +596,16 @@ func _check_block_light() -> void:
 ## A cave 24 studs along X across the seam, 5 wide, 3 courses tall from
 ## plate `yb`, and a lava source at `lava`. [take()'s result, the lava cells
 ## in the cave after one tick].
+## Every plate cell in the box (inclusive) solid.
+func _solid_box(lo: Vector3i, hi: Vector3i) -> bool:
+	for x in range(lo.x, hi.x + 1):
+		for z in range(lo.z, hi.z + 1):
+			for yp in range(lo.y, hi.y + 1):
+				if BrickTerrain.solid_at(x, yp, z) == 0:
+					return false
+	return true
+
+
 func _block_cave(seam: int, yb: int, z0: int, lava: Vector3i) -> Array:
 	BrickTerrain.fill_box(Vector3i(seam - 12, yb, z0 - 2), Vector3i(seam + 11, yb + 8, z0 + 2), 0, false)
 	BrickFluid.place(lava, 2, 0, 3)  # lava, a source

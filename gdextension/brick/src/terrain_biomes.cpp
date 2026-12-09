@@ -264,7 +264,17 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     GP_FLOAT("cave_pool_chance", cave_pool_chance)
     GP_BOOL("caves", caves)
     GP_BOOL("deep_caves", deep_caves)
-    GP_FLOAT("cave_intensity", cave_intensity)
+    GP_FLOAT("cave_warp_m", cave_warp_m)
+    GP_FLOAT("cave_entrances", cave_entrances)
+    GP_FLOAT("spaghetti", spaghetti)
+    GP_FLOAT("spaghetti_size_m", spaghetti_size_m)
+    GP_FLOAT("spaghetti_width", spaghetti_width)
+    GP_FLOAT("noodles", noodles)
+    GP_FLOAT("noodle_size_m", noodle_size_m)
+    GP_FLOAT("cheese", cheese)
+    GP_FLOAT("cheese_size_m", cheese_size_m)
+    GP_FLOAT("cheese_from_m", cheese_from_m)
+    GP_FLOAT("pillars", pillars)
     GP_FLOAT("cave_min_depth_m", cave_min_depth_m)
     GP_FLOAT("cave_max_depth_m", cave_max_depth_m)
     GP_BOOL("ravines", ravines)
@@ -414,7 +424,17 @@ Dictionary gen_params_to_dict() {
     d["cave_pool_chance"] = p.cave_pool_chance;
     d["caves"] = p.caves;
     d["deep_caves"] = p.deep_caves;
-    d["cave_intensity"] = p.cave_intensity;
+    d["cave_warp_m"] = p.cave_warp_m;
+    d["cave_entrances"] = p.cave_entrances;
+    d["spaghetti"] = p.spaghetti;
+    d["spaghetti_size_m"] = p.spaghetti_size_m;
+    d["spaghetti_width"] = p.spaghetti_width;
+    d["noodles"] = p.noodles;
+    d["noodle_size_m"] = p.noodle_size_m;
+    d["cheese"] = p.cheese;
+    d["cheese_size_m"] = p.cheese_size_m;
+    d["cheese_from_m"] = p.cheese_from_m;
+    d["pillars"] = p.pillars;
     d["cave_min_depth_m"] = p.cave_min_depth_m;
     d["cave_max_depth_m"] = p.cave_max_depth_m;
     d["ravines"] = p.ravines;
@@ -1601,40 +1621,107 @@ int cave_pool_water(const GenParams &p, uint32_t seed, int x, int yb, int z, boo
     return r;
 }
 
+// THE CAVES (Docs/TerrainGen2.md 2). The old caves were one octave of value
+// noise at one size: rooms of one size, tunnels of one width, on a hidden
+// grid. Now every family is gradient noise looked up through a 3D warp (so
+// tunnels wander and rooms are lopsided), each at its own size:
+//   spaghetti -- winding tunnels whose width swells and pinches along them;
+//   noodles   -- thin squiggly passages, in some regions only;
+//   cheese    -- caverns, wider than tall, rough-walled, with rock pillars;
+//   entrances -- tunnels that may reach the surface where a mask says;
+//   ravines   -- with jagged walls.
+// Each test rejects early, so most cells cost a warp and one or two lookups.
+// Still one function of (x, y, z): a surface tile and a deep section agree.
 static bool cave_cell(const GenParams &p, uint32_t seed, int x, int yb, int z, float depth_m) {
     const float px = (float)x * STUD_M, py = (float)yb * BRICK_M, pz = (float)z * STUD_M;
-    // Below cave_max_depth_m the same caves go on, at their deepest form,
-    // down to three bricks over the bedrock (deep worlds, Docs/MineWorld.md
-    // 16): one function of the cell, so a cave crossing from a surface
-    // tile's mask into a deep section is the same cave.
+    // Below cave_max_depth_m the same caves go on down to three bricks over
+    // the bedrock (deep worlds, Docs/MineWorld.md 16).
     const bool deep_ok = p.deep_caves && yb > fbrick(p.sea_m + p.bedrock_m) + 3;
-    if (p.caves && depth_m >= p.cave_min_depth_m && (depth_m <= p.cave_max_depth_m || deep_ok)) {
-        const float deep = clampf(depth_m / std::max(p.cave_max_depth_m, 1.0f), 0.0f, 1.0f);
-        const float w = (0.045f + 0.11f * p.cave_intensity) * (1.0f + 0.6f * deep);
-        const float a = value_noise3(px * 0.10f, py * 0.14f, pz * 0.10f, seed + 5501U);
-        if (std::fabs(a) < w) {
-            const float bb = value_noise3(px * 0.10f + 31.7f, py * 0.14f + 11.3f, pz * 0.10f - 17.9f, seed + 9203U);
-            if (std::fabs(bb) < w) {
-                return true;   // spaghetti: two sheets crossing make a tunnel
-            }
+    if (p.caves && depth_m >= 0.4f && (depth_m <= p.cave_max_depth_m || deep_ok)) {
+        // Entrances: above the shallowest cave depth only where the mask lets
+        // the tunnels through to the surface.
+        bool shallow_ok = depth_m >= p.cave_min_depth_m;
+        if (!shallow_ok && p.cave_entrances > 0.0f) {
+            const float m = pfbm2(px / 160.0f, pz / 160.0f, seed + 5801U, 2);
+            shallow_ok = m > 0.42f - 0.55f * p.cave_entrances;
         }
-        // Cheese: big chambers, deeper down only.
-        if (deep > 0.45f) {
-            const float ch = value_noise3(px * 0.045f, py * 0.08f, pz * 0.045f, seed + 777U);
-            // Under the old deepest cave, chambers grow rarer over 10 m: at
-            // full strength all the way down a quarter of the deep world was
-            // air (mine_world_probe, 2026-11-18).
-            const float under = clampf((depth_m - p.cave_max_depth_m) / 10.0f, 0.0f, 1.0f);
-            if (ch > 0.50f - 0.22f * p.cave_intensity + 0.10f * under) {
-                return true;
+        if (shallow_ok) {
+            const float deep = clampf(depth_m / std::max(p.cave_max_depth_m, 1.0f), 0.0f, 1.0f);
+            // The warp: cheap value noise is fine here (a smooth, slow push).
+            const float wm = std::max(p.cave_warp_m, 0.0f);
+            float wx = px, wy = py, wz = pz;
+            if (wm > 0.0f) {
+                const float wf = 1.0f / (wm * 5.0f + 4.0f);
+                wx += wm * value_noise3(px * wf, py * wf, pz * wf, seed + 5601U);
+                wy += 0.6f * wm * value_noise3(px * wf + 11.1f, py * wf - 3.7f, pz * wf + 5.3f, seed + 5602U);
+                wz += wm * value_noise3(px * wf - 7.9f, py * wf + 2.2f, pz * wf - 13.4f, seed + 5603U);
+            }
+            // Spaghetti: two sheets crossing make a tunnel; a slow third noise
+            // swells and pinches it along its length.
+            if (p.spaghetti > 0.0f) {
+                const float sf = 1.0f / std::max(p.spaghetti_size_m, 2.0f);
+                const float base = (0.035f + 0.075f * p.spaghetti_width) * (0.35f + 0.65f * p.spaghetti)
+                        * (1.0f + 0.4f * deep);
+                const float a = perlin3(wx * sf, wy * sf * 1.4f, wz * sf, seed + 5501U);
+                if (std::fabs(a) < base * 1.7f) {
+                    const float sw = perlin3(wx * sf * 0.3f, wy * sf * 0.3f, wz * sf * 0.3f, seed + 5503U);
+                    const float w = base * (0.5f + 1.2f * clampf(0.5f + sw * 1.6f, 0.0f, 1.0f));
+                    if (std::fabs(a) < w) {
+                        const float b = perlin3(wx * sf + 31.7f, wy * sf * 1.4f + 11.3f, wz * sf - 17.9f, seed + 9203U);
+                        if (std::fabs(b) < w) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            // Noodles: thin, squiggly, only where their region noise allows.
+            if (p.noodles > 0.0f && depth_m >= p.cave_min_depth_m) {
+                const float nf = 1.0f / std::max(p.noodle_size_m, 2.0f);
+                const float reg = perlin3(wx * nf * 0.2f, wy * nf * 0.2f, wz * nf * 0.2f, seed + 5701U);
+                if (reg > 0.25f - 0.55f * p.noodles) {
+                    const float w = 0.032f + 0.022f * p.noodles;
+                    const float a = perlin3(wx * nf, wy * nf * 1.5f, wz * nf, seed + 5711U);
+                    if (std::fabs(a) < w) {
+                        const float b = perlin3(wx * nf - 9.3f, wy * nf * 1.5f + 4.1f, wz * nf + 21.7f, seed + 5713U);
+                        if (std::fabs(b) < w) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            // Cheese: caverns, from cheese_from_m down; flattened (wider than
+            // tall), rough-walled; rock pillars left standing in them. Under
+            // the old deepest cave they grow rarer over 10 m (at full strength
+            // all the way down a quarter of the deep world was air).
+            if (p.cheese > 0.0f && depth_m >= p.cheese_from_m) {
+                const float cf = 1.0f / std::max(p.cheese_size_m, 4.0f);
+                const float under = clampf((depth_m - p.cave_max_depth_m) / 10.0f, 0.0f, 1.0f);
+                const float ramp = smoothstep(p.cheese_from_m, p.cheese_from_m + 6.0f, depth_m);
+                const float thr = 0.50f - 0.30f * p.cheese * ramp + 0.06f * under;
+                const float n1 = perlin3(wx * cf, wy * cf * 1.5f, wz * cf, seed + 777U);
+                if (n1 > thr - 0.25f) {
+                    const float n = n1 + 0.35f * perlin3(wx * cf * 2.3f, wy * cf * 2.6f, wz * cf * 2.3f, seed + 778U);
+                    if (n > thr) {
+                        if (p.pillars > 0.0f) {
+                            // Columns: fine across, slow along Y.
+                            const float pc = perlin3(px * 0.22f, py * 0.035f, pz * 0.22f, seed + 781U);
+                            if (pc > 0.58f - 0.16f * p.pillars) {
+                                return false;
+                            }
+                        }
+                        return true;
+                    }
+                }
             }
         }
     }
     if (p.ravines && depth_m <= p.ravine_depth_m) {
         const float region = value_noise(px * 0.004f, pz * 0.004f, seed + 4321U);
         if (region > 0.22f) {
-            const float line = spread(fbm(px / 120.0f, pz / 120.0f, seed + 4400U, 2, 2.0f, 0.5f));
-            const float width = (0.010f + 0.030f * p.ravine_width)
+            const float line = pspread(pfbm2(px / 120.0f, pz / 120.0f, seed + 4400U, 3));
+            // Jagged walls: the width shakes with a 3D noise.
+            const float jag = 0.65f + 0.7f * clampf(0.5f + perlin3(px * 0.12f, py * 0.18f, pz * 0.12f, seed + 4411U), 0.0f, 1.0f);
+            const float width = (0.010f + 0.030f * p.ravine_width) * jag
                     * (1.0f - depth_m / std::max(p.ravine_depth_m, 1.0f)) * smoothstep(0.22f, 0.40f, region);
             if (std::fabs(line) < width) {
                 return true;
