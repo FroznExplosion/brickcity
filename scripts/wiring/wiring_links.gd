@@ -27,6 +27,13 @@ extends RefCounted
 ##                     blast or a piston moving it changes the net. Drawn
 ##                     with a copper band round its middle that glows while
 ##                     its net is on.
+##   pipe brick        (Docs/MineWiring.md 35) the same for the PIPES: a
+##                     terrain material (MAT_PIPE_BRICK) whose course-studs
+##                     are nodes in `wires` that are also in `pipes`. They
+##                     join only pipes and pipe bricks (a net is one medium),
+##                     carry pressure through a wall, and are drawn with a
+##                     blue band that glows with the pressure. One broken out
+##                     of a pressured net (a shot, a pickaxe, a blast) leaks.
 
 const SIDES: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]
 const COURSE := 3
@@ -40,6 +47,9 @@ const COL_LIT := Color(1.0, 0.32, 0.12, 1.0)
 const SCAN_MAX := 400000
 
 static var _wire_mat := -2
+static var _pipe_mat := -2
+const COL_PIPE := Color(0.22, 0.32, 0.46, 0.0)
+const COL_PIPE_LIT := Color(0.25, 0.62, 1.0)
 
 
 static func kind(item: StringName) -> String:
@@ -158,13 +168,21 @@ static func wire_material() -> int:
 	return _wire_mat
 
 
+## The pipe brick's material (-1 on a library without it).
+static func pipe_material() -> int:
+	if _pipe_mat == -2:
+		_pipe_mat = Array(BrickTerrain.material_names()).find("pipe brick")
+	return _pipe_mat
+
+
 ## The wire-brick node holding plate cell `p`: its course's bottom cell.
 static func key(p: Vector3i) -> Vector3i:
 	return Vector3i(p.x, floori(float(p.y) / COURSE) * COURSE, p.z)
 
 
-static func is_wire(w, k: Vector3i) -> bool:
-	var m := wire_material()
+static func is_wire(w, k: Vector3i, m := -2) -> bool:
+	if m == -2:
+		m = wire_material()
 	if m < 0:
 		return false
 	for p in COURSE:
@@ -176,7 +194,15 @@ static func is_wire(w, k: Vector3i) -> bool:
 ## The ground changed in lo..hi (plate cells): the wire bricks found or gone
 ## there join or leave the nets (next tick's rebuild).
 static func scan(w, lo: Vector3i, hi: Vector3i) -> void:
-	var m := wire_material()
+	_scan_one(w, lo, hi, wire_material(), false)
+	_scan_one(w, lo, hi, pipe_material(), true)
+
+
+## One material's bricks (`pipe`: the pipe bricks) found or gone in lo..hi.
+## A node of the other medium is left to the other's scan (a wire brick dug
+## and a pipe brick laid in its place: the wire scan drops it, the pipe scan
+## takes it).
+static func _scan_one(w, lo: Vector3i, hi: Vector3i, m: int, pipe: bool) -> void:
 	if m < 0:
 		return
 	var y0 := floori(float(lo.y) / COURSE) * COURSE
@@ -185,24 +211,43 @@ static func scan(w, lo: Vector3i, hi: Vector3i) -> void:
 	if n <= 0 or n > SCAN_MAX:
 		return
 	if w.solid_fn == w.terrain_solid:
-		_scan_terrain(w, Vector3i(lo.x, y0, lo.z), hi, m)
+		_scan_terrain(w, Vector3i(lo.x, y0, lo.z), hi, m, pipe)
 		return
 	var changed := false
 	for x in range(lo.x, hi.x + 1):
 		for z in range(lo.z, hi.z + 1):
 			for y in range(y0, hi.y + 1, COURSE):
 				var k := Vector3i(x, y, z)
-				var now := is_wire(w, k)
-				if now == w.wires.has(k):
+				var now := is_wire(w, k, m)
+				if now == _has(w, k, pipe):
 					continue
-				if now:
-					w.wires[k] = true
-				else:
-					w.wires.erase(k)
-				w._changed_cells.append(k)
+				_flip(w, k, now, pipe)
 				changed = true
 	if changed:
 		w._changed()
+
+
+## Is `k` a node of this medium?
+static func _has(w, k: Vector3i, pipe: bool) -> bool:
+	return w.wires.has(k) and w.pipes.has(k) == pipe
+
+
+## A node found (`now`) or lost. A pipe brick lost out of a pressured net,
+## its cell no longer solid, leaks there (Docs/MineWiring.md 34, 35).
+static func _flip(w, k: Vector3i, now: bool, pipe: bool) -> void:
+	if now:
+		w.wires[k] = true
+		if pipe:
+			w.pipes[k] = true
+		else:
+			w.pipes.erase(k)
+	else:
+		if pipe and w.level_at(k) > 0 and int(w.solid_fn.call(k.x, k.y, k.z)) == 0:
+			w.leaks[k] = {}
+		w.wires.erase(k)
+		if pipe:
+			w.pipes.erase(k)
+	w._changed_cells.append(k)
 
 
 ## scan with the terrain's own cells: the wire bricks now in the box in one
@@ -218,7 +263,7 @@ static var call_us := 0
 static var walk_us := 0
 
 
-static func _scan_terrain(w, lo: Vector3i, hi: Vector3i, m: int) -> void:
+static func _scan_terrain(w, lo: Vector3i, hi: Vector3i, m: int, pipe := false) -> void:
 	var t0 := Time.get_ticks_usec()
 	var now := {}
 	var found := BrickTerrain.material_courses(lo, hi, m, COURSE)
@@ -226,11 +271,11 @@ static func _scan_terrain(w, lo: Vector3i, hi: Vector3i, m: int) -> void:
 		now[Vector3i(found[i], found[i + 1], found[i + 2])] = true
 	var changes: Array[Vector3i] = []
 	for k: Vector3i in now:
-		if not w.wires.has(k):
+		if not _has(w, k, pipe):
 			changes.append(k)
 	for k: Vector3i in w.wires:
 		if k.x >= lo.x and k.x <= hi.x and k.z >= lo.z and k.z <= hi.z and k.y >= lo.y and k.y <= hi.y \
-				and posmod(k.y - lo.y, COURSE) == 0 and not now.has(k):
+				and posmod(k.y - lo.y, COURSE) == 0 and not now.has(k) and w.pipes.has(k) == pipe:
 			changes.append(k)
 	changes.sort_custom(func(a: Vector3i, b: Vector3i) -> bool:
 		return a.x < b.x or (a.x == b.x and (a.z < b.z or (a.z == b.z and a.y < b.y))))
@@ -243,17 +288,13 @@ static func _scan_terrain(w, lo: Vector3i, hi: Vector3i, m: int) -> void:
 			for z in range(lo.z, hi.z + 1):
 				for y in range(lo.y, hi.y + 1, COURSE):
 					var k := Vector3i(x, y, z)
-					if is_wire(w, k) != w.wires.has(k):
+					if is_wire(w, k, m) != _has(w, k, pipe):
 						walk.append(k)
 		walk_us += Time.get_ticks_usec() - t1
 		if walk != changes:
 			scan_differ += 1
 	for k in changes:
-		if w.wires.has(k):
-			w.wires.erase(k)
-		else:
-			w.wires[k] = true
-		w._changed_cells.append(k)
+		_flip(w, k, not _has(w, k, pipe), pipe)
 	if not changes.is_empty():
 		w._changed()
 
@@ -264,26 +305,29 @@ static func _scan_terrain(w, lo: Vector3i, hi: Vector3i, m: int) -> void:
 ## (at any of its plates); a cable to the wire brick it lies on and those at
 ## its sides.
 static func links(w, c: Vector3i, out: Array[Vector3i]) -> void:
+	# One medium: wire with wire, pipe with pipe (MineWiring.md 32, 35).
+	var pipe: bool = w.pipes.has(c)
 	if w.wires.has(c):
 		for s in SIDES:
-			if w.wires.has(c + s):
+			if _has(w, c + s, pipe):
 				out.append(c + s)
 			for dy in COURSE:
 				var n: Vector3i = c + s + Vector3i(0, dy, 0)
-				if w.cables.has(n) and not w.pipes.has(n):   # never a pipe (MineWiring.md 32)
+				if w.cables.has(n) and w.pipes.has(n) == pipe:
 					out.append(n)
 		for v in [Vector3i(0, COURSE, 0), Vector3i(0, -COURSE, 0)]:
-			if w.wires.has(c + v):
+			if _has(w, c + v, pipe):
 				out.append(c + v)
-		if w.cables.has(c + Vector3i(0, COURSE, 0)) and not w.pipes.has(c + Vector3i(0, COURSE, 0)):
-			out.append(c + Vector3i(0, COURSE, 0))
+		var t: Vector3i = c + Vector3i(0, COURSE, 0)
+		if w.cables.has(t) and w.pipes.has(t) == pipe:
+			out.append(t)
 		return
 	var under := key(c + Vector3i.DOWN)
-	if under.y + COURSE == c.y and w.wires.has(under):
+	if under.y + COURSE == c.y and _has(w, under, pipe):
 		out.append(under)
 	for s in SIDES:
 		var k := key(c + s)
-		if w.wires.has(k):
+		if _has(w, k, pipe):
 			out.append(k)
 
 
@@ -291,14 +335,14 @@ static func links(w, c: Vector3i, out: Array[Vector3i]) -> void:
 ## With `under`, also the wire brick it stands on (its top plate right under
 ## `c`): a lever on a wire wall drives it, a lamp on one is lit by it. Gates
 ## and observers never take it -- their inputs and output have sides.
-static func side_nets(w, c: Vector3i, s: Vector3i, h: int, out: Array, under := false) -> void:
+static func side_nets(w, c: Vector3i, s: Vector3i, h: int, out: Array, under := false, pipe := false) -> void:
 	for dy in h:
 		var k := key(c + s + Vector3i(0, dy, 0))
-		if w.wires.has(k) and w.net_of.has(k) and not out.has(w.net_of[k]):
+		if _has(w, k, pipe) and w.net_of.has(k) and not out.has(w.net_of[k]):
 			out.append(w.net_of[k])
 	if under:
 		var u := key(c + Vector3i.DOWN)
-		if u.y + COURSE == c.y and w.wires.has(u) and w.net_of.has(u) and not out.has(w.net_of[u]):
+		if u.y + COURSE == c.y and _has(w, u, pipe) and w.net_of.has(u) and not out.has(w.net_of[u]):
 			out.append(w.net_of[u])
 
 
@@ -311,7 +355,11 @@ static func draw(w, mm: MultiMesh) -> void:
 	for k: Vector3i in w.wires:
 		var mid := Vector3((k.x + 0.5) * stud, (k.y + 1.5) * plate, (k.z + 0.5) * stud)
 		mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(stud * 1.012, plate * 0.55, stud * 1.012)), mid))
-		mm.set_instance_color(i, COL_LIT if w.level_at(k) > 0 else COL_COPPER)
+		var lvl: int = w.level_at(k)
+		if w.pipes.has(k):   # a pipe brick: blue, glowing with the pressure
+			mm.set_instance_color(i, COL_PIPE if lvl <= 0 else Color(COL_PIPE_LIT, 0.25 + 0.75 * float(lvl) / 15.0))
+		else:
+			mm.set_instance_color(i, COL_LIT if lvl > 0 else COL_COPPER)
 		i += 1
 
 
