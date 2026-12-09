@@ -75,6 +75,11 @@ const SECTIONS := [
 ]
 ## Holding H on a tower repairs it every REPAIR_EVERY s.
 const REPAIR_EVERY := 0.5
+## Looking at a tower (aimed_tower): its post this tall, the aim this near it,
+## this far at most.
+const TOWER_AIM_TOP := 2.5
+const TOWER_AIM_RADIUS := 0.9
+const TOWER_AIM_REACH := 12.0
 ## The ghosts' snapshots to clients (EstateNet.md 6, the haunt room's way).
 const GHOST_STREAM := &"mission_ghosts"
 const GHOST_HZ := 20.0
@@ -2007,11 +2012,18 @@ func _process(_delta: float) -> void:
 		_h_held += _delta
 		if _h_held >= REPAIR_EVERY:
 			_h_held = 0.0
-			var at := _aim_ground()
-			var item := stand.builder.item_at(at, 2.5) if at != Vector3.INF else null
-			if item != null:
+			var item := aimed_tower()
+			if item == null:
+				_say("look at a tower to mend it", 1.5)
+			elif item.health_fraction() >= 0.999:
+				_say("that tower is whole", 1.5)
+			else:
 				var tid := String(item.get_meta(&"tower_id", ""))
-				if director.is_host:
+				var cost := StandTowers.repair_cost(item, _kind_of(tid))
+				if wallets.get_value(my_pid, wallets.bricks_field()) < cost:
+					# Said here: the host's refusal would be said on the host's screen.
+					_say("not enough bricks to mend it (%d)" % ceili(cost), 1.5)
+				elif director.is_host:
 					repair_for(my_pid, tid)
 				else:
 					net.ask(&"mission_repair", [my_pid, tid])
@@ -2032,6 +2044,39 @@ func _process(_delta: float) -> void:
 		elif at != Vector3.INF:
 			stand.builder.update_preview(at)
 	_update_hud()
+
+
+## The tower this machine's player looks at (H mends it, U upgrades it, a
+## right click in build mode scraps it): the nearest whose post (its foot up
+## to TOWER_AIM_TOP) the aim passes within TOWER_AIM_RADIUS of, in reach;
+## else the one by the spot on the floor the aim hits. (By the floor alone,
+## aiming at a tower's body found nothing: the ray hits the floor behind it.)
+func aimed_tower() -> TDDamageable:
+	if cam == null or stand == null or stand.field == null:
+		return null
+	var from := cam.global_position
+	var dir := -cam.global_transform.basis.z
+	var best: TDDamageable = null
+	var best_t := TOWER_AIM_REACH
+	for b in stand.field.blockers():
+		if not is_instance_valid(b) or not (b is TDDamageable) or not b.has_meta(&"td_cost") \
+				or (b as TDDamageable).is_destroyed():
+			continue
+		var foot := (b as Node3D).global_position
+		# The nearest point of the ray to the post: along the post, then along the ray.
+		for k in 6:
+			var q := foot + Vector3.UP * (TOWER_AIM_TOP * k / 5.0)
+			var t := (q - from).dot(dir)
+			if t <= 0.0 or t >= best_t:
+				continue
+			if (from + dir * t).distance_to(q) <= TOWER_AIM_RADIUS:
+				best_t = t
+				best = b
+				break
+	if best == null:
+		var at := _aim_ground()
+		best = stand.builder.item_at(at, 2.5) if at != Vector3.INF else null
+	return best
 
 
 func _aim_ground() -> Vector3:
@@ -2072,8 +2117,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if String(director.state.stand.get("kind", "")) != "":
 					ask_fast(my_pid, float(director.state.stand.get("speed", 1.0)) <= 1.0)
 			KEY_U:
-				var at := _aim_ground()
-				var item := stand.builder.item_at(at, 2.5) if at != Vector3.INF else null
+				var item := aimed_tower()
 				if item != null:
 					_ask_tower("upgrade", item)
 	elif event is InputEventMouseButton and event.pressed and _section >= 0:
@@ -2095,8 +2139,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				else:
 					_ask_build(kind, at, 0.0)
 		elif mb.button_index == MOUSE_BUTTON_RIGHT:
-			var at := _aim_ground()
-			var item := stand.builder.item_at(at, 2.5) if at != Vector3.INF else null
+			var item := aimed_tower()
 			if item != null:
 				_ask_tower("refund", item)
 		elif mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
@@ -2206,6 +2249,9 @@ func _update_hud() -> void:
 			roundi(wallets.get_value(my_pid, wallets.bricks_field())),
 			roundi(wallets.get_value(my_pid, wallets.plasma_field())),
 			roundi(wallets.get_value(my_pid, "score"))])
+	var aimed := tower_hint()
+	if aimed != "":
+		lines.append(aimed)
 	lines.append("[E] interact   [F] beam%s   [R] restart" % ("   [B] build  [Enter] send wave" if stand.is_running() else ""))
 	_hud.text = "\n".join(lines)
 	_banner.text = _event if Time.get_ticks_msec() / 1000.0 < _event_until else ""
@@ -2213,6 +2259,17 @@ func _update_hud() -> void:
 	var shake := EstateNet.clock() < _distort_until
 	_hud.position.x = _rng.randf_range(-14.0, 14.0) if shake else 0.0
 	_hud.modulate.a = _rng.randf_range(0.3, 1.0) if shake else 1.0
+
+
+## What the tower looked at needs, for the HUD ("" for none, or whole).
+func tower_hint() -> String:
+	if not stand.is_running():
+		return ""
+	var t := aimed_tower()
+	if t == null or t.health_fraction() >= 0.999:
+		return ""
+	var cost := StandTowers.repair_cost(t, _kind_of(String(t.get_meta(&"tower_id", ""))))
+	return "This tower: %d%% -- hold [H] to mend it (%d bricks)" % [roundi(t.health_fraction() * 100.0), ceili(cost)]
 
 
 ## The round coming, by lane (HauntRun.md 10.5's wave preview): what comes

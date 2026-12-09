@@ -291,6 +291,8 @@ func interact(pid: int) -> bool:
 		if have >= PILE_CAP:
 			return false
 		wallets.add(pid, wallets.bricks_field(), minf(PILE_TAKE, PILE_CAP - have))
+		if pid == my_pid:
+			_say("+%d bricks" % roundi(minf(PILE_TAKE, PILE_CAP - have)), 1.5)
 		return true
 	return false
 
@@ -385,7 +387,7 @@ func objective() -> String:
 				return "Take the gear from the rack [E]"
 			var st: Dictionary = director.state.stand
 			if int(st.get("round", 0)) == 1 and String(st.get("phase", "")) == "build":
-				return "Mend the towers: bricks from the pile [E], hold [H] on a tower"
+				return "Mend the wrecked towers: take bricks from the red pile [E], then look at a tower and hold [H]"
 			return "Shut the portal: hold them off until the console is charged"
 		"grab":
 			return "Go near the portal"

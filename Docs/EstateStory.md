@@ -174,7 +174,7 @@ got past it.
 | cellar | Control; each player's character says its line; the cellar door opens, purple light in the doorway. | |
 | ghost | At the portal room's door: a glowing figure walks into the portal (line 1). | A capsule; no hands, no face. |
 | gear | The gear rack (E): until a player takes it they cannot fire or use the beam. The fight starts when every player has it (or after 25 s). | |
-| fight | The Seal stands in for the console on the portal; a two-round stand (`content/estate/data/prologue_rounds.json`, easy): round 1 commons (the beam), round 2's long build phase for **mending the two wrecked towers** (bricks from the pile, E; hold H on a tower), then the hold. Lives, revives and checkpoints as in a mission; the score lands in a "prologue" chest nobody sees. | The console is the Seal's mesh. |
+| fight | The Seal stands in for the console on the portal; a two-round stand (`content/estate/data/prologue_rounds.json`, easy): round 1 commons (the beam), round 2's long build phase for **mending the two wrecked towers** (bricks from the red pile, E; look at a tower and hold H: the HUD shows the tower looked at, its health and the bricks it costs), then the hold. Lives, revives and checkpoints as in a mission; the score lands in a "prologue" chest nobody sees. | The console is the Seal's mesh. |
 | grab | The Seal full does not win (`HauntDirector.win_on_full_seal` off): the stand bursts, the portal flickers, the figures walk up; objective: go near it (or 10 s). | |
 | pull | A glowing hand from the portal to each of the four; each is dragged in. | Boxes for hands; the cameras do not pull back yet. |
 | gone | Black. The host marks the hub's beat `prologue` and the team goes on to the robbers (`MissionRun.story_done`, 5.3). | |
