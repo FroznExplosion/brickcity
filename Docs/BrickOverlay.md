@@ -227,7 +227,27 @@ hole.
 old way against it: +0.02 / +0.16 ms GPU on the two views, within noise --
 the boxes were never the cost; the point is fewer instances and picks.
 
-**Seen, not fixed**: in the gate's dark room every real brick's top and left
-grooves draw a bright white line (`mine_bricks_room_wall_on.png`); with the
-old 6000 the whole wall had it. Something in the box shader's bevel lights
-the groove in the dark (not sky light: the gate's check of that passes).
+**Fixed 2026-12-08** (was "seen, not fixed"): in the gate's dark room every
+real brick's top and left grooves drew a bright white line. It was sky
+light after all: a bevel facet takes the light of a face by its normal
+(y first, then x), and a wall brick through a one-brick wall has a dark
+face in the room and a lit one outside; its hidden faces took the
+brightest drawn face's light, the outside's 15. `overlay_pick` now fills a
+hidden face's corner from the drawn faces at that same box corner
+(`overlay_fill_undrawn`), and the gate checks every face corner on the
+room's surface, hidden faces too (its old check looked only at faces whose
+middle was in the room).
+
+## 7. View only, out to 12 m (2026-12-08)
+
+The user: real bricks out to 12 m again, but only what the eye looks at;
+looking past 12 m, none at all -- not the near ones at the view's edge --
+until the eye looks at near ground again. `BrickTerrain.set_overlay_look`
+(`TerrainBricks.look_deg`, 15): the view's middle ray finds the first brick
+box it enters; none within `range_m` (12) and nothing is laid. Else up to
+`max_bricks` (10) within 15 degrees of the middle and no deeper than a metre
+past the hit, the smallest angle first. Only the look cone (+3 degrees) is
+read past the reach test, and the pick runs again every 2 degrees of turn.
+`--gate=bricks`: a sky view lays none, every brick within the cone, fill
+0.35-0.45 ms (turn worst 0.64); `--gate=cave`'s pick check: the two picks the
+same over 239 fills.

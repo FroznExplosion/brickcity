@@ -1051,6 +1051,11 @@ public:
     static void set_overlay_facing(bool on);
     static void set_overlay_aim(double metres_a_radian);
     static double get_overlay_aim();
+    /// View only (2026-12-08): bricks laid only round what the eye's middle
+    /// ray hits within the reach, this half angle (degrees); none when it hits
+    /// nothing within it. 0: off (aimed, set_overlay_aim).
+    static void set_overlay_look(double half_angle_deg);
+    static double get_overlay_look();
     static bool get_overlay_facing();
     static double get_overlay_chance();
 

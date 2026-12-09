@@ -29,9 +29,9 @@ extends Node3D
 static var overlay_default := true
 
 ## How far round the eye bricks are laid (metres, to the brick's box). The
-## user, 2026-12-07: the real bevel is only worth it near; 3-4 bricks out the
-## shader's painted bevel looks the same (was 12 m).
-@export var range_m := 5.0
+## user, 2026-12-08: out to 12 m again, but only where the eye looks
+## (`look_deg`); 2026-12-07 it was 5 m round the feet.
+@export var range_m := 12.0
 ## The most instances drawn (was 6000). Past it, those the eye looks at most
 ## are kept (`aim_m`).
 @export var max_bricks := 10
@@ -39,12 +39,18 @@ static var overlay_default := true
 ## middle added to a brick's distance (BrickTerrain.set_overlay_aim), so the
 ## bricks looked at win over the ones under the feet. 0: nearest first.
 @export var aim_m := 3.0
+## VIEW ONLY (the user, 2026-12-08; BrickTerrain.set_overlay_look): bricks
+## only round what the view's middle looks at, within this half angle
+## (degrees), the smallest angle first. Looking past `range_m` (far ground,
+## the sky): none at all, not the near ones at the view's edge, until the eye
+## looks at near ground again. 0: off (the aimed pick above).
+@export var look_deg := 15.0
 ## Degrees added round the view's half diagonal: turning, the bricks coming
 ## into view are already there for a pick or two.
 @export var cone_margin_deg := 18.0
 ## Pick again when the eye has moved this far, or turned this many degrees.
 @export var move_m := 0.35
-@export var turn_deg := 4.0
+@export var turn_deg := 2.0
 
 ## The mine world (untyped: it holds this).
 var world: Node3D = null
@@ -57,6 +63,9 @@ var seen := 0
 ## Of them, left out as turned away from the eye (BrickTerrain.set_overlay_facing).
 var away := 0
 var far_m := 0.0
+## How far the view's middle hit a brick at the last pick (-1: nothing within
+## range_m, so none laid; view only).
+var look_m := -1.0
 var fills := 0
 var fill_ms := 0.0
 var worst_fill_ms := 0.0
@@ -112,6 +121,7 @@ func setup(w: Node3D, ground: ShaderMaterial, sky_light: bool) -> void:
 	world = w
 	_ground = ground
 	BrickTerrain.set_overlay_aim(aim_m)
+	BrickTerrain.set_overlay_look(look_deg)
 	_mat = ground.duplicate() as ShaderMaterial
 	_mat.shader = box_shader(sky_light)
 	WeatherFx.register(_mat)
@@ -180,7 +190,10 @@ func fill(eye: Vector3, fwd: Vector3, cam: Camera3D) -> void:
 	_version = TerrainTile.overlay_version
 	_eye_at = eye
 	_fwd_at = fwd
-	var half := _half_view(cam) + deg_to_rad(cone_margin_deg)
+	# View only: the look cone (and a little) is all that can be laid, so
+	# only it goes on past the reach test; else the view's and a margin.
+	var half := deg_to_rad(look_deg + 3.0) if look_deg > 0.0 \
+			else _half_view(cam) + deg_to_rad(cone_margin_deg)
 	var tile_m := float(BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
 	var src: Array = []
 	for t in TerrainTile.overlay_tiles.values():
@@ -210,7 +223,7 @@ func fill(eye: Vector3, fwd: Vector3, cam: Camera3D) -> void:
 		pick_old_worst = maxf(pick_old_worst, (tb - ta) / 1000.0)
 		pick_fast_worst = maxf(pick_fast_worst, (tc - tb) / 1000.0)
 		var bad: bool = r0.buffer != r.buffer
-		for k in ["count", "inside", "seen", "away", "far_m"]:
+		for k in ["count", "inside", "seen", "away", "far_m", "look_m"]:
 			bad = bad or r0[k] != r[k]
 		if bad:
 			picks_differ += 1
@@ -223,6 +236,7 @@ func fill(eye: Vector3, fwd: Vector3, cam: Camera3D) -> void:
 	seen = int(r.seen)
 	away = int(r.get("away", 0))
 	far_m = float(r.far_m)
+	look_m = float(r.get("look_m", -1.0))
 	var buf: PackedFloat32Array = r.buffer
 	if count > _cap or count < _cap - 4 * CAP_STEP:
 		_cap = maxi(CAP_STEP, ceili(float(count) / CAP_STEP) * CAP_STEP)
@@ -274,5 +288,6 @@ func _sync(delta: float) -> void:
 
 
 func readout() -> String:
-	return "overlay bricks %d of %d in reach (%d turned away, %d read, %d lists), to %.1f m, fill %.2f ms (worst %.2f)" \
-			% [count, inside, away, seen, lists, far_m, fill_ms, worst_fill_ms]
+	return "overlay bricks %d of %d in reach (%d turned away, %d read, %d lists), looked at %s, fill %.2f ms (worst %.2f)" \
+			% [count, inside, away, seen, lists, ("%.1f m" % look_m) if look_m >= 0.0 else "nothing near",
+			fill_ms, worst_fill_ms]
