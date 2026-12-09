@@ -7,7 +7,7 @@ extends Node3D
 ##     godot --path . res://scenes/estate/menu.tscn
 ##     godot --path . res://scenes/estate/menu.tscn -- --host[=port]
 ##     godot --path . res://scenes/estate/menu.tscn -- --join=address[:port]
-##     godot --path . res://scenes/estate/menu.tscn -- --shot [--look=abandoned]
+##     godot --path . res://scenes/estate/menu.tscn -- --menu-shot [--look=abandoned]
 ##
 ## The house behind the buttons says whether there is a save:
 ##   no save   KEPT: the couple's home, every lamp lit (a flicker now and then).
@@ -41,6 +41,11 @@ const MAX_PLAYERS := 4
 ## kept in the state so a friend who joins sees the host's.
 const LOOK := &"estate_menu_look"
 const LOOK_KEY := "estate/menu_look"
+## The camera's place when the build marks none: metres out, metres up,
+## and how far the house sits right of the middle (a share of the distance).
+const CAMERA_BACK := 15.0
+const CAMERA_UP := 2.5
+const CAMERA_SHIFT := 0.2
 ## Seconds of the New Game fade, each way.
 const FADE := 0.6
 
@@ -95,6 +100,7 @@ func _ready() -> void:
 	add_child(camera)
 	_place_camera()
 	camera.make_current()
+	_evening()
 	level.set_view(camera)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_build_ui()
@@ -331,11 +337,11 @@ func _args() -> void:
 			join(a.get_slice("=", 1))
 		elif a.begins_with("--look="):
 			_show_look(a.get_slice("=", 1))
-		elif a == "--shot":
+		elif a == "--menu-shot":
 			_shot.call_deferred()
 
 
-## `-- --shot` (a dev picture, Docs/Content.md 10): after the grounds settle,
+## `-- --menu-shot` (a dev picture, Docs/Content.md 10): after the grounds settle,
 ## the screen to user://dev/estate_menu_<look>.png, then quit.
 func _shot() -> void:
 	await get_tree().create_timer(6.0).timeout
@@ -387,8 +393,9 @@ func _flicker(delta: float) -> void:
 
 
 ## From the grounds in front of the house. The hub build may mark
-## "menu_camera" and "menu_look" points; else from behind the spawn, looking
-## at the relic's room.
+## "menu_camera" and "menu_look" points; else CAMERA_BACK metres out from the
+## relic's room on the spawn's side, the house a little right of the middle
+## (the buttons are on the left).
 func _place_camera() -> void:
 	var at := level.point("menu_camera")
 	var target := level.point("menu_look")
@@ -396,14 +403,44 @@ func _place_camera() -> void:
 		target = level.point("relic_brickwell")
 	if target == Vector3.INF and not level.wings.is_empty():
 		target = (level.wings[0].shell as Node3D).global_position
+	if target == Vector3.INF:
+		target = Vector3.ZERO
 	var spawn := level.spawn_point()
 	if at == Vector3.INF:
 		var back := (spawn - target) * Vector3(1.0, 0.0, 1.0)
 		back = back.normalized() if back.length() > 0.1 else Vector3(0.0, 0.0, 1.0)
-		at = spawn + back * 8.0 + Vector3(0.0, 3.0, 0.0)
+		at = target + back * CAMERA_BACK
+		at.y = maxf(target.y, level.ground_height(Vector2(at.x, at.z))) + CAMERA_UP
 	camera.global_position = at
-	if target != Vector3.INF and not at.is_equal_approx(target + Vector3(0.0, 2.0, 0.0)):
-		camera.look_at(target + Vector3(0.0, 2.0, 0.0))
+	var aim := target + Vector3(0.0, 1.5, 0.0)
+	if at.distance_to(aim) < 0.5:
+		return
+	camera.look_at(aim)
+	var right := camera.global_basis.x
+	camera.look_at(aim - right * at.distance_to(aim) * CAMERA_SHIFT)
+
+
+## The menu's evening (EstateStory.md 3 wants lit windows that read): the
+## grounds' sun low and warm, the sky dark, the ambient down. The sun keeps
+## its direction (the terrain's shadows are baked for it). Look only.
+func _evening() -> void:
+	var g := level.grounds
+	if g == null:
+		return
+	var sun = g.get("_sun")
+	if sun is DirectionalLight3D:
+		(sun as DirectionalLight3D).light_energy *= 0.3
+		(sun as DirectionalLight3D).light_color = Color(1.0, 0.62, 0.42)
+	var env = g.get("_env")
+	if env is Environment:
+		var e := env as Environment
+		e.ambient_light_energy *= 0.4
+		if e.sky != null and e.sky.sky_material is ProceduralSkyMaterial:
+			var m := e.sky.sky_material as ProceduralSkyMaterial
+			m.sky_top_color = Color(0.07, 0.08, 0.17)
+			m.sky_horizon_color = Color(0.55, 0.33, 0.3)
+			m.ground_horizon_color = Color(0.25, 0.18, 0.18)
+			m.ground_bottom_color = Color(0.05, 0.05, 0.07)
 
 
 # --------------------------------------------------------------------------- the screen
