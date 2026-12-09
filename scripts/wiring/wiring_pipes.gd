@@ -20,6 +20,21 @@ extends RefCounted
 ##                    source it does nothing.
 ##   hydraulic piston a piston (MineWiring's) driven by the pipe pressure at
 ##                    its sides but the front; it pushes a brick a level.
+## Part c (Docs/MineWiring.md 34):
+##   outlet           a brick facing a way (or up): while its pipes have
+##                    pressure it moves real water out of its front, a tile a
+##                    tick, taken from the still water of what feeds the net
+##                    (an intake's column, a pump's puddle): still water is
+##                    conserved, and no pipe ever carries a source's water.
+##   water jet        an outlet with force: it pushes whoever is in front of
+##                    it (or over it, facing up), harder with more pressure,
+##                    and sprays a little water.
+##   leak             a pipe of a pressured net broken by a shot, a blast or
+##                    the ground going: the break pours out like an outlet
+##                    until the net loses its pressure, the feed runs dry, or
+##                    a pipe is laid there again.
+##   lava             an intake or pump in still lava gives lava pressure: the
+##                    same rules, at lava's pace (a tile every 5 ticks).
 
 const SIDES: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]
 const LEVEL := 15
@@ -29,13 +44,30 @@ const COURSE_UNITS := 6
 ## How often an intake reads the water again (ticks).
 const READ_EVERY := 5
 
-const KINDS := {&"intake": "intake", &"valve": "valve", &"pressure_sensor": "psensor", &"pump": "pump"}
+const KINDS := {&"intake": "intake", &"valve": "valve", &"pressure_sensor": "psensor", &"pump": "pump",
+		&"outlet": "outlet", &"water_jet": "jet"}
+## Ticks between tiles: an outlet or a leak of water moves one every tick, a
+## jet every 3; lava five times slower (its 2 Hz).
+const FLOW_EVERY := {"outlet": 1, "leak": 1, "jet": 3}
+const LAVA_SLOW := 5
+## A jet's reach (studs) and push (m/s) at pressure p: REACH0 + p / 3 studs,
+## JET_SPEED0 + JET_SPEED * p along its line, with JET_LIFT up.
+const REACH0 := 2
+const JET_SPEED0 := 2.0
+const JET_SPEED := 0.6
+const JET_LIFT := 2.0
 
 const COL_BODY := Color(0.36, 0.4, 0.46)
 const COL_WATER := Color(0.25, 0.6, 1.0)
 
-## A probe's water: (course cell) -> BrickFluid.cell_info's shape.
+## A probe's water: (course cell) -> BrickFluid.cell_info's shape; (cell,
+## fluid, tiles) and (cell, tiles) for place and remove.
 static var fluid_fn := Callable()
+static var place_fn := Callable()
+static var remove_fn := Callable()
+## (w, box AABB terrain frame, velocity m/s terrain frame) -> how many bodies
+## it pushed. A probe's own; the real one shoves the player and creatures.
+static var push_fn := Callable()
 
 
 static func kind(item: StringName) -> String:
@@ -61,17 +93,27 @@ static func _info(w, cell: Vector3i) -> Dictionary:
 ## it in whole bricks, from its own course up to the first course that is not
 ## full (that one's water counts too), at most LEVEL. 0 if the water in its
 ## course is a source, running or falling: only finite water has pressure.
-static func head(w, c: Vector3i) -> int:
+## The fluid (water or lava, part c) is the one in its own course; `d`, when
+## given, keeps it and the column's top course (what an outlet draws from).
+static func head(w, c: Vector3i, d: Dictionary = {}) -> int:
 	var cell := Vector3i(c.x, floori(c.y / float(COURSE)), c.z)
 	var units := 0
+	var fl := 0
+	var top := cell
 	for i in LEVEL + 1:
 		var info := _info(w, cell + Vector3i(0, i, 0))
-		if int(info.get("fluid", 0)) != BrickFluid.WATER or int(info.get("kind", -1)) != BrickFluid.STILL:
+		var f := int(info.get("fluid", 0))
+		if f == 0 or (fl != 0 and f != fl) or int(info.get("kind", -1)) != BrickFluid.STILL:
 			break
+		fl = f
 		var u := int(info.get("units", 0))
 		units += u
+		if u > 0:
+			top = cell + Vector3i(0, i, 0)
 		if u < int(info.get("capacity", COURSE)) * 2:
 			break   # the surface
+	d["fluid"] = fl
+	d["top"] = top
 	@warning_ignore("integer_division")
 	return mini(units / COURSE_UNITS, LEVEL)
 
@@ -85,16 +127,20 @@ static func evaluate(w) -> void:
 	var intakes: Array[Vector3i] = []
 	var valves: Array[Vector3i] = []
 	var sensors: Array[Vector3i] = []
+	var spouts: Array[Vector3i] = []
 	for c in w.devices:
 		match kind(w.devices[c].item):
 			"intake", "pump": intakes.append(c)   # both make pressure
 			"valve": valves.append(c)
 			"psensor": sensors.append(c)
+			"outlet", "jet": spouts.append(c)
 	var lv := {}
+	var feed := {}   # pipe net -> the intakes and pumps on it
 	for id in w.nets:
 		if bool(w.nets[id].get("pipe", false)):
 			lv[id] = 0
-	if intakes.is_empty() and valves.is_empty() and sensors.is_empty() and lv.is_empty():
+	w.pipe_feed = {}
+	if intakes.is_empty() and valves.is_empty() and sensors.is_empty() and spouts.is_empty() and lv.is_empty():
 		return
 	# 1. Intakes: the water read again every READ_EVERY ticks (their timer
 	# never reaches 0 between, so the wiring keeps ticking while one is there).
@@ -105,9 +151,9 @@ static func evaluate(w) -> void:
 		if int(d.timer) <= 0:
 			d.timer = READ_EVERY
 			if pump:
-				d["wet"] = touches_still(w, c)
+				d["wet"] = touches_still(w, c, d)
 			else:
-				var p := head(w, c)
+				var p := head(w, c, d)
 				if p != int(d.out):
 					d.out = p
 					w._show_device(c)
@@ -122,6 +168,11 @@ static func evaluate(w) -> void:
 		for s in SIDES:
 			for id in w.side_nets(c, s, true):
 				lv[id] = maxi(int(lv.get(id, 0)), int(d.out))
+				if int(d.out) > 0:
+					if not feed.has(id):
+						feed[id] = []
+					if not (feed[id] as Array).has(c):
+						feed[id].append(c)
 	# 2. Valves: power turning on opens, turning off shuts; RMB in between.
 	for c in valves:
 		var d: Dictionary = w.devices[c]
@@ -135,6 +186,7 @@ static func evaluate(w) -> void:
 	# each joined set takes its highest pressure.
 	var parent := {}
 	var extra := {}
+	var extra_feed := {}
 	for c in valves:
 		var d: Dictionary = w.devices[c]
 		if not bool(d.on):
@@ -152,7 +204,13 @@ static func evaluate(w) -> void:
 			if rk != r0:
 				parent[rk] = r0
 				extra[r0] = maxi(int(extra.get(r0, 0)), int(extra.get(rk, 0)))
+				var ef: Array = extra_feed.get(r0, [])
+				ef.append_array(extra_feed.get(rk, []))
+				extra_feed[r0] = ef
 		extra[r0] = maxi(int(extra.get(r0, 0)), intake_beside(w, c))
+		var ef0: Array = extra_feed.get(r0, [])
+		ef0.append_array(feeders_beside(w, c))
+		extra_feed[r0] = ef0
 	if not parent.is_empty() or not extra.is_empty():
 		var top := {}
 		for id in lv:
@@ -163,6 +221,25 @@ static func evaluate(w) -> void:
 			top[rr] = maxi(int(top.get(rr, 0)), int(extra[r]))
 		for id in lv:
 			lv[id] = int(top.get(_find(parent, id), 0))
+		# The feeds of a joined set: all of its nets' and its valves' beside.
+		var group := {}
+		for id in lv:
+			var r: int = _find(parent, id)
+			var gl: Array = group.get(r, [])
+			for f in feed.get(id, []):
+				if not gl.has(f):
+					gl.append(f)
+			group[r] = gl
+		for r in extra_feed:
+			var rr: int = _find(parent, r)
+			var gl: Array = group.get(rr, [])
+			for f in extra_feed[r]:
+				if not gl.has(f):
+					gl.append(f)
+			group[rr] = gl
+		for id in lv:
+			feed[id] = group.get(_find(parent, id), [])
+	w.pipe_feed = feed
 	var moved := false
 	for id in lv:
 		if int(w.nets[id].level) != int(lv[id]):
@@ -182,6 +259,8 @@ static func evaluate(w) -> void:
 		if p != int(d.out):
 			d.out = p
 			w._show_device(c)
+	# 5. Outlets, jets and leaks move real water (part c).
+	flow(w, spouts)
 
 
 static func _find(parent: Dictionary, id: int) -> int:
@@ -208,14 +287,281 @@ static func intake_beside(w, c: Vector3i, skip := Vector3i.ZERO) -> int:
 ## Is STILL water touching a pump at plate cell `c`: in its own course, the
 ## courses beside it or the one over it? Source, running or falling water
 ## does not count (only finite water has pressure).
-static func touches_still(w, c: Vector3i) -> bool:
+## With `d`, keeps the touching cell holding the most (what an outlet draws
+## from) and its fluid: water, or lava (part c).
+static func touches_still(w, c: Vector3i, d: Dictionary = {}) -> bool:
 	var cell := Vector3i(c.x, floori(c.y / float(COURSE)), c.z)
+	var best := -1
 	for o in [Vector3i.ZERO, Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1), Vector3i(0, 1, 0)]:
 		var info := _info(w, cell + o)
-		if int(info.get("fluid", 0)) == BrickFluid.WATER and int(info.get("kind", -1)) == BrickFluid.STILL \
-				and int(info.get("units", 0)) > 0:
-			return true
+		var u := int(info.get("units", 0))
+		if int(info.get("fluid", 0)) != 0 and int(info.get("kind", -1)) == BrickFluid.STILL and u > best and u > 0:
+			best = u
+			d["draw"] = cell + o
+			d["fluid"] = int(info.fluid)
+	return best > 0
+
+
+## The intakes and pumps giving pressure right beside device `c`.
+static func feeders_beside(w, c: Vector3i) -> Array:
+	var out := []
+	for s in SIDES:
+		for n in w.side_devices(c, s):
+			var k := kind(w.devices[n].item)
+			if (k == "intake" or k == "pump") and int(w.devices[n].out) > 0:
+				out.append(n)
+	return out
+
+
+# ---------------------------------------------------------------------------
+# Part c: real water out of the pipes (Docs/MineWiring.md 34)
+
+## Outlets and jets with pressure, and leaks on pressured nets, move a tile
+## each at their pace from the net's feed to the cell they pour into. Jets
+## push what is in front of them.
+static func flow(w, spouts: Array[Vector3i]) -> void:
+	for c in spouts:
+		var d: Dictionary = w.devices[c]
+		var k := kind(d.item)
+		var f := int(d.facing)
+		var front: Vector3i = SIDES[f] if f < 4 else Vector3i(0, 1, 0)
+		var p := intake_beside(w, c, front)
+		var feeds: Array = feeders_beside(w, c)
+		for s in SIDES:
+			if s == front:
+				continue
+			for id in w.side_nets(c, s, true):
+				p = maxi(p, int(w.nets[id].level))
+				if int(w.nets[id].level) > 0:
+					for fc in w.pipe_feed.get(id, []):
+						if not feeds.has(fc):
+							feeds.append(fc)
+		if p != int(d.out):
+			d.out = p
+			w._show_device(c)
+		if p <= 0:
+			d["flow_t"] = 0
+			continue
+		var into := spout_cell(c, f)
+		if _due(d, k, _feed_fluid(w, feeds)):
+			if not w._solid(Vector3i(into.x, into.y * COURSE, into.z)):
+				if move_tile(w, feeds, into):
+					d["moved"] = int(d.get("moved", 0)) + 1
+		if k == "jet":
+			var box := jet_box(w, c, f, p)
+			if box.size != Vector3.ZERO:
+				var v := Vector3(0, JET_SPEED0 + 0.7 * p + JET_LIFT, 0) if f >= 4 \
+						else Vector3(front.x, 0, front.z) * (JET_SPEED0 + JET_SPEED * p) + Vector3(0, JET_LIFT, 0)
+				d["pushed"] = int(d.get("pushed", 0)) + push(w, box, v)
+	# Leaks: a broken pipe pours while a pipe beside it has pressure.
+	for lc in w.leaks.keys():
+		if w.cables.has(lc) or w._solid(lc):
+			w.leaks.erase(lc)   # laid again, or filled
+			continue
+		var best := -1
+		var near := false
+		for s in SIDES:
+			for dy in range(-COURSE, COURSE + 1):
+				var n: Vector3i = lc + s + Vector3i(0, dy, 0)
+				if w.pipes.has(n) and w.net_of.has(n):
+					near = true
+					var id: int = w.net_of[n]
+					if best < 0 or int(w.nets[id].level) > int(w.nets[best].level):
+						best = id
+		if not near:
+			w.leaks.erase(lc)   # nothing left to leak from
+			continue
+		if int(w.nets[best].level) <= 0:
+			continue
+		var feeds: Array = w.pipe_feed.get(best, [])
+		var ld: Dictionary = w.leaks[lc]
+		if _due(ld, "leak", _feed_fluid(w, feeds)):
+			if move_tile(w, feeds, Vector3i(lc.x, floori(lc.y / float(COURSE)), lc.z)):
+				ld["moved"] = int(ld.get("moved", 0)) + 1
+
+
+## The course cell an outlet pours into: the stud in front at its course, or
+## the course over it facing up.
+static func spout_cell(c: Vector3i, f: int) -> Vector3i:
+	var course := floori(c.y / float(COURSE))
+	if f >= 4:
+		return Vector3i(c.x, course + 1, c.z)
+	var n: Vector3i = c + SIDES[f]
+	return Vector3i(n.x, course, n.z)
+
+
+## Is it this one's tick to move a tile (its pace, lava slower)?
+static func _due(d: Dictionary, k: String, fluid: int) -> bool:
+	var every := int(FLOW_EVERY.get(k, 1)) * (LAVA_SLOW if fluid == BrickFluid.LAVA else 1)
+	var t := int(d.get("flow_t", 0)) + 1
+	if t >= every:
+		d["flow_t"] = 0
+		return true
+	d["flow_t"] = t
 	return false
+
+
+static func _feed_fluid(w, feeds: Array) -> int:
+	for fc in feeds:
+		if w.devices.has(fc):
+			return int(w.devices[fc].get("fluid", BrickFluid.WATER))
+	return BrickFluid.WATER
+
+
+## One tile of a feed's still fluid to course cell `into`: the feed with the
+## most pressure that still has a tile to give (an intake's column from its
+## top down, a pump's puddle), and only if `into` has room for it and holds
+## no other fluid and no running water. Both ends are counted against what
+## the water last showed (`w.fluid_seen`): its commands land on its next tick,
+## so two moves before it are never taken from one tile.
+static func move_tile(w, feeds: Array, into: Vector3i) -> bool:
+	var order := feeds.duplicate()
+	order.sort_custom(func(a, b): return int(w.devices[a].out) > int(w.devices[b].out) if w.devices.has(a) and w.devices.has(b) else false)
+	for fc in order:
+		if not w.devices.has(fc):
+			continue
+		var d: Dictionary = w.devices[fc]
+		if int(d.out) <= 0:
+			continue
+		var fl := int(d.get("fluid", BrickFluid.WATER))
+		var from := _draw_cell(w, fc, d, fl)
+		if from == Vector3i(WHOLE_X, 0, 0):
+			continue
+		var into_info := _info(w, into)
+		var ifl := int(into_info.get("fluid", 0))
+		if ifl != 0 and (ifl != fl or int(into_info.get("kind", -1)) != BrickFluid.STILL):
+			return false   # the other fluid, or running water: nothing goes
+		var room := int(into_info.get("capacity", COURSE)) * 2 - int(into_info.get("units", 0))
+		if _count(w, into, into_info, "give") * 2 + 2 > room:
+			return false   # full
+		_take(w, from, "draw")
+		_take(w, into, "give")
+		if place_fn.is_valid():
+			place_fn.call(into, fl, 1)
+			remove_fn.call(from, 1)
+		else:
+			BrickFluid.place(into, fl, BrickFluid.STILL, 1)
+			BrickFluid.remove(from, 1)
+		return true
+	return false
+
+
+const WHOLE_X := -(1 << 30)
+
+
+## Where a feed gives a tile from: an intake's column from its top down to
+## its own course, a pump's puddle; the first with a tile not yet taken.
+static func _draw_cell(w, fc: Vector3i, d: Dictionary, fl: int) -> Vector3i:
+	var cells: Array[Vector3i] = []
+	if kind(d.item) == "pump":
+		if d.has("draw"):
+			cells.append(d.draw)
+	else:
+		var base := Vector3i(fc.x, floori(fc.y / float(COURSE)), fc.z)
+		var top: Vector3i = d.get("top", base)
+		# The top kept at the last read may be stale (filled since): climb to
+		# the real one, so the column is drawn from its top, not its middle.
+		for i in LEVEL:
+			var up := _info(w, top + Vector3i(0, 1, 0))
+			if int(up.get("fluid", 0)) != fl or int(up.get("kind", -1)) != BrickFluid.STILL or int(up.get("units", 0)) <= 0:
+				break
+			top += Vector3i(0, 1, 0)
+		for y in range(top.y, base.y - 1, -1):
+			cells.append(Vector3i(base.x, y, base.z))
+	for cell in cells:
+		var info := _info(w, cell)
+		if int(info.get("fluid", 0)) != fl or int(info.get("kind", -1)) != BrickFluid.STILL:
+			continue
+		if int(info.get("units", 0)) - _count(w, cell, info, "draw") * 2 >= 2:
+			return cell
+	return Vector3i(WHOLE_X, 0, 0)
+
+
+## Tiles already moved at `cell` (`what`: draw or give) since the water last
+## changed there.
+static func _count(w, cell: Vector3i, info: Dictionary, what: String) -> int:
+	var key := "%d,%d,%d|%s" % [cell.x, cell.y, cell.z, what]
+	var rec = w.fluid_seen.get(key)
+	var u := int(info.get("units", 0))
+	if rec == null or int(rec[0]) != u:
+		w.fluid_seen[key] = [u, 0]
+		return 0
+	return int(rec[1])
+
+
+static func _take(w, cell: Vector3i, what: String) -> void:
+	var key := "%d,%d,%d|%s" % [cell.x, cell.y, cell.z, what]
+	var rec = w.fluid_seen.get(key)
+	if rec != null:
+		rec[1] = int(rec[1]) + 1
+
+
+## A jet's box (terrain frame, metres): 1..reach studs out of its front (a
+## stud wide), or over it facing up; the first solid stud ends it. Empty when
+## the stud in front is solid.
+static func jet_box(w, c: Vector3i, f: int, p: int) -> AABB:
+	@warning_ignore("integer_division")
+	var reach := REACH0 + p / 3
+	var stud: float = w._stud
+	var plate: float = w._plate
+	if f >= 4:
+		var h := 0
+		for i in range(COURSE, COURSE + reach * COURSE):
+			if w._solid(c + Vector3i(0, i, 0)):
+				break
+			h += 1
+		if h == 0:
+			return AABB()
+		return AABB(Vector3(c.x * stud, (c.y + COURSE) * plate, c.z * stud), Vector3(stud, h * plate, stud))
+	var s: Vector3i = SIDES[f]
+	var n := 0
+	for i in range(1, reach + 1):
+		var k: Vector3i = c + s * i
+		if w._solid(k) or w._solid(k + Vector3i(0, 1, 0)):
+			break
+		n = i
+	if n == 0:
+		return AABB()
+	var a: Vector3i = c + s
+	var b: Vector3i = c + s * n
+	var lo := Vector3(mini(a.x, b.x) * stud, (c.y - 1) * plate, mini(a.z, b.z) * stud)
+	var hi := Vector3((maxi(a.x, b.x) + 1) * stud, c.y * plate + 2.0, (maxi(a.z, b.z) + 1) * stud)
+	return AABB(lo, hi - lo)
+
+
+## Push what stands in `box` with velocity `v` (terrain frame): the player on
+## foot and creatures, through their pawns' shove (it fades by itself, and
+## they still collide). Returns how many.
+static func push(w, box: AABB, v: Vector3) -> int:
+	if push_fn.is_valid():
+		return int(push_fn.call(w, box, v))
+	var host = w.host
+	if host == null:
+		return 0
+	var n := 0
+	var g: Vector3 = (host as Node3D).global_transform.basis * v
+	if bool(host.get("on_foot")) and host.get("pawn") != null and host.has_method("player_feet_local"):
+		var feet: Vector3 = host.player_feet_local()
+		if feet != Vector3.INF and box.grow(0.1).has_point(feet + Vector3(0, 0.1, 0)):
+			_shove(host.pawn, g)
+			n += 1
+	var mm = host.get("mobs")
+	if mm != null and is_instance_valid(mm):
+		for m in mm.mobs:
+			if m == null or not is_instance_valid(m) or m.is_dead() or bool(m.get("held")) or bool(m.get("far")):
+				continue
+			var f: Vector3 = m.feet()
+			if f != Vector3.INF and box.grow(0.1).has_point(f + Vector3(0, 0.1, 0)) and m.get("pawn") != null:
+				_shove(m.pawn, g)
+				n += 1
+	return n
+
+
+static func _shove(pawn, g: Vector3) -> void:
+	if pawn == null or not ("shove" in pawn):
+		return
+	var cur: Vector3 = pawn.shove
+	pawn.shove = Vector3(g.x if absf(g.x) > absf(cur.x) else cur.x, maxf(g.y, cur.y), g.z if absf(g.z) > absf(cur.z) else cur.z)
 
 
 ## A hydraulic piston's pressure: the pipe nets at its sides but its front
@@ -293,6 +639,20 @@ static func build(w, root: Node3D, k: String, _box: AABB) -> void:
 			root.add_child(drum)
 			w._add_box(drum, Vector3(stud * 0.7, plate * 0.9, stud * 0.7), Vector3(0, plate * 0.45, 0), w._mat(Color(0.55, 0.42, 0.22), 0.5))
 			w._add_box(drum, Vector3(stud * 0.78, plate * 0.25, stud * 0.12), Vector3(0, plate * 0.95, 0), w._mat(Color(0.2, 0.2, 0.22), 0.5))
+		"outlet", "jet":
+			# A spout: a body facing its way (or up), a mouth in front that
+			# glows blue while water goes out.
+			w._add_box(root, Vector3(stud * 0.96, plate * 2.4, stud * 0.96), Vector3(0, plate * 1.2, 0), metal)
+			var turn := Node3D.new()
+			turn.name = "Turn"
+			turn.position = Vector3(0, plate * 1.5, 0)
+			root.add_child(turn)
+			var mouth := Vector3(stud * 0.2, plate * (1.2 if k == "jet" else 1.6), stud * (0.36 if k == "jet" else 0.6))
+			var g: MeshInstance3D = w._add_box(turn, mouth, Vector3(stud * 0.5, 0, 0), water)
+			g.name = "Glow"
+			if k == "jet":
+				w._add_box(turn, Vector3(stud * 0.3, plate * 0.5, stud * 0.5), Vector3(stud * 0.42, 0, 0),
+						w._mat(Color(0.75, 0.6, 0.2), 0.35))   # a brass nozzle
 		"psensor":
 			# A gauge: a body with a dial face and a needle.
 			w._add_box(root, Vector3(stud * 0.96, plate * 2.9, stud * 0.96), Vector3(0, plate * 1.45, 0), metal)
@@ -318,6 +678,15 @@ static func show(w, c: Vector3i, d: Dictionary, node: Node3D) -> void:
 		var drum := node.get_node_or_null("Drum") as Node3D
 		if drum != null:
 			drum.rotation = Vector3(0, PI * 0.25 if p > 0 else 0.0, 0)
+	if k == "outlet" or k == "jet":
+		var turn := node.get_node_or_null("Turn") as Node3D
+		if turn != null:
+			var f := int(d.facing)
+			if f >= 4:
+				turn.rotation = Vector3(0, 0, PI * 0.5)
+				turn.position.y = w._plate * 2.4
+			else:
+				turn.rotation = Vector3(0, [0.0, PI, -PI * 0.5, PI * 0.5][f], 0)
 	if k == "psensor":
 		var needle := node.get_node_or_null("Needle") as Node3D
 		if needle != null:
@@ -331,13 +700,19 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 	var out: Array[String] = []
 	match kind(d.item):
 		"intake":
-			out.append("pressure %d (still water over it, in bricks)" % int(d.out))
+			out.append("pressure %d (still %s over it, in bricks)" % [int(d.out),
+					"lava" if int(d.get("fluid", 0)) == BrickFluid.LAVA else "water"])
 		"valve":
 			out.append("open" if bool(d.on) else "shut")
 			out.append("power %d" % w.power_in(c))
 			out.append("pressure %d" % pressure_at(w, c))
 		"psensor":
 			out.append("reads pressure %d" % int(d.out))
+		"outlet", "jet":
+			out.append("pressure %d" % int(d.out))
+			out.append("%d tiles out" % int(d.get("moved", 0)))
+			if kind(d.item) == "jet":
+				out.append("pushed %d" % int(d.get("pushed", 0)))
 		"pump":
 			out.append("powered" if bool(d.on) else "no power")
 			out.append("still water touching it" if bool(d.get("wet", false)) else "no still water touching it")
