@@ -1,0 +1,46 @@
+{
+	"format": 1,
+	"about": "The robbers' intro lines (Docs/EstateStory.md 5, 5.1), shown in turn as banners; text first, voice later. A later pack's key replaces this one's. Speakers: robber, husband (his voice through the pocket watch; the robbers do not know him yet), or '' for a stage line. Names are undecided (EstateStory.md 12).",
+	"roles": ["robber", "robber", "robber", "robber"],
+	"names": {"robber": "A Robber", "husband": "A Voice in the Watch"},
+	"lines": {
+		"black": [
+			["", "Thunder. Dun dun... dun dun."],
+			["", "Years later."]
+		],
+		"hop": [
+			["robber", "Nobody has lived here in years. Over the fence."]
+		],
+		"breakin": [
+			["robber", "Basement's already open. Lucky us."],
+			["", "The wall around the hole is grey and rotten, as if something ate it."]
+		],
+		"loot": [
+			["robber", "No idea what this thing is, but look at all that copper."],
+			["", "The coal chute crumbles behind them. The only way out is up."]
+		],
+		"spook": [
+			["", "A chair slides across the floor. By itself."],
+			["robber", "...did you see that?"],
+			["", "Something comes out of the hall."]
+		],
+		"run": [
+			["robber", "RUN! The front door!"]
+		],
+		"trapped": [
+			["", "The door will not open. The lock is rusted solid."],
+			["robber", "The windows! -- Stuck. Every one."]
+		],
+		"watch": [
+			["", "Something glints on the side table, by an old coffee stain. A pocket watch."]
+		],
+		"catch": [
+			["husband", "...The copper thing. Point it. Pull the trigger."]
+		],
+		"explain": [
+			["husband", "The wards keep ghosts in. You're in."],
+			["husband", "Congratulations."],
+			["husband", "Help me, and the estate's gold is yours."]
+		]
+	}
+}

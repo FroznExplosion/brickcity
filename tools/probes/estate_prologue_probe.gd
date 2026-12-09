@@ -121,7 +121,7 @@ func _run() -> void:
 	client.pawn.place(PrologueScene.GEAR_AT + Vector3(-0.5, 0.05, 0.0))
 	var near := await _until(func() -> bool:
 		var b := host.body_of(client.my_pid)
-		return b != null and MissionScene._flat(b.global_position, PrologueScene.GEAR_AT) < PrologueScene.REACH, 240)
+		return b != null and MissionScene._flat(b.global_position, PrologueScene.GEAR_AT) < StoryScene.REACH, 240)
 	client.press_interact()
 	var fight := await _until(func() -> bool:
 		return client.has_gear(client.my_pid) and host.stage() == "fight" and client.stage() == "fight", 240)
