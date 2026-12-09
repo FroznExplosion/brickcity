@@ -130,7 +130,11 @@ group_uniforms stud_shadow;
 // Past `stud_shadow_end` it is not worked out at all: it cannot be told
 // there (~10 m), and that was every studded pixel to the horizon.
 uniform bool stud_shadows_enabled = true;
-uniform vec3 sun_dir = vec3(0.55, 0.72, 0.42);  // surface -> light, world space
+// The way the sun's light SHINES (world space), as every scene sets it
+// (TerrainTile.ground_material: -sun.basis.z). Until 2026-12-08 this said
+// "surface -> light" and the shadow was worked out that way: it fell toward
+// the sun, and turned the wrong way as the sun moved.
+uniform vec3 sun_dir = vec3(-0.55, -0.72, -0.42);
 // Scenes without the sky light (the city, the heightfield): the shadow
 // darkens the colour by this much instead, while the sun is up.
 uniform float contact_darken : hint_range(0.0, 1.0) = 0.72;
@@ -705,7 +709,7 @@ void fragment() {
         }
         // Near, the sun up, and the sun reaching here: else nothing to work out.
         float sh_w = (1.0 - smoothstep(stud_shadow_begin, stud_shadow_end, dist))
-                * smoothstep(0.02, 0.1, sun_dir.y);
+                * smoothstep(0.02, 0.1, -sun_dir.y);
         if (stud_shadows_enabled && sh_w > 0.0 && sun_here > 0.01) {
             if (stud_shadow_debug == 1) {
                 shadow_dbg = dist < 10.0 ? vec3(1.0, 0.0, 0.0) : dist < 25.0 ? vec3(0.0, 1.0, 0.0)
@@ -714,7 +718,7 @@ void fragment() {
             // Where the top of the stud's shadow lands. Clamped to one cell so
             // a low sun never needs more than the two taps below; the error at
             // sunset hides inside the building shadows that dominate anyway.
-            vec2 off = -sun_dir.xz / max(sun_dir.y, 0.2) * stud_height;
+            vec2 off = sun_dir.xz / max(-sun_dir.y, 0.2) * stud_height;
             float m = length(off);
             if (m > stud_pitch) {
                 off *= stud_pitch / m;

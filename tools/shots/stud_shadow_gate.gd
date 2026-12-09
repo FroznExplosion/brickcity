@@ -15,7 +15,8 @@ extends RefCounted
 ## Each view is counted twice: as the shader worked them out before
 ## 2026-12-08 (`stud_shadow_debug` 2, every studded pixel) and now (1).
 ##
-## Checks (the user, 2026-12-08): no pixel works a shadow out past
+## Checks (the user, 2026-12-08): in the sun, near studs cast (at least
+## 0.5 % of the walk view's pixels); no pixel works a shadow out past
 ## `stud_shadow_end` + a margin; none in the dark room (the sun does not
 ## reach it: only real light there, and the sky's ambient casts none).
 
@@ -91,11 +92,11 @@ func _run() -> void:
 	await _view("walk", Transform3D(Basis(), eye).looking_at(eye + away * 3.0 + Vector3(0, -1.6, 0)))
 	await _view("horizon", Transform3D(Basis(), eye).looking_at(eye + away * 10.0 + Vector3(0, -0.6, 0)))
 	# Close, straight down at an angle: the shapes, morning to evening.
-	var near_eye := Vector3(e.x, gy + 0.55, e.z)
+	var near_eye := Vector3(e.x, gy + 1.1, e.z)
 	for t in [0.30, 0.42, 0.55, 0.68]:
 		w._time = t
 		await w._frames(8)
-		_cam.global_transform = Transform3D(Basis(), near_eye).looking_at(near_eye + away * 0.5 + Vector3(0, -0.5, 0))
+		_cam.global_transform = Transform3D(Basis(), near_eye).looking_at(near_eye + away * 0.8 + Vector3(0, -1.0, 0))
 		await w._frames(6)
 		await w._shot(UserPaths.DEV + "studshadow_close_%02d.png" % int(t * 100))
 	w._time = 0.42
@@ -154,6 +155,9 @@ func _view(tag: String, t: Transform3D) -> Dictionary:
 	var px_all: int = px[0] + px[1] + px[2] + px[3]
 	var past: int = px[1] + px[2] + px[3]
 	_check(past * 1000 <= all, "%s: no shadow worked out past 10 m (%.2f %% of pixels)" % [tag, 100.0 * past / all])
+	if tag == "walk":
+		# Outdoors at noon the near studs DO cast (the sun reaches them).
+		_check(px[0] * 200 >= all, "walk: shadows worked out near the eye in the sun (%.2f %% of pixels)" % [100.0 * px[0] / all])
 	if tag == "room":
 		_check(px_all * 1000 <= all, "room: no stud shadow in the dark (%.2f %% of pixels)" % [100.0 * px_all / all])
 	return {"studs": n_studs, "px": px, "before": before[0], "all": all}
