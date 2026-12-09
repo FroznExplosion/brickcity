@@ -1,2 +1,3 @@
 {"name": "Desert", "seed": 20261116,
- "gen": {"temp_offset": 0.9, "humid_offset": -0.8, "ocean_threshold": -0.45}}
+ "gen": {"temp_offset": 0.9, "humid_offset": -0.8, "continent_size_m": 20000.0, "continent_skip": 0.15,
+  "landforms": [{"name": "Badlands", "weight": 1.2}, {"name": "Plateau", "weight": 1.0}, {"name": "Steppe", "weight": 1.2}]}}

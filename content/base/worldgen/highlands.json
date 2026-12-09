@@ -1,0 +1,4 @@
+{"name": "Highlands", "seed": 20261116,
+ "gen": {"height_scale": 1.5, "uplift_m": 30.0, "cliff_amount": 0.8, "overhang_amount": 0.9, "overhang_size_m": 7.0, "snow_line_m": 70.0,
+  "landforms": [{"name": "Mountains", "weight": 2.0, "height_m": 100.0}, {"name": "Plateau", "weight": 1.2}, {"name": "Torridonian", "weight": 1.0},
+   {"name": "Steppe", "weight": 0.2}, {"name": "Plains", "weight": 0.3}]}}

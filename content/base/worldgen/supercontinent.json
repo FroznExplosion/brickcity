@@ -1,0 +1,2 @@
+{"name": "Supercontinent", "seed": 20261116,
+ "gen": {"continent_size_m": 30000.0, "continent_skip": 0.6, "continent_variance": 0.1, "uplift_m": 35.0, "island_amount": 0.05}}

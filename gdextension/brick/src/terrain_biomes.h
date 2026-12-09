@@ -68,6 +68,24 @@ struct OreDef {
     float max_m = 100.0f;
 };
 
+/// A LANDFORM (Docs/TerrainGen2.md 1, ReTerraForged's terrain types): one
+/// region of the land takes one landform by weight; near a region's edge the
+/// nearest ones blend. Its height is added over the continent's land height.
+enum LandformKind {
+    LF_STEPPE = 0, LF_PLAINS, LF_HILLS, LF_DALES, LF_PLATEAU, LF_BADLANDS,
+    LF_TORRIDONIAN, LF_MOUNTAINS, LF_VOLCANO, LF_COUNT
+};
+
+struct LandformDef {
+    std::string name;
+    int kind = LF_PLAINS;
+    float weight = 1.0f;     ///< how often a region takes it (0: never)
+    float base_m = 0.0f;     ///< raised this much over the land height
+    float height_m = 10.0f;  ///< its relief
+    float size_m = 300.0f;   ///< its features' horizontal size
+    float cliffs = 1.0f;     ///< how much of the cliff terraces it gets, 0..2
+};
+
 struct DeepBand {
     float top_m = -20.0f;    ///< relative to the sea line; this band below it
     int material = 5;
@@ -78,25 +96,40 @@ struct GenParams {
     // --- world
     float height_scale = 1.0f;
     float sea_m = 20.0f;              ///< absolute Y of the (dry) sea line
-    // --- shape
-    float continent_scale_m = 1400.0f;
-    float ocean_threshold = -0.18f;   ///< continentalness below this is basin
-    float ocean_depth_m = 14.0f;
-    /// THE DEEP OCEAN (Docs/MineOcean.md 2.1): past the shelf (ocean_depth_m),
-    /// from this far under the threshold the floor drops on to deep_ocean_m,
-    /// with trenches trench_m deeper still. deep_ocean_m <= ocean_depth_m: off.
-    float deep_ocean_from = 0.34f;
+    // --- continents (Docs/TerrainGen2.md 1: ReTerraForged's cell continents)
+    /// One continent a cell of a jittered grid this big; the coast is the
+    /// distance to the cell's edge (its Voronoi border), warped and roughened.
+    float continent_size_m = 12000.0f;
+    float continent_jitter = 0.8f;    ///< 0 a square grid, 1 fully random points
+    float continent_skip = 0.25f;     ///< share of cells left as ocean (the spawn's never)
+    float continent_variance = 0.3f;  ///< how much smaller some continents are
+    float continent_warp = 0.33f;     ///< warp of the grid, a share of a cell
+    float coast_roughness = 0.4f;     ///< bays and capes
+    float coast_detail_m = 1600.0f;   ///< their size
+    /// Control points on the continent value (0 at a cell's border, 1 deep
+    /// inland), in order: deep ocean floor, shelf edge, the shore, the coast's
+    /// end, inland. Their gaps are the slope, shelf, beach and coast widths.
+    float deep_ocean_pt = 0.10f;
+    float shelf_pt = 0.22f;
+    float shore_pt = 0.30f;
+    float coast_pt = 0.38f;
+    float inland_pt = 0.50f;
+    float land_height_m = 3.0f;       ///< the land at the inland point, over the sea line
+    float uplift_m = 20.0f;           ///< more, toward a continent's middle
+    float island_amount = 0.15f;      ///< islands in the ocean, 0 none
+    float island_size_m = 1200.0f;
+    float ocean_depth_m = 14.0f;      ///< the shelf's floor
+    /// THE DEEP OCEAN (Docs/MineOcean.md 2.1): past the shelf the floor drops
+    /// to deep_ocean_m, trenches trench_m deeper. deep_ocean_m <= ocean_depth_m: off.
     float deep_ocean_m = 70.0f;
     float trench_m = 20.0f;
-    float base_height_m = 2.5f;
-    float cont_weight_m = 22.0f;
-    float erosion_scale_m = 700.0f;
-    float hill_height_m = 9.0f;
-    float hill_scale_m = 160.0f;
-    float peak_height_m = 70.0f;
-    float mountain_threshold = 0.18f;
-    float mountain_gain = 2.2f;
-    float ridge_scale_m = 420.0f;
+    // --- landforms (Docs/TerrainGen2.md 1)
+    float landform_region_m = 1100.0f; ///< one landform a region this big
+    float landform_blend = 0.3f;       ///< how wide their borders blend, a share of a region
+    float landform_scale = 1.0f;       ///< every landform's horizontal size, x
+    float mountain_variety = 0.5f;     ///< each range its own height
+    float detail_height_m = 2.5f;      ///< small bumps, x the biome's hilliness
+    // --- dry river valleys (until rivers, TerrainGen2.md 5)
     float valley_depth_m = 7.0f;
     float valley_width = 14.0f;
     float valley_scale_m = 900.0f;
@@ -139,16 +172,36 @@ struct GenParams {
     /// Caves below cave_max_depth_m too, down to just over the bedrock: the
     /// deep tier draws them (Docs/MineWorld.md 16).
     bool deep_caves = true;
-    float cave_intensity = 0.5f;
+    // The cave families (Docs/TerrainGen2.md 2): amounts 0..1, sizes in metres.
+    float cave_warp_m = 6.0f;         ///< how far the caves wander off their noise
+    float cave_entrances = 0.35f;     ///< tunnels that reach the surface
+    float spaghetti = 0.6f;           ///< winding tunnels
+    float spaghetti_size_m = 14.0f;   ///< their bends
+    float spaghetti_width = 0.5f;
+    float noodles = 0.25f;            ///< thin squiggly passages
+    float noodle_size_m = 7.0f;
+    float cheese = 0.65f;             ///< caverns
+    float cheese_size_m = 34.0f;
+    float cheese_from_m = 9.0f;       ///< no caverns nearer the surface
+    float pillars = 0.5f;             ///< rock columns in caverns
     float cave_min_depth_m = 1.8f;
     float cave_max_depth_m = 18.0f;
     bool ravines = true;
     float ravine_width = 0.5f;
     float ravine_depth_m = 16.0f;
     // --- climate
-    float biome_scale_m = 800.0f;
-    float temp_offset = 0.0f;
+    float biome_scale_m = 1600.0f;
+    float temp_offset = 0.0f;         ///< the bias: warmer / colder
     float humid_offset = 0.0f;
+    /// ReTerraForged's climate knobs: contrast (more: more of the extremes,
+    /// less: more of the middle), and the range the values are held in.
+    float temp_contrast = 1.0f;
+    float humid_contrast = 1.0f;
+    float temp_min = -1.0f, temp_max = 1.0f;
+    float humid_min = -1.0f, humid_max = 1.0f;
+    float climate_warp_m = 220.0f;    ///< climate sampled this far off: borders bend
+    float climate_edge_m = 18.0f;     ///< and are ragged at this scale
+    float coast_humidity = 0.15f;     ///< wetter near the sea
     float snow_line_m = 50.0f;        ///< above the sea line, every top is snow
     // --- underground
     float bedrock_m = -126.0f;        ///< relative to the sea line: 300 bricks (Docs/MineWorld.md 16)
@@ -156,7 +209,15 @@ struct GenParams {
     std::vector<DeepBand> bands;
     std::vector<OreDef> ores;
     std::vector<BiomeDef> biomes;
+    std::vector<LandformDef> landforms;
 };
+
+/// Gradient (Perlin) noise, -1..1 about. Value noise's blobs sit on its
+/// lattice; this has no grid look (TerrainGen2.md 1, 2).
+float perlin2(float x, float y, uint32_t seed);
+float perlin3(float x, float y, float z, uint32_t seed);
+float pfbm2(float x, float y, uint32_t seed, int octaves, float gain = 0.5f);
+float pfbm3(float x, float y, float z, uint32_t seed, int octaves, float gain = 0.5f);
 
 /// Everything about one column that does not depend on Y.
 struct BColumn {
