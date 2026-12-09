@@ -359,14 +359,16 @@ static func flow(w, spouts: Array[Vector3i]) -> void:
 			continue
 		var best := -1
 		var near := false
+		var around: Array[Vector3i] = [lc + Vector3i(0, COURSE, 0), lc - Vector3i(0, COURSE, 0)]   # pipe bricks over and under
 		for s in SIDES:
 			for dy in range(-COURSE, COURSE + 1):
-				var n: Vector3i = lc + s + Vector3i(0, dy, 0)
-				if w.pipes.has(n) and w.net_of.has(n):
-					near = true
-					var id: int = w.net_of[n]
-					if best < 0 or int(w.nets[id].level) > int(w.nets[best].level):
-						best = id
+				around.append(lc + s + Vector3i(0, dy, 0))
+		for n in around:
+			if w.pipes.has(n) and w.net_of.has(n):
+				near = true
+				var id: int = w.net_of[n]
+				if best < 0 or int(w.nets[id].level) > int(w.nets[best].level):
+					best = id
 		if not near:
 			w.leaks.erase(lc)   # nothing left to leak from
 			continue

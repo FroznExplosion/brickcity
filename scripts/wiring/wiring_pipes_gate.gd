@@ -35,8 +35,16 @@ extends RefCounted
 ##             front onto the ground, taken from the pond (its pressure falls).
 ##   leak      the pond filled again, the valve shut: a shot breaking a pipe
 ##             of the pressured run leaks water into its cell.
+## The pipe brick (Docs/MineWiring.md 35), beside them: a stone tank whose
+## wall has a pipe brick at its intake's course -- intake, pipe, the brick,
+## pipe, a pressure sensor and a lamp outside:
+##   brick     RMB with pipe bricks lays one (the wiring knows a pipe node).
+##   through   water poured in stays in (the pipe brick is solid to it); the
+##             sensor outside reads the intake's pressure through the wall and
+##             lights its lamp.
+##   broken    the pipe brick dug out of the pressured net: it leaks.
 ##   pictures  user://dev/wiring_pipes.png, wiring_pipes_ram.png,
-##             wiring_pipes_out.png.
+##             wiring_pipes_out.png, wiring_pipe_brick.png.
 
 var g = null   # the wiring gate: check, _hold, _picture, _lay_brick, w
 var w: Node = null
@@ -202,6 +210,7 @@ func run(gate) -> void:
 			for z in range(b, b + 2):
 				BrickFluid.remove(Vector3i(x, course + cy, z), 3)
 	await _part_c(x0, z0, y, top)
+	await _pipe_brick(x0, z0, y, top)
 
 
 ## Part c: a pond, a jet, an outlet, a leak (Docs/MineWiring.md 34).
@@ -252,11 +261,17 @@ func _part_c(x0: int, z0: int, y: int, top: int) -> void:
 	w._fly_to(Vector3((a + 3.0) * stud, y * plate + 2.2, (b + 4.0) * stud), Vector3(0, 0, -1))
 	w.walker.pitch = -0.7
 	await w._frames(4)
-	# --- the outlet: the valve opened, water out onto the ground.
+	# --- the outlet: the pond made full again (the jet sprayed some of it
+	# away), the valve opened, water out onto the ground.
+	await _fill_pond(a, b, course, true)
+	for i in 60:
+		await w._frames(4)
+		if int(wr.devices[intake].out) == 2:
+			break
 	wr.use_device(valve)
 	var front := Vector3i(a + 3, course, b - 4)
 	var wet := false
-	for i in 60:
+	for i in 100:
 		await w._frames(4)
 		if int(BrickFluid.cell_info(front).get("fluid", 0)) == BrickFluid.WATER:
 			wet = true
@@ -274,7 +289,7 @@ func _part_c(x0: int, z0: int, y: int, top: int) -> void:
 	g.check("outlet: taken from the pond, its pressure falls (%d)" % int(wr.devices[intake].out), fell)
 	# --- a leak: the pond filled again, the valve shut, a pipe shot.
 	wr.use_device(valve)
-	await _fill_pond(a, b, course)
+	await _fill_pond(a, b, course, true)
 	for i in 60:
 		await w._frames(4)
 		if int(wr.devices[intake].out) == 2 and wr.level_at(Vector3i(a + 4, y, b)) == 2:
@@ -297,9 +312,81 @@ func _part_c(x0: int, z0: int, y: int, top: int) -> void:
 	await w._frames(10)
 
 
-func _fill_pond(a: int, b: int, course: int) -> void:
+## Full of still water: 2 courses in the west column, 1 on the step. `empty`
+## first: what is left there taken out in the same water tick (a pour on
+## water already there would pile up out of the pond).
+func _fill_pond(a: int, b: int, course: int, empty := false) -> void:
+	if empty:
+		for z in range(b, b + 2):
+			for cell in [Vector3i(a, course - 2, z), Vector3i(a, course - 1, z), Vector3i(a + 1, course - 1, z)]:
+				BrickFluid.remove(cell, -1)
 	for z in range(b, b + 2):
 		BrickFluid.place(Vector3i(a, course - 2, z), BrickFluid.WATER, BrickFluid.STILL, 3)
 		BrickFluid.place(Vector3i(a, course - 1, z), BrickFluid.WATER, BrickFluid.STILL, 3)
 		BrickFluid.place(Vector3i(a + 1, course - 1, z), BrickFluid.WATER, BrickFluid.STILL, 3)
 	await w._frames(4)
+
+
+## The pipe brick: a tank's wall carries its intake's pressure out
+## (Docs/MineWiring.md 35).
+func _pipe_brick(x0: int, z0: int, y: int, top: int) -> void:
+	var wr: MineWiring = w.wiring
+	var stud := BrickWorld.get_stud_metres()
+	var plate := BrickWorld.get_plate_metres()
+	var course := floori(y / 3.0)
+	var pm := BrickTerrain.MAT_PIPE_BRICK
+	# Laid with the builder, as a block.
+	var bx := x0 + 13
+	var bz := z0 + 7
+	w._fly_to(Vector3((bx + 0.5) * stud, y * plate + 1.0, (bz - 3) * stud), Vector3(0, 0, 1))
+	w.walker.pitch = -0.6
+	await w._frames(4)
+	g._hold(&"pipe_brick")
+	w.builder.target = {"cell": Vector3i(bx, top, bz), "normal": Vector3i.UP}
+	var laid: bool = w.builder.place_target()
+	await w._frames(2)
+	g.check("brick: RMB with pipe bricks lays one, a pipe node", laid and BrickTerrain.solid_at(bx, y, bz) == pm
+			and wr.wires.has(Vector3i(bx, y, bz)) and wr.pipes.has(Vector3i(bx, y, bz)))
+	# The tank: inside 2 x 2 (x0+13..14, z0+1..2), stone walls 4 courses high,
+	# a pipe brick in its east wall at the bottom course.
+	var a := x0 + 13
+	var b := z0 + 1
+	w.terrain_edited(BrickTerrain.fill_box(Vector3i(a - 1, y, b - 1), Vector3i(a + 2, y + 11, b + 2), BrickTerrain.MAT_STONE, false))
+	w.terrain_edited(BrickTerrain.fill_box(Vector3i(a, y, b), Vector3i(a + 1, y + 11, b + 1), 0, false))
+	await w._frames(6)
+	var node := Vector3i(a + 2, y, b)
+	g._lay_brick(node, 1, 1, pm)
+	await w._frames(4)
+	var intake := Vector3i(a, y, b)
+	var sensor := Vector3i(a + 4, y, b)
+	var lamp := Vector3i(a + 4, y, b + 1)
+	var placed: Array[bool] = [wr.place_device(intake, &"intake"), wr.place_cable(Vector3i(a + 1, y, b), false, true),
+			wr.place_cable(Vector3i(a + 3, y, b), false, true), wr.place_device(sensor, &"pressure_sensor"),
+			wr.place_device(lamp, &"lamp")]
+	g.check("through: the tank's wall a pipe brick, the intake and a pipe inside, a pipe, the sensor and lamp outside (%s, %s)"
+			% [wr.pipes.has(node), placed], wr.pipes.has(node) and not placed.has(false))
+	for cy in 3:
+		for x in range(a, a + 2):
+			for z in range(b, b + 2):
+				BrickFluid.place(Vector3i(x, course + cy, z), BrickFluid.WATER, BrickFluid.STILL, 3)
+	var got := 0
+	for i in 60:
+		await w._frames(4)
+		got = int(wr.devices[sensor].out)
+		if got == 3 and wr.is_lit(lamp):
+			break
+	g.check("through: the sensor outside reads 3 through the wall, its lamp lit (%d)" % got, got == 3 and wr.is_lit(lamp))
+	var outside := int(BrickFluid.cell_info(Vector3i(a + 3, course, b)).get("fluid", 0))
+	var inside := int(BrickFluid.cell_info(Vector3i(a + 1, course, b)).get("fluid", 0))
+	g.check("through: the water stays in -- the pipe brick is solid to it (inside %d, outside %d)" % [inside, outside],
+			inside == BrickFluid.WATER and outside == 0)
+	await g._picture(Vector3((a + 2) * stud, y * plate + 0.3, (b + 1) * stud), Vector3(2.2, 2.6, -1.6), "wiring_pipe_brick.png")
+	# Dug out (a pickaxe's edit): the pressured pipe brick leaks.
+	w.terrain_edited(BrickTerrain.fill_box(node, node + Vector3i(0, 2, 0), 0, false))
+	await w._frames(4)
+	g.check("broken: the pipe brick dug out of the pressured net leaks", not wr.wires.has(node) and wr.leaks.has(node))
+	for x in range(a - 3, a + 8):
+		for z in range(b - 3, b + 6):
+			for cy in range(course - 1, course + 3):
+				BrickFluid.remove(Vector3i(x, cy, z), -1)
+	await w._frames(10)
