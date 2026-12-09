@@ -25,9 +25,10 @@ extends Node3D
 ## it); Start and New Game start the estate new. Then MissionRun.enter: every
 ## machine changes to the hub together, and the host's director counts the
 ## visit. A friend joining a team already in the game goes straight in
-## (MissionRun.catch_up). Start and New Game play the prologue first
-## (EstateStory.md 4, PrologueScene); Resume plays it again only if the save
-## never got past it (no "prologue" beat, no visit), else goes to the hub.
+## (MissionRun.catch_up). Start and New Game play the story scenes first
+## (the prologue, then the robbers: EstateStory.md 4-5); Resume goes on with
+## the first one the save has not finished (MissionRun.next_story), or the
+## hub; a save with a visit to the hub is past them all.
 ##
 ## Invite Players is LAN / IP for now (Estate.md 8.5; Steam later): open the
 ## game to friends (host on a port, the addresses shown), or join one.
@@ -215,13 +216,19 @@ func go(resume: bool) -> void:
 		# Let the loading screen draw before the hub's level is made.
 		await get_tree().process_frame
 		await get_tree().process_frame
-	run.enter("hub" if resume and past_prologue() else "prologue")
+	run.enter(where_to(resume))
 
 
-## Has this estate been past the prologue? (A save from before the prologue
-## existed has visits but no beat.)
-func past_prologue() -> bool:
-	return hub.beat_done(MissionRun.PROLOGUE_BEAT) or hub.visits() > 0
+## Where Start or Resume takes the team: the first story scene not finished,
+## else the hub. (A save from before the story scenes existed has visits but
+## no beats: it goes to the hub.)
+func where_to(resume: bool) -> String:
+	if not resume:
+		return MissionRun.STORY[0]
+	if hub.visits() > 0:
+		return "hub"
+	var next := run.next_story()
+	return next if next != "" else "hub"
 
 
 ## New Game with a save, after the question: the house fades from abandoned
