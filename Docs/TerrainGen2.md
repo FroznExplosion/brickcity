@@ -133,8 +133,10 @@ Minecraft's method on our lookup, with ReTerraForged's knobs (Research 2.6,
 
 The user likes that turned-up cliffs give floating bits; make it a biome on
 purpose. Islands are a **second band** over the column, its own 3D field:
-- Where: a biome (`Floating Islands`) chosen like any land biome, plus a
-  global "islands everywhere" amount; islands over oceans optional.
+- Where: **a setting of every biome** (the user, 2026-12-08: any biome may
+  have islands over it), not a biome of its own. Each BiomeDef gets its
+  island settings (below; amount 0 = none), blended over nearby climate as
+  hilliness is, plus a global multiplier; ocean biomes too.
 - Settings: **amount** (share of the sky band with islands), **density**
   (islands per km²), **size** min/max and **size variation**, **height**
   min/max over the ground, **thickness**, **underside** (flat, tapered,
