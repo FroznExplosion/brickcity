@@ -15669,7 +15669,10 @@ Dictionary BrickTerrain::audit_tile(int tx, int tz, int sy) {
                 | (int64_t)(v + (1 << 23));
     };
     std::set<int64_t> covered;
-    const Array mesh = d.get("mesh", Array());
+    // Glass faces are split into their own mesh (blended): they cover too
+    // (Crystal Caves have glass, TerrainGen2.md 12).
+    for (const char *mesh_key : { "mesh", "glass_mesh" }) {
+    const Array mesh = d.get(mesh_key, Array());
     if (mesh.size() > Mesh::ARRAY_INDEX) {
         const PackedVector3Array verts = mesh[Mesh::ARRAY_VERTEX];
         const PackedVector3Array norms = mesh[Mesh::ARRAY_NORMAL];
@@ -15718,6 +15721,7 @@ Dictionary BrickTerrain::audit_tile(int tx, int tz, int sy) {
                 }
             }
         }
+    }
     }
 
     static const int DIRS[6][3] = {
