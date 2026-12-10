@@ -279,6 +279,9 @@ Deep Caves, Flat.
 - 2026-12-09: **stage 3 built and merged** (section 12): cave biomes, the
   sliver rule, menu tab, presets, the cost probe; the generator probes pass;
   pictures of all 8 cave biomes looked at. Open: see the end of section 12.
+- 2026-12-10: the three found in the pictures fixed (section 12, "Fixed
+  2026-12-10"): flooded caves hold water, the climate points re-balanced, the
+  gate asks for a roofed room.
 
 ## 10. Stage 1 as built (2026-12-09)
 
@@ -396,7 +399,7 @@ Deep Caves, Flat.
   Ice 19 %, Dripstone 19 %, Fungal 12 %, Crystal 11 %, the others 1-2 %, plain
   35 %). Crystal (diorite, glass spikes), Dripstone (cream and red tapered
   columns), Magma (dark stone, obsidian floor) and Fungal (red leaves
-  ceiling over a pool) each read as their own place. Open, not fixed:
+  ceiling over a pool) each read as their own place. Found (fixed below):
   - Flooded shows no water: a big room is no closed pocket, and pools only
     fill closed pockets (pool_compute), so "every pool region full" seldom
     shows. Needs flooding that does not ask for a closed pocket.
@@ -407,3 +410,29 @@ Deep Caves, Flat.
     Lush open to the sky): it should ask for a roofed room.
   - Deep Dark's picture had Crystal's glass in it (the two-biome blend at
     an edge) and white holes far off (deep sections not yet built there).
+- Fixed 2026-12-10:
+  - FLOODED CAVES hold water. A flooded region (by the biome at its middle)
+    has a water table: the topmost flooded region of a column up to 3 bricks
+    under its top, one with a flooded region over it full. Every cave cell
+    under the table is water (cave_pool_water; no closed pocket asked), and
+    a cell of it that would touch dry air beside or under it -- a region not
+    flooded, a lower table, open air -- is rock: a barrier, as Minecraft's
+    aquifers have. fluid_probe 12 finds a flooded region, primes it and
+    checks it: 1931 water cells, 0 beside or over dry air, 0 units moved in
+    30 ticks. Lava pools stay closed pockets.
+  - Climate points spread round the middle (Ice far out at -0.9: shallow
+    caves run cold; Deep Dark not cold: deep ones run warm). Share of the
+    underground by depth, seeds 1337 / 424242, before -> after:
+    2-25 m Ice 18-21 -> 9-12 %, Flooded 1 -> 6-7 %, Lush 6 -> 9 %;
+    25-60 m Flooded 1-2 -> 4 %; 60-85 m Magma 1 -> 7-8 %;
+    85-130 m Magma 7-8 / Deep Dark 14-16 / Crystal 12-13 -> 14 / 13-14 /
+    10-11 %. Each biome a band allows now has 3-14 %; plain stays ~60 %.
+    (A scratch script read cave_biome_at over 1500 columns x 2-130 m.)
+  - The gate asks for a room under a roof: rock over the spot and 4 spots
+    8 studs round it, 4+ bricks under the surface there; waits 240 frames
+    (was 150) before a picture. New pictures (peak 97.1 C, not held back):
+    Flooded a flat sheet of water over the cavern floor with spikes out of
+    it; Lush and Ice roofed (Lush over a pool).
+  - Not changed: the blend of two biomes at an edge (Deep Dark with
+    Crystal's glass) is by design; light, fog, sound and creature tags
+    still to do.

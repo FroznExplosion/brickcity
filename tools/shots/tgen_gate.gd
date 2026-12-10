@@ -11,7 +11,7 @@ extends RefCounted
 ##
 ## `-- --gate=tgen --caves`: the underground biomes (TerrainGen2.md 3)
 ## instead. A scan out from the spawn finds, for each cave biome, a cave room
-## in it (air over a floor, 8 bricks tall or more); the camera flies there
+## in it (air over a floor, 8 bricks tall or more, under a roof); the camera flies there
 ## and takes two pictures down the room's longest runs, lit by a lamp at the
 ## eye: user://dev/tgen_cave_<biome>_<k>.png, each spot printed.
 
@@ -115,7 +115,7 @@ func _caves(c0: Vector2i) -> void:
 				var up := yb
 				while up < yb + 40 and BrickTerrain.solid_at(x, up * 3 + 4, z) == 0:
 					up += 1
-				if up - fl < 8 or fl <= yb - 40:
+				if up - fl < 8 or fl <= yb - 40 or not _roofed(x, z, yb):
 					continue
 				found[b] = Vector3((x + 0.5) * stud, fl * 3 * plate, (z + 0.5) * stud)
 				print("[tgen] %s at %d, %d, course %d (%d m under the surface), room %d bricks tall" % [
@@ -135,13 +135,27 @@ func _caves(c0: Vector2i) -> void:
 		await _cave_shots(found[b], str(names[b]).to_lower().replace(" ", "_"))
 
 
+## A room under a roof: rock over (x, yb, z) and over four spots 8 studs
+## round it, each well under the surface there -- not a crevice or a
+## cavern open to the sky (the first pictures of Lush and Ice were).
+func _roofed(x: int, z: int, yb: int) -> bool:
+	for o in [Vector2i(0, 0), Vector2i(8, 0), Vector2i(-8, 0), Vector2i(0, 8), Vector2i(0, -8)]:
+		var top := BrickTerrain.surface_plate(x + o.x, z + o.y) / 3
+		var y := yb
+		while y < top - 4 and BrickTerrain.solid_at(x + o.x, y * 3 + 1, z + o.y) == 0:
+			y += 1
+		if y >= top - 4:
+			return false
+	return true
+
+
 func _cave_shots(floor_at: Vector3, name: String) -> void:
 	var w := _w
 	var stud := BrickWorld.get_stud_metres()
 	var plate := BrickWorld.get_plate_metres()
 	var eye := floor_at + Vector3(0, 1.4, 0)
 	w._fly_to(eye, Vector3(1, 0, 0))
-	await w._frames(150)
+	await w._frames(240)
 	# The longest open runs at eye height, 16 ways.
 	var cx := floori(eye.x / stud)
 	var cz := floori(eye.z / stud)
