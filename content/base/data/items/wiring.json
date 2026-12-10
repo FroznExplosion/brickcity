@@ -90,6 +90,8 @@
 			"description": "A brick with a blue band that carries the pipes' water pressure through itself: build it into a wall, a floor or a dam to take a pipe through. Water cannot pass it. Shot or dug out of a pressured pipe, it leaks." },
 		"hose_reel": { "name": "Hose reel", "kind": "device", "model": "reel", "max_stack": 16, "hand": "any", "colour": "#33414f", "glyph": "R",
 			"description": "Set it on the edge of a pond or a cistern, facing the water: its hose drops to the bottom (16 bricks at most), and the end works as an intake there -- one pressure for each brick of still water over it. The pipes beside the reel carry it." },
+		"turntable": { "name": "Turntable", "kind": "device", "model": "turntable", "max_stack": 16, "hand": "any", "colour": "#9ea2aa", "glyph": "@",
+			"description": "A 2x2 base that turns what is built on it a quarter turn about its middle -- the bricks on its top and everything stuck to those (12 at most), with any wire or part on them. Right-click: step right, step left (a quarter each time it is powered), swing right, swing left (a quarter while powered, back when not). Build on it with a block in your hand." },
 		"redstone_ore": { "name": "Wire ore",
 			"description": "Ore with copper-red veins: what wire is made from." },
 		"solve_brick": { "name": "Solve brick", "kind": "device", "model": "solve", "max_stack": 16, "hand": "any", "colour": "#dba833", "glyph": "S",
