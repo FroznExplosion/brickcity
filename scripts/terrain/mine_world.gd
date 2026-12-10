@@ -602,6 +602,14 @@ func generate(s: Dictionary) -> void:
 		if a.begins_with("--skin="):
 			skin = float(a.get_slice("=", 1))
 	BrickTerrain.set_skin_depth(skin)
+	# Each surface tile's cave faces more than 3 bricks under their column's
+	# top drawn apart, casting no sun shadow (Docs/TerrainVisibility.md B1).
+	# `-- --under=<m>`: another depth; 0, one mesh as before (A/B).
+	var under := 3.0 * BrickTerrain.get_brick_metres()
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--under="):
+			under = float(a.get_slice("=", 1))
+	BrickTerrain.set_under_split(under)
 	BrickTerrain.reset_gen_params()
 	BrickTerrain.set_gen_params(settings.gen)
 	# The ground's brick fill (Docs/TerrainRegions.md 11). Stage B: held, not
@@ -5648,7 +5656,8 @@ func _gpu_far_plain(on: bool) -> void:
 
 ## The near tiles' ground meshes (their "Surface" nodes).
 func _gpu_surfaces() -> Array:
-	return _streamer.find_children("Surface", "MeshInstance3D", true, false)
+	return _streamer.find_children("Surface", "MeshInstance3D", true, false) \
+			+ _streamer.find_children("SurfaceUnder", "MeshInstance3D", true, false)
 
 
 var _gpu_surf_mats := {}
@@ -6365,6 +6374,17 @@ func _run_stop_gate() -> void:
 			% ["walked" if walk else "flew", secs / 1000.0, speed, fast_hold,
 			mv_gpu[mv_gpu.size() >> 1] if not mv_gpu.is_empty() else 0.0,
 			mv_gpu[int(mv_gpu.size() * 0.9)] if not mv_gpu.is_empty() else 0.0, mv_tris])
+	# The tiles' underground parts (Docs/TerrainVisibility.md B1): how many
+	# and their triangles, against the skins'.
+	var parts := [0, 0, 0, 0]
+	for tile in _streamer.get_children():
+		for k in 2:
+			var mi := tile.get_node_or_null(NodePath(["Surface", "SurfaceUnder"][k])) as MeshInstance3D
+			if mi != null and mi.mesh is ArrayMesh and (mi.mesh as ArrayMesh).get_surface_count() > 0:
+				parts[k] += 1
+				parts[k + 2] += (mi.mesh as ArrayMesh).surface_get_array_index_len(0) / 3
+	print("[mine-stop] under split %.2f m: %d skins (%.2fM triangles), %d underground parts (%.2fM)"
+			% [BrickTerrain.get_under_split(), parts[0], parts[2] / 1e6, parts[1], parts[3] / 1e6])
 	var windows := []
 	var w := {}
 	var tw := Time.get_ticks_msec()

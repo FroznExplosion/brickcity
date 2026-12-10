@@ -5740,6 +5740,157 @@ static Array split_glass(MeshBuf &m) {
     return split_faces(m, 0, (uint8_t)MAT_GLASS);
 }
 
+/// B1 (Docs/TerrainVisibility.md 3): how far under its column's top a surface
+/// tile's face is underground (BrickTerrain.set_under_split); 0: no split.
+static std::atomic<float> g_under_m{ 0.0f };
+
+/// THE UNDERGROUND PART OF A SURFACE TILE (Docs/TerrainVisibility.md B1):
+/// every triangle of the joined mesh `m` whose open side is more than
+/// g_under_m under its column's top, moved into `out` ("under_mesh"), drawn
+/// by a node of its own that casts no sun shadow and is culled by its own
+/// box. What stays is the skin: the top, anything within g_under_m of it,
+/// and whatever is open to the sky (a shaft's column top is its floor, so
+/// its walls are over it).
+///
+/// A column's top is the highest flat up-facing triangle over it (in `m` or
+/// `glass`; a fitted slope's rise over the column below it is not its top).
+/// A face whose open side is past the tile's edge, or over a column with no
+/// flat top (curved ground), stays in the skin: when unsure, it casts.
+///
+/// GEOMETRY ONLY (positions, normals, indices; never the light), so
+/// relight_tile splits a relit tile's joined mesh the same way and its
+/// attribute streams fit the nodes drawn. Vertices keep `m`'s order in each
+/// part; one both parts use is in both.
+static void split_under(MeshBuf &m, const MeshBuf &glass, MeshBuf &out) {
+    const float depth = g_under_m.load(std::memory_order_relaxed);
+    const int ni = m.indices.size();
+    const int nv = m.verts.size();
+    if (depth <= 0.0f || ni < 3 || m.normals.size() != nv) {
+        return;
+    }
+    std::vector<float> top((size_t)TILE * TILE, -1e30f);
+    auto col = [](float x) -> int { return (int)std::floor(x / STUD_M); };
+    auto face_n = [](const Vector3 *nr, const int32_t *ix, int t) -> Vector3 {
+        return nr[ix[t]] + nr[ix[t + 1]] + nr[ix[t + 2]];
+    };
+    const MeshBuf *bufs[2] = { &m, &glass };
+    for (const MeshBuf *b : bufs) {
+        if (b->normals.size() != b->verts.size()) {
+            continue;
+        }
+        const Vector3 *v = b->verts.ptr();
+        const Vector3 *nr = b->normals.ptr();
+        const int32_t *ix = b->indices.ptr();
+        const int n = b->indices.size();
+        for (int t = 0; t + 2 < n; t += 3) {
+            const Vector3 fn = face_n(nr, ix, t);
+            if (fn.y < 0.99f * fn.length()) {
+                continue;   // not a flat top (a fitted slope's rise is not the column's)
+            }
+            const Vector3 &a = v[ix[t]], &bb = v[ix[t + 1]], &c = v[ix[t + 2]];
+            const float hy = std::max(a.y, std::max(bb.y, c.y));
+            // Inside its columns: a face's edges sit up to ~14 mm off the
+            // stud lines (inset bricks), a millimetre over was the next column.
+            const float e = 0.1f * STUD_M;
+            int x0 = col(std::min(a.x, std::min(bb.x, c.x)) + e);
+            int x1 = col(std::max(a.x, std::max(bb.x, c.x)) - e);
+            int z0 = col(std::min(a.z, std::min(bb.z, c.z)) + e);
+            int z1 = col(std::max(a.z, std::max(bb.z, c.z)) - e);
+            x1 = std::max(x1, x0);
+            z1 = std::max(z1, z0);
+            x0 = std::max(x0, 0);
+            z0 = std::max(z0, 0);
+            x1 = std::min(x1, TILE - 1);
+            z1 = std::min(z1, TILE - 1);
+            for (int z = z0; z <= z1; ++z) {
+                for (int x = x0; x <= x1; ++x) {
+                    float &tp = top[(size_t)z * TILE + x];
+                    tp = std::max(tp, hy);
+                }
+            }
+        }
+    }
+    // Each triangle's part: 1 underground.
+    const Vector3 *v = m.verts.ptr();
+    const Vector3 *nr = m.normals.ptr();
+    const int32_t *ix = m.indices.ptr();
+    const int nt = ni / 3;
+    std::vector<uint8_t> part_t((size_t)nt, 0);
+    std::vector<uint8_t> used((size_t)nv, 0);   // bit 0 skin, bit 1 underground
+    bool any = false;
+    for (int k = 0; k < nt; ++k) {
+        const int t = k * 3;
+        Vector3 fn = face_n(nr, ix, t);
+        const float len = fn.length();
+        uint8_t p = 0;
+        if (len > 1e-6f) {
+            fn /= len;
+            const Vector3 &a = v[ix[t]], &bb = v[ix[t + 1]], &c = v[ix[t + 2]];
+            // A point just off the face on its open side: that air's column.
+            const Vector3 o = (a + bb + c) / 3.0f + fn * (0.5f * PLATE_M);
+            const int cx = col(o.x), cz = col(o.z);
+            if (cx >= 0 && cx < TILE && cz >= 0 && cz < TILE) {
+                const float tp = top[(size_t)cz * TILE + cx];
+                const float hy = std::max(a.y, std::max(bb.y, c.y));
+                if (tp > -1e29f && hy < tp - depth) {
+                    p = 1;
+                    any = true;
+                }
+            }
+        }
+        part_t[(size_t)k] = p;
+        for (int j = 0; j < 3; ++j) {
+            used[(size_t)ix[t + j]] |= (uint8_t)(1u << p);
+        }
+    }
+    if (!any) {
+        return;
+    }
+    MeshBuf part[2];
+    std::vector<int32_t> map[2] = { std::vector<int32_t>((size_t)nv, -1), std::vector<int32_t>((size_t)nv, -1) };
+    const Vector3 *mn = m.normals.ptr();
+    const Color *co = m.colours.ptr();
+    const Vector2 *uv = m.uvs.ptr();
+    const Vector2 *uv2 = m.uv2s.ptr();
+    const uint8_t *cu = m.custom0.ptr();
+    const bool has_co = m.colours.size() == nv, has_uv = m.uvs.size() == nv;
+    const bool has_uv2 = m.uv2s.size() == nv, has_cu = m.custom0.size() == nv * 4;
+    for (int i = 0; i < nv; ++i) {
+        const uint8_t u = used[(size_t)i] != 0 ? used[(size_t)i] : 1;   // unused: the skin's
+        for (int p = 0; p < 2; ++p) {
+            if ((u & (1u << p)) == 0) {
+                continue;
+            }
+            MeshBuf &d = part[p];
+            map[p][(size_t)i] = d.verts.size();
+            d.verts.push_back(v[i]);
+            d.normals.push_back(mn[i]);
+            if (has_co) {
+                d.colours.push_back(co[i]);
+            }
+            if (has_uv) {
+                d.uvs.push_back(uv[i]);
+            }
+            if (has_uv2) {
+                d.uv2s.push_back(uv2[i]);
+            }
+            if (has_cu) {
+                for (int k = 0; k < 4; ++k) {
+                    d.custom0.push_back(cu[(size_t)i * 4 + k]);
+                }
+            }
+        }
+    }
+    for (int k = 0; k < nt; ++k) {
+        const int p = part_t[(size_t)k];
+        for (int j = 0; j < 3; ++j) {
+            part[p].indices.push_back(map[p][(size_t)ix[k * 3 + j]]);
+        }
+    }
+    m = part[0];
+    out = part[1];
+}
+
 /// The behind pass (BEHIND_FACE): into `m`, after the main pass; `cells`
 /// stays set (t_behind) for sky_light_pass, which the caller clears.
 static thread_local double t_behind_cells_ms = 0.0, t_behind_mask_ms = 0.0;
@@ -8053,6 +8204,10 @@ void BrickTerrain::set_skin_depth(double metres) {
     }
 }
 double BrickTerrain::get_skin_depth() { return g_skin_m.load(std::memory_order_relaxed); }
+void BrickTerrain::set_under_split(double metres) {
+    g_under_m.store(std::max(0.0f, (float)metres), std::memory_order_relaxed);
+}
+double BrickTerrain::get_under_split() { return g_under_m.load(std::memory_order_relaxed); }
 
 Dictionary BrickTerrain::survey_deep_box(Vector3i eye, int radius, int up, int down) {
     Dictionary out;
@@ -14367,7 +14522,15 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     if (sky_out.has("sky_dark")) {
         out["sky_dark"] = dark;
     }
+    // The detail layer's pieces take the light of the whole joined mesh,
+    // before the underground part leaves it.
+    light_details(jm, detail);
+    const int tris_all = jm.indices.size() / 3;
+    // B1 (Docs/TerrainVisibility.md): the underground part, its own node.
+    MeshBuf ju;
+    split_under(jm, jg, ju);
     out["mesh"] = jm.verts.is_empty() ? Array() : mesh_arrays(jm);
+    out["under_mesh"] = ju.verts.is_empty() ? Array() : mesh_arrays(ju);
     out["glass_mesh"] = jg.verts.is_empty() ? Array() : mesh_arrays(jg);
     out["behind_mesh"] = jb.verts.is_empty() ? Array() : mesh_arrays(jb);
     out["behind_baked"] = behind_baked;
@@ -14379,7 +14542,6 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     out["stud_stride"] = stud_stride();
     out["tufts"] = tufts;
     out["pebbles"] = pebbles;
-    light_details(jm, detail);
     for (int k = 0; k < DK_COUNT; ++k) {
         out[DETAIL_KEYS[k]] = detail[(size_t)k];
     }
@@ -14391,7 +14553,8 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     out["box_region_studs"] = coll_region();
     out["cave_box_count"] = cave_boxes;
     out["piece_count"] = (int)pieces.size();
-    out["triangle_count"] = jm.indices.size() / 3;
+    out["triangle_count"] = tris_all;   // both parts
+    out["under_triangles"] = ju.indices.size() / 3;
     // Cells drawn as a curve, and cells owned by a piece. They must add up
     // to the tile EXACTLY: one top surface a cell, no cell drawn twice (two
     // surfaces in the same place is z-fighting) and none left undrawn (a
@@ -15355,14 +15518,16 @@ static Dictionary relight_rebake(int tx, int tz, const std::vector<std::shared_p
         same = after[i] && was[i] && same_but_light(*was[i], *after[i]);
     }
     if (same) {
-        MeshBuf jm, jg, jb;
+        MeshBuf jm, jg, jb, ju;
         meshbuf_of(full.get("mesh", Array()), jm);
         meshbuf_of(full.get("glass_mesh", Array()), jg);
         meshbuf_of(full.get("behind_mesh", Array()), jb);
-        PackedByteArray am, ag, ab;
+        meshbuf_of(full.get("under_mesh", Array()), ju);
+        PackedByteArray am, ag, ab, au;
         if ((jm.verts.size() > 0 && !attribute_bytes(jm, layout, am))
                 || (jg.verts.size() > 0 && !attribute_bytes(jg, layout, ag))
-                || (jb.verts.size() > 0 && !attribute_bytes(jb, layout, ab))) {
+                || (jb.verts.size() > 0 && !attribute_bytes(jb, layout, ab))
+                || (ju.verts.size() > 0 && !attribute_bytes(ju, layout, au))) {
             same = false;
         } else {
             g_relight_rebake_light.fetch_add(1);
@@ -15377,9 +15542,11 @@ static Dictionary relight_rebake(int tx, int tz, const std::vector<std::shared_p
             out["attr_mesh"] = am;
             out["attr_glass"] = ag;
             out["attr_behind"] = ab;
+            out["attr_under"] = au;
             out["verts_mesh"] = jm.verts.size();
             out["verts_glass"] = jg.verts.size();
             out["verts_behind"] = jb.verts.size();
+            out["verts_under"] = ju.verts.size();
             out["geo_hash"] = full.get("geo_hash", (int64_t)0);
             // The tile drawn has the old regions' number.
             out["geo_hash_was"] = (int64_t)tile_geo_hash(was);
@@ -15756,10 +15923,15 @@ Dictionary BrickTerrain::relight_tile(int tx, int tz, const PackedInt32Array &la
     for (int k = 0; k < DK_COUNT; ++k) {
         out[DETAIL_KEYS[k]] = detail[(size_t)k];
     }
-    PackedByteArray am, ag, ab;
+    // The underground part split off as the bake splits it (geometry only:
+    // the same vertices in the same order as the node drawn).
+    MeshBuf ju;
+    split_under(jm, jg, ju);
+    PackedByteArray am, ag, ab, au;
     if ((jm.verts.size() > 0 && !attribute_bytes(jm, layout, am))
             || (jg.verts.size() > 0 && !attribute_bytes(jg, layout, ag))
-            || (jb.verts.size() > 0 && !attribute_bytes(jb, layout, ab))) {
+            || (jb.verts.size() > 0 && !attribute_bytes(jb, layout, ab))
+            || (ju.verts.size() > 0 && !attribute_bytes(ju, layout, au))) {
         return fall("layout");
     }
     for (const Variant &k : sky_out.keys()) {
@@ -15771,9 +15943,11 @@ Dictionary BrickTerrain::relight_tile(int tx, int tz, const PackedInt32Array &la
     out["attr_mesh"] = am;
     out["attr_glass"] = ag;
     out["attr_behind"] = ab;
+    out["attr_under"] = au;
     out["verts_mesh"] = jm.verts.size();
     out["verts_glass"] = jg.verts.size();
     out["verts_behind"] = jb.verts.size();
+    out["verts_under"] = ju.verts.size();
     out["studs"] = studs;
     out["stud_stride"] = stud_stride();
     out["overlay_bricks"] = bricks_floats(overlay);
@@ -15816,8 +15990,11 @@ Array BrickTerrain::kept_tile_geometry(int tx, int tz) {
         join_mesh(jg, r->glass);
         join_mesh(jb, r->behind);
     }
+    // ...the underground part split off as the bake splits it (last).
+    MeshBuf ju;
+    split_under(jm, jg, ju);
     Array out;
-    for (const MeshBuf *b : { &jm, &jg, &jb }) {
+    for (const MeshBuf *b : { &jm, &jg, &jb, &ju }) {
         out.push_back(b->verts);
         out.push_back(b->indices);
     }
@@ -15874,7 +16051,8 @@ Dictionary BrickTerrain::audit_tile(int tx, int tz, int sy) {
     std::set<int64_t> covered;
     // Glass faces are split into their own mesh (blended): they cover too
     // (Crystal Caves have glass, TerrainGen2.md 12).
-    for (const char *mesh_key : { "mesh", "glass_mesh" }) {
+    // The underground part (B1, Docs/TerrainVisibility.md) is the same mesh cut in two.
+    for (const char *mesh_key : { "mesh", "glass_mesh", "under_mesh" }) {
     const Array mesh = d.get(mesh_key, Array());
     if (mesh.size() > Mesh::ARRAY_INDEX) {
         const PackedVector3Array verts = mesh[Mesh::ARRAY_VERTEX];
@@ -16455,6 +16633,10 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::set_skin_depth);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_skin_depth"),
         &BrickTerrain::get_skin_depth);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_under_split", "metres"),
+        &BrickTerrain::set_under_split);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_under_split"),
+        &BrickTerrain::get_under_split);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("survey_deep_box", "eye", "radius", "up", "down"),
         &BrickTerrain::survey_deep_box);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_deep_section_plates"),

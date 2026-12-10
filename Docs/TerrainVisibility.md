@@ -4,7 +4,7 @@ The user, 2026-12-09: plan how caves can load faster, or load less of them;
 can we skip loading caves the player cannot see; what are the options so
 caves and the surface only draw what is on screen.
 
-Steps 1 and 2 are built (section 5). Section 4 is the proposed order. Mine world only
+Steps 1, 2 and 3 are built (sections 5 and 6). Section 4 is the proposed order. Mine world only
 (`scenes/terrain_test.tscn`); the city and planets have their own paths.
 
 ## 1. What happens today
@@ -37,10 +37,11 @@ caves join the one the player is in or are sealed in rock 60 m away.
   `OccluderInstance3D`s in `planet_buildings.gd`); the mine world does not.
   A hill does not hide the valley behind it, and the ground does not hide
   the caves under it.
-- Cave faces are in the tile's "Surface" mesh, which casts into the sun's
-  shadow map in the 2-tile shadow ring (`TerrainTile.set_casts_shadow`): the
-  shadow pass draws caves the sun can never reach (section 17: shadow
-  cascades draw the geometry again).
+- Cave faces are in the tile's "Surface" mesh. (This plan first said it
+  casts into the sun's shadow map in a 2-tile ring; in the mine world it
+  does not: `mine_world.gd` sets `shadow_radius = -1`, the ground never
+  casts, because a brick top shadowing itself drew a grain over every lit
+  surface, MineWorld.md 11. Found in step 3, section 6.)
 - Already right: studs, scatter and detail layers by reach
   (`TerrainDeep.apply_reach`, MineWorld.md 24); colliders only near the eye;
   new ground bakes at low priority (26); unchanged surfaces not re-uploaded
@@ -169,7 +170,7 @@ MineWorld.md 23); per-triangle culling beyond back faces.
 |---|---|---|---|
 | 1 | Measure: a surface tile's bake with caves to 18 m against to 5 m; triangles drawn and GPU ms on the surface with cave faces dropped; the deep tier at Cave view distance 4 and 8 (`--gate=deep`, `--gate=stop --walk`); how many sections a box holds against how many are joined to the eye's cave | small | numbers to choose by |
 | 2 | A1: shallow surface tiles + entrance prefetch | medium | bake time, streaming, memory on the surface |
-| 3 | B1: skin and underground as separate parts; no sun shadow for the underground part | small-medium | GPU (shadow pass), frustum culling |
+| 3 | B1: skin and underground as separate parts; no sun shadow for the underground part | small-medium | frustum culling; the parts B2 hides (built: no change on the walk, section 6) |
 | 4 | A2: survey + load by search underground | medium | bake time underground, Cave view distance 8 affordable |
 | 5 | B2: per-frame visibility search | medium | draws underground and on the surface |
 | 6 | B3: occlusion culling with tile occluders | medium, measure first | hills hide what is behind them |
@@ -281,3 +282,66 @@ shadow for the underground part) is the next win on the surface. The GPU
 difference is small because the shadow pass and the far tier dominate it.
 Cave view 4 was not run: on the surface the deep tier is off at any
 distance, so only the prefetch's reach would change.
+
+## 6. State (2026-12-10): step 3 (B1) built, measured and merged
+
+**Built:**
+- `BrickTerrain.set_under_split(m)` (default 0, off; the mine world sets
+  3 bricks, 1.26 m; `-- --under=<m>`, 0 for one mesh as before). build_tile
+  cuts the joined mesh: a triangle goes to `under_mesh` when the air just
+  off its open side is in a column whose top (the highest FLAT up-facing
+  triangle over it) is more than the depth above the triangle's highest
+  corner. A shaft's column top is its floor, so its walls stay in the skin;
+  a face whose air is past the tile's edge or over a column with no flat
+  top stays in the skin. Geometry only (never the light): relight_tile,
+  relight_rebake and kept_tile_geometry cut the same way and hand back
+  `attr_under` / `verts_under`.
+- TerrainTile draws it as `SurfaceUnder`: same material, its own box,
+  `cast_shadow` always off (set_casts_shadow leaves it off). It is in
+  SURFACE_KEYS (in-place refreshes, the kept-surface hash) and
+  LIGHT_SURFACES (light-only rewrites; a deep section's rewrite counts 0).
+- Two details found on the way: a face's edges sit up to 14 mm off the stud
+  lines, so a top face's columns are taken 0.1 stud inside its box (1 mm
+  over was the next column); and the field's top (surface_plate, solid_at)
+  can be a plate under the drawn top (a cover plate).
+- terrain_vis_probe's split part (40 tiles, 5 m skin): 148.5k triangles ->
+  skin 83.3k + underground 65.2k (44 %); every triangle kept; no
+  underground triangle's air within the depth (+1 plate) of its column's
+  top. terrain_audit audits both parts with the split on; the edit bench
+  compares `attr_under` too. The mine `--gate=stop` prints the parts.
+
+**Surface walk** (`--gate=stop --walk --view-cave_tiles=8`, from the
+worktree with the test window, editor closed, nothing else running, each
+run started at 62-67 C; peaks 89-95 C, none held back). Standing, 8 s:
+
+| | `--under=0` (one mesh) | split at 1.26 m |
+|---|---|---|
+| near tiles: skin / underground parts | one mesh | 192 skins 0.47M, 185 parts 0.59M triangles |
+| standing: triangles drawn | 0.59-0.62M | 0.60-0.61M (two runs) |
+| standing: `sh` shadow triangles | 0.09M | 0.09M |
+| standing: GPU ms (mean of the windows) | 10.3 | 10.4 / 10.4 |
+| moving: frames over 33 ms | 0 | 1 / 0 |
+
+**No change.** The underground part casts no shadow, but in the mine world
+the ground never cast one (section 1, corrected): the 0.09M shadow triangles
+are trees, the player and debris. And at walking height, looking a little
+down, the underground parts' boxes of the tiles ahead are in the frustum,
+so culling drops few of them. Run A's moving numbers were taken with free
+RAM down to 309 MB (paging), so its main-thread figures are not compared.
+
+So B1 alone is not a win on the surface walk; it stays on (no cost seen:
+same draws, same GPU) because it is the part B2 hides, and frustum culling
+does drop it looking level or up (from a hill to the horizon; not measured).
+Cheap to undo: `set_under_split(0)`.
+
+**Probes:** mine_world, fluid, terrain_collapse, terrain_bricks,
+terrain_audit, jut, terrain_nav, edge_slopes `-- --fitted` and terrain_vis
+pass; `--gate=entrance` passes (floor section drawn 3 frames after the eye
+arrived 25 m off); `--gate=deep` loads 405 sections underground, the walker
+lands standing. The edit bench `-- --check --quick` fails "kept light equals
+a fresh fill" (394 and 222 cells) with main's copy of the bench too: not
+this change.
+
+**Next:** B2 (per-frame visibility search) is the step that would hide the
+underground parts on the surface; it needs A2's face bits, which section 5
+found would not save loading but could still drive drawing.
