@@ -102,10 +102,10 @@ func set_view(node: Node3D) -> void:
 
 
 ## The layout `name` from the content packs, or {} (with a warning).
-static func load_layout(layout: String) -> Dictionary:
-	var path := ContentPacks.resolve("rooms/%s.json" % layout)
+static func load_layout(layout_id: String) -> Dictionary:
+	var path := ContentPacks.resolve("rooms/%s.json" % layout_id)
 	if path == "":
-		push_warning("EstateLevel: no layout rooms/%s.json" % layout)
+		push_warning("EstateLevel: no layout rooms/%s.json" % layout_id)
 		return {}
 	var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
 	return parsed if parsed is Dictionary else {}

@@ -200,11 +200,11 @@ func _lay_tile(r: BuildRecipe, key: Vector3i, ids: Array) -> Dictionary:
 		var pn := r.part_of(i)
 		if not palette.has(pn):
 			continue
-		var got := world.place_block(chunk, r.cell_of(i) - lo, palette[pn], r.colour_of(i))
-		if got >= 0:
+		var at_block := world.place_block(chunk, r.cell_of(i) - lo, palette[pn], r.colour_of(i))
+		if at_block >= 0:
 			placed += 1
 			if r.material_of(i) != 0:
-				world.set_block_material(chunk, got, r.material_of(i))
+				world.set_block_material(chunk, at_block, r.material_of(i))
 	if placed == 0:
 		world.release_chunk(chunk)
 		return {}
@@ -355,16 +355,16 @@ static func _compact(a: Array) -> Array:
 		return a
 	var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX]
 	var vin: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
-	var remap := PackedInt32Array()
-	remap.resize(vin.size())
-	remap.fill(-1)
+	var remapped := PackedInt32Array()
+	remapped.resize(vin.size())
+	remapped.fill(-1)
 	var keep := PackedInt32Array()
 	for k in idx.size():
 		var v := idx[k]
-		if remap[v] < 0:
-			remap[v] = keep.size()
+		if remapped[v] < 0:
+			remapped[v] = keep.size()
 			keep.append(v)
-		idx[k] = remap[v]
+		idx[k] = remapped[v]
 	if keep.size() == vin.size():
 		return a
 	var out := []
