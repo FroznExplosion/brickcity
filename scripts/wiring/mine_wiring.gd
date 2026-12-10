@@ -161,6 +161,8 @@ const DEVICES := {
 	# Stage 4b (section 37): scripts/wiring/wiring_turntable.gd. 2 x 2, laid
 	# in front-right of where it is placed (as a trapdoor).
 	&"turntable": {"kind": "turntable", "plates": 3, "w": 2, "d": 2, "facing": true},
+	# Section 38: scripts/wiring/wiring_winch.gd. Its rope goes down in front.
+	&"winch": {"kind": "winch", "plates": 3, "facing": true},
 	# Puzzles (Docs/MinePuzzles.md 9): scripts/puzzles/puzzle_sites.gd.
 	&"solve_brick": {"kind": "solve", "plates": 3, "w": 2, "d": 2, "facing": true, "omni": true},
 	&"dial": {"kind": "dial", "plates": 3, "facing": true, "omni": true},
@@ -534,6 +536,8 @@ func _live() -> bool:
 			return true    # a stalled push tries again each tick
 		if k == "turntable" and WiringTurns.live(d):
 			return true    # a quarter still to make
+		if k == "winch" and WiringWinch.live(self, c, d):
+			return true    # still winching
 	return false
 
 
@@ -764,7 +768,7 @@ func place_device(c0: Vector3i, item: StringName, on := false, force := false, f
 	var op := str(DEVICES[item].get("op", ""))
 	var st := setting
 	if st < 0:
-		st = 2 if op == "delay" else (5 if op == "pulse" else 0)
+		st = 2 if op == "delay" else (5 if op == "pulse" else (WiringWinch.TRAVEL_DEFAULT if WiringWinch.is_winch(item) else 0))
 	var f := clampi(facing, 0, FACE_UP if can_face_up(item) else 3)
 	var node := _device_node(c, item, f)
 	add_child(node)
@@ -838,6 +842,8 @@ func use_device(c: Vector3i, how := "use") -> bool:
 				d.on = not bool(d.on)
 			"turntable":
 				WiringTurns.use(self, c, d)
+			"winch":
+				WiringWinch.use(self, c, d)
 			"dispenser", "dropper", "motion", "light", "fluidsense":
 				return WiringTraps.use(self, c, d)
 			"gate":
@@ -1369,8 +1375,10 @@ func _evaluate() -> void:
 			if not want:
 				d["load"] = 0
 			_show_device(c)
-	# 3a'. Turntables: a quarter turn of what stands on them (section 37).
+	# 3a'. Turntables: a quarter turn of what stands on them (section 37);
+	# winches: a course up or down of what hangs on them (section 38).
 	WiringTurns.evaluate(self)
+	WiringWinch.evaluate(self)
 	# 3b. Doors and trapdoors: power turning on opens them, turning off shuts
 	# them; RMB in between opens or shuts by hand (Minecraft's iron door is
 	# power only, its wooden one hand only: here both).
@@ -1981,6 +1989,7 @@ func _held_cells() -> Dictionary:
 		_held_from(tops, queue)
 	var seen := {}
 	var out := {}
+	WiringWinch.held_cells(self, out)   # what hangs on a winch (section 38)
 	while not queue.is_empty() and seen.size() < PISTON_LIMIT * 8:
 		var b: Dictionary = queue.pop_back()
 		if seen.has(b.key):
@@ -2727,6 +2736,8 @@ func readout(target: Dictionary) -> String:
 		parts.append_array(WiringPipes.readout(self, c, d))
 		if WiringTurns.is_turntable(d.item):
 			parts.append_array(WiringTurns.readout(self, c, d))
+		if WiringWinch.is_winch(d.item):
+			parts.append_array(WiringWinch.readout(self, c, d))
 		if PuzzleSites.is_part(d.item) or PuzzleSites.device_sealed(self, c):
 			parts.append_array(PuzzleSites.readout(self, c, d))
 		return " | ".join(parts)
@@ -2919,6 +2930,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringPipes.build(self, root, str(def.kind), box)
 		"turntable":
 			WiringTurns.build(self, root, box)
+		"winch":
+			WiringWinch.build(self, root, box)
 		"solve", "dial", "clue", "pplate":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
@@ -3305,6 +3318,8 @@ func _show_device(c: Vector3i) -> void:
 			WiringPipes.show(self, c, d, node)
 		"turntable":
 			WiringTurns.show(self, c, d, node)
+		"winch":
+			WiringWinch.show(self, c, d, node)
 		"solve", "dial", "clue", "pplate":
 			PuzzleSites.show(self, d, node)
 		"switch":
@@ -3399,6 +3414,8 @@ func to_save() -> Dictionary:
 				"setting": int(d.setting)}
 		if d.has("load"):
 			devs[key_of(c)]["load"] = int(d.load)   # a hydraulic piston's (section 36)
+		if d.has("raised"):
+			devs[key_of(c)]["raised"] = int(d.raised)   # a winch's (section 38)
 		if d.has("turns"):
 			devs[key_of(c)]["turns"] = int(d.turns)   # a turntable's (section 37)
 			devs[key_of(c)]["swung"] = int(d.get("swung", 0))
@@ -3476,6 +3493,9 @@ func restore(saved) -> void:
 				WiringTraps.restore_extra(devices[at], e)
 				if e.has("load"):
 					devices[at]["load"] = int(e.load)
+				if e.has("raised"):
+					devices[at]["raised"] = int(e.raised)
+					devices[at].on = int(e.raised) > 0
 				if e.has("turns"):
 					devices[at]["turns"] = int(e.turns)
 					devices[at]["swung"] = int(e.get("swung", 0))
