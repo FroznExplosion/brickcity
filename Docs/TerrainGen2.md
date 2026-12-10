@@ -276,13 +276,9 @@ Deep Caves, Flat.
 - 2026-12-08: plan written (this doc). Research in TerrainGenResearch.md.
   Stage 1 started in worktree `bc-tgen`, branch `terrain-gen2`.
 - 2026-12-09: **stages 1 and 2 built** (sections 10, 11).
-- 2026-12-09: **stage 3 built, not yet merged** (section 12): cave biomes,
-  the sliver rule, menu tab, presets, the cost probe. mine_world_probe
-  passes. LEFT: run `--gate=tgen --caves` (pictures of the cave biomes, not
-  yet run or looked at), the other generator probes (fluid,
-  terrain_collapse, terrain_bricks, terrain_audit, jut, edge_slopes
-  `-- --fitted`, terrain_nav), then merge. Stopped at 83 % of the 5-hour
-  plan window.
+- 2026-12-09: **stage 3 built and merged** (section 12): cave biomes, the
+  sliver rule, menu tab, presets, the cost probe; the generator probes pass;
+  pictures of all 8 cave biomes looked at. Open: see the end of section 12.
 
 ## 10. Stage 1 as built (2026-12-09)
 
@@ -388,3 +384,26 @@ Deep Caves, Flat.
   10585 / 9351 (-12 %); section boxes 337 / 328 / 301, tris 3312 / 3207 /
   2982. (Separate probe runs swung 27-42 ms a tile with heat: only the
   interleaved numbers count.) mine_world_probe PASS with both on.
+- Probes (after merging main): mine_world, fluid (82/0), terrain_collapse,
+  terrain_bricks, terrain_audit, jut, edge_slopes `-- --fitted`, terrain_nav
+  all PASS. terrain_audit first failed: 16848 "undrawn" faces, all in Crystal
+  Caves. They were drawn, as glass, which the mesher splits into its own
+  `glass_mesh` that the audit never read (no generated cave had glass
+  before). The audit now reads both meshes; it also takes `-- --gen-off=`
+  (biomes off: 655189 exposed faces, on: 703156, 0 undrawn either way).
+- Pictures (`-- --gate=tgen --caves`, seed default, 2026-12-09; peak 97 C,
+  not held back): the scan found all 8 within 2000 studs (underground share:
+  Ice 19 %, Dripstone 19 %, Fungal 12 %, Crystal 11 %, the others 1-2 %, plain
+  35 %). Crystal (diorite, glass spikes), Dripstone (cream and red tapered
+  columns), Magma (dark stone, obsidian floor) and Fungal (red leaves
+  ceiling over a pool) each read as their own place. Open, not fixed:
+  - Flooded shows no water: a big room is no closed pocket, and pools only
+    fill closed pockets (pool_compute), so "every pool region full" seldom
+    shows. Needs flooding that does not ask for a closed pocket.
+  - Lush, Flooded, Magma and Deep Dark are 1-2 % of the underground (their
+    climate points / depth ranges are far out); Ice and Dripstone take
+    most. Re-balance the climate points.
+  - The gate picks rooms near the top (Ice 6 m under, a crevice to the sky;
+    Lush open to the sky): it should ask for a roofed room.
+  - Deep Dark's picture had Crystal's glass in it (the two-biome blend at
+    an edge) and white holes far off (deep sections not yet built there).
