@@ -6751,7 +6751,9 @@ func _run_entrance_gate() -> void:
 	print("[mine-entrance] 25 m off: floor section %s after %d frames; tier %s, %d sections drawn, %d prefetched"
 			% ["drawn" if _deep._secs.has(key) else "NOT drawn", waited, "on" if _deep.active else "off",
 			_deep._secs.size(), _deep.prefetched])
-	# At the mouth, then in it, looking along the path.
+	# At the mouth, then in it, looking along the path. The check is at the
+	# mouth: in it the tier may be on, and then it loads them anyway.
+	var ok := false
 	for step in [["mouth", mouth, 6], ["in", inside, 8]]:
 		var c0: Vector3 = at.call(path[int(step[1])])
 		var c1: Vector3 = at.call(path[mini(int(step[1]) + int(step[2]), path.size() - 1)])
@@ -6764,10 +6766,11 @@ func _run_entrance_gate() -> void:
 		await _frames(20)
 		await _shot(UserPaths.DEV + "mine_entrance_%s%s.png" % [step[0], pre])
 		var luma: float = await _mean_luma()
+		if step[0] == "mouth":
+			ok = _deep._secs.has(key)
 		print("[mine-entrance] %s (%.1f m under): floor section %s, tier %s, %d sections drawn, picture mean %.3f"
 				% [step[0], under.call(path[int(step[1])]), "drawn" if _deep._secs.has(key) else "NOT drawn",
 				"on" if _deep.active else "off", _deep._secs.size(), luma])
-	var ok := _deep._secs.has(key)
 	print("[mine-entrance] %s: the floor section under the mouth is %s when the eye reaches it (prefetch %s)"
 			% ["PASS" if ok else "FAIL", "drawn" if ok else "not drawn", "on" if _deep.prefetch else "off"])
 	get_tree().quit()

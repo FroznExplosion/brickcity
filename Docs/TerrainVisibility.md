@@ -4,7 +4,7 @@ The user, 2026-12-09: plan how caves can load faster, or load less of them;
 can we skip loading caves the player cannot see; what are the options so
 caves and the surface only draw what is on screen.
 
-Nothing here is built. Section 4 is the proposed order. Mine world only
+Steps 1 and 2 are built (section 5). Section 4 is the proposed order. Mine world only
 (`scenes/terrain_test.tscn`); the city and planets have their own paths.
 
 ## 1. What happens today
@@ -185,42 +185,61 @@ Area: Terrain (`brick_terrain.*`, `scripts/terrain/`). The TerrainGen2 work
 step 7 belongs with it, and step 2 moves the line B that its caves use, so
 merge main between them.
 
-## 5. State (2026-12-09, branch `terrain-vis`, worktree `C:\Users\lbaun\bc-tvis`)
-
-Not merged. Built, not yet checked by the probes or in the game.
+## 5. State (2026-12-10): steps 1 and 2 built and merged
 
 **Built (step 2, A1):**
-- `BrickTerrain.set_skin_depth(m)` (default 5; 0 = the old floor). With the
-  deep tier on, a tile's floor is `lowest surface - skin` (whole bricks),
-  except that ravine columns keep `low_p`
-  (`mask_floor`/`tile_floor_of`/`sample_tile`, cached floors keep both values).
-  `BColumn.ravine` (terrain_biomes.cpp `column_base`) means cave_cell's
-  ravine line can pass at its widest.
-- `TileSample::entrance`: the open fill runs from the sky first, alone. Air it
-  reaches 2 bricks or more under its column's generated top, or in the mask's
-  bottom brick, sets the flag. build_tile returns `entrance` and `mask_floor`.
-- `TerrainStreamer.entrances` (tile -> floor plate) is shared with
-  `TerrainDeep.entrances`. While the tier is off, `_plan_prefetch` takes
-  entrance tiles within 25 m and their 8 neighbours, and wants the floor's
-  section plus 1 under it at low priority. `_drop` keeps those sections. The
-  30-plate trigger is unchanged.
+- `BrickTerrain.set_skin_depth(m)` (default 5 m; 0 gives the old floor).
+  While the deep tier is on, a surface tile's floor is its lowest surface
+  less the skin (whole bricks), except that columns where a ravine can open
+  keep `low_p`. The ravine test is `BColumn.ravine` in terrain_biomes.cpp
+  `column_base`: cave_cell's ravine line at its widest. The skin is applied
+  in `mask_floor`, which both `tile_floor_of` (deep_top) and `sample_tile`
+  use. Cached tiles keep both floor values, so toggling the deep tier stays
+  correct.
+- `TileSample::entrance`: the open-air fill runs from the sky first, alone.
+  Sky air that goes 2 bricks or more under the tile's LOWEST generated top,
+  or into the mask's bottom brick, flags the tile. (Measuring under each
+  column's own top flagged overhang shade: 118 of 144 tiles; now 35.)
+  build_tile returns `entrance` and `mask_floor`.
+- `TerrainStreamer.entrances` (tile -> floor plate) is the same dictionary as
+  `TerrainDeep.entrances`. While the deep tier is off, `_plan_prefetch` takes
+  entrance tiles within 25 m and their 8 neighbours, and wants each floor's
+  section and one under it, at low priority. `_drop` keeps those sections
+  while they are wanted. The 30-plate depth trigger is unchanged and stays
+  the fallback.
 - Mine world flags: `-- --skin=<m>` and `-- --no-prefetch` (A/B).
+  `--gate=entrance` finds a roofed cave mouth on an entrance tile, follows
+  the sky's air down into it, and takes pictures 25 m off, at the mouth and
+  3 m in (`mine_entrance_*.png`). It fails if the mouth's floor section is
+  not drawn by the time the eye stands at the mouth.
 - `BrickTerrain.survey_deep_box(eye, radius, up, down)` and
-  `tools/probes/terrain_vis_probe.gd` (`-- --survey` = survey only).
+  `tools/probes/terrain_vis_probe.gd` (`-- --survey` runs the survey only).
+- mine_world_probe: the sky pass may now take 60 % of a tile's bake (was
+  50 %). The skin took ~45 % of the bake's caves away while the pass stayed
+  at ~5 ms, so its share rose to 51 %.
 
-**Step 1 numbers** (terrain_vis_probe, seed 424242, 40 tiles; timed while
-other chats ran tests, so the ms are only indicative):
+**Numbers** (terrain_vis_probe, seed 424242, 40 tiles; two runs, the second
+with one other chat's probe going):
 
-| | old floor (18 m caves) | 5 m skin |
+| | old floor (caves to 18 m) | 5 m skin |
 |---|---|---|
-| tile bake mean / median / worst | 33.4 / 34.1 / 51.2 ms | 18.7 / 16.2 / 45.6 ms |
+| tile bake mean / median / worst | 32.5 / 34.0 / 47.4 ms | 18.6 / 16.6 / 45.3 ms |
 | triangles (40 tiles) | 233.9k | 122.3k (-48 %) |
 | collider boxes (cave) | 24.9k (19.2k) | 13.2k (7.5k) (-47 %) |
-| mask under the middle column | 20.3 m | 8.8 m |
-| tiles with an entrance | - | 5 of 40 |
+| mask depth under the middle column | 20.3 m | 8.8 m |
 
-The skin hands the deep tier 72 sections (1.8 a tile) at 19.3 ms each. They
-load only when the player goes under or comes near an entrance.
+The skin hands the deep tier 1.8 sections a tile, at 19 ms each. They load
+only underground or near an entrance.
+
+In the game (`--gate=entrance`, the default world): 35 of 144 built tiles
+have an entrance. On the surface by spawn the prefetch holds 50-60 sections
+(about 1 s of bakes at low priority), against the ~14 ms saved on each of
+the 144 surface tiles.
+
+- **Prefetch on:** the mouth's floor section was drawn 3 frames after the
+  eye arrived 25 m off. The shaft's bottom is dark rock.
+- **Prefetch off:** nothing was drawn under the mouth until the eye went in
+  (tier on at 7.8 m), and the shaft's bottom showed bright void.
 
 Survey from 5 eyes in deep caves:
 
@@ -230,23 +249,18 @@ Survey from 5 eyes in deep caves:
 | 8 | 2,601 | 1,470-2,201 | 1,465-2,197 | 1,434-2,167 (97-99 %) |
 
 **So A2 (load by air search) saves almost nothing:** stage 2's caves join
-nearly every section in the box. Only fully solid sections (<1 %) could be
-skipped. Drop A2 as a loading win. Underground, the remaining levers are the
-Cave view distance itself (4 holds 405 sections against 2,601 at 8), B1, and
-B2 drawing by direction and frustum (not by connectivity alone).
+nearly every section in the box, and only fully solid sections (<1 %) could
+be skipped. Drop A2 as a loading win. Underground, the remaining levers are
+the Cave view distance itself (405 sections at 4 against 2,601 at 8), B1,
+and B2 drawing by direction and frustum (not by connectivity alone).
 
-**Left for step 2 to be done:**
-1. Run the probes: mine_world, fluid, terrain_collapse, terrain_bricks,
-   terrain_audit, jut, edge_slopes `-- --fitted`, terrain_nav, and
-   terrain_vis. Some checks scan for cave floors under the tile floor
-   (mine_world `_check_cave_colliders` needs >5 floors): with a 5 m skin
-   they find fewer, so read what each check is for before changing it.
-2. Write a `--gate=entrance` in mine_world.gd: an entrance tile near spawn
-   (`_streamer.entrances`), a BFS from the sky to the deepest air, shots at
-   the mouth and 3 m in (tier still off), and a check that the floor's
-   sections are in `_deep._secs`. Compare with `--no-prefetch`.
-3. `--gate=deep` (seams across the higher floor) and `--gate=stop --walk`
-   at Cave view 4 and 8 (`--view-cave_tiles=N`), with `--skin=0` against the
-   default. Editor closed, one windowed run at a time, heat_sum after each.
-4. Re-time terrain_vis_probe on a quiet machine. Merge main (tgen-stage3
-   touches terrain_biomes.cpp near `column_base`), then merge --no-ff and push.
+**Probes:** mine_world, fluid, terrain_collapse, terrain_bricks,
+terrain_audit, jut, terrain_nav, edge_slopes `-- --fitted` and terrain_vis
+all pass. `--gate=deep`: see the merge commit.
+
+**Not taken:** `--gate=stop --walk` at Cave view 4 and 8, `--skin=0`
+against the default. Another chat ran windowed cave-walk gates throughout,
+the chip sat at 85-90 C, and the 5-hour budget was near its end. Take them
+on a quiet machine with the editor closed:
+`-- --gate=stop --walk --view-cave_tiles=8` with and without `--skin=0`.
+That run is step 1's last number and step 2's "after".
