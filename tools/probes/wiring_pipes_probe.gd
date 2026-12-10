@@ -51,6 +51,14 @@ extends SceneTree
 ##   jet      pushes a body in front along its line (and up a little); not
 ##            one behind it, past its reach or past a wall; more pressure
 ##            reaches farther; facing up it throws up; it sprays a little.
+## Pipe bricks (Docs/MineWiring.md 35), the probe's own ground cells:
+##   brick    a course of pipe brick is a node in `wires` and `pipes`; a pipe
+##            either side of it is one pipe net through it (pressure carried
+##            through a wall); one stacked on it joins; a wire brick beside it
+##            and a wire on it stay apart; a lamp beside it stays dark; a
+##            pressure sensor beside it reads it; saved as a pipe brick;
+##            broken out (pressured) it leaks and the far side loses
+##            pressure; a wire brick laid in its place is a wire node.
 
 var _pass := 0
 var _fail := 0
@@ -122,6 +130,7 @@ func _init() -> void:
 	_outlet(_w)
 	_leak(_w)
 	_jet(_w)
+	_pipe_bricks(_w)
 	WiringPipes.fluid_fn = Callable()
 	WiringPipes.place_fn = Callable()
 	WiringPipes.remove_fn = Callable()
@@ -729,3 +738,73 @@ func _jet(w: MineWiring) -> void:
 	_ok("facing up: a body over it is thrown up (%s)" % [_pushes.back() if not _pushes.is_empty() else "none"],
 			not _pushes.is_empty() and (_pushes.back() as Vector3).y > 5.0)
 	_bodies = []
+
+
+# --- pipe bricks ----------------------------------------------------------------
+
+## A course of terrain material `m` at (x, course, z) in the probe's ground
+## (0: air), and the check its edit runs (the scan finds it).
+func _course(w: MineWiring, x: int, course: int, z: int, m: int) -> void:
+	for p in 3:
+		var c := Vector3i(x, course * 3 + p, z)
+		if m == 0:
+			_extra.erase(c)
+		else:
+			_extra[c] = m
+	w.check(Vector3i(x, course * 3, z), Vector3i(x, course * 3 + 2, z))
+
+
+func _pipe_bricks(w: MineWiring) -> void:
+	print("pipe bricks")
+	var pm := WiringLinks.pipe_material()
+	var wm := WiringLinks.wire_material()
+	_ok("the library knows the pipe brick (material %d, MAT_PIPE_BRICK %d)" % [pm, BrickTerrain.MAT_PIPE_BRICK],
+			pm > 0 and pm == BrickTerrain.MAT_PIPE_BRICK)
+	_fresh(w)
+	_pond(0, 0, 4.0)
+	w.place_device(Vector3i(0, 0, 0), &"intake")
+	w.place_cable(Vector3i(1, 0, 0), false, true)
+	# A stone wall at x = 2, 2 courses high; its bottom middle course a pipe
+	# brick; a gap at z = -1 for a lamp right beside the brick.
+	for z in [0, 1]:
+		for y in range(0, 6):
+			_extra[Vector3i(2, y, z)] = 4
+	_course(w, 2, 0, 0, pm)
+	var node := Vector3i(2, 0, 0)
+	_ok("a course of pipe brick is a pipe node", w.wires.has(node) and w.pipes.has(node))
+	w.place_cable(Vector3i(3, 0, 0), false, true)
+	_ticks(w, 3)
+	_ok("pipes either side are one net through it: 4 past the wall (%d)" % w.level_at(Vector3i(3, 0, 0)),
+			w.net_of.get(Vector3i(1, 0, 0), -1) == w.net_of.get(Vector3i(3, 0, 0), -2) and w.level_at(Vector3i(3, 0, 0)) == 4)
+	_ok("its readout: Pipe brick, pressure 4 (%s)" % w.readout({"cell": Vector3i(2, 1, 0)}),
+			w.readout({"cell": Vector3i(2, 1, 0)}).begins_with("Pipe brick -- pressure 4"))
+	_course(w, 2, 1, 0, pm)
+	_ticks(w, 1)
+	_ok("one stacked on it joins", w.net_of.get(Vector3i(2, 3, 0), -1) == w.net_of.get(node, -2))
+	_course(w, 2, 0, 1, wm)
+	w.place_cable(Vector3i(2, 6, 0))   # a wire on the stack's top
+	_ticks(w, 2)
+	var wnode := Vector3i(2, 0, 1)
+	_ok("a wire brick beside it and a wire on it stay apart (level %d, %d)" % [w.level_at(wnode), w.level_at(Vector3i(2, 6, 0))],
+			w.wires.has(wnode) and not w.pipes.has(wnode) and w.net_of.get(wnode, -1) != w.net_of.get(node, -1)
+			and w.level_at(wnode) == 0 and w.level_at(Vector3i(2, 6, 0)) == 0)
+	var lamp := Vector3i(2, 0, -1)
+	var sensor := Vector3i(3, 0, 1)
+	var ok_p := w.place_device(lamp, &"lamp") and w.place_device(sensor, &"pressure_sensor")
+	_ticks(w, 3)
+	_ok("a lamp right beside the pipe brick stays dark", ok_p and not w.is_lit(lamp))
+	_ok("a pressure sensor beside it reads 4 (%d)" % int(w.devices[sensor].out), int(w.devices[sensor].out) == 4)
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(w.to_save()))
+	_ok("saved as pipe bricks (%d nodes), not as pipe tiles (%d)" % [(saved.get("pipe_bricks", []) as Array).size() / 3,
+			(saved.pipes as Array).size() / 3], (saved.get("pipe_bricks", []) as Array).size() == 6 and (saved.pipes as Array).size() == 6)
+	w.restore(saved)
+	_ticks(w, 3)
+	_ok("back after loading: a pipe node, 4 past the wall", w.pipes.has(node) and w.level_at(Vector3i(3, 0, 0)) == 4)
+	_course(w, 2, 0, 0, 0)
+	_ok("broken out of a pressured net: it leaks", not w.wires.has(node) and w.leaks.has(node))
+	_ticks(w, 3)
+	_ok("the far side cut off: 0 (%d)" % w.level_at(Vector3i(3, 0, 0)), w.level_at(Vector3i(3, 0, 0)) == 0)
+	_course(w, 2, 0, 0, wm)
+	_ticks(w, 2)
+	_ok("a wire brick laid in its place: a wire node, the leak mended", w.wires.has(node) and not w.pipes.has(node)
+			and not w.leaks.has(node))

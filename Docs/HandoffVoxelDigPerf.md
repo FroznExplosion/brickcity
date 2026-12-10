@@ -72,6 +72,30 @@ tile (4 %), the pass share 48-49 % -> 47-48 %. Next: item 3, then 2.
 
 ### 3. Dynamic resolution (shared: menu settings)
 
+**BUILT 2026-12-09** (scripts/render/dynamic_resolution.gd, menu Video ->
+"Dynamic Resolution": a frame rate to hold, 0 off, the default; F4 shows
+`scale`). By the GPU's own time, read every 15th frame (WhereWorkRuns 3.1
+c2): 3 of the last 4 samples over 95 % of the budget drop a step (0.05, to
+0.55 at least); 8 samples with room for the next step's pixels (under 80 %)
+raise one; a raise that fails doubles the wait. `--gate=stop -- --stop-dynres=N`,
+`dynamic_res_probe` (10 checks headless, 13 windowed).
+Measured on the walk (`--gate=stop --walk --stop-user-settings`, frames over
+25 ms of 900, A-B-B-A):
+- **by frame time** (the first version): off 12, on 35, on 20, off 7 -- it
+  dropped to the floor (19 steps) with the GPU at 10 ms of 16.6: a frame's
+  length cannot tell the GPU from the renderer's CPU side, and each step
+  reallocates the buffers. Thrown out.
+- **by GPU time, measuring switched on each sample**: off 12, on 37, on 35,
+  off 11, no drops: asking `viewport_set_measure_render_time` again each
+  time stalls. Switched on once now.
+- **as built**: off 11, on 9, on 12, off 6, no drops, GPU median 10.3-10.6
+  both ways: nothing when cool. Held at 120 fps (to force it): 8 drops in 15
+  s, 1.50 -> 1.10.
+- **What it can win is small here**: 1.50 -> 0.55 took the GPU only 10.5 ->
+  9.3 ms in the 1280x720 test window (the ground's cost is mostly not
+  pixels). At the user's full screen it is more pixels; not measured hot yet
+  (needs a run on a hot chip, same start temperature, the setting on vs off).
+
 - **What**: move `get_viewport().scaling_3d_scale` between about 0.6 and the
   player's Render Scale (`menu/core/MenuSettings.gd`, `render_scale`, default 0.75)
   from the GPU frame time, with hysteresis (e.g. drop a step after 30 frames over

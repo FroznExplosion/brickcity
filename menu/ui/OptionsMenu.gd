@@ -193,7 +193,7 @@ func _show_tab(index: int) -> void:
 # Dependent rows — a control that cannot do anything is disabled, not silently inert
 # =====================================================================
 func _on_setting_changed_row(id: StringName, _value: Variant) -> void:
-	if id == &"display_mode" or id == &"colorblind_mode" or id == &"render_scale" \
+	if id == &"display_mode" or id == &"colorblind_mode" or id == &"render_scale" or id == &"dynamic_res" \
 			or id == &"mute" or id == &"monitor":
 		_refresh_dependencies()
 	# Another surface (the pause menu's quick sliders) may have changed this — keep in sync.
@@ -205,7 +205,8 @@ func _on_setting_changed_row(id: StringName, _value: Variant) -> void:
 func _refresh_dependencies() -> void:
 	_set_enabled(&"resolution", int(MenuSettings.get_value(&"display_mode")) == 0)
 	_set_enabled(&"filter_strength", int(MenuSettings.get_value(&"colorblind_mode")) != 0)
-	_set_enabled(&"scaling_mode", float(MenuSettings.get_value(&"render_scale")) < 0.999)
+	_set_enabled(&"scaling_mode", float(MenuSettings.get_value(&"render_scale")) < 0.999
+			or int(MenuSettings.get_value(&"dynamic_res")) > 0)
 	var unmuted := not MenuSettings.get_bool(&"mute")
 	for bus_id in [&"vol_master", &"vol_music", &"vol_sfx", &"vol_ui", &"vol_voice"]:
 		_set_enabled(bus_id, unmuted)

@@ -161,6 +161,11 @@ enum Material {
     /// stripe and its glow are the wiring's drawing). Solid and studded like
     /// any brick; only the wiring treats it differently.
     MAT_WIRE_BRICK,
+    /// A PIPE BRICK (Docs/MineWiring.md 35): the wire brick's twin for the
+    /// pipes -- a placed brick that carries a pipe net's pressure through a
+    /// wall. Solid to water, players and everything else; only the wiring
+    /// treats it differently (its blue band is the wiring's drawing).
+    MAT_PIPE_BRICK,
     MATERIAL_COUNT
 };
 
@@ -248,6 +253,7 @@ inline int material_filament(int m) {
         case MAT_WET_FARMLAND: return FIL_BROWN;  // and darkens the wet one
         case MAT_GLASS: return 44;         // sky blue
         case MAT_WIRE_BRICK: return FIL_DARK_GREY;   // the stripe is the wiring's
+        case MAT_PIPE_BRICK: return FIL_DARK_GREY;   // and the pipe's band
         default: return FIL_GREY;
     }
 }
