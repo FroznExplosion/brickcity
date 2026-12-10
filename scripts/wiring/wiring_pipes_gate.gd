@@ -43,8 +43,15 @@ extends RefCounted
 ##             sensor outside reads the intake's pressure through the wall and
 ##             lights its lamp.
 ##   broken    the pipe brick dug out of the pressured net: it leaks.
+## The budget and the hose reel (Docs/MineWiring.md 36): a pit, a hose reel on
+## its edge, a pipe behind it to two hydraulic pistons facing up, three real
+## placed bricks on each:
+##   reel      its hose goes 4 courses down; the pit 4 deep: pressure 4.
+##   budget    4 cannot lift 3 + 3: one piston pushes, the other stalls
+##             ("more than 1"); the pit drained to 2, under the 3 held: the
+##             piston out comes in.
 ##   pictures  user://dev/wiring_pipes.png, wiring_pipes_ram.png,
-##             wiring_pipes_out.png, wiring_pipe_brick.png.
+##             wiring_pipes_out.png, wiring_pipe_brick.png, wiring_reel.png.
 
 var g = null   # the wiring gate: check, _hold, _picture, _lay_brick, w
 var w: Node = null
@@ -69,6 +76,11 @@ func run(gate) -> void:
 			BrickTerrain.fill_box(Vector3i(x0 - 2, top - 15, z0 - 2), Vector3i(x0 + 17, top, z0 + 17), BrickTerrain.MAT_STONE, false)]:
 		w.terrain_edited(res)
 	await w._frames(30)
+	# The traps kit's parts may stand on this patch (its own overlaps it): a
+	# leftover shooter once took a spot of the budget's pistons. Start clean,
+	# as the first section does.
+	wr.clear()
+	await w._frames(2)
 	var y := top + 1
 	var course := floori(y / 3.0)
 	# The cistern: inside 4 x 2 studs (a..a+3, b..b+1), stone walls 4 courses
@@ -211,6 +223,7 @@ func run(gate) -> void:
 				BrickFluid.remove(Vector3i(x, course + cy, z), 3)
 	await _part_c(x0, z0, y, top)
 	await _pipe_brick(x0, z0, y, top)
+	await _reel_budget(x0, z0, y)
 
 
 ## Part c: a pond, a jet, an outlet, a leak (Docs/MineWiring.md 34).
@@ -390,3 +403,72 @@ func _pipe_brick(x0: int, z0: int, y: int, top: int) -> void:
 			for cy in range(course - 1, course + 3):
 				BrickFluid.remove(Vector3i(x, cy, z), -1)
 	await w._frames(10)
+
+
+## The hose reel and the budget (Docs/MineWiring.md 36).
+func _reel_budget(x0: int, z0: int, y: int) -> void:
+	var wr: MineWiring = w.wiring
+	var stud := BrickWorld.get_stud_metres()
+	var plate := BrickWorld.get_plate_metres()
+	var course := floori(y / 3.0)
+	var pz := z0 + 15
+	var pit := Vector3i(x0 + 12, y, pz)
+	w.terrain_edited(BrickTerrain.fill_box(Vector3i(pit.x, y - 12, pz), Vector3i(pit.x, y - 1, pz), 0, false))
+	await w._frames(6)
+	var reel := Vector3i(x0 + 13, y, pz)
+	var up := MineWiring.FACE_UP
+	var r1 := Vector3i(x0 + 16, y, pz - 1)
+	var r2 := Vector3i(x0 + 16, y, pz + 1)
+	var placed: Array[bool] = [wr.place_device(reel, &"hose_reel", false, false, 1),
+			wr.place_cable(Vector3i(x0 + 14, y, pz), false, true), wr.place_cable(Vector3i(x0 + 15, y, pz), false, true),
+			wr.place_cable(Vector3i(x0 + 15, y, pz - 1), false, true), wr.place_cable(Vector3i(x0 + 15, y, pz + 1), false, true),
+			wr.place_device(r1, &"hydraulic_piston", false, false, up), wr.place_device(r2, &"hydraulic_piston", false, false, up)]
+	g.check("reel: a hose reel on a pit's edge, its pipe to two hydraulic pistons (%s; %s)" % [placed, _why(r1)],
+			not placed.has(false))
+	var dark := BrickTerrain.MAT_DARK_STONE
+	for k in 3:
+		g._lay_brick(r1 + Vector3i(0, 3 + 3 * k, 0), 1, 1, dark)
+		g._lay_brick(r2 + Vector3i(0, 3 + 3 * k, 0), 1, 1, dark)
+	await w._frames(10)
+	for cy in range(course - 4, course):
+		BrickFluid.place(Vector3i(pit.x, cy, pz), BrickFluid.WATER, BrickFluid.STILL, 3)
+	var got := 0
+	for i in 60:
+		await w._frames(4)
+		got = int(wr.devices[reel].out)
+		if got == 4 and (bool(wr.devices[r1].on) or bool(wr.devices[r2].on)):
+			break
+	g.check("reel: its hose 4 courses down, the pit 4 deep: pressure 4 (%d; %s)" % [got, wr.readout({"device": reel})],
+			got == 4 and wr.readout({"device": reel}).contains("hose 4 courses down"))
+	await g._settle()
+	var on1 := bool(wr.devices[r1].on)
+	var on2 := bool(wr.devices[r2].on)
+	var out_ram: Vector3i = r1 if on1 else r2
+	var stalled: Vector3i = r2 if on1 else r1
+	g.check("budget: 4 cannot lift 3 + 3 -- one pushes, the other stalls (%s, %s; %s)" % [on1, on2,
+			str(wr.devices[stalled].get("stall", ""))], on1 != on2 and str(wr.devices[stalled].get("stall", "")).contains("more than 1"))
+	await g._picture(Vector3((x0 + 14) * stud, y * plate + 0.3, pz * stud), Vector3(-1.6, 2.6, -2.4), "wiring_reel.png")
+	# The pit drained to 2: under the 3 held, the net is overloaded.
+	for cy in range(course - 2, course):
+		BrickFluid.remove(Vector3i(pit.x, cy, pz), -1)
+	var came_in := false
+	for i in 80:
+		await w._frames(2)
+		if not bool(wr.devices[out_ram].on):
+			came_in = true
+			break
+	g.check("budget: the pit drained to 2, under the 3 held: the piston out comes in", came_in)
+	await g._settle()
+	for cy in range(course - 5, course + 1):
+		BrickFluid.remove(Vector3i(pit.x, cy, pz), -1)
+	await w._frames(10)
+
+
+## What is at a device spot, for a failed placement's message.
+func _why(c: Vector3i) -> String:
+	var wr: MineWiring = w.wiring
+	var cells := []
+	for k in [c + Vector3i.DOWN, c, c + Vector3i(0, 1, 0), c + Vector3i(0, 2, 0)]:
+		cells.append("%d:%d%s%s" % [k.y - c.y, BrickTerrain.solid_at(k.x, k.y, k.z), "c" if wr.cables.has(k) else "",
+				"d" if wr._device_at(k) != null else ""])
+	return "at %s %s" % [c, " ".join(cells)]
