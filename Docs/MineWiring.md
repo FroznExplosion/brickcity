@@ -311,8 +311,9 @@ Small stages, each with a probe and a gate, each merged:
    intake, pump, valve, outlet, pressure sensor, hydraulic piston. **Part a
    built 2026-12-08** (section 32: pipes, intake, valve, pressure sensor);
    **part b built 2026-12-08** (section 33: pump, hydraulic piston); **part
-   c built 2026-12-08** (section 34: outlets, jets, leaks, lava pipes). Left:
-   the hydraulic budget (12) and the hose reel.
+   c built 2026-12-08** (section 34: outlets, jets, leaks, lava pipes);
+   **the pipe brick built 2026-12-09** (section 35). Left: the hydraulic
+   budget (12) and the hose reel.
 7. Transmitter/receiver, channel = two antenna colours; conductive brick variants.
 8. Later: traps the world generates (dungeons, towers stamped into the field).
 
@@ -1432,6 +1433,53 @@ ground, its pipe climbing two steps out, a jet pushing the player on foot
 away, an outlet behind a valve pouring real water onto the ground until the
 pond's pressure falls, and a shot pipe leaking. Picture
 `user://dev/wiring_pipes_out.png`.
+
+## 35. The pipe brick (2026-12-09)
+
+Section 11.2's "pipe brick that carries through a wall": until now a pipe
+could not leave a cistern (the tests of 32-34 had to put every part inside
+the tank, or dig a pond with steps for the pipe to climb out). The user
+picked it after part c.
+
+- **Terrain material `MAT_PIPE_BRICK` = 43** ("pipe brick"), appended in C++
+  after the wire brick, the same way (name, filament dark grey, the bound
+  constant; nothing else in C++ treats it differently). ItemCatalog makes it
+  the block item `pipe_brick` ("Pipe brick" via the override in
+  wiring.json), laid by the builder as any block. Solid to water, players,
+  edits, collapse: water never passes it, which is the point.
+- **The wire brick's machinery, in the pipes' medium**: its course-studs are
+  nodes in `wires` (keyed by their bottom plate cell) that are also in
+  `pipes`. `WiringLinks.scan` runs once a material (`_scan_one`; a node of
+  the other medium is the other scan's), so a wire brick dug and a pipe
+  brick laid in its place swaps the node's medium. `links` and `side_nets`
+  keep one medium: a pipe brick joins pipe bricks beside, over and under it,
+  pipe tiles on its top or at its sides, and the hydraulic parts beside it
+  (or standing on it); a wire brick beside it, a wire on it and a lamp
+  beside it never see it. Drawn with the wire brick's band, blue, glowing
+  with the pressure; the wrench reads "Pipe brick -- pressure n".
+- **Leaks**: a pipe brick lost out of a pressured net with its cell now air
+  (a shot, a pickaxe, a blast, a piston moving it away) leaks there (34),
+  pouring while a pipe or pipe brick beside, over or under it has pressure.
+- **Saving**: pipe tiles stay in `pipes`, the bricks' nodes in a separate
+  `pipe_bricks` list beside `wires` (the ground keeps the bricks; the next
+  check over them sets the nodes right anyway).
+- Recipe at a workbench (stone 12 + pipe 4 -> 12); in the guide's Water
+  pressure group with a tip.
+
+Tests: `wiring_pipes_probe` 110 ok -- the library's material 43, a node of
+both sets, pipes either side one net through a stone wall (4 past it), the
+readout, a stacked one joining, a wire brick beside it and a wire on it
+apart, a lamp beside it dark, a pressure sensor beside it reading 4, saved
+as pipe bricks and back, dug out pressured: a leak and the far side 0, a
+wire brick laid in its place a wire node. `wiring_probe` 201,
+`wiring_traps_probe` 113, `puzzle_probe` 135, `inventory_probe` 166 ok.
+`--gate=wiring --pipes`: the builder lays one (a pipe node); a stone tank
+with a pipe brick in its wall at the intake's course (intake, pipe, the
+brick, pipe, sensor) holds its water while the pressure sensor outside reads
+the intake's 3 through the wall and lights a lamp; dug out, it leaks. (A
+pipe brick with only devices beside it, no pipe, leaves no leak when dug:
+a leak pours from a pipe beside it -- the first try of this gate had none.) Picture `user://dev/wiring_pipe_brick.png`. Main's
+DLL needs an SCons rebuild after this merge (C++).
 
 ## Sources
 

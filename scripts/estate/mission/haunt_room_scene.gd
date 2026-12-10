@@ -601,7 +601,10 @@ func _build_beam() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo \
-			and (event as InputEventKey).physical_keycode == KEY_R:
+			and (event as InputEventKey).physical_keycode == KEY_R \
+			and get_tree().root.get_node_or_null(NodePath(MissionRun.NAME)) == null:
+		# Only played on its own: a reload in a game from the menu would cut the
+		# room off from the team and the way back to the hub.
 		get_tree().reload_current_scene()
 
 

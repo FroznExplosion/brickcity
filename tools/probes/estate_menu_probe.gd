@@ -14,6 +14,9 @@ extends SceneTree
 ##   start     Start takes the menu into the prologue on the same session (a
 ##             new estate, saved, no visit yet: EstateStory.md 4); the
 ##             prologue's end marks the hub's "prologue" beat and takes the
+##             team on to the robbers (EstateStory.md 5).
+##   mid-story Resume of a save that ended the prologue but not the robbers
+##             plays the robbers; their end marks their beat and takes the
 ##             team into the hub scene, its first visit counted.
 ##   a save    the ABANDONED house (lamps dark, windows boarded, decayed) and
 ##             Resume, New Game, Invite Players, Options, Quit; the host's
@@ -104,20 +107,35 @@ func _run() -> void:
 	await _frames()
 	var pro := current_scene as PrologueScene
 	_ok("start: into the prologue on the menu's session",
-			pro != null and pro.net == run.net and run.in_game() and run.in_prologue()
+			pro != null and pro.net == run.net and run.in_game() and run.in_story() == "prologue"
 			and not is_instance_valid(m))
 	_ok("start: a new estate, saved, no visit yet (%d)" % run.hub.visits(),
 			run.hub.visits() == 0 and run.hub.relic("brickwell") == "sealed" and FileAccess.file_exists(SAVE))
-	run.prologue_done()
+	run.story_done("prologue")
+	await _frames()
+	_ok("start: the prologue's end marks its beat and goes on to the robbers",
+			current_scene is RobbersScene and run.in_story() == "robbers"
+			and run.hub.beat_done("prologue") and run.hub.visits() == 0 and not is_instance_valid(pro))
+	run.save_now()
+	await _teardown()
+
+	# --- mid-story: Resume plays the robbers, then the hub ---
+	m = await _menu()
+	run = root.get_node_or_null(MissionRun.NAME) as MissionRun
+	m.press("resume")
+	await _frames()
+	_ok("mid-story: Resume after the prologue plays the robbers", current_scene is RobbersScene)
+	run.story_done("robbers")
 	await _frames()
 	var h := current_scene as HubScene
-	_ok("start: the prologue's end takes the team into the hub scene",
-			h != null and h.net == run.net and not run.in_prologue() and not is_instance_valid(pro))
-	_ok("start: the prologue's beat marked, the first visit counted (%d)" % run.hub.visits(),
-			run.hub.beat_done(MissionRun.PROLOGUE_BEAT) and run.hub.visits() == 1)
-	_ok("start: the hub drawn (panels attached)", h != null and run.hub.panels != null)
+	_ok("mid-story: the robbers' end takes the team into the hub scene",
+			h != null and h.net == run.net and run.in_story() == "")
+	_ok("mid-story: both beats marked, the first visit counted (%d)" % run.hub.visits(),
+			run.hub.beat_done("prologue") and run.hub.beat_done("robbers") and run.hub.visits() == 1
+			and run.next_story() == "")
+	_ok("mid-story: the hub drawn (panels attached)", h != null and run.hub.panels != null)
 	run.save_now()
-	_ok("start: the save written", FileAccess.file_exists(SAVE))
+	_ok("mid-story: the save written", FileAccess.file_exists(SAVE))
 	await _teardown()
 
 	# --- a save: the abandoned house, Resume ---

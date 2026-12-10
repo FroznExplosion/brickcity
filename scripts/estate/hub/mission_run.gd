@@ -17,12 +17,13 @@ extends Node
 ##   mission_end(relic, w) -> the hub scene comes back; the host's director
 ##                            counts the visit and runs the beats due.
 ##   estate_enter(where)   -> the main menu's Start / Resume (EstateMenu,
-##                            Docs/EstateHub.md 12): "prologue" plays the
-##                            prologue (PrologueScene, Docs/EstateStory.md 4,
-##                            given the net as a mission is), else the hub
-##                            scene, as above. The prologue's end
-##                            (prologue_done) marks the hub's beat "prologue"
-##                            and sends estate_enter("hub").
+##                            Docs/EstateHub.md 12): a story scene's id
+##                            ("prologue", "robbers": STORY_SCENES, played in
+##                            STORY's order, Docs/EstateStory.md 4-5) plays
+##                            it, given the net as a mission is; else the hub
+##                            scene, as above. A story scene's end
+##                            (story_done) marks its beat in the hub and sends
+##                            estate_enter(the next story scene, or "hub").
 ##
 ## Only the host decides the end. A mission says it is won by its director's
 ## `act_changed` reaching WON (MissionScene), or, for the haunt room, its
@@ -45,10 +46,13 @@ const SAVE_EVERY := 1.0
 ## The menu's command into the hub, and the state key it leaves.
 const ENTER := &"estate_enter"
 const IN_GAME := "estate/in_game"
-const IN_PROLOGUE := "estate/in_prologue"
-const PROLOGUE_SCENE := "res://scenes/estate/prologue.tscn"
-## The hub's beat the prologue's end marks (HubState "beat").
-const PROLOGUE_BEAT := "prologue"
+## The story scene the team is in ("" = none).
+const IN_STORY := "estate/in_story"
+## The story scenes before the hub, in order; each one's end marks the hub's
+## beat of its id (HubState "beat").
+const STORY := ["prologue", "robbers"]
+const STORY_SCENES := {"prologue": "res://scenes/estate/prologue.tscn",
+		"robbers": "res://scenes/estate/robbers.tscn"}
 
 var net: EstateNet
 var hub: HubState
@@ -91,20 +95,22 @@ func adopt(p_net: EstateNet, p_hub: HubState, p_director: HubDirector, p_hub_sce
 	else:
 		add_child(net)
 	hub.committed.connect(_on_committed)
-	# The main menu's Start / Resume, the prologue's end: every machine goes
-	# into the prologue or the hub together.
+	# The main menu's Start / Resume, a story scene's end: every machine goes
+	# into the story scene or the hub together.
 	net.handle(ENTER, func(args: Array, _from: int) -> void:
-		var prologue := not args.is_empty() and String(args[0]) == "prologue"
+		var where := String(args[0]) if not args.is_empty() else ""
+		if not STORY_SCENES.has(where):
+			where = ""
 		net.state.set_value(IN_GAME, true)
-		net.state.set_value(IN_PROLOGUE, prologue)
-		if prologue:
-			_go_prologue()
+		net.state.set_value(IN_STORY, where)
+		if where != "":
+			_go_story(where)
 		else:
 			_go_hub())
 
 
 ## Host, from the main menu (Docs/EstateHub.md 12): the team leaves the menu
-## for the prologue (`where` "prologue") or the hub, every machine at once.
+## for a story scene (`where` its id) or the hub, every machine at once.
 ## The hub's state is already loaded or started new. The host's director
 ## counts the visit when the team arrives in the hub.
 func enter(where := "") -> void:
@@ -112,20 +118,30 @@ func enter(where := "") -> void:
 		net.act(ENTER, [where])
 
 
-## Is the team in the prologue?
-func in_prologue() -> bool:
-	return net != null and bool(net.state.get_value(IN_PROLOGUE, false))
+## The story scene the team is in ("" for none).
+func in_story() -> String:
+	return String(net.state.get_value(IN_STORY, "")) if net != null else ""
 
 
-## Host: the prologue is over (PrologueScene): its beat is marked in the hub
-## (saved) and the team goes to the hub.
-func prologue_done() -> void:
+## The first story scene this estate has not played to its end ("" when all
+## are done).
+func next_story() -> String:
+	for id in STORY:
+		if not hub.beat_done(id):
+			return id
+	return ""
+
+
+## Host: story scene `id` is over (StoryScene): its beat is marked in the hub
+## (saved) and the team goes on to the next one, or the hub.
+func story_done(id: String) -> void:
 	if net == null or not net.decides():
 		return
-	if not hub.beat_done(PROLOGUE_BEAT):
-		hub.commit("beat", [PROLOGUE_BEAT])
+	if not hub.beat_done(id):
+		hub.commit("beat", [id])
 	save_now()
-	net.act(ENTER, ["hub"])
+	var next := next_story()
+	net.act(ENTER, [next if next != "" else "hub"])
 
 
 ## Has the team left the menu? (A friend joining late goes straight in.)
@@ -140,8 +156,8 @@ func catch_up() -> void:
 		return
 	if hub.in_mission():
 		_go_mission(String(hub.mission().relic))
-	elif in_prologue():
-		_go_prologue()
+	elif in_story() != "":
+		_go_story(in_story())
 	else:
 		_go_hub()
 
@@ -207,12 +223,13 @@ func _go_mission(id: String) -> void:
 		_watch(m)
 
 
-## The prologue, given this net (it is a MissionScene). It is not a relic's
-## mission: the hub has no mission running, and it ends by prologue_done.
-func _go_prologue() -> void:
-	var packed := load(PROLOGUE_SCENE) as PackedScene
+## A story scene, given this net (it is a MissionScene). It is not a relic's
+## mission: the hub has no mission running, and it ends by story_done.
+func _go_story(id: String) -> void:
+	var path := String(STORY_SCENES.get(id, ""))
+	var packed := load(path) as PackedScene if path != "" else null
 	if packed == null:
-		push_error("MissionRun: no prologue scene (%s)" % PROLOGUE_SCENE)
+		push_error("MissionRun: no story scene '%s' (%s)" % [id, path])
 		return
 	relic = ""
 	_won_at = -1.0

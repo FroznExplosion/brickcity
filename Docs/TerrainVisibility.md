@@ -1,0 +1,186 @@
+# Load and draw only the ground that can be seen (plan)
+
+The user, 2026-12-09: plan how caves can load faster, or load less of them;
+can we skip loading caves the player cannot see; what are the options so
+caves and the surface only draw what is on screen.
+
+Nothing here is built. Section 4 is the proposed order. Mine world only
+(`scenes/terrain_test.tscn`); the city and planets have their own paths.
+
+## 1. What happens today
+
+**Surface tiles build their caves whether anyone can see them or not.** A
+surface tile's mask runs from `bound_p` (the top, overhangs included) down
+to `low_p`: the column's surface less `cave_max_depth_m` (18 m) and 2 bricks
+(terrain_biomes.cpp `column_base`). Every cave in those 18 m is carved,
+meshed, given collider boxes and baked into the tile, under every tile
+within the detail radius. Cost is linear in mask depth: ~0.55 ms, 170
+triangles and 12 boxes a metre with the old caves (MineWorld.md 16); stage 2's
+caves have ~70 % more wall (TerrainGen2.md 11: 17.8k cave boxes over 40
+tiles against 10.1k, tiles 24-29 ms against 15-23). So most of a surface
+tile's bake is caves the player standing on the grass never sees.
+
+**The deep tier builds a whole box.** Once the eye is 30 plates (4.2 m)
+under its column's surface (`TerrainDeep.UNDER_PLATES`), sections load in a
+box round the eye: radius by the World view's Cave view distance, up/down by
+its own setting. The user's view has Cave view distance 8: up to 17 x 17 x 9
+= 2,601 sections at ~15 ms each (TerrainGen2.md 11), never timed at that size
+(MineWorldNext.md item 3). Every section in the box is baked, whether its
+caves join the one the player is in or are sealed in rock 60 m away.
+
+**Drawing.**
+- Godot frustum-culls per node by its box (AABB). A surface tile is one
+  tall mesh, the grass and the caves under it together, so it is drawn
+  whenever any part of it is on screen, caves included.
+- **No occlusion culling in the mine world.** The planet scene turns it on
+  (`planet_scene.gd`: `get_viewport().use_occlusion_culling = true`, with
+  `OccluderInstance3D`s in `planet_buildings.gd`); the mine world does not.
+  A hill does not hide the valley behind it, and the ground does not hide
+  the caves under it.
+- Cave faces are in the tile's "Surface" mesh, which casts into the sun's
+  shadow map in the 2-tile shadow ring (`TerrainTile.set_casts_shadow`): the
+  shadow pass draws caves the sun can never reach (section 17: shadow
+  cascades draw the geometry again).
+- Already right: studs, scatter and detail layers by reach
+  (`TerrainDeep.apply_reach`, MineWorld.md 24); colliders only near the eye;
+  new ground bakes at low priority (26); unchanged surfaces not re-uploaded
+  (25); behind faces only near (BrickOverlay.md 6b).
+
+## 2. Can we skip caves the player cannot see? Yes.
+
+Sight and light only pass through air. **Air the eye cannot reach through
+air cannot be seen**, so any ground that touches only such air need not be
+drawn, and need not even be built until that changes. This is how Minecraft
+does it (its "cave culling": each 16x16x16 section records which of its six
+faces are joined through its air; each frame a search goes out from the
+camera's section, crossing only joined faces and only away from the camera,
+and every section it does not reach is skipped). Mods such as Sodium build
+on the same graph.
+
+Two separate wins:
+- **Build less** (bake time, memory, streaming): do not carve and mesh caves
+  until they could be seen -- the player near an entrance, or underground in
+  air joined to them.
+- **Draw less** (GPU, draw calls, shadows): of what is built, hide what is
+  off screen, behind the ground, or sealed from the eye's air.
+
+"Seen" must be conservative: a wrong guess shows a hole or pops ground in.
+Every option below errs toward drawing too much, and the cave darkness and
+fog (MineWorld.md 18) hide the edges of what is loaded.
+
+## 3. The options
+
+### A. Build less
+
+**A1. Shallow surface tiles; the deep tier takes the caves.** The biggest and
+simplest. A surface tile's mask stops ~5 m under its lowest surface (enough
+to see into an entrance and for the jagged surface), not 18 m; the deep
+tier's line B (MineWorld.md 16) moves up with it, so every cave below that is
+the deep tier's. Caves are one function of (x, y, z), so the seam rule
+already holds.
+- Gain: by the linear cost above, roughly half to two-thirds of a surface
+  tile's bake, its boxes and triangles. To be measured (section 4 step 1).
+- Risk: walking into an entrance, the deep tier would start loading only
+  once the eye is 4.2 m under. **Prefetch**: a tile whose caves reach its
+  surface (cave air joined to open air -- the bake already knows, from the
+  sky light pass) is flagged "has an entrance"; when the player is within
+  ~25 m of one, the deep sections under it load at low priority before they
+  are needed. The depth trigger stays as the fallback.
+- Digging straight down from the grass: the dig rebakes; the deep tier
+  starts as the eye goes under. Same as today, 13 m sooner.
+
+**A2. Underground, load the caves joined to the player's, not a box.**
+- **Survey before bake**: for a section, evaluate only the generator (no
+  meshing, no bricks, no colliders) to get (a) has it any air, (b) which of
+  its 6 faces are joined through its air (15 bits, as Minecraft keeps).
+  Cheap: one `biome_cell` per cell, ~1-2 ms against ~15 for the bake; or at
+  half resolution for a first answer. Cached per section; an edit in it
+  re-surveys.
+- **Load by search**: from the eye's section, breadth-first through joined
+  faces, within the Cave view distance; bake in that order. Sections not
+  reached wait. Solid sections bake nothing.
+- Gain: at Cave view distance 8 the box is 2,601 sections; the cave system
+  the player is in is usually a small part of that. Also the order is right:
+  what is joined and near comes first.
+- Digging through a wall into a sealed cave: the edit re-surveys the
+  section, the search reaches the new cave, it loads -- behind the dark
+  (it was never lit) and the dig's own rebake.
+
+**A3. Sealed pockets.** Stage 2's caves make many small air pockets (one-brick
+runs 650 against 136 before, TerrainGen2.md 11), each with its own walls and
+boxes. A pocket of under ~N cells joined to nothing could be rock in the
+generator itself (part of the TerrainGen2 caves: owned by that work). Digging
+into one then finds rock, which nobody would notice.
+
+**A4. Cheaper bakes of what must be built.** Deep sections with no player
+near need no colliders (already) and no overlay bricks (already by reach);
+check that a section far away bakes no collider boxes at all, and that the
+pattern-brick fit is skipped for faces nobody will be near enough to see as
+bricks.
+
+### B. Draw less
+
+**B1. Cut each tile in two by height: its skin and its underground.** The
+"Surface" mesh split into the top (faces within a few bricks of the column's
+surface, and anything open to the sky) and the cave part below, each its own
+instance with its own box.
+- Frustum culling then drops cave parts out of view (looking at the horizon
+  from a hill, none of the caves under the near tiles draw).
+- **Cave parts cast no sun shadow** (the sun cannot reach a cave; an
+  entrance's shadow comes from the skin): the shadow pass loses them all.
+- Needed anyway by B2 and B3.
+
+**B2. Per-frame visibility search (Minecraft's cave culling) for drawing.**
+With A2's face bits for every built section and every tile's cave part:
+each time the eye changes section (or turns enough), search from the eye's
+section through joined faces, only away from the camera and inside the
+frustum; parts not reached are hidden (`visible = false`, CPU side, no
+renderer read-back, so within WhereWorkRuns.md's rules).
+- On the surface: every cave part whose caves do not reach the sky in view
+  disappears.
+- Underground: the surface tiles above and every cave not joined to the
+  player's disappear.
+- Cost: a search over a few hundred parts when the eye changes section; C++
+  if it shows up in `--gate=cpu`.
+
+**B3. Godot's occlusion culling, as the planet does.** Turn on
+`use_occlusion_culling` in the mine world; give each surface tile an
+`OccluderInstance3D` with a coarse, conservative occluder: the ground's top
+as an 8 x 8 grid of quads, each at the LOWEST surface under it minus a
+margin, with no quad over a column that has an entrance or an overhang.
+Hills then hide the valleys and tiles behind them; the ground hides
+whatever is under it from an eye above.
+- Godot rasterises occluders on the CPU (Embree) on its own thread; cost to
+  measure. Streaming changes occluders often: check the BVH rebuild does not
+  hitch (`--gate=stop` at 50 m/s).
+- Underground the rock between caves is not a simple occluder; there B2 does
+  the work.
+
+**B4. Cave view distance.** The user's 8 is the costly setting the deep tier
+was never timed at. With A2 and B2 a distance of 8 costs only what is
+joined; until then, measure 4 against 8 and say what it costs.
+
+**Not open to us**: GPU-driven culling (Godot does not have it,
+MineWorld.md 23); per-triangle culling beyond back faces.
+
+## 4. Proposed order (each its own merge)
+
+| # | Step | Size | Wins |
+|---|---|---|---|
+| 1 | Measure: a surface tile's bake with caves to 18 m against to 5 m; triangles drawn and GPU ms on the surface with cave faces dropped; the deep tier at Cave view distance 4 and 8 (`--gate=deep`, `--gate=stop --walk`); how many sections a box holds against how many are joined to the eye's cave | small | numbers to choose by |
+| 2 | A1: shallow surface tiles + entrance prefetch | medium | bake time, streaming, memory on the surface |
+| 3 | B1: skin and underground as separate parts; no sun shadow for the underground part | small-medium | GPU (shadow pass), frustum culling |
+| 4 | A2: survey + load by search underground | medium | bake time underground, Cave view distance 8 affordable |
+| 5 | B2: per-frame visibility search | medium | draws underground and on the surface |
+| 6 | B3: occlusion culling with tile occluders | medium, measure first | hills hide what is behind them |
+| 7 | A3: sealed pockets as rock (generator, with TerrainGen2) | small | fewer walls and boxes |
+
+Steps 2, 3 and 4 stand alone; 5 needs 4's face bits and 3's parts.
+Timing runs need the editor closed (CLAUDE.md); every step reports before
+and after with `--gate=stop` (surface flight and cave walk) and
+`mine_world_probe`'s bake numbers.
+
+Area: Terrain (`brick_terrain.*`, `scripts/terrain/`). The TerrainGen2 work
+(`terrain_biomes.*`) is in progress at the same time in worktree `bc-tgen`;
+step 7 belongs with it, and step 2 moves the line B that its caves use, so
+merge main between them.

@@ -19,7 +19,8 @@ extends SceneTree
 ##             host judges); every player with it starts the fight.
 ##   fight     the Seal (the console) on the portal, the defense with the
 ##             prologue's two rounds, the two wrecked towers (worn) on both
-##             machines; E at the pile gives bricks; H mends a tower.
+##             machines; E at the pile gives bricks; looking at a tower (its
+##             body, not only its foot) finds it for H, and H mends it.
 ##   grab      the Seal full does NOT win (no WON act, no payout): the portal
 ##             grabs instead, the stand is over.
 ##   end       near the portal: the pull, then black and the end (the
@@ -121,7 +122,7 @@ func _run() -> void:
 	client.pawn.place(PrologueScene.GEAR_AT + Vector3(-0.5, 0.05, 0.0))
 	var near := await _until(func() -> bool:
 		var b := host.body_of(client.my_pid)
-		return b != null and MissionScene._flat(b.global_position, PrologueScene.GEAR_AT) < PrologueScene.REACH, 240)
+		return b != null and MissionScene._flat(b.global_position, PrologueScene.GEAR_AT) < StoryScene.REACH, 240)
 	client.press_interact()
 	var fight := await _until(func() -> bool:
 		return client.has_gear(client.my_pid) and host.stage() == "fight" and client.stage() == "fight", 240)
@@ -148,17 +149,33 @@ func _run() -> void:
 			after > before)
 	host.wallets.add(host.my_pid, host.wallets.bricks_field(), 500.0)
 	var t0 := towers[0] as TDDamageable
+	# H finds the tower the player looks at, body or foot (by the floor alone,
+	# looking at its body found nothing: the play test of 2026-12-09).
+	host.pawn.place(t0.global_position + Vector3(0.0, 0.05, 4.0))
+	await _until(func() -> bool: return false, 3)
+	var seen := []
+	for h in [0.2, 0.9, 1.6, 2.3]:
+		host.cam.global_transform = host.cam.global_transform.looking_at(t0.global_position + Vector3(0.0, h, 0.0))
+		seen.append(host.aimed_tower() == t0)
+	_ok("fight: looking at a wrecked tower, foot to top, finds it (%s); the HUD says so" % str(seen),
+			not false in seen and host.tower_hint().contains("[H]"))
+	host.cam.global_transform = host.cam.global_transform.looking_at(t0.global_position + Vector3(6.0, 1.0, 0.0))
+	_ok("fight: looking away finds none", host.aimed_tower() == null)
 	var mended := host.repair_for(host.my_pid, String(t0.get_meta(&"tower_id", "")))
 	await _until(func() -> bool: return false, 3)
 	_ok("fight: H mends a wrecked tower (%d%%)" % roundi(t0.health_fraction() * 100.0),
 			mended and is_instance_valid(t0) and t0.health_fraction() > 0.99)
 
 	# --- grab ---
+	host.pawn.place(PrologueScene.PILE_AT + Vector3(0.5, 0.05, 0.0))      # away from the portal
+	await _until(func() -> bool: return false, 3)
 	host.director.apply({"do": "seal", "charge": 1.0})
 	var grab := await _until(func() -> bool: return host.stage() == "grab" and client.stage() == "grab", 120)
 	_ok("grab: the Seal full does not win, the portal grabs instead", grab
 			and host.director.act() == MissionState.Act.DEFENSE and not bool(host.director.state.paid)
-			and not host.stand.is_running())
+			and not host.stand.is_running(), "stage %s/%s act %d charge %s paid %s running %s checkpoint %s" % [
+			host.stage(), client.stage(), host.director.act(), host.director.state.seal.charge,
+			host.director.state.paid, host.stand.is_running(), host.director.state.checkpoint])
 
 	# --- end ---
 	var done := [false]
