@@ -81,7 +81,21 @@ far_tiles 50, cave_tiles 4.
    GPU 12.5). Looks like first-sight shader/pipeline compiles (the stop gate
    prints "pipelines compiled while moving: 143"). **Try:** set
    `shader_baker/enabled=true` in `export_presets.cfg`, re-export, and compare a
-   fresh-cache play run. Not done yet.
+   fresh-cache play run.
+   **Tried 2026-12-09: no gain, left off.** Release export off and on (the
+   baker bakes 420 shaders, the pck grows 54 -> 59 MB), each run on a fresh
+   `user://shader_cache` and `user://vulkan` (the AMD driver's own cache not
+   cleared). Stop gate's flight: pipelines compiled while moving 142 off /
+   143 on; frames over 25 ms 5 / 11, over 33 ms 0 / 0, and no slow frame had
+   a pipeline compiled in it (Godot 4.6 compiles them without holding the
+   frame). The big fall (`--gate=bigfall --bigfall-size=24 --bigfall-mat=70`):
+   0 pipelines in its 8 s either way (GroundCollapse's warm-up stud covers the
+   pieces), worst frame 23 ms. So the 0.7-1.2 s freezes are not first-sight
+   compiles in these runs; they need the user's F4 log when one happens again.
+   Seen on the way: in the export, after main's TerrainGen2, the fall's
+   survey took 178-184 ms on its worker (`tops` 159-167 ms: the ground's tops
+   read from the new generator) against 16 ms before -- no frame cost, but the
+   fall starts ~0.2 s late.
 4. **Caves: drop to ~30 fps running through them.** Entering, ~700 deep
    sections load over ~25 s (deep built 0 -> 705 between 17:24:58 and 17:25:24);
    meanwhile main thread 2.5 -> 5-10 ms (near 3-4, deep 2-5, plus mobs), GPU
@@ -90,6 +104,34 @@ far_tiles 50, cave_tiles 4.
    --view-ground_detail=3 --metrics-log` and creatures ON (the gate turns mobs
    auto off -- add a flag to keep them). Then: deep-tier load budget, what of
    it can go to a worker (Docs/WhereWorkRuns.md), and the cave GPU cost.
+   **Measured and fixed 2026-12-09 (bc-viewperf).** The gate's flags as
+   above plus `--stop-mobs`, the user's own settings, one run per command on
+   a quiet machine:
+   - **The user's render scale was 2.0** (capped to 1.5 by the 1080-line
+     cap): a 1280x720 window drew 1920x1080, 2.25x its pixels. Set to 1.0 in
+     their settings.cfg at their request.
+   - **Water: 42-139 ms frames.** `fluid_at` (the eye under water, lava
+     burning pawns) waited up to 45 ms for the fluid lock. The holder was
+     `fluid_column` (TerrainNav reading a column's water, on its workers): a
+     generated cell a course UNDER the lock, up to 3 ms each with the new
+     generator. Now the known cells are read under the lock and the rest
+     generated after it, from one column sample. Worst wait 45 -> 4.3 ms, no
+     slow water frame left. Also `evict_far` diffs its sections before taking
+     the lock. The water report now prints each holder's worst hold, the main
+     thread's worst wait and a generated cell's parts.
+   - **Creatures:** a herd's members' floors are found on the spawn's worker
+     too (9 main-thread searches, 50 ms, were in the herd's frame); the step
+     and a herd's think are timed by part (`spawn_ms`). Worst creature frame
+     61-75 -> 5.3 ms.
+   - Result, the walk: main thread 99th 30-38 -> 14.9 ms, worst frame
+     105-288 -> 46 ms, frames over 33 ms 12-17 -> 4. Left: a 23.5 ms near
+     tile surface build, three ~30 ms draw frames.
+   - **The user's 1.1 s freeze reproduced once**, on a fresh pipeline cache:
+     a 1137 ms draw with 4 pipelines compiled as the cave walk began. The
+     stop gate's slow frames now say which kind (canvas, mesh, surface, draw,
+     specialization); later runs showed the blocking ones are "draw" and
+     "spec". Not fixed: the baker (item 3) did not help; next is to find which
+     materials those are (their first draw in a cave: lava, cave light).
 5. **The biggest stutter the user sees: a large area of bricks breaking off and
    falling together** (not in this log). Terrain collapse: Docs/HandoffTerrainCollapse.md,
    Docs/MineWorld.md 21 (break cost), `--gate=collapse`, `--gate=multibreak`.

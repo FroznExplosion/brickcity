@@ -186,6 +186,18 @@ std::atomic<int64_t> g_main_wait_worst_us{ 0 };
 std::atomic<int> g_main_waits_1ms{ 0 };
 /// The worker's hold of g_state in a tick's apply step, ms.
 double g_apply_ms = 0.0;
+/// The longest holds of g_state seen, by holder, microseconds (a gate's
+/// question: what kept the main thread's MainLock waiting; never reset).
+std::atomic<int64_t> g_hold_evict_us{ 0 };
+std::atomic<int64_t> g_hold_lava_us{ 0 };
+std::atomic<int64_t> g_hold_log_us{ 0 };      ///< the change log's readers (TerrainNav, peers)
+std::atomic<int64_t> g_main_wait_max_us{ 0 }; ///< MainLock's worst wait, never reset
+inline void note_hold(std::atomic<int64_t> &worst, std::chrono::steady_clock::time_point t0) {
+    const int64_t us = std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - t0).count();
+    int64_t w = worst.load(std::memory_order_relaxed);
+    while (us > w && !worst.compare_exchange_weak(w, us)) {}
+}
 
 /// g_state for the main thread's questions (surface_at, flow_at ...), timed.
 struct MainLock {
@@ -199,7 +211,17 @@ struct MainLock {
         int64_t w = g_main_wait_worst_us.load(std::memory_order_relaxed);
         while (us > w && !g_main_wait_worst_us.compare_exchange_weak(w, us)) {}
         if (us >= 1000) g_main_waits_1ms.fetch_add(1, std::memory_order_relaxed);
+        int64_t m = g_main_wait_max_us.load(std::memory_order_relaxed);
+        while (us > m && !g_main_wait_max_us.compare_exchange_weak(m, us)) {}
     }
+};
+
+/// Times a holder of g_state into `worst` when it goes out of scope.
+struct HoldTimer {
+    std::atomic<int64_t> &worst;
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    explicit HoldTimer(std::atomic<int64_t> &w) : worst(w) {}
+    ~HoldTimer() { note_hold(worst, t0); }
 };
 
 double g_sea_m = 0.0;
@@ -550,12 +572,33 @@ inline void gen_fluid(Cell &cl, int x, int b, int z, int gen_top, int spring_b =
     }
 }
 
+/// gen_cell's parts, worst seen outside the water's own thread (the main
+/// thread's fluid_at / surface_at on a cell not sampled yet), microseconds:
+/// column, spring, lake, fluid. A cave walk's lava checks took 126 ms
+/// (2026-12-09). Never reset.
+std::atomic<int64_t> g_gen_worst_us[4] = { { 0 }, { 0 }, { 0 }, { 0 } };
+
 Cell gen_cell(int x, int b, int z) {
     Cell c;
     int gt = 0;
     uint8_t gm = 0;
+    using clk = std::chrono::steady_clock;
+    const auto t0 = clk::now();
     sample_column(x, z, b, 1, &c.solid, &gt, &gm);
-    gen_fluid(c, x, b, z, gt, spring_course(x, z, gt), lake_course(x, z), gm != 7);
+    const auto t1 = clk::now();
+    const int sp = spring_course(x, z, gt);
+    const auto t2 = clk::now();
+    const int lk = lake_course(x, z);
+    const auto t3 = clk::now();
+    gen_fluid(c, x, b, z, gt, sp, lk, gm != 7);
+    if (!t_may_compute) {
+        const clk::time_point ts[5] = { t0, t1, t2, t3, clk::now() };
+        for (int i = 0; i < 4; ++i) {
+            const int64_t us = std::chrono::duration_cast<std::chrono::microseconds>(ts[i + 1] - ts[i]).count();
+            int64_t w = g_gen_worst_us[i].load(std::memory_order_relaxed);
+            while (us > w && !g_gen_worst_us[i].compare_exchange_weak(w, us)) {}
+        }
+    }
     return c;
 }
 
@@ -2534,15 +2577,21 @@ void evict_far() {
         far_keep(tk, w, l);
     }
     if (gone.empty()) return;
-    std::lock_guard<std::recursive_mutex> lk(g_state);
+    // What each written section keeps, worked out BEFORE the lock: only this
+    // thread (the fluid tick) writes sections or adds them to g_sec, so it
+    // reads them safely without it. Under the lock it held the main thread's
+    // questions (fluid_at, surface_at: MainLock) 7-19 ms a frame on a cave
+    // walk (2026-12-09). Under the lock now only the parking and the erase.
+    std::vector<std::pair<int64_t, std::vector<Diff>>> kept;
+    kept.reserve(gone.size());
     for (int64_t k : gone) {
         auto it = g_sec.find(k);
         if (it == g_sec.end()) continue;
         const Section *s = it->second.get();
+        std::vector<Diff> keep;
         if (s->written) {
             // Its changed cells: the ready columns' against the generated
             // world, and an unsampled column's still-pending ones.
-            std::vector<Diff> keep;
             for (int col = 0; col < SCOL; ++col) {
                 const int lx = col % SX, lz = col / SX;
                 if (!s->ready[col]) continue;
@@ -2562,10 +2611,19 @@ void evict_far() {
             std::sort(keep.begin(), keep.end(), [](const Diff &a, const Diff &b) {
                 return diff_col(a) != diff_col(b) ? diff_col(a) < diff_col(b) : a.i < b.i;
             });
-            if (!keep.empty()) {
-                g_parked_bytes += (int64_t)keep.size() * (int64_t)sizeof(Diff);
-                g_parked[k] = std::move(keep);
-            }
+        }
+        kept.emplace_back(k, std::move(keep));
+    }
+    const auto th = std::chrono::steady_clock::now();
+    std::lock_guard<std::recursive_mutex> lk(g_state);
+    for (auto &e : kept) {
+        const int64_t k = e.first;
+        auto it = g_sec.find(k);
+        if (it == g_sec.end()) continue;
+        const Section *s = it->second.get();
+        if (!e.second.empty()) {
+            g_parked_bytes += (int64_t)e.second.size() * (int64_t)sizeof(Diff);
+            g_parked[k] = std::move(e.second);
         }
         const int lv = s->lava.load(std::memory_order_relaxed);
         if (lv != 0) g_lava_total.fetch_add(-lv, std::memory_order_relaxed);
@@ -2580,6 +2638,7 @@ void evict_far() {
     }
     // Every thread's section cache (sec_find) forgets what it held.
     g_sec_epoch.fetch_add(1);
+    note_hold(g_hold_evict_us, th);
 }
 
 /// Move the real sea square with the player; prime a few of its tiles' sea
@@ -3201,6 +3260,10 @@ int BrickFluid::lava_cells_in(Vector3i lo, Vector3i hi, std::vector<int32_t> &ou
     const int sz0 = fdiv(lo.z, SX), sz1 = fdiv(hi.z, SX);
     const int sb0 = fdiv(lo.y, SB), sb1 = fdiv(hi.y, SB);
     std::lock_guard<std::recursive_mutex> lk(g_state);
+    struct Held {
+        std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+        ~Held() { note_hold(g_hold_lava_us, t0); }
+    } held;
     for (int sz = sz0; sz <= sz1; ++sz) {
         for (int sx = sx0; sx <= sx1; ++sx) {
             auto ts = g_tile_secs.find(tkey(sx, sz));
@@ -3297,6 +3360,7 @@ bool BrickFluid::get_simulating() { return g_simulate; }
 
 Dictionary BrickFluid::get_changes_since(int64_t since) {
     std::lock_guard<std::recursive_mutex> lk(g_state);
+    HoldTimer held(g_hold_log_us);
     Dictionary out;
     const int64_t now = g_writes.load();
     out["version"] = now;
@@ -3412,11 +3476,60 @@ bool BrickFluid::any_fluid(Vector3i lo, Vector3i hi, int fluid) {
 /// TerrainNav (ai/terrain_nav.cpp, Docs/MineCreatures.md 11): courses
 /// [b0, b0 + nb) of column (x, z): 0 dry, 1 water, 2 lava. One lock for the
 /// column; safe from a worker (g_state is the lock every reader takes).
+///
+/// Under the lock only what is known: sampled cells, and the parked or
+/// pending changes of the rest. The generated world for the rest is worked
+/// out AFTER the lock, one column sample for the whole run: it used to be a
+/// generated cell a course under the lock (up to 3 ms each with the new
+/// generator), and a nav section's columns kept the main thread's fluid_at
+/// waiting 45 ms (a cave walk, 2026-12-09).
 void fluid_column(int x, int z, int b0, int nb, uint8_t *out) {
-    MainLock lk;
-    for (int i = 0; i < nb; ++i) {
-        const Cell c = rcell(x, b0 + i, z);
-        out[i] = c_wet(c) ? (uint8_t)c_fluid(c) : 0;
+    // A course to generate: its index and the change over it, if any.
+    struct Gen { int i; bool ov; Diff d; };
+    std::vector<Gen> gen;
+    {
+        MainLock lk;
+        for (int i = 0; i < nb; ++i) {
+            const int b = b0 + i;
+            const int sx = fdiv(x, SX), sb = fdiv(b, SB), sz = fdiv(z, SX);
+            Section *s = sec_find(sx, sb, sz);
+            const int lx = x - sx * SX, lz = z - sz * SX;
+            if (s != nullptr && s->ready[lx + SX * lz]) {
+                std::atomic_thread_fence(std::memory_order_acquire);
+                const Cell c = s->c[Section::idx(lx, b - sb * SB, lz)];
+                out[i] = c_wet(c) ? (uint8_t)c_fluid(c) : 0;
+                continue;
+            }
+            Gen g{ i, false, Diff{} };
+            const std::vector<Diff> *diffs = nullptr;
+            if (s != nullptr) {
+                diffs = &s->pending;
+            } else if (!g_parked.empty()) {
+                auto pk = g_parked.find(pack3(sx, sb, sz));
+                if (pk != g_parked.end()) diffs = &pk->second;
+            }
+            if (diffs != nullptr) {
+                const int ci = Section::idx(lx, b - sb * SB, lz);
+                for (const Diff &d : *diffs) {
+                    if (d.i == ci) { g.ov = true; g.d = d; break; }
+                }
+            }
+            gen.push_back(g);
+        }
+    }
+    if (gen.empty()) return;
+    // The generated cells, as gen_cell makes them, from one column sample.
+    std::vector<uint8_t> masks((size_t)nb), gmasks((size_t)nb);
+    int gt = 0;
+    sample_column(x, z, b0, nb, masks.data(), &gt, gmasks.data());
+    const int sp = spring_course(x, z, gt);
+    const int lake = lake_course(x, z);
+    for (const Gen &g : gen) {
+        Cell c;
+        c.solid = masks[(size_t)g.i];
+        gen_fluid(c, x, b0 + g.i, z, gt, sp, lake, gmasks[(size_t)g.i] != 7);
+        if (g.ov) { c.st = g.d.st; c.amt = g.d.amt; c.aux = g.d.aux; }
+        out[g.i] = c_wet(c) ? (uint8_t)c_fluid(c) : 0;
     }
 }
 
@@ -3425,6 +3538,7 @@ void fluid_column(int x, int z, int b0, int nb, uint8_t *out) {
 /// the log is off or does not reach back that far: everything may have changed.
 bool fluid_changes_since(int64_t since, int64_t &now, std::vector<int> &out) {
     std::lock_guard<std::recursive_mutex> lk(g_state);
+    HoldTimer held(g_hold_log_us);
     now = g_writes.load();
     if (!g_log_on || since < g_log_floor) {
         return false;
@@ -3692,6 +3806,14 @@ Dictionary BrickFluid::stats() {
     d["apply_ms"] = g_apply_ms;
     d["main_wait_ms"] = (double)g_main_wait_worst_us.exchange(0) / 1000.0;
     d["main_waits_1ms"] = g_main_waits_1ms.exchange(0);
+    d["hold_evict_worst_ms"] = (double)g_hold_evict_us.load() / 1000.0;
+    d["hold_lava_worst_ms"] = (double)g_hold_lava_us.load() / 1000.0;
+    d["hold_log_worst_ms"] = (double)g_hold_log_us.load() / 1000.0;
+    d["main_wait_max_ms"] = (double)g_main_wait_max_us.load() / 1000.0;
+    d["gen_column_worst_ms"] = (double)g_gen_worst_us[0].load() / 1000.0;
+    d["gen_spring_worst_ms"] = (double)g_gen_worst_us[1].load() / 1000.0;
+    d["gen_lake_worst_ms"] = (double)g_gen_worst_us[2].load() / 1000.0;
+    d["gen_fluid_worst_ms"] = (double)g_gen_worst_us[3].load() / 1000.0;
     d["frozen_timers"] = (int)g_frozen_timers.size();
     d["tick"] = (int64_t)g_tick;
     return d;

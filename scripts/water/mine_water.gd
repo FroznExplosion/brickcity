@@ -333,21 +333,27 @@ func _process_body(delta: float) -> void:
 	_swap_some()
 	var u5 := Time.get_ticks_usec()
 	_copy_sea_waves(delta)
+	var u5b := Time.get_ticks_usec()
 	_underwater(eye)
 	var u6 := Time.get_ticks_usec()
-	# The last frame's parts, ms (a gate's slow-frame note; CPU clocks only).
-	last_parts = "fluid %.1f lod %.1f sea %.1f field %.1f swap %.1f waves %.1f" % [(u1 - u0) / 1000.0,
-			(u2 - u1) / 1000.0, (u3 - u2) / 1000.0, (u4 - u3) / 1000.0, (u5 - u4) / 1000.0, (u6 - u5) / 1000.0]
 	if dive != null:
 		var rig = host.get("_rig")
 		dive.frame(delta, eye, _under_mode == 1, rig.env if rig != null else null, _dry_ambient)
+	var u7 := Time.get_ticks_usec()
 	if currents != null and sea_on:
 		currents.frame(eye)
+	var u8 := Time.get_ticks_usec()
 	_burn_in -= delta
 	if _burn_in <= 0.0:
 		# Lava burns at ten checks a second: every pawn every frame was waste.
 		_burn(0.1 - _burn_in)
 		_burn_in = 0.1
+	var u9 := Time.get_ticks_usec()
+	# The last frame's parts, ms (a gate's slow-frame note; CPU clocks only).
+	last_parts = "fluid %.1f lod %.1f sea %.1f field %.1f swap %.1f waves %.1f under %.1f dive %.1f currents %.1f burn %.1f" % [
+			(u1 - u0) / 1000.0, (u2 - u1) / 1000.0, (u3 - u2) / 1000.0, (u4 - u3) / 1000.0,
+			(u5 - u4) / 1000.0, (u5b - u5) / 1000.0, (u6 - u5b) / 1000.0, (u7 - u6) / 1000.0,
+			(u8 - u7) / 1000.0, (u9 - u8) / 1000.0]
 
 
 ## The gate's clock: `ticks` ticks now, then what they built.
@@ -827,6 +833,13 @@ func report() -> String:
 	line += ", lock wait %.2f ms (%d over 1 ms, hold %.2f), %d let go" % [
 			float(s.get("main_wait_ms", 0.0)), int(s.get("main_waits_1ms", 0)),
 			float(s.get("apply_ms", 0.0)), int(s.get("evicted", 0))]
+	# The longest holds of its lock seen, by holder (never reset).
+	line += ", worst hold: letting go %.1f ms, lava light %.1f ms, change log %.1f ms; main thread's worst wait %.1f ms" % [
+			float(s.get("hold_evict_worst_ms", 0.0)), float(s.get("hold_lava_worst_ms", 0.0)),
+			float(s.get("hold_log_worst_ms", 0.0)), float(s.get("main_wait_max_ms", 0.0))]
+	line += ", a cell made off the water's thread, worst: column %.1f, spring %.1f, lake %.1f, fluid %.1f ms" % [
+			float(s.get("gen_column_worst_ms", 0.0)), float(s.get("gen_spring_worst_ms", 0.0)),
+			float(s.get("gen_lake_worst_ms", 0.0)), float(s.get("gen_fluid_worst_ms", 0.0))]
 	if not _lights.is_empty():
 		line += ", %d lava lights" % _lights.size()
 	if fires != null and not fires.burning.is_empty():

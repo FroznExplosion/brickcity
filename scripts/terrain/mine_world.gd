@@ -6107,6 +6107,7 @@ func _run_breakwater_gate() -> void:
 ## trees) and what each tier did in the window.
 var _stop_pc := 0
 var _stop_pc0 := -1
+var _stop_pc_kinds := PackedInt32Array()
 var _stop_overlay_most := 0
 var _stop_overlay_sum := 0
 var _stop_overlay_n := 0
@@ -6228,15 +6229,29 @@ func _run_stop_gate() -> void:
 			walker.global_position.y = gy + 1.7
 		await get_tree().process_frame
 		# Pipelines compiled this frame (a gate's read; never in play).
+		# By kind (canvas, mesh, surface, draw, specialization): "draw" and
+		# "specialization" are the ones compiled when first drawn.
 		var pc := 0
+		var pc_kinds := PackedInt32Array()
 		for info in [RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_CANVAS,
 				RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_MESH,
 				RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_SURFACE,
 				RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW,
 				RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION]:
-			pc += RenderingServer.get_rendering_info(info)
+			var k := RenderingServer.get_rendering_info(info)
+			pc += k
+			pc_kinds.append(k)
 		var pc_new := pc - _stop_pc
 		_stop_pc = pc
+		var pc_by := ""
+		if pc_new > 0 and _stop_pc_kinds.size() == 5:
+			var names := ["canvas", "mesh", "surface", "draw", "spec"]
+			var bits: Array[String] = []
+			for i in 5:
+				if pc_kinds[i] > _stop_pc_kinds[i]:
+					bits.append("%s %d" % [names[i], pc_kinds[i] - _stop_pc_kinds[i]])
+			pc_by = " (" + ", ".join(bits) + ")"
+		_stop_pc_kinds = pc_kinds
 		if bricks != null:
 			_stop_overlay_most = maxi(_stop_overlay_most, bricks.count)
 			_stop_overlay_sum += bricks.count
@@ -6247,8 +6262,9 @@ func _run_stop_gate() -> void:
 		if _stop_pc0 < 0:
 			_stop_pc0 = pc - pc_new
 		if clock.last_ms > 25.0:
-			_stop_slow_notes.append("%.0f ms: draw %.0f, %d pipelines compiled, %d tiles built so far%s" % [
-					clock.last_ms, float(clock.last.get("draw", 0.0)), pc_new, _streamer.built_count(),
+			_stop_slow_notes.append("%.0f ms: draw %.0f, %d pipelines compiled%s, %d tiles built so far, %d creatures%s" % [
+					clock.last_ms, float(clock.last.get("draw", 0.0)), pc_new, pc_by, _streamer.built_count(),
+					mobs.mobs.size() if mobs != null else 0,
 					"; water %.0f ms: %s" % [water.last_us / 1000.0, water.last_parts] if water.last_us > 5000 else ""])
 		mv_frames += 1
 		mv_mobs_worst = maxf(mv_mobs_worst, float(_ptimes.get("mobs", 0.0)))
