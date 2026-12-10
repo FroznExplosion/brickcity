@@ -5983,6 +5983,27 @@ func _run_gpu_gate() -> void:
 		await _gpu_ladder("25 m up, to the horizon")
 	else:
 		await _gpu_view("25 m up, to the horizon")
+	# 3 (-- --gpu-cave): in a cave room, as the stop gate's cave walk starts
+	# (the user's caves at ~30 fps, Docs/HandoffExportPerf.md 3.4).
+	if "--gpu-cave" in OS.get_cmdline_user_args():
+		var st := BrickWorld.get_stud_metres()
+		var pl := BrickWorld.get_plate_metres()
+		var c := _find_walk_cave(Vector2i(floori(e.x / st), floori(e.z / st)))
+		if c.x == 1 << 30:
+			print("[gpu] no cave room within 900 studs: cave view SKIPPED")
+		else:
+			var cpos := Vector3((c.x + 0.5) * st, (c.y + 1) * pl, (c.z + 0.5) * st)
+			var cdir: Vector3 = _cave_open_dir(c.x, c.y, c.z)[0]
+			_fly_to(cpos + Vector3(0, 1.7, 0), cdir)
+			walker.pitch = -0.1
+			await _frames(360)
+			print("[gpu] cave room at (%d, %d, %d), %.0f m under the ground: %d deep built, %d water tiles, %d lava lights" % [
+					c.x, c.y, c.z, _ground_m(c.x, c.z) - cpos.y, _deep.built, water.drawn, water.lava_lights()])
+			await _shot(UserPaths.DEV + "mine_gpu_cave_%s.png" % tag)
+			if "--gpu-ladder" in OS.get_cmdline_user_args():
+				await _gpu_ladder("in a cave room")
+			else:
+				await _gpu_view("in a cave room")
 	print("[gpu] sky writes %d over the pass (LightRig.sky_writes)" % _rig.sky_writes)
 	if menu_settings != null:
 		menu_settings.set_value(&"vsync", menu_settings.default_of(&"vsync"), false)
@@ -6261,10 +6282,12 @@ func _run_stop_gate() -> void:
 					water.last_us / 1000.0, water.last_parts])
 		if _stop_pc0 < 0:
 			_stop_pc0 = pc - pc_new
-		if clock.last_ms > 25.0:
-			_stop_slow_notes.append("%.0f ms: draw %.0f, %d pipelines compiled%s, %d tiles built so far, %d creatures%s" % [
-					clock.last_ms, float(clock.last.get("draw", 0.0)), pc_new, pc_by, _streamer.built_count(),
-					mobs.mobs.size() if mobs != null else 0,
+		# Slow, or a pipeline compiled (what was new on screen by then: the
+		# first-sight freeze hunt, Docs/HandoffExportPerf.md 3.3).
+		if clock.last_ms > 25.0 or pc_new > 0:
+			_stop_slow_notes.append("%.0f ms (frame %d): draw %.0f, %d pipelines compiled%s, %d tiles built so far, %d creatures, %d deep built, %d water tiles, %d lava lights%s" % [
+					clock.last_ms, mv_frames, float(clock.last.get("draw", 0.0)), pc_new, pc_by, _streamer.built_count(),
+					mobs.mobs.size() if mobs != null else 0, _deep.built, water.drawn, water.lava_lights(),
 					"; water %.0f ms: %s" % [water.last_us / 1000.0, water.last_parts] if water.last_us > 5000 else ""])
 		mv_frames += 1
 		mv_mobs_worst = maxf(mv_mobs_worst, float(_ptimes.get("mobs", 0.0)))

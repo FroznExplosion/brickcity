@@ -132,6 +132,26 @@ far_tiles 50, cave_tiles 4.
      specialization); later runs showed the blocking ones are "draw" and
      "spec". Not fixed: the baker (item 3) did not help; next is to find which
      materials those are (their first draw in a cave: lava, cave light).
+   - **2026-12-10: the freeze needs the DRIVER's cache cold too.** The
+     worktree's test runs now keep their own user:// (override.cfg
+     `config/custom_user_dir_name`, never the player's caches). On a fresh
+     Godot cache the cave walk compiled 257 pipelines in its first frame in
+     14 ms, and the same "draw 2, spec 2" sets at frames 71 and 192 cost
+     nothing (14-20 ms frames). So the 1137 ms was the AMD driver compiling
+     them (its own cache missed: right after the export, new shaders). Not
+     reproducible on demand without clearing the driver's cache (the
+     user's system); next step if it matters: warm those pipelines at load
+     (draw the cave's materials once, hidden, as GroundCollapse._warm_up
+     does the studs), once they are named.
+   - **The cave's GPU, uncapped** (`--gate=gpu --gpu-ladder --gpu-cave
+     --gpu-user-settings`, 1280x720, a cave room 28 m down): 8.15 ms all on
+     (~120 fps): **deep tier 3.15 ms (330 draws)**, **water 2.58 ms (168
+     tiles)**, lava/other lights 1.13, anti-aliasing 1.03; render scale
+     1.0 -> 0.5 changes ~nothing (draw-bound, not pixel-bound). Capped at 60
+     the GPU clocks down, so the walk's 13-17 ms GPU is not the cost. What
+     costs is drawing what is behind rock: only the frustum culls. Next:
+     draw only the deep sections (and water tiles) the eye can reach from
+     its cave (a flood over sections, portal-like), not every one in range.
 5. **The biggest stutter the user sees: a large area of bricks breaking off and
    falling together** (not in this log). Terrain collapse: Docs/HandoffTerrainCollapse.md,
    Docs/MineWorld.md 21 (break cost), `--gate=collapse`, `--gate=multibreak`.
