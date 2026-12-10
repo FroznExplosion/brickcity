@@ -1,10 +1,10 @@
-# Handoff: mine-world wiring (2026-12-08)
+# Handoff: mine-world wiring (2026-12-10)
 
 The design and history are in `Docs/MineWiring.md`; this note says where it
 stands, what is left and what to build next. In game it is called **wire /
 wiring** (the item "Wire" keeps the id `cable`; redstone ore shows as "Wire ore").
 
-## 1. State: everything in the build order up to stage 7 is merged
+## 1. State: stages 1-7, 6b (hydraulics) and 4b (turntable, winch) are merged
 
 | Stage | What | Doc |
 |---|---|---|
@@ -20,12 +20,22 @@ wiring** (the item "Wire" keeps the id `cable`; redstone ore shows as "Wire ore"
 | extra | in-game Wiring guide tab (`WiringGuide`) | 29 |
 | extra | recipes (wire ore smelts to wire) | 30 |
 | extra | comparator | 31 |
+| 6b | hydraulics: pipes, intake, valve, pressure sensor; pump, hydraulic piston; outlets, jets, leaks, lava; pipe brick (MAT 43); budget, hose reel | 32-36 |
+| 4b | turntable (the mover turns as well as steps), winch | 37, 38 |
+
+Last merge into main: a28354d8 (the winch), 2026-12-10. Branch `mine-wiring`
+has nothing unmerged.
 
 Code: `scripts/wiring/` -- `mine_wiring.gd` (`MineWiring`, the layer, nets,
 tick, devices), `wiring_traps.gd` (kit, sensors, counter, comparator; static,
-never names MineWiring), `wiring_links.gd` (wireless, wire brick),
-`wiring_arrow.gd`, `wiring_guide.gd`, the gates `wiring_gate.gd` and
-`wiring_gaps_gate.gd`. Hooks in `scripts/terrain/mine_builder.gd` (aim, RMB,
+never names MineWiring), `wiring_links.gd` (wireless, wire brick, pipe
+brick), `wiring_pipes.gd` (`WiringPipes`: hydraulics), `wiring_turntable.gd`
+(`WiringTurns`), `wiring_winch.gd` (`WiringWinch`),
+`wiring_arrow.gd`, `wiring_guide.gd`, the gates `wiring_gate.gd`,
+`wiring_gaps_gate.gd`, `wiring_traps_gate.gd`, `wiring_pipes_gate.gd`,
+`wiring_turn_gate.gd`. The helper modules are static and take an untyped
+`w` (the MineWiring): two class_name scripts that type each other leak and
+crash headless on exit. Hooks in `scripts/terrain/mine_builder.gd` (aim, RMB,
 LMB, facing, wrench) and `mine_world.gd` (setup, check, shot, blast, save,
 `--gate=wiring`). Items `content/base/data/items/wiring.json`; recipes
 `content/base/data/recipes/wiring.json` + `smelting/wiring.json`.
@@ -52,7 +62,16 @@ LMB, facing, wrench) and `mine_world.gd` (setup, check, shot, blast, save,
 2. **4b Turntable brick and winch -- DONE (2026-12-10).** The turntable
    (MineWiring.md 37; the mover does turns as well as steps) and the winch
    (38). Tests: `tools/probes/wiring_turn_probe.gd`, `--gate=wiring --turns`.
-3. **5b Placer and breaker bricks.**
+3. **5b Placer and breaker bricks -- NEXT** (the user was offered it on
+   2026-12-10 and has not answered yet: ask first). MineWiring.md 12's row:
+   a **placer** lays a block from its slots, a **breaker** breaks the brick
+   in front as a pickaxe; on a piston, a wall that seals behind you or a
+   tunnel bore. Likely shape: a device with item slots (the dropper.s
+   9 slots, `WiringTraps.has_slots`, are the model), a power edge acts once; the placer lays through
+   the same path the builder uses (`mine_builder.gd`), the breaker through
+   the pickaxe's break path (drops as pickups). Both must work riding a
+   piston group (`_shift_riders`) and go in `WiringGuide.GROUPS` with a
+   recipe. Write a MineWiring.md section 39 as you go.
 4. **8 Generated traps**: the world stamps trap rooms (dungeons, towers)
    into the field.
 5. **2b Ponder-style dioramas**: a small animated scene per part, played
@@ -80,17 +99,30 @@ blocking:
   kit's storage empty); in creative, take them from the catalog (E, Storage).
 - Unverified: once, a zombie got stuck at the trench edge of the fallen-bridge
   trap in the gate (nav staleness?).
-- Not ours: `--gate=inventory` failed 11 checks on main from "storage starts
-  empty" on, with and without wiring (likely farming items in the kit).
-  Re-check it before blaming a wiring change.
+- Hydraulics: only water gives pressure (no lava rams); no pipe volume
+  (pressure is instant over a net); the jet pushes only what is in front.
+- Turntable: one quarter at a time, the group's clutch limit is the piston's
+  (12). Winch: 16 courses of rope at most, 12 bricks, steps of one course.
+- The winch gate picture `user://dev/wiring_winch.png` is badly framed (the
+  winch and rope at the top are cut off); the checks read bricks, not it.
+- The old `--gate=inventory` 11 failures are gone (`inventory_probe` 166 ok).
+- Not ours: in the MAIN folder, headless `--import` ends with a segfault (exit
+  139, "ObjectDB leaked / 498 resources still in use") after the import
+  finishes; worktrees exit clean. Probes pass after it. Main also has the
+  user's uncommitted `project.godot`, `scenes/terrain_test.tscn` and
+  `CLAUDE.md` edits, and a leftover `.git/rebase-merge` (autostash only, from
+  Sep 22): leave all of them alone.
 
 ## 5. How to work on it
 
-- Worktree `C:\Users\lbaun\bc-wiring` (branch `mine-wiring`) is up to date
-  with main as of this note; it has `override.cfg` and NO godot-cpp junction.
-  Script-only work: copy main's DLL in. C++ work (BrickTerrain): link the
-  junction (CLAUDE.md, Building), and remove it again before any
-  `git worktree remove`.
+- Worktree `C:\Users\lbaun\bc-wiring` (branch `mine-wiring`). Main is a few
+  commits ahead (other chats): `git merge main` first. It has `override.cfg`
+  and the godot-cpp junction IS LINKED -- remove it (`cmd /c rmdir
+  C:\Users\lbaun\bc-wiring\gdextension\brick\godot-cpp`, check it is gone)
+  BEFORE any `git worktree remove`. Its DLL is older than main's newest C++:
+  after merging main, rebuild (`python -m SCons` in `gdextension/brick`, no
+  other build running) and run `--import`. A windowed run with a stale DLL
+  hung 25 min once (a missing method).
 - After merging main: run `--import`. A parse error in the class cache means
   the cache or the DLL is stale. `--import` does NOT show a gate script's
   parse errors, and the scene then hangs. Load the script from a SceneTree
@@ -98,8 +130,13 @@ blocking:
 - Tests:
   - `tools/probes/wiring_probe.gd` (201 ok)
   - `tools/probes/wiring_traps_probe.gd` (113 ok)
-  - `res://scenes/terrain_test.tscn -- --gate=wiring` (148 ok, windowed).
-    `--traps` and `--gaps` run one part alone.
+  - `tools/probes/wiring_pipes_probe.gd` (124 ok)
+  - `tools/probes/wiring_turn_probe.gd` (38 ok: turntable and winch)
+  - `puzzle_probe` (135), `inventory_probe` (166) as neighbours.
+  - `res://scenes/terrain_test.tscn -- --gate=wiring` (212 ok, windowed,
+    about 4 min). `--traps`, `--gaps`, `--pipes`, `--turns` run one part
+    alone. Each part's patch must start clean (`wr.clear()`): a leftover
+    device from an earlier part blocks placing.
   - Never run `terrain_test.tscn` without a `--gate` flag: it re-saves the
     player's world.
 - Gate lessons:
@@ -110,5 +147,18 @@ blocking:
   - Check every `place_device` result. A wire brick is laid as a 2x2, so a
     device placed on that stud fails silently.
   - A script error inside a section can still end in PASS: grep the log.
-- Windowed runs: under 80 C and no other Godot test running, launched from
-  Bash under `timeout`. Report the peak with `tools/heat_sum.py`.
+  - On the generated world the gate's test patches can land in water or by a
+    lake: the builder rightly refuses to lay in water. The `--turns` patch is
+    a dry stone plateau 8 courses up; copy that for new parts.
+  - Creatures in a test line can race to the player: hold them
+    (`mob.held = true`) when the check is about something else.
+- Windowed runs: under 80 C, no other Godot test running, free RAM over
+  1.5 GB, launched from Bash under `timeout` (one run per command, never
+  chained after another). Report the peak with `tools/heat_sum.py`; the last
+  runs peaked at 100 C and were held back about 37 s.
+- Merging: from the main folder `git merge --no-ff mine-wiring`, then `git
+  push origin main`. Never pipe the merge through `| tail` in a chain: it
+  hid a failed merge once. An untracked `.uid` in main that blocks a merge:
+  commit main's copy of it on the branch first.
+- Memory: `mine-wiring-theory.md` carries the merge list; update it after each
+  merge.
