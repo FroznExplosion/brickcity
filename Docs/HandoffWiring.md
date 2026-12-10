@@ -44,28 +44,11 @@ LMB, facing, wrench) and `mine_world.gd` (setup, check, shot, blast, save,
 
 ## 3. Next to build (the rest of MineWiring.md 10, in order)
 
-1. **6b Hydraulics** (MineWiring.md 11 has the whole design; 12 adds the
-   budget). **Parts (a), (b) and (c) are built** (MineWiring.md 32-34,
-   2026-12-08). Left of 6b: the hydraulic budget (pumps and rams drawing on
-   a finite volume, section 12) and the hose reel; a pipe brick through
-   walls would help too (pipes cannot cross a wall today). Pipes are a second medium of the same
-   nets (a pipe never joins a wire); a pipe net's level is pressure 0-15.
-   - Intake: pressure = depth of STILL water over it in bricks, cap 15;
-     sources give 0. Several intakes: the highest.
-   - Pump (wire-powered: full pressure from any touching still water), valve
-     (gate on a pipe), pressure sensor (pipe level -> wire level).
-   - Hydraulic piston / ram: closed, uses no water, pushes 1 brick per level
-     (reuse the stage-4 piston group code).
-   - Outlet and jet: open, `place`s water and `remove`s the same from an
-     intake's cell (still water conserved, a few units a tick); a broken
-     pipe on a pressured net becomes an outlet (leak).
-   - Lava pipes on lava's 2 Hz tick; wooden pipes burn.
-   - Hose reel and the budget (12) can be a second step.
-   - Water API to use: `BrickFluid.cell_info`, `surface_at`, `place`,
-     `remove`, `terrain_changed` (commands land next water tick).
-   Suggested split: (a) pipe layer + intake + pressure sensor + valve;
-   (b) pump + hydraulic piston; (c) outlet, jet, leaks, lava pipes. Each
-   with probe checks and a `--gate=wiring` section, and each merged.
+1. **6b Hydraulics -- DONE (2026-12-08/09).** Pipes, intake, valve,
+   pressure sensor (MineWiring.md 32); pump, hydraulic piston (33); outlets,
+   jets, leaks, lava (34); the pipe brick, material 43 (35); the budget and
+   the hose reel (36). Tests: `tools/probes/wiring_pipes_probe.gd` and the
+   `--pipes` part of `--gate=wiring` (`scripts/wiring/wiring_pipes_gate.gd`).
 2. **4b Turntable brick and winch**, built on the piston's group mover.
 3. **5b Placer and breaker bricks.**
 4. **8 Generated traps**: the world stamps trap rooms (dungeons, towers)

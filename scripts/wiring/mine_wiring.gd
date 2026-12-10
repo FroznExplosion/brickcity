@@ -156,6 +156,8 @@ const DEVICES := {
 	# Part c (section 34): outlets and jets pour real water (or lava).
 	&"outlet": {"kind": "outlet", "plates": 3, "facing": true, "up": true},
 	&"water_jet": {"kind": "jet", "plates": 3, "facing": true, "up": true},
+	# Section 36: a hose reel (its hose down the column in front).
+	&"hose_reel": {"kind": "reel", "plates": 3, "facing": true},
 	# Puzzles (Docs/MinePuzzles.md 9): scripts/puzzles/puzzle_sites.gd.
 	&"solve_brick": {"kind": "solve", "plates": 3, "w": 2, "d": 2, "facing": true, "omni": true},
 	&"dial": {"kind": "dial", "plates": 3, "facing": true, "omni": true},
@@ -220,6 +222,10 @@ var pipes := {}
 var leaks := {}
 var pipe_feed := {}
 var fluid_seen := {}
+## The budget (section 36): pipe net -> its budget's key (nets joined over
+## open valves share one); budget -> [load, pressure].
+var pipe_group := {}
+var pipe_load := {}
 ## bottom cell -> {"item", "on", "facing", "setting", "timer", "out", "lit",
 ## "prev", "queue", "node"}
 var devices := {}
@@ -1108,6 +1114,8 @@ func clear() -> void:
 	leaks.clear()
 	pipe_feed.clear()
 	fluid_seen.clear()
+	pipe_group.clear()
+	pipe_load.clear()
 	cell_light.clear()
 	if not lamp_light_of.is_empty():
 		_lamps_dirty = true
@@ -1135,8 +1143,8 @@ func _changed() -> void:
 func links(c: Vector3i) -> Array[Vector3i]:
 	var out: Array[Vector3i] = []
 	var pipe := pipes.has(c)
-	if not wires.is_empty() and not pipe:
-		WiringLinks.links(self, c, out)
+	if not wires.is_empty():
+		WiringLinks.links(self, c, out)   # one medium (pipe bricks, section 35)
 		if wires.has(c):
 			return out
 	for s in SIDES:
@@ -1193,10 +1201,10 @@ func side_nets(c: Vector3i, s: Vector3i, pipe := false) -> Array:
 		var n := c + s + Vector3i(0, dy, 0)
 		if net_of.has(n) and pipes.has(n) == pipe and not out.has(net_of[n]):
 			out.append(net_of[n])
-	if not wires.is_empty() and not pipe:
+	if not wires.is_empty():
 		var dk := str(DEVICES[devices[c].item].kind) if devices.has(c) else ""
 		WiringLinks.side_nets(self, c, s, plates_of(devices[c].item) if devices.has(c) else COURSE, out,
-				dk != "gate" and dk != "observer")
+				dk != "gate" and dk != "observer", pipe)
 	return out
 
 
@@ -1351,6 +1359,8 @@ func _evaluate() -> void:
 			_piston_pull(c)
 		if devices.has(c):
 			d.on = want
+			if not want:
+				d["load"] = 0
 			_show_device(c)
 	# 3b. Doors and trapdoors: power turning on opens them, turning off shuts
 	# them; RMB in between opens or shuts by hand (Minecraft's iron door is
@@ -1683,10 +1693,11 @@ func piston_power(c: Vector3i) -> int:
 
 
 ## The most bricks a piston pushes: PISTON_LIMIT, a hydraulic one its
-## pressure (a brick a level, section 33).
+## pressure (a brick a level, section 33) less the load the other pistons on
+## its budget hold (section 36).
 func piston_limit(c: Vector3i) -> int:
 	if bool(DEVICES[devices[c].item].get("hydraulic", false)):
-		return piston_power(c)
+		return maxi(piston_power(c) - WiringPipes.load_of_others(self, c), 0)
 	return PISTON_LIMIT
 
 
@@ -2018,12 +2029,14 @@ func _piston_push(c: Vector3i) -> bool:
 		d.stall = ""
 		var hc := head_cells(c, f, 1)
 		shove_pieces(hc[0], hc[hc.size() - 1], piston_step(f))
+		d["load"] = 1        # a hydraulic one's rod holds 1 of its budget
 		return true          # the head goes out into the air
 	var g := piston_group(seeds, piston_step(f), true, c, piston_limit(c))
 	if g.has("stall"):
 		return _stalled(d, g.stall)
 	_move(g, piston_step(f))
 	d.stall = ""
+	d["load"] = maxi((g.bricks as Array).size(), 1)   # what it holds (section 36)
 	return true
 
 
@@ -2593,6 +2606,10 @@ func readout(target: Dictionary) -> String:
 			parts.append("extended" if bool(d.on) else "retracted")
 			if bool(def.get("hydraulic", false)):
 				parts.append("pressure %d: pushes up to %d bricks" % [piston_power(c), piston_limit(c)])
+				var bk: Array = WiringPipes.ram_budget(self, c, int(d.facing))
+				if pipe_load.has(bk[0]):
+					parts.append("holds %d; its net's load %d of %d%s" % [int(d.get("load", 0)) if bool(d.on) else 0,
+							int(pipe_load[bk[0]][0]), int(pipe_load[bk[0]][1]), " -- OVERLOADED" if bool(d.get("over", false)) else ""])
 			else:
 				parts.append("power %d" % piston_power(c))
 			if bool(def.get("sticky", false)):
@@ -2609,6 +2626,8 @@ func readout(target: Dictionary) -> String:
 		var wk := WiringLinks.key(target.cell)
 		if wires.has(wk) and net_of.has(wk):
 			var wid: int = net_of[wk]
+			if pipes.has(wk):
+				return "Pipe brick -- pressure %d | %d parts" % [int(nets[wid].level), nets[wid].cells.size()]
 			return "Wire brick -- net level %d | %d parts" % [int(nets[wid].level), nets[wid].cells.size()]
 	if target.has("cable") and net_of.has(target.cable):
 		var id: int = net_of[target.cable]
@@ -2618,7 +2637,8 @@ func readout(target: Dictionary) -> String:
 			if device_nets(c, pipe).has(id):
 				n_dev += 1
 		if pipe:
-			return "Pipe -- pressure %d | %d pipes | %d parts on it" % [int(nets[id].level),
+			var ld: Array = pipe_load.get(pipe_group.get(id, ""), [0, 0])
+			return "Pipe -- pressure %d | load %d | %d pipes | %d parts on it" % [int(nets[id].level), int(ld[0]),
 					nets[id].cells.size(), n_dev]
 		return "Wire -- level %d | %d wires | %d devices on it" % [int(nets[id].level),
 				nets[id].cells.size(), n_dev]
@@ -2787,7 +2807,7 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringTraps.build(self, root, str(def.kind), box, facing)
 		"transmitter", "receiver":
 			WiringLinks.build(self, root, str(def.kind), box)
-		"intake", "valve", "psensor", "pump", "outlet", "jet":
+		"intake", "valve", "psensor", "pump", "outlet", "jet", "reel":
 			WiringPipes.build(self, root, str(def.kind), box)
 		"solve", "dial", "clue", "pplate":
 			PuzzleSites.build(self, root, item, box, facing)
@@ -3171,7 +3191,7 @@ func _show_device(c: Vector3i) -> void:
 			WiringTraps.show(self, c, d, node)
 		"transmitter", "receiver":
 			WiringLinks.show(self, d, node)
-		"intake", "valve", "psensor", "pump", "outlet", "jet":
+		"intake", "valve", "psensor", "pump", "outlet", "jet", "reel":
 			WiringPipes.show(self, c, d, node)
 		"solve", "dial", "clue", "pplate":
 			PuzzleSites.show(self, d, node)
@@ -3265,6 +3285,8 @@ func to_save() -> Dictionary:
 		var d: Dictionary = devices[c]
 		devs[key_of(c)] = {"item": String(d.item), "on": bool(d.on), "facing": int(d.facing),
 				"setting": int(d.setting)}
+		if d.has("load"):
+			devs[key_of(c)]["load"] = int(d.load)   # a hydraulic piston's (section 36)
 		if d.has("program"):
 			devs[key_of(c)]["program"] = (d.program as Array).duplicate()
 		WiringTraps.save_extra(d, devs[key_of(c)])
@@ -3275,9 +3297,15 @@ func to_save() -> Dictionary:
 	var out := {"cables": flat, "devices": devs, "wires": wflat}
 	if not pipes.is_empty():
 		var pflat: Array = []
+		var bflat: Array = []
 		for c in pipes:
-			pflat.append_array([c.x, c.y, c.z])
+			if cables.has(c):
+				pflat.append_array([c.x, c.y, c.z])
+			elif wires.has(c):
+				bflat.append_array([c.x, c.y, c.z])   # a pipe brick's node (section 35)
 		out["pipes"] = pflat
+		if not bflat.is_empty():
+			out["pipe_bricks"] = bflat
 	if not leaks.is_empty():
 		var lflat: Array = []
 		for c in leaks:
@@ -3312,6 +3340,10 @@ func restore(saved) -> void:
 			var wk := Vector3i(int(wflat[i]), int(wflat[i + 1]), int(wflat[i + 2]))
 			wires[wk] = true
 			_changed_cells.append(wk)
+	var bflat = saved.get("pipe_bricks", [])
+	if bflat is Array:
+		for i in range(0, bflat.size() - 2, 3):
+			pipes[Vector3i(int(bflat[i]), int(bflat[i + 1]), int(bflat[i + 2]))] = true
 	# The puzzle sites before their parts: the parts are sealed by them.
 	PuzzleSites.restore(self, saved.get("puzzles", []))
 	var devs = saved.get("devices", {})
@@ -3325,6 +3357,8 @@ func restore(saved) -> void:
 			if place_device(at, StringName(str(e.get("item", ""))),
 					bool(e.get("on", false)), true, int(e.get("facing", 0)), int(e.get("setting", -1))):
 				WiringTraps.restore_extra(devices[at], e)
+				if e.has("load"):
+					devices[at]["load"] = int(e.load)
 				PuzzleSites.restore_extra(self, at, devices[at], e)
 				if e.get("program") is Array:
 					set_program(at, e.program)

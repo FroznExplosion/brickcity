@@ -52,7 +52,7 @@ static func pid_of(peer: int, slot: int) -> int:
 
 
 static func peer_of(pid: int) -> int:
-	return pid / 16
+	return pid >> 4      # pids are peer * 16 + slot
 
 
 static func slot_of(pid: int) -> int:
@@ -272,7 +272,10 @@ func _sync_puppets() -> void:
 			var p := Puppet.new()
 			p.name = "Player%d" % pid
 			p.pid = pid
-			(puppet_parent if puppet_parent != null else self).add_child(p)
+			var parent: Node = self
+			if puppet_parent != null:
+				parent = puppet_parent
+			parent.add_child(p)
 			puppets[pid] = p
 
 

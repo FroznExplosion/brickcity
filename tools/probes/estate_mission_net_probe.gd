@@ -26,6 +26,8 @@ extends SceneTree
 ##   lives      a client going down costs the shared pool a life on both; a
 ##              host player's E beside their body revives them.
 ##   same       both machines end with the same mission state.
+##   leaving    a scene leaving the tree with a room awake: its ghosts going
+##              with it do not clear the room (no act change out of the tree).
 
 var _pass := 0
 var _fail := 0
@@ -116,6 +118,32 @@ func _difficulty(host: MissionScene, client: MissionScene) -> void:
 
 func _init() -> void:
 	_run.call_deferred()
+
+
+## A scene leaving the tree with a room awake (R reloads it, a game leaves
+## it): its ghosts go with it, which must not clear the room -- the act change
+## that would follow ran in a scene out of the tree (play test 2026-12-09).
+func _leaving(host: MissionScene) -> void:
+	var awake: HauntRoom = null
+	for id in host.rooms:
+		var r: HauntRoom = host.rooms[id]
+		if r.is_dormant() and not r.alive_residents().is_empty():
+			awake = r
+			break
+	if awake == null:
+		_ok("leaving: a dormant room with residents to wake", false)
+		return
+	awake.wake("probe")
+	await _frames(2)
+	var was := host.director.history.size()
+	var vp := host.get_parent()
+	vp.remove_child(host)
+	for g in awake.alive_residents():
+		g.queue_free()
+	await _frames(4)
+	_ok("leaving: a room awake when its scene leaves is not cleared by its ghosts going (%s)" % awake.name,
+			not awake.is_cleared() and host.director.history.size() == was)
+	host.queue_free()
 
 
 func _run() -> void:
@@ -255,6 +283,7 @@ func _run() -> void:
 	await _frames(20)
 	_ok("both machines end with the same mission state (%d commands)" % host.director.history.size(),
 			_same_state(host, client))
+	await _leaving(host)
 	print("[estate-mission-net] %d ok, %d FAIL" % [_pass, _fail])
 	for vp in _views:
 		vp.queue_free()

@@ -186,11 +186,15 @@ func _gone(g: BaseGhost) -> void:
 	residents.erase(g)
 	_behaviours.erase(g)
 	_ids.erase(g)
-	if state == State.AWAKE and alive_residents().is_empty():
+	if state == State.AWAKE and alive_residents().is_empty() and is_inside_tree():
 		_clear.call_deferred()
 
 
 func _clear() -> void:
+	# A room whose scene is leaving (its ghosts went with it) is not cleared:
+	# the act change it would start would play in a scene out of the tree.
+	if not is_inside_tree():
+		return
 	room_set(State.CLEARED)
 
 
@@ -292,8 +296,8 @@ func _lock() -> void:
 	for d in doors:
 		var r := _bar_recipe(float(d.width))
 		var along: Vector3 = (d.along as Vector3).normalized()
-		var basis := Basis(along, Vector3.UP, along.cross(Vector3.UP))
-		_bars.append(bricks.lay(r, Transform3D(basis, d.at)))
+		var bar_basis := Basis(along, Vector3.UP, along.cross(Vector3.UP))
+		_bars.append(bricks.lay(r, Transform3D(bar_basis, d.at)))
 
 
 func _unlock() -> void:

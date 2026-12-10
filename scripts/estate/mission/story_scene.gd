@@ -54,7 +54,6 @@ var _stage := ""
 var _stage_at := 0.0
 var _queue: Array = []
 var _line_next := 0.0
-var _said := {}
 var _fade: ColorRect
 var _fire_light: OmniLight3D
 var _mug: Node3D
@@ -438,6 +437,9 @@ func _update_hud() -> void:
 	if goal != "":
 		out.append(goal)
 	_hud_extra(out)
+	var aimed := tower_hint()
+	if aimed != "":
+		out.append(aimed)
 	if _armed():
 		out.append("Bricks %d    Plasma %d" % [roundi(wallets.get_value(my_pid, wallets.bricks_field())),
 				roundi(wallets.get_value(my_pid, wallets.plasma_field()))])

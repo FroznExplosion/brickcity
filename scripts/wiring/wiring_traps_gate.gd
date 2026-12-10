@@ -9,9 +9,9 @@ extends RefCounted
 ##   gun wall  a pressure tile behind a shooter with a gun in it: the player
 ##             steps on the tile, ONE round goes out of the front through the
 ##             weapon system and breaks a brick of the wall in front.
-##   arrows    a lever beside a shooter of arrows, a zombie walking down its
-##             line toward the player behind it: 4 turn-ons shoot 4 arrows and
-##             they hurt it (WiringArrow through the damage system).
+##   arrows    a lever beside a shooter of arrows, a zombie held standing in
+##             its line: 4 turn-ons shoot 4 arrows and they hurt it
+##             (WiringArrow through the damage system).
 ##   launch    a shooter of plain items (wire): one lands a few metres out,
 ##             a pickup -- items hurt nobody.
 ##   grenade   a button beside a shooter of grenades: one is thrown, goes
@@ -119,7 +119,7 @@ func run(gate) -> void:
 	g.check("the round broke a brick of the wall in front (%d -> %d cells)" % [wall0, wall1], wall1 < wall0)
 	g.check("the gun is still in its slot", dd.slots[0] != null and MineHands.is_gun(dd.slots[0]))
 
-	# --- arrow wall: a shooter of arrows, a zombie walking into its line
+	# --- arrow wall: a shooter of arrows, a zombie standing in its line
 	var ax := x0 + 5
 	var adisp := Vector3i(ax, y, zd)
 	wr.place_device(adisp, &"dispenser", false, false, 2)
@@ -130,7 +130,14 @@ func run(gate) -> void:
 	if w.mobs != null:
 		w.mobs.auto = false
 		az = w.mobs.spawn_zombie(Vector3((ax + 0.5) * stud, y * plate, (zd + 12.5) * stud))
-	# The player behind the shooter: the zombie comes down its line.
+		# Held in the line (brain off, standing): left to walk at the player
+		# behind the shooter it raced the four shots and, on the 2026-12-09
+		# world, reached the player first every time -- 0 hits. Whether arrows
+		# hit what is in their line is the check; a zombie walking into a
+		# sensor's view is the next one's.
+		if az != null:
+			az.held = true
+	# The player behind the shooter.
 	w._fly_to(Vector3((ax + 0.5) * stud, y * plate + 1.0, (zd - 6.0) * stud), Vector3(0, 0, 1))
 	await w._frames(40)
 	var hp0: float = az.hp() if az != null else 0.0

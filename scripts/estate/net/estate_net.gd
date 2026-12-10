@@ -186,13 +186,13 @@ func leave() -> void:
 ## changes `state` (and the scene); it never acts itself on a client (a
 ## client's act inside a handler is dropped: the host sends its own). With
 ## `from_clients`, a client may act it (the host commits it as asked).
-func handle(name: StringName, apply: Callable, from_clients := false) -> void:
-	_handlers[name] = {"apply": apply, "from_clients": from_clients}
+func handle(cmd: StringName, apply: Callable, from_clients := false) -> void:
+	_handlers[cmd] = {"apply": apply, "from_clients": from_clients}
 
 
 ## A request: what the host does when a player asks. `fn(args, from)`.
-func on_request(name: StringName, fn: Callable) -> void:
-	_requests[name] = fn
+func on_request(cmd: StringName, fn: Callable) -> void:
+	_requests[cmd] = fn
 
 
 ## A stream: `fn(from: int, data)` on receipt. `relay`: the host passes a
@@ -204,28 +204,28 @@ func on_stream(kind: StringName, fn: Callable, relay := false) -> void:
 
 
 ## Change the game: the one path for every state change (Docs/Estate.md 9).
-func act(name: StringName, args: Array = []) -> void:
+func act(cmd: StringName, args: Array = []) -> void:
 	if mode != Mode.CLIENT:
-		_commit(name, args, peer_id)
+		_commit(cmd, args, peer_id)
 		return
 	if _applying:
 		return    # the host does its own cascade and sends it
-	var h: Dictionary = _handlers.get(name, {})
+	var h: Dictionary = _handlers.get(cmd, {})
 	if h.is_empty() or not bool(h.from_clients):
-		push_warning("EstateNet: a client may not act '%s' (only the host decides it)" % name)
+		push_warning("EstateNet: a client may not act '%s' (only the host decides it)" % cmd)
 		return
-	_send(HOST_ID, [M_REQ, name, args], true, name)
+	_send(HOST_ID, [M_REQ, cmd, args], true, cmd)
 	requests_sent += 1
 
 
 ## Ask the host to judge something this player did.
-func ask(name: StringName, args: Array = []) -> void:
+func ask(cmd: StringName, args: Array = []) -> void:
 	if mode != Mode.CLIENT:
-		_run_request(name, args, peer_id)
+		_run_request(cmd, args, peer_id)
 		return
 	if not _welcomed:
 		return
-	_send(HOST_ID, [M_REQ, name, args], true, name)
+	_send(HOST_ID, [M_REQ, cmd, args], true, cmd)
 	requests_sent += 1
 
 
@@ -234,16 +234,16 @@ func ask(name: StringName, args: Array = []) -> void:
 ## next send (MERGE_EVERY) become one: `args[sum_at]` summed (an index, or an
 ## Array of them), every other arg the newest. All of a client's merged asks then go as ONE packet, and the host
 ## runs each row's request as if it had been asked once.
-func ask_merged(name: StringName, args: Array, key: Variant, sum_at: Variant = 1) -> void:
+func ask_merged(cmd: StringName, args: Array, key: Variant, sum_at: Variant = 1) -> void:
 	if mode != Mode.CLIENT:
-		_run_request(name, args, peer_id)
+		_run_request(cmd, args, peer_id)
 		return
 	if not _welcomed:
 		return
-	var k := "%s|%s" % [name, str(key)]
+	var k := "%s|%s" % [cmd, str(key)]
 	var had: Variant = _merged.get(k)
 	if had == null:
-		_merged[k] = [name, args.duplicate(), sum_at]
+		_merged[k] = [cmd, args.duplicate(), sum_at]
 		return
 	var row := args.duplicate()
 	for i in (sum_at if sum_at is Array else [sum_at]):
@@ -324,29 +324,29 @@ func _peer_down(id: int) -> void:
 	_commit(&"peer", [id, false], HOST_ID)
 
 
-func _commit(name: StringName, args: Array, from: int) -> void:
-	var msg := [M_CMD, seq, name, args, from]
+func _commit(cmd: StringName, args: Array, from: int) -> void:
+	var msg := [M_CMD, seq, cmd, args, from]
 	seq += 1
 	if not _clients.is_empty():
 		var b := var_to_bytes(msg)
 		for id in _clients:
 			_link.send(id, b, true)
-			_count(name, b.size())
-	_apply(name, args, from)
+			_count(cmd, b.size())
+	_apply(cmd, args, from)
 
 
-func _apply(name: StringName, args: Array, from: int) -> void:
+func _apply(cmd: StringName, args: Array, from: int) -> void:
 	var was := _applying
 	_applying = true
-	if name == &"peer":
+	if cmd == &"peer":
 		_apply_peer(args)
 	else:
-		var h: Dictionary = _handlers.get(name, {})
+		var h: Dictionary = _handlers.get(cmd, {})
 		if not h.is_empty():
 			(h.apply as Callable).call(args, from)
 	_applying = was
 	commands_applied += 1
-	applied.emit(name, args, from)
+	applied.emit(cmd, args, from)
 
 
 func _apply_peer(args: Array) -> void:
@@ -362,16 +362,16 @@ func _apply_peer(args: Array) -> void:
 		peer_left.emit(id)
 
 
-func _run_request(name: StringName, args: Array, from: int) -> void:
-	var fn: Callable = _requests.get(name, Callable())
+func _run_request(cmd: StringName, args: Array, from: int) -> void:
+	var fn: Callable = _requests.get(cmd, Callable())
 	if fn.is_valid():
 		requests_handled += 1
 		fn.call(args, from)
 		return
-	var h: Dictionary = _handlers.get(name, {})
+	var h: Dictionary = _handlers.get(cmd, {})
 	if not h.is_empty() and bool(h.from_clients):
 		requests_handled += 1
-		_commit(name, args, from)
+		_commit(cmd, args, from)
 		return
 	requests_refused += 1
 
@@ -421,15 +421,15 @@ func _receive(from: int, bytes: PackedByteArray) -> void:
 
 
 ## Client: strictly in the host's order; an early one waits for the gap.
-func _receive_command(s: int, name: StringName, args: Array, from: int) -> void:
+func _receive_command(s: int, cmd: StringName, args: Array, from: int) -> void:
 	if s < seq:
 		return
 	if s > seq:
 		gaps_seen += 1
-		_held[s] = [name, args, from]
+		_held[s] = [cmd, args, from]
 		return
 	seq += 1
-	_apply(name, args, from)
+	_apply(cmd, args, from)
 	while _held.has(seq):
 		var e: Array = _held[seq]
 		_held.erase(seq)

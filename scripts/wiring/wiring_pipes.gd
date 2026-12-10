@@ -35,6 +35,14 @@ extends RefCounted
 ##                    a pipe is laid there again.
 ##   lava             an intake or pump in still lava gives lava pressure: the
 ##                    same rules, at lava's pace (a tile every 5 ticks).
+## The budget and the hose reel (Docs/MineWiring.md 36):
+##   budget           a pipe net's pressure is its capacity; each hydraulic
+##                    piston out holds its load (the bricks it pushed). A push
+##                    goes only within what is left; when the pressure falls
+##                    below the load held, every piston on the net comes in.
+##   hose reel        a brick facing a way: its hose goes down the column in
+##                    front to the bottom (16 courses at most), and its end is
+##                    an intake there.
 
 const SIDES: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]
 const LEVEL := 15
@@ -45,7 +53,11 @@ const COURSE_UNITS := 6
 const READ_EVERY := 5
 
 const KINDS := {&"intake": "intake", &"valve": "valve", &"pressure_sensor": "psensor", &"pump": "pump",
-		&"outlet": "outlet", &"water_jet": "jet"}
+		&"outlet": "outlet", &"water_jet": "jet", &"hose_reel": "reel"}
+## How far down a hose reel's hose goes (courses).
+const REEL_COURSES := 16
+## What gives pressure: an intake, a pump, a hose reel's end.
+const FEEDERS := ["intake", "pump", "reel"]
 ## Ticks between tiles: an outlet or a leak of water moves one every tick, a
 ## jet every 3; lava five times slower (its 2 Hz).
 const FLOW_EVERY := {"outlet": 1, "leak": 1, "jet": 3}
@@ -96,7 +108,11 @@ static func _info(w, cell: Vector3i) -> Dictionary:
 ## The fluid (water or lava, part c) is the one in its own course; `d`, when
 ## given, keeps it and the column's top course (what an outlet draws from).
 static func head(w, c: Vector3i, d: Dictionary = {}) -> int:
-	var cell := Vector3i(c.x, floori(c.y / float(COURSE)), c.z)
+	return head_from(w, Vector3i(c.x, floori(c.y / float(COURSE)), c.z), d)
+
+
+## The head from course cell `cell` up (an intake's own course, a hose's end).
+static func head_from(w, cell: Vector3i, d: Dictionary = {}) -> int:
 	var units := 0
 	var fl := 0
 	var top := cell
@@ -114,8 +130,25 @@ static func head(w, c: Vector3i, d: Dictionary = {}) -> int:
 			break   # the surface
 	d["fluid"] = fl
 	d["top"] = top
+	d["base"] = cell
 	@warning_ignore("integer_division")
 	return mini(units / COURSE_UNITS, LEVEL)
+
+
+## A hose reel's end: down the stud column in front of it from its course,
+## through air and water, to the last course before the ground (or the
+## deepest it reaches). Its x is WHOLE_X when the stud in front is solid.
+static func reel_end(w, c: Vector3i, f: int) -> Vector3i:
+	var n: Vector3i = c + SIDES[clampi(f, 0, 3)]
+	var course := floori(c.y / float(COURSE))
+	if w._solid(Vector3i(n.x, course * COURSE, n.z)):
+		return Vector3i(WHOLE_X, 0, 0)
+	var end := course
+	for i in range(1, REEL_COURSES + 1):
+		if w._solid(Vector3i(n.x, (course - i) * COURSE + COURSE - 1, n.z)):
+			break
+		end = course - i
+	return Vector3i(n.x, end, n.z)
 
 
 # ---------------------------------------------------------------------------
@@ -130,7 +163,7 @@ static func evaluate(w) -> void:
 	var spouts: Array[Vector3i] = []
 	for c in w.devices:
 		match kind(w.devices[c].item):
-			"intake", "pump": intakes.append(c)   # both make pressure
+			"intake", "pump", "reel": intakes.append(c)   # all make pressure
 			"valve": valves.append(c)
 			"psensor": sensors.append(c)
 			"outlet", "jet": spouts.append(c)
@@ -153,7 +186,16 @@ static func evaluate(w) -> void:
 			if pump:
 				d["wet"] = touches_still(w, c, d)
 			else:
-				var p := head(w, c, d)
+				var p := 0
+				if kind(d.item) == "reel":
+					var e := reel_end(w, c, int(d.facing))
+					if e.x != WHOLE_X:
+						p = head_from(w, e, d)
+					if e != d.get("end", Vector3i.ZERO):
+						d["end"] = e
+						w._show_device(c)   # the hose's length
+				else:
+					p = head(w, c, d)
 				if p != int(d.out):
 					d.out = p
 					w._show_device(c)
@@ -240,6 +282,10 @@ static func evaluate(w) -> void:
 		for id in lv:
 			feed[id] = group.get(_find(parent, id), [])
 	w.pipe_feed = feed
+	var groups := {}
+	for id in lv:
+		groups[id] = "n%d" % _find(parent, id)
+	w.pipe_group = groups
 	var moved := false
 	for id in lv:
 		if int(w.nets[id].level) != int(lv[id]):
@@ -261,6 +307,8 @@ static func evaluate(w) -> void:
 			w._show_device(c)
 	# 5. Outlets, jets and leaks move real water (part c).
 	flow(w, spouts)
+	# 6. The budget (section 36): each net's load against its pressure.
+	budget(w)
 
 
 static func _find(parent: Dictionary, id: int) -> int:
@@ -279,7 +327,7 @@ static func intake_beside(w, c: Vector3i, skip := Vector3i.ZERO) -> int:
 			continue
 		for n in w.side_devices(c, s):
 			var k := kind(w.devices[n].item)
-			if k == "intake" or k == "pump":
+			if FEEDERS.has(k):
 				p = maxi(p, int(w.devices[n].out))
 	return p
 
@@ -308,9 +356,89 @@ static func feeders_beside(w, c: Vector3i) -> Array:
 	for s in SIDES:
 		for n in w.side_devices(c, s):
 			var k := kind(w.devices[n].item)
-			if (k == "intake" or k == "pump") and int(w.devices[n].out) > 0:
+			if FEEDERS.has(k) and int(w.devices[n].out) > 0:
 				out.append(n)
 	return out
+
+
+# ---------------------------------------------------------------------------
+# The budget (Docs/MineWiring.md 36)
+
+## Which budget a hydraulic piston at `c` (facing `f`) draws on, and that
+## budget's pressure: the joined pipe nets at its sides but the front with
+## the most pressure, or an intake, pump or reel right beside it. ["", 0]
+## when nothing feeds it.
+static func ram_budget(w, c: Vector3i, f: int) -> Array:
+	var front: Vector3i = SIDES[f] if f < 4 else Vector3i(0, 1, 0)
+	var best_id := -1
+	var best := -1
+	for s in SIDES:
+		if s == front:
+			continue
+		for id in w.side_nets(c, s, true):
+			if int(w.nets[id].level) > best:
+				best = int(w.nets[id].level)
+				best_id = id
+	var fb := Vector3i(WHOLE_X, 0, 0)
+	var fp := -1
+	for s in SIDES:
+		if s == front:
+			continue
+		for n in w.side_devices(c, s):
+			if FEEDERS.has(kind(w.devices[n].item)) and int(w.devices[n].out) > fp:
+				fp = int(w.devices[n].out)
+				fb = n
+	if best_id >= 0 and best >= fp:
+		return [str(w.pipe_group.get(best_id, "n%d" % best_id)), best]
+	if fb.x != WHOLE_X:
+		return ["f%d,%d,%d" % [fb.x, fb.y, fb.z], fp]
+	return ["", 0]
+
+
+static func _is_ram(w, c: Vector3i) -> bool:
+	return w.devices.has(c) and w.devices[c].item == &"hydraulic_piston"
+
+
+## The load the OTHER pistons out on `c`'s budget hold.
+static func load_of_others(w, c: Vector3i) -> int:
+	var key: String = ram_budget(w, c, int(w.devices[c].facing))[0]
+	if key == "":
+		return 0
+	var n := 0
+	for k in w.devices:
+		if k != c and _is_ram(w, k) and bool(w.devices[k].on) \
+				and ram_budget(w, k, int(w.devices[k].facing))[0] == key:
+			n += int(w.devices[k].get("load", 1))
+	return n
+
+
+## Each budget's load (the pistons out on it) against its pressure: over,
+## every piston on it is marked `over` (its power reads 0, so it comes in).
+## `w.pipe_load`: budget -> [load, pressure], for the readouts.
+static func budget(w) -> void:
+	var load := {}
+	var cap := {}
+	var rams: Array = []
+	for k in w.devices:
+		if not _is_ram(w, k):
+			continue
+		var b: Array = ram_budget(w, k, int(w.devices[k].facing))
+		rams.append([k, b[0]])
+		if b[0] == "":
+			continue
+		cap[b[0]] = int(b[1])
+		if bool(w.devices[k].on):
+			load[b[0]] = int(load.get(b[0], 0)) + int(w.devices[k].get("load", 1))
+	var out := {}
+	for key in cap:
+		out[key] = [int(load.get(key, 0)), int(cap[key])]
+	w.pipe_load = out
+	for r in rams:
+		var d: Dictionary = w.devices[r[0]]
+		var over: bool = r[1] != "" and int(load.get(r[1], 0)) > int(cap.get(r[1], 0))
+		if over != bool(d.get("over", false)):
+			d["over"] = over
+			w._logic_dirty = true
 
 
 # ---------------------------------------------------------------------------
@@ -359,14 +487,16 @@ static func flow(w, spouts: Array[Vector3i]) -> void:
 			continue
 		var best := -1
 		var near := false
+		var around: Array[Vector3i] = [lc + Vector3i(0, COURSE, 0), lc - Vector3i(0, COURSE, 0)]   # pipe bricks over and under
 		for s in SIDES:
 			for dy in range(-COURSE, COURSE + 1):
-				var n: Vector3i = lc + s + Vector3i(0, dy, 0)
-				if w.pipes.has(n) and w.net_of.has(n):
-					near = true
-					var id: int = w.net_of[n]
-					if best < 0 or int(w.nets[id].level) > int(w.nets[best].level):
-						best = id
+				around.append(lc + s + Vector3i(0, dy, 0))
+		for n in around:
+			if w.pipes.has(n) and w.net_of.has(n):
+				near = true
+				var id: int = w.net_of[n]
+				if best < 0 or int(w.nets[id].level) > int(w.nets[best].level):
+					best = id
 		if not near:
 			w.leaks.erase(lc)   # nothing left to leak from
 			continue
@@ -473,7 +603,8 @@ static func _draw_cell(w, fc: Vector3i, d: Dictionary, fl: int) -> Vector3i:
 		if d.has("draw"):
 			cells.append(d.draw)
 	else:
-		var base := Vector3i(fc.x, floori(fc.y / float(COURSE)), fc.z)
+		# An intake's own course, a reel's hose end.
+		var base: Vector3i = d.get("base", Vector3i(fc.x, floori(fc.y / float(COURSE)), fc.z))
 		var top: Vector3i = d.get("top", base)
 		# The top kept at the last read may be stale (filled since): climb to
 		# the real one, so the column is drawn from its top, not its middle.
@@ -583,6 +714,8 @@ static func _shove(pawn, g: Vector3) -> void:
 ## A hydraulic piston's pressure: the pipe nets at its sides but its front
 ## (its head's), and an intake or a pump right beside it there.
 static func piston_pressure(w, c: Vector3i, f: int) -> int:
+	if bool(w.devices[c].get("over", false)):
+		return 0   # its budget is overloaded: it comes in (section 36)
 	var front: Vector3i = SIDES[f] if f < 4 else Vector3i(0, 1, 0)
 	var p := intake_beside(w, c, front)
 	for s in SIDES:
@@ -655,6 +788,21 @@ static func build(w, root: Node3D, k: String, _box: AABB) -> void:
 			root.add_child(drum)
 			w._add_box(drum, Vector3(stud * 0.7, plate * 0.9, stud * 0.7), Vector3(0, plate * 0.45, 0), w._mat(Color(0.55, 0.42, 0.22), 0.5))
 			w._add_box(drum, Vector3(stud * 0.78, plate * 0.25, stud * 0.12), Vector3(0, plate * 0.95, 0), w._mat(Color(0.2, 0.2, 0.22), 0.5))
+		"reel":
+			# A drum on a stand; the hose (a thin dark box) hangs from the
+			# front edge down to its end (show sets its length).
+			w._add_box(root, Vector3(stud * 0.96, plate * 1.0, stud * 0.96), Vector3(0, plate * 0.5, 0), metal)
+			var drum := Node3D.new()
+			drum.name = "Turn"
+			drum.position = Vector3(0, plate * 1.9, 0)
+			root.add_child(drum)
+			w._add_box(drum, Vector3(stud * 0.5, plate * 1.6, stud * 0.9), Vector3.ZERO, w._mat(Color(0.2, 0.22, 0.27), 0.5))
+			var g: MeshInstance3D = w._add_box(drum, Vector3(stud * 0.52, plate * 0.4, stud * 0.92), Vector3.ZERO, water)
+			g.name = "Glow"
+			var hose: MeshInstance3D = w._add_box(root, Vector3(stud * 0.12, 1.0, stud * 0.12), Vector3.ZERO,
+					w._mat(Color(0.12, 0.13, 0.15), 0.6))
+			hose.name = "Hose"
+			hose.visible = false
 		"outlet", "jet":
 			# A spout: a body facing its way (or up), a mouth in front that
 			# glows blue while water goes out.
@@ -694,6 +842,25 @@ static func show(w, c: Vector3i, d: Dictionary, node: Node3D) -> void:
 		var drum := node.get_node_or_null("Drum") as Node3D
 		if drum != null:
 			drum.rotation = Vector3(0, PI * 0.25 if p > 0 else 0.0, 0)
+	if k == "reel":
+		var drum := node.get_node_or_null("Turn") as Node3D
+		if drum != null:
+			drum.rotation = Vector3(0, [0.0, PI, -PI * 0.5, PI * 0.5][clampi(int(d.facing), 0, 3)], 0)
+		var hose := node.get_node_or_null("Hose") as MeshInstance3D
+		var e: Vector3i = d.get("end", Vector3i(WHOLE_X, 0, 0))
+		if hose != null:
+			hose.visible = e.x != WHOLE_X
+			if hose.visible:
+				# From the top of its drum, over the front edge, down to the
+				# end course's bottom (node frame: the device's foot centre).
+				var plate: float = w._plate
+				var s: Vector3i = SIDES[clampi(int(d.facing), 0, 3)]
+				var top := plate * 1.9
+				var bottom := float(e.y * COURSE - c.y) * plate + plate * 0.3
+				var x: float = float(s.x) * w._stud * 0.62
+				var z: float = float(s.z) * w._stud * 0.62
+				hose.scale = Vector3(1, maxf(top - bottom, 0.05), 1)
+				hose.position = Vector3(x, (top + bottom) * 0.5, z)
 	if k == "outlet" or k == "jet":
 		var turn := node.get_node_or_null("Turn") as Node3D
 		if turn != null:
@@ -729,6 +896,13 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 			out.append("%d tiles out" % int(d.get("moved", 0)))
 			if kind(d.item) == "jet":
 				out.append("pushed %d" % int(d.get("pushed", 0)))
+		"reel":
+			var e: Vector3i = d.get("end", Vector3i(WHOLE_X, 0, 0))
+			if e.x == WHOLE_X:
+				out.append("no room for its hose in front")
+			else:
+				out.append("hose %d courses down" % (floori(c.y / float(COURSE)) - e.y))
+			out.append("pressure %d" % int(d.out))
 		"pump":
 			out.append("powered" if bool(d.on) else "no power")
 			out.append("still water touching it" if bool(d.get("wet", false)) else "no still water touching it")

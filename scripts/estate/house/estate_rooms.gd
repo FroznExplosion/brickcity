@@ -63,7 +63,6 @@ func setup(p_shell: EstateShell, r: BuildRecipe, p_bricks: DefenseBricks, p_lamp
 	shell = p_shell
 	bricks = p_bricks
 	lamps = p_lamps
-	var cell := BrickWorld.get_cell_size()
 	for m in room_marks(r):
 		var lo := BuildRecipe.cell_from(m.lo)
 		var hi := BuildRecipe.cell_from(m.hi)

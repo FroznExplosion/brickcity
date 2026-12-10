@@ -107,6 +107,7 @@ func _build() -> void:
 	_build_ores_tab()
 	_build_biomes_tab()
 	_build_underground_tab()
+	_build_cave_biomes_tab()
 	_build_bricks_tab()
 
 	# --- the map, beside the tabs (under them on a narrow window)
@@ -349,6 +350,7 @@ func _build_caves_tab() -> void:
 	_check(p, "Deep caves (on below that, down to the bedrock)", g, "deep_caves")
 	_float_slider(p, "Entrances (tunnels out to the surface)", g, "cave_entrances", 0, 1, 0.01)
 	_float_slider(p, "Wander (m)", g, "cave_warp_m", 0, 20, 0.5)
+	_check(p, "No one-brick-tall slivers of air", g, "cave_slivers")
 	_section(p, "Tunnels")
 	p.add_child(_note("Winding tunnels; each one swells and pinches along its length."))
 	_float_slider(p, "Amount", g, "spaghetti", 0, 1, 0.01)
@@ -447,6 +449,68 @@ func _build_underground_tab() -> void:
 	_button(p, "+ Add layer", func() -> void:
 		(g.bands as Array).append({"top_m": -30.0, "material": _materials.find("dark stone"), "enabled": true})
 		_fill_bands(list))
+
+
+## Underground biomes (Docs/TerrainGen2.md 3): the underground's own climate
+## and the cave biomes picked from it, each within its depth range.
+const CAVE_FLUIDS := ["As the world (cave pools)", "Dry", "More pools", "Flooded", "Lava pools"]
+
+
+func _build_cave_biomes_tab() -> void:
+	var p := _page("Underground Biomes")
+	var g: Dictionary = s.gen
+	p.add_child(_note("The underground has its own climate; each spot takes the nearest cave biome whose depth range holds it. Near the surface the surface's climate reaches down (gone by 80 m)."))
+	_check(p, "Underground biomes", g, "underground_biomes")
+	_float_slider(p, "Coverage (the rest is plain rock)", g, "cave_biome_coverage", 0, 1, 0.01)
+	_float_slider(p, "Horizontal size (m)", g, "cave_biome_size_m", 20, 1000, 5)
+	_float_slider(p, "Vertical size (m)", g, "cave_biome_height_m", 5, 200, 1)
+	_float_slider(p, "Surface climate influence", g, "cave_climate_influence", 0, 1, 0.01)
+	_float_slider(p, "Banding (warmer with depth)", g, "cave_banding", -1, 1, 0.01)
+	for b in g.get("cave_biomes", []):
+		_section(p, str(b.name))
+		var r := _row(p, "")
+		var on := CheckBox.new()
+		on.text = "Enabled"
+		on.button_pressed = bool(b.get("enabled", true))
+		on.toggled.connect(func(v: bool) -> void: b["enabled"] = v)
+		r.add_child(on)
+		_float_slider(p, "Temperature", b, "temp", -1, 1, 0.05)
+		_float_slider(p, "Humidity", b, "humid", -1, 1, 0.05)
+		_float_slider(p, "Weirdness", b, "weird", -1, 1, 0.05)
+		_float_slider(p, "From (m under the surface)", b, "min_depth_m", 0, 400, 1)
+		_float_slider(p, "To (m under the surface)", b, "max_depth_m", 0, 400, 1)
+		_material_or_none(p, "Rock", b, "stone", "the world's")
+		_material_or_none(p, "Deep rock", b, "deep", "the world's")
+		_material_or_none(p, "Floor cover", b, "floor", "none")
+		_material_or_none(p, "Ceiling cover", b, "ceiling", "none")
+		_float_slider(p, "Covered share", b, "cover", 0, 1, 0.01)
+		_material_or_none(p, "Spikes", b, "spike", "none")
+		_float_slider(p, "Spike share", b, "spikes", 0, 1, 0.01)
+		_int_slider(p, "Longest spike (bricks)", b, "spike_len", 1, 12)
+		_float_slider(p, "Caverns (x)", b, "cheese", 0, 3, 0.05)
+		_float_slider(p, "Tunnels (x)", b, "spaghetti", 0, 3, 0.05)
+		_float_slider(p, "Narrow passages (x)", b, "noodles", 0, 3, 0.05)
+		_float_slider(p, "Rock pillars (x)", b, "pillars", 0, 3, 0.05)
+		var fr := _row(p, "Water / lava")
+		var fo := OptionButton.new()
+		for i in CAVE_FLUIDS.size():
+			fo.add_item(CAVE_FLUIDS[i], i)
+		fo.select(clampi(int(b.get("fluid", 0)), 0, CAVE_FLUIDS.size() - 1))
+		fo.item_selected.connect(func(idx: int) -> void: b["fluid"] = idx)
+		fr.add_child(fo)
+		_float_slider(p, "Ores (x)", b, "ores", 0, 4, 0.05)
+
+
+## A material pick whose first entry is 0: "none" or "the world's".
+func _material_or_none(p: Control, t: String, d: Dictionary, key: String, zero: String) -> void:
+	var ob := OptionButton.new()
+	ob.add_item("(%s)" % zero, 0)
+	for i in range(1, _materials.size()):
+		ob.add_item(_materials[i], i)
+	var at := ob.get_item_index(int(d.get(key, 0)))
+	ob.select(at if at >= 0 else 0)
+	ob.item_selected.connect(func(idx: int) -> void: d[key] = ob.get_item_id(idx))
+	_row(p, t).add_child(ob)
 
 
 func _fill_bands(list: VBoxContainer) -> void:

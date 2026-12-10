@@ -276,6 +276,9 @@ Deep Caves, Flat.
 - 2026-12-08: plan written (this doc). Research in TerrainGenResearch.md.
   Stage 1 started in worktree `bc-tgen`, branch `terrain-gen2`.
 - 2026-12-09: **stages 1 and 2 built** (sections 10, 11).
+- 2026-12-09: **stage 3 built and merged** (section 12): cave biomes, the
+  sliver rule, menu tab, presets, the cost probe; the generator probes pass;
+  pictures of all 8 cave biomes looked at. Open: see the end of section 12.
 
 ## 10. Stage 1 as built (2026-12-09)
 
@@ -336,3 +339,71 @@ Deep Caves, Flat.
   (a natural cave under it let the lava run out).
 - Not yet: underground rivers and lava tunnels (they need stage 5's water
   levels), worm caves (stage 7).
+
+- Pictures (2026-12-09, `--gate=cave`): the landing is a big lopsided
+  cavern 26 m down with rough stepped walls, a hanging rock pillar and no
+  grid look; `--gate=tgen` pictures now have no HUD. The slice
+  (`worldgen_map_shot --caves`) shows mixed sizes, but the run table had
+  1-brick-tall air as the most common run (544 of ~2350): slivers no one
+  can use, two faces of wall each. Fixed by `cave_slivers` (section 12).
+
+## 12. Stage 3 as built (2026-12-09, branch terrain-gen2)
+
+- `CaveBiomeDef` (`GenParams::cave_biomes`, dict key `cave_biomes`, merged
+  by name in presets): climate point, depth range (m under the surface),
+  rock and deep rock (0: the world's), floor / ceiling covers and their
+  share, spikes (material, share of 2x2-stud spots, longest; one stud of a
+  spot full length, the rest half: a taper; hanging and standing), the
+  cave families x (cheese, spaghetti, noodles, pillars), fluid (world, dry,
+  more pools, flooded, lava pools -- a pool region takes the fluid of the
+  biome at its middle; lava pools are lava sources, BrickFluid gen_fluid),
+  ores x.
+- The underground climate: 4 gradient-noise channels (temp, humid, weird,
+  coverage) at the corners of 16-stud x 8-brick cells, kept a thread and
+  blended trilinearly; surface climate mixed in by `cave_climate_influence`
+  (fading to none by 80 m); `cave_banding` warms with depth; coverage
+  `cave_biome_coverage` 0.45 (the rest plain). Families blend between the
+  two nearest biomes; rock dithered at coverage and depth-range edges.
+- First set, all from existing materials (no materials table change):
+  Lush (lush grass floor, leaves ceiling and hanging leaves, pools), Dripstone
+  (terracotta cream rock, red deep, clay floor, cream spikes), Crystal
+  (diorite, glass ceiling and glass spikes, noodles x2.5, dry), Fungal
+  (podzol floor, red leaves ceiling, pale wood stalks, all caverns), Ice
+  (snow floor, ice ceiling, icicles, dry), Flooded (clay floor, every pool
+  region full), Magma Depths (60 m+, dark stone, obsidian floor, lava
+  pools), Deep Dark (85 m+, dark stone, dark grass floor, big caverns,
+  pillars). Light, fog, sound and creature tags: not yet.
+- `cave_slivers` (on): cave air with rock both above and below (one brick
+  tall) is rock. A thread memo of cave cells makes the neighbour asks
+  (slivers, covers, spikes) nearly free in a tile's bottom-to-top reads.
+- `BrickTerrain.cave_biome_at(x, yb, z)`, `cave_biome_names()`; menu tab
+  Underground Biomes; mine_world_probe `-- --gen-off=key,key` for an A/B.
+- Cost (`tools/probes/cave_biome_cost_probe.gd`, off / biomes / both
+  interleaved in one process, 3 rounds of 24 tiles): tiles 26.4 / 28.9 /
+  28.4 ms; deep sections 16.8 / 17.9 / 17.7 ms; cave boxes a round 10645 /
+  10585 / 9351 (-12 %); section boxes 337 / 328 / 301, tris 3312 / 3207 /
+  2982. (Separate probe runs swung 27-42 ms a tile with heat: only the
+  interleaved numbers count.) mine_world_probe PASS with both on.
+- Probes (after merging main): mine_world, fluid (82/0), terrain_collapse,
+  terrain_bricks, terrain_audit, jut, edge_slopes `-- --fitted`, terrain_nav
+  all PASS. terrain_audit first failed: 16848 "undrawn" faces, all in Crystal
+  Caves. They were drawn, as glass, which the mesher splits into its own
+  `glass_mesh` that the audit never read (no generated cave had glass
+  before). The audit now reads both meshes; it also takes `-- --gen-off=`
+  (biomes off: 655189 exposed faces, on: 703156, 0 undrawn either way).
+- Pictures (`-- --gate=tgen --caves`, seed default, 2026-12-09; peak 97 C,
+  not held back): the scan found all 8 within 2000 studs (underground share:
+  Ice 19 %, Dripstone 19 %, Fungal 12 %, Crystal 11 %, the others 1-2 %, plain
+  35 %). Crystal (diorite, glass spikes), Dripstone (cream and red tapered
+  columns), Magma (dark stone, obsidian floor) and Fungal (red leaves
+  ceiling over a pool) each read as their own place. Open, not fixed:
+  - Flooded shows no water: a big room is no closed pocket, and pools only
+    fill closed pockets (pool_compute), so "every pool region full" seldom
+    shows. Needs flooding that does not ask for a closed pocket.
+  - Lush, Flooded, Magma and Deep Dark are 1-2 % of the underground (their
+    climate points / depth ranges are far out); Ice and Dripstone take
+    most. Re-balance the climate points.
+  - The gate picks rooms near the top (Ice 6 m under, a crevice to the sky;
+    Lush open to the sky): it should ask for a roofed room.
+  - Deep Dark's picture had Crystal's glass in it (the two-biome blend at
+    an edge) and white holes far off (deep sections not yet built there).

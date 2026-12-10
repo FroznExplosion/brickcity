@@ -157,7 +157,7 @@ func _process(delta: float) -> void:
 
 ## The difficulty the team goes in at (Docs/HauntRun.md 13.1): T at a relic
 ## steps through the tiers; mission_start carries it.
-var tier := EstateDifficulty.MEDIUM
+var tier: int = EstateDifficulty.MEDIUM
 
 
 func _unhandled_input(event: InputEvent) -> void:

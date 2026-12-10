@@ -311,8 +311,9 @@ Small stages, each with a probe and a gate, each merged:
    intake, pump, valve, outlet, pressure sensor, hydraulic piston. **Part a
    built 2026-12-08** (section 32: pipes, intake, valve, pressure sensor);
    **part b built 2026-12-08** (section 33: pump, hydraulic piston); **part
-   c built 2026-12-08** (section 34: outlets, jets, leaks, lava pipes). Left:
-   the hydraulic budget (12) and the hose reel.
+   c built 2026-12-08** (section 34: outlets, jets, leaks, lava pipes);
+   **the pipe brick built 2026-12-09** (section 35); **the budget and the
+   hose reel built 2026-12-09** (section 36). Stage 6b is done.
 7. Transmitter/receiver, channel = two antenna colours; conductive brick variants.
 8. Later: traps the world generates (dungeons, towers stamped into the field).
 
@@ -1432,6 +1433,100 @@ ground, its pipe climbing two steps out, a jet pushing the player on foot
 away, an outlet behind a valve pouring real water onto the ground until the
 pond's pressure falls, and a shot pipe leaking. Picture
 `user://dev/wiring_pipes_out.png`.
+
+## 35. The pipe brick (2026-12-09)
+
+Section 11.2's "pipe brick that carries through a wall": until now a pipe
+could not leave a cistern (the tests of 32-34 had to put every part inside
+the tank, or dig a pond with steps for the pipe to climb out). The user
+picked it after part c.
+
+- **Terrain material `MAT_PIPE_BRICK` = 43** ("pipe brick"), appended in C++
+  after the wire brick, the same way (name, filament dark grey, the bound
+  constant; nothing else in C++ treats it differently). ItemCatalog makes it
+  the block item `pipe_brick` ("Pipe brick" via the override in
+  wiring.json), laid by the builder as any block. Solid to water, players,
+  edits, collapse: water never passes it, which is the point.
+- **The wire brick's machinery, in the pipes' medium**: its course-studs are
+  nodes in `wires` (keyed by their bottom plate cell) that are also in
+  `pipes`. `WiringLinks.scan` runs once a material (`_scan_one`; a node of
+  the other medium is the other scan's), so a wire brick dug and a pipe
+  brick laid in its place swaps the node's medium. `links` and `side_nets`
+  keep one medium: a pipe brick joins pipe bricks beside, over and under it,
+  pipe tiles on its top or at its sides, and the hydraulic parts beside it
+  (or standing on it); a wire brick beside it, a wire on it and a lamp
+  beside it never see it. Drawn with the wire brick's band, blue, glowing
+  with the pressure; the wrench reads "Pipe brick -- pressure n".
+- **Leaks**: a pipe brick lost out of a pressured net with its cell now air
+  (a shot, a pickaxe, a blast, a piston moving it away) leaks there (34),
+  pouring while a pipe or pipe brick beside, over or under it has pressure.
+- **Saving**: pipe tiles stay in `pipes`, the bricks' nodes in a separate
+  `pipe_bricks` list beside `wires` (the ground keeps the bricks; the next
+  check over them sets the nodes right anyway).
+- Recipe at a workbench (stone 12 + pipe 4 -> 12); in the guide's Water
+  pressure group with a tip.
+
+Tests: `wiring_pipes_probe` 110 ok -- the library's material 43, a node of
+both sets, pipes either side one net through a stone wall (4 past it), the
+readout, a stacked one joining, a wire brick beside it and a wire on it
+apart, a lamp beside it dark, a pressure sensor beside it reading 4, saved
+as pipe bricks and back, dug out pressured: a leak and the far side 0, a
+wire brick laid in its place a wire node. `wiring_probe` 201,
+`wiring_traps_probe` 113, `puzzle_probe` 135, `inventory_probe` 166 ok.
+`--gate=wiring --pipes`: the builder lays one (a pipe node); a stone tank
+with a pipe brick in its wall at the intake's course (intake, pipe, the
+brick, pipe, sensor) holds its water while the pressure sensor outside reads
+the intake's 3 through the wall and lights a lamp; dug out, it leaks. (A
+pipe brick with only devices beside it, no pipe, leaves no leak when dug:
+a leak pours from a pipe beside it -- the first try of this gate had none.) Picture `user://dev/wiring_pipe_brick.png`. Main's
+DLL needs an SCons rebuild after this merge (C++).
+
+## 36. Hydraulics: the budget and the hose reel (2026-12-09)
+
+The last two parts of stage 6b, as section 12 has them.
+
+- **The budget** (Create's stress units): a pipe net's pressure is its
+  capacity; each hydraulic piston that is out holds its **load**, the bricks
+  it pushed (1 for a head pushed into air). A set of pipe nets joined over
+  open valves is one budget. A new push goes only if the net's load plus the
+  bricks it moves is at most the pressure ("over budget: 6 + 6 > 10"); a
+  piston's limit is now its pressure minus the load the others hold. When the
+  pressure falls below the load held (the cistern drains, a pump stops, the
+  dam is shot), the net is **overloaded and every piston on it comes in**,
+  dropping what it held -- section 11.5's "drain the reservoir to stop
+  them". Pistons fed by the same intake or pump right beside them (no pipe)
+  share its budget. The wrench reads a piston's load and the net's "load n
+  of p"; a pipe's readout says the load too. The load is saved.
+- **Hose reel** (a brick facing a way): its hose goes down the stud column
+  in front of it, through air and water, to the bottom (at most 16 courses),
+  and its end is an intake there: the still water standing over the end, in
+  whole bricks, is its pressure (sources, running or falling water: 0), and
+  outlets on its net draw from that column. Set one on a pond's bank or a
+  cistern's rim: no pipe through the wall, no intake to sink. It drives the
+  pipes at its sides; the hose is drawn as a thin dark line to its end.
+- A piston that comes in leaves what it pushed where it was (non-sticky, as
+  ever); in the game the collapse then drops it as pieces, so its head may go
+  out again into the gap below -- 1 of the budget, which fits.
+- Code: `WiringPipes.budget` (run last in the pipes' tick), `ram_budget`,
+  `load_of_others`; `MineWiring.piston_limit` takes the others' load off;
+  `pipe_group` / `pipe_load` on the wiring. The hose reel's end is read by
+  `head_from` (the intake's head from any course cell); `FEEDERS` (intake,
+  pump, reel) is what feeds a net, a valve, a sensor or an outlet.
+- Recipe at a workbench (wood 6, iron 2, pipe 8); in the guide's Water
+  pressure group with a tip; the hydraulic piston's tip says the budget.
+
+Tests: `wiring_pipes_probe` 124 ok -- two pistons on one net at 10 with
+stacks of 6 and 6: one pushes, the other stalls ("more than 4"), the
+readouts' "load 6 of 10"; the cistern down to 5: the one out comes in (its
+stack left), the other still stalls; 4 and 4 both go (8 of 10); the load
+saved; two pistons on one intake beside them share it. The reel: its hose 4
+courses down a pit, 3 over its end on the pipe behind it, an outlet on its
+pipe drawing from the pit with the total kept, source water 0, no room in
+front 0. `wiring_probe` 201, `wiring_traps_probe` 113, `puzzle_probe` 135,
+`inventory_probe` 166 ok. `--gate=wiring` (`--pipes`): a real pit, a reel on
+its edge reading 4, two pistons under three real bricks each -- one pushes,
+one stalls -- and the pit drained to 2 brings the one out in. Picture
+`user://dev/wiring_reel.png`.
 
 ## Sources
 

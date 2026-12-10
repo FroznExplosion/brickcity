@@ -336,8 +336,8 @@ func _on_lost() -> void:
 	_show_buttons()
 
 
-func _on_applied(name: StringName, args: Array, _from: int) -> void:
-	if name == LOOK:
+func _on_applied(cmd: StringName, args: Array, _from: int) -> void:
+	if cmd == LOOK:
 		_show_look(String(args[0]))
 		if net.decides():
 			has_save = String(args[0]) == "abandoned"
@@ -425,7 +425,7 @@ func _place_camera() -> void:
 		var back := (spawn - target) * Vector3(1.0, 0.0, 1.0)
 		back = back.normalized() if back.length() > 0.1 else Vector3(0.0, 0.0, 1.0)
 		at = target + back * CAMERA_BACK
-		at.y = maxf(target.y, level.ground_height(Vector2(at.x, at.z))) + CAMERA_UP
+		at.y = maxf(target.y, EstateLevel.ground_height(Vector2(at.x, at.z))) + CAMERA_UP
 	camera.global_position = at
 	var aim := target + Vector3(0.0, 1.5, 0.0)
 	if at.distance_to(aim) < 0.5:
@@ -519,10 +519,10 @@ func _build_ui() -> void:
 	_fade.add_child(_fade_text)
 
 
-func _label(scale: float) -> Label:
+func _label(size_scale: float) -> Label:
 	var l := Label.new()
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	l.add_theme_font_size_override("font_size", MenuTheme.font_size(scale))
+	l.add_theme_font_size_override("font_size", MenuTheme.font_size(size_scale))
 	l.add_theme_color_override("font_outline_color", Color.BLACK)
 	l.add_theme_constant_override("outline_size", 5)
 	return l
