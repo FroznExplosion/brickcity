@@ -267,6 +267,10 @@ struct BColumn {
     bool snow = false;   ///< above the snow line or a snowy biome's top
     int bound_p = 0;     ///< topmost plate anything can be solid at
     int low_p = 0;       ///< the deepest plate caves or ravines can reach
+    /// A ravine's 2D line passes here (it may open to the sky): a surface
+    /// tile over it keeps its caves to low_p, not the skin's depth
+    /// (Docs/TerrainVisibility.md A1).
+    bool ravine = false;
     /// The top brick as the noise has it, before the brick-jagged surface
     /// (Docs/TerrainRegions.md 15) moved `sb` to whole pattern bricks. The
     /// caves and the sea's seal go by this one, so they do not move with it.

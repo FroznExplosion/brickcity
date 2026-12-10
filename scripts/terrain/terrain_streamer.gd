@@ -60,6 +60,11 @@ extends Node3D
 ## coarse tier is not hidden over them (`has_tile` answers for drawn tiles).
 ## Empty: nothing pinned.
 var pinned := Rect2i()
+## TILES WITH AN ENTRANCE (Docs/TerrainVisibility.md A1): built tiles whose
+## bake says air from the sky goes under the ground (build_tile's
+## "entrance"), tile -> its mask floor plate. TerrainDeep fetches the
+## sections under them while the eye is near; it holds this same dictionary.
+var entrances := {}
 ## How long assembly may take in one frame. Three milliseconds of a sixteen
 ## millisecond frame is a fifth of the budget and invisible in practice.
 @export var budget_ms := 1.5
@@ -777,6 +782,7 @@ func invalidate(rect: Rect2i) -> void:
 	for c in gone:
 		var tile: TerrainTile = _tiles[c]
 		_tiles.erase(c)
+		entrances.erase(c)
 		tiles_version += 1
 		_drop_swap(c)
 		_dirty.erase(c)
@@ -1078,6 +1084,10 @@ func _land_slots(slots: Array[int], t0: int) -> bool:
 			continue
 		var old: TerrainTile = _tiles.get(c)
 		_landed_gen[c] = gen
+		if bool(data.get("entrance", false)):
+			entrances[c] = int(data.get("mask_floor", 0))
+		else:
+			entrances.erase(c)
 		# Still dirty if an edit came after this bake started (its own bake
 		# is running, or starts next frame).
 		if gen >= int(_gen.get(c, 0)):
@@ -1300,6 +1310,7 @@ func _drop(cx: int, cz: int) -> void:
 	for c in gone:
 		var tile: TerrainTile = _tiles[c]
 		_tiles.erase(c)
+		entrances.erase(c)
 		tiles_version += 1
 		_drop_swap(c)
 		_dirty.erase(c)

@@ -1260,6 +1260,16 @@ static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z) {
     const float deepest = std::max(p.caves ? p.cave_max_depth_m : 0.0f, p.ravines ? p.ravine_depth_m : 0.0f);
     col.low_p = (col.sb - col.amp - fbrick(deepest) - 2) * PLATES_PER_CELL;
     col.sb_raw = col.sb;
+    if (p.ravines) {
+        // cave_cell's ravine test at its widest (the top, jag 1.35): a
+        // column it can never pass is no ravine at any depth.
+        const float region = value_noise(fx * 0.004f, fz * 0.004f, seed + 4321U);
+        if (region > 0.22f) {
+            const float line = pspread(pfbm2(fx / 120.0f, fz / 120.0f, seed + 4400U, 3));
+            const float widest = (0.010f + 0.030f * p.ravine_width) * 1.36f * smoothstep(0.22f, 0.40f, region);
+            col.ravine = std::fabs(line) < widest;
+        }
+    }
     return col;
 }
 

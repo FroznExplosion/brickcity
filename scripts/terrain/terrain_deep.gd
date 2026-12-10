@@ -10,7 +10,7 @@ extends Node3D
 ##
 ## Streamed round the EYE in 3D, and only while the eye is underground
 ## (`UNDER_PLATES` under the surface of its column): a player on the surface
-## loads none. Never waits on a worker; a few node builds and a capped number
+## loads none, but for the sections under a cave mouth near them (`prefetch`). Never waits on a worker; a few node builds and a capped number
 ## of collider shapes a frame. `hold` (moving fast, MineWorld.md 14) starts no
 ## new bakes. A child of the mine world, so the origin shift moves it whole
 ## (MineWorld.md 15) and its colliders follow their nodes.
@@ -29,6 +29,25 @@ extends Node3D
 const UNDER_PLATES := 30
 
 var hold := false
+## ENTRANCE PREFETCH (Docs/TerrainVisibility.md A1). Surface tiles keep only
+## a skin of ground (BrickTerrain.set_skin_depth): the caves under a cave
+## mouth are this tier's, and the depth trigger turns it on only 4.2 m in.
+## So with the eye on the surface within ENTRANCE_M of a tile flagged "has
+## an entrance" (`entrances`, TerrainStreamer's dictionary: tile -> its
+## floor plate), the sections under it and its eight neighbours -- its
+## floor's section and PREFETCH_DOWN under it -- load at low priority, and
+## stay while it is near. Off: `-- --no-prefetch` in the mine world (A/B).
+var prefetch := true
+var entrances := {}
+const ENTRANCE_M := 25.0
+const PREFETCH_DOWN := 1
+## Sections the prefetch wants now (nearest first), and as a set (kept by
+## _drop while wanted); sections it started.
+var _pre_want: Array[Vector3i] = []
+var _pre_keys := {}
+var prefetched := 0
+var _pre_frame := -1000
+var _pre_count := -1
 var active := false
 var built := 0
 var dropped := 0
@@ -140,6 +159,11 @@ func follow(eye: Vector3) -> void:
 	if c != _centre:
 		_centre = c
 		_plan()
+	if not active:
+		_plan_prefetch(eye)
+	elif not _pre_keys.is_empty():
+		_pre_want.clear()
+		_pre_keys.clear()
 	_land(t0)
 	# A batch waiting on a straggler swaps once its wait is over.
 	for k in _swaps.keys():
@@ -216,19 +240,62 @@ func _near(k: Vector3i) -> bool:
 func _start() -> void:
 	if not _start_edits():
 		return
-	if not active:
+	var want := _want if active else _pre_want
+	if want.is_empty():
 		return
 	var fresh := 0
 	for k in _tasks:
 		if not _secs.has(k):
 			fresh += 1
-	for k in _want:
+	for k in want:
 		if fresh >= max_in_flight:
 			return
 		if _tasks.has(k) or (_secs.has(k) and not _dirty.has(k)):
 			continue
 		_start_one(k)
 		fresh += 1
+		if not active:
+			prefetched += 1
+
+
+## The prefetch's sections (see `prefetch`), worked out again every few
+## frames while the eye is on the surface, and whenever the entrances built
+## change in number.
+func _plan_prefetch(eye: Vector3) -> void:
+	var f := Engine.get_process_frames()
+	if f - _pre_frame < 10 and entrances.size() == _pre_count:
+		return
+	_pre_frame = f
+	_pre_count = entrances.size()
+	_pre_want.clear()
+	_pre_keys.clear()
+	if not prefetch or entrances.is_empty():
+		return
+	var tile_m := float(BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
+	var sec := BrickTerrain.get_deep_section_plates()
+	var et := Vector2(eye.x, eye.z) / tile_m
+	# Candidate tile -> the lowest floor of the entrances naming it.
+	var cand := {}
+	for t: Vector2i in entrances:
+		var dx := maxf(0.0, maxf(float(t.x) - et.x, et.x - float(t.x + 1))) * tile_m
+		var dz := maxf(0.0, maxf(float(t.y) - et.y, et.y - float(t.y + 1))) * tile_m
+		if dx * dx + dz * dz > ENTRANCE_M * ENTRANCE_M:
+			continue
+		var fl := int(entrances[t])
+		for oz in range(-1, 2):
+			for ox in range(-1, 2):
+				var n := Vector2i(t.x + ox, t.y + oz)
+				cand[n] = mini(int(cand.get(n, fl)), fl)
+	for t: Vector2i in cand:
+		if absi(t.x - _centre.x) > radius or absi(t.y - _centre.z) > radius:
+			continue
+		var top_sy := floori(float(int(cand[t]) - 1) / sec)
+		for sy in range(top_sy - PREFETCH_DOWN, top_sy + 1):
+			var k := Vector3i(t.x, sy, t.y)
+			_pre_want.append(k)
+			_pre_keys[k] = true
+	_pre_want.sort_custom(func(a: Vector3i, b: Vector3i) -> bool:
+		return (a - _centre).length_squared() < (b - _centre).length_squared())
 
 
 func _start_deferred() -> void:
@@ -440,8 +507,8 @@ func _drop() -> void:
 	var n := 0
 	var now := Time.get_ticks_msec()
 	for k in _secs.keys():
-		if absi(k.x - _centre.x) <= radius + 1 and absi(k.z - _centre.z) <= radius + 1 \
-				and k.y >= _centre.y - down - 1 and k.y <= _centre.y + up + 1:
+		if (absi(k.x - _centre.x) <= radius + 1 and absi(k.z - _centre.z) <= radius + 1 \
+				and k.y >= _centre.y - down - 1 and k.y <= _centre.y + up + 1) or _pre_keys.has(k):
 			_out_since.erase(k)
 			continue
 		if not _out_since.has(k):
