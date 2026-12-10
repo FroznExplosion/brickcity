@@ -82,7 +82,7 @@ var spawned := 0
 var _rng := RandomNumberGenerator.new()
 
 ## The tier and the party this stand was rolled for (HauntRun.md 13.1).
-var tier := EstateDifficulty.MEDIUM
+var tier: int = EstateDifficulty.MEDIUM
 var party := 1
 ## Per round: the planner's roll ({spec, orders, preview, mods, health ...});
 ## empty for hand-written rounds.

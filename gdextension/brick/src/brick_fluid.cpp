@@ -542,7 +542,10 @@ inline void gen_fluid(Cell &cl, int x, int b, int z, int gen_top, int spring_b =
         // A cave pool: a closed pocket of cave air under its region's level.
         // STILL water, a real volume: broken into, it spills what it holds
         // and settles; it does not pour for ever.
-        cl.st = mk_st(F_WATER, K_STILL, false);
+        // An underground biome's lava pool (TerrainGen2.md 3) is lava, as
+        // the lava line's: sources, lit.
+        cl.st = cave_pool_lava(gen_params(), (uint32_t)BrickTerrain::get_seed(), x, b, z) == 1
+                ? mk_st(F_LAVA, K_SOURCE, false) : mk_st(F_WATER, K_STILL, false);
         cl.amt = (uint8_t)cap;
     }
 }

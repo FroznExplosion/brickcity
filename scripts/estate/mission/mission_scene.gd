@@ -33,7 +33,7 @@ extends Node3D
 ##
 ## Keys: the player's own . E interact (pick up, set, revive) . F (held)
 ## plasma beam . B build (kinetic, plasma, off) . LMB place . RMB scrap .
-## U upgrade . Enter send the wave . R restart.
+## U upgrade . Enter send the wave . P restart (the scene played on its own; R reloads the gun).
 
 const BEAM_KEY := KEY_F
 const BEAM_PLASMA_PER_SECOND := 6.0
@@ -178,7 +178,7 @@ var _gate_runner: MissionGate
 var _rng := RandomNumberGenerator.new()
 ## The difficulty tier (Docs/HauntRun.md 13.1): `--tier=<easy|medium|hard|extreme|0-3>`,
 ## else the hub's pick (mission_start). The state's copy is the one every machine reads.
-var tier := EstateDifficulty.MEDIUM
+var tier: int = EstateDifficulty.MEDIUM
 ## The emergency build (HauntRun.md 13.7): this long, at this world speed.
 const EMERGENCY_SECONDS := 15.0
 const EMERGENCY_SCALE := 0.2
@@ -506,7 +506,7 @@ func _resident(r: HauntRoom, id: StringName, kind: BaseGhost.Archetype, at: Vect
 	var b: GhostBehavior
 	if special >= 0:
 		var s := SpecialBehavior.new()
-		s.kind = special
+		s.kind = special as SpecialBehavior.Kind
 		_wire_special(s)
 		b = s
 	else:
@@ -1333,11 +1333,11 @@ func _on_ghost_snapshot(_from: int, data: Variant) -> void:
 		var g := ghost(gid)
 		if g == null:
 			continue
-		var tr: EstateTrack = _tracks.get(gid)
-		if tr == null:
-			tr = EstateTrack.new()
-			_tracks[gid] = tr
-		tr.push(stamp, row[1], float(row[2]), EstateNet.clock())
+		var track: EstateTrack = _tracks.get(gid)
+		if track == null:
+			track = EstateTrack.new()
+			_tracks[gid] = track
+		track.push(stamp, row[1], float(row[2]), EstateNet.clock())
 		_mirror_pool(g, float(row[3]), float(row[4]))
 
 
@@ -1357,10 +1357,10 @@ func _draw_ghosts(delta: float) -> void:
 	var now := EstateNet.clock()
 	for gid in _tracks:
 		var g := ghost(int(gid))
-		var tr: EstateTrack = _tracks[gid]
-		if g == null or not tr.has_samples() or g.phase == BaseGhost.Phase.GONE:
+		var track: EstateTrack = _tracks[gid]
+		if g == null or not track.has_samples() or g.phase == BaseGhost.Phase.GONE:
 			continue
-		var smp: Array = tr.at(now, delta)
+		var smp: Array = track.at(now, delta)
 		g.global_position = smp[0]
 		g.rotation.y = float(smp[1])
 
@@ -1665,8 +1665,8 @@ func _on_committed(c: Dictionary) -> void:
 ## The act changed: the change is LOUD (HauntRun.md 10.8): lights, doors, the
 ## room's colour, a banner, a stinger and the mode's music (MissionMusic).
 func _cue_act(act: int) -> void:
-	var name := MissionState.act_name(act)
-	cues.append(name)
+	var act_label := MissionState.act_name(act)
+	cues.append(act_label)
 	music.cue_act(act)
 	match act:
 		MissionState.Act.APPROACH:
@@ -1794,9 +1794,9 @@ func _bar(id: String, shut: bool) -> void:
 		return
 	var d: Dictionary = MissionHouse.FRONT_DOOR if id == "front" else MissionHouse.CELLAR_DOOR
 	var along: Vector3 = (d.along as Vector3).normalized()
-	var basis := Basis(along, Vector3.UP, along.cross(Vector3.UP))
+	var bar_basis := Basis(along, Vector3.UP, along.cross(Vector3.UP))
 	var r := HauntRoom._bar_recipe(float(d.width))
-	_bars[id] = bricks.lay(r, Transform3D(basis, d.at))
+	_bars[id] = bricks.lay(r, Transform3D(bar_basis, d.at))
 
 
 func _exit_tree() -> void:
@@ -2090,8 +2090,9 @@ func _aim_ground() -> Vector3:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		match (event as InputEventKey).physical_keycode:
-			KEY_R:
-				get_tree().reload_current_scene()
+			KEY_P:
+				if played_alone():
+					get_tree().reload_current_scene()
 			KEY_E:
 				press_interact()
 			KEY_M:
@@ -2252,7 +2253,8 @@ func _update_hud() -> void:
 	var aimed := tower_hint()
 	if aimed != "":
 		lines.append(aimed)
-	lines.append("[E] interact   [F] beam%s   [R] restart" % ("   [B] build  [Enter] send wave" if stand.is_running() else ""))
+	lines.append("[E] interact   [F] beam%s%s" % ["   [B] build  [Enter] send wave" if stand.is_running() else "",
+			"   [P] restart" if played_alone() else ""])
 	_hud.text = "\n".join(lines)
 	_banner.text = _event if Time.get_ticks_msec() / 1000.0 < _event_until else ""
 	# The Screamer's wail scrambles the HUD while it lasts.
@@ -2270,6 +2272,13 @@ func tower_hint() -> String:
 		return ""
 	var cost := StandTowers.repair_cost(t, _kind_of(String(t.get_meta(&"tower_id", ""))))
 	return "This tower: %d%% -- hold [H] to mend it (%d bricks)" % [roundi(t.health_fraction() * 100.0), ceili(cost)]
+
+
+## Is this scene played on its own (a test), not in a game from the menu
+## (MissionRun)? Only then does P restart it: a reload in a game would make a
+## mission cut off from the team, its net and the way back to the hub.
+func played_alone() -> bool:
+	return get_tree().root.get_node_or_null(NodePath(MissionRun.NAME)) == null
 
 
 ## The round coming, by lane (HauntRun.md 10.5's wave preview): what comes

@@ -91,8 +91,8 @@ static func act_name(act: int) -> String:
 static func vec(a: Variant) -> Vector3:
 	if a is Vector3:
 		return a
-	var arr: Array = a
-	return Vector3(float(arr[0]), float(arr[1]), float(arr[2]))
+	var items: Array = a
+	return Vector3(float(items[0]), float(items[1]), float(items[2]))
 
 
 static func arr(v: Vector3) -> Array:

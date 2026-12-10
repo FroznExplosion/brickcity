@@ -47,7 +47,7 @@ func _initialize() -> void:
 			print("[audit] collider regions %d studs" % BrickTerrain.get_collider_region())
 	BrickTerrain.configure(424242)
 	BrickTerrain.set_generator(1)
-	BrickTerrain.reset_gen_params()
+	_reset_gen()
 	BrickTerrain.set_smooth_terrain(false)
 	BrickTerrain.set_plate_steps(false)
 	BrickTerrain.set_slope_pieces(false)
@@ -72,6 +72,18 @@ func _initialize() -> void:
 	BrickTerrain.set_collider_region(0)
 	print("[audit] %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
 	quit(1 if failures > 0 else 0)
+
+
+## The generator's defaults, with `-- --gen-off=key,key` turned off (an A/B,
+## e.g. `--gen-off=underground_biomes`).
+func _reset_gen() -> void:
+	BrickTerrain.reset_gen_params()
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--gen-off="):
+			var d := {}
+			for k in a.get_slice("=", 1).split(","):
+				d[k] = false
+			BrickTerrain.set_gen_params(d)
 
 
 func _tiles() -> Array[Vector2i]:
@@ -191,7 +203,7 @@ func _kept_same(label: String, deep: bool) -> void:
 				BrickTerrain.build_section(t.x, sy, t.y)
 				warm[Vector3i(t.x, sy, t.y)] = _bytes(BrickTerrain.build_section(t.x, sy, t.y))
 	var stats := BrickTerrain.get_tile_pack_stats(true)
-	BrickTerrain.reset_gen_params()
+	_reset_gen()
 	var differ := 0
 	for k in warm:
 		var d: Dictionary = BrickTerrain.build_tile(k.x, k.y) if k is Vector2i 				else BrickTerrain.build_section(k.x, k.y, k.z)

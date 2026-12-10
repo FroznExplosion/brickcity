@@ -54,7 +54,6 @@ var _stage := ""
 var _stage_at := 0.0
 var _queue: Array = []
 var _line_next := 0.0
-var _said := {}
 var _fade: ColorRect
 var _fire_light: OmniLight3D
 var _mug: Node3D

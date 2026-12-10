@@ -295,9 +295,9 @@ func _window_wall(a: Vector3, b: Vector3, col: Color) -> void:
 func _segment(along_x: bool, fixed: float, s0: float, s1: float, y0: float, y1: float,
 		col: Color, label: String) -> void:
 	var mid := (s0 + s1) * 0.5
-	var len := s1 - s0
+	var span := s1 - s0
 	var centre := Vector3(mid, (y0 + y1) * 0.5, fixed) if along_x else Vector3(fixed, (y0 + y1) * 0.5, mid)
-	var size := Vector3(len + WALL, y1 - y0, WALL) if along_x else Vector3(WALL, y1 - y0, len)
+	var size := Vector3(span + WALL, y1 - y0, WALL) if along_x else Vector3(WALL, y1 - y0, span)
 	_box(centre, size, col, label)
 
 

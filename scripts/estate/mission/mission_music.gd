@@ -52,9 +52,9 @@ func _ready() -> void:
 
 ## The act changed: its stinger, and its mode's bed.
 func cue_act(act: int) -> void:
-	var name := MissionState.act_name(act)
-	if stingers.has(name):
-		_sting.stream = stingers[name]
+	var act_label := MissionState.act_name(act)
+	if stingers.has(act_label):
+		_sting.stream = stingers[act_label]
 		_sting.play()
 		stingers_played += 1
 	match MissionState.mode_of(act):

@@ -334,9 +334,9 @@ func _only_tool(which: String) -> void:
 
 ## Where layout `name` is written: the pack's file if there is one (in the
 ## editor), else the estate pack's own path.
-static func layout_path(name: String) -> String:
-	var found := ContentPacks.resolve("rooms/%s.json" % name)
-	return found if found != "" else "res://content/estate/rooms/%s.json" % name
+static func layout_path(layout_id: String) -> String:
+	var found := ContentPacks.resolve("rooms/%s.json" % layout_id)
+	return found if found != "" else "res://content/estate/rooms/%s.json" % layout_id
 
 
 ## Put build `build` (e.g. "house/east_wing") into the layout at `path`: as
