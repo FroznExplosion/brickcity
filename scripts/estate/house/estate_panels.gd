@@ -68,14 +68,14 @@ func setup(p_shell: EstateShell, p_bricks: DefenseBricks, states: Dictionary = {
 	for id: String in shell.panels:
 		var sp: Dictionary = shell.panels[id]
 		var m: Dictionary = sp.mark
-		var kind := str(m.get("panel", "window"))
-		if not KINDS.has(kind):
-			push_warning("EstatePanels: panel '%s' has an unknown kind '%s'" % [id, kind])
-		var start := str(m.get("starts", "broken" if kind == "rebuild_gap" else "intact"))
-		panels[id] = {"mark": m, "kind": kind, "tool": str(m.get("tool", "")),
+		var panel_kind := str(m.get("panel", "window"))
+		if not KINDS.has(panel_kind):
+			push_warning("EstatePanels: panel '%s' has an unknown kind '%s'" % [id, panel_kind])
+		var start := str(m.get("starts", "broken" if panel_kind == "rebuild_gap" else "intact"))
+		panels[id] = {"mark": m, "kind": panel_kind, "tool": str(m.get("tool", "")),
 				"recipe": sp.recipe, "lo": sp.lo, "hi": sp.hi, "look": "",
 				"laid": {}, "hp": 0.0, "lock": null}
-		if kind == "tool_lock":
+		if panel_kind == "tool_lock":
 			_make_lock(id)
 		show_state(id, str(states.get(id, start)))
 
@@ -207,15 +207,15 @@ static func board_recipe(lo: Vector3i, hi: Vector3i) -> BuildRecipe:
 		var b := hi.x if along_x else hi.z
 		while a <= b:
 			var left := b - a + 1
-			var len := 1
+			var run_len := 1
 			for l in [8, 6, 4, 3, 2, 1]:
 				if l <= left:
-					len = l
+					run_len = l
 					break
-			var part := "plate_1x1" if len == 1 else "plate_1x%d_%s" % [len, "x" if along_x else "z"]
+			var part := "plate_1x1" if run_len == 1 else "plate_1x%d_%s" % [run_len, "x" if along_x else "z"]
 			var cell := Vector3i(a, y, lo.z) if along_x else Vector3i(lo.x, y, a)
 			r.add(part, cell, colour)
-			a += len
+			a += run_len
 	return r
 
 
@@ -233,10 +233,10 @@ func _lay(p: Dictionary, r: BuildRecipe) -> void:
 		return
 	var dims := r.chunk_dims()
 	var stud := BrickWorld.get_stud_metres()
-	var centre := Vector3(dims.x * stud * 0.5, 0.0, dims.z * stud * 0.5)
+	var mid := Vector3(dims.x * stud * 0.5, 0.0, dims.z * stud * 0.5)
 	var origin_local := shell.cell_position(r.origin())
 	var sx := shell.global_transform if shell.is_inside_tree() else shell.transform
-	var xform := Transform3D(sx.basis, sx * origin_local + sx.basis * centre)
+	var xform := Transform3D(sx.basis, sx * origin_local + sx.basis * mid)
 	p.laid = bricks.lay(r, xform)
 
 

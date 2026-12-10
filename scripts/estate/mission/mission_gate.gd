@@ -254,8 +254,8 @@ func _rebuild() -> void:
 	var spent := before - w.get_value(s.my_pid, w.bricks_field())
 	var top := MissionHouse.STAIR_CORNER + Vector3(0.2, 3.0, 0.9)
 	var q := PhysicsRayQueryParameters3D.create(top, top + Vector3.DOWN * 3.0, Layers.STRUCTURE)
-	var hit := s.get_world_3d().direct_space_state.intersect_ray(q)
-	var step_y: float = (hit.position as Vector3).y if not hit.is_empty() else -1.0
+	var ray_hit := s.get_world_3d().direct_space_state.intersect_ray(q)
+	var step_y: float = (ray_hit.position as Vector3).y if not ray_hit.is_empty() else -1.0
 	check("the attic stair built from %d of the player's bricks, its top step at %.2f m" % [roundi(spent), step_y],
 			s.stair_done() and int(spent) == s.stair_total() and absf(step_y - MissionHouse.ATTIC_FLOOR) < 0.05)
 	check("...and its rebuild-gap panel is intact (EstatePanelState: %s)" % s.panel_state.state_of(MissionHouse.STAIR_ID),
@@ -380,10 +380,10 @@ func run(scene: MissionScene) -> void:
 	await _rebuild()
 	for pid in ["p2", "p3"]:
 		var rid: String = MissionHouse.PIECE_ROOMS[pid]
-		var r: HauntRoom = s.rooms[rid]
+		var room: HauntRoom = s.rooms[rid]
 		var b: AABB = s.house.rooms[rid].box
 		await go(b.get_center())
-		r.wake("the gate walked in")
+		room.wake("the gate walked in")
 		if pid == "p2":
 			await _special_sinks(pid)
 		for g in room_residents(rid):
@@ -520,24 +520,24 @@ func run(scene: MissionScene) -> void:
 		for g in s.stand.live_ghosts():
 			if (g as BaseGhost).visible:
 				put_down(g)
-	var r := 0
-	while r < 4 and d.act() != MissionState.Act.WON:
+	var round_i := 0
+	while round_i < 4 and d.act() != MissionState.Act.WON:
 		var ready := await until(func() -> bool:
-			return d.state.stand.phase == "build" and int(d.state.stand.round) == r, 30.0, killer)
+			return d.state.stand.phase == "build" and int(d.state.stand.round) == round_i, 30.0, killer)
 		if not ready:
-			check("round %d's build phase came (round %d %s)" % [r + 1, int(d.state.stand.round),
+			check("round %d's build phase came (round %d %s)" % [round_i + 1, int(d.state.stand.round),
 					d.state.stand.phase], false)
 			break
 		var open := (d.state.stand.lanes as Array).size()
-		if r <= 2:
-			check("round %d: %d lane(s) open" % [r + 1, open], open == r + 1)
+		if round_i <= 2:
+			check("round %d: %d lane(s) open" % [round_i + 1, open], open == round_i + 1)
 		s.stand.waves.begin()
 		await frames(2)
-		if r == 0 and not lost_once:
+		if round_i == 0 and not lost_once:
 			await _tools_check()
-		if r == 2:
+		if round_i == 2:
 			await _pulse_check()
-		if r == 1 and not lost_once:
+		if round_i == 1 and not lost_once:
 			lost_once = true
 			await until(func() -> bool: return s.stand.alive() > 0, 6.0)
 			d.seal_hit(MissionState.SEAL_HEALTH * 2.0)
@@ -549,22 +549,23 @@ func run(scene: MissionScene) -> void:
 			var back := await until(func() -> bool:
 				return d.act() == MissionState.Act.DEFENSE and s.stand.is_running(), 3.0)
 			check("...back in the defense from round 1", back and int(d.state.stand.round) == 0)
-			r = 0
+			round_i = 0
 			continue
-		if r == 3:
+		if round_i == 3:
 			await until(func() -> bool: return s.stand.boss != null, 4.0)
 			var boss := s.stand.boss
 			check("the boss round: the boiler, a special wearing %d bricks" % (
 					(boss.get_node(^"WornBuild") as WornBuild).count if boss != null else -1),
 					boss != null and boss.is_special() and boss.get_node_or_null(^"WornBuild") != null)
 		var over := await until(func() -> bool:
-			return int(d.state.stand.round) > r or d.state.stand.phase == "done" 					or d.act() == MissionState.Act.WON, 60.0, killer)
-		if r == 2:
+			return int(d.state.stand.round) > round_i or d.state.stand.phase == "done" \
+					or d.act() == MissionState.Act.WON, 60.0, killer)
+		if round_i == 2:
 			check("round 3 cleared: CP5 before the boss", over and d.state.checkpoint == "cp5")
 		if not over:
-			check("round %d cleared" % (r + 1), false)
+			check("round %d cleared" % (round_i + 1), false)
 			break
-		r += 1
+		round_i += 1
 	await frames(5)
 	# Walls from the tier's round (13.1): never on easy, by round 3 on the rest.
 	var walls_due := EstateDifficulty.ivalue("walls_from_round", s.tier) <= 2

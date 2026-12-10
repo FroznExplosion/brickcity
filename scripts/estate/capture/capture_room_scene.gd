@@ -12,7 +12,7 @@ extends Node3D
 ## the left = it throws your beam off for a moment. T steps the beam's mode (plasma,
 ## torch, freeze, tether); each lock on the north wall opens only for its own mode.
 ##
-## Keys: the player's own (move, fire) . F (held) beam . T next mode . R restart.
+## Keys: the player's own (move, fire) . F (held) beam . T next mode . P restart (the scene played on its own; R reloads the gun).
 
 const PLAYER_START := Vector3(0.0, 0.0, 6.0)
 const ROOM := AABB(Vector3(-7.0, 0.0, -8.0), Vector3(14.0, 3.4, 16.0))
@@ -253,7 +253,7 @@ func _build_locks() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		match (event as InputEventKey).physical_keycode:
-			KEY_R:
+			KEY_P:
 				get_tree().reload_current_scene()
 			MODE_KEY:
 				tool.cycle(-1 if (event as InputEventKey).shift_pressed else 1)
@@ -303,7 +303,7 @@ func _update_hud() -> void:
 	if tool.is_overloaded():
 		mode += "  (overloaded %.1f s)" % tool.overload_left()
 	var open := locks.filter(func(l: ToolLock) -> bool: return l.is_open()).size()
-	_hud.text = "Beam: %s\nLocks open %d / %d\nSeal pieces %d\n[F] beam  [T] mode  [R] restart" % [
+	_hud.text = "Beam: %s\nLocks open %d / %d\nSeal pieces %d\n[F] beam  [T] mode  [P] restart" % [
 		mode, open, locks.size(), seal_pieces.size()]
 	var st := capture.state_of(&"guardian")
 	if st == GuardianCapture.State.TUG and is_instance_valid(guardian):
@@ -330,12 +330,12 @@ func _say(text: String, seconds := 3.0) -> void:
 # --------------------------------------------------------------------------- gate
 
 ## `-- --gate --shot`: a picture into user://dev/capture_<name>.png (a window only).
-func _shot(name: String) -> void:
+func _shot(shot_name: String) -> void:
 	if not "--shot" in OS.get_cmdline_user_args() or DisplayServer.get_name() == "headless":
 		return
 	for i in 3:
 		await RenderingServer.frame_post_draw
-	var path := UserPaths.DEV + "capture_%s.png" % name
+	var path := UserPaths.DEV + "capture_%s.png" % shot_name
 	DirAccess.make_dir_recursive_absolute(UserPaths.DEV)
 	get_viewport().get_texture().get_image().save_png(path)
 	print("[capture] shot ", ProjectSettings.globalize_path(path))

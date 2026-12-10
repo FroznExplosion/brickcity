@@ -59,6 +59,7 @@ var _ghost_fig: Node3D
 var _rack: MeshInstance3D
 var _hands: Array[MeshInstance3D] = []
 var _pull_from := {}          # node -> where its pull started
+var _said := {}               # lines said once (the mend)
 
 
 func _init() -> void:

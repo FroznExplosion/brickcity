@@ -219,7 +219,7 @@ func _fight(vp: RID, kind: String) -> void:
 			hit_t = Time.get_ticks_msec()
 			k += 1
 			if k % 3 == 0:
-				var id: String = targets[(k / 3) % targets.size()]
+				var id: String = targets[int(k / 3.0) % targets.size()]
 				win.panel_hit(id, 40.0)
 				hit_now = "panel hit " + id
 			else:

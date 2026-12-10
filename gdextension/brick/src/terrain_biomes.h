@@ -86,6 +86,32 @@ struct LandformDef {
     float cliffs = 1.0f;     ///< how much of the cliff terraces it gets, 0..2
 };
 
+/// AN UNDERGROUND BIOME (Docs/TerrainGen2.md 3, Minecraft's cave biomes on
+/// ReTerraForged's knobs): picked per cell by the nearest climate point of
+/// the underground climate (its own noises, mixed with the surface's), within
+/// its depth range under the surface. It sets the rock, covers on cave floors
+/// and ceilings, spikes hanging and standing in its caves, how much of each
+/// cave family it has, its pools and its ores.
+enum CaveFluid { CF_WORLD = 0, CF_DRY, CF_POOLS, CF_FLOODED, CF_LAVA };
+
+struct CaveBiomeDef {
+    std::string name;
+    bool enabled = true;
+    float temp = 0.0f, humid = 0.0f, weird = 0.0f;   ///< climate point, -1..1
+    float min_depth_m = 0.0f, max_depth_m = 400.0f;  ///< metres under the surface
+    int stone = 0, deep = 0;     ///< the rock and the deep band's rock (0: the world's)
+    int floor = 0, ceiling = 0;  ///< covers on cave floors and ceilings (0: none)
+    float cover = 0.8f;          ///< share of floor and ceiling cells covered
+    int spike = 0;               ///< spikes' material (0: none)
+    float spikes = 0.0f;         ///< share of 2x2-stud spots with one, up and down
+    int spike_len = 4;           ///< longest spike, bricks
+    /// The cave families, x the world's amounts (Docs/TerrainGen2.md 2).
+    float cheese = 1.0f, spaghetti = 1.0f, noodles = 1.0f, pillars = 1.0f;
+    int fluid = CF_WORLD;        ///< CaveFluid
+    float ores = 1.0f;           ///< ore veins, x
+    int map_colour = 0;
+};
+
 struct DeepBand {
     float top_m = -20.0f;    ///< relative to the sea line; this band below it
     int material = 5;
@@ -206,7 +232,18 @@ struct GenParams {
     // --- underground
     float bedrock_m = -126.0f;        ///< relative to the sea line: 300 bricks (Docs/MineWorld.md 16)
     float stone_patches = 0.5f;
+    /// Air one brick tall between rock above and below goes (a sliver no one
+    /// can use, and two faces of wall each). Docs/TerrainGen2.md 11.
+    bool cave_slivers = true;
+    // --- underground biomes (Docs/TerrainGen2.md 3)
+    bool underground_biomes = true;
+    float cave_biome_size_m = 130.0f;      ///< horizontal size of the underground climate
+    float cave_biome_height_m = 36.0f;     ///< its vertical size
+    float cave_biome_coverage = 0.45f;     ///< share of the underground in a cave biome (the rest plain)
+    float cave_climate_influence = 0.5f;   ///< how much the surface's climate reaches down (fading by 80 m)
+    float cave_banding = 0.3f;             ///< warmer with depth: biomes in layers
     std::vector<DeepBand> bands;
+    std::vector<CaveBiomeDef> cave_biomes;
     std::vector<OreDef> ores;
     std::vector<BiomeDef> biomes;
     std::vector<LandformDef> landforms;
@@ -230,11 +267,16 @@ struct BColumn {
     bool snow = false;   ///< above the snow line or a snowy biome's top
     int bound_p = 0;     ///< topmost plate anything can be solid at
     int low_p = 0;       ///< the deepest plate caves or ravines can reach
+    /// A ravine's 2D line passes here (it may open to the sky): a surface
+    /// tile over it keeps its caves to low_p, not the skin's depth
+    /// (Docs/TerrainVisibility.md A1).
+    bool ravine = false;
     /// The top brick as the noise has it, before the brick-jagged surface
     /// (Docs/TerrainRegions.md 15) moved `sb` to whole pattern bricks. The
     /// caves and the sea's seal go by this one, so they do not move with it.
     int sb_raw = 0;
     bool lake = false;   ///< a lake's bowl (the jagged surface leaves it alone)
+    float temp = 0.0f, humid = 0.0f;   ///< the surface's climate (the underground biomes mix it in)
 };
 
 /// 0 classic (Field), 1 biomes.
@@ -263,6 +305,9 @@ int cave_pool_level(const GenParams &p, uint32_t seed, int x, int yb, int z);
 /// what the water's thread already has). Pools are a region's CLOSED pockets
 /// under its level -- dips in cave floors, filled to their rims.
 int cave_pool_water(const GenParams &p, uint32_t seed, int x, int yb, int z, bool may_compute);
+/// 1 when the pool region holding (x, yb, z) is lava, not water (its
+/// underground biome's fluid, Docs/TerrainGen2.md 3).
+int cave_pool_lava(const GenParams &p, uint32_t seed, int x, int yb, int z);
 
 /// Lakes above the sea: the water level (a course) of the lake over column
 /// (x, z), INT_MIN when none; `bed`, when given, gets the course of its bowl's
@@ -325,6 +370,10 @@ int biome_top(const BColumn &c);
 int biome_bedrock_plate();
 
 godot::PackedStringArray biome_names();
+/// The underground biome at cell (x, yb, z) of the column: its index in
+/// GenParams::cave_biomes, -1 plain rock (Docs/TerrainGen2.md 3).
+int cave_biome_at(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z);
+godot::PackedStringArray cave_biome_names();
 /// RGB8, w*h pixels, centred on (cx, cz) studs, `step` studs a pixel.
 /// mode 0: what the ground looks like from above, hill-shaded; 1: biomes.
 /// `params`: overrides on a copy of the live params (empty: the live ones).

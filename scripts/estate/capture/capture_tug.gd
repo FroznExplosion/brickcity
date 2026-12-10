@@ -37,14 +37,14 @@ func reset() -> void:
 
 ## One beam's pull this frame: `step` is the frame's delta already scaled by the grip's zone
 ## (what [method VacuumBeam] hands [method BaseGhost.apply_pull]), `counter` 0..1.
-func add_pull(step: float, counter: float) -> void:
-	_pull += weight(step, counter)
+func add_pull(pull: float, counter: float) -> void:
+	_pull += weight(pull, counter)
 
 
 ## What one beam's `step` with `counter` adds to the pull (a sum of these is
 ## the same pull: a client sends its beam's pull summed, EstateNet.md 8.3).
-func weight(step: float, counter: float) -> float:
-	return maxf(step, 0.0) * (1.0 + clampf(counter, 0.0, 1.0) * counter_bonus)
+func weight(pull: float, counter: float) -> float:
+	return maxf(pull, 0.0) * (1.0 + clampf(counter, 0.0, 1.0) * counter_bonus)
 
 
 ## Forget the pull gathered since the last step.

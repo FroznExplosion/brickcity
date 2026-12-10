@@ -162,7 +162,7 @@ a guardian in a brick chair (`WornBuild`), the vessel in the south-east
 corner, four locks on the north wall (torch, freeze, tether, rot/plasma).
 Shoot the chair apart, hold F on the spirit; the bar is at the top, with
 "brace..." before a surge and "SURGE!" during one. T steps the mode (Shift+T
-back), R restarts. Every mode is unlocked here.
+back), P restarts. Every mode is unlocked here.
 
     godot --path . res://scenes/estate/capture_room.tscn
     godot --headless --path . --fixed-fps 60 res://scenes/estate/capture_room.tscn -- --gate

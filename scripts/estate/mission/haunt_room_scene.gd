@@ -20,7 +20,7 @@ extends Node3D
 ## EstateWallets): a broken piece of furniture pays its breaker bricks, a
 ## spirit put down pays plasma; the beam burns plasma while it is on.
 ##
-## Keys: the player's own (move, fire, guns) . F (held) plasma beam . R restart.
+## Keys: the player's own (move, fire, guns) . F (held) plasma beam . P restart (the scene played on its own; R reloads the gun).
 ##
 ## Co-op, 1-4 (Docs/EstateNet.md 6): `-- --host[=port]` hosts, `-- --join=address[:port]`
 ## joins; neither is solo, a host with no clients. The host runs the ghosts and
@@ -317,11 +317,11 @@ func _on_ghost_snapshot(_from: int, data: Variant) -> void:
 		var g := ghost(id)
 		if g == null:
 			continue
-		var tr: EstateTrack = _tracks.get(id)
-		if tr == null:
-			tr = EstateTrack.new()
-			_tracks[id] = tr
-		tr.push(stamp, row[1], float(row[2]), EstateNet.clock())
+		var track: EstateTrack = _tracks.get(id)
+		if track == null:
+			track = EstateTrack.new()
+			_tracks[id] = track
+		track.push(stamp, row[1], float(row[2]), EstateNet.clock())
 		_mirror_pool(g, float(row[3]), float(row[4]))
 
 
@@ -341,10 +341,10 @@ func _draw_ghosts(delta: float) -> void:
 	var now := EstateNet.clock()
 	for id in _tracks:
 		var g := ghost(int(id))
-		var tr: EstateTrack = _tracks[id]
-		if g == null or not tr.has_samples() or g.phase == BaseGhost.Phase.GONE:
+		var track: EstateTrack = _tracks[id]
+		if g == null or not track.has_samples() or g.phase == BaseGhost.Phase.GONE:
 			continue
-		var s := tr.at(now, delta)
+		var s := track.at(now, delta)
 		g.global_position = s[0]
 		g.rotation.y = float(s[1])
 
@@ -424,8 +424,8 @@ func _wall_with_door(a: Vector3, b: Vector3, at: float, col: Color, label: Strin
 	var left := door_mid - DOOR_WIDTH * 0.5
 	var right := length - (door_mid + DOOR_WIDTH * 0.5)
 	var thick := Vector3(WALL, 0.0, WALL)
-	var size_of := func(len: float, height: float) -> Vector3:
-		return Vector3(absf(dir.x) * len, height, absf(dir.z) * len) + Vector3(thick.x * absf(dir.z), 0.0, thick.z * absf(dir.x))
+	var size_of := func(run_len: float, height: float) -> Vector3:
+		return Vector3(absf(dir.x) * run_len, height, absf(dir.z) * run_len) + Vector3(thick.x * absf(dir.z), 0.0, thick.z * absf(dir.x))
 	_box(a + dir * left * 0.5 + Vector3.UP * h * 0.5, size_of.call(left, h), col, label + "a")
 	_box(b - dir * right * 0.5 + Vector3.UP * h * 0.5, size_of.call(right, h), col, label + "b")
 	_box(a + dir * door_mid + Vector3.UP * (DOOR_HEIGHT + (h - DOOR_HEIGHT) * 0.5),
@@ -601,7 +601,10 @@ func _build_beam() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo \
-			and (event as InputEventKey).physical_keycode == KEY_R:
+			and (event as InputEventKey).physical_keycode == KEY_P \
+			and get_tree().root.get_node_or_null(NodePath(MissionRun.NAME)) == null:
+		# Only played on its own: a reload in a game from the menu would cut the
+		# room off from the team and the way back to the hub.
 		get_tree().reload_current_scene()
 
 
@@ -674,7 +677,7 @@ func _update_hud() -> void:
 	_hud.text = "Parlour: %s   (%d left)\nBricks %d    Plasma %d    Score %d    Lives %d\n%s, %d player(s)\n%s" % [
 		state, room.alive_residents().size(), roundi(purse_bricks), roundi(purse_plasma),
 		roundi(wallets.get_value(my_pid, "score")), wallets.lives(),
-		who, players.all_pids().size(), "[F] plasma beam   [R] restart"]
+		who, players.all_pids().size(), "[F] plasma beam   [P] restart"]
 	_banner.text = _event if Time.get_ticks_msec() / 1000.0 < _event_until else ""
 
 
@@ -689,12 +692,12 @@ func _say(text: String, seconds := 3.0) -> void:
 
 ## `-- --gate --shot`: a picture into user://dev/haunt_<name>.png (a window only;
 ## headless draws nothing). A screenshot is a read-back, which a test may do.
-func _shot(name: String) -> void:
+func _shot(shot_name: String) -> void:
 	if not "--shot" in OS.get_cmdline_user_args() or DisplayServer.get_name() == "headless":
 		return
 	for i in 3:
 		await RenderingServer.frame_post_draw
-	var path := UserPaths.DEV + "haunt_%s.png" % name
+	var path := UserPaths.DEV + "haunt_%s.png" % shot_name
 	DirAccess.make_dir_recursive_absolute(UserPaths.DEV)
 	get_viewport().get_texture().get_image().save_png(path)
 	print("[haunt] shot ", ProjectSettings.globalize_path(path))

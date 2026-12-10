@@ -34,6 +34,18 @@ var failures := 0
 var _names: PackedStringArray
 
 
+## The generator's defaults, with `-- --gen-off=key,key` turned off (an A/B
+## of a stage, Docs/TerrainGen2.md: e.g. underground_biomes,cave_slivers).
+func _reset_gen() -> void:
+	BrickTerrain.reset_gen_params()
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--gen-off="):
+			var d := {}
+			for k in a.get_slice("=", 1).split(","):
+				d[k] = false
+			BrickTerrain.set_gen_params(d)
+
+
 func _initialize() -> void:
 	preload("res://scripts/terrain/worldgen_presets.gd").apply_fitted_flag()
 	# `--mesh-region=16` / `--sec-region=16`: tiles and deep sections baked by
@@ -52,7 +64,7 @@ func _initialize() -> void:
 	_names = BrickTerrain.material_names()
 	var classic_before := _classic_sample()
 	BrickTerrain.set_generator(1)
-	BrickTerrain.reset_gen_params()
+	_reset_gen()
 	BrickTerrain.set_smooth_terrain(false)
 	BrickTerrain.set_plate_steps(false)
 	# The mine world's top course: on the ground's bond (Docs/TerrainBond.md).
@@ -331,9 +343,12 @@ func _check_sky_light() -> void:
 	# with nothing changed, while the share held at 41% in three runs,
 	# 2026-12-02; ~11k points a tile, about half the overlay bricks'
 	# corners, Docs/BrickOverlay.md 6b). Over 50%: the pass grew by about
-	# half against the rest of the bake.
+	# half against the rest of the bake. Since the 5 m skin (Docs/
+	# TerrainVisibility.md A1) a tile bakes ~45% less cave and the pass about
+	# the same (its points are mostly the lit top's): 51% at 4.98 of 9.8 ms
+	# (2026-12-10), so the bound is 60%.
 	var sky_share := sky_ms / maxf(on_ms, 0.001)
-	_expect(sky_share < 0.50, "the pass costs under 50%% of a tile's bake (%.0f%%, %.2f of %.1f ms)"
+	_expect(sky_share < 0.60, "the pass costs under 60%% of a tile's bake (%.0f%%, %.2f of %.1f ms)"
 			% [sky_share * 100.0, sky_ms / tiles.size(), on_ms / tiles.size()])
 	# Seams: tile A's +X edge against tile B's -X edge, and a tile's floor
 	# against the deep section under it.
@@ -767,7 +782,7 @@ func _check_params_roundtrip() -> void:
 		if not back.has(k):
 			missing.append(k)
 	_expect(ok and missing.is_empty(), "params round-trip (missing: %s)" % [missing])
-	BrickTerrain.reset_gen_params()
+	_reset_gen()
 
 
 func _check_determinism() -> void:
@@ -925,7 +940,7 @@ func _check_regenerate() -> void:
 	for i in 30:
 		after.append(BrickTerrain.surface_plate(i * 300, i * 170))
 	_expect(before != after, "new params change the world")
-	BrickTerrain.reset_gen_params()
+	_reset_gen()
 	var again := []
 	for i in 30:
 		again.append(BrickTerrain.surface_plate(i * 300, i * 170))

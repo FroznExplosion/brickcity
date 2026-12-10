@@ -160,6 +160,53 @@ void reset_gen_params() {
         lf("Mountains", LF_MOUNTAINS, 0.9f, 8.0f, 70.0f, 650.0f, 1.0f),
         lf("Volcano", LF_VOLCANO, 0.08f, 2.0f, 70.0f, 420.0f, 0.6f),
     };
+    // Underground biomes (TerrainGen2.md 3): Minecraft's and a few more, made
+    // of the ground materials there already are.
+    auto cb = [](const char *name, float t, float h, float w, float lo, float hi, int stone, int deep,
+            int floor, int ceiling, float cover, int spike, float spikes, int spike_len, float cheese,
+            float spaghetti, float noodles, float pillars, int fluid, float ores, int map) {
+        CaveBiomeDef b;
+        b.name = name;
+        b.temp = t;
+        b.humid = h;
+        b.weird = w;
+        b.min_depth_m = lo;
+        b.max_depth_m = hi;
+        b.stone = stone;
+        b.deep = deep;
+        b.floor = floor;
+        b.ceiling = ceiling;
+        b.cover = cover;
+        b.spike = spike;
+        b.spikes = spikes;
+        b.spike_len = spike_len;
+        b.cheese = cheese;
+        b.spaghetti = spaghetti;
+        b.noodles = noodles;
+        b.pillars = pillars;
+        b.fluid = fluid;
+        b.ores = ores;
+        b.map_colour = map;
+        return b;
+    };
+    p.cave_biomes = {
+        cb("Lush Caves", 0.4f, 0.7f, 0.0f, 4.0f, 70.0f, 0, 0, MAT_LUSH_GRASS, MAT_LEAVES, 0.85f,
+                MAT_LEAVES, 0.12f, 3, 1.2f, 1.0f, 0.6f, 1.2f, CF_POOLS, 1.0f, 35),
+        cb("Dripstone Caves", 0.6f, -0.5f, 0.0f, 8.0f, 100.0f, MAT_TERRA_CREAM, MAT_TERRA_RED, MAT_CLAY, 0, 0.5f,
+                MAT_TERRA_CREAM, 0.45f, 5, 1.0f, 1.2f, 0.5f, 1.5f, CF_POOLS, 1.3f, 60),
+        cb("Crystal Caves", 0.0f, 0.0f, 0.8f, 25.0f, 400.0f, MAT_DIORITE, MAT_DIORITE, 0, MAT_GLASS, 0.35f,
+                MAT_GLASS, 0.35f, 4, 0.6f, 0.7f, 2.5f, 0.5f, CF_DRY, 1.6f, 38),
+        cb("Fungal Caves", 0.2f, 0.4f, -0.7f, 10.0f, 90.0f, 0, 0, MAT_PODZOL, MAT_RED_LEAVES, 0.9f,
+                MAT_PALE_WOOD, 0.1f, 4, 1.6f, 0.4f, 0.0f, 1.6f, CF_WORLD, 0.8f, 34),
+        cb("Ice Caves", -0.8f, 0.2f, 0.0f, 2.0f, 60.0f, 0, 0, MAT_SNOW, MAT_ICE, 0.8f,
+                MAT_ICE, 0.35f, 4, 1.0f, 1.0f, 1.0f, 1.0f, CF_DRY, 1.0f, 0),
+        cb("Flooded Caves", 0.1f, 0.95f, 0.0f, 6.0f, 80.0f, 0, 0, MAT_CLAY, 0, 0.7f,
+                0, 0.0f, 4, 1.3f, 1.3f, 0.5f, 1.0f, CF_FLOODED, 0.9f, 47),
+        cb("Magma Depths", 0.95f, -0.8f, 0.0f, 60.0f, 400.0f, MAT_DARK_STONE, MAT_DARK_STONE, MAT_OBSIDIAN,
+                MAT_TERRA_RED, 0.5f, 0, 0.0f, 4, 1.2f, 1.0f, 0.5f, 1.0f, CF_LAVA, 1.2f, 63),
+        cb("Deep Dark", -0.2f, -0.2f, -0.5f, 85.0f, 400.0f, MAT_DARK_STONE, MAT_DARK_STONE, MAT_DARK_GRASS, 0,
+                0.7f, 0, 0.0f, 4, 1.5f, 0.6f, 0.3f, 1.8f, CF_DRY, 0.7f, 12),
+    };
     g_params = p;
     g_params_ready = true;
     g_gen_epoch.fetch_add(1);
@@ -286,6 +333,13 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     GP_FLOAT("snow_line_m", snow_line_m)
     GP_FLOAT("bedrock_m", bedrock_m)
     GP_FLOAT("stone_patches", stone_patches)
+    GP_BOOL("cave_slivers", cave_slivers)
+    GP_BOOL("underground_biomes", underground_biomes)
+    GP_FLOAT("cave_biome_size_m", cave_biome_size_m)
+    GP_FLOAT("cave_biome_height_m", cave_biome_height_m)
+    GP_FLOAT("cave_biome_coverage", cave_biome_coverage)
+    GP_FLOAT("cave_climate_influence", cave_climate_influence)
+    GP_FLOAT("cave_banding", cave_banding)
     // Guard rails: a zero scale is a division by zero and a world of NaN.
     p.continent_size_m = std::max(p.continent_size_m, 200.0f);
     p.continent_jitter = clampf(p.continent_jitter, 0.0f, 1.0f);
@@ -306,6 +360,11 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     p.cave_max_depth_m = clampf(p.cave_max_depth_m, 0.0f, 60.0f);
     p.ravine_depth_m = clampf(p.ravine_depth_m, 0.0f, 60.0f);
     p.basin_sand_depth = std::max(p.basin_sand_depth, 1);
+    p.cave_biome_size_m = std::max(p.cave_biome_size_m, 10.0f);
+    p.cave_biome_height_m = std::max(p.cave_biome_height_m, 4.0f);
+    p.cave_biome_coverage = clampf(p.cave_biome_coverage, 0.0f, 1.0f);
+    p.cave_climate_influence = clampf(p.cave_climate_influence, 0.0f, 1.0f);
+    p.cave_banding = clampf(p.cave_banding, -1.0f, 1.0f);
 
     if (d.has("bands")) {
         const Array a = d["bands"];
@@ -347,6 +406,35 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
             b.under2_depth = std::max((int)o.get("under2_depth", b.under2_depth), 0);
             b.hilliness = clampf((float)(double)o.get("hilliness", b.hilliness), 0.0f, 3.0f);
             b.cliffs = clampf((float)(double)o.get("cliffs", b.cliffs), 0.0f, 1.0f);
+        }
+    }
+    if (d.has("cave_biomes")) {
+        // By index, as the biomes (presets merge them by name first).
+        const Array a = d["cave_biomes"];
+        for (int i = 0; i < a.size() && i < (int)p.cave_biomes.size(); ++i) {
+            const Dictionary o = a[i];
+            CaveBiomeDef &b = p.cave_biomes[(size_t)i];
+            auto mat0 = [](int m) { return m <= 0 ? 0 : clamp_mat(m); };
+            b.enabled = (bool)o.get("enabled", b.enabled);
+            b.temp = clampf((float)(double)o.get("temp", b.temp), -1.0f, 1.0f);
+            b.humid = clampf((float)(double)o.get("humid", b.humid), -1.0f, 1.0f);
+            b.weird = clampf((float)(double)o.get("weird", b.weird), -1.0f, 1.0f);
+            b.min_depth_m = clampf((float)(double)o.get("min_depth_m", b.min_depth_m), 0.0f, 400.0f);
+            b.max_depth_m = clampf((float)(double)o.get("max_depth_m", b.max_depth_m), b.min_depth_m, 400.0f);
+            b.stone = mat0((int)o.get("stone", b.stone));
+            b.deep = mat0((int)o.get("deep", b.deep));
+            b.floor = mat0((int)o.get("floor", b.floor));
+            b.ceiling = mat0((int)o.get("ceiling", b.ceiling));
+            b.cover = clampf((float)(double)o.get("cover", b.cover), 0.0f, 1.0f);
+            b.spike = mat0((int)o.get("spike", b.spike));
+            b.spikes = clampf((float)(double)o.get("spikes", b.spikes), 0.0f, 1.0f);
+            b.spike_len = std::min(std::max((int)o.get("spike_len", b.spike_len), 1), 12);
+            b.cheese = clampf((float)(double)o.get("cheese", b.cheese), 0.0f, 3.0f);
+            b.spaghetti = clampf((float)(double)o.get("spaghetti", b.spaghetti), 0.0f, 3.0f);
+            b.noodles = clampf((float)(double)o.get("noodles", b.noodles), 0.0f, 3.0f);
+            b.pillars = clampf((float)(double)o.get("pillars", b.pillars), 0.0f, 3.0f);
+            b.fluid = std::min(std::max((int)o.get("fluid", b.fluid), (int)CF_WORLD), (int)CF_LAVA);
+            b.ores = clampf((float)(double)o.get("ores", b.ores), 0.0f, 4.0f);
         }
     }
     if (d.has("landforms")) {
@@ -446,6 +534,13 @@ Dictionary gen_params_to_dict() {
     d["snow_line_m"] = p.snow_line_m;
     d["bedrock_m"] = p.bedrock_m;
     d["stone_patches"] = p.stone_patches;
+    d["cave_slivers"] = p.cave_slivers;
+    d["underground_biomes"] = p.underground_biomes;
+    d["cave_biome_size_m"] = p.cave_biome_size_m;
+    d["cave_biome_height_m"] = p.cave_biome_height_m;
+    d["cave_biome_coverage"] = p.cave_biome_coverage;
+    d["cave_climate_influence"] = p.cave_climate_influence;
+    d["cave_banding"] = p.cave_banding;
     Array bands;
     for (const DeepBand &b : p.bands) {
         Dictionary e;
@@ -501,6 +596,34 @@ Dictionary gen_params_to_dict() {
         landforms.push_back(e);
     }
     d["landforms"] = landforms;
+    Array caves;
+    for (const CaveBiomeDef &b : p.cave_biomes) {
+        Dictionary e;
+        e["name"] = String(b.name.c_str());
+        e["enabled"] = b.enabled;
+        e["temp"] = b.temp;
+        e["humid"] = b.humid;
+        e["weird"] = b.weird;
+        e["min_depth_m"] = b.min_depth_m;
+        e["max_depth_m"] = b.max_depth_m;
+        e["stone"] = b.stone;
+        e["deep"] = b.deep;
+        e["floor"] = b.floor;
+        e["ceiling"] = b.ceiling;
+        e["cover"] = b.cover;
+        e["spike"] = b.spike;
+        e["spikes"] = b.spikes;
+        e["spike_len"] = b.spike_len;
+        e["cheese"] = b.cheese;
+        e["spaghetti"] = b.spaghetti;
+        e["noodles"] = b.noodles;
+        e["pillars"] = b.pillars;
+        e["fluid"] = b.fluid;
+        e["ores"] = b.ores;
+        e["map_colour"] = b.map_colour;
+        caves.push_back(e);
+    }
+    d["cave_biomes"] = caves;
     return d;
 }
 
@@ -1078,6 +1201,8 @@ static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z) {
     BColumn col;
     col.sb = fbrick(p.sea_m + h);
     col.basin = h < -0.4f;
+    col.temp = temp;
+    col.humid = humid;
 
     // --- biome
     int id = -1;
@@ -1135,6 +1260,16 @@ static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z) {
     const float deepest = std::max(p.caves ? p.cave_max_depth_m : 0.0f, p.ravines ? p.ravine_depth_m : 0.0f);
     col.low_p = (col.sb - col.amp - fbrick(deepest) - 2) * PLATES_PER_CELL;
     col.sb_raw = col.sb;
+    if (p.ravines) {
+        // cave_cell's ravine test at its widest (the top, jag 1.35): a
+        // column it can never pass is no ravine at any depth.
+        const float region = value_noise(fx * 0.004f, fz * 0.004f, seed + 4321U);
+        if (region > 0.22f) {
+            const float line = pspread(pfbm2(fx / 120.0f, fz / 120.0f, seed + 4400U, 3));
+            const float widest = (0.010f + 0.030f * p.ravine_width) * 1.36f * smoothstep(0.22f, 0.40f, region);
+            col.ravine = std::fabs(line) < widest;
+        }
+    }
     return col;
 }
 
@@ -1244,7 +1379,8 @@ static BColumn smooth_column(const GenParams &p, uint32_t seed, int x, int z) {
     return col;
 }
 
-static int stone_at(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z);
+static int stone_at(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z,
+        const CaveBiomeDef *cb = nullptr);
 
 // --- the brick-jagged surface (Docs/TerrainRegions.md 15) ---------------------
 //
@@ -1473,16 +1609,205 @@ int biome_top(const BColumn &c) {
     return c.snow ? (int)MAT_SNOW : c.top;
 }
 
+// --- underground biomes (Docs/TerrainGen2.md 3) --------------------------------------
+//
+// Minecraft's cave biomes on ReTerraForged's knobs. The underground has its own
+// climate: three noises (temperature, humidity, weirdness) and a coverage noise,
+// sampled at the corners of coarse cells (16 studs x 8 bricks) and blended
+// between them, so a tile's cells ask a few corners, not four noises each.
+// The surface's climate is mixed in near the surface (climate influence, gone
+// by 80 m down), and banding warms it with depth (biomes in layers). A cell
+// takes the nearest enabled cave biome whose depth range holds it, where the
+// coverage noise lets one be; the cave families blend between the two
+// nearest, so a cave does not change shape on a line. Pure in (x, y, z).
+
+namespace {
+constexpr int UG_XZ = 16;   ///< a coarse cell, studs
+constexpr int UG_Y = 8;     ///< and bricks
+struct UgCorner {
+    int x = INT_MIN, y = 0, z = 0;
+    uint32_t seed = 0, epoch = 0;
+    const GenParams *p = nullptr;
+    float v[4];
+};
+struct UgThread {
+    UgCorner corners[2048];
+    int cx = INT_MIN, cy = 0, cz = 0;   ///< the coarse cell last asked
+    uint32_t seed = 0, epoch = 0;
+    const GenParams *p = nullptr;
+    float v[8][4];
+};
+thread_local UgThread *t_ug = nullptr;
+
+void ug_corner(const GenParams &p, uint32_t seed, int cx, int cy, int cz, float *out) {
+    const float hs = 1.0f / std::max(p.cave_biome_size_m, 10.0f);
+    const float vs = 1.0f / std::max(p.cave_biome_height_m, 4.0f);
+    const float x = (float)(cx * UG_XZ) * STUD_M * hs;
+    const float y = (float)(cy * UG_Y) * BRICK_M * vs;
+    const float z = (float)(cz * UG_XZ) * STUD_M * hs;
+    out[0] = pspread(pfbm3(x, y, z, seed + 9101U, 2));
+    out[1] = pspread(pfbm3(x + 17.3f, y - 5.1f, z + 9.7f, seed + 9102U, 2));
+    out[2] = pspread(pfbm3(x * 1.3f - 4.4f, y * 1.3f + 8.8f, z * 1.3f + 2.2f, seed + 9103U, 2));
+    out[3] = pspread(pfbm3(x * 0.8f + 3.3f, y * 0.8f + 1.9f, z * 0.8f - 6.6f, seed + 9104U, 2));
+}
+
+/// The underground climate at a cell: the coarse cell's corners blended.
+void ug_sample(const GenParams &p, uint32_t seed, int x, int yb, int z, float *out) {
+    if (t_ug == nullptr) {
+        t_ug = new UgThread();
+    }
+    UgThread &t = *t_ug;
+    const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+    const int cx = fdiv(x, UG_XZ), cy = fdiv(yb, UG_Y), cz = fdiv(z, UG_XZ);
+    if (t.cx != cx || t.cy != cy || t.cz != cz || t.seed != seed || t.epoch != ep || t.p != &p) {
+        for (int k = 0; k < 8; ++k) {
+            const int ax = cx + (k & 1), ay = cy + ((k >> 1) & 1), az = cz + ((k >> 2) & 1);
+            UgCorner &e = t.corners[((uint32_t)ax * 73856093u ^ (uint32_t)ay * 83492791u ^ (uint32_t)az * 19349663u) & 2047u];
+            if (e.x != ax || e.y != ay || e.z != az || e.seed != seed || e.epoch != ep || e.p != &p) {
+                ug_corner(p, seed, ax, ay, az, e.v);
+                e.x = ax;
+                e.y = ay;
+                e.z = az;
+                e.seed = seed;
+                e.epoch = ep;
+                e.p = &p;
+            }
+            for (int i = 0; i < 4; ++i) {
+                t.v[k][i] = e.v[i];
+            }
+        }
+        t.cx = cx;
+        t.cy = cy;
+        t.cz = cz;
+        t.seed = seed;
+        t.epoch = ep;
+        t.p = &p;
+    }
+    const float fx = ((float)(x - cx * UG_XZ) + 0.5f) / (float)UG_XZ;
+    const float fy = ((float)(yb - cy * UG_Y) + 0.5f) / (float)UG_Y;
+    const float fz = ((float)(z - cz * UG_XZ) + 0.5f) / (float)UG_XZ;
+    for (int i = 0; i < 4; ++i) {
+        const float a = lerpf(t.v[0][i], t.v[1][i], fx), b = lerpf(t.v[2][i], t.v[3][i], fx);
+        const float c = lerpf(t.v[4][i], t.v[5][i], fx), d = lerpf(t.v[6][i], t.v[7][i], fx);
+        out[i] = lerpf(lerpf(a, b, fy), lerpf(c, d, fy), fz);
+    }
+}
+} // namespace
+
+/// What a cell's underground biome does to it: its def (materials, covers,
+/// spikes; null: plain rock) and the cave families' multipliers, blended.
+struct CaveMods {
+    int id = -1;
+    const CaveBiomeDef *def = nullptr;
+    float cheese = 1.0f, spaghetti = 1.0f, noodles = 1.0f, pillars = 1.0f;
+};
+
+static CaveMods cave_mods(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z) {
+    CaveMods m;
+    if (!p.underground_biomes || p.cave_biomes.empty() || p.cave_biome_coverage <= 0.0f) {
+        return m;
+    }
+    const float depth_m = (float)(c.sb_raw - yb) * BRICK_M;
+    if (depth_m < 0.0f) {
+        return m;
+    }
+    float v[4];
+    ug_sample(p, seed, x, yb, z, v);
+    // Coverage: the rest of the underground is plain rock and plain caves.
+    const float thr = 1.0f - 2.0f * clampf(p.cave_biome_coverage, 0.0f, 1.0f);
+    const float cw = smoothstep(thr - 0.08f, thr + 0.08f, v[3]);
+    if (cw <= 0.0f) {
+        return m;
+    }
+    const float infl = clampf(p.cave_climate_influence, 0.0f, 1.0f) * clampf(1.0f - depth_m / 80.0f, 0.0f, 1.0f);
+    const float t = lerpf(v[0], c.temp, infl) + p.cave_banding * clampf((depth_m - 40.0f) / 60.0f, -1.0f, 1.5f);
+    const float h = lerpf(v[1], c.humid, infl);
+    const float w = v[2];
+    // Depth ranges' edges dithered over 3 m, so a range ends raggedly.
+    const float dj = depth_m + (hashf(x * 3 + 7, yb, z * 3 - 5) - 0.5f) * 3.0f;
+    int b1 = -1, b2 = -1;
+    float d1 = 1e9f, d2 = 1e9f;
+    for (size_t i = 0; i < p.cave_biomes.size(); ++i) {
+        const CaveBiomeDef &b = p.cave_biomes[i];
+        if (!b.enabled || dj < b.min_depth_m || dj > b.max_depth_m) {
+            continue;
+        }
+        const float dt = t - b.temp, dh = h - b.humid, dw = w - b.weird;
+        const float d = dt * dt + dh * dh + dw * dw;
+        if (d < d1) {
+            d2 = d1;
+            b2 = b1;
+            d1 = d;
+            b1 = (int)i;
+        } else if (d < d2) {
+            d2 = d;
+            b2 = (int)i;
+        }
+    }
+    if (b1 < 0) {
+        return m;
+    }
+    // The rock is the biome's where coverage is whole; at its edge, dithered.
+    if (cw >= 1.0f || cw > hashf(x * 5 - 3, yb * 7 + 1, z * 5 + 9)) {
+        m.id = b1;
+        m.def = &p.cave_biomes[(size_t)b1];
+    }
+    const CaveBiomeDef &A = p.cave_biomes[(size_t)b1];
+    const CaveBiomeDef &B = b2 >= 0 ? p.cave_biomes[(size_t)b2] : A;
+    const float a = b2 >= 0 ? 0.5f + 0.5f * clampf((std::sqrt(d2) - std::sqrt(d1)) / 0.15f, 0.0f, 1.0f) : 1.0f;
+    auto mix = [&](float fa, float fb) { return lerpf(1.0f, lerpf(fb, fa, a), cw); };
+    m.cheese = mix(A.cheese, B.cheese);
+    m.spaghetti = mix(A.spaghetti, B.spaghetti);
+    m.noodles = mix(A.noodles, B.noodles);
+    m.pillars = mix(A.pillars, B.pillars);
+    return m;
+}
+
+int cave_biome_at(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z) {
+    return cave_mods(p, c, seed, x, yb, z).id;
+}
+
+PackedStringArray cave_biome_names() {
+    PackedStringArray out;
+    for (const CaveBiomeDef &b : gen_params().cave_biomes) {
+        out.push_back(String(b.name.c_str()));
+    }
+    return out;
+}
+
+/// A pool region's fluid, by the underground biome at its middle.
+static int pool_fluid_r(const GenParams &p, uint32_t seed, int rx, int ry, int rz) {
+    if (!p.underground_biomes || p.cave_biomes.empty()) {
+        return CF_WORLD;
+    }
+    const int x = rx * AQ_XZ + AQ_XZ / 2, yb = ry * AQ_Y + AQ_Y / 2, z = rz * AQ_XZ + AQ_XZ / 2;
+    const BColumn c = smooth_column(p, seed, x, z);
+    const CaveMods m = cave_mods(p, c, seed, x, yb, z);
+    return m.def != nullptr ? m.def->fluid : CF_WORLD;
+}
+
+int cave_pool_lava(const GenParams &p, uint32_t seed, int x, int yb, int z) {
+    return pool_fluid_r(p, seed, fdiv(x, AQ_XZ), fdiv(yb, AQ_Y), fdiv(z, AQ_XZ)) == CF_LAVA ? 1 : 0;
+}
+
 // --- the cell ---------------------------------------------------------------------
 
 static int pool_level_r(const GenParams &p, uint32_t seed, int rx, int ry, int rz) {
     if (!p.cave_pools) return INT_MIN;
     uint32_t h = (uint32_t)rx * 0x8DA6B343U ^ (uint32_t)ry * 0xD8163841U ^ (uint32_t)rz * 0xCB1AB31FU ^ seed ^ 0xA0F1u;
     h ^= h >> 15; h *= 0x2C1B3C6DU; h ^= h >> 12; h *= 0x297A2D39U; h ^= h >> 15;
-    if ((float)(h & 0xFFFF) >= p.cave_pool_chance * 65536.0f) return INT_MIN;
+    // The underground biome's fluid: dry none, pools more, flooded and lava
+    // every region (lava's pools are lava, BrickFluid).
+    const int fl = pool_fluid_r(p, seed, rx, ry, rz);
+    const float chance = fl == CF_DRY ? 0.0f : fl == CF_POOLS ? std::min(p.cave_pool_chance * 2.5f, 1.0f)
+            : (fl == CF_FLOODED || fl == CF_LAVA) ? 1.0f : p.cave_pool_chance;
+    if ((float)(h & 0xFFFF) >= chance * 65536.0f) return INT_MIN;
     const int base = ry * AQ_Y;
     // Over the lava line (lava pools stay lava) by a band.
     if (base <= fbrick(p.sea_m + p.lava_m) + AQ_Y) return INT_MIN;
+    if (fl == CF_FLOODED || fl == CF_LAVA) {
+        return base + AQ_Y - 1;   // up to the region's top: every closed pocket full
+    }
     return base + 2 + (int)((h >> 16) % 7u);
 }
 
@@ -1632,7 +1957,12 @@ int cave_pool_water(const GenParams &p, uint32_t seed, int x, int yb, int z, boo
 //   ravines   -- with jagged walls.
 // Each test rejects early, so most cells cost a warp and one or two lookups.
 // Still one function of (x, y, z): a surface tile and a deep section agree.
-static bool cave_cell(const GenParams &p, uint32_t seed, int x, int yb, int z, float depth_m) {
+static bool cave_cell(const GenParams &p, uint32_t seed, int x, int yb, int z, float depth_m, const CaveMods &cm) {
+    // The underground biome's share of each family (Docs/TerrainGen2.md 3).
+    const float spaghetti = std::min(p.spaghetti * cm.spaghetti, 1.5f);
+    const float noodles = std::min(p.noodles * cm.noodles, 1.5f);
+    const float cheese = std::min(p.cheese * cm.cheese, 1.4f);
+    const float pillars = std::min(p.pillars * cm.pillars, 1.5f);
     const float px = (float)x * STUD_M, py = (float)yb * BRICK_M, pz = (float)z * STUD_M;
     // Below cave_max_depth_m the same caves go on down to three bricks over
     // the bedrock (deep worlds, Docs/MineWorld.md 16).
@@ -1658,9 +1988,9 @@ static bool cave_cell(const GenParams &p, uint32_t seed, int x, int yb, int z, f
             }
             // Spaghetti: two sheets crossing make a tunnel; a slow third noise
             // swells and pinches it along its length.
-            if (p.spaghetti > 0.0f) {
+            if (spaghetti > 0.0f) {
                 const float sf = 1.0f / std::max(p.spaghetti_size_m, 2.0f);
-                const float base = (0.035f + 0.075f * p.spaghetti_width) * (0.35f + 0.65f * p.spaghetti)
+                const float base = (0.035f + 0.075f * p.spaghetti_width) * (0.35f + 0.65f * spaghetti)
                         * (1.0f + 0.4f * deep);
                 const float a = perlin3(wx * sf, wy * sf * 1.4f, wz * sf, seed + 5501U);
                 if (std::fabs(a) < base * 1.7f) {
@@ -1675,11 +2005,11 @@ static bool cave_cell(const GenParams &p, uint32_t seed, int x, int yb, int z, f
                 }
             }
             // Noodles: thin, squiggly, only where their region noise allows.
-            if (p.noodles > 0.0f && depth_m >= p.cave_min_depth_m) {
+            if (noodles > 0.0f && depth_m >= p.cave_min_depth_m) {
                 const float nf = 1.0f / std::max(p.noodle_size_m, 2.0f);
                 const float reg = perlin3(wx * nf * 0.2f, wy * nf * 0.2f, wz * nf * 0.2f, seed + 5701U);
-                if (reg > 0.25f - 0.55f * p.noodles) {
-                    const float w = 0.032f + 0.022f * p.noodles;
+                if (reg > 0.25f - 0.55f * noodles) {
+                    const float w = 0.032f + 0.022f * noodles;
                     const float a = perlin3(wx * nf, wy * nf * 1.5f, wz * nf, seed + 5711U);
                     if (std::fabs(a) < w) {
                         const float b = perlin3(wx * nf - 9.3f, wy * nf * 1.5f + 4.1f, wz * nf + 21.7f, seed + 5713U);
@@ -1693,19 +2023,19 @@ static bool cave_cell(const GenParams &p, uint32_t seed, int x, int yb, int z, f
             // tall), rough-walled; rock pillars left standing in them. Under
             // the old deepest cave they grow rarer over 10 m (at full strength
             // all the way down a quarter of the deep world was air).
-            if (p.cheese > 0.0f && depth_m >= p.cheese_from_m) {
+            if (cheese > 0.0f && depth_m >= p.cheese_from_m) {
                 const float cf = 1.0f / std::max(p.cheese_size_m, 4.0f);
                 const float under = clampf((depth_m - p.cave_max_depth_m) / 10.0f, 0.0f, 1.0f);
                 const float ramp = smoothstep(p.cheese_from_m, p.cheese_from_m + 6.0f, depth_m);
-                const float thr = 0.50f - 0.30f * p.cheese * ramp + 0.06f * under;
+                const float thr = 0.50f - 0.30f * cheese * ramp + 0.06f * under;
                 const float n1 = perlin3(wx * cf, wy * cf * 1.5f, wz * cf, seed + 777U);
                 if (n1 > thr - 0.25f) {
                     const float n = n1 + 0.35f * perlin3(wx * cf * 2.3f, wy * cf * 2.6f, wz * cf * 2.3f, seed + 778U);
                     if (n > thr) {
-                        if (p.pillars > 0.0f) {
+                        if (pillars > 0.0f) {
                             // Columns: fine across, slow along Y.
                             const float pc = perlin3(px * 0.22f, py * 0.035f, pz * 0.22f, seed + 781U);
-                            if (pc > 0.58f - 0.16f * p.pillars) {
+                            if (pc > 0.58f - 0.16f * pillars) {
                                 return false;
                             }
                         }
@@ -1731,7 +2061,7 @@ static bool cave_cell(const GenParams &p, uint32_t seed, int x, int yb, int z, f
     return false;
 }
 
-static int ore_or(const GenParams &p, uint32_t seed, int x, int yb, int z, int base) {
+static int ore_or(const GenParams &p, uint32_t seed, int x, int yb, int z, int base, float bias = 1.0f) {
     constexpr int G = 8;
     const int cx = fdiv(x, G), cy = fdiv(yb, G), cz = fdiv(z, G);
     const float rel_m = (float)yb * BRICK_M - p.sea_m;
@@ -1741,7 +2071,7 @@ static int ore_or(const GenParams &p, uint32_t seed, int x, int yb, int z, int b
             continue;
         }
         const uint32_t h = hash3(cx * 7 + (int)i * 131, cy ^ (int)(seed & 0xffff), cz + (int)(seed >> 16));
-        if ((float)(h & 0xffffU) * (1.0f / 65536.0f) >= o.chance) {
+        if ((float)(h & 0xffffU) * (1.0f / 65536.0f) >= o.chance * bias) {
             continue;
         }
         const int ox = cx * G + 2 + (int)((h >> 16) & 3U);
@@ -1756,9 +2086,12 @@ static int ore_or(const GenParams &p, uint32_t seed, int x, int yb, int z, int b
     return base;
 }
 
-static int stone_at(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z) {
+static int stone_at(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z,
+        const CaveBiomeDef *cb) {
     const float rel_m = (float)yb * BRICK_M - p.sea_m;
-    int base = c.stone;
+    // An underground biome's rock (Docs/TerrainGen2.md 3) in place of the
+    // column's, and its deep rock in place of the deep bands'.
+    int base = cb != nullptr && cb->stone > 0 ? cb->stone : c.stone;
     // Deep bands: the lowest band whose top is above this brick wins. The
     // boundary is jittered a brick so it is not a ruled line.
     float best_top = 1e9f;
@@ -1766,7 +2099,7 @@ static int stone_at(const GenParams &p, const BColumn &c, uint32_t seed, int x, 
     for (const DeepBand &band : p.bands) {
         if (band.enabled && rel_m + jitter < band.top_m && band.top_m < best_top) {
             best_top = band.top_m;
-            base = band.material;
+            base = cb != nullptr && cb->deep > 0 ? cb->deep : band.material;
         }
     }
     if (base == MAT_TERRA_ORANGE) {
@@ -1778,7 +2111,7 @@ static int stone_at(const GenParams &p, const BColumn &c, uint32_t seed, int x, 
         return STRIPES[s];
     }
     if (base != MAT_STONE && base != MAT_DARK_STONE) {
-        return base;
+        return cb != nullptr ? ore_or(p, seed, x, yb, z, base, cb->ores) : base;
     }
     const float px = (float)x * STUD_M, py = (float)yb * BRICK_M, pz = (float)z * STUD_M;
     if (p.stone_patches > 0.0f) {
@@ -1793,7 +2126,7 @@ static int stone_at(const GenParams &p, const BColumn &c, uint32_t seed, int x, 
             base = MAT_GRAVEL;
         }
     }
-    return ore_or(p, seed, x, yb, z, base);
+    return ore_or(p, seed, x, yb, z, base, cb != nullptr ? cb->ores : 1.0f);
 }
 
 /// Sealed against the sea (MineWater.md 9): under the sea course, a column
@@ -1803,6 +2136,86 @@ static int stone_at(const GenParams &p, const BColumn &c, uint32_t seed, int x, 
 static inline bool sea_sealed(const GenParams &p, const BColumn &c, int yb) {
     return p.water && yb <= fbrick(p.sea_m) + 1
             && c.sb_raw <= fbrick(p.sea_m) + fbrick(p.cave_min_depth_m) + 3;
+}
+
+namespace {
+/// Cave air as the noise cuts it, kept a thread: the covers, the slivers rule
+/// and the spikes ask a cell's neighbours above and below, and a tile reads
+/// its columns bottom to top, so the next cell's answer is mostly known.
+struct CaveMemoE {
+    int x = INT_MIN, y = 0, z = 0;
+    uint32_t seed = 0, epoch = 0;
+    const GenParams *p = nullptr;
+    bool v = false;
+};
+thread_local CaveMemoE *t_cave_memo = nullptr;
+} // namespace
+
+static bool cave_raw(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z,
+        const CaveMods *known) {
+    const int cdepth = c.sb_raw - yb;
+    if (cdepth <= 0 || sea_sealed(p, c, yb)) {
+        return false;
+    }
+    if (t_cave_memo == nullptr) {
+        t_cave_memo = new CaveMemoE[4096];
+    }
+    const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+    CaveMemoE &e = t_cave_memo[((uint32_t)x * 73856093u ^ (uint32_t)yb * 83492791u ^ (uint32_t)z * 19349663u) & 4095u];
+    if (e.x == x && e.y == yb && e.z == z && e.seed == seed && e.epoch == ep && e.p == &p) {
+        return e.v;
+    }
+    const CaveMods m = known != nullptr ? *known : cave_mods(p, c, seed, x, yb, z);
+    e.v = cave_cell(p, seed, x, yb, z, (float)cdepth * BRICK_M, m);
+    e.x = x;
+    e.y = yb;
+    e.z = z;
+    e.seed = seed;
+    e.epoch = ep;
+    e.p = &p;
+    return e.v;
+}
+
+/// Cave air as the world has it: the noise's, less the slivers (air one brick
+/// tall with rock over and under it) when the setting says so.
+static bool cave_open(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z,
+        const CaveMods *known) {
+    if (!cave_raw(p, c, seed, x, yb, z, known)) {
+        return false;
+    }
+    return !p.cave_slivers || cave_raw(p, c, seed, x, yb - 1, z, nullptr) || cave_raw(p, c, seed, x, yb + 1, z, nullptr);
+}
+
+/// SPIKES (dripstone, icicles, crystals): on a 2x2-stud spot that has one, a
+/// spike hangs from the cave's ceiling or stands on its floor; one stud of
+/// the four reaches the full length, the others half (a taper). True: cave
+/// air at (x, yb, z) is spike.
+static bool spike_at(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z,
+        const CaveBiomeDef &d) {
+    const int sx = fdiv(x, 2), sz = fdiv(z, 2);
+    const int stud = (x - sx * 2) + 2 * (z - sz * 2);
+    const int most = std::max(d.spike_len, 1);
+    const uint32_t h = hash3(sx * 31 + 7, (int)(seed & 0xffffU) ^ 0x51CE, sz * 17 - 3);
+    if ((float)(h & 0xffU) < d.spikes * 256.0f) {
+        const int len = 1 + (int)((h >> 8) % (uint32_t)most);
+        const int reach = (int)((h >> 4) & 3U) == stud ? len : (len + 1) / 2;
+        for (int k = 1; k <= reach; ++k) {
+            if (!cave_open(p, c, seed, x, yb + k, z, nullptr)) {
+                return c.sb_raw - (yb + k) > 0;   // rock over it, not the sky
+            }
+        }
+    }
+    const uint32_t g = hash3(sx * 13 - 1, (int)(seed >> 16) ^ 0x2B07, sz * 29 + 5);
+    if ((float)(g & 0xffU) < d.spikes * 0.7f * 256.0f) {
+        const int len = 1 + (int)((g >> 8) % (uint32_t)most);
+        const int reach = (int)((g >> 4) & 3U) == stud ? len : (len + 1) / 2;
+        for (int k = 1; k <= reach; ++k) {
+            if (!cave_open(p, c, seed, x, yb - k, z, nullptr)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 /// The cell as the noise makes it. `skip_cave`: as if no cave were cut here
@@ -1840,7 +2253,17 @@ static int biome_cell_raw(const GenParams &p, const BColumn &c, uint32_t seed, i
     const int depth = c.sb - yb;
     // The caves by the noise's top (the jagged surface does not move them).
     const int cdepth = c.sb_raw - yb;
-    if (!skip_cave && cdepth > 0 && !sea_sealed(p, c, yb) && cave_cell(p, seed, x, yb, z, (float)cdepth * BRICK_M)) {
+    // The underground biome (Docs/TerrainGen2.md 3): its cave families, rock,
+    // covers and spikes.
+    CaveMods cm;
+    if (cdepth > 0) {
+        cm = cave_mods(p, c, seed, x, yb, z);
+    }
+    const CaveBiomeDef *cb = cm.def;
+    if (!skip_cave && cdepth > 0 && cave_open(p, c, seed, x, yb, z, &cm)) {
+        if (cb != nullptr && cb->spike > 0 && cb->spikes > 0.0f && spike_at(p, c, seed, x, yb, z, *cb)) {
+            return cb->spike;
+        }
         if (cave_air != nullptr) {
             *cave_air = true;
         }
@@ -1855,7 +2278,17 @@ static int biome_cell_raw(const GenParams &p, const BColumn &c, uint32_t seed, i
     if (depth <= c.under_d + c.under2_d) {
         return c.under2;
     }
-    return stone_at(p, c, seed, x, yb, z);
+    if (cb != nullptr && !skip_cave && (cb->floor > 0 || cb->ceiling > 0)
+            && hashf(x * 11 + 3, yb, z * 7 - 1) < cb->cover) {
+        // Covers: moss, dripstone, ice... on the rock round a cave.
+        if (cb->floor > 0 && cdepth > 1 && cave_open(p, c, seed, x, yb + 1, z, nullptr)) {
+            return cb->floor;
+        }
+        if (cb->ceiling > 0 && cave_open(p, c, seed, x, yb - 1, z, nullptr)) {
+            return cb->ceiling;
+        }
+    }
+    return stone_at(p, c, seed, x, yb, z, cb);
 }
 
 namespace {

@@ -432,6 +432,12 @@ struct TileSample {
     /// the section's sides. A sealed chamber is air, but it is not OPEN air,
     /// and nothing adjacent to it is drawn.
     std::vector<uint8_t> open;
+    /// HAS AN ENTRANCE (Docs/TerrainVisibility.md A1): air reached from the
+    /// sky alone (the open fill's first pass) goes 2 bricks or more under
+    /// the tile's lowest generated top, or down to the mask's floor -- a
+    /// cave mouth going down, a shaft (not an overhang's shade). The deep
+    /// sections under such a tile are fetched before the eye goes under.
+    bool entrance = false;
 
     std::vector<int16_t> h;
     /// The topmost SOLID plate of the column, exactly.
@@ -1176,6 +1182,19 @@ public:
     static void set_deep_tier(bool on);
     static bool get_deep_tier();
     static int deep_top(int tx, int tz);
+    /// THE SKIN (Docs/TerrainVisibility.md A1): metres a surface tile's mask
+    /// keeps under its lowest surface while the deep tier is on; 0 = off
+    /// (down to the deepest cave, as before). Bumps the field: set it before
+    /// baking, as the generator's params.
+    static void set_skin_depth(double metres);
+    static double get_skin_depth();
+    /// A SURVEY OF THE DEEP TIER'S BOX (Docs/TerrainVisibility.md step 1):
+    /// from `eye` (stud x, plate y, stud z) the sections of a box `radius`
+    /// tiles round and `up` / `down` sections over and under the eye's, as
+    /// TerrainDeep loads them: how many own plates, how many hold any air,
+    /// and how many the eye's air reaches through air (generator cells, at
+    /// brick resolution, under the tiles' floors). Slow: a probe's.
+    static Dictionary survey_deep_box(Vector3i eye, int radius, int up, int down);
     static int get_deep_section_plates();
     static int get_bedrock_plate();
     static Dictionary build_section(int tx, int sy, int tz);
@@ -1309,6 +1328,10 @@ public:
     static void reset_gen_params();
     static int biome_at(int x, int z);
     static PackedStringArray biome_names();
+    /// The underground biome at cell (x, yb, z) (Docs/TerrainGen2.md 3): an
+    /// index into cave_biome_names(), -1 plain rock.
+    static int cave_biome_at(int x, int yb, int z);
+    static PackedStringArray cave_biome_names();
     static PackedByteArray gen_preview(int64_t seed, Dictionary params, int cx, int cz, int w, int h,
             int step, int mode);
 };
