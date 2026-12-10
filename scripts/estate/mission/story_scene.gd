@@ -438,6 +438,9 @@ func _update_hud() -> void:
 	if goal != "":
 		out.append(goal)
 	_hud_extra(out)
+	var aimed := tower_hint()
+	if aimed != "":
+		out.append(aimed)
 	if _armed():
 		out.append("Bricks %d    Plasma %d" % [roundi(wallets.get_value(my_pid, wallets.bricks_field())),
 				roundi(wallets.get_value(my_pid, wallets.plasma_field()))])

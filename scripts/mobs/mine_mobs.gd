@@ -90,6 +90,15 @@ var log_lines: Array[String] = []
 var field_id := 0
 var _field_goal := Vector3.INF
 var _field_job := -1
+## THE FLOOR SEARCH for a spawn, on a worker (Docs/HandoffExportPerf.md 3.2):
+## in ground no nav section has read yet (a fast travel, 24-40 m out) one
+## search generated dozens of sections on the main thread -- 15-52 ms a
+## spawn, the play session's 31-171 ms "mobs" frames. One at a time;
+## _populate asks, a later frame spawns when the answer lands (_take_find).
+var _find_job := -1
+var _find_out := []
+var _find_for := {}
+var _find_t0 := 0
 var _field_out := []
 var _field_dirty := false
 var _next_field := 0.0
@@ -136,7 +145,9 @@ func setup(p_host: Node) -> void:
 	_wind_noise.frequency = 0.01
 	nav.set_fluid(true)
 	BrickFluid.set_change_log(true)
-	if host.get("_gate"):
+	# A gate has no wild creatures, unless it asks (-- --stop-mobs: the stop
+	# gate's walk as a player has it, Docs/HandoffExportPerf.md 3).
+	if host.get("_gate") and not "--stop-mobs" in OS.get_cmdline_user_args():
 		auto = false
 	var layer: CanvasLayer = host.get("_hud_layer")
 	if layer != null:
@@ -169,6 +180,7 @@ func reset() -> void:
 	_light_at = Vector3.INF
 	_take_field_job(true)
 	_take_pen_job(true)
+	_take_find(true)
 	if field_id != 0:
 		nav.release_field(field_id)
 	field_id = 0
@@ -334,10 +346,45 @@ func separation(m) -> Vector3:
 # ---------------------------------------------------------------------------
 # Spawning
 
+## WHERE A SPAWN'S TIME GOES (Docs/HandoffExportPerf.md 3.2: one spawn was a
+## 15-170 ms frame in play): part -> [ms summed, worst ms, calls]. Parts:
+## "find (worker)" (the automatic spawns' floor search, wall time on a
+## worker), "find (main)" (spot_from_player: the F7 key), "find near (main)"
+## (a herd's members round the floor found), "body"
+## (Pawn.spawn), "look" (MobLooks.make), "attach". Read by the gates and
+## spawn_report(); cheap enough to stay on.
+var spawn_ms := {}
+
+
+func _took(part: String, t0: int) -> int:
+	var now_us := Time.get_ticks_usec()
+	var ms := (now_us - t0) / 1000.0
+	var r: Array = spawn_ms.get(part, [0.0, 0.0, 0])
+	r[0] = float(r[0]) + ms
+	r[1] = maxf(float(r[1]), ms)
+	r[2] = int(r[2]) + 1
+	spawn_ms[part] = r
+	return now_us
+
+
+func spawn_report() -> String:
+	var out: Array[String] = []
+	for k in spawn_ms:
+		var r: Array = spawn_ms[k]
+		out.append("%s %d calls, %.1f ms (mean %.2f, worst %.1f)" % [k, int(r[2]), float(r[0]),
+				float(r[0]) / maxf(float(r[2]), 1.0), float(r[1])])
+	return "; ".join(out) if not out.is_empty() else "no spawns"
+
+
 func spawn_zombie(at: Vector3, hp := -1.0) -> MobZombie:
+	var t0 := Time.get_ticks_usec()
 	var p := Pawn.spawn(self, to_world(at), 3, true, MobZombie.HP)
+	t0 = _took("body", t0)
+	var look := MobLooks.make(&"zombie", {})
+	t0 = _took("look", t0)
 	var z := MobZombie.new()
-	z.attach(self, p, MobLooks.make(&"zombie", {}))
+	z.attach(self, p, look)
+	_took("attach", t0)
 	if hp > 0.0 and hp < MobZombie.HP:
 		p.health.apply_impact(MobZombie.HP - hp, &"")
 	mobs.append(z)
@@ -356,7 +403,10 @@ func spawn_herd(kind: StringName, at: Vector3, n := 3, points: Array = [], hps: 
 	_next_herd_uid = maxi(_next_herd_uid, int(h.get_meta(&"uid"))) + 1
 	var count := points.size() if not points.is_empty() else n
 	for i in count:
+		var tf := Time.get_ticks_usec()
 		var spot: Vector3 = points[i] if not points.is_empty() else nav.stand_near(h.slot(i, at), def.body, 6)
+		if points.is_empty():
+			_took("find near (main)", tf)
 		if spot == Vector3.INF:
 			continue
 		_add_member(h, spot, float(hps[i]) if i < hps.size() else -1.0)
@@ -400,34 +450,97 @@ func spot_from_player(dist: float, body: Vector4i, surface := false) -> Vector3:
 	var f := player_feet()
 	if f == Vector3.INF:
 		return Vector3.INF
+	var t0 := Time.get_ticks_usec()
+	var found := _spot_from(nav, f, dist, body, surface, _angles())
+	_took("find (main)", t0)
+	return found
+
+
+## Eight ways to try, drawn here (the worker must not share _rng).
+func _angles() -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	for i in 8:
+		out.append(_rng.randf() * TAU)
+	return out
+
+
+## spot_from_player's search: no state of this node, so a worker can run it
+## (TerrainNav and the terrain's column reads are safe from workers).
+static func _spot_from(n: TerrainNav, f: Vector3, dist: float, body: Vector4i, surface: bool,
+		angles: PackedFloat32Array) -> Vector3:
 	var stud := BrickWorld.get_stud_metres()
 	var plate := BrickWorld.get_plate_metres()
-	for _try in 8:
-		var a := _rng.randf() * TAU
+	for a in angles:
 		var p := f + Vector3(cos(a), 0.0, sin(a)) * dist
 		var top := BrickTerrain.surface_plate(floori(p.x / stud), floori(p.z / stud))
 		# Not into a cave far below or a hill far above: near the player's level.
 		var y := (top + 1) * plate
 		if absf(y - f.y) > 12.0 and not surface:
 			y = f.y
-		var s := nav.stand_near(Vector3(p.x, y, p.z), body, 8)
+		var s := n.stand_near(Vector3(p.x, y, p.z), body, 8)
 		if s != Vector3.INF and (not surface or s.y >= y - 1.0):
 			return s
 	return Vector3.INF
+
+
+## A floor for `what` ({"what": "zombie"} or {"what": "herd", "kind", "n"})
+## asked of a worker.
+func _ask_spot(what: Dictionary, dist: float, body: Vector4i, surface: bool) -> void:
+	var f := player_feet()
+	if f == Vector3.INF or _find_job >= 0:
+		return
+	var out := []
+	_find_out = out
+	_find_for = what
+	_find_t0 = Time.get_ticks_usec()
+	var n := nav
+	var angles := _angles()
+	_find_job = WorkerThreadPool.add_task(func() -> void:
+			out.append(_spot_from(n, f, dist, body, surface, angles)), true, "spawn floor")
+
+
+## The worker's answer, if it is in: the spawn it was for. `wait`: leaving
+## (the job is waited for and its answer dropped).
+func _take_find(wait: bool) -> void:
+	if _find_job < 0:
+		return
+	if not wait and not WorkerThreadPool.is_task_completed(_find_job):
+		return
+	WorkerThreadPool.wait_for_task_completion(_find_job)   # done (or leaving)
+	_find_job = -1
+	if wait or _find_out.is_empty():
+		return
+	_took("find (worker)", _find_t0)
+	var s: Vector3 = _find_out[0]
+	if s == Vector3.INF:
+		return
+	var what := _find_for
+	if str(what.get("what", "")) == "zombie":
+		if _count(&"zombie") == 0:
+			spawn_zombie(s)
+		return
+	var h := spawn_herd(StringName(what.kind), s, int(what.n))
+	if h != null:
+		h.wild_born = true
 
 
 ## One more animal of herd `h` at `spot`, with `hp` (< 0: whole).
 func _add_member(h: Herd, spot: Vector3, hp: float) -> MobAnimal:
 	var def := h.def
 	var b: Vector4i = def.body
+	var t0 := Time.get_ticks_usec()
 	var p := Pawn.spawn(self, to_world(spot), 4, true, float(def.hp))
 	var height := float(b.y) * Pawn.PLATE_M
 	p.resize(height, minf(b.x * 0.35 * 0.45, height * 0.5))
+	t0 = _took("body", t0)
+	var look := MobLooks.make(h.kind, def)
+	t0 = _took("look", t0)
 	var a := MobAnimal.new()
 	a.setup_kind(h.kind)
 	a.herd = h
 	a.index = h.members.size()
-	a.attach(self, p, MobLooks.make(h.kind, def))
+	a.attach(self, p, look)
+	_took("attach", t0)
 	if hp > 0.0 and hp < float(def.hp):
 		p.health.apply_impact(float(def.hp) - hp, &"")
 	h.members.append(a)
@@ -453,11 +566,13 @@ func _wild_kind() -> StringName:
 
 
 func _populate() -> void:
+	_take_find(false)
+	if _find_job >= 0:
+		return   # one floor search at a time
 	var t := now()
 	if _count(&"zombie") == 0 and t - _zombie_gone_at > ZOMBIE_AGAIN:
-		var s := spot_from_player(28.0, ZOMBIE_BODY)
-		if s != Vector3.INF:
-			spawn_zombie(s)
+		_ask_spot({"what": "zombie"}, 28.0, ZOMBIE_BODY, false)
+		return
 	if t < _next_wild:
 		return
 	var wild := 0
@@ -469,11 +584,8 @@ func _populate() -> void:
 		var kind: StringName = &"pig" if not populated else _wild_kind()
 		var def := CreatureBook.get_def(kind)
 		var g: Vector2i = def.group
-		var s2 := spot_from_player(_rng.randf_range(24.0, 40.0), def.body, true)
-		if s2 != Vector3.INF:
-			var h := spawn_herd(kind, s2, _rng.randi_range(g.x, g.y))
-			if h != null:
-				h.wild_born = true
+		_ask_spot({"what": "herd", "kind": kind, "n": _rng.randi_range(g.x, g.y)},
+				_rng.randf_range(24.0, 40.0), def.body, true)
 		_next_wild = t + (4.0 if not populated else WILD_EVERY)
 	populated = true
 
@@ -1012,3 +1124,4 @@ func terrain_edited(res: Dictionary) -> void:
 func _exit_tree() -> void:
 	_take_field_job(true)
 	_take_pen_job(true)
+	_take_find(true)

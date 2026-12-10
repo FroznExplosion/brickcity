@@ -102,6 +102,9 @@ var worst_survey_ms := 0.0
 ## The worst survey's parts: tiles it sampled and packed itself (not kept by
 ## the drawing, brick::packed_tops) and the ms that took.
 var worst_survey_parts := ""
+## Each survey landed, in short, while a gate keeps it (null: not kept):
+## {ms, grown, solved, bricks, groups, floated, unplaced}.
+var survey_log: Variant = null
 var last_survey_ms := 0.0
 var worst_apply_ms := 0.0
 
@@ -346,6 +349,10 @@ func _land_survey() -> void:
 	if last_survey_ms > worst_survey_ms:
 		worst_survey_parts = "%d tiles packed, tops %.1f ms" % [int(r.get("tiles_packed", 0)), float(r.get("tops_ms", 0.0))]
 	worst_survey_ms = maxf(worst_survey_ms, last_survey_ms)
+	if survey_log != null:
+		survey_log.append({ms = last_survey_ms, grown = r.get("grown", 0), solved = r.get("solved", false),
+				bricks = r.get("bricks", 0), groups = (r.groups as Array).size(), floated = r.get("floated", 0),
+				unplaced = r.get("unplaced", 0)})
 	if bool(r.get("solved", false)):
 		solves += 1
 	var t0 := Time.get_ticks_usec()

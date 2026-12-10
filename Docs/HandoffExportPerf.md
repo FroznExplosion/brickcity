@@ -66,6 +66,16 @@ far_tiles 50, cave_tiles 4.
    MobLooks / mesh build inside (`scripts/mobs/`). Note `_spawn_queued` already
    caps herds a frame (SPAWN_HERDS_A_FRAME) because 80 animals in a frame hitched
    (section 13 of the mobs doc); a single spawn is still too slow.
+   **FIXED 2026-12-09 (bc-viewperf).** Measured first (`MineMobs.spawn_ms`,
+   printed by `--gate=stop -- --stop-mobs`): the stall was the floor search,
+   not the body -- `find` 6 calls 94 ms, worst 52 ms (TerrainNav building its
+   sections from the biome generation on first read); body 0.17 ms, looks
+   0.6 ms, attach 0.07 ms a spawn. So no pool: the wild spawn's floor search
+   runs on a worker (`_ask_spot` / `_take_find`, checked with
+   `is_task_completed`, never waited on in play) and the creature is made from
+   its answer on a later frame. Creatures' worst frame 52 -> 2.8 ms; the
+   searches take 66-98 ms of a worker's time. F7's spawn stays synchronous.
+   `--gate=mobs` 43 ok.
 3. **0.7-1.2 s freezes with no game part busy**: 17:25:43 (render 1150 ms,
    after the fast travel), 17:26:13 (standing), 17:26:37 (entering a cave,
    GPU 12.5). Looks like first-sight shader/pipeline compiles (the stop gate
@@ -85,6 +95,17 @@ far_tiles 50, cave_tiles 4.
    Docs/MineWorld.md 21 (break cost), `--gate=collapse`, `--gate=multibreak`.
    Reproduce with a big overhang cut free under F4, then see whether the cost is
    the survey/solve, building the falling pieces, or their physics bodies.
+   **Measured 2026-12-09, not reproduced in the editor build.**
+   `--gate=bigfall` (tools/shots/big_fall_gate.gd) cuts a slab off its pillar
+   and keeps 8 s of frame parts. A 14x14 stone slab (91 bricks): survey
+   3.8 ms on a worker, apply 2.4 ms. A 24x24 slab of a building material
+   (204 bricks, 1152 cells, `--bigfall-mat=70`): survey 16 ms (worker, grew
+   once), apply 4.6 ms, 2 frames just over 25 ms in 8 s, both draw. The fall's
+   own work is cheap. Note **ground groups of 500 cells or more do not fall
+   at all** (BIG GROUPS FLOAT, World generation `float_cells`): a 24x24 stone
+   slab stays up. Left suspects: first-sight pipeline compiles in the export
+   (the gate counts them; run it in the export on a fresh cache, item 3), and
+   many groups let go at once (an undermined hillside), not yet built as a gate.
 
 ## 4. Suggested order
 
