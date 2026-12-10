@@ -6374,6 +6374,17 @@ func _run_stop_gate() -> void:
 			% ["walked" if walk else "flew", secs / 1000.0, speed, fast_hold,
 			mv_gpu[mv_gpu.size() >> 1] if not mv_gpu.is_empty() else 0.0,
 			mv_gpu[int(mv_gpu.size() * 0.9)] if not mv_gpu.is_empty() else 0.0, mv_tris])
+	# The tiles' underground parts (Docs/TerrainVisibility.md B1): how many
+	# and their triangles, against the skins'.
+	var parts := [0, 0, 0, 0]
+	for tile in _streamer.get_children():
+		for k in 2:
+			var mi := tile.get_node_or_null(NodePath(["Surface", "SurfaceUnder"][k])) as MeshInstance3D
+			if mi != null and mi.mesh is ArrayMesh and (mi.mesh as ArrayMesh).get_surface_count() > 0:
+				parts[k] += 1
+				parts[k + 2] += (mi.mesh as ArrayMesh).surface_get_array_index_len(0) / 3
+	print("[mine-stop] under split %.2f m: %d skins (%.2fM triangles), %d underground parts (%.2fM)"
+			% [BrickTerrain.get_under_split(), parts[0], parts[2] / 1e6, parts[1], parts[3] / 1e6])
 	var windows := []
 	var w := {}
 	var tw := Time.get_ticks_msec()
