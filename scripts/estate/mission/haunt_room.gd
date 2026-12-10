@@ -186,11 +186,15 @@ func _gone(g: BaseGhost) -> void:
 	residents.erase(g)
 	_behaviours.erase(g)
 	_ids.erase(g)
-	if state == State.AWAKE and alive_residents().is_empty():
+	if state == State.AWAKE and alive_residents().is_empty() and is_inside_tree():
 		_clear.call_deferred()
 
 
 func _clear() -> void:
+	# A room whose scene is leaving (its ghosts went with it) is not cleared:
+	# the act change it would start would play in a scene out of the tree.
+	if not is_inside_tree():
+		return
 	room_set(State.CLEARED)
 
 

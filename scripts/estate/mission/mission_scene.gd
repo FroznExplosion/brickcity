@@ -2091,7 +2091,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		match (event as InputEventKey).physical_keycode:
 			KEY_R:
-				get_tree().reload_current_scene()
+				if played_alone():
+					get_tree().reload_current_scene()
 			KEY_E:
 				press_interact()
 			KEY_M:
@@ -2252,7 +2253,8 @@ func _update_hud() -> void:
 	var aimed := tower_hint()
 	if aimed != "":
 		lines.append(aimed)
-	lines.append("[E] interact   [F] beam%s   [R] restart" % ("   [B] build  [Enter] send wave" if stand.is_running() else ""))
+	lines.append("[E] interact   [F] beam%s%s" % ["   [B] build  [Enter] send wave" if stand.is_running() else "",
+			"   [R] restart" if played_alone() else ""])
 	_hud.text = "\n".join(lines)
 	_banner.text = _event if Time.get_ticks_msec() / 1000.0 < _event_until else ""
 	# The Screamer's wail scrambles the HUD while it lasts.
@@ -2270,6 +2272,13 @@ func tower_hint() -> String:
 		return ""
 	var cost := StandTowers.repair_cost(t, _kind_of(String(t.get_meta(&"tower_id", ""))))
 	return "This tower: %d%% -- hold [H] to mend it (%d bricks)" % [roundi(t.health_fraction() * 100.0), ceili(cost)]
+
+
+## Is this scene played on its own (a test), not in a game from the menu
+## (MissionRun)? Only then does R restart it: a reload in a game would make a
+## mission cut off from the team, its net and the way back to the hub.
+func played_alone() -> bool:
+	return get_tree().root.get_node_or_null(NodePath(MissionRun.NAME)) == null
 
 
 ## The round coming, by lane (HauntRun.md 10.5's wave preview): what comes
