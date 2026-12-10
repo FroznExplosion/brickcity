@@ -185,7 +185,7 @@ Area: Terrain (`brick_terrain.*`, `scripts/terrain/`). The TerrainGen2 work
 step 7 belongs with it, and step 2 moves the line B that its caves use, so
 merge main between them.
 
-## 5. State (2026-12-10): steps 1 and 2 built and merged
+## 5. State (2026-12-10): steps 1 and 2 built, measured and merged
 
 **Built (step 2, A1):**
 - `BrickTerrain.set_skin_depth(m)` (default 5 m; 0 gives the old floor).
@@ -258,9 +258,26 @@ and B2 drawing by direction and frustum (not by connectivity alone).
 terrain_audit, jut, terrain_nav, edge_slopes `-- --fitted` and terrain_vis
 all pass. `--gate=deep`: see the merge commit.
 
-**Not taken:** `--gate=stop --walk` at Cave view 4 and 8, `--skin=0`
-against the default. Another chat ran windowed cave-walk gates throughout,
-the chip sat at 85-90 C, and the 5-hour budget was near its end. Take them
-on a quiet machine with the editor closed:
-`-- --gate=stop --walk --view-cave_tiles=8` with and without `--skin=0`.
-That run is step 1's last number and step 2's "after".
+**Surface walk** (`--gate=stop --walk --view-cave_tiles=8`, the user's runs
+of 2026-12-10 from the main folder, back to back; 15 s at 6 m/s, then 8 s
+standing). Frames are held at 16.7 ms by vsync, so the GPU ms and triangles
+are the numbers to compare. No heat log covers these runs (the logger was
+down 19:50-00:50).
+
+| | `--skin=0` (old floor) | 5 m skin |
+|---|---|---|
+| standing: triangles drawn | 0.74M | 0.61M (-18 %) |
+| standing: GPU ms (mean of the windows) | 11.9 | 11.3 (-5 %) |
+| standing: worst frame of a 0.25 s window | 22.3-24.9 ms | 21.8-25.1 ms |
+| moving: triangles at most | 1.04M | 0.89M |
+| moving: main thread mean / 99th | 3.92 / 12.5 ms | 3.85 / 10.7 ms |
+| moving: frame 99th / worst | 28.4 / 37.5 ms | 27.3 / 31.6 ms |
+| moving: frames over 33 ms | 2 | 0 |
+| moving: near tiles missing, mean / most | 1.7 / 47 | 1.0 / 43 |
+
+The skin's caves under the near tiles were drawn, though nobody on the grass
+can see them: 0.13M triangles. Step 3 (B1: the tile split by height, no sun
+shadow for the underground part) is the next win on the surface. The GPU
+difference is small because the shadow pass and the far tier dominate it.
+Cave view 4 was not run: on the surface the deep tier is off at any
+distance, so only the prefetch's reach would change.
