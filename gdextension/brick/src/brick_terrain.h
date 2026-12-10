@@ -1195,6 +1195,24 @@ public:
     /// and how many the eye's air reaches through air (generator cells, at
     /// brick resolution, under the tiles' floors). Slow: a probe's.
     static Dictionary survey_deep_box(Vector3i eye, int radius, int up, int down);
+    /// CAVE SIGHT (Docs/TerrainVisibility.md 6, brick_cave_sight.h): from the eye
+    /// (terrain frame, metres) looking along `dir`, the deep sections a line of
+    /// sight through air may reach within the cone of `half_deg` (180 = every
+    /// way), in the box `radius` tiles round and `up`/`down` sections; the
+    /// search starts from every cell within `block` cells of the eye's. Safe on
+    /// a worker. Returns sections (tx, sy, tz triples), cols (per tile column of
+    /// the box, the cells reached as bits up from its floor) and counts.
+    static Dictionary cave_sight(Vector3 eye, Vector3 dir, double half_deg, int radius, int up, int down, int block, bool count_cone = false);
+    /// CAVE RAYS: rays on an even grid of angles (`step_deg`) over a view
+    /// `half_x_deg` x `half_y_deg` round `dir` (no roll), each to its first
+    /// solid brick of the kept sections; the sections they hit (and near
+    /// them, and near the eye) and the fluid cells they crossed, as cave_sight.
+    static Dictionary cave_rays(Vector3 eye, Vector3 dir, double half_x_deg, double half_y_deg, double step_deg,
+            int radius, int up, int down);
+    static int cave_sight_kept();
+    static void cave_sight_forget();
+    /// Probes: sample every section of the box (so cave_sight knows them).
+    static int cave_sight_sample_box(Vector3 eye, int radius, int up, int down);
     static int get_deep_section_plates();
     static int get_bedrock_plate();
     static Dictionary build_section(int tx, int sy, int tz);

@@ -755,6 +755,10 @@ func generate(s: Dictionary) -> void:
 	# The sections under a cave mouth near the eye, before it goes under
 	# (Docs/TerrainVisibility.md A1). `-- --no-prefetch`: off (A/B).
 	_deep.prefetch = not ("--no-prefetch" in OS.get_cmdline_user_args())
+	# Underground, only the sections (and fluid tiles) a line of sight through
+	# air reaches are drawn (Docs/TerrainVisibility.md 6). `-- --no-sight`:
+	# every one in range (A/B).
+	_sight_on = not ("--no-sight" in OS.get_cmdline_user_args())
 	_deep.entrances = _streamer.entrances
 	add_child(_deep)
 	_deep.setup(_mat)
@@ -1091,6 +1095,62 @@ func set_on_foot(on: bool, feet := Vector3.INF) -> void:
 
 func _eye_camera() -> Camera3D:
 	return cam if on_foot else walker.camera
+
+
+var _sight_on := true
+
+
+## CAVE SIGHT (Docs/TerrainVisibility.md 6): on while the deep tier is; its
+## search runs on a worker, and what it hides changes only when it lands or
+## the view turns past its cone.
+func _sight_step(eye: Vector3) -> void:
+	var sight := _deep.sight
+	sight.enabled = _sight_on and _deep.active
+	if water != null and water.get("sight") == null:
+		water.set("sight", sight)
+	var c := _eye_camera()
+	var view := (global_transform.basis.inverse() * c.global_basis).orthonormalized()
+	var vp := get_viewport().get_visible_rect().size
+	var half := CaveSight.half_view(c, vp.x / maxf(vp.y, 1.0))
+	if sight.step(eye, view, half, _deep.radius, _deep.up, _deep.down):
+		_deep.apply_sight()
+		if water != null:
+			water.call("apply_sight")
+
+
+## Deep sections inside the camera's frustum (what Godot would draw), drawn
+## and hidden by cave sight: the draws it saves. CPU maths only (gates).
+func sight_in_view() -> String:
+	var planes := _eye_camera().get_frustum()
+	var tile_m := float(BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
+	var sec_m := float(BrickTerrain.get_deep_section_plates()) * BrickWorld.get_plate_metres()
+	var shown := 0
+	var hidden := 0
+	for k in _deep._secs:
+		var t = _deep._secs[k]
+		if t == null:
+			continue
+		var lo := to_global(Vector3(k.x * tile_m, k.y * sec_m, k.z * tile_m))
+		var hi := lo + Vector3(tile_m, sec_m, tile_m)
+		var inside := true
+		for pl in planes:
+			# The box's corner furthest along the plane's inside (-normal).
+			var c := Vector3(lo.x if pl.normal.x > 0.0 else hi.x, lo.y if pl.normal.y > 0.0 else hi.y,
+					lo.z if pl.normal.z > 0.0 else hi.z)
+			if pl.distance_to(c) > 0.0:
+				inside = false
+				break
+		if inside:
+			if (t as TerrainTile).visible:
+				shown += 1
+			else:
+				hidden += 1
+	return "in the camera's view: %d sections drawn, %d hidden by cave sight" % [shown, hidden]
+
+
+func sight_report() -> String:
+	return "%s; %d sections hidden, %d fluid tiles hidden" % [_deep.sight.report(), _deep.hidden_count(),
+			int(water.call("sight_hidden")) if water != null else 0]
 
 
 ## The eye in the TERRAIN frame -- the one BrickTerrain, BrickFluid, the
@@ -2166,6 +2226,7 @@ func _process(delta: float) -> void:
 	_detail_step()
 	var pd := Time.get_ticks_usec()
 	_deep.follow(eye)
+	_sight_step(eye)
 	var p1 := Time.get_ticks_usec()
 	_far.cover(_streamer, false)
 	_far.relod(eye, false)
@@ -3491,7 +3552,8 @@ func _metrics_log_counts() -> Dictionary:
 	_pworst.clear()
 	return {"speed": "%.0f" % _speed, "hold": fast_hold,
 			"tiles": "%d (%d baking, %d built)" % [_streamer.tile_count(), _streamer._tasks.size(), _streamer.built_count()],
-			"deep": "%d (%d baking, %d built)" % [_deep._secs.size(), _deep._tasks.size(), _deep.built],
+			"deep": "%d (%d baking, %d built, %d hidden)" % [_deep._secs.size(), _deep._tasks.size(), _deep.built,
+					_deep.hidden_count()],
 			"far": "%d applies%s" % [_far.applies, " +next" if _far_next != null else ""],
 			"water": "%.1f" % (water.last_us / 1000.0 if water != null else 0.0),
 			"mobs": mobs.mobs.size() if mobs != null else 0,
@@ -5504,6 +5566,27 @@ var _gpu_saved_sh := {}
 ## last row is the sky alone. Each row: the frame left, and what that step
 ## took (against the row before). Then all back, and the render scale rows
 ## (FSR upscaling) with everything on.
+## -- --gpu-sight-ab: the cave view with cave sight on, off and on again
+## (Docs/TerrainVisibility.md 6), in one run so the chip's heat is the same.
+func _gpu_sight_ab() -> void:
+	var on1 := await _gpu_measure()
+	print(_gpu_line("cave sight on", on1, {}))
+	print("[gpu]   " + sight_in_view())
+	_sight_on = false
+	await _frames(60)
+	var off := await _gpu_measure()
+	print(_gpu_line("cave sight off", off, on1))
+	print("[gpu] off: " + sight_report())
+	print("[gpu]   " + sight_in_view())
+	_sight_on = true
+	await _frames(90)
+	var on2 := await _gpu_measure()
+	print(_gpu_line("cave sight on again", on2, off))
+	print("[gpu] on again: " + sight_report())
+	print("[gpu]   " + sight_in_view())
+	await _shot(UserPaths.DEV + "mine_gpu_cave_sight.png")
+
+
 func _gpu_ladder(view_name: String) -> void:
 	print("[gpu] --- ladder: %s ---" % view_name)
 	var vp := get_viewport()
@@ -6000,6 +6083,9 @@ func _run_gpu_gate() -> void:
 			print("[gpu] cave room at (%d, %d, %d), %.0f m under the ground: %d deep built, %d water tiles, %d lava lights" % [
 					c.x, c.y, c.z, _ground_m(c.x, c.z) - cpos.y, _deep.built, water.drawn, water.lava_lights()])
 			await _shot(UserPaths.DEV + "mine_gpu_cave_%s.png" % tag)
+			print("[gpu] " + sight_report())
+			if "--gpu-sight-ab" in OS.get_cmdline_user_args():
+				await _gpu_sight_ab()
 			if "--gpu-ladder" in OS.get_cmdline_user_args():
 				await _gpu_ladder("in a cave room")
 			else:
@@ -6335,6 +6421,7 @@ func _run_stop_gate() -> void:
 	print("[mine-stop] moving: %d frames over 33 ms; the worst (ms, process, draw, near, far, deep, scripts, step, trees, water, collapse, reanchor, pre, post, all of the mine's _process): %s" % [
 			mv_slow, mv_worst.slice(0, 6).map(func(r: Array) -> String: return "%.0f/%.0f/%.0f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f" % r)])
 	print("[mine-stop] moving: near tier %s" % _streamer.report())
+	print("[mine-stop] %s" % sight_report())
 	for l in far_hitch_log:
 		print(l)
 	for l in _stop_slow_notes:

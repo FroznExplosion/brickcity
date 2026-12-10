@@ -2,6 +2,7 @@
 #include <map>
 #include "brick_terrain.h"
 #include "brick_fluid.h"
+#include "brick_cave_sight.h"
 #include "terrain_biomes.h"
 #include "terrain_bond.h"
 #include "terrain_fit.h"
@@ -8339,7 +8340,13 @@ static bool sample_section(int tx, int sy, int tz, TileSample &out) {
             out.col[TileSample::idx(lx, lz)] = (uint8_t)layer_colour(gx0 + lx, gz0 + lz);
         }
     }
+    cave_sight_note(tx, sy, tz, field, out);
     return true;
+}
+
+bool brick::section_sample_only(int tx, int sy, int tz) {
+    TileSample s;
+    return sample_section(tx, sy, tz, s);
 }
 
 // The region fit's cells (terrain_fit.cpp): the generator's, never the edits.
@@ -16455,6 +16462,14 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::set_skin_depth);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_skin_depth"),
         &BrickTerrain::get_skin_depth);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("cave_sight", "eye", "dir", "half_deg", "radius", "up", "down", "block", "count_cone"),
+        &BrickTerrain::cave_sight, DEFVAL(false));
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("cave_rays", "eye", "dir", "half_x_deg", "half_y_deg", "step_deg",
+            "radius", "up", "down"), &BrickTerrain::cave_rays);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("cave_sight_kept"), &BrickTerrain::cave_sight_kept);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("cave_sight_forget"), &BrickTerrain::cave_sight_forget);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("cave_sight_sample_box", "eye", "radius", "up", "down"),
+        &BrickTerrain::cave_sight_sample_box);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("survey_deep_box", "eye", "radius", "up", "down"),
         &BrickTerrain::survey_deep_box);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_deep_section_plates"),

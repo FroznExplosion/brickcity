@@ -152,6 +152,9 @@ far_tiles 50, cave_tiles 4.
      costs is drawing what is behind rock: only the frustum culls. Next:
      draw only the deep sections (and water tiles) the eye can reach from
      its cave (a flood over sections, portal-like), not every one in range.
+     **Built 2026-12-10 on branch view-perf (not merged): cave sight,
+     Docs/TerrainVisibility.md 6** -- in view 107 -> 18 sections, draws
+     0.47k -> ~0.35k, GPU ~-1 to -2 ms in the cave; moving check still open.
 5. **The biggest stutter the user sees: a large area of bricks breaking off and
    falling together** (not in this log). Terrain collapse: Docs/HandoffTerrainCollapse.md,
    Docs/MineWorld.md 21 (break cost), `--gate=collapse`, `--gate=multibreak`.

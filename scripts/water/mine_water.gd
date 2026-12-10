@@ -618,6 +618,33 @@ func _show(tile: Vector2i, water: Array, lava: Array, built_s := -1.0) -> void:
 	# (water_fluid.gdshader): from the build's time, the mesher's reckoning.
 	mi.set_instance_shader_parameter("swap_s", built_s if built_s >= 0.0 else _clock())
 	_light(tile, lava)
+	_sight_tile(tile, mi)
+
+
+## CAVE SIGHT (Docs/TerrainVisibility.md 6), set by the mine world: a tile's
+## water and lava are hidden when no line of sight through air reaches the
+## heights its mesh spans (its lava light stays: light goes round corners).
+var sight: CaveSight = null
+
+
+func apply_sight() -> void:
+	for t in _tiles:
+		_sight_tile(t, _tiles[t])
+
+
+func _sight_tile(tile: Vector2i, mi: MeshInstance3D) -> void:
+	if sight == null:
+		mi.visible = true
+		return
+	var box := (mi.mesh as ArrayMesh).get_aabb()
+	mi.visible = sight.fluid_seen(tile, box.position.y, box.end.y)
+
+
+func sight_hidden() -> int:
+	var n := 0
+	for t in _tiles:
+		n += 0 if (_tiles[t] as MeshInstance3D).visible else 1
+	return n
 
 
 ## Generated lava pools and springs (stage 8) are worked out from the seed
