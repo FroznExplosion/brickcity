@@ -1586,6 +1586,59 @@ standing); a real 2x1 brick on it turns a quarter on a lever, still one
 placed brick; swing right out and back. Picture
 `user://dev/wiring_turntable.png`.
 
+## 38. Stage 4b: the winch (2026-12-10)
+
+Section 12's "winch: a lift, a dropping cage, a portcullis" -- Create's rope
+pulley.
+
+- **Winch** (item `winch`, a brick facing a way): it stands on a ledge or a
+  wall's top; its rope goes down the stud column in front of it, from its own
+  course, to the first solid course -- if that is a placed brick (or a course
+  of loose sand or gravel), the rope hooks it; ground of the world: nothing
+  to lift. At most 16 courses down.
+- **What it lifts**: the hooked brick and everything clutched to it, ABOVE
+  and BELOW (a portcullis's bars hang under its top bar; a lift's floor and
+  what is built on it) -- real clutch both ways, 12 bricks at most, a chest on
+  it stalls. The world's own ground is never part of it, so bars resting on
+  the floor simply lift off it; a placed floor brick a group stands on is
+  clutched to it and comes too (end such a group on a smooth tile or a gap).
+  Wires and devices standing on it ride, as on a piston.
+- **Power**: RMB sets its travel, 1-8 courses (default 3). Powered, it
+  winches the group up one course at a time (the piston's mover, a step of a
+  course up, one move after another) until it is that far up; unpowered, it
+  lets it down the same way to where it started. Blocked (a brick over it, the
+  ground under it), it stalls and tries again each tick. One winch moves while
+  no other move is under way.
+- **Held up**: the group hangs on the rope -- the collapse leaves everything
+  clutched to the hooked brick standing (`_held_cells`), raised or not.
+- **The look**: a drum on a frame; the rope a thin line from the drum over
+  the front edge down to the hooked brick's top.
+- A "dropping cage" is a winch's group with a release brick (section 19) in
+  it, or a winch lowering fast: not a part of its own.
+- The rope is wound in when the hooked brick reaches the winch's own course:
+  a travel longer than that stalls there ("wound in") and keeps trying, as a
+  stalled piston does.
+- Saved: its travel (`setting`) and how far up it is (`raised`); its power is
+  a level, not an edge, so loading a powered one moves nothing.
+- Code: `scripts/wiring/wiring_winch.gd` (`WiringWinch`: `hook`, `clutched`
+  -- both ways, `group` -- the piston's group of that set with its checks
+  for a step of a course, `evaluate`, `held_cells`, the rope's look).
+  Recipe at a workbench (wood 6, iron 2, wire 2); in the guide's "Moves
+  bricks" group with a tip.
+
+Tests: `tools/probes/wiring_turn_probe.gd` (now the turntable and the winch)
+-- 38 ok, the winch's 12: a 1x1 hooked from a pillar's top; on, up 3 courses
+one at a time, held up for the collapse; off, back down; a stack of 3 hooked
+by its top lifted whole; a lamp on the lifted brick riding; ground over a
+2x1's other stud stopping it a course up; a rope on the ground hooking
+nothing; 13 clutched bricks stalling; RMB's travel; saved, no move on
+loading. `wiring_probe` 201, `wiring_pipes_probe` 124, `wiring_traps_probe`
+113, `puzzle_probe` 135, `inventory_probe` 166 ok. `--gate=wiring`
+(`--turns`): a stone ledge, a winch on it, a portcullis of three real placed
+bricks hooked under its rope, lifted two courses on a lever and still hanging
+a second later, lowered back onto the ground. Picture
+`user://dev/wiring_winch.png`.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,
