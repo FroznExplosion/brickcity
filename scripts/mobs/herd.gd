@@ -219,13 +219,20 @@ func think(dt: float) -> void:
 	if now > _lookout_until:
 		_lookout_until = now + LOOKOUT_SECONDS
 		lookout += 1
+	# Timed by part (MineMobs.spawn_ms, "herd ..."): a herd's think was a
+	# 173 ms frame on the stop gate's cave walk (2026-12-09).
+	var t0 := Time.get_ticks_usec()
 	if temper() == "predator":
 		_pack(a, p, now)
+		mobs._took("herd pack", t0)
 		return
 	if not blind:
 		_sense(a, p, dt)
+		t0 = mobs._took("herd sense", t0)
 		_predators_near(now)
+		t0 = mobs._took("herd predators", t0)
 	_decide(a, p, now)
+	mobs._took("herd decide", t0)
 
 
 func _on_hurt(m, from: Vector3, killed: bool, p: Dictionary, now: float) -> void:

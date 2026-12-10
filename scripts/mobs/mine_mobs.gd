@@ -495,8 +495,30 @@ func _ask_spot(what: Dictionary, dist: float, body: Vector4i, surface: bool) -> 
 	_find_t0 = Time.get_ticks_usec()
 	var n := nav
 	var angles := _angles()
+	# A herd's members' floors too, round the spot found: on the main thread
+	# they were 9 searches, 50 ms, in the herd's frame (a cave walk, 2026-12-09).
+	var members := int(what.get("n", 0)) if str(what.get("what", "")) == "herd" else 0
 	_find_job = WorkerThreadPool.add_task(func() -> void:
-			out.append(_spot_from(n, f, dist, body, surface, angles)), true, "spawn floor")
+			var at := _spot_from(n, f, dist, body, surface, angles)
+			out.append(at)
+			if members > 0 and at != Vector3.INF:
+				out.append(_herd_points(n, at, members, body)), true, "spawn floor")
+
+
+## The floors of a herd of `count` round `at`, as spawn_herd's own search
+## (Herd.slot's ring, member i counting those placed before it), for a worker.
+static func _herd_points(n: TerrainNav, at: Vector3, count: int, body: Vector4i) -> Array:
+	var out := []
+	var placed := 0
+	for i in count:
+		var ring := maxi(placed, 1)
+		var ang := TAU * float(i) / float(ring) + float(i) * 0.7
+		var p := at + Vector3(cos(ang), 0.0, sin(ang)) * 2.2 * (0.6 + 0.4 * float(i % 2))
+		var s := n.stand_near(p, body, 6)
+		out.append(s)
+		if s != Vector3.INF:
+			placed += 1
+	return out
 
 
 ## The worker's answer, if it is in: the spawn it was for. `wait`: leaving
@@ -519,7 +541,8 @@ func _take_find(wait: bool) -> void:
 		if _count(&"zombie") == 0:
 			spawn_zombie(s)
 		return
-	var h := spawn_herd(StringName(what.kind), s, int(what.n))
+	var points: Array = _find_out[1] if _find_out.size() > 1 else []
+	var h := spawn_herd(StringName(what.kind), s, int(what.n), points)
 	if h != null:
 		h.wild_born = true
 
@@ -635,21 +658,34 @@ func step(delta: float) -> void:
 	if not _pending.is_empty() and _play_t > 1.0:
 		_spawn_saved(_pending)
 		_pending = {}
+	# Each part timed (spawn_ms, "step ..."): the stop gate's cave walk had
+	# a 75 ms creature frame that was not a spawn (2026-12-09).
+	var t0 := Time.get_ticks_usec()
 	_spawn_queued()
+	t0 = _took("step queued", t0)
 	if auto and _play_t > 4.0:
 		_populate()
+	t0 = _took("step populate", t0)
 	_tiers(f)
+	t0 = _took("step tiers", t0)
 	_unpark(f)
+	t0 = _took("step unpark", t0)
 	_trees_step(f)
+	t0 = _took("step trees", t0)
 	_doors_step()
+	t0 = _took("step doors", t0)
 	_fluid_step()
+	t0 = _took("step fluid", t0)
 	_field_step(f)
+	t0 = _took("step field", t0)
 	_pen_step()
+	t0 = _took("step pen", t0)
 	_herd_t += delta
 	if _herd_t >= 1.0 / Herd.HZ:
 		for h in herds:
 			(h as Herd).think(_herd_t)
 		_herd_t = 0.0
+	t0 = _took("step herds", t0)
 	_update_label()
 
 

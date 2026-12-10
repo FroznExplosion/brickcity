@@ -104,6 +104,34 @@ far_tiles 50, cave_tiles 4.
    --view-ground_detail=3 --metrics-log` and creatures ON (the gate turns mobs
    auto off -- add a flag to keep them). Then: deep-tier load budget, what of
    it can go to a worker (Docs/WhereWorkRuns.md), and the cave GPU cost.
+   **Measured and fixed 2026-12-09 (bc-viewperf).** The gate's flags as
+   above plus `--stop-mobs`, the user's own settings, one run per command on
+   a quiet machine:
+   - **The user's render scale was 2.0** (capped to 1.5 by the 1080-line
+     cap): a 1280x720 window drew 1920x1080, 2.25x its pixels. Set to 1.0 in
+     their settings.cfg at their request.
+   - **Water: 42-139 ms frames.** `fluid_at` (the eye under water, lava
+     burning pawns) waited up to 45 ms for the fluid lock. The holder was
+     `fluid_column` (TerrainNav reading a column's water, on its workers): a
+     generated cell a course UNDER the lock, up to 3 ms each with the new
+     generator. Now the known cells are read under the lock and the rest
+     generated after it, from one column sample. Worst wait 45 -> 4.3 ms, no
+     slow water frame left. Also `evict_far` diffs its sections before taking
+     the lock. The water report now prints each holder's worst hold, the main
+     thread's worst wait and a generated cell's parts.
+   - **Creatures:** a herd's members' floors are found on the spawn's worker
+     too (9 main-thread searches, 50 ms, were in the herd's frame); the step
+     and a herd's think are timed by part (`spawn_ms`). Worst creature frame
+     61-75 -> 5.3 ms.
+   - Result, the walk: main thread 99th 30-38 -> 14.9 ms, worst frame
+     105-288 -> 46 ms, frames over 33 ms 12-17 -> 4. Left: a 23.5 ms near
+     tile surface build, three ~30 ms draw frames.
+   - **The user's 1.1 s freeze reproduced once**, on a fresh pipeline cache:
+     a 1137 ms draw with 4 pipelines compiled as the cave walk began. The
+     stop gate's slow frames now say which kind (canvas, mesh, surface, draw,
+     specialization); later runs showed the blocking ones are "draw" and
+     "spec". Not fixed: the baker (item 3) did not help; next is to find which
+     materials those are (their first draw in a cave: lava, cave light).
 5. **The biggest stutter the user sees: a large area of bricks breaking off and
    falling together** (not in this log). Terrain collapse: Docs/HandoffTerrainCollapse.md,
    Docs/MineWorld.md 21 (break cost), `--gate=collapse`, `--gate=multibreak`.
