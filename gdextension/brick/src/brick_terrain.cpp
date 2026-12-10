@@ -2091,6 +2091,15 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
             out.open[i] = 1;
             stack.push_back(i);
         };
+        // The tile's lowest generated top: air from the sky under it is a
+        // way down (an overhang's shade, a jagged edge's notch are over it).
+        int low_top = INT_MAX;
+        for (int lz = 0; lz < TILE; ++lz) {
+            for (int lx = 0; lx < TILE; ++lx) {
+                low_top = std::min(low_top, (int)out.gtp[TileSample::idx(lx, lz)]);
+            }
+        }
+        const int entrance_under = low_top - 2 * PLATES_PER_CELL;
         auto drain = [&](bool sky_pass) {
             while (!stack.empty()) {
                 const int i = stack.back();
@@ -2102,8 +2111,7 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
                 const int c = rest / out.ysize;
                 const int lx = a - MARGIN, yp = b + out.y0, lz = c - MARGIN;
                 if (sky_pass && !out.entrance && lx >= 0 && lz >= 0 && lx < TILE && lz < TILE
-                        && (yp < out.gtp[TileSample::idx(lx, lz)] - 2 * PLATES_PER_CELL
-                            || yp < out.y0 + PLATES_PER_CELL)) {
+                        && (yp < entrance_under || yp < out.y0 + PLATES_PER_CELL)) {
                     out.entrance = true;
                 }
                 push(lx - 1, yp, lz);

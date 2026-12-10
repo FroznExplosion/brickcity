@@ -434,8 +434,8 @@ struct TileSample {
     std::vector<uint8_t> open;
     /// HAS AN ENTRANCE (Docs/TerrainVisibility.md A1): air reached from the
     /// sky alone (the open fill's first pass) goes 2 bricks or more under
-    /// its column's generated top, or down to the mask's floor -- a cave
-    /// mouth, a ravine, a shaft (an overhang's shade counts too). The deep
+    /// the tile's lowest generated top, or down to the mask's floor -- a
+    /// cave mouth going down, a shaft (not an overhang's shade). The deep
     /// sections under such a tile are fetched before the eye goes under.
     bool entrance = false;
 

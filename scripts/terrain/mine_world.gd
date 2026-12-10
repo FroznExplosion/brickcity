@@ -6689,28 +6689,41 @@ func _run_entrance_gate() -> void:
 	tiles.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
 		return (Vector2(a) + Vector2(0.5, 0.5)).distance_squared_to(Vector2(e.x, e.z) / tile_m) \
 				< (Vector2(b) + Vector2(0.5, 0.5)).distance_squared_to(Vector2(e.x, e.z) / tile_m))
-	var path: Array[Vector3i] = []
-	var tile := Vector2i.ZERO
-	for t: Vector2i in tiles.slice(0, 12):
-		path = _mouth_path(t, int(_streamer.entrances[t]))
-		if path.size() >= 8:
-			tile = t
-			break
-	if path.size() < 8:
-		print("[mine-entrance] no cave mouth with a path in %d entrance tiles: SKIPPED" % tiles.size())
-		get_tree().quit()
-		return
-	var floor_p := int(_streamer.entrances[tile])
-	var key := Vector3i(tile.x, floori(float(floor_p - 1) / sec), tile.y)
 	var at := func(c: Vector3i) -> Vector3:
 		return Vector3((c.x + 0.5) * stud, (c.y * 3 + 1.5) * plate, (c.z + 0.5) * stud)
 	var under := func(c: Vector3i) -> float:
 		return BrickTerrain.generated_plate(c.x, c.z) * plate - (c.y * 3) * plate
-	var mouth := 0
-	while mouth < path.size() - 1 and under.call(path[mouth]) < 0.8:
-		mouth += 1
+	# The mouth: the first cell of the path with rock over it (a roof within
+	# 4 bricks) -- a cave, not a pit open to the sky -- less than 3 m under
+	# its column's generated top, so the tier is still off there.
+	var roofed := func(c: Vector3i) -> bool:
+		for dy in range(1, 5):
+			if BrickTerrain.solid_at(c.x, (c.y + dy) * 3 + 1, c.z) != 0:
+				return true
+		return false
+	var path: Array[Vector3i] = []
+	var tile := Vector2i.ZERO
+	var mouth := -1
+	for t: Vector2i in tiles.slice(0, 24):
+		var p := _mouth_path(t, int(_streamer.entrances[t]))
+		for i in p.size():
+			if roofed.call(p[i]):
+				if under.call(p[i]) < 3.0 and p.size() - i >= 8:
+					mouth = i
+				break
+		if mouth >= 0:
+			path = p
+			tile = t
+			break
+	if mouth < 0:
+		print("[mine-entrance] no roofed cave mouth in %d of %d entrance tiles: SKIPPED" % [mini(24, tiles.size()), tiles.size()])
+		get_tree().quit()
+		return
+	var floor_p := int(_streamer.entrances[tile])
+	var key := Vector3i(tile.x, floori(float(floor_p - 1) / sec), tile.y)
+	# In: 3 m down the path from the mouth (or its end).
 	var inside := mouth
-	while inside < path.size() - 1 and under.call(path[inside]) < 3.0:
+	while inside < path.size() - 1 and path[mouth].y - path[inside].y < 7:
 		inside += 1
 	var m0: Vector3 = at.call(path[mouth])
 	var ahead: Vector3 = at.call(path[mini(mouth + 6, path.size() - 1)])
@@ -6718,11 +6731,13 @@ func _run_entrance_gate() -> void:
 	if flat.length() < 0.1:
 		flat = Vector3(1, 0, 0)
 	flat = flat.normalized()
-	print("[mine-entrance] tile %s (floor plate %d, section %s): path of %d bricks, mouth at %s, %.1f m deep at its end; %d entrance tiles built"
-			% [tile, floor_p, key, path.size(), path[mouth], under.call(path[-1]), _streamer.entrances.size()])
+	print("[mine-entrance] tile %s (floor plate %d, section %s): path of %d bricks, mouth at %s, %.1f m deep at its end; %d of %d built tiles have an entrance"
+			% [tile, floor_p, key, path.size(), path[mouth], under.call(path[-1]), _streamer.entrances.size(),
+			_streamer.tile_count()])
 	# 25 m off, back from the mouth, eye height over the ground.
 	var off := m0 - flat * 25.0
 	off.y = BrickTerrain.surface_plate(floori(off.x / stud), floori(off.z / stud)) * plate + 1.7
+	set_on_foot(false)
 	_fly_to(off, flat)
 	walker.pitch = -0.1
 	var waited := 0
@@ -6731,6 +6746,7 @@ func _run_entrance_gate() -> void:
 		waited += 1
 		if _deep._secs.has(key) and _deep._tasks.is_empty():
 			break
+	await _frames(20)
 	await _shot(UserPaths.DEV + "mine_entrance_far%s.png" % pre)
 	print("[mine-entrance] 25 m off: floor section %s after %d frames; tier %s, %d sections drawn, %d prefetched"
 			% ["drawn" if _deep._secs.has(key) else "NOT drawn", waited, "on" if _deep.active else "off",
@@ -6742,6 +6758,7 @@ func _run_entrance_gate() -> void:
 		var eye := c0 + Vector3(0, 0.6, 0) - flat * (2.0 if step[0] == "mouth" else 0.0)
 		var look := c1 - eye
 		var h := Vector3(look.x, 0, look.z)
+		set_on_foot(false)
 		_fly_to(eye, h.normalized() if h.length() > 0.1 else flat)
 		walker.pitch = clampf(atan2(look.y, maxf(h.length(), 0.1)), -1.2, 0.3)
 		await _frames(20)
