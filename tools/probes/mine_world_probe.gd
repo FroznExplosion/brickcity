@@ -331,9 +331,12 @@ func _check_sky_light() -> void:
 	# with nothing changed, while the share held at 41% in three runs,
 	# 2026-12-02; ~11k points a tile, about half the overlay bricks'
 	# corners, Docs/BrickOverlay.md 6b). Over 50%: the pass grew by about
-	# half against the rest of the bake.
+	# half against the rest of the bake. Since the 5 m skin (Docs/
+	# TerrainVisibility.md A1) a tile bakes ~45% less cave and the pass about
+	# the same (its points are mostly the lit top's): 51% at 4.98 of 9.8 ms
+	# (2026-12-10), so the bound is 60%.
 	var sky_share := sky_ms / maxf(on_ms, 0.001)
-	_expect(sky_share < 0.50, "the pass costs under 50%% of a tile's bake (%.0f%%, %.2f of %.1f ms)"
+	_expect(sky_share < 0.60, "the pass costs under 60%% of a tile's bake (%.0f%%, %.2f of %.1f ms)"
 			% [sky_share * 100.0, sky_ms / tiles.size(), on_ms / tiles.size()])
 	# Seams: tile A's +X edge against tile B's -X edge, and a tile's floor
 	# against the deep section under it.

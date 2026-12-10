@@ -513,6 +513,8 @@ func _ready() -> void:
 			_run_shift_gate()
 		elif "--gate=deep" in OS.get_cmdline_user_args():
 			_run_deep_gate()
+		elif "--gate=entrance" in OS.get_cmdline_user_args():
+			_run_entrance_gate()
 		elif "--gate=details" in OS.get_cmdline_user_args():
 			_run_details_gate()
 		elif "--gate=mouth" in OS.get_cmdline_user_args():
@@ -6658,6 +6660,149 @@ func _run_shift_gate() -> void:
 	print("[mine-shift] falling ground: %d let go, the nearest piece %.2f m (across) from where the block was -- %s"
 			% [int(collapse.groups_let_go) - made0, near_m, "IN PLACE" if near_m < 1.5 else "DISPLACED"])
 	get_tree().quit()
+
+
+## -- --gate=entrance: walking into a cave mouth (Docs/TerrainVisibility.md
+## A1). Surface tiles keep a 5 m skin; the caves under a mouth are the deep
+## tier's, which turns on only 4.2 m under, so the sections under a mouth
+## are fetched while the eye is near (TerrainDeep.prefetch). A tile with an
+## entrance near spawn (TerrainStreamer.entrances); the sky's air followed
+## down into it at brick steps to its deepest cell; the eye 25 m off, at the
+## mouth and 3 m in (the tier still off). The tile's floor section must be
+## drawn by the time the eye stands at the mouth; a picture at each place
+## (mine_entrance_*.png). `-- --no-prefetch`: the same without (A/B: the
+## check then fails, the pictures show what the prefetch hides).
+func _run_entrance_gate() -> void:
+	await _frames(60)
+	set_on_foot(false)
+	var stud := BrickWorld.get_stud_metres()
+	var plate := BrickWorld.get_plate_metres()
+	var sec := BrickTerrain.get_deep_section_plates()
+	var tile_m := 32.0 * stud
+	var pre := "" if _deep.prefetch else "_noprefetch"
+	for i in 600:
+		if _streamer.entrances.size() >= 3:
+			break
+		await get_tree().process_frame
+	var e := _eye()
+	var tiles: Array = _streamer.entrances.keys()
+	tiles.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return (Vector2(a) + Vector2(0.5, 0.5)).distance_squared_to(Vector2(e.x, e.z) / tile_m) \
+				< (Vector2(b) + Vector2(0.5, 0.5)).distance_squared_to(Vector2(e.x, e.z) / tile_m))
+	var path: Array[Vector3i] = []
+	var tile := Vector2i.ZERO
+	for t: Vector2i in tiles.slice(0, 12):
+		path = _mouth_path(t, int(_streamer.entrances[t]))
+		if path.size() >= 8:
+			tile = t
+			break
+	if path.size() < 8:
+		print("[mine-entrance] no cave mouth with a path in %d entrance tiles: SKIPPED" % tiles.size())
+		get_tree().quit()
+		return
+	var floor_p := int(_streamer.entrances[tile])
+	var key := Vector3i(tile.x, floori(float(floor_p - 1) / sec), tile.y)
+	var at := func(c: Vector3i) -> Vector3:
+		return Vector3((c.x + 0.5) * stud, (c.y * 3 + 1.5) * plate, (c.z + 0.5) * stud)
+	var under := func(c: Vector3i) -> float:
+		return BrickTerrain.generated_plate(c.x, c.z) * plate - (c.y * 3) * plate
+	var mouth := 0
+	while mouth < path.size() - 1 and under.call(path[mouth]) < 0.8:
+		mouth += 1
+	var inside := mouth
+	while inside < path.size() - 1 and under.call(path[inside]) < 3.0:
+		inside += 1
+	var m0: Vector3 = at.call(path[mouth])
+	var ahead: Vector3 = at.call(path[mini(mouth + 6, path.size() - 1)])
+	var flat := Vector3(ahead.x - m0.x, 0.0, ahead.z - m0.z)
+	if flat.length() < 0.1:
+		flat = Vector3(1, 0, 0)
+	flat = flat.normalized()
+	print("[mine-entrance] tile %s (floor plate %d, section %s): path of %d bricks, mouth at %s, %.1f m deep at its end; %d entrance tiles built"
+			% [tile, floor_p, key, path.size(), path[mouth], under.call(path[-1]), _streamer.entrances.size()])
+	# 25 m off, back from the mouth, eye height over the ground.
+	var off := m0 - flat * 25.0
+	off.y = BrickTerrain.surface_plate(floori(off.x / stud), floori(off.z / stud)) * plate + 1.7
+	_fly_to(off, flat)
+	walker.pitch = -0.1
+	var waited := 0
+	for f in 900:
+		await get_tree().process_frame
+		waited += 1
+		if _deep._secs.has(key) and _deep._tasks.is_empty():
+			break
+	await _shot(UserPaths.DEV + "mine_entrance_far%s.png" % pre)
+	print("[mine-entrance] 25 m off: floor section %s after %d frames; tier %s, %d sections drawn, %d prefetched"
+			% ["drawn" if _deep._secs.has(key) else "NOT drawn", waited, "on" if _deep.active else "off",
+			_deep._secs.size(), _deep.prefetched])
+	# At the mouth, then in it, looking along the path.
+	for step in [["mouth", mouth, 6], ["in", inside, 8]]:
+		var c0: Vector3 = at.call(path[int(step[1])])
+		var c1: Vector3 = at.call(path[mini(int(step[1]) + int(step[2]), path.size() - 1)])
+		var eye := c0 + Vector3(0, 0.6, 0) - flat * (2.0 if step[0] == "mouth" else 0.0)
+		var look := c1 - eye
+		var h := Vector3(look.x, 0, look.z)
+		_fly_to(eye, h.normalized() if h.length() > 0.1 else flat)
+		walker.pitch = clampf(atan2(look.y, maxf(h.length(), 0.1)), -1.2, 0.3)
+		await _frames(20)
+		await _shot(UserPaths.DEV + "mine_entrance_%s%s.png" % [step[0], pre])
+		var luma: float = await _mean_luma()
+		print("[mine-entrance] %s (%.1f m under): floor section %s, tier %s, %d sections drawn, picture mean %.3f"
+				% [step[0], under.call(path[int(step[1])]), "drawn" if _deep._secs.has(key) else "NOT drawn",
+				"on" if _deep.active else "off", _deep._secs.size(), luma])
+	var ok := _deep._secs.has(key)
+	print("[mine-entrance] %s: the floor section under the mouth is %s when the eye reaches it (prefetch %s)"
+			% ["PASS" if ok else "FAIL", "drawn" if ok else "not drawn", "on" if _deep.prefetch else "off"])
+	get_tree().quit()
+
+
+## From the sky down into tile t's caves, at brick steps: air over the ground
+## (a brick's sheet over each column's top) and under it, inside the tile and
+## 8 studs round, down to 6 bricks under its floor. The path from the sky to
+## the deepest cell reached that is 2 bricks or more under its column's top.
+func _mouth_path(t: Vector2i, floor_p: int) -> Array[Vector3i]:
+	var x0 := t.x * 32 - 8
+	var z0 := t.y * 32 - 8
+	var lo_b := floori(float(floor_p) / 3.0) - 6
+	var tops := {}
+	var top_of := func(x: int, z: int) -> int:
+		var k := Vector2i(x, z)
+		if not tops.has(k):
+			tops[k] = floori(float(BrickTerrain.surface_plate(x, z)) / 3.0)
+		return tops[k]
+	var from := {}
+	var queue: Array[Vector3i] = []
+	for z in range(z0, z0 + 48):
+		for x in range(x0, x0 + 48):
+			var c := Vector3i(x, int(top_of.call(x, z)) + 1, z)
+			from[c] = c
+			queue.append(c)
+	var best := Vector3i(0, 1 << 30, 0)
+	var head := 0
+	while head < queue.size() and queue.size() < 60000:
+		var c := queue[head]
+		head += 1
+		if c.y < int(top_of.call(c.x, c.z)) - 1 and c.y < best.y:
+			best = c
+		for d in [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1), Vector3i(0, -1, 0), Vector3i(0, 1, 0)]:
+			var n: Vector3i = c + d
+			if from.has(n) or n.x < x0 or n.z < z0 or n.x >= x0 + 48 or n.z >= z0 + 48 or n.y < lo_b:
+				continue
+			if n.y > int(top_of.call(n.x, n.z)) + 1:
+				continue
+			if BrickTerrain.solid_at(n.x, n.y * 3 + 1, n.z) != 0:
+				continue
+			from[n] = c
+			queue.append(n)
+	var out: Array[Vector3i] = []
+	if best.y == 1 << 30:
+		return out
+	var c := best
+	while from[c] != c:
+		out.push_front(c)
+		c = from[c]
+	out.push_front(c)
+	return out
 
 
 ## -- --gate=deep: the deep tier (Docs/MineWorld.md 16). A reachable cave
