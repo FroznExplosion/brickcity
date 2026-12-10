@@ -7222,6 +7222,12 @@ int BrickTerrain::biome_at(int x, int z) {
     return brick::biome_column(g_field.seed, x, z).biome;
 }
 PackedStringArray BrickTerrain::biome_names() { return brick::biome_names(); }
+int BrickTerrain::cave_biome_at(int x, int yb, int z) {
+    const brick::GenParams &p = brick::gen_params();
+    const brick::BColumn c = brick::biome_column(p, g_field.seed, x, z);
+    return brick::cave_biome_at(p, c, g_field.seed, x, yb, z);
+}
+PackedStringArray BrickTerrain::cave_biome_names() { return brick::cave_biome_names(); }
 PackedByteArray BrickTerrain::gen_preview(int64_t seed, Dictionary params, int cx, int cz, int w,
         int h, int step, int mode) {
     return brick::gen_preview((uint32_t)(seed & 0xffffffff), params, cx, cz, w, h, step, mode);
@@ -15663,7 +15669,10 @@ Dictionary BrickTerrain::audit_tile(int tx, int tz, int sy) {
                 | (int64_t)(v + (1 << 23));
     };
     std::set<int64_t> covered;
-    const Array mesh = d.get("mesh", Array());
+    // Glass faces are split into their own mesh (blended): they cover too
+    // (Crystal Caves have glass, TerrainGen2.md 12).
+    for (const char *mesh_key : { "mesh", "glass_mesh" }) {
+    const Array mesh = d.get(mesh_key, Array());
     if (mesh.size() > Mesh::ARRAY_INDEX) {
         const PackedVector3Array verts = mesh[Mesh::ARRAY_VERTEX];
         const PackedVector3Array norms = mesh[Mesh::ARRAY_NORMAL];
@@ -15712,6 +15721,7 @@ Dictionary BrickTerrain::audit_tile(int tx, int tz, int sy) {
                 }
             }
         }
+    }
     }
 
     static const int DIRS[6][3] = {
@@ -16370,6 +16380,10 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::biome_at);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("biome_names"),
         &BrickTerrain::biome_names);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("cave_biome_at", "x", "yb", "z"),
+        &BrickTerrain::cave_biome_at);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("cave_biome_names"),
+        &BrickTerrain::cave_biome_names);
     ClassDB::bind_static_method("BrickTerrain",
         D_METHOD("gen_preview", "seed", "params", "cx", "cz", "w", "h", "step", "mode"),
         &BrickTerrain::gen_preview);
