@@ -189,22 +189,27 @@ void reset_gen_params() {
         b.map_colour = map;
         return b;
     };
+    // Climate points spread round the middle so each biome gets a fair share
+    // of the depths it is allowed (TerrainGen2.md 12: the first points were at
+    // the climate's edges, and Lush, Flooded, Magma and Deep Dark got 1-2 %).
+    // Shallow caves run cold (banding), so Ice sits far out at -0.9; deep ones
+    // run warm, so Deep Dark is not cold.
     p.cave_biomes = {
-        cb("Lush Caves", 0.4f, 0.7f, 0.0f, 4.0f, 70.0f, 0, 0, MAT_LUSH_GRASS, MAT_LEAVES, 0.85f,
+        cb("Lush Caves", 0.25f, 0.4f, -0.1f, 4.0f, 70.0f, 0, 0, MAT_LUSH_GRASS, MAT_LEAVES, 0.85f,
                 MAT_LEAVES, 0.12f, 3, 1.2f, 1.0f, 0.6f, 1.2f, CF_POOLS, 1.0f, 35),
-        cb("Dripstone Caves", 0.6f, -0.5f, 0.0f, 8.0f, 100.0f, MAT_TERRA_CREAM, MAT_TERRA_RED, MAT_CLAY, 0, 0.5f,
+        cb("Dripstone Caves", 0.3f, -0.5f, 0.0f, 8.0f, 100.0f, MAT_TERRA_CREAM, MAT_TERRA_RED, MAT_CLAY, 0, 0.5f,
                 MAT_TERRA_CREAM, 0.45f, 5, 1.0f, 1.2f, 0.5f, 1.5f, CF_POOLS, 1.3f, 60),
-        cb("Crystal Caves", 0.0f, 0.0f, 0.8f, 25.0f, 400.0f, MAT_DIORITE, MAT_DIORITE, 0, MAT_GLASS, 0.35f,
+        cb("Crystal Caves", 0.0f, -0.1f, 0.6f, 25.0f, 400.0f, MAT_DIORITE, MAT_DIORITE, 0, MAT_GLASS, 0.35f,
                 MAT_GLASS, 0.35f, 4, 0.6f, 0.7f, 2.5f, 0.5f, CF_DRY, 1.6f, 38),
-        cb("Fungal Caves", 0.2f, 0.4f, -0.7f, 10.0f, 90.0f, 0, 0, MAT_PODZOL, MAT_RED_LEAVES, 0.9f,
+        cb("Fungal Caves", -0.1f, 0.1f, -0.6f, 10.0f, 90.0f, 0, 0, MAT_PODZOL, MAT_RED_LEAVES, 0.9f,
                 MAT_PALE_WOOD, 0.1f, 4, 1.6f, 0.4f, 0.0f, 1.6f, CF_WORLD, 0.8f, 34),
-        cb("Ice Caves", -0.8f, 0.2f, 0.0f, 2.0f, 60.0f, 0, 0, MAT_SNOW, MAT_ICE, 0.8f,
+        cb("Ice Caves", -0.9f, 0.0f, 0.0f, 2.0f, 60.0f, 0, 0, MAT_SNOW, MAT_ICE, 0.8f,
                 MAT_ICE, 0.35f, 4, 1.0f, 1.0f, 1.0f, 1.0f, CF_DRY, 1.0f, 0),
-        cb("Flooded Caves", 0.1f, 0.95f, 0.0f, 6.0f, 80.0f, 0, 0, MAT_CLAY, 0, 0.7f,
+        cb("Flooded Caves", -0.35f, 0.6f, 0.25f, 6.0f, 80.0f, 0, 0, MAT_CLAY, 0, 0.7f,
                 0, 0.0f, 4, 1.3f, 1.3f, 0.5f, 1.0f, CF_FLOODED, 0.9f, 47),
-        cb("Magma Depths", 0.95f, -0.8f, 0.0f, 60.0f, 400.0f, MAT_DARK_STONE, MAT_DARK_STONE, MAT_OBSIDIAN,
+        cb("Magma Depths", 0.75f, -0.1f, -0.1f, 60.0f, 400.0f, MAT_DARK_STONE, MAT_DARK_STONE, MAT_OBSIDIAN,
                 MAT_TERRA_RED, 0.5f, 0, 0.0f, 4, 1.2f, 1.0f, 0.5f, 1.0f, CF_LAVA, 1.2f, 63),
-        cb("Deep Dark", -0.2f, -0.2f, -0.5f, 85.0f, 400.0f, MAT_DARK_STONE, MAT_DARK_STONE, MAT_DARK_GRASS, 0,
+        cb("Deep Dark", 0.2f, 0.2f, -0.4f, 85.0f, 400.0f, MAT_DARK_STONE, MAT_DARK_STONE, MAT_DARK_GRASS, 0,
                 0.7f, 0, 0.0f, 4, 1.5f, 0.6f, 0.3f, 1.8f, CF_DRY, 0.7f, 12),
     };
     g_params = p;
@@ -1790,6 +1795,59 @@ int cave_pool_lava(const GenParams &p, uint32_t seed, int x, int yb, int z) {
     return pool_fluid_r(p, seed, fdiv(x, AQ_XZ), fdiv(yb, AQ_Y), fdiv(z, AQ_XZ)) == CF_LAVA ? 1 : 0;
 }
 
+// FLOODED CAVES (TerrainGen2.md 12): closed pockets alone left a flooded
+// cavern dry (a big room is open on every region's side). A flooded region
+// instead has a water table: the topmost flooded region of a column (none
+// over it) up to FLOOD_AIR bricks under its top, one with a flooded region
+// over it full. Every cave cell under the table is water, and a cell of it
+// that would touch dry air -- beside it or under it: a region not flooded,
+// one with a lower table, the open air -- is rock instead (a barrier, as an
+// aquifer's). So water never stands beside air at its own height and never
+// over air: it holds still when the world loads.
+namespace {
+constexpr int FLOOD_AIR = 3;
+struct FloodE {
+    int rx = INT_MIN, ry = 0, rz = 0;
+    uint32_t seed = 0, epoch = 0;
+    const GenParams *p = nullptr;
+    int level = INT_MIN;
+};
+thread_local FloodE *t_flood = nullptr;
+} // namespace
+
+/// A region's flood level (its water's top course), INT_MIN: not flooded.
+static int flood_level_r(const GenParams &p, uint32_t seed, int rx, int ry, int rz) {
+    if (!p.cave_pools || !p.underground_biomes || p.cave_biomes.empty()) {
+        return INT_MIN;
+    }
+    if (t_flood == nullptr) {
+        t_flood = new FloodE[1024];
+    }
+    const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+    FloodE &e = t_flood[((uint32_t)rx * 73856093u ^ (uint32_t)ry * 83492791u ^ (uint32_t)rz * 19349663u) & 1023u];
+    if (e.rx == rx && e.ry == ry && e.rz == rz && e.seed == seed && e.epoch == ep && e.p == &p) {
+        return e.level;
+    }
+    int lv = INT_MIN;
+    const int base = ry * AQ_Y;
+    // Over the lava line by a band, as the pools.
+    if (base > fbrick(p.sea_m + p.lava_m) + AQ_Y && pool_fluid_r(p, seed, rx, ry, rz) == CF_FLOODED) {
+        lv = pool_fluid_r(p, seed, rx, ry + 1, rz) == CF_FLOODED ? base + AQ_Y - 1 : base + AQ_Y - 1 - FLOOD_AIR;
+    }
+    e.rx = rx;
+    e.ry = ry;
+    e.rz = rz;
+    e.seed = seed;
+    e.epoch = ep;
+    e.p = &p;
+    e.level = lv;
+    return lv;
+}
+
+static inline int flood_level_at(const GenParams &p, uint32_t seed, int x, int yb, int z) {
+    return flood_level_r(p, seed, fdiv(x, AQ_XZ), fdiv(yb, AQ_Y), fdiv(z, AQ_XZ));
+}
+
 // --- the cell ---------------------------------------------------------------------
 
 static int pool_level_r(const GenParams &p, uint32_t seed, int rx, int ry, int rz) {
@@ -1799,13 +1857,16 @@ static int pool_level_r(const GenParams &p, uint32_t seed, int rx, int ry, int r
     // The underground biome's fluid: dry none, pools more, flooded and lava
     // every region (lava's pools are lava, BrickFluid).
     const int fl = pool_fluid_r(p, seed, rx, ry, rz);
+    if (fl == CF_FLOODED) {
+        return flood_level_r(p, seed, rx, ry, rz);
+    }
     const float chance = fl == CF_DRY ? 0.0f : fl == CF_POOLS ? std::min(p.cave_pool_chance * 2.5f, 1.0f)
             : (fl == CF_FLOODED || fl == CF_LAVA) ? 1.0f : p.cave_pool_chance;
     if ((float)(h & 0xFFFF) >= chance * 65536.0f) return INT_MIN;
     const int base = ry * AQ_Y;
     // Over the lava line (lava pools stay lava) by a band.
     if (base <= fbrick(p.sea_m + p.lava_m) + AQ_Y) return INT_MIN;
-    if (fl == CF_FLOODED || fl == CF_LAVA) {
+    if (fl == CF_LAVA) {
         return base + AQ_Y - 1;   // up to the region's top: every closed pocket full
     }
     return base + 2 + (int)((h >> 16) % 7u);
@@ -1919,9 +1980,20 @@ PoolBits pool_compute(const GenParams &p, uint32_t seed, int rx, int ry, int rz)
 }
 } // namespace
 
+static int biome_cell_raw(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z,
+        bool skip_cave, bool *cave_air);
+
 int cave_pool_water(const GenParams &p, uint32_t seed, int x, int yb, int z, bool may_compute) {
     if (!p.cave_pools) return 0;
     const int rx = fdiv(x, AQ_XZ), ry = fdiv(yb, AQ_Y), rz = fdiv(z, AQ_XZ);
+    const int flv = flood_level_r(p, seed, rx, ry, rz);
+    if (flv != INT_MIN) {
+        // A flooded region: cave air under the table (the barrier is rock).
+        if (yb > flv) return 0;
+        const BColumn c = biome_column(p, seed, x, z);
+        bool cave = false;
+        return biome_cell_raw(p, c, seed, x, yb, z, false, &cave) == MAT_AIR && cave ? 1 : 0;
+    }
     const int64_t key = pool_key(rx, ry, rz);
     {
         std::lock_guard<std::mutex> lk(g_pool_mx);
@@ -2218,6 +2290,56 @@ static bool spike_at(const GenParams &p, const BColumn &c, uint32_t seed, int x,
     return false;
 }
 
+namespace {
+/// The columns the flood barrier reads beside a cell, kept a thread.
+struct FloodCol {
+    int x = INT_MIN, z = 0;
+    uint32_t seed = 0, epoch = 0;
+    const GenParams *p = nullptr;
+    BColumn c;
+};
+thread_local FloodCol *t_fcols = nullptr;
+} // namespace
+
+static const BColumn &flood_column(const GenParams &p, uint32_t seed, int x, int z) {
+    if (t_fcols == nullptr) {
+        t_fcols = new FloodCol[512];
+    }
+    const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+    FloodCol &e = t_fcols[((uint32_t)x * 73856093u ^ (uint32_t)z * 19349663u) & 511u];
+    if (e.x != x || e.z != z || e.seed != seed || e.epoch != ep || e.p != &p) {
+        e.c = biome_column(p, seed, x, z);
+        e.x = x;
+        e.z = z;
+        e.seed = seed;
+        e.epoch = ep;
+        e.p = &p;
+    }
+    return e.c;
+}
+
+/// Flood water at (x, yb, z) -- cave air under its region's table -- that
+/// would touch dry air beside or under it: rock instead (FLOODED CAVES).
+/// Dry air: open air (at or over a column's top band, to be safe), or cave
+/// air over its own region's table. A spike counts as air: a barrier more.
+static bool flood_barrier(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z) {
+    static const int D[5][3] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 0, 1 }, { 0, 0, -1 }, { 0, -1, 0 } };
+    for (const auto &d : D) {
+        const int nx = x + d[0], ny = yb + d[1], nz = z + d[2];
+        const BColumn &nc = (d[0] == 0 && d[2] == 0) ? c : flood_column(p, seed, nx, nz);
+        if (ny >= nc.sb - nc.amp || nc.sb_raw - ny <= 0) {
+            return true;
+        }
+        if (!cave_open(p, nc, seed, nx, ny, nz, nullptr)) {
+            continue;   // rock
+        }
+        if (ny > flood_level_at(p, seed, nx, ny, nz)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// The cell as the noise makes it. `skip_cave`: as if no cave were cut here
 /// (a brick sticking out: its material); `cave_air`, when given, says a cave
 /// cut it.
@@ -2263,6 +2385,10 @@ static int biome_cell_raw(const GenParams &p, const BColumn &c, uint32_t seed, i
     if (!skip_cave && cdepth > 0 && cave_open(p, c, seed, x, yb, z, &cm)) {
         if (cb != nullptr && cb->spike > 0 && cb->spikes > 0.0f && spike_at(p, c, seed, x, yb, z, *cb)) {
             return cb->spike;
+        }
+        const int flv = flood_level_at(p, seed, x, yb, z);
+        if (flv != INT_MIN && yb <= flv && flood_barrier(p, c, seed, x, yb, z)) {
+            return stone_at(p, c, seed, x, yb, z, cb);
         }
         if (cave_air != nullptr) {
             *cave_air = true;
