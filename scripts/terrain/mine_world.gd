@@ -602,6 +602,14 @@ func generate(s: Dictionary) -> void:
 		if a.begins_with("--skin="):
 			skin = float(a.get_slice("=", 1))
 	BrickTerrain.set_skin_depth(skin)
+	# Each surface tile's cave faces more than 3 bricks under their column's
+	# top drawn apart, casting no sun shadow (Docs/TerrainVisibility.md B1).
+	# `-- --under=<m>`: another depth; 0, one mesh as before (A/B).
+	var under := 3.0 * BrickTerrain.get_brick_metres()
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--under="):
+			under = float(a.get_slice("=", 1))
+	BrickTerrain.set_under_split(under)
 	BrickTerrain.reset_gen_params()
 	BrickTerrain.set_gen_params(settings.gen)
 	# The ground's brick fill (Docs/TerrainRegions.md 11). Stage B: held, not
@@ -5648,7 +5656,8 @@ func _gpu_far_plain(on: bool) -> void:
 
 ## The near tiles' ground meshes (their "Surface" nodes).
 func _gpu_surfaces() -> Array:
-	return _streamer.find_children("Surface", "MeshInstance3D", true, false)
+	return _streamer.find_children("Surface", "MeshInstance3D", true, false) \
+			+ _streamer.find_children("SurfaceUnder", "MeshInstance3D", true, false)
 
 
 var _gpu_surf_mats := {}

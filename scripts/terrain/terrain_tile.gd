@@ -154,7 +154,10 @@ static func bake(tile_x: int, tile_z: int) -> Dictionary:
 
 
 ## The bake's keys for each surface node.
-const SURFACE_KEYS := {"mesh": "Surface", "behind_mesh": "SurfaceBehind", "glass_mesh": "SurfaceGlass"}
+## "under_mesh": the underground part (BrickTerrain.set_under_split,
+## Docs/TerrainVisibility.md B1), SurfaceUnder: never casts a sun shadow.
+const SURFACE_KEYS := {"mesh": "Surface", "under_mesh": "SurfaceUnder", "behind_mesh": "SurfaceBehind",
+		"glass_mesh": "SurfaceGlass"}
 ## A refresh whose surface is the one drawn keeps the drawn mesh (Docs/MineWorld.md
 ## 25). `-- --no-surface-skip`: every refresh converts every surface again.
 static var surface_skip := not ("--no-surface-skip" in OS.get_cmdline_user_args())
@@ -207,6 +210,17 @@ func build(tile_x: int, tile_z: int, material: Material,
 	# biggest part of what every resident tile held on the CPU
 	# (terrain_mem_probe, 2026-11-28).
 	data.erase("mesh")
+	# THE UNDERGROUND PART (Docs/TerrainVisibility.md B1): the cave faces
+	# under the skin, their own node with their own box -- culled when out of
+	# view, and never in the sun's shadow map (the sun cannot reach them;
+	# whatever an entrance shades is the skin's).
+	var under: Array = data.get("under_mesh", [])
+	if not under.is_empty():
+		var us := _add_surface(under, material, 0.0, 0.0)
+		if us != null:
+			us.name = "SurfaceUnder"
+			us.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	data.erase("under_mesh")
 	# The solid behind the overlay's bricks (BrickTerrain.set_behind_faces,
 	# Docs/BrickOverlay.md 6b): its own node, drawn only near the eye (the
 	# shader keeps it within the overlay's 12 m reach; past BEHIND_RANGE from
@@ -692,7 +706,8 @@ func _refill_instances() -> void:
 
 ## LIGHT-ONLY REWRITES (Docs/HandoffEditCells.md 5c). The surfaces' node
 ## names and relight_tile's keys for them.
-const LIGHT_SURFACES := [["Surface", "mesh"], ["SurfaceGlass", "glass"], ["SurfaceBehind", "behind"]]
+const LIGHT_SURFACES := [["Surface", "mesh"], ["SurfaceGlass", "glass"], ["SurfaceBehind", "behind"],
+		["SurfaceUnder", "under"]]
 ## Light-only rewrites this tile has taken (all tiles), for the bench.
 static var relit_in_place := 0
 
@@ -740,7 +755,8 @@ func light_fits(d: Dictionary) -> String:
 		if mi != null and not mi.is_queued_for_deletion() and mi.mesh is ArrayMesh \
 				and (mi.mesh as ArrayMesh).get_surface_count() > 0:
 			have = (mi.mesh as ArrayMesh).surface_get_array_len(0)
-		if have != int(d.get("verts_" + pair[1], -1)):
+		# A deep section's rewrite has no underground part (none: 0).
+		if have != int(d.get("verts_" + pair[1], 0 if pair[1] == "under" else -1)):
 			return "vertices"
 	for kind in DETAIL_KINDS:
 		var key: String = DETAIL_KINDS[kind][0]
@@ -819,7 +835,8 @@ func set_casts_shadow(on: bool) -> void:
 	_shadow_on = on
 	var mode := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on 			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for child in get_children():
-		if child is MeshInstance3D and child.name != &"SurfaceGlass":
+		# Glass lets the sun in; the underground part is out of its reach.
+		if child is MeshInstance3D and child.name != &"SurfaceGlass" and child.name != &"SurfaceUnder":
 			(child as MeshInstance3D).cast_shadow = mode
 
 
