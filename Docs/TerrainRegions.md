@@ -2080,6 +2080,14 @@ cliffs on, so the baseline is higher than 14.10's.
   low memory before it started. A walk is under 20 m/s, so it drains every
   frame, the same path as after the stop. 14.10's walk showed no detail cost
   to lose.
+- **The walk, measured 2026-12-09** (bc-viewperf): `--gate=stop --walk
+  --stop-user-settings --view-ground_detail=1`, new / old / old / new, one run
+  per command, each started under 80 C (64, 78, 79, 66 C) with no other Godot.
+  Frames over 25 ms while walking: 24, 21, 27, 28; after the stop the worst
+  frame 23.8, 25.1, 24.4, 28.0 ms and the mean 16.65 ms all four; GPU median
+  10.1-10.2 ms. Detail nodes made 963 / 952 new, 1136 old. So on a walk the
+  queue neither costs nor saves frames (as expected: it drains every frame);
+  it makes ~15% fewer nodes. Kept.
 
 Option 4 (no nodes at all): Docs/HandoffDetailNodes.md -- not recommended
 for now.
