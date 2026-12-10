@@ -480,13 +480,13 @@ func _schedule_respawns(peer: String) -> void:
 			_respawn[p] = minf(float(_respawn[p]), mission_time + RESPAWN_SECONDS)
 
 
-func _on_act(act: int) -> void:
-	if act == MissionState.Act.WON:
+func _on_act(to_act: int) -> void:
+	if to_act == MissionState.Act.WON:
 		mission_payout()
 	intensity = 0.0
 	_pace_time = 0.0
 	_since_progress = 0.0
-	match act:
+	match to_act:
 		MissionState.Act.ENTRY:
 			# The door slams: one big peak at once (HauntRun.md 10.1 beat 1).
 			_set_pace(MissionState.Pace.PEAK)
@@ -554,8 +554,8 @@ func _checkpoint_state() -> Dictionary:
 
 # --------------------------------------------------------------------------- named changes (host)
 
-func enter_act(act: int) -> bool:
-	return apply({"do": "act", "act": act})
+func enter_act(to_act: int) -> bool:
+	return apply({"do": "act", "act": to_act})
 
 
 func room_set(id: String, room_state: int) -> bool:

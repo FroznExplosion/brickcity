@@ -296,8 +296,8 @@ func _lock() -> void:
 	for d in doors:
 		var r := _bar_recipe(float(d.width))
 		var along: Vector3 = (d.along as Vector3).normalized()
-		var basis := Basis(along, Vector3.UP, along.cross(Vector3.UP))
-		_bars.append(bricks.lay(r, Transform3D(basis, d.at)))
+		var bar_basis := Basis(along, Vector3.UP, along.cross(Vector3.UP))
+		_bars.append(bricks.lay(r, Transform3D(bar_basis, d.at)))
 
 
 func _unlock() -> void:
