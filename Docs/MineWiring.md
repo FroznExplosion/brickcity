@@ -1528,6 +1528,64 @@ its edge reading 4, two pistons under three real bricks each -- one pushes,
 one stalls -- and the pit drained to 2 brings the one out in. Picture
 `user://dev/wiring_reel.png`.
 
+## 37. Stage 4b: the turntable (2026-12-10)
+
+Section 12's "turntable brick turning a group in 90-degree steps on the stud
+grid": the mechanical bearing of Create, LEGO's turntable plate. The winch
+(the rope pulley) is the next step.
+
+- **Turntable** (item `turntable`, a 2 x 2 device a brick tall, laid in
+  front-right of where it is placed as a trapdoor is). What it turns: the
+  placed bricks clutched on its top studs and everything clutched on those --
+  the piston's group (`piston_group` with no step: the stud clutch picks the
+  group, 12 bricks at most, a chest on it stalls), with the wires and devices
+  standing on them riding along (a device's facing turns with it). It turns
+  **a quarter about its middle** (the corner where its four studs meet); a
+  brick's rectangle turns with it (a 2 x 4 becomes a 4 x 2), so any shape
+  turns, also one hanging past the turntable's edge.
+- **Power**: RMB steps its mode -- step right, step left (each time its
+  power comes on it turns a quarter that way: a revolving wall, a rotating
+  bridge), swing right, swing left (it turns a quarter while powered and back
+  when the power goes: a revolving secret door). A turn that cannot be made
+  (ground, a device or another move in the way of where a brick would go, too
+  many bricks) stalls and is tried again each tick, as a piston's push is.
+- **The move**: the piston's mover made general. A move is a step OR a turn
+  (`_move(g, step, turn, pivot)`): its cells map through `_map` (a step adds;
+  a turn rotates about the pivot), `_land` lays each brick's turned rectangle
+  and marks it, `_shift_riders` turns the wires and devices (and rebuilds a
+  device's node for its new facing), and the stand-in is rotated about the
+  pivot over the move's 0.2 s instead of slid; the player standing on it is
+  turned with it.
+- **Held up**: the collapse leaves what rests on a turntable's top standing,
+  as on a piston's (`_held_cells`).
+- **Bricks on top**: the builder lays a block in the hand ON a piston's or a
+  turntable's top when that top is looked at (until now a device's face only
+  took RMB as "use", so nothing could be built on a piston by hand). Any
+  other hand still uses it there.
+- **Saving**: its mode, how far it has turned, a swing's state and its power
+  as last seen (`prev`) -- without that last, loading a world whose lever is
+  on counted as a turn-on and turned it a quarter more (the probe caught it).
+- Code: `scripts/wiring/wiring_turntable.gd` (`WiringTurns`: the geometry
+  `turn_cell` / `turn_rect` / `turn_facing`, `pivot`, `group`, `evaluate`,
+  the look); in `MineWiring`, `_move(g, step, turn, pivot)`, `_map`,
+  `_boxes_moved`, `_carry_turn`, `_held_from`. Recipe at a workbench (stone
+  12, iron 2, wire 2); in the guide's "Moves bricks" group with a tip.
+
+Tests: `tools/probes/wiring_turn_probe.gd` (headless, its own placed bricks)
+-- 26 ok: the geometry (right then left home, four rights home, a 2x1's
+turned rectangles, facings as `right_of`); step right on and off, again,
+step left; a clutched brick turning with it, a 4x1 hanging past the edge, a
+NOT gate and a wire riding (the gate's facing turned); swing out and back;
+ground in the way stalls and it goes once that is gone, 13 bricks stall; a
+brick on it held up for the collapse; an empty one turning its disc; mode
+and turns saved, no turn on loading. `wiring_probe` 201, `wiring_pipes_probe`
+124, `wiring_traps_probe` 113, `puzzle_probe` 135, `inventory_probe` 166 ok.
+`--gate=wiring` (`--turns`, `scripts/wiring/wiring_turn_gate.gd`): the
+builder lays a turntable, then a stone block ON its top (aimed at, laid,
+standing); a real 2x1 brick on it turns a quarter on a lever, still one
+placed brick; swing right out and back. Picture
+`user://dev/wiring_turntable.png`.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

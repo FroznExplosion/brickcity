@@ -529,6 +529,16 @@ func update_target() -> void:
 			if WiringTraps.is_terrain(dd.item) and not bool(dd.on) and ground.has("cell"):
 				target["cell"] = ground.cell
 				target["normal"] = ground.normal
+			# A block in the hand on a piston's or a turntable's TOP: laid on it,
+			# as on a brick (Docs/MineWiring.md 37). Any other hand uses it.
+			var dk := str(MineWiring.DEVICES[dd.item].kind)
+			var tbox: AABB = host.wiring.device_box(dv.cell)
+			if (dk == "piston" or dk == "turntable") and hand_kind() == "block" and (dv.point as Vector3).y >= tbox.end.y - 0.02:
+				var pt: Vector3 = dv.point
+				var stud := BrickWorld.get_stud_metres()
+				var plate := BrickWorld.get_plate_metres()
+				target["cell"] = Vector3i(floori(pt.x / stud), roundi(tbox.end.y / plate) - 1, floori(pt.z / stud))
+				target["normal"] = Vector3i.UP
 			var dbox: AABB = host.wiring.device_box(dv.cell)
 			_outline.visible = true
 			_outline.global_transform = Transform3D(Basis.from_scale(dbox.size * 1.02),

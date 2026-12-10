@@ -49,7 +49,8 @@ LMB, facing, wrench) and `mine_world.gd` (setup, check, shot, blast, save,
    jets, leaks, lava (34); the pipe brick, material 43 (35); the budget and
    the hose reel (36). Tests: `tools/probes/wiring_pipes_probe.gd` and the
    `--pipes` part of `--gate=wiring` (`scripts/wiring/wiring_pipes_gate.gd`).
-2. **4b Turntable brick and winch**, built on the piston's group mover.
+2. **4b Turntable brick and winch.** The turntable is built (MineWiring.md 37,
+   2026-12-10; the mover now does turns as well as steps). Left: the winch.
 3. **5b Placer and breaker bricks.**
 4. **8 Generated traps**: the world stamps trap rooms (dungeons, towers)
    into the field.

@@ -158,6 +158,9 @@ const DEVICES := {
 	&"water_jet": {"kind": "jet", "plates": 3, "facing": true, "up": true},
 	# Section 36: a hose reel (its hose down the column in front).
 	&"hose_reel": {"kind": "reel", "plates": 3, "facing": true},
+	# Stage 4b (section 37): scripts/wiring/wiring_turntable.gd. 2 x 2, laid
+	# in front-right of where it is placed (as a trapdoor).
+	&"turntable": {"kind": "turntable", "plates": 3, "w": 2, "d": 2, "facing": true},
 	# Puzzles (Docs/MinePuzzles.md 9): scripts/puzzles/puzzle_sites.gd.
 	&"solve_brick": {"kind": "solve", "plates": 3, "w": 2, "d": 2, "facing": true, "omni": true},
 	&"dial": {"kind": "dial", "plates": 3, "facing": true, "omni": true},
@@ -529,6 +532,8 @@ func _live() -> bool:
 			return true
 		if k == "piston" and bool(d.on) != (int(d.prev) > 0):
 			return true    # a stalled push tries again each tick
+		if k == "turntable" and WiringTurns.live(d):
+			return true    # a quarter still to make
 	return false
 
 
@@ -831,6 +836,8 @@ func use_device(c: Vector3i, how := "use") -> bool:
 				d.timer = BUTTON_TICKS
 			"door", "trapdoor", "valve":
 				d.on = not bool(d.on)
+			"turntable":
+				WiringTurns.use(self, c, d)
 			"dispenser", "dropper", "motion", "light", "fluidsense":
 				return WiringTraps.use(self, c, d)
 			"gate":
@@ -1362,6 +1369,8 @@ func _evaluate() -> void:
 			if not want:
 				d["load"] = 0
 			_show_device(c)
+	# 3a'. Turntables: a quarter turn of what stands on them (section 37).
+	WiringTurns.evaluate(self)
 	# 3b. Doors and trapdoors: power turning on opens them, turning off shuts
 	# them; RMB in between opens or shuts by hand (Minecraft's iron door is
 	# power only, its wooden one hand only: here both).
@@ -1961,16 +1970,15 @@ func _held_cells() -> Dictionary:
 	var queue: Array = []
 	for c in devices:
 		var d: Dictionary = devices[c]
+		if WiringTurns.is_turntable(d.item):
+			_held_from(WiringTurns.top_cells(self, c), queue)   # section 37
+			continue
 		if str(DEVICES[d.item].kind) != "piston":
 			continue
 		var tops: Array[Vector3i] = [c + Vector3i(0, COURSE, 0)]
 		if bool(d.on):
 			tops.append(c + piston_step(int(d.facing)) + Vector3i(0, COURSE, 0))
-		for t in tops:
-			if _solid(t):
-				var b := brick_at(t)
-				if not b.is_empty() and int(b.course) * COURSE == t.y:
-					queue.append(b)
+		_held_from(tops, queue)
 	var seen := {}
 	var out := {}
 	while not queue.is_empty() and seen.size() < PISTON_LIMIT * 8:
@@ -1986,6 +1994,15 @@ func _held_cells() -> Dictionary:
 				if not nb.is_empty() and not seen.has(nb.key):
 					queue.append(nb)
 	return out
+
+
+## The bricks whose bottoms stand in `tops` join `queue` (_held_cells).
+func _held_from(tops: Array[Vector3i], queue: Array) -> void:
+	for t in tops:
+		if _solid(t):
+			var b := brick_at(t)
+			if not b.is_empty() and int(b.course) * COURSE == t.y:
+				queue.append(b)
 
 
 ## Ask the host's collapse to look at a box (plate cells): what it holds up
@@ -2061,30 +2078,33 @@ func _piston_pull(c: Vector3i) -> void:
 	_move(g, -piston_step(f))
 
 
-func _move(g: Dictionary, step: Vector3i) -> void:
+func _move(g: Dictionary, step: Vector3i, turn := 0, pivot := Vector2i.ZERO) -> void:
 	var bricks: Array = g.bricks
 	_pushes += 1
 	var cells := {}
 	var lo := Vector3i(WHOLE, WHOLE, WHOLE)
 	var hi := -lo
+	var mp := {"step": step, "turn": turn, "pivot": pivot}
 	for b in bricks:
 		for k in brick_cells(b):
-			for q in [k, k + step]:
+			for q in [k, _map(mp, k)]:
 				cells[q] = true
 				lo = Vector3i(mini(lo.x, q.x), mini(lo.y, q.y), mini(lo.z, q.z))
 				hi = Vector3i(maxi(hi.x, q.x), maxi(hi.y, q.y), maxi(hi.z, q.z))
 	var r_cables: Array = g.get("cables", [])
 	var r_devices: Array = g.get("devices", [])
 	var base := {}
+	var base_rot := {}
 	for c in r_cables:
 		cells[c] = true
-		cells[c + step] = true
+		cells[_map(mp, c)] = true
 	for dc in r_devices:
 		for k in cells_of(dc, devices[dc].item, int(devices[dc].facing)):
 			cells[k] = true
-			cells[k + step] = true
+			cells[_map(mp, k)] = true
 		if is_instance_valid(devices[dc].node):
 			base[dc] = (devices[dc].node as Node3D).position
+			base_rot[dc] = (devices[dc].node as Node3D).rotation.y
 	var r_chests: Array = g.get("chests", [])
 	var chest_base := {}
 	var ch := _chests()
@@ -2098,15 +2118,17 @@ func _move(g: Dictionary, step: Vector3i) -> void:
 		ch.riding[key] = true
 		if is_instance_valid(ch.chests[key].node):
 			chest_base[key] = (ch.chests[key].node as Node3D).position
-	shove_pieces(lo, hi, step)
+	if turn == 0:
+		shove_pieces(lo, hi, step)
 	var m := {"bricks": bricks, "step": step, "cells": cells, "lo": lo, "hi": hi, "phase": 0, "t": 0.0,
 			"wait": 0.0, "off": Vector3.ZERO, "box": _bricks_box(bricks), "node": null, "rect": Rect2i(),
-			"cables": r_cables, "devices": r_devices, "base": base, "chests": r_chests, "chest_base": chest_base}
+			"cables": r_cables, "devices": r_devices, "base": base, "chests": r_chests, "chest_base": chest_base,
+			"turn": turn, "pivot": pivot, "ang": 0.0, "base_rot": base_rot}
 	if host == null or not animate or not is_inside_tree():
 		_lift(bricks)
 		_land(m)
 		return
-	m.hop = step.y == 0 and hops(bricks)
+	m.hop = turn == 0 and step.y == 0 and hops(bricks)
 	m.node = _standin(bricks)
 	add_child(m.node)
 	var res := _lift(bricks)
@@ -2165,6 +2187,34 @@ func shove_pieces(lo: Vector3i, hi: Vector3i, step: Vector3i) -> int:
 	return n
 
 
+## Where a move takes plate cell `k`: its step added, or turned a quarter
+## about its pivot (a turntable's, section 37).
+static func _map(m: Dictionary, k: Vector3i) -> Vector3i:
+	var t := int(m.get("turn", 0))
+	if t == 0:
+		return k + (m.step as Vector3i)
+	return WiringTurns.turn_cell(k, m.pivot, t)
+
+
+## The plate boxes a brick is laid as after a move: _boxes_of moved by the
+## step, or each turned a quarter (a whole brick as its turned rectangle).
+static func _boxes_moved(b: Dictionary, m: Dictionary) -> Array:
+	var t := int(m.get("turn", 0))
+	if t == 0:
+		return _boxes_of(b, m.step)
+	var r: Vector4i = b.rect
+	var y0 := int(b.course) * COURSE
+	var p: Vector2i = m.pivot
+	if (b.cols as Array).size() == r.z * r.w:
+		var r2 := WiringTurns.turn_rect(r, p, t)
+		return [[Vector3i(r2.x, y0, r2.y), Vector3i(r2.x + r2.z - 1, y0 + COURSE - 1, r2.y + r2.w - 1)]]
+	var out: Array = []
+	for col: Vector2i in b.cols:
+		var k := WiringTurns.turn_cell(Vector3i(col.x, y0, col.y), p, t)
+		out.append([k, k + Vector3i(0, COURSE - 1, 0)])
+	return out
+
+
 ## Does any of the group rest on STUDS that stay (6.2)? Then a sideways move
 ## hops; on smooth tiles (road, farmland, glass: no studs) or hanging free it
 ## slides plainly.
@@ -2200,13 +2250,19 @@ func _lift(bricks: Array) -> Dictionary:
 func _land(m: Dictionary) -> void:
 	var out := {}
 	var step: Vector3i = m.step
+	var turn := int(m.get("turn", 0))
 	for b in m.bricks:
-		for bx in _boxes_of(b, step):
+		for bx in _boxes_moved(b, m):
 			out = _merge(out, lay_fn.call(bx[0], bx[1], int(b.mat)))
 	for b in m.bricks:
 		if bool(b.get("loose", false)):
 			continue
 		var r: Vector4i = b.rect
+		if turn != 0:
+			r = WiringTurns.turn_rect(r, m.pivot, turn)
+			var tlo := Vector3i(r.x, int(b.course) * COURSE, r.y)
+			mark_fn.call(tlo, tlo + Vector3i(r.z - 1, COURSE - 1, r.w - 1), int(b.mat))
+			continue
 		var lo := Vector3i(r.x, int(b.course) * COURSE, r.y) + step
 		mark_fn.call(lo, lo + Vector3i(r.z - 1, COURSE - 1, r.w - 1), int(b.mat))
 	out["box_lo"] = m.lo
@@ -2215,7 +2271,8 @@ func _land(m: Dictionary) -> void:
 	m.rect = _tile_rect(out)
 	m.phase = 2
 	m.wait = 0.0
-	m.off = _metres(step)
+	if turn == 0:
+		m.off = _metres(step)
 	moves_done += 1
 	_edited(out)
 
@@ -2234,10 +2291,11 @@ func _shift_riders(m: Dictionary) -> void:
 			_changed_cells.append(c)
 			moved_cables.append(c)
 	for c in moved_cables:
-		cables[c + step] = true
+		var to := _map(m, c)
+		cables[to] = true
 		if moved_pipes.has(c):
-			pipes[c + step] = true
-		_changed_cells.append(c + step)
+			pipes[to] = true
+		_changed_cells.append(to)
 	var moved := {}
 	for dc in m.get("devices", []):
 		if not devices.has(dc):
@@ -2247,13 +2305,25 @@ func _shift_riders(m: Dictionary) -> void:
 			if _occupied.get(k, null) == dc:
 				_occupied.erase(k)
 		devices.erase(dc)
-		moved[dc + step] = d
+		var turn := int(m.get("turn", 0))
+		if turn != 0 and has_facing(d.item):
+			d.facing = WiringTurns.turn_facing(int(d.facing), turn)
+		moved[_map(m, dc)] = d
 	for nc in moved:
 		var d: Dictionary = moved[nc]
 		devices[nc] = d
 		for k in cells_of(nc, d.item, int(d.facing)):
 			_occupied[k] = nc
-		if is_instance_valid(d.node):
+		if int(m.get("turn", 0)) != 0:
+			# Turned: built again for its new facing and place.
+			var old: Node = d.node
+			d.node = _device_node(nc, d.item, int(d.facing))
+			add_child(d.node)
+			_light_device(d.node)
+			if is_instance_valid(old):
+				old.queue_free()
+			_show_device(nc)
+		elif is_instance_valid(d.node):
 			var box := device_box(nc)
 			(d.node as Node3D).position = Vector3(box.get_center().x, box.position.y, box.get_center().z)
 	var ch := _chests()
@@ -2359,6 +2429,24 @@ func _step_moves(delta: float) -> void:
 			0:
 				if _fresh(m.rect) or float(m.wait) > MOVE_WAIT:
 					m.phase = 1
+			1 when int(m.get("turn", 0)) != 0:
+				# A turn: the stand-in (and what rides) rotated about the pivot.
+				m.t = minf(float(m.t) + delta, MOVE_TIME)
+				var a := -float(m.turn) * PI * 0.5 * smoothstep(0.0, 1.0, float(m.t) / MOVE_TIME)
+				var rot := Basis(Vector3.UP, a)
+				var pv: Vector2i = m.pivot
+				var pp := Vector3(pv.x * _stud, 0.0, pv.y * _stud)
+				_carry_turn(m, float(m.ang), a, pp)
+				m.ang = a
+				if is_instance_valid(m.node):
+					(m.node as Node3D).transform = Transform3D(rot, pp - rot * pp)
+				for dc in m.devices:
+					if devices.has(dc) and is_instance_valid(devices[dc].node) and (m.base as Dictionary).has(dc):
+						var dn := devices[dc].node as Node3D
+						dn.position = pp + rot * (m.base[dc] - pp)
+						dn.rotation.y = float(m.base_rot.get(dc, 0.0)) + a
+				if float(m.t) >= MOVE_TIME:
+					_land(m)
 			1:
 				m.t = minf(float(m.t) + delta, MOVE_TIME)
 				var off := _path(m, float(m.t) / MOVE_TIME)
@@ -2408,6 +2496,24 @@ func _path(m: Dictionary, u: float) -> Vector3:
 	if u < 2.0 / 3.0:
 		return full * smoothstep(0.0, 1.0, (u - 1.0 / 3.0) * 3.0) + Vector3(0, lift, 0)
 	return full + Vector3(0, lift * (1.0 - smoothstep(0.0, 1.0, (u - 2.0 / 3.0) * 3.0)), 0)
+
+
+## The player standing on a turning group is turned with it (about the
+## pivot `pp`, from angle `a0` to `a1`).
+func _carry_turn(m: Dictionary, a0: float, a1: float, pp: Vector3) -> void:
+	if host == null or not host.has_method("shove_player_local"):
+		return
+	var feet: Vector3 = host.player_feet_local()
+	if feet == Vector3.INF:
+		return
+	var box: AABB = m.box
+	var r := maxf(box.size.x, box.size.z)
+	var top := box.end.y
+	if Vector2(feet.x - pp.x, feet.z - pp.z).length() > r + 0.1 or feet.y < top - 0.2 or feet.y > top + 0.3:
+		return
+	var rel := Vector3(feet.x - pp.x, 0.0, feet.z - pp.z)
+	var to := Basis(Vector3.UP, a1 - a0) * rel
+	host.shove_player_local(Vector3(to.x - rel.x, 0.0, to.z - rel.z))
 
 
 static func _over(p: Vector3, box: AABB, grow: float) -> bool:
@@ -2619,6 +2725,8 @@ func readout(target: Dictionary) -> String:
 		parts.append_array(WiringTraps.readout(self, c, d))
 		parts.append_array(WiringLinks.readout(self, c, d))
 		parts.append_array(WiringPipes.readout(self, c, d))
+		if WiringTurns.is_turntable(d.item):
+			parts.append_array(WiringTurns.readout(self, c, d))
 		if PuzzleSites.is_part(d.item) or PuzzleSites.device_sealed(self, c):
 			parts.append_array(PuzzleSites.readout(self, c, d))
 		return " | ".join(parts)
@@ -2809,6 +2917,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringLinks.build(self, root, str(def.kind), box)
 		"intake", "valve", "psensor", "pump", "outlet", "jet", "reel":
 			WiringPipes.build(self, root, str(def.kind), box)
+		"turntable":
+			WiringTurns.build(self, root, box)
 		"solve", "dial", "clue", "pplate":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
@@ -3193,6 +3303,8 @@ func _show_device(c: Vector3i) -> void:
 			WiringLinks.show(self, d, node)
 		"intake", "valve", "psensor", "pump", "outlet", "jet", "reel":
 			WiringPipes.show(self, c, d, node)
+		"turntable":
+			WiringTurns.show(self, c, d, node)
 		"solve", "dial", "clue", "pplate":
 			PuzzleSites.show(self, d, node)
 		"switch":
@@ -3287,6 +3399,11 @@ func to_save() -> Dictionary:
 				"setting": int(d.setting)}
 		if d.has("load"):
 			devs[key_of(c)]["load"] = int(d.load)   # a hydraulic piston's (section 36)
+		if d.has("turns"):
+			devs[key_of(c)]["turns"] = int(d.turns)   # a turntable's (section 37)
+			devs[key_of(c)]["swung"] = int(d.get("swung", 0))
+			# Its power as last seen: loading a powered one is not a turn-on.
+			devs[key_of(c)]["prev"] = int(d.prev)
 		if d.has("program"):
 			devs[key_of(c)]["program"] = (d.program as Array).duplicate()
 		WiringTraps.save_extra(d, devs[key_of(c)])
@@ -3359,6 +3476,11 @@ func restore(saved) -> void:
 				WiringTraps.restore_extra(devices[at], e)
 				if e.has("load"):
 					devices[at]["load"] = int(e.load)
+				if e.has("turns"):
+					devices[at]["turns"] = int(e.turns)
+					devices[at]["swung"] = int(e.get("swung", 0))
+					devices[at]["prev"] = int(e.get("prev", 0))
+					_show_device(at)
 				PuzzleSites.restore_extra(self, at, devices[at], e)
 				if e.get("program") is Array:
 					set_program(at, e.program)
