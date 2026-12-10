@@ -59,6 +59,17 @@ extends SceneTree
 ##            pressure sensor beside it reads it; saved as a pipe brick;
 ##            broken out (pressured) it leaks and the far side loses
 ##            pressure; a wire brick laid in its place is a wire node.
+## The budget and the hose reel (Docs/MineWiring.md 36):
+##   budget   two hydraulic pistons on one pipe net at pressure 10, stacks of
+##            6 and 6: one pushes, the other stalls (only 4 left); the
+##            readout says the net's load 6 of 10; the cistern down to 5
+##            (under the load): it comes in, the other still stalls; stacks of
+##            4 and 4: both go (8 of 10); the load saved; two pistons on one
+##            intake right beside them share it too.
+##   reel     a hose reel on a pit's edge: its hose 4 courses down, the
+##            still water over its end (3) on the pipe behind it; source
+##            water 0; an outlet on its pipe draws from the pit (total kept);
+##            a solid stud in front: no room, 0.
 
 var _pass := 0
 var _fail := 0
@@ -131,6 +142,8 @@ func _init() -> void:
 	_leak(_w)
 	_jet(_w)
 	_pipe_bricks(_w)
+	_budget(_w)
+	_reel(_w)
 	WiringPipes.fluid_fn = Callable()
 	WiringPipes.place_fn = Callable()
 	WiringPipes.remove_fn = Callable()
@@ -808,3 +821,115 @@ func _pipe_bricks(w: MineWiring) -> void:
 	_ticks(w, 2)
 	_ok("a wire brick laid in its place: a wire node, the leak mended", w.wires.has(node) and not w.pipes.has(node)
 			and not w.leaks.has(node))
+
+
+# --- the budget and the hose reel ----------------------------------------------
+
+## Two hydraulic pistons facing up at (40, 0, 80) and (40, 0, 82), on one pipe
+## run to an intake at (43, 0, 80): stacks of n1 and n2 bricks, a cistern
+## `bricks` deep.
+func _two_rams(w: MineWiring, n1: int, n2: int, bricks: float) -> Array[Vector3i]:
+	_fresh(w)
+	var up := MineWiring.FACE_UP
+	var r1 := Vector3i(40, 0, 80)
+	var r2 := Vector3i(40, 0, 82)
+	w.place_device(r1, &"hydraulic_piston", false, false, up)
+	w.place_device(r2, &"hydraulic_piston", false, false, up)
+	for c in [Vector3i(41, 0, 80), Vector3i(41, 0, 81), Vector3i(41, 0, 82), Vector3i(42, 0, 80)]:
+		w.place_cable(c, false, true)
+	w.place_device(Vector3i(43, 0, 80), &"intake")
+	for k in n1:
+		_brick(40, 1 + k, 80)
+	for k in n2:
+		_brick(40, 1 + k, 82)
+	_pond(43, 80, bricks)
+	_ticks(w, WiringPipes.READ_EVERY + 3)
+	return [r1, r2]
+
+
+func _budget(w: MineWiring) -> void:
+	print("budget")
+	var r := _two_rams(w, 6, 6, 10.0)
+	var on1 := bool(w.devices[r[0]].on)
+	var on2 := bool(w.devices[r[1]].on)
+	var stalled: Vector3i = r[1] if on1 else r[0]
+	_ok("pressure 10, stacks of 6 and 6: one pushes, the other stalls (%s, %s; %s)" % [on1, on2,
+			str(w.devices[stalled].get("stall", ""))], on1 != on2 and str(w.devices[stalled].get("stall", "")).contains("more than 4"))
+	_ok("the readout: its net's load 6 of 10 (%s)" % w.readout({"device": stalled}),
+			w.readout({"device": stalled}).contains("load 6 of 10"))
+	_ok("a pipe's readout says the load (%s)" % w.readout({"cable": Vector3i(41, 0, 81)}),
+			w.readout({"cable": Vector3i(41, 0, 81)}).contains("load 6"))
+	var out_ram: Vector3i = r[0] if on1 else r[1]
+	_fluid.clear()
+	_pond(43, 80, 5.0)
+	var came_in := false
+	for i in WiringPipes.READ_EVERY + 3:
+		w.tick()
+		came_in = came_in or not bool(w.devices[out_ram].on)
+	# (Its stack is left a course up, so its head may then go out into the
+	# gap under it: 1 of the budget. In the game the stack falls as pieces.)
+	_ok("the cistern down to 5, under the 6 held: overloaded, it comes in, its stack left where it was",
+			came_in and _is_brick(out_ram.x, 2, out_ram.z) and _is_brick(out_ram.x, 7, out_ram.z))
+	_ok("and the other, 6 over 5, still stalls", not bool(w.devices[stalled].on))
+	r = _two_rams(w, 4, 4, 10.0)
+	_ok("stacks of 4 and 4 at 10: both go (8 of 10)", bool(w.devices[r[0]].on) and bool(w.devices[r[1]].on)
+			and w.readout({"device": r[0]}).contains("load 8 of 10"))
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(w.to_save()))
+	w.restore(saved)
+	_ticks(w, WiringPipes.READ_EVERY + 3)
+	_ok("the load saved: 8 of 10 after loading (%s)" % w.readout({"device": r[0]}),
+			w.readout({"device": r[0]}).contains("load 8 of 10") and bool(w.devices[r[0]].on))
+	# Two pistons right beside one intake (no pipe) share it.
+	_fresh(w)
+	var up := MineWiring.FACE_UP
+	var a := Vector3i(49, 0, 80)
+	var b := Vector3i(51, 0, 80)
+	w.place_device(a, &"hydraulic_piston", false, false, up)
+	w.place_device(b, &"hydraulic_piston", false, false, up)
+	w.place_device(Vector3i(50, 0, 80), &"intake")
+	for k in 4:
+		_brick(49, 1 + k, 80)
+		_brick(51, 1 + k, 80)
+	_pond(50, 80, 6.0)
+	_ticks(w, WiringPipes.READ_EVERY + 3)
+	_ok("two pistons beside one intake at 6, 4 and 4: they share it, only one goes",
+			bool(w.devices[a].on) != bool(w.devices[b].on))
+
+
+func _reel(w: MineWiring) -> void:
+	print("hose reel")
+	_fresh(w)
+	# A pit in front of it: the stud column x = 1 dug 4 courses down.
+	for y in range(-12, 0):
+		_holes[Vector3i(1, y, 0)] = true
+	for course in range(-4, -1):
+		_water(1, course, 0, 6)
+	var reel := Vector3i(0, 0, 0)
+	_ok("a hose reel is placed facing the pit (+x)", w.place_device(reel, &"hose_reel", false, false, 0))
+	w.place_cable(Vector3i(-1, 0, 0), false, true)
+	_ticks(w, WiringPipes.READ_EVERY + 2)
+	_ok("its hose 4 courses down, to the pit's bottom (%s)" % w.readout({"device": reel}),
+			w.readout({"device": reel}).contains("hose 4 courses down"))
+	_ok("3 bricks of still water over its end: the pipe behind it 3 (%d)" % w.level_at(Vector3i(-1, 0, 0)),
+			w.level_at(Vector3i(-1, 0, 0)) == 3)
+	var o := Vector3i(-1, 0, 1)
+	w.place_device(o, &"outlet", false, false, 2)
+	var total := _total()
+	var pit0 := _units(1, -2, 0) + _units(1, -3, 0) + _units(1, -4, 0)
+	_ticks(w, 3)
+	var pit1 := _units(1, -2, 0) + _units(1, -3, 0) + _units(1, -4, 0)
+	_ok("an outlet on its pipe draws from the pit (%d -> %d units), total kept" % [pit0, pit1],
+			pit1 < pit0 and _total() == total and _units(-1, 0, 2) > 0)
+	w.remove_device(o, false)
+	_fluid.clear()
+	for course in range(-4, -1):
+		_water(1, course, 0, 6, BrickFluid.SOURCE)
+	_ticks(w, WiringPipes.READ_EVERY + 2)
+	_ok("source water in the pit: 0", w.level_at(Vector3i(-1, 0, 0)) == 0)
+	_fresh(w)
+	for y in 3:
+		_extra[Vector3i(0, y, -1)] = true
+	w.place_device(reel, &"hose_reel", false, false, 3)
+	_ticks(w, WiringPipes.READ_EVERY + 2)
+	_ok("a solid stud in front: no room for its hose, 0 (%s)" % w.readout({"device": reel}),
+			w.readout({"device": reel}).contains("no room") and int(w.devices[reel].out) == 0)

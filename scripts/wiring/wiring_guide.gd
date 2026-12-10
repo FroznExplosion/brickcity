@@ -28,7 +28,7 @@ const GROUPS := [
 	["Moves bricks", [&"piston", &"sticky_piston", &"release_brick"]],
 	["Traps", [&"dispenser", &"arrow", &"dropper", &"alarm"]],
 	["Wireless", [&"wire_transmitter", &"wire_receiver"]],
-	["Water pressure", [&"pipe", &"pipe_brick", &"intake", &"pump", &"valve", &"pressure_sensor", &"hydraulic_piston", &"outlet", &"water_jet"]],
+	["Water pressure", [&"pipe", &"pipe_brick", &"intake", &"hose_reel", &"pump", &"valve", &"pressure_sensor", &"hydraulic_piston", &"outlet", &"water_jet"]],
 	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest"]],
 ]
 
@@ -60,8 +60,9 @@ const TIPS := {
 	&"valve": "Wired to a pressure tile: step on it and the pipes behind it fill.",
 	&"pressure_sensor": "Behind a comparator: an alarm when the cistern runs low, or a door that opens only once the tank is full.",
 	&"pipe_brick": "Take a pipe out of a cistern: lay pipe bricks into its wall at the intake's level. A shot that breaks one leaks.",
+	&"hose_reel": "No pipe through the wall needed: set it on a cistern's rim facing in, and its hose reads the water from the bottom.",
 	&"pump": "A bucket of water in a pit beside it is enough: the pump gives 15 while its lever is on.",
-	&"hydraulic_piston": "A cistern 15 bricks deep pushes 15 bricks; drain it (or shoot its pipe) and the ram comes in.",
+	&"hydraulic_piston": "A cistern 15 bricks deep pushes 15 bricks -- shared by every hydraulic piston on its pipes: three rams of 5 use it all. Drain it (or shoot its pipe) and they all come in.",
 	&"outlet": "A cistern up a hill, a valve on a pressure tile, outlets in the ceiling: the room floods with exactly the cistern's water. A shot pipe leaks the same way.",
 	&"water_jet": "Facing across a bridge, on a motion sensor and a pump: whoever crosses is blown off. Facing up: a fountain that throws you up a ledge.",
 	&"wire_transmitter": "Same two antenna colours = same channel. Use it to fire a trap far away with no wire to follow.",

@@ -312,8 +312,8 @@ Small stages, each with a probe and a gate, each merged:
    built 2026-12-08** (section 32: pipes, intake, valve, pressure sensor);
    **part b built 2026-12-08** (section 33: pump, hydraulic piston); **part
    c built 2026-12-08** (section 34: outlets, jets, leaks, lava pipes);
-   **the pipe brick built 2026-12-09** (section 35). Left: the hydraulic
-   budget (12) and the hose reel.
+   **the pipe brick built 2026-12-09** (section 35); **the budget and the
+   hose reel built 2026-12-09** (section 36). Stage 6b is done.
 7. Transmitter/receiver, channel = two antenna colours; conductive brick variants.
 8. Later: traps the world generates (dungeons, towers stamped into the field).
 
@@ -1480,6 +1480,53 @@ the intake's 3 through the wall and lights a lamp; dug out, it leaks. (A
 pipe brick with only devices beside it, no pipe, leaves no leak when dug:
 a leak pours from a pipe beside it -- the first try of this gate had none.) Picture `user://dev/wiring_pipe_brick.png`. Main's
 DLL needs an SCons rebuild after this merge (C++).
+
+## 36. Hydraulics: the budget and the hose reel (2026-12-09)
+
+The last two parts of stage 6b, as section 12 has them.
+
+- **The budget** (Create's stress units): a pipe net's pressure is its
+  capacity; each hydraulic piston that is out holds its **load**, the bricks
+  it pushed (1 for a head pushed into air). A set of pipe nets joined over
+  open valves is one budget. A new push goes only if the net's load plus the
+  bricks it moves is at most the pressure ("over budget: 6 + 6 > 10"); a
+  piston's limit is now its pressure minus the load the others hold. When the
+  pressure falls below the load held (the cistern drains, a pump stops, the
+  dam is shot), the net is **overloaded and every piston on it comes in**,
+  dropping what it held -- section 11.5's "drain the reservoir to stop
+  them". Pistons fed by the same intake or pump right beside them (no pipe)
+  share its budget. The wrench reads a piston's load and the net's "load n
+  of p"; a pipe's readout says the load too. The load is saved.
+- **Hose reel** (a brick facing a way): its hose goes down the stud column
+  in front of it, through air and water, to the bottom (at most 16 courses),
+  and its end is an intake there: the still water standing over the end, in
+  whole bricks, is its pressure (sources, running or falling water: 0), and
+  outlets on its net draw from that column. Set one on a pond's bank or a
+  cistern's rim: no pipe through the wall, no intake to sink. It drives the
+  pipes at its sides; the hose is drawn as a thin dark line to its end.
+- A piston that comes in leaves what it pushed where it was (non-sticky, as
+  ever); in the game the collapse then drops it as pieces, so its head may go
+  out again into the gap below -- 1 of the budget, which fits.
+- Code: `WiringPipes.budget` (run last in the pipes' tick), `ram_budget`,
+  `load_of_others`; `MineWiring.piston_limit` takes the others' load off;
+  `pipe_group` / `pipe_load` on the wiring. The hose reel's end is read by
+  `head_from` (the intake's head from any course cell); `FEEDERS` (intake,
+  pump, reel) is what feeds a net, a valve, a sensor or an outlet.
+- Recipe at a workbench (wood 6, iron 2, pipe 8); in the guide's Water
+  pressure group with a tip; the hydraulic piston's tip says the budget.
+
+Tests: `wiring_pipes_probe` 124 ok -- two pistons on one net at 10 with
+stacks of 6 and 6: one pushes, the other stalls ("more than 4"), the
+readouts' "load 6 of 10"; the cistern down to 5: the one out comes in (its
+stack left), the other still stalls; 4 and 4 both go (8 of 10); the load
+saved; two pistons on one intake beside them share it. The reel: its hose 4
+courses down a pit, 3 over its end on the pipe behind it, an outlet on its
+pipe drawing from the pit with the total kept, source water 0, no room in
+front 0. `wiring_probe` 201, `wiring_traps_probe` 113, `puzzle_probe` 135,
+`inventory_probe` 166 ok. `--gate=wiring` (`--pipes`): a real pit, a reel on
+its edge reading 4, two pistons under three real bricks each -- one pushes,
+one stalls -- and the pit drained to 2 brings the one out in. Picture
+`user://dev/wiring_reel.png`.
 
 ## Sources
 
