@@ -3831,7 +3831,17 @@ void BrickTerrain::set_sun_direction(Vector3 to_sun) { g_sun_dir = to_sun; }
 Vector3 BrickTerrain::get_sun_direction() { return g_sun_dir; }
 bool BrickTerrain::sunlit(int x, int z) { return sun_reaches(x, z); }
 
-int BrickTerrain::surface_plate(int x, int z) {
+/// The top solid plate of column (x, z): with `islands` false, the ground's
+/// under any floating island (Docs/TerrainGen2.md 4) -- what the coarse far
+/// tier draws as a heightfield, where an island would be a pillar.
+static int surface_scan(int x, int z, bool islands);
+
+int BrickTerrain::surface_plate(int x, int z) { return surface_scan(x, z, true); }
+
+/// The ground's top under any floating island (the coarse tier's height).
+static int ground_plate(int x, int z) { return surface_scan(x, z, false); }
+
+static int surface_scan(int x, int z, bool islands) {
     if (biomes_on()) {
         // One column decision, then a scan down it: solid_at per plate would
         // decide the column again for every plate of air above the ground.
@@ -3845,7 +3855,7 @@ int BrickTerrain::surface_plate(int x, int z) {
         int last_b = INT_MIN;
         int last_v = MAT_AIR;
         const int placed = highest_edit_near(floor_div(x, TILE), floor_div(z, TILE));
-        const int from = std::max(c.bound_p, placed);
+        const int from = std::max(islands ? c.bound_p : ground_bound_p(c), placed);
         for (int yp = from; yp > floor_p; --yp) {
             int v;
             const int e = any_edits ? edit_at(pack_cell(x, yp, z)) : -1;
@@ -7437,6 +7447,10 @@ int BrickTerrain::cave_biome_at(int x, int yb, int z) {
     return brick::cave_biome_at(p, c, g_field.seed, x, yb, z);
 }
 PackedStringArray BrickTerrain::cave_biome_names() { return brick::cave_biome_names(); }
+Vector3i BrickTerrain::sky_island_at(int x, int z) {
+    const brick::BColumn c = brick::biome_column(g_field.seed, x, z);
+    return c.sky_n > 0 ? Vector3i(c.sky_n, c.sky_lo[c.sky_n - 1], c.sky_hi[c.sky_n - 1]) : Vector3i();
+}
 PackedByteArray BrickTerrain::gen_preview(int64_t seed, Dictionary params, int cx, int cz, int w,
         int h, int step, int mode) {
     return brick::gen_preview((uint32_t)(seed & 0xffffffff), params, cx, cz, w, h, step, mode);
@@ -7465,7 +7479,7 @@ static Dictionary build_coarse_smooth(int tx0, int tz0, int span, int step, uint
     std::vector<float> hq((size_t)V * V);
     for (int cz = 0; cz <= N; ++cz) {
         for (int cx = 0; cx <= N; ++cx) {
-            const float h = (float)(BrickTerrain::surface_plate(gx0 + cx * step, gz0 + cz * step) + 1) * PLATE_M;
+            const float h = (float)(ground_plate(gx0 + cx * step, gz0 + cz * step) + 1) * PLATE_M;
             hq[(size_t)cx + (size_t)V * cz] = std::round(h / BRICK_M) * BRICK_M;
         }
     }
@@ -7481,7 +7495,7 @@ static Dictionary build_coarse_smooth(int tx0, int tz0, int span, int step, uint
             const int px = gx0 + cx * step + step / 2;
             const int pz = gz0 + cz * step + step / 2;
             const int mat = g_field.material_at(px, pz,
-                    floor_div(BrickTerrain::surface_plate(px, pz), PLATES_PER_CELL));
+                    floor_div(ground_plate(px, pz), PLATES_PER_CELL));
             const int painted = layer_colour(px, pz);
             Color col = filament_colour(painted != 0xFF ? painted : material_filament(mat));
             if (!sun_reaches(px, pz)) {
@@ -7580,7 +7594,7 @@ Dictionary BrickTerrain::build_coarse(int tx0, int tz0, int span, int step) {
             const int gx = gx0 + cx * step;
             const int gz = gz0 + cz * step;
             corner[(size_t)cx + (size_t)(N + 1) * cz] =
-                    (float)(surface_plate(gx, gz) + 1) * PLATE_M;
+                    (float)(ground_plate(gx, gz) + 1) * PLATE_M;
         }
     }
 
@@ -7617,7 +7631,7 @@ Dictionary BrickTerrain::build_coarse(int tx0, int tz0, int span, int step) {
             const int px = gx0 + cx * step + step / 2;
             const int pz = gz0 + cz * step + step / 2;
             const int mat = g_field.material_at(px, pz,
-                    floor_div(surface_plate(px, pz), PLATES_PER_CELL));
+                    floor_div(ground_plate(px, pz), PLATES_PER_CELL));
             const int painted_c = layer_colour(px, pz);
             Color col = filament_colour(painted_c != 0xFF ? painted_c : material_filament(mat));
             if (!sun_reaches(px, pz)) {
@@ -8870,6 +8884,15 @@ struct SkyGrid {
     int floor_raw(int x, int z) {
         int top_c;
         int lx, lz;
+        // A floating island (Docs/TerrainGen2.md 4) is no roof: the air
+        // under it is out of doors, so the walk starts under its bottom.
+        int isl_lo = INT_MAX;
+        if (biomes && sky_near(gen_params(), g_field.seed, x, z)) {
+            const BColumn col = column(x, z);
+            if (col.sky_n > 0) {
+                isl_lo = col.sky_lo[0];
+            }
+        }
         const LiveColumn *lc = nullptr;
         if (!(surface && sample_has(x, z, lx, lz))) {
             lc = live_col(x, z);
@@ -8878,7 +8901,7 @@ struct SkyGrid {
             // The live column holds every solid plate of it (its plates reach
             // past the top of anything there): the highest opaque course in
             // it, else (open to below its plates) the generator's way.
-            const int hi_c = floor_div(lc->y0 + lc->n, PLATES_PER_CELL) - 1;
+            const int hi_c = std::min(floor_div(lc->y0 + lc->n, PLATES_PER_CELL) - 1, isl_lo - 1);
             const int lo_c = floor_div(lc->y0 + PLATES_PER_CELL - 1, PLATES_PER_CELL);
             for (int c = hi_c; c >= lo_c; --c) {
                 if (opaque(x, c, z)) {
@@ -8887,7 +8910,7 @@ struct SkyGrid {
             }
         }
         if (surface && sample_has(x, z, lx, lz)) {
-            top_c = floor_div(s->tp[TileSample::idx(lx, lz)], PLATES_PER_CELL);
+            top_c = std::min(floor_div(s->tp[TileSample::idx(lx, lz)], PLATES_PER_CELL), isl_lo - 1);
         } else if (!surface && biomes) {
             // Deep in the ground, the box's top is far under the surface: the
             // first opaque cell above the box settles it, and is nearly
@@ -8895,7 +8918,7 @@ struct SkyGrid {
             // needs the scan down from the box's top.
             const BColumn col = column(x, z);
             const int placed = highest_edit_near(floor_div(x, TILE), floor_div(z, TILE));
-            const int lim = floor_div(std::max(col.bound_p, placed), PLATES_PER_CELL) + 1;
+            const int lim = std::min(floor_div(std::max(col.bound_p, placed), PLATES_PER_CELL) + 1, isl_lo - 1);
             for (int c = c1() + 1; c <= lim; ++c) {
                 if (opaque_raw(x, c, z)) {
                     return c + 1;
@@ -8912,7 +8935,9 @@ struct SkyGrid {
             bool whole = false;
             const int yp = surface_scan(x, z, mat, whole);
             top_c = floor_div(yp, PLATES_PER_CELL);
-            if (whole && top_c >= c0 && mat != MAT_AIR && !material_is_glass(mat)) {
+            if (top_c >= isl_lo) {
+                top_c = isl_lo - 1;
+            } else if (whole && top_c >= c0 && mat != MAT_AIR && !material_is_glass(mat)) {
                 return top_c + 1;
             }
         } else {
@@ -16773,6 +16798,8 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::biome_names);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("cave_biome_at", "x", "yb", "z"),
         &BrickTerrain::cave_biome_at);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("sky_island_at", "x", "z"),
+        &BrickTerrain::sky_island_at);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("cave_biome_names"),
         &BrickTerrain::cave_biome_names);
     ClassDB::bind_static_method("BrickTerrain",

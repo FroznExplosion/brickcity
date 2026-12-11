@@ -517,12 +517,16 @@ int spring_course(int x, int z, int gen_top) {
         const BColumn c = biome_column(seed, nx, nz);
         // Its real top: cliffs are mostly the overhang band over the base
         // surface, so scan down from the band's top to the first solid.
+        // (The ground's top: a floating island over it is no cliff.)
         int top = c.sb;
-        for (int yb = c.bound_p / 3; yb > c.sb; --yb) {
+        for (int yb = ground_bound_p(c) / 3; yb > c.sb; --yb) {
             if (biome_cell(c, seed, nx, yb, nz) != MAT_AIR) { top = yb; break; }
         }
         if (top - 3 >= gen_top) return top - 1;
     }
+    // A waterfall off a floating island's rim (Docs/TerrainGen2.md 4).
+    const int fall = sky_fall_course(gen_params(), seed, x, z);
+    if (fall != INT_MIN) return fall;
     return NO_SPRING;
 }
 

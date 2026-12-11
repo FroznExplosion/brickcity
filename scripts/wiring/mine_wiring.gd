@@ -163,6 +163,10 @@ const DEVICES := {
 	&"turntable": {"kind": "turntable", "plates": 3, "w": 2, "d": 2, "facing": true},
 	# Section 38: scripts/wiring/wiring_winch.gd. Its rope goes down in front.
 	&"winch": {"kind": "winch", "plates": 3, "facing": true},
+	# Stage 5b (section 39): scripts/wiring/wiring_bore.gd. A placer lays a
+	# brick of its slots in front; a breaker breaks the brick in front.
+	&"placer": {"kind": "placer", "plates": 3, "facing": true},
+	&"breaker": {"kind": "breaker", "plates": 3, "facing": true},
 	# Puzzles (Docs/MinePuzzles.md 9): scripts/puzzles/puzzle_sites.gd.
 	&"solve_brick": {"kind": "solve", "plates": 3, "w": 2, "d": 2, "facing": true, "omni": true},
 	&"dial": {"kind": "dial", "plates": 3, "facing": true, "omni": true},
@@ -852,7 +856,9 @@ func use_device(c: Vector3i, how := "use") -> bool:
 				WiringTurns.use(self, c, d)
 			"winch":
 				WiringWinch.use(self, c, d)
-			"dispenser", "dropper", "motion", "light", "fluidsense":
+			"breaker":
+				WiringBore.use(self, c, d)
+			"dispenser", "dropper", "placer", "motion", "light", "fluidsense":
 				return WiringTraps.use(self, c, d)
 			"gate":
 				match str(def.get("op", "")):
@@ -2942,6 +2948,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringTurns.build(self, root, box)
 		"winch":
 			WiringWinch.build(self, root, box)
+		"placer", "breaker":
+			WiringBore.build(self, root, str(def.kind), box, facing)
 		"solve", "dial", "clue", "pplate", "slide", "block":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
@@ -3330,6 +3338,8 @@ func _show_device(c: Vector3i) -> void:
 			WiringTurns.show(self, c, d, node)
 		"winch":
 			WiringWinch.show(self, c, d, node)
+		"placer", "breaker":
+			WiringBore.show(self, d, node)
 		"solve", "dial", "clue", "pplate", "slide", "block":
 			PuzzleSites.show(self, d, node)
 		"switch":

@@ -15,6 +15,10 @@ extends SceneTree
 ##   * biome mix: every biome the defaults list shows up somewhere in 8 km.
 ##   * relief: basins below the sea line, mountains well above it.
 ##   * overhangs: solid over air above the 2D surface, on cliff ground.
+##   * floating islands (Docs/TerrainGen2.md 4): the defaults have some; an
+##     island column is solid over its run and air under it down to the
+##     ground (never touching what the ground can reach), the surface and
+##     the top block are the island's; off, or a biome's amount 0, none.
 ##   * ores and layers: ores in stone at their depths, bedrock at the floor
 ##     and carve cannot remove it.
 ##   * bake cost: a tile and a coarse block, so streaming stays affordable.
@@ -78,6 +82,7 @@ func _initialize() -> void:
 	_check_determinism()
 	_check_biomes_and_relief()
 	_check_overhangs()
+	_check_sky_islands()
 	_check_ores_and_bedrock()
 	_check_bake_cost()
 	_check_regenerate()
@@ -854,6 +859,52 @@ func _check_overhangs() -> void:
 			columns += 1
 	print("[mine] overhang/cave columns: %d of %d sampled" % [found, columns])
 	_expect(found > 20, "overhangs or cave roofs exist near the surface")
+
+
+func _check_sky_islands() -> void:
+	var cols := 0
+	var isl := 0
+	var bad_run := 0
+	var bad_gap := 0
+	var bad_top := 0
+	var first := Vector2i(1 << 30, 0)
+	for z in range(-9000, 9000, 47):
+		for x in range(-9000, 9000, 53):
+			cols += 1
+			var s := BrickTerrain.sky_island_at(x, z)
+			if s.x == 0:
+				continue
+			isl += 1
+			if first.x == 1 << 30:
+				first = Vector2i(x, z)
+			# Solid over the top run, air for 4 courses under it.
+			for yb in range(s.y, s.z + 1):
+				if BrickTerrain.solid_at(x, yb * 3 + 1, z) == 0:
+					bad_run += 1
+					break
+			if s.x == 1:
+				for yb in range(s.y - 4, s.y):
+					if BrickTerrain.solid_at(x, yb * 3 + 1, z) != 0:
+						bad_gap += 1
+						break
+			if BrickTerrain.surface_plate(x, z) != s.z * 3 + 2:
+				bad_top += 1
+	print("[mine] floating islands: %d of %d columns (%.2f %%)" % [isl, cols, 100.0 * isl / cols])
+	_expect(isl > 20, "the defaults have floating islands")
+	_expect(bad_run == 0, "an island run is solid (%d columns not)" % bad_run)
+	_expect(bad_gap == 0, "air under an island before the ground (%d columns not)" % bad_gap)
+	_expect(bad_top == 0, "the surface is the island's top (%d columns not)" % bad_top)
+	if first.x != 1 << 30:
+		var top_mat := BrickTerrain.solid_at(first.x, BrickTerrain.sky_island_at(first.x, first.y).z * 3 + 1, first.y)
+		_expect(top_mat != 0, "an island's top course is ground")
+	BrickTerrain.set_gen_params({"sky_islands": false})
+	var off := 0
+	for z in range(-9000, 9000, 47):
+		for x in range(-9000, 9000, 53):
+			if BrickTerrain.sky_island_at(x, z).x > 0:
+				off += 1
+	_expect(off == 0, "islands off: none (%d)" % off)
+	_reset_gen()
 
 
 func _check_ores_and_bedrock() -> void:
