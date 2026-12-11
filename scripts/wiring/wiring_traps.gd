@@ -58,7 +58,8 @@ extends RefCounted
 
 const SIDES: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]
 const KIND_OF := {&"dispenser": "dispenser", &"dropper": "dropper", &"release_brick": "release", &"alarm": "alarm",
-		&"motion_sensor": "motion", &"light_sensor": "light", &"fluid_sensor": "fluidsense"}
+		&"motion_sensor": "motion", &"light_sensor": "light", &"fluid_sensor": "fluidsense",
+		&"placer": "placer", &"breaker": "breaker"}
 ## The sensors (section 28).
 const SENSORS := ["motion", "light", "fluidsense"]
 ## A motion sensor's reach, studs, by its setting (RMB steps it).
@@ -107,7 +108,7 @@ static func is_terrain(item: StringName) -> bool:
 
 
 static func has_slots(item: StringName) -> bool:
-	return item == &"dispenser" or item == &"dropper"
+	return item == &"dispenser" or item == &"dropper" or item == &"placer"
 
 
 ## The release brick's material: the building colour (MAT_FIL_BASE + a
@@ -253,6 +254,9 @@ static func flush(w) -> void:
 	var edits: Array = w.trap_edits.duplicate()
 	w.trap_edits.clear()
 	for e in edits:
+		if e[0] is String:
+			WiringBore.act(w, e[1])    # a placer or breaker (section 39)
+			continue
 		_edit(w, e[0], e[1], int(e[2]))
 		if e[3] != null and w.devices.has(e[3]):
 			w.devices[e[3]].erase("pending")
@@ -308,9 +312,11 @@ static func evaluate(w) -> void:
 				w._show_device(c)
 			continue
 		match kind(d.item):
-			"dispenser", "dropper":
+			"dispenser", "dropper", "placer", "breaker":
 				var p := _power_not_front(w, c, d) > 0
-				if p and int(d.prev) == 0:
+				if WiringBore.is_bore(d.item):
+					WiringBore.evaluate(w, c, d, p)
+				elif p and int(d.prev) == 0:
 					fire(w, c, d)
 				if p != (int(d.prev) > 0):
 					d.prev = 1 if p else 0
@@ -962,6 +968,8 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 			out.append("%d items (RMB)" % n)
 			if d.has("last"):
 				out.append("last: %s" % d.last)
+		"placer", "breaker":
+			out.append_array(WiringBore.readout(w, c, d, _power_not_front(w, c, d)))
 		"release":
 			out.append("let go" if bool(d.on) else "holding")
 			out.append("power %d" % w.power_in(c))
@@ -998,6 +1006,9 @@ static func save_extra(d: Dictionary, e: Dictionary) -> void:
 		e["slots"] = Inventory._save_array(d.get("slots", []))
 	if d.item == &"counter":
 		e["count"] = int(d.get("count", 0))
+	if WiringBore.is_bore(d.item):
+		# Its power as last seen: loading a powered one is no turn-on.
+		e["prev"] = int(d.prev)
 
 
 static func restore_extra(d: Dictionary, e: Dictionary) -> void:
@@ -1009,6 +1020,8 @@ static func restore_extra(d: Dictionary, e: Dictionary) -> void:
 		d.timer = RELEASE_HOLD
 	if d.item == &"counter":
 		d["count"] = int(e.get("count", 0))
+	if WiringBore.is_bore(d.item):
+		d.prev = int(e.get("prev", 0))
 
 
 # ---------------------------------------------------------------------------

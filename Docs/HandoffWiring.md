@@ -1,10 +1,10 @@
-# Handoff: mine-world wiring (2026-12-10)
+# Handoff: mine-world wiring (2026-12-11)
 
 The design and history are in `Docs/MineWiring.md`; this note says where it
 stands, what is left and what to build next. In game it is called **wire /
 wiring** (the item "Wire" keeps the id `cable`; redstone ore shows as "Wire ore").
 
-## 1. State: stages 1-7, 6b (hydraulics) and 4b (turntable, winch) are merged
+## 1. State: stages 1-7, 6b (hydraulics), 4b (turntable, winch) and 5b (placer, breaker) are merged
 
 | Stage | What | Doc |
 |---|---|---|
@@ -22,18 +22,20 @@ wiring** (the item "Wire" keeps the id `cable`; redstone ore shows as "Wire ore"
 | extra | comparator | 31 |
 | 6b | hydraulics: pipes, intake, valve, pressure sensor; pump, hydraulic piston; outlets, jets, leaks, lava; pipe brick (MAT 43); budget, hose reel | 32-36 |
 | 4b | turntable (the mover turns as well as steps), winch | 37, 38 |
+| 5b | placer (lays a brick from its slots), breaker (breaks the brick in front; reach 1 or 2) | 39 |
 
-Last merge into main: a28354d8 (the winch), 2026-12-10. Branch `mine-wiring`
-has nothing unmerged.
+Last merge into main: stage 5b (placer and breaker), 2026-12-11. Branch
+`mine-wiring` has nothing unmerged.
 
 Code: `scripts/wiring/` -- `mine_wiring.gd` (`MineWiring`, the layer, nets,
 tick, devices), `wiring_traps.gd` (kit, sensors, counter, comparator; static,
 never names MineWiring), `wiring_links.gd` (wireless, wire brick, pipe
 brick), `wiring_pipes.gd` (`WiringPipes`: hydraulics), `wiring_turntable.gd`
-(`WiringTurns`), `wiring_winch.gd` (`WiringWinch`),
+(`WiringTurns`), `wiring_winch.gd` (`WiringWinch`), `wiring_bore.gd`
+(`WiringBore`: placer, breaker),
 `wiring_arrow.gd`, `wiring_guide.gd`, the gates `wiring_gate.gd`,
 `wiring_gaps_gate.gd`, `wiring_traps_gate.gd`, `wiring_pipes_gate.gd`,
-`wiring_turn_gate.gd`. The helper modules are static and take an untyped
+`wiring_turn_gate.gd`, `wiring_bore_gate.gd`. The helper modules are static and take an untyped
 `w` (the MineWiring): two class_name scripts that type each other leak and
 crash headless on exit. Hooks in `scripts/terrain/mine_builder.gd` (aim, RMB,
 LMB, facing, wrench) and `mine_world.gd` (setup, check, shot, blast, save,
@@ -62,18 +64,10 @@ LMB, facing, wrench) and `mine_world.gd` (setup, check, shot, blast, save,
 2. **4b Turntable brick and winch -- DONE (2026-12-10).** The turntable
    (MineWiring.md 37; the mover does turns as well as steps) and the winch
    (38). Tests: `tools/probes/wiring_turn_probe.gd`, `--gate=wiring --turns`.
-3. **5b Placer and breaker bricks -- NEXT** (the user was offered it on
-   2026-12-10 and has not answered yet: ask first). MineWiring.md 12's row:
-   a **placer** lays a block from its slots, a **breaker** breaks the brick
-   in front as a pickaxe; on a piston, a wall that seals behind you or a
-   tunnel bore. Likely shape: a device with item slots (the dropper.s
-   9 slots, `WiringTraps.has_slots`, are the model), a power edge acts once; the placer lays through
-   the same path the builder uses (`mine_builder.gd`), the breaker through
-   the pickaxe's break path (drops as pickups). Both must work riding a
-   piston group (`_shift_riders`) and go in `WiringGuide.GROUPS` with a
-   recipe. Write a MineWiring.md section 39 as you go.
-4. **8 Generated traps**: the world stamps trap rooms (dungeons, towers)
-   into the field.
+3. **5b Placer and breaker bricks -- DONE (2026-12-11).** MineWiring.md
+   39. Tests: `tools/probes/wiring_bore_probe.gd`, `--gate=wiring --bore`.
+4. **8 Generated traps -- NEXT** (the user named it next on 2026-12-11):
+   the world stamps trap rooms (dungeons, towers) into the field.
 5. **2b Ponder-style dioramas**: a small animated scene per part, played
    from the guide.
 
@@ -103,6 +97,10 @@ blocking:
   (pressure is instant over a net); the jet pushes only what is in front.
 - Turntable: one quarter at a time, the group's clutch limit is the piston's
   (12). Winch: 16 courses of rope at most, 12 bricks, steps of one course.
+- Placer and breaker: a bore does not walk on by itself (a piston does not
+  follow what it pushed); the placer lays whole 1x1 bricks of a block in its
+  own first colour only (no pieces, chests, fluids); the breaker takes no
+  parts or detail pieces.
 - The winch gate picture `user://dev/wiring_winch.png` is badly framed (the
   winch and rope at the top are cut off); the checks read bricks, not it.
 - The old `--gate=inventory` 11 failures are gone (`inventory_probe` 166 ok).
@@ -132,9 +130,10 @@ blocking:
   - `tools/probes/wiring_traps_probe.gd` (113 ok)
   - `tools/probes/wiring_pipes_probe.gd` (124 ok)
   - `tools/probes/wiring_turn_probe.gd` (38 ok: turntable and winch)
+  - `tools/probes/wiring_bore_probe.gd` (38 ok: placer and breaker)
   - `puzzle_probe` (135), `inventory_probe` (166) as neighbours.
-  - `res://scenes/terrain_test.tscn -- --gate=wiring` (212 ok, windowed,
-    about 4 min). `--traps`, `--gaps`, `--pipes`, `--turns` run one part
+  - `res://scenes/terrain_test.tscn -- --gate=wiring` (224 ok, windowed,
+    about 4 min). `--traps`, `--gaps`, `--pipes`, `--turns`, `--bore` run one part
     alone. Each part's patch must start clean (`wr.clear()`): a leftover
     device from an earlier part blocks placing.
   - Never run `terrain_test.tscn` without a `--gate` flag: it re-saves the
