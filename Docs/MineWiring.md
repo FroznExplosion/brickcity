@@ -1717,7 +1717,7 @@ last power saved, no turn-on on loading; items and the guide. `wiring_probe`
 lays a real placed brick; a breaker facing it breaks it, the placer lays it
 again; a breaker bites a wall of the world's stone and in survival drops one
 pickup; the piston bore step. Pictures `user://dev/wiring_bore.png`,
-`wiring_bore_ride.png`.
+`wiring_bore_ride.png`. The whole `--gate=wiring`: 224 ok.
 
 ## Sources
 
