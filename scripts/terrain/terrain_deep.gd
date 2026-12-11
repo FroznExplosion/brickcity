@@ -125,7 +125,7 @@ var slow_bakes: Array[String] = []
 ## Frame numbers by section: its last bake started, landed, drawn (the
 ## cave-shot report's trace).
 var trace := {}
-## CAVE SIGHT (Docs/TerrainVisibility.md 6): which sections a line of sight
+## CAVE SIGHT (Docs/TerrainVisibility.md 7): which sections a line of sight
 ## can reach; the rest are hidden (`_hidden`), never their colliders. The mine
 ## world steps it after `follow` and calls apply_sight when it changed.
 var sight := CaveSight.new()

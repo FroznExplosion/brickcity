@@ -1188,6 +1188,14 @@ public:
     /// baking, as the generator's params.
     static void set_skin_depth(double metres);
     static double get_skin_depth();
+    /// THE UNDERGROUND PART (Docs/TerrainVisibility.md B1): build_tile moves
+    /// every triangle whose open side is more than `metres` under its
+    /// column's top out of "mesh" into "under_mesh" (TerrainTile draws it as
+    /// SurfaceUnder: no sun shadow, its own box). 0 = off (one mesh, as
+    /// before), the default; the mine world turns it on. Geometry only: set
+    /// it before baking (a tile drawn keeps its parts until baked again).
+    static void set_under_split(double metres);
+    static double get_under_split();
     /// A SURVEY OF THE DEEP TIER'S BOX (Docs/TerrainVisibility.md step 1):
     /// from `eye` (stud x, plate y, stud z) the sections of a box `radius`
     /// tiles round and `up` / `down` sections over and under the eye's, as
@@ -1195,7 +1203,7 @@ public:
     /// and how many the eye's air reaches through air (generator cells, at
     /// brick resolution, under the tiles' floors). Slow: a probe's.
     static Dictionary survey_deep_box(Vector3i eye, int radius, int up, int down);
-    /// CAVE SIGHT (Docs/TerrainVisibility.md 6, brick_cave_sight.h): from the eye
+    /// CAVE SIGHT (Docs/TerrainVisibility.md 7, brick_cave_sight.h): from the eye
     /// (terrain frame, metres) looking along `dir`, the deep sections a line of
     /// sight through air may reach within the cone of `half_deg` (180 = every
     /// way), in the box `radius` tiles round and `up`/`down` sections; the

@@ -1,6 +1,6 @@
 extends SceneTree
 
-## CAVE SIGHT (Docs/TerrainVisibility.md 6): how many deep sections a search
+## CAVE SIGHT (Docs/TerrainVisibility.md 7): how many deep sections a search
 ## through air hides, and that it never hides one the eye can see. Headless;
 ## timings only with the editor closed (CLAUDE.md).
 ##

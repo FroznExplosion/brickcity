@@ -15,6 +15,13 @@ extends SceneTree
 ##   * entrances: how many tiles say "has an entrance" -- each one's deep
 ##     sections are fetched when the player is near, so if most tiles say so,
 ##     the prefetch loads nearly what the old floor did.
+##   * split (step 3, B1): each tile's mesh cut into its skin and its
+##     underground part (BrickTerrain.set_under_split, 3 bricks, as the mine
+##     world bakes) against one mesh: the parts must hold every triangle of
+##     the one mesh, and no underground triangle may face air within the
+##     split depth of its column's top or open to the sky (it casts no sun
+##     shadow: a face the sun can reach must stay in the skin). How much of
+##     the tile goes under is what the shadow pass loses.
 ##   * survey: from a few eyes in deep caves, how many sections the deep
 ##     tier's box holds at Cave view distance 4 and 8, how many own ground,
 ##     hold any air, and are joined through air to the eye's cave (what A2's
@@ -23,7 +30,8 @@ extends SceneTree
 ## Checks (fail the probe): the skin bakes fewer boxes and triangles than
 ## the old floor; the tiles' floors are higher; a skin tile's floor meets
 ## its sections (no plate owned twice or by nobody, deep_top == mask floor);
-## fewer than 60 % of tiles have an entrance.
+## fewer than 60 % of tiles have an entrance; the split keeps every
+## triangle and puts none the sun can reach under.
 
 var failures := 0
 const TILES := 40
@@ -52,6 +60,7 @@ func _initialize() -> void:
 		var old := _bake(0.0)
 		var new := _bake(5.0)
 		_report(old, new)
+		_split()
 	BrickTerrain.set_skin_depth(5.0)
 	_survey()
 
@@ -142,6 +151,80 @@ func _report(old: Dictionary, new: Dictionary) -> void:
 	_expect(new.tris < old.tris, "the skin bakes fewer triangles (%d < %d)" % [new.tris, old.tris])
 	_expect(new.depth_m < old.depth_m, "the floors are higher")
 	_expect(new.entr < TILES * 0.6, "fewer than 60 %% of tiles have an entrance (%d of %d)" % [new.entr, TILES])
+
+
+## B1: the tiles baked whole and split (5 m skin, as the mine world).
+func _split() -> void:
+	var depth := 3.0 * BrickTerrain.get_brick_metres()
+	var plate := BrickWorld.get_plate_metres()
+	var stud := BrickWorld.get_stud_metres()
+	BrickTerrain.set_skin_depth(5.0)
+	var whole := 0
+	var skin := 0
+	var under := 0
+	var lost := 0
+	var sunlit := 0
+	var examples: Array[String] = []
+	var ms_whole := 0.0
+	var ms_split := 0.0
+	for i in TILES:
+		var tx := i * 5 - 100
+		var tz := 37 - i * 3
+		BrickTerrain.set_under_split(0.0)
+		BrickTerrain.clear_region_cache()
+		var t0 := Time.get_ticks_usec()
+		var a: Dictionary = BrickTerrain.build_tile_uncached(tx, tz)
+		ms_whole += float(Time.get_ticks_usec() - t0) / 1000.0
+		BrickTerrain.set_under_split(depth)
+		BrickTerrain.clear_region_cache()
+		t0 = Time.get_ticks_usec()
+		var b: Dictionary = BrickTerrain.build_tile_uncached(tx, tz)
+		ms_split += float(Time.get_ticks_usec() - t0) / 1000.0
+		var w := _tri(a, "mesh")
+		var s := _tri(b, "mesh")
+		var u := _tri(b, "under_mesh")
+		whole += w
+		skin += s
+		under += u
+		if s + u != w or int(b.get("triangle_count", -1)) != w:
+			lost += 1
+			if examples.size() < 4:
+				examples.append("tile %d,%d: %d + %d of %d (count %d)" % [tx, tz, s, u, w, int(b.get("triangle_count", -1))])
+		# Each underground triangle against the field: the air just off it
+		# must be more than `depth` under its column's surface.
+		var m: Array = b.get("under_mesh", [])
+		if m.is_empty():
+			continue
+		var v: PackedVector3Array = m[Mesh.ARRAY_VERTEX]
+		var nr: PackedVector3Array = m[Mesh.ARRAY_NORMAL]
+		var ix: PackedInt32Array = m[Mesh.ARRAY_INDEX]
+		for t in range(0, ix.size(), 3):
+			var n := (nr[ix[t]] + nr[ix[t + 1]] + nr[ix[t + 2]]).normalized()
+			var c := (v[ix[t]] + v[ix[t + 1]] + v[ix[t + 2]]) / 3.0 + n * (0.5 * plate)
+			var hy := maxf(v[ix[t]].y, maxf(v[ix[t + 1]].y, v[ix[t + 2]].y))
+			var cx := tx * 32 + floori(c.x / stud)
+			var cz := tz * 32 + floori(c.z / stud)
+			var top_m := float(BrickTerrain.surface_plate(cx, cz) + 1) * plate
+			if hy >= top_m - depth + 0.01:
+				# surface_plate is the generated surface: the column's real top
+				# (bond and jagged tops, an overhang) may stand over it.
+				var yp := BrickTerrain.surface_plate(cx, cz) + 40
+				while yp > -2000 and BrickTerrain.solid_at(cx, yp, cz) == 0:
+					yp -= 1
+				top_m = float(yp + 1) * plate
+			# A plate of slack: a drawn cover plate stands one over the field's top.
+			if hy >= top_m - depth + plate + 0.01:
+				sunlit += 1
+				if examples.size() < 8:
+					examples.append("tile %d,%d: under triangle at %.2f m, its column's top %.2f m" % [tx, tz, hy, top_m])
+	print("[tvis] split at %.2f m: %d triangles whole -> skin %d + underground %d (%.0f %% under); bake %.1f -> %.1f ms a tile"
+			% [depth, whole, skin, under, 100.0 * under / maxi(1, whole), ms_whole / TILES, ms_split / TILES])
+	for e in examples:
+		print("[tvis]   " + e)
+	_expect(lost == 0, "the parts hold every triangle of the one mesh (%d tiles off)" % lost)
+	_expect(under > 0, "some cave faces go under (%d)" % under)
+	_expect(sunlit == 0, "no underground triangle faces air near its column's top (%d)" % sunlit)
+	BrickTerrain.set_under_split(0.0)
 
 
 ## Eyes in deep caves: down from a few columns, the first stretch of air

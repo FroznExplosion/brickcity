@@ -92,6 +92,8 @@
 			"description": "Set it on the edge of a pond or a cistern, facing the water: its hose drops to the bottom (16 bricks at most), and the end works as an intake there -- one pressure for each brick of still water over it. The pipes beside the reel carry it." },
 		"turntable": { "name": "Turntable", "kind": "device", "model": "turntable", "max_stack": 16, "hand": "any", "colour": "#9ea2aa", "glyph": "@",
 			"description": "A 2x2 base that turns what is built on it a quarter turn about its middle -- the bricks on its top and everything stuck to those (12 at most), with any wire or part on them. Right-click: step right, step left (a quarter each time it is powered), swing right, swing left (a quarter while powered, back when not). Build on it with a block in your hand." },
+		"winch": { "name": "Winch", "kind": "device", "model": "winch", "max_stack": 16, "hand": "any", "colour": "#7a5a36", "glyph": "W",
+			"description": "Set it on a ledge facing over the edge: its rope drops to the first brick below and hooks it. Powered, it winches that brick -- and everything stuck to it, above and below, 12 bricks at most -- up a few courses (right-click: 1 to 8); unpowered, it lets it back down. A lift, a portcullis, a cage." },
 		"redstone_ore": { "name": "Wire ore",
 			"description": "Ore with copper-red veins: what wire is made from." },
 		"solve_brick": { "name": "Solve brick", "kind": "device", "model": "solve", "max_stack": 16, "hand": "any", "colour": "#dba833", "glyph": "S",

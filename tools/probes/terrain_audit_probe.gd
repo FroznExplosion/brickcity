@@ -57,10 +57,14 @@ func _initialize() -> void:
 
 	_audit("surface tiles", false)
 	BrickTerrain.set_deep_tier(true)
+	# As the mine world: the underground part apart (Docs/TerrainVisibility.md
+	# B1); the audit reads both parts, so a face lost in the cut is a hole.
+	BrickTerrain.set_under_split(3.0 * BrickTerrain.get_brick_metres())
 	_audit("deep tier on", true)
 	_shoot_some()
 	_audit("after shots", true)
 	_kept_same("deep tier on, after shots", true)
+	BrickTerrain.set_under_split(0.0)
 	BrickTerrain.set_deep_tier(false)
 	_dig_and_place()
 	_kept_same("deep tier off, a pit and a placed block", false)

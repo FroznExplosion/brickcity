@@ -808,6 +808,70 @@ func _run() -> void:
 	_ok("cave pools are generated", pools > 0, "%d pool cells found" % pools)
 	_ok("no pool water beside cave air (closed pockets only)", walls == 0, "%d sides open" % walls)
 
+	# Flooded caves (TerrainGen2.md 12): a flooded region's cave air under its
+	# water table is water, whatever its size; a barrier of rock keeps it from
+	# dry air beside and under it, so none of it moves once it is loaded.
+	BrickTerrain.reset_gen_params()
+	BrickTerrain.set_gen_params({"cave_pools": true})   # as the presets have it
+	var fi := Array(BrickTerrain.cave_biome_names()).find("Flooded Caves")
+	var fl_wet := 0
+	var fl_open := 0
+	var fl_moved := -1
+	var fl_at := Vector3i(1 << 30, 0, 0)
+	var tried := 0
+	for ring in range(0, 40):
+		if fl_wet > 0 or tried >= 6:
+			break
+		for gz in range(-ring, ring + 1):
+			if fl_wet > 0 or tried >= 6:
+				break
+			for gx in range(-ring, ring + 1):
+				if maxi(absi(gx), absi(gz)) != ring or fl_wet > 0 or tried >= 6:
+					continue
+				var x0 := gx * 40
+				var z0 := gz * 40
+				var top := floori(BrickTerrain.surface_plate(x0 + 20, z0 + 20) / 3.0)
+				var ry := -2147483648
+				for r in range(floori(top / 12.0), floori(top / 12.0) - 8, -1):
+					if BrickTerrain.cave_biome_at(x0 + 20, r * 12 + 6, z0 + 20) == fi:
+						ry = r
+						break
+				if ry == -2147483648:
+					continue
+				tried += 1
+				var y0 := ry * 12
+				BrickFluid.reset(20.0, false)
+				BrickFluid.set_centre(Vector3.ZERO, 100000.0)
+				for tz in range(floori((z0 - 1) / 32.0), floori((z0 + 40) / 32.0) + 1):
+					for tx in range(floori((x0 - 1) / 32.0), floori((x0 + 40) / 32.0) + 1):
+						BrickFluid.prime_tile(tx, tz, y0 - 14, y0 + 14)
+				BrickFluid.tick_now(1)
+				var units0 := 0
+				for px in range(x0, x0 + 40):
+					for pz in range(z0, z0 + 40):
+						for b in range(y0, y0 + 12):
+							var fc: Dictionary = _info(px, b, pz)
+							if int(fc.fluid) != 1 or int(fc.solid) != 0:
+								continue
+							fl_wet += 1
+							units0 += int(fc.units)
+							for o in [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1), Vector3i(0, -1, 0)]:
+								var nc: Dictionary = _info(px + o.x, b + o.y, pz + o.z)
+								if int(nc.fluid) == 0 and int(nc.capacity) > 0:
+									fl_open += 1
+				if fl_wet > 0:
+					fl_at = Vector3i(x0, y0, z0)
+					BrickFluid.tick_now(30)
+					var units1 := 0
+					for px in range(x0, x0 + 40):
+						for pz in range(z0, z0 + 40):
+							for b in range(y0, y0 + 12):
+								units1 += _amt(px, b, pz)
+					fl_moved = absi(units1 - units0)
+	_ok("flooded caves hold water", fl_wet > 0, "%d cells in the region at %s (%d regions tried)" % [fl_wet, fl_at, tried])
+	_ok("no flood water beside or over dry air", fl_open == 0, "%d sides open" % fl_open)
+	_ok("flood water holds still", fl_moved == 0, "%d units moved in 30 ticks" % fl_moved)
+
 	# 13. Multiplayer groundwork (11.5): an authority's changes, read from its
 	# change log, rebuild the same water on a mirror that runs no rules.
 	BrickTerrain.set_generator(0)

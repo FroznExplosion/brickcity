@@ -133,6 +133,9 @@ func _run() -> void:
 	# `--mesh-region=16`: step 5a's bake by region, kept regions reused.
 	BrickTerrain.set_mesh_region(mesh_region)
 	BrickTerrain.set_section_region(sec_region)
+	# The underground part apart, as the mine world bakes (Docs/TerrainVisibility.md
+	# B1): its light-only rewrite must fit it too.
+	BrickTerrain.set_under_split(3.0 * BrickTerrain.get_brick_metres())
 	# `--no-live`: every sample from the generated cells and the edit table
 	# (Docs/HandoffEditCells.md step 2's A/B).
 	BrickTerrain.set_live_cells(not ("--no-live" in args))
@@ -391,9 +394,9 @@ func _relight_check(t: Vector2i) -> void:
 	# streamer compares those two.)
 	var kg: Array = BrickTerrain.kept_tile_geometry(t.x, t.y)
 	var geo_bad := ""
-	if kg.size() == 6:
+	if kg.size() == 8:
 		var k := 0
-		for key in ["mesh", "glass_mesh", "behind_mesh"]:
+		for key in ["mesh", "glass_mesh", "behind_mesh", "under_mesh"]:
 			var fa: Array = f.get(key, [])
 			var fv = fa[Mesh.ARRAY_VERTEX] if not fa.is_empty() else PackedVector3Array()
 			var fi = fa[Mesh.ARRAY_INDEX] if not fa.is_empty() else PackedInt32Array()
@@ -417,7 +420,7 @@ func _relight_check(t: Vector2i) -> void:
 	for k in ["slopes", "slopes_long", "slopes_curved", "slope_corners_in", "slope_corners_out", "detail_tiles", "spikes"]:
 		relight_detail += (r.get(k, PackedFloat32Array()) as PackedFloat32Array).size() / 20
 	var bad: Array[String] = []
-	for pair in [["mesh", "mesh"], ["glass_mesh", "glass"], ["behind_mesh", "behind"]]:
+	for pair in [["mesh", "mesh"], ["glass_mesh", "glass"], ["behind_mesh", "behind"], ["under_mesh", "under"]]:
 		var fa: Array = f.get(pair[0], [])
 		var want := PackedByteArray()
 		if not fa.is_empty():

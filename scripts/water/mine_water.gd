@@ -621,7 +621,7 @@ func _show(tile: Vector2i, water: Array, lava: Array, built_s := -1.0) -> void:
 	_sight_tile(tile, mi)
 
 
-## CAVE SIGHT (Docs/TerrainVisibility.md 6), set by the mine world: a tile's
+## CAVE SIGHT (Docs/TerrainVisibility.md 7), set by the mine world: a tile's
 ## water and lava are hidden when no line of sight through air reaches the
 ## heights its mesh spans (its lava light stays: light goes round corners).
 var sight: CaveSight = null

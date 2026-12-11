@@ -1,7 +1,7 @@
 class_name CaveSight
 extends RefCounted
 
-## CAVE SIGHT (Docs/TerrainVisibility.md 6): underground, only the deep
+## CAVE SIGHT (Docs/TerrainVisibility.md 7): underground, only the deep
 ## sections (and fluid tiles) the eye can see are drawn.
 ##
 ## Two answers, both on a worker, never waited on (CLAUDE.md):

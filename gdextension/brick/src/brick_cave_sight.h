@@ -1,7 +1,7 @@
 #ifndef BRICK_CAVE_SIGHT_H
 #define BRICK_CAVE_SIGHT_H
 
-// CAVE SIGHT (Docs/TerrainVisibility.md 6): which deep sections the eye can
+// CAVE SIGHT (Docs/TerrainVisibility.md 7): which deep sections the eye can
 // see, through air, so the rest are not drawn.
 //
 // Every section is cut into 4 x 4 x 4 CELLS of 8 studs x 8 bricks x 8 studs

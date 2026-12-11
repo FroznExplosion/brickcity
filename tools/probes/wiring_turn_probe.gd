@@ -1,6 +1,7 @@
 extends SceneTree
 
-## Stage 4b, the turntable (Docs/MineWiring.md 37): the rules, on a ground of
+## Stage 4b, the turntable and the winch (Docs/MineWiring.md 37, 38): the
+## rules, on a ground of
 ## the probe's own (flat, solid under plate 0) with placed bricks of its own
 ## (the wiring's rect_fn / clear_fn / lay_fn / mark_fn, as wiring_probe's
 ## pistons). What the real terrain, the stand-in and the builder do is
@@ -24,6 +25,14 @@ extends SceneTree
 ##             stall (12 at most).
 ##   held      the collapse's question: a brick on its top is held up.
 ##   empty     with nothing on it, the lever still turns its disc.
+##   winch     on a pillar 3 courses tall facing +x, its rope down x = 1: a
+##             1x1 on the ground hooked; on (travel 3): up 3 courses, held up
+##             for the collapse; off: back down; a stack of 3 (a portcullis)
+##             hooked by its top lifts whole (the bottom off the ground); a
+##             lamp on the lifted brick rides; ground over a brick's other
+##             stud stops it a course up (stalled); a rope on the ground:
+##             nothing hooked; 13 clutched bricks stall; RMB steps the travel;
+##             saved up, no move on loading.
 ##   save      its mode and how far it turned come back -- and loading it with
 ##             its lever on is no turn-on (it turned again once, before its
 ##             last power was saved).
@@ -120,6 +129,7 @@ func _init() -> void:
 	_swing(_w)
 	_stall(_w)
 	_held_empty_save(_w)
+	_winch(_w)
 	_w.queue_free()
 	print("WIRING-TURN-PROBE %s (%d ok, %d fail)" % ["PASS" if _fail == 0 else "FAIL", _pass, _fail])
 	quit(0 if _fail == 0 else 1)
@@ -271,3 +281,94 @@ func _held_empty_save(w: MineWiring) -> void:
 	w.restore(saved)
 	_ok("its mode and how far it turned come back, no turn on loading (%s)" % w.readout({"device": T}),
 			w.devices.has(T) and int(w.devices[T].setting) == 1 and int(w.devices[T].get("turns", 0)) == 3)
+
+
+# --- the winch -----------------------------------------------------------------
+
+const WINCH := Vector3i(0, 9, 0)
+const WLEVER := Vector3i(0, 9, 1)
+
+
+## A pillar (x 0, z 0..1, 3 courses), a winch on it facing +x (its rope down
+## x = 1, z = 0), a lever beside it; travel `travel`.
+func _winch_at(w: MineWiring, travel := 3) -> void:
+	_fresh(w)
+	for z in 2:
+		for y in 9:
+			_extra[Vector3i(0, y, z)] = 4
+	w.place_device(WINCH, &"winch", false, false, 0, travel)
+	w.place_device(WLEVER, &"lever")
+
+
+func _ticks(w: MineWiring, n: int) -> void:
+	for i in n:
+		w.tick()
+
+
+func _winch(w: MineWiring) -> void:
+	print("winch")
+	_winch_at(w)
+	_brick(1, 0, 0)
+	w.tick()
+	_ok("a winch on a ledge, its rope down to a 1x1 on the ground: hooked (%s)" % w.readout({"device": WINCH}),
+			w.devices.has(WINCH) and w.readout({"device": WINCH}).contains("hooked 1 bricks"))
+	w.use_device(WLEVER)
+	_ticks(w, 6)
+	_ok("on, travel 3: up 3 courses, one at a time (up %d)" % int(w.devices[WINCH].get("raised", 0)),
+			_is_brick(1, 3, 0) and not _is_brick(1, 0, 0) and int(w.devices[WINCH].raised) == 3)
+	_ok("held up on its rope: the collapse leaves it", w.holds(PackedInt32Array([1, 9, 0, 1, 1, 5])))
+	w.use_device(WLEVER)
+	_ticks(w, 6)
+	_ok("off: back down to the ground", _is_brick(1, 0, 0) and int(w.devices[WINCH].raised) == 0)
+	# A portcullis: three stacked, hooked by the top one, lifted whole.
+	_winch_at(w, 1)
+	for k in 3:
+		_brick(1, k, 0)
+	w.use_device(WLEVER)
+	_ticks(w, 3)
+	_ok("a stack of 3 hooked by its top lifts whole, its bottom off the ground", _is_brick(1, 1, 0)
+			and _is_brick(1, 3, 0) and not _is_brick(1, 0, 0))
+	# A lamp on the lifted brick rides.
+	_winch_at(w)
+	_brick(1, 0, 0)
+	var lamp := Vector3i(1, 3, 0)
+	var placed := w.place_device(lamp, &"lamp")
+	w.use_device(WLEVER)
+	_ticks(w, 6)
+	_ok("a lamp standing on the lifted brick rides up with it", placed and _is_brick(1, 3, 0) and w.devices.has(Vector3i(1, 12, 0)))
+	# Ground over a 2x1's other stud: a course up, then stalled.
+	_winch_at(w)
+	_brick(1, 0, 0, 2, 1)
+	for p in 3:
+		_extra[Vector3i(2, 6 + p, 0)] = 4
+	w.use_device(WLEVER)
+	_ticks(w, 6)
+	_ok("ground over its other stud: a course up, then stalled (%s)" % str(w.devices[WINCH].get("stall", "")),
+			_is_brick(1, 1, 0, 2, 1) and int(w.devices[WINCH].raised) == 1 and str(w.devices[WINCH].stall).contains("ground"))
+	_ok("and it keeps trying (live)", w._live())
+	# The rope on the ground: nothing to lift.
+	_winch_at(w)
+	w.use_device(WLEVER)
+	_ticks(w, 3)
+	_ok("its rope on the ground: nothing to lift (%s)" % w.readout({"device": WINCH}),
+			int(w.devices[WINCH].get("raised", 0)) == 0 and w.readout({"device": WINCH}).contains("nothing to lift"))
+	# 13 clutched: stalled.
+	_winch_at(w)
+	for k in 13:
+		_brick(1, k, 0)
+	w.use_device(WLEVER)
+	_ticks(w, 3)
+	_ok("13 bricks clutched to the hook: stalled (%s)" % str(w.devices[WINCH].get("stall", "")),
+			_is_brick(1, 0, 0) and str(w.devices[WINCH].get("stall", "")).contains("more than 12"))
+	# RMB steps the travel; saved.
+	_winch_at(w)
+	w.use_device(WINCH)
+	_ok("RMB: travel 3 -> 4", int(w.devices[WINCH].setting) == 4)
+	_brick(1, 0, 0)
+	w.use_device(WLEVER)
+	_ticks(w, 6)
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(w.to_save()))
+	w.restore(saved)
+	_ticks(w, 2)
+	_ok("saved: travel 4, up 3 (wound in at its own course), no move on loading (up %d)" % int(w.devices[WINCH].get("raised", 0)),
+			int(w.devices[WINCH].setting) == 4 and int(w.devices[WINCH].raised) == 3 and _is_brick(1, 3, 0))

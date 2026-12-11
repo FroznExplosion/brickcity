@@ -49,6 +49,7 @@
 		{ "name": "Water jet", "inputs": { "iron_ingot": 2, "gold_ingot": 1 }, "station": "workbench", "output": "water_jet", "category": "items" },
 		{ "name": "Pipe brick", "inputs": { "#stone": 12, "pipe": 4 }, "station": "workbench", "output": "pipe_brick", "count": 12, "category": "items" },
 		{ "name": "Hose reel", "inputs": { "wood": 6, "iron_ingot": 2, "pipe": 8 }, "station": "workbench", "output": "hose_reel", "category": "items" },
-		{ "name": "Turntable", "inputs": { "#stone": 12, "iron_ingot": 2, "cable": 2 }, "station": "workbench", "output": "turntable", "category": "items" }
+		{ "name": "Turntable", "inputs": { "#stone": 12, "iron_ingot": 2, "cable": 2 }, "station": "workbench", "output": "turntable", "category": "items" },
+		{ "name": "Winch", "inputs": { "wood": 6, "iron_ingot": 2, "cable": 2 }, "station": "workbench", "output": "winch", "category": "items" }
 	]
 }
