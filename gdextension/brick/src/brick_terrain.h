@@ -1339,6 +1339,9 @@ public:
     /// The underground biome at cell (x, yb, z) (Docs/TerrainGen2.md 3): an
     /// index into cave_biome_names(), -1 plain rock.
     static int cave_biome_at(int x, int yb, int z);
+    /// The floating islands over column (x, z) (Docs/TerrainGen2.md 4):
+    /// (runs, the top run's bottom course, its top course); (0, 0, 0) none.
+    static Vector3i sky_island_at(int x, int z);
     static PackedStringArray cave_biome_names();
     static PackedByteArray gen_preview(int64_t seed, Dictionary params, int cx, int cz, int w, int h,
             int step, int mode);

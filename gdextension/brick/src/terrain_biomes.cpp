@@ -46,6 +46,8 @@ static inline float spread(float v) { return clampf(v * 1.9f, -1.0f, 1.0f); }
 
 // --- defaults ----------------------------------------------------------------
 
+static void sky_derive(GenParams &p);
+
 static BiomeDef bdef(const char *name, int kind, float t, float h, float w, int top, int under,
         int ud, int under2, int u2d, int stone, float hill, int map) {
     BiomeDef b;
@@ -137,6 +139,24 @@ void reset_gen_params() {
     p.biomes[B_BADLANDS].cliffs = 1.0f;
     p.biomes[B_STONY_PEAKS].cliffs = 1.0f;
     p.biomes[B_SNOWY_PEAKS].cliffs = 1.0f;
+    // Floating islands (TerrainGen2.md 4): any biome may have them; by
+    // default the wild ones do, the plain and the farmed ones not.
+    auto sky = [&](int id, float amount, float size, float height) {
+        BiomeDef &b = p.biomes[(size_t)id];
+        b.sky = amount;
+        b.sky_size_m = size;
+        b.sky_height_m = height;
+    };
+    sky(B_OCEAN, 0.05f, 45.0f, 35.0f);
+    sky(B_JUNGLE, 0.35f, 30.0f, 38.0f);
+    sky(B_MEADOW, 0.25f, 26.0f, 34.0f);
+    sky(B_DARK_FOREST, 0.12f, 24.0f, 32.0f);
+    sky(B_TAIGA, 0.08f, 24.0f, 36.0f);
+    sky(B_SAVANNA, 0.10f, 34.0f, 36.0f);
+    sky(B_BADLANDS, 0.20f, 28.0f, 34.0f);
+    sky(B_HILLS, 0.30f, 30.0f, 36.0f);
+    sky(B_STONY_PEAKS, 0.20f, 28.0f, 30.0f);
+    sky(B_SNOWY_PEAKS, 0.15f, 26.0f, 28.0f);
     // Landforms (TerrainGen2.md 1): ReTerraForged's nine, in metres.
     auto lf = [](const char *name, int kind, float w, float base, float height, float size, float cliffs) {
         LandformDef L;
@@ -212,6 +232,7 @@ void reset_gen_params() {
         cb("Deep Dark", 0.2f, 0.2f, -0.4f, 85.0f, 400.0f, MAT_DARK_STONE, MAT_DARK_STONE, MAT_DARK_GRASS, 0,
                 0.7f, 0, 0.0f, 4, 1.5f, 0.6f, 0.3f, 1.8f, CF_DRY, 0.7f, 12),
     };
+    sky_derive(p);
     g_params = p;
     g_params_ready = true;
     g_gen_epoch.fetch_add(1);
@@ -345,6 +366,16 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     GP_FLOAT("cave_biome_coverage", cave_biome_coverage)
     GP_FLOAT("cave_climate_influence", cave_climate_influence)
     GP_FLOAT("cave_banding", cave_banding)
+    GP_BOOL("sky_islands", sky_islands)
+    GP_FLOAT("sky_amount", sky_amount)
+    GP_FLOAT("sky_density", sky_density)
+    GP_FLOAT("sky_height_var", sky_height_var)
+    GP_FLOAT("sky_thickness", sky_thickness)
+    GP_INT("sky_underside", sky_underside)
+    GP_INT("sky_layers", sky_layers)
+    GP_FLOAT("sky_layer_gap_m", sky_layer_gap_m)
+    GP_FLOAT("sky_erosion", sky_erosion)
+    GP_FLOAT("sky_falls", sky_falls)
     // Guard rails: a zero scale is a division by zero and a world of NaN.
     p.continent_size_m = std::max(p.continent_size_m, 200.0f);
     p.continent_jitter = clampf(p.continent_jitter, 0.0f, 1.0f);
@@ -370,6 +401,15 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     p.cave_biome_coverage = clampf(p.cave_biome_coverage, 0.0f, 1.0f);
     p.cave_climate_influence = clampf(p.cave_climate_influence, 0.0f, 1.0f);
     p.cave_banding = clampf(p.cave_banding, -1.0f, 1.0f);
+    p.sky_amount = clampf(p.sky_amount, 0.0f, 10.0f);
+    p.sky_density = clampf(p.sky_density, 0.25f, 200.0f);
+    p.sky_height_var = clampf(p.sky_height_var, 0.0f, 1.0f);
+    p.sky_thickness = clampf(p.sky_thickness, 0.1f, 4.0f);
+    p.sky_underside = std::min(std::max(p.sky_underside, 0), 2);
+    p.sky_layers = std::min(std::max(p.sky_layers, 1), 3);
+    p.sky_layer_gap_m = clampf(p.sky_layer_gap_m, 4.0f, 200.0f);
+    p.sky_erosion = clampf(p.sky_erosion, 0.0f, 1.0f);
+    p.sky_falls = clampf(p.sky_falls, 0.0f, 1.0f);
 
     if (d.has("bands")) {
         const Array a = d["bands"];
@@ -411,6 +451,10 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
             b.under2_depth = std::max((int)o.get("under2_depth", b.under2_depth), 0);
             b.hilliness = clampf((float)(double)o.get("hilliness", b.hilliness), 0.0f, 3.0f);
             b.cliffs = clampf((float)(double)o.get("cliffs", b.cliffs), 0.0f, 1.0f);
+            b.sky = clampf((float)(double)o.get("sky", b.sky), 0.0f, 1.0f);
+            b.sky_size_m = clampf((float)(double)o.get("sky_size_m", b.sky_size_m), 4.0f, 400.0f);
+            b.sky_size_var = clampf((float)(double)o.get("sky_size_var", b.sky_size_var), 0.0f, 1.0f);
+            b.sky_height_m = clampf((float)(double)o.get("sky_height_m", b.sky_height_m), 6.0f, 300.0f);
         }
     }
     if (d.has("cave_biomes")) {
@@ -454,6 +498,7 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
             L.cliffs = clampf((float)(double)o.get("cliffs", L.cliffs), 0.0f, 2.0f);
         }
     }
+    sky_derive(p);
 }
 
 Dictionary gen_params_to_dict() {
@@ -546,6 +591,16 @@ Dictionary gen_params_to_dict() {
     d["cave_biome_coverage"] = p.cave_biome_coverage;
     d["cave_climate_influence"] = p.cave_climate_influence;
     d["cave_banding"] = p.cave_banding;
+    d["sky_islands"] = p.sky_islands;
+    d["sky_amount"] = p.sky_amount;
+    d["sky_density"] = p.sky_density;
+    d["sky_height_var"] = p.sky_height_var;
+    d["sky_thickness"] = p.sky_thickness;
+    d["sky_underside"] = p.sky_underside;
+    d["sky_layers"] = p.sky_layers;
+    d["sky_layer_gap_m"] = p.sky_layer_gap_m;
+    d["sky_erosion"] = p.sky_erosion;
+    d["sky_falls"] = p.sky_falls;
     Array bands;
     for (const DeepBand &b : p.bands) {
         Dictionary e;
@@ -584,6 +639,10 @@ Dictionary gen_params_to_dict() {
         e["under2_depth"] = b.under2_depth;
         e["hilliness"] = b.hilliness;
         e["cliffs"] = b.cliffs;
+        e["sky"] = b.sky;
+        e["sky_size_m"] = b.sky_size_m;
+        e["sky_size_var"] = b.sky_size_var;
+        e["sky_height_m"] = b.sky_height_m;
         e["map_colour"] = b.map_colour;
         biomes.push_back(e);
     }
@@ -1278,6 +1337,291 @@ static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z) {
     return col;
 }
 
+// --- floating islands (Docs/TerrainGen2.md 4) ---------------------------------
+//
+// A second band over the column: islands on a jittered grid of cells
+// (`sky_density` cells a km²), one grid a layer, each layer higher. A cell
+// holds an island by the amount of the biome under its middle; the island
+// takes that biome's size, size variation, height and materials. Its shape:
+// an ellipse (aspect and turn per island), warped and with a ragged rim; a
+// flattened dome on top and under it a flat, tapered or spiky underside.
+// Pure in (x, z): a column asks the 3x3 cells round it in each layer, each
+// worked out once a thread (the ground under its middle is a column_base).
+// An island never reaches down into what the ground can reach: a column
+// keeps its runs SKY_CLEAR courses over the band's top.
+
+static void sky_derive(GenParams &p) {
+    static std::atomic<uint32_t> sig{ 1 };
+    float any = 0.0f;
+    if (p.sky_islands) {
+        for (const BiomeDef &b : p.biomes) {
+            if (b.enabled) {
+                any = std::max(any, b.sky * p.sky_amount);
+            }
+        }
+    }
+    p.sky_any = any;
+    p.sky_sig = sig.fetch_add(1);
+}
+
+namespace {
+constexpr int SKY_CLEAR = 12;   ///< courses: the band (3 over) and the jagged surface (6 up), and a gap
+struct SkyCell {
+    int i = INT_MIN, j = 0, layer = -1;
+    uint32_t seed = 0, sig = 0;
+    bool on = false;
+    float cx = 0.0f, cz = 0.0f;     ///< metres
+    float r = 0.0f;                 ///< metres
+    float ax = 1.0f, ca = 1.0f, sa = 0.0f;
+    float base = 0.0f;              ///< absolute metres: the rim
+    float top_h = 0.0f, depth = 0.0f;
+    float snow_y = 0.0f;            ///< absolute metres: a top over this is snow
+    uint32_t salt = 0;
+    uint8_t top = 1, under = 2, stone = 4, ud = 3;
+};
+struct SkyThread {
+    SkyCell c[512];
+};
+thread_local SkyThread *t_sky = nullptr;
+
+inline float sky_grid_m(const GenParams &p) {
+    return 1000.0f / std::sqrt(p.sky_density);
+}
+
+const SkyCell &sky_cell(const GenParams &p, uint32_t seed, int layer, int i, int j) {
+    if (t_sky == nullptr) {
+        t_sky = new SkyThread();
+    }
+    SkyCell &s = t_sky->c[nhash(i, j, layer, 0x51A7U) & 511U];
+    if (s.i == i && s.j == j && s.layer == layer && s.seed == seed && s.sig == p.sky_sig) {
+        return s;
+    }
+    s.i = i;
+    s.j = j;
+    s.layer = layer;
+    s.seed = seed;
+    s.sig = p.sky_sig;
+    s.on = false;
+    const uint32_t ls = seed + 9001U + (uint32_t)layer * 7717U;
+    auto u = [&](int k) { return (float)(nhash(i, j, k, ls) >> 8) * (1.0f / 16777216.0f); };
+    const float g = sky_grid_m(p);
+    s.cx = ((float)i + 0.15f + 0.7f * u(1)) * g;
+    s.cz = ((float)j + 0.15f + 0.7f * u(2)) * g;
+    const float lk = std::pow(0.55f, (float)layer);
+    // Cheap first: a cell no biome could fill needs no ground.
+    if (u(3) >= p.sky_any * lk) {
+        return s;
+    }
+    const BColumn gc = column_base(p, seed, (int)std::floor(s.cx / STUD_M), (int)std::floor(s.cz / STUD_M));
+    const BiomeDef &b = p.biomes[(size_t)gc.biome];
+    if (!b.enabled || u(3) >= b.sky * p.sky_amount * lk) {
+        return s;
+    }
+    s.on = true;
+    s.salt = nhash(i, j, layer, ls + 31U);
+    s.r = clampf(b.sky_size_m * (1.0f + b.sky_size_var * (2.0f * u(4) - 1.0f)) * std::pow(0.8f, (float)layer),
+            4.0f, g * 0.95f);
+    s.ax = 0.7f + 0.6f * u(5);
+    const float ang = u(6) * 6.2831853f;
+    s.ca = std::cos(ang);
+    s.sa = std::sin(ang);
+    const float ground = (float)std::max(gc.sb, fbrick(p.sea_m)) * BRICK_M;
+    s.base = ground + b.sky_height_m * (1.0f + p.sky_height_var * (2.0f * u(7) - 1.0f))
+            + (float)layer * p.sky_layer_gap_m;
+    s.top_h = 1.2f + s.r * 0.08f;
+    s.depth = s.r * 0.7f * p.sky_thickness;
+    // Its materials: the biome's, a land biome's by climate over water's
+    // edges (a sand-topped island over the sea reads as a stray beach).
+    const BiomeDef *m = &b;
+    if (b.kind != BK_LAND && b.kind != BK_HILLS && b.kind != BK_PEAKS && b.kind != BK_SNOWY_PEAKS) {
+        const int id = climate_pick(p, gc.temp, gc.humid, 0.0f);
+        if (id >= 0) {
+            m = &p.biomes[(size_t)id];
+        }
+    }
+    s.top = (uint8_t)m->top;
+    s.under = (uint8_t)m->under;
+    s.stone = (uint8_t)m->stone;
+    s.ud = (uint8_t)std::min(std::max(m->under_depth, 1), 6);
+    s.snow_y = m->top == MAT_SNOW ? -1e9f : p.sea_m + p.snow_line_m * p.height_scale;
+    return s;
+}
+
+struct SkyRun {
+    int lo, hi;
+    uint8_t top, under, stone, ud;
+};
+} // namespace
+
+/// The column's floating island runs (BColumn::sky_*), and its bound.
+static void sky_column(const GenParams &p, uint32_t seed, int x, int z, BColumn &col) {
+    if (p.sky_any <= 0.0f) {
+        return;
+    }
+    const float fx = (float)x * STUD_M, fz = (float)z * STUD_M;
+    const float g = sky_grid_m(p);
+    const int floor_b = std::max(col.sb, col.sb_raw) + col.amp + SKY_CLEAR;
+    SkyRun runs[9 * 3];
+    int n = 0;
+    for (int layer = 0; layer < p.sky_layers; ++layer) {
+        const int i0 = (int)std::floor(fx / g), j0 = (int)std::floor(fz / g);
+        for (int dj = -1; dj <= 1; ++dj) {
+            for (int di = -1; di <= 1; ++di) {
+                const SkyCell &s = sky_cell(p, seed, layer, i0 + di, j0 + dj);
+                if (!s.on) {
+                    continue;
+                }
+                const float dx = fx - s.cx, dz = fz - s.cz;
+                const float reach = s.r * 1.45f;
+                if (dx * dx + dz * dz > reach * reach) {
+                    continue;
+                }
+                // Warped, so a rim wanders; then the ellipse.
+                const float ws = s.r * 0.7f;
+                const float wx = dx + s.r * 0.22f * perlin2(fx / ws, fz / ws, s.salt);
+                const float wz = dz + s.r * 0.22f * perlin2(fx / ws + 3.7f, fz / ws - 1.9f, s.salt + 1U);
+                const float uu = (wx * s.ca + wz * s.sa) / (s.r * s.ax);
+                const float vv = (wz * s.ca - wx * s.sa) / (s.r / s.ax);
+                float d = std::sqrt(uu * uu + vv * vv);
+                if (p.sky_erosion > 0.0f) {
+                    // The rim ragged at a few metres: bites and spurs.
+                    d *= 1.0f + p.sky_erosion * 0.3f * pfbm2(fx / 4.0f, fz / 4.0f, s.salt + 2U, 2)
+                            * smoothstep(0.55f, 0.95f, d);
+                }
+                if (d >= 1.0f) {
+                    continue;
+                }
+                const float d2 = d * d;
+                float top = s.base + s.top_h * std::sqrt(std::max(0.0f, 1.0f - d2 * d2))
+                        + 0.9f * (1.0f - d) * perlin2(fx / 11.0f, fz / 11.0f, s.salt + 3U);
+                float bot;
+                if (p.sky_underside == 0) {
+                    // Flat: a slab a few bricks thick, rounded at the rim.
+                    bot = s.base - std::min(3.0f, 0.15f * s.depth + 0.8f) * std::sqrt(std::max(0.0f, 1.0f - d2));
+                } else {
+                    // Tapered: a cone under the rim, its tip lumpy.
+                    const float lump = 0.75f + 0.5f * (0.5f + 0.5f * perlin2(fx / 7.0f, fz / 7.0f, s.salt + 4U));
+                    bot = s.base - s.depth * std::pow(1.0f - d, 1.4f) * lump - 0.4f;
+                    if (p.sky_underside == 2) {
+                        // Spiky: stalactites from 2x2-stud spots.
+                        const uint32_t h = nhash(x >> 1, z >> 1, 77, s.salt + 5U);
+                        if ((h & 1023U) < 190U) {
+                            bot -= s.depth * 0.55f * (1.0f - d) * (float)((h >> 10) & 255U) * (1.0f / 255.0f);
+                        }
+                    }
+                }
+                SkyRun rr;
+                rr.lo = std::max(fbrick(bot), floor_b);
+                rr.hi = fbrick(top);
+                if (rr.hi < rr.lo) {
+                    continue;
+                }
+                rr.top = top > s.snow_y ? (uint8_t)MAT_SNOW : s.top;
+                rr.under = s.under;
+                rr.stone = s.stone;
+                rr.ud = s.ud;
+                runs[n++] = rr;
+            }
+        }
+    }
+    if (n == 0) {
+        return;
+    }
+    // Lowest first; runs that touch become one (the higher top's materials).
+    std::sort(runs, runs + n, [](const SkyRun &a, const SkyRun &b) { return a.lo < b.lo; });
+    int m = 0;
+    for (int k = 1; k < n; ++k) {
+        SkyRun &last = runs[m];
+        if (runs[k].lo <= last.hi + 1) {
+            if (runs[k].hi > last.hi) {
+                const int lo = last.lo;
+                last = runs[k];
+                last.lo = lo;
+            }
+        } else {
+            runs[++m] = runs[k];
+        }
+    }
+    n = m + 1;
+    // Two at most: the highest two (a third, rare, is lost under them).
+    const int first = std::max(0, n - 2);
+    col.sky_n = n - first;
+    for (int k = 0; k < col.sky_n; ++k) {
+        const SkyRun &r = runs[first + k];
+        col.sky_lo[k] = r.lo;
+        col.sky_hi[k] = r.hi;
+        col.sky_top[k] = r.top;
+        col.sky_under[k] = r.under;
+        col.sky_stone[k] = r.stone;
+        col.sky_ud[k] = r.ud;
+    }
+    col.bound_p = std::max(col.bound_p, (col.sky_hi[col.sky_n - 1] + 1) * PLATES_PER_CELL - 1);
+}
+
+/// The island cell (x, yb, z) of a column with runs, yb at or over the
+/// lowest run's bottom: its material, or air.
+static inline int sky_cell_mat(const BColumn &c, int yb) {
+    for (int k = c.sky_n - 1; k >= 0; --k) {
+        if (yb > c.sky_hi[k]) {
+            return MAT_AIR;
+        }
+        if (yb >= c.sky_lo[k]) {
+            const int d = c.sky_hi[k] - yb;
+            return d == 0 ? c.sky_top[k] : d <= c.sky_ud[k] ? c.sky_under[k] : c.sky_stone[k];
+        }
+    }
+    return MAT_AIR;
+}
+
+bool sky_near(const GenParams &p, uint32_t seed, int x, int z) {
+    if (p.sky_any <= 0.0f) {
+        return false;
+    }
+    const float fx = (float)x * STUD_M, fz = (float)z * STUD_M;
+    const float g = sky_grid_m(p);
+    const int i0 = (int)std::floor(fx / g), j0 = (int)std::floor(fz / g);
+    for (int layer = 0; layer < p.sky_layers; ++layer) {
+        for (int dj = -1; dj <= 1; ++dj) {
+            for (int di = -1; di <= 1; ++di) {
+                const SkyCell &s = sky_cell(p, seed, layer, i0 + di, j0 + dj);
+                const float dx = fx - s.cx, dz = fz - s.cz, reach = s.r * 1.45f;
+                if (s.on && dx * dx + dz * dz <= reach * reach) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+int sky_fall_course(const GenParams &p, uint32_t seed, int x, int z) {
+    if (p.sky_any <= 0.0f || p.sky_falls <= 0.0f) {
+        return INT_MIN;
+    }
+    // One column in a hundred at falls 1 (rim columns only can have one).
+    const uint32_t cut = (uint32_t)(p.sky_falls * 0.01f * 4294967295.0f);
+    if (nhash(x, z, 4242, seed + 61U) >= cut) {
+        return INT_MIN;
+    }
+    static const int NX[4] = { 1, -1, 0, 0 }, NZ[4] = { 0, 0, 1, -1 };
+    for (int i = 0; i < 4; ++i) {
+        const BColumn nc = biome_column(p, seed, x + NX[i], z + NZ[i]);
+        if (nc.sky_n == 0) {
+            continue;
+        }
+        const int top = nc.sky_hi[nc.sky_n - 1];
+        const BColumn own = biome_column(p, seed, x, z);
+        bool inside = false;
+        for (int k = 0; k < own.sky_n; ++k) {
+            inside = inside || (top >= own.sky_lo[k] - 1 && top <= own.sky_hi[k] + 1);
+        }
+        if (!inside && top > own.sb + 3) {
+            return top;
+        }
+    }
+    return INT_MIN;
+}
+
 // --- lakes above the sea (Docs/MineWater.md 14.8) -----------------------------
 //
 // One region in LAKE_REGION studs may hold a lake: at the lowest of nine
@@ -1552,7 +1896,7 @@ int band_cell(CaveBrickFn f, const GenParams &p, const BColumn &c, uint32_t seed
 }
 } // namespace
 
-BColumn biome_column(const GenParams &p, uint32_t seed, int x, int z) {
+static BColumn biome_ground(const GenParams &p, uint32_t seed, int x, int z) {
     BColumn col = smooth_column(p, seed, x, z);
     const CaveBrickFn f = g_surf.load(std::memory_order_relaxed);
     if (f == nullptr || col.lake) {
@@ -1598,6 +1942,12 @@ BColumn biome_column(const GenParams &p, uint32_t seed, int x, int z) {
         col.sb = top;
         col.bound_p = (col.sb + col.amp + 1) * PLATES_PER_CELL - 1;
     }
+    return col;
+}
+
+BColumn biome_column(const GenParams &p, uint32_t seed, int x, int z) {
+    BColumn col = biome_ground(p, seed, x, z);
+    sky_column(p, seed, x, z, col);
     return col;
 }
 
@@ -2617,6 +2967,11 @@ int jag_at(uint32_t seed, int x, int yb, int z) {
 }
 
 int biome_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z) {
+    // Floating islands (TerrainGen2.md 4): over everything the ground can
+    // reach, so no rule below need know them.
+    if (c.sky_n > 0 && yb >= c.sky_lo[0]) {
+        return sky_cell_mat(c, yb);
+    }
     // THE BRICK-JAGGED SURFACE in the overhang band (TerrainRegions.md 15):
     // cell by cell, as the caves'. Outside it the column's top (biome_column)
     // already is the rule's.
@@ -2698,12 +3053,16 @@ PackedByteArray gen_preview(uint32_t seed, const Dictionary &params, int cx, int
             const int x = cx + (i - w / 2) * step;
             const int z = cz + (j - h / 2) * step;
             const BColumn c = biome_column(p, seed, x, z);
-            const int top_b = c.sb;
+            const bool isle = c.sky_n > 0;
+            const int top_b = isle ? c.sky_hi[c.sky_n - 1] : c.sb;
             Color col;
             if (mode == 1) {
                 col = filament_colour(p.biomes[(size_t)c.biome].map_colour);
+                if (isle) {
+                    col = col.lerp(Color(1, 1, 1), 0.45f);   // islands over the biome, pale
+                }
             } else {
-                col = filament_colour(material_filament(biome_top(c)));
+                col = filament_colour(material_filament(isle ? c.sky_top[c.sky_n - 1] : biome_top(c)));
             }
             // Hill shade from the neighbours already drawn (north-west light).
             float shade = 1.0f;
