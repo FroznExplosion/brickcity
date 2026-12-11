@@ -304,7 +304,7 @@ Small stages, each with a probe and a gate, each merged:
 4b. Turntable brick and winch (the same contraption mover).
 5. Dispenser and dropper (items, arrows, grenades, gun rounds, buckets). **Built
    2026-11-27** (section 19; no arrows in the game: guns' rounds).
-5b. Placer and breaker bricks.
+5b. Placer and breaker bricks. **Built 2026-12-11** (section 39).
 6. Release brick (collapse), alarm (AI). **Built 2026-11-27** (section 19).
 6b. Hydraulics (section 11), finite water only: pipes as a second medium of
    the same nets, hydraulic budget (12), hose reel,
@@ -857,7 +857,7 @@ chases as ever) or gets there. Herds hear it as a loud noise (`MineMobs.noise`).
 The siren is synthesised once (two tones, looped; the project ships no audio
 files). Wolves and boars are not called yet.
 
-**Not yet.** Placer and breaker bricks (5b); a shooter that aims; a recipe
+**Not yet.** (Placer and breaker bricks: section 39.) A shooter that aims; a recipe
 for arrows (creative catalog only); a bow; primed grenades (the grenade chute
 of section 8: a dropper drops grenades as pickups, a shooter throws them);
 creatures press tiles and trip strings since section 21 (the mine world has
@@ -1638,6 +1638,86 @@ loading. `wiring_probe` 201, `wiring_pipes_probe` 124, `wiring_traps_probe`
 bricks hooked under its rope, lifted two courses on a lever and still hanging
 a second later, lowered back onto the ground. Picture
 `user://dev/wiring_winch.png`.
+
+## 39. Stage 5b: the placer and the breaker (2026-12-11)
+
+Section 12's "a **placer** (lays a block from its slots) and a **breaker**
+(breaks the brick in front, as a pickaxe). On a piston: a wall that seals
+behind you, a tunnel bore" -- Create's deployer and drill.
+
+- **Placer** (item `placer`, a brick facing a way): 9 slots, RMB opens them
+  in the chest screen as a shooter's do (`WiringTraps.has_slots`). Each time
+  the power at its back or sides turns on it lays ONE 1x1 brick (a course,
+  3 plates) of the first block in its slots into the stud in front -- a
+  placed brick (`lay_fn` + `mark_fn`, `BrickTerrain.mark_placed`), one brick
+  as a block the builder lays, so it is drawn, broken and moved whole. It
+  uses 3 of the stack (the plate cells, as the builder counts them); a slot
+  with fewer than 3 is passed over. Its colour is the block's own (the first
+  of its colours). Only into air: not into ground, a part, a chest or a body
+  ("no room in front", "a part in front", "someone in front"). Items that are
+  no block (arrows, wire, tools) stay in the slots.
+- **Breaker** (item `breaker`, a brick facing a way, no slots): each power
+  turning on breaks the brick in front, as the pickaxe does: a placed brick
+  whole (every stud of its rectangle), loose sand or gravel a course of its
+  stud, the world's own ground the brick `find_brick_cell` finds from the
+  bitten cell (the pickaxe's main-thread path) with a sealed puzzle's runs
+  left out (`PuzzleSites.filter_runs`). Never bedrock ("too hard"). A part is
+  not bitten: a lamp is no brick, and a release brick (ground AND a part) is
+  left. In survival what it breaks drops as one pickup of its block item; in
+  creative nothing, as the pickaxe gives nothing.
+- **Which course**: both work on the stud in front at the course holding
+  their middle plate (`WiringBore.front`), so on a built floor (courses) the
+  brick lines up with them; the breaker bites the first solid plate of that
+  course, middle first.
+- **Breaker reach** (RMB): 1 course, or 2 -- its own and the one under it.
+  Standing on a brick in front of a piston, a reach of 2 clears the way for
+  that brick too, so the piston can push both into the hole.
+- **Riding**: both ride a piston's group, a turntable or a winch as any part
+  does (`_shift_riders` moves the whole device, slots and all). A breaker or
+  placer that has been switched on while a move is under way waits: the power edge
+  arms it (`armed`, `timer` 1 keeps the wiring ticking), and it acts once no
+  move is under way -- a moving group's bricks are in no cell while they
+  slide.
+- **At the end of the tick**: the act is queued on `trap_edits` (an entry
+  `["bore", cell]`) and made in `WiringTraps.flush`, as the release brick's
+  edits are: an edit runs `check` at once, which takes devices away, never
+  while the tick walks them.
+- **Saving**: the slots (a placer), the reach (`setting`) and the power as
+  last seen (`prev`): loading a powered one is no turn-on (it would lay or
+  break again on every load).
+- **Traps** (the guide's list): SEALED BEHIND -- a pressure tile inside a
+  doorway, a delay, placers in the wall beside it facing into it: whoever
+  walks in is bricked in. BORE STEP -- a breaker of reach 2 on a brick in
+  front of a piston, on one sequencer: breaker on, then piston out.
+- **Not yet**: a bore that walks on by itself (a piston does not follow what
+  it pushed; that needs Create's gantry or a mover that carries its own
+  piston); a placer that lays pieces (slopes, tiles), chests or fluids (the
+  shooter pours buckets); a placer in a chosen colour; a breaker that takes
+  parts or detail pieces; breaking takes no time (no hardness, as the
+  pickaxe).
+- Code: `scripts/wiring/wiring_bore.gd` (`WiringBore`: `front`, `place`,
+  `dig`, `bite`, `evaluate`, `act`, the looks and readout); the traps kit
+  routes their power edge (`WiringTraps.evaluate`), slots, readout and saving.
+  Recipes at a workbench: placer (stone 12, wood 3, iron 1, wire 2), breaker
+  (stone 6, iron 3, wire 2). In the guide's new "Lays and breaks" group with
+  tips, and two traps.
+
+Tests: `tools/probes/wiring_bore_probe.gd` (headless, its own ground and
+placed bricks, `WiringBore.pick_fn` for the world's ground) -- 38 ok: a placer
+lays one placed brick a turn-on and uses 3, nothing more held on, no room,
+laid again, too few, an arrow is no block, a body or a part in front; RMB
+opens its slots; a breaker breaks a placed brick, a 1x2 whole, the world's
+ground, nothing in air, leaves a release brick, a reach of 2 breaks both
+courses; a breaker of reach 2 on a piston's brick clears the rock so the
+piston pushes it in, a placer riding lays at its new front; slots, reach and
+last power saved, no turn-on on loading; items and the guide. `wiring_probe`
+201, `wiring_traps_probe` 113, `wiring_pipes_probe` 124, `wiring_turn_probe`
+38, `puzzle_probe` 135, `inventory_probe` 166 ok. `--gate=wiring` (`--bore`,
+`scripts/wiring/wiring_bore_gate.gd`): RMB lays a placer; loaded with stone it
+lays a real placed brick; a breaker facing it breaks it, the placer lays it
+again; a breaker bites a wall of the world's stone and in survival drops one
+pickup; the piston bore step. Pictures `user://dev/wiring_bore.png`,
+`wiring_bore_ride.png`. The whole `--gate=wiring`: 224 ok.
 
 ## Sources
 

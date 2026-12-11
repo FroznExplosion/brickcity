@@ -419,6 +419,16 @@ static func _model(d: Dictionary) -> Node3D:
 				else:
 					_part(inner, _box(Vector3(0.06, 0.45, 0.5)), _mat(Color(0.25, 0.25, 0.27), 0.4), Vector3(0.46, 0.45, 0))
 					_part(inner, _box(Vector3(0.08, 0.28, 0.3)), dark, Vector3(0.47, 0.45, 0))
+			elif dm == "placer" or dm == "breaker":
+				# A block facing +x: a placer's mouth with a brick half out of it,
+				# a breaker's steel bit.
+				_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(col, 0.6), Vector3(0, 0.45, 0))
+				if dm == "placer":
+					_part(inner, _box(Vector3(0.04, 0.6, 0.66)), _mat(Color(0.06, 0.06, 0.07), 0.8), Vector3(0.46, 0.45, 0))
+					_part(inner, _box(Vector3(0.18, 0.46, 0.52)), _mat(Color(0.85, 0.62, 0.2), 0.5), Vector3(0.5, 0.45, 0))
+				else:
+					_part(inner, _cyl(0.0, 0.28, 0.4), _mat(Color(0.7, 0.72, 0.76), 0.25), Vector3(0.64, 0.45, 0),
+							Basis(Vector3.BACK, -PI * 0.5))
 			elif dm == "release":
 				# A yellow brick with a stud, a dark band and its copper stripe.
 				_part(inner, _box(Vector3(0.6, 0.9, 0.6)), _mat(col, 0.5), Vector3(0, 0.45, 0))
