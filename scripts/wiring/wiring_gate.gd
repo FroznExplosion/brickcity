@@ -69,6 +69,8 @@ extends RefCounted
 ## kit; `--pipes` runs it alone.
 ## Stage 4b, the turntable (Docs/MineWiring.md 37): wiring_turn_gate.gd, after
 ## the pipes; `--turns` runs it alone.
+## Stage 5b, the placer and the breaker (Docs/MineWiring.md 39):
+## wiring_bore_gate.gd, after the turntable and winch; `--bore` runs it alone.
 ## Preloaded by mine_world.gd (`--gate=wiring`).
 
 var w: Node = null
@@ -92,6 +94,10 @@ func run(host: Node) -> void:
 	w.builder.aim_trees = false
 	if "--traps" in OS.get_cmdline_user_args():
 		await _traps()   # the traps kit alone (Docs/MineWiring.md 19)
+		_finish()
+		return
+	if "--bore" in OS.get_cmdline_user_args():
+		await _bore()   # the placer and the breaker alone (Docs/MineWiring.md 39)
 		_finish()
 		return
 	if "--turns" in OS.get_cmdline_user_args():
@@ -623,6 +629,7 @@ func run(host: Node) -> void:
 	await _traps()
 	await _pipes()
 	await _turns()
+	await _bore()
 	_finish()
 
 
@@ -640,6 +647,11 @@ func _traps() -> void:
 ## The turntable: scripts/wiring/wiring_turn_gate.gd.
 func _turns() -> void:
 	await preload("res://scripts/wiring/wiring_turn_gate.gd").new().run(self)
+
+
+## The placer and the breaker: scripts/wiring/wiring_bore_gate.gd.
+func _bore() -> void:
+	await preload("res://scripts/wiring/wiring_bore_gate.gd").new().run(self)
 
 
 ## Hydraulics part a: scripts/wiring/wiring_pipes_gate.gd.
