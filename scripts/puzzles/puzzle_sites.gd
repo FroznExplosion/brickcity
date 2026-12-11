@@ -50,7 +50,7 @@ const SIZE := 20
 const CLEAR := 12
 ## Every kind; a solve brick placed by a player gets one at random
 ## (`place_kind` set: that one), and the wrench's RMB steps to the next.
-const KINDS := ["combination", "lights_out", "light_once", "order", "simon"]
+const KINDS := ["combination", "lights_out", "light_once", "order", "simon", "sliding", "hold_down", "sum"]
 ## Colour + shape + name: a colour is never the only way to tell two apart.
 const SYMBOLS := [
 	{"name": "RED CIRCLE", "colour": Color(0.78, 0.14, 0.12), "shape": "circle"},
@@ -73,8 +73,15 @@ static var refused := 0
 static var on_refuse := Callable()
 ## The kind the next placed solve brick lays ("" : one at random).
 static var place_kind := ""
-## Set while a site removes its own parts (a new seed, the site taken away).
+## Set while a site removes its own parts (a new seed, the site taken away),
+## or moves one (`relay`).
 static var _unsealing := false
+## Where the player's RMB hit the part being used (terrain frame), set by the
+## builder around `use_device`: a sliding brick's end (PuzzleSlide). INF: not
+## known (a probe, a pad).
+static var use_at := Vector3.INF
+## How long a moved part takes to glide to its new place (s).
+const GLIDE := 0.25
 
 
 ## What a site's channel or solve brick opens, and binds to the site.
@@ -92,7 +99,8 @@ static func is_bound(w, c: Vector3i) -> bool:
 
 
 static func is_part(item: StringName) -> bool:
-	return item in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate"]
+	return item in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"push_block"] \
+			or PuzzleSlide.is_piece(item)
 
 
 static func symbol_name(i: int) -> String:
@@ -296,6 +304,8 @@ static func _generate(w, s: Dictionary) -> void:
 	match str(s.kind):
 		"combination":
 			_make_combination(w, s, rng)
+		"sliding":
+			PuzzleSlide.make(w, s, rng)
 		_:
 			if PuzzlePlates.is_kind(str(s.kind)):
 				PuzzlePlates.make(w, s, rng)
@@ -337,6 +347,46 @@ static func _take_parts(w, s: Dictionary) -> void:
 			w.remove_device(c, false)
 	_unsealing = false
 	s.devs = []
+
+
+## Device `c` laid again at `nc` facing `nf` (a slide, a push, an arrow turned
+## round): the same record and puzzle extras, the same place in its site's
+## parts. With `glide` its look slides there from where it was. The new cell.
+## The caller has checked `nc` is free.
+static func relay(w, c: Vector3i, nc: Vector3i, nf: int, glide: bool) -> Vector3i:
+	if not w.devices.has(c) or (nc == c and nf == int(w.devices[c].facing)):
+		return c
+	var d: Dictionary = w.devices[c]
+	var keep := {}
+	for k in d:
+		if k != "node" and k != "facing":
+			keep[k] = d[k]
+	var was := Vector3.INF
+	if is_instance_valid(d.node):
+		was = (d.node as Node3D).position
+	_unsealing = true
+	w.remove_device(c, false)
+	var ok: bool = w.place_device(nc, d.item, bool(d.on), true, nf, int(d.setting))
+	_unsealing = false
+	if not ok:
+		return c
+	for k in keep:
+		w.devices[nc][k] = keep[k]
+	var s: Dictionary = w.sites.get(int(keep.get("site", -1)), {})
+	if not s.is_empty():
+		var i := (s.devs as Array).find(c)
+		if i >= 0:
+			s.devs[i] = nc
+	w._show_device(nc)
+	if not w.sites.is_empty():
+		reseal(w)
+	var node = w.devices[nc].node
+	if glide and was != Vector3.INF and is_instance_valid(node) and w.animate and w.is_inside_tree():
+		var to: Vector3 = (node as Node3D).position
+		(node as Node3D).position = was
+		var tw: Tween = (node as Node3D).create_tween()
+		tw.tween_property(node, "position", to, GLIDE).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	return nc
 
 
 ## Cell (u across, v forward, dy up) of the site's floor top.
@@ -448,6 +498,8 @@ static func check(w, s: Dictionary) -> bool:
 	match str(s.kind):
 		"combination":
 			return _check_combination(w, s)
+		"sliding":
+			return PuzzleSlide.check(w, s)
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.check(w, s)
 	return false
@@ -464,7 +516,14 @@ static func touched(w, c: Vector3i) -> void:
 
 ## RMB on a puzzle part: "use", "use2" (shift), "turn" (the wrench).
 static func use(w, c: Vector3i, d: Dictionary, how: String) -> bool:
+	if PuzzleSlide.is_piece(d.item):
+		var moved := PuzzleSlide.use(w, c, d, how)
+		if moved:
+			w._logic_dirty = true
+		return moved
 	match d.item:
+		&"push_block":
+			return PuzzleBlocks.use(w, c, d, how)
 		&"dial":
 			if how == "turn":
 				return false
@@ -524,7 +583,12 @@ static func build(w, root: Node3D, item: StringName, box: AABB, facing: int) -> 
 	turn.name = "Turn"
 	turn.rotation.y = [0.0, PI, -PI * 0.5, PI * 0.5][clampi(facing, 0, 3)]
 	root.add_child(turn)
+	if PuzzleSlide.is_piece(item):
+		PuzzleSlide.build(w, turn, item)
+		return
 	match item:
+		&"push_block":
+			PuzzleBlocks.build(w, root, box)
 		&"solve_brick":
 			w._add_box(root, Vector3(box.size.x * 0.97, plate * 2.9, box.size.z * 0.97), Vector3(0, plate * 1.45, 0),
 					w._mat(GOLD, 0.3))
@@ -582,6 +646,9 @@ static func build(w, root: Node3D, item: StringName, box: AABB, facing: int) -> 
 
 
 static func show(w, d: Dictionary, node: Node3D) -> void:
+	if PuzzleSlide.is_piece(d.item):
+		PuzzleSlide.show(w, d, node)
+		return
 	match d.item:
 		&"puzzle_plate":
 			PuzzlePlates.show(w, d, node)
@@ -664,6 +731,12 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 			out.append("lit" if bool(d.get("lit", false)) else "dark")
 			if d.has("sym"):
 				out.append(symbol_name(int(d.sym)))
+			if d.has("num"):
+				out.append("weighs %d" % int(d.num))
+		&"push_block":
+			out.append_array(PuzzleBlocks.readout())
+		&"slide_piece", &"slide_piece_long", &"slide_key":
+			out.append_array(PuzzleSlide.readout(site_of(w, c), d))
 	if is_bound(w, c):
 		out.append("opened by its puzzle only")
 	if device_sealed(w, c):
@@ -676,6 +749,8 @@ static func solution(_w, s: Dictionary) -> Array:
 	match str(s.kind):
 		"combination":
 			return (s.data.get("code", []) as Array).duplicate()
+		"sliding":
+			return PuzzleSlide.solution(s)
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.solution(s)
 	return []
@@ -843,7 +918,7 @@ static func restore(w, saved) -> void:
 
 
 static func save_extra(d: Dictionary, e: Dictionary) -> void:
-	for k in ["site", "sym", "text", "bound", "gx", "gy", "lit"]:
+	for k in ["site", "sym", "text", "bound", "gx", "gy", "lit", "piece", "tint", "blk", "num"]:
 		if d.has(k):
 			e[k] = d[k]
 
@@ -857,7 +932,7 @@ static func restore_extra(w, c: Vector3i, d: Dictionary, e: Dictionary) -> void:
 		d["text"] = str(e.text)
 	if e.has("bound"):
 		d["bound"] = int(e.bound)
-	for k in ["gx", "gy"]:
+	for k in ["gx", "gy", "piece", "tint", "blk", "num"]:
 		if e.has(k):
 			d[k] = int(e[k])
 	if e.has("lit"):

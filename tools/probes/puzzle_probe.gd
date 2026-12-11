@@ -35,6 +35,24 @@ extends SceneTree
 ##   chest      a locked chest is locked with nothing powered beside it, cannot
 ##              be broken; a lever beside it on: open, and open for good.
 ##   items      the parts are items with recipes, in the wiring guide.
+##   sliding    (step 3, MinePuzzles.md 13) the board table: every board's
+##              answer, played with the game's move (each piece as far as it
+##              goes), brings the key out, in as many moves as it is graded,
+##              and a search finds none shorter; laid in the world over many
+##              seeds and every difficulty, unsolved, the frame open only at
+##              the key's row, each piece's device where the board says;
+##              played by RMB (shift + RMB to turn an arrow) the answer solves
+##              it; a blocked piece does not move; someone standing in its
+##              way stops it; aiming at its back end slides it the other way;
+##              a piece is sealed; saved and loaded; a piece alone slides over
+##              open ground to the first thing in its way.
+##   blocks     the pushable block: RMB pushes it a step away from the one
+##              using it, shift + RMB pulls it (not onto them), it steps up
+##              onto a plate and presses it (a pressure tile too), never
+##              into ground.
+##   weigh      hold them down and sum, over many seeds: laid unsolved, their
+##              plan of pushes (and the plate to stand on) solves them, the
+##              plan short of its last push does not, a sum must be held.
 
 var _pass := 0
 var _fail := 0
@@ -89,6 +107,9 @@ func _init() -> void:
 	_save()
 	_plates()
 	_chest()
+	_sliding()
+	_blocks()
+	_weigh()
 	_items()
 	_w.queue_free()
 	PuzzleSites.boxes = []
@@ -328,7 +349,9 @@ func _new_seed() -> void:
 		_ok("the wrench's turn lays the next kind (%d)" % i, w.use_device(Vector3i.ZERO, "turn"))
 		seen.append(str(w.sites[id].kind))
 		var n := (w.sites[id].devs as Array).size()
-		var all := _parts(w, &"dial").size() + _parts(w, &"clue_tile").size() + _parts(w, &"puzzle_plate").size()
+		var all := 0
+		for it in [&"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"slide_piece", &"slide_piece_long", &"slide_key"]:
+			all += _parts(w, it).size()
 		_ok("  %s: its parts only, none of the old one's" % seen[-1], n > 0 and all == n, "%d vs %d" % [all, n])
 	seen.sort()
 	var kinds: Array = PuzzleSites.KINDS.duplicate()
@@ -659,11 +682,342 @@ func _chest() -> void:
 
 func _items() -> void:
 	print("items")
-	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest"]:
+	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest", &"slide_piece",
+			&"slide_piece_long", &"slide_key", &"push_block"]:
 		_ok("%s is an item" % id, ItemCatalog.has(id))
-	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate"]:
+	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long",
+			&"slide_key", &"push_block"]:
 		_ok("%s is a device" % id, MineWiring.is_device(id) and ItemCatalog.kind(id) == "device")
 	_ok("the locked chest is a chest", ItemCatalog.kind(&"locked_chest") == "chest")
 	var listed := WiringGuide.part_ids()
-	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest"]:
+	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest", &"slide_piece",
+			&"slide_piece_long", &"slide_key", &"push_block"]:
 		_ok("%s is in the wiring guide" % id, listed.has(id))
+
+
+# --- step 3 (Docs/MinePuzzles.md 13) ------------------------------------------
+
+## A piece's cells as the board says, and as its device lies.
+func _piece_cells_ok(w: MineWiring, s: Dictionary) -> String:
+	var pieces: Array = s.data.pieces
+	for n in pieces.size():
+		var c := PuzzleSlide.device_of(w, s, n)
+		if not w.devices.has(c):
+			return "piece %d has no device" % n
+		var rect := PuzzleSlide._rect(w, s, pieces[n])
+		var lo: Vector3i = rect[0]
+		var hi: Vector3i = rect[1]
+		var want := (hi.x - lo.x + 1) * (hi.y - lo.y + 1) * (hi.z - lo.z + 1)
+		var cells := w.cells_of(c, w.devices[c].item, int(w.devices[c].facing))
+		if cells.size() != want:
+			return "piece %d: %d cells, the board says %d" % [n, cells.size(), want]
+		for k in cells:
+			if k.x < lo.x or k.y < lo.y or k.z < lo.z or k.x > hi.x or k.y > hi.y or k.z > hi.z:
+				return "piece %d: cell %s outside %s..%s" % [n, k, lo, hi]
+	return ""
+
+
+## Play board move [n, way] the player's way: shift + RMB first when its arrow
+## points the other way, then RMB.
+func _play_move(w: MineWiring, s: Dictionary, m: Array) -> bool:
+	var n := int(m[0])
+	var c := PuzzleSlide.device_of(w, s, n)
+	var axis := int(s.data.pieces[n][3])
+	if PuzzleSlide._way(w, s, axis, int(w.devices[c].facing)) != int(m[1]):
+		w.use_device(c, "use2")
+		c = PuzzleSlide.device_of(w, s, n)
+	return w.use_device(c, "use")
+
+
+func _sliding() -> void:
+	print("sliding")
+	var table := PuzzleSlide.table()
+	var by_grade := [0, 0, 0]
+	var ok_all := true
+	var bad := ""
+	for b in table:
+		var end := PuzzleSlide.play(b.pieces, b.solution)
+		if not PuzzleSlide.at_exit(end, 1) or (b.solution as Array).size() != int(b.moves) \
+				or PuzzleSlide.at_exit(b.pieces, 1):
+			ok_all = false
+			bad = "board %s" % str(b.pieces)
+		for gi in 3:
+			if int(b.moves) >= int(PuzzleSlide.GRADES[gi][0]) and int(b.moves) <= int(PuzzleSlide.GRADES[gi][1]):
+				by_grade[gi] += 1
+	_ok("the board table: %d boards, every grade has some %s" % [table.size(), str(by_grade)],
+			table.size() >= 60 and by_grade.all(func(n): return n >= 5))
+	_ok("every board's answer, played with the game's move, brings the key out in its graded moves", ok_all, bad)
+	# The fewest: a search over the game's move finds none shorter (a sample).
+	ok_all = true
+	for i in range(0, table.size(), maxi(1, table.size() / 12)):
+		var b: Dictionary = table[i]
+		var found := PuzzleSlide.solve(b.pieces)
+		if found.size() != int(b.moves):
+			ok_all = false
+			bad = "board %d: graded %d, search %d" % [i, int(b.moves), found.size()]
+	_ok("a search finds no shorter answer (every 12th board)", ok_all, bad)
+	# Mirrored and flipped, the answer still solves.
+	var b0: Dictionary = table[table.size() - 1]
+	ok_all = true
+	for mx in [false, true]:
+		for fy in [false, true]:
+			var t := PuzzleSlide.transform(b0.pieces, b0.solution, mx, fy)
+			ok_all = ok_all and PuzzleSlide.at_exit(PuzzleSlide.play(t[0], t[1]), int(t[2])) \
+					and not PuzzleSlide.at_exit(t[0], int(t[2]))
+	_ok("mirrored or flipped, a board's answer still solves it", ok_all)
+	# In the world, every difficulty, many seeds, solved by RMB.
+	ok_all = true
+	var laid := 0
+	for diff in [0, 1, 2]:
+		for sd in 8:
+			var ws := _plate_site("sliding", sd * 7 + diff, diff)
+			var w: MineWiring = ws[0]
+			var sl: Dictionary = ws[1]
+			laid += 1
+			var why := _piece_cells_ok(w, sl)
+			if why == "" and (bool(sl.solved) or PuzzleSlide.check(w, sl)):
+				why = "starts solved"
+			var g: Array = PuzzleSlide.GRADES[diff]
+			if why == "" and (int(sl.data.moves) < int(g[0]) or int(sl.data.moves) > int(g[1])):
+				why = "graded %d for difficulty %d" % [int(sl.data.moves), diff]
+			if why == "":
+				for m in PuzzleSites.solution(w, sl):
+					if not _play_move(w, sl, m):
+						why = "move %s did not go" % str(m)
+						break
+				_ticks(w, 2)
+				if why == "" and not bool(sl.solved):
+					why = "not solved by its answer"
+				if why == "":
+					why = _piece_cells_ok(w, sl)
+			if why != "":
+				ok_all = false
+				bad = "seed %d diff %d: %s" % [sd * 7 + diff, diff, why]
+			w.free()
+	_ok("laid in the world (%d boards): unsolved, devices where the board says; RMB plays its answer, solved" % laid,
+			ok_all, bad)
+	# One board looked at closely.
+	var one := _plate_site("sliding", 5, 1)
+	var w: MineWiring = one[0]
+	var s: Dictionary = one[1]
+	var key: Array = s.data.pieces[0]
+	var exit := int(s.data.exit)
+	var gap_u := PuzzleSites.SIZE - 1 if exit > 0 else 0
+	var gap := PuzzleSites.at(w, s, gap_u, 1 + int(key[1]) * PuzzleSlide.SQ + 1)
+	var wall := PuzzleSites.at(w, s, gap_u, 1 + ((int(key[1]) + 3) % 6) * PuzzleSlide.SQ + 1)
+	var back := PuzzleSites.at(w, s, PuzzleSites.SIZE - 1 - gap_u, 1 + int(key[1]) * PuzzleSlide.SQ + 1)
+	_ok("the frame: open at the key's row on the exit side, closed elsewhere and opposite",
+			not w._solid(gap) and w._solid(wall) and w._solid(back), "%s %s %s" % [gap, wall, back])
+	var c0 := PuzzleSlide.device_of(w, s, 0)
+	_ok("a piece is sealed: it cannot be taken", not w.remove_device(c0, false) and w.devices.has(c0))
+	# Turn an arrow: the same cells, the other facing.
+	var f0 := int(w.devices[c0].facing)
+	var cells0 := w.cells_of(c0, w.devices[c0].item, f0)
+	cells0.sort()
+	w.use_device(c0, "use2")
+	var c1 := PuzzleSlide.device_of(w, s, 0)
+	var cells1 := w.cells_of(c1, w.devices[c1].item, int(w.devices[c1].facing))
+	cells1.sort()
+	_ok("shift + RMB turns the arrow round: the same cells, facing the other way",
+			cells0 == cells1 and int(w.devices[c1].facing) == PuzzleSites.SIDES.find(-PuzzleSites.SIDES[f0]))
+	# A piece that cannot go: nothing moves, a subtitle says so.
+	var stuck := -1
+	var stuck_way := 0
+	var free_n := -1
+	var free_way := 0
+	for n in (s.data.pieces as Array).size():
+		for sg in [1, -1]:
+			var k := PuzzleSlide.reach(s.data.pieces, n, sg)
+			if k == 0 and stuck < 0:
+				stuck = n
+				stuck_way = sg
+			if k > 0 and free_n < 0:
+				free_n = n
+				free_way = sg
+	var before := str(s.data.pieces)
+	_play_move(w, s, [stuck, stuck_way])
+	_ok("a piece that cannot go that way stays, '[thunk ...]'",
+			str(s.data.pieces) == before and PuzzleSites.last_said.begins_with("[thunk"), PuzzleSites.last_said)
+	# Someone standing in the way stops it.
+	var nxt := PuzzleSlide.moved(s.data.pieces, free_n, free_way, 1)
+	var r := PuzzleSlide._rect(w, s, nxt[free_n])
+	var lo: Vector3i = r[0]
+	var hi: Vector3i = r[1]
+	var p: Array = s.data.pieces[free_n]
+	# The square it would enter first: the far end of its next place.
+	var sq := PuzzleSlide.squares(nxt[free_n])
+	var enter: Vector2i = sq[sq.size() - 1] if free_way > 0 else sq[0]
+	var ec := PuzzleSites.at(w, s, 1 + enter.x * 3 + 1, 1 + enter.y * 3 + 1)
+	_bodies = [Vector3((ec.x + 0.5) * 0.35, ec.y * 0.14, (ec.z + 0.5) * 0.35)]
+	before = str(s.data.pieces)
+	_play_move(w, s, [free_n, free_way])
+	_ok("someone standing in its way: it does not slide into them", str(s.data.pieces) == before,
+			"%s -> %s (%s..%s)" % [before, str(s.data.pieces), lo, hi])
+	_bodies = []
+	# Aimed at its back end: the arrow turns round and it slides that way.
+	var cf := PuzzleSlide.device_of(w, s, free_n)
+	if PuzzleSlide._way(w, s, int(p[3]), int(w.devices[cf].facing)) == free_way:
+		w.use_device(cf, "use2")   # its arrow away from where it can go
+		cf = PuzzleSlide.device_of(w, s, free_n)
+	var box := w.device_box(cf)
+	var fr: Vector3i = PuzzleSites.SIDES[int(w.devices[cf].facing)]
+	PuzzleSites.use_at = box.get_center() - Vector3(fr) * (box.size.x if fr.x != 0 else box.size.z) * 0.4
+	var at0 := int(p[int(p[3])])
+	w.use_device(cf, "use")
+	PuzzleSites.use_at = Vector3.INF
+	var at1 := int(s.data.pieces[free_n][int(p[3])])
+	_ok("RMB on a piece's back end: it slides the other way (the way it can)",
+			signi(at1 - at0) == free_way and _piece_cells_ok(w, s) == "", "%d -> %d, way %d" % [at0, at1, free_way])
+	# Saved and loaded: the board, the pieces' devices.
+	var saved: Variant = JSON.parse_string(JSON.stringify(w.to_save()))
+	var wb := _wiring()
+	wb.restore(saved)
+	var sb: Dictionary = wb.sites.values()[0]
+	_ok("saved and loaded: the board and its pieces", str(sb.kind) == "sliding"
+			and str(sb.data.pieces) == str(s.data.pieces) and _piece_cells_ok(wb, sb) == ""
+			and int(sb.data.exit) == exit, _piece_cells_ok(wb, sb))
+	var ws2 := []
+	for m in PuzzleSlide.solve(sb.data.pieces, int(sb.data.exit)):
+		ws2.append(_play_move(wb, sb, m))
+	_ticks(wb, 2)
+	_ok("and still solves (a search from where it was left, played by RMB)", bool(sb.solved) and not ws2.has(false))
+	wb.free()
+	w.free()
+	# A piece alone slides over open ground to the first thing in its way.
+	var w2 := _wiring()
+	_cells.clear()
+	_bodies = []
+	w2.place_device(Vector3i(0, 0, 0), &"slide_piece", false, false, 0)
+	var moved_to := Vector3i(1 << 30, 0, 0)
+	w2.use_device(Vector3i(0, 0, 0), "use")
+	for c in w2.devices:
+		moved_to = c
+	_ok("a piece alone slides along its arrow, as far as it reaches on open ground",
+			moved_to == Vector3i(PuzzleSlide.LONE_REACH, 0, 0), str(moved_to))
+	w2.place_device(moved_to + Vector3i(6 + 4, 0, 0), &"lever", false, false)
+	w2.use_device(moved_to, "use")
+	_ok("and stops at the first thing in its way", w2.devices.has(moved_to + Vector3i(4, 0, 0)))
+	w2.free()
+
+
+func _blocks() -> void:
+	print("blocks")
+	var w := _wiring()
+	_cells.clear()
+	w.bodies_fn = func() -> Array: return _bodies
+	_ok("a block placed on the ground", w.place_device(Vector3i(0, 0, 0), &"push_block", false, false))
+	var zc := w.device_box(Vector3i(0, 0, 0)).get_center().z
+	# The player at -x of it: RMB pushes it +x a step.
+	_bodies = [Vector3(-1.0, 0.0, zc)]
+	w.use_device(Vector3i(0, 0, 0), "use")
+	_ok("RMB pushes it a step away from the player", w.devices.has(Vector3i(PuzzleBlocks.STEP, 0, 0)))
+	_bodies = [Vector3(0.2, 0.0, zc)]
+	w.use_device(Vector3i(PuzzleBlocks.STEP, 0, 0), "use2")
+	_ok("shift + RMB will not pull it onto the player", w.devices.has(Vector3i(PuzzleBlocks.STEP, 0, 0))
+			and PuzzleSites.last_said == "[step back to pull it]", PuzzleSites.last_said)
+	_bodies = [Vector3(-1.2, 0.0, zc)]
+	w.use_device(Vector3i(PuzzleBlocks.STEP, 0, 0), "use2")
+	_ok("stepped back: it pulls a step towards them", w.devices.has(Vector3i(0, 0, 0)))
+	# Up onto a plate: it presses it.
+	w.place_device(Vector3i(PuzzleBlocks.STEP, 0, 0), &"puzzle_plate", false, false)
+	_bodies = [Vector3(-1.2, 0.0, zc)]
+	w.use_device(Vector3i(0, 0, 0), "use")
+	_ok("it steps up onto a plate", w.devices.has(Vector3i(PuzzleBlocks.STEP, 1, 0)))
+	_bodies = []
+	_ticks(w, 2)
+	var pl := Vector3i(PuzzleBlocks.STEP, 0, 0)
+	_ok("its weight presses the plate: lit, 15", bool(w.devices[pl].lit) and w.output_of(pl) == 15)
+	# And down off it again, the plate let go.
+	_bodies = [Vector3(-0.2, 0.0, zc)]
+	w.use_device(Vector3i(PuzzleBlocks.STEP, 1, 0), "use")
+	_bodies = []
+	_ticks(w, 2)
+	_ok("pushed off: down to the ground, the plate dark", w.devices.has(Vector3i(2 * PuzzleBlocks.STEP, 0, 0))
+			and not bool(w.devices[pl].lit))
+	# A pressure tile is pressed too.
+	w.place_device(Vector3i(0, 0, 6), &"pressure_tile", false, false)
+	w.place_device(Vector3i(0, 1, 6), &"push_block", false, true)
+	_ticks(w, 2)
+	_ok("a block on a pressure tile presses it", w.output_of(Vector3i(0, 0, 6)) == 15)
+	# Not into ground.
+	for y in 3:
+		_cells[Vector3i(3 * PuzzleBlocks.STEP, y, 0)] = 1
+	_bodies = [Vector3(1.0, 0.0, zc)]
+	w.use_device(Vector3i(2 * PuzzleBlocks.STEP, 0, 0), "use")
+	_ok("never into ground: it will not budge", w.devices.has(Vector3i(2 * PuzzleBlocks.STEP, 0, 0))
+			and PuzzleSites.last_said == "[it will not budge]", PuzzleSites.last_said)
+	_bodies = []
+	w.free()
+
+
+## Push block i of a weighing site by a grid step (dx, dy).
+func _push_plan(w: MineWiring, s: Dictionary, m: Array) -> bool:
+	var c := PuzzlePlates.block_of(w, s, int(m[0]))
+	var f := int(s.facing)
+	var dir: Vector3i = PuzzleSites.SIDES[w.right_of(f)] * int(m[1]) + PuzzleSites.SIDES[f] * int(m[2])
+	return PuzzleBlocks.push(w, c, dir)
+
+
+func _weigh() -> void:
+	print("weigh")
+	for kind in ["hold_down", "sum"]:
+		var ok_all := true
+		var bad := ""
+		var n := 0
+		for diff in [0, 1, 2]:
+			for sd in 8:
+				var ws := _plate_site(kind, sd * 11 + diff, diff)
+				var w: MineWiring = ws[0]
+				var s: Dictionary = ws[1]
+				n += 1
+				var why := ""
+				var sol: Array = PuzzleSites.solution(w, s)
+				var stand: Array = []
+				var plan: Array = []
+				for m in sol:
+					if str(m[0]) == "stand":
+						stand = [int(m[1]), int(m[2])]
+					else:
+						plan.append(m)
+				if bool(s.solved):
+					why = "starts solved"
+				if kind == "hold_down" and plan.is_empty():
+					why = "no pushes to do"
+				for i in plan.size():
+					if why != "":
+						break
+					if not _push_plan(w, s, plan[i]):
+						why = "push %s did not go (%s)" % [str(plan[i]), PuzzleSites.last_said]
+					if i == plan.size() - 2 and kind == "hold_down":
+						_ticks(w, PuzzlePlates.HOLD + 2)
+						if bool(s.solved):
+							why = "solved before the last push"
+				if why == "" and not stand.is_empty():
+					var pc := _plate_at(w, s, stand)
+					var bx := w.device_box(pc)
+					_bodies = [Vector3(bx.get_center().x, bx.end.y, bx.get_center().z)]
+					_ticks(w, PuzzlePlates.HOLD - 4)
+					if bool(s.solved):
+						why = "a sum solved before it was held"
+				if why == "":
+					_ticks(w, PuzzlePlates.HOLD + 2)
+					if not bool(s.solved):
+						why = "not solved by its plan"
+				_bodies = []
+				if why != "":
+					ok_all = false
+					bad = "%s seed %d diff %d: %s" % [kind, sd * 11 + diff, diff, why]
+				w.free()
+		_ok("%s (%d puzzles): laid unsolved, the plan of pushes solves it, not before its last push%s"
+				% [kind, n, " (and held)" if kind == "sum" else ""], ok_all, bad)
+	# A sum: its plates show numbers; the tablet names the target.
+	var ws := _plate_site("sum", 3, 1)
+	var w: MineWiring = ws[0]
+	var s: Dictionary = ws[1]
+	var nums := PuzzlePlates.plates(w, s).all(func(c): return w.devices[c].has("num"))
+	var tab := ""
+	for c in s.devs:
+		if w.devices[c].item == &"clue_tile":
+			tab = str(w.devices[c].text)
+	_ok("sum: every plate has a number, the tablet the target", nums and tab.contains(str(int(s.data.target))), tab)
+	w.free()

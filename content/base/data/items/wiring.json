@@ -108,6 +108,14 @@
 			"description": "A stone tablet with a clue cut into it. Right-click it to read it out. One you place yourself shows a symbol: right-click steps it." },
 		"puzzle_plate": { "name": "Puzzle plate", "kind": "device", "model": "pplate", "max_stack": 64, "hand": "any", "colour": "#8f8878", "glyph": "#",
 			"description": "A 2x2 stone plate with a clear top. In a puzzle it does what the puzzle says; on its own it lights and powers what touches it while someone stands on it." },
+		"slide_piece": { "name": "Sliding brick", "kind": "device", "model": "slide", "max_stack": 16, "hand": "any", "colour": "#6b8094", "glyph": "=",
+			"description": "A 3 x 6 stud brick lying flat with an arrow on top. Right-click: it slides the way its arrow points as far as it can go. Right-click its back end: it slides the other way. Shift + right-click: the arrow turns round." },
+		"slide_piece_long": { "name": "Long sliding brick", "kind": "device", "model": "slide", "max_stack": 16, "hand": "any", "colour": "#8c5c42", "glyph": "=",
+			"description": "A 3 x 9 stud sliding brick: right-click slides it along its arrow as far as it can go; shift + right-click turns the arrow round." },
+		"slide_key": { "name": "Key brick", "kind": "device", "model": "slide", "max_stack": 16, "hand": "any", "colour": "#dba833", "glyph": "K",
+			"description": "The gold sliding brick of a parking puzzle: slide it out of the gap in the frame. Right-click slides it along its arrow; shift + right-click turns the arrow round." },
+		"push_block": { "name": "Pushable block", "kind": "device", "model": "block", "max_stack": 16, "hand": "any", "colour": "#78706b", "glyph": "B",
+			"description": "A heavy 2x2 stone block. Right-click: push it a step away from you; shift + right-click: pull it a step towards you. It climbs onto a plate or pressure tile, and its weight presses it." },
 		"locked_chest": { "name": "Locked chest", "kind": "chest", "locked": true, "hand": "any", "colour": "#5a3a1c", "glyph": "L",
 			"description": "A chest that will not open, and cannot be broken, until a puzzle opens it: a solved solve brick, or a wire receiver on a solved puzzle's channel, touching it. A lever or wire of your own never opens it. Once open it stays open." }
 	}
