@@ -17,7 +17,8 @@ extends SceneTree
 ##   * rays: the CHECK. From each eye, rays through the cone (and every way),
 ##     stepped through the generator's cells; the section of each ray's first
 ##     solid cell, and of the air before it, must be drawn. A miss is a hole
-##     the player would see: the probe fails on any.
+##     the player would see: the probe fails on any. The same for the ray
+##     pass (cave_rays), with probe rays inside the camera's view.
 
 var failures := 0
 var last_misses := 0
@@ -95,6 +96,11 @@ func _initialize() -> void:
 					float(sum.every) / sum.n, worst_ms])
 			print("[sight] Cave view %d, the ray pass: %.0f drawn a view (%.0f sections hit in the camera's view), worst %.1f ms; %d of %d probe rays hit a section it hid" % [
 					cv, float(sum.rays) / sum.n, float(sum.view_truth) / sum.n, ray_worst, sum.ray_misses, sum.ray_hits])
+			# The ray pass is sampled (one ray a degree), not conservative, but
+			# no probe ray in the camera's view has ever hit a section it hid:
+			# any miss is a hole the player would see while the rays are in use.
+			_expect(sum.ray_misses == 0, "Cave view %d: the ray pass hid no section a probe ray in view hits (%d of %d)" % [
+					cv, sum.ray_misses, sum.ray_hits])
 
 	BrickTerrain.set_deep_tier(false)
 	BrickTerrain.set_generator(0)

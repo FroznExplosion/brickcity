@@ -1121,9 +1121,11 @@ func _sight_step(eye: Vector3) -> void:
 	var vp := get_viewport().get_visible_rect().size
 	var half := CaveSight.half_view(c, vp.x / maxf(vp.y, 1.0))
 	if sight.step(eye, view, half, _deep.radius, _deep.up, _deep.down):
+		var t0 := Time.get_ticks_usec()
 		_deep.apply_sight()
 		if water != null:
 			water.call("apply_sight")
+		sight.note_apply((Time.get_ticks_usec() - t0) / 1000.0)
 
 
 ## Deep sections inside the camera's frustum (what Godot would draw), drawn
@@ -6383,7 +6385,9 @@ func _run_stop_gate() -> void:
 			_stop_slow_notes.append("%.0f ms (frame %d): draw %.0f, %d pipelines compiled%s, %d tiles built so far, %d creatures, %d deep built, %d water tiles, %d lava lights%s" % [
 					clock.last_ms, mv_frames, float(clock.last.get("draw", 0.0)), pc_new, pc_by, _streamer.built_count(),
 					mobs.mobs.size() if mobs != null else 0, _deep.built, water.drawn, water.lava_lights(),
-					"; water %.0f ms: %s" % [water.last_us / 1000.0, water.last_parts] if water.last_us > 5000 else ""])
+					"; water %.0f ms: %s" % [water.last_us / 1000.0, water.last_parts] if water.last_us > 5000 else ""]
+					+ ("; cave sight applied %.2f ms" % _deep.sight.last_apply_ms
+					if Engine.get_process_frames() - _deep.sight.last_apply_frame <= 1 else ""))
 		mv_frames += 1
 		mv_mobs_worst = maxf(mv_mobs_worst, float(_ptimes.get("mobs", 0.0)))
 		if clock.last_ms > 25.0:

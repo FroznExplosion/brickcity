@@ -69,6 +69,23 @@ var search_ms_worst := 0.0
 var drawn_rays := 0
 var drawn_every := 0
 var switches := 0
+## Applying an answer (the world times TerrainDeep and MineWater's
+## apply_sight): how often, its cost on the main thread, and the frame of
+## the last (so a gate can tell a slow frame that applied one).
+var applied := 0
+var apply_ms_sum := 0.0
+var apply_ms_worst := 0.0
+var last_apply_ms := 0.0
+var last_apply_frame := -10
+
+
+## The world applied an answer, taking `ms` on the main thread.
+func note_apply(ms: float) -> void:
+	applied += 1
+	apply_ms_sum += ms
+	apply_ms_worst = maxf(apply_ms_worst, ms)
+	last_apply_ms = ms
+	last_apply_frame = Engine.get_process_frames()
 
 
 static func cell_of(p: Vector3) -> Vector3i:
@@ -230,6 +247,7 @@ func finish() -> void:
 
 
 func report() -> String:
-	return "cave sight: %s, %d searches (mean %.1f ms, worst %.1f ms on a worker), drawn %d by the rays, %d every way, %d switches" % [
+	return "cave sight: %s, %d searches (mean %.1f ms, worst %.1f ms on a worker), drawn %d by the rays, %d every way, %d switches; applied %d times (mean %.2f ms, worst %.2f ms on the main thread)" % [
 			["everything", "every way", "rays"][mode], searches, search_ms_sum / maxf(1.0, float(searches)),
-			search_ms_worst, drawn_rays, drawn_every, switches]
+			search_ms_worst, drawn_rays, drawn_every, switches, applied, apply_ms_sum / maxf(1.0, float(applied)),
+			apply_ms_worst]
