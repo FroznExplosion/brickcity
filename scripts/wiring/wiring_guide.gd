@@ -29,7 +29,7 @@ const GROUPS := [
 	["Traps", [&"dispenser", &"arrow", &"dropper", &"alarm"]],
 	["Wireless", [&"wire_transmitter", &"wire_receiver"]],
 	["Water pressure", [&"pipe", &"pipe_brick", &"intake", &"hose_reel", &"pump", &"valve", &"pressure_sensor", &"hydraulic_piston", &"outlet", &"water_jet"]],
-	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest"]],
+	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long", &"slide_key", &"push_block", &"locked_chest"]],
 ]
 
 ## A line more for the parts that need one.
@@ -69,7 +69,9 @@ const TIPS := {
 	&"water_jet": "Facing across a bridge, on a motion sensor and a pump: whoever crosses is blown off. Facing up: a fountain that throws you up a ledge.",
 	&"wire_transmitter": "Same two antenna colours = same channel. Use it to fire a trap far away with no wire to follow.",
 	&"solve_brick": "Set a wire receiver to its channel beside a door, a gate tile or a dropper: that is what the puzzle opens. It is sealed with the puzzle, and from then on only the puzzle opens it -- no lever or wire of yours. The wrench's right-click lays the next kind of puzzle.",
-	&"puzzle_plate": "Puzzles made of plates: light them all, light each once in a line, step them in the tablet's order, or play back the tune.",
+	&"puzzle_plate": "Puzzles made of plates: light them all, light each once in a line, step them in the tablet's order, play back the tune, hold them all down with blocks, or weigh them to the tablet's number.",
+	&"slide_key": "The parking puzzle: slide the other bricks out of the way until the key can slide out of the gap in the frame. A brick always slides as far as it can go.",
+	&"push_block": "Push one onto a plate or a pressure tile and it stays pressed -- with no one standing there.",
 	&"dial": "Every dial of a puzzle has a coloured symbol on top; the clue tablets name the symbols.",
 	&"locked_chest": "Put it beside a wire receiver on a solve brick's channel: the treasure of a puzzle.",
 }

@@ -22,6 +22,16 @@ extends RefCounted
 ##   wrench    RMB with the wrench on the solve brick steps lights out ->
 ##             light once -> order -> simon -> combination (9).
 ##   tablet    RMB on a clue tablet reads it out as a subtitle.
+##   sliding   (step 3, 13) the wrench lays the parking board: the frame open at
+##             the key's row, the pieces where the board says; its answer
+##             played with the builder's RMB aimed at the end each piece
+##             should go to (the back end turns the arrow round) up to the
+##             last move -- every piece moved where the board said, not yet
+##             solved, the last move brings the key out (on the board).
+##   blocks    hold them down: RMB on a block from behind it, the player
+##             standing there, pushes it a step; the plan's pushes until a
+##             block stands on a plate, that plate lit. Sum: the plates show
+##             their numbers, the tablet the target.
 ##   solve     the dials turned with RMB to the answer: solved, the receiver
 ##             gives 15, the door opens, the locked chest unlocks, the seal is
 ##             gone (2.2).
@@ -201,6 +211,94 @@ func run(host: Node) -> void:
 	if playing:
 		await _picture(mid, _over(s), "puzzles_simon_playing.png", true)
 
+	# --- sliding: the parking board, played by RMB short of its last move
+	check("wrench -> sliding", await _wrench(wr, sb, s, "sliding"))
+	await _overview(s, "puzzles_sliding.png")
+	var key: Array = s.data.pieces[0]
+	var gap_u := PuzzleSites.SIZE - 1 if int(s.data.exit) > 0 else 0
+	var gap := PuzzleSites.at(wr, s, gap_u, 2 + int(key[1]) * PuzzleSlide.SQ)
+	var wall := PuzzleSites.at(wr, s, PuzzleSites.SIZE - 1 - gap_u, 2 + int(key[1]) * PuzzleSlide.SQ)
+	check("sliding: the frame is open at the key's row, shut across from it",
+			BrickTerrain.solid_at(gap.x, gap.y, gap.z) == 0 and BrickTerrain.solid_at(wall.x, wall.y, wall.z) != 0)
+	var answer: Array = PuzzleSites.solution(wr, s)
+	_hold(&"stone")
+	var went := true
+	for i in answer.size() - 1:
+		var m: Array = answer[i]
+		var want := PuzzleSlide.play(s.data.pieces, [m])
+		var c := PuzzleSlide.device_of(wr, s, int(m[0]))
+		# Aim at the end of the piece it should go to.
+		var b := wr.device_box(c)
+		var axis := int(s.data.pieces[int(m[0])][3])
+		var dir := Vector3(PuzzleSites.SIDES[MineWiring.right_of(f)] if axis == 0 else fwd) * float(m[1])
+		var end_at := b.get_center() + dir * (b.size.x if dir.x != 0.0 else b.size.z) * 0.4 + Vector3(0, b.size.y * 0.5, 0)
+		w.builder.target = {"device": c, "position": end_at}
+		w.builder.place_target()
+		await w._frames(8)
+		if str(s.data.pieces) != str(want):
+			went = false
+			check("sliding: move %d %s went where the board says (%s)" % [i, str(m), PuzzleSites.last_said], false)
+			break
+	check("sliding: %d moves by RMB, each where the board said" % (answer.size() - 1), went)
+	check("sliding: not solved before its last move", not bool(s.solved))
+	check("sliding: the last move brings the key out",
+			PuzzleSlide.at_exit(PuzzleSlide.play(s.data.pieces, [answer[answer.size() - 1]]), int(s.data.exit)))
+	await _overview(s, "puzzles_sliding_near.png")
+	var kc := PuzzleSlide.device_of(wr, s, 0)
+	if wr.devices.has(kc):
+		await _picture(wr.device_box(kc).get_center(), Vector3(-fwd) * 2.2 + Vector3(0, 2.4, 0) - Vector3(right) * 1.2,
+				"puzzles_sliding_key.png")
+
+	# --- hold them down: push blocks from behind, the player standing there
+	check("wrench -> hold down", await _wrench(wr, sb, s, "hold_down"))
+	await _overview(s, "puzzles_hold_down.png")
+	var plan: Array = (PuzzleSites.solution(wr, s) as Array).filter(func(m): return str(m[0]) != "stand")
+	var on_plate := false
+	var pushed := 0
+	for i in plan.size() - 1:
+		var m: Array = plan[i]
+		var bc := PuzzlePlates.block_of(wr, s, int(m[0]))
+		var step: Vector3i = PuzzleSites.SIDES[MineWiring.right_of(f)] * int(m[1]) + fwd * int(m[2])
+		var bb := wr.device_box(bc)
+		var feet := Vector3(bb.get_center().x, y * plate, bb.get_center().z) - Vector3(step) * stud * 2.2
+		w._fly_to(feet, Vector3(step))
+		await w._frames(6)
+		w.builder.target = {"device": bc, "position": bb.get_center()}
+		w.builder.place_target()
+		await w._frames(8)
+		var nb := PuzzlePlates.block_of(wr, s, int(m[0]))
+		if nb == bc or nb.x == 1 << 30:
+			check("hold down: push %d %s went (%s)" % [i, str(m), PuzzleSites.last_said], false)
+			break
+		pushed += 1
+		for pc2 in PuzzlePlates.plates(wr, s):
+			if PuzzleBlocks.weighs_on(wr, pc2):
+				on_plate = true
+		if on_plate:
+			break
+	w._fly_to(Vector3(mid.x, y * plate + 4.0, mid.z) - Vector3(fwd) * 6.0, Vector3(fwd))
+	await w._frames(12)
+	check("hold down: %d pushes by RMB from behind, each a step" % pushed, pushed > 0)
+	var lit_plate := PuzzlePlates.plates(wr, s).any(func(c): return PuzzleBlocks.weighs_on(wr, c) and bool(wr.devices[c].lit))
+	check("hold down: a block on a plate, that plate lit", lit_plate or plan.size() < 2)
+	check("hold down: not solved yet", not bool(s.solved))
+	await _overview(s, "puzzles_hold_down_pushed.png")
+
+	# --- sum: numbers on the plates, the target on the tablet
+	check("wrench -> sum", await _wrench(wr, sb, s, "sum"))
+	await _overview(s, "puzzles_sum.png")
+	var numbered := true
+	for pc3 in PuzzlePlates.plates(wr, s):
+		var e: Dictionary = wr.devices[pc3]
+		numbered = numbered and e.has("num") and is_instance_valid(e.node) \
+				and (e.node as Node).get_node_or_null("Number") != null
+	check("sum: every plate shows its number", numbered)
+	var stab := _first_of(wr, s, &"clue_tile")
+	check("sum: the tablet names the target", stab.x != 1 << 30
+			and str(wr.devices[stab].text).contains(str(int(s.data.target))))
+	var p0: Vector3i = PuzzlePlates.plates(wr, s)[0]
+	await _picture(wr.device_box(p0).get_center(), Vector3(-fwd) * 2.0 + Vector3(0, 2.6, 0), "puzzles_sum_numbers.png")
+
 	# --- combination: the dials, a tablet read out, then solved
 	check("wrench -> combination", await _wrench(wr, sb, s, "combination"))
 	await _overview(s, "puzzles_combination.png")
@@ -237,7 +335,8 @@ func run(host: Node) -> void:
 
 	# --- the items' icons in the hotbar (the padlock on the locked chest)
 	var inv: Inventory = w.builder.inv
-	var ids := [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest"]
+	var ids := [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest", &"slide_piece",
+			&"slide_piece_long", &"slide_key", &"push_block"]
 	for i in ids.size():
 		inv.active_slot = i
 		inv.pick(ids[i])

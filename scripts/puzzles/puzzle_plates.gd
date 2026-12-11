@@ -26,8 +26,20 @@ extends RefCounted
 ##               tune -- each plate lights, and a subtitle names it, in turn
 ##               (2.7: solvable deaf or with the sound off) -- then play it
 ##               back. Each round adds a note; the last round solves it.
+##   hold_down   a few plates and as many pushable blocks (PuzzleBlocks) on a
+##               4x4 grid: every plate pressed at once (blocks, the player).
+##   sum         plates with numbers, a few blocks, a tablet with a target:
+##               the pressed plates add up to it, held a moment (the player
+##               on one, the blocks on the rest).
+## The blocks start on squares of the grid with no plate; a plan of pushes
+## (one square each, from the free square behind) brings them on, worked out
+## on the grid when it is laid, so it always can be done (2.4).
 
-const KINDS := ["lights_out", "light_once", "order", "simon"]
+const KINDS := ["lights_out", "light_once", "order", "simon", "hold_down", "sum"]
+## The weighing kinds: plates pressed by blocks too.
+const WEIGH := ["hold_down", "sum"]
+## Ticks the sum must hold (a walk across the plates is not an answer).
+const HOLD := 10
 ## Studs from one plate's corner to the next (2-stud plates, a stud of gap).
 const PITCH := 3
 ## Simon: ticks per note shown (10 ticks = 1 s), the slower setting's, and the
@@ -55,14 +67,21 @@ static func make(w, s: Dictionary, rng: RandomNumberGenerator) -> void:
 			_make_order(w, s, rng)
 		"simon":
 			_make_simon(w, s, rng)
+		"hold_down", "sum":
+			_make_weigh(w, s, rng)
 
 
-## A plate at grid square (gx, gy) of an n x n grid centred across the site,
-## from 6 studs in.
-static func _plate(w, s: Dictionary, n: int, g: Vector2i, extra := {}) -> Vector3i:
+## The cell of grid square (gx, gy) of an n x n grid centred across the site,
+## from 6 studs in: a plate's, or a block's standing on the floor there.
+static func grid_cell(w, s: Dictionary, n: int, g: Vector2i) -> Vector3i:
 	@warning_ignore("integer_division")
 	var u0: int = (PuzzleSites.SIZE - (PITCH * (n - 1) + 2)) / 2
-	var c: Vector3i = PuzzleSites.at(w, s, u0 + g.x * PITCH, 6 + g.y * PITCH)
+	return PuzzleSites.at(w, s, u0 + g.x * PITCH, 6 + g.y * PITCH)
+
+
+## A plate at grid square (gx, gy) of an n x n grid.
+static func _plate(w, s: Dictionary, n: int, g: Vector2i, extra := {}) -> Vector3i:
+	var c := grid_cell(w, s, n, g)
 	var e := {"gx": g.x, "gy": g.y, "lit": false, "down": false}
 	e.merge(extra, true)
 	if not PuzzleSites._put(w, s, c, &"puzzle_plate", 0, 0, e):
@@ -205,17 +224,154 @@ static func _make_simon(w, s: Dictionary, rng: RandomNumberGenerator) -> void:
 	s.data = {"seq": seq, "round": mini(3, length), "phase": "idle", "t": 0, "pos": 0, "done": false}
 
 
+## Hold them down / sum: plates on a 4x4 grid, pushable blocks on others, a
+## plan of pushes that brings blocks onto the plates that need them.
+static func _make_weigh(w, s: Dictionary, rng: RandomNumberGenerator) -> void:
+	var n := 4
+	var dif := int(s.difficulty)
+	var sum := str(s.kind) == "sum"
+	var n_plates := (5 + dif) if sum else clampi(2 + dif, 2, 4)
+	var n_blocks := (2 if dif < 2 else 3) if sum else n_plates
+	for attempt in 60:
+		var squares: Array = []
+		for x in n:
+			for y in n:
+				squares.append(Vector2i(x, y))
+		PuzzleSites._shuffle(squares, rng)
+		var ps: Array = squares.slice(0, n_plates)
+		var bs: Array = squares.slice(n_plates, n_plates + n_blocks)
+		var nums: Array = []
+		var want: Array = ps.duplicate()   # the plates that must be pressed
+		var stand = null
+		var target := 0
+		if sum:
+			for i in n_plates:
+				nums.append(rng.randi_range(1, 9))
+			# A few plates (the player on one, a block on each of the rest).
+			var idx := range(n_plates)
+			PuzzleSites._shuffle(idx, rng)
+			var k := rng.randi_range(2, n_blocks + 1)
+			want = []
+			for i in k:
+				want.append(ps[idx[i]])
+				target += int(nums[idx[i]])
+			# A plate alone giving the target, or the whole lot, is no puzzle.
+			if nums.has(target) or nums.reduce(func(a, b): return a + b, 0) == target:
+				continue
+			stand = want[0]
+			want = want.slice(1)
+		var plan := plan_pushes(n, bs, want)
+		if plan.is_empty() and not want.is_empty():
+			continue
+		for i in n_plates:
+			var e := {}
+			if sum:
+				e["num"] = int(nums[i])
+			_plate(w, s, n, ps[i], e)
+		for i in bs.size():
+			PuzzleSites._put(w, s, grid_cell(w, s, n, bs[i]), PuzzleBlocks.ITEM, 0, 0, {"blk": i})
+		var back := PuzzleSites.SIDES.find(-PuzzleSites.SIDES[int(s.facing)])
+		var text := "PRESS EVERY PLATE AT ONCE.\nRIGHT-CLICK A BLOCK: PUSH IT.\nSHIFT + RIGHT-CLICK: PULL IT."
+		if sum:
+			text = "WEIGH THE PLATES TO %d.\nSTAND ON ONE, PUSH THE BLOCKS\nONTO THE REST, AND HOLD." % target
+		PuzzleSites._put(w, s, PuzzleSites.at(w, s, 1, 1), &"clue_tile", back, 0, {"text": text})
+		s.data = {"n": n, "blocks": bs.map(func(g): return [g.x, g.y]), "plan": plan, "target": target,
+				"stand": [stand.x, stand.y] if stand != null else [], "held": 0}
+		return
+	push_warning("PuzzlePlates: no %s layout in 60 tries" % str(s.kind))
+
+
+## Pushes that bring blocks (`blocks`, grid squares) onto `targets` on an n x n
+## grid, a square each: [[block, dx, dy], ...], or [] when no plan was found.
+## A push needs the square behind the block free (or off the grid: open
+## floor round it) for the one pushing, and the square ahead free of blocks.
+## Each target gets the nearest block left; each block goes along one axis
+## then the other, whichever way is clear, again until all are on.
+static func plan_pushes(n: int, blocks: Array, targets: Array) -> Array:
+	var at: Array = blocks.duplicate()
+	var goal := {}   # block -> its target
+	var left: Array = targets.duplicate()
+	while not left.is_empty():
+		var t: Vector2i = left.pop_back()
+		var best := -1
+		for i in at.size():
+			if goal.has(i):
+				continue
+			if best < 0 or _dist(at[i], t) < _dist(at[best], t):
+				best = i
+		if best < 0:
+			return []
+		goal[best] = t
+	var plan: Array = []
+	for _pass in 8:
+		var moved := false
+		for i in goal:
+			if at[i] == goal[i]:
+				continue
+			for first_x in [true, false]:
+				var route := _route(n, at, i, goal[i], first_x)
+				if route.is_empty():
+					continue
+				for st in route:
+					plan.append([i, st.x, st.y])
+				at[i] = goal[i]
+				moved = true
+				break
+		if goal.keys().all(func(i): return at[i] == goal[i]):
+			return plan
+		if not moved:
+			return []
+	return []
+
+
+static func _dist(a: Vector2i, b: Vector2i) -> int:
+	return absi(a.x - b.x) + absi(a.y - b.y)
+
+
+## Block `i`'s steps to `to`, along x then y (or y then x), each square ahead
+## and the one behind free of the other blocks; [] if not.
+static func _route(n: int, at: Array, i: int, to: Vector2i, first_x: bool) -> Array:
+	var p: Vector2i = at[i]
+	var out: Array = []
+	var axes := [0, 1] if first_x else [1, 0]
+	for ax in axes:
+		while (p.x if ax == 0 else p.y) != (to.x if ax == 0 else to.y):
+			var d := Vector2i(signi(to.x - p.x), 0) if ax == 0 else Vector2i(0, signi(to.y - p.y))
+			var ahead := p + d
+			var behind := p - d
+			for j in at.size():
+				if j != i and (at[j] == ahead or at[j] == behind):
+					return []
+			if ahead.x < 0 or ahead.y < 0 or ahead.x >= n or ahead.y >= n:
+				return []
+			out.append(d)
+			p = ahead
+	return out
+
+
+## The block of a weighing site numbered `i` (its cell), or far away.
+static func block_of(w, s: Dictionary, i: int) -> Vector3i:
+	for c in s.devs:
+		if w.devices.has(c) and w.devices[c].item == PuzzleBlocks.ITEM and int(w.devices[c].get("blk", -1)) == i:
+			return c
+	return Vector3i(1 << 30, 0, 0)
+
+
 # --- the tick -----------------------------------------------------------------
 
 ## Every tick for an unsolved plate site: who stands where, the steps (a plate
 ## newly pressed) given to the kind, Simon's tune played.
 static func tick(w, s: Dictionary, bodies: Array) -> void:
 	var stepped: Array = []
+	var changed := false
 	for c in plates(w, s):
 		var d: Dictionary = w.devices[c]
 		var down: bool = w._pressed(c, bodies)
-		if down and not bool(d.down):
+		var was := bool(d.get("down", false))   # a plate loaded from a save has none yet
+		if down and not was:
 			stepped.append(c)
+		if down != was:
+			changed = true
 		d.down = down
 		if int(d.get("flash", 0)) > 0:
 			d.flash = int(d.flash) - 1
@@ -238,7 +394,9 @@ static func tick(w, s: Dictionary, bodies: Array) -> void:
 				_step_order(w, s, c)
 		"simon":
 			_tick_simon(w, s, stepped)
-	if not stepped.is_empty():
+		"hold_down", "sum":
+			_tick_weigh(w, s, changed)
+	if not stepped.is_empty() or changed:
 		s.dirty = true
 
 
@@ -359,8 +517,36 @@ static func _tick_simon(w, s: Dictionary, stepped: Array) -> void:
 					return
 
 
+## Hold down / sum: a plate is lit while pressed; the sum is counted and
+## must hold HOLD ticks.
+static func _tick_weigh(w, s: Dictionary, changed: bool) -> void:
+	var total := 0
+	var pressed := 0
+	var ps := plates(w, s)
+	for c in ps:
+		var d: Dictionary = w.devices[c]
+		_light(w, c, bool(d.get("down", false)))
+		if bool(d.get("down", false)):
+			pressed += 1
+			total += int(d.get("num", 0))
+	if str(s.kind) == "sum":
+		var t := int(s.data.get("target", -1))
+		s.data.held = int(s.data.get("held", 0)) + 1 if total == t else 0
+		if int(s.data.held) == HOLD:
+			s.dirty = true
+		if changed:
+			PuzzleSites.say(w, "[stone settles] %d of %d" % [total, t])
+	elif changed:
+		PuzzleSites.say(w, "[stone settles] %d of %d plates" % [pressed, ps.size()])
+
+
 static func check(w, s: Dictionary) -> bool:
 	match str(s.kind):
+		"hold_down":
+			var ps := plates(w, s)
+			return not ps.is_empty() and ps.all(func(c): return bool(w.devices[c].get("down", false)))
+		"sum":
+			return int(s.data.get("held", 0)) >= HOLD
 		"lights_out", "light_once":
 			var ps := plates(w, s)
 			return not ps.is_empty() and ps.all(func(c): return bool(w.devices[c].lit))
@@ -386,6 +572,13 @@ static func solution(s: Dictionary) -> Array:
 			return (s.data.get("path", []) as Array).duplicate()
 		"order", "simon":
 			return (s.data.get("seq", []) as Array).map(func(x): return PuzzleSites.symbol_name(int(x)))
+		"hold_down", "sum":
+			# Stand on `stand` (sum), push block i by (dx, dy) grid squares.
+			var out: Array = []
+			if not (s.data.get("stand", []) as Array).is_empty():
+				out.append(["stand"] + (s.data.stand as Array))
+			out.append_array((s.data.get("plan", []) as Array).duplicate(true))
+			return out
 	return []
 
 
@@ -415,3 +608,16 @@ static func show(w, d: Dictionary, node: Node3D) -> void:
 		w.set_glow(g, 3.0 if on else 0.0)
 	var pl := node.get_node_or_null("Symbol") as Node3D
 	PuzzleSites._show_symbol(w, pl, int(d.get("sym", -1)))
+	if d.has("num") and node.get_node_or_null("Number") == null:
+		# A sum plate's number, cut into its top (a number, not a colour).
+		var lab := Label3D.new()
+		lab.name = "Number"
+		lab.text = str(int(d.num))
+		lab.font_size = 96
+		lab.pixel_size = 0.004
+		lab.outline_size = 10
+		lab.modulate = Color(0.2, 0.15, 0.08)
+		lab.outline_modulate = Color(0.98, 0.94, 0.8)
+		lab.rotation = Vector3(-PI * 0.5, 0, 0)
+		lab.position = Vector3(0, float(w._plate) * 0.95, 0)
+		node.add_child(lab)

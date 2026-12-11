@@ -593,6 +593,7 @@ list of sites + which feeds which. A seed for the temple, one for each site.
    is built here first.
 3. **Sliding along a line on tiles** -> the parking-app board (4.14) with its
    board table from `tools/make/`. The same move gives the pushable block.
+   **Built 2026-12-11 (section 13).**
 4. **Turntable** (the piston's move as a turn) -> **aqueduct** with real water
    (4.1), with the spout and drain. Then the lava variant.
 5. **Shape / mould** (4.2): the cell checker and the clue tile.
@@ -816,3 +817,103 @@ What the pictures showed:
   does (TerrainRegions.md 14.2), and `_level` clears the floor's course
   before laying it, so every floor cell is an edit even where the ground was
   stone at that height already.
+
+## 13. Step 3, built (2026-12-11): sliding bricks, the pushable block, weighing plates
+
+The handoff: "continue with step 3" -- the parking board (4.14), the
+pushable block that comes with it, and the plate kinds that were waiting
+for it (section 10, "Not in this step").
+
+**Pieces are devices, not placed terrain bricks.** A piece is a wiring
+device (`slide_piece` 3 x 6 studs, `slide_piece_long` 3 x 9, the gold
+`slide_key` 3 x 6; a brick tall; laid along its facing, which is its
+arrow). Why: RMB already reaches devices, a device has its collider and its
+look, the seal already covers a site's devices (2.6), and a move is a
+device laid again (`PuzzleSites.relay`: the same record, the same place in
+its site's parts, its look gliding there) -- no terrain rebake per slide, and
+it keeps the kind portable to the defense scene (11: "a device here"). The
+board floor is the site's own stone course; the pieces never touch the
+ground's studs, so no tile floor is needed for them to glide.
+
+- **The board** (`scripts/puzzles/puzzle_slide.gd`, `PuzzleSlide`): 6 x 6
+  squares of 3 studs inside a frame of stone a course high, one square of
+  the frame left open at the key's row on its exit side. The site owns its
+  pieces: `s.data.pieces` = `[i, j, length, axis]` each (piece 0 the key),
+  the devices are laid from it, a slide moves both. Checker: the key at the
+  exit.
+- **Moving a piece** (decided in 4.14): RMB slides it the way its arrow
+  points **as far as it goes** -- to the board's edge, another piece, or in
+  the world the frame, anything laid on the board, someone standing there.
+  RMB on its **back end** turns the arrow round and slides it that way
+  (`PuzzleSites.use_at`, the builder's hit point); **shift + RMB** only turns
+  the arrow. A blocked piece says `[thunk -- it will not slide that way]`.
+  A piece laid alone (no site) slides stud by stud over open ground, up to 24
+  studs, to the first thing in its way or the edge of what holds it up.
+- **The boards**: `tools/make/make_sliding_boards.gd` writes
+  `content/base/puzzles/sliding_boards.json` (`ContentPacks.resolve`: a mod
+  can ship its own). The game's move is not classic Rush Hour's -- a piece
+  cannot stop half way -- so the boards are searched with **the game's own
+  move**: random boards, everything reachable from each, then backwards from
+  the boards with the key out (the move does not undo itself, so on the
+  reversed edges) to every board's fewest moves; kept is the reachable
+  board that needs the most, with its answer. Graded `PuzzleSlide.GRADES`:
+  difficulty 0 = 4-9 moves, 1 = 10-17, 2 = 18+. The seed picks a board of
+  its grade and mirrors and/or flips it (the exit moves with the key).
+  Play never runs a solver.
+- **Pushable block** (`push_block`, `scripts/puzzles/puzzle_blocks.gd`,
+  `PuzzleBlocks`): a 2 x 2 stone block a brick tall. RMB pushes it a step
+  (3 studs, the plate grids' pitch) away from the player, along the side the
+  player stands at; **shift + RMB pulls it a step towards the player** --
+  so a block in a corner is never stuck (no reset needed for blocks) -- but
+  not onto them (`[step back to pull it]`). It steps up onto a puzzle plate
+  or a pressure tile and down off one; its weight presses them
+  (`PuzzleBlocks.weighs_on`, in `MineWiring._pressed`). Not into ground, not
+  where nothing holds it up (`[it will not budge]`).
+- **Hold them down** (`hold_down`, PuzzlePlates): 2-4 plates (2 +
+  difficulty) and as many blocks on a 4 x 4 grid; every plate pressed at
+  once solves it (blocks, or the player on one).
+- **Sum** (`sum`): 5-7 plates with numbers 1-9 cut into them, 2-3 blocks, a
+  tablet "WEIGH THE PLATES TO n": the pressed plates must add up to n and
+  stay so for a second (`PuzzlePlates.HOLD`: a walk across is not an
+  answer). The target is a few plates' sum (the player on one, a block on
+  each other), never one plate's number alone nor all of them.
+- **Solvable by construction (2.4)** for both: the blocks start on grid
+  squares without a plate, and a plan of single pushes (each from the free
+  square behind the block, onto a free square ahead) that brings a block
+  onto each plate that needs one is found when the site is laid
+  (`PuzzlePlates.plan_pushes`); a layout with none is laid again. The plan
+  is the answer (the wrench shows it).
+- **Kinds**: `PuzzleSites.KINDS` now ends `... simon, sliding, hold_down,
+  sum`; the wrench's RMB steps through them (sum -> combination).
+- Items and recipes for the four parts, in the wiring guide's Puzzles group,
+  with icons.
+- **Fixed on the way**: a plate puzzle loaded from a save stopped the tick
+  (a plate's `down` was not saved; now read as up).
+
+**Not built (decisions for the user):**
+- **Reset of a stuck puzzle** (7, question 4). The board can in principle
+  get stuck: a piece slides as far as it goes, so a move cannot always be
+  undone, and a board from which the key never gets out may be reachable.
+  Measured (2026-12-11, every 6th table board, the 60 boards a player
+  reaches first from each): none was a dead end -- rare near the start, not
+  proven absent. The blocks cannot get stuck (the pull). Leaning stays b + d (a free reset lever by
+  the site, and a reset when no one is near for a while); asked, not built.
+- Walls on the board (fixed 1 x 1 pillars), two keys, the remote board, the
+  room-sized crate jam (4.14 variants); pair plates, the heavy plate and the
+  timed run (4.15).
+
+Tests: `puzzle_probe` 180 ok -- step 1's and 2's, and: the board table (every
+grade has boards; every answer, played with the game's move, brings the key
+out in exactly its graded moves; a search finds none shorter; mirrored or
+flipped still solves), 24 boards laid in the world over every difficulty
+(unsolved, every piece's device where the board says) solved by RMB with
+shift + RMB to turn arrows, a blocked piece, someone in the way, the back
+end aimed at, the seal, save and load (and solved after), a lone piece on
+open ground and against a lever; the block (push, a pull refused onto the
+player and allowed when they step back, up onto a plate and pressing it,
+off again, a pressure tile, not into ground); 24 hold-down and 24 sum
+puzzles solved by their plans, not before the last push, a sum only when
+held. `--gate=puzzles` adds the board, its answer played with the builder's
+RMB short of the last move, pushes from behind with the player standing
+there, the sum's numbers; pictures `puzzles_sliding*.png`,
+`puzzles_hold_down*.png`, `puzzles_sum*.png`.

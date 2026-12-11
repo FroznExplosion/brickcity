@@ -986,9 +986,12 @@ func place_target() -> bool:
 				inv.add_item(ItemStack.make(it, 1))
 				inv.changed.emit()
 		else:
-			# Shift + RMB: a wire link's second antenna colour (stage 7).
+			# Shift + RMB: a wire link's second antenna colour (stage 7). Where
+			# it was hit: a sliding brick's end (Docs/MinePuzzles.md 13).
+			PuzzleSites.use_at = target.get("position", Vector3.INF)
 			used = host.wiring.use_device(dev, "turn" if hand_kind() == "wrench"
 					else ("use2" if Input.is_key_pressed(KEY_SHIFT) else "use"))
+			PuzzleSites.use_at = Vector3.INF
 		if used:
 			log_blocks.append("use device %s" % dev)
 		target = {}

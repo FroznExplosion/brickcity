@@ -168,6 +168,12 @@ const DEVICES := {
 	&"dial": {"kind": "dial", "plates": 3, "facing": true, "omni": true},
 	&"clue_tile": {"kind": "clue", "plates": 6, "w": 2, "facing": true},
 	&"puzzle_plate": {"kind": "pplate", "plates": 1, "w": 2, "d": 2, "omni": true},
+	# Step 3 (MinePuzzles.md 13): sliding bricks, a brick tall, laid along
+	# their facing (the arrow); the pushable block (scripts/puzzles/).
+	&"slide_piece": {"kind": "slide", "plates": 3, "w": 3, "d": 6, "facing": true},
+	&"slide_piece_long": {"kind": "slide", "plates": 3, "w": 3, "d": 9, "facing": true},
+	&"slide_key": {"kind": "slide", "plates": 3, "w": 3, "d": 6, "facing": true},
+	&"push_block": {"kind": "block", "plates": 3, "w": 2, "d": 2},
 }
 ## The fifth facing: up (a piston laid looking steeply down).
 const FACE_UP := 4
@@ -658,6 +664,8 @@ func _supported(c: Vector3i, item: StringName, facing: int) -> bool:
 			if _is_gatetile(c + s):
 				return true
 		return false
+	if str(DEVICES.get(item, {}).get("kind", "")) == "block":
+		return PuzzleBlocks.supported(self, c, item, facing)   # ground, or a plate under it
 	if str(DEVICES.get(item, {}).get("kind", "")) == "trapdoor":
 		for b in fp:
 			if _solid(b + Vector3i.DOWN):
@@ -1590,6 +1598,8 @@ func is_open(c: Vector3i) -> bool:
 
 ## Is someone standing on a pressure tile?
 func _pressed(c: Vector3i, bodies: Array) -> bool:
+	if PuzzleBlocks.weighs_on(self, c):
+		return true   # a pushable block's weight (Docs/MinePuzzles.md 13)
 	var box := device_box(c)
 	var top := box.end.y
 	for p in bodies:
@@ -2932,7 +2942,7 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringTurns.build(self, root, box)
 		"winch":
 			WiringWinch.build(self, root, box)
-		"solve", "dial", "clue", "pplate":
+		"solve", "dial", "clue", "pplate", "slide", "block":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
 			_add_box(root, Vector3(_stud * 0.92, _plate, _stud * 0.92), Vector3(0, _plate * 0.5, 0), stone)
@@ -3320,7 +3330,7 @@ func _show_device(c: Vector3i) -> void:
 			WiringTurns.show(self, c, d, node)
 		"winch":
 			WiringWinch.show(self, c, d, node)
-		"solve", "dial", "clue", "pplate":
+		"solve", "dial", "clue", "pplate", "slide", "block":
 			PuzzleSites.show(self, d, node)
 		"switch":
 			var arm := node.get_node_or_null("Arm") as Node3D
