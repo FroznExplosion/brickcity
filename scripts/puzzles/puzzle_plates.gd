@@ -612,7 +612,8 @@ static func show(w, d: Dictionary, node: Node3D) -> void:
 		# A sum plate's number, cut into its top (a number, not a colour).
 		var lab := Label3D.new()
 		lab.name = "Number"
-		lab.text = str(int(d.num))
+		# 6 and 9 read alike upside down: a dot after them.
+		lab.text = str(int(d.num)) + ("." if int(d.num) in [6, 9] else "")
 		lab.font_size = 96
 		lab.pixel_size = 0.004
 		lab.outline_size = 10

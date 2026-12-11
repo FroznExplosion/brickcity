@@ -71,7 +71,7 @@ func run(host: Node) -> void:
 	var z0 := floori(eye.z / stud)
 	var s0 := BrickTerrain.surface_plate(x0, z0)
 	var top := floori(float(s0 + 1) / 3.0) * 3 - 1
-	for res in [BrickTerrain.fill_box(Vector3i(x0 - 34, top + 1, z0 - 26), Vector3i(x0 + 30, top + 60, z0 + 26), 0, false),
+	for res in [BrickTerrain.fill_box(Vector3i(x0 - 34, top + 1, z0 - 26), Vector3i(x0 + 30, top + 180, z0 + 26), 0, false),
 			BrickTerrain.fill_box(Vector3i(x0 - 34, top - 6, z0 - 26), Vector3i(x0 + 30, top, z0 + 26), BrickTerrain.MAT_STONE, false)]:
 		w.terrain_edited(res)
 	# Trees are not cells: fell the ones standing on the patch.
@@ -117,8 +117,27 @@ func run(host: Node) -> void:
 	# --- bound: a locked chest behind the brick, a receiver on its channel
 	# touching it, a door beside the receiver, a player's lever by the door.
 	var p := sb - fwd * 6 - right * 3
+	# Loose ground (gravel, sand) from higher up may have come down on the
+	# patch since it was cleared (the generator's cliffs, 2026-12-11): the
+	# spot behind the brick cleared again.
+	var ca := sb - fwd * 12 - right * 8
+	var cb := sb - fwd + right * 8 + Vector3i(0, 20, 0)
+	w.terrain_edited(BrickTerrain.fill_box(PuzzleSites._min(ca, cb), PuzzleSites._max(ca, cb), 0, false))
+	await w._frames(4)
 	var block := Vector3i(floori(p.x / float(MineChests.STUDS)), y, floori(p.z / float(MineChests.STUDS)))
 	var clo: Vector3i = w.chests.lo_cell(block)
+	if not w.chests.can_place(block):
+		print("[puzzles-gate] chest at %s: overlaps %s, solid %s, held %s, there %s" % [block,
+				w.chests.overlaps(w.chests.box_of(block)), w.chests._any_solid(block), w.chests._supported(block),
+				w.chests.chests.has(MineChests.key_of(block))])
+		var lo0: Vector3i = w.chests.lo_cell(block)
+		for dx in MineChests.STUDS:
+			for dz in MineChests.STUDS:
+				for dy in MineChests.PLATES:
+					var k := lo0 + Vector3i(dx, dy, dz)
+					if BrickTerrain.solid_at(k.x, k.y, k.z) != 0:
+						print("[puzzles-gate]   solid %s mat %d (floor top %d, patch top %d, sb %s, surface %d)" % [k,
+								BrickTerrain.solid_at(k.x, k.y, k.z), y, top, sb, BrickTerrain.surface_plate(k.x, k.z)])
 	check("a locked chest put down behind the brick", w.chests.place(block, [], false, &"locked_chest"))
 	var ckey := MineChests.key_of(block)
 	var rx := 2 if right.x > 0 else (-1 if right.x < 0 else 0)
@@ -160,6 +179,11 @@ func run(host: Node) -> void:
 	check("the subtitle says it is sealed (%s)" % said, said.contains("sealed") and wr._say.visible)
 	await _picture(fp, Vector3(-fwd) * 3.0 + Vector3(0, 3.0, 0) - Vector3(right) * 1.0, "puzzles_sealed.png", true)
 	_hold(&"pickaxe")
+	# Over the floor cell looking down: the eye's ray meets the floor first
+	# (from the picture spot it met a detail piece by the patch, taken whole).
+	w._fly_to(fp + Vector3(0, 0.2, 0) - Vector3(fwd) * 0.6, Vector3(fwd))
+	w.walker.pitch = -1.3
+	await w._frames(6)
 	var r1 := PuzzleSites.refused
 	w.builder.target = {"cell": floor_cell, "normal": Vector3i.UP, "position": fp - Vector3(0, 0.01, 0),
 			"material": PuzzleSites.temple_material()}
@@ -255,6 +279,7 @@ func run(host: Node) -> void:
 	var plan: Array = (PuzzleSites.solution(wr, s) as Array).filter(func(m): return str(m[0]) != "stand")
 	var on_plate := false
 	var pushed := 0
+	_hold(&"stone")
 	for i in plan.size() - 1:
 		var m: Array = plan[i]
 		var bc := PuzzlePlates.block_of(wr, s, int(m[0]))
@@ -268,6 +293,8 @@ func run(host: Node) -> void:
 		await w._frames(8)
 		var nb := PuzzlePlates.block_of(wr, s, int(m[0]))
 		if nb == bc or nb.x == 1 << 30:
+			print("[puzzles-gate] push: block %s mid %s, player %s, feet asked %s, rmb_repeat %s, hand %s" % [bc,
+					bb.get_center(), PuzzleBlocks._player(wr), feet, w.builder.rmb_repeat, w.builder.hand_kind()])
 			check("hold down: push %d %s went (%s)" % [i, str(m), PuzzleSites.last_said], false)
 			break
 		pushed += 1

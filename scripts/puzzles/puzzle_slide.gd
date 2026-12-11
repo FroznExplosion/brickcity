@@ -459,12 +459,12 @@ static func build(w, turn: Node3D, item: StringName) -> void:
 	if key:
 		var lab := Label3D.new()
 		lab.text = "KEY"
-		lab.font_size = 72
+		lab.font_size = 56
 		lab.pixel_size = 0.004
 		lab.outline_size = 8
 		lab.modulate = Color(0.25, 0.16, 0.05)
 		lab.rotation = Vector3(-PI * 0.5, 0, 0)
-		lab.position = Vector3(-length * 0.3, h * 0.96 + plate * 0.08, 0)
+		lab.position = Vector3(-length * 0.12, h * 0.96 + plate * 0.08, width * 0.3)   # beside the arrow
 		turn.add_child(lab)
 
 

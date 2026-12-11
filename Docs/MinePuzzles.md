@@ -916,4 +916,16 @@ puzzles solved by their plans, not before the last push, a sum only when
 held. `--gate=puzzles` adds the board, its answer played with the builder's
 RMB short of the last move, pushes from behind with the player standing
 there, the sum's numbers; pictures `puzzles_sliding*.png`,
-`puzzles_hold_down*.png`, `puzzles_sum*.png`.
+`puzzles_hold_down*.png`, `puzzles_sum*.png`. Gate passes (2026-12-11).
+
+What the pictures showed: arrows, the gold key, the frame's gap, blocks on
+the grid and the plates' numbers look as meant. Fixed after: KEY sat under
+the arrow's shaft (now beside it); a 6 and a 9 read alike from the far
+side (now "6." and "9.").
+
+The gate itself, after main's new generator (2026-12-11): gravel from
+higher ground came down on the cleared patch where the locked chest goes
+(the patch is now cleared 180 plates up, and the spot behind the solve
+brick cleared again just before); and the pickaxe, swung from the
+picture spot, took a detail piece on its ray instead of the floor (it now
+stands over the floor cell looking down).
