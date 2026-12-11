@@ -106,6 +106,7 @@ func _build() -> void:
 	_build_caves_tab()
 	_build_ores_tab()
 	_build_biomes_tab()
+	_build_sky_tab()
 	_build_underground_tab()
 	_build_cave_biomes_tab()
 	_build_bricks_tab()
@@ -435,6 +436,40 @@ func _build_biomes_tab() -> void:
 		if not trees.has(name_key):
 			trees[name_key] = 0.0
 		_float_slider(p, "Trees", trees, name_key, 0, 1, 0.01)
+
+
+## Floating islands (Docs/TerrainGen2.md 4): a setting of every biome. An
+## island takes the biome under its middle: its amount, size, height and
+## top blocks.
+const SKY_UNDERSIDES := ["Flat", "Tapered", "Spiky"]
+
+
+func _build_sky_tab() -> void:
+	var p := _page("Floating Islands")
+	var g: Dictionary = s.gen
+	p.add_child(_note("Islands float over any biome that has some. Each island takes the biome under its middle: how often, how big and how high, and its top blocks."))
+	_check(p, "Floating islands", g, "sky_islands")
+	_float_slider(p, "Amount (every biome's, x)", g, "sky_amount", 0, 5, 0.05)
+	_float_slider(p, "Density (island spots a km²)", g, "sky_density", 1, 100, 0.5)
+	_float_slider(p, "Height variation", g, "sky_height_var", 0, 1, 0.01)
+	_float_slider(p, "Underside depth (x)", g, "sky_thickness", 0.1, 3, 0.05)
+	var ur := _row(p, "Underside")
+	var uo := OptionButton.new()
+	for i in SKY_UNDERSIDES.size():
+		uo.add_item(SKY_UNDERSIDES[i], i)
+	uo.select(clampi(int(g.get("sky_underside", 2)), 0, SKY_UNDERSIDES.size() - 1))
+	uo.item_selected.connect(func(idx: int) -> void: g["sky_underside"] = idx)
+	ur.add_child(uo)
+	_int_slider(p, "Layers (islands over islands)", g, "sky_layers", 1, 3)
+	_float_slider(p, "Layer gap (m)", g, "sky_layer_gap_m", 4, 100, 1)
+	_float_slider(p, "Ragged rims", g, "sky_erosion", 0, 1, 0.01)
+	_float_slider(p, "Waterfalls off rims (with springs on)", g, "sky_falls", 0, 1, 0.01)
+	for b in g.biomes:
+		_section(p, str(b.name))
+		_float_slider(p, "Amount (share of spots with an island)", b, "sky", 0, 1, 0.01)
+		_float_slider(p, "Size (m, radius)", b, "sky_size_m", 4, 200, 1)
+		_float_slider(p, "Size variation", b, "sky_size_var", 0, 1, 0.01)
+		_float_slider(p, "Height over the ground (m)", b, "sky_height_m", 6, 200, 1)
 
 
 func _build_underground_tab() -> void:
