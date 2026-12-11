@@ -284,6 +284,15 @@ Deep Caves, Flat.
   gate asks for a roofed room.
 - 2026-12-11: **stage 4 built** (section 13): floating islands as a
   setting of every biome, the Floating Islands tab, a Sky Islands preset.
+- 2026-12-11: stage 4 merged (main 2478e27c). Stage 5 started, nothing
+  built yet. Plan in two merges: 5a a coarse height grid per continent
+  (~96 m), priority-flood + flow accumulation for the network (downhill by
+  construction, basins become lakes), river polylines with stepped water
+  levels (falls), carving, water as sources like lakes (`lake_course` /
+  `gen_fluid` in brick_fluid.cpp take a `river_course`); dry valleys go.
+  Networks built on a background thread for the player's continent and its
+  neighbours, synchronously only if asked before (load time). 5b: lakes as
+  nodes, deltas, wetlands, map lines, the Rivers tab.
 
 ## 10. Stage 1 as built (2026-12-09)
 
