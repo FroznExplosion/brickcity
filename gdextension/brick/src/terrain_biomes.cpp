@@ -1860,11 +1860,27 @@ static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed
                 lo_z = std::min(lo_z, cz_of(c));
                 hi_z = std::max(hi_z, cz_of(c));
             }
+            // A real hollow (2 courses deep or more), roughly round (its
+            // middle one of its cells), sized by its AREA: a long flat
+            // filled run's bounding box was most of a valley.
+            int deepest = lvl;
+            for (int c : cells) {
+                deepest = std::min(deepest, h[(size_t)c]);
+            }
             RLake L;
             L.cx = mx / (float)cells.size();
             L.cz = mz / (float)cells.size();
-            L.rx = std::max((hi_x - lo_x) * 0.5f + RIV_G * 0.35f, RIV_G * 0.4f);
-            L.rz = std::max((hi_z - lo_z) * 0.5f + RIV_G * 0.35f, RIV_G * 0.4f);
+            const int mid_gx = (int)std::floor((L.cx - x0) / RIV_G), mid_gz = (int)std::floor((L.cz - z0) / RIV_G);
+            const int mid = mid_gx + N * mid_gz;
+            if (lvl - deepest < 2 || mid_gx < 0 || mid_gz < 0 || mid_gx >= N || mid_gz >= N
+                    || filled[(size_t)mid] != lvl || filled[(size_t)mid] <= h[(size_t)mid]) {
+                continue;
+            }
+            const float req = std::min(std::sqrt((float)cells.size() / 3.14159f) * RIV_G * 0.8f, 260.0f);
+            const float wx_ = hi_x - lo_x + RIV_G, wz_ = hi_z - lo_z + RIV_G;
+            const float asp = clampf(std::sqrt(wx_ / wz_), 0.6f, 1.6f);
+            L.rx = std::max(req * asp, RIV_G * 0.35f);
+            L.rz = std::max(req / asp, RIV_G * 0.35f);
             // The rim: every column the ellipse's edge passes (a stud apart).
             int rim = INT_MAX;
             const int steps = (int)std::ceil(6.2831853f * std::max(L.rx, L.rz) / STUD_M);
