@@ -30,6 +30,7 @@ const GROUPS := [
 	["Moves bricks", [&"piston", &"sticky_piston", &"turntable", &"winch", &"release_brick"]],
 	["Lays and breaks", [&"placer", &"breaker"]],
 	["Traps", [&"dispenser", &"arrow", &"dropper", &"alarm", &"spike_strip", &"crumble_tile", &"spring_tile", &"charge_brick", &"blade", &"turret"]],
+	["Light beams", [&"laser", &"mirror", &"laser_receiver"]],
 	["Wireless", [&"wire_transmitter", &"wire_receiver"]],
 	["Water pressure", [&"pipe", &"pipe_brick", &"intake", &"hose_reel", &"pump", &"valve", &"pressure_sensor", &"hydraulic_piston", &"outlet", &"water_jet"]],
 	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long", &"slide_key", &"push_block", &"reset_lever", &"locked_chest"]],
@@ -59,6 +60,9 @@ const TIPS := {
 	&"weight_plate": "Behind a comparator set to 10: it opens only for two -- or for one player and a block. Put the idol on it and take it off at your peril.",
 	&"sound_sensor": "Wired to an alarm in a vault: walk, do not run, and do not shoot. A motion sensor set to creatures only beside it lets the zombies past.",
 	&"turret": "Set to creatures only and loaded with arrows, a turret by the door guards a base at night. A wall, or smoke, between you and it and it cannot see you.",
+	&"laser": "A beam across a doorway into a receiver, a NOT gate after it: the trap fires the moment someone steps through.",
+	&"mirror": "A light puzzle: a laser, a receiver round a corner, and mirrors to turn -- the wrench is not needed, right-click flips them.",
+	&"laser_receiver": "Through glass: a beam behind a window still reaches it. Bricks, parts and bodies stop it.",
 	&"toggle": "Behind a button: press once, the door opens; press again, it shuts.",
 	&"dice_brick": "A row of trapdoors on dice: nobody knows which floor drops. Coin mode behind a NOT gate: a door that is open half the time.",
 	&"timer_brick": "Wire the puzzle's answer to its right side: solved in time, the timer stops and the room never floods.",
@@ -117,6 +121,7 @@ const TRAPS := [
 	"CRUSHER HALL: a ceiling of placed bricks hung on winches over a corridor, a pressure tile in the middle, a delay: it comes down on whoever stops. Swinging blades in the walls for those who run.",
 	"THE SCALES: two weight plates either side of a comparator (side mode) on a door: it opens while the left weighs at least the right. Two players, a block, a pile of items -- balance them.",
 	"GUARD POST: a turret set to players only on a pillar over a vault's floor, powered by a pressure tile at the door through a delay, so it wakes when someone is already inside.",
+	"LASER HALL: lasers across a corridor at shin and chest height, each into a receiver, the receivers through NOT gates and an OR gate to the alarm and the shooters. Mirrors bounce one beam through the room twice.",
 	"THE THIRD STEP: a pressure tile -> a counter set to 3 -> a trapdoor just past the tile: the third time someone steps on it, the floor drops.",
 ]
 
