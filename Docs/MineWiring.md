@@ -1753,7 +1753,7 @@ line in this doc as it is built (40.x below says "built" then).
 | Part | What it does | Cost | Built on |
 |---|---|---|---|
 | Spike strip | a floor tile; powered, spikes come up out of it and hurt whoever stands on it (again every second while up); down again when the power goes | cheap | the piston head's look, `DamageSystem.resolve` as the arrow hurts |
-| Crumble tile | a plate tile that cracks when stepped on and falls a second later (a loose piece, as the trapdoor's drop); no wire. Grows back? no: broken is broken | cheap | the pressure tile's `_pressed`, the release brick's "turn to air" |
+| Crumble tile | a plate tile that cracks when stepped on and falls a second later (a loose piece, as the trapdoor's drop); no wire. It does not grow back | cheap | the pressure tile's `_pressed`, the release brick's "turn to air" |
 | Charge brick | a brick of explosive; powered (or shot, or caught in another blast) it goes off with the grenade's blast: bricks broken, bodies hurt. A mining tool too | cheap | `Grenade`'s blast, the shooter's `_throw_grenade` services |
 | Spring tile | stepped on (or powered, a setting), throws the body up, or up and forward along its facing | cheap | the water jet's push (section 34) |
 | Crusher | a piston, winch or turntable moving a brick INTO a body hurts it (today the move only shoves fallen pieces and carries riders). A ceiling that comes down | medium | the mover (`_move`), the stand-in's box against bodies |
@@ -1819,7 +1819,7 @@ what later steps use first.
    into and out of a chest and a shooter. Guide: a new group "Keys and
    detectors". Recipes: keys at a workbench (iron + a dye or a colour).
 3. **Floor traps**: spike strip, crumble tile, spring tile. Damage numbers
-   are placeholders as the arrow's are (to the Armory Ledger with item 7).
+   are placeholders as the arrow's are (proposed for the Armory Ledger in step 6).
    Probe: a body on the strip hurt once a second while up; the crumble tile
    falls a second after a step and stays gone; the spring tile's push.
    Gate: a zombie walked over a spike strip; the player on a crumble tile.
@@ -1838,9 +1838,7 @@ the wall).
 
 ### 40.3 The plan: stage 5d, the medium parts
 
-1. **Hurt on contact**: the crusher (a mover's bricks moving into a body
-   hurt it, or stall if it is a wall of bodies? -- hurt, then push, as the
-   stand-in already shoves) and the swinging blade (a turntable mode "blade"
+1. **Hurt on contact**: the crusher (a mover's bricks moving into a body hurt it, then push it aside, as the stand-in already shoves pieces) and the swinging blade (a turntable mode "blade"
    plus the blade part). One helper for "this box swept into that body".
 2. **Sensors**: player or creature (settings), weight plate, sound sensor.
    The noise hook goes where shots, blasts and breaks already happen in the
