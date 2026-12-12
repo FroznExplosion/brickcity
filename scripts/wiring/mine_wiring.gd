@@ -140,6 +140,10 @@ const DEVICES := {
 	&"counter": {"kind": "gate", "op": "counter", "plates": 3, "facing": true, "colour": Color(0.55, 0.82, 0.28)},
 	# The comparator (section 31): wiring_traps.gd.
 	&"comparator": {"kind": "gate", "op": "compare", "plates": 3, "facing": true, "colour": Color(0.9, 0.85, 0.3)},
+	# Stage 5c logic (section 41): scripts/wiring/wiring_logic.gd.
+	&"toggle": {"kind": "gate", "op": "toggle", "plates": 3, "facing": true, "colour": Color(0.85, 0.4, 0.62)},
+	&"dice_brick": {"kind": "gate", "op": "dice", "plates": 3, "facing": true, "colour": Color(0.93, 0.92, 0.88)},
+	&"timer_brick": {"kind": "gate", "op": "timer", "plates": 3, "facing": true, "colour": Color(0.95, 0.55, 0.2)},
 	# Stage 7 (section 20): scripts/wiring/wiring_links.gd. A receiver drives
 	# every side (omni); a transmitter drives nothing.
 	&"wire_transmitter": {"kind": "transmitter", "plates": 3},
@@ -875,6 +879,8 @@ func use_device(c: Vector3i, how := "use") -> bool:
 						d.setting = WiringTraps.next_count(int(d.setting))
 					"compare":
 						d.setting = WiringTraps.next_threshold(int(d.setting), how == "use2")
+					"toggle", "dice", "timer":
+						WiringLogic.use(self, c, d, how)
 					"sequence":
 						d.setting = (int(d.setting) + 1) % PROGRAMS.size()
 						d.erase("program")
@@ -1265,6 +1271,8 @@ func output_toward(n: Vector3i, dir: Vector3i) -> int:
 	var d: Dictionary = devices[n]
 	var def: Dictionary = DEVICES[d.item]
 	if str(def.kind) == "gate":
+		if d.item == &"counter" and dir == WiringLogic.left_of(self, d):
+			return WiringLogic.side_out(self, n, dir)   # its count (section 41)
 		return int(d.out) if SIDES[int(d.facing)] == dir else 0
 	if str(def.kind) == "observer":
 		return int(d.out) if -SIDES[int(d.facing)] == dir else 0
@@ -1289,6 +1297,8 @@ func side_input(c: Vector3i, s: Vector3i) -> Array:
 func _drive_sides(c: Vector3i) -> Array[Vector3i]:
 	var d: Dictionary = devices[c]
 	if str(DEVICES[d.item].kind) == "gate":
+		if d.item == &"counter":
+			return [SIDES[int(d.facing)], WiringLogic.left_of(self, d)]
 		return [SIDES[int(d.facing)]]
 	if str(DEVICES[d.item].kind) == "observer":
 		return [-SIDES[int(d.facing)]]
@@ -1350,11 +1360,14 @@ func _evaluate() -> void:
 		nets[id].level = 0
 	for c in devices:
 		var out := int(devices[c].out)
-		if out <= 0:
+		if out <= 0 and devices[c].item != &"counter":
 			continue
 		for s in _drive_sides(c):
+			var o := WiringLogic.side_out(self, c, s)
+			if o <= 0:
+				continue
 			for id in side_nets(c, s):
-				nets[id].level = maxi(int(nets[id].level), out)
+				nets[id].level = maxi(int(nets[id].level), o)
 	for id in old:
 		if int(nets[id].level) != int(old[id]):
 			_draw_dirty = true
@@ -1537,6 +1550,12 @@ func _gate_next(c: Vector3i, d: Dictionary) -> int:
 			return WiringTraps.counter_next(d, int(b[0]) > 0, int(r[0]) > 0)
 		"compare":
 			return WiringTraps.compare_next(d, b, l, r)
+		"toggle":
+			return WiringLogic.toggle_next(d, int(b[0]) > 0)
+		"dice":
+			return WiringLogic.dice_next(d, int(b[0]) > 0)
+		"timer":
+			return WiringLogic.timer_next(self, c, d, int(b[0]) > 0, int(r[0]) > 0)
 	return 0
 
 
@@ -3176,6 +3195,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			lamp.name = "Glow"
 			if str(def.get("op", "")) == "compare":
 				WiringTraps.add_threshold_label(root, _plate)
+			if str(def.get("op", "")) == "dice" or str(def.get("op", "")) == "timer":
+				WiringLogic.add_label(root, _plate)
 	return root
 
 
@@ -3415,6 +3436,7 @@ func _show_device(c: Vector3i) -> void:
 				if g != null:
 					set_glow(g, 3.0 if int(d.out) > 0 else 0.0)
 			WiringTraps.show_threshold(d, node)
+			WiringLogic.show(d, node)
 
 
 # ---------------------------------------------------------------------------
@@ -3447,6 +3469,7 @@ func to_save() -> Dictionary:
 		if d.has("program"):
 			devs[key_of(c)]["program"] = (d.program as Array).duplicate()
 		WiringTraps.save_extra(d, devs[key_of(c)])
+		WiringLogic.save_extra(d, devs[key_of(c)])
 		PuzzleSites.save_extra(d, devs[key_of(c)])
 	var wflat: Array = []
 	for k in wires:
@@ -3514,6 +3537,7 @@ func restore(saved) -> void:
 			if place_device(at, StringName(str(e.get("item", ""))),
 					bool(e.get("on", false)), true, int(e.get("facing", 0)), int(e.get("setting", -1))):
 				WiringTraps.restore_extra(devices[at], e)
+				WiringLogic.restore_extra(devices[at], e)
 				if e.has("load"):
 					devices[at]["load"] = int(e.load)
 				if e.has("raised"):

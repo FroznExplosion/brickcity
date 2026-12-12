@@ -1878,6 +1878,49 @@ numbers, as the arrow's]; does a crumble tile grow back [no]; keys used up
 in a keyhole [no: they stay until taken]; does a false wall show itself to
 the wrench's x-ray [yes].
 
+## 41. Stage 5c, built: the cheap parts (from 2026-12-11)
+
+Section 40.2's plan, step by step, with the user's go-ahead and the
+defaults of 40.4 ("use your defaults"). Code of new parts that are not
+traps kit devices: `scripts/wiring/wiring_logic.gd` (`WiringLogic`). Probe:
+`tools/probes/wiring_parts_probe.gd` (all of 5c).
+
+### 41.1 Step 1, logic (2026-12-11)
+
+- **Toggle** (item `toggle`, a gate): each time its back turns on its front
+  flips (on, off, on). RMB flips it by hand. Its state is the device's `on`
+  (saved), and its back's power as last seen is saved too, so loading a
+  powered one does not flip it.
+- **Dice brick** (`dice_brick`, a gate): each time its back turns on it
+  rolls. Mode "level" (default): its front gives a random level 1-15; mode
+  "coin" (RMB): on or off. The roll holds until the next one and shows over
+  it. (40.1's "or a random one of its sides" became the coin: a gate drives
+  only its front, and a coin behind a NOT gate or two dice cover the same
+  traps.)
+- **Timer brick** (`timer_brick`, a gate): its back turning on starts a
+  count down from its setting (5, 10, 15, 30, 60, 90 or 120 s; RMB up,
+  shift + RMB down), the seconds left over it; at 0 its front gives a pulse
+  of 5 ticks. A turn-on while it runs is ignored. Its right side turning on
+  stops it -- the puzzle solved in time. What it has left is saved.
+- **The counter's level**: the counter (section 28) now also drives its
+  LEFT side with its count so far (0 up to N - 1): a wire there carries it,
+  a number display shows it, a comparator reads it. Gates drove only their
+  front until now: `_drive_sides` gives the counter two sides, and the level
+  a device gives out of a side is `WiringLogic.side_out`.
+- The guide's Logic group has the three with tips; the traps list has the
+  RISING ROOM (a timer, a latch, a valve on a cistern, outlets in the
+  ceiling; the puzzle's answer at the timer's right side). Recipes at a
+  workbench: toggle (stone 3, wire 3), dice brick (stone 3, wire 2, glass 1),
+  timer brick (stone 3, wire 3, glass 3).
+
+Tests: `wiring_parts_probe` -- 38 ok: the toggle's flips, held, RMB; the
+dice's rolls (the probe's `WiringLogic.roll_fn`), held, coin mode, twenty
+real rolls in 1..15; the timer's setting, start, ignored turn-on, the pulse
+at 0 (about 300 ticks for 30 s), stopped by its right side; the counter's
+level at its left; all three saved, no turn-on on loading. `wiring_probe`
+201, `wiring_traps_probe` 113, `wiring_pipes_probe` 124, `wiring_turn_probe`
+38, `wiring_bore_probe` 38, `puzzle_probe` 180 ok.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,
