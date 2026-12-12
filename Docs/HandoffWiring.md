@@ -66,9 +66,15 @@ LMB, facing, wrench) and `mine_world.gd` (setup, check, shot, blast, save,
    (38). Tests: `tools/probes/wiring_turn_probe.gd`, `--gate=wiring --turns`.
 3. **5b Placer and breaker bricks -- DONE (2026-12-11).** MineWiring.md
    39. Tests: `tools/probes/wiring_bore_probe.gd`, `--gate=wiring --bore`.
-4. **8 Generated traps -- NEXT** (the user named it next on 2026-12-11):
-   the world stamps trap rooms (dungeons, towers) into the field.
-5. **2b Ponder-style dioramas**: a small animated scene per part, played
+4. **5c the cheap parts, then 5d the medium parts -- NEXT** (the user,
+   2026-12-11: "plan to implement all of them, all the cheap ones, then the
+   medium ones; then we talk about the big two"). The list and the step
+   plans are MineWiring.md 40 (40.2 cheap: logic, keys, floor traps, charge
+   brick, secret, loose ends; 40.3 medium). Teleporters and minecarts are
+   parked until the user talks them over.
+5. **8 Generated traps**: the world stamps trap rooms (dungeons, towers)
+   into the field, using the 5c/5d parts.
+6. **2b Ponder-style dioramas**: a small animated scene per part, played
    from the guide.
 
 Every new device must go in `WiringGuide.GROUPS` with a recipe
