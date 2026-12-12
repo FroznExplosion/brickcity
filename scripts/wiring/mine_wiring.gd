@@ -147,6 +147,10 @@ const DEVICES := {
 	# Stage 5c keys (section 41.2): scripts/wiring/wiring_keys.gd.
 	&"keyhole": {"kind": "keyhole", "plates": 3, "omni": true},
 	&"item_detector": {"kind": "detector", "plates": 3, "facing": true, "omni": true},
+	# Stage 5c floor traps (section 41.3): scripts/wiring/wiring_floor.gd.
+	&"spike_strip": {"kind": "spikes", "plates": 1},
+	&"crumble_tile": {"kind": "crumble", "plates": 1},
+	&"spring_tile": {"kind": "spring", "plates": 1, "facing": true},
 	# Stage 7 (section 20): scripts/wiring/wiring_links.gd. A receiver drives
 	# every side (omni); a transmitter drives nothing.
 	&"wire_transmitter": {"kind": "transmitter", "plates": 3},
@@ -556,6 +560,8 @@ func _live() -> bool:
 			return true    # a quarter still to make
 		if k == "winch" and WiringWinch.live(self, c, d):
 			return true    # still winching
+		if k == "crumble" or k == "spring" or (k == "spikes" and bool(d.on)):
+			return true    # a step on it, or spikes up hurting again
 	if not sites.is_empty() and PuzzleSites.waiting(self):
 		return true    # a played puzzle counting down to reset itself (MinePuzzles.md 14)
 	return false
@@ -678,6 +684,10 @@ func _supported(c: Vector3i, item: StringName, facing: int) -> bool:
 			if _is_gatetile(c + s):
 				return true
 		return false
+	if str(DEVICES.get(item, {}).get("kind", "")) == "crumble":
+		# Laid where something holds it; one standing crumbles instead of
+		# breaking when its holder goes (WiringFloor.evaluate).
+		return devices.has(c) or WiringFloor.held(self, c)
 	if str(DEVICES.get(item, {}).get("kind", "")) == "block":
 		return PuzzleBlocks.supported(self, c, item, facing)   # ground, or a plate under it
 	if str(DEVICES.get(item, {}).get("kind", "")) == "trapdoor":
@@ -871,6 +881,8 @@ func use_device(c: Vector3i, how := "use") -> bool:
 				WiringBore.use(self, c, d)
 			"keyhole", "detector":
 				return WiringKeys.use(self, c, d, how)
+			"spring":
+				WiringFloor.use(self, c, d)
 			"dispenser", "dropper", "placer", "motion", "light", "fluidsense":
 				return WiringTraps.use(self, c, d)
 			"gate":
@@ -1467,6 +1479,7 @@ func _evaluate() -> void:
 	# 3d. The traps kit: dispensers fire, release bricks let go, alarms call.
 	WiringTraps.evaluate(self)
 	WiringKeys.evaluate(self)   # keyholes and item detectors (section 41.2)
+	WiringFloor.evaluate(self, bodies)   # spikes, crumble and spring tiles (41.3)
 	# 3e. Puzzle sites: checked where something changed; a solved site's
 	# solve brick and channel on (Docs/MinePuzzles.md 2.2).
 	PuzzleSites.evaluate(self)
@@ -2779,6 +2792,7 @@ func readout(target: Dictionary) -> String:
 				parts.append("stalled: %s" % d.stall)
 		parts.append_array(WiringTraps.readout(self, c, d))
 		parts.append_array(WiringKeys.readout(self, c, d))
+		parts.append_array(WiringFloor.readout(self, c, d))
 		parts.append_array(WiringLinks.readout(self, c, d))
 		parts.append_array(WiringPipes.readout(self, c, d))
 		if WiringTurns.is_turntable(d.item):
@@ -2983,6 +2997,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringBore.build(self, root, str(def.kind), box, facing)
 		"keyhole", "detector":
 			WiringKeys.build(self, root, str(def.kind), box, facing)
+		"spikes", "crumble", "spring":
+			WiringFloor.build(self, root, str(def.kind), box, facing)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
@@ -3377,6 +3393,8 @@ func _show_device(c: Vector3i) -> void:
 			WiringBore.show(self, d, node)
 		"keyhole", "detector":
 			WiringKeys.show(self, d, node)
+		"spikes", "crumble", "spring":
+			WiringFloor.show(self, d, node)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever":
 			PuzzleSites.show(self, d, node)
 		"switch":

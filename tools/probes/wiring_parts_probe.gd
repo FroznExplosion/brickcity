@@ -29,6 +29,15 @@ extends SceneTree
 ##             9 slots: 2); set to arrows (RMB with arrows in hand): 0, then
 ##             15 once arrows are in a slot; empty hand clears; a chest in front
 ##             (the probe's chest_fn); nothing in front: 0; saved with its item.
+##   spikes    a body on a spike strip: unpowered nothing; powered, hurt at
+##             once and again 10 ticks later (the probe's hurt_fn); off, no
+##             more; someone beside it is never hurt.
+##   crumble   stepped on: cracked, gone 10 ticks later (nothing dropped);
+##             a tile out over a hole held by it crumbles next; one over a
+##             hole with nothing beside it cannot be laid.
+##   spring    stepped on: thrown up (the probe's push_fn: 9 m/s up), not
+##             again until it rests; RMB: up and forward (+x); a power edge
+##             throws too.
 
 var _pass := 0
 var _fail := 0
@@ -111,10 +120,15 @@ func _init() -> void:
 	_logic_save(_w)
 	_keys(_w)
 	_detector(_w)
+	_spikes(_w)
+	_crumble(_w)
+	_spring(_w)
 	_items()
 	WiringTraps.edit_fn = Callable()
 	WiringLogic.roll_fn = Callable()
 	WiringKeys.chest_fn = Callable()
+	WiringFloor.hurt_fn = Callable()
+	WiringPipes.push_fn = Callable()
 	_w.queue_free()
 	print("WIRING-PARTS-PROBE %s (%d ok, %d fail)" % ["PASS" if _fail == 0 else "FAIL", _pass, _fail])
 	quit(0 if _fail == 0 else 1)
@@ -375,9 +389,120 @@ func _detector(w: MineWiring) -> void:
 	WiringKeys.chest_fn = Callable()
 
 
+# --- floor traps ------------------------------------------------------------
+
+## A body standing on the tile at `c` (its feet on the tile's top).
+func _feet_on(w: MineWiring, c: Vector3i) -> Vector3:
+	var box := w.device_box(c)
+	return Vector3(box.get_center().x, box.end.y, box.get_center().z)
+
+
+var _hurts: Array = []
+var _pushes: Array = []
+
+
+func _spikes(w: MineWiring) -> void:
+	print("spikes")
+	_fresh(w)
+	WiringFloor.hurt_fn = func(_ww, box: AABB, melees: float) -> int:
+		var n := 0
+		for b in _bodies:
+			if box.grow(0.1).has_point(b + Vector3(0, 0.05, 0)):
+				n += 1
+		if n > 0:
+			_hurts.append(melees)
+		return n
+	var sp := Vector3i(0, 0, 0)
+	var lev := Vector3i(-1, 0, 0)
+	_ok("a spike strip and a lever", w.place_device(sp, &"spike_strip") and w.place_device(lev, &"lever"))
+	_bodies.append(_feet_on(w, sp))
+	_bodies.append(_feet_on(w, Vector3i(0, 0, 2)) + Vector3(0, -w._plate, 0))   # beside it, on the ground
+	_hurts.clear()
+	_ticks(w, 5)
+	_ok("unpowered: down, nobody hurt", not bool(w.devices[sp].on) and _hurts.is_empty())
+	w.use_device(lev)
+	_ticks(w, 2)
+	_ok("powered: up, the one on it hurt at once (%s)" % [_hurts], bool(w.devices[sp].on) and _hurts.size() == 1
+			and int(w.devices[sp].get("hurt", 0)) == 1)
+	_ticks(w, 11)
+	_ok("again 10 ticks later", _hurts.size() == 2)
+	w.use_device(lev)
+	_ticks(w, 25)
+	_ok("off: down, no more", not bool(w.devices[sp].on) and _hurts.size() == 2)
+	_ok("its readout", w.readout({"device": sp}).contains("spikes down"))
+
+
+func _crumble(w: MineWiring) -> void:
+	print("crumble")
+	_fresh(w)
+	var a := Vector3i(0, 0, 3)
+	var b := Vector3i(1, 0, 3)
+	for x in [1, 2, 5]:
+		_holes[Vector3i(x, -1, 3)] = true
+	_ok("a crumble tile on the ground, one out over a hole beside it", w.place_device(a, &"crumble_tile")
+			and w.place_device(b, &"crumble_tile"))
+	_ok("one over a hole with nothing beside it cannot be laid", not w.place_device(Vector3i(5, 0, 3), &"crumble_tile"))
+	_ticks(w, 5)
+	_ok("nobody on them: whole", w.devices.has(a) and w.devices.has(b) and not bool(w.devices[a].get("cracked", false)))
+	_bodies.append(_feet_on(w, a))
+	_ticks(w, 2)
+	_ok("stepped on: cracked", bool(w.devices[a].get("cracked", false)))
+	_bodies.clear()
+	_ticks(w, 6)
+	_ok("still there before its second", w.devices.has(a))
+	_ticks(w, 6)
+	_ok("a second later: gone", not w.devices.has(a))
+	_ticks(w, 2)
+	_ok("the one it held cracks", w.devices.has(b) and bool(w.devices[b].get("cracked", false)))
+	_ticks(w, 12)
+	_ok("and falls too", not w.devices.has(b))
+
+
+func _spring(w: MineWiring) -> void:
+	print("spring")
+	_fresh(w)
+	WiringPipes.push_fn = func(_ww, box: AABB, v: Vector3) -> int:
+		var n := 0
+		for bb in _bodies:
+			if box.grow(0.1).has_point(bb + Vector3(0, 0.1, 0)):
+				n += 1
+		if n > 0:
+			_pushes.append(v)
+		return n
+	var sg := Vector3i(0, 0, 6)
+	_ok("a spring tile facing +x", w.place_device(sg, &"spring_tile", false, false, 0))
+	_pushes.clear()
+	_ticks(w, 3)
+	_ok("nobody on it: nothing", _pushes.is_empty())
+	_bodies.append(_feet_on(w, sg))
+	_ticks(w, 2)
+	_ok("stepped on: thrown straight up (%s)" % [_pushes], _pushes.size() == 1 and is_equal_approx((_pushes[0] as Vector3).y, 9.0)
+			and is_zero_approx((_pushes[0] as Vector3).x))
+	_ticks(w, 5)
+	_ok("still on it: not again while it rests", _pushes.size() == 1)
+	_ticks(w, 8)
+	_ok("rested: again", _pushes.size() == 2)
+	_bodies.clear()
+	w.use_device(sg)
+	_ok("RMB: up and forward (%s)" % w.readout({"device": sg}), w.readout({"device": sg}).contains("forward"))
+	_ticks(w, 12)
+	_bodies.append(_feet_on(w, sg))
+	_ticks(w, 2)
+	_ok("thrown up and +x", _pushes.size() == 3 and (_pushes[2] as Vector3).x > 6.0 and (_pushes[2] as Vector3).y > 8.0)
+	_bodies.clear()
+	_ticks(w, 12)
+	w.place_device(Vector3i(-1, 0, 6), &"lever")
+	_ticks(w, 2)
+	var n0 := _pushes.size()
+	w.use_device(Vector3i(-1, 0, 6))
+	w.tick()
+	_ok("a power edge fires it with nobody on it (the pad up, resting)", bool(w.devices[sg].on)
+			and int(w.devices[sg].timer) > 0 and _pushes.size() == n0)
+
+
 func _items() -> void:
 	print("items")
-	for id in [&"toggle", &"dice_brick", &"timer_brick", &"keyhole", &"item_detector"]:
+	for id in [&"toggle", &"dice_brick", &"timer_brick", &"keyhole", &"item_detector", &"spike_strip", &"crumble_tile", &"spring_tile"]:
 		var def := ItemCatalog.get_def(id)
 		_ok("%s: a device item, in the wiring guide" % id, str(def.get("kind", "")) == "device"
 				and WiringGuide.part_text(id).contains(str(def.name).to_upper()))
