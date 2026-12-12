@@ -114,6 +114,8 @@
 			"description": "A mirror set across a brick: a laser beam that reaches it turns a quarter. Right-click flips it the other way (/ or \\)." },
 		"laser_receiver": { "name": "Laser receiver", "kind": "device", "model": "lreceiver", "max_stack": 64, "hand": "any", "colour": "#991a14", "glyph": "o",
 			"description": "Powers the wires and parts beside it while a laser beam ends on it. Behind a corridor, with the laser across it: a tripwire of light -- put a NOT gate after it." },
+		"float_brick": { "name": "Float brick", "kind": "device", "model": "float", "max_stack": 64, "hand": "any", "colour": "#f28c26", "glyph": "~",
+			"description": "A pontoon a brick tall. It rides the water round it: as the water rises over it, it comes up a brick at a time; as it drains, it goes down. Whatever is built on its top (12 bricks at most, and the parts on them) goes with it. Fill a room and the platform comes up." },
 		"toggle": { "name": "Toggle", "kind": "device", "model": "gate", "max_stack": 64, "hand": "any", "colour": "#d9669e", "glyph": "T",
 			"description": "Each time its back turns on, its front flips: on, then off, then on. One button opens and shuts a door. Right-click flips it by hand. Placed facing away from you." },
 		"dice_brick": { "name": "Dice brick", "kind": "device", "model": "gate", "max_stack": 64, "hand": "any", "colour": "#edebe0", "glyph": "?",

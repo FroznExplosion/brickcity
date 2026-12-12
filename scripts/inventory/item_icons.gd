@@ -453,6 +453,9 @@ static func _model(d: Dictionary) -> Node3D:
 				else:
 					_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(Color(0.25, 0.26, 0.3), 0.5), Vector3(0, 0.45, 0))
 					_part(inner, _box(Vector3(0.08, 0.2, 0.3) if dm == "laser" else Vector3(0.94, 0.24, 0.94)), _mat(Color(1.0, 0.2, 0.15), 0.2), Vector3(0.46 if dm == "laser" else 0.0, 0.45, 0))
+			elif dm == "float":
+				_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(col, 0.5), Vector3(0, 0.45, 0))
+				_part(inner, _box(Vector3(0.94, 0.16, 0.94)), _mat(Color(0.95, 0.95, 0.92), 0.5), Vector3(0, 0.5, 0))
 			elif dm == "falsewall":
 				# A grey brick with a faint outline drawn round it.
 				_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(col, 0.8, 0.6), Vector3(0, 0.45, 0))

@@ -168,6 +168,8 @@ const DEVICES := {
 	&"laser": {"kind": "laser", "plates": 3, "facing": true},
 	&"mirror": {"kind": "mirror", "plates": 3},
 	&"laser_receiver": {"kind": "lreceiver", "plates": 3, "omni": true},
+	# Step 5 (section 42.5): the float brick (wiring_float.gd).
+	&"float_brick": {"kind": "float", "plates": 3},
 	# Stage 7 (section 20): scripts/wiring/wiring_links.gd. A receiver drives
 	# every side (omni); a transmitter drives nothing.
 	&"wire_transmitter": {"kind": "transmitter", "plates": 3},
@@ -587,7 +589,7 @@ func _live() -> bool:
 			return true    # a quarter still to make
 		if k == "winch" and WiringWinch.live(self, c, d):
 			return true    # still winching
-		if k == "crumble" or k == "spring" or k == "weight" or k == "sound" or k == "laser" \
+		if k == "crumble" or k == "spring" or k == "weight" or k == "sound" or k == "laser" or k == "float" \
 				or (k == "turret" and int(d.prev) > 0) \
 				or ((k == "spikes" or k == "blade") and bool(d.on)):
 			return true    # a step on it, or spikes up hurting again
@@ -707,6 +709,10 @@ func _supported(c: Vector3i, item: StringName, facing: int) -> bool:
 		return WiringTraps.held(self, c)
 	if WiringSecret.is_secret(item):
 		return WiringSecret.held(self, c)   # in a wall, a doorway, a ceiling
+	if WiringFloat.is_float(item):
+		# Laid on ground or in water; one standing is never broken for being
+		# unheld -- it sinks by itself (WiringFloat.evaluate).
+		return devices.has(c) or WiringFloat.held(self, c)
 	if str(DEVICES.get(item, {}).get("kind", "")) == "gatetile":
 		# Ground under it, or another gate tile under or beside it.
 		if _solid(c + Vector3i.DOWN) or _is_gatetile(c + Vector3i.DOWN):
@@ -860,6 +866,7 @@ func place_device(c0: Vector3i, item: StringName, on := false, force := false, f
 	WiringKeys.on_place(self, c, devices[c])
 	WiringSecret.on_place(self, c, devices[c])
 	WiringSense.on_place(self, c, devices[c])
+	WiringFloat.on_place(self, c, devices[c])
 	PuzzleSites.on_place(self, c, devices[c], force)
 	if not sites.is_empty() and not force:
 		PuzzleSites.reseal(self)   # a receiver put on a site's channel is sealed with it
@@ -1564,6 +1571,7 @@ func _evaluate() -> void:
 	WiringSense.evaluate(self, bodies)   # weight plates, sound sensors (42.2)
 	WiringTurret.evaluate(self, bodies)   # turrets (42.3)
 	WiringLaser.evaluate(self, bodies)   # lasers, mirrors, receivers (42.4)
+	WiringFloat.evaluate(self)   # float bricks (42.5)
 	# 3e. Puzzle sites: checked where something changed; a solved site's
 	# solve brick and channel on (Docs/MinePuzzles.md 2.2).
 	PuzzleSites.evaluate(self)
@@ -2123,6 +2131,9 @@ func _held_cells() -> Dictionary:
 		var d: Dictionary = devices[c]
 		if WiringTurns.is_turntable(d.item):
 			_held_from(WiringTurns.top_cells(self, c), queue)   # section 37
+			continue
+		if WiringFloat.is_float(d.item):
+			_held_from([c + Vector3i(0, COURSE, 0)] as Array[Vector3i], queue)   # section 42.5
 			continue
 		if str(DEVICES[d.item].kind) != "piston":
 			continue
@@ -2897,6 +2908,7 @@ func readout(target: Dictionary) -> String:
 		parts.append_array(WiringSense.readout(self, c, d))
 		parts.append_array(WiringTurret.readout(self, c, d))
 		parts.append_array(WiringLaser.readout(self, c, d))
+		parts.append_array(WiringFloat.readout(self, c, d))
 		parts.append_array(WiringLinks.readout(self, c, d))
 		parts.append_array(WiringPipes.readout(self, c, d))
 		if WiringTurns.is_turntable(d.item):
@@ -3113,6 +3125,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringTraps.build(self, root, "dispenser", box, facing)
 		"laser", "mirror", "lreceiver":
 			WiringLaser.build(self, root, str(def.kind), box, facing)
+		"float":
+			WiringFloat.build(self, root, box)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
