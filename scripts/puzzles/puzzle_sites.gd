@@ -51,7 +51,7 @@ const CLEAR := 12
 ## Every kind; a solve brick placed by a player gets one at random
 ## (`place_kind` set: that one), and the wrench's RMB steps to the next.
 const KINDS := ["combination", "lights_out", "light_once", "order", "simon", "sliding", "hold_down", "sum",
-		"aqueduct", "lava_aqueduct"]
+		"aqueduct", "lava_aqueduct", "shape"]
 ## Colour + shape + name: a colour is never the only way to tell two apart.
 const SYMBOLS := [
 	{"name": "RED CIRCLE", "colour": Color(0.78, 0.14, 0.12), "shape": "circle"},
@@ -195,6 +195,16 @@ static func reseal(w) -> void:
 			continue
 		for b in s.made:
 			boxes.append([b[0], b[1]])
+		# The course the solve brick stands on: blasting it out from under the
+		# brick is breaking the brick (2.6).
+		if w.devices.has(s.solve):
+			var sd: Dictionary = w.devices[s.solve]
+			var blo: Vector3i = s.solve
+			var bhi: Vector3i = s.solve
+			for k in w.footprint(s.solve, sd.item, int(sd.facing)):
+				blo = _min(blo, k)
+				bhi = _max(bhi, k)
+			boxes.append([blo - Vector3i(0, COURSE, 0), bhi - Vector3i(0, 1, 0)])
 		for c in s.devs:
 			devs[c] = true
 		if w.devices.has(s.solve):
@@ -306,7 +316,11 @@ static func make_site(w, c: Vector3i, f: int, kind: String, sd: int, difficulty 
 
 
 ## Lay the site's puzzle from its kind and seed (the old one taken first).
+static var _generating := false
+
+
 static func _generate(w, s: Dictionary) -> void:
+	_generating = true
 	_take_parts(w, s)
 	PuzzleAqueduct.drain(w, s)   # its water (an aqueduct's), before the new layout
 	var rng := RandomNumberGenerator.new()
@@ -320,6 +334,8 @@ static func _generate(w, s: Dictionary) -> void:
 			PuzzleSlide.make(w, s, rng)
 		"aqueduct", "lava_aqueduct":
 			PuzzleAqueduct.make(w, s, rng)
+		"shape":
+			PuzzleShape.make(w, s, rng)
 		_:
 			if PuzzlePlates.is_kind(str(s.kind)):
 				PuzzlePlates.make(w, s, rng)
@@ -328,6 +344,7 @@ static func _generate(w, s: Dictionary) -> void:
 	s.dirty = true
 	s.moved = false
 	s.away = 0
+	_generating = false
 
 
 ## The reset lever: beside the solve brick, on its left (or its right when
@@ -379,6 +396,21 @@ static func use_cell(w, c: Vector3i, how: String) -> bool:
 			w._logic_dirty = true
 			return true
 	return false
+
+
+## The ground changed in plate cells lo..hi (MineWiring.check, every edit):
+## the sites it touches check again; a shape site's builder has played it.
+static func ground_changed(w, lo: Vector3i, hi: Vector3i) -> void:
+	for id in w.sites:
+		var s: Dictionary = w.sites[id]
+		if bool(s.solved):
+			continue
+		var a: Vector3i = s.lo
+		var b: Vector3i = s.hi
+		if lo.x <= b.x and hi.x >= a.x and lo.z <= b.z and hi.z >= a.z and lo.y <= b.y + 3 and hi.y >= a.y - 3:
+			s.dirty = true
+			if PuzzleShape.is_kind(str(s.kind)) and not _generating:
+				s.moved = true
 
 
 ## Is any site waiting to reset itself (played, unsolved)? Keeps the wiring
@@ -601,6 +633,8 @@ static func check(w, s: Dictionary) -> bool:
 			return PuzzleSlide.check(w, s)
 		"aqueduct", "lava_aqueduct":
 			return PuzzleAqueduct.check(w, s)
+		"shape":
+			return PuzzleShape.check(w, s)
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.check(w, s)
 	return false
@@ -801,7 +835,10 @@ static func show(w, d: Dictionary, node: Node3D) -> void:
 		&"clue_tile":
 			var t := node.get_node_or_null("Turn/Text") as Label3D
 			if t != null:
-				t.text = str(d.get("text", ""))
+				# A mural (a shape puzzle's) shows its picture; RMB reads the text.
+				t.text = "" if d.has("shape") else str(d.get("text", ""))
+			if d.has("shape"):
+				PuzzleShape.draw(w, d, node)
 			_show_symbol(w, node.get_node_or_null("Turn/Symbol") as Node3D, int(d.get("sym", -1)))
 
 
@@ -889,6 +926,8 @@ static func solution(_w, s: Dictionary) -> Array:
 			return PuzzleSlide.solution(s)
 		"aqueduct", "lava_aqueduct":
 			return PuzzleAqueduct.solution(s)
+		"shape":
+			return PuzzleShape.solution(s)
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.solution(s)
 	return []
@@ -1058,7 +1097,7 @@ static func restore(w, saved) -> void:
 
 
 static func save_extra(d: Dictionary, e: Dictionary) -> void:
-	for k in ["site", "sym", "text", "bound", "gx", "gy", "lit", "piece", "tint", "blk", "num"]:
+	for k in ["site", "sym", "text", "bound", "gx", "gy", "lit", "piece", "tint", "blk", "num", "shape", "n"]:
 		if d.has(k):
 			e[k] = d[k]
 
@@ -1072,9 +1111,11 @@ static func restore_extra(w, c: Vector3i, d: Dictionary, e: Dictionary) -> void:
 		d["text"] = str(e.text)
 	if e.has("bound"):
 		d["bound"] = int(e.bound)
-	for k in ["gx", "gy", "piece", "tint", "blk", "num"]:
+	for k in ["gx", "gy", "piece", "tint", "blk", "num", "n"]:
 		if e.has(k):
 			d[k] = int(e[k])
+	if e.has("shape"):
+		d["shape"] = _ints(e.shape)
 	if e.has("lit"):
 		d["lit"] = bool(e.lit)
 	if is_part(d.item):
