@@ -2343,6 +2343,26 @@ Tests: `wiring_medium_probe` -- 81 ok, the primed grenade's 4: let fall live
 under the dropper's front, a plain one still dropped, the two items' kinds.
 `inventory_probe` 166 ok. The bow's shot: `--gate=wiring --medium`.
 
+### 42.11 The gate for 5d (2026-12-12)
+
+`--gate=wiring --medium` (`scripts/wiring/wiring_medium_gate.gd`, after
+`--parts` in the full run), on a dry stone plateau: a piston drives its brick
+into a held zombie (hurt, `crushed` counted); a zombie in a blade's sweep is
+hurt; a turret set to creatures only shoots a zombie 6 studs off; a laser's
+receiver lit, then dark with a zombie in the beam; a motion sensor sees a
+zombie, then not through a smoke vent's cloud (its look in the scene); a
+zombie on an ice tile has the ice's grip; a float brick in a walled pit
+rises as still water is poured round it; a boulder let go off a ledge rolls;
+the bow shoots an arrow. Picture `user://dev/wiring_medium.png`.
+
+What the gate taught (gate setup, not the parts):
+
+- A turret set to anyone shoots the nearest body -- the player flying over
+  the patch was nearer than the zombie. The gate sets it to creatures only.
+- Held creatures are left out of the wiring's senses (`creature_feet`, so
+  the traps gate's held zombies press no tiles); the turret, laser and smoke
+  checks count the gate's held zombies in by wrapping `bodies_fn`.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,
