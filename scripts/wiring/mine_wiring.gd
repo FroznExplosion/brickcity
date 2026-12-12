@@ -164,6 +164,10 @@ const DEVICES := {
 	&"sound_sensor": {"kind": "sound", "plates": 3, "omni": true},
 	# Step 3 (section 42.3): the turret, a shooter that aims (wiring_turret.gd).
 	&"turret": {"kind": "turret", "plates": 3, "facing": true},
+	# Step 4 (section 42.4): laser and mirrors (wiring_laser.gd).
+	&"laser": {"kind": "laser", "plates": 3, "facing": true},
+	&"mirror": {"kind": "mirror", "plates": 3},
+	&"laser_receiver": {"kind": "lreceiver", "plates": 3, "omni": true},
 	# Stage 7 (section 20): scripts/wiring/wiring_links.gd. A receiver drives
 	# every side (omni); a transmitter drives nothing.
 	&"wire_transmitter": {"kind": "transmitter", "plates": 3},
@@ -583,7 +587,8 @@ func _live() -> bool:
 			return true    # a quarter still to make
 		if k == "winch" and WiringWinch.live(self, c, d):
 			return true    # still winching
-		if k == "crumble" or k == "spring" or k == "weight" or k == "sound" or (k == "turret" and int(d.prev) > 0) \
+		if k == "crumble" or k == "spring" or k == "weight" or k == "sound" or k == "laser" \
+				or (k == "turret" and int(d.prev) > 0) \
 				or ((k == "spikes" or k == "blade") and bool(d.on)):
 			return true    # a step on it, or spikes up hurting again
 	if not sites.is_empty() and PuzzleSites.waiting(self):
@@ -928,6 +933,8 @@ func use_device(c: Vector3i, how := "use") -> bool:
 				WiringFloor.use(self, c, d)
 			"pressure":
 				return WiringSense.use_who(self, c, d)
+			"laser", "mirror":
+				WiringLaser.use(self, c, d)
 			"turret":
 				if how == "use2":
 					return WiringSense.use_who(self, c, d)
@@ -999,6 +1006,7 @@ func remove_device(c: Vector3i, drop := true) -> bool:
 		_occupied.erase(k)
 	WiringTraps.on_remove(self, c, d)
 	WiringKeys.on_remove(self, c, d)
+	WiringLaser.on_remove(self, c, d)
 	if str(DEVICES[d.item].kind) == "gatetile":
 		_gatetiles_dirty = true   # what it held may fall (the next tick)
 	if lamp_light_of.has(c):
@@ -1226,7 +1234,9 @@ func clear() -> void:
 	for c in devices:
 		if is_instance_valid(devices[c].node):
 			(devices[c].node as Node).queue_free()
+		WiringLaser.on_remove(self, c, devices[c])   # its beam's boxes
 	devices.clear()
+	smokes.clear()
 	_occupied.clear()
 	sites.clear()
 	sealed_devices.clear()
@@ -1553,6 +1563,7 @@ func _evaluate() -> void:
 	WiringBlade.evaluate(self)   # swinging blades (42.1)
 	WiringSense.evaluate(self, bodies)   # weight plates, sound sensors (42.2)
 	WiringTurret.evaluate(self, bodies)   # turrets (42.3)
+	WiringLaser.evaluate(self, bodies)   # lasers, mirrors, receivers (42.4)
 	# 3e. Puzzle sites: checked where something changed; a solved site's
 	# solve brick and channel on (Docs/MinePuzzles.md 2.2).
 	PuzzleSites.evaluate(self)
@@ -2885,6 +2896,7 @@ func readout(target: Dictionary) -> String:
 		parts.append_array(WiringBlade.readout(self, c, d))
 		parts.append_array(WiringSense.readout(self, c, d))
 		parts.append_array(WiringTurret.readout(self, c, d))
+		parts.append_array(WiringLaser.readout(self, c, d))
 		parts.append_array(WiringLinks.readout(self, c, d))
 		parts.append_array(WiringPipes.readout(self, c, d))
 		if WiringTurns.is_turntable(d.item):
@@ -3099,6 +3111,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringSense.build(self, root, str(def.kind), box)
 		"turret":
 			WiringTraps.build(self, root, "dispenser", box, facing)
+		"laser", "mirror", "lreceiver":
+			WiringLaser.build(self, root, str(def.kind), box, facing)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
@@ -3507,6 +3521,8 @@ func _show_device(c: Vector3i) -> void:
 			WiringSense.show(self, d, node)
 		"turret":
 			WiringTurret.show(self, d, node)
+		"laser", "mirror", "lreceiver":
+			WiringLaser.show(self, d, node)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever":
 			PuzzleSites.show(self, d, node)
 		"switch":

@@ -446,6 +446,13 @@ static func _model(d: Dictionary) -> Node3D:
 				else:
 					_part(inner, _box(Vector3(0.8, 0.8, 0.8)), _mat(Color(0.38, 0.36, 0.42), 0.6), Vector3(0, 0.4, 0))
 					_part(inner, _cyl(0.36, 0.1, 0.4), _mat(col, 0.4), Vector3(0, 1.0, 0))
+			elif dm == "laser" or dm == "mirror" or dm == "lreceiver":
+				if dm == "mirror":
+					_part(inner, _box(Vector3(0.9, 0.2, 0.9)), _mat(Color(0.3, 0.3, 0.32), 0.6), Vector3(0, 0.1, 0))
+					_part(inner, _box(Vector3(1.2, 0.7, 0.05)), _mat(col, 0.05), Vector3(0, 0.55, 0), Basis(Vector3.UP, -PI * 0.25))
+				else:
+					_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(Color(0.25, 0.26, 0.3), 0.5), Vector3(0, 0.45, 0))
+					_part(inner, _box(Vector3(0.08, 0.2, 0.3) if dm == "laser" else Vector3(0.94, 0.24, 0.94)), _mat(Color(1.0, 0.2, 0.15), 0.2), Vector3(0.46 if dm == "laser" else 0.0, 0.45, 0))
 			elif dm == "falsewall":
 				# A grey brick with a faint outline drawn round it.
 				_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(col, 0.8, 0.6), Vector3(0, 0.45, 0))

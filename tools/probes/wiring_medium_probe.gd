@@ -28,6 +28,11 @@ extends SceneTree
 ##             turns (aim, facing +z) and fires again 10 ticks later; a wall
 ##             between: it sees nobody, nothing fired; set to players only, a
 ##             creature is left alone.
+##   laser     a laser +x into a receiver 5 studs off: lit; a body between
+##             cuts it (dark, "a body"); glass between lets it through, stone
+##             stops it; a mirror "/" turns +x to +z into a receiver round the
+##             corner, flipped it misses; set to "while powered", unpowered:
+##             dark.
 var _pass := 0
 var _fail := 0
 var _extra := {}
@@ -132,6 +137,7 @@ func _init() -> void:
 	_weight(_w)
 	_sound(_w)
 	_turret(_w)
+	_laser(_w)
 	_items()
 	WiringTraps.edit_fn = Callable()
 	WiringFloor.hurt_fn = Callable()
@@ -347,9 +353,54 @@ func _turret(w: MineWiring) -> void:
 	_ok("players only: the creature is left alone", d.slots[0].count == 3 and w.readout({"device": t}).contains("players only"))
 
 
+func _laser(w: MineWiring) -> void:
+	print("laser")
+	_fresh(w)
+	var lz := Vector3i(0, 0, 0)
+	var rx := Vector3i(5, 0, 0)
+	_ok("a laser facing +x, a receiver 5 studs off", w.place_device(lz, &"laser", false, false, 0)
+			and w.place_device(rx, &"laser_receiver"))
+	_ticks(w, 2)
+	_ok("lit (%s)" % w.readout({"device": lz}), int(w.devices[rx].out) == 15 and w.readout({"device": lz}).contains("a receiver"))
+	_bodies.append(_at(w, 3, 0, 0))
+	_ticks(w, 2)
+	_ok("a body between cuts it", int(w.devices[rx].out) == 0 and str(w.devices[lz].get("stop", "")) == "a body")
+	_bodies.clear()
+	var glass := MineBuildings.glass_material()
+	for y in 3:
+		_extra[Vector3i(2, y, 0)] = glass
+	_ticks(w, 2)
+	_ok("glass between lets it through", int(w.devices[rx].out) == 15)
+	for y in 3:
+		_extra[Vector3i(2, y, 0)] = _stone
+	_ticks(w, 2)
+	_ok("stone stops it", int(w.devices[rx].out) == 0 and str(w.devices[lz].stop) == "a wall")
+	_extra.clear()
+	# Round a corner.
+	var l2 := Vector3i(0, 0, 10)
+	var mr := Vector3i(4, 0, 10)
+	var r2 := Vector3i(4, 0, 13)
+	w.place_device(l2, &"laser", false, false, 0)
+	w.place_device(mr, &"mirror")
+	w.place_device(r2, &"laser_receiver")
+	_ticks(w, 2)
+	_ok("a mirror / turns +x to +z into a receiver round the corner", int(w.devices[r2].out) == 15)
+	w.use_device(mr)
+	_ticks(w, 2)
+	_ok("flipped (\\): it misses (%s)" % w.readout({"device": mr}), int(w.devices[r2].out) == 0)
+	w.use_device(mr)
+	w.use_device(l2)
+	_ticks(w, 2)
+	_ok("the laser set to while powered, unpowered: dark", int(w.devices[r2].out) == 0 and not bool(w.devices[l2].on))
+	w.place_device(Vector3i(0, 0, 9), &"lever")
+	w.use_device(Vector3i(0, 0, 9))
+	_ticks(w, 3)
+	_ok("powered: lit again", int(w.devices[r2].out) == 15)
+
+
 func _items() -> void:
 	print("items")
-	for id in [&"blade", &"weight_plate", &"sound_sensor", &"turret"]:
+	for id in [&"blade", &"weight_plate", &"sound_sensor", &"turret", &"laser", &"mirror", &"laser_receiver"]:
 		var def := ItemCatalog.get_def(id)
 		_ok("%s: a device item, in the wiring guide" % id, str(def.get("kind", "")) == "device"
 				and WiringGuide.part_text(id).contains(str(def.name).to_upper()))

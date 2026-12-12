@@ -2176,6 +2176,32 @@ arrow aimed at a body +x; turned to +z and fired again 10 ticks later; a
 wall between: sees nobody, fires nothing; players only leaves a creature.
 `wiring_traps_probe` 113 ok.
 
+### 42.4 Step 4, laser and mirrors (2026-12-12)
+
+Code: `scripts/wiring/wiring_laser.gd` (`WiringLaser`).
+
+- **Laser** (`laser`, a brick facing a way): its beam goes out of its front
+  along the stud grid at its middle plate, up to 64 studs, through air and
+  glass (`MineBuildings.glass_material`). Always on; RMB: only while powered
+  at its back or sides.
+- **Mirror** (`mirror`, a brick with a pane across it): "/" or "\" seen from
+  above (RMB flips it); a beam reaching it turns a quarter (`reflect`).
+- **Laser receiver** (`laser_receiver`, out of every side): 15 while a beam
+  ends on it.
+- What stops a beam: a solid stud that is not glass, any other part, a body
+  (the player's or a creature's 0.6 x 1.8 x 0.6 m box across the segment) --
+  so a laser and a receiver behind a NOT gate are a tripwire of light. The
+  path is worked out every tick (64 steps at most a laser) and drawn as thin
+  unshaded glowing boxes under the wiring node, rebuilt only when the path
+  changes; the readout says where it ends.
+- Guide: a new group "Light beams" with tips; LASER HALL in the traps list.
+  Recipes: laser (stone 3, glass 2, gold 1, wire 2), mirror (stone 1, glass
+  3, iron 1), receiver (stone 3, glass 1, wire 2).
+
+Tests: `wiring_medium_probe` -- 50 ok, the laser's 12: a receiver lit, cut
+by a body, through glass, stopped by stone, round a corner by a mirror and
+missed when it is flipped, a laser set to "while powered" dark and lit.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,
