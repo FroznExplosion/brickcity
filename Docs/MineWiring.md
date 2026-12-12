@@ -2363,6 +2363,86 @@ What the gate taught (gate setup, not the parts):
   the traps gate's held zombies press no tiles); the turret, laser and smoke
   checks count the gate's held zombies in by wrapping `bodies_fn`.
 
+## 43. Teleporters and minecarts: the plan (2026-12-12)
+
+The "big two" of section 40.1. The user's ideas and answers, then the plan.
+Teleporters first, then minecarts.
+
+### 43.1 What the user asked for (2026-12-12)
+
+- **Distance**: entering a portal whose far side is not loaded: hide it
+  behind the portal's effect, lower the view distance while it happens, wait
+  for the near tiles at the far side to load, move the player, let the old
+  place unload and go on loading the new one.
+- **Pre-warm** (a game setting, the user's pick): near a portal, the far
+  side's near tiles load ahead, so walking in is near instant.
+- **Everything goes through**: the player, creatures, items. A creature near
+  a portal when its ground unloads is saved with the portal, with a chance to
+  walk through and come out of the other side. The two portals share what
+  passes, so it can appear at the far one. Now and then a creature of the FAR
+  portal's biome walks out of the near one -- never when the near portal is
+  shut in (the pen check the creatures already use, `free_reach`).
+- **Items** waiting for a side to load are kept by the portal and come out
+  there when it loads, still moving as they were (a toss comes out tossed);
+  with both sides loaded the hand-over is instant.
+- **Shape**: both -- a standing doorway and a floor pad, the same channels.
+- **The streamer** (the terrain area's code) gets a small opt-in "extra
+  focus" for pre-warming; the commit and this doc say so.
+- **Biome spawns**: a data table of which creatures live in which biome.
+- **Rails**: one brick wide first; wider later.
+
+### 43.2 Teleporters: the plan
+
+T1. **The parts and near teleports.** A *portal* (a standing doorway, 3
+    studs wide, 5 courses tall, facing a way: you walk through its front)
+    and a *teleport pad* (2 x 2, a plate). Channel: two antenna colours, as
+    the wireless (RMB, shift + RMB). On one channel they go round in a ring
+    in the order they were laid. A body or a dropped item entering one comes
+    out of the next, facing out of it, keeping its speed. Step off before it
+    takes you again (no ping-pong). A setting: always on / only while
+    powered. Arriving gives a pulse out of every side. Both ends loaded:
+    instant. Effect: a swirl in the doorway, a flash at both ends.
+T2. **Far teleports for the player.** The far side not loaded: the screen
+    fills with the portal's effect, the view distance drops for the trip
+    (the streamer's and the caves' radii), the camera's streaming focus
+    moves to the far portal, the player waits (frozen, safe) until the
+    tiles round it are built (`tiles_ready`) and the caves under it, then
+    lands, the radii come back, the old place drops behind (the streamer's
+    own hysteresis). The origin shift is applied if the jump crosses it.
+T3. **Pre-warm** (setting "Pre-load portal destinations", in the settings
+    menu, default on): within ~12 m of a portal whose far side is not
+    loaded, the streamer gets an extra focus a small square round the far
+    portal (1 tile either side, caves too); one at a time, dropped when the
+    player walks away. Then T2's wait is near nothing.
+T4. **What crosses to an unloaded side.** Each portal keeps an inbox
+    (saved): items (stack, velocity) and creatures (kind, hp) sent to it
+    while its ground is not loaded, let out when it is. Creatures: a wild
+    animal within a few studs of a portal when the player leaves it behind
+    is not deleted but kept by the portal; on unloading, with a chance, it
+    goes through instead (into the other portal's inbox).
+T5. **Biome arrivals.** `content/base/data/creatures/biome_spawns.json`
+    (biome -> creatures and weights). Now and then (minutes) a creature of
+    the far portal's biome walks out of a loaded portal -- unless that
+    portal is shut in (`free_reach` from its front fails, as a pen is
+    judged), or a setting / the portal's power says no.
+
+Each step: a probe group (`tools/probes/wiring_portal_probe.gd`), a gate
+part (`--gate=wiring --portals`), the guide, recipes, this doc.
+
+### 43.3 Minecarts: the plan (after the teleporters)
+
+M1. **Rails** one brick wide: a tile layer on top of bricks, joining their
+    neighbours into straights and curves, saved, broken with their ground. A
+    **cart** that follows the rails (not free physics): pushed, ridden (RMB
+    in, jump out; carried by contact), speed, friction.
+M2. **Slopes**: rails climb or drop a course to the next stud; gravity.
+M3. **Wired rails**: booster (powered push, or brake), switch (a junction
+    turned by power), detector (a pulse as a cart passes), stop (holds a
+    cart until powered). A cart at speed hurts what it hits (the crusher's
+    path).
+M4. **More carts**: a chest cart, carts bumping carts. Wider track later;
+    generated mine tracks come with stage 8.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,
