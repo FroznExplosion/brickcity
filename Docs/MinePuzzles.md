@@ -598,6 +598,7 @@ list of sites + which feeds which. A seed for the temple, one for each site.
    (4.1), with the spout and drain. Then the lava variant.
    **Built 2026-12-12 (section 15).**
 5. **Shape / mould** (4.2): the cell checker and the clue tile.
+   **Built 2026-12-12 (section 16).**
 6. **Statue** -> **chess** (knight's path, queens), Sokoban,
    point-the-statues. Mate-in-one from the Lichess set later.
 7. **Beams and mirrors** (4.4) on the turntable.
@@ -1022,3 +1023,59 @@ tiles' bricks, and **real water stands in every basin's pit**
 (BrickFluid.cell_info); pictures `puzzles_aqueduct*.png`,
 `puzzles_lava_aqueduct.png`. The gate's first run found the quick second
 click refused mid-swing (fixed above).
+
+## 16. Step 5, built (2026-12-12): shape / mould
+
+The user: "next please". `scripts/puzzles/puzzle_shape.gd` (`PuzzleShape`),
+kind `shape`.
+
+- **Frame**: N x N studs (6; 8 at difficulty 2) in the middle of the site,
+  ringed by an inlay of dark stone in the floor's top plate (flush: nothing
+  to trip on, nothing the checker reads).
+- **Mural**: a clue tablet at the site's far end facing the solve brick, the
+  shape raised in gold on a dark face, centred; its right is the site's
+  right, its top the far end. RMB reads "BUILD THIS SHAPE IN THE FRAME, ONE
+  BRICK HIGH. ANY TURN WILL DO." (or "TURNED AS SHOWN.").
+- **Check** (CPU, `w._solid`): the frame's studs with a brick on the floor
+  (the course's bottom plate solid) are the shape's studs -- moved anywhere
+  in the frame, and nothing else on that course. What stands on top does not
+  count. Difficulty 0-1: any of the 4 turns; 2: as shown. Never mirrored. No
+  colour (2.7). It runs when the ground in the site changes:
+  `MineWiring.check` (every terrain edit) calls `PuzzleSites.ground_changed`,
+  which marks the site dirty -- and played, for the self-reset (14).
+- **Generate**: a random polyomino grown stud by stud (connected): 4-5 studs,
+  6-8, 9-12 by difficulty. The answer (wrench): those studs.
+- The frame's studs are the player's (not sealed); the floor under them is.
+  The reset lever (14) clears a half-built shape (the site is levelled).
+- Not built: keyhole, pieces given (tangram), mirror shape, rebuild what you
+  saw, 3D stacks, colour that matters (4.2 variants).
+
+Found and fixed on the way:
+- **The ground under a solve brick was not sealed** (2.6 protects the
+  brick): the gate's blast dug it out, leaving the brick hanging. The course
+  under an unsolved site's solve brick is sealed now (`reseal`).
+- **Aqueduct water left behind** (15): taking the sources left the water
+  running from them, which turns still and spreads (MineWater.md 4.1.6). Now
+  a drain takes every fluid cell in the site's channel and pit courses, and
+  a refresh takes the water standing in tiles cut off.
+
+The gate, 2026-12-12: the spawn of main's new generator sits under a
+**generated lake's top**; the lake's water is not stored until a cell is
+disturbed, and the aqueducts' water woke it and filled the patch. The gate
+now moves its patch along +x until no lake stands over it
+(`BrickFluid.lake_top`; it moved 9 times), lays the patch's stone 8 courses
+deep, and re-lays the ground under the first site before laying the shape
+puzzle there (its own blast had dug under that sealed floor, which fell when
+the seal lifted -- 2.6 working).
+
+Tests: `puzzle_probe` 226 ok -- 24 shapes (the mural carries the shape, not
+solved a stud short, solved built in the frame), turned (0-1 yes, 2 no
+unless the turn is the same shape), a stud more, the frame not sealed and
+the floor under it sealed, building counts as playing, saved, the reset
+lever clears it, built moved to the frame's far corner with a second course
+on top solves it; the ground under a solve brick sealed. `--gate=puzzles`:
+the wrench lays a shape (pictures `puzzles_shape.png`,
+`puzzles_shape_mural.png`), then the first site is taken away and a shape
+puzzle laid there is built through the terrain's own edit path: a stud
+short not solved, whole solved (`puzzles_shape_building.png`,
+`puzzles_shape_solved.png`); the floor dry where the aqueducts were.

@@ -2176,6 +2176,173 @@ arrow aimed at a body +x; turned to +z and fired again 10 ticks later; a
 wall between: sees nobody, fires nothing; players only leaves a creature.
 `wiring_traps_probe` 113 ok.
 
+### 42.4 Step 4, laser and mirrors (2026-12-12)
+
+Code: `scripts/wiring/wiring_laser.gd` (`WiringLaser`).
+
+- **Laser** (`laser`, a brick facing a way): its beam goes out of its front
+  along the stud grid at its middle plate, up to 64 studs, through air and
+  glass (`MineBuildings.glass_material`). Always on; RMB: only while powered
+  at its back or sides.
+- **Mirror** (`mirror`, a brick with a pane across it): "/" or "\" seen from
+  above (RMB flips it); a beam reaching it turns a quarter (`reflect`).
+- **Laser receiver** (`laser_receiver`, out of every side): 15 while a beam
+  ends on it.
+- What stops a beam: a solid stud that is not glass, any other part, a body
+  (the player's or a creature's 0.6 x 1.8 x 0.6 m box across the segment) --
+  so a laser and a receiver behind a NOT gate are a tripwire of light. The
+  path is worked out every tick (64 steps at most a laser) and drawn as thin
+  unshaded glowing boxes under the wiring node, rebuilt only when the path
+  changes; the readout says where it ends.
+- Guide: a new group "Light beams" with tips; LASER HALL in the traps list.
+  Recipes: laser (stone 3, glass 2, gold 1, wire 2), mirror (stone 1, glass
+  3, iron 1), receiver (stone 3, glass 1, wire 2).
+
+Tests: `wiring_medium_probe` -- 50 ok, the laser's 12: a receiver lit, cut
+by a body, through glass, stopped by stone, round a corner by a mirror and
+missed when it is flipped, a laser set to "while powered" dark and lit.
+
+### 42.5 Step 5, the float brick (2026-12-12)
+
+Code: `scripts/wiring/wiring_float.gd` (`WiringFloat`).
+
+- **Float brick** (`float_brick`, a pontoon a brick tall): every 5 ticks it
+  looks at the water beside its column (`BrickFluid.cell_info` by course;
+  the probe's `WiringTraps.fluid_fn`). Water beside the course over its own
+  (it is under water): it rises a course. No water beside its own course and
+  nothing under it: it sinks a course. It carries what is clutched on its top
+  (`WiringWinch.clutched`, both ways, 12 bricks) through the piston's mover,
+  itself riding along as a part; with nothing built on it, it (and a part on
+  it) simply moves (`_shift_riders`). Going down, its own cells are left out
+  of the group's check (the bricks go where it was).
+- Laid on ground or in water; one standing is never broken for being unheld
+  (`_supported`): in air it sinks by itself. What stands on it is held up for
+  the collapse (`_held_cells`). Any water lifts it -- still water, a lake,
+  the sea (40.1 said "still water"; a float on the sea is still a float).
+- Recipe: wood 4, leaves 2 (2 floats). In the guide's "Water pressure" with
+  a tip; THE RISING FLOOR in the traps list.
+
+Tests: `wiring_medium_probe` -- 57 ok, the float's 6: it stays with no water,
+rises a course with its brick, rises again, sinks back to the ground with
+the brick on it when drained, and rises alone.
+
+### 42.6 Step 6, the smoke vent (2026-12-12)
+
+Code: `scripts/wiring/wiring_smoke.gd` (`WiringSmoke`).
+
+- **Smoke vent** (`smoke_vent`, a brick facing a way): powered (any side), it
+  fills a box in front -- 7 studs out, 7 across, 12 plates up from its foot --
+  with smoke that stays while it is powered and 3, 6 or 12 s after (RMB).
+  The smoke is `MineWiring.smokes` ([{box, until, src, node}]), worked out
+  each tick before the sensors.
+- **What it hides**: motion sensors (`WiringTraps.sees`) and turrets
+  (`WiringTurret.clear`) do not see a body when the line to it crosses smoke
+  (`WiringSmoke.blocks`: boxes on the CPU, no renderer read-back). A laser's
+  beam is not stopped by it.
+- **The look**: a translucent grey box (unshaded, both faces), so the player
+  inside sees little. Not a FogVolume: the mine world's environment has no
+  volumetric fog, and the box costs one draw.
+- Recipe: stone 3, coal ore 3, wire 1. In the guide's Traps with a tip;
+  SMOKE AND SPIKES in the traps list.
+
+Tests: `wiring_medium_probe` -- 64 ok, the smoke's 6: a motion sensor sees a
+creature, the vent powered hides it, a line through the cloud is blocked,
+the smoke lingers after the power goes and is gone 3 s later.
+
+### 42.7 Step 7, the rolling boulder (2026-12-12)
+
+Code: `scripts/wiring/wiring_boulder.gd` (`WiringBoulder`, a `RigidBody3D`
+with the part's rules as static functions).
+
+- **Boulder** (`boulder`, a round stone 2 x 2 studs, 6 plates, facing a
+  way): it waits while it stands on something. **Let go** when powered (any
+  side) or when nothing is under it any more (a release brick let go, the
+  ground dug out -- one left unheld is never broken by `check`, it rolls):
+  the part is taken away and a sphere of radius 0.38 m, 120 kg rolls from
+  where it stood, nudged 1.6 m/s the way it faced, then wherever the slope
+  takes it.
+- **Rolling**: a body it meets is hurt by its speed (`hit_melees`: nothing
+  under 1.5 m/s, 0.15 of a melee hit a m/s, 1.5 at most -- placeholders), at
+  most every 0.5 s; a brick it hits at 4.5 m/s or more breaks
+  (`BrickTerrain.break_brick`, 4 a roll at most). Still for 1.5 s, or after
+  25 s, it stops as a boulder item to pick up and lay again.
+- Recipe: stone 12. In the guide's Traps with a tip; THE TEMPLE RUN in the
+  traps list.
+
+Tests: `wiring_medium_probe` -- 70 ok, the boulder's 6: it waits on the
+ground, is let go when powered, and when its ground is dug out (not
+broken); its damage by speed. The roll itself (physics on real ground) is
+`--gate=wiring --medium`'s.
+
+### 42.8 Step 8, glue and ice tiles (2026-12-12)
+
+- **Glue tile** (`glue_tile`) and **ice tile** (`ice_tile`): floor tiles a
+  plate thick, no wire. Each tick `WiringFloor.floors` finds the pawns
+  standing on them (the player on foot, creatures; `ground_of` reads the
+  part under the feet) and sets the pawn's new `floor_speed` (glue: 0.3 of
+  the legs' speed) or `floor_grip` (ice: 0.08 of the grip), and puts them back
+  to 1 when the pawn steps off (`MineWiring.floored`: only those the wiring
+  set).
+- **In the pawn** (`scripts/pawn/`, a small change outside the wiring):
+  `Pawn.floor_speed` multiplies the walk's speed as `speed_mult` does;
+  `Pawn.floor_grip` scales the player's ground acceleration and friction
+  (`PawnMoves`: slow to start, slow to stop) and, for creatures' plain walk
+  (`Pawn._walk`), blends the old velocity toward the wished one instead of
+  taking it at once. Both 1 everywhere else, so nothing else changes.
+- Recipes: glue tiles (stone 2, leaves 4: 4), ice tiles (stone 2, glass 2: 4).
+  In the guide's Traps with tips; THE SLIDE in the traps list.
+
+Tests: `wiring_medium_probe` -- 77 ok, the floors' 5: glue and ice read under
+the feet, nothing beside; a pawn's two values start at 1. `moves_probe` 39,
+`pawn_probe` 7 ok (the player's moves and the pawn unchanged). The slide and
+the slow walk on real ground: `--gate=wiring --medium`.
+
+### 42.9 Step 9, pipe pieces (2026-12-12)
+
+- **Straight, elbow and tee pipes** (`pipe_straight`, `pipe_elbow`,
+  `pipe_tee`; bricks facing a way): open at their front and back (straight),
+  front and right (elbow), front, left and right (tee). Plain pipe tiles join
+  every pipe beside them; a piece joins only the pipe nets on its open sides
+  and the pieces whose open sides meet its own -- in `WiringPipes.evaluate`
+  each piece is a node of the valves' union (a valve always open between its
+  openings, `openings`). Its pressure is its joined set's (shown by its
+  joint's glow and the readout). RMB turns it a quarter (the wrench too).
+- The routing **puzzle kind** (a site that lays a grid of pieces turned
+  wrong) is the puzzles area's (`scripts/puzzles/`, another chat's): the
+  pieces are what it needs; a hand-built one is the PIPE PUZZLE in the
+  guide's traps list.
+- Recipes: 2 straight or elbow pipes from 2 pipe and 1 stone, 2 tees from 3
+  pipe and 1 stone. In the guide's "Water pressure" with tips.
+
+Tests: `wiring_pipes_probe` -- 129 ok, the pieces' 5: an intake's 3 through
+two straights to the pipe after them; the second turned a quarter: 0; turned
+back: 3; an elbow carries it round the corner and not on.
+
+### 42.10 Step 10, the bow and primed grenades (2026-12-12)
+
+40.3 said these are the weapons area's to ask about; the user said to build
+all of 5d without asking. Both stay on the wiring's side of the line: no
+gun, no arsenal change.
+
+- **Bow** (`bow`, a new item kind `bow`): a hand item of the mine builder.
+  RMB with it shoots one arrow from what is carried (creative: free) along
+  the eye -- the shooters' arrow (`WiringArrow`: 30 m/s, 0.35 of a melee hit,
+  lying where it lands to pick up) -- at most one every 0.7 s
+  (`MineBuilder.shoot_bow`, before any target: it shoots at the sky too). Its
+  damage is the arrow's placeholder; the Armory Ledger row is the user's
+  (41.6).
+- **Primed grenade** (`primed_grenade`, kind grenade): a dropper lets it fall
+  LIVE (`WiringTraps.fire`'s "primed": `Grenade.throw` onto the ground under
+  its front) instead of dropping a pickup -- section 8's grenade chute. A
+  shooter or turret throws it as a grenade; in the hand it throws as one.
+  A plain grenade in a dropper is still a pickup.
+- Recipes: bow (wood 3, wire 1), primed grenade (a grenade, wire 1). In the
+  guide's Traps with tips; GRENADE CHUTE in the traps list.
+
+Tests: `wiring_medium_probe` -- 81 ok, the primed grenade's 4: let fall live
+under the dropper's front, a plain one still dropped, the two items' kinds.
+`inventory_probe` 166 ok. The bow's shot: `--gate=wiring --medium`.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

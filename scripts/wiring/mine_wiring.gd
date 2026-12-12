@@ -164,6 +164,23 @@ const DEVICES := {
 	&"sound_sensor": {"kind": "sound", "plates": 3, "omni": true},
 	# Step 3 (section 42.3): the turret, a shooter that aims (wiring_turret.gd).
 	&"turret": {"kind": "turret", "plates": 3, "facing": true},
+	# Step 4 (section 42.4): laser and mirrors (wiring_laser.gd).
+	&"laser": {"kind": "laser", "plates": 3, "facing": true},
+	&"mirror": {"kind": "mirror", "plates": 3},
+	&"laser_receiver": {"kind": "lreceiver", "plates": 3, "omni": true},
+	# Step 5 (section 42.5): the float brick (wiring_float.gd).
+	&"float_brick": {"kind": "float", "plates": 3},
+	# Step 6 (section 42.6): the smoke vent (wiring_smoke.gd).
+	&"smoke_vent": {"kind": "smoke", "plates": 3, "facing": true},
+	# Step 7 (section 42.7): the rolling boulder (wiring_boulder.gd), 2 x 2.
+	&"boulder": {"kind": "boulder", "plates": 6, "w": 2, "d": 2, "facing": true},
+	# Step 8 (section 42.8): glue and ice tiles (wiring_floor.gd).
+	&"glue_tile": {"kind": "glue", "plates": 1},
+	&"ice_tile": {"kind": "ice", "plates": 1},
+	# Step 9 (section 42.9): pipe pieces, joined only on their openings.
+	&"pipe_straight": {"kind": "pipepiece", "plates": 3, "facing": true},
+	&"pipe_elbow": {"kind": "pipepiece", "plates": 3, "facing": true},
+	&"pipe_tee": {"kind": "pipepiece", "plates": 3, "facing": true},
 	# Stage 7 (section 20): scripts/wiring/wiring_links.gd. A receiver drives
 	# every side (omni); a transmitter drives nothing.
 	&"wire_transmitter": {"kind": "transmitter", "plates": 3},
@@ -291,6 +308,10 @@ var trap_edits: Array = []
 var charges_gone := 0
 ## Bodies a move's bricks were driven into (the crusher, section 42.1).
 var crushed := 0
+## Boulders let go (section 42.7).
+var boulders_rolled := 0
+## Pawns standing on glue or ice the wiring set (WiringFloor.floors).
+var floored := {}
 var _changed_cells: Array[Vector3i] = []
 var _logic_dirty := false
 var _draw_dirty := false
@@ -567,7 +588,7 @@ func tick() -> void:
 
 ## Anything that changes by itself: a sensor, a timer, a gate, a leak.
 func _live() -> bool:
-	if not leaks.is_empty():
+	if not leaks.is_empty() or not smokes.is_empty():
 		return true
 	for c in devices:
 		var d: Dictionary = devices[c]
@@ -583,7 +604,9 @@ func _live() -> bool:
 			return true    # a quarter still to make
 		if k == "winch" and WiringWinch.live(self, c, d):
 			return true    # still winching
-		if k == "crumble" or k == "spring" or k == "weight" or k == "sound" or (k == "turret" and int(d.prev) > 0) \
+		if k == "crumble" or k == "spring" or k == "glue" or k == "ice" or k == "weight" or k == "sound" or k == "laser" or k == "float" \
+				or (k == "smoke" and bool(d.on)) or k == "boulder" \
+				or (k == "turret" and int(d.prev) > 0) \
 				or ((k == "spikes" or k == "blade") and bool(d.on)):
 			return true    # a step on it, or spikes up hurting again
 	if not sites.is_empty() and PuzzleSites.waiting(self):
@@ -702,6 +725,12 @@ func _supported(c: Vector3i, item: StringName, facing: int) -> bool:
 		return WiringTraps.held(self, c)
 	if WiringSecret.is_secret(item):
 		return WiringSecret.held(self, c)   # in a wall, a doorway, a ceiling
+	if WiringBoulder.is_boulder(item) and devices.has(c):
+		return true   # one left unheld rolls (WiringBoulder.evaluate), not breaks
+	if WiringFloat.is_float(item):
+		# Laid on ground or in water; one standing is never broken for being
+		# unheld -- it sinks by itself (WiringFloat.evaluate).
+		return devices.has(c) or WiringFloat.held(self, c)
 	if str(DEVICES.get(item, {}).get("kind", "")) == "gatetile":
 		# Ground under it, or another gate tile under or beside it.
 		if _solid(c + Vector3i.DOWN) or _is_gatetile(c + Vector3i.DOWN):
@@ -855,6 +884,7 @@ func place_device(c0: Vector3i, item: StringName, on := false, force := false, f
 	WiringKeys.on_place(self, c, devices[c])
 	WiringSecret.on_place(self, c, devices[c])
 	WiringSense.on_place(self, c, devices[c])
+	WiringFloat.on_place(self, c, devices[c])
 	PuzzleSites.on_place(self, c, devices[c], force)
 	if not sites.is_empty() and not force:
 		PuzzleSites.reseal(self)   # a receiver put on a site's channel is sealed with it
@@ -928,6 +958,12 @@ func use_device(c: Vector3i, how := "use") -> bool:
 				WiringFloor.use(self, c, d)
 			"pressure":
 				return WiringSense.use_who(self, c, d)
+			"laser", "mirror":
+				WiringLaser.use(self, c, d)
+			"smoke":
+				WiringSmoke.use(self, c, d)
+			"pipepiece":
+				WiringPipes.turn_piece(self, c, d)
 			"turret":
 				if how == "use2":
 					return WiringSense.use_who(self, c, d)
@@ -999,6 +1035,7 @@ func remove_device(c: Vector3i, drop := true) -> bool:
 		_occupied.erase(k)
 	WiringTraps.on_remove(self, c, d)
 	WiringKeys.on_remove(self, c, d)
+	WiringLaser.on_remove(self, c, d)
 	if str(DEVICES[d.item].kind) == "gatetile":
 		_gatetiles_dirty = true   # what it held may fall (the next tick)
 	if lamp_light_of.has(c):
@@ -1119,6 +1156,8 @@ func blast(c: Vector3, radius: float) -> int:
 ## or device whose cell filled, or with nothing under it, breaks. A trip
 ## string whose line filled loses its pair (found again next tick).
 func check(lo := Vector3i(-WHOLE, -WHOLE, -WHOLE), hi := Vector3i(WHOLE, WHOLE, WHOLE)) -> int:
+	if not sites.is_empty():
+		PuzzleSites.ground_changed(self, lo, hi)   # a puzzle that reads the ground (MinePuzzles.md 16)
 	var lo2 := lo - Vector3i(1, DEVICE_PLATES + 1, 1)
 	var hi2 := hi + Vector3i(1, 1, 1)
 	var gone := 0
@@ -1226,7 +1265,9 @@ func clear() -> void:
 	for c in devices:
 		if is_instance_valid(devices[c].node):
 			(devices[c].node as Node).queue_free()
+		WiringLaser.on_remove(self, c, devices[c])   # its beam's boxes
 	devices.clear()
+	WiringSmoke.clear(self)
 	_occupied.clear()
 	sites.clear()
 	sealed_devices.clear()
@@ -1545,6 +1586,8 @@ func _evaluate() -> void:
 			if bool(devices[g].on) != open:
 				devices[g].on = open
 				_show_device(g)
+	# Smoke first: the sensors and turrets after it look through it (42.6).
+	WiringSmoke.evaluate(self)
 	# 3d. The traps kit: dispensers fire, release bricks let go, alarms call.
 	WiringTraps.evaluate(self)
 	WiringKeys.evaluate(self)   # keyholes and item detectors (section 41.2)
@@ -1553,6 +1596,9 @@ func _evaluate() -> void:
 	WiringBlade.evaluate(self)   # swinging blades (42.1)
 	WiringSense.evaluate(self, bodies)   # weight plates, sound sensors (42.2)
 	WiringTurret.evaluate(self, bodies)   # turrets (42.3)
+	WiringLaser.evaluate(self, bodies)   # lasers, mirrors, receivers (42.4)
+	WiringFloat.evaluate(self)   # float bricks (42.5)
+	WiringBoulder.evaluate(self)   # boulders let go (42.7)
 	# 3e. Puzzle sites: checked where something changed; a solved site's
 	# solve brick and channel on (Docs/MinePuzzles.md 2.2).
 	PuzzleSites.evaluate(self)
@@ -2112,6 +2158,9 @@ func _held_cells() -> Dictionary:
 		var d: Dictionary = devices[c]
 		if WiringTurns.is_turntable(d.item):
 			_held_from(WiringTurns.top_cells(self, c), queue)   # section 37
+			continue
+		if WiringFloat.is_float(d.item):
+			_held_from([c + Vector3i(0, COURSE, 0)] as Array[Vector3i], queue)   # section 42.5
 			continue
 		if str(DEVICES[d.item].kind) != "piston":
 			continue
@@ -2885,6 +2934,10 @@ func readout(target: Dictionary) -> String:
 		parts.append_array(WiringBlade.readout(self, c, d))
 		parts.append_array(WiringSense.readout(self, c, d))
 		parts.append_array(WiringTurret.readout(self, c, d))
+		parts.append_array(WiringLaser.readout(self, c, d))
+		parts.append_array(WiringFloat.readout(self, c, d))
+		parts.append_array(WiringSmoke.readout(self, c, d))
+		parts.append_array(WiringBoulder.readout(self, c, d))
 		parts.append_array(WiringLinks.readout(self, c, d))
 		parts.append_array(WiringPipes.readout(self, c, d))
 		if WiringTurns.is_turntable(d.item):
@@ -3089,7 +3142,7 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringBore.build(self, root, str(def.kind), box, facing)
 		"keyhole", "detector":
 			WiringKeys.build(self, root, str(def.kind), box, facing)
-		"spikes", "crumble", "spring":
+		"spikes", "crumble", "spring", "glue", "ice":
 			WiringFloor.build(self, root, str(def.kind), box, facing)
 		"charge":
 			WiringCharge.build(self, root, box)
@@ -3099,6 +3152,16 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringSense.build(self, root, str(def.kind), box)
 		"turret":
 			WiringTraps.build(self, root, "dispenser", box, facing)
+		"laser", "mirror", "lreceiver":
+			WiringLaser.build(self, root, str(def.kind), box, facing)
+		"float":
+			WiringFloat.build(self, root, box)
+		"smoke":
+			WiringSmoke.build(self, root, box, facing)
+		"boulder":
+			WiringBoulder.build(self, root, box)
+		"pipepiece":
+			WiringPipes.build_piece(self, root, item, box, facing)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
@@ -3507,6 +3570,12 @@ func _show_device(c: Vector3i) -> void:
 			WiringSense.show(self, d, node)
 		"turret":
 			WiringTurret.show(self, d, node)
+		"laser", "mirror", "lreceiver":
+			WiringLaser.show(self, d, node)
+		"smoke":
+			WiringSmoke.show(self, d, node)
+		"pipepiece":
+			WiringPipes.show_piece(self, d, node)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever":
 			PuzzleSites.show(self, d, node)
 		"switch":
