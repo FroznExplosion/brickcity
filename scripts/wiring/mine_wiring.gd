@@ -220,6 +220,8 @@ const DEVICES := {
 	&"slide_key": {"kind": "slide", "plates": 3, "w": 3, "d": 6, "facing": true},
 	&"push_block": {"kind": "block", "plates": 3, "w": 2, "d": 2},
 	&"reset_lever": {"kind": "resetlever", "plates": 3, "facing": true},
+	# Step 6 (MinePuzzles.md 17): a chess piece or an idol, 2 bricks tall.
+	&"statue": {"kind": "statue", "plates": 6, "w": 2, "d": 2, "facing": true},
 }
 ## The fifth facing: up (a piston laid looking steeply down).
 const FACE_UP := 4
@@ -3162,7 +3164,7 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringBoulder.build(self, root, box)
 		"pipepiece":
 			WiringPipes.build_piece(self, root, item, box, facing)
-		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever":
+		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever", "statue":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
 			_add_box(root, Vector3(_stud * 0.92, _plate, _stud * 0.92), Vector3(0, _plate * 0.5, 0), stone)
@@ -3576,7 +3578,7 @@ func _show_device(c: Vector3i) -> void:
 			WiringSmoke.show(self, d, node)
 		"pipepiece":
 			WiringPipes.show_piece(self, d, node)
-		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever":
+		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever", "statue":
 			PuzzleSites.show(self, d, node)
 		"switch":
 			var arm := node.get_node_or_null("Arm") as Node3D
