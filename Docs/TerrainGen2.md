@@ -578,7 +578,19 @@ downhill by construction.
   too and keeps 32, so the map's copies do not throw the world's away.
 - Probe: the river check runs with lakes on (5762 sampled channel and lake
   columns, 16 spill beside, at joins).
-- Not pictured in the game yet (the map and the probe only).
+- **Fixed 2026-12-12**: a lake's ellipse was its filled group's bounding
+  box, and a long flat filled run along a valley made a lake of most of it
+  (rivers and lakes on ~10 % of the default world's columns, 70 % near the
+  spawn; the gate's scan crawled). Now a hollow 2+ courses deep, its middle
+  one of its cells, an ellipse of its area (at most 260 m); about 2 % of
+  the columns are rivers and lakes. mine_world_probe guards the share.
+- **Far tier (5c)**: a coarse cell within a third of its size of a channel
+  or a network lake takes water's colour (`river_near`): rivers show past
+  the near tiles as lines of cells (`--gate=tgen --rivers`, tgen_river_far).
+- Pictures (2026-12-12): river, fall, far view as wanted. Open: where a
+  river crosses a dip, its raised banks stand over the land like an
+  aqueduct (tgen_river_lake found one); far cells tinted for water stand at
+  the bank's height (light blue blocks).
 - Left of stage 5: wetlands; rivers on the far tier (a coarse cell hits a
   narrow channel only by luck); closed basins with no river (still the
   old random lakes); underground rivers out of cliff springs.
