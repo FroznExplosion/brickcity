@@ -770,9 +770,9 @@ a client. Shortened for the gate only: the assembly 12 s, a round's charge 10 s.
 
 1. **The House chat's shell**: `MissionHouse` is boxes on one floor. The
    shell (`EstateShell`, `EstatePanels`, `estate_builder.tscn`) is built, but
-   no house build or wing layout exists yet (EstateHouse.md 9.3 step 5). When
-   it does, the mission reads from it exactly what `MissionHouse` gives today
-   (12.10), and `MissionHouse` becomes a reader of the layout.
+   no house build or wing layout exists yet (EstateHouse.md 9.3 step 5). The
+   reader is built (12.11): `MissionHouse.read_layout` takes what 12.10 lists
+   from a build's marks; laying the build itself in the mission is left.
 2. ~~The map, the loadout, repair, build limit, wave preview~~: done (12.9).
 3. ~~Carrying the Seal~~: done (12.2).
 4. ~~Specials' sinks~~: the room specials' Hangman pull (a shove), Mire slow,
@@ -832,6 +832,46 @@ boxes without the mission changing:
 The mission's state changes stay the mission's (`HauntDirector.apply`); a
 panel's intact / broken is EstatePanels' `panel_set`, which the mission would
 call for the rebuild gap.
+
+### 12.11 Built: the mission reads its layout from a house build (2026-12-11)
+
+User, 2026-12-11: the reader only; no house is generated, the real house is
+authored later. `MissionHouse` now holds every value of 12.10 as an
+instance field (lowercase of the old constant: `house.frame`, `house.portal`,
+`house.stair_id`...), starting as the box house's. The mission, its map, the
+prologue and the gate read the fields, never the constants.
+`MissionHouse.read_layout(recipe, xf)` fills them from a build's
+`meta.estate` (world = `xf * (cell * CELL)`); `MissionScene.house_build` or
+`-- --house=house/<name>` reads one. A mark the build lacks keeps the box
+value and is named in `house.missing` (a warning on load).
+
+| Mark (in `meta.estate`) | Gives |
+|---|---|
+| `rooms[]` `{id, lo, hi}` (House's room marks), `piece: "p1"` | room boxes (`floor_at` = the box's floor), the pieces' rooms |
+| `points[]` kind `start` | where a player starts (else `cp0`) |
+| kind `checkpoint`, id `cp0..cp5` | checkpoints |
+| kind `entry`, `room` | the entry act: walking into that room |
+| kinds `holdout_door`, `portal_door`, `seal_frame`, `portal` | CP2's door, CP4's door, the Seal's frame, the portal |
+| kind `door`, `along` `"x"`/`"z"`, `width` (studs); ids `front`, `cellar` get bars | doorways of every room they stand in |
+| kind `trigger`, `room`, `text`, `radius` | what tells a room woke |
+| kind `lane_door` `{stand: holdout/defense, lane, opens, size, weight}`; kind `lane_marker` `{stand, lane, order}` | the stands' lanes |
+| `furniture[]` with `guard: "mimic"` (a SpecialBehavior kind) | the guard of the room it stands in |
+| `furniture[]` with `archetype: "melee"` (a BaseGhost archetype) | a resident that wakes there |
+| `panels[]` `window` | the windows the holdout breaks |
+| `panels[]` `rebuild_gap` (the first) | the rebuild spot: its bricks bottom up are laid back; reach and the floor above from its box |
+
+Checks: `estate_layout_probe` (23). Not yet:
+
+1. **Laying the build in the mission.** Only the marks are read: a mission
+   on a build makes no boxes and lays no shell, so it has no walls. Next:
+   lay it as `EstateLevel` does (play mode, its wing's panels and lamps), and
+   take `lights` from the wing's lamps by room.
+2. The approach and explore spawn points (`MissionScene._spawn_point`) are
+   still box-house numbers (the garden path, the hall's x and z).
+3. A turned wing: `BuildRecipe.turned` copies `meta` unturned, so a wing laid
+   with `turn` != 0 has its marks (rooms, points, panels) in the wrong place,
+   in `EstateLevel` too. Read the marks from the unturned build with a turned
+   `xf` instead, or turn the marks in `turned`.
 
 ## 13. Difficulty, boons, the spawn director, the emergency build (planned 2026-12-06)
 
