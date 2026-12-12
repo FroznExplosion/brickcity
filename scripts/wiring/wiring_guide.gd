@@ -29,7 +29,7 @@ const GROUPS := [
 	["Shows and opens", [&"lamp", &"number_display", &"door", &"trapdoor", &"gate_tile"]],
 	["Moves bricks", [&"piston", &"sticky_piston", &"turntable", &"winch", &"release_brick"]],
 	["Lays and breaks", [&"placer", &"breaker"]],
-	["Traps", [&"dispenser", &"arrow", &"dropper", &"alarm", &"spike_strip", &"crumble_tile", &"spring_tile", &"charge_brick"]],
+	["Traps", [&"dispenser", &"arrow", &"dropper", &"alarm", &"spike_strip", &"crumble_tile", &"spring_tile", &"charge_brick", &"blade"]],
 	["Wireless", [&"wire_transmitter", &"wire_receiver"]],
 	["Water pressure", [&"pipe", &"pipe_brick", &"intake", &"hose_reel", &"pump", &"valve", &"pressure_sensor", &"hydraulic_piston", &"outlet", &"water_jet"]],
 	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long", &"slide_key", &"push_block", &"reset_lever", &"locked_chest"]],
@@ -55,6 +55,7 @@ const TIPS := {
 	&"item_detector": "An altar: a chest with a detector set to a gold ingot under it, wired to the vault door. Take the gold back and the door shuts.",
 	&"false_wall": "Two false walls stacked in a doorway, the wall round them the same stone: a room nobody finds. Or a false floor over a pit.",
 	&"hidden_button": "One brick of a long wall, wired to a piston door or a false-floor trapdoor. Nothing marks it -- leave a clue somewhere.",
+	&"blade": "In a narrow corridor on a clock: run through between its swings. Pistons and winches hurt too now -- a ceiling lowered on a winch crushes whoever is under it.",
 	&"toggle": "Behind a button: press once, the door opens; press again, it shuts.",
 	&"dice_brick": "A row of trapdoors on dice: nobody knows which floor drops. Coin mode behind a NOT gate: a door that is open half the time.",
 	&"timer_brick": "Wire the puzzle's answer to its right side: solved in time, the timer stops and the room never floods.",
@@ -110,6 +111,7 @@ const TRAPS := [
 	"SPIKE CORRIDOR: spike strips down a corridor, every other one on a NOT gate, both rows on one lever or a clock: one row is always up. A motion sensor at the far end turns the clock on.",
 	"CRUMBLING BRIDGE: a walkway of crumble tiles over a pit, held at both ends by the ground; a spring tile at the near end for the bold.",
 	"BLAST DOOR: charge bricks in a wall, wired to a keyhole on the far side -- the only way in is to blow it, so the key must be found first. Or a pressure tile in a corridor -> a delay -> charges in its ceiling: a cave-in that buries the way back.",
+	"CRUSHER HALL: a ceiling of placed bricks hung on winches over a corridor, a pressure tile in the middle, a delay: it comes down on whoever stops. Swinging blades in the walls for those who run.",
 	"THE THIRD STEP: a pressure tile -> a counter set to 3 -> a trapdoor just past the tile: the third time someone steps on it, the floor drops.",
 ]
 

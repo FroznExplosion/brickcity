@@ -435,6 +435,10 @@ static func _model(d: Dictionary) -> Node3D:
 					_part(inner, _box(Vector3(0.04, 0.3, 0.12)), _mat(Color(0.05, 0.05, 0.05), 0.8), Vector3(0.46, 0.36, 0))
 				else:
 					_part(inner, _box(Vector3(0.05, 0.42, 0.55)), _mat(Color(0.35, 0.8, 0.9), 0.3), Vector3(0.47, 0.45, 0))
+			elif dm == "blade":
+				# A dark brick, a long steel blade over it.
+				_part(inner, _box(Vector3(0.7, 0.7, 0.7)), _mat(col, 0.6), Vector3(0, 0.35, 0))
+				_part(inner, _box(Vector3(1.4, 0.06, 0.24)), _mat(Color(0.8, 0.82, 0.86), 0.2), Vector3(0.5, 0.8, 0))
 			elif dm == "falsewall":
 				# A grey brick with a faint outline drawn round it.
 				_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(col, 0.8, 0.6), Vector3(0, 0.45, 0))

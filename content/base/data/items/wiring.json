@@ -100,6 +100,8 @@
 			"description": "Looks like a brick of the wall you lay it in (it takes the look of the brick beside it), but you walk straight through it. Stack two in a doorway for a secret room. Only the wrench shows it for what it is." },
 		"hidden_button": { "name": "Hidden button", "kind": "device", "model": "falsewall", "max_stack": 64, "hand": "any", "colour": "#808285", "glyph": "o",
 			"description": "A button that looks like a brick of the wall you set it in. Right-click it to press it: it powers the wires and parts beside it for a moment." },
+		"blade": { "name": "Swinging blade", "kind": "device", "model": "blade", "max_stack": 16, "hand": "any", "colour": "#4f4c4c", "glyph": "/",
+			"description": "A brick with a long blade on a pivot. Powered, the blade swings back and forth across its front (3 studs out, as wide) and hurts whoever is in its way. Placed facing away from you." },
 		"toggle": { "name": "Toggle", "kind": "device", "model": "gate", "max_stack": 64, "hand": "any", "colour": "#d9669e", "glyph": "T",
 			"description": "Each time its back turns on, its front flips: on, then off, then on. One button opens and shuts a door. Right-click flips it by hand. Placed facing away from you." },
 		"dice_brick": { "name": "Dice brick", "kind": "device", "model": "gate", "max_stack": 64, "hand": "any", "colour": "#edebe0", "glyph": "?",

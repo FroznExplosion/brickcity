@@ -18,6 +18,7 @@ extends RefCounted
 ## Damage numbers are placeholders (as the arrow's), not in the Armory Ledger.
 
 const SPIKE_MELEES := 0.25
+const CRUSH_MELEES := 0.5
 const SPIKE_EVERY := 10
 const CRUMBLE_TICKS := 10
 const SPRING_REST := 10
@@ -115,10 +116,13 @@ static func spike_box(w, c: Vector3i) -> AABB:
 
 
 ## Hurt every body whose feet are in `box` (terrain frame) by `melees` of a
-## melee hit, through the damage system. Returns how many.
-static func hurt(w, box: AABB, melees: float) -> int:
+## melee hit, through the damage system -- or, `whole`, every body whose
+## body (0.6 x 1.8 x 0.6 m over its feet) meets the box, leaving out those
+## whose feet are at `skip_above` or higher (standing on what moves).
+## Returns how many.
+static func hurt(w, box: AABB, melees: float, whole := false, skip_above := INF) -> int:
 	if hurt_fn.is_valid():
-		return int(hurt_fn.call(w, box, melees))
+		return int(hurt_fn.call(w, box, melees, whole, skip_above)) if whole else int(hurt_fn.call(w, box, melees))
 	var host = w.host
 	if host == null:
 		return 0
@@ -126,7 +130,7 @@ static func hurt(w, box: AABB, melees: float) -> int:
 	var pawns: Array = []
 	if bool(host.get("on_foot")) and host.get("pawn") != null and host.has_method("player_feet_local"):
 		var feet: Vector3 = host.player_feet_local()
-		if feet != Vector3.INF and box.grow(0.1).has_point(feet + Vector3(0, 0.05, 0)):
+		if feet != Vector3.INF and _meets(box, feet, whole, skip_above):
 			pawns.append(host.pawn)
 	var mm = host.get("mobs")
 	if mm != null and is_instance_valid(mm):
@@ -134,7 +138,7 @@ static func hurt(w, box: AABB, melees: float) -> int:
 			if m == null or not is_instance_valid(m) or m.is_dead() or bool(m.get("far")):
 				continue
 			var f: Vector3 = m.feet()
-			if f != Vector3.INF and box.grow(0.1).has_point(f + Vector3(0, 0.05, 0)) and m.get("pawn") != null:
+			if f != Vector3.INF and _meets(box, f, whole, skip_above) and m.get("pawn") != null:
 				pawns.append(m.pawn)
 	for p in pawns:
 		var target := GunController._living(p)
@@ -145,6 +149,35 @@ static func hurt(w, box: AABB, melees: float) -> int:
 		pk.hit_normal = Vector3.UP
 		DamageSystem.resolve(pk, target)
 		n += 1
+	return n
+
+
+static func _meets(box: AABB, feet: Vector3, whole: bool, skip_above: float) -> bool:
+	if not whole:
+		return box.grow(0.1).has_point(feet + Vector3(0, 0.05, 0))
+	if feet.y >= skip_above - 0.05:
+		return false
+	return AABB(feet - Vector3(0.3, 0.0, 0.3), Vector3(0.6, 1.8, 0.6)).intersects(box)
+
+
+## THE CRUSHER (section 42.1): a move's bricks going into a body hurt it
+## CRUSH_MELEES -- a piston, a winch or a turntable driving a brick into
+## someone. Those standing on the group's top ride it and are not hurt.
+## `new_cells`: the cells the bricks go to; `top`: the group's top (m).
+static func crush(w, new_cells: Array, top: float) -> int:
+	if new_cells.is_empty():
+		return 0
+	var lo: Vector3i = new_cells[0]
+	var hi: Vector3i = new_cells[0]
+	for k: Vector3i in new_cells:
+		lo = Vector3i(mini(lo.x, k.x), mini(lo.y, k.y), mini(lo.z, k.z))
+		hi = Vector3i(maxi(hi.x, k.x), maxi(hi.y, k.y), maxi(hi.z, k.z))
+	var stud: float = w._stud
+	var plate: float = w._plate
+	var box := AABB(Vector3(lo.x * stud, lo.y * plate, lo.z * stud),
+			Vector3((hi.x - lo.x + 1) * stud, (hi.y - lo.y + 1) * plate, (hi.z - lo.z + 1) * stud)).grow(-0.02)
+	var n := hurt(w, box, CRUSH_MELEES, true, top)
+	w.crushed += n
 	return n
 
 
