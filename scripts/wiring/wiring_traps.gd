@@ -108,7 +108,7 @@ static func is_terrain(item: StringName) -> bool:
 
 
 static func has_slots(item: StringName) -> bool:
-	return item == &"dispenser" or item == &"dropper" or item == &"placer"
+	return item == &"dispenser" or item == &"dropper" or item == &"placer" or item == &"turret"
 
 
 ## The release brick's material: the building colour (MAT_FIL_BASE + a
@@ -295,7 +295,7 @@ static func evaluate(w) -> void:
 				"motion":
 					if bodies == null:
 						bodies = w.bodies_fn.call() if w.bodies_fn.is_valid() else []
-					if sees(w, c, d, bodies):
+					if sees(w, c, d, WiringSense.bodies_for(w, int(d.get("who", 0)), bodies)):
 						d["hold"] = MOTION_HOLD
 					d.out = LEVEL if int(d.get("hold", 0)) > 0 else 0
 					d["hold"] = maxi(int(d.get("hold", 0)) - 1, 0)
@@ -387,6 +387,7 @@ static func _can_grip(w, c: Vector3i) -> bool:
 static func _call(w, c: Vector3i, d: Dictionary) -> void:
 	d["calls"] = int(d.get("calls", 0)) + 1
 	var at: Vector3 = w.device_box(c).get_center()
+	w.hear(at, ALARM_REACH, "an alarm")   # sound sensors (section 42.2)
 	var n := 0
 	if w.host != null and w.host.get("mobs") != null:
 		n = int(w.host.mobs.alarm(at, ALARM_REACH))
@@ -408,7 +409,14 @@ static func _first(d: Dictionary) -> int:
 ## Where a facing device's front is (terrain frame), and which way.
 static func front_point(w, c: Vector3i, d: Dictionary) -> Vector3:
 	var box: AABB = w.device_box(c)
-	return box.get_center() + Vector3(SIDES[int(d.facing)]) * (w._stud * 0.5 + 0.06)
+	return box.get_center() + aim_of(d) * (w._stud * 0.5 + 0.06)
+
+
+## Which way it shoots (terrain frame, unit): a turret's aim, else its facing.
+static func aim_of(d: Dictionary) -> Vector3:
+	if d.has("aim"):
+		return d.aim
+	return Vector3(SIDES[int(d.facing)])
 
 
 ## Power turned on at a dispenser or dropper: one item out of its front.
@@ -421,7 +429,9 @@ static func fire(w, c: Vector3i, d: Dictionary) -> bool:
 	var slots: Array = d.slots
 	var s: ItemStack = slots[i]
 	var how := "drop"
-	if d.item == &"dispenser":
+	if d.item == &"dropper" and s.id == &"primed_grenade":
+		how = "primed"      # a dropper lets a primed one fall live (section 42.10)
+	if d.item == &"dispenser" or d.item == &"turret":
 		how = "launch"
 		match ItemCatalog.kind(s.id):
 			"arrow":
@@ -446,6 +456,18 @@ static func fire(w, c: Vector3i, d: Dictionary) -> bool:
 			ok = _throw_grenade(w, c, d)
 			if ok:
 				_take_one(slots, i)
+		"primed":
+			# Dropped live onto the ground under its front.
+			var had: bool = d.has("aim_at")
+			var keep = d.get("aim_at")
+			d["aim_at"] = c + SIDES[int(d.facing)] + Vector3i(0, 1, 0)
+			ok = _throw_grenade(w, c, d)
+			if had:
+				d["aim_at"] = keep
+			else:
+				d.erase("aim_at")
+			if ok:
+				_take_one(slots, i)
 		"bucket":
 			var n := mini(3, int(s.data.tiles))
 			ok = _pour(w, c, d, 1, n)
@@ -460,7 +482,7 @@ static func fire(w, c: Vector3i, d: Dictionary) -> bool:
 			var one := s.copy()
 			one.count = 1
 			if w.drops != null:
-				var dir := Vector3(SIDES[int(d.facing)])
+				var dir := aim_of(d)
 				var v := dir * DROP_SPEED + Vector3.UP * 1.2
 				if how == "launch":
 					v = dir * LAUNCH_SPEED + Vector3.UP * 2.5
@@ -509,9 +531,6 @@ static func _fire_gun(w, c: Vector3i, d: Dictionary, s: ItemStack) -> bool:
 			muzzle = Node3D.new()
 			muzzle.name = "Muzzle"
 			node.add_child(muzzle)
-		var dir := Vector3(SIDES[int(d.facing)])
-		muzzle.position = dir * (w._stud * 0.5 + 0.06) + Vector3(0, w._plate * 1.5, 0)
-		muzzle.basis = Basis.looking_at(dir, Vector3.UP)
 		ctrl = GunController.new()
 		ctrl.name = "Gun"
 		ctrl.rng = RandomNumberGenerator.new()
@@ -531,6 +550,12 @@ static func _fire_gun(w, c: Vector3i, d: Dictionary, s: ItemStack) -> bool:
 			ctrl.ammo = mini(int(s.data.ammo), ctrl.mag_size())
 		d["gun_ctrl"] = ctrl
 		d["gun_for"] = s
+	# The muzzle points where it shoots (a turret turns it each shot).
+	var mz := node.get_node_or_null("Muzzle") as Node3D
+	if mz != null:
+		var dir := aim_of(d)
+		mz.position = dir * (w._stud * 0.5 + 0.06) + Vector3(0, w._plate * 1.5, 0)
+		mz.basis = Basis.looking_at(dir, Vector3.UP if absf(dir.y) < 0.99 else Vector3.RIGHT)
 	if ctrl.is_reloading():
 		return false
 	var ok: bool = ctrl._round_out()
@@ -543,7 +568,7 @@ static func _shoot_arrow(w, c: Vector3i, d: Dictionary) -> bool:
 	var host = w.host
 	if host == null:
 		return true      # a probe: the slot logic only
-	var dir := Vector3(SIDES[int(d.facing)])
+	var dir := aim_of(d)
 	var from: Vector3 = w.to_global(front_point(w, c, d) + Vector3(0, w._plate * 0.1, 0))
 	var ex: Array[RID] = []
 	var body := (d.node as Node3D).get_node_or_null("Body") as StaticBody3D if is_instance_valid(d.node) else null
@@ -561,11 +586,14 @@ static func _throw_grenade(w, c: Vector3i, d: Dictionary) -> bool:
 	var f := SIDES[int(d.facing)]
 	var mid := c + Vector3i(0, 1, 0)
 	var land := mid + f
-	for k in range(1, THROW_STUDS + 1):
-		var n: Vector3i = mid + f * k
-		if w._solid(n):
-			break
-		land = n
+	if d.has("aim_at"):
+		land = d.aim_at        # a turret's target's stud
+	else:
+		for k in range(1, THROW_STUDS + 1):
+			var n: Vector3i = mid + f * k
+			if w._solid(n):
+				break
+			land = n
 	var down := land
 	for k in 60:
 		if w._solid(down + Vector3i.DOWN):
@@ -627,9 +655,10 @@ static func sees(w, c: Vector3i, d: Dictionary, bodies: Array) -> bool:
 	var box := motion_box(w, c, d)
 	if box.size == Vector3.ZERO:
 		return false
+	var eye: Vector3 = w.device_box(c).get_center()
 	for p in bodies:
-		if box.has_point(p):
-			return true
+		if box.has_point(p) and not WiringSmoke.blocks(w, eye, (p as Vector3) + Vector3(0, 0.9, 0)):
+			return true   # (smoke between hides it: section 42.6)
 	return false
 
 

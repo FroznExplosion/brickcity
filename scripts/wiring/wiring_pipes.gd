@@ -52,7 +52,8 @@ const COURSE_UNITS := 6
 ## How often an intake reads the water again (ticks).
 const READ_EVERY := 5
 
-const KINDS := {&"intake": "intake", &"valve": "valve", &"pressure_sensor": "psensor", &"pump": "pump",
+const KINDS := {&"pipe_straight": "pipepiece", &"pipe_elbow": "pipepiece", &"pipe_tee": "pipepiece",
+		&"intake": "intake", &"valve": "valve", &"pressure_sensor": "psensor", &"pump": "pump",
 		&"outlet": "outlet", &"water_jet": "jet", &"hose_reel": "reel"}
 ## How far down a hose reel's hose goes (courses).
 const REEL_COURSES := 16
@@ -154,6 +155,30 @@ static func reel_end(w, c: Vector3i, f: int) -> Vector3i:
 # ---------------------------------------------------------------------------
 # The tick (MineWiring._evaluate, after the sensors, before the wire nets)
 
+## A pipe piece's open sides (section 42.9): a straight its front and back,
+## an elbow its front and right, a tee its front, left and right.
+static func openings(w, d: Dictionary) -> Array[Vector3i]:
+	var f := clampi(int(d.facing), 0, 3)
+	var front: Vector3i = SIDES[f]
+	var right: Vector3i = SIDES[w.right_of(f)]
+	match d.item:
+		&"pipe_straight":
+			return [front, -front]
+		&"pipe_elbow":
+			return [front, right]
+		&"pipe_tee":
+			return [front, right, -right]
+	return []
+
+
+## RMB on a pipe piece: a quarter turn (the wrench turns it too).
+static func turn_piece(w, c: Vector3i, d: Dictionary) -> bool:
+	d.facing = w.right_of(int(d.facing))
+	w._show_device(c)
+	w._logic_dirty = true
+	return true
+
+
 ## Intakes read, valves turn from their power, the pipe nets' pressures over
 ## the open valves, then the pressure sensors.
 static func evaluate(w) -> void:
@@ -161,12 +186,14 @@ static func evaluate(w) -> void:
 	var valves: Array[Vector3i] = []
 	var sensors: Array[Vector3i] = []
 	var spouts: Array[Vector3i] = []
+	var pieces: Array[Vector3i] = []
 	for c in w.devices:
 		match kind(w.devices[c].item):
 			"intake", "pump", "reel": intakes.append(c)   # all make pressure
 			"valve": valves.append(c)
 			"psensor": sensors.append(c)
 			"outlet", "jet": spouts.append(c)
+			"pipepiece": pieces.append(c)
 	var lv := {}
 	var feed := {}   # pipe net -> the intakes and pumps on it
 	for id in w.nets:
@@ -253,6 +280,25 @@ static func evaluate(w) -> void:
 		var ef0: Array = extra_feed.get(r0, [])
 		ef0.append_array(feeders_beside(w, c))
 		extra_feed[r0] = ef0
+	# 3b. Pipe pieces (section 42.9): each a node of its own (-1 - its index)
+	# joined to the pipe nets on its open sides and to the pieces whose open
+	# sides meet its own.
+	var piece_id := {}
+	for i in pieces.size():
+		piece_id[pieces[i]] = -1 - i
+	for c in pieces:
+		var me: int = _find(parent, piece_id[c])
+		for s in openings(w, w.devices[c]):
+			for id in w.side_nets(c, s, true):
+				var r: int = _find(parent, id)
+				if r != me:
+					parent[r] = me
+			var o = w._device_at(c + s)
+			if o != null and piece_id.has(o) and openings(w, w.devices[o]).has(-s):
+				var ro: int = _find(parent, piece_id[o])
+				if ro != me:
+					parent[ro] = me
+			me = _find(parent, piece_id[c])
 	if not parent.is_empty() or not extra.is_empty():
 		var top := {}
 		for id in lv:
@@ -281,6 +327,17 @@ static func evaluate(w) -> void:
 			group[rr] = gl
 		for id in lv:
 			feed[id] = group.get(_find(parent, id), [])
+	# The pieces' pressure (their look and readout): their joined set's.
+	if not pieces.is_empty():
+		var best := {}
+		for id in lv:
+			var r: int = _find(parent, id)
+			best[r] = maxi(int(best.get(r, 0)), int(lv[id]))
+		for c in pieces:
+			var pr := int(best.get(_find(parent, piece_id[c]), 0))
+			if pr != int(w.devices[c].out):
+				w.devices[c].out = pr
+				w._show_device(c)
 	w.pipe_feed = feed
 	var groups := {}
 	for id in lv:
@@ -882,6 +939,12 @@ static func show(w, c: Vector3i, d: Dictionary, node: Node3D) -> void:
 static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 	var out: Array[String] = []
 	match kind(d.item):
+		"pipepiece":
+			var names: Array[String] = []
+			for o in openings(w, d):
+				names.append(w.facing_name(SIDES.find(o)))
+			out.append("open to %s (RMB turns it)" % ", ".join(names))
+			out.append("pressure %d" % int(d.out))
 		"intake":
 			out.append("pressure %d (still %s over it, in bricks)" % [int(d.out),
 					"lava" if int(d.get("fluid", 0)) == BrickFluid.LAVA else "water"])
@@ -908,3 +971,53 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 			out.append("still water touching it" if bool(d.get("wet", false)) else "no still water touching it")
 			out.append("gives %d" % int(d.out))
 	return out
+
+
+# ---------------------------------------------------------------------------
+# Pipe pieces (section 42.9)
+
+## A plate, and a blue pipe from the middle out of each opening (seen facing
+## +x: a straight +x and -x, an elbow +x and +z, a tee +x, +z and -z).
+static func build_piece(w, root: Node3D, item: StringName, box: AABB, facing: int) -> void:
+	var stud: float = w._stud
+	var plate: float = w._plate
+	var body := StaticBody3D.new()
+	body.name = "Body"
+	body.collision_layer = Layers.WORLD
+	body.collision_mask = 0
+	var shape := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = box.size
+	shape.shape = bs
+	shape.position = Vector3(0, box.size.y * 0.5, 0)
+	body.add_child(shape)
+	root.add_child(body)
+	var turn := Node3D.new()
+	turn.name = "Turn"
+	turn.rotation.y = WiringTraps._yaw(facing)
+	root.add_child(turn)
+	w._add_box(turn, Vector3(stud * 0.97, plate * 0.6, stud * 0.97), Vector3(0, plate * 0.3, 0), w._mat(Color(0.35, 0.36, 0.38), 0.6))
+	var blue: StandardMaterial3D = w._mat(Color(0.2, 0.42, 0.75), 0.35)
+	var outs: Array = [Vector3(1, 0, 0)]
+	match item:
+		&"pipe_straight":
+			outs.append(Vector3(-1, 0, 0))
+		&"pipe_elbow":
+			outs.append(Vector3(0, 0, 1))
+		&"pipe_tee":
+			outs.append_array([Vector3(0, 0, 1), Vector3(0, 0, -1)])
+	for o: Vector3 in outs:
+		var size := Vector3(stud * 0.5 if o.x != 0 else stud * 0.3, plate * 1.0, stud * 0.5 if o.z != 0 else stud * 0.3)
+		w._add_box(turn, size, Vector3(o.x * stud * 0.25, plate * 1.1, o.z * stud * 0.25), blue)
+	var joint: MeshInstance3D = w._add_box(turn, Vector3(stud * 0.36, plate * 1.2, stud * 0.36), Vector3(0, plate * 1.1, 0),
+			w._mat(Color(0.3, 0.55, 0.9), 0.3))
+	joint.name = "Glow"
+
+
+static func show_piece(w, d: Dictionary, node: Node3D) -> void:
+	var turn := node.get_node_or_null("Turn") as Node3D
+	if turn != null:
+		turn.rotation.y = WiringTraps._yaw(int(d.facing))
+	var g := node.get_node_or_null("Turn/Glow") as MeshInstance3D
+	if g != null:
+		w.set_glow(g, 2.0 * int(d.out) / float(LEVEL))

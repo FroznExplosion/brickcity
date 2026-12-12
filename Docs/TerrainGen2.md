@@ -587,10 +587,16 @@ downhill by construction.
 - **Far tier (5c)**: a coarse cell within a third of its size of a channel
   or a network lake takes water's colour (`river_near`): rivers show past
   the near tiles as lines of cells (`--gate=tgen --rivers`, tgen_river_far).
-- Pictures (2026-12-12): river, fall, far view as wanted. Open: where a
-  river crosses a dip, its raised banks stand over the land like an
-  aqueduct (tgen_river_lake found one); far cells tinted for water stand at
-  the bank's height (light blue blocks).
+- Pictures (2026-12-12): river, fall, far view as wanted. Found: where a
+  river crossed a dip, its raised banks stood over the land like an
+  aqueduct. **Fixed**: ground under the river's level beside its channel
+  (within its reach) is flooded at that level and keeps its own top -- a
+  marsh pond the river runs through (the first wetlands). Water columns
+  on the probe's sample 2160 -> 5473, spill beside 16 -> 36 (at a flood's
+  edge, where the reach ends; MineWater runs it off as flowing water).
+  Open: far cells tinted for water stand at the bank's height (light blue
+  blocks); a flood's outline follows the segments' reach (straight edges
+  in places).
 - Left of stage 5: wetlands; rivers on the far tier (a coarse cell hits a
   narrow channel only by luck); closed basins with no river (still the
   old random lakes); underground rivers out of cliff springs.
