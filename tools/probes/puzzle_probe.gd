@@ -50,6 +50,12 @@ extends SceneTree
 ##              using it, shift + RMB pulls it (not onto them), it steps up
 ##              onto a plate and presses it (a pressure tile too), never
 ##              into ground.
+##   reset      (MinePuzzles.md 14) every kind has a reset lever by its solve
+##              brick; RMB on it lays the puzzle again as it started (a played
+##              board, pushed blocks, turned dials back), free, again and
+##              again, not once solved; a played site with no player near
+##              resets itself after AWAY_TICKS, not before, not while someone
+##              is near, not when never played; saved, the countdown resumes.
 ##   weigh      hold them down and sum, over many seeds: laid unsolved, their
 ##              plan of pushes (and the plate to stand on) solves them, the
 ##              plan short of its last push does not, a sum must be held.
@@ -110,6 +116,7 @@ func _init() -> void:
 	_sliding()
 	_blocks()
 	_weigh()
+	_reset()
 	_items()
 	_w.queue_free()
 	PuzzleSites.boxes = []
@@ -350,7 +357,7 @@ func _new_seed() -> void:
 		seen.append(str(w.sites[id].kind))
 		var n := (w.sites[id].devs as Array).size()
 		var all := 0
-		for it in [&"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"slide_piece", &"slide_piece_long", &"slide_key"]:
+		for it in [&"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"slide_piece", &"slide_piece_long", &"slide_key", &"reset_lever"]:
 			all += _parts(w, it).size()
 		_ok("  %s: its parts only, none of the old one's" % seen[-1], n > 0 and all == n, "%d vs %d" % [all, n])
 	seen.sort()
@@ -683,15 +690,15 @@ func _chest() -> void:
 func _items() -> void:
 	print("items")
 	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest", &"slide_piece",
-			&"slide_piece_long", &"slide_key", &"push_block"]:
+			&"slide_piece_long", &"slide_key", &"push_block", &"reset_lever"]:
 		_ok("%s is an item" % id, ItemCatalog.has(id))
 	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long",
-			&"slide_key", &"push_block"]:
+			&"slide_key", &"push_block", &"reset_lever"]:
 		_ok("%s is a device" % id, MineWiring.is_device(id) and ItemCatalog.kind(id) == "device")
 	_ok("the locked chest is a chest", ItemCatalog.kind(&"locked_chest") == "chest")
 	var listed := WiringGuide.part_ids()
 	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest", &"slide_piece",
-			&"slide_piece_long", &"slide_key", &"push_block"]:
+			&"slide_piece_long", &"slide_key", &"push_block", &"reset_lever"]:
 		_ok("%s is in the wiring guide" % id, listed.has(id))
 
 
@@ -1021,3 +1028,102 @@ func _weigh() -> void:
 			tab = str(w.devices[c].text)
 	_ok("sum: every plate has a number, the tablet the target", nums and tab.contains(str(int(s.data.target))), tab)
 	w.free()
+
+
+func _lever_of(w: MineWiring, s: Dictionary) -> Vector3i:
+	for c in s.devs:
+		if w.devices.has(c) and w.devices[c].item == &"reset_lever":
+			return c
+	return Vector3i(1 << 30, 0, 0)
+
+
+func _reset() -> void:
+	print("reset")
+	var ok_all := true
+	for kind in PuzzleSites.KINDS:
+		var ws := _plate_site(kind, 4, 1)
+		var w: MineWiring = ws[0]
+		var lv := _lever_of(w, ws[1])
+		ok_all = ok_all and w.devices.has(lv) and PuzzleSites.device_sealed(w, lv)
+		w.free()
+	_ok("every kind lays a reset lever by its solve brick, sealed with it", ok_all)
+	# A board played, then reset by RMB: back as it started, still solvable.
+	var ws := _plate_site("sliding", 12, 1)
+	var w: MineWiring = ws[0]
+	var s: Dictionary = ws[1]
+	var start := str(s.data.pieces)
+	var sol: Array = PuzzleSites.solution(w, s)
+	for i in mini(3, sol.size() - 1):
+		_play_move(w, s, sol[i])
+	_ok("played: the board has moved", str(s.data.pieces) != start and bool(s.moved))
+	var r0 := PuzzleSites.resets
+	_ok("RMB on the reset lever", w.use_device(_lever_of(w, s), "use"))
+	_ok("the board is back as it started, every piece where it says", str(s.data.pieces) == start
+			and _piece_cells_ok(w, s) == "" and PuzzleSites.resets == r0 + 1 and not bool(s.moved))
+	_ok("the subtitle says so", PuzzleSites.last_said.contains("sets itself back"), PuzzleSites.last_said)
+	_ok("free, and again", w.use_device(_lever_of(w, s), "use") and PuzzleSites.resets == r0 + 2)
+	for m in sol:
+		_play_move(w, s, m)
+	_ticks(w, 2)
+	_ok("after a reset its answer still solves it", bool(s.solved))
+	w.use_device(_lever_of(w, s), "use")
+	_ok("solved: the lever resets nothing", bool(s.solved) and PuzzleSites.resets == r0 + 2
+			and PuzzleSites.last_said.contains("stays solved"))
+	w.free()
+	# Blocks pushed, dials turned: back too.
+	var wb := _plate_site("hold_down", 7, 1)
+	var bw: MineWiring = wb[0]
+	var bs: Dictionary = wb[1]
+	var plan: Array = PuzzleSites.solution(bw, bs)
+	var bi := int(plan[0][0])
+	var b0 := PuzzlePlates.block_of(bw, bs, bi)
+	_push_plan(bw, bs, plan[0])
+	var moved_away: bool = not bw.devices.has(b0) or bw.devices[b0].item != &"push_block"
+	bw.use_device(_lever_of(bw, bs), "use")
+	_ok("hold down: a pushed block is back where it started", moved_away and PuzzlePlates.block_of(bw, bs, bi) == b0,
+			"pushed %s, at %s, was %s, plan %s" % [moved_away, PuzzlePlates.block_of(bw, bs, bi), b0, str(plan[0])])
+	bw.free()
+	var wc := _plate_site("combination", 7, 1)
+	var cw: MineWiring = wc[0]
+	var cs: Dictionary = wc[1]
+	var dial := _parts(cw, &"dial")[0] as Vector3i
+	var d0 := int(cw.devices[dial].setting)
+	cw.use_device(dial, "use")
+	cw.use_device(_lever_of(cw, cs), "use")
+	_ok("combination: a turned dial is back", int(cw.devices[dial].setting) == d0)
+	cw.free()
+	# Left alone: resets itself after AWAY_TICKS with no player near.
+	var wa := _plate_site("sliding", 12, 1)
+	var aw: MineWiring = wa[0]
+	var a_s: Dictionary = wa[1]
+	var a_start := str(a_s.data.pieces)
+	var r1 := PuzzleSites.resets
+	var mid := (Vector3(a_s.lo) + Vector3(a_s.hi)) * 0.5 * 0.35
+	_ticks(aw, PuzzleSites.AWAY_TICKS + 5)
+	_ok("never played: no reset however long", PuzzleSites.resets == r1)
+	_play_move(aw, a_s, PuzzleSites.solution(aw, a_s)[0])
+	var played := str(a_s.data.pieces)
+	_bodies = [Vector3(mid.x, 0.0, mid.z)]   # the player on the board
+	_ticks(aw, PuzzleSites.AWAY_TICKS + 5)
+	_ok("played, a player near: it waits", str(a_s.data.pieces) == played)
+	_bodies = [Vector3(mid.x + 40.0, 0.0, mid.z)]   # gone, still in loaded range
+	_ticks(aw, PuzzleSites.AWAY_TICKS - 10)
+	_ok("gone a while: not yet", str(a_s.data.pieces) == played)
+	# Saved part way: the countdown starts again after a load, the board kept.
+	var saved: Variant = JSON.parse_string(JSON.stringify(aw.to_save()))
+	_ticks(aw, 20)
+	_ok("gone long enough: it set itself back", str(a_s.data.pieces) == a_start and not bool(a_s.moved))
+	var lb := _wiring()
+	lb.bodies_fn = func() -> Array: return _bodies
+	lb.restore(saved)
+	var ls: Dictionary = lb.sites.values()[0]
+	_ok("saved played: still played after a load", bool(ls.moved) and str(ls.data.pieces) == played)
+	_bodies = [Vector3(mid.x + 200.0, 0.0, mid.z)]   # far past the loaded range
+	_ticks(lb, PuzzleSites.AWAY_TICKS + 5)
+	_ok("too far for its ground to be loaded: it waits", str(ls.data.pieces) == played)
+	_bodies = [Vector3(mid.x + 60.0, 0.0, mid.z)]
+	_ticks(lb, 2)
+	_ok("back within range: it resets", str(ls.data.pieces) == a_start)
+	_bodies = []
+	lb.free()
+	aw.free()
