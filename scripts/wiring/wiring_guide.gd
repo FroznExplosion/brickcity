@@ -33,7 +33,7 @@ const GROUPS := [
 	["Light beams", [&"laser", &"mirror", &"laser_receiver"]],
 	["Wireless", [&"wire_transmitter", &"wire_receiver"]],
 	["Water pressure", [&"pipe", &"pipe_brick", &"intake", &"hose_reel", &"pump", &"valve", &"pressure_sensor", &"hydraulic_piston", &"outlet", &"water_jet", &"float_brick", &"pipe_straight", &"pipe_elbow", &"pipe_tee"]],
-	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long", &"slide_key", &"push_block", &"reset_lever", &"locked_chest"]],
+	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long", &"slide_key", &"push_block", &"reset_lever", &"statue", &"locked_chest"]],
 ]
 
 ## A line more for the parts that need one.
@@ -107,6 +107,7 @@ const TIPS := {
 	&"puzzle_plate": "Puzzles made of plates: light them all, light each once in a line, step them in the tablet's order, play back the tune, hold them all down with blocks, or weigh them to the tablet's number.",
 	&"slide_key": "The parking puzzle: slide the other bricks out of the way until the key can slide out of the gap in the frame. A brick always slides as far as it can go.",
 	&"reset_lever": "Stuck? Pull it: the puzzle starts again. Walk away from a half-done puzzle and it sets itself back after a minute.",
+	&"statue": "Chess puzzles: walk the knight to the gold square, or place the queens so none attacks another. Idols: turn each to face the tablet with its symbol.",
 	&"push_block": "Push one onto a plate or a pressure tile and it stays pressed -- with no one standing there.",
 	&"dial": "Every dial of a puzzle has a coloured symbol on top; the clue tablets name the symbols.",
 	&"locked_chest": "Put it beside a wire receiver on a solve brick's channel: the treasure of a puzzle.",
