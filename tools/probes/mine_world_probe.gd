@@ -876,10 +876,12 @@ func _check_rivers() -> void:
 	var floating := 0
 	var under_sea := 0
 	var falls := 0
+	var asked := 0
 	var t0 := Time.get_ticks_usec()
 	for z in range(-8000, 8000, 7):
 		for x in range(-8000, 8000, 29):
 			var lv := BrickTerrain.river_at(x, z)
+			asked += 1
 			if lv == none or BrickTerrain.sky_island_at(x, z).x > 0:
 				continue   # (an island over it: surface_plate is the island's)
 			chan += 1
@@ -901,6 +903,9 @@ func _check_rivers() -> void:
 	print("[mine] rivers: %d channel columns sampled, %d steps of 3+ courses, %d spill, %d over their ground, %d under the sea (%.0f ms)" % [
 			chan, falls, spill, floating, under_sea, (Time.get_ticks_usec() - t0) / 1000.0])
 	_expect(chan > 30, "the spawn's continent has rivers (%d)" % chan)
+	# A network lake is a hollow's, not a valley's: once a long flat run's
+	# bounding box made lakes of most of the land (2026-12-12).
+	_expect(chan * 100 < asked * 5, "rivers and lakes are under 5 %% of the land sampled (%d of %d)" % [chan, asked])
 	_expect(floating == 0, "a channel's water stands over its bed (%d not)" % floating)
 	_expect(under_sea == 0, "no river under the sea's top (%d)" % under_sea)
 	_expect(spill <= chan / 50, "a channel holds its water: %d of %d spill beside" % [spill, chan])
