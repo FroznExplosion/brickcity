@@ -867,6 +867,8 @@ func _check_overhangs() -> void:
 
 
 func _check_rivers() -> void:
+	# Lakes on, as the mine world has them: the network's lakes too (5b).
+	BrickTerrain.set_gen_params({"lakes": true})
 	var none := -2147483648
 	var sea_top := int(floor(float(BrickTerrain.get_gen_params()["sea_m"]) / (BrickWorld.get_plate_metres() * 3.0))) - 1
 	var chan := 0
@@ -902,6 +904,7 @@ func _check_rivers() -> void:
 	_expect(floating == 0, "a channel's water stands over its bed (%d not)" % floating)
 	_expect(under_sea == 0, "no river under the sea's top (%d)" % under_sea)
 	_expect(spill <= chan / 50, "a channel holds its water: %d of %d spill beside" % [spill, chan])
+	_reset_gen()
 
 
 func _check_sky_islands() -> void:
