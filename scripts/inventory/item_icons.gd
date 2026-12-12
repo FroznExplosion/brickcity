@@ -460,6 +460,9 @@ static func _model(d: Dictionary) -> Node3D:
 				_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(col, 0.7), Vector3(0, 0.45, 0))
 				for i in 3:
 					_part(inner, _box(Vector3(0.04, 0.08, 0.66)), _mat(Color(0.12, 0.12, 0.12), 0.8), Vector3(0.46, 0.25 + i * 0.22, 0))
+			elif dm == "boulder":
+				_part(inner, _cyl(0.5, 0.5, 0.9), _mat(col, 0.85), Vector3(0, 0.45, 0))
+				_part(inner, _cyl(0.32, 0.5, 0.12), _mat(col.lightened(0.1), 0.85), Vector3(0, 0.96, 0))
 			elif dm == "falsewall":
 				# A grey brick with a faint outline drawn round it.
 				_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(col, 0.8, 0.6), Vector3(0, 0.45, 0))

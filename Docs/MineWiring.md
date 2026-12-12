@@ -2249,6 +2249,31 @@ Tests: `wiring_medium_probe` -- 64 ok, the smoke's 6: a motion sensor sees a
 creature, the vent powered hides it, a line through the cloud is blocked,
 the smoke lingers after the power goes and is gone 3 s later.
 
+### 42.7 Step 7, the rolling boulder (2026-12-12)
+
+Code: `scripts/wiring/wiring_boulder.gd` (`WiringBoulder`, a `RigidBody3D`
+with the part's rules as static functions).
+
+- **Boulder** (`boulder`, a round stone 2 x 2 studs, 6 plates, facing a
+  way): it waits while it stands on something. **Let go** when powered (any
+  side) or when nothing is under it any more (a release brick let go, the
+  ground dug out -- one left unheld is never broken by `check`, it rolls):
+  the part is taken away and a sphere of radius 0.38 m, 120 kg rolls from
+  where it stood, nudged 1.6 m/s the way it faced, then wherever the slope
+  takes it.
+- **Rolling**: a body it meets is hurt by its speed (`hit_melees`: nothing
+  under 1.5 m/s, 0.15 of a melee hit a m/s, 1.5 at most -- placeholders), at
+  most every 0.5 s; a brick it hits at 4.5 m/s or more breaks
+  (`BrickTerrain.break_brick`, 4 a roll at most). Still for 1.5 s, or after
+  25 s, it stops as a boulder item to pick up and lay again.
+- Recipe: stone 12. In the guide's Traps with a tip; THE TEMPLE RUN in the
+  traps list.
+
+Tests: `wiring_medium_probe` -- 70 ok, the boulder's 6: it waits on the
+ground, is let go when powered, and when its ground is dug out (not
+broken); its damage by speed. The roll itself (physics on real ground) is
+`--gate=wiring --medium`'s.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

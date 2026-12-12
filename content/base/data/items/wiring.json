@@ -118,6 +118,8 @@
 			"description": "A pontoon a brick tall. It rides the water round it: as the water rises over it, it comes up a brick at a time; as it drains, it goes down. Whatever is built on its top (12 bricks at most, and the parts on them) goes with it. Fill a room and the platform comes up." },
 		"smoke_vent": { "name": "Smoke vent", "kind": "device", "model": "smoke", "max_stack": 64, "hand": "any", "colour": "#4d4d4d", "glyph": "%",
 			"description": "Powered, it fills the space in front of it (7 studs out, 7 across, 4 bricks up) with thick smoke, which stays while it is powered and a few seconds after (right-click: 3, 6 or 12 s). You see little through it, and neither motion sensors nor turrets see through it at all. Placed facing away from you." },
+		"boulder": { "name": "Boulder", "kind": "device", "model": "boulder", "max_stack": 16, "hand": "any", "colour": "#80786e", "glyph": "O",
+			"description": "A round stone 2x2 studs wide. Set it on a ledge or at the top of a slope: when it is powered, or what holds it up goes (a release brick under it), it rolls -- the way it faces first, then downhill -- hurting whoever it meets and breaking bricks it hits hard. Where it stops it lies as a boulder to pick up." },
 		"toggle": { "name": "Toggle", "kind": "device", "model": "gate", "max_stack": 64, "hand": "any", "colour": "#d9669e", "glyph": "T",
 			"description": "Each time its back turns on, its front flips: on, then off, then on. One button opens and shuts a door. Right-click flips it by hand. Placed facing away from you." },
 		"dice_brick": { "name": "Dice brick", "kind": "device", "model": "gate", "max_stack": 64, "hand": "any", "colour": "#edebe0", "glyph": "?",

@@ -172,6 +172,8 @@ const DEVICES := {
 	&"float_brick": {"kind": "float", "plates": 3},
 	# Step 6 (section 42.6): the smoke vent (wiring_smoke.gd).
 	&"smoke_vent": {"kind": "smoke", "plates": 3, "facing": true},
+	# Step 7 (section 42.7): the rolling boulder (wiring_boulder.gd), 2 x 2.
+	&"boulder": {"kind": "boulder", "plates": 6, "w": 2, "d": 2, "facing": true},
 	# Stage 7 (section 20): scripts/wiring/wiring_links.gd. A receiver drives
 	# every side (omni); a transmitter drives nothing.
 	&"wire_transmitter": {"kind": "transmitter", "plates": 3},
@@ -299,6 +301,8 @@ var trap_edits: Array = []
 var charges_gone := 0
 ## Bodies a move's bricks were driven into (the crusher, section 42.1).
 var crushed := 0
+## Boulders let go (section 42.7).
+var boulders_rolled := 0
 var _changed_cells: Array[Vector3i] = []
 var _logic_dirty := false
 var _draw_dirty := false
@@ -592,7 +596,7 @@ func _live() -> bool:
 		if k == "winch" and WiringWinch.live(self, c, d):
 			return true    # still winching
 		if k == "crumble" or k == "spring" or k == "weight" or k == "sound" or k == "laser" or k == "float" \
-				or (k == "smoke" and bool(d.on)) \
+				or (k == "smoke" and bool(d.on)) or k == "boulder" \
 				or (k == "turret" and int(d.prev) > 0) \
 				or ((k == "spikes" or k == "blade") and bool(d.on)):
 			return true    # a step on it, or spikes up hurting again
@@ -712,6 +716,8 @@ func _supported(c: Vector3i, item: StringName, facing: int) -> bool:
 		return WiringTraps.held(self, c)
 	if WiringSecret.is_secret(item):
 		return WiringSecret.held(self, c)   # in a wall, a doorway, a ceiling
+	if WiringBoulder.is_boulder(item) and devices.has(c):
+		return true   # one left unheld rolls (WiringBoulder.evaluate), not breaks
 	if WiringFloat.is_float(item):
 		# Laid on ground or in water; one standing is never broken for being
 		# unheld -- it sinks by itself (WiringFloat.evaluate).
@@ -1579,6 +1585,7 @@ func _evaluate() -> void:
 	WiringTurret.evaluate(self, bodies)   # turrets (42.3)
 	WiringLaser.evaluate(self, bodies)   # lasers, mirrors, receivers (42.4)
 	WiringFloat.evaluate(self)   # float bricks (42.5)
+	WiringBoulder.evaluate(self)   # boulders let go (42.7)
 	# 3e. Puzzle sites: checked where something changed; a solved site's
 	# solve brick and channel on (Docs/MinePuzzles.md 2.2).
 	PuzzleSites.evaluate(self)
@@ -2917,6 +2924,7 @@ func readout(target: Dictionary) -> String:
 		parts.append_array(WiringLaser.readout(self, c, d))
 		parts.append_array(WiringFloat.readout(self, c, d))
 		parts.append_array(WiringSmoke.readout(self, c, d))
+		parts.append_array(WiringBoulder.readout(self, c, d))
 		parts.append_array(WiringLinks.readout(self, c, d))
 		parts.append_array(WiringPipes.readout(self, c, d))
 		if WiringTurns.is_turntable(d.item):
@@ -3137,6 +3145,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringFloat.build(self, root, box)
 		"smoke":
 			WiringSmoke.build(self, root, box, facing)
+		"boulder":
+			WiringBoulder.build(self, root, box)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
