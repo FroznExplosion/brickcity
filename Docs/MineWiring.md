@@ -2202,6 +2202,30 @@ Tests: `wiring_medium_probe` -- 50 ok, the laser's 12: a receiver lit, cut
 by a body, through glass, stopped by stone, round a corner by a mirror and
 missed when it is flipped, a laser set to "while powered" dark and lit.
 
+### 42.5 Step 5, the float brick (2026-12-12)
+
+Code: `scripts/wiring/wiring_float.gd` (`WiringFloat`).
+
+- **Float brick** (`float_brick`, a pontoon a brick tall): every 5 ticks it
+  looks at the water beside its column (`BrickFluid.cell_info` by course;
+  the probe's `WiringTraps.fluid_fn`). Water beside the course over its own
+  (it is under water): it rises a course. No water beside its own course and
+  nothing under it: it sinks a course. It carries what is clutched on its top
+  (`WiringWinch.clutched`, both ways, 12 bricks) through the piston's mover,
+  itself riding along as a part; with nothing built on it, it (and a part on
+  it) simply moves (`_shift_riders`). Going down, its own cells are left out
+  of the group's check (the bricks go where it was).
+- Laid on ground or in water; one standing is never broken for being unheld
+  (`_supported`): in air it sinks by itself. What stands on it is held up for
+  the collapse (`_held_cells`). Any water lifts it -- still water, a lake,
+  the sea (40.1 said "still water"; a float on the sea is still a float).
+- Recipe: wood 4, leaves 2 (2 floats). In the guide's "Water pressure" with
+  a tip; THE RISING FLOOR in the traps list.
+
+Tests: `wiring_medium_probe` -- 57 ok, the float's 6: it stays with no water,
+rises a course with its brick, rises again, sinks back to the ground with
+the brick on it when drained, and rises alone.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

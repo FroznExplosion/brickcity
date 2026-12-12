@@ -33,6 +33,11 @@ extends SceneTree
 ##             stops it; a mirror "/" turns +x to +z into a receiver round the
 ##             corner, flipped it misses; set to "while powered", unpowered:
 ##             dark.
+##   float     a float brick on the ground, a placed brick on it: no water,
+##             it stays; water beside it up to the course over it: it rises a
+##             course with the brick; higher water: another; drained: it sinks
+##             back down to the ground, the brick still on it; alone, it
+##             rises too.
 var _pass := 0
 var _fail := 0
 var _extra := {}
@@ -138,10 +143,12 @@ func _init() -> void:
 	_sound(_w)
 	_turret(_w)
 	_laser(_w)
+	_float(_w)
 	_items()
 	WiringTraps.edit_fn = Callable()
 	WiringFloor.hurt_fn = Callable()
 	WiringSense.clock_fn = Callable()
+	WiringTraps.fluid_fn = Callable()
 	_w.queue_free()
 	print("WIRING-MEDIUM-PROBE %s (%d ok, %d fail)" % ["PASS" if _fail == 0 else "FAIL", _pass, _fail])
 	quit(0 if _fail == 0 else 1)
@@ -398,9 +405,58 @@ func _laser(w: MineWiring) -> void:
 	_ok("powered: lit again", int(w.devices[r2].out) == 15)
 
 
+var _water := {}
+
+
+func _is_brick(x: int, course: int, z: int, sx := 1, sz := 1) -> bool:
+	for bx in range(x, x + sx):
+		for bz in range(z, z + sz):
+			if _placed.get(Vector3i(bx, course, bz), Vector4i()) != Vector4i(x, z, sx, sz):
+				return false
+			for p in 3:
+				if _solid(bx, course * 3 + p, bz) == 0:
+					return false
+	return true
+
+
+func _float(w: MineWiring) -> void:
+	print("float")
+	_fresh(w)
+	_water.clear()
+	WiringTraps.fluid_fn = func(cell: Vector3i) -> Dictionary:
+		return {"fluid": BrickFluid.WATER, "amount": 3} if _water.has(cell) else {"fluid": 0, "amount": 0}
+	var f := Vector3i(0, 0, 0)
+	_ok("a float brick on the ground", w.place_device(f, &"float_brick"))
+	_brick(0, 1, 0)
+	_ticks(w, 12)
+	_ok("no water: it stays, the brick on it", w.devices.has(f) and _is_brick(0, 1, 0))
+	for course in 2:
+		_water[Vector3i(1, course, 0)] = true
+	_ticks(w, 12)
+	_ok("water up to the course over it: up a course with its brick (%s)" % w.readout({"device": Vector3i(0, 3, 0)}),
+			w.devices.has(Vector3i(0, 3, 0)) and not w.devices.has(f) and _is_brick(0, 2, 0))
+	_water[Vector3i(1, 2, 0)] = true
+	_ticks(w, 12)
+	_ok("higher water: up another", w.devices.has(Vector3i(0, 6, 0)) and _is_brick(0, 3, 0))
+	_water.clear()
+	_ticks(w, 30)
+	var where := []
+	for c in w.devices:
+		where.append([c, w.readout({"device": c})])
+	_ok("drained: back down on the ground, the brick still on it (%s)" % [where], w.devices.has(f) and _is_brick(0, 1, 0))
+	_fresh(w)
+	w.place_device(f, &"float_brick")
+	for course in 2:
+		_water[Vector3i(-1, course, 0)] = true
+	_ticks(w, 12)
+	_ok("alone, it rises too", w.devices.has(Vector3i(0, 3, 0)))
+	_water.clear()
+	WiringTraps.fluid_fn = Callable()
+
+
 func _items() -> void:
 	print("items")
-	for id in [&"blade", &"weight_plate", &"sound_sensor", &"turret", &"laser", &"mirror", &"laser_receiver"]:
+	for id in [&"blade", &"weight_plate", &"sound_sensor", &"turret", &"laser", &"mirror", &"laser_receiver", &"float_brick"]:
 		var def := ItemCatalog.get_def(id)
 		_ok("%s: a device item, in the wiring guide" % id, str(def.get("kind", "")) == "device"
 				and WiringGuide.part_text(id).contains(str(def.name).to_upper()))
