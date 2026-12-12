@@ -293,6 +293,10 @@ Deep Caves, Flat.
   Networks built on a background thread for the player's continent and its
   neighbours, synchronously only if asked before (load time). 5b: lakes as
   nodes, deltas, wetlands, map lines, the Rivers tab.
+- 2026-12-11: **stage 5a built** (section 14): river networks per
+  continent, stepped levels and falls, carved channels with water, the
+  Rivers tab; dry valleys deleted. Next 5b (lakes as nodes, deltas,
+  wetlands, map lines).
 
 ## 10. Stage 1 as built (2026-12-09)
 
@@ -504,4 +508,51 @@ Deep Caves, Flat.
   whether generated islands should be anchored; island far meshes (the
   coarse tier does not draw them; past the near tiles they are gone);
   island shadows on the far tier.
+
+## 14. Stage 5a as built (2026-12-11, branch terrain-gen2)
+
+Not RTF's straight segments to the coast: a DRAINAGE network, so rivers run
+downhill by construction.
+- **Per continent** (the column's continent cell, `BColumn::cont_cx/cz`):
+  a grid of 128 m cells over a square 2.5 continent cells wide; a cell is
+  land when its continent is this one and its pre-river ground
+  (`column_base`) is over the sea. Priority-flood from the sea (filled
+  level, FIFO on flats): every land cell gets the neighbour it drains to;
+  the drainage is counted down the flow; a cell draining `river_area_km2`
+  (0.5) or more is river. Built by the first thread that asks (~40 ms a
+  continent: the ground only on its land), the others wait; kept until the
+  params or seed change. The map preview draws none (a dozen continents a
+  zoomed-out map; its lines are 5b's).
+- **Levels**, from the mouth (the sea's top course) upstream in flood
+  order: rise at most `river_gradient` (0.012) a metre; where the ground
+  less a course stands higher than that by `river_fall_m` (2.5 m) or more,
+  the level steps up to it -- a fall, halfway along the segment; else the
+  channel cuts down (canyons); where the ground is under the level, banks
+  are raised (levees).
+- **Segments** (a river cell to the one it drains into, centres jittered)
+  in 64 m buckets; a column warps its point (`river_meander`) and takes
+  the nearest within reach: channel (width from the drainage, 3 to 14 m;
+  bed 1-3 courses under the water), banks (`river_bank_m`, one course over
+  the water: cut down or raised), valley (`river_valley_m`, eased back up
+  to the ground). Channel and banks keep the noise's top (the lake flag),
+  take the River biome (sand bed, gravel banks), no overhang band; caves
+  are sealed 4 courses under them (and under lake bowls).
+- **Water**: `river_level_at` (the column's `river`) joins `lake_course`
+  in BrickFluid: sources up to the level over the bed, as a lake's (so
+  rivers need water and lakes on). At a fall the upper stretch's sources
+  meet the lower's channel; MineWater pours them over.
+- Deleted: the dry valleys (`valley_depth_m`, `valley_width`,
+  `valley_scale_m`); "Dry River" is "River".
+- `BrickTerrain.river_at(x, z)`; mine_world_probe: rivers on the spawn's
+  continent, water over its bed, never under the sea's top, held by its
+  banks (6 of 708 sampled columns spill, at joins). `--gate=tgen --rivers`
+  pictures a channel and a fall.
+- Cost: river tiles 33.4 against 29.4 ms (rivers off), plain tiles the
+  same (37.8 / 37.8), interleaved, 3 rounds of 12.
+- Open: the spawn's continent drains in small basins (its largest 1.5
+  km²), so rivers are short there; falls only where the ground climbs
+  2.5 m more in one 128 m cell than the gradient allows (rare on gentle
+  land); no lakes as
+  network nodes yet (a river crosses a filled depression on levees), no
+  deltas, wetlands, map lines; the far tier does not cut rivers.
 

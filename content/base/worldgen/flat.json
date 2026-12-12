@@ -1,5 +1,5 @@
 {"name": "Flat", "seed": 20261116,
- "gen": {"continent_size_m": 25000.0, "continent_skip": 0.1, "uplift_m": 3.0, "cliff_amount": 0.0, "overhang_amount": 0.0, "valley_depth_m": 2.0, "detail_height_m": 0.8,
+ "gen": {"continent_size_m": 25000.0, "continent_skip": 0.1, "uplift_m": 3.0, "cliff_amount": 0.0, "overhang_amount": 0.0, "detail_height_m": 0.8,
   "landforms": [{"name": "Hills", "weight": 0.0}, {"name": "Dales", "weight": 0.0}, {"name": "Plateau", "weight": 0.0}, {"name": "Badlands", "weight": 0.0},
    {"name": "Torridonian", "weight": 0.0}, {"name": "Mountains", "weight": 0.0}, {"name": "Volcano", "weight": 0.0}],
   "biomes": [{"name": "Plains", "hilliness": 0.05}, {"name": "Meadow", "hilliness": 0.05}, {"name": "Forest", "hilliness": 0.1}]},

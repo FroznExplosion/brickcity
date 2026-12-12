@@ -954,7 +954,7 @@ func _ground_m(x: int, z: int) -> float:
 ## Dry land near `want` (studs): not a basin, river or beach, above the sea
 ## line, and flat enough to stand on. A spiral out, a stud lattice of 24.
 func _find_spawn(want: Vector2i) -> Vector2i:
-	var bad := ["Dry Ocean", "Dry River", "Beach", "Snowy Beach", "Stony Shore"]
+	var bad := ["Dry Ocean", "Dry River", "River", "Beach", "Snowy Beach", "Stony Shore"]
 	var sea_p := int(floor(float(settings.gen.get("sea_m", 20.0)) / BrickWorld.get_plate_metres()))
 	for ring in 200:
 		var r := ring * 24

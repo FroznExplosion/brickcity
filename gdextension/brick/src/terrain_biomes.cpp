@@ -1,4 +1,6 @@
 #include <climits>
+#include <condition_variable>
+#include <memory>
 #include <queue>
 #include <mutex>
 #include <unordered_map>
@@ -111,7 +113,7 @@ void reset_gen_params() {
     p.biomes[B_OCEAN] = bdef("Dry Ocean", BK_OCEAN, 0, 0, 0, MAT_SAND, MAT_SAND, 3, MAT_GRAVEL, 1, MAT_STONE, 0.25f, 47);
     p.biomes[B_BEACH] = bdef("Beach", BK_BEACH, 0, 0, 0, MAT_SAND, MAT_SAND, 3, MAT_SANDSTONE, 2, MAT_STONE, 0.0f, 29);
     p.biomes[B_SHORE] = bdef("Stony Shore", BK_SHORE, 0, 0, 0, MAT_STONE, MAT_STONE, 2, MAT_STONE, 0, MAT_STONE, 0.3f, 13);
-    p.biomes[B_RIVER] = bdef("Dry River", BK_RIVER, 0, 0, 0, MAT_SAND, MAT_SAND, 2, MAT_GRAVEL, 1, MAT_STONE, 0.0f, 44);
+    p.biomes[B_RIVER] = bdef("River", BK_RIVER, 0, 0, 0, MAT_SAND, MAT_SAND, 2, MAT_GRAVEL, 1, MAT_STONE, 0.0f, 44);
     p.biomes[B_PLAINS] = bdef("Plains", BK_LAND, 0.10f, -0.10f, 0.0f, MAT_GRASS, MAT_DIRT, 3, MAT_DIRT, 0, MAT_STONE, 0.12f, 7);
     p.biomes[B_FOREST] = bdef("Forest", BK_LAND, 0.15f, 0.30f, 0.0f, MAT_GRASS, MAT_DIRT, 3, MAT_DIRT, 0, MAT_STONE, 0.55f, 41);
     p.biomes[B_BIRCH] = bdef("Birch Forest", BK_LAND, -0.05f, 0.10f, 0.0f, MAT_GRASS, MAT_DIRT, 3, MAT_DIRT, 0, MAT_STONE, 0.45f, 38);
@@ -314,9 +316,16 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     GP_FLOAT("climate_warp_m", climate_warp_m)
     GP_FLOAT("climate_edge_m", climate_edge_m)
     GP_FLOAT("coast_humidity", coast_humidity)
-    GP_FLOAT("valley_depth_m", valley_depth_m)
-    GP_FLOAT("valley_width", valley_width)
-    GP_FLOAT("valley_scale_m", valley_scale_m)
+    GP_BOOL("rivers", rivers)
+    GP_FLOAT("river_area_km2", river_area_km2)
+    GP_FLOAT("river_width_m", river_width_m)
+    GP_FLOAT("river_width_max_m", river_width_max_m)
+    GP_FLOAT("river_depth_m", river_depth_m)
+    GP_FLOAT("river_bank_m", river_bank_m)
+    GP_FLOAT("river_valley_m", river_valley_m)
+    GP_FLOAT("river_gradient", river_gradient)
+    GP_FLOAT("river_fall_m", river_fall_m)
+    GP_FLOAT("river_meander", river_meander)
     GP_BOOL("far_lands", far_lands)
     GP_FLOAT("far_lands_intensity", far_lands_intensity)
     GP_FLOAT("cliff_amount", cliff_amount)
@@ -389,7 +398,15 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     p.shore_pt = clampf(p.shore_pt, p.shelf_pt + 0.005f, 0.97f);
     p.coast_pt = clampf(p.coast_pt, p.shore_pt + 0.005f, 0.98f);
     p.inland_pt = clampf(p.inland_pt, p.coast_pt + 0.005f, 0.99f);
-    p.valley_scale_m = std::max(p.valley_scale_m, 50.0f);
+    p.river_area_km2 = clampf(p.river_area_km2, 0.1f, 200.0f);
+    p.river_width_m = clampf(p.river_width_m, 0.5f, 60.0f);
+    p.river_width_max_m = clampf(p.river_width_max_m, p.river_width_m, 120.0f);
+    p.river_depth_m = clampf(p.river_depth_m, 0.4f, 8.0f);
+    p.river_bank_m = clampf(p.river_bank_m, 0.0f, 40.0f);
+    p.river_valley_m = clampf(p.river_valley_m, 0.0f, 200.0f);
+    p.river_gradient = clampf(p.river_gradient, 0.0f, 0.5f);
+    p.river_fall_m = clampf(p.river_fall_m, 0.5f, 40.0f);
+    p.river_meander = clampf(p.river_meander, 0.0f, 1.5f);
     p.biome_scale_m = std::max(p.biome_scale_m, 50.0f);
     p.cliff_step_m = std::max(p.cliff_step_m, 1.0f);
     p.overhang_size_m = clampf(p.overhang_size_m, 0.0f, 30.0f);
@@ -539,9 +556,16 @@ Dictionary gen_params_to_dict() {
     d["climate_warp_m"] = p.climate_warp_m;
     d["climate_edge_m"] = p.climate_edge_m;
     d["coast_humidity"] = p.coast_humidity;
-    d["valley_depth_m"] = p.valley_depth_m;
-    d["valley_width"] = p.valley_width;
-    d["valley_scale_m"] = p.valley_scale_m;
+    d["rivers"] = p.rivers;
+    d["river_area_km2"] = p.river_area_km2;
+    d["river_width_m"] = p.river_width_m;
+    d["river_width_max_m"] = p.river_width_max_m;
+    d["river_depth_m"] = p.river_depth_m;
+    d["river_bank_m"] = p.river_bank_m;
+    d["river_valley_m"] = p.river_valley_m;
+    d["river_gradient"] = p.river_gradient;
+    d["river_fall_m"] = p.river_fall_m;
+    d["river_meander"] = p.river_meander;
     d["far_lands"] = p.far_lands;
     d["far_lands_intensity"] = p.far_lands_intensity;
     d["cliff_amount"] = p.cliff_amount;
@@ -885,7 +909,8 @@ static void cells_near(float u, float v, uint32_t seed, float jitter, CellHit &o
 /// border between two continent cells (mid-ocean), about 1 in a continent's
 /// middle. Cell (0, 0) is centred on the world's origin and never skipped, so
 /// the spawn is inland.
-static float continent_value(const GenParams &p, uint32_t seed, float fx, float fz) {
+static float continent_value(const GenParams &p, uint32_t seed, float fx, float fz, int *ocx = nullptr,
+        int *ocz = nullptr) {
     const float cell = p.continent_size_m;
     float wx = fx, wz = fz;
     if (p.continent_warp > 0.0f) {
@@ -900,6 +925,10 @@ static float continent_value(const GenParams &p, uint32_t seed, float fx, float 
     cell_point(0, 0, seed + 101U, p.continent_jitter, p0x, p0z);
     CellHit hit;
     cells_near(wx / cell + p0x, wz / cell + p0z, seed + 101U, p.continent_jitter, hit);
+    if (ocx != nullptr) {
+        *ocx = hit.cx;
+        *ocz = hit.cz;
+    }
     float e = hit.edge;
     if (hit.cx != 0 || hit.cz != 0) {
         if (nhash01(hit.cx, hit.cz, seed + 131U) < p.continent_skip) {
@@ -1162,7 +1191,8 @@ static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z) {
     const float fz = (float)z * STUD_M;
 
     // --- the continent (TerrainGen2.md 1): sea floor, shelf, shore, coast, inland
-    const float c = continent_value(p, seed, fx, fz);
+    int ccx = 0, ccz = 0;
+    const float c = continent_value(p, seed, fx, fz, &ccx, &ccz);
     const float deep_floor = std::max(p.deep_ocean_m, p.ocean_depth_m);
     float h;
     if (c < p.deep_ocean_pt) {
@@ -1221,16 +1251,6 @@ static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z) {
     }
     float mt = clampf(lf.mountain * smoothstep(12.0f, 35.0f, h), 0.0f, 1.0f);
 
-    // Dry valleys (until the rivers, TerrainGen2.md 5): lowlands only.
-    float river = 0.0f;
-    if (p.valley_depth_m > 0.0f && land > 0.0f) {
-        const float v = pspread(pfbm2(fx / p.valley_scale_m, fz / p.valley_scale_m, seed + 808U, 3));
-        float vv = clampf(1.0f - std::fabs(v) * p.valley_width, 0.0f, 1.0f);
-        vv = vv * vv;
-        const float k = vv * land * clampf(1.0f - (h - p.valley_depth_m) / (p.valley_depth_m * 2.0f), 0.0f, 1.0f);
-        h = h + (-0.6f - h) * k;
-        river = k;
-    }
     if (p.far_lands && p.far_lands_intensity > 0.0f) {
         const float r2 = 1.0f - std::fabs(spread(fbm(fx / 45.0f, fz / 45.0f, seed + 1212U, 3, 2.0f, 0.5f)));
         h += p.far_lands_intensity * 45.0f * r2 * r2 * r2;
@@ -1267,14 +1287,14 @@ static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z) {
     col.basin = h < -0.4f;
     col.temp = temp;
     col.humid = humid;
+    col.cont_cx = ccx;
+    col.cont_cz = ccz;
 
     // --- biome
     int id = -1;
     const float patch = pfbm2(fx / 180.0f, fz / 180.0f, seed + 1111U, 2);
     if (col.basin) {
         id = B_OCEAN;
-    } else if (river > 0.55f) {
-        id = B_RIVER;
     } else if (h < p.beach_width_m * p.height_scale && c < p.coast_pt + 0.04f) {
         id = (patch < -0.22f || lf.mountain > 0.3f) ? B_SHORE : (temp < -0.5f ? B_SNOWY_BEACH : B_BEACH);
     } else if (mt > 0.45f && h > 32.0f * p.height_scale) {
@@ -1622,6 +1642,380 @@ int sky_fall_course(const GenParams &p, uint32_t seed, int x, int z) {
     return INT_MIN;
 }
 
+static BColumn smooth_column(const GenParams &p, uint32_t seed, int x, int z);
+
+// --- rivers (Docs/TerrainGen2.md 5) ------------------------------------------
+//
+// A NETWORK PER CONTINENT, worked out once (the first column of that
+// continent to ask builds it; the others wait) and kept: the continent's
+// pre-river ground on a grid of RIV_G metres, PRIORITY-FLOODED from the sea
+// (every land cell drains to a lower or equal neighbour, depressions filled),
+// the drainage counted down the flow, and every cell draining more than
+// `river_area_km2` is river. So rivers run downhill by construction, join
+// into trees and end in the sea.
+//
+// WATER LEVELS go up from the mouth (the sea's top course): a step upstream
+// may rise `river_gradient` a metre; where the ground ahead stands higher
+// than that by `river_fall_m` or more, the level steps up to the ground --
+// a WATERFALL (MineWater runs the upper stretch's sources over the lip);
+// otherwise the channel cuts down through the ground (a canyon where it
+// keeps climbing). Where the ground dips under the level, banks are raised.
+//
+// A COLUMN finds the segments (a river cell to the one it drains into) in
+// a 64 m bucket of its meander-warped point, and from the nearest within
+// reach takes: the channel (bed `depth` under the level, water sources up
+// to the level), the banks (one course over the level) and the valley
+// (eased back up to the ground). Pure in (x, z) once the network is made.
+
+namespace {
+constexpr float RIV_G = 128.0f;      ///< the drainage grid, metres
+constexpr float RIV_BUCKET = 64.0f;  ///< the segments' lookup buckets, metres
+
+struct RSeg {
+    float ax, az, bx, bz;   ///< metres: upstream cell, downstream cell
+    int la, lb;             ///< water's top course at each end
+    float hw;               ///< half the channel's width, metres
+    float reach;            ///< hw + bank + valley
+    int depth;              ///< bricks of water over the bed
+    bool fall;              ///< the level steps (halfway) rather than slopes
+};
+struct RNet {
+    std::vector<RSeg> segs;
+    std::unordered_map<int64_t, std::vector<uint32_t>> buckets;
+};
+struct REntry {
+    bool ready = false;
+    std::shared_ptr<const RNet> net;
+};
+std::mutex g_rmx;
+std::condition_variable g_rcv;
+std::unordered_map<int64_t, REntry> g_rnets;
+uint32_t g_rseed = 0, g_rsig = 0;
+/// Set by the map preview: no networks for a params copy it draws once.
+thread_local bool t_no_rivers = false;
+struct RLast {
+    int cx = INT_MIN, cz = 0;
+    uint32_t seed = 0, sig = 0;
+    std::shared_ptr<const RNet> net;
+};
+thread_local RLast t_rlast;
+
+inline int64_t rkey(int a, int b) { return ((int64_t)a << 32) ^ (int64_t)(uint32_t)b; }
+inline int64_t bkey(float fx, float fz) {
+    return rkey((int)std::floor(fx / RIV_BUCKET), (int)std::floor(fz / RIV_BUCKET));
+}
+} // namespace
+
+static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed, int ccx, int ccz) {
+    auto net = std::make_shared<RNet>();
+    if ((ccx != 0 || ccz != 0) && nhash01(ccx, ccz, seed + 131U) < p.continent_skip) {
+        return net;   // a skipped cell: open ocean
+    }
+    const float cell = p.continent_size_m;
+    float p0x, p0z, px, pz;
+    cell_point(0, 0, seed + 101U, p.continent_jitter, p0x, p0z);
+    cell_point(ccx, ccz, seed + 101U, p.continent_jitter, px, pz);
+    const float half = cell * 1.25f;
+    const int N = (int)std::ceil(2.0f * half / RIV_G);
+    const float x0 = (px - p0x) * cell - half, z0 = (pz - p0z) * cell - half;
+    const int sea_top = fbrick(p.sea_m) - 1;
+    const size_t NN = (size_t)N * N;
+    std::vector<int> h(NN, sea_top);
+    std::vector<uint8_t> land(NN, 0);
+    auto cx_of = [&](int i) { return x0 + ((float)(i % N) + 0.5f) * RIV_G; };
+    auto cz_of = [&](int i) { return z0 + ((float)(i / N) + 0.5f) * RIV_G; };
+    for (int i = 0; i < (int)NN; ++i) {
+        const float fx = cx_of(i), fz = cz_of(i);
+        int ox = 0, oz = 0;
+        const float c = continent_value(p, seed, fx, fz, &ox, &oz);
+        if (ox != ccx || oz != ccz || c < p.shore_pt) {
+            continue;
+        }
+        const BColumn b = column_base(p, seed, (int)std::floor(fx / STUD_M), (int)std::floor(fz / STUD_M));
+        if (!b.basin) {
+            land[(size_t)i] = 1;
+            h[(size_t)i] = b.sb;
+        }
+    }
+    // Priority flood from the sea: (level, arrival) ascending, FIFO on flats.
+    std::vector<int> recv(NN, -1), order;
+    std::vector<uint8_t> seen(NN, 0);
+    std::vector<int> filled(NN, sea_top);
+    using QE = std::pair<int64_t, int>;
+    std::priority_queue<QE, std::vector<QE>, std::greater<QE>> q;
+    int64_t tick = 0;
+    auto prio = [&](int lvl) { return ((int64_t)(lvl + (1 << 20)) << 32) | (int64_t)(tick++); };
+    for (int i = 0; i < (int)NN; ++i) {
+        if (!land[(size_t)i]) {
+            seen[(size_t)i] = 1;
+            const int gx = i % N, gz = i / N;
+            bool shore = false;
+            for (int k = 0; k < 8 && !shore; ++k) {
+                static const int DX[8] = { 1, -1, 0, 0, 1, 1, -1, -1 }, DZ[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+                const int nx = gx + DX[k], nz = gz + DZ[k];
+                shore = nx >= 0 && nz >= 0 && nx < N && nz < N && land[(size_t)(nx + N * nz)];
+            }
+            if (shore) {
+                q.push(QE(prio(sea_top), i));
+            }
+        }
+    }
+    order.reserve(NN);
+    while (!q.empty()) {
+        const int i = q.top().second;
+        q.pop();
+        const int gx = i % N, gz = i / N;
+        for (int k = 0; k < 8; ++k) {
+            static const int DX[8] = { 1, -1, 0, 0, 1, 1, -1, -1 }, DZ[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+            const int nx = gx + DX[k], nz = gz + DZ[k];
+            if (nx < 0 || nz < 0 || nx >= N || nz >= N) {
+                continue;
+            }
+            const int n = nx + N * nz;
+            if (seen[(size_t)n]) {
+                continue;
+            }
+            seen[(size_t)n] = 1;
+            filled[(size_t)n] = std::max(h[(size_t)n], filled[(size_t)i]);
+            recv[(size_t)n] = i;
+            order.push_back(n);
+            q.push(QE(prio(filled[(size_t)n]), n));
+        }
+    }
+    // Drainage, from the tops down (discovery order reversed: a donor was
+    // found after its receiver).
+    std::vector<float> acc(NN, 0.0f);
+    for (int n : order) {
+        acc[(size_t)n] = 1.0f;
+    }
+    for (auto it = order.rbegin(); it != order.rend(); ++it) {
+        const int r = recv[(size_t)*it];
+        if (r >= 0 && land[(size_t)r]) {
+            acc[(size_t)r] += acc[(size_t)*it];
+        }
+    }
+    const float cell_km2 = RIV_G * RIV_G * 1e-6f;
+    const float min_cells = std::max(p.river_area_km2 / cell_km2, 2.0f);
+    // A cell centre, jittered so the grid does not show.
+    auto ctr = [&](int i, float &ox, float &oz) {
+        const uint32_t hh = nhash(i % N + (int)std::floor(x0 / RIV_G), i / N + (int)std::floor(z0 / RIV_G), 911, seed);
+        ox = cx_of(i) + RIV_G * 0.5f * ((float)(hh & 1023U) / 1023.0f - 0.5f);
+        oz = cz_of(i) + RIV_G * 0.5f * ((float)((hh >> 10) & 1023U) / 1023.0f - 0.5f);
+    };
+    std::vector<int> lev(NN, INT_MIN);
+    std::vector<uint8_t> fall(NN, 0);
+    const float fall_b = p.river_fall_m / BRICK_M;
+    for (int c : order) {
+        if (acc[(size_t)c] < min_cells) {
+            continue;
+        }
+        const int r = recv[(size_t)c];
+        const bool out = r < 0 || !land[(size_t)r];
+        const int base = out ? sea_top : lev[(size_t)r];
+        if (base == INT_MIN) {
+            continue;   // its receiver is no river (cannot happen: drainage only grows downstream)
+        }
+        const bool diag = r >= 0 && (r % N) != (c % N) && (r / N) != (c / N);
+        const float rise = p.river_gradient * RIV_G * (diag ? 1.414f : 1.0f) / BRICK_M;
+        const int target = h[(size_t)c] - 1;
+        int lv;
+        if (target <= base) {
+            lv = base;   // ground under the level: banks hold it
+        } else if ((float)(target - base) > rise + fall_b) {
+            lv = target;   // a waterfall between here and downstream
+            fall[(size_t)c] = 1;
+        } else {
+            lv = std::min(target, base + (int)std::floor(rise));
+        }
+        lev[(size_t)c] = lv;
+        RSeg s;
+        ctr(c, s.ax, s.az);
+        if (r >= 0) {
+            ctr(r, s.bx, s.bz);
+        } else {
+            s.bx = s.ax;
+            s.bz = s.az;
+        }
+        s.la = lv;
+        s.lb = base;
+        const float share = std::sqrt(acc[(size_t)c] / min_cells);
+        const float w = clampf(p.river_width_m * share, p.river_width_m, std::max(p.river_width_max_m, p.river_width_m));
+        s.hw = w * 0.5f;
+        s.depth = std::max(1, (int)std::lround(p.river_depth_m * std::sqrt(w / std::max(p.river_width_max_m, 1.0f)) / BRICK_M));
+        s.reach = s.hw + p.river_bank_m + p.river_valley_m;
+        s.fall = fall[(size_t)c] != 0;
+        const uint32_t id = (uint32_t)net->segs.size();
+        net->segs.push_back(s);
+        const float lo_x = std::min(s.ax, s.bx) - s.reach, hi_x = std::max(s.ax, s.bx) + s.reach;
+        const float lo_z = std::min(s.az, s.bz) - s.reach, hi_z = std::max(s.az, s.bz) + s.reach;
+        for (int bz = (int)std::floor(lo_z / RIV_BUCKET); bz <= (int)std::floor(hi_z / RIV_BUCKET); ++bz) {
+            for (int bx = (int)std::floor(lo_x / RIV_BUCKET); bx <= (int)std::floor(hi_x / RIV_BUCKET); ++bx) {
+                net->buckets[rkey(bx, bz)].push_back(id);
+            }
+        }
+    }
+    return net;
+}
+
+/// The network of continent cell (ccx, ccz): kept, or built by this thread
+/// (another asking meanwhile waits for it).
+static std::shared_ptr<const RNet> river_net(const GenParams &p, uint32_t seed, int ccx, int ccz) {
+    RLast &l = t_rlast;
+    if (l.cx == ccx && l.cz == ccz && l.seed == seed && l.sig == p.sky_sig && l.net) {
+        return l.net;
+    }
+    const int64_t k = rkey(ccx, ccz);
+    std::shared_ptr<const RNet> net;
+    {
+        std::unique_lock<std::mutex> lk(g_rmx);
+        if (g_rseed != seed || g_rsig != p.sky_sig) {
+            g_rnets.clear();
+            g_rseed = seed;
+            g_rsig = p.sky_sig;
+        }
+        auto it = g_rnets.find(k);
+        if (it == g_rnets.end()) {
+            g_rnets[k] = REntry();   // this thread builds it
+        } else {
+            g_rcv.wait(lk, [&] {
+                auto jt = g_rnets.find(k);
+                return jt == g_rnets.end() || jt->second.ready;
+            });
+            auto jt = g_rnets.find(k);
+            if (jt != g_rnets.end()) {
+                net = jt->second.net;
+            }
+        }
+    }
+    if (!net) {
+        net = river_build(p, seed, ccx, ccz);
+        std::lock_guard<std::mutex> lk(g_rmx);
+        if (g_rseed == seed && g_rsig == p.sky_sig) {
+            REntry &e = g_rnets[k];
+            e.ready = true;
+            e.net = net;
+        }
+        g_rcv.notify_all();
+    }
+    l.cx = ccx;
+    l.cz = ccz;
+    l.seed = seed;
+    l.sig = p.sky_sig;
+    l.net = net;
+    return net;
+}
+
+namespace {
+/// What the nearest river segments say about one column.
+struct RHit {
+    bool any = false;        ///< some segment reaches it
+    bool channel = false;
+    bool bank = false;       ///< in a channel or on its banks
+    int water = INT_MIN;     ///< the channel's top water course
+    int sb = INT_MAX;        ///< the ground the river leaves
+    float near = 1e9f;       ///< metres past the channel's edge (0 inside)
+};
+}
+
+static RHit river_hit(const GenParams &p, uint32_t seed, float fx, float fz, int ccx, int ccz, int g) {
+    RHit o;
+    if (!p.rivers || t_no_rivers) {
+        return o;
+    }
+    const std::shared_ptr<const RNet> net = river_net(p, seed, ccx, ccz);
+    if (net->segs.empty()) {
+        return o;
+    }
+    // Meanders: the column's point wanders, so a straight segment bends.
+    const float ms = RIV_G * 1.6f, ma = p.river_meander * RIV_G * 0.35f;
+    const float wx = fx + ma * pfbm2(fx / ms, fz / ms, seed + 2101U, 2);
+    const float wz = fz + ma * pfbm2(fx / ms + 7.3f, fz / ms - 3.1f, seed + 2111U, 2);
+    auto it = net->buckets.find(bkey(wx, wz));
+    if (it == net->buckets.end()) {
+        return o;
+    }
+    int ch_sb = INT_MAX, sb = INT_MAX;
+    for (uint32_t id : it->second) {
+        const RSeg &s = net->segs[id];
+        const float ex = s.bx - s.ax, ez = s.bz - s.az;
+        const float len2 = ex * ex + ez * ez;
+        float t = len2 > 1e-6f ? ((wx - s.ax) * ex + (wz - s.az) * ez) / len2 : 0.0f;
+        t = clampf(t, 0.0f, 1.0f);
+        const float dx = wx - (s.ax + ex * t), dz = wz - (s.az + ez * t);
+        const float d = std::sqrt(dx * dx + dz * dz);
+        if (d >= s.reach) {
+            continue;
+        }
+        o.any = true;
+        const int L = s.fall ? (t < 0.5f ? s.la : s.lb) : (int)std::lround(lerpf((float)s.la, (float)s.lb, t));
+        o.near = std::min(o.near, std::max(0.0f, d - s.hw));
+        if (d < s.hw) {
+            o.channel = true;
+            o.water = std::max(o.water, L);
+            ch_sb = std::min(ch_sb, L - s.depth);
+        } else if (d < s.hw + p.river_bank_m) {
+            o.bank = true;
+            sb = std::min(sb, L + 1);   // cut down to it, or a levee up to it
+        } else if (g > L + 1) {
+            const float k = smoothstep(s.hw + p.river_bank_m, s.reach, d);
+            sb = std::min(sb, L + 1 + (int)std::lround((float)(g - L - 1) * k));
+        } else {
+            sb = std::min(sb, g);
+        }
+    }
+    o.bank = o.bank || o.channel;
+    o.sb = o.channel ? ch_sb : sb;
+    return o;
+}
+
+/// The column's rivers (smooth_column): the channel, banks and valley cut.
+static void river_column(const GenParams &p, uint32_t seed, int x, int z, BColumn &col) {
+    if (col.basin || col.lake) {
+        return;
+    }
+    const RHit r = river_hit(p, seed, (float)x * STUD_M, (float)z * STUD_M, col.cont_cx, col.cont_cz, col.sb);
+    if (!r.any || r.sb == INT_MAX) {
+        return;
+    }
+    col.sb = r.sb;
+    col.sb_raw = r.sb;
+    if (r.near < p.river_bank_m + p.river_valley_m * 0.6f) {
+        col.amp = 0;   // no overhang band leaning over a river
+    }
+    if (r.bank) {
+        // The channel and its banks keep the noise's top (as a lake's bowl).
+        col.lake = true;
+        col.river = r.water;
+        col.biome = B_RIVER;
+        const BiomeDef &b = p.biomes[(size_t)B_RIVER];
+        col.top = r.channel ? b.top : MAT_GRAVEL;
+        col.under = b.under;
+        col.under_d = b.under_depth;
+        col.under2 = b.under2;
+        col.under2_d = b.under2_depth;
+        col.snow = false;
+        col.amp = 0;
+    }
+    col.bound_p = (col.sb + col.amp + 1) * PLATES_PER_CELL - 1;
+    const float deepest = std::max(p.caves ? p.cave_max_depth_m : 0.0f, p.ravines ? p.ravine_depth_m : 0.0f);
+    col.low_p = (col.sb - col.amp - fbrick(deepest) - 2) * PLATES_PER_CELL;
+}
+
+int river_level_at(const GenParams &p, uint32_t seed, int x, int z) {
+    if (!p.rivers) {
+        return INT_MIN;
+    }
+    // Cheap first: no channel near, no river (the water asks every column).
+    const float fx = (float)x * STUD_M, fz = (float)z * STUD_M;
+    int ox = 0, oz = 0;
+    if (continent_value(p, seed, fx, fz, &ox, &oz) < p.shore_pt
+            || !river_hit(p, seed, fx, fz, ox, oz, INT_MAX / 2).channel) {
+        return INT_MIN;
+    }
+    // Then the column's own answer (a lake's bowl or a basin takes none).
+    return smooth_column(p, seed, x, z).river;
+}
+
 // --- lakes above the sea (Docs/MineWater.md 14.8) -----------------------------
 //
 // One region in LAKE_REGION studs may hold a lake: at the lowest of nine
@@ -1724,6 +2118,9 @@ static BColumn smooth_column(const GenParams &p, uint32_t seed, int x, int z) {
             const float deepest = std::max(p.caves ? p.cave_max_depth_m : 0.0f, p.ravines ? p.ravine_depth_m : 0.0f);
             col.low_p = (col.sb - fbrick(deepest) - 2) * PLATES_PER_CELL;
         }
+    }
+    if (p.rivers) {
+        river_column(p, seed, x, z, col);
     }
     return col;
 }
@@ -2579,6 +2976,11 @@ static bool cave_raw(const GenParams &p, const BColumn &c, uint32_t seed, int x,
     if (cdepth <= 0 || sea_sealed(p, c, yb)) {
         return false;
     }
+    // Sealed under a river's channel and banks, and a lake's bowl: water
+    // over a cave roof would pour in (TerrainGen2.md 5).
+    if (c.lake && cdepth <= 4) {
+        return false;
+    }
     if (t_cave_memo == nullptr) {
         t_cave_memo = new CaveMemoE[4096];
     }
@@ -3045,6 +3447,13 @@ PackedByteArray gen_preview(uint32_t seed, const Dictionary &params, int cx, int
     if (!params.is_empty()) {
         apply_gen_dict(p, params);
     }
+    // No river networks for the map (a whole continent's each, ~0.1 s; a
+    // zoomed-out map spans a dozen): its river lines are stage 5b's.
+    struct NoRivers {
+        bool was;
+        NoRivers() : was(t_no_rivers) { t_no_rivers = true; }
+        ~NoRivers() { t_no_rivers = was; }
+    } no_rivers;
     const int sea_b = fbrick(p.sea_m);
     std::vector<int> prev((size_t)w, 0);
     for (int j = 0; j < h; ++j) {

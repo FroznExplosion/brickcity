@@ -23,6 +23,7 @@
 // changed while nothing is baking (the scene tears its tiers down first).
 
 #include <algorithm>
+#include <climits>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -165,9 +166,17 @@ struct GenParams {
     float mountain_variety = 0.5f;     ///< each range its own height
     float detail_height_m = 2.5f;      ///< small bumps, x the biome's hilliness
     // --- dry river valleys (until rivers, TerrainGen2.md 5)
-    float valley_depth_m = 7.0f;
-    float valley_width = 14.0f;
-    float valley_scale_m = 900.0f;
+    // --- rivers (Docs/TerrainGen2.md 5)
+    bool rivers = true;
+    float river_area_km2 = 0.5f;      ///< drainage a river starts at
+    float river_width_m = 3.0f;       ///< at its source
+    float river_width_max_m = 14.0f;  ///< the widest, near the sea
+    float river_depth_m = 1.3f;       ///< water over the bed, at the widest
+    float river_bank_m = 4.0f;        ///< banks one course over the water
+    float river_valley_m = 30.0f;     ///< the valley eased back up to the ground
+    float river_gradient = 0.012f;    ///< the most the water rises a metre upstream
+    float river_fall_m = 2.5f;        ///< a steeper rise this high or more is a waterfall
+    float river_meander = 0.5f;
     bool far_lands = false;
     float far_lands_intensity = 0.0f;
     // --- cliffs and overhangs
@@ -299,6 +308,9 @@ struct BColumn {
     int sb_raw = 0;
     bool lake = false;   ///< a lake's bowl (the jagged surface leaves it alone)
     float temp = 0.0f, humid = 0.0f;   ///< the surface's climate (the underground biomes mix it in)
+    int cont_cx = 0, cont_cz = 0;      ///< its continent's cell (the river network's key)
+    /// A river's channel: its water's top course, INT_MIN none (TerrainGen2.md 5).
+    int river = INT_MIN;
     /// FLOATING ISLANDS over the column (Docs/TerrainGen2.md 4): up to two
     /// runs of courses [lo, hi], lowest first, every one over all the ground
     /// can reach (band, jagged surface); each run's top, under and stone
@@ -352,6 +364,11 @@ int sky_fall_course(const GenParams &p, uint32_t seed, int x, int z);
 /// asks biome_column. A few kept cells, no noise: for passes that would
 /// not otherwise make the column (the sky light's floors).
 bool sky_near(const GenParams &p, uint32_t seed, int x, int z);
+
+/// A river's water over column (x, z): its top course (water at and under
+/// it, over the bed), INT_MIN when the column is no channel. The first ask
+/// of a continent builds its network (~0.1 s; others asking then wait).
+int river_level_at(const GenParams &p, uint32_t seed, int x, int z);
 
 /// Lakes above the sea: the water level (a course) of the lake over column
 /// (x, z), INT_MIN when none; `bed`, when given, gets the course of its bowl's

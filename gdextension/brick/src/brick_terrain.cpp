@@ -7447,6 +7447,9 @@ int BrickTerrain::cave_biome_at(int x, int yb, int z) {
     return brick::cave_biome_at(p, c, g_field.seed, x, yb, z);
 }
 PackedStringArray BrickTerrain::cave_biome_names() { return brick::cave_biome_names(); }
+int BrickTerrain::river_at(int x, int z) {
+    return brick::river_level_at(brick::gen_params(), g_field.seed, x, z);
+}
 Vector3i BrickTerrain::sky_island_at(int x, int z) {
     const brick::BColumn c = brick::biome_column(g_field.seed, x, z);
     return c.sky_n > 0 ? Vector3i(c.sky_n, c.sky_lo[c.sky_n - 1], c.sky_hi[c.sky_n - 1]) : Vector3i();
@@ -16800,6 +16803,8 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::cave_biome_at);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("sky_island_at", "x", "z"),
         &BrickTerrain::sky_island_at);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("river_at", "x", "z"),
+        &BrickTerrain::river_at);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("cave_biome_names"),
         &BrickTerrain::cave_biome_names);
     ClassDB::bind_static_method("BrickTerrain",

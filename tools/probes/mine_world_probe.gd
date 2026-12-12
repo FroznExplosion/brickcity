@@ -15,6 +15,10 @@ extends SceneTree
 ##   * biome mix: every biome the defaults list shows up somewhere in 8 km.
 ##   * relief: basins below the sea line, mountains well above it.
 ##   * overhangs: solid over air above the 2D surface, on cliff ground.
+##   * rivers (Docs/TerrainGen2.md 5): the spawn's continent has some; a
+##     channel's water stands over its bed and is held -- every neighbour is
+##     water too (the same river, lower downstream: a fall) or ground at
+##     least as high as the water; the water never sits under the sea's top.
 ##   * floating islands (Docs/TerrainGen2.md 4): the defaults have some; an
 ##     island column is solid over its run and air under it down to the
 ##     ground (never touching what the ground can reach), the surface and
@@ -83,6 +87,7 @@ func _initialize() -> void:
 	_check_biomes_and_relief()
 	_check_overhangs()
 	_check_sky_islands()
+	_check_rivers()
 	_check_ores_and_bedrock()
 	_check_bake_cost()
 	_check_regenerate()
@@ -859,6 +864,44 @@ func _check_overhangs() -> void:
 			columns += 1
 	print("[mine] overhang/cave columns: %d of %d sampled" % [found, columns])
 	_expect(found > 20, "overhangs or cave roofs exist near the surface")
+
+
+func _check_rivers() -> void:
+	var none := -2147483648
+	var sea_top := int(floor(float(BrickTerrain.get_gen_params()["sea_m"]) / (BrickWorld.get_plate_metres() * 3.0))) - 1
+	var chan := 0
+	var spill := 0
+	var floating := 0
+	var under_sea := 0
+	var falls := 0
+	var t0 := Time.get_ticks_usec()
+	for z in range(-8000, 8000, 7):
+		for x in range(-8000, 8000, 29):
+			var lv := BrickTerrain.river_at(x, z)
+			if lv == none or BrickTerrain.sky_island_at(x, z).x > 0:
+				continue   # (an island over it: surface_plate is the island's)
+			chan += 1
+			if BrickTerrain.surface_plate(x, z) / 3 >= lv:
+				floating += 1
+			if lv < sea_top:
+				under_sea += 1
+			for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var l2 := BrickTerrain.river_at(x + d.x, z + d.y)
+				if l2 != none:
+					if lv - l2 >= 3:
+						falls += 1
+					continue
+				if BrickTerrain.sky_island_at(x + d.x, z + d.y).x > 0:
+					continue
+				var g := BrickTerrain.surface_plate(x + d.x, z + d.y) / 3
+				if g < lv and g >= sea_top:
+					spill += 1
+	print("[mine] rivers: %d channel columns sampled, %d steps of 3+ courses, %d spill, %d over their ground, %d under the sea (%.0f ms)" % [
+			chan, falls, spill, floating, under_sea, (Time.get_ticks_usec() - t0) / 1000.0])
+	_expect(chan > 30, "the spawn's continent has rivers (%d)" % chan)
+	_expect(floating == 0, "a channel's water stands over its bed (%d not)" % floating)
+	_expect(under_sea == 0, "no river under the sea's top (%d)" % under_sea)
+	_expect(spill <= chan / 50, "a channel holds its water: %d of %d spill beside" % [spill, chan])
 
 
 func _check_sky_islands() -> void:

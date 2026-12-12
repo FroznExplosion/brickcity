@@ -103,6 +103,7 @@ func _build() -> void:
 	_build_world_tab()
 	_build_shape_tab()
 	_build_sea_tab()
+	_build_rivers_tab()
 	_build_caves_tab()
 	_build_ores_tab()
 	_build_biomes_tab()
@@ -287,10 +288,6 @@ func _build_shape_tab() -> void:
 	_section(p, "Islands")
 	_float_slider(p, "Islands in the ocean", g, "island_amount", 0, 1, 0.01)
 	_float_slider(p, "Island cell size (m)", g, "island_size_m", 100, 5000, 50)
-	_section(p, "Dry rivers")
-	_float_slider(p, "Valley depth (m)", g, "valley_depth_m", 0, 40, 0.5)
-	_float_slider(p, "Valley narrowness", g, "valley_width", 2, 60, 0.5)
-	_float_slider(p, "Valley spacing (m)", g, "valley_scale_m", 100, 5000, 50)
 	_section(p, "Cliffs and overhangs")
 	_float_slider(p, "Cliff amount", g, "cliff_amount", 0, 1, 0.01)
 	_float_slider(p, "Cliff step (m)", g, "cliff_step_m", 1, 20, 0.5)
@@ -340,6 +337,25 @@ func _build_sea_tab() -> void:
 	_float_slider(p, "Sea line height (m)", g, "sea_m", -50, 100, 0.5)
 	_float_slider(p, "Beach width above the sea line (m)", g, "beach_width_m", 0, 8, 0.1)
 	_int_slider(p, "Basin sand depth (bricks)", g, "basin_sand_depth", 1, 16)
+
+
+## Rivers (Docs/TerrainGen2.md 5): each continent's drainage, run downhill
+## to the sea; the water steps up from the mouth, with falls where the
+## ground climbs faster than the river may.
+func _build_rivers_tab() -> void:
+	var p := _page("Rivers")
+	var g: Dictionary = s.gen
+	p.add_child(_note("Rivers start where enough land drains to one spot and run downhill to the sea. Their water rises gently upstream; where the ground climbs faster, a waterfall. Needs water and lakes on."))
+	_check(p, "Rivers", g, "rivers")
+	_float_slider(p, "Drainage a river starts at (km²)", g, "river_area_km2", 0.2, 30, 0.1)
+	_float_slider(p, "Width at the source (m)", g, "river_width_m", 0.5, 20, 0.5)
+	_float_slider(p, "Widest (m)", g, "river_width_max_m", 1, 60, 0.5)
+	_float_slider(p, "Depth at the widest (m)", g, "river_depth_m", 0.4, 6, 0.1)
+	_float_slider(p, "Banks (m)", g, "river_bank_m", 0, 20, 0.5)
+	_float_slider(p, "Valley width (m)", g, "river_valley_m", 0, 120, 1)
+	_float_slider(p, "Steepest water (rise a metre)", g, "river_gradient", 0, 0.2, 0.005)
+	_float_slider(p, "Waterfall height at least (m)", g, "river_fall_m", 0.5, 20, 0.5)
+	_float_slider(p, "Meanders", g, "river_meander", 0, 1.5, 0.05)
 
 
 func _build_caves_tab() -> void:
