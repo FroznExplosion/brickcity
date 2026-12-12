@@ -2129,6 +2129,47 @@ static void river_column(const GenParams &p, uint32_t seed, int x, int z, BColum
     col.low_p = (col.sb - col.amp - fbrick(deepest) - 2) * PLATES_PER_CELL;
 }
 
+bool river_near(const GenParams &p, uint32_t seed, int x, int z, float extra_m) {
+    if (!p.rivers || t_no_rivers) {
+        return false;
+    }
+    const float fx = (float)x * STUD_M, fz = (float)z * STUD_M;
+    int ox = 0, oz = 0;
+    if (continent_value(p, seed, fx, fz, &ox, &oz) < p.shore_pt) {
+        return false;
+    }
+    const std::shared_ptr<const RNet> net = river_net(p, seed, ox, oz);
+    auto lt = net->lbuckets.find(bkey(fx, fz));
+    if (lt != net->lbuckets.end()) {
+        for (uint32_t id : lt->second) {
+            const RLake &L = net->lakes[id];
+            const float ux = (fx - L.cx) / (L.rx + extra_m), uz = (fz - L.cz) / (L.rz + extra_m);
+            if (ux * ux + uz * uz < 1.0f) {
+                return true;
+            }
+        }
+    }
+    const float ms = RIV_G * 1.6f, ma = p.river_meander * RIV_G * 0.35f;
+    const float wx = fx + ma * pfbm2(fx / ms, fz / ms, seed + 2101U, 2);
+    const float wz = fz + ma * pfbm2(fx / ms + 7.3f, fz / ms - 3.1f, seed + 2111U, 2);
+    auto it = net->buckets.find(bkey(wx, wz));
+    if (it == net->buckets.end()) {
+        return false;
+    }
+    for (uint32_t id : it->second) {
+        const RSeg &s = net->segs[id];
+        const float ex = s.bx - s.ax, ez = s.bz - s.az;
+        const float len2 = ex * ex + ez * ez;
+        const float t = len2 > 1e-6f ? clampf(((wx - s.ax) * ex + (wz - s.az) * ez) / len2, 0.0f, 1.0f) : 0.0f;
+        const float dx = wx - (s.ax + ex * t), dz = wz - (s.az + ez * t);
+        const float r = s.hw + std::min(extra_m, s.reach - s.hw);
+        if (dx * dx + dz * dz < r * r) {
+            return true;
+        }
+    }
+    return false;
+}
+
 int river_level_at(const GenParams &p, uint32_t seed, int x, int z) {
     if (!p.rivers) {
         return INT_MIN;

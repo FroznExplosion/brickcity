@@ -3841,6 +3841,20 @@ int BrickTerrain::surface_plate(int x, int z) { return surface_scan(x, z, true);
 /// The ground's top under any floating island (the coarse tier's height).
 static int ground_plate(int x, int z) { return surface_scan(x, z, false); }
 
+/// A far cell over a river or a network lake (Docs/TerrainGen2.md 5):
+/// water's colour, so a channel narrower than the cell still shows as a
+/// line of cells. Rivers wider than a third of a cell show; the rest of
+/// the cell's half-width is searched.
+static Color far_river_tint(int px, int pz, int step, Color col) {
+    if (!biomes_on() || !gen_params().rivers) {
+        return col;
+    }
+    if (!river_near(gen_params(), g_field.seed, px, pz, (float)step * STUD_M * 0.35f)) {
+        return col;
+    }
+    return Color(0.20f, 0.42f, 0.70f, col.a);
+}
+
 static int surface_scan(int x, int z, bool islands) {
     if (biomes_on()) {
         // One column decision, then a scan down it: solid_at per plate would
@@ -7501,6 +7515,7 @@ static Dictionary build_coarse_smooth(int tx0, int tz0, int span, int step, uint
                     floor_div(ground_plate(px, pz), PLATES_PER_CELL));
             const int painted = layer_colour(px, pz);
             Color col = filament_colour(painted != 0xFF ? painted : material_filament(mat));
+            col = far_river_tint(px, pz, step, col);
             if (!sun_reaches(px, pz)) {
                 col = Color(col.r * SUN_SHADE, col.g * SUN_SHADE, col.b * SUN_SHADE, col.a);
             }
@@ -7637,6 +7652,7 @@ Dictionary BrickTerrain::build_coarse(int tx0, int tz0, int span, int step) {
                     floor_div(ground_plate(px, pz), PLATES_PER_CELL));
             const int painted_c = layer_colour(px, pz);
             Color col = filament_colour(painted_c != 0xFF ? painted_c : material_filament(mat));
+            col = far_river_tint(px, pz, step, col);
             if (!sun_reaches(px, pz)) {
                 col = Color(col.r * SUN_SHADE, col.g * SUN_SHADE, col.b * SUN_SHADE, col.a);
             }
