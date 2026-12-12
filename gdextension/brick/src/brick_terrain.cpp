@@ -1987,8 +1987,15 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
                 int last_b = INT_MIN;
                 uint8_t last_v = (uint8_t)MAT_AIR;
                 int16_t gen_top = (int16_t)(out.y0 - 1);
+                // The air between the ground and a floating island over it
+                // (TerrainGen2.md 4) is air: no cell asked there.
+                const int gap_lo = ground_bound_p(c), gap_hi = c.sky_n > 0 ? c.sky_lo[0] * PLATES_PER_CELL : INT_MIN;
                 for (int yp = out.y0; yp < out.y0 + out.ysize; ++yp) {
                     uint8_t v = (uint8_t)MAT_AIR;
+                    if (yp > gap_lo && yp < gap_hi) {
+                        out.vox[out.vidx(lx, yp, lz)] = v;
+                        continue;
+                    }
                     if (yp <= c.bound_p) {
                         const int yb = floor_div(yp, PLATES_PER_CELL);
                         if (yb != last_b) {
@@ -8436,9 +8443,10 @@ static bool sample_section(int tx, int sy, int tz, TileSample &out) {
                 const BColumn &c = bcols[TileSample::idx(lx, lz)];
                 int last_b = INT_MIN;
                 uint8_t last_v = (uint8_t)MAT_AIR;
+                const int gap_lo = ground_bound_p(c), gap_hi = c.sky_n > 0 ? c.sky_lo[0] * PLATES_PER_CELL : INT_MIN;
                 for (int yp = out.y0; yp < out.y0 + out.ysize; ++yp) {
                     uint8_t v = (uint8_t)MAT_AIR;
-                    if (yp <= c.bound_p) {
+                    if (yp <= c.bound_p && !(yp > gap_lo && yp < gap_hi)) {
                         const int yb = floor_div(yp, PLATES_PER_CELL);
                         if (yb != last_b) {
                             last_b = yb;

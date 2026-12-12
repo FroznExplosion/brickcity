@@ -68,6 +68,7 @@ func _initialize() -> void:
 		_check_roof()
 		_check_real_caves()
 		_check_sand()
+		_check_sky_island()
 	BrickTerrain.clear_terrain_edits()
 	BrickTerrain.set_generator(0)
 	BrickTerrain.set_bond_top(false)
@@ -531,3 +532,43 @@ func _whole_solid(b: Dictionary) -> bool:
 				if c * 3 + 2 >= BrickTerrain.surface_plate(x, z) or BrickTerrain.solid_at(x, c * 3 + 1, z) == 0:
 					return false
 	return true
+
+
+## A floating island (Docs/TerrainGen2.md 4) dug into stays up: islands
+## follow the bricks' rule (a loose group of float_cells, 500, or more
+## stays; less falls when an edit reaches it), and a generated island is
+## thousands of cells. A shaft dug down through one's middle lets nothing
+## of it fall.
+func _check_sky_island() -> void:
+	BrickTerrain.clear_terrain_edits()
+	var at := Vector2i(1 << 30, 0)
+	for r in range(0, 9000, 30):
+		var n := maxi(1, int(TAU * r / 30.0))
+		for k in n:
+			var c := Vector2i(int(r * cos(TAU * k / n)), int(r * sin(TAU * k / n)))
+			var s := BrickTerrain.sky_island_at(c.x, c.y)
+			# Its middle: island 12 studs every way.
+			if s.x > 0 and s.z - s.y >= 6 and BrickTerrain.sky_island_at(c.x + 12, c.y).x > 0 \
+					and BrickTerrain.sky_island_at(c.x - 12, c.y).x > 0 and BrickTerrain.sky_island_at(c.x, c.y + 12).x > 0 \
+					and BrickTerrain.sky_island_at(c.x, c.y - 12).x > 0:
+				at = c
+				break
+		if at.x != 1 << 30:
+			break
+	if at.x == 1 << 30:
+		_expect(false, "found a floating island to dig")
+		return
+	var s := BrickTerrain.sky_island_at(at.x, at.y)
+	var lo := Vector3i(at.x, (s.z - 3) * 3, at.y)
+	var hi := Vector3i(at.x + 1, s.z * 3 + 2, at.y + 1)
+	BrickTerrain.fill_box(lo, hi, 0, false)
+	var r: Dictionary = TerrainCollapse.survey(lo, hi, tension, MASS)
+	# (A bit the shaft cut loose may fall, as anywhere: not the island.)
+	var biggest := 0
+	for g in r.groups:
+		biggest = maxi(biggest, _cells(g))
+	_expect(biggest < 50,
+			"a floating island dug into stays up (biggest falling %d cells; %d groups fall, %d cells, %d float, grown %d, island at %s courses %d..%d)" % [
+			biggest, (r.groups as Array).size(), _all_cells(r), int(r.get("floated", 0)), int(r.get("grown", 0)), at, s.y, s.z])
+	BrickTerrain.clear_terrain_edits()
+
