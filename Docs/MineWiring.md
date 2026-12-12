@@ -306,7 +306,7 @@ Small stages, each with a probe and a gate, each merged:
    2026-11-27** (section 19; no arrows in the game: guns' rounds).
 5b. Placer and breaker bricks. **Built 2026-12-11** (section 39).
 5c. The cheap parts of section 40 (logic, keys, floor traps, charge brick,
-   secret wall and button, loose ends). Planned 2026-12-11 (40.2).
+   secret wall and button, loose ends). **Built 2026-12-11** (section 41).
 5d. The medium parts of section 40 (crusher, blade, sensors, turret, laser
    and mirrors, float brick, smoke, boulder, glue and ice, pipe pieces, bow
    and primed grenades). Planned 2026-12-11 (40.3). Teleporters and
@@ -2039,6 +2039,31 @@ Tests: `wiring_parts_probe` -- 109 ok, the secrets' 14: the wall's material
 taken (not the floor's), no collider, a second stacked, one in open air
 refused, the readout; the hidden button's look, its collider, a lamp lit by
 a press and dark a moment later; both saved with their look.
+
+### 41.6 Step 6, loose ends (2026-12-11)
+
+- **The alarm calls wolves and boars**: `MineMobs.alarm` calls the wolf packs
+  and boar herds in reach (tempers `Herd.CALLED_BY_ALARMS`: predator, boar)
+  that are not penned: `Herd.call_to` makes the alarm their home and puts
+  them on their guard (wary); they go there and mill round it, as round a
+  home. A herd already running away keeps running. Deer, rabbits and pigs
+  still hear it as a loud noise and run (`startle`), as before. A small
+  change in `scripts/mobs/` (the creatures' area).
+- **The rising room**: in the guide's traps since step 1 (the timer brick, a
+  latch, a valve on a cistern, outlets in the ceiling).
+- **The arrow in the Armory Ledger**: proposed to the user, who edits the
+  ledger -- a row for the arrow (0.35 of a melee hit, 30 m/s, wiring shooters
+  only) and the placeholder damage of 5c's traps: the spike strip (0.25 of a
+  melee hit a second), the charge brick (the grenade's blast, 3 melee hits at
+  its middle).
+
+Tests: `wiring_parts_probe` -- 113 ok, the alarm's 4 (herds without members
+on a `MineMobs` of the probe's own): a pack and boars in reach called, a
+penned herd and a pack out of reach not. `creature_probe` OK.
+
+Stage 5c's six steps are done. `--gate=wiring --parts`
+(`scripts/wiring/wiring_parts_gate.gd`) checks them in the real world: see
+41.7.
 
 ## Sources
 

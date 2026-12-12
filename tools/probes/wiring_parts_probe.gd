@@ -49,6 +49,9 @@ extends SceneTree
 ##             refused; a second stacked on the first holds. A hidden button
 ##             in the wall looks the same, is solid, and RMB powers a lamp
 ##             beside it for a moment. Both saved with their look.
+##   alarm     MineMobs.alarm calls a wolf pack and boars in reach (their home
+##             moved to the alarm, wary), not a penned boar herd nor a pack
+##             out of reach.
 
 var _pass := 0
 var _fail := 0
@@ -136,6 +139,7 @@ func _init() -> void:
 	_spring(_w)
 	_charge(_w)
 	_secret(_w)
+	_alarm_beasts()
 	_items()
 	WiringTraps.edit_fn = Callable()
 	WiringLogic.roll_fn = Callable()
@@ -579,6 +583,25 @@ func _secret(w: MineWiring) -> void:
 	w.clear()
 	w.restore(JSON.parse_string(JSON.stringify(saved)))
 	_ok("saved with their look", w.devices.has(fw) and int(w.devices[fw].mat) == other and int(w.devices[hb].mat) == other)
+
+
+func _alarm_beasts() -> void:
+	print("alarm")
+	var mm := MineMobs.new()
+	var at := Vector3(10, 0, 10)
+	var wolves := Herd.new(mm, &"wolf", Vector3(30, 0, 10))
+	var boars := Herd.new(mm, &"boar", Vector3(10, 0, 40))
+	var penned := Herd.new(mm, &"boar", Vector3(0, 0, 0))
+	penned.penned = true
+	var far := Herd.new(mm, &"wolf", Vector3(200, 0, 10))
+	mm.herds = [wolves, boars, penned, far]
+	mm.alarm(at, 48.0)
+	_ok("a wolf pack in reach is called: its home the alarm, wary", wolves.home == at and wolves.called == 1
+			and wolves.notice >= Herd.WARY_AT)
+	_ok("boars in reach too", boars.home == at and boars.called == 1)
+	_ok("a penned herd stays home", penned.home == Vector3.ZERO and penned.called == 0)
+	_ok("a pack out of reach stays home", far.home == Vector3(200, 0, 10) and far.called == 0)
+	mm.free()
 
 
 func _items() -> void:
