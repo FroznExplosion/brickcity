@@ -297,6 +297,9 @@ Deep Caves, Flat.
   continent, stepped levels and falls, carved channels with water, the
   Rivers tab; dry valleys deleted. Next 5b (lakes as nodes, deltas,
   wetlands, map lines).
+- 2026-12-11: **stage 5b built** (section 15): lakes as network nodes,
+  estuaries, river lines on the map. Left of stage 5: wetlands, rivers on
+  the far tier, closed basins without a river, underground rivers.
 
 ## 10. Stage 1 as built (2026-12-09)
 
@@ -555,4 +558,28 @@ downhill by construction.
   land); no lakes as
   network nodes yet (a river crosses a filled depression on levees), no
   deltas, wetlands, map lines; the far tier does not cut rivers.
+
+## 15. Stage 5b as built (2026-12-11, branch terrain-gen2)
+
+- **Lakes as nodes**: cells the priority flood filled to one level (a
+  depression) that a river runs through, two or more of them, become a
+  lake: an ellipse over the cells (plus a third of a cell round), its level
+  a course under the lowest column of its rim (every column the edge
+  passes, as the old lakes' rule), its bowl cut 1-4 courses under it. The
+  rivers through it take its level; the rivers above it start from it;
+  the outflow leaves by its channel. Only with `lakes` on (their water is
+  BrickFluid's lake_course, and so is the rivers'); a rim at the sea makes
+  none. Two to four a continent on the default world.
+- **Estuaries**: a river's last three cells to the sea are up to 1.9x
+  wider.
+- **The map** (`gen_preview`) draws rivers and network lakes when zoomed in
+  to 32 studs a pixel or closer (a few continents' networks, 0.4-0.7 s a
+  480 px map); farther out none. The network cache is keyed by the params
+  too and keeps 32, so the map's copies do not throw the world's away.
+- Probe: the river check runs with lakes on (5762 sampled channel and lake
+  columns, 16 spill beside, at joins).
+- Not pictured in the game yet (the map and the probe only).
+- Left of stage 5: wetlands; rivers on the far tier (a coarse cell hits a
+  narrow channel only by luck); closed basins with no river (still the
+  old random lakes); underground rivers out of cliff springs.
 
