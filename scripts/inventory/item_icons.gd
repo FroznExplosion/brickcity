@@ -400,6 +400,14 @@ static func _model(d: Dictionary) -> Node3D:
 			_part(inner, _box(Vector3(1.0, 0.3, 1.0)), _mat(Color(0.24, 0.25, 0.27), 0.5), Vector3(0, 0.15, 0))
 			_part(inner, _box(Vector3(1.0, 0.12, 0.26)), _mat(col, 0.35), Vector3(0, 0.36, 0))
 			_part(inner, _box(Vector3(0.26, 0.12, 0.5)), _mat(col, 0.35), Vector3(0, 0.36, 0.25))
+		"key":
+			# A ring, a shaft and two teeth, in the key's colour.
+			var metal := _mat(col, 0.3)
+			_part(inner, _box(Vector3(0.36, 0.36, 0.08)), metal, Vector3(-0.32, 0.0, 0))
+			_part(inner, _box(Vector3(0.18, 0.18, 0.1)), _mat(Color(0.05, 0.05, 0.05), 0.8), Vector3(-0.32, 0.0, 0))
+			_part(inner, _box(Vector3(0.62, 0.1, 0.08)), metal, Vector3(0.15, 0.0, 0))
+			_part(inner, _box(Vector3(0.08, 0.18, 0.08)), metal, Vector3(0.36, -0.12, 0))
+			_part(inner, _box(Vector3(0.08, 0.14, 0.08)), metal, Vector3(0.22, -0.1, 0))
 		"wrench":
 			var steel := _mat(col, 0.25)
 			var tilt := Basis(Vector3.BACK, deg_to_rad(-40.0))
@@ -419,6 +427,14 @@ static func _model(d: Dictionary) -> Node3D:
 				else:
 					_part(inner, _box(Vector3(0.06, 0.45, 0.5)), _mat(Color(0.25, 0.25, 0.27), 0.4), Vector3(0.46, 0.45, 0))
 					_part(inner, _box(Vector3(0.08, 0.28, 0.3)), dark, Vector3(0.47, 0.45, 0))
+			elif dm == "keyhole" or dm == "detector":
+				# A keyhole: a ring on top, a dark slot; a detector: a lens on its front.
+				_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(col, 0.6), Vector3(0, 0.45, 0))
+				if dm == "keyhole":
+					_part(inner, _box(Vector3(0.94, 0.14, 0.94)), _mat(Color(0.72, 0.13, 0.13), 0.4), Vector3(0, 0.68, 0))
+					_part(inner, _box(Vector3(0.04, 0.3, 0.12)), _mat(Color(0.05, 0.05, 0.05), 0.8), Vector3(0.46, 0.36, 0))
+				else:
+					_part(inner, _box(Vector3(0.05, 0.42, 0.55)), _mat(Color(0.35, 0.8, 0.9), 0.3), Vector3(0.47, 0.45, 0))
 			elif dm == "placer" or dm == "breaker":
 				# A block facing +x: a placer's mouth with a brick half out of it,
 				# a breaker's steel bit.

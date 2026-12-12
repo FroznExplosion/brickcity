@@ -144,6 +144,9 @@ const DEVICES := {
 	&"toggle": {"kind": "gate", "op": "toggle", "plates": 3, "facing": true, "colour": Color(0.85, 0.4, 0.62)},
 	&"dice_brick": {"kind": "gate", "op": "dice", "plates": 3, "facing": true, "colour": Color(0.93, 0.92, 0.88)},
 	&"timer_brick": {"kind": "gate", "op": "timer", "plates": 3, "facing": true, "colour": Color(0.95, 0.55, 0.2)},
+	# Stage 5c keys (section 41.2): scripts/wiring/wiring_keys.gd.
+	&"keyhole": {"kind": "keyhole", "plates": 3, "omni": true},
+	&"item_detector": {"kind": "detector", "plates": 3, "facing": true, "omni": true},
 	# Stage 7 (section 20): scripts/wiring/wiring_links.gd. A receiver drives
 	# every side (omni); a transmitter drives nothing.
 	&"wire_transmitter": {"kind": "transmitter", "plates": 3},
@@ -798,6 +801,7 @@ func place_device(c0: Vector3i, item: StringName, on := false, force := false, f
 		_occupied[k] = c
 		leaks.erase(k)
 	WiringTraps.on_place(self, c, devices[c], force)
+	WiringKeys.on_place(self, c, devices[c])
 	PuzzleSites.on_place(self, c, devices[c], force)
 	if not sites.is_empty() and not force:
 		PuzzleSites.reseal(self)   # a receiver put on a site's channel is sealed with it
@@ -865,6 +869,8 @@ func use_device(c: Vector3i, how := "use") -> bool:
 				WiringWinch.use(self, c, d)
 			"breaker":
 				WiringBore.use(self, c, d)
+			"keyhole", "detector":
+				return WiringKeys.use(self, c, d, how)
 			"dispenser", "dropper", "placer", "motion", "light", "fluidsense":
 				return WiringTraps.use(self, c, d)
 			"gate":
@@ -927,6 +933,7 @@ func remove_device(c: Vector3i, drop := true) -> bool:
 	for k in cells_of(c, d.item, int(d.facing)):
 		_occupied.erase(k)
 	WiringTraps.on_remove(self, c, d)
+	WiringKeys.on_remove(self, c, d)
 	if str(DEVICES[d.item].kind) == "gatetile":
 		_gatetiles_dirty = true   # what it held may fall (the next tick)
 	if lamp_light_of.has(c):
@@ -1459,6 +1466,7 @@ func _evaluate() -> void:
 				_show_device(g)
 	# 3d. The traps kit: dispensers fire, release bricks let go, alarms call.
 	WiringTraps.evaluate(self)
+	WiringKeys.evaluate(self)   # keyholes and item detectors (section 41.2)
 	# 3e. Puzzle sites: checked where something changed; a solved site's
 	# solve brick and channel on (Docs/MinePuzzles.md 2.2).
 	PuzzleSites.evaluate(self)
@@ -2770,6 +2778,7 @@ func readout(target: Dictionary) -> String:
 			if (int(d.prev) > 0) != bool(d.on) and str(d.get("stall", "")) != "":
 				parts.append("stalled: %s" % d.stall)
 		parts.append_array(WiringTraps.readout(self, c, d))
+		parts.append_array(WiringKeys.readout(self, c, d))
 		parts.append_array(WiringLinks.readout(self, c, d))
 		parts.append_array(WiringPipes.readout(self, c, d))
 		if WiringTurns.is_turntable(d.item):
@@ -2972,6 +2981,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringWinch.build(self, root, box)
 		"placer", "breaker":
 			WiringBore.build(self, root, str(def.kind), box, facing)
+		"keyhole", "detector":
+			WiringKeys.build(self, root, str(def.kind), box, facing)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
@@ -3364,6 +3375,8 @@ func _show_device(c: Vector3i) -> void:
 			WiringWinch.show(self, c, d, node)
 		"placer", "breaker":
 			WiringBore.show(self, d, node)
+		"keyhole", "detector":
+			WiringKeys.show(self, d, node)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever":
 			PuzzleSites.show(self, d, node)
 		"switch":
@@ -3470,6 +3483,7 @@ func to_save() -> Dictionary:
 			devs[key_of(c)]["program"] = (d.program as Array).duplicate()
 		WiringTraps.save_extra(d, devs[key_of(c)])
 		WiringLogic.save_extra(d, devs[key_of(c)])
+		WiringKeys.save_extra(d, devs[key_of(c)])
 		PuzzleSites.save_extra(d, devs[key_of(c)])
 	var wflat: Array = []
 	for k in wires:
@@ -3538,6 +3552,7 @@ func restore(saved) -> void:
 					bool(e.get("on", false)), true, int(e.get("facing", 0)), int(e.get("setting", -1))):
 				WiringTraps.restore_extra(devices[at], e)
 				WiringLogic.restore_extra(devices[at], e)
+				WiringKeys.restore_extra(devices[at], e)
 				if e.has("load"):
 					devices[at]["load"] = int(e.load)
 				if e.has("raised"):
