@@ -78,7 +78,7 @@ const TIPS := {
 	&"outlet": "A cistern up a hill, a valve on a pressure tile, outlets in the ceiling: the room floods with exactly the cistern's water. A shot pipe leaks the same way.",
 	&"water_jet": "Facing across a bridge, on a motion sensor and a pump: whoever crosses is blown off. Facing up: a fountain that throws you up a ledge.",
 	&"wire_transmitter": "Same two antenna colours = same channel. Use it to fire a trap far away with no wire to follow.",
-	&"solve_brick": "Set a wire receiver to its channel beside a door, a gate tile or a dropper: that is what the puzzle opens. It is sealed with the puzzle, and from then on only the puzzle opens it -- no lever or wire of yours. The wrench's right-click lays the next kind of puzzle.",
+	&"solve_brick": "Set a wire receiver to its channel beside a door, a gate tile or a dropper: that is what the puzzle opens. It is sealed with the puzzle, and from then on only the puzzle opens it -- no lever or wire of yours. The wrench's right-click lays the next kind of puzzle. An aqueduct: right-click a tile's bricks to turn it (shift: the other way).",
 	&"puzzle_plate": "Puzzles made of plates: light them all, light each once in a line, step them in the tablet's order, play back the tune, hold them all down with blocks, or weigh them to the tablet's number.",
 	&"slide_key": "The parking puzzle: slide the other bricks out of the way until the key can slide out of the gap in the frame. A brick always slides as far as it can go.",
 	&"reset_lever": "Stuck? Pull it: the puzzle starts again. Walk away from a half-done puzzle and it sets itself back after a minute.",
