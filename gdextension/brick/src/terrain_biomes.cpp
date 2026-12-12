@@ -2037,6 +2037,7 @@ struct RHit {
     int sb = INT_MAX;        ///< the ground the river leaves
     float near = 1e9f;       ///< metres past the channel's edge (0 inside)
     bool lake = false;       ///< in a network lake's ellipse: its water is `water`
+    bool flood = false;      ///< ground under a river's level beside it: flooded (a marsh)
     float lake_r2 = 0.0f;    ///< how far out in it, 0 middle .. 1 edge (squared)
 };
 }
@@ -2097,10 +2098,17 @@ static RHit river_hit(const GenParams &p, uint32_t seed, float fx, float fz, int
             o.channel = true;
             o.water = std::max(o.water, L);
             ch_sb = std::min(ch_sb, L - s.depth);
+        } else if (g <= L) {
+            // Ground under the water beside the channel (a dip it crosses):
+            // flooded at the river's level, its own ground kept -- a marsh,
+            // not a levee standing over the land like an aqueduct.
+            o.channel = true;
+            o.flood = true;
+            o.water = std::max(o.water, L);
+            ch_sb = std::min(ch_sb, std::min(g, L - 1));
         } else if (d < s.hw + p.river_bank_m) {
             o.bank = true;
-            sb = std::min(sb, L + 1);   // cut down to it, or a levee up to it
-        } else if (g > L + 1) {
+            sb = std::min(sb, L + 1);   // cut down to a course over the water
             const float k = smoothstep(s.hw + p.river_bank_m, s.reach, d);
             sb = std::min(sb, L + 1 + (int)std::lround((float)(g - L - 1) * k));
         } else {
@@ -2126,6 +2134,7 @@ static void river_column(const GenParams &p, uint32_t seed, int x, int z, BColum
     if (r.near < p.river_bank_m + p.river_valley_m * 0.6f) {
         col.amp = 0;   // no overhang band leaning over a river
     }
+    const int own_top = col.top;
     if (r.bank) {
         // The channel and its banks keep the noise's top (as a lake's bowl).
         col.lake = true;
@@ -2133,6 +2142,9 @@ static void river_column(const GenParams &p, uint32_t seed, int x, int z, BColum
         col.biome = B_RIVER;
         const BiomeDef &b = p.biomes[(size_t)B_RIVER];
         col.top = r.channel ? (r.lake ? MAT_SAND : b.top) : MAT_GRAVEL;
+        if (r.flood && !r.lake) {
+            col.top = own_top;   // the flooded ground keeps its own top: a marsh
+        }
         col.under = b.under;
         col.under_d = b.under_depth;
         col.under2 = b.under2;
@@ -2193,8 +2205,10 @@ int river_level_at(const GenParams &p, uint32_t seed, int x, int z) {
     // Cheap first: no channel near, no river (the water asks every column).
     const float fx = (float)x * STUD_M, fz = (float)z * STUD_M;
     int ox = 0, oz = 0;
+    // (Any segment in reach: a flooded dip beside a channel is water too,
+    // and only the column's ground says which.)
     if (continent_value(p, seed, fx, fz, &ox, &oz) < p.shore_pt
-            || !river_hit(p, seed, fx, fz, ox, oz, INT_MAX / 2).channel) {
+            || !river_hit(p, seed, fx, fz, ox, oz, INT_MAX / 2).any) {
         return INT_MIN;
     }
     // Then the column's own answer (a lake's bowl or a basin takes none).
