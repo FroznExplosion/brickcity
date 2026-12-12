@@ -718,6 +718,11 @@ func _break_cells() -> Array[Vector3i]:
 	return [a[0], z[1]]
 
 
+## No puzzle sites in the world (the common case: nothing to ask).
+func sites_empty() -> bool:
+	return host == null or host.wiring == null or (host.wiring.sites as Dictionary).is_empty()
+
+
 func break_target() -> bool:
 	if _is_fluid_item(hand_kind()):
 		return take_fluid()
@@ -1001,6 +1006,12 @@ func place_target() -> bool:
 			log_blocks.append("use device %s" % dev)
 		target = {}
 		return used
+	# A puzzle's own ground (Docs/MinePuzzles.md 15): an aqueduct's tile turns.
+	if target.has("cell") and not rmb_repeat and hand_kind() != "wrench" and not sites_empty() \
+			and PuzzleSites.use_cell(host.wiring, target.cell, "use2" if Input.is_key_pressed(KEY_SHIFT) else "use"):
+		log_blocks.append("turn puzzle tile %s" % target.cell)
+		target = {}
+		return true
 	# A fence gate opens or shuts (Docs/MineCreatures.md 11), whatever is in the hand.
 	if host.mobs != null and not rmb_repeat and host.mobs.use_gate(target.get("cell", Vector3i(1 << 30, 0, 0))):
 		log_blocks.append("gate %s" % target.get("cell"))

@@ -596,6 +596,7 @@ list of sites + which feeds which. A seed for the temple, one for each site.
    **Built 2026-12-11 (section 13).**
 4. **Turntable** (the piston's move as a turn) -> **aqueduct** with real water
    (4.1), with the spout and drain. Then the lava variant.
+   **Built 2026-12-12 (section 15).**
 5. **Shape / mould** (4.2): the cell checker and the clue tile.
 6. **Statue** -> **chess** (knight's path, queens), Sokoban,
    point-the-statues. Mate-in-one from the Lichess set later.
@@ -962,3 +963,62 @@ not yet, 60 s -> reset, too far to be loaded -> waits, back in range ->
 resets, saved part way -> still played after a load. `--gate=puzzles`
 passes with RMB on the lever after the board is played (picture
 `puzzles_reset_lever.png`).
+
+## 15. Step 4, built (2026-12-12): the aqueduct, water and lava
+
+The user: "please continue" -- step 4 of the build order (section 6).
+`scripts/puzzles/puzzle_aqueduct.gd` (`PuzzleAqueduct`), kinds `aqueduct`
+and `lava_aqueduct`.
+
+- **Layout** (4.1, a size down): a **4 x 4 grid of 4-stud tiles** inside a
+  stone **rim** two studs wide (4.1 drew 5 x 5 with no rim; the rim keeps the
+  water in the 20 x 20 site). Each tile: a channel two studs wide walled a
+  brick high in **sandstone** (on the stone floor: the channels read from
+  above; their height says it too), a straight, bend, T or cross. A
+  **spout** notch in the rim's left side, **2 basins** (3 at difficulty 2):
+  a notch in the rim's inner stud with a pit a course deep under it.
+- **Turning** (4.1's turntables, without a device): **RMB on any brick of a
+  tile** -- its walls or its channel's floor -- turns it a quarter right;
+  shift + RMB left (`PuzzleSites.use_cell`, asked by the builder before a
+  brick is placed). The walls are placed bricks turned by the wiring's own
+  mover (`w._move` with a turn, MineWiring.md 37: the stand-in swings).
+  Not while someone stands in the tile ("[step off it to turn it]") or
+  something that is not its own is in it (a brick of the player's: "[it
+  will not turn -- something is in the way]"; the reset lever clears it). A
+  quick second click lands the first turn at once.
+- **The water** (decided 2026-12-01: real water). A single spout's water
+  runs only **5 studs** (MineWater.md 4.1, `flow_level`), not across 16. So
+  the site keeps a **SOURCE in every channel cell joined to the spout**:
+  as tiles turn, channels fill or run dry as far as they are joined, and the
+  water spills on into the basins' pits as real flowing water. The lava
+  variant pours lava (a picture: lava in the channels). A floor off the
+  course is raised to the next one (water lives in courses).
+- **Check**: every basin joined to the spout through the channels -- the
+  site's model, CPU only (`reach`). This is the one departure from 4.1,
+  which read the basins' fluid sensors: a player's own channel or a bucket
+  poured into a basin does not solve it. Real water is still what the
+  player sees reach the basins.
+- **Generate** (solvable by construction, 2.4): a random spanning tree of
+  the grid from the spout's tile (Prim's); the paths from it to each basin
+  give their tiles' pieces; the other tiles get decoys; every tile turned at
+  random, never already solved. The answer: the turns each path tile
+  needs (`s.data.turns` their sum).
+- **Reset**: the lever and the self-reset (14) take the site's sources and
+  lay it as it started; a new kind there (the wrench) takes them too.
+- Not built: the drain gate tile (4.1's reset parts: the reset lever does
+  it), a piece turned only while a lever is on, row turners, water wheels,
+  mixing lava and water as a puzzle (the channels of one kind hold one
+  fluid).
+
+Tests: `puzzle_probe` 215 ok -- 36 aqueducts (water and lava, every
+difficulty) laid unsolved with walls where the model says and water (a
+probe's own fluid) in exactly the joined cells, turned by RMB on their cells
+by their answer -- walls and water following every turn -- and solved;
+right then left; the floor turns it; someone in it, a player's brick in it;
+sealed; saved and loaded; reset; the next kind takes the water; a floor off
+the course. `--gate=puzzles` lays the aqueduct and the lava one (pictures),
+then a second solve brick's aqueduct solved by the builder's RMB on its
+tiles' bricks, and **real water stands in every basin's pit**
+(BrickFluid.cell_info); pictures `puzzles_aqueduct*.png`,
+`puzzles_lava_aqueduct.png`. The gate's first run found the quick second
+click refused mid-swing (fixed above).

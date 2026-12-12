@@ -1860,11 +1860,27 @@ static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed
                 lo_z = std::min(lo_z, cz_of(c));
                 hi_z = std::max(hi_z, cz_of(c));
             }
+            // A real hollow (2 courses deep or more), roughly round (its
+            // middle one of its cells), sized by its AREA: a long flat
+            // filled run's bounding box was most of a valley.
+            int deepest = lvl;
+            for (int c : cells) {
+                deepest = std::min(deepest, h[(size_t)c]);
+            }
             RLake L;
             L.cx = mx / (float)cells.size();
             L.cz = mz / (float)cells.size();
-            L.rx = std::max((hi_x - lo_x) * 0.5f + RIV_G * 0.35f, RIV_G * 0.4f);
-            L.rz = std::max((hi_z - lo_z) * 0.5f + RIV_G * 0.35f, RIV_G * 0.4f);
+            const int mid_gx = (int)std::floor((L.cx - x0) / RIV_G), mid_gz = (int)std::floor((L.cz - z0) / RIV_G);
+            const int mid = mid_gx + N * mid_gz;
+            if (lvl - deepest < 2 || mid_gx < 0 || mid_gz < 0 || mid_gx >= N || mid_gz >= N
+                    || filled[(size_t)mid] != lvl || filled[(size_t)mid] <= h[(size_t)mid]) {
+                continue;
+            }
+            const float req = std::min(std::sqrt((float)cells.size() / 3.14159f) * RIV_G * 0.8f, 260.0f);
+            const float wx_ = hi_x - lo_x + RIV_G, wz_ = hi_z - lo_z + RIV_G;
+            const float asp = clampf(std::sqrt(wx_ / wz_), 0.6f, 1.6f);
+            L.rx = std::max(req * asp, RIV_G * 0.35f);
+            L.rz = std::max(req / asp, RIV_G * 0.35f);
             // The rim: every column the ellipse's edge passes (a stud apart).
             int rim = INT_MAX;
             const int steps = (int)std::ceil(6.2831853f * std::max(L.rx, L.rz) / STUD_M);
@@ -2127,6 +2143,47 @@ static void river_column(const GenParams &p, uint32_t seed, int x, int z, BColum
     col.bound_p = (col.sb + col.amp + 1) * PLATES_PER_CELL - 1;
     const float deepest = std::max(p.caves ? p.cave_max_depth_m : 0.0f, p.ravines ? p.ravine_depth_m : 0.0f);
     col.low_p = (col.sb - col.amp - fbrick(deepest) - 2) * PLATES_PER_CELL;
+}
+
+bool river_near(const GenParams &p, uint32_t seed, int x, int z, float extra_m) {
+    if (!p.rivers || t_no_rivers) {
+        return false;
+    }
+    const float fx = (float)x * STUD_M, fz = (float)z * STUD_M;
+    int ox = 0, oz = 0;
+    if (continent_value(p, seed, fx, fz, &ox, &oz) < p.shore_pt) {
+        return false;
+    }
+    const std::shared_ptr<const RNet> net = river_net(p, seed, ox, oz);
+    auto lt = net->lbuckets.find(bkey(fx, fz));
+    if (lt != net->lbuckets.end()) {
+        for (uint32_t id : lt->second) {
+            const RLake &L = net->lakes[id];
+            const float ux = (fx - L.cx) / (L.rx + extra_m), uz = (fz - L.cz) / (L.rz + extra_m);
+            if (ux * ux + uz * uz < 1.0f) {
+                return true;
+            }
+        }
+    }
+    const float ms = RIV_G * 1.6f, ma = p.river_meander * RIV_G * 0.35f;
+    const float wx = fx + ma * pfbm2(fx / ms, fz / ms, seed + 2101U, 2);
+    const float wz = fz + ma * pfbm2(fx / ms + 7.3f, fz / ms - 3.1f, seed + 2111U, 2);
+    auto it = net->buckets.find(bkey(wx, wz));
+    if (it == net->buckets.end()) {
+        return false;
+    }
+    for (uint32_t id : it->second) {
+        const RSeg &s = net->segs[id];
+        const float ex = s.bx - s.ax, ez = s.bz - s.az;
+        const float len2 = ex * ex + ez * ez;
+        const float t = len2 > 1e-6f ? clampf(((wx - s.ax) * ex + (wz - s.az) * ez) / len2, 0.0f, 1.0f) : 0.0f;
+        const float dx = wx - (s.ax + ex * t), dz = wz - (s.az + ez * t);
+        const float r = s.hw + std::min(extra_m, s.reach - s.hw);
+        if (dx * dx + dz * dz < r * r) {
+            return true;
+        }
+    }
+    return false;
 }
 
 int river_level_at(const GenParams &p, uint32_t seed, int x, int z) {

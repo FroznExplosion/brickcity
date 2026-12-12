@@ -311,6 +311,22 @@ func _rivers(c0: Vector2i) -> void:
 						break
 		if chan.x != 1 << 30 and fall.x != 1 << 30:
 			break
+	# A network lake (5b): water at one level 16 studs every way.
+	var lake := Vector2i(1 << 30, 0)
+	for r in range(0, 12000, 24):
+		var n := maxi(1, int(TAU * r / 24.0))
+		for k in n:
+			var a := TAU * k / n
+			var c := c0 + Vector2i(int(r * cos(a)), int(r * sin(a)))
+			var lv := BrickFluid.lake_top(c.x, c.y)
+			if lv == none or BrickFluid.lake_top(c.x + 16, c.y) != lv or BrickFluid.lake_top(c.x - 16, c.y) != lv \
+					or BrickFluid.lake_top(c.x, c.y + 16) != lv or BrickFluid.lake_top(c.x, c.y - 16) != lv \
+					or BrickTerrain.river_at(c.x, c.y) != lv:
+				continue
+			lake = c
+			break
+		if lake.x != 1 << 30:
+			break
 	print("[tgen] river scan %d ms" % (Time.get_ticks_msec() - t0))
 	if chan.x == 1 << 30:
 		print("[tgen] no river within 9000 studs")
@@ -321,6 +337,15 @@ func _rivers(c0: Vector2i) -> void:
 	var from := water + Vector3(14, 9, 10)
 	await _view(from, water - from, "river_bank", 360)
 	await _view(water + Vector3(0, 60, 0) + Vector3(-25, 0, -25), Vector3(0.4, -1.0, 0.4), "river_above", 240)
+	# The far tier from high up: rivers as lines of water-coloured cells.
+	await _view(water + Vector3(-60, 150, -60), Vector3(1, -0.55, 1), "river_far", 300)
+	if lake.x != 1 << 30:
+		var ll := BrickFluid.lake_top(lake.x, lake.y)
+		print("[tgen] network lake at %s, water course %d" % [lake, ll])
+		var lw := Vector3((lake.x + 0.5) * stud, (ll + 1) * 3 * plate, (lake.y + 0.5) * stud)
+		await _view(lw + Vector3(30, 14, 22), Vector3(-30, -14, -22), "river_lake", 360)
+	else:
+		print("[tgen] no network lake within 12000 studs")
 	if fall.x == 1 << 30:
 		print("[tgen] no waterfall within 9000 studs")
 		return

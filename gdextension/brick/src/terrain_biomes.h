@@ -369,6 +369,10 @@ bool sky_near(const GenParams &p, uint32_t seed, int x, int z);
 /// it, over the bed), INT_MIN when the column is no channel. The first ask
 /// of a continent builds its network (~0.1 s; others asking then wait).
 int river_level_at(const GenParams &p, uint32_t seed, int x, int z);
+/// Is a river's channel or a network lake within `extra_m` of column
+/// (x, z)? For the far tier, whose cells stand for many columns (a narrow
+/// channel would only show where a cell's middle fell in it).
+bool river_near(const GenParams &p, uint32_t seed, int x, int z, float extra_m);
 
 /// Lakes above the sea: the water level (a course) of the lake over column
 /// (x, z), INT_MIN when none; `bed`, when given, gets the course of its bowl's

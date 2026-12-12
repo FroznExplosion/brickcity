@@ -50,7 +50,8 @@ const SIZE := 20
 const CLEAR := 12
 ## Every kind; a solve brick placed by a player gets one at random
 ## (`place_kind` set: that one), and the wrench's RMB steps to the next.
-const KINDS := ["combination", "lights_out", "light_once", "order", "simon", "sliding", "hold_down", "sum"]
+const KINDS := ["combination", "lights_out", "light_once", "order", "simon", "sliding", "hold_down", "sum",
+		"aqueduct", "lava_aqueduct"]
 ## Colour + shape + name: a colour is never the only way to tell two apart.
 const SYMBOLS := [
 	{"name": "RED CIRCLE", "colour": Color(0.78, 0.14, 0.12), "shape": "circle"},
@@ -307,6 +308,7 @@ static func make_site(w, c: Vector3i, f: int, kind: String, sd: int, difficulty 
 ## Lay the site's puzzle from its kind and seed (the old one taken first).
 static func _generate(w, s: Dictionary) -> void:
 	_take_parts(w, s)
+	PuzzleAqueduct.drain(w, s)   # its water (an aqueduct's), before the new layout
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([str(s.kind), int(s.seed)])
 	_level(w, s)
@@ -316,6 +318,8 @@ static func _generate(w, s: Dictionary) -> void:
 			_make_combination(w, s, rng)
 		"sliding":
 			PuzzleSlide.make(w, s, rng)
+		"aqueduct", "lava_aqueduct":
+			PuzzleAqueduct.make(w, s, rng)
 		_:
 			if PuzzlePlates.is_kind(str(s.kind)):
 				PuzzlePlates.make(w, s, rng)
@@ -358,6 +362,23 @@ static func reset(w, id: int) -> bool:
 	w._changed()
 	say(w, "[a deep rumble -- the puzzle sets itself back]")
 	return true
+
+
+## RMB on a plate cell of the ground (not a device): a site's own cell may
+## do something -- an aqueduct's tile turns. True if it did.
+static func use_cell(w, c: Vector3i, how: String) -> bool:
+	for id in w.sites:
+		var s: Dictionary = w.sites[id]
+		if bool(s.solved) or not PuzzleAqueduct.is_kind(str(s.kind)):
+			continue
+		var lo: Vector3i = s.lo
+		var hi: Vector3i = s.hi
+		if c.x < lo.x or c.x > hi.x or c.z < lo.z or c.z > hi.z:
+			continue
+		if PuzzleAqueduct.use_cell(w, s, c, how):
+			w._logic_dirty = true
+			return true
+	return false
 
 
 ## Is any site waiting to reset itself (played, unsolved)? Keeps the wiring
@@ -505,6 +526,7 @@ static func remove_site(w, id: int) -> void:
 		return
 	var s: Dictionary = w.sites[id]
 	_take_parts(w, s)
+	PuzzleAqueduct.drain(w, s)
 	w.sites.erase(id)
 	for c in w.devices:
 		if int(w.devices[c].get("bound", -1)) == id:
@@ -577,6 +599,8 @@ static func check(w, s: Dictionary) -> bool:
 			return _check_combination(w, s)
 		"sliding":
 			return PuzzleSlide.check(w, s)
+		"aqueduct", "lava_aqueduct":
+			return PuzzleAqueduct.check(w, s)
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.check(w, s)
 	return false
@@ -863,6 +887,8 @@ static func solution(_w, s: Dictionary) -> Array:
 			return (s.data.get("code", []) as Array).duplicate()
 		"sliding":
 			return PuzzleSlide.solution(s)
+		"aqueduct", "lava_aqueduct":
+			return PuzzleAqueduct.solution(s)
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.solution(s)
 	return []
