@@ -122,7 +122,12 @@ blocking:
   failed 2 of 3 runs with 0 tiles moved, then passed (4 tiles) with nothing
   changed; no lake or river over the patch (`BrickFluid.lake_top`). The check
   now prints the outlet's pressure, the valve, the lake tops and the front
-  cell: read them on the next failure. Not caused by 5c (no pipe code
+  cell. Next failure (2026-12-12, full run): pressure 1 (the pond had
+  dropped from 2 to 1 -- the jet before it sprays some away and the refill
+  is waited on as "intake 2"), valve open, no lake, front cell empty, 0
+  tiles in the 400 frames: an outlet at pressure 1 pours slowly, so the
+  likely fix is the gate refilling the pond until the intake reads 2 right
+  before the valve opens, or a longer wait at pressure 1. Not caused by 5c (no pipe code
   touched; `wiring_pipes_probe` 124 ok).
 - The winch gate picture `user://dev/wiring_winch.png` is badly framed (the
   winch and rope at the top are cut off); the checks read bricks, not it.
@@ -157,7 +162,7 @@ blocking:
   - `tools/probes/wiring_parts_probe.gd` (115 ok: all of 5c)
   - `tools/probes/wiring_medium_probe.gd` (81 ok: all of 5d but the pipe pieces)
   - `puzzle_probe` (135), `inventory_probe` (166) as neighbours.
-  - `res://scenes/terrain_test.tscn -- --gate=wiring` (235 ok, windowed,
+  - `res://scenes/terrain_test.tscn -- --gate=wiring` (245 ok, windowed,
     about 4 min). `--traps`, `--gaps`, `--pipes`, `--turns`, `--bore`, `--parts`, `--medium` run one part
     alone. Each part's patch must start clean (`wr.clear()`): a leftover
     device from an earlier part blocks placing.
