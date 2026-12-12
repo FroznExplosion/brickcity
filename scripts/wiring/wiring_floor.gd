@@ -141,7 +141,7 @@ static func hurt(w, box: AABB, melees: float) -> int:
 		if target == null:
 			continue
 		var pk := DamagePacket.new(CombatScale.melee(1) * melees, null, null)
-		pk.hit_position = (p as Node3D).global_position
+		pk.hit_position = p.chest() if p.has_method("chest") else Vector3.ZERO   # a Pawn is no Node3D
 		pk.hit_normal = Vector3.UP
 		DamageSystem.resolve(pk, target)
 		n += 1

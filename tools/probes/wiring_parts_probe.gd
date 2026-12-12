@@ -549,6 +549,14 @@ func _charge(w: MineWiring) -> void:
 			and bool(w.devices[far].armed))
 	_ticks(w, 2)
 	_ok("and it goes off", not w.devices.has(far) and _blasts.size() == 3)
+	var dug := Vector3i(20, 0, 0)
+	w.place_device(dug, &"charge_brick")
+	_ticks(w, 2)
+	_box_edit(Vector3i(20, -1, 0), Vector3i(20, -1, 0), 0)
+	w.check(Vector3i(19, -2, -1), Vector3i(21, 3, 1))
+	_ok("its ground dug away: set off, not broken", w.devices.has(dug) and bool(w.devices[dug].get("armed", false)))
+	_ticks(w, 2)
+	_ok("and it goes off", not w.devices.has(dug) and _blasts.size() == 4)
 	WiringCharge.blast_fn = Callable()
 
 

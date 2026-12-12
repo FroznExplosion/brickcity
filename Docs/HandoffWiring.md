@@ -23,11 +23,13 @@ wiring** (the item "Wire" keeps the id `cable`; redstone ore shows as "Wire ore"
 | 6b | hydraulics: pipes, intake, valve, pressure sensor; pump, hydraulic piston; outlets, jets, leaks, lava; pipe brick (MAT 43); budget, hose reel | 32-36 |
 | 4b | turntable (the mover turns as well as steps), winch | 37, 38 |
 | 5b | placer (lays a brick from its slots), breaker (breaks the brick in front; reach 1 or 2) | 39 |
+| 5c | the cheap parts: toggle, dice, timer, counter level; keys, keyhole, item detector; spike strip, crumble tile, spring tile; charge brick; false wall, hidden button; the alarm calls wolves and boars | 40, 41 |
 
 Last merge into main: stage 5b (placer and breaker), 2026-12-11. Branch
 `mine-wiring` has nothing unmerged.
 
-Code: `scripts/wiring/` -- `mine_wiring.gd` (`MineWiring`, the layer, nets,
+Code: `scripts/wiring/` -- 5c's `wiring_logic.gd`, `wiring_keys.gd`,
+`wiring_floor.gd`, `wiring_charge.gd`, `wiring_secret.gd`; `mine_wiring.gd` (`MineWiring`, the layer, nets,
 tick, devices), `wiring_traps.gd` (kit, sensors, counter, comparator; static,
 never names MineWiring), `wiring_links.gd` (wireless, wire brick, pipe
 brick), `wiring_pipes.gd` (`WiringPipes`: hydraulics), `wiring_turntable.gd`
@@ -66,12 +68,11 @@ LMB, facing, wrench) and `mine_world.gd` (setup, check, shot, blast, save,
    (38). Tests: `tools/probes/wiring_turn_probe.gd`, `--gate=wiring --turns`.
 3. **5b Placer and breaker bricks -- DONE (2026-12-11).** MineWiring.md
    39. Tests: `tools/probes/wiring_bore_probe.gd`, `--gate=wiring --bore`.
-4. **5c the cheap parts, then 5d the medium parts -- NEXT** (the user,
-   2026-12-11: "plan to implement all of them, all the cheap ones, then the
-   medium ones; then we talk about the big two"). The list and the step
-   plans are MineWiring.md 40 (40.2 cheap: logic, keys, floor traps, charge
-   brick, secret, loose ends; 40.3 medium). Teleporters and minecarts are
-   parked until the user talks them over.
+4. **5c the cheap parts -- DONE (2026-12-11)** (MineWiring.md 41: six steps,
+   each merged). Tests: `tools/probes/wiring_parts_probe.gd`,
+   `--gate=wiring --parts`. **5d the medium parts -- NEXT** (MineWiring.md
+   40.3, ten steps; the user said to do them after 5c). Teleporters and
+   minecarts are parked until the user talks them over.
 5. **8 Generated traps**: the world stamps trap rooms (dungeons, towers)
    into the field, using the 5c/5d parts.
 6. **2b Ponder-style dioramas**: a small animated scene per part, played
@@ -137,9 +138,10 @@ blocking:
   - `tools/probes/wiring_pipes_probe.gd` (124 ok)
   - `tools/probes/wiring_turn_probe.gd` (38 ok: turntable and winch)
   - `tools/probes/wiring_bore_probe.gd` (38 ok: placer and breaker)
+  - `tools/probes/wiring_parts_probe.gd` (113 ok: all of 5c)
   - `puzzle_probe` (135), `inventory_probe` (166) as neighbours.
   - `res://scenes/terrain_test.tscn -- --gate=wiring` (224 ok, windowed,
-    about 4 min). `--traps`, `--gaps`, `--pipes`, `--turns`, `--bore` run one part
+    about 4 min). `--traps`, `--gaps`, `--pipes`, `--turns`, `--bore`, `--parts` run one part
     alone. Each part's patch must start clean (`wr.clear()`): a leftover
     device from an earlier part blocks placing.
   - Never run `terrain_test.tscn` without a `--gate` flag: it re-saves the

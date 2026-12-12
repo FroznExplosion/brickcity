@@ -2065,6 +2065,28 @@ Stage 5c's six steps are done. `--gate=wiring --parts`
 (`scripts/wiring/wiring_parts_gate.gd`) checks them in the real world: see
 41.7.
 
+### 41.7 The gate for 5c (2026-12-12)
+
+`--gate=wiring --parts` (`scripts/wiring/wiring_parts_gate.gd`, after the
+bore in the full run), on a dry stone plateau: the builder's RMB puts a red
+key in a red keyhole and a lamp beside it lights, RMB again gives it back;
+a zombie held on a spike strip is hurt when its lever goes on; a zombie on a
+crumble tile and one on a spring tile (let go: a held creature presses no
+tile, `MineWiring.creature_feet`) -- the tile gone about a second later, the
+other thrown; two charge bricks in a stone wall go off as a chain and the
+wall round them is broken; a false wall in a gap of a stone wall takes its
+look and a ray through it hits the stone behind. Picture
+`user://dev/wiring_parts.png`.
+
+What the gate found, fixed:
+
+- `WiringFloor.hurt` read a `Pawn` as a `Node3D` (it is not): the script
+  error ended the tick's floor and charge work. It takes `pawn.chest()` now.
+- The second charge of a chain was broken by `check` when the first one's
+  bricks landed (the blast took its ground) before its fuse burnt down. A
+  charge brick that loses its ground is now **set off** instead of broken
+  (`MineWiring.check`), as a shot or a blast sets it off.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,
