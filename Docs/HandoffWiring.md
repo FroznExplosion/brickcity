@@ -108,6 +108,12 @@ blocking:
   follow what it pushed); the placer lays whole 1x1 bricks of a block in its
   own first colour only (no pieces, chests, fluids); the breaker takes no
   parts or detail pieces.
+- FLAKY (2026-12-12): `--pipes`' "outlet: ... runs out of its front" check
+  failed 2 of 3 runs with 0 tiles moved, then passed (4 tiles) with nothing
+  changed; no lake or river over the patch (`BrickFluid.lake_top`). The check
+  now prints the outlet's pressure, the valve, the lake tops and the front
+  cell: read them on the next failure. Not caused by 5c (no pipe code
+  touched; `wiring_pipes_probe` 124 ok).
 - The winch gate picture `user://dev/wiring_winch.png` is badly framed (the
   winch and rope at the top are cut off); the checks read bricks, not it.
 - The old `--gate=inventory` 11 failures are gone (`inventory_probe` 166 ok).
