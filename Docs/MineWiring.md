@@ -2297,6 +2297,27 @@ the feet, nothing beside; a pawn's two values start at 1. `moves_probe` 39,
 `pawn_probe` 7 ok (the player's moves and the pawn unchanged). The slide and
 the slow walk on real ground: `--gate=wiring --medium`.
 
+### 42.9 Step 9, pipe pieces (2026-12-12)
+
+- **Straight, elbow and tee pipes** (`pipe_straight`, `pipe_elbow`,
+  `pipe_tee`; bricks facing a way): open at their front and back (straight),
+  front and right (elbow), front, left and right (tee). Plain pipe tiles join
+  every pipe beside them; a piece joins only the pipe nets on its open sides
+  and the pieces whose open sides meet its own -- in `WiringPipes.evaluate`
+  each piece is a node of the valves' union (a valve always open between its
+  openings, `openings`). Its pressure is its joined set's (shown by its
+  joint's glow and the readout). RMB turns it a quarter (the wrench too).
+- The routing **puzzle kind** (a site that lays a grid of pieces turned
+  wrong) is the puzzles area's (`scripts/puzzles/`, another chat's): the
+  pieces are what it needs; a hand-built one is the PIPE PUZZLE in the
+  guide's traps list.
+- Recipes: 2 straight or elbow pipes from 2 pipe and 1 stone, 2 tees from 3
+  pipe and 1 stone. In the guide's "Water pressure" with tips.
+
+Tests: `wiring_pipes_probe` -- 129 ok, the pieces' 5: an intake's 3 through
+two straights to the pipe after them; the second turned a quarter: 0; turned
+back: 3; an elbow carries it round the corner and not on.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,
