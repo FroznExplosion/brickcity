@@ -23,13 +23,17 @@ wiring** (the item "Wire" keeps the id `cable`; redstone ore shows as "Wire ore"
 | 6b | hydraulics: pipes, intake, valve, pressure sensor; pump, hydraulic piston; outlets, jets, leaks, lava; pipe brick (MAT 43); budget, hose reel | 32-36 |
 | 4b | turntable (the mover turns as well as steps), winch | 37, 38 |
 | 5b | placer (lays a brick from its slots), breaker (breaks the brick in front; reach 1 or 2) | 39 |
+| 5d | the medium parts: crusher (moves hurt), blade; sensor who, weight plate, sound sensor; turret; laser, mirror, receiver; float brick; smoke vent; boulder; glue and ice tiles; pipe pieces; bow, primed grenade | 40, 42 |
 | 5c | the cheap parts: toggle, dice, timer, counter level; keys, keyhole, item detector; spike strip, crumble tile, spring tile; charge brick; false wall, hidden button; the alarm calls wolves and boars | 40, 41 |
 
 Last merge into main: stage 5b (placer and breaker), 2026-12-11. Branch
 `mine-wiring` has nothing unmerged.
 
 Code: `scripts/wiring/` -- 5c's `wiring_logic.gd`, `wiring_keys.gd`,
-`wiring_floor.gd`, `wiring_charge.gd`, `wiring_secret.gd`; `mine_wiring.gd` (`MineWiring`, the layer, nets,
+`wiring_floor.gd`, `wiring_charge.gd`, `wiring_secret.gd`; 5d's
+`wiring_blade.gd`, `wiring_sense.gd`, `wiring_turret.gd`, `wiring_laser.gd`,
+`wiring_float.gd`, `wiring_smoke.gd`, `wiring_boulder.gd` (and pieces in
+`wiring_pipes.gd`, glue/ice in `wiring_floor.gd`); `mine_wiring.gd` (`MineWiring`, the layer, nets,
 tick, devices), `wiring_traps.gd` (kit, sensors, counter, comparator; static,
 never names MineWiring), `wiring_links.gd` (wireless, wire brick, pipe
 brick), `wiring_pipes.gd` (`WiringPipes`: hydraulics), `wiring_turntable.gd`
@@ -70,10 +74,12 @@ LMB, facing, wrench) and `mine_world.gd` (setup, check, shot, blast, save,
    39. Tests: `tools/probes/wiring_bore_probe.gd`, `--gate=wiring --bore`.
 4. **5c the cheap parts -- DONE (2026-12-11)** (MineWiring.md 41: six steps,
    each merged). Tests: `tools/probes/wiring_parts_probe.gd`,
-   `--gate=wiring --parts`. **5d the medium parts -- NEXT** (MineWiring.md
-   40.3, ten steps; the user said to do them after 5c). Teleporters and
-   minecarts are parked until the user talks them over.
-5. **8 Generated traps**: the world stamps trap rooms (dungeons, towers)
+   `--gate=wiring --parts`. **5d the medium parts -- DONE (2026-12-12)**
+   (MineWiring.md 42: ten steps, each merged). Tests:
+   `tools/probes/wiring_medium_probe.gd` (81 ok; the pipe pieces in
+   `wiring_pipes_probe`), `--gate=wiring --medium`. Teleporters and
+   minecarts are parked until the user talks them over -- ask them next.
+5. **8 Generated traps -- NEXT after the big two are talked over**: the world stamps trap rooms (dungeons, towers)
    into the field, using the 5c/5d parts.
 6. **2b Ponder-style dioramas**: a small animated scene per part, played
    from the guide.
@@ -104,6 +110,10 @@ blocking:
   (pressure is instant over a net); the jet pushes only what is in front.
 - Turntable: one quarter at a time, the group's clutch limit is the piston's
   (12). Winch: 16 courses of rope at most, 12 bricks, steps of one course.
+- 5d damage numbers are placeholders (crusher 0.5, blade 0.4 a melee hit,
+  boulder by speed up to 1.5, the bow's arrow 0.35): Armory Ledger rows are
+  the user's to add. Smoke is a translucent box (no volumetric fog in the
+  mine world). The bow lives in MineBuilder, not the arsenal.
 - Placer and breaker: a bore does not walk on by itself (a piston does not
   follow what it pushed); the placer lays whole 1x1 bricks of a block in its
   own first colour only (no pieces, chests, fluids); the breaker takes no
@@ -145,9 +155,10 @@ blocking:
   - `tools/probes/wiring_turn_probe.gd` (38 ok: turntable and winch)
   - `tools/probes/wiring_bore_probe.gd` (38 ok: placer and breaker)
   - `tools/probes/wiring_parts_probe.gd` (115 ok: all of 5c)
+  - `tools/probes/wiring_medium_probe.gd` (81 ok: all of 5d but the pipe pieces)
   - `puzzle_probe` (135), `inventory_probe` (166) as neighbours.
   - `res://scenes/terrain_test.tscn -- --gate=wiring` (235 ok, windowed,
-    about 4 min). `--traps`, `--gaps`, `--pipes`, `--turns`, `--bore`, `--parts` run one part
+    about 4 min). `--traps`, `--gaps`, `--pipes`, `--turns`, `--bore`, `--parts`, `--medium` run one part
     alone. Each part's patch must start clean (`wr.clear()`): a leftover
     device from an earlier part blocks placing.
   - Never run `terrain_test.tscn` without a `--gate` flag: it re-saves the
