@@ -144,9 +144,9 @@ blocking:
   - `tools/probes/wiring_pipes_probe.gd` (124 ok)
   - `tools/probes/wiring_turn_probe.gd` (38 ok: turntable and winch)
   - `tools/probes/wiring_bore_probe.gd` (38 ok: placer and breaker)
-  - `tools/probes/wiring_parts_probe.gd` (113 ok: all of 5c)
+  - `tools/probes/wiring_parts_probe.gd` (115 ok: all of 5c)
   - `puzzle_probe` (135), `inventory_probe` (166) as neighbours.
-  - `res://scenes/terrain_test.tscn -- --gate=wiring` (224 ok, windowed,
+  - `res://scenes/terrain_test.tscn -- --gate=wiring` (235 ok, windowed,
     about 4 min). `--traps`, `--gaps`, `--pipes`, `--turns`, `--bore`, `--parts` run one part
     alone. Each part's patch must start clean (`wr.clear()`): a leftover
     device from an earlier part blocks placing.
