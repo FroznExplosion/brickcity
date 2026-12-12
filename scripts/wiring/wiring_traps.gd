@@ -986,6 +986,7 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 			out.append("watches %s (RMB)" % FLUID_NAMES[clampi(int(d.setting), 0, 2)])
 	if d.item == &"counter":
 		out.append("count %d of %d (RMB)" % [int(d.get("count", 0)), int(d.setting)])
+	out.append_array(WiringLogic.readout(w, c, d))
 	if d.item == &"comparator":
 		var f := clampi(int(d.facing), 0, 3)
 		var right := SIDES[w.right_of(f)]
