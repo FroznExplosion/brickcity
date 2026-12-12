@@ -435,6 +435,19 @@ static func _model(d: Dictionary) -> Node3D:
 					_part(inner, _box(Vector3(0.04, 0.3, 0.12)), _mat(Color(0.05, 0.05, 0.05), 0.8), Vector3(0.46, 0.36, 0))
 				else:
 					_part(inner, _box(Vector3(0.05, 0.42, 0.55)), _mat(Color(0.35, 0.8, 0.9), 0.3), Vector3(0.47, 0.45, 0))
+			elif dm == "spikes" or dm == "crumble" or dm == "spring":
+				# A thin tile: spikes on it, a crack across it, or a green pad.
+				_part(inner, _box(Vector3(1.0, 0.25, 1.0)), _mat(col, 0.6), Vector3(0, 0.125, 0))
+				if dm == "spikes":
+					for ix in 3:
+						for iz in 3:
+							_part(inner, _cyl(0.0, 0.1, 0.5, 4), _mat(Color(0.8, 0.8, 0.84), 0.25),
+									Vector3((ix - 1) * 0.3, 0.5, (iz - 1) * 0.3))
+				elif dm == "crumble":
+					_part(inner, _box(Vector3(0.9, 0.04, 0.08)), _mat(Color(0.12, 0.1, 0.08), 0.9), Vector3(0, 0.27, 0),
+							Basis(Vector3.UP, 0.6))
+				else:
+					_part(inner, _box(Vector3(0.8, 0.2, 0.8)), _mat(Color(0.25, 0.65, 0.3), 0.5), Vector3(0, 0.35, 0))
 			elif dm == "placer" or dm == "breaker":
 				# A block facing +x: a placer's mouth with a brick half out of it,
 				# a breaker's steel bit.

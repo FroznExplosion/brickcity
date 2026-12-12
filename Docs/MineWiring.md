@@ -1958,6 +1958,41 @@ to arrows (0, then 15), saved, cleared, nothing in front, a chest (the
 probe's `WiringKeys.chest_fn`) with and without its gold. The other wiring
 probes as in 41.1, `inventory_probe` 166 ok.
 
+### 41.3 Step 3, floor traps (2026-12-11)
+
+Code: `scripts/wiring/wiring_floor.gd` (`WiringFloor`). Three tiles a plate
+thick, a stud square, each with a collider to stand on.
+
+- **Spike strip** (`spike_strip`): powered (any side), its spikes come up
+  (a quick slide of nine steel points); whoever's feet are on it is hurt a
+  quarter of a melee hit through `DamageSystem.resolve` (as the arrow
+  hurts), again every 10 ticks while they stay; unpowered, down and safe.
+  The player on foot and creatures (`WiringFloor.hurt`, the same reach of
+  pawns as the jet's push). Damage: a placeholder, as the arrow's.
+- **Crumble tile** (`crumble_tile`): stepped on (`_pressed`, so a creature
+  or a pushable block too), it cracks and is gone 10 ticks (1 s) later --
+  taken away with nothing dropped, its look falling and fading. It does not
+  grow back (40.4's default). It may be laid out over a gap when the ground
+  or another crumble tile is beside it at its plate; when its holder falls,
+  it crumbles too (one standing is never broken by `check` for being
+  unheld: `_supported` lets it be and `WiringFloor.evaluate` crumbles it).
+  Needs no wire.
+- **Spring tile** (`spring_tile`, facing): stepped on, or its power turning
+  on, it throws whoever is on it 9 m/s up -- or (RMB) up and 7 m/s forward
+  along its arrow -- through the pawns' shove (`WiringPipes.push`, the
+  jet's). It rests 10 ticks before it throws again.
+- Guide: in "Traps" with tips; SPIKE CORRIDOR and CRUMBLING BRIDGE in the
+  traps list. Recipes: spike strip (stone 2, iron 2, wire 1), crumble tiles
+  (stone 3: 4 tiles), spring tile (stone 2, iron 2, wood 2).
+
+Tests: `wiring_parts_probe` -- 86 ok, the floor's 25 (the probe's
+`WiringFloor.hurt_fn` and `WiringPipes.push_fn`): spikes hurt only the one
+on them, at once and 10 ticks later, never while down; a crumble tile
+cracks when stepped on, goes a second later, the one it held over a hole
+goes next, one with nothing to hold it is not laid; a spring tile throws
+straight up, rests, throws again, up and forward after RMB, fires on a
+power edge. The other wiring probes as before.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

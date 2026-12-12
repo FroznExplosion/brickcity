@@ -28,7 +28,7 @@ const GROUPS := [
 	["Shows and opens", [&"lamp", &"number_display", &"door", &"trapdoor", &"gate_tile"]],
 	["Moves bricks", [&"piston", &"sticky_piston", &"turntable", &"winch", &"release_brick"]],
 	["Lays and breaks", [&"placer", &"breaker"]],
-	["Traps", [&"dispenser", &"arrow", &"dropper", &"alarm"]],
+	["Traps", [&"dispenser", &"arrow", &"dropper", &"alarm", &"spike_strip", &"crumble_tile", &"spring_tile"]],
 	["Wireless", [&"wire_transmitter", &"wire_receiver"]],
 	["Water pressure", [&"pipe", &"pipe_brick", &"intake", &"hose_reel", &"pump", &"valve", &"pressure_sensor", &"hydraulic_piston", &"outlet", &"water_jet"]],
 	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long", &"slide_key", &"push_block", &"reset_lever", &"locked_chest"]],
@@ -67,6 +67,9 @@ const TIPS := {
 	&"release_brick": "Hold a bridge or a roof up on release bricks: power them and the real collapse drops it. One course of bricks alone is not joined sideways -- build two lapped courses so the rest holds until you let go.",
 	&"dispenser": "Weapons do damage (arrows, a gun's rounds, grenades); anything else lands as an item a few metres out. A gun stays in it and reloads by itself.",
 	&"dropper": "The quiet one: it only ever drops a pickup.",
+	&"spike_strip": "A corridor floor of spike strips on a clock: up, down, up -- time your run. On a motion sensor: they rise as someone comes.",
+	&"crumble_tile": "A bridge of crumble tiles over a pit: run, do not stop. Lay ordinary bricks among them and only the wrong ones fall.",
+	&"spring_tile": "Up and forward at the edge of a gap: a jump pad. Under a low ceiling: someone gets hurt.",
 	&"alarm": "Wire it to an observer or a motion sensor: dig into the vault and the zombies come.",
 	&"intake": "Only water you gathered has pressure: a cistern up a hill is a charge you can see -- and shoot the dam, and it is gone.",
 	&"valve": "Wired to a pressure tile: step on it and the pipes behind it fill.",
@@ -100,6 +103,8 @@ const TRAPS := [
 	"BORE STEP: a breaker with a reach of 2 standing on a brick in front of a piston, both on one sequencer: breaker on (it bites two bricks deep in front), then piston out -- the brick and the breaker step into the hole. One step a piston: a piston does not follow what it pushed.",
 	"RISING ROOM: a pressure tile inside the room -> a NOT gate -> the door (it shuts behind you) and -> a timer brick of 60 s -> a latch (set) -> a valve on a cistern's pipe, outlets in the ceiling. Wire the room's puzzle (a lever, a solve brick's channel) to the timer's right side: solve it in time and the water never comes.",
 	"KEY VAULT: a door wired to a keyhole brick; the key in a chest at the far end of the dungeon, guarded by the traps between. A second keyhole of another colour on an AND gate: two keys, two players.",
+	"SPIKE CORRIDOR: spike strips down a corridor, every other one on a NOT gate, both rows on one lever or a clock: one row is always up. A motion sensor at the far end turns the clock on.",
+	"CRUMBLING BRIDGE: a walkway of crumble tiles over a pit, held at both ends by the ground; a spring tile at the near end for the bold.",
 	"THE THIRD STEP: a pressure tile -> a counter set to 3 -> a trapdoor just past the tile: the third time someone steps on it, the floor drops.",
 ]
 
