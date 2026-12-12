@@ -1342,6 +1342,9 @@ public:
     /// The floating islands over column (x, z) (Docs/TerrainGen2.md 4):
     /// (runs, the top run's bottom course, its top course); (0, 0, 0) none.
     static Vector3i sky_island_at(int x, int z);
+    /// A river's water top course over column (x, z), -2147483648 none
+    /// (Docs/TerrainGen2.md 5).
+    static int river_at(int x, int z);
     static PackedStringArray cave_biome_names();
     static PackedByteArray gen_preview(int64_t seed, Dictionary params, int cx, int cz, int w, int h,
             int step, int mode);

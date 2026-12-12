@@ -18,6 +18,11 @@ extends RefCounted
 ## `-- --gate=tgen --sky`: floating islands (TerrainGen2.md 4). A scan out
 ## from the spawn finds the three nearest islands; each is pictured from
 ## beside it, from under it and from over it: user://dev/tgen_sky_<k>_<view>.png.
+##
+## `-- --gate=tgen --rivers`: rivers (TerrainGen2.md 5). A scan out from the
+## spawn finds a river channel and a waterfall (two channel columns side by
+## side whose water differs by 3 courses or more); each is pictured from
+## its bank, after the water has run a while: user://dev/tgen_river_*.png.
 
 var _w: Node
 
@@ -47,6 +52,11 @@ func _run() -> void:
 	var c0 := Vector2i(floori(e.x / stud), floori(e.z / stud))
 	if "--caves" in OS.get_cmdline_user_args():
 		await _caves(c0)
+		print("[tgen] done")
+		w.get_tree().quit()
+		return
+	if "--rivers" in OS.get_cmdline_user_args():
+		await _rivers(c0)
 		print("[tgen] done")
 		w.get_tree().quit()
 		return
@@ -270,3 +280,54 @@ func _sky(c0: Vector2i) -> void:
 		await _view(under, Vector3(m.x, bot_m, m.z) - under, "sky_%d_under" % i, 160)
 		var over := m + Vector3(-r * 1.2, top_m + 25.0, -r * 1.2)
 		await _view(over, Vector3(m.x, top_m, m.z) - over, "sky_%d_over" % i, 160)
+
+
+## A river channel and a waterfall near the spawn, each from its bank.
+func _rivers(c0: Vector2i) -> void:
+	var w := _w
+	var stud := BrickWorld.get_stud_metres()
+	var plate := BrickWorld.get_plate_metres()
+	var none := -2147483648
+	var chan := Vector2i(1 << 30, 0)
+	var fall := Vector2i(1 << 30, 0)
+	var fall_d := Vector2i.ZERO
+	var t0 := Time.get_ticks_msec()
+	for r in range(0, 9000, 12):
+		var n := maxi(1, int(TAU * r / 12.0))
+		for k in n:
+			var a := TAU * k / n
+			var c := c0 + Vector2i(int(r * cos(a)), int(r * sin(a)))
+			var lv := BrickFluid.lake_top(c.x, c.y)
+			if lv == none:
+				continue
+			if chan.x == 1 << 30 and lv > BrickFluid.get_sea_course() + 4:
+				chan = c
+			if fall.x == 1 << 30:
+				for d in [Vector2i(6, 0), Vector2i(-6, 0), Vector2i(0, 6), Vector2i(0, -6)]:
+					var l2 := BrickFluid.lake_top(c.x + d.x, c.y + d.y)
+					if l2 != none and lv - l2 >= 3:
+						fall = c
+						fall_d = d
+						break
+		if chan.x != 1 << 30 and fall.x != 1 << 30:
+			break
+	print("[tgen] river scan %d ms" % (Time.get_ticks_msec() - t0))
+	if chan.x == 1 << 30:
+		print("[tgen] no river within 9000 studs")
+		return
+	var lv0 := BrickFluid.lake_top(chan.x, chan.y)
+	print("[tgen] river at %s, water course %d (%.0f m over the sea)" % [chan, lv0, (lv0 - BrickFluid.get_sea_course()) * 3 * plate])
+	var water := Vector3((chan.x + 0.5) * stud, (lv0 + 1) * 3 * plate, (chan.y + 0.5) * stud)
+	var from := water + Vector3(14, 9, 10)
+	await _view(from, water - from, "river_bank", 360)
+	await _view(water + Vector3(0, 60, 0) + Vector3(-25, 0, -25), Vector3(0.4, -1.0, 0.4), "river_above", 240)
+	if fall.x == 1 << 30:
+		print("[tgen] no waterfall within 9000 studs")
+		return
+	var lv1 := BrickFluid.lake_top(fall.x, fall.y)
+	var lv2 := BrickFluid.lake_top(fall.x + fall_d.x, fall.y + fall_d.y)
+	print("[tgen] waterfall at %s: water %d over %d (%.1f m)" % [fall, lv1, lv2, (lv1 - lv2) * 3 * plate])
+	var top := Vector3((fall.x + 0.5) * stud, (lv1 + 1) * 3 * plate, (fall.y + 0.5) * stud)
+	var side := Vector3(fall_d.y, 0, -fall_d.x).normalized()
+	var look_from := top + Vector3(fall_d.x, 0, fall_d.y).normalized() * 14.0 + side * 10.0 + Vector3(0, 2, 0)
+	await _view(look_from, top - look_from, "river_fall", 420)
