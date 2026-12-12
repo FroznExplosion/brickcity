@@ -90,7 +90,7 @@ func _build_set() -> void:
 	_fire_light.light_energy = 1.4
 	_mug_spilled(false)
 	_cellar_light = _light(Vector3(-8.0, 0.4, 4.0), Color(0.6, 0.25, 1.0), 4.0)
-	_portal_light = _light(MissionHouse.PORTAL + Vector3(0.0, 1.5, 0.0), Color(0.6, 0.25, 1.0), 10.0)
+	_portal_light = _light(house.portal + Vector3(0.0, 1.5, 0.0), Color(0.6, 0.25, 1.0), 10.0)
 	_rack = _box(GEAR_AT + Vector3(0.0, 0.9, 0.0), Vector3(1.6, 1.8, 0.4), Color(0.6, 0.45, 0.2), "GearRack")
 	_box(PILE_AT + Vector3(0.0, 0.3, 0.0), Vector3(1.4, 0.6, 1.0), DefenseLooks.RED, "BrickPile")
 	_ghost_fig = _shape(CapsuleMesh.new(), Color(0.7, 0.5, 1.0, 0.6), "TheGhost", true)
@@ -122,7 +122,7 @@ func _place_cast(walk: bool) -> void:
 		if st in ["ghost", "gear", "fight"]:
 			to = BACK[i]
 		elif st == "grab":
-			to = MissionHouse.PORTAL + Vector3(4.0 + i * 0.8, 0.05, 6.0 - i * 1.5)
+			to = house.portal + Vector3(4.0 + i * 0.8, 0.05, 6.0 - i * 1.5)
 		elif st in ["pull", "gone"]:
 			continue
 		if walk:
@@ -130,7 +130,7 @@ func _place_cast(walk: bool) -> void:
 		else:
 			fig.position = to
 		fig.look_at(Vector3(FIREPLACE.x, fig.position.y, FIREPLACE.z) if st in ["", "fire", "storm"]
-				else Vector3(MissionHouse.PORTAL.x, fig.position.y, MissionHouse.PORTAL.z), Vector3.UP, true)
+				else Vector3(house.portal.x, fig.position.y, house.portal.z), Vector3.UP, true)
 	var mine := role_of(my_pid)
 	if st in ["", "fire", "storm"] and mine >= 0:
 		pawn.place(SLOTS[mine])
@@ -197,10 +197,10 @@ func _lightning() -> void:
 
 func _ghost_walks() -> void:
 	_ghost_fig.visible = true
-	_ghost_fig.position = MissionHouse.PORTAL_DOOR + Vector3(-4.0, 1.0, 0.0)
+	_ghost_fig.position = house.portal_door + Vector3(-4.0, 1.0, 0.0)
 	_ghost_fig.scale = Vector3.ONE
 	var t := create_tween()
-	t.tween_property(_ghost_fig, "position", MissionHouse.PORTAL + Vector3(0.0, 1.0, 0.0), 3.5)
+	t.tween_property(_ghost_fig, "position", house.portal + Vector3(0.0, 1.0, 0.0), 3.5)
 	t.tween_property(_ghost_fig, "scale", Vector3(0.05, 1.4, 0.05), 0.5)
 	t.tween_callback(func() -> void: _ghost_fig.visible = false)
 
@@ -257,7 +257,7 @@ func _armed() -> bool:
 func _host_check(st: String) -> bool:
 	match st:
 		"cellar":
-			if _any_near(MissionHouse.PORTAL_DOOR, DOOR_REACH):
+			if _any_near(house.portal_door, DOOR_REACH):
 				set_stage("ghost")
 				return true
 		"gear":
@@ -269,7 +269,7 @@ func _host_check(st: String) -> bool:
 				set_stage("fight")
 				return true
 		"grab":
-			if _any_near(MissionHouse.PORTAL, GRAB_REACH):
+			if _any_near(house.portal, GRAB_REACH):
 				set_stage("pull")
 				return true
 	return false
@@ -343,7 +343,7 @@ func _show_pull(since: float) -> void:
 	while _hands.size() < who.size():
 		_hands.append(_shape(BoxMesh.new(), Color(0.65, 0.4, 1.0, 0.7), "Hand", true))
 	var k := clampf(since / float(timed.get("pull", 3.5)), 0.0, 1.0)
-	var mouth := MissionHouse.PORTAL + Vector3(0.0, 1.2, 0.0)
+	var mouth := house.portal + Vector3(0.0, 1.2, 0.0)
 	for i in _hands.size():
 		var h := _hands[i]
 		h.visible = on and i < who.size()
@@ -351,7 +351,7 @@ func _show_pull(since: float) -> void:
 			continue
 		var t: Node3D = who[i]
 		var from: Vector3 = _pull_from.get(t, t.global_position)
-		var at := from.lerp(MissionHouse.PORTAL, k * k)
+		var at := from.lerp(house.portal, k * k)
 		if t == pawn.body:
 			pawn.place(at)
 		elif _npcs.values().has(t):

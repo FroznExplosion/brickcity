@@ -70,10 +70,285 @@ const GUARDS := {"library": [&"armchair", SpecialBehavior.Kind.MIMIC],
 var lights := {}            # room id -> Array[OmniLight3D]
 var _mat_cache := {}
 
+# --------------------------------------------------------------------------- the layout
+## What the mission reads, per house (HauntRun.md 12.10). Each starts as the
+## box house's constant above; `read_layout` replaces it from a house build's
+## marks. The mission reads these, never the constants.
+var player_start := PLAYER_START
+var porch_z := PORCH_Z
+## A house build's entry room: walking into it is the entry act. "" = the
+## box house's porch line (`porch_z`).
+var entry_room := ""
+var front_door: Dictionary = FRONT_DOOR
+var cellar_door: Dictionary = CELLAR_DOOR
+var conservatory_door := CONSERVATORY_DOOR
+var frame := FRAME
+var portal_door := PORTAL_DOOR
+var portal := PORTAL
+var piece_rooms: Dictionary = PIECE_ROOMS
+var guards: Dictionary = GUARDS
+var attic_floor := ATTIC_FLOOR
+var stair_id := STAIR_ID
+var stair_corner := STAIR_CORNER
+var stair_centre := STAIR_CENTRE
+var stair_reach := STAIR_REACH
+var windows: Dictionary = WINDOWS
+## Room id -> [[furniture kind, BaseGhost.Archetype, where]]: what wakes there.
+var residents := {}
+## Room id -> [[where, radius, text]]: what tells the player a room is awake.
+var room_triggers := {}
+## The house build's cells to the world (identity for the box house).
+var xf := Transform3D()
+## True once `read_layout` filled the above from a build: no boxes are made.
+var from_build := false
+## What the build lacked (mark names); those kept the box house's values.
+var missing: Array[String] = []
+var _lanes := {"holdout": [], "defense": []}
+var _stair_r: BuildRecipe
+var _stair_cell := Vector3i.ZERO
+var _panel_r: BuildRecipe
+
+
+func _init() -> void:
+	residents = {
+		"foyer": [[&"coat_rack", BaseGhost.Archetype.MELEE, Vector3(-5, 0, 6)],
+			[&"umbrella_stand", BaseGhost.Archetype.MELEE, Vector3(5, 0, 8)],
+			[&"portrait", BaseGhost.Archetype.MELEE, Vector3(-6, 0, -1)],
+			[&"chandelier", BaseGhost.Archetype.EXPLODER, Vector3(3, 0, 2)]],
+		"library": [[&"lamp", BaseGhost.Archetype.MELEE, Vector3(-11, 0, -8)]],
+		"nursery": [[&"chair", BaseGhost.Archetype.MELEE, Vector3(11, 0, -8)]],
+		"attic": [[&"lamp", BaseGhost.Archetype.EXPLODER, Vector3(-11, 0, -22)]],
+		"parlour": [[&"grandfather_clock", BaseGhost.Archetype.MELEE, Vector3(12, 0, -28)],
+			[&"plates", BaseGhost.Archetype.MELEE, Vector3(6, 0, -24)]],
+	}
+	room_triggers = {
+		"library": [[Vector3(-12.0, 0.0, -14.0), 1.4, "a book was taken from the shelf"]],
+		"nursery": [[Vector3(12.0, 0.0, -14.0), 1.4, "the wardrobe creaked open"]],
+		"attic": [[Vector3(-12.0, 0.0, -28.0), 1.4, "a trunk was opened"]],
+	}
+
 
 func _ready() -> void:
+	if from_build:
+		return
 	_rooms()
 	_build()
+
+
+## Has a player at `p` walked into the house (the entry act)?
+func entered(p: Vector3) -> bool:
+	return in_room(entry_room, p) if entry_room != "" else p.z < porch_z
+
+
+## Fill the layout from a house build's marks (recipe.meta.estate; Docs/
+## HauntRun.md 12.10 lists them), its cells placed in the world by `p_xf`
+## (world = p_xf * (cell * CELL)). Call before the house enters the tree. A
+## mark the build lacks keeps the box house's value and is named in `missing`.
+## The build's own shell (EstateShell) draws the house; this makes no boxes.
+func read_layout(r: BuildRecipe, p_xf: Transform3D = Transform3D()) -> void:
+	xf = p_xf
+	from_build = true
+	missing.clear()
+	var e: Dictionary = r.meta.get("estate", {})
+	rooms = {}
+	residents = {}
+	room_triggers = {}
+	lights = {}
+	for m in e.get("rooms", []):
+		var lo := BuildRecipe.cell_from(m.lo)
+		var hi := BuildRecipe.cell_from(m.hi) + Vector3i.ONE
+		var box := xf * AABB(Vector3(lo) * CELL, Vector3(hi - lo) * CELL)
+		rooms[str(m.id)] = {"box": box, "doors": []}
+		lights[str(m.id)] = []
+		residents[str(m.id)] = []
+		room_triggers[str(m.id)] = []
+	if rooms.is_empty():
+		missing.append("rooms")
+	var seen := {}
+	var pieces := {}
+	for m in e.get("rooms", []):
+		if str(m.get("piece", "")) != "":
+			pieces[str(m.piece)] = str(m.id)
+	if not pieces.is_empty():
+		piece_rooms = pieces
+	else:
+		missing.append("piece rooms")
+	var cps := {}
+	var lane_doors := {}
+	var lane_marks := {}
+	for p in e.get("points", []):
+		var kind := str(p.get("kind", ""))
+		var id := str(p.get("id", ""))
+		var at := point_at(BuildRecipe.cell_from(p.at))
+		seen[kind] = true
+		match kind:
+			"start":
+				player_start = at + Vector3(0, 0.05, 0)
+			"checkpoint":
+				cps[id] = at + Vector3(0, 0.05, 0)
+			"entry":
+				entry_room = str(p.get("room", ""))
+			"holdout_door":
+				conservatory_door = at
+			"portal_door":
+				portal_door = at
+			"seal_frame":
+				frame = at
+			"portal":
+				portal = at
+			"door":
+				var along := xf.basis * (Vector3.BACK if str(p.get("along", "x")) == "z" else Vector3.RIGHT)
+				var d := {"at": at, "along": along.normalized(),
+						"width": float(p.get("width", 6)) * CELL.x}
+				if id == "front":
+					front_door = d
+				elif id == "cellar":
+					cellar_door = d
+				for rid in rooms:
+					if in_room(rid, at):
+						(rooms[rid].doors as Array).append(d)
+			"trigger":
+				var rid := str(p.get("room", ""))
+				if room_triggers.has(rid):
+					(room_triggers[rid] as Array).append([at, float(p.get("radius", 1.4)), str(p.get("text", ""))])
+			"lane_door":
+				lane_doors["%s|%s" % [str(p.get("stand", "holdout")), str(p.get("lane", id))]] = [at, p]
+			"lane_marker":
+				var k := "%s|%s" % [str(p.get("stand", "holdout")), str(p.get("lane", ""))]
+				if not lane_marks.has(k):
+					lane_marks[k] = []
+				(lane_marks[k] as Array).append([int(p.get("order", 0)), at])
+	if not cps.is_empty():
+		checkpoints = cps
+		if not seen.has("start") and cps.has("cp0"):
+			player_start = cps.cp0
+	for need in ["start", "checkpoint", "entry", "holdout_door", "portal_door", "seal_frame", "portal", "door", "lane_door"]:
+		if not seen.has(need):
+			missing.append(need)
+	for k in lane_doors:
+		var marks: Array = lane_marks.get(k, [])
+		marks.sort_custom(func(a: Array, b: Array) -> bool: return int(a[0]) < int(b[0]))
+		var p: Dictionary = lane_doors[k][1]
+		var kk := str(k).split("|")
+		if not _lanes.has(kk[0]):
+			_lanes[kk[0]] = []
+		(_lanes[kk[0]] as Array).append({"id": kk[1], "door": lane_doors[k][0],
+				"markers": marks.map(func(m: Array) -> Vector3: return m[1]),
+				"opens": int(p.get("opens", 0)), "size": str(p.get("size", "M")),
+				"weight": float(p.get("weight", 1.0))})
+	var gd := {}
+	for f in e.get("furniture", []):
+		var at := point_at(BuildRecipe.cell_from(f.at))
+		var rid := room_at(at)
+		if rid == "":
+			continue
+		if str(f.get("guard", "")) != "":
+			gd[rid] = [StringName(str(f.kind)), SpecialBehavior.Kind.get(str(f.guard).to_upper(), SpecialBehavior.Kind.MIMIC)]
+		elif str(f.get("archetype", "")) != "":
+			(residents[rid] as Array).append([StringName(str(f.kind)),
+					BaseGhost.Archetype.get(str(f.archetype).to_upper(), BaseGhost.Archetype.MELEE), at])
+	if not gd.is_empty():
+		guards = gd
+	else:
+		missing.append("guards")
+	_read_panels(r, e)
+
+
+## The build's panels: its windows, and its rebuild gap (the stair): the
+## gap's bricks, bottom up, are what the players lay back.
+func _read_panels(r: BuildRecipe, e: Dictionary) -> void:
+	var wins := {}
+	var marks: Array = []
+	var pr := BuildRecipe.new()
+	pr.name = "House panels"
+	pr.kind = "building"
+	var gap := {}
+	for m in e.get("panels", []):
+		var kind := str(m.get("panel", ""))
+		if kind == "window":
+			wins[str(m.id)] = true
+		elif kind == "rebuild_gap" and gap.is_empty():
+			gap = m
+		else:
+			continue
+		marks.append(m)
+	for i in r.size():
+		var c := r.cell_of(i)
+		for m in marks:
+			if _in_box(c, m):
+				pr.add(r.part_of(i), c, r.colour_of(i))
+				break
+	pr.meta["estate"] = {"panels": marks}
+	_panel_r = pr
+	if not wins.is_empty():
+		windows = wins
+	else:
+		missing.append("windows")
+	if gap.is_empty():
+		missing.append("rebuild_gap")
+		return
+	var lo := BuildRecipe.cell_from(gap.lo)
+	var hi := BuildRecipe.cell_from(gap.hi)
+	var order: Array = []
+	for i in r.size():
+		if _in_box(r.cell_of(i), gap):
+			order.append(i)
+	order.sort_custom(func(a: int, b: int) -> bool:
+		return r.cell_of(a).y < r.cell_of(b).y or (r.cell_of(a).y == r.cell_of(b).y and a < b))
+	_stair_r = BuildRecipe.new()
+	_stair_r.name = "Rebuild gap"
+	_stair_r.kind = "building"
+	for i in order:
+		_stair_r.add(r.part_of(i), r.cell_of(i) - lo, r.colour_of(i))
+	_stair_cell = lo
+	stair_id = str(gap.id)
+	stair_corner = xf * (Vector3(lo) * CELL)
+	stair_centre = xf * ((Vector3(lo + hi + Vector3i.ONE)) * 0.5 * CELL)
+	stair_centre.y = stair_corner.y
+	attic_floor = (xf * (Vector3(hi + Vector3i.ONE) * CELL)).y
+	stair_reach = maxf(STAIR_REACH, Vector2((hi - lo).x, (hi - lo).z).length() * CELL.x * 0.5 + 1.0)
+
+
+static func _in_box(c: Vector3i, m: Dictionary) -> bool:
+	var lo := BuildRecipe.cell_from(m.lo)
+	var hi := BuildRecipe.cell_from(m.hi)
+	return c.x >= lo.x and c.y >= lo.y and c.z >= lo.z and c.x <= hi.x and c.y <= hi.y and c.z <= hi.z
+
+
+## A build cell's floor centre in the world.
+func point_at(c: Vector3i) -> Vector3:
+	return xf * ((Vector3(c) + Vector3(0.5, 0.0, 0.5)) * CELL)
+
+
+## The room `p` stands in, "" if none.
+func room_at(p: Vector3) -> String:
+	for id in rooms:
+		if in_room(id, p):
+			return id
+	return ""
+
+
+## The rebuild gap's bricks, bottom up (`extract(0, n)` = the first n laid).
+func gap_recipe() -> BuildRecipe:
+	return _stair_r if _stair_r != null else stair_recipe()
+
+
+## Where the gap's bricks go: its low corner cell's transform in the world.
+func gap_transform(part: BuildRecipe) -> Transform3D:
+	var d := part.chunk_dims()
+	var stud := BrickWorld.get_stud_metres()
+	var c := _stair_cell if _stair_r != null else stair_cell()
+	return xf * Transform3D(Basis(), Vector3(c) * CELL + Vector3(d.x * stud * 0.5, 0.0, d.z * stud * 0.5))
+
+
+## The panels as one build for EstateShell, and where its shell stands.
+func panels_build() -> BuildRecipe:
+	return _panel_r if _panel_r != null else panel_recipe()
+
+
+func panels_transform(r: BuildRecipe) -> Transform3D:
+	var o := r.origin()
+	return xf * Transform3D(Basis(), Vector3(o.x * CELL.x, o.y * CELL.y, o.z * CELL.z))
 
 
 func _rooms() -> void:
@@ -99,6 +374,8 @@ func _rooms() -> void:
 
 ## The holdout's lanes (HauntRun.md 10.4): the hall door, the two garden doors.
 func holdout_lanes() -> Array:
+	if not (_lanes.holdout as Array).is_empty():
+		return _lanes.holdout
 	return [
 		{"id": "hall", "door": Vector3(0, 0, -30), "markers": [Vector3(0, 0, -40), Vector3(0, 0, -44)], "opens": 0, "size": "L", "weight": 1.5},
 		{"id": "garden_w", "door": Vector3(-16, 0, -48), "markers": [Vector3(-8, 0, -48), Vector3(-4, 0, -48)], "opens": 0, "size": "M", "weight": 1.0},
@@ -109,6 +386,8 @@ func holdout_lanes() -> Array:
 ## The defense's lanes (HauntRun.md 10.5): the portal from round 1, the coal
 ## chute from 2, the cellar stair behind you from 3.
 func defense_lanes() -> Array:
+	if not (_lanes.defense as Array).is_empty():
+		return _lanes.defense
 	return [
 		{"id": "portal", "door": Vector3(-44, 0, -8), "markers": [Vector3(-44, 0, -3)], "opens": 0, "size": "BOSS", "weight": 2.0},
 		{"id": "chute", "door": Vector3(-50, 0, 14), "markers": [Vector3(-48, 0, 9)], "opens": 1, "size": "S", "weight": 1.0},
@@ -118,6 +397,9 @@ func defense_lanes() -> Array:
 
 ## The floor height at `p` (the attic is raised).
 func floor_at(p: Vector3) -> float:
+	if from_build:
+		var rid := room_at(p)
+		return (rooms[rid].box as AABB).position.y if rid != "" else xf.origin.y
 	return ATTIC_FLOOR if in_room("attic", p) else 0.0
 
 
@@ -183,6 +465,8 @@ static func window_opening(id: String) -> Array:
 
 ## Is `p` inside room `id` (its floor box, a little grown)?
 func in_room(id: String, p: Vector3) -> bool:
+	if not rooms.has(id):
+		return false
 	var b: AABB = rooms[id].box
 	return Rect2(b.position.x - 0.2, b.position.z - 0.2, b.size.x + 0.4, b.size.z + 0.4).has_point(Vector2(p.x, p.z))
 
