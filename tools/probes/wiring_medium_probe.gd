@@ -41,6 +41,10 @@ extends SceneTree
 ##   smoke     a motion sensor sees a creature 4 studs off; a smoke vent beside
 ##             it powered: smoke in front, the sensor no longer sees it; the
 ##             vent off: the smoke lingers 3 s, then it is gone and seen again.
+##   boulder   on the ground, unpowered: it waits; powered: let go (the part
+##             gone, a roll counted); one whose ground is dug out from under
+##             it: let go too, never just broken; the damage by speed: none
+##             under 1.5 m/s, more when faster, 1.5 at most.
 var _pass := 0
 var _fail := 0
 var _extra := {}
@@ -148,6 +152,7 @@ func _init() -> void:
 	_laser(_w)
 	_float(_w)
 	_smoke(_w)
+	_boulder(_w)
 	_items()
 	WiringTraps.edit_fn = Callable()
 	WiringFloor.hurt_fn = Callable()
@@ -482,9 +487,34 @@ func _smoke(w: MineWiring) -> void:
 	_ok("3 s later gone, the creature seen again", w.smokes.is_empty() and int(w.devices[ms].out) == 15)
 
 
+func _boulder(w: MineWiring) -> void:
+	print("boulder")
+	_fresh(w)
+	var b := Vector3i(0, 0, 0)
+	var lev := Vector3i(-1, 0, 0)
+	_ok("a boulder (2 x 2) and a lever", w.place_device(b, &"boulder", false, false, 0) and w.place_device(lev, &"lever"))
+	_ticks(w, 4)
+	_ok("unpowered, on the ground: it waits", w.devices.has(b))
+	var r0 := w.boulders_rolled
+	w.use_device(lev)
+	_ticks(w, 2)
+	_ok("powered: let go", not w.devices.has(b) and w.boulders_rolled == r0 + 1)
+	_fresh(w)
+	w.place_device(b, &"boulder", false, false, 0)
+	_ticks(w, 2)
+	for x in 3:
+		for z in 3:
+			_holes[Vector3i(x - 1, -1, z - 1)] = true
+	w.check(Vector3i(-2, -2, -2), Vector3i(3, 6, 3))
+	_ticks(w, 2)
+	_ok("its ground dug out: let go, not broken", not w.devices.has(b) and w.boulders_rolled == r0 + 2)
+	_ok("damage by speed", is_zero_approx(WiringBoulder.hit_melees(1.0)) and WiringBoulder.hit_melees(4.0) > 0.5
+			and is_equal_approx(WiringBoulder.hit_melees(30.0), 1.5))
+
+
 func _items() -> void:
 	print("items")
-	for id in [&"blade", &"weight_plate", &"sound_sensor", &"turret", &"laser", &"mirror", &"laser_receiver", &"float_brick", &"smoke_vent"]:
+	for id in [&"blade", &"weight_plate", &"sound_sensor", &"turret", &"laser", &"mirror", &"laser_receiver", &"float_brick", &"smoke_vent", &"boulder"]:
 		var def := ItemCatalog.get_def(id)
 		_ok("%s: a device item, in the wiring guide" % id, str(def.get("kind", "")) == "device"
 				and WiringGuide.part_text(id).contains(str(def.name).to_upper()))
