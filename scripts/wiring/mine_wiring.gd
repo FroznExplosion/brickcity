@@ -157,6 +157,8 @@ const DEVICES := {
 	# hidden button is a button drawn as the wall's brick.
 	&"false_wall": {"kind": "falsewall", "plates": 3},
 	&"hidden_button": {"kind": "button", "plates": 3, "omni": true, "hidden": true},
+	# Stage 5d (section 42): the blade (wiring_blade.gd).
+	&"blade": {"kind": "blade", "plates": 3, "facing": true},
 	# Stage 7 (section 20): scripts/wiring/wiring_links.gd. A receiver drives
 	# every side (omni); a transmitter drives nothing.
 	&"wire_transmitter": {"kind": "transmitter", "plates": 3},
@@ -276,6 +278,8 @@ var _occupied := {}
 var trap_edits: Array = []
 ## Charge bricks gone off (section 41.4), for probes and gates.
 var charges_gone := 0
+## Bodies a move's bricks were driven into (the crusher, section 42.1).
+var crushed := 0
 var _changed_cells: Array[Vector3i] = []
 var _logic_dirty := false
 var _draw_dirty := false
@@ -568,7 +572,7 @@ func _live() -> bool:
 			return true    # a quarter still to make
 		if k == "winch" and WiringWinch.live(self, c, d):
 			return true    # still winching
-		if k == "crumble" or k == "spring" or (k == "spikes" and bool(d.on)):
+		if k == "crumble" or k == "spring" or ((k == "spikes" or k == "blade") and bool(d.on)):
 			return true    # a step on it, or spikes up hurting again
 	if not sites.is_empty() and PuzzleSites.waiting(self):
 		return true    # a played puzzle counting down to reset itself (MinePuzzles.md 14)
@@ -1506,6 +1510,7 @@ func _evaluate() -> void:
 	WiringKeys.evaluate(self)   # keyholes and item detectors (section 41.2)
 	WiringFloor.evaluate(self, bodies)   # spikes, crumble and spring tiles (41.3)
 	WiringCharge.evaluate(self)   # charge bricks (41.4)
+	WiringBlade.evaluate(self)   # swinging blades (42.1)
 	# 3e. Puzzle sites: checked where something changed; a solved site's
 	# solve brick and channel on (Docs/MinePuzzles.md 2.2).
 	PuzzleSites.evaluate(self)
@@ -2214,6 +2219,20 @@ func _move(g: Dictionary, step: Vector3i, turn := 0, pivot := Vector2i.ZERO) -> 
 			chest_base[key] = (ch.chests[key].node as Node3D).position
 	if turn == 0:
 		shove_pieces(lo, hi, step)
+	# The crusher (section 42.1): what the bricks move into is hurt.
+	var into: Array = []
+	var own := {}
+	for b in bricks:
+		for k in brick_cells(b):
+			own[k] = true
+	var top := -INF
+	for b in bricks:
+		for k in brick_cells(b):
+			var q := _map(mp, k)
+			if not own.has(q):
+				into.append(q)
+			top = maxf(top, (k.y + 1) * _plate)
+	WiringFloor.crush(self, into, top)
 	var m := {"bricks": bricks, "step": step, "cells": cells, "lo": lo, "hi": hi, "phase": 0, "t": 0.0,
 			"wait": 0.0, "off": Vector3.ZERO, "box": _bricks_box(bricks), "node": null, "rect": Rect2i(),
 			"cables": r_cables, "devices": r_devices, "base": base, "chests": r_chests, "chest_base": chest_base,
@@ -2821,6 +2840,7 @@ func readout(target: Dictionary) -> String:
 		parts.append_array(WiringFloor.readout(self, c, d))
 		parts.append_array(WiringCharge.readout(self, c, d))
 		parts.append_array(WiringSecret.readout(self, c, d))
+		parts.append_array(WiringBlade.readout(self, c, d))
 		parts.append_array(WiringLinks.readout(self, c, d))
 		parts.append_array(WiringPipes.readout(self, c, d))
 		if WiringTurns.is_turntable(d.item):
@@ -3029,6 +3049,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringFloor.build(self, root, str(def.kind), box, facing)
 		"charge":
 			WiringCharge.build(self, root, box)
+		"blade":
+			WiringBlade.build(self, root, box, facing)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
@@ -3431,6 +3453,8 @@ func _show_device(c: Vector3i) -> void:
 			WiringFloor.show(self, d, node)
 		"charge":
 			WiringCharge.show(self, d, node)
+		"blade":
+			WiringBlade.show(self, d, node)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever":
 			PuzzleSites.show(self, d, node)
 		"switch":

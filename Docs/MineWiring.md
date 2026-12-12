@@ -2087,6 +2087,38 @@ What the gate found, fixed:
   charge brick that loses its ground is now **set off** instead of broken
   (`MineWiring.check`), as a shot or a blast sets it off.
 
+## 42. Stage 5d, built: the medium parts (from 2026-12-12)
+
+Section 40.3's plan, step by step; the user: "go ahead and all medium
+without asking". Probe: `tools/probes/wiring_medium_probe.gd` (all of 5d).
+
+### 42.1 Step 1, hurt on contact: the crusher and the blade (2026-12-12)
+
+- **The crusher** is not a part: every move of the mover (a piston, a
+  sticky or hydraulic piston, a turntable, a winch; `MineWiring._move`) now
+  hurts a body its bricks are driven into -- the cells the bricks go to that
+  were not theirs, against each body's whole box (0.6 x 1.8 x 0.6 m over its
+  feet) -- half a melee hit each move (`WiringFloor.crush`, a placeholder).
+  Those standing on the group's top ride it and are not hurt. A ceiling on
+  a winch lowered onto someone, a wall pushed into a corridor: crushers.
+- **Swinging blade** (`blade`, a brick facing a way;
+  `scripts/wiring/wiring_blade.gd`): powered (any side), its blade swings
+  back and forth across its front; every 5 ticks whoever's body is in its
+  sweep (3 studs out, 3 wide, two courses up from its foot) is hurt 0.4 of a
+  melee hit (a placeholder). 40.3 said "a turntable mode plus a blade part";
+  a part of its own needs no turntable and reads the same in the guide.
+- `WiringFloor.hurt` takes `whole` (the body's box, not just the feet) and
+  `skip_above` (riders) for these.
+- Guide: the blade in "Traps" with a tip on crushers; CRUSHER HALL in the
+  traps list. Recipe: stone 3, iron 3, wire 2.
+
+Tests: `wiring_medium_probe` -- 9 ok: a piston pushing a brick into a body
+hurts it once and not the one riding on top; pushing into air hurts nobody;
+the blade still and harmless unpowered, hurting the one in its sweep at once
+and 5 ticks later and never the one behind it, still again when off.
+`wiring_probe` 201, `wiring_traps_probe` 113, `wiring_turn_probe` 38,
+`wiring_bore_probe` 38, `wiring_pipes_probe` 124, `wiring_parts_probe` 115.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

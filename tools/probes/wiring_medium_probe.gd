@@ -1,0 +1,200 @@
+extends SceneTree
+
+## Stage 5d, the medium parts (Docs/MineWiring.md 40.3, 42): the rules, on a
+## ground of the probe's own (flat, solid under plate 0) with placed bricks
+## of its own (as wiring_parts_probe's). What the real world does is
+## --gate=wiring's (--medium).
+##
+##     godot --headless --path . --script res://tools/probes/wiring_medium_probe.gd
+##
+## What each group is for:
+##   crusher   a piston pushing a brick into a body standing in front hurts
+##             it once (the probe's hurt_fn, whole body); one standing on the
+##             pushed brick rides and is not hurt; a piston pushing into air
+##             hurts nobody.
+##   blade     powered, it swings and hurts a body in its sweep (in front),
+##             again 5 ticks later; one behind it is never hurt; unpowered
+##             nothing.
+var _pass := 0
+var _fail := 0
+var _extra := {}
+var _holes := {}
+var _placed := {}
+var _bodies: Array = []
+var _w: MineWiring = null
+var _stone := 1
+var _rolls: Array = []
+
+
+func _ok(what: String, cond: bool, detail: String = "") -> void:
+	if cond:
+		_pass += 1
+		print("  ok   %s" % what)
+	else:
+		_fail += 1
+		print("  FAIL %s%s" % [what, (" -- " + detail) if detail else ""])
+
+
+func _solid(x: int, y: int, z: int) -> int:
+	var c := Vector3i(x, y, z)
+	if _holes.has(c):
+		return 0
+	if _extra.has(c):
+		return int(_extra[c])
+	return _stone if y < 0 else 0
+
+
+func _box_edit(lo: Vector3i, hi: Vector3i, mat: int) -> Dictionary:
+	var n := 0
+	for x in range(lo.x, hi.x + 1):
+		for y in range(lo.y, hi.y + 1):
+			for z in range(lo.z, hi.z + 1):
+				var c := Vector3i(x, y, z)
+				_placed.erase(Vector3i(x, floori(y / 3.0), z))
+				if mat == 0:
+					_extra.erase(c)
+					_holes[c] = true
+				else:
+					_holes.erase(c)
+					_extra[c] = mat
+				n += 1
+	return {"tiles": PackedInt32Array(), "changed": n, "box_lo": lo, "box_hi": hi}
+
+
+func _mark(lo: Vector3i, hi: Vector3i, mat: int) -> int:
+	var n := 0
+	for course in range(floori(lo.y / 3.0), floori(hi.y / 3.0) + 1):
+		for x in range(lo.x, hi.x + 1):
+			for z in range(lo.z, hi.z + 1):
+				var all := true
+				for p in 3:
+					all = all and _solid(x, course * 3 + p, z) == mat
+				if all:
+					_placed[Vector3i(x, course, z)] = Vector4i(lo.x, lo.z, hi.x - lo.x + 1, hi.z - lo.z + 1)
+					n += 1
+	return n
+
+
+var _hurts: Array = []
+
+
+## A placed brick sx x sz at course `course`, its low corner (x, z).
+func _brick(x: int, course: int, z: int, sx := 1, sz := 1, mat := 5) -> void:
+	var lo := Vector3i(x, course * 3, z)
+	var hi := Vector3i(x + sx - 1, course * 3 + 2, z + sz - 1)
+	_box_edit(lo, hi, mat)
+	_mark(lo, hi, mat)
+
+
+func _init() -> void:
+	ItemCatalog.load_all(true)
+	var names := Array(BrickTerrain.material_names())
+	_stone = maxi(names.find("stone"), 1)
+	_w = MineWiring.new()
+	_w.solid_fn = _solid
+	_w.bodies_fn = func() -> Array: return _bodies
+	_w.rect_fn = func(x: int, course: int, z: int) -> Vector4i: return _placed.get(Vector3i(x, course, z), Vector4i())
+	_w.clear_fn = func(lo: Vector3i, hi: Vector3i) -> Dictionary: return _box_edit(lo, hi, 0)
+	_w.lay_fn = _box_edit
+	_w.mark_fn = _mark
+	WiringTraps.edit_fn = func(lo: Vector3i, hi: Vector3i, mat: int) -> void: _box_edit(lo, hi, mat)
+	WiringFloor.hurt_fn = func(_ww, box: AABB, melees: float, whole := false, skip_above := INF) -> int:
+		var n := 0
+		for b in _bodies:
+			var q: Vector3 = b
+			var hit := false
+			if whole:
+				hit = q.y < skip_above - 0.05 and AABB(q - Vector3(0.3, 0, 0.3), Vector3(0.6, 1.8, 0.6)).intersects(box)
+			else:
+				hit = box.grow(0.1).has_point(q + Vector3(0, 0.05, 0))
+			if hit:
+				n += 1
+		if n > 0:
+			_hurts.append(melees)
+		return n
+	root.add_child(_w)
+	_crusher(_w)
+	_blade(_w)
+	_items()
+	WiringTraps.edit_fn = Callable()
+	WiringFloor.hurt_fn = Callable()
+	_w.queue_free()
+	print("WIRING-MEDIUM-PROBE %s (%d ok, %d fail)" % ["PASS" if _fail == 0 else "FAIL", _pass, _fail])
+	quit(0 if _fail == 0 else 1)
+
+
+func _fresh(w: MineWiring) -> void:
+	w.clear()
+	_extra.clear()
+	_holes.clear()
+	_placed.clear()
+	_bodies.clear()
+	_hurts.clear()
+	w.tick()
+
+
+func _ticks(w: MineWiring, n: int) -> void:
+	for i in n:
+		w.tick()
+
+
+## A body's feet at the middle of stud (x, z), plate y.
+func _at(w: MineWiring, x: int, y: int, z: int) -> Vector3:
+	return Vector3((x + 0.5) * w._stud, y * w._plate, (z + 0.5) * w._stud)
+
+
+func _crusher(w: MineWiring) -> void:
+	print("crusher")
+	_fresh(w)
+	var p := Vector3i(0, 0, 0)
+	var lev := Vector3i(0, 0, -1)
+	w.place_device(p, &"piston", false, false, 0)
+	w.place_device(lev, &"lever")
+	_brick(1, 0, 0)
+	_bodies.append(_at(w, 2, 0, 0))      # in front of the brick, on the ground
+	_bodies.append(_at(w, 1, 3, 0))      # standing on the brick
+	_ticks(w, 2)
+	w.use_device(lev)
+	_ticks(w, 2)
+	_ok("the piston pushes the brick into the one in front: hurt once (%s)" % [_hurts], _hurts.size() == 1
+			and w.crushed == 1)
+	_ok("the one standing on it rode and was not hurt", w.crushed == 1)
+	_fresh(w)
+	w.place_device(p, &"piston", false, false, 0)
+	w.place_device(lev, &"lever")
+	_brick(1, 0, 0)
+	_bodies.append(_at(w, 5, 0, 0))
+	_ticks(w, 2)
+	var c0 := w.crushed
+	w.use_device(lev)
+	_ticks(w, 2)
+	_ok("pushing into air hurts nobody", _hurts.is_empty() and w.crushed == c0)
+
+
+func _blade(w: MineWiring) -> void:
+	print("blade")
+	_fresh(w)
+	var bl := Vector3i(0, 0, 0)
+	var lev := Vector3i(0, 0, -1)
+	_ok("a blade facing +x and a lever", w.place_device(bl, &"blade", false, false, 0) and w.place_device(lev, &"lever"))
+	_bodies.append(_at(w, 2, 0, 0))       # in its sweep
+	_bodies.append(_at(w, -3, 0, 0))      # behind it
+	_ticks(w, 6)
+	_ok("unpowered: still, nobody hurt", not bool(w.devices[bl].on) and _hurts.is_empty())
+	w.use_device(lev)
+	_ticks(w, 2)
+	_ok("powered: swinging, the one in front hurt once", bool(w.devices[bl].on) and _hurts.size() == 1
+			and int(w.devices[bl].get("hurt", 0)) == 1)
+	_ticks(w, 6)
+	_ok("again 5 ticks later, the one behind never", _hurts.size() == 2 and int(w.devices[bl].hurt) == 2)
+	w.use_device(lev)
+	_ticks(w, 12)
+	_ok("off: still, no more", not bool(w.devices[bl].on) and _hurts.size() == 2)
+
+
+func _items() -> void:
+	print("items")
+	for id in [&"blade"]:
+		var def := ItemCatalog.get_def(id)
+		_ok("%s: a device item, in the wiring guide" % id, str(def.get("kind", "")) == "device"
+				and WiringGuide.part_text(id).contains(str(def.name).to_upper()))
