@@ -29,7 +29,7 @@ const GROUPS := [
 	["Shows and opens", [&"lamp", &"number_display", &"door", &"trapdoor", &"gate_tile"]],
 	["Moves bricks", [&"piston", &"sticky_piston", &"turntable", &"winch", &"release_brick"]],
 	["Lays and breaks", [&"placer", &"breaker"]],
-	["Traps", [&"dispenser", &"arrow", &"dropper", &"alarm", &"spike_strip", &"crumble_tile", &"spring_tile", &"charge_brick", &"blade"]],
+	["Traps", [&"dispenser", &"arrow", &"dropper", &"alarm", &"spike_strip", &"crumble_tile", &"spring_tile", &"charge_brick", &"blade", &"turret"]],
 	["Wireless", [&"wire_transmitter", &"wire_receiver"]],
 	["Water pressure", [&"pipe", &"pipe_brick", &"intake", &"hose_reel", &"pump", &"valve", &"pressure_sensor", &"hydraulic_piston", &"outlet", &"water_jet"]],
 	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long", &"slide_key", &"push_block", &"reset_lever", &"locked_chest"]],
@@ -58,6 +58,7 @@ const TIPS := {
 	&"blade": "In a narrow corridor on a clock: run through between its swings. Pistons and winches hurt too now -- a ceiling lowered on a winch crushes whoever is under it.",
 	&"weight_plate": "Behind a comparator set to 10: it opens only for two -- or for one player and a block. Put the idol on it and take it off at your peril.",
 	&"sound_sensor": "Wired to an alarm in a vault: walk, do not run, and do not shoot. A motion sensor set to creatures only beside it lets the zombies past.",
+	&"turret": "Set to creatures only and loaded with arrows, a turret by the door guards a base at night. A wall, or smoke, between you and it and it cannot see you.",
 	&"toggle": "Behind a button: press once, the door opens; press again, it shuts.",
 	&"dice_brick": "A row of trapdoors on dice: nobody knows which floor drops. Coin mode behind a NOT gate: a door that is open half the time.",
 	&"timer_brick": "Wire the puzzle's answer to its right side: solved in time, the timer stops and the room never floods.",
@@ -115,6 +116,7 @@ const TRAPS := [
 	"BLAST DOOR: charge bricks in a wall, wired to a keyhole on the far side -- the only way in is to blow it, so the key must be found first. Or a pressure tile in a corridor -> a delay -> charges in its ceiling: a cave-in that buries the way back.",
 	"CRUSHER HALL: a ceiling of placed bricks hung on winches over a corridor, a pressure tile in the middle, a delay: it comes down on whoever stops. Swinging blades in the walls for those who run.",
 	"THE SCALES: two weight plates either side of a comparator (side mode) on a door: it opens while the left weighs at least the right. Two players, a block, a pile of items -- balance them.",
+	"GUARD POST: a turret set to players only on a pillar over a vault's floor, powered by a pressure tile at the door through a delay, so it wakes when someone is already inside.",
 	"THE THIRD STEP: a pressure tile -> a counter set to 3 -> a trapdoor just past the tile: the third time someone steps on it, the floor drops.",
 ]
 
