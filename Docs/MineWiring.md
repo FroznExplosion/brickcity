@@ -1993,6 +1993,30 @@ goes next, one with nothing to hold it is not laid; a spring tile throws
 straight up, rests, throws again, up and forward after RMB, fires on a
 power edge. The other wiring probes as before.
 
+### 41.4 Step 4, the charge brick (2026-12-11)
+
+Code: `scripts/wiring/wiring_charge.gd` (`WiringCharge`).
+
+- **Charge brick** (`charge_brick`, a brick, 1 stud): powered (any side) it
+  goes off at the end of the tick (queued on `trap_edits` as `["charge",
+  cell]`, made in `WiringTraps.flush`): taken away, then `Grenade.blast` at
+  its middle (bodies hurt by distance -- 3 melee hits at the middle, a
+  placeholder; guns lying near thrown; a bang the creatures hear) and the
+  mine world's `blast` of radius 1.6 m (the largest a grenade's own brick
+  blast reaches), which breaks the bricks, chests and parts in reach.
+- **Chains**: `MineWiring.blast` and `MineWiring.shot` ARM a charge brick
+  instead of breaking it; an armed one goes off a tick later. A row of
+  charges then goes off one after another, a tick apart, each blast reaching
+  the next.
+- Guide: in "Traps" with a tip; BLAST DOOR (and a cave-in) in the traps
+  list. Recipe: coal ore 6, stone 1, wire 1 (the grenade's coal).
+
+Tests: `wiring_parts_probe` -- 95 ok, the charge's 8 (the probe's
+`WiringCharge.blast_fn` calling `MineWiring.blast`): safe unpowered; powered,
+gone that tick with the blast at its middle; the blast arms a second one 2
+studs off, gone a tick later; a third out of reach stays; a shot arms it and
+it goes off. The other wiring probes as before.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

@@ -28,7 +28,7 @@ const GROUPS := [
 	["Shows and opens", [&"lamp", &"number_display", &"door", &"trapdoor", &"gate_tile"]],
 	["Moves bricks", [&"piston", &"sticky_piston", &"turntable", &"winch", &"release_brick"]],
 	["Lays and breaks", [&"placer", &"breaker"]],
-	["Traps", [&"dispenser", &"arrow", &"dropper", &"alarm", &"spike_strip", &"crumble_tile", &"spring_tile"]],
+	["Traps", [&"dispenser", &"arrow", &"dropper", &"alarm", &"spike_strip", &"crumble_tile", &"spring_tile", &"charge_brick"]],
 	["Wireless", [&"wire_transmitter", &"wire_receiver"]],
 	["Water pressure", [&"pipe", &"pipe_brick", &"intake", &"hose_reel", &"pump", &"valve", &"pressure_sensor", &"hydraulic_piston", &"outlet", &"water_jet"]],
 	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long", &"slide_key", &"push_block", &"reset_lever", &"locked_chest"]],
@@ -70,6 +70,7 @@ const TIPS := {
 	&"spike_strip": "A corridor floor of spike strips on a clock: up, down, up -- time your run. On a motion sensor: they rise as someone comes.",
 	&"crumble_tile": "A bridge of crumble tiles over a pit: run, do not stop. Lay ordinary bricks among them and only the wrong ones fall.",
 	&"spring_tile": "Up and forward at the edge of a gap: a jump pad. Under a low ceiling: someone gets hurt.",
+	&"charge_brick": "A tunnel's worth of rock gone with one lever: a row of charges in the wall, the first one wired. Keep your distance -- and do not shoot one you are standing by.",
 	&"alarm": "Wire it to an observer or a motion sensor: dig into the vault and the zombies come.",
 	&"intake": "Only water you gathered has pressure: a cistern up a hill is a charge you can see -- and shoot the dam, and it is gone.",
 	&"valve": "Wired to a pressure tile: step on it and the pipes behind it fill.",
@@ -105,6 +106,7 @@ const TRAPS := [
 	"KEY VAULT: a door wired to a keyhole brick; the key in a chest at the far end of the dungeon, guarded by the traps between. A second keyhole of another colour on an AND gate: two keys, two players.",
 	"SPIKE CORRIDOR: spike strips down a corridor, every other one on a NOT gate, both rows on one lever or a clock: one row is always up. A motion sensor at the far end turns the clock on.",
 	"CRUMBLING BRIDGE: a walkway of crumble tiles over a pit, held at both ends by the ground; a spring tile at the near end for the bold.",
+	"BLAST DOOR: charge bricks in a wall, wired to a keyhole on the far side -- the only way in is to blow it, so the key must be found first. Or a pressure tile in a corridor -> a delay -> charges in its ceiling: a cave-in that buries the way back.",
 	"THE THIRD STEP: a pressure tile -> a counter set to 3 -> a trapdoor just past the tile: the third time someone steps on it, the floor drops.",
 ]
 

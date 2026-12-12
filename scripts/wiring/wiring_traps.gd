@@ -255,7 +255,10 @@ static func flush(w) -> void:
 	w.trap_edits.clear()
 	for e in edits:
 		if e[0] is String:
-			WiringBore.act(w, e[1])    # a placer or breaker (section 39)
+			if e[0] == "charge":
+				WiringCharge.go_off(w, e[1])   # a charge brick (section 41.4)
+			else:
+				WiringBore.act(w, e[1])    # a placer or breaker (section 39)
 			continue
 		_edit(w, e[0], e[1], int(e[2]))
 		if e[3] != null and w.devices.has(e[3]):
