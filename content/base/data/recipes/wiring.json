@@ -33,6 +33,8 @@
 		{ "name": "False walls", "inputs": { "#stone": 3, "glass": 1 }, "station": "workbench", "output": "false_wall", "count": 2, "category": "items" },
 		{ "name": "Hidden button", "inputs": { "#stone": 3, "cable": 1 }, "station": "workbench", "output": "hidden_button", "category": "items" },
 		{ "name": "Swinging blade", "inputs": { "#stone": 3, "iron_ingot": 3, "cable": 2 }, "station": "workbench", "output": "blade", "category": "items" },
+		{ "name": "Weight plate", "inputs": { "#stone": 2, "iron_ingot": 1, "cable": 1 }, "station": "workbench", "output": "weight_plate", "category": "items" },
+		{ "name": "Sound sensor", "inputs": { "#stone": 3, "iron_ingot": 1, "cable": 2, "glass": 1 }, "station": "workbench", "output": "sound_sensor", "category": "items" },
 		{ "name": "Toggle", "inputs": { "#stone": 3, "cable": 3 }, "station": "workbench", "output": "toggle", "category": "items" },
 		{ "name": "Dice brick", "inputs": { "#stone": 3, "cable": 2, "glass": 1 }, "station": "workbench", "output": "dice_brick", "category": "items" },
 		{ "name": "Timer brick", "inputs": { "#stone": 3, "cable": 3, "glass": 3 }, "station": "workbench", "output": "timer_brick", "category": "items" },

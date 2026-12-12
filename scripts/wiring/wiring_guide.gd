@@ -22,7 +22,7 @@ const HOW := [
 const GROUPS := [
 	["Wire and tools", [&"cable", &"wire_brick", &"wrench"]],
 	["Switches", [&"lever", &"button", &"pressure_tile", &"trip_hook"]],
-	["Sensors", [&"motion_sensor", &"light_sensor", &"fluid_sensor", &"observer"]],
+	["Sensors", [&"motion_sensor", &"light_sensor", &"fluid_sensor", &"observer", &"weight_plate", &"sound_sensor"]],
 	["Logic", [&"not_gate", &"and_gate", &"or_gate", &"xor_gate", &"latch", &"delay", &"pulse", &"counter", &"comparator", &"sequencer", &"toggle", &"dice_brick", &"timer_brick"]],
 	["Keys and detectors", [&"keyhole", &"key_red", &"item_detector"]],
 	["Secrets", [&"false_wall", &"hidden_button"]],
@@ -56,6 +56,8 @@ const TIPS := {
 	&"false_wall": "Two false walls stacked in a doorway, the wall round them the same stone: a room nobody finds. Or a false floor over a pit.",
 	&"hidden_button": "One brick of a long wall, wired to a piston door or a false-floor trapdoor. Nothing marks it -- leave a clue somewhere.",
 	&"blade": "In a narrow corridor on a clock: run through between its swings. Pistons and winches hurt too now -- a ceiling lowered on a winch crushes whoever is under it.",
+	&"weight_plate": "Behind a comparator set to 10: it opens only for two -- or for one player and a block. Put the idol on it and take it off at your peril.",
+	&"sound_sensor": "Wired to an alarm in a vault: walk, do not run, and do not shoot. A motion sensor set to creatures only beside it lets the zombies past.",
 	&"toggle": "Behind a button: press once, the door opens; press again, it shuts.",
 	&"dice_brick": "A row of trapdoors on dice: nobody knows which floor drops. Coin mode behind a NOT gate: a door that is open half the time.",
 	&"timer_brick": "Wire the puzzle's answer to its right side: solved in time, the timer stops and the room never floods.",
@@ -112,6 +114,7 @@ const TRAPS := [
 	"CRUMBLING BRIDGE: a walkway of crumble tiles over a pit, held at both ends by the ground; a spring tile at the near end for the bold.",
 	"BLAST DOOR: charge bricks in a wall, wired to a keyhole on the far side -- the only way in is to blow it, so the key must be found first. Or a pressure tile in a corridor -> a delay -> charges in its ceiling: a cave-in that buries the way back.",
 	"CRUSHER HALL: a ceiling of placed bricks hung on winches over a corridor, a pressure tile in the middle, a delay: it comes down on whoever stops. Swinging blades in the walls for those who run.",
+	"THE SCALES: two weight plates either side of a comparator (side mode) on a door: it opens while the left weighs at least the right. Two players, a block, a pile of items -- balance them.",
 	"THE THIRD STEP: a pressure tile -> a counter set to 3 -> a trapdoor just past the tile: the third time someone steps on it, the floor drops.",
 ]
 

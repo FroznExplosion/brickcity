@@ -15,6 +15,14 @@ extends SceneTree
 ##   blade     powered, it swings and hurts a body in its sweep (in front),
 ##             again 5 ticks later; one behind it is never hurt; unpowered
 ##             nothing.
+##   who       a pressure tile and a motion sensor set to players only press
+##             or see only the player (the probe's players_fn), set to
+##             creatures only only the other bodies; a pushable-block weight
+##             counts for "anyone" only.
+##   weight    two bodies on a weight plate: 10; one: 5; none: 0.
+##   sound     a shot heard 5 m off: 15, back to 0 a second later; one 40 m
+##             off with a reach of 8: nothing; reach 16 (RMB) hears 12 m; a
+##             player running near (the probe's clock): heard; walking: not.
 var _pass := 0
 var _fail := 0
 var _extra := {}
@@ -115,9 +123,13 @@ func _init() -> void:
 	root.add_child(_w)
 	_crusher(_w)
 	_blade(_w)
+	_who(_w)
+	_weight(_w)
+	_sound(_w)
 	_items()
 	WiringTraps.edit_fn = Callable()
 	WiringFloor.hurt_fn = Callable()
+	WiringSense.clock_fn = Callable()
 	_w.queue_free()
 	print("WIRING-MEDIUM-PROBE %s (%d ok, %d fail)" % ["PASS" if _fail == 0 else "FAIL", _pass, _fail])
 	quit(0 if _fail == 0 else 1)
@@ -192,9 +204,113 @@ func _blade(w: MineWiring) -> void:
 	_ok("off: still, no more", not bool(w.devices[bl].on) and _hurts.size() == 2)
 
 
+var _players: Array = []
+
+
+func _who(w: MineWiring) -> void:
+	print("who")
+	_fresh(w)
+	w.players_fn = func() -> Array: return _players
+	var pt := Vector3i(0, 0, 0)
+	w.place_device(pt, &"pressure_tile")
+	var d: Dictionary = w.devices[pt]
+	var on_tile := _at(w, 0, 1, 0)
+	_bodies.append(on_tile)        # a creature on the tile
+	_players.clear()
+	_ticks(w, 2)
+	_ok("anyone: a creature presses it", int(d.out) == 15)
+	w.use_device(pt)
+	_ticks(w, 8)
+	_ok("RMB, players only: the creature does not (%s)" % w.readout({"device": pt}), int(d.out) == 0
+			and w.readout({"device": pt}).contains("players only"))
+	_players.append(on_tile)       # that body is the player now
+	_ticks(w, 2)
+	_ok("the player does", int(d.out) == 15)
+	w.use_device(pt)
+	_ticks(w, 8)
+	_ok("creatures only: the player does not", int(d.out) == 0)
+	_players.clear()
+	_ticks(w, 2)
+	_ok("a creature does", int(d.out) == 15)
+	_bodies.clear()
+	# A motion sensor facing +x, a body 3 studs in front.
+	var ms := Vector3i(0, 0, 5)
+	w.place_device(ms, &"motion_sensor", false, false, 0)
+	var m: Dictionary = w.devices[ms]
+	_bodies.append(_at(w, 3, 0, 5))
+	_ticks(w, 3)
+	_ok("a motion sensor sees a creature", int(m.out) == 15)
+	w.use_device(ms, "use2")
+	_ticks(w, 8)
+	_ok("shift + RMB, players only: it does not", int(m.out) == 0)
+	_players.append(_bodies[0])
+	_ticks(w, 3)
+	_ok("the player it does", int(m.out) == 15)
+	w.players_fn = func() -> Array: return []
+
+
+func _weight(w: MineWiring) -> void:
+	print("weight")
+	_fresh(w)
+	var wp := Vector3i(0, 0, 0)
+	_ok("a weight plate", w.place_device(wp, &"weight_plate"))
+	_ticks(w, 2)
+	_ok("nothing on it: 0", int(w.devices[wp].out) == 0)
+	_bodies.append(_at(w, 0, 1, 0))
+	_ticks(w, 2)
+	_ok("one body: 5", int(w.devices[wp].out) == 5)
+	_bodies.append(_at(w, 0, 1, 0) + Vector3(0.05, 0, 0))
+	_ticks(w, 2)
+	_ok("two: 10 (%s)" % w.readout({"device": wp}), int(w.devices[wp].out) == 10)
+
+
+var _now := 0.0
+
+
+func _sound(w: MineWiring) -> void:
+	print("sound")
+	_fresh(w)
+	_now = 100.0
+	WiringSense.clock_fn = func() -> float: return _now
+	w.players_fn = func() -> Array: return _players
+	_players.clear()
+	var ss := Vector3i(0, 0, 0)
+	_ok("a sound sensor (reach 8 m)", w.place_device(ss, &"sound_sensor"))
+	var d: Dictionary = w.devices[ss]
+	var at: Vector3 = w.device_box(ss).get_center()
+	_ticks(w, 2)
+	_ok("quiet: 0", int(d.out) == 0)
+	w.hear(at + Vector3(5, 0, 0), 60.0, "a shot")
+	w.tick()
+	_ok("a shot 5 m off: 15 (%s)" % d.get("last", ""), int(d.out) == 15 and str(d.get("last", "")) == "a shot")
+	_ticks(w, 12)
+	_ok("a second later: 0", int(d.out) == 0)
+	w.hear(at + Vector3(40, 0, 0), 60.0, "a shot")
+	w.tick()
+	_ok("one 40 m off: nothing", int(d.out) == 0)
+	w.use_device(ss)
+	w.hear(at + Vector3(12, 0, 0), 60.0, "a blast")
+	w.tick()
+	_ok("RMB, reach 16: it hears 12 m (%s)" % w.readout({"device": ss}), int(d.out) == 15)
+	_ticks(w, 12)
+	# Footsteps: a player 3 m off walking (2 m/s), then running (8 m/s).
+	_players.append(at + Vector3(3, 0, 0))
+	for i in 6:
+		_now += 0.1
+		_players[0] = (_players[0] as Vector3) + Vector3(0, 0, 0.2)
+		w.tick()
+	_ok("walking near: not heard", int(d.out) == 0)
+	for i in 3:
+		_now += 0.1
+		_players[0] = (_players[0] as Vector3) + Vector3(0, 0, 0.8)
+		w.tick()
+	_ok("running near: heard (%s)" % d.get("last", ""), int(d.out) == 15 and str(d.last) == "someone running")
+	w.players_fn = func() -> Array: return []
+
+
 func _items() -> void:
 	print("items")
-	for id in [&"blade"]:
+	for id in [&"blade", &"weight_plate", &"sound_sensor"]:
 		var def := ItemCatalog.get_def(id)
 		_ok("%s: a device item, in the wiring guide" % id, str(def.get("kind", "")) == "device"
 				and WiringGuide.part_text(id).contains(str(def.name).to_upper()))
