@@ -38,6 +38,17 @@ extends SceneTree
 ##   spring    stepped on: thrown up (the probe's push_fn: 9 m/s up), not
 ##             again until it rests; RMB: up and forward (+x); a power edge
 ##             throws too.
+##   charge    a charge brick on a lever: unpowered safe; on, it goes off at
+##             the end of the tick (gone, the probe's blast_fn at its middle);
+##             the blast (the probe's: MineWiring.blast) arms a second charge
+##             2 studs off, which goes off a tick later, and a third out of
+##             reach stays; a shot arms one instead of breaking it.
+##   secret    a false wall beside a brick of another material takes its
+##             look (material), has no collider; one over nothing but beside
+##             a wall holds, one in the open air with nothing on any face is
+##             refused; a second stacked on the first holds. A hidden button
+##             in the wall looks the same, is solid, and RMB powers a lamp
+##             beside it for a moment. Both saved with their look.
 
 var _pass := 0
 var _fail := 0
@@ -123,12 +134,15 @@ func _init() -> void:
 	_spikes(_w)
 	_crumble(_w)
 	_spring(_w)
+	_charge(_w)
+	_secret(_w)
 	_items()
 	WiringTraps.edit_fn = Callable()
 	WiringLogic.roll_fn = Callable()
 	WiringKeys.chest_fn = Callable()
 	WiringFloor.hurt_fn = Callable()
 	WiringPipes.push_fn = Callable()
+	WiringCharge.blast_fn = Callable()
 	_w.queue_free()
 	print("WIRING-PARTS-PROBE %s (%d ok, %d fail)" % ["PASS" if _fail == 0 else "FAIL", _pass, _fail])
 	quit(0 if _fail == 0 else 1)
@@ -500,9 +514,76 @@ func _spring(w: MineWiring) -> void:
 			and int(w.devices[sg].timer) > 0 and _pushes.size() == n0)
 
 
+var _blasts: Array = []
+
+
+func _charge(w: MineWiring) -> void:
+	print("charge")
+	_fresh(w)
+	WiringCharge.blast_fn = func(ww, at: Vector3) -> void:
+		_blasts.append(at)
+		ww.blast(at, 1.0)
+	var a := Vector3i(0, 0, 0)
+	var b := Vector3i(2, 0, 0)
+	var far := Vector3i(12, 0, 0)
+	var lev := Vector3i(-1, 0, 0)
+	_ok("three charge bricks and a lever by the first", w.place_device(a, &"charge_brick") and w.place_device(b, &"charge_brick")
+			and w.place_device(far, &"charge_brick") and w.place_device(lev, &"lever"))
+	_blasts.clear()
+	_ticks(w, 4)
+	_ok("unpowered: safe (%s)" % w.readout({"device": a}), _blasts.is_empty() and w.readout({"device": a}).contains("safe"))
+	w.use_device(lev)
+	w.tick()
+	_ok("on: it goes off at the end of that tick, at its middle", not w.devices.has(a) and _blasts.size() == 1
+			and (_blasts[0] as Vector3).distance_to(w.device_box(b).get_center() - Vector3(2 * w._stud, 0, 0)) < 0.01)
+	_ok("the blast armed the one 2 studs off, not yet gone", w.devices.has(b) and bool(w.devices[b].get("armed", false)))
+	w.tick()
+	_ok("a tick later it goes off too", not w.devices.has(b) and _blasts.size() == 2 and w.charges_gone == 2)
+	_ticks(w, 4)
+	_ok("the third, out of reach, stays", w.devices.has(far) and not bool(w.devices[far].get("armed", false)))
+	_ok("a shot arms it instead of breaking it", w.shot(w.device_box(far).get_center()) and w.devices.has(far)
+			and bool(w.devices[far].armed))
+	_ticks(w, 2)
+	_ok("and it goes off", not w.devices.has(far) and _blasts.size() == 3)
+	WiringCharge.blast_fn = Callable()
+
+
+func _secret(w: MineWiring) -> void:
+	print("secret")
+	_fresh(w)
+	var other := _stone + 1
+	for y in 6:
+		_extra[Vector3i(1, y, 0)] = other   # a wall of another material at +x
+		_extra[Vector3i(1, y, 2)] = other
+	var fw := Vector3i(0, 0, 0)
+	_ok("a false wall by the wall", w.place_device(fw, &"false_wall"))
+	_ok("it takes the wall's material, not the floor's", int(w.devices[fw].get("mat", 0)) == other)
+	_ok("it has no collider", w.devices[fw].node.get_node_or_null("Body") == null
+			and w.devices[fw].node.get_node_or_null("Disguise") != null)
+	_ok("a second stacked on it holds", w.place_device(Vector3i(0, 3, 0), &"false_wall"))
+	_ok("one in the open air with nothing on any face is refused", not w.place_device(Vector3i(6, 9, 6), &"false_wall"))
+	_ok("its readout says what it is", w.readout({"device": fw}).contains("false wall"))
+	var hb := Vector3i(0, 0, 2)
+	var lamp := Vector3i(-1, 0, 2)
+	_ok("a hidden button in the wall, a lamp beside it", w.place_device(hb, &"hidden_button") and w.place_device(lamp, &"lamp"))
+	_ok("it looks like the wall and is solid", int(w.devices[hb].get("mat", 0)) == other
+			and w.devices[hb].node.get_node_or_null("Body") != null and w.devices[hb].node.get_node_or_null("Push") == null)
+	_ticks(w, 2)
+	_ok("unpressed: the lamp dark", not bool(w.devices[lamp].lit))
+	w.use_device(hb)
+	_ticks(w, 2)
+	_ok("RMB presses it: the lamp lit", bool(w.devices[lamp].lit))
+	_ticks(w, 14)
+	_ok("a moment later dark again", not bool(w.devices[lamp].lit))
+	var saved := w.to_save()
+	w.clear()
+	w.restore(JSON.parse_string(JSON.stringify(saved)))
+	_ok("saved with their look", w.devices.has(fw) and int(w.devices[fw].mat) == other and int(w.devices[hb].mat) == other)
+
+
 func _items() -> void:
 	print("items")
-	for id in [&"toggle", &"dice_brick", &"timer_brick", &"keyhole", &"item_detector", &"spike_strip", &"crumble_tile", &"spring_tile"]:
+	for id in [&"toggle", &"dice_brick", &"timer_brick", &"keyhole", &"item_detector", &"spike_strip", &"crumble_tile", &"spring_tile", &"charge_brick", &"false_wall", &"hidden_button"]:
 		var def := ItemCatalog.get_def(id)
 		_ok("%s: a device item, in the wiring guide" % id, str(def.get("kind", "")) == "device"
 				and WiringGuide.part_text(id).contains(str(def.name).to_upper()))
