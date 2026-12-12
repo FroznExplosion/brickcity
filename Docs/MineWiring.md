@@ -2274,6 +2274,29 @@ ground, is let go when powered, and when its ground is dug out (not
 broken); its damage by speed. The roll itself (physics on real ground) is
 `--gate=wiring --medium`'s.
 
+### 42.8 Step 8, glue and ice tiles (2026-12-12)
+
+- **Glue tile** (`glue_tile`) and **ice tile** (`ice_tile`): floor tiles a
+  plate thick, no wire. Each tick `WiringFloor.floors` finds the pawns
+  standing on them (the player on foot, creatures; `ground_of` reads the
+  part under the feet) and sets the pawn's new `floor_speed` (glue: 0.3 of
+  the legs' speed) or `floor_grip` (ice: 0.08 of the grip), and puts them back
+  to 1 when the pawn steps off (`MineWiring.floored`: only those the wiring
+  set).
+- **In the pawn** (`scripts/pawn/`, a small change outside the wiring):
+  `Pawn.floor_speed` multiplies the walk's speed as `speed_mult` does;
+  `Pawn.floor_grip` scales the player's ground acceleration and friction
+  (`PawnMoves`: slow to start, slow to stop) and, for creatures' plain walk
+  (`Pawn._walk`), blends the old velocity toward the wished one instead of
+  taking it at once. Both 1 everywhere else, so nothing else changes.
+- Recipes: glue tiles (stone 2, leaves 4: 4), ice tiles (stone 2, glass 2: 4).
+  In the guide's Traps with tips; THE SLIDE in the traps list.
+
+Tests: `wiring_medium_probe` -- 77 ok, the floors' 5: glue and ice read under
+the feet, nothing beside; a pawn's two values start at 1. `moves_probe` 39,
+`pawn_probe` 7 ok (the player's moves and the pawn unchanged). The slide and
+the slow walk on real ground: `--gate=wiring --medium`.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

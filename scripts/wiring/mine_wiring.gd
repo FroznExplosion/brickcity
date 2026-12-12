@@ -174,6 +174,9 @@ const DEVICES := {
 	&"smoke_vent": {"kind": "smoke", "plates": 3, "facing": true},
 	# Step 7 (section 42.7): the rolling boulder (wiring_boulder.gd), 2 x 2.
 	&"boulder": {"kind": "boulder", "plates": 6, "w": 2, "d": 2, "facing": true},
+	# Step 8 (section 42.8): glue and ice tiles (wiring_floor.gd).
+	&"glue_tile": {"kind": "glue", "plates": 1},
+	&"ice_tile": {"kind": "ice", "plates": 1},
 	# Stage 7 (section 20): scripts/wiring/wiring_links.gd. A receiver drives
 	# every side (omni); a transmitter drives nothing.
 	&"wire_transmitter": {"kind": "transmitter", "plates": 3},
@@ -303,6 +306,8 @@ var charges_gone := 0
 var crushed := 0
 ## Boulders let go (section 42.7).
 var boulders_rolled := 0
+## Pawns standing on glue or ice the wiring set (WiringFloor.floors).
+var floored := {}
 var _changed_cells: Array[Vector3i] = []
 var _logic_dirty := false
 var _draw_dirty := false
@@ -595,7 +600,7 @@ func _live() -> bool:
 			return true    # a quarter still to make
 		if k == "winch" and WiringWinch.live(self, c, d):
 			return true    # still winching
-		if k == "crumble" or k == "spring" or k == "weight" or k == "sound" or k == "laser" or k == "float" \
+		if k == "crumble" or k == "spring" or k == "glue" or k == "ice" or k == "weight" or k == "sound" or k == "laser" or k == "float" \
 				or (k == "smoke" and bool(d.on)) or k == "boulder" \
 				or (k == "turret" and int(d.prev) > 0) \
 				or ((k == "spikes" or k == "blade") and bool(d.on)):
@@ -3129,7 +3134,7 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringBore.build(self, root, str(def.kind), box, facing)
 		"keyhole", "detector":
 			WiringKeys.build(self, root, str(def.kind), box, facing)
-		"spikes", "crumble", "spring":
+		"spikes", "crumble", "spring", "glue", "ice":
 			WiringFloor.build(self, root, str(def.kind), box, facing)
 		"charge":
 			WiringCharge.build(self, root, box)

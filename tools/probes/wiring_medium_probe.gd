@@ -45,6 +45,8 @@ extends SceneTree
 ##             gone, a roll counted); one whose ground is dug out from under
 ##             it: let go too, never just broken; the damage by speed: none
 ##             under 1.5 m/s, more when faster, 1.5 at most.
+##   floors    feet on a glue tile read "glue", on an ice tile "ice", beside
+##             them ""; a Pawn's floor_speed and floor_grip start at 1.
 var _pass := 0
 var _fail := 0
 var _extra := {}
@@ -153,6 +155,7 @@ func _init() -> void:
 	_float(_w)
 	_smoke(_w)
 	_boulder(_w)
+	_floors(_w)
 	_items()
 	WiringTraps.edit_fn = Callable()
 	WiringFloor.hurt_fn = Callable()
@@ -512,9 +515,21 @@ func _boulder(w: MineWiring) -> void:
 			and is_equal_approx(WiringBoulder.hit_melees(30.0), 1.5))
 
 
+func _floors(w: MineWiring) -> void:
+	print("floors")
+	_fresh(w)
+	_ok("a glue tile and an ice tile", w.place_device(Vector3i(0, 0, 0), &"glue_tile") and w.place_device(Vector3i(2, 0, 0), &"ice_tile"))
+	_ok("feet on the glue: glue", WiringFloor.ground_of(w, _at(w, 0, 1, 0)) == "glue")
+	_ok("feet on the ice: ice", WiringFloor.ground_of(w, _at(w, 2, 1, 0)) == "ice")
+	_ok("beside them: nothing", WiringFloor.ground_of(w, _at(w, 1, 0, 0)) == "")
+	var pw := Pawn.new()
+	_ok("a pawn's legs and grip start at 1", is_equal_approx(pw.floor_speed, 1.0) and is_equal_approx(pw.floor_grip, 1.0))
+	pw.free()
+
+
 func _items() -> void:
 	print("items")
-	for id in [&"blade", &"weight_plate", &"sound_sensor", &"turret", &"laser", &"mirror", &"laser_receiver", &"float_brick", &"smoke_vent", &"boulder"]:
+	for id in [&"blade", &"weight_plate", &"sound_sensor", &"turret", &"laser", &"mirror", &"laser_receiver", &"float_brick", &"smoke_vent", &"boulder", &"glue_tile", &"ice_tile"]:
 		var def := ItemCatalog.get_def(id)
 		_ok("%s: a device item, in the wiring guide" % id, str(def.get("kind", "")) == "device"
 				and WiringGuide.part_text(id).contains(str(def.name).to_upper()))

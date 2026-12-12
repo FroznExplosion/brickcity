@@ -99,6 +99,11 @@ var frozen := false
 var stagger_left := 0.0
 ## The player's skill tree's move speed (PlayerArsenal.apply_skills): 1 for anyone else.
 var move_mult := 1.0
+## The floor under the feet (Docs/MineWiring.md 42.8, set each tick by the
+## mine world's wiring): a glue tile's legs (floor_speed under 1), an ice
+## tile's grip (floor_grip under 1: the feet slide on). 1 elsewhere.
+var floor_speed := 1.0
+var floor_grip := 1.0
 ## A player's pawn: slowed by ice, never frozen (PlayerController sets it).
 var is_player := false
 
@@ -527,7 +532,7 @@ func step(delta: float) -> void:
 		speed = AIM_SPEED
 	elif intents.run:
 		speed = RUN_SPEED
-	speed *= speed_mult * move_mult
+	speed *= speed_mult * move_mult * floor_speed
 
 	if moves != null:
 		moves.step(delta, wish, speed)
@@ -555,7 +560,11 @@ func _walk(delta: float, wish: Vector3, speed: float) -> void:
 		v_up = Gravity.standing_vert()
 	elif not floating:
 		v_up -= GRAVITY * delta
-	body.velocity = wish * speed + Gravity.flat(shove, up) + up * v_up
+	var flat_v := wish * speed
+	if floor_grip < 1.0 and body.is_on_floor():
+		# On ice: the legs only slowly change what the body already does.
+		flat_v = Gravity.flat(body.velocity - Gravity.flat(shove, up), up).lerp(flat_v, 1.0 - exp(-floor_grip * 20.0 * delta))
+	body.velocity = flat_v + Gravity.flat(shove, up) + up * v_up
 	shove = Gravity.flat(shove, up) * exp(-SHOVE_DECAY * delta)
 	body.move_and_slide()
 

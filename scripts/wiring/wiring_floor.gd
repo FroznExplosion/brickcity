@@ -25,7 +25,11 @@ const SPRING_REST := 10
 const SPRING_UP := 9.0
 const SPRING_FORWARD := 7.0
 const SIDES: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]
-const KIND_OF := {&"spike_strip": "spikes", &"crumble_tile": "crumble", &"spring_tile": "spring"}
+const KIND_OF := {&"spike_strip": "spikes", &"crumble_tile": "crumble", &"spring_tile": "spring",
+		&"glue_tile": "glue", &"ice_tile": "ice"}
+## A glue tile's legs and an ice tile's grip (Pawn.floor_speed, floor_grip).
+const GLUE_SPEED := 0.3
+const ICE_GRIP := 0.08
 
 ## A probe's damage: (w, box AABB, melees) -> how many hurt.
 static var hurt_fn := Callable()
@@ -107,6 +111,58 @@ static func evaluate(w, bodies: Array) -> void:
 			w.devices[c]["fell"] = true
 			fall_look(w, c)
 			w.remove_device(c, false)
+	floors(w)
+
+
+## What the floor under feet at `feet` (terrain frame) is: "glue", "ice" or "".
+static func ground_of(w, feet: Vector3) -> String:
+	var k := Vector3i(floori(feet.x / w._stud), floori((feet.y - 0.05) / w._plate), floori(feet.z / w._stud))
+	var o = w._device_at(k)
+	if o == null or not w.devices.has(o):
+		return ""
+	var g := kind(w.devices[o].item)
+	return g if g == "glue" or g == "ice" else ""
+
+
+## The pawns and their feet (terrain frame): the player on foot, creatures.
+static func pawns(w) -> Array:
+	var out := []
+	var host = w.host
+	if host == null:
+		return out
+	if bool(host.get("on_foot")) and host.get("pawn") != null and host.has_method("player_feet_local"):
+		var feet: Vector3 = host.player_feet_local()
+		if feet != Vector3.INF:
+			out.append([host.pawn, feet])
+	var mm = host.get("mobs")
+	if mm != null and is_instance_valid(mm):
+		for m in mm.mobs:
+			if m == null or not is_instance_valid(m) or m.is_dead() or bool(m.get("far")) or m.get("pawn") == null:
+				continue
+			var f: Vector3 = m.feet()
+			if f != Vector3.INF:
+				out.append([m.pawn, f])
+	return out
+
+
+## Glue and ice under the pawns' feet set their legs and grip; stepping off
+## puts them back (only those the wiring set: `w.floored`).
+static func floors(w) -> void:
+	var was: Dictionary = w.floored
+	var now := {}
+	for e in pawns(w):
+		var p = e[0]
+		var g := ground_of(w, e[1])
+		if g == "":
+			continue
+		now[p.get_instance_id()] = p
+		p.floor_speed = GLUE_SPEED if g == "glue" else 1.0
+		p.floor_grip = ICE_GRIP if g == "ice" else 1.0
+	for id in was:
+		if not now.has(id) and is_instance_valid(was[id]):
+			was[id].floor_speed = 1.0
+			was[id].floor_grip = 1.0
+	w.floored = now
 
 
 ## Where spikes reach: the tile and a little over it.
@@ -246,6 +302,9 @@ static func build(w, root: Node3D, k: String, box: AABB, facing: int) -> void:
 			crack.name = "Crack"
 			crack.rotation.y = 0.6
 			crack.visible = false
+		"glue", "ice":
+			w._add_box(root, Vector3(stud * 0.98, plate * 0.98, stud * 0.98), Vector3(0, plate * 0.49, 0),
+					w._mat(Color(0.78, 0.62, 0.15) if k == "glue" else Color(0.75, 0.88, 0.97), 0.85 if k == "glue" else 0.05))
 		"spring":
 			var turn := Node3D.new()
 			turn.name = "Turn"
@@ -313,4 +372,8 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 			out.append("cracking" if bool(d.get("cracked", false)) else "whole -- for now")
 		"spring":
 			out.append("throws up and forward (RMB)" if int(d.setting) == 1 else "throws up (RMB)")
+		"glue":
+			out.append("glue: slows whoever walks on it")
+		"ice":
+			out.append("ice: whoever walks on it slides")
 	return out
