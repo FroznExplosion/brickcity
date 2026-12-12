@@ -153,6 +153,10 @@ const DEVICES := {
 	&"spring_tile": {"kind": "spring", "plates": 1, "facing": true},
 	# Stage 5c (section 41.4): scripts/wiring/wiring_charge.gd.
 	&"charge_brick": {"kind": "charge", "plates": 3},
+	# Stage 5c secrets (section 41.5): scripts/wiring/wiring_secret.gd. A
+	# hidden button is a button drawn as the wall's brick.
+	&"false_wall": {"kind": "falsewall", "plates": 3},
+	&"hidden_button": {"kind": "button", "plates": 3, "omni": true, "hidden": true},
 	# Stage 7 (section 20): scripts/wiring/wiring_links.gd. A receiver drives
 	# every side (omni); a transmitter drives nothing.
 	&"wire_transmitter": {"kind": "transmitter", "plates": 3},
@@ -680,6 +684,8 @@ func _supported(c: Vector3i, item: StringName, facing: int) -> bool:
 	var fp := footprint(c, item, facing)
 	if WiringTraps.is_terrain(item):
 		return WiringTraps.held(self, c)
+	if WiringSecret.is_secret(item):
+		return WiringSecret.held(self, c)   # in a wall, a doorway, a ceiling
 	if str(DEVICES.get(item, {}).get("kind", "")) == "gatetile":
 		# Ground under it, or another gate tile under or beside it.
 		if _solid(c + Vector3i.DOWN) or _is_gatetile(c + Vector3i.DOWN):
@@ -816,6 +822,7 @@ func place_device(c0: Vector3i, item: StringName, on := false, force := false, f
 		leaks.erase(k)
 	WiringTraps.on_place(self, c, devices[c], force)
 	WiringKeys.on_place(self, c, devices[c])
+	WiringSecret.on_place(self, c, devices[c])
 	PuzzleSites.on_place(self, c, devices[c], force)
 	if not sites.is_empty() and not force:
 		PuzzleSites.reseal(self)   # a receiver put on a site's channel is sealed with it
@@ -2807,6 +2814,7 @@ func readout(target: Dictionary) -> String:
 		parts.append_array(WiringKeys.readout(self, c, d))
 		parts.append_array(WiringFloor.readout(self, c, d))
 		parts.append_array(WiringCharge.readout(self, c, d))
+		parts.append_array(WiringSecret.readout(self, c, d))
 		parts.append_array(WiringLinks.readout(self, c, d))
 		parts.append_array(WiringPipes.readout(self, c, d))
 		if WiringTurns.is_turntable(d.item):
@@ -3027,6 +3035,10 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 					_mat(Color(0.45, 0.3, 0.16), 0.7))
 			_add_box(pivot, Vector3(_stud * 0.3, _stud * 0.3, _stud * 0.3), Vector3(0, _plate * 2.1, 0),
 					_mat(Color(0.75, 0.1, 0.08), 0.4))
+		"falsewall":
+			WiringSecret.build(self, root, item, box)
+		"button" when bool(def.get("hidden", false)):
+			WiringSecret.build(self, root, item, box)
 		"button":
 			_add_box(root, Vector3(_stud * 0.92, _plate * 1.4, _stud * 0.92), Vector3(0, _plate * 0.7, 0), stone)
 			var btn := _add_box(root, Vector3(_stud * 0.5, _plate * 0.5, _stud * 0.5), Vector3(0, _plate * 1.65, 0),
@@ -3419,7 +3431,11 @@ func _show_device(c: Vector3i) -> void:
 			var arm := node.get_node_or_null("Arm") as Node3D
 			if arm != null:
 				arm.rotation = Vector3(deg_to_rad(40.0 if bool(d.on) else -40.0), 0, 0)
+		"falsewall":
+			WiringSecret.show(self, d, node)
 		"button":
+			if WiringSecret.is_secret(d.item):
+				WiringSecret.show(self, d, node)
 			var push := node.get_node_or_null("Push") as Node3D
 			if push != null:
 				push.position.y = _plate * (1.5 if int(d.out) > 0 or int(d.timer) > 0 else 1.65)
@@ -3520,6 +3536,7 @@ func to_save() -> Dictionary:
 		WiringTraps.save_extra(d, devs[key_of(c)])
 		WiringLogic.save_extra(d, devs[key_of(c)])
 		WiringKeys.save_extra(d, devs[key_of(c)])
+		WiringSecret.save_extra(d, devs[key_of(c)])
 		PuzzleSites.save_extra(d, devs[key_of(c)])
 	var wflat: Array = []
 	for k in wires:
@@ -3589,6 +3606,9 @@ func restore(saved) -> void:
 				WiringTraps.restore_extra(devices[at], e)
 				WiringLogic.restore_extra(devices[at], e)
 				WiringKeys.restore_extra(devices[at], e)
+				if WiringSecret.is_secret(devices[at].item):
+					WiringSecret.restore_extra(devices[at], e)
+					_show_device(at)
 				if e.has("load"):
 					devices[at]["load"] = int(e.load)
 				if e.has("raised"):

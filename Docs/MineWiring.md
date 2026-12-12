@@ -2017,6 +2017,29 @@ gone that tick with the blast at its middle; the blast arms a second one 2
 studs off, gone a tick later; a third out of reach stays; a shot arms it and
 it goes off. The other wiring probes as before.
 
+### 41.5 Step 5, secrets (2026-12-11)
+
+Code: `scripts/wiring/wiring_secret.gd` (`WiringSecret`).
+
+- **False wall** (`false_wall`, 1 stud, a brick tall): drawn as a brick of
+  the wall it is laid in -- the material of the first solid brick beside it
+  (its middle plate first), else under, else over, in that material's
+  filament colour -- with **no collider**: walk straight through it. Held as
+  a release brick is (ground on any face, or another secret part under or
+  over it), so two stack in a doorway. 40.4's default kept: the wrench's
+  x-ray shows it as a part (and its readout says what it is).
+- **Hidden button** (`hidden_button`): a button (the button's kind and
+  timing) drawn the same way, solid as a brick, held the same way. RMB
+  presses it.
+- Saved with the material they look like.
+- Guide: a new group "Secrets" with tips. Recipes: false walls (stone 3,
+  glass 1: 2), hidden button (stone 3, wire 1).
+
+Tests: `wiring_parts_probe` -- 109 ok, the secrets' 14: the wall's material
+taken (not the floor's), no collider, a second stacked, one in open air
+refused, the readout; the hidden button's look, its collider, a lamp lit by
+a press and dark a moment later; both saved with their look.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

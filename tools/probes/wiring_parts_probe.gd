@@ -43,6 +43,12 @@ extends SceneTree
 ##             the blast (the probe's: MineWiring.blast) arms a second charge
 ##             2 studs off, which goes off a tick later, and a third out of
 ##             reach stays; a shot arms one instead of breaking it.
+##   secret    a false wall beside a brick of another material takes its
+##             look (material), has no collider; one over nothing but beside
+##             a wall holds, one in the open air with nothing on any face is
+##             refused; a second stacked on the first holds. A hidden button
+##             in the wall looks the same, is solid, and RMB powers a lamp
+##             beside it for a moment. Both saved with their look.
 
 var _pass := 0
 var _fail := 0
@@ -129,6 +135,7 @@ func _init() -> void:
 	_crumble(_w)
 	_spring(_w)
 	_charge(_w)
+	_secret(_w)
 	_items()
 	WiringTraps.edit_fn = Callable()
 	WiringLogic.roll_fn = Callable()
@@ -541,9 +548,42 @@ func _charge(w: MineWiring) -> void:
 	WiringCharge.blast_fn = Callable()
 
 
+func _secret(w: MineWiring) -> void:
+	print("secret")
+	_fresh(w)
+	var other := _stone + 1
+	for y in 6:
+		_extra[Vector3i(1, y, 0)] = other   # a wall of another material at +x
+		_extra[Vector3i(1, y, 2)] = other
+	var fw := Vector3i(0, 0, 0)
+	_ok("a false wall by the wall", w.place_device(fw, &"false_wall"))
+	_ok("it takes the wall's material, not the floor's", int(w.devices[fw].get("mat", 0)) == other)
+	_ok("it has no collider", w.devices[fw].node.get_node_or_null("Body") == null
+			and w.devices[fw].node.get_node_or_null("Disguise") != null)
+	_ok("a second stacked on it holds", w.place_device(Vector3i(0, 3, 0), &"false_wall"))
+	_ok("one in the open air with nothing on any face is refused", not w.place_device(Vector3i(6, 9, 6), &"false_wall"))
+	_ok("its readout says what it is", w.readout({"device": fw}).contains("false wall"))
+	var hb := Vector3i(0, 0, 2)
+	var lamp := Vector3i(-1, 0, 2)
+	_ok("a hidden button in the wall, a lamp beside it", w.place_device(hb, &"hidden_button") and w.place_device(lamp, &"lamp"))
+	_ok("it looks like the wall and is solid", int(w.devices[hb].get("mat", 0)) == other
+			and w.devices[hb].node.get_node_or_null("Body") != null and w.devices[hb].node.get_node_or_null("Push") == null)
+	_ticks(w, 2)
+	_ok("unpressed: the lamp dark", not bool(w.devices[lamp].lit))
+	w.use_device(hb)
+	_ticks(w, 2)
+	_ok("RMB presses it: the lamp lit", bool(w.devices[lamp].lit))
+	_ticks(w, 14)
+	_ok("a moment later dark again", not bool(w.devices[lamp].lit))
+	var saved := w.to_save()
+	w.clear()
+	w.restore(JSON.parse_string(JSON.stringify(saved)))
+	_ok("saved with their look", w.devices.has(fw) and int(w.devices[fw].mat) == other and int(w.devices[hb].mat) == other)
+
+
 func _items() -> void:
 	print("items")
-	for id in [&"toggle", &"dice_brick", &"timer_brick", &"keyhole", &"item_detector", &"spike_strip", &"crumble_tile", &"spring_tile", &"charge_brick"]:
+	for id in [&"toggle", &"dice_brick", &"timer_brick", &"keyhole", &"item_detector", &"spike_strip", &"crumble_tile", &"spring_tile", &"charge_brick", &"false_wall", &"hidden_button"]:
 		var def := ItemCatalog.get_def(id)
 		_ok("%s: a device item, in the wiring guide" % id, str(def.get("kind", "")) == "device"
 				and WiringGuide.part_text(id).contains(str(def.name).to_upper()))
