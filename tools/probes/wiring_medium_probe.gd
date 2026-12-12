@@ -38,6 +38,9 @@ extends SceneTree
 ##             course with the brick; higher water: another; drained: it sinks
 ##             back down to the ground, the brick still on it; alone, it
 ##             rises too.
+##   smoke     a motion sensor sees a creature 4 studs off; a smoke vent beside
+##             it powered: smoke in front, the sensor no longer sees it; the
+##             vent off: the smoke lingers 3 s, then it is gone and seen again.
 var _pass := 0
 var _fail := 0
 var _extra := {}
@@ -144,6 +147,7 @@ func _init() -> void:
 	_turret(_w)
 	_laser(_w)
 	_float(_w)
+	_smoke(_w)
 	_items()
 	WiringTraps.edit_fn = Callable()
 	WiringFloor.hurt_fn = Callable()
@@ -454,9 +458,33 @@ func _float(w: MineWiring) -> void:
 	WiringTraps.fluid_fn = Callable()
 
 
+func _smoke(w: MineWiring) -> void:
+	print("smoke")
+	_fresh(w)
+	w.players_fn = func() -> Array: return []
+	var v := Vector3i(0, 0, 0)
+	var lev := Vector3i(-1, 0, 0)
+	var ms := Vector3i(0, 0, 2)
+	_ok("a smoke vent facing +x, a lever, a motion sensor beside it", w.place_device(v, &"smoke_vent", false, false, 0)
+			and w.place_device(lev, &"lever") and w.place_device(ms, &"motion_sensor", false, false, 0))
+	_bodies.append(_at(w, 4, 0, 2))
+	_ticks(w, 3)
+	_ok("no smoke: the sensor sees the creature", w.smokes.is_empty() and int(w.devices[ms].out) == 15)
+	w.use_device(lev)
+	_ticks(w, 8)
+	_ok("the vent powered: smoke in front, the sensor does not see through it (%s)" % w.readout({"device": v}),
+			w.smokes.size() == 1 and int(w.devices[ms].out) == 0)
+	_ok("WiringSmoke.blocks a line through it", WiringSmoke.blocks(w, _at(w, 0, 1, 2), _at(w, 6, 1, 2)))
+	w.use_device(lev)
+	_ticks(w, 20)
+	_ok("off: it lingers", w.smokes.size() == 1)
+	_ticks(w, 20)
+	_ok("3 s later gone, the creature seen again", w.smokes.is_empty() and int(w.devices[ms].out) == 15)
+
+
 func _items() -> void:
 	print("items")
-	for id in [&"blade", &"weight_plate", &"sound_sensor", &"turret", &"laser", &"mirror", &"laser_receiver", &"float_brick"]:
+	for id in [&"blade", &"weight_plate", &"sound_sensor", &"turret", &"laser", &"mirror", &"laser_receiver", &"float_brick", &"smoke_vent"]:
 		var def := ItemCatalog.get_def(id)
 		_ok("%s: a device item, in the wiring guide" % id, str(def.get("kind", "")) == "device"
 				and WiringGuide.part_text(id).contains(str(def.name).to_upper()))

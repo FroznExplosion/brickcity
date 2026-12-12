@@ -641,9 +641,10 @@ static func sees(w, c: Vector3i, d: Dictionary, bodies: Array) -> bool:
 	var box := motion_box(w, c, d)
 	if box.size == Vector3.ZERO:
 		return false
+	var eye: Vector3 = w.device_box(c).get_center()
 	for p in bodies:
-		if box.has_point(p):
-			return true
+		if box.has_point(p) and not WiringSmoke.blocks(w, eye, (p as Vector3) + Vector3(0, 0.9, 0)):
+			return true   # (smoke between hides it: section 42.6)
 	return false
 
 

@@ -29,7 +29,7 @@ const GROUPS := [
 	["Shows and opens", [&"lamp", &"number_display", &"door", &"trapdoor", &"gate_tile"]],
 	["Moves bricks", [&"piston", &"sticky_piston", &"turntable", &"winch", &"release_brick"]],
 	["Lays and breaks", [&"placer", &"breaker"]],
-	["Traps", [&"dispenser", &"arrow", &"dropper", &"alarm", &"spike_strip", &"crumble_tile", &"spring_tile", &"charge_brick", &"blade", &"turret"]],
+	["Traps", [&"dispenser", &"arrow", &"dropper", &"alarm", &"spike_strip", &"crumble_tile", &"spring_tile", &"charge_brick", &"blade", &"turret", &"smoke_vent"]],
 	["Light beams", [&"laser", &"mirror", &"laser_receiver"]],
 	["Wireless", [&"wire_transmitter", &"wire_receiver"]],
 	["Water pressure", [&"pipe", &"pipe_brick", &"intake", &"hose_reel", &"pump", &"valve", &"pressure_sensor", &"hydraulic_piston", &"outlet", &"water_jet", &"float_brick"]],
@@ -64,6 +64,7 @@ const TIPS := {
 	&"mirror": "A light puzzle: a laser, a receiver round a corner, and mirrors to turn -- the wrench is not needed, right-click flips them.",
 	&"laser_receiver": "Through glass: a beam behind a window still reaches it. Bricks, parts and bodies stop it.",
 	&"float_brick": "A lift worked by water: float bricks in a shaft, a floor on them, an outlet to fill the shaft and a valve to drain it. A drowned room's floor that floats up to the hidden door near its ceiling.",
+	&"smoke_vent": "Blind a turret's line on a button of your own -- or fill a corridor with smoke as the spikes come up, so nobody sees which floor tiles are safe.",
 	&"toggle": "Behind a button: press once, the door opens; press again, it shuts.",
 	&"dice_brick": "A row of trapdoors on dice: nobody knows which floor drops. Coin mode behind a NOT gate: a door that is open half the time.",
 	&"timer_brick": "Wire the puzzle's answer to its right side: solved in time, the timer stops and the room never floods.",
@@ -124,6 +125,7 @@ const TRAPS := [
 	"GUARD POST: a turret set to players only on a pillar over a vault's floor, powered by a pressure tile at the door through a delay, so it wakes when someone is already inside.",
 	"LASER HALL: lasers across a corridor at shin and chest height, each into a receiver, the receivers through NOT gates and an OR gate to the alarm and the shooters. Mirrors bounce one beam through the room twice.",
 	"THE RISING FLOOR: float bricks under a room's floor, outlets in its walls on a pressure tile: as the water comes in the floor lifts the intruders toward spikes in the ceiling.",
+	"SMOKE AND SPIKES: a pressure tile at a corridor's mouth -> smoke vents in its walls and, through a delay, the spike strips on its floor; the turret at the far end waits for the smoke to thin.",
 	"THE THIRD STEP: a pressure tile -> a counter set to 3 -> a trapdoor just past the tile: the third time someone steps on it, the floor drops.",
 ]
 

@@ -2226,6 +2226,29 @@ Tests: `wiring_medium_probe` -- 57 ok, the float's 6: it stays with no water,
 rises a course with its brick, rises again, sinks back to the ground with
 the brick on it when drained, and rises alone.
 
+### 42.6 Step 6, the smoke vent (2026-12-12)
+
+Code: `scripts/wiring/wiring_smoke.gd` (`WiringSmoke`).
+
+- **Smoke vent** (`smoke_vent`, a brick facing a way): powered (any side), it
+  fills a box in front -- 7 studs out, 7 across, 12 plates up from its foot --
+  with smoke that stays while it is powered and 3, 6 or 12 s after (RMB).
+  The smoke is `MineWiring.smokes` ([{box, until, src, node}]), worked out
+  each tick before the sensors.
+- **What it hides**: motion sensors (`WiringTraps.sees`) and turrets
+  (`WiringTurret.clear`) do not see a body when the line to it crosses smoke
+  (`WiringSmoke.blocks`: boxes on the CPU, no renderer read-back). A laser's
+  beam is not stopped by it.
+- **The look**: a translucent grey box (unshaded, both faces), so the player
+  inside sees little. Not a FogVolume: the mine world's environment has no
+  volumetric fog, and the box costs one draw.
+- Recipe: stone 3, coal ore 3, wire 1. In the guide's Traps with a tip;
+  SMOKE AND SPIKES in the traps list.
+
+Tests: `wiring_medium_probe` -- 64 ok, the smoke's 6: a motion sensor sees a
+creature, the vent powered hides it, a line through the cloud is blocked,
+the smoke lingers after the power goes and is gone 3 s later.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,
