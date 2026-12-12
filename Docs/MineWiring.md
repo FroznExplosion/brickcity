@@ -305,6 +305,12 @@ Small stages, each with a probe and a gate, each merged:
 5. Dispenser and dropper (items, arrows, grenades, gun rounds, buckets). **Built
    2026-11-27** (section 19; no arrows in the game: guns' rounds).
 5b. Placer and breaker bricks. **Built 2026-12-11** (section 39).
+5c. The cheap parts of section 40 (logic, keys, floor traps, charge brick,
+   secret wall and button, loose ends). Planned 2026-12-11 (40.2).
+5d. The medium parts of section 40 (crusher, blade, sensors, turret, laser
+   and mirrors, float brick, smoke, boulder, glue and ice, pipe pieces, bow
+   and primed grenades). Planned 2026-12-11 (40.3). Teleporters and
+   minecarts: parked, to talk over.
 6. Release brick (collapse), alarm (AI). **Built 2026-11-27** (section 19).
 6b. Hydraulics (section 11), finite water only: pipes as a second medium of
    the same nets, hydraulic budget (12), hose reel,
@@ -1718,6 +1724,161 @@ lays a real placed brick; a breaker facing it breaks it, the placer lays it
 again; a breaker bites a wall of the world's stone and in survival drops one
 pickup; the piston bore step. Pictures `user://dev/wiring_bore.png`,
 `wiring_bore_ride.png`. The whole `--gate=wiring`: 224 ok.
+
+## 40. More parts for traps and puzzles: the list and the plan (2026-12-11)
+
+After stage 5b the user asked for more kinds of parts for traps and puzzles,
+then: "write every suggestion into the doc and plan to implement all of
+them, all the cheap ones, then the medium ones; then we talk about the big
+two". This section is that list and that plan. Nothing in it is built yet.
+
+How the parts are sorted:
+
+- **cheap**: mostly parts that already exist (a piston head, the grenade's
+  blast, the shooter's slots, the number display), a new device in an
+  afternoon.
+- **medium**: a new device with new behaviour: something new hurts, moves,
+  sees or is drawn.
+- **big**: a new system. Parked until the user talks them over.
+
+Every new device follows the rules that hold now: in `WiringGuide.GROUPS`
+with a tip and a recipe (`wiring_traps_probe` fails otherwise), a probe
+group, a part of `--gate=wiring`, saved, a ride on movers checked, and a
+line in this doc as it is built (40.x below says "built" then).
+
+### 40.1 The list
+
+**Traps**
+
+| Part | What it does | Cost | Built on |
+|---|---|---|---|
+| Spike strip | a floor tile; powered, spikes come up out of it and hurt whoever stands on it (again every second while up); down again when the power goes | cheap | the piston head's look, `DamageSystem.resolve` as the arrow hurts |
+| Crumble tile | a plate tile that cracks when stepped on and falls a second later (a loose piece, as the trapdoor's drop); no wire. Grows back? no: broken is broken | cheap | the pressure tile's `_pressed`, the release brick's "turn to air" |
+| Charge brick | a brick of explosive; powered (or shot, or caught in another blast) it goes off with the grenade's blast: bricks broken, bodies hurt. A mining tool too | cheap | `Grenade`'s blast, the shooter's `_throw_grenade` services |
+| Spring tile | stepped on (or powered, a setting), throws the body up, or up and forward along its facing | cheap | the water jet's push (section 34) |
+| Crusher | a piston, winch or turntable moving a brick INTO a body hurts it (today the move only shoves fallen pieces and carries riders). A ceiling that comes down | medium | the mover (`_move`), the stand-in's box against bodies |
+| Swinging blade | a blade part on a turntable or a swinging arm: it turns back and forth while powered and hurts what its sweep touches | medium | the turntable's swing, the crusher's "hurt on contact" |
+| Rolling boulder | a round brick: let go (a release brick under it, a piston behind it) on a slope it rolls as a physics body, hurts by its speed, breaks bricks it hits hard, stops as a piece | medium | the collapse's fallen pieces (physics bodies), a sphere |
+| Smoke vent | powered, fills the room in front with smoke for a while: the player sees little, and motion sensors and turrets do not see through it | medium | a local `FogVolume`; the motion sensor's line test |
+| Glue tile, ice tile | a floor tile: glue slows whoever walks on it (and holds a creature a few seconds); ice slides them on | medium | the walker's ground friction (outside the wiring: a hook in the player and the creatures' movement) |
+| Turret | a shooter that turns to aim at the nearest body its motion box sees (line of sight checked), then fires its slot as the shooter does. Closes "the shooter does not aim" | medium | the shooter (`fire`), the motion sensor (`sees`) |
+
+**Sensors and logic**
+
+| Part | What it does | Cost | Built on |
+|---|---|---|---|
+| Keyhole brick and keys | keys are items in colours (as the antenna colours); a keyhole gives 15 while a key of its colour is in it (RMB puts the key in hand in / takes it out). "Find the key", doors only a key opens | cheap | the shooter's slots (one slot), the wireless colours |
+| Item detector | faces a chest, shooter, dropper or placer: 15 while that holds the item it is set to (RMB with the item in hand sets it), or a level by how full it is. "Put the idol on the altar" | cheap | chests' contents, `WiringTraps.has_slots` |
+| Toggle | a gate: each time its back turns on, its front flips on or off. One button opens and shuts a door | cheap | the gates (`op`) |
+| Dice brick | a gate: each time its back turns on it gives out a random level 1-15 (or, set, a random one of its sides): roulette traps, doors that cannot be predicted | cheap | the gates |
+| Timer brick | a gate with a number on top: powered, it counts down from its setting (5-120 s, RMB) showing the seconds left, and gives a pulse at 0. "Solve it before the room floods" | cheap | the number display's digits, the pulse |
+| Counter level | the counter (section 28) also gives its count as a level out of its left side | cheap | the counter |
+| Weight plate | a pressure tile that gives a level by what stands on it: a body 5, a pushable block 5, a dropped stack 1, loose bricks by count. Two plates and a comparator: a balance | medium | `_pressed`, `PuzzleBlocks.weighs_on` (MinePuzzles.md 13) |
+| Sound sensor | hears gunfire, explosions, breaking bricks and a sprinting player within its range (RMB): sneak past, or the vault wakes | medium | `MineMobs.noise` (the noises the herds already hear), a hook where shots and blasts happen |
+| Player or creature | a setting (RMB) on the motion sensor and the pressure tile: anyone / players only / creatures only. Closes "no sensor tells the player from a creature" | medium | `bodies_fn` giving what each body is |
+
+**Puzzles**
+
+| Part | What it does | Cost | Built on |
+|---|---|---|---|
+| False wall | looks like a brick of the wall round it (takes its colour when laid) but has no collider: walk through it. Secret rooms | cheap | a device drawn as a brick, no body |
+| Hidden button | a button that looks like the wall's brick it is set into; RMB presses it | cheap | the button, the false wall's look |
+| Rising water or lava room | a recipe of parts, not a part: the timer brick, a valve, outlets in the ceiling, a door on a NOT gate. Goes in the guide's traps with the timer | cheap | the timer brick, hydraulics |
+| Laser and mirrors | an emitter sends a visible beam along the stud grid; a receiver gives 15 while the beam hits it; a mirror brick turns it 90 degrees (the wrench turns the mirror). Bodies cut the beam: a tripwire of light. Glass lets it through | medium | the wire's nets for the change test, a beam traced once per change, drawn as a thin glowing box |
+| Float brick | a placed brick that rises with the still water round it and sinks as it drains, carrying what is clutched to it (as the winch does). Fill and drain rooms to move platforms | medium | the mover (`_move`), BrickFluid's still water, the winch's group |
+| Pipe routing | elbow, straight and tee pipe pieces that join only on their openings; the wrench turns them. A puzzle kind: turn them until water reaches the outlet | medium | the pipes (section 32), the puzzle sites for the kind |
+
+**Loose ends of what is built** (from the handoff's open items)
+
+| Item | Cost |
+|---|---|
+| The alarm calls wolves and boars too (not only zombies) | cheap |
+| Arrows get a row in the Armory Ledger (the damage is a placeholder): proposed to the user, who edits the ledger | cheap |
+| A bow (the player shoots the arrows the shooter does) | medium |
+| Primed grenades (a grenade that goes off by itself after a fuse: the grenade chute of section 8) | medium |
+
+**Big (parked: to talk over with the user)**
+
+| Part | What it does |
+|---|---|
+| Teleporter pads | pads in pairs on one channel (the wireless colours): step on one, come out of the other |
+| Minecart rails | carts on tracks: transport, chases, a cart that triggers things it passes |
+
+### 40.2 The plan: stage 5c, the cheap parts
+
+In this order, each step merged on its own (small and often). The order puts
+what later steps use first.
+
+1. **Logic**: toggle, dice brick, timer brick, the counter's level. Gates
+   (`op`) in MineWiring + WiringTraps; the timer's digits from the number
+   display. Probe: a new group in `wiring_traps_probe` (each flips/rolls/
+   counts on edges only, saved, no turn-on on loading). Guide: "Logic".
+2. **Keys**: key items (one item per colour, `data.colour` as the antenna
+   colours), keyhole brick (one slot), item detector. Probe: a key turns its
+   keyhole on and the wrong colour does not; the detector sees an item go
+   into and out of a chest and a shooter. Guide: a new group "Keys and
+   detectors". Recipes: keys at a workbench (iron + a dye or a colour).
+3. **Floor traps**: spike strip, crumble tile, spring tile. Damage numbers
+   are placeholders as the arrow's are (to the Armory Ledger with item 7).
+   Probe: a body on the strip hurt once a second while up; the crumble tile
+   falls a second after a step and stays gone; the spring tile's push.
+   Gate: a zombie walked over a spike strip; the player on a crumble tile.
+4. **Charge brick**: powered, shot or blasted it goes off with the
+   grenade's blast (a chain of charges goes off one after another, a tick
+   apart). Probe: powered and chained; the gate breaks a wall with one.
+5. **Secret**: false wall, hidden button. They take the colour of the brick
+   they are laid against. Probe: no collider, the look's colour; the gate
+   walks the player through one.
+6. **Loose ends**: the alarm calls wolves and boars; the rising-room recipe
+   in the guide's traps (with the timer); the arrow's ledger row proposed.
+
+Stage 5c is done when all six are merged; then the guide's TRAPS list gets
+the traps they make (key vault, spike corridor, crumbling bridge, blasting
+the wall).
+
+### 40.3 The plan: stage 5d, the medium parts
+
+1. **Hurt on contact**: the crusher (a mover's bricks moving into a body
+   hurt it, or stall if it is a wall of bodies? -- hurt, then push, as the
+   stand-in already shoves) and the swinging blade (a turntable mode "blade"
+   plus the blade part). One helper for "this box swept into that body".
+2. **Sensors**: player or creature (settings), weight plate, sound sensor.
+   The noise hook goes where shots, blasts and breaks already happen in the
+   mine world (a small change outside the wiring: say which in the commit).
+3. **Turret**: the shooter that aims (turns its muzzle node and its facing
+   for the throw; a ray for line of sight).
+4. **Laser and mirrors**: emitter, receiver, mirror brick; the beam traced
+   when something on its path changes (cells, devices, bodies crossing are
+   checked each tick only along the traced line, not the world).
+5. **Float brick**: the mover's step driven by the water level in its
+   column; the winch's group and budget.
+6. **Smoke vent**: a FogVolume box in front, for its setting's seconds; the
+   motion sensor and the turret ask "is there smoke between" (boxes, not the
+   renderer: no read-backs, CLAUDE.md).
+7. **Rolling boulder**: a round brick part; let go, a physics body (as the
+   collapse's pieces), damage by speed, rests as a piece to pick up.
+8. **Glue and ice tiles**: a friction hook in the player's walker and the
+   creatures' movement (outside the wiring area: small, said in the commit).
+9. **Pipe routing**: elbow/straight/tee pipe pieces in the wiring; the
+   puzzle KIND (a site that lays them shuffled) is the puzzles area's
+   (scripts/puzzles/, another chat): offered to them, not built here.
+10. **Bow and primed grenades**: weapons are the weapons area's
+    (`scripts/guns/`, `scripts/combat/`). The wiring side (the shooter
+    shooting a primed grenade, the dropper dropping one) here; the bow
+    item and the fuse asked of that area or the user first.
+
+### 40.4 After them
+
+Then the build order goes on as it was: **8, generated traps** (rooms the
+world stamps in, using these parts: key vaults, spike corridors, crumbling
+bridges, laser halls), then **2b, the Ponder-style dioramas**. The big two
+(teleporters, minecarts) wait for the user.
+
+Open questions for the user, asked when their step comes (defaults in
+brackets): damage of spikes, blade, crusher, boulder and charge [placeholder
+numbers, as the arrow's]; does a crumble tile grow back [no]; keys used up
+in a keyhole [no: they stay until taken]; does a false wall show itself to
+the wrench's x-ray [yes].
 
 ## Sources
 
