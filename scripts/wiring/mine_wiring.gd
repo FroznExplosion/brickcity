@@ -177,6 +177,10 @@ const DEVICES := {
 	# Step 8 (section 42.8): glue and ice tiles (wiring_floor.gd).
 	&"glue_tile": {"kind": "glue", "plates": 1},
 	&"ice_tile": {"kind": "ice", "plates": 1},
+	# Step 9 (section 42.9): pipe pieces, joined only on their openings.
+	&"pipe_straight": {"kind": "pipepiece", "plates": 3, "facing": true},
+	&"pipe_elbow": {"kind": "pipepiece", "plates": 3, "facing": true},
+	&"pipe_tee": {"kind": "pipepiece", "plates": 3, "facing": true},
 	# Stage 7 (section 20): scripts/wiring/wiring_links.gd. A receiver drives
 	# every side (omni); a transmitter drives nothing.
 	&"wire_transmitter": {"kind": "transmitter", "plates": 3},
@@ -958,6 +962,8 @@ func use_device(c: Vector3i, how := "use") -> bool:
 				WiringLaser.use(self, c, d)
 			"smoke":
 				WiringSmoke.use(self, c, d)
+			"pipepiece":
+				WiringPipes.turn_piece(self, c, d)
 			"turret":
 				if how == "use2":
 					return WiringSense.use_who(self, c, d)
@@ -3152,6 +3158,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringSmoke.build(self, root, box, facing)
 		"boulder":
 			WiringBoulder.build(self, root, box)
+		"pipepiece":
+			WiringPipes.build_piece(self, root, item, box, facing)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
@@ -3564,6 +3572,8 @@ func _show_device(c: Vector3i) -> void:
 			WiringLaser.show(self, d, node)
 		"smoke":
 			WiringSmoke.show(self, d, node)
+		"pipepiece":
+			WiringPipes.show_piece(self, d, node)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever":
 			PuzzleSites.show(self, d, node)
 		"switch":
