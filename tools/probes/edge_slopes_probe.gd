@@ -570,7 +570,11 @@ func _check_lake() -> void:
 	var found := Vector2i(1 << 30, 0)
 	for tz in range(-40, 41, 2):
 		for tx in range(-40, 41, 2):
-			if BrickFluid.lake_top(tx * TILE + 16, tz * TILE + 16) != -2147483648:
+			# A generated lake's (lake_level_at): lake_top also answers a
+			# river's or a stream's water (TerrainGen2.md 5, 6), whose banks
+			# take no shore pieces.
+			if BrickFluid.lake_top(tx * TILE + 16, tz * TILE + 16) != -2147483648 \
+					and BrickTerrain.river_at(tx * TILE + 16, tz * TILE + 16) == -2147483648:
 				found = Vector2i(tx, tz)
 				break
 		if found.x != 1 << 30:

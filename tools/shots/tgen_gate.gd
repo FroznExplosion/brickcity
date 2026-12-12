@@ -337,6 +337,29 @@ func _rivers(c0: Vector2i) -> void:
 	var from := water + Vector3(14, 9, 10)
 	await _view(from, water - from, "river_bank", 360)
 	await _view(water + Vector3(0, 60, 0) + Vector3(-25, 0, -25), Vector3(0.4, -1.0, 0.4), "river_above", 240)
+	# A stream (6): narrow water well over the sea, nothing 8 studs aside.
+	var brook := Vector2i(1 << 30, 0)
+	var sea_c := BrickFluid.get_sea_course()
+	for r in range(0, 9000, 10):
+		var n := maxi(1, int(TAU * r / 10.0))
+		for k in n:
+			var c := c0 + Vector2i(int(r * cos(TAU * k / n)), int(r * sin(TAU * k / n)))
+			var lv := BrickTerrain.river_at(c.x, c.y)
+			if lv == none or lv < sea_c + 20:
+				continue
+			if BrickTerrain.river_at(c.x + 8, c.y) == none and BrickTerrain.river_at(c.x - 8, c.y) == none \
+					and BrickTerrain.river_at(c.x, c.y + 8) == none and BrickTerrain.river_at(c.x, c.y - 8) == none:
+				brook = c
+				break
+		if brook.x != 1 << 30:
+			break
+	if brook.x != 1 << 30:
+		var bl := BrickTerrain.river_at(brook.x, brook.y)
+		print("[tgen] stream at %s, water course %d (%.0f m over the sea)" % [brook, bl, (bl - sea_c) * 3 * plate])
+		var bw := Vector3((brook.x + 0.5) * stud, (bl + 1) * 3 * plate, (brook.y + 0.5) * stud)
+		await _view(bw + Vector3(9, 7, 7), Vector3(-9, -7, -7), "river_stream", 300)
+	else:
+		print("[tgen] no stream within 9000 studs")
 	# The far tier from high up: rivers as lines of water-coloured cells.
 	await _view(water + Vector3(-60, 150, -60), Vector3(1, -0.55, 1), "river_far", 300)
 	if lake.x != 1 << 30:

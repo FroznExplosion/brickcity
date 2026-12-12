@@ -313,6 +313,8 @@ Deep Caves, Flat.
   continent, stepped levels and falls, carved channels with water, the
   Rivers tab; dry valleys deleted. Next 5b (lakes as nodes, deltas,
   wetlands, map lines).
+- 2026-12-12: **stage 6a built** (section 16): streams in gullies.
+  Islands as a part of their own: the user wants it, deferred (section 13).
 - 2026-12-12: rivers flood the dips they cross (no levees); islands: tile
   cost 71 -> 61 ms, the float rule checked (section 13); stage 6 plan
   gets the user's stream rules (section 6).
@@ -532,7 +534,8 @@ Deep Caves, Flat.
   regions 19.9 / 6.8, colliders 6.0 / 2.5, cave pieces 6.4 / 2.8;
   triangles 13.0k / 6.3k. It is the island's own bricks -- about a second
   ground surface -- not the air. Smaller would need fewer faces (the spiky
-  underside is most of them) or the island as its own part.
+  underside is most of them) or the island as its own part. **The user
+  (2026-12-12): islands should be a separate piece; deferred till later.**
 - **Islands follow the bricks' rule** (the user, 2026-12-12): a loose group
   of `float_cells` (500, Bricks tab) or more stays where it is, smaller ones
   fall once an edit reaches them (TerrainRegions.md 11, with the fitted
@@ -632,4 +635,33 @@ downhill by construction.
 - Left of stage 5: wetlands; rivers on the far tier (a coarse cell hits a
   narrow channel only by luck); closed basins with no river (still the
   old random lakes); underground rivers out of cliff springs.
+
+## 16. Stage 6a as built (2026-12-12): streams
+
+The user's rules (section 6): streams where water would run down a hill,
+erosion there, both only at world generation, the water there when the
+ground loads.
+- The river network (section 14) goes on under a river's threshold, down
+  to `stream_area_km2` (0.07 km², about 4 cells of 128 m): those cells
+  are STREAMS. Width from `stream_width_m` (1.1 m) at their source up to a
+  river's at the river's start; one course deep; banks 1 m.
+- A stream's water follows the ground: its level is the ground less a
+  course at each cell (no gradient cap, no big falls -- the lerp along a
+  segment rounds to one-course steps: cascades), and in a column never
+  over that column's own ground (`min(L, ground - 1)`): where it crosses a
+  side slope it runs lower, and nothing beside it is flooded or raised (it
+  may spill a little, as a brook does). A stream column at the sea line is
+  the sea's.
+- Its GULLY is the erosion along the flow lines: a V cut from a course over
+  the water back up to the ground over `stream_valley_m` (10 m at a
+  river's start, 40 % of it at the source). Generated with the world, so
+  there when the ground loads; the water is sources, as a river's.
+- Menu: a Streams section on the Rivers tab. `--gate=tgen --rivers`
+  pictures one (tgen_river_stream: a brook in its gravel bed by the spawn).
+- Probes: all 8 pass; mine_world 7093 water columns sampled (rivers,
+  lakes, floods, streams), 36 spill. edge_slopes' lake search now skips
+  river and stream water (lake_top answers those too).
+- Next (6b): droplet erosion of the slopes (RTF's filter, section 6),
+  or more streams on steep ground (the 128 m grid sees a hillside as one
+  or two cells: a finer grid for slopes).
 
