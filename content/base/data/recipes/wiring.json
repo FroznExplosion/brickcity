@@ -29,6 +29,7 @@
 		{ "name": "Spike strip", "inputs": { "#stone": 2, "iron_ingot": 2, "cable": 1 }, "station": "workbench", "output": "spike_strip", "category": "items" },
 		{ "name": "Crumble tiles", "inputs": { "#stone": 3 }, "station": "workbench", "output": "crumble_tile", "count": 4, "category": "items" },
 		{ "name": "Spring tile", "inputs": { "#stone": 2, "iron_ingot": 2, "wood": 2 }, "station": "workbench", "output": "spring_tile", "category": "items" },
+		{ "name": "Charge brick", "inputs": { "coal_ore": 6, "#stone": 1, "cable": 1 }, "station": "workbench", "output": "charge_brick", "category": "items" },
 		{ "name": "Toggle", "inputs": { "#stone": 3, "cable": 3 }, "station": "workbench", "output": "toggle", "category": "items" },
 		{ "name": "Dice brick", "inputs": { "#stone": 3, "cable": 2, "glass": 1 }, "station": "workbench", "output": "dice_brick", "category": "items" },
 		{ "name": "Timer brick", "inputs": { "#stone": 3, "cable": 3, "glass": 3 }, "station": "workbench", "output": "timer_brick", "category": "items" },

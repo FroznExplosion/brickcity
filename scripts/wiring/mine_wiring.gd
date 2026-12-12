@@ -151,6 +151,8 @@ const DEVICES := {
 	&"spike_strip": {"kind": "spikes", "plates": 1},
 	&"crumble_tile": {"kind": "crumble", "plates": 1},
 	&"spring_tile": {"kind": "spring", "plates": 1, "facing": true},
+	# Stage 5c (section 41.4): scripts/wiring/wiring_charge.gd.
+	&"charge_brick": {"kind": "charge", "plates": 3},
 	# Stage 7 (section 20): scripts/wiring/wiring_links.gd. A receiver drives
 	# every side (omni); a transmitter drives nothing.
 	&"wire_transmitter": {"kind": "transmitter", "plates": 3},
@@ -268,6 +270,8 @@ var _occupied := {}
 ## Ground edits the traps kit queued, made at the end of the tick
 ## (WiringTraps.flush): [lo, hi, material, device cell or null].
 var trap_edits: Array = []
+## Charge bricks gone off (section 41.4), for probes and gates.
+var charges_gone := 0
 var _changed_cells: Array[Vector3i] = []
 var _logic_dirty := false
 var _draw_dirty := false
@@ -1028,6 +1032,9 @@ func ray_device(from: Vector3, dir: Vector3, reach: float) -> Dictionary:
 func shot(p: Vector3) -> bool:
 	for c in devices:
 		if device_box(c).grow(0.06).has_point(p):
+			if WiringCharge.is_charge(devices[c].item):
+				WiringCharge.arm(self, c)   # shot: it goes off (section 41.4)
+				return true
 			remove_device(c)   # a sealed one takes the shot and stays
 			return true
 	# A cable has no collider: the bullet hits the ground under it, at the
@@ -1043,7 +1050,12 @@ func shot(p: Vector3) -> bool:
 func blast(c: Vector3, radius: float) -> int:
 	var n := 0
 	for k in devices.keys():
-		if device_box(k).get_center().distance_to(c) <= radius + 0.2 and remove_device(k):
+		if not devices.has(k) or device_box(k).get_center().distance_to(c) > radius + 0.2:
+			continue
+		if WiringCharge.is_charge(devices[k].item):
+			WiringCharge.arm(self, k)   # a chain: it goes off a tick later (41.4)
+			n += 1
+		elif remove_device(k):
 			n += 1
 	var r2 := (radius + 0.2) * (radius + 0.2)
 	for k in cables.keys():
@@ -1480,6 +1492,7 @@ func _evaluate() -> void:
 	WiringTraps.evaluate(self)
 	WiringKeys.evaluate(self)   # keyholes and item detectors (section 41.2)
 	WiringFloor.evaluate(self, bodies)   # spikes, crumble and spring tiles (41.3)
+	WiringCharge.evaluate(self)   # charge bricks (41.4)
 	# 3e. Puzzle sites: checked where something changed; a solved site's
 	# solve brick and channel on (Docs/MinePuzzles.md 2.2).
 	PuzzleSites.evaluate(self)
@@ -2793,6 +2806,7 @@ func readout(target: Dictionary) -> String:
 		parts.append_array(WiringTraps.readout(self, c, d))
 		parts.append_array(WiringKeys.readout(self, c, d))
 		parts.append_array(WiringFloor.readout(self, c, d))
+		parts.append_array(WiringCharge.readout(self, c, d))
 		parts.append_array(WiringLinks.readout(self, c, d))
 		parts.append_array(WiringPipes.readout(self, c, d))
 		if WiringTurns.is_turntable(d.item):
@@ -2999,6 +3013,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringKeys.build(self, root, str(def.kind), box, facing)
 		"spikes", "crumble", "spring":
 			WiringFloor.build(self, root, str(def.kind), box, facing)
+		"charge":
+			WiringCharge.build(self, root, box)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
@@ -3395,6 +3411,8 @@ func _show_device(c: Vector3i) -> void:
 			WiringKeys.show(self, d, node)
 		"spikes", "crumble", "spring":
 			WiringFloor.show(self, d, node)
+		"charge":
+			WiringCharge.show(self, d, node)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever":
 			PuzzleSites.show(self, d, node)
 		"switch":
