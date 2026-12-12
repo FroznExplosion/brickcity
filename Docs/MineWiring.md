@@ -2151,6 +2151,31 @@ tile and a motion sensor (the probe's `players_fn`); the weight plate's 0, 5,
 reach, walking not heard, running heard (the probe's `WiringSense.clock_fn`).
 Other wiring probes, `puzzle_probe` 215, `creature_probe` as before.
 
+### 42.3 Step 3, the turret (2026-12-12)
+
+Code: `scripts/wiring/wiring_turret.gd` (`WiringTurret`).
+
+- **Turret** (`turret`, a brick; the shooter's 9 slots, RMB): while powered
+  (any side), every 10 ticks it finds the nearest body within 12 m it can
+  see -- a straight line from its head to the body's chest (1.2 m over the
+  feet) with no solid stud on it and no smoke across it (42.6) -- turns its
+  head to it and fires one thing as the shooter does, along its aim: an
+  arrow, a gun's round (the muzzle turned to the aim), a grenade thrown onto
+  the target's stud, anything else launched. Its facing follows the side
+  nearest the aim. Shift + RMB: who it shoots (`WiringSense` who). Closes
+  "the shooter does not aim".
+- The shooter's fire paths take an aim (`WiringTraps.aim_of`: a turret's
+  `aim`, else the facing), and the grenade a target stud (`aim_at`).
+- `scripts/wiring/wiring_smoke.gd` begins here with `WiringSmoke.blocks`
+  (smoke across a line), used by the turret; the smoke vent is step 6.
+- Recipe: a shooter, a motion sensor and 2 iron. In the guide's Traps with a
+  tip; GUARD POST in the traps list.
+
+Tests: `wiring_medium_probe` -- 38 ok, the turret's 7: nothing unpowered; an
+arrow aimed at a body +x; turned to +z and fired again 10 ticks later; a
+wall between: sees nobody, fires nothing; players only leaves a creature.
+`wiring_traps_probe` 113 ok.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

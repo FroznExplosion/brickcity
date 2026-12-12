@@ -162,6 +162,8 @@ const DEVICES := {
 	# Step 2 (section 42.2): wiring_sense.gd.
 	&"weight_plate": {"kind": "weight", "plates": 1, "omni": true},
 	&"sound_sensor": {"kind": "sound", "plates": 3, "omni": true},
+	# Step 3 (section 42.3): the turret, a shooter that aims (wiring_turret.gd).
+	&"turret": {"kind": "turret", "plates": 3, "facing": true},
 	# Stage 7 (section 20): scripts/wiring/wiring_links.gd. A receiver drives
 	# every side (omni); a transmitter drives nothing.
 	&"wire_transmitter": {"kind": "transmitter", "plates": 3},
@@ -240,6 +242,8 @@ var bodies_fn: Callable = func() -> Array: return _host_bodies()
 var players_fn: Callable = func() -> Array: return _host_players()
 ## Loud things this tick, [at, radius, why] (hear; sound sensors, 42.2).
 var heard: Array = []
+## Smoke standing in the world (section 42.6): [{"box", "until"}].
+var smokes: Array = []
 ## The placed brick holding cell (x, course, z), Vector4i(rx, rz, sx, sz) or
 ## zeros; clearing and laying plate boxes; marking a placed brick. The real
 ## field's by default; a probe gives its own ground (pistons, section 18).
@@ -579,7 +583,7 @@ func _live() -> bool:
 			return true    # a quarter still to make
 		if k == "winch" and WiringWinch.live(self, c, d):
 			return true    # still winching
-		if k == "crumble" or k == "spring" or k == "weight" or k == "sound" \
+		if k == "crumble" or k == "spring" or k == "weight" or k == "sound" or (k == "turret" and int(d.prev) > 0) \
 				or ((k == "spikes" or k == "blade") and bool(d.on)):
 			return true    # a step on it, or spikes up hurting again
 	if not sites.is_empty() and PuzzleSites.waiting(self):
@@ -924,6 +928,10 @@ func use_device(c: Vector3i, how := "use") -> bool:
 				WiringFloor.use(self, c, d)
 			"pressure":
 				return WiringSense.use_who(self, c, d)
+			"turret":
+				if how == "use2":
+					return WiringSense.use_who(self, c, d)
+				return WiringTraps.use(self, c, d)
 			"sound":
 				WiringSense.use(self, c, d)
 			"dispenser", "dropper", "placer", "motion", "light", "fluidsense":
@@ -1544,6 +1552,7 @@ func _evaluate() -> void:
 	WiringCharge.evaluate(self)   # charge bricks (41.4)
 	WiringBlade.evaluate(self)   # swinging blades (42.1)
 	WiringSense.evaluate(self, bodies)   # weight plates, sound sensors (42.2)
+	WiringTurret.evaluate(self, bodies)   # turrets (42.3)
 	# 3e. Puzzle sites: checked where something changed; a solved site's
 	# solve brick and channel on (Docs/MinePuzzles.md 2.2).
 	PuzzleSites.evaluate(self)
@@ -2875,6 +2884,7 @@ func readout(target: Dictionary) -> String:
 		parts.append_array(WiringSecret.readout(self, c, d))
 		parts.append_array(WiringBlade.readout(self, c, d))
 		parts.append_array(WiringSense.readout(self, c, d))
+		parts.append_array(WiringTurret.readout(self, c, d))
 		parts.append_array(WiringLinks.readout(self, c, d))
 		parts.append_array(WiringPipes.readout(self, c, d))
 		if WiringTurns.is_turntable(d.item):
@@ -3087,6 +3097,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringBlade.build(self, root, box, facing)
 		"weight", "sound":
 			WiringSense.build(self, root, str(def.kind), box)
+		"turret":
+			WiringTraps.build(self, root, "dispenser", box, facing)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
@@ -3493,6 +3505,8 @@ func _show_device(c: Vector3i) -> void:
 			WiringBlade.show(self, d, node)
 		"weight", "sound":
 			WiringSense.show(self, d, node)
+		"turret":
+			WiringTurret.show(self, d, node)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever":
 			PuzzleSites.show(self, d, node)
 		"switch":

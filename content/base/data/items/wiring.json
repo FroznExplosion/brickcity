@@ -106,6 +106,8 @@
 			"description": "A floor tile that gives a level by what is on it: 5 for each body or pushable block, 1 for each dropped stack of items, 15 at most. Two of them and a comparator make a balance." },
 		"sound_sensor": { "name": "Sound sensor", "kind": "device", "model": "sound", "max_stack": 64, "hand": "any", "colour": "#cc8cd9", "glyph": ")",
 			"description": "Hears what is loud within its reach (right-click: 8, 16 or 32 m) -- a shot, a blast, an alarm -- and anyone running within half of it. It powers the parts beside it for a second after. Sneak past." },
+		"turret": { "name": "Turret", "kind": "device", "model": "dispenser", "max_stack": 16, "hand": "any", "colour": "#5c5f68", "glyph": "T",
+			"description": "A shooter on a turning head. Holds 9 stacks (right-click). While powered it looks for the nearest body it can see within 12 m, turns to it and shoots one thing out of its slots every second -- arrows, a gun's rounds, grenades thrown at the target. Shift + right-click: who it shoots (anyone, players, creatures)." },
 		"toggle": { "name": "Toggle", "kind": "device", "model": "gate", "max_stack": 64, "hand": "any", "colour": "#d9669e", "glyph": "T",
 			"description": "Each time its back turns on, its front flips: on, then off, then on. One button opens and shuts a door. Right-click flips it by hand. Placed facing away from you." },
 		"dice_brick": { "name": "Dice brick", "kind": "device", "model": "gate", "max_stack": 64, "hand": "any", "colour": "#edebe0", "glyph": "?",

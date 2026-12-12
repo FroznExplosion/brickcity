@@ -23,6 +23,11 @@ extends SceneTree
 ##   sound     a shot heard 5 m off: 15, back to 0 a second later; one 40 m
 ##             off with a reach of 8: nothing; reach 16 (RMB) hears 12 m; a
 ##             player running near (the probe's clock): heard; walking: not.
+##   turret    arrows in its slots, a body 6 studs off +x: unpowered nothing;
+##             powered it fires one, aimed at it; the body moved to +z: it
+##             turns (aim, facing +z) and fires again 10 ticks later; a wall
+##             between: it sees nobody, nothing fired; set to players only, a
+##             creature is left alone.
 var _pass := 0
 var _fail := 0
 var _extra := {}
@@ -126,6 +131,7 @@ func _init() -> void:
 	_who(_w)
 	_weight(_w)
 	_sound(_w)
+	_turret(_w)
 	_items()
 	WiringTraps.edit_fn = Callable()
 	WiringFloor.hurt_fn = Callable()
@@ -308,9 +314,42 @@ func _sound(w: MineWiring) -> void:
 	w.players_fn = func() -> Array: return []
 
 
+func _turret(w: MineWiring) -> void:
+	print("turret")
+	_fresh(w)
+	w.players_fn = func() -> Array: return []
+	var t := Vector3i(0, 0, 0)
+	var lev := Vector3i(-1, 0, 0)
+	_ok("a turret and a lever", w.place_device(t, &"turret", false, false, 0) and w.place_device(lev, &"lever"))
+	var d: Dictionary = w.devices[t]
+	d.slots[0] = ItemStack.make(&"arrow", 5)
+	_bodies.append(_at(w, 6, 0, 0))
+	_ticks(w, 12)
+	_ok("unpowered: nothing fired", d.slots[0].count == 5)
+	w.use_device(lev)
+	_ticks(w, 2)
+	_ok("powered: one arrow, aimed at the body (%s)" % [d.get("aim", Vector3.ZERO)], d.slots[0].count == 4
+			and (d.aim as Vector3).x > 0.8 and str(d.get("last", "")).begins_with("arrow"))
+	_bodies[0] = _at(w, 0, 0, 6)
+	_ticks(w, 11)
+	_ok("the body at +z: turned to it, fired again (facing %d)" % int(d.facing), d.slots[0].count == 3
+			and (d.aim as Vector3).z > 0.8 and int(d.facing) == 2)
+	for y in 6:
+		_extra[Vector3i(0, y, 3)] = _stone
+		_extra[Vector3i(-1, y, 3)] = _stone
+		_extra[Vector3i(1, y, 3)] = _stone
+	_ticks(w, 22)
+	_ok("a wall between: it sees nobody, nothing fired (%s)" % w.readout({"device": t}), d.slots[0].count == 3
+			and w.readout({"device": t}).contains("sees nobody"))
+	_extra.clear()
+	w.use_device(t, "use2")
+	_ticks(w, 22)
+	_ok("players only: the creature is left alone", d.slots[0].count == 3 and w.readout({"device": t}).contains("players only"))
+
+
 func _items() -> void:
 	print("items")
-	for id in [&"blade", &"weight_plate", &"sound_sensor"]:
+	for id in [&"blade", &"weight_plate", &"sound_sensor", &"turret"]:
 		var def := ItemCatalog.get_def(id)
 		_ok("%s: a device item, in the wiring guide" % id, str(def.get("kind", "")) == "device"
 				and WiringGuide.part_text(id).contains(str(def.name).to_upper()))
