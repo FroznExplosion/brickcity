@@ -948,6 +948,8 @@ func _exit_tree() -> void:
 
 
 func place_target() -> bool:
+	if hand_kind() == "bow":
+		return shoot_bow()      # aimed anywhere, the sky too (Docs/MineWiring.md 42.10)
 	if target.is_empty():
 		update_target()
 		if target.is_empty():
@@ -1120,6 +1122,34 @@ func place_target() -> bool:
 	log_blocks.append("place %s" % to)
 	host.terrain_edited(res)
 	target = {}
+	return true
+
+
+## THE BOW (Docs/MineWiring.md 42.10): RMB shoots one arrow from what is
+## carried (creative: free) along the eye, BOW_EVERY s apart -- the shooter's
+## arrow (WiringArrow), hurting what it hits, lying where it lands.
+const BOW_EVERY := 0.7
+var _bow_next := 0.0
+var bow_shots := 0
+
+
+func shoot_bow() -> bool:
+	var now := Time.get_ticks_msec() / 1000.0
+	if now < _bow_next or host == null or host.wiring == null:
+		return false
+	if inv.take_item(&"arrow", 1) < 1:
+		log_blocks.append("bow: no arrows")
+		return false
+	_bow_next = now + BOW_EVERY
+	var ec: Camera3D = host._eye_camera()
+	var dir := -ec.global_transform.basis.z
+	var ex: Array[RID] = []
+	if host.get("pawn") != null and host.pawn.body != null:
+		ex.append(host.pawn.body.get_rid())
+	WiringArrow.shoot(host, ec.global_position + dir * 0.5, dir, host.drops, host.wiring, ex)
+	inv.changed.emit()
+	bow_shots += 1
+	log_blocks.append("bow shot")
 	return true
 
 

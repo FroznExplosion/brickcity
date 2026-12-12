@@ -429,6 +429,8 @@ static func fire(w, c: Vector3i, d: Dictionary) -> bool:
 	var slots: Array = d.slots
 	var s: ItemStack = slots[i]
 	var how := "drop"
+	if d.item == &"dropper" and s.id == &"primed_grenade":
+		how = "primed"      # a dropper lets a primed one fall live (section 42.10)
 	if d.item == &"dispenser" or d.item == &"turret":
 		how = "launch"
 		match ItemCatalog.kind(s.id):
@@ -452,6 +454,18 @@ static func fire(w, c: Vector3i, d: Dictionary) -> bool:
 				_take_one(slots, i)
 		"grenade":
 			ok = _throw_grenade(w, c, d)
+			if ok:
+				_take_one(slots, i)
+		"primed":
+			# Dropped live onto the ground under its front.
+			var had: bool = d.has("aim_at")
+			var keep = d.get("aim_at")
+			d["aim_at"] = c + SIDES[int(d.facing)] + Vector3i(0, 1, 0)
+			ok = _throw_grenade(w, c, d)
+			if had:
+				d["aim_at"] = keep
+			else:
+				d.erase("aim_at")
 			if ok:
 				_take_one(slots, i)
 		"bucket":
