@@ -1095,6 +1095,12 @@ func check(lo := Vector3i(-WHOLE, -WHOLE, -WHOLE), hi := Vector3i(WHOLE, WHOLE, 
 			bad = bad or _solid(k)
 		if WiringTraps.is_terrain(d.item):
 			bad = WiringTraps.broken(self, c, d)   # its cells are ground
+		if bad and WiringCharge.is_charge(d.item):
+			# Its ground blown or dug away: it is set off, not broken -- a
+			# blast's bricks often land before the next charge's fuse burns
+			# down (section 41.4).
+			WiringCharge.arm(self, c)
+			continue
 		if bad:
 			remove_device(c)
 			gone += 1
