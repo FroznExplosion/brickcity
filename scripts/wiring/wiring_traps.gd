@@ -295,7 +295,7 @@ static func evaluate(w) -> void:
 				"motion":
 					if bodies == null:
 						bodies = w.bodies_fn.call() if w.bodies_fn.is_valid() else []
-					if sees(w, c, d, bodies):
+					if sees(w, c, d, WiringSense.bodies_for(w, int(d.get("who", 0)), bodies)):
 						d["hold"] = MOTION_HOLD
 					d.out = LEVEL if int(d.get("hold", 0)) > 0 else 0
 					d["hold"] = maxi(int(d.get("hold", 0)) - 1, 0)
@@ -387,6 +387,7 @@ static func _can_grip(w, c: Vector3i) -> bool:
 static func _call(w, c: Vector3i, d: Dictionary) -> void:
 	d["calls"] = int(d.get("calls", 0)) + 1
 	var at: Vector3 = w.device_box(c).get_center()
+	w.hear(at, ALARM_REACH, "an alarm")   # sound sensors (section 42.2)
 	var n := 0
 	if w.host != null and w.host.get("mobs") != null:
 		n = int(w.host.mobs.alarm(at, ALARM_REACH))

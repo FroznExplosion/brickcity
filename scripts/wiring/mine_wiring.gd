@@ -159,6 +159,9 @@ const DEVICES := {
 	&"hidden_button": {"kind": "button", "plates": 3, "omni": true, "hidden": true},
 	# Stage 5d (section 42): the blade (wiring_blade.gd).
 	&"blade": {"kind": "blade", "plates": 3, "facing": true},
+	# Step 2 (section 42.2): wiring_sense.gd.
+	&"weight_plate": {"kind": "weight", "plates": 1, "omni": true},
+	&"sound_sensor": {"kind": "sound", "plates": 3, "omni": true},
 	# Stage 7 (section 20): scripts/wiring/wiring_links.gd. A receiver drives
 	# every side (omni); a transmitter drives nothing.
 	&"wire_transmitter": {"kind": "transmitter", "plates": 3},
@@ -233,6 +236,10 @@ var terrain_solid: Callable = solid_fn
 ## The feet of whoever can press a tile or cross a string (terrain frame).
 ## The host's player by default; a probe gives its own.
 var bodies_fn: Callable = func() -> Array: return _host_bodies()
+## () -> the players' feet only (section 42.2: sensors set to players or creatures).
+var players_fn: Callable = func() -> Array: return _host_players()
+## Loud things this tick, [at, radius, why] (hear; sound sensors, 42.2).
+var heard: Array = []
 ## The placed brick holding cell (x, course, z), Vector4i(rx, rz, sx, sz) or
 ## zeros; clearing and laying plate boxes; marking a placed brick. The real
 ## field's by default; a probe gives its own ground (pistons, section 18).
@@ -572,7 +579,8 @@ func _live() -> bool:
 			return true    # a quarter still to make
 		if k == "winch" and WiringWinch.live(self, c, d):
 			return true    # still winching
-		if k == "crumble" or k == "spring" or ((k == "spikes" or k == "blade") and bool(d.on)):
+		if k == "crumble" or k == "spring" or k == "weight" or k == "sound" \
+				or ((k == "spikes" or k == "blade") and bool(d.on)):
 			return true    # a step on it, or spikes up hurting again
 	if not sites.is_empty() and PuzzleSites.waiting(self):
 		return true    # a played puzzle counting down to reset itself (MinePuzzles.md 14)
@@ -748,6 +756,21 @@ func _poke(lo: Vector3i, hi: Vector3i) -> void:
 ## the rest), so a zombie walking into a trap springs it (Docs/MineWiring.md
 ## 21). The mine world has no AI pawns of its own (section 19). A creature far
 ## off (its pawn asleep) counts where it was last.
+func _host_players() -> Array:
+	if host != null and host.has_method("player_feet_local"):
+		var p: Vector3 = host.player_feet_local()
+		if p != Vector3.INF:
+			return [p]
+	return []
+
+
+## Something loud at `at` (terrain frame), heard within `radius` m: a shot, a
+## blast, an alarm. Sound sensors hear it on the next tick (section 42.2).
+func hear(at: Vector3, radius: float, why: String) -> void:
+	heard.append([at, radius, why])
+	_logic_dirty = true
+
+
 func _host_bodies() -> Array:
 	var out := []
 	if host != null and host.has_method("player_feet_local"):
@@ -827,6 +850,7 @@ func place_device(c0: Vector3i, item: StringName, on := false, force := false, f
 	WiringTraps.on_place(self, c, devices[c], force)
 	WiringKeys.on_place(self, c, devices[c])
 	WiringSecret.on_place(self, c, devices[c])
+	WiringSense.on_place(self, c, devices[c])
 	PuzzleSites.on_place(self, c, devices[c], force)
 	if not sites.is_empty() and not force:
 		PuzzleSites.reseal(self)   # a receiver put on a site's channel is sealed with it
@@ -898,7 +922,13 @@ func use_device(c: Vector3i, how := "use") -> bool:
 				return WiringKeys.use(self, c, d, how)
 			"spring":
 				WiringFloor.use(self, c, d)
+			"pressure":
+				return WiringSense.use_who(self, c, d)
+			"sound":
+				WiringSense.use(self, c, d)
 			"dispenser", "dropper", "placer", "motion", "light", "fluidsense":
+				if str(def.kind) == "motion" and how == "use2":
+					return WiringSense.use_who(self, c, d)   # who it sees (section 42.2)
 				return WiringTraps.use(self, c, d)
 			"gate":
 				match str(def.get("op", "")):
@@ -1059,6 +1089,7 @@ func shot(p: Vector3) -> bool:
 
 ## A blast at `c` (terrain frame): everything within `radius` goes.
 func blast(c: Vector3, radius: float) -> int:
+	hear(c, 40.0, "a blast")   # sound sensors (section 42.2)
 	var n := 0
 	for k in devices.keys():
 		if not devices.has(k) or device_box(k).get_center().distance_to(c) > radius + 0.2:
@@ -1367,7 +1398,8 @@ func _evaluate() -> void:
 				d.out = LEVEL_MAX if int(d.timer) > 0 else 0
 				d.timer = maxi(int(d.timer) - 1, 0)
 			"pressure":
-				if _pressed(c, bodies):
+				var who := int(d.get("who", 0))
+				if _pressed(c, WiringSense.bodies_for(self, who, bodies), who == 0):
 					d.timer = SENSOR_HOLD
 				d.out = LEVEL_MAX if int(d.timer) > 0 else 0
 				d.timer = maxi(int(d.timer) - 1, 0)
@@ -1511,6 +1543,7 @@ func _evaluate() -> void:
 	WiringFloor.evaluate(self, bodies)   # spikes, crumble and spring tiles (41.3)
 	WiringCharge.evaluate(self)   # charge bricks (41.4)
 	WiringBlade.evaluate(self)   # swinging blades (42.1)
+	WiringSense.evaluate(self, bodies)   # weight plates, sound sensors (42.2)
 	# 3e. Puzzle sites: checked where something changed; a solved site's
 	# solve brick and channel on (Docs/MinePuzzles.md 2.2).
 	PuzzleSites.evaluate(self)
@@ -1677,8 +1710,8 @@ func is_open(c: Vector3i) -> bool:
 
 
 ## Is someone standing on a pressure tile?
-func _pressed(c: Vector3i, bodies: Array) -> bool:
-	if PuzzleBlocks.weighs_on(self, c):
+func _pressed(c: Vector3i, bodies: Array, blocks := true) -> bool:
+	if blocks and PuzzleBlocks.weighs_on(self, c):
 		return true   # a pushable block's weight (Docs/MinePuzzles.md 13)
 	var box := device_box(c)
 	var top := box.end.y
@@ -2841,6 +2874,7 @@ func readout(target: Dictionary) -> String:
 		parts.append_array(WiringCharge.readout(self, c, d))
 		parts.append_array(WiringSecret.readout(self, c, d))
 		parts.append_array(WiringBlade.readout(self, c, d))
+		parts.append_array(WiringSense.readout(self, c, d))
 		parts.append_array(WiringLinks.readout(self, c, d))
 		parts.append_array(WiringPipes.readout(self, c, d))
 		if WiringTurns.is_turntable(d.item):
@@ -3051,6 +3085,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringCharge.build(self, root, box)
 		"blade":
 			WiringBlade.build(self, root, box, facing)
+		"weight", "sound":
+			WiringSense.build(self, root, str(def.kind), box)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
@@ -3455,6 +3491,8 @@ func _show_device(c: Vector3i) -> void:
 			WiringCharge.show(self, d, node)
 		"blade":
 			WiringBlade.show(self, d, node)
+		"weight", "sound":
+			WiringSense.show(self, d, node)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever":
 			PuzzleSites.show(self, d, node)
 		"switch":
@@ -3567,6 +3605,7 @@ func to_save() -> Dictionary:
 		WiringLogic.save_extra(d, devs[key_of(c)])
 		WiringKeys.save_extra(d, devs[key_of(c)])
 		WiringSecret.save_extra(d, devs[key_of(c)])
+		WiringSense.save_extra(d, devs[key_of(c)])
 		PuzzleSites.save_extra(d, devs[key_of(c)])
 	var wflat: Array = []
 	for k in wires:
@@ -3636,6 +3675,7 @@ func restore(saved) -> void:
 				WiringTraps.restore_extra(devices[at], e)
 				WiringLogic.restore_extra(devices[at], e)
 				WiringKeys.restore_extra(devices[at], e)
+				WiringSense.restore_extra(devices[at], e)
 				if WiringSecret.is_secret(devices[at].item):
 					WiringSecret.restore_extra(devices[at], e)
 					_show_device(at)

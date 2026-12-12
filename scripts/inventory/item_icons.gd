@@ -439,6 +439,13 @@ static func _model(d: Dictionary) -> Node3D:
 				# A dark brick, a long steel blade over it.
 				_part(inner, _box(Vector3(0.7, 0.7, 0.7)), _mat(col, 0.6), Vector3(0, 0.35, 0))
 				_part(inner, _box(Vector3(1.4, 0.06, 0.24)), _mat(Color(0.8, 0.82, 0.86), 0.2), Vector3(0.5, 0.8, 0))
+			elif dm == "weight" or dm == "sound":
+				if dm == "weight":
+					_part(inner, _box(Vector3(1.0, 0.2, 1.0)), _mat(Color(0.35, 0.36, 0.38), 0.6), Vector3(0, 0.1, 0))
+					_part(inner, _box(Vector3(0.86, 0.16, 0.86)), _mat(col, 0.35), Vector3(0, 0.28, 0))
+				else:
+					_part(inner, _box(Vector3(0.8, 0.8, 0.8)), _mat(Color(0.38, 0.36, 0.42), 0.6), Vector3(0, 0.4, 0))
+					_part(inner, _cyl(0.36, 0.1, 0.4), _mat(col, 0.4), Vector3(0, 1.0, 0))
 			elif dm == "falsewall":
 				# A grey brick with a faint outline drawn round it.
 				_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(col, 0.8, 0.6), Vector3(0, 0.45, 0))

@@ -2119,6 +2119,38 @@ and 5 ticks later and never the one behind it, still again when off.
 `wiring_probe` 201, `wiring_traps_probe` 113, `wiring_turn_probe` 38,
 `wiring_bore_probe` 38, `wiring_pipes_probe` 124, `wiring_parts_probe` 115.
 
+### 42.2 Step 2, sensors (2026-12-12)
+
+Code: `scripts/wiring/wiring_sense.gd` (`WiringSense`).
+
+- **Player or creature**: the pressure tile (RMB) and the motion sensor
+  (shift + RMB; RMB still steps its reach) have a setting `who`: anyone /
+  players only / creatures only. The wiring knows the players' feet apart
+  (`MineWiring.players_fn`, the host's player); the rest of `bodies_fn` are
+  creatures. A pushable block presses a tile set to anyone only. Saved.
+  Closes "no sensor tells the player from a creature".
+- **Weight plate** (`weight_plate`, a tile a stud square, out of every side):
+  a level by what is on it -- a body or a pushable block 5 each, a dropped
+  stack of items 1 each (`DroppedItems.drops` over it), 15 at most. Two and a
+  comparator (side mode) make a balance (THE SCALES in the traps list). The
+  puzzles' sum plates (MinePuzzles.md 13) weigh with blocks too; this is the
+  wiring's part, a level for any circuit.
+- **Sound sensor** (`sound_sensor`, a brick, out of every side): hears, within
+  its reach (RMB: 8, 16 or 32 m), what is loud this tick -- `MineWiring.hear`
+  (at, radius, why), called by the herds' noise (`MineMobs.noise`: the
+  player's shots), by a blast (`MineWiring.blast`) and by an alarm -- and a
+  player running (over 4.6 m/s, from their feet's move between ticks) within
+  half its reach. 15 for 10 ticks after the last. A small change in
+  `scripts/mobs/mine_mobs.gd` (noise tells the wiring).
+- Recipes: weight plate (stone 2, iron 1, wire 1), sound sensor (stone 3,
+  iron 1, wire 2, glass 1). In the guide's Sensors with tips.
+
+Tests: `wiring_medium_probe` -- 31 ok, the sensors' 22: who on a pressure
+tile and a motion sensor (the probe's `players_fn`); the weight plate's 0, 5,
+10; the sound sensor's shot near, quiet a second later, too far, a longer
+reach, walking not heard, running heard (the probe's `WiringSense.clock_fn`).
+Other wiring probes, `puzzle_probe` 215, `creature_probe` as before.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

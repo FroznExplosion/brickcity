@@ -292,6 +292,10 @@ func hurt_player(m, dmg: float, dir: Vector3) -> void:
 
 ## A loud thing at `at` (terrain frame) heard within `radius` m.
 func noise(at: Vector3, radius: float, why: String) -> void:
+	# Wired sound sensors hear it too (Docs/MineWiring.md 42.2).
+	var wr = host.get("wiring") if host != null else null
+	if wr != null and is_instance_valid(wr):
+		wr.hear(at, radius, why)
 	for h in herds:
 		if (h as Herd).centre().distance_to(at) <= radius:
 			(h as Herd).startle(at, why)
