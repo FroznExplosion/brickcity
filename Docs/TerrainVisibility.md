@@ -346,7 +346,7 @@ this change.
 underground parts on the surface; it needs A2's face bits, which section 5
 found would not save loading but could still drive drawing.
 
-## 7. Cave sight: B2 for the deep tier (2026-12-10, branch `view-perf`, NOT merged)
+## 7. Cave sight: B2 for the deep tier (2026-12-10, merged 2026-12-12)
 
 Built by the view-perf chat (Docs/HandoffExportPerf.md 3.4: the cave's GPU).
 Underground, deep sections (and fluid tiles) the eye cannot see are hidden
@@ -386,18 +386,22 @@ Cave view 4 only) uses 5 deep-cave eyes, 6 views each:
 |---|---|---|
 | sections owning ground | 356 | 1904 |
 | in a 75-degree cone (~what the frustum keeps) | 198 | 928 |
-| face-pair search, cone | 100 | 283 |
-| face-pair search, every way | 184 | 618 |
-| ray pass | 20 | not run yet |
-| sections dense probe rays really hit | 12 | -- |
+| face-pair search, cone | 101 | 298 |
+| face-pair search, every way | 186 | 645 |
+| ray pass | 20 | 21 |
+| sections dense probe rays really hit | 12 | 12 |
+
+(Re-run 2026-12-12 after TerrainGen2 stages 4-5 were merged: the counts moved
+a little with the generator.)
 
 - **Safety:**
   - Face-pair search: 0 probe rays hit a section it hid (the probe fails on
     any).
-  - Ray pass: 0 of 37,624 random rays in the camera's view hit a section it
-    hid (reported, not yet a failing check).
-- **Cost on a worker:** search worst 16 ms at Cave view 8, rays worst
-  12 ms at 4.
+  - Ray pass: 0 of 37,626 (Cave view 4) and 0 of 37,649 (8) random rays in
+    the camera's view hit a section it hid. A failing check since
+    2026-12-12, threshold 0.
+- **Cost on a worker (probe):** search worst 13 ms at Cave view 8, rays
+  worst 6 ms at 8 and 5 ms at 4.
 - **In the game** (`--gate=gpu --gpu-cave --gpu-user-settings --gpu-sight-ab
   --gpu-rows=none`: on, off, on in one run; the user's settings, Cave view
   4, fov 90; quiet machine, peak 98 C, not held back):
@@ -409,22 +413,46 @@ Cave view 4 only) uses 5 deep-cave eyes, 6 views each:
   - Earlier, with the face-pair search alone: 107 -> 85 in view, GPU in
     the noise.
 
-**Open (next chat):**
-1. **Popping while moving**, not run yet: the stop gate's cave walk with and
-   without `--no-sight` (`--gate=stop --walk --cave --stop-user-settings
-   --view-cave_tiles=4 --metrics-log --stop-mobs`, then `--view-cave_tiles=8`).
-   - Watch mode switches, frames, and whether slow frames line up with
-     `apply_sight` (toggling ~100 sections' visible).
-   - Take pictures at a corner and at a cave mouth (`--gate=entrance`).
-2. Rays are sampled, not conservative: thin cracks under 1 degree can be
-   missed for a search (~5 ms). If pops show, widen DILATE / NEAR_B in
-   `cave_rays` or add the next-ring neighbours of hit sections.
-3. Run the probe at Cave view 8 for the ray pass (`--quick` skips it).
-4. Make the probe's ray-pass misses a failing check once a threshold is
-   agreed (0 so far).
-5. Run the probes this can touch before merging: fluid, terrain_nav,
-   creature, mine_world, `--gate=water`, `--gate=entrance`.
-6. Lava lights are left on (light goes round corners); a hidden fluid tile
+**Cave walks** (2026-12-12; `--gate=stop --walk --cave --stop-user-settings
+--metrics-log --stop-mobs`, with and without `--no-sight`). Other chats'
+runs were going during some of them and the starting heat differed, so trust
+the counts more than the frame times:
+
+| | CV 4 off | CV 4 on | CV 8 off | CV 8 on |
+|---|---|---|---|---|
+| started at | 79 C | 68 C | 65 C | 62 C |
+| other runs going | the wiring gate, far probe | none | none | gpu_ring_probe, an import |
+| frames over 33 ms | 25 | 42 | 15 | 62 |
+| main thread mean | 10.3 ms | 10.9 ms | 9.4 ms | 10.3 ms |
+| GPU median, last 4 s | 9.4 ms | 11.2 ms | 12.4 ms | 9.3 ms |
+| triangles, most | 1.20M | 0.91M | 1.30M | 0.72M |
+
+- **Applying an answer** (TerrainDeep + MineWater `apply_sight`, now timed in
+  the `cave sight:` line): mean 0.64-0.85 ms, worst 3.3 ms, 100-180 times in
+  a 15 s walk. Slow frames do not line up with it: the stop gate tags a slow
+  frame that applied one ("cave sight applied X ms"), and the worst frames'
+  time is `post` (mobs, towns, HUD: 20-54 ms), with `deep` at 0.1-3.6 ms.
+- **Searches at Cave view 8** take mean 24 ms, worst 82 ms on a worker
+  (Cave view 4: 5-7 ms, worst 26). Never waited on; a new search starts at
+  most every 250 ms after sections land, so answers trail by about one search.
+- **Pop-in:** no hole seen in the `--gate=entrance` pictures (inside the
+  tunnel, 7.8 m under: walls, roof and floor complete; floor section drawn
+  2 frames after the eye arrived). The walk's steering stays in one cave
+  room on this seed (6-12 m covered, frames "in rock"), so it tested turning
+  more than walking far. `--gate=water` passes.
+- Probes passing: cave_sight (full), fluid, terrain_nav, creature, mine_world.
+
+**Open:**
+1. A cave walk that goes far (the steering is stuck in rock on today's
+   generator, sight on or off: a walk-gate issue, not cave sight's). Then
+   watch for pop-in at turns; widen DILATE / NEAR_B in `cave_rays` if seen.
+2. A clean main-thread A/B, both runs from the same temperature with nothing
+   else running (the machine was never quiet for long on 2026-12-12).
+3. Rays are sampled, not conservative: thin cracks under 1 degree can be
+   missed until the next search.
+4. Cave view 8 searches (worst 82 ms) could be cut by the kept map's size
+   (item 6) or by searching only the cone.
+5. Lava lights are left on (light goes round corners); a hidden fluid tile
    keeps its light.
-7. The kept map is never pruned (about 4.3 KB a section sampled). Prune
+6. The kept map is never pruned (about 4.3 KB a section sampled). Prune
    past ~2x the Cave view from the eye if memory shows it.
