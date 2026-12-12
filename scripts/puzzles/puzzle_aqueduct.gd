@@ -448,15 +448,39 @@ static func refresh(w, s: Dictionary) -> void:
 	for c in now:
 		if not was.has(c):
 			_pour(w, c, _fluid(s))
+	# The water still running in tiles cut off goes with its sources (cut-off
+	# flowing water turns still and would stand there: MineWater.md 4.1.6).
+	var seen: Dictionary = reach(s)[0]
+	var course := floori(base_y(s) / 3.0)
+	for j in N:
+		for i in N:
+			if seen.has(Vector2i(i, j)):
+				continue
+			var o := _tile_uv(i, j)
+			for oc in open_cells(open_of(s, i, j)):
+				var c2 := _at(w, s, o.x + oc.x, o.y + oc.y)
+				var cell := Vector3i(c2.x, course, c2.z)
+				if not now.has(cell):
+					_take(w, cell)
 	s.data.wet = now.keys().map(func(c): return PuzzleSites._v(c))
 
 
 ## Every source the site put down taken away (a reset, a new puzzle).
 static func drain(w, s: Dictionary) -> void:
-	for a in s.data.get("wet", []):
+	if not s.data.has("wet"):
+		return
+	for a in s.data.wet:
 		_take(w, PuzzleSites._vi(a))
-	if s.data.has("wet"):
-		s.data.wet = []
+	# And whatever ran from them: every cell of the site in the channels'
+	# course and the pits' (water left running turns still and would spread
+	# over whatever is laid there next).
+	var course := floori(base_y(s) / 3.0)
+	for u in PuzzleSites.SIZE:
+		for v in PuzzleSites.SIZE:
+			var c := _at(w, s, u, v)
+			for b in [course - 1, course]:
+				_take(w, Vector3i(c.x, b, c.z))
+	s.data.wet = []
 
 
 static func _pour(w, c: Vector3i, fluid: int) -> void:

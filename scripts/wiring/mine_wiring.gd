@@ -1076,6 +1076,8 @@ func blast(c: Vector3, radius: float) -> int:
 ## or device whose cell filled, or with nothing under it, breaks. A trip
 ## string whose line filled loses its pair (found again next tick).
 func check(lo := Vector3i(-WHOLE, -WHOLE, -WHOLE), hi := Vector3i(WHOLE, WHOLE, WHOLE)) -> int:
+	if not sites.is_empty():
+		PuzzleSites.ground_changed(self, lo, hi)   # a puzzle that reads the ground (MinePuzzles.md 16)
 	var lo2 := lo - Vector3i(1, DEVICE_PLATES + 1, 1)
 	var hi2 := hi + Vector3i(1, 1, 1)
 	var gone := 0

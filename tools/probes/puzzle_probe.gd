@@ -66,6 +66,14 @@ extends SceneTree
 ##              player's in its channel, will not turn; reset and a new
 ##              puzzle take its water; lava pours lava; a floor off the
 ##              course is raised to it; saved and loaded.
+##   shape      (MinePuzzles.md 16) over many seeds and difficulties: laid
+##              unsolved, the frame's ring of dark stone in the floor, the
+##              mural carrying the shape; its studs built a course high in the
+##              frame solve it (the ground's change wakes the check), moved
+##              anywhere in the frame too; turned: yes at 0-1, no at 2; a stud
+##              more or less does not; a second course on top does not
+##              matter; the frame's studs are the player's (not sealed);
+##              the reset lever clears a half-built shape; saved.
 ##   weigh      hold them down and sum, over many seeds: laid unsolved, their
 ##              plan of pushes (and the plate to stand on) solves them, the
 ##              plan short of its last push does not, a sum must be held.
@@ -128,6 +136,7 @@ func _init() -> void:
 	_blocks()
 	_weigh()
 	_aqueduct()
+	_shape()
 	_reset()
 	_items()
 	_w.queue_free()
@@ -1246,6 +1255,9 @@ func _aqueduct() -> void:
 	var w: MineWiring = ws[0]
 	var s: Dictionary = ws[1]
 	_ok("its tiles and floor are sealed", PuzzleSites.cell_sealed(_aq_cell(w, s, 1, 1)))
+	_ok("and the ground under its solve brick", PuzzleSites.cell_sealed(Vector3i(s.solve) + Vector3i(0, -1, 0))
+			and PuzzleSites.cell_sealed(Vector3i(s.solve) + Vector3i(0, -3, 0))
+			and not PuzzleSites.cell_sealed(Vector3i(s.solve) + Vector3i(0, -4, 0)))
 	var before := str(s.data.tiles)
 	PuzzleSites.use_cell(w, _aq_cell(w, s, 2, 2), "use")
 	PuzzleSites.use_cell(w, _aq_cell(w, s, 2, 2), "use2")
@@ -1300,3 +1312,131 @@ func _aqueduct() -> void:
 	yw.free()
 	PuzzleAqueduct.place_fn = Callable()
 	PuzzleAqueduct.remove_fn = Callable()
+
+
+# --- step 5: shape / mould (Docs/MinePuzzles.md 16) -----------------------------
+
+## Build cells (the frame's own (u, v)) a course high, as a player would: the
+## ground changes, the wiring is told.
+func _sh_build(w: MineWiring, s: Dictionary, cells: Array, fill := 1) -> void:
+	var fr := PuzzleShape.frame(s)
+	for c in cells:
+		var k := PuzzleSites.at(w, s, int(fr[0]) + int(c.x), int(fr[1]) + int(c.y))
+		_fill(k, k + Vector3i(0, 2, 0), fill)
+		w.check(k, k + Vector3i(0, 2, 0))
+
+
+func _sh_cells(s: Dictionary) -> Array:
+	return (s.data.cells as Array).map(func(a): return Vector2i(int(a[0]), int(a[1])))
+
+
+func _shape() -> void:
+	print("shape")
+	var ok_all := true
+	var bad := ""
+	var n := 0
+	for diff in [0, 1, 2]:
+		for sd in 8:
+			var ws := _plate_site("shape", sd * 17 + diff, diff)
+			var w: MineWiring = ws[0]
+			var s: Dictionary = ws[1]
+			n += 1
+			var why := ""
+			var cells := _sh_cells(s)
+			var g: Array = PuzzleShape.SIZES[diff]
+			if cells.size() < int(g[1]) or cells.size() > int(g[2]):
+				why = "%d studs" % cells.size()
+			var mural := _first_item(w, s, &"clue_tile")
+			if why == "" and (not w.devices.has(mural) or str(w.devices[mural].get("shape", [])) != str(s.data.cells)):
+				why = "the mural does not carry the shape"
+			if why == "" and bool(s.solved):
+				why = "starts solved"
+			_sh_build(w, s, cells.slice(0, cells.size() - 1))
+			_ticks(w, 2)
+			if why == "" and bool(s.solved):
+				why = "solved a stud short"
+			_sh_build(w, s, cells.slice(cells.size() - 1))
+			_ticks(w, 2)
+			if why == "" and not bool(s.solved):
+				why = "not solved by its shape"
+			if why != "":
+				ok_all = false
+				bad = "seed %d diff %d: %s" % [sd * 17 + diff, diff, why]
+			w.free()
+	_ok("shapes (%d): the mural carries it, unsolved, not a stud short, solved built in the frame" % n, ok_all, bad)
+	# Moved, turned, a stud more, a second course.
+	ok_all = true
+	bad = ""
+	for diff in [0, 1, 2]:
+		for sd in 6:
+			var ws := _plate_site("shape", sd * 5 + 300 + diff, diff)
+			var w: MineWiring = ws[0]
+			var s: Dictionary = ws[1]
+			var want := _sh_cells(s)
+			var nf := int(PuzzleShape.frame(s)[2])
+			# Turned a quarter, then moved to the frame's corner.
+			var t := PuzzleShape.normal(PuzzleShape.turned(want))
+			var fits: bool = t.all(func(c): return c.x < nf and c.y < nf)
+			var chiral_turn: bool = not PuzzleShape.same(t, want, false)
+			if fits:
+				_sh_build(w, s, t)
+				_ticks(w, 2)
+				var expect: bool = diff < 2 or not chiral_turn
+				if bool(s.solved) != expect:
+					ok_all = false
+					bad = "diff %d seed %d: turned -> solved %s, want %s" % [diff, sd, bool(s.solved), expect]
+			w.free()
+	_ok("turned a quarter: solves at difficulty 0-1, not at 2 (unless the turn is the same shape)", ok_all, bad)
+	var ws := _plate_site("shape", 77, 1)
+	var w: MineWiring = ws[0]
+	var s: Dictionary = ws[1]
+	var want := PuzzleShape.normal(_sh_cells(s))
+	var nf := int(PuzzleShape.frame(s)[2])
+	var span := Vector2i(0, 0)
+	for c in want:
+		span = Vector2i(maxi(span.x, c.x), maxi(span.y, c.y))
+	var off := Vector2i(nf - 1 - span.x, nf - 1 - span.y)
+	var moved: Array = want.map(func(c): return c + off)
+	_sh_build(w, s, moved)
+	var fr := PuzzleShape.frame(s)
+	var top := PuzzleSites.at(w, s, int(fr[0]) + moved[0].x, int(fr[1]) + moved[0].y, 3)
+	_fill(top, top + Vector3i(0, 2, 0), 1)   # a second course on top: does not count
+	# A stud more first: not yet.
+	var extra := Vector2i(-1, -1)
+	for u in nf:
+		for v in nf:
+			if extra.x < 0 and not moved.has(Vector2i(u, v)):
+				extra = Vector2i(u, v)
+	_sh_build(w, s, [extra])
+	_ticks(w, 2)
+	_ok("a stud more than the shape: not solved", not bool(s.solved))
+	var floor_free := not PuzzleSites.cell_sealed(PuzzleSites.at(w, s, int(fr[0]) + extra.x, int(fr[1]) + extra.y))
+	_ok("the frame's studs are the player's: not sealed (the floor under them is)", floor_free
+			and PuzzleSites.cell_sealed(PuzzleSites.at(w, s, int(fr[0]) + extra.x, int(fr[1]) + extra.y, -1)))
+	_ok("building in it counts as playing it (the self-reset)", bool(s.moved))
+	# Saved before it is solved: the mural's shape comes back.
+	var saved: Variant = JSON.parse_string(JSON.stringify(w.to_save()))
+	var wb := _wiring()
+	wb.restore(saved)
+	var sb: Dictionary = wb.sites.values()[0]
+	var mb := _first_item(wb, sb, &"clue_tile")
+	_ok("saved and loaded: the shape, its mural", str(sb.kind) == "shape" and wb.devices.has(mb)
+			and str(PuzzleShape.normal((wb.devices[mb].shape as Array).map(func(a): return Vector2i(int(a[0]), int(a[1]))))) == str(want))
+	wb.free()
+	# Reset clears the half-built shape.
+	w.use_device(_lever_of(w, s), "use")
+	_ok("the reset lever clears what was built in the frame", PuzzleShape.built(w, s).is_empty() and not bool(s.solved))
+	# Built again, moved to the far corner, a second course on top: solved.
+	_sh_build(w, s, moved)
+	_fill(top, top + Vector3i(0, 2, 0), 1)
+	w.check(top, top + Vector3i(0, 2, 0))
+	_ticks(w, 2)
+	_ok("built anywhere in the frame (moved to its far corner), a second course on top: solved", bool(s.solved))
+	w.free()
+
+
+func _first_item(w: MineWiring, s: Dictionary, item: StringName) -> Vector3i:
+	for c in s.devs:
+		if w.devices.has(c) and w.devices[c].item == item:
+			return c
+	return Vector3i(1 << 30, 0, 0)

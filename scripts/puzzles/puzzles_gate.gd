@@ -42,6 +42,10 @@ extends RefCounted
 ##             solved by RMB on its tiles' bricks: each turn's walls where
 ##             the model says, solved, and REAL water stands in every basin's
 ##             pit (BrickFluid), the channels full.
+##   shape     (16) the wrench lays a shape puzzle (pictures: the frame, the
+##             mural); a third solve brick lays one, its shape is built in
+##             the frame through the terrain's own edit path, a stud short
+##             (not solved), then whole (solved).
 ##   pictures  user://dev/puzzles_*.png -- every kind (gold brick, dials and
 ##             their numbers, tablets and symbols, plate glow), the sealed and
 ##             tablet subtitles, simon playing, the solved door and chest, and
@@ -70,7 +74,8 @@ func run(host: Node) -> void:
 	await w._frames(30)
 	w.builder.aim_trees = false
 
-	# A flat patch by the spawn, 64 x 52 studs of stone, nothing over it: the
+	# A flat patch by the spawn, 64 x 52 studs of stone (8 courses deep: no
+	# cave under it to take a floor whose seal lifts), nothing over it: the
 	# site, and room behind the solve brick for the overview camera (no tree
 	# in front of it).
 	var eye: Vector3 = w._eye()
@@ -78,8 +83,23 @@ func run(host: Node) -> void:
 	var z0 := floori(eye.z / stud)
 	var s0 := BrickTerrain.surface_plate(x0, z0)
 	var top := floori(float(s0 + 1) / 3.0) * 3 - 1
+	# Not under a generated lake's top: its water is not stored until a cell
+	# is disturbed, and the aqueducts' water wakes it -- the lake then fills
+	# the patch (2026-12-12, the new generator's spawn). Moved along +x until
+	# no lake stands over any of the patch's corners or middle.
+	for step in 12:
+		var dry := true
+		for p in [Vector2i(0, 0), Vector2i(-34, -26), Vector2i(30, -26), Vector2i(-34, 26), Vector2i(30, 26)]:
+			if BrickFluid.lake_top(x0 + p.x, z0 + p.y) >= floori((top + 1) / 3.0) - 2:
+				dry = false
+		if dry:
+			break
+		print("[puzzles-gate] a lake over the patch at x %d: moved on" % x0)
+		x0 += 72
+		s0 = BrickTerrain.surface_plate(x0, z0)
+		top = floori(float(s0 + 1) / 3.0) * 3 - 1
 	for res in [BrickTerrain.fill_box(Vector3i(x0 - 34, top + 1, z0 - 26), Vector3i(x0 + 30, top + 180, z0 + 26), 0, false),
-			BrickTerrain.fill_box(Vector3i(x0 - 34, top - 6, z0 - 26), Vector3i(x0 + 30, top, z0 + 26), BrickTerrain.MAT_STONE, false)]:
+			BrickTerrain.fill_box(Vector3i(x0 - 34, top - 24, z0 - 26), Vector3i(x0 + 30, top, z0 + 26), BrickTerrain.MAT_STONE, false)]:
 		w.terrain_edited(res)
 	# Trees are not cells: fell the ones standing on the patch.
 	var fell: Array[Vector2i] = []
@@ -353,6 +373,13 @@ func run(host: Node) -> void:
 	check("wrench -> lava aqueduct", await _wrench(wr, sb, s, "lava_aqueduct"))
 	await w._frames(60)
 	await _overview(s, "puzzles_lava_aqueduct.png")
+	check("wrench -> shape", await _wrench(wr, sb, s, "shape"))
+	await _overview(s, "puzzles_shape.png")
+	var mur := _first_of(wr, s, &"clue_tile")
+	if mur.x != 1 << 30:
+		check("shape: the mural carries the shape, its text read out by RMB",
+				wr.devices[mur].has("shape") and wr.devices[mur].text.contains("SHAPE"))
+		await _closeup(wr, mur, "puzzles_shape_mural.png")
 
 	# --- combination: the dials, a tablet read out, then solved
 	check("wrench -> combination", await _wrench(wr, sb, s, "combination"))
@@ -390,6 +417,9 @@ func run(host: Node) -> void:
 
 	# --- a second site behind: an aqueduct solved with real water
 	await _aqueduct_solved(wr, x0, z0, y)
+
+	# --- a third site beside it: a shape built in the frame, solved
+	await _shape_solved(wr, x0, z0, y, top, s, sb)
 
 	# --- the items' icons in the hotbar (the padlock on the locked chest)
 	var inv: Inventory = w.builder.inv
@@ -473,6 +503,76 @@ func _aqueduct_solved(wr: MineWiring, x0: int, z0: int, y: int) -> void:
 	var bc := PuzzleAqueduct._at(wr, s2, int(r0[0]), int(r0[1]))
 	await _picture(Vector3((bc.x + 0.5) * stud, bc.y * plate, (bc.z + 0.5) * stud),
 			Vector3(0, 2.4, 0) - Vector3(PuzzleSites.SIDES[int(s2.facing)]) * 1.8, "puzzles_aqueduct_basin.png")
+
+
+## The first site (solved) taken away, as a builder does, and a shape puzzle
+## laid in its place; its studs built a course high in the frame through the
+## terrain's edit path (the wiring hears of it as of any edit).
+func _shape_solved(wr: MineWiring, x0: int, z0: int, y: int, top: int, s1: Dictionary, sb: Vector3i) -> void:
+	var lo1: Vector3i = s1.lo
+	var hi1: Vector3i = s1.hi
+	PuzzleSites.remove_site(wr, int(s1.id))
+	wr.remove_device(sb, false)
+	await w._frames(30)
+	# The blast above dug under the sealed floor; with the seal gone that
+	# floor came down (2.6): the ground laid again for the next puzzle.
+	w.terrain_edited(BrickTerrain.fill_box(Vector3i(lo1.x - 2, top - 24, lo1.z - 2), Vector3i(hi1.x + 2, top, hi1.z + 2),
+			BrickTerrain.MAT_STONE, false))
+	w.terrain_edited(BrickTerrain.fill_box(Vector3i(lo1.x - 2, top + 1, lo1.z - 2), Vector3i(hi1.x + 2, top + 30, hi1.z + 2),
+			0, false))
+	await w._frames(20)
+	w._fly_to(Vector3((x0 - 4) * stud, y * plate + 2.0, (z0 + 0.5) * stud), Vector3(1, 0, 0))
+	await w._frames(10)
+	PuzzleSites.place_kind = "shape"
+	_hold(&"solve_brick")
+	var at := Vector3i(x0, top, z0)
+	w.builder.target = {"cell": at, "normal": Vector3i.UP,
+			"position": Vector3((at.x + 0.5) * stud, y * plate, (at.z + 0.5) * stud)}
+	var n0: int = wr.sites.size()
+	var placed: bool = w.builder.place_target()
+	if not placed:
+		print("[puzzles-gate] shape brick: old brick still %s, can place at %s: %s, hand %s, target %s, sites %d" % [
+				wr.devices.has(sb), sb, wr.can_place_device(sb, &"solve_brick", 0), w.builder.hand_kind(),
+				w.builder.target, wr.sites.size()])
+		for k in MineWiring.cells_of(sb, &"solve_brick", 0):
+			if wr._solid(k) or wr._device_at(k) != null or wr.cables.has(k):
+				print("[puzzles-gate]   %s solid %d device %s cable %s" % [k, BrickTerrain.solid_at(k.x, k.y, k.z),
+						wr._device_at(k), wr.cables.has(k)])
+		print("[puzzles-gate]   supported %s" % wr._supported(sb, &"solve_brick", 0))
+	check("the first puzzle taken away, a shape puzzle laid in its place", placed)
+	PuzzleSites.place_kind = ""
+	await w._frames(14)
+	var s3: Dictionary = {}
+	for id in wr.sites:
+		if str(wr.sites[id].kind) == "shape" and not bool(wr.sites[id].solved):
+			s3 = wr.sites[id]
+	check("it made a shape puzzle", wr.sites.size() == n0 + 1 and not s3.is_empty())
+	if s3.is_empty():
+		return
+	var fr := PuzzleShape.frame(s3)
+	await w._frames(30)
+	var wet := 0
+	for u in PuzzleSites.SIZE:
+		for v in PuzzleSites.SIZE:
+			var fc := PuzzleSites.at(wr, s3, u, v)
+			var inf: Dictionary = BrickFluid.cell_info(Vector3i(fc.x, floori(fc.y / 3.0), fc.z))
+			if int(inf.get("fluid", 0)) != 0:
+				wet += 1
+				if wet <= 3 or (u == 0 and v == 0):
+					print("[puzzles-gate]   wet %d,%d: %s, sea course %d, cell course %d" % [u, v, inf,
+							BrickFluid.get_sea_course(), floori(fc.y / 3.0)])
+	check("shape: laid where the aqueducts were, its floor dry (%d wet cells)" % wet, wet == 0)
+	var cells: Array = s3.data.cells
+	for i in cells.size():
+		if i == cells.size() - 1:
+			await w._frames(12)
+			check("shape: a stud short, not solved", not bool(s3.solved))
+			await _overview(s3, "puzzles_shape_building.png")
+		var k := PuzzleSites.at(wr, s3, int(fr[0]) + int(cells[i][0]), int(fr[1]) + int(cells[i][1]))
+		w.terrain_edited(BrickTerrain.fill_box(k, k + Vector3i(0, 2, 0), BrickTerrain.MAT_STONE, false))
+	await w._frames(20)
+	check("shape: built whole in the frame, solved", bool(s3.solved))
+	await _overview(s3, "puzzles_shape_solved.png")
 
 
 func _finish() -> void:
