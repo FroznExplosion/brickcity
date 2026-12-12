@@ -46,6 +46,10 @@ extends RefCounted
 ##             mural); a third solve brick lays one, its shape is built in
 ##             the frame through the terrain's own edit path, a stud short
 ##             (not solved), then whole (solved).
+##   statues   (17) the wrench lays a knight's path, queens and point the
+##             statues; the knight walked by RMB (statue, then square) to a
+##             move short of the gold, a queen lifted and set down, an idol
+##             turned a quarter (pictures).
 ##   pictures  user://dev/puzzles_*.png -- every kind (gold brick, dials and
 ##             their numbers, tablets and symbols, plate glow), the sealed and
 ##             tablet subtitles, simon playing, the solved door and chest, and
@@ -381,6 +385,45 @@ func run(host: Node) -> void:
 				wr.devices[mur].has("shape") and wr.devices[mur].text.contains("SHAPE"))
 		await _closeup(wr, mur, "puzzles_shape_mural.png")
 
+	# --- statues (17): the knight walked short of the gold, a queen lifted and
+	# set down, an idol turned -- the builder's clicks
+	check("wrench -> knight", await _wrench(wr, sb, s, "knight"))
+	await _overview(s, "puzzles_knight.png")
+	_hold(&"stone")
+	var path: Array = PuzzleSites.solution(wr, s)
+	var walked := 0
+	for i in range(1, path.size() - 1):
+		await _rmb_device(wr, PuzzleStatues.statue_of(wr, s, 0))
+		await _rmb_cell(PuzzleStatues.square_box(wr, s, Vector2i(int(path[i][0]), int(path[i][1])), -1, -1)[0])
+		var at: Array = wr.devices[PuzzleStatues.statue_of(wr, s, 0)].at
+		if int(at[0]) == int(path[i][0]) and int(at[1]) == int(path[i][1]):
+			walked += 1
+	check("knight: %d of %d moves by RMB, each landing where it should" % [walked, path.size() - 2], walked == path.size() - 2)
+	check("knight: one move short of the gold, not solved", not bool(s.solved))
+	await _rmb_device(wr, PuzzleStatues.statue_of(wr, s, 0))
+	await _overview(s, "puzzles_knight_lifted.png")
+	check("wrench -> queens", await _wrench(wr, sb, s, "queens"))
+	await _overview(s, "puzzles_queens.png")
+	_hold(&"stone")
+	var qsol: Array = PuzzleSites.solution(wr, s)
+	if not qsol.is_empty():
+		var m: Array = qsol[0]
+		await _rmb_device(wr, PuzzleStatues.statue_of(wr, s, int(m[0])))
+		check("queens: RMB lifts a queen", int(s.data.held) == int(m[0]))
+		await _overview(s, "puzzles_queens_lifted.png")
+		await _rmb_cell(PuzzleStatues.square_box(wr, s, Vector2i(int(m[1]), int(m[2])), -1, -1)[0])
+		var qa: Array = wr.devices[PuzzleStatues.statue_of(wr, s, int(m[0]))].at
+		check("queens: RMB on a square sets it there", qa.size() == 2 and int(qa[0]) == int(m[1]) and int(qa[1]) == int(m[2]))
+	check("wrench -> point the statues", await _wrench(wr, sb, s, "point"))
+	await _overview(s, "puzzles_point.png")
+	_hold(&"stone")
+	var idol := PuzzleStatues.statue_of(wr, s, 0)
+	var f_before := int(wr.devices[idol].facing)
+	await _rmb_device(wr, idol)
+	check("point: RMB turns an idol a quarter right", int(wr.devices[PuzzleStatues.statue_of(wr, s, 0)].facing) == wr.right_of(f_before))
+	await _picture(wr.device_box(PuzzleStatues.statue_of(wr, s, 0)).get_center(), Vector3(-fwd) * 2.2 + Vector3(0, 1.6, 0),
+			"puzzles_point_idol.png")
+
 	# --- combination: the dials, a tablet read out, then solved
 	check("wrench -> combination", await _wrench(wr, sb, s, "combination"))
 	await _overview(s, "puzzles_combination.png")
@@ -556,12 +599,15 @@ func _shape_solved(wr: MineWiring, x0: int, z0: int, y: int, top: int, s1: Dicti
 		for v in PuzzleSites.SIZE:
 			var fc := PuzzleSites.at(wr, s3, u, v)
 			var inf: Dictionary = BrickFluid.cell_info(Vector3i(fc.x, floori(fc.y / 3.0), fc.z))
-			if int(inf.get("fluid", 0)) != 0:
+			# What the aqueducts could leave: their sources, or water left
+			# still. Running water from a spring beyond the site is the world's.
+			var kd := int(inf.get("kind", -1))
+			if int(inf.get("fluid", 0)) != 0 and (kd == BrickFluid.SOURCE or kd == BrickFluid.STILL):
 				wet += 1
 				if wet <= 3 or (u == 0 and v == 0):
 					print("[puzzles-gate]   wet %d,%d: %s, sea course %d, cell course %d" % [u, v, inf,
 							BrickFluid.get_sea_course(), floori(fc.y / 3.0)])
-	check("shape: laid where the aqueducts were, its floor dry (%d wet cells)" % wet, wet == 0)
+	check("shape: laid where the aqueducts were, none of their water left (%d cells)" % wet, wet == 0)
 	var cells: Array = s3.data.cells
 	for i in cells.size():
 		if i == cells.size() - 1:
@@ -573,6 +619,21 @@ func _shape_solved(wr: MineWiring, x0: int, z0: int, y: int, top: int, s1: Dicti
 	await w._frames(20)
 	check("shape: built whole in the frame, solved", bool(s3.solved))
 	await _overview(s3, "puzzles_shape_solved.png")
+
+
+## The builder's RMB on a device (what the player's click does).
+func _rmb_device(wr: MineWiring, c: Vector3i) -> void:
+	w.builder.target = {"device": c, "position": wr.device_box(c).get_center()}
+	w.builder.place_target()
+	await w._frames(10)
+
+
+## The builder's RMB on a ground cell (its top face).
+func _rmb_cell(c: Vector3i) -> void:
+	w.builder.target = {"cell": c, "normal": Vector3i.UP,
+			"position": Vector3((c.x + 0.5) * stud, (c.y + 1) * plate, (c.z + 0.5) * stud)}
+	w.builder.place_target()
+	await w._frames(14)
 
 
 func _finish() -> void:

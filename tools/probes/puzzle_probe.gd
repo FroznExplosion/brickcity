@@ -74,6 +74,14 @@ extends SceneTree
 ##              more or less does not; a second course on top does not
 ##              matter; the frame's studs are the player's (not sealed);
 ##              the reset lever clears a half-built shape; saved.
+##   statues    (MinePuzzles.md 17) knight's path, queens, point the statues
+##              over many seeds and difficulties: laid unsolved; solved the
+##              player's way (RMB a statue to pick it up, RMB a square of the
+##              floor; RMB an idol to turn it); a knight's path is the fewest
+##              moves over safe squares; a non-L move refused, a sunk square
+##              sends the knight back to its start; a fixed queen will not
+##              lift, a taken square is refused; an idol turned right then
+##              left is as it was; saved and loaded (the pieces' kinds).
 ##   weigh      hold them down and sum, over many seeds: laid unsolved, their
 ##              plan of pushes (and the plate to stand on) solves them, the
 ##              plan short of its last push does not, a sum must be held.
@@ -137,6 +145,7 @@ func _init() -> void:
 	_weigh()
 	_aqueduct()
 	_shape()
+	_statues()
 	_reset()
 	_items()
 	_w.queue_free()
@@ -378,7 +387,7 @@ func _new_seed() -> void:
 		seen.append(str(w.sites[id].kind))
 		var n := (w.sites[id].devs as Array).size()
 		var all := 0
-		for it in [&"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"slide_piece", &"slide_piece_long", &"slide_key", &"reset_lever"]:
+		for it in [&"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"slide_piece", &"slide_piece_long", &"slide_key", &"reset_lever", &"statue"]:
 			all += _parts(w, it).size()
 		_ok("  %s: its parts only, none of the old one's" % seen[-1], n > 0 and all == n, "%d vs %d" % [all, n])
 	seen.sort()
@@ -711,15 +720,15 @@ func _chest() -> void:
 func _items() -> void:
 	print("items")
 	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest", &"slide_piece",
-			&"slide_piece_long", &"slide_key", &"push_block", &"reset_lever"]:
+			&"slide_piece_long", &"slide_key", &"push_block", &"reset_lever", &"statue"]:
 		_ok("%s is an item" % id, ItemCatalog.has(id))
 	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long",
-			&"slide_key", &"push_block", &"reset_lever"]:
+			&"slide_key", &"push_block", &"reset_lever", &"statue"]:
 		_ok("%s is a device" % id, MineWiring.is_device(id) and ItemCatalog.kind(id) == "device")
 	_ok("the locked chest is a chest", ItemCatalog.kind(&"locked_chest") == "chest")
 	var listed := WiringGuide.part_ids()
 	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest", &"slide_piece",
-			&"slide_piece_long", &"slide_key", &"push_block", &"reset_lever"]:
+			&"slide_piece_long", &"slide_key", &"push_block", &"reset_lever", &"statue"]:
 		_ok("%s is in the wiring guide" % id, listed.has(id))
 
 
@@ -1440,3 +1449,158 @@ func _first_item(w: MineWiring, s: Dictionary, item: StringName) -> Vector3i:
 		if w.devices.has(c) and w.devices[c].item == item:
 			return c
 	return Vector3i(1 << 30, 0, 0)
+
+
+# --- step 6: statues (Docs/MinePuzzles.md 17) -----------------------------------
+
+## A floor cell of square q to RMB.
+func _st_cell(w: MineWiring, s: Dictionary, q: Vector2i) -> Vector3i:
+	return PuzzleStatues.square_box(w, s, q, -1, -1)[0]
+
+
+## Pick statue k up and put it on square q, by RMB.
+func _st_move(w: MineWiring, s: Dictionary, k: int, q: Vector2i) -> bool:
+	if int(s.data.get("held", -1)) != k and not w.use_device(PuzzleStatues.statue_of(w, s, k), "use"):
+		return false
+	return PuzzleSites.use_cell(w, _st_cell(w, s, q), "use")
+
+
+func _st_at(w: MineWiring, s: Dictionary, k: int) -> Vector2i:
+	var a: Array = w.devices[PuzzleStatues.statue_of(w, s, k)].get("at", [])
+	return Vector2i(int(a[0]), int(a[1])) if a.size() == 2 else Vector2i(-99, -99)
+
+
+func _statues() -> void:
+	print("statues")
+	var ok_all := true
+	var bad := ""
+	var n := 0
+	for kind in ["knight", "queens", "point"]:
+		for diff in [0, 1, 2]:
+			for sd in 6:
+				var ws := _plate_site(kind, sd * 19 + diff, diff)
+				var w: MineWiring = ws[0]
+				var s: Dictionary = ws[1]
+				n += 1
+				var why := ""
+				if bool(s.solved) or PuzzleStatues.check(w, s):
+					why = "starts solved"
+				var sol: Array = PuzzleSites.solution(w, s)
+				match kind:
+					"knight":
+						var safe := {}
+						for a in s.data.safe:
+							safe[Vector2i(int(a[0]), int(a[1]))] = true
+						var st := Vector2i(int(s.data.start[0]), int(s.data.start[1]))
+						var goal := Vector2i(int(s.data.goal[0]), int(s.data.goal[1]))
+						var best := PuzzleStatues.knight_path(int(s.data.n), safe, st, goal)
+						if why == "" and best.size() != sol.size():
+							why = "the answer is not the fewest moves"
+						for i in range(1, sol.size()):
+							if why == "" and not _st_move(w, s, 0, Vector2i(int(sol[i][0]), int(sol[i][1]))):
+								why = "move %d refused (%s)" % [i, PuzzleSites.last_said]
+					"queens":
+						for m in sol:
+							if why == "" and not _st_move(w, s, int(m[0]), Vector2i(int(m[1]), int(m[2]))):
+								why = "queen %s refused (%s)" % [str(m), PuzzleSites.last_said]
+					"point":
+						for k in sol.size():
+							var guard := 0
+							while why == "" and int(w.devices[PuzzleStatues.statue_of(w, s, k)].facing) != int(sol[k]) and guard < 4:
+								w.use_device(PuzzleStatues.statue_of(w, s, k), "use")
+								guard += 1
+							if guard >= 4:
+								why = "idol %d never faced its way" % k
+				_ticks(w, 2)
+				if why == "" and not bool(s.solved):
+					why = "not solved by its answer"
+				if why != "":
+					ok_all = false
+					bad = "%s seed %d diff %d: %s" % [kind, sd * 19 + diff, diff, why]
+				w.free()
+	_ok("statue puzzles (%d: knight, queens, point): unsolved; solved by RMB the player's way" % n, ok_all, bad)
+	# The knight closely.
+	var ws := _plate_site("knight", 3, 1)
+	var w: MineWiring = ws[0]
+	var s: Dictionary = ws[1]
+	var st := Vector2i(int(s.data.start[0]), int(s.data.start[1]))
+	var nb := int(s.data.n)
+	var not_l := Vector2i(clampi(st.x + 1, 0, nb - 1), st.y)
+	if not_l == st:
+		not_l = Vector2i(st.x - 1, st.y)
+	w.use_device(PuzzleStatues.statue_of(w, s, 0), "use")
+	_ok("RMB on the knight lifts it (held, glowing)", int(s.data.held) == 0)
+	PuzzleSites.use_cell(w, _st_cell(w, s, not_l), "use")
+	_ok("a square not an L away: refused", _st_at(w, s, 0) == st and PuzzleSites.last_said.contains("L"), PuzzleSites.last_said)
+	var safe := {}
+	for a in s.data.safe:
+		safe[Vector2i(int(a[0]), int(a[1]))] = true
+	var trap := Vector2i(-1, -1)
+	for d in PuzzleStatues.KNIGHT_JUMPS:
+		var q: Vector2i = st + d
+		if q.x >= 0 and q.y >= 0 and q.x < nb and q.y < nb and not safe.has(q) and trap.x < 0:
+			trap = q
+	if trap.x >= 0:
+		PuzzleSites.use_cell(w, _st_cell(w, s, trap), "use")
+		_ok("a sunk square: the floor gives, the knight is back at its start", _st_at(w, s, 0) == st
+				and PuzzleSites.last_said.contains("floor gives"), PuzzleSites.last_said)
+	_ok("its unsafe squares are sunk a plate (height, not only colour)", trap.x < 0
+			or not w._solid(PuzzleStatues.square_box(w, s, trap, -1, -1)[0]))
+	var c0 := PuzzleStatues.statue_of(w, s, 0)
+	_ok("a statue is sealed", not w.remove_device(c0, false) and w.devices.has(c0))
+	w.free()
+	# Queens: fixed ones, a taken square.
+	var wq := _plate_site("queens", 5, 1)
+	var qw: MineWiring = wq[0]
+	var qs: Dictionary = wq[1]
+	var fixed := -1
+	var loose := -1
+	for c in qs.devs:
+		if qw.devices.has(c) and qw.devices[c].item == &"statue":
+			if bool(qw.devices[c].get("fixed", false)) and fixed < 0:
+				fixed = int(qw.devices[c].k)
+			elif not bool(qw.devices[c].get("fixed", false)) and loose < 0:
+				loose = int(qw.devices[c].k)
+	qw.use_device(PuzzleStatues.statue_of(qw, qs, fixed), "use")
+	_ok("a fixed queen will not lift", int(qs.data.held) == -1 and PuzzleSites.last_said.contains("fixed"))
+	_st_move(qw, qs, loose, _st_at(qw, qs, fixed))
+	_ok("a square a statue stands on: refused", _st_at(qw, qs, loose) == Vector2i(-99, -99)
+			and PuzzleSites.last_said.contains("stands there"), PuzzleSites.last_said)
+	var saved: Variant = JSON.parse_string(JSON.stringify(qw.to_save()))
+	var qb := _wiring()
+	qb.restore(saved)
+	var qbs: Dictionary = qb.sites.values()[0]
+	var kinds_ok := true
+	for c in qbs.devs:
+		if qb.devices.has(c) and qb.devices[c].item == &"statue":
+			kinds_ok = kinds_ok and str(qb.devices[c].piece) == "queen"
+	_ok("a refused square leaves it held (try another), and a load keeps it held", int(qs.data.held) == loose
+			and int(qb.sites.values()[0].data.held) == loose)
+	_ok("saved and loaded: the statues are still queens, the fixed one fixed",
+			kinds_ok and bool(qb.devices[PuzzleStatues.statue_of(qb, qbs, fixed)].get("fixed", false)))
+	for m in PuzzleSites.solution(qb, qbs):
+		_st_move(qb, qbs, int(m[0]), Vector2i(int(m[1]), int(m[2])))
+	_ticks(qb, 2)
+	_ok("and solved after the load", bool(qbs.solved))
+	qb.free()
+	qw.free()
+	# An idol: right then left.
+	var wp := _plate_site("point", 8, 1)
+	var pw: MineWiring = wp[0]
+	var ps: Dictionary = wp[1]
+	var i0 := PuzzleStatues.statue_of(pw, ps, 0)
+	var f0 := int(pw.devices[i0].facing)
+	var cells0 := pw.cells_of(i0, &"statue", f0)
+	cells0.sort()
+	pw.use_device(i0, "use")
+	var i1 := PuzzleStatues.statue_of(pw, ps, 0)
+	_ok("RMB turns an idol a quarter right, on its square", int(pw.devices[i1].facing) == pw.right_of(f0))
+	pw.use_device(i1, "use2")
+	var i2 := PuzzleStatues.statue_of(pw, ps, 0)
+	var cells2 := pw.cells_of(i2, &"statue", int(pw.devices[i2].facing))
+	cells2.sort()
+	_ok("shift + RMB back: as it was, the same studs", int(pw.devices[i2].facing) == f0 and cells2 == cells0)
+	var tabs := (ps.devs as Array).filter(func(c): return pw.devices.has(c) and pw.devices[c].item == &"clue_tile")
+	_ok("a tablet with a symbol on each of the four sides", tabs.size() == 4
+			and tabs.all(func(c): return int(pw.devices[c].get("sym", -1)) >= 0))
+	pw.free()

@@ -188,6 +188,8 @@
 			"description": "The gold sliding brick of a parking puzzle: slide it out of the gap in the frame. Right-click slides it along its arrow; shift + right-click turns the arrow round." },
 		"reset_lever": { "name": "Reset lever", "kind": "device", "model": "resetlever", "max_stack": 16, "hand": "any", "colour": "#c8281a", "glyph": "R",
 			"description": "Every puzzle has one beside its solve brick. Right-click: the puzzle is laid again as it started -- free, as often as you like, until it is solved. A puzzle left half done resets itself a minute after everyone has gone." },
+		"statue": { "name": "Statue", "kind": "device", "model": "statue", "max_stack": 16, "hand": "any", "colour": "#d1ccbd", "glyph": "T",
+			"description": "A stone figure two bricks tall on a plinth. In a chess puzzle, right-click it to pick it up, then right-click a square: it goes there if its piece may. An idol turns a quarter with each right-click (shift: the other way)." },
 		"push_block": { "name": "Pushable block", "kind": "device", "model": "block", "max_stack": 16, "hand": "any", "colour": "#78706b", "glyph": "B",
 			"description": "A heavy 2x2 stone block. Right-click: push it a step away from you; shift + right-click: pull it a step towards you. It climbs onto a plate or pressure tile, and its weight presses it." },
 		"locked_chest": { "name": "Locked chest", "kind": "chest", "locked": true, "hand": "any", "colour": "#5a3a1c", "glyph": "L",

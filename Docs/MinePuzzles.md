@@ -601,6 +601,7 @@ list of sites + which feeds which. A seed for the temple, one for each site.
    **Built 2026-12-12 (section 16).**
 6. **Statue** -> **chess** (knight's path, queens), Sokoban,
    point-the-statues. Mate-in-one from the Lichess set later.
+   **Built 2026-12-12 except Sokoban (section 17).**
 7. **Beams and mirrors** (4.4) on the turntable.
 8. **Weight plate** (scales, heavy plates), **water jugs**, **note brick**
    (with its subtitles, 4.11), circuits.
@@ -630,7 +631,8 @@ may differ by place later (2.2); 3 real water (4.1).
 6. A hint system (the wrench shows one step of the solution in survival)?
 7. Site size: fixed sizes (12, 20, 32 studs) or any? (Recommended: a few
    fixed sizes, so kinds can be swapped between sites of one size.)
-8. Chess: statues pushed by the player, or moved by the board (stand + press)?
+8. ~~Chess~~: decided 2026-12-12, **the board moves it**: RMB a statue to
+   pick it up, RMB a square (section 17).
 9. ~~Puzzle subtitles~~: decided, their own switch, on by default.
 10. ~~Parking board~~: decided, an arrow on each piece; using it slides it out.
 
@@ -1079,3 +1081,57 @@ the wrench lays a shape (pictures `puzzles_shape.png`,
 puzzle laid there is built through the terrain's own edit path: a stud
 short not solved, whole solved (`puzzles_shape_building.png`,
 `puzzles_shape_solved.png`); the floor dry where the aqueducts were.
+
+## 17. Step 6, built (2026-12-12): statues -- knight's path, queens, point the statues
+
+The user: "please continue", and picked how a chess statue moves (7 q8):
+**the board moves it**. `scripts/puzzles/puzzle_statues.gd`
+(`PuzzleStatues`), part `statue` (2 x 2 studs, two bricks tall, on a
+plinth: a knight, a queen, or an idol with a gold arm pointing to its
+front), kinds `knight`, `queens`, `point`.
+
+- **Moving**: RMB a chess statue to pick it up (it rises a little and
+  glows); RMB a square of the board's floor (`PuzzleSites.use_cell`) puts it
+  there if its piece may go there; RMB it again sets it down where it is. A
+  refused square leaves it held, to try another (a load keeps it held). An
+  idol turns instead: RMB a quarter right, shift + RMB left, on its square.
+- **Knight's path**: an 8 x 8 board of 2-stud squares (6 x 6 at difficulty
+  0). Safe squares stone, the others **sunk a plate** into dark stone
+  (height, not only colour: 2.7), the goal gold. Knight's moves only ("[a
+  knight moves in an L ...]"); landing on a sunk square sends it back to its
+  start. Generated as a random knight's walk (3 / 5 / 7 moves) made safe,
+  plus decoy safe squares; laid again if the decoys give a short cut. The
+  answer: the fewest moves over the safe squares (a search).
+- **N queens**: an n x n chequered board (5, 6, 8), one queen fixed to it
+  (two at difficulty 2, dark, "[it is fixed to the floor]"), the others on a
+  bench before it. Place them all with no two in a row, column or diagonal;
+  a queen goes to any empty square (the board lifts it: the placing is the
+  puzzle). Generated from a random answer (a search), the fixed ones taken
+  from it.
+- **Point the statues**: 3 / 4 / 6 idols in a row, each with a symbol on its
+  plinth; a tablet with a symbol in the middle of each of the site's four
+  sides. Turn each idol to face the tablet with its symbol.
+- Item, recipe, wiring guide, icon (a knight).
+- Found on the way: **obsidian draws magenta** on the ground (the terrain
+  shader has no texture set for it); the sunk squares use dark stone.
+
+**Not built: Sokoban** (4.9). With the pull (13) a block never sticks, so
+Sokoban needs blocks that cannot be pulled -- easy -- but also a player who
+cannot simply jump or climb over a block a brick tall, or step round it
+through the gaps; that needs a look at the player's jump and step heights
+first (taller blocks, or walls), not guessed here. Mate in one, guard the
+board, rings: later.
+
+Tests: `puzzle_probe` 249 ok -- 54 statue puzzles (each kind, every
+difficulty) laid unsolved and solved the player's way (RMB statue, RMB
+square; RMB idols); the knight's answer is the fewest moves; a non-L move
+refused; a sunk square sends it back; sunk squares are lower; statues
+sealed; a fixed queen will not lift; a taken square refused; saved and
+loaded (queens still queens, the fixed one fixed, the held one held) and
+solved after; an idol right then left as it was; four tablets with symbols.
+`--gate=puzzles` passes: the wrench lays each kind, the knight is walked by
+the builder's clicks to a move short of the gold, a queen lifted and set
+down, an idol turned (pictures `puzzles_knight*.png`, `puzzles_queens*.png`,
+`puzzles_point*.png`). The gate's "no aqueduct water left" check now counts
+only sources and still water: a spring's running water beyond the site had
+reached one corner (the world's, not the puzzles').
