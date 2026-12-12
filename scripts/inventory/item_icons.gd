@@ -490,6 +490,12 @@ static func _model(d: Dictionary) -> Node3D:
 				_part(inner, _box(Vector3(0.5, 0.06, 0.1)), _mat(Color(0.95, 0.93, 0.86), 0.5), Vector3(-0.05, 0.43, 0))
 				_part(inner, _cyl(0.16, 0.16, 0.06, 3), _mat(Color(0.95, 0.93, 0.86), 0.5), Vector3(0.28, 0.43, 0),
 						Basis(Vector3.UP, PI * 0.5))
+			elif dm == "resetlever":
+				# A stone post, a handle leaning back, a red knob.
+				_part(inner, _box(Vector3(0.45, 0.7, 0.45)), _mat(Color(0.62, 0.58, 0.5), 0.75), Vector3(0, 0.35, 0))
+				_part(inner, _box(Vector3(0.08, 0.6, 0.08)), _mat(Color(0.3, 0.3, 0.32), 0.5), Vector3(-0.12, 0.95, 0),
+						Basis(Vector3.BACK, 0.5))
+				_part(inner, _box(Vector3(0.2, 0.2, 0.2)), _mat(col, 0.4), Vector3(-0.27, 1.22, 0))
 			elif dm == "block":
 				# A stone block, a dark band, four studs.
 				_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(col, 0.8), Vector3(0, 0.45, 0))

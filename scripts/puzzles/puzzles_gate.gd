@@ -28,6 +28,8 @@ extends RefCounted
 ##             should go to (the back end turns the arrow round) up to the
 ##             last move -- every piece moved where the board said, not yet
 ##             solved, the last move brings the key out (on the board).
+##   reset     RMB on the reset lever after playing the board: back as it
+##             started (14).
 ##   blocks    hold them down: RMB on a block from behind it, the player
 ##             standing there, pushes it a step; the plan's pushes until a
 ##             block stands on a plate, that plate lit. Sum: the plates show
@@ -245,6 +247,7 @@ func run(host: Node) -> void:
 	check("sliding: the frame is open at the key's row, shut across from it",
 			BrickTerrain.solid_at(gap.x, gap.y, gap.z) == 0 and BrickTerrain.solid_at(wall.x, wall.y, wall.z) != 0)
 	var answer: Array = PuzzleSites.solution(wr, s)
+	var board_start := str(s.data.pieces)
 	_hold(&"stone")
 	var went := true
 	for i in answer.size() - 1:
@@ -268,6 +271,17 @@ func run(host: Node) -> void:
 	check("sliding: the last move brings the key out",
 			PuzzleSlide.at_exit(PuzzleSlide.play(s.data.pieces, [answer[answer.size() - 1]]), int(s.data.exit)))
 	await _overview(s, "puzzles_sliding_near.png")
+	# The reset lever (14): RMB, the board as it started.
+	var rl := _first_of(wr, s, &"reset_lever")
+	check("sliding: a reset lever by the solve brick", rl.x != 1 << 30)
+	if rl.x != 1 << 30:
+		w.builder.target = {"device": rl, "position": wr.device_box(rl).get_center()}
+		w.builder.place_target()
+		await w._frames(12)
+		check("reset lever: the board is back as it started (%s)" % PuzzleSites.last_said,
+				str(s.data.pieces) == board_start and not bool(s.solved))
+		await _picture(wr.device_box(rl).get_center(), Vector3(-fwd) * 1.6 + Vector3(0, 1.2, 0) + Vector3(right) * 1.2,
+				"puzzles_reset_lever.png", true)
 	var kc := PuzzleSlide.device_of(wr, s, 0)
 	if wr.devices.has(kc):
 		await _picture(wr.device_box(kc).get_center(), Vector3(-fwd) * 2.2 + Vector3(0, 2.4, 0) - Vector3(right) * 1.2,

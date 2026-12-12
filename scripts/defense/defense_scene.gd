@@ -1249,5 +1249,44 @@ func _run_gate() -> void:
 	beam_forced = false
 	builder.set_balance(PLASMA, kept)
 	check.call("with no plasma the beam stays off", not lit)
+	# A trapper alone on a possessed brick (Docs/Defense.md 7, the plasma rule of
+	# 2026-12-01): its beam chips the brick at the matrix's plasma-on-object rate,
+	# far under its full output, and leaves the spirit alone while the brick holds.
+	# The trapper is the finisher; breaking bricks is the kinetic towers' job.
+	if is_instance_valid(sp):
+		ghosts.ghosts.erase(sp)
+		sp.queue_free()
+	if trapper != null and is_instance_valid(trapper) and not trapper.is_destroyed():
+		var pg := ghosts.make(null, SpawnEntry.make(&"melee")) as BaseGhost
+		add_child(pg)
+		pg.global_position = trapper.global_position + Vector3(3.0, 0.0, 0.0)
+		ghosts.ghosts.append(pg)
+		for i in 5:
+			await get_tree().physics_frame
+		var shell_before: float = pg.pool.get_layer_value(pg._shell_index)
+		var spirit_before := pg.ghost_fraction()
+		var ticks := 3 * Engine.physics_ticks_per_second
+		# Sampled each tick while the brick still holds: a common's brick may break
+		# inside the window, and the common burns the moment it does.
+		var ran := 0
+		var shell_last := shell_before
+		var spirit_last := spirit_before
+		while ran < ticks and is_instance_valid(pg) and pg.possessed_shields():
+			shell_last = pg.pool.get_layer_value(pg._shell_index)
+			spirit_last = pg.ghost_fraction()
+			pg.global_position = trapper.global_position + Vector3(3.0, 0.0, 0.0)
+			await get_tree().physics_frame
+			ran += 1
+		var secs := maxf(ran - 1, 1) / float(Engine.physics_ticks_per_second)
+		var rate := (shell_before - shell_last) / secs
+		print("[defense] trapper on a possessed brick: shell %.0f, held %.1f s, %.0f a second"
+				% [shell_before, ran / float(Engine.physics_ticks_per_second), rate])
+		check.call("a trapper alone chips a possessed brick (%.0f a second of its %.0f)"
+				% [rate, DefenseGhosts.TRAPPER_DPS],
+				rate > 0.0 and rate < DefenseGhosts.TRAPPER_DPS * 0.5)
+		check.call("...and the spirit is untouched while the brick holds (%.2f -> %.2f)"
+				% [spirit_before, spirit_last], is_equal_approx(spirit_last, spirit_before))
+	else:
+		check.call("a trapper alone chips a possessed brick (the trapper stands)", false)
 	print("[defense] %d ok, %d FAIL" % [tally[0], tally[1]])
 	get_tree().quit(1 if tally[1] > 0 else 0)
