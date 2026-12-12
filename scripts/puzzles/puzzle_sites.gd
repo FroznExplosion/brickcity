@@ -82,6 +82,16 @@ static var _unsealing := false
 static var use_at := Vector3.INF
 ## How long a moved part takes to glide to its new place (s).
 const GLIDE := 0.25
+## RESET (Docs/MinePuzzles.md 7 q4, decided 2026-12-11: b + d). Every site has
+## a free RESET LEVER beside its solve brick: the same puzzle laid again, as
+## it started. And an unsolved site that was played resets itself once no
+## player has been within AWAY_M of it for AWAY_TICKS (10 a second) -- done
+## while the player is still within LOADED_M, so its ground is loaded.
+const AWAY_M := 24.0
+const AWAY_TICKS := 600
+const LOADED_M := 96.0
+## Resets done (probes, the gate).
+static var resets := 0
 
 
 ## What a site's channel or solve brick opens, and binds to the site.
@@ -99,7 +109,7 @@ static func is_bound(w, c: Vector3i) -> bool:
 
 
 static func is_part(item: StringName) -> bool:
-	return item in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"push_block"] \
+	return item in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"reset_lever"] \
 			or PuzzleSlide.is_piece(item)
 
 
@@ -309,8 +319,73 @@ static func _generate(w, s: Dictionary) -> void:
 		_:
 			if PuzzlePlates.is_kind(str(s.kind)):
 				PuzzlePlates.make(w, s, rng)
+	_reset_lever(w, s)
 	s.solved = false
 	s.dirty = true
+	s.moved = false
+	s.away = 0
+
+
+## The reset lever: beside the solve brick, on its left (or its right when
+## the left is taken), facing the site.
+static func _reset_lever(w, s: Dictionary) -> void:
+	var c: Vector3i = s.solve
+	var f := int(s.facing)
+	var right: Vector3i = SIDES[w.right_of(f)]
+	for spot in [c - right * 2, c + right * 3]:
+		var free := true
+		for dy in w.plates_of(&"reset_lever"):
+			var k: Vector3i = spot + Vector3i(0, dy, 0)
+			if w._solid(k) or w._device_at(k) != null:
+				free = false
+		if free and _put(w, s, spot, &"reset_lever", f):
+			return
+
+
+## The site laid again as it started (same kind, same seed): the reset lever,
+## or the site left alone. Not once solved. True if it was reset.
+static func reset(w, id: int) -> bool:
+	var s: Dictionary = w.sites.get(id, {})
+	if s.is_empty():
+		return false
+	if bool(s.solved):
+		say(w, "[click -- it stays solved]")
+		return false
+	_generate(w, s)
+	reseal(w)
+	resets += 1
+	w._logic_dirty = true
+	w._changed()
+	say(w, "[a deep rumble -- the puzzle sets itself back]")
+	return true
+
+
+## Is any site waiting to reset itself (played, unsolved)? Keeps the wiring
+## ticking (MineWiring._live).
+static func waiting(w) -> bool:
+	for id in w.sites:
+		var s: Dictionary = w.sites[id]
+		if not bool(s.solved) and bool(s.get("moved", false)):
+			return true
+	return false
+
+
+## Each tick: a played, unsolved site with no player near for AWAY_TICKS
+## resets itself. A site whose ground may not be loaded waits for the player
+## to come back within LOADED_M.
+static func _tend_reset(w, s: Dictionary, player: Vector3) -> void:
+	if bool(s.solved) or not bool(s.get("moved", false)):
+		return
+	var dist := INF
+	if player != Vector3.INF:
+		var mid := (Vector3(s.lo) + Vector3(s.hi) + Vector3.ONE) * 0.5
+		dist = Vector2(mid.x * float(w._stud) - player.x, mid.z * float(w._stud) - player.z).length()
+	if dist < AWAY_M:
+		s.away = 0
+		return
+	s.away = int(s.get("away", 0)) + 1
+	if int(s.away) >= AWAY_TICKS and (player == Vector3.INF or dist <= LOADED_M):
+		reset(w, int(s.id))
 
 
 ## The floor: air cleared over the box, a course of temple stone laid as its
@@ -458,8 +533,10 @@ static func evaluate(w) -> void:
 	var opened := false
 	var chan := {}
 	var bodies = null   # asked once, the first time a plate site wants them
-	for id in w.sites:
+	var player := PuzzleBlocks._player(w) if waiting(w) else Vector3.INF
+	for id in w.sites.keys():
 		var s: Dictionary = w.sites[id]
+		_tend_reset(w, s, player)
 		if not bool(s.solved) and PuzzlePlates.is_kind(str(s.kind)):
 			if bodies == null:
 				bodies = w.bodies_fn.call() if w.bodies_fn.is_valid() else []
@@ -510,6 +587,7 @@ static func touched(w, c: Vector3i) -> void:
 	var s := site_of(w, c)
 	if not s.is_empty():
 		s.dirty = true
+		s.moved = true
 
 
 # --- use, look, readout -----------------------------------------------------
@@ -524,6 +602,15 @@ static func use(w, c: Vector3i, d: Dictionary, how: String) -> bool:
 	match d.item:
 		&"push_block":
 			return PuzzleBlocks.use(w, c, d, how)
+		&"reset_lever":
+			if how == "turn":
+				return false
+			var site := site_of(w, c)
+			if site.is_empty():
+				say(w, "[click -- it resets no puzzle]")
+				return true
+			reset(w, int(site.id))
+			return true
 		&"dial":
 			if how == "turn":
 				return false
@@ -589,6 +676,25 @@ static func build(w, root: Node3D, item: StringName, box: AABB, facing: int) -> 
 	match item:
 		&"push_block":
 			PuzzleBlocks.build(w, root, box)
+		&"reset_lever":
+			# A stone post, a red-knobbed handle leaning back, RESET cut in.
+			w._add_box(root, Vector3(stud * 0.6, plate * 2.2, stud * 0.6), Vector3(0, plate * 1.1, 0), w._mat(TEMPLE, 0.75))
+			var arm := Node3D.new()
+			arm.position = Vector3(0, plate * 2.2, 0)
+			arm.rotation.z = 0.5
+			turn.add_child(arm)
+			w._add_box(arm, Vector3(stud * 0.12, plate * 2.0, stud * 0.12), Vector3(0, plate * 1.0, 0), w._mat(Color(0.3, 0.3, 0.32), 0.5))
+			w._add_box(arm, Vector3(stud * 0.3, stud * 0.3, stud * 0.3), Vector3(0, plate * 2.0, 0), w._mat(Color(0.8, 0.15, 0.1), 0.4))
+			for side in [1.0, -1.0]:   # on both faces: read from the site and from behind
+				var lab := Label3D.new()
+				lab.text = "RESET"
+				lab.font_size = 40
+				lab.pixel_size = 0.003
+				lab.outline_size = 6
+				lab.modulate = Color(0.96, 0.93, 0.82)
+				lab.position = Vector3(stud * 0.31 * side, plate * 1.2, 0)
+				lab.rotation.y = PI * 0.5 * side
+				turn.add_child(lab)
 		&"solve_brick":
 			w._add_box(root, Vector3(box.size.x * 0.97, plate * 2.9, box.size.z * 0.97), Vector3(0, plate * 1.45, 0),
 					w._mat(GOLD, 0.3))
@@ -735,6 +841,12 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 				out.append("weighs %d" % int(d.num))
 		&"push_block":
 			out.append_array(PuzzleBlocks.readout())
+		&"reset_lever":
+			out.append("RMB: its puzzle laid again as it started (free; not once solved)")
+			var rs := site_of(w, c)
+			if not rs.is_empty() and bool(rs.get("moved", false)) and not bool(rs.solved):
+				@warning_ignore("integer_division")
+				out.append("resets itself after %d s with no one near" % (AWAY_TICKS / 10))
 		&"slide_piece", &"slide_piece_long", &"slide_key":
 			out.append_array(PuzzleSlide.readout(site_of(w, c), d))
 	if is_bound(w, c):
@@ -889,7 +1001,8 @@ static func to_save(w) -> Array:
 		out.append({"id": int(id), "kind": str(s.kind), "seed": int(s.seed), "difficulty": int(s.difficulty),
 				"facing": int(s.facing), "start": _v(s.start), "lo": _v(s.lo), "hi": _v(s.hi),
 				"solve": _v(s.solve), "solved": bool(s.solved), "latch": bool(s.latch), "made": made,
-				"devs": devs, "channel": int(s.channel), "data": s.data.duplicate(true)})
+				"devs": devs, "channel": int(s.channel), "data": s.data.duplicate(true),
+				"moved": bool(s.get("moved", false))})
 	return out
 
 
@@ -913,7 +1026,8 @@ static func restore(w, saved) -> void:
 					"hi": _vi(e.get("hi", [0, 0, 0])), "solve": _vi(e.get("solve", [0, 0, 0])),
 					"solved": bool(e.get("solved", false)), "latch": bool(e.get("latch", true)),
 					"made": made, "devs": devs, "channel": int(e.get("channel", 0)),
-					"data": _ints(e.get("data", {})) if e.get("data", {}) is Dictionary else {}, "dirty": true}
+					"data": _ints(e.get("data", {})) if e.get("data", {}) is Dictionary else {}, "dirty": true,
+					"moved": bool(e.get("moved", false)), "away": 0}
 	reseal(w)
 
 

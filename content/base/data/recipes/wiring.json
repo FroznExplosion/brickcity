@@ -41,6 +41,7 @@
 		{ "name": "Sliding brick", "inputs": { "#stone": 6, "cable": 1 }, "station": "workbench", "output": "slide_piece", "category": "items" },
 		{ "name": "Long sliding brick", "inputs": { "#stone": 9, "cable": 1 }, "station": "workbench", "output": "slide_piece_long", "category": "items" },
 		{ "name": "Key brick", "inputs": { "gold_ingot": 2, "#stone": 4 }, "station": "workbench", "output": "slide_key", "category": "items" },
+		{ "name": "Reset lever", "inputs": { "#stone": 3, "iron_ingot": 1, "cable": 1 }, "station": "workbench", "output": "reset_lever", "category": "items" },
 		{ "name": "Pushable block", "inputs": { "#stone": 8 }, "station": "workbench", "output": "push_block", "category": "items" },
 		{ "name": "Locked chest", "inputs": { "chest": 1, "iron_ingot": 2, "cable": 1 }, "station": "workbench", "output": "locked_chest", "category": "items" },
 		{ "name": "Pipes", "inputs": { "iron_ingot": 1, "glass": 1 }, "station": "workbench", "output": "pipe", "count": 8, "category": "items" },

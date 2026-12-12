@@ -349,6 +349,7 @@ static func slide(w, s: Dictionary, n: int, sg: int) -> bool:
 	PuzzleSites.relay(w, c, anchor(w, rect[0], rect[1], f), f, true)
 	PuzzleSites.say(w, "[stone slides] %s" % ("the KEY" if n == 0 else "%d square%s" % [free, "" if free == 1 else "s"]))
 	s.dirty = true
+	s.moved = true
 	return true
 
 

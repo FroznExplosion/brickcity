@@ -612,7 +612,7 @@ list of sites + which feeds which. A seed for the temple, one for each site.
 Decided 2026-12-01: 1 protected until solved (2.6); 2 solved for good,
 may differ by place later (2.2); 3 real water (4.1).
 
-4. **Reset -- not decided.** The options, so it can be picked later:
+4. **Reset -- decided 2026-12-11: b + d, built (section 14).** The options were:
    - **a. No reset**: the puzzle can be stuck (water spilled the wrong way,
      a block in a corner) -- bad unless the kind cannot get stuck.
    - **b. A reset lever by the site, free**: puts the pieces back to the
@@ -891,7 +891,7 @@ ground's studs, so no tile floor is needed for them to glide.
   (a plate's `down` was not saved; now read as up).
 
 **Not built (decisions for the user):**
-- **Reset of a stuck puzzle** (7, question 4). The board can in principle
+- ~~Reset~~: built, section 14. Was: **Reset of a stuck puzzle** (7, question 4). The board can in principle
   get stuck: a piece slides as far as it goes, so a move cannot always be
   undone, and a board from which the key never gets out may be reachable.
   Measured (2026-12-11, every 6th table board, the 60 boards a player
@@ -929,3 +929,36 @@ higher ground came down on the cleared patch where the locked chest goes
 brick cleared again just before); and the pickaxe, swung from the
 picture spot, took a detail piece on its ray instead of the floor (it now
 stands over the floor cell looking down).
+
+## 14. Reset (2026-12-11): the free lever, and a site left alone
+
+The user picked 7 q4 options **b + d**: "yes please" to a free reset lever
+plus a site that resets itself when no one is near.
+
+- **Reset lever** (`reset_lever`, a stone post, a red-knobbed handle, RESET
+  on both faces): every site lays one beside its solve brick (its left, or
+  its right when the left is taken), sealed with the puzzle. RMB: the puzzle
+  is laid again **as it started** -- the same kind and seed, the floor
+  levelled again (so bricks a player put on the board go too), every part
+  back: board pieces, pushed blocks, turned dials, lit plates. Free, as
+  often as wanted; "[a deep rumble -- the puzzle sets itself back]". Once
+  solved it does nothing ("[click -- it stays solved]"). A lever of no site
+  says so. `PuzzleSites.reset`.
+- **Left alone** (`_tend_reset`, every tick): a site that was **played**
+  (`moved`: a piece slid, a block pushed, a dial turned, a plate stepped on)
+  and is unsolved resets itself once the player has been more than
+  `AWAY_M` (24 m) from it for `AWAY_TICKS` (600 ticks = 60 s). It waits
+  until the player is within `LOADED_M` (96 m) again so its ground is
+  loaded. A site never played never resets. `moved` is saved; the countdown
+  starts again after a load. While a site waits, the wiring keeps ticking
+  (`PuzzleSites.waiting` in `MineWiring._live`).
+- Item, recipe, wiring-guide entry, icon.
+
+Tests: `puzzle_probe` 200 ok -- every kind lays its lever, sealed; a played
+board reset by RMB is back as it started and its answer still solves it;
+free and again; not once solved; a pushed block and a turned dial come back;
+left alone: never played -> no reset, a player near -> waits, gone 59 s ->
+not yet, 60 s -> reset, too far to be loaded -> waits, back in range ->
+resets, saved part way -> still played after a load. `--gate=puzzles`
+passes with RMB on the lever after the board is played (picture
+`puzzles_reset_lever.png`).
