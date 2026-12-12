@@ -37,6 +37,11 @@ extends RefCounted
 ##   solve     the dials turned with RMB to the answer: solved, the receiver
 ##             gives 15, the door opens, the locked chest unlocks, the seal is
 ##             gone (2.2).
+##   aqueduct  (15) the wrench lays the aqueduct and the lava one (pictures);
+##             a second solve brick behind the first lays an aqueduct that is
+##             solved by RMB on its tiles' bricks: each turn's walls where
+##             the model says, solved, and REAL water stands in every basin's
+##             pit (BrickFluid), the channels full.
 ##   pictures  user://dev/puzzles_*.png -- every kind (gold brick, dials and
 ##             their numbers, tablets and symbols, plate glow), the sealed and
 ##             tablet subtitles, simon playing, the solved door and chest, and
@@ -340,6 +345,15 @@ func run(host: Node) -> void:
 	var p0: Vector3i = PuzzlePlates.plates(wr, s)[0]
 	await _picture(wr.device_box(p0).get_center(), Vector3(-fwd) * 2.0 + Vector3(0, 2.6, 0), "puzzles_sum_numbers.png")
 
+	# --- aqueducts: the water one, then the lava one (pictures; the full solve
+	# is the second site's, below)
+	check("wrench -> aqueduct", await _wrench(wr, sb, s, "aqueduct"))
+	await w._frames(60)
+	await _overview(s, "puzzles_aqueduct.png")
+	check("wrench -> lava aqueduct", await _wrench(wr, sb, s, "lava_aqueduct"))
+	await w._frames(60)
+	await _overview(s, "puzzles_lava_aqueduct.png")
+
 	# --- combination: the dials, a tablet read out, then solved
 	check("wrench -> combination", await _wrench(wr, sb, s, "combination"))
 	await _overview(s, "puzzles_combination.png")
@@ -374,6 +388,9 @@ func run(host: Node) -> void:
 	var dmid2 := (wr.device_box(door).get_center() + cbox.get_center()) * 0.5
 	await _picture(dmid2, Vector3(-fwd) * 3.5 + Vector3(0, 2.0, 0) + Vector3(-right) * 1.5, "puzzles_door_chest.png")
 
+	# --- a second site behind: an aqueduct solved with real water
+	await _aqueduct_solved(wr, x0, z0, y)
+
 	# --- the items' icons in the hotbar (the padlock on the locked chest)
 	var inv: Inventory = w.builder.inv
 	var ids := [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest", &"slide_piece",
@@ -389,6 +406,73 @@ func run(host: Node) -> void:
 	await w._frames(10)
 	await w._shot(UserPaths.DEV + "puzzles_icons.png")
 	_finish()
+
+
+## A solve brick 30 studs behind the first lays an aqueduct; RMB on its tiles
+## by the answer; solved, and real water in each basin's pit.
+func _aqueduct_solved(wr: MineWiring, x0: int, z0: int, y: int) -> void:
+	w._fly_to(Vector3((x0 - 34) * stud, y * plate + 2.0, (z0 + 0.5) * stud), Vector3(1, 0, 0))
+	await w._frames(10)
+	PuzzleSites.place_kind = "aqueduct"
+	_hold(&"solve_brick")
+	var at := Vector3i(x0 - 30, y - 1, z0)
+	w.builder.target = {"cell": at, "normal": Vector3i.UP,
+			"position": Vector3((at.x + 0.5) * stud, y * plate, (at.z + 0.5) * stud)}
+	var n0: int = wr.sites.size()
+	check("a second solve brick put down", w.builder.place_target())
+	PuzzleSites.place_kind = ""
+	await w._frames(14)
+	check("it made an aqueduct", wr.sites.size() == n0 + 1)
+	if wr.sites.size() != n0 + 1:
+		return
+	var s2: Dictionary = {}
+	for id in wr.sites:
+		if str(wr.sites[id].kind) == "aqueduct":
+			s2 = wr.sites[id]
+	check("the second site is an aqueduct", not s2.is_empty())
+	if s2.is_empty():
+		return
+	await w._frames(90)   # the water runs into the joined channels
+	await _overview(s2, "puzzles_aqueduct_start.png")
+	_hold(&"stone")
+	var sol: Array = PuzzleSites.solution(wr, s2)
+	var turned := 0
+	for m in sol:
+		for k in int(m[2]):
+			var o := PuzzleAqueduct._tile_uv(int(m[0]), int(m[1]))
+			var c := PuzzleAqueduct._at(wr, s2, o.x, o.y, 1)
+			var t_before := str(s2.data.tiles)
+			w.builder.target = {"cell": c, "normal": Vector3i.UP,
+					"position": Vector3((c.x + 0.5) * stud, (c.y + 1) * plate, (c.z + 0.5) * stud)}
+			w.builder.place_target()
+			await w._frames(14)   # the stand-in swings, the walls land
+			if str(s2.data.tiles) != t_before:
+				turned += 1
+	var want: int = sol.reduce(func(a, m): return a + int(m[2]), 0)
+	check("aqueduct: %d of %d turns by RMB on the tiles' bricks" % [turned, want], turned == want)
+	await w._frames(20)
+	check("aqueduct: solved", bool(s2.solved))
+	# Real water: give it a few seconds to run down into the pits.
+	var wet_pits := 0
+	var basins: Array = s2.data.basins
+	for t in 40:
+		wet_pits = 0
+		for b in basins:
+			var r := PuzzleAqueduct._basin_rect(b)
+			var pc := PuzzleAqueduct._at(wr, s2, int(r[0]), int(r[1]), -3)
+			var info: Dictionary = BrickFluid.cell_info(Vector3i(pc.x, floori(pc.y / 3.0), pc.z))
+			if int(info.get("fluid", 0)) == BrickFluid.WATER:
+				wet_pits += 1
+		if wet_pits == basins.size():
+			break
+		await w._frames(10)
+	check("aqueduct: real water in every basin's pit (%d of %d)" % [wet_pits, basins.size()], wet_pits == basins.size())
+	await _overview(s2, "puzzles_aqueduct_solved.png")
+	var b0: Array = basins[0]
+	var r0 := PuzzleAqueduct._basin_rect(b0)
+	var bc := PuzzleAqueduct._at(wr, s2, int(r0[0]), int(r0[1]))
+	await _picture(Vector3((bc.x + 0.5) * stud, bc.y * plate, (bc.z + 0.5) * stud),
+			Vector3(0, 2.4, 0) - Vector3(PuzzleSites.SIDES[int(s2.facing)]) * 1.8, "puzzles_aqueduct_basin.png")
 
 
 func _finish() -> void:
