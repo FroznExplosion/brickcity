@@ -326,6 +326,10 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     GP_FLOAT("river_gradient", river_gradient)
     GP_FLOAT("river_fall_m", river_fall_m)
     GP_FLOAT("river_meander", river_meander)
+    GP_BOOL("streams", streams)
+    GP_FLOAT("stream_area_km2", stream_area_km2)
+    GP_FLOAT("stream_width_m", stream_width_m)
+    GP_FLOAT("stream_valley_m", stream_valley_m)
     GP_BOOL("far_lands", far_lands)
     GP_FLOAT("far_lands_intensity", far_lands_intensity)
     GP_FLOAT("cliff_amount", cliff_amount)
@@ -407,6 +411,9 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     p.river_gradient = clampf(p.river_gradient, 0.0f, 0.5f);
     p.river_fall_m = clampf(p.river_fall_m, 0.5f, 40.0f);
     p.river_meander = clampf(p.river_meander, 0.0f, 1.5f);
+    p.stream_area_km2 = clampf(p.stream_area_km2, 0.02f, p.river_area_km2);
+    p.stream_width_m = clampf(p.stream_width_m, 0.35f, p.river_width_m);
+    p.stream_valley_m = clampf(p.stream_valley_m, 0.0f, 100.0f);
     p.biome_scale_m = std::max(p.biome_scale_m, 50.0f);
     p.cliff_step_m = std::max(p.cliff_step_m, 1.0f);
     p.overhang_size_m = clampf(p.overhang_size_m, 0.0f, 30.0f);
@@ -566,6 +573,10 @@ Dictionary gen_params_to_dict() {
     d["river_gradient"] = p.river_gradient;
     d["river_fall_m"] = p.river_fall_m;
     d["river_meander"] = p.river_meander;
+    d["streams"] = p.streams;
+    d["stream_area_km2"] = p.stream_area_km2;
+    d["stream_width_m"] = p.stream_width_m;
+    d["stream_valley_m"] = p.stream_valley_m;
     d["far_lands"] = p.far_lands;
     d["far_lands_intensity"] = p.far_lands_intensity;
     d["cliff_amount"] = p.cliff_amount;
@@ -1678,6 +1689,8 @@ struct RSeg {
     float reach;            ///< hw + bank + valley
     int depth;              ///< bricks of water over the bed
     bool fall;              ///< the level steps (halfway) rather than slopes
+    bool stream;            ///< a stream (6): water follows its own column's ground
+    float bank, valley;     ///< metres
 };
 /// A lake on the network (5b): a depression the flood filled, as an
 /// ellipse; its level a course under the lowest column of its rim, so the
@@ -1910,10 +1923,13 @@ static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed
     std::vector<int> lev(NN, INT_MIN), mouth(NN, 0);
     std::vector<uint8_t> fall(NN, 0);
     const float fall_b = p.river_fall_m / BRICK_M;
+    // STREAMS (6): the drainage under a river's down to `stream_area_km2`.
+    const float smin = p.streams ? std::min(std::max(p.stream_area_km2 / cell_km2, 1.5f), min_cells) : min_cells;
     for (int c : order) {
-        if (acc[(size_t)c] < min_cells) {
+        if (acc[(size_t)c] < smin) {
             continue;
         }
+        const bool stream = acc[(size_t)c] < min_cells;
         const int r = recv[(size_t)c];
         const bool out = r < 0 || !land[(size_t)r];
         const int base = out ? sea_top : lev[(size_t)r];
@@ -1929,6 +1945,8 @@ static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed
             lv = std::max(net->lakes[(size_t)lake_of[(size_t)c]].level, base);   // through its lake
         } else if (target <= base) {
             lv = base;   // ground under the level: banks hold it
+        } else if (stream) {
+            lv = target;   // a stream runs down with its ground: cascades, no big falls
         } else if ((float)(target - base) > rise + fall_b) {
             lv = target;   // a waterfall between here and downstream
             fall[(size_t)c] = 1;
@@ -1946,12 +1964,24 @@ static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed
         }
         s.la = lv;
         s.lb = base;
-        const float share = std::sqrt(acc[(size_t)c] / min_cells);
-        const float w = clampf(p.river_width_m * share, p.river_width_m, std::max(p.river_width_max_m, p.river_width_m));
-        // Estuaries: wider over the last few cells to the sea.
-        s.hw = w * 0.5f * (1.0f + 0.9f * std::max(0.0f, 1.0f - (float)mouth[(size_t)c] / 3.0f));
-        s.depth = std::max(1, (int)std::lround(p.river_depth_m * std::sqrt(w / std::max(p.river_width_max_m, 1.0f)) / BRICK_M));
-        s.reach = s.hw + p.river_bank_m + p.river_valley_m;
+        s.stream = stream;
+        if (stream) {
+            // Width and gully grow with the drainage, up to a river's start.
+            const float k = clampf(std::sqrt((acc[(size_t)c] - smin) / std::max(min_cells - smin, 1.0f)), 0.0f, 1.0f);
+            s.hw = lerpf(p.stream_width_m, p.river_width_m, k) * 0.5f;
+            s.depth = 1;
+            s.bank = std::min(p.river_bank_m, 1.0f);
+            s.valley = p.stream_valley_m * (0.4f + 0.6f * k);
+        } else {
+            const float share = std::sqrt(acc[(size_t)c] / min_cells);
+            const float w = clampf(p.river_width_m * share, p.river_width_m, std::max(p.river_width_max_m, p.river_width_m));
+            // Estuaries: wider over the last few cells to the sea.
+            s.hw = w * 0.5f * (1.0f + 0.9f * std::max(0.0f, 1.0f - (float)mouth[(size_t)c] / 3.0f));
+            s.depth = std::max(1, (int)std::lround(p.river_depth_m * std::sqrt(w / std::max(p.river_width_max_m, 1.0f)) / BRICK_M));
+            s.bank = p.river_bank_m;
+            s.valley = p.river_valley_m;
+        }
+        s.reach = s.hw + s.bank + s.valley;
         s.fall = fall[(size_t)c] != 0;
         const uint32_t id = (uint32_t)net->segs.size();
         net->segs.push_back(s);
@@ -2094,6 +2124,30 @@ static RHit river_hit(const GenParams &p, uint32_t seed, float fx, float fz, int
         o.any = true;
         const int L = s.fall ? (t < 0.5f ? s.la : s.lb) : (int)std::lround(lerpf((float)s.la, (float)s.lb, t));
         o.near = std::min(o.near, std::max(0.0f, d - s.hw));
+        if (s.stream && g < INT_MAX / 4) {
+            // A stream's water never stands over its own column's ground:
+            // where the channel crosses a side slope it runs lower, and
+            // beside it nothing is flooded or raised (it may spill a little,
+            // as a brook does).
+            const int Ls = std::min(L, g - 1);
+            if (Ls < fbrick(p.sea_m) - 1) {
+                continue;   // at the sea line: the sea's water, not the stream's
+            }
+            if (d < s.hw) {
+                o.channel = true;
+                o.water = std::max(o.water, Ls);
+                ch_sb = std::min(ch_sb, Ls - s.depth);
+            } else if (d < s.hw + s.bank) {
+                o.bank = true;
+                sb = std::min(sb, std::min(g, Ls + 1));
+            } else if (g > Ls + 1) {
+                const float k = (d - s.hw - s.bank) / std::max(s.valley, 0.01f);   // a V: a gully
+                sb = std::min(sb, Ls + 1 + (int)std::lround((float)(g - Ls - 1) * clampf(k, 0.0f, 1.0f)));
+            } else {
+                sb = std::min(sb, g);
+            }
+            continue;
+        }
         if (d < s.hw) {
             o.channel = true;
             o.water = std::max(o.water, L);
@@ -2106,10 +2160,10 @@ static RHit river_hit(const GenParams &p, uint32_t seed, float fx, float fz, int
             o.flood = true;
             o.water = std::max(o.water, L);
             ch_sb = std::min(ch_sb, std::min(g, L - 1));
-        } else if (d < s.hw + p.river_bank_m) {
+        } else if (d < s.hw + s.bank) {
             o.bank = true;
             sb = std::min(sb, L + 1);   // cut down to a course over the water
-            const float k = smoothstep(s.hw + p.river_bank_m, s.reach, d);
+            const float k = smoothstep(s.hw + s.bank, s.reach, d);
             sb = std::min(sb, L + 1 + (int)std::lround((float)(g - L - 1) * k));
         } else {
             sb = std::min(sb, g);

@@ -356,6 +356,12 @@ func _build_rivers_tab() -> void:
 	_float_slider(p, "Steepest water (rise a metre)", g, "river_gradient", 0, 0.2, 0.005)
 	_float_slider(p, "Waterfall height at least (m)", g, "river_fall_m", 0.5, 20, 0.5)
 	_float_slider(p, "Meanders", g, "river_meander", 0, 1.5, 0.05)
+	_section(p, "Streams")
+	p.add_child(_note("Smaller drainage than a river's: brooks down the hillsides, their water following the ground (cascades), each in the gully it has cut. Made with the world, there when the ground loads."))
+	_check(p, "Streams", g, "streams")
+	_float_slider(p, "Drainage a stream starts at (km²)", g, "stream_area_km2", 0.02, 1, 0.01)
+	_float_slider(p, "Width at the source (m)", g, "stream_width_m", 0.35, 5, 0.05)
+	_float_slider(p, "Gully width (m)", g, "stream_valley_m", 0, 60, 1)
 
 
 func _build_caves_tab() -> void:

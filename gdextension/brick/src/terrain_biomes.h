@@ -177,6 +177,11 @@ struct GenParams {
     float river_gradient = 0.012f;    ///< the most the water rises a metre upstream
     float river_fall_m = 2.5f;        ///< a steeper rise this high or more is a waterfall
     float river_meander = 0.5f;
+    // --- streams (Docs/TerrainGen2.md 6): the drainage under a river's
+    bool streams = true;
+    float stream_area_km2 = 0.07f;    ///< drainage a stream starts at
+    float stream_width_m = 1.1f;      ///< at its source (up to a river's at the river's start)
+    float stream_valley_m = 10.0f;    ///< the gully it has cut, at a river's start (less above)
     bool far_lands = false;
     float far_lands_intensity = 0.0f;
     // --- cliffs and overhangs
