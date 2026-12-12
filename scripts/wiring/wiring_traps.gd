@@ -1007,8 +1007,9 @@ static func save_extra(d: Dictionary, e: Dictionary) -> void:
 		e["slots"] = Inventory._save_array(d.get("slots", []))
 	if d.item == &"counter":
 		e["count"] = int(d.get("count", 0))
-	if WiringBore.is_bore(d.item):
-		# Its power as last seen: loading a powered one is no turn-on.
+	if WiringBore.is_bore(d.item) or has_slots(d.item):
+		# Its power as last seen: loading a powered one is no turn-on (a
+		# shooter fired again on every load before, section 41.2).
 		e["prev"] = int(d.prev)
 
 
@@ -1021,7 +1022,7 @@ static func restore_extra(d: Dictionary, e: Dictionary) -> void:
 		d.timer = RELEASE_HOLD
 	if d.item == &"counter":
 		d["count"] = int(e.get("count", 0))
-	if WiringBore.is_bore(d.item):
+	if WiringBore.is_bore(d.item) or has_slots(d.item):
 		d.prev = int(e.get("prev", 0))
 
 

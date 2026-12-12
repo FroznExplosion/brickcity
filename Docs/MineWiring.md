@@ -1921,6 +1921,43 @@ level at its left; all three saved, no turn-on on loading. `wiring_probe`
 201, `wiring_traps_probe` 113, `wiring_pipes_probe` 124, `wiring_turn_probe`
 38, `wiring_bore_probe` 38, `puzzle_probe` 180 ok.
 
+### 41.2 Step 2, keys (2026-12-11)
+
+- **Keys**: eight items, `key_red` .. `key_purple` -- the wireless antenna
+  colours (`WiringLinks.COLOUR_NAMES`), a new item kind `key`. Separate items,
+  not one item with a colour in its data: the recipe book, the creative
+  catalog and the icons then show each colour. Recipe at a workbench: one
+  iron ingot each.
+- **Keyhole brick** (item `keyhole`, a brick, out of every side): a coloured
+  ring on top, red at first; shift + RMB steps its colour (not while a key is
+  in). RMB with a key of its colour puts the key in (taken from the hand):
+  15 while it is there; RMB again gives it back (to the inventory, else
+  dropped). Another colour does not fit and an empty hand is told what it
+  wants. Taken or broken, its key falls out. Saved with its key. Default of
+  40.4 kept: a key is not used up.
+- **Item detector** (item `item_detector`, a brick facing a way, out of every
+  side): looks at what is in front -- a part with slots (shooter, dropper,
+  placer) or a chest (`MineChests.at_point`) -- every 5 ticks. RMB with an
+  item in hand sets the item it watches for: 15 while that is in there. RMB
+  with an empty hand clears it: then a level by how full it is (slots
+  holding something of all slots, 1-15). Saved with its item.
+- The builder hands its held item to these two (`MineBuilder._use_hand_part`,
+  `WiringKeys.use_hand`); with the wrench they behave as other parts.
+- **Fixed on the way**: a shooter or dropper did not save its power as last
+  seen, so a powered one fired once more on every load. They now save it, as
+  the placer and breaker do.
+- Guide: a new group "Keys and detectors" with tips, the KEY VAULT trap.
+  Recipes: keyhole (stone 3, iron 1, wire 2), detector (stone 3, glass 1,
+  wire 2).
+
+Tests: `wiring_parts_probe` -- 61 ok, the keys' 12: what an empty hand and a
+wrong key are told, the red key in and a lamp lit, no colour change with a
+key in, the key back and the lamp dark, the colour stepped, saved with its
+key; the key items' colours. The detector's 10: a shooter's fullness, set
+to arrows (0, then 15), saved, cleared, nothing in front, a chest (the
+probe's `WiringKeys.chest_fn`) with and without its gold. The other wiring
+probes as in 41.1, `inventory_probe` 166 ok.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

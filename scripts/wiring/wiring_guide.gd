@@ -24,6 +24,7 @@ const GROUPS := [
 	["Switches", [&"lever", &"button", &"pressure_tile", &"trip_hook"]],
 	["Sensors", [&"motion_sensor", &"light_sensor", &"fluid_sensor", &"observer"]],
 	["Logic", [&"not_gate", &"and_gate", &"or_gate", &"xor_gate", &"latch", &"delay", &"pulse", &"counter", &"comparator", &"sequencer", &"toggle", &"dice_brick", &"timer_brick"]],
+	["Keys and detectors", [&"keyhole", &"key_red", &"item_detector"]],
 	["Shows and opens", [&"lamp", &"number_display", &"door", &"trapdoor", &"gate_tile"]],
 	["Moves bricks", [&"piston", &"sticky_piston", &"turntable", &"winch", &"release_brick"]],
 	["Lays and breaks", [&"placer", &"breaker"]],
@@ -48,6 +49,9 @@ const TIPS := {
 	&"or_gate": "Use one where two circuits must not join: power goes through it one way only.",
 	&"counter": "Right side: reset. Three people over a bridge? Let the third one fall.",
 	&"comparator": "Behind a light sensor set to 12: a door that opens only in full daylight. Behind a fluid sensor set to 10: an alarm only when the room is two tiles deep.",
+	&"keyhole": "A door wired to a keyhole opens only while its key is in. Hide the key in a chest across the dungeon -- or behind a puzzle.",
+	&"key_red": "Eight colours (red, blue, yellow, green, white, black, orange, purple), each fits the keyhole of its colour.",
+	&"item_detector": "An altar: a chest with a detector set to a gold ingot under it, wired to the vault door. Take the gold back and the door shuts.",
 	&"toggle": "Behind a button: press once, the door opens; press again, it shuts.",
 	&"dice_brick": "A row of trapdoors on dice: nobody knows which floor drops. Coin mode behind a NOT gate: a door that is open half the time.",
 	&"timer_brick": "Wire the puzzle's answer to its right side: solved in time, the timer stops and the room never floods.",
@@ -95,6 +99,7 @@ const TRAPS := [
 	"SEALED BEHIND: a pressure tile just inside a doorway -> a delay of 5 -> placers in the wall beside the doorway, facing into it and loaded with stone. Whoever walks in is bricked in. Disarm: shoot the wire, or break the wall.",
 	"BORE STEP: a breaker with a reach of 2 standing on a brick in front of a piston, both on one sequencer: breaker on (it bites two bricks deep in front), then piston out -- the brick and the breaker step into the hole. One step a piston: a piston does not follow what it pushed.",
 	"RISING ROOM: a pressure tile inside the room -> a NOT gate -> the door (it shuts behind you) and -> a timer brick of 60 s -> a latch (set) -> a valve on a cistern's pipe, outlets in the ceiling. Wire the room's puzzle (a lever, a solve brick's channel) to the timer's right side: solve it in time and the water never comes.",
+	"KEY VAULT: a door wired to a keyhole brick; the key in a chest at the far end of the dungeon, guarded by the traps between. A second keyhole of another colour on an AND gate: two keys, two players.",
 	"THE THIRD STEP: a pressure tile -> a counter set to 3 -> a trapdoor just past the tile: the third time someone steps on it, the floor drops.",
 ]
 

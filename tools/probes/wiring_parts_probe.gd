@@ -20,6 +20,15 @@ extends SceneTree
 ##             reads it (1, 2, then 0 at N).
 ##   save      a toggle on, a dice roll and a running timer come back; loading
 ##             a powered toggle is no turn-on (it does not flip).
+##   keys      a red keyhole: an empty hand or a blue key does nothing (said
+##             why); the red key goes in (taken from the hand) and it powers a
+##             lamp beside it; RMB again gives the key back and the lamp goes
+##             out; shift + RMB steps its colour (not while a key is in);
+##             taken, its key falls out (a drop asked for); saved with its key.
+##   detector  facing a shooter: no item set, a level by how full (1 stack of
+##             9 slots: 2); set to arrows (RMB with arrows in hand): 0, then
+##             15 once arrows are in a slot; empty hand clears; a chest in front
+##             (the probe's chest_fn); nothing in front: 0; saved with its item.
 
 var _pass := 0
 var _fail := 0
@@ -100,9 +109,12 @@ func _init() -> void:
 	_timer(_w)
 	_counter(_w)
 	_logic_save(_w)
+	_keys(_w)
+	_detector(_w)
 	_items()
 	WiringTraps.edit_fn = Callable()
 	WiringLogic.roll_fn = Callable()
+	WiringKeys.chest_fn = Callable()
 	_w.queue_free()
 	print("WIRING-PARTS-PROBE %s (%d ok, %d fail)" % ["PASS" if _fail == 0 else "FAIL", _pass, _fail])
 	quit(0 if _fail == 0 else 1)
@@ -282,9 +294,95 @@ func _logic_save(w: MineWiring) -> void:
 	_ok("the timer still running", int(w.devices[tm].get("left", 0)) > 0 and int(w.devices[tm].get("rang", 0)) == 0)
 
 
+# --- keys -------------------------------------------------------------------
+
+func _keys(w: MineWiring) -> void:
+	print("keys")
+	_fresh(w)
+	var k := Vector3i(0, 0, 0)
+	var lamp := Vector3i(1, 0, 0)
+	_ok("a keyhole and a lamp beside it", w.place_device(k, &"keyhole") and w.place_device(lamp, &"lamp"))
+	_ticks(w, 2)
+	var d: Dictionary = w.devices[k]
+	_ok("red at first, empty, the lamp dark", int(d.setting) == 0 and int(d.key) == -1 and not bool(w.devices[lamp].lit))
+	var r := WiringKeys.use_hand(w, k, null)
+	_ok("an empty hand: nothing, and it says what it wants (%s)" % r.get("say", ""), not bool(r.used) and str(r.get("say", "")).contains("red key"))
+	r = WiringKeys.use_hand(w, k, ItemStack.make(&"key_blue", 1))
+	_ok("a blue key does not fit (%s)" % r.get("say", ""), not bool(r.used) and str(r.get("say", "")).contains("does not fit"))
+	r = WiringKeys.use_hand(w, k, ItemStack.make(&"key_red", 1))
+	_ticks(w, 3)
+	_ok("the red key goes in: one taken from the hand, the lamp lit", bool(r.used) and int(r.get("take", 0)) == 1
+			and int(d.key) == 0 and int(d.out) == 15 and bool(w.devices[lamp].lit))
+	_ok("shift + RMB does not change its colour while a key is in", not w.use_device(k, "use2") and int(d.setting) == 0)
+	r = WiringKeys.use_hand(w, k, null)
+	_ticks(w, 3)
+	_ok("RMB again: the red key back, the lamp dark", bool(r.used) and r.has("give") and (r.give as ItemStack).id == &"key_red"
+			and int(d.key) == -1 and not bool(w.devices[lamp].lit))
+	_ok("shift + RMB: blue", w.use_device(k, "use2") and int(d.setting) == 1 and w.readout({"device": k}).contains("blue keyhole"))
+	r = WiringKeys.use_hand(w, k, ItemStack.make(&"key_blue", 1))
+	_ticks(w, 2)
+	var saved := w.to_save()
+	w.clear()
+	w.restore(JSON.parse_string(JSON.stringify(saved)))
+	_ticks(w, 3)
+	_ok("saved: blue, its key in, the lamp lit", w.devices.has(k) and int(w.devices[k].setting) == 1 and int(w.devices[k].key) == 1
+			and bool(w.devices[lamp].lit))
+	_ok("key items name their colour", WiringKeys.key_colour(&"key_purple") == 7 and WiringKeys.key_id(3) == &"key_green"
+			and WiringKeys.key_colour(&"stone") == -1)
+
+
+func _detector(w: MineWiring) -> void:
+	print("detector")
+	_fresh(w)
+	var dt := Vector3i(0, 0, 0)
+	var sh := Vector3i(1, 0, 0)
+	_ok("an item detector facing a shooter", w.place_device(dt, &"item_detector", false, false, 0)
+			and w.place_device(sh, &"dispenser", false, false, 1))   # facing back at it: never fired
+	_ticks(w, 6)
+	var d: Dictionary = w.devices[dt]
+	_ok("the shooter empty: 0", int(d.out) == 0)
+	w.devices[sh].slots[4] = ItemStack.make(&"stone", 5)
+	_ticks(w, 6)
+	_ok("one stack of 9 slots: level 2", int(d.out) == 2)
+	WiringKeys.use_hand(w, dt, ItemStack.make(&"arrow", 3))
+	_ticks(w, 6)
+	_ok("set to arrows (RMB with arrows): 0 (%s)" % w.readout({"device": dt}), int(d.out) == 0 and w.readout({"device": dt}).contains("watches for"))
+	w.devices[sh].slots[0] = ItemStack.make(&"arrow", 2)
+	_ticks(w, 6)
+	_ok("arrows in the shooter: 15", int(d.out) == 15)
+	var saved := w.to_save()
+	w.clear()
+	w.restore(JSON.parse_string(JSON.stringify(saved)))
+	_ticks(w, 6)
+	_ok("saved: still set to arrows, still 15 (%s, %s, slots %s)" % [w.devices[dt].get("want", ""), w.devices[dt].out,
+			w.devices[sh].get("slots", []).slice(0, 5) if w.devices.has(sh) else "no shooter"], str(w.devices[dt].get("want", "")) == "arrow" and int(w.devices[dt].out) == 15)
+	d = w.devices[dt]
+	WiringKeys.use_hand(w, dt, null)
+	_ticks(w, 6)
+	_ok("an empty hand clears it: how full again (2 stacks: 4)", str(d.want) == "" and int(d.out) == 4)
+	w.remove_device(sh, false)
+	_ticks(w, 6)
+	_ok("nothing in front: 0", int(d.out) == 0)
+	var chest: Array = Inventory._empty(27)
+	chest[0] = ItemStack.make(&"gold_ingot", 1)
+	WiringKeys.chest_fn = func(_p: Vector3) -> Array: return chest
+	WiringKeys.use_hand(w, dt, ItemStack.make(&"gold_ingot", 1))
+	_ticks(w, 6)
+	_ok("a chest in front holding the gold it is set to: 15", int(d.out) == 15)
+	chest[0] = null
+	_ticks(w, 6)
+	_ok("the gold taken: 0", int(d.out) == 0)
+	WiringKeys.chest_fn = Callable()
+
+
 func _items() -> void:
 	print("items")
-	for id in [&"toggle", &"dice_brick", &"timer_brick"]:
+	for id in [&"toggle", &"dice_brick", &"timer_brick", &"keyhole", &"item_detector"]:
 		var def := ItemCatalog.get_def(id)
 		_ok("%s: a device item, in the wiring guide" % id, str(def.get("kind", "")) == "device"
 				and WiringGuide.part_text(id).contains(str(def.name).to_upper()))
+	var keys := 0
+	for n in WiringKeys.colour_names():
+		if str(ItemCatalog.get_def(WiringKeys.key_id(WiringKeys.colour_names().find(n))).get("kind", "")) == "key":
+			keys += 1
+	_ok("eight key items", keys == 8)

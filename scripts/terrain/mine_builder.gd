@@ -985,6 +985,11 @@ func place_target() -> bool:
 			if used and not inv.creative:
 				inv.add_item(ItemStack.make(it, 1))
 				inv.changed.emit()
+		elif hand_kind() != "wrench" and not Input.is_key_pressed(KEY_SHIFT) \
+				and WiringKeys.takes_hand(host.wiring.devices[dev].item):
+			# A keyhole takes the key in hand or gives its key back; an item
+			# detector is set to the item in hand (Docs/MineWiring.md 41.2).
+			used = _use_hand_part(dev)
 		else:
 			# Shift + RMB: a wire link's second antenna colour (stage 7). Where
 			# it was hit: a sliding brick's end (Docs/MinePuzzles.md 13).
@@ -1105,6 +1110,23 @@ func place_target() -> bool:
 	host.terrain_edited(res)
 	target = {}
 	return true
+
+
+## RMB with the hand's item on a keyhole or an item detector: a key goes in
+## (used from the hand) or comes back out (into the inventory, or dropped).
+func _use_hand_part(dev: Vector3i) -> bool:
+	var r: Dictionary = WiringKeys.use_hand(host.wiring, dev, inv.hand())
+	if r.has("say"):
+		PuzzleSites.say(host.wiring, str(r.say))
+	if int(r.get("take", 0)) > 0:
+		inv.consume_hand(int(r.take))
+	if r.has("give"):
+		var left := inv.add_item(r.give)
+		if left != null and host.drops != null:
+			host.drops.spawn(left, host.wiring.device_box(dev).get_center())
+	if bool(r.get("used", false)):
+		inv.changed.emit()
+	return bool(r.get("used", false))
 
 
 ## A PIECE item's RMB (Docs/TerrainRegions.md 14.6): in front of the step
