@@ -306,7 +306,7 @@ Small stages, each with a probe and a gate, each merged:
    2026-11-27** (section 19; no arrows in the game: guns' rounds).
 5b. Placer and breaker bricks. **Built 2026-12-11** (section 39).
 5c. The cheap parts of section 40 (logic, keys, floor traps, charge brick,
-   secret wall and button, loose ends). Planned 2026-12-11 (40.2).
+   secret wall and button, loose ends). **Built 2026-12-11** (section 41).
 5d. The medium parts of section 40 (crusher, blade, sensors, turret, laser
    and mirrors, float brick, smoke, boulder, glue and ice, pipe pieces, bow
    and primed grenades). Planned 2026-12-11 (40.3). Teleporters and
@@ -1957,6 +1957,113 @@ key; the key items' colours. The detector's 10: a shooter's fullness, set
 to arrows (0, then 15), saved, cleared, nothing in front, a chest (the
 probe's `WiringKeys.chest_fn`) with and without its gold. The other wiring
 probes as in 41.1, `inventory_probe` 166 ok.
+
+### 41.3 Step 3, floor traps (2026-12-11)
+
+Code: `scripts/wiring/wiring_floor.gd` (`WiringFloor`). Three tiles a plate
+thick, a stud square, each with a collider to stand on.
+
+- **Spike strip** (`spike_strip`): powered (any side), its spikes come up
+  (a quick slide of nine steel points); whoever's feet are on it is hurt a
+  quarter of a melee hit through `DamageSystem.resolve` (as the arrow
+  hurts), again every 10 ticks while they stay; unpowered, down and safe.
+  The player on foot and creatures (`WiringFloor.hurt`, the same reach of
+  pawns as the jet's push). Damage: a placeholder, as the arrow's.
+- **Crumble tile** (`crumble_tile`): stepped on (`_pressed`, so a creature
+  or a pushable block too), it cracks and is gone 10 ticks (1 s) later --
+  taken away with nothing dropped, its look falling and fading. It does not
+  grow back (40.4's default). It may be laid out over a gap when the ground
+  or another crumble tile is beside it at its plate; when its holder falls,
+  it crumbles too (one standing is never broken by `check` for being
+  unheld: `_supported` lets it be and `WiringFloor.evaluate` crumbles it).
+  Needs no wire.
+- **Spring tile** (`spring_tile`, facing): stepped on, or its power turning
+  on, it throws whoever is on it 9 m/s up -- or (RMB) up and 7 m/s forward
+  along its arrow -- through the pawns' shove (`WiringPipes.push`, the
+  jet's). It rests 10 ticks before it throws again.
+- Guide: in "Traps" with tips; SPIKE CORRIDOR and CRUMBLING BRIDGE in the
+  traps list. Recipes: spike strip (stone 2, iron 2, wire 1), crumble tiles
+  (stone 3: 4 tiles), spring tile (stone 2, iron 2, wood 2).
+
+Tests: `wiring_parts_probe` -- 86 ok, the floor's 25 (the probe's
+`WiringFloor.hurt_fn` and `WiringPipes.push_fn`): spikes hurt only the one
+on them, at once and 10 ticks later, never while down; a crumble tile
+cracks when stepped on, goes a second later, the one it held over a hole
+goes next, one with nothing to hold it is not laid; a spring tile throws
+straight up, rests, throws again, up and forward after RMB, fires on a
+power edge. The other wiring probes as before.
+
+### 41.4 Step 4, the charge brick (2026-12-11)
+
+Code: `scripts/wiring/wiring_charge.gd` (`WiringCharge`).
+
+- **Charge brick** (`charge_brick`, a brick, 1 stud): powered (any side) it
+  goes off at the end of the tick (queued on `trap_edits` as `["charge",
+  cell]`, made in `WiringTraps.flush`): taken away, then `Grenade.blast` at
+  its middle (bodies hurt by distance -- 3 melee hits at the middle, a
+  placeholder; guns lying near thrown; a bang the creatures hear) and the
+  mine world's `blast` of radius 1.6 m (the largest a grenade's own brick
+  blast reaches), which breaks the bricks, chests and parts in reach.
+- **Chains**: `MineWiring.blast` and `MineWiring.shot` ARM a charge brick
+  instead of breaking it; an armed one goes off a tick later. A row of
+  charges then goes off one after another, a tick apart, each blast reaching
+  the next.
+- Guide: in "Traps" with a tip; BLAST DOOR (and a cave-in) in the traps
+  list. Recipe: coal ore 6, stone 1, wire 1 (the grenade's coal).
+
+Tests: `wiring_parts_probe` -- 95 ok, the charge's 8 (the probe's
+`WiringCharge.blast_fn` calling `MineWiring.blast`): safe unpowered; powered,
+gone that tick with the blast at its middle; the blast arms a second one 2
+studs off, gone a tick later; a third out of reach stays; a shot arms it and
+it goes off. The other wiring probes as before.
+
+### 41.5 Step 5, secrets (2026-12-11)
+
+Code: `scripts/wiring/wiring_secret.gd` (`WiringSecret`).
+
+- **False wall** (`false_wall`, 1 stud, a brick tall): drawn as a brick of
+  the wall it is laid in -- the material of the first solid brick beside it
+  (its middle plate first), else under, else over, in that material's
+  filament colour -- with **no collider**: walk straight through it. Held as
+  a release brick is (ground on any face, or another secret part under or
+  over it), so two stack in a doorway. 40.4's default kept: the wrench's
+  x-ray shows it as a part (and its readout says what it is).
+- **Hidden button** (`hidden_button`): a button (the button's kind and
+  timing) drawn the same way, solid as a brick, held the same way. RMB
+  presses it.
+- Saved with the material they look like.
+- Guide: a new group "Secrets" with tips. Recipes: false walls (stone 3,
+  glass 1: 2), hidden button (stone 3, wire 1).
+
+Tests: `wiring_parts_probe` -- 109 ok, the secrets' 14: the wall's material
+taken (not the floor's), no collider, a second stacked, one in open air
+refused, the readout; the hidden button's look, its collider, a lamp lit by
+a press and dark a moment later; both saved with their look.
+
+### 41.6 Step 6, loose ends (2026-12-11)
+
+- **The alarm calls wolves and boars**: `MineMobs.alarm` calls the wolf packs
+  and boar herds in reach (tempers `Herd.CALLED_BY_ALARMS`: predator, boar)
+  that are not penned: `Herd.call_to` makes the alarm their home and puts
+  them on their guard (wary); they go there and mill round it, as round a
+  home. A herd already running away keeps running. Deer, rabbits and pigs
+  still hear it as a loud noise and run (`startle`), as before. A small
+  change in `scripts/mobs/` (the creatures' area).
+- **The rising room**: in the guide's traps since step 1 (the timer brick, a
+  latch, a valve on a cistern, outlets in the ceiling).
+- **The arrow in the Armory Ledger**: proposed to the user, who edits the
+  ledger -- a row for the arrow (0.35 of a melee hit, 30 m/s, wiring shooters
+  only) and the placeholder damage of 5c's traps: the spike strip (0.25 of a
+  melee hit a second), the charge brick (the grenade's blast, 3 melee hits at
+  its middle).
+
+Tests: `wiring_parts_probe` -- 113 ok, the alarm's 4 (herds without members
+on a `MineMobs` of the probe's own): a pack and boars in reach called, a
+penned herd and a pack out of reach not. `creature_probe` OK.
+
+Stage 5c's six steps are done. `--gate=wiring --parts`
+(`scripts/wiring/wiring_parts_gate.gd`) checks them in the real world: see
+41.7.
 
 ## Sources
 

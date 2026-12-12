@@ -1679,18 +1679,29 @@ struct RSeg {
     int depth;              ///< bricks of water over the bed
     bool fall;              ///< the level steps (halfway) rather than slopes
 };
+/// A lake on the network (5b): a depression the flood filled, as an
+/// ellipse; its level a course under the lowest column of its rim, so the
+/// rim (untouched) holds it.
+struct RLake {
+    float cx, cz, rx, rz;   ///< metres
+    int level;              ///< water's top course
+};
 struct RNet {
     std::vector<RSeg> segs;
     std::unordered_map<int64_t, std::vector<uint32_t>> buckets;
+    std::vector<RLake> lakes;
+    std::unordered_map<int64_t, std::vector<uint32_t>> lbuckets;
 };
 struct REntry {
     bool ready = false;
+    uint64_t used = 0;
     std::shared_ptr<const RNet> net;
 };
+uint64_t g_rclock = 0;
 std::mutex g_rmx;
 std::condition_variable g_rcv;
 std::unordered_map<int64_t, REntry> g_rnets;
-uint32_t g_rseed = 0, g_rsig = 0;
+uint32_t g_rseed = 0;
 /// Set by the map preview: no networks for a params copy it draws once.
 thread_local bool t_no_rivers = false;
 struct RLast {
@@ -1802,7 +1813,85 @@ static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed
         ox = cx_of(i) + RIV_G * 0.5f * ((float)(hh & 1023U) / 1023.0f - 0.5f);
         oz = cz_of(i) + RIV_G * 0.5f * ((float)((hh >> 10) & 1023U) / 1023.0f - 0.5f);
     };
-    std::vector<int> lev(NN, INT_MIN);
+    // LAKES (5b): connected cells the flood filled to one level (a
+    // depression) that a river runs through become a lake: an ellipse over
+    // them, its level a course under the lowest column of its rim.
+    std::vector<int> lake_of(NN, -1);
+    {
+        std::vector<int> stack, cells;
+        std::vector<uint8_t> done(NN, 0);
+        for (int i = 0; i < (int)NN; ++i) {
+            if (done[(size_t)i] || !land[(size_t)i] || filled[(size_t)i] <= h[(size_t)i]) {
+                continue;
+            }
+            const int lvl = filled[(size_t)i];
+            cells.clear();
+            stack.assign(1, i);
+            done[(size_t)i] = 1;
+            float amax = 0.0f;
+            while (!stack.empty()) {
+                const int c = stack.back();
+                stack.pop_back();
+                cells.push_back(c);
+                amax = std::max(amax, acc[(size_t)c]);
+                const int gx = c % N, gz = c / N;
+                for (int k = 0; k < 8; ++k) {
+                    static const int DX[8] = { 1, -1, 0, 0, 1, 1, -1, -1 }, DZ[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+                    const int nx = gx + DX[k], nz = gz + DZ[k];
+                    if (nx < 0 || nz < 0 || nx >= N || nz >= N) {
+                        continue;
+                    }
+                    const int n = nx + N * nz;
+                    if (!done[(size_t)n] && land[(size_t)n] && filled[(size_t)n] == lvl && filled[(size_t)n] > h[(size_t)n]) {
+                        done[(size_t)n] = 1;
+                        stack.push_back(n);
+                    }
+                }
+            }
+            if ((int)cells.size() < 2 || amax < min_cells || !p.lakes) {
+                continue;
+            }
+            float mx = 0.0f, mz = 0.0f, lo_x = 1e30f, hi_x = -1e30f, lo_z = 1e30f, hi_z = -1e30f;
+            for (int c : cells) {
+                mx += cx_of(c);
+                mz += cz_of(c);
+                lo_x = std::min(lo_x, cx_of(c));
+                hi_x = std::max(hi_x, cx_of(c));
+                lo_z = std::min(lo_z, cz_of(c));
+                hi_z = std::max(hi_z, cz_of(c));
+            }
+            RLake L;
+            L.cx = mx / (float)cells.size();
+            L.cz = mz / (float)cells.size();
+            L.rx = std::max((hi_x - lo_x) * 0.5f + RIV_G * 0.35f, RIV_G * 0.4f);
+            L.rz = std::max((hi_z - lo_z) * 0.5f + RIV_G * 0.35f, RIV_G * 0.4f);
+            // The rim: every column the ellipse's edge passes (a stud apart).
+            int rim = INT_MAX;
+            const int steps = (int)std::ceil(6.2831853f * std::max(L.rx, L.rz) / STUD_M);
+            for (int k = 0; k < steps; ++k) {
+                const float a = 6.2831853f * (float)k / (float)steps;
+                const BColumn b = column_base(p, seed, (int)std::floor((L.cx + L.rx * std::cos(a)) / STUD_M),
+                        (int)std::floor((L.cz + L.rz * std::sin(a)) / STUD_M));
+                rim = std::min(rim, b.basin ? sea_top : b.sb);
+            }
+            L.level = rim - 1;
+            if (L.level <= sea_top) {
+                continue;   // its rim is at the sea: no lake over it
+            }
+            const int id = (int)net->lakes.size();
+            net->lakes.push_back(L);
+            for (int c : cells) {
+                lake_of[(size_t)c] = id;
+            }
+            const float reach = std::max(L.rx, L.rz);
+            for (int bz = (int)std::floor((L.cz - reach) / RIV_BUCKET); bz <= (int)std::floor((L.cz + reach) / RIV_BUCKET); ++bz) {
+                for (int bx = (int)std::floor((L.cx - reach) / RIV_BUCKET); bx <= (int)std::floor((L.cx + reach) / RIV_BUCKET); ++bx) {
+                    net->lbuckets[rkey(bx, bz)].push_back((uint32_t)id);
+                }
+            }
+        }
+    }
+    std::vector<int> lev(NN, INT_MIN), mouth(NN, 0);
     std::vector<uint8_t> fall(NN, 0);
     const float fall_b = p.river_fall_m / BRICK_M;
     for (int c : order) {
@@ -1815,11 +1904,14 @@ static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed
         if (base == INT_MIN) {
             continue;   // its receiver is no river (cannot happen: drainage only grows downstream)
         }
+        mouth[(size_t)c] = out ? 0 : mouth[(size_t)r] + 1;
         const bool diag = r >= 0 && (r % N) != (c % N) && (r / N) != (c / N);
         const float rise = p.river_gradient * RIV_G * (diag ? 1.414f : 1.0f) / BRICK_M;
         const int target = h[(size_t)c] - 1;
         int lv;
-        if (target <= base) {
+        if (lake_of[(size_t)c] >= 0) {
+            lv = std::max(net->lakes[(size_t)lake_of[(size_t)c]].level, base);   // through its lake
+        } else if (target <= base) {
             lv = base;   // ground under the level: banks hold it
         } else if ((float)(target - base) > rise + fall_b) {
             lv = target;   // a waterfall between here and downstream
@@ -1840,7 +1932,8 @@ static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed
         s.lb = base;
         const float share = std::sqrt(acc[(size_t)c] / min_cells);
         const float w = clampf(p.river_width_m * share, p.river_width_m, std::max(p.river_width_max_m, p.river_width_m));
-        s.hw = w * 0.5f;
+        // Estuaries: wider over the last few cells to the sea.
+        s.hw = w * 0.5f * (1.0f + 0.9f * std::max(0.0f, 1.0f - (float)mouth[(size_t)c] / 3.0f));
         s.depth = std::max(1, (int)std::lround(p.river_depth_m * std::sqrt(w / std::max(p.river_width_max_m, 1.0f)) / BRICK_M));
         s.reach = s.hw + p.river_bank_m + p.river_valley_m;
         s.fall = fall[(size_t)c] != 0;
@@ -1864,14 +1957,25 @@ static std::shared_ptr<const RNet> river_net(const GenParams &p, uint32_t seed, 
     if (l.cx == ccx && l.cz == ccz && l.seed == seed && l.sig == p.sky_sig && l.net) {
         return l.net;
     }
-    const int64_t k = rkey(ccx, ccz);
+    const int64_t k = rkey(ccx, ccz) ^ ((int64_t)p.sky_sig * 0x9E3779B97F4A7C15LL);
     std::shared_ptr<const RNet> net;
     {
         std::unique_lock<std::mutex> lk(g_rmx);
-        if (g_rseed != seed || g_rsig != p.sky_sig) {
+        if (g_rseed != seed) {
             g_rnets.clear();
             g_rseed = seed;
-            g_rsig = p.sky_sig;
+        }
+        if (g_rnets.size() > 32) {
+            // The least used ready ones go (the map's copies, old params).
+            uint64_t cut = UINT64_MAX;
+            for (const auto &e : g_rnets) {
+                if (e.second.ready) {
+                    cut = std::min(cut, e.second.used);
+                }
+            }
+            for (auto e = g_rnets.begin(); e != g_rnets.end();) {
+                e = e->second.ready && e->second.used <= cut + 8 ? g_rnets.erase(e) : std::next(e);
+            }
         }
         auto it = g_rnets.find(k);
         if (it == g_rnets.end()) {
@@ -1884,15 +1988,17 @@ static std::shared_ptr<const RNet> river_net(const GenParams &p, uint32_t seed, 
             auto jt = g_rnets.find(k);
             if (jt != g_rnets.end()) {
                 net = jt->second.net;
+                jt->second.used = ++g_rclock;
             }
         }
     }
     if (!net) {
         net = river_build(p, seed, ccx, ccz);
         std::lock_guard<std::mutex> lk(g_rmx);
-        if (g_rseed == seed && g_rsig == p.sky_sig) {
+        if (g_rseed == seed) {
             REntry &e = g_rnets[k];
             e.ready = true;
+            e.used = ++g_rclock;
             e.net = net;
         }
         g_rcv.notify_all();
@@ -1914,6 +2020,8 @@ struct RHit {
     int water = INT_MIN;     ///< the channel's top water course
     int sb = INT_MAX;        ///< the ground the river leaves
     float near = 1e9f;       ///< metres past the channel's edge (0 inside)
+    bool lake = false;       ///< in a network lake's ellipse: its water is `water`
+    float lake_r2 = 0.0f;    ///< how far out in it, 0 middle .. 1 edge (squared)
 };
 }
 
@@ -1925,6 +2033,26 @@ static RHit river_hit(const GenParams &p, uint32_t seed, float fx, float fz, int
     const std::shared_ptr<const RNet> net = river_net(p, seed, ccx, ccz);
     if (net->segs.empty()) {
         return o;
+    }
+    // A network lake first: a bowl under its level, the rim holds it.
+    auto lt = net->lbuckets.find(bkey(fx, fz));
+    if (lt != net->lbuckets.end()) {
+        for (uint32_t id : lt->second) {
+            const RLake &L = net->lakes[id];
+            const float ux = (fx - L.cx) / L.rx, uz = (fz - L.cz) / L.rz;
+            const float r2 = ux * ux + uz * uz;
+            if (r2 < 1.0f) {
+                o.any = true;
+                o.lake = true;
+                o.channel = true;
+                o.bank = true;
+                o.water = L.level;
+                o.lake_r2 = r2;
+                o.near = 0.0f;
+                o.sb = L.level - (1 + (int)std::lround(3.0f * (1.0f - r2)));
+                return o;
+            }
+        }
     }
     // Meanders: the column's point wanders, so a straight segment bends.
     const float ms = RIV_G * 1.6f, ma = p.river_meander * RIV_G * 0.35f;
@@ -1988,7 +2116,7 @@ static void river_column(const GenParams &p, uint32_t seed, int x, int z, BColum
         col.river = r.water;
         col.biome = B_RIVER;
         const BiomeDef &b = p.biomes[(size_t)B_RIVER];
-        col.top = r.channel ? b.top : MAT_GRAVEL;
+        col.top = r.channel ? (r.lake ? MAT_SAND : b.top) : MAT_GRAVEL;
         col.under = b.under;
         col.under_d = b.under_depth;
         col.under2 = b.under2;
@@ -3454,6 +3582,9 @@ PackedByteArray gen_preview(uint32_t seed, const Dictionary &params, int cx, int
         NoRivers() : was(t_no_rivers) { t_no_rivers = true; }
         ~NoRivers() { t_no_rivers = was; }
     } no_rivers;
+    if (step <= 32) {
+        t_no_rivers = no_rivers.was;   // zoomed in: a few continents' networks
+    }
     const int sea_b = fbrick(p.sea_m);
     std::vector<int> prev((size_t)w, 0);
     for (int j = 0; j < h; ++j) {
@@ -3472,6 +3603,9 @@ PackedByteArray gen_preview(uint32_t seed, const Dictionary &params, int cx, int
                 }
             } else {
                 col = filament_colour(material_filament(isle ? c.sky_top[c.sky_n - 1] : biome_top(c)));
+            }
+            if (c.river != INT_MIN && !isle) {
+                col = Color(0.18f, 0.45f, 0.85f);   // a river or a network lake
             }
             // Hill shade from the neighbours already drawn (north-west light).
             float shade = 1.0f;

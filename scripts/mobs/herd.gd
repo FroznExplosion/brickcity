@@ -74,6 +74,8 @@ var notice_peak := 0.0
 var last_rate := 0.0
 var last_why := ""
 var kills := 0
+## Times a wired alarm called it (call_to).
+var called := 0
 var started := 0
 
 var _flee_until := 0.0
@@ -123,6 +125,23 @@ func centre() -> Vector3:
 
 func alert_name() -> String:
 	return ALERT_NAMES[alert]
+
+
+## The tempers a wired alarm calls rather than scares (Docs/MineWiring.md 41.6).
+const CALLED_BY_ALARMS := ["predator", "boar"]
+
+
+## A wired alarm at `at` calls the herd: it makes `at` its home and goes to
+## it on its guard (wary), and mills round it as it would round its home.
+## A herd running away keeps running. Returns how many came.
+func call_to(at: Vector3) -> int:
+	if alert == Alert.FLEE:
+		return 0
+	home = at
+	anchor = at
+	notice = maxf(notice, WARY_AT)
+	called += 1
+	return alive().size()
 
 
 ## A shot, a blast, a death heard at `at`.

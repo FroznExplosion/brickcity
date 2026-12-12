@@ -297,10 +297,11 @@ func noise(at: Vector3, radius: float, why: String) -> void:
 			(h as Herd).startle(at, why)
 
 
-## A wired ALARM at `at` (terrain frame, Docs/MineWiring.md 19): every zombie
-## within `radius` m is called to it (MobZombie.call_to) -- it walks there
-## unless it sees the player first -- and the herds hear it as a loud noise.
-## Returns how many were called.
+## A wired ALARM at `at` (terrain frame, Docs/MineWiring.md 19, 41.6): every
+## zombie within `radius` m is called to it (MobZombie.call_to) -- it walks
+## there unless it sees the player first; wolf packs and boars (not penned)
+## come to it and stay round it (Herd.call_to); the other herds hear it as a
+## loud noise and run. Returns how many creatures were called.
 func alarm(at: Vector3, radius: float) -> int:
 	var n := 0
 	for m in mobs:
@@ -309,10 +310,18 @@ func alarm(at: Vector3, radius: float) -> int:
 		if (m.last_feet as Vector3).distance_to(at) <= radius:
 			(m as MobZombie).call_to(at, now())
 			n += 1
-	noise(at, radius, "an alarm")
-	if n > 0:
-		log_line("an alarm called %d zombie(s)" % n)
-	return n
+	var beasts := 0
+	for h in herds:
+		var hd := h as Herd
+		if hd.centre().distance_to(at) > radius:
+			continue
+		if Herd.CALLED_BY_ALARMS.has(hd.temper()) and not hd.penned:
+			beasts += hd.call_to(at)
+		else:
+			hd.startle(at, "an alarm")
+	if n + beasts > 0:
+		log_line("an alarm called %d zombie(s), %d beast(s)" % [n, beasts])
+	return n + beasts
 
 
 func on_died(m) -> void:
