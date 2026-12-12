@@ -116,6 +116,8 @@
 			"description": "Powers the wires and parts beside it while a laser beam ends on it. Behind a corridor, with the laser across it: a tripwire of light -- put a NOT gate after it." },
 		"float_brick": { "name": "Float brick", "kind": "device", "model": "float", "max_stack": 64, "hand": "any", "colour": "#f28c26", "glyph": "~",
 			"description": "A pontoon a brick tall. It rides the water round it: as the water rises over it, it comes up a brick at a time; as it drains, it goes down. Whatever is built on its top (12 bricks at most, and the parts on them) goes with it. Fill a room and the platform comes up." },
+		"smoke_vent": { "name": "Smoke vent", "kind": "device", "model": "smoke", "max_stack": 64, "hand": "any", "colour": "#4d4d4d", "glyph": "%",
+			"description": "Powered, it fills the space in front of it (7 studs out, 7 across, 4 bricks up) with thick smoke, which stays while it is powered and a few seconds after (right-click: 3, 6 or 12 s). You see little through it, and neither motion sensors nor turrets see through it at all. Placed facing away from you." },
 		"toggle": { "name": "Toggle", "kind": "device", "model": "gate", "max_stack": 64, "hand": "any", "colour": "#d9669e", "glyph": "T",
 			"description": "Each time its back turns on, its front flips: on, then off, then on. One button opens and shuts a door. Right-click flips it by hand. Placed facing away from you." },
 		"dice_brick": { "name": "Dice brick", "kind": "device", "model": "gate", "max_stack": 64, "hand": "any", "colour": "#edebe0", "glyph": "?",

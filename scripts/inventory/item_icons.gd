@@ -456,6 +456,10 @@ static func _model(d: Dictionary) -> Node3D:
 			elif dm == "float":
 				_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(col, 0.5), Vector3(0, 0.45, 0))
 				_part(inner, _box(Vector3(0.94, 0.16, 0.94)), _mat(Color(0.95, 0.95, 0.92), 0.5), Vector3(0, 0.5, 0))
+			elif dm == "smoke":
+				_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(col, 0.7), Vector3(0, 0.45, 0))
+				for i in 3:
+					_part(inner, _box(Vector3(0.04, 0.08, 0.66)), _mat(Color(0.12, 0.12, 0.12), 0.8), Vector3(0.46, 0.25 + i * 0.22, 0))
 			elif dm == "falsewall":
 				# A grey brick with a faint outline drawn round it.
 				_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(col, 0.8, 0.6), Vector3(0, 0.45, 0))
