@@ -2318,6 +2318,31 @@ Tests: `wiring_pipes_probe` -- 129 ok, the pieces' 5: an intake's 3 through
 two straights to the pipe after them; the second turned a quarter: 0; turned
 back: 3; an elbow carries it round the corner and not on.
 
+### 42.10 Step 10, the bow and primed grenades (2026-12-12)
+
+40.3 said these are the weapons area's to ask about; the user said to build
+all of 5d without asking. Both stay on the wiring's side of the line: no
+gun, no arsenal change.
+
+- **Bow** (`bow`, a new item kind `bow`): a hand item of the mine builder.
+  RMB with it shoots one arrow from what is carried (creative: free) along
+  the eye -- the shooters' arrow (`WiringArrow`: 30 m/s, 0.35 of a melee hit,
+  lying where it lands to pick up) -- at most one every 0.7 s
+  (`MineBuilder.shoot_bow`, before any target: it shoots at the sky too). Its
+  damage is the arrow's placeholder; the Armory Ledger row is the user's
+  (41.6).
+- **Primed grenade** (`primed_grenade`, kind grenade): a dropper lets it fall
+  LIVE (`WiringTraps.fire`'s "primed": `Grenade.throw` onto the ground under
+  its front) instead of dropping a pickup -- section 8's grenade chute. A
+  shooter or turret throws it as a grenade; in the hand it throws as one.
+  A plain grenade in a dropper is still a pickup.
+- Recipes: bow (wood 3, wire 1), primed grenade (a grenade, wire 1). In the
+  guide's Traps with tips; GRENADE CHUTE in the traps list.
+
+Tests: `wiring_medium_probe` -- 81 ok, the primed grenade's 4: let fall live
+under the dropper's front, a plain one still dropped, the two items' kinds.
+`inventory_probe` 166 ok. The bow's shot: `--gate=wiring --medium`.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

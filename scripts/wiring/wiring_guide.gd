@@ -29,7 +29,7 @@ const GROUPS := [
 	["Shows and opens", [&"lamp", &"number_display", &"door", &"trapdoor", &"gate_tile"]],
 	["Moves bricks", [&"piston", &"sticky_piston", &"turntable", &"winch", &"release_brick"]],
 	["Lays and breaks", [&"placer", &"breaker"]],
-	["Traps", [&"dispenser", &"arrow", &"dropper", &"alarm", &"spike_strip", &"crumble_tile", &"spring_tile", &"charge_brick", &"blade", &"turret", &"smoke_vent", &"boulder", &"glue_tile", &"ice_tile"]],
+	["Traps", [&"dispenser", &"arrow", &"dropper", &"alarm", &"spike_strip", &"crumble_tile", &"spring_tile", &"charge_brick", &"blade", &"turret", &"smoke_vent", &"boulder", &"glue_tile", &"ice_tile", &"primed_grenade", &"bow"]],
 	["Light beams", [&"laser", &"mirror", &"laser_receiver"]],
 	["Wireless", [&"wire_transmitter", &"wire_receiver"]],
 	["Water pressure", [&"pipe", &"pipe_brick", &"intake", &"hose_reel", &"pump", &"valve", &"pressure_sensor", &"hydraulic_piston", &"outlet", &"water_jet", &"float_brick", &"pipe_straight", &"pipe_elbow", &"pipe_tee"]],
@@ -71,6 +71,8 @@ const TIPS := {
 	&"pipe_straight": "Plain pipe joins every pipe beside it; pieces join only where they are open. Lay a grid of pieces between a cistern's pipe and an outlet, turned wrong: a puzzle to turn right.",
 	&"pipe_elbow": "Two elbows and a straight make a U: water pressure can go round a wall and back.",
 	&"pipe_tee": "One tee feeds two outlets -- or splits a cistern's pressure to a ram and a sensor.",
+	&"primed_grenade": "A dropper of primed grenades over a doorway, a pressure tile under it: the grenade chute.",
+	&"bow": "Shoot the trip strings and pressure tiles of a trap from a distance -- or the charge brick in a wall.",
 	&"toggle": "Behind a button: press once, the door opens; press again, it shuts.",
 	&"dice_brick": "A row of trapdoors on dice: nobody knows which floor drops. Coin mode behind a NOT gate: a door that is open half the time.",
 	&"timer_brick": "Wire the puzzle's answer to its right side: solved in time, the timer stops and the room never floods.",
@@ -135,6 +137,7 @@ const TRAPS := [
 	"THE TEMPLE RUN: a boulder at the top of a long sloping corridor, resting on a release brick; a weight plate under the idol at the bottom, through a NOT gate to the release brick. Take the idol, and run.",
 	"THE SLIDE: an icy corridor down to a pit of spike strips, crumble tiles at its top so there is no going back.",
 	"PIPE PUZZLE: a cistern's pipe on one side of a 4 x 4 grid of turned pipe pieces, a pipe to a pressure sensor and a door on the other. Right-click the pieces until the water's pressure reaches it.",
+	"GRENADE CHUTE: a dropper loaded with primed grenades in the ceiling over a corridor, a trip string across it two studs before: the grenade lands where they will be.",
 	"THE THIRD STEP: a pressure tile -> a counter set to 3 -> a trapdoor just past the tile: the third time someone steps on it, the floor drops.",
 ]
 

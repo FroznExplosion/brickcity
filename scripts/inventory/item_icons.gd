@@ -400,6 +400,14 @@ static func _model(d: Dictionary) -> Node3D:
 			_part(inner, _box(Vector3(1.0, 0.3, 1.0)), _mat(Color(0.24, 0.25, 0.27), 0.5), Vector3(0, 0.15, 0))
 			_part(inner, _box(Vector3(1.0, 0.12, 0.26)), _mat(col, 0.35), Vector3(0, 0.36, 0))
 			_part(inner, _box(Vector3(0.26, 0.12, 0.5)), _mat(col, 0.35), Vector3(0, 0.36, 0.25))
+		"bow":
+			# A bent stave and its string.
+			var wood := _mat(col, 0.7)
+			for i in 5:
+				var t := (i - 2) / 2.0
+				_part(inner, _box(Vector3(0.1, 0.24, 0.1)), wood, Vector3(-0.18 * (1.0 - t * t), t * 0.45, 0),
+						Basis(Vector3.BACK, -t * 0.6))
+			_part(inner, _box(Vector3(0.02, 0.92, 0.02)), _mat(Color(0.9, 0.88, 0.8), 0.6), Vector3(0.0, 0.0, 0))
 		"key":
 			# A ring, a shaft and two teeth, in the key's colour.
 			var metal := _mat(col, 0.3)

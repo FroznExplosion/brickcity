@@ -47,6 +47,10 @@ extends SceneTree
 ##             under 1.5 m/s, more when faster, 1.5 at most.
 ##   floors    feet on a glue tile read "glue", on an ice tile "ice", beside
 ##             them ""; a Pawn's floor_speed and floor_grip start at 1.
+##   primed    a dropper with a primed grenade lets it fall live (thrown onto
+##             the ground under its front, not dropped as a pickup); a plain
+##             grenade it still drops as a pickup. The bow is an item of kind
+##             bow, the primed grenade of kind grenade.
 var _pass := 0
 var _fail := 0
 var _extra := {}
@@ -156,6 +160,7 @@ func _init() -> void:
 	_smoke(_w)
 	_boulder(_w)
 	_floors(_w)
+	_primed(_w)
 	_items()
 	WiringTraps.edit_fn = Callable()
 	WiringFloor.hurt_fn = Callable()
@@ -525,6 +530,31 @@ func _floors(w: MineWiring) -> void:
 	var pw := Pawn.new()
 	_ok("a pawn's legs and grip start at 1", is_equal_approx(pw.floor_speed, 1.0) and is_equal_approx(pw.floor_grip, 1.0))
 	pw.free()
+
+
+func _primed(w: MineWiring) -> void:
+	print("primed")
+	_fresh(w)
+	var dr := Vector3i(0, 3, 0)
+	var lev := Vector3i(-1, 3, 0)
+	for y in 3:
+		_extra[Vector3i(0, y, 0)] = _stone
+		_extra[Vector3i(-1, y, 0)] = _stone
+	_ok("a dropper on a pillar facing +x, a lever", w.place_device(dr, &"dropper", false, false, 0) and w.place_device(lev, &"lever"))
+	var d: Dictionary = w.devices[dr]
+	d.slots[0] = ItemStack.make(&"primed_grenade", 2)
+	w.use_device(lev)
+	_ticks(w, 2)
+	_ok("a primed grenade falls live onto the ground under its front (%s, %s)" % [d.get("last", ""), d.get("grenade_to", "")],
+			str(d.get("last", "")).begins_with("primed") and d.get("grenade_to") == Vector3i(1, 0, 0) and d.slots[0].count == 1)
+	d.slots[0] = ItemStack.make(&"grenade", 1)
+	w.use_device(lev)
+	_ticks(w, 2)
+	w.use_device(lev)
+	_ticks(w, 2)
+	_ok("a plain grenade it still drops as a pickup (%s)" % d.get("last", ""), str(d.get("last", "")) == "drop grenade")
+	_ok("the bow is of kind bow, the primed grenade of kind grenade", ItemCatalog.kind(&"bow") == "bow"
+			and ItemCatalog.kind(&"primed_grenade") == "grenade")
 
 
 func _items() -> void:
