@@ -227,6 +227,22 @@ size, wetland chance and size, delta width.
 
 ## 6. Stage 6 -- erosion and smoothing (region filter)
 
+**The user, 2026-12-12**: see where water would run down a hill in
+streams, and erode there. Erosion happens ONLY at world generation, never
+from the player's water. Streams should be there when a chunk loads, not
+poured in by the water's ticks (or faded in once mostly done).
+
+How: MineWater only GENERATES sources (sea, lakes, rivers, springs) when
+a section loads; flowing water is simulated, a cell a tick. But a stream
+the generator makes is known in advance, as a river is: so streams are
+made like the rivers (stage 5) -- smaller channels down slopes from the
+drainage (cells under `river_area_km2` but over a stream threshold, and
+hillside flow lines on a finer grid), their water as SOURCES at stepped
+levels (each steep step a small fall), there the moment the section
+loads. No timing and no fade needed. The erosion follows the same lines:
+channels cut where water runs (droplet erosion along the flow, RTF's
+filter below), so valleys and streams agree.
+
 RTF (`tile/filter/Erosion.java`): droplets per chunk (135), lifetime 12,
 volume 0.7, velocity 0.7, erosion rate 0.5, deposit rate 0.5, inertia 0.05,
 radius-4 brush; then smoothing (1 pass, radius 1.8, rate 0.9). It runs on
@@ -297,6 +313,9 @@ Deep Caves, Flat.
   continent, stepped levels and falls, carved channels with water, the
   Rivers tab; dry valleys deleted. Next 5b (lakes as nodes, deltas,
   wetlands, map lines).
+- 2026-12-12: rivers flood the dips they cross (no levees); islands: tile
+  cost 71 -> 61 ms, the float rule checked (section 13); stage 6 plan
+  gets the user's stream rules (section 6).
 - 2026-12-11: **stage 5b built** (section 15): lakes as network nodes,
   estuaries, river lines on the map. Left of stage 5: wetlands, rivers on
   the far tier, closed basins without a river, underground rivers.
@@ -506,9 +525,22 @@ Deep Caves, Flat.
   and every pass after the sample works the whole box. Under the 120 ms
   limit and on workers, but open: an island as a part of its own (as B1
   split the skin from the underground) would bake it at its own height.
-- Open: a small island wholly inside a collapse region falls when dug loose
-  (the attachment rule holds it only by the region's ring) -- ask the user
-  whether generated islands should be anchored; island far meshes (the
+- **Cost, 2026-12-12**: the tile sample no longer asks a cell in the air
+  between the ground and an island (`ground_bound_p` .. `sky_lo`): island
+  tiles 61 against 33 ms (was 71), interleaved, 3 rounds of 12. Where the
+  rest goes (per tile, on / off): sample 36.5 / 24.1, faces 17.5 / 5.7,
+  regions 19.9 / 6.8, colliders 6.0 / 2.5, cave pieces 6.4 / 2.8;
+  triangles 13.0k / 6.3k. It is the island's own bricks -- about a second
+  ground surface -- not the air. Smaller would need fewer faces (the spiky
+  underside is most of them) or the island as its own part.
+- **Islands follow the bricks' rule** (the user, 2026-12-12): a loose group
+  of `float_cells` (500, Bricks tab) or more stays where it is, smaller ones
+  fall once an edit reaches them (TerrainRegions.md 11, with the fitted
+  bricks). Islands are generated ground, so nothing new: a generated island
+  is thousands of cells and stays; bits cut off one fall.
+  terrain_collapse_probe: a shaft dug into an island's middle lets only a
+  stray cell fall (plain and `--fitted`).
+- Open: island far meshes (the
   coarse tier does not draw them; past the near tiles they are gone);
   island shadows on the far tier.
 
