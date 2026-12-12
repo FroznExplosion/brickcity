@@ -1988,8 +1988,15 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
                 int last_b = INT_MIN;
                 uint8_t last_v = (uint8_t)MAT_AIR;
                 int16_t gen_top = (int16_t)(out.y0 - 1);
+                // The air between the ground and a floating island over it
+                // (TerrainGen2.md 4) is air: no cell asked there.
+                const int gap_lo = ground_bound_p(c), gap_hi = c.sky_n > 0 ? c.sky_lo[0] * PLATES_PER_CELL : INT_MIN;
                 for (int yp = out.y0; yp < out.y0 + out.ysize; ++yp) {
                     uint8_t v = (uint8_t)MAT_AIR;
+                    if (yp > gap_lo && yp < gap_hi) {
+                        out.vox[out.vidx(lx, yp, lz)] = v;
+                        continue;
+                    }
                     if (yp <= c.bound_p) {
                         const int yb = floor_div(yp, PLATES_PER_CELL);
                         if (yb != last_b) {
@@ -3841,6 +3848,20 @@ int BrickTerrain::surface_plate(int x, int z) { return surface_scan(x, z, true);
 
 /// The ground's top under any floating island (the coarse tier's height).
 static int ground_plate(int x, int z) { return surface_scan(x, z, false); }
+
+/// A far cell over a river or a network lake (Docs/TerrainGen2.md 5):
+/// water's colour, so a channel narrower than the cell still shows as a
+/// line of cells. Rivers wider than a third of a cell show; the rest of
+/// the cell's half-width is searched.
+static Color far_river_tint(int px, int pz, int step, Color col) {
+    if (!biomes_on() || !gen_params().rivers) {
+        return col;
+    }
+    if (!river_near(gen_params(), g_field.seed, px, pz, (float)step * STUD_M * 0.35f)) {
+        return col;
+    }
+    return Color(0.20f, 0.42f, 0.70f, col.a);
+}
 
 static int surface_scan(int x, int z, bool islands) {
     if (biomes_on()) {
@@ -7448,6 +7469,9 @@ int BrickTerrain::cave_biome_at(int x, int yb, int z) {
     return brick::cave_biome_at(p, c, g_field.seed, x, yb, z);
 }
 PackedStringArray BrickTerrain::cave_biome_names() { return brick::cave_biome_names(); }
+int BrickTerrain::river_at(int x, int z) {
+    return brick::river_level_at(brick::gen_params(), g_field.seed, x, z);
+}
 Vector3i BrickTerrain::sky_island_at(int x, int z) {
     const brick::BColumn c = brick::biome_column(g_field.seed, x, z);
     return c.sky_n > 0 ? Vector3i(c.sky_n, c.sky_lo[c.sky_n - 1], c.sky_hi[c.sky_n - 1]) : Vector3i();
@@ -7499,6 +7523,7 @@ static Dictionary build_coarse_smooth(int tx0, int tz0, int span, int step, uint
                     floor_div(ground_plate(px, pz), PLATES_PER_CELL));
             const int painted = layer_colour(px, pz);
             Color col = filament_colour(painted != 0xFF ? painted : material_filament(mat));
+            col = far_river_tint(px, pz, step, col);
             if (!sun_reaches(px, pz)) {
                 col = Color(col.r * SUN_SHADE, col.g * SUN_SHADE, col.b * SUN_SHADE, col.a);
             }
@@ -7635,6 +7660,7 @@ Dictionary BrickTerrain::build_coarse(int tx0, int tz0, int span, int step) {
                     floor_div(ground_plate(px, pz), PLATES_PER_CELL));
             const int painted_c = layer_colour(px, pz);
             Color col = filament_colour(painted_c != 0xFF ? painted_c : material_filament(mat));
+            col = far_river_tint(px, pz, step, col);
             if (!sun_reaches(px, pz)) {
                 col = Color(col.r * SUN_SHADE, col.g * SUN_SHADE, col.b * SUN_SHADE, col.a);
             }
@@ -8418,9 +8444,10 @@ static bool sample_section(int tx, int sy, int tz, TileSample &out) {
                 const BColumn &c = bcols[TileSample::idx(lx, lz)];
                 int last_b = INT_MIN;
                 uint8_t last_v = (uint8_t)MAT_AIR;
+                const int gap_lo = ground_bound_p(c), gap_hi = c.sky_n > 0 ? c.sky_lo[0] * PLATES_PER_CELL : INT_MIN;
                 for (int yp = out.y0; yp < out.y0 + out.ysize; ++yp) {
                     uint8_t v = (uint8_t)MAT_AIR;
-                    if (yp <= c.bound_p) {
+                    if (yp <= c.bound_p && !(yp > gap_lo && yp < gap_hi)) {
                         const int yb = floor_div(yp, PLATES_PER_CELL);
                         if (yb != last_b) {
                             last_b = yb;
@@ -16815,6 +16842,8 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::cave_biome_at);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("sky_island_at", "x", "z"),
         &BrickTerrain::sky_island_at);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("river_at", "x", "z"),
+        &BrickTerrain::river_at);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("cave_biome_names"),
         &BrickTerrain::cave_biome_names);
     ClassDB::bind_static_method("BrickTerrain",

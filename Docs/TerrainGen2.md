@@ -227,6 +227,22 @@ size, wetland chance and size, delta width.
 
 ## 6. Stage 6 -- erosion and smoothing (region filter)
 
+**The user, 2026-12-12**: see where water would run down a hill in
+streams, and erode there. Erosion happens ONLY at world generation, never
+from the player's water. Streams should be there when a chunk loads, not
+poured in by the water's ticks (or faded in once mostly done).
+
+How: MineWater only GENERATES sources (sea, lakes, rivers, springs) when
+a section loads; flowing water is simulated, a cell a tick. But a stream
+the generator makes is known in advance, as a river is: so streams are
+made like the rivers (stage 5) -- smaller channels down slopes from the
+drainage (cells under `river_area_km2` but over a stream threshold, and
+hillside flow lines on a finer grid), their water as SOURCES at stepped
+levels (each steep step a small fall), there the moment the section
+loads. No timing and no fade needed. The erosion follows the same lines:
+channels cut where water runs (droplet erosion along the flow, RTF's
+filter below), so valleys and streams agree.
+
 RTF (`tile/filter/Erosion.java`): droplets per chunk (135), lifetime 12,
 volume 0.7, velocity 0.7, erosion rate 0.5, deposit rate 0.5, inertia 0.05,
 radius-4 brush; then smoothing (1 pass, radius 1.8, rate 0.9). It runs on
@@ -284,6 +300,25 @@ Deep Caves, Flat.
   gate asks for a roofed room.
 - 2026-12-11: **stage 4 built** (section 13): floating islands as a
   setting of every biome, the Floating Islands tab, a Sky Islands preset.
+- 2026-12-11: stage 4 merged (main 2478e27c). Stage 5 started, nothing
+  built yet. Plan in two merges: 5a a coarse height grid per continent
+  (~96 m), priority-flood + flow accumulation for the network (downhill by
+  construction, basins become lakes), river polylines with stepped water
+  levels (falls), carving, water as sources like lakes (`lake_course` /
+  `gen_fluid` in brick_fluid.cpp take a `river_course`); dry valleys go.
+  Networks built on a background thread for the player's continent and its
+  neighbours, synchronously only if asked before (load time). 5b: lakes as
+  nodes, deltas, wetlands, map lines, the Rivers tab.
+- 2026-12-11: **stage 5a built** (section 14): river networks per
+  continent, stepped levels and falls, carved channels with water, the
+  Rivers tab; dry valleys deleted. Next 5b (lakes as nodes, deltas,
+  wetlands, map lines).
+- 2026-12-12: rivers flood the dips they cross (no levees); islands: tile
+  cost 71 -> 61 ms, the float rule checked (section 13); stage 6 plan
+  gets the user's stream rules (section 6).
+- 2026-12-11: **stage 5b built** (section 15): lakes as network nodes,
+  estuaries, river lines on the map. Left of stage 5: wetlands, rivers on
+  the far tier, closed basins without a river, underground rivers.
 
 ## 10. Stage 1 as built (2026-12-09)
 
@@ -490,9 +525,111 @@ Deep Caves, Flat.
   and every pass after the sample works the whole box. Under the 120 ms
   limit and on workers, but open: an island as a part of its own (as B1
   split the skin from the underground) would bake it at its own height.
-- Open: a small island wholly inside a collapse region falls when dug loose
-  (the attachment rule holds it only by the region's ring) -- ask the user
-  whether generated islands should be anchored; island far meshes (the
+- **Cost, 2026-12-12**: the tile sample no longer asks a cell in the air
+  between the ground and an island (`ground_bound_p` .. `sky_lo`): island
+  tiles 61 against 33 ms (was 71), interleaved, 3 rounds of 12. Where the
+  rest goes (per tile, on / off): sample 36.5 / 24.1, faces 17.5 / 5.7,
+  regions 19.9 / 6.8, colliders 6.0 / 2.5, cave pieces 6.4 / 2.8;
+  triangles 13.0k / 6.3k. It is the island's own bricks -- about a second
+  ground surface -- not the air. Smaller would need fewer faces (the spiky
+  underside is most of them) or the island as its own part.
+- **Islands follow the bricks' rule** (the user, 2026-12-12): a loose group
+  of `float_cells` (500, Bricks tab) or more stays where it is, smaller ones
+  fall once an edit reaches them (TerrainRegions.md 11, with the fitted
+  bricks). Islands are generated ground, so nothing new: a generated island
+  is thousands of cells and stays; bits cut off one fall.
+  terrain_collapse_probe: a shaft dug into an island's middle lets only a
+  stray cell fall (plain and `--fitted`).
+- Open: island far meshes (the
   coarse tier does not draw them; past the near tiles they are gone);
   island shadows on the far tier.
+
+## 14. Stage 5a as built (2026-12-11, branch terrain-gen2)
+
+Not RTF's straight segments to the coast: a DRAINAGE network, so rivers run
+downhill by construction.
+- **Per continent** (the column's continent cell, `BColumn::cont_cx/cz`):
+  a grid of 128 m cells over a square 2.5 continent cells wide; a cell is
+  land when its continent is this one and its pre-river ground
+  (`column_base`) is over the sea. Priority-flood from the sea (filled
+  level, FIFO on flats): every land cell gets the neighbour it drains to;
+  the drainage is counted down the flow; a cell draining `river_area_km2`
+  (0.5) or more is river. Built by the first thread that asks (~40 ms a
+  continent: the ground only on its land), the others wait; kept until the
+  params or seed change. The map preview draws none (a dozen continents a
+  zoomed-out map; its lines are 5b's).
+- **Levels**, from the mouth (the sea's top course) upstream in flood
+  order: rise at most `river_gradient` (0.012) a metre; where the ground
+  less a course stands higher than that by `river_fall_m` (2.5 m) or more,
+  the level steps up to it -- a fall, halfway along the segment; else the
+  channel cuts down (canyons); where the ground is under the level, banks
+  are raised (levees).
+- **Segments** (a river cell to the one it drains into, centres jittered)
+  in 64 m buckets; a column warps its point (`river_meander`) and takes
+  the nearest within reach: channel (width from the drainage, 3 to 14 m;
+  bed 1-3 courses under the water), banks (`river_bank_m`, one course over
+  the water: cut down or raised), valley (`river_valley_m`, eased back up
+  to the ground). Channel and banks keep the noise's top (the lake flag),
+  take the River biome (sand bed, gravel banks), no overhang band; caves
+  are sealed 4 courses under them (and under lake bowls).
+- **Water**: `river_level_at` (the column's `river`) joins `lake_course`
+  in BrickFluid: sources up to the level over the bed, as a lake's (so
+  rivers need water and lakes on). At a fall the upper stretch's sources
+  meet the lower's channel; MineWater pours them over.
+- Deleted: the dry valleys (`valley_depth_m`, `valley_width`,
+  `valley_scale_m`); "Dry River" is "River".
+- `BrickTerrain.river_at(x, z)`; mine_world_probe: rivers on the spawn's
+  continent, water over its bed, never under the sea's top, held by its
+  banks (6 of 708 sampled columns spill, at joins). `--gate=tgen --rivers`
+  pictures a channel and a fall.
+- Cost: river tiles 33.4 against 29.4 ms (rivers off), plain tiles the
+  same (37.8 / 37.8), interleaved, 3 rounds of 12.
+- Open: the spawn's continent drains in small basins (its largest 1.5
+  km²), so rivers are short there; falls only where the ground climbs
+  2.5 m more in one 128 m cell than the gradient allows (rare on gentle
+  land); no lakes as
+  network nodes yet (a river crosses a filled depression on levees), no
+  deltas, wetlands, map lines; the far tier does not cut rivers.
+
+## 15. Stage 5b as built (2026-12-11, branch terrain-gen2)
+
+- **Lakes as nodes**: cells the priority flood filled to one level (a
+  depression) that a river runs through, two or more of them, become a
+  lake: an ellipse over the cells (plus a third of a cell round), its level
+  a course under the lowest column of its rim (every column the edge
+  passes, as the old lakes' rule), its bowl cut 1-4 courses under it. The
+  rivers through it take its level; the rivers above it start from it;
+  the outflow leaves by its channel. Only with `lakes` on (their water is
+  BrickFluid's lake_course, and so is the rivers'); a rim at the sea makes
+  none. Two to four a continent on the default world.
+- **Estuaries**: a river's last three cells to the sea are up to 1.9x
+  wider.
+- **The map** (`gen_preview`) draws rivers and network lakes when zoomed in
+  to 32 studs a pixel or closer (a few continents' networks, 0.4-0.7 s a
+  480 px map); farther out none. The network cache is keyed by the params
+  too and keeps 32, so the map's copies do not throw the world's away.
+- Probe: the river check runs with lakes on (5762 sampled channel and lake
+  columns, 16 spill beside, at joins).
+- **Fixed 2026-12-12**: a lake's ellipse was its filled group's bounding
+  box, and a long flat filled run along a valley made a lake of most of it
+  (rivers and lakes on ~10 % of the default world's columns, 70 % near the
+  spawn; the gate's scan crawled). Now a hollow 2+ courses deep, its middle
+  one of its cells, an ellipse of its area (at most 260 m); about 2 % of
+  the columns are rivers and lakes. mine_world_probe guards the share.
+- **Far tier (5c)**: a coarse cell within a third of its size of a channel
+  or a network lake takes water's colour (`river_near`): rivers show past
+  the near tiles as lines of cells (`--gate=tgen --rivers`, tgen_river_far).
+- Pictures (2026-12-12): river, fall, far view as wanted. Found: where a
+  river crossed a dip, its raised banks stood over the land like an
+  aqueduct. **Fixed**: ground under the river's level beside its channel
+  (within its reach) is flooded at that level and keeps its own top -- a
+  marsh pond the river runs through (the first wetlands). Water columns
+  on the probe's sample 2160 -> 5473, spill beside 16 -> 36 (at a flood's
+  edge, where the reach ends; MineWater runs it off as flowing water).
+  Open: far cells tinted for water stand at the bank's height (light blue
+  blocks); a flood's outline follows the segments' reach (straight edges
+  in places).
+- Left of stage 5: wetlands; rivers on the far tier (a coarse cell hits a
+  narrow channel only by luck); closed basins with no river (still the
+  old random lakes); underground rivers out of cliff springs.
 

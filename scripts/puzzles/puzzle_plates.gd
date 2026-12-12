@@ -398,6 +398,7 @@ static func tick(w, s: Dictionary, bodies: Array) -> void:
 			_tick_weigh(w, s, changed)
 	if not stepped.is_empty() or changed:
 		s.dirty = true
+		s.moved = true
 
 
 static func _light(w, c: Vector3i, on: bool) -> void:

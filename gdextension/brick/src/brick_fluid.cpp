@@ -538,7 +538,12 @@ bool g_pools = false;
 /// The lake top over a column (its level course), or NO_SPRING.
 int lake_course(int x, int z) {
     if (!g_lakes || !biomes_on()) return NO_SPRING;
-    const int l = lake_level_at(gen_params(), (uint32_t)BrickTerrain::get_seed(), x, z);
+    const GenParams &gp = gen_params();
+    const uint32_t seed = (uint32_t)BrickTerrain::get_seed();
+    int l = lake_level_at(gp, seed, x, z);
+    if (l == INT_MIN) {
+        l = river_level_at(gp, seed, x, z);   // a river's channel (TerrainGen2.md 5)
+    }
     return l == INT_MIN ? NO_SPRING : l;
 }
 

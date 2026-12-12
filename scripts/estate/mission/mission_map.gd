@@ -57,8 +57,8 @@ func _draw() -> void:
 		draw_rect(r, colour_of(id))
 		draw_rect(r, EDGE, false, 1.0)
 		draw_string(ThemeDB.fallback_font, r.position + Vector2(3, 13), id, HORIZONTAL_ALIGNMENT_LEFT, -1, 11)
-	draw_circle(_to_map(MissionHouse.FRAME), 4.0, Color(0.6, 0.5, 0.9))
-	draw_circle(_to_map(MissionHouse.PORTAL), 5.0, Color(0.6, 0.2, 0.9))
+	draw_circle(_to_map(house.frame), 4.0, Color(0.6, 0.5, 0.9))
+	draw_circle(_to_map(house.portal), 5.0, Color(0.6, 0.2, 0.9))
 	for id in director.state.pieces:
 		var pc: Dictionary = director.state.pieces[id]
 		if pc.where == MissionState.DROPPED:

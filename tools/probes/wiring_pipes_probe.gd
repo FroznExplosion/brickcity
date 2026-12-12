@@ -132,6 +132,7 @@ func _init() -> void:
 	root.add_child(_w)
 	_pipes(_w)
 	_intake(_w)
+	_pieces(_w)
 	_apart(_w)
 	_valve(_w)
 	_sensor(_w)
@@ -197,6 +198,41 @@ func _pipes(w: MineWiring) -> void:
 	_ticks(w, 1)
 	_ok("a pipe climbs a brick like a wire", w.net_of[Vector3i(0, 0, 2)] == w.net_of[Vector3i(1, 3, 3)])
 	_ok("the builder's pick knows a pipe from a wire", w.pipes.has(Vector3i(1, 3, 3)) and not w.pipes.has(Vector3i(5, 0, 0)))
+
+
+## Pipe pieces (Docs/MineWiring.md 42.9): an intake of 3, pipes, two
+## straight pieces in a row, a pipe after them: 3 through; the second turned
+## a quarter (open to the sides): 0; turned back: 3; an elbow open to the
+## pipe and up the side carries it round the corner and not on.
+func _pieces(w: MineWiring) -> void:
+	print("pieces")
+	_fresh(w)
+	_pond(0, 0, 3.0)
+	w.place_device(Vector3i(0, 0, 0), &"intake")
+	_run(w, Vector3i(1, 0, 0), 2)
+	var a := Vector3i(3, 0, 0)
+	var b := Vector3i(4, 0, 0)
+	_ok("two straight pipe pieces facing +x", w.place_device(a, &"pipe_straight", false, false, 0)
+			and w.place_device(b, &"pipe_straight", false, false, 0))
+	w.place_cable(Vector3i(5, 0, 0), false, true)
+	_ticks(w, WiringPipes.READ_EVERY + 2)
+	_ok("through both: the pipe after them carries 3 (%d)" % w.level_at(Vector3i(5, 0, 0)), w.level_at(Vector3i(5, 0, 0)) == 3
+			and int(w.devices[b].out) == 3)
+	w.use_device(b)
+	_ticks(w, 3)
+	_ok("the second turned a quarter (%s): 0 after it" % w.readout({"device": b}), w.level_at(Vector3i(5, 0, 0)) == 0)
+	w.use_device(b)
+	w.use_device(b)
+	w.use_device(b)
+	_ticks(w, 3)
+	_ok("turned round to +x again: 3", w.level_at(Vector3i(5, 0, 0)) == 3)
+	# An elbow at b facing -x (open -x and its right, -z): round the corner.
+	w.remove_device(b, false)
+	w.place_device(b, &"pipe_elbow", false, false, 1)
+	w.place_cable(Vector3i(4, 0, -1), false, true)
+	_ticks(w, 3)
+	_ok("an elbow open back to the piece and to -z: the pipe at -z 3, the one ahead 0",
+			w.level_at(Vector3i(4, 0, -1)) == 3 and w.level_at(Vector3i(5, 0, 0)) == 0)
 
 
 func _intake(w: MineWiring) -> void:

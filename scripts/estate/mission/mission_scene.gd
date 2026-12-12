@@ -217,6 +217,7 @@ func _ready() -> void:
 	add_child(music)
 	house = MissionHouse.new()
 	house.name = "House"
+	_read_house_build()
 	add_child(house)
 	_make_net()
 	_build_director()
@@ -354,7 +355,7 @@ static func _live(list: Array) -> Array:
 # --------------------------------------------------------------------------- player
 
 func _build_player() -> void:
-	var parts := FpsRig.make_player(self, MissionHouse.PLAYER_START, 200.0, _gate or scripted)
+	var parts := FpsRig.make_player(self, house.player_start, 200.0, _gate or scripted)
 	cam = parts.cam
 	pawn = parts.pawn
 	player = parts.player
@@ -405,30 +406,42 @@ func _ghost_damage(target: Node, amount: float, element: StringName) -> float:
 	return players.hurt(target, amount, element) if players != null else 0.0
 
 
+# --------------------------------------------------------------------------- the house
+
+## A house build to read the mission's layout from (HauntRun.md 12.10), e.g.
+## "house/brickwell"; "" = the box house. `-- --house=<build>` too. Only its
+## marks are read: the build's shell is not laid here (yet), so a mission on
+## a build has no walls of its own.
+@export var house_build := ""
+
+
+func _read_house_build() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--house="):
+			house_build = a.trim_prefix("--house=")
+	if house_build == "":
+		return
+	var path := ContentPacks.resolve("builds/%s.json" % house_build)
+	if path == "":
+		push_warning("MissionScene: no house build %s; the box house stands" % house_build)
+		return
+	house.read_layout(BuildRecipe.load_from(path))
+	if not house.missing.is_empty():
+		push_warning("MissionScene: %s lacks %s (box house values kept)" % [house_build, ", ".join(house.missing)])
+
+
 # --------------------------------------------------------------------------- rooms
 
 ## The rooms that wake (HauntRoom): the foyer's entry fight, the pieces' rooms
 ## with their guards, the parlour's clock.
 func _build_rooms() -> void:
-	_room("foyer", [
-		[&"coat_rack", BaseGhost.Archetype.MELEE, Vector3(-5, 0, 6)],
-		[&"umbrella_stand", BaseGhost.Archetype.MELEE, Vector3(5, 0, 8)],
-		[&"portrait", BaseGhost.Archetype.MELEE, Vector3(-6, 0, -1)],
-		[&"chandelier", BaseGhost.Archetype.EXPLODER, Vector3(3, 0, 2)],
-	], [])
-	_room("library", [[&"lamp", BaseGhost.Archetype.MELEE, Vector3(-11, 0, -8)]],
-			[[Vector3(-12.0, 0.0, -14.0), 1.4, "a book was taken from the shelf"]])
-	_room("nursery", [[&"chair", BaseGhost.Archetype.MELEE, Vector3(11, 0, -8)]],
-			[[Vector3(12.0, 0.0, -14.0), 1.4, "the wardrobe creaked open"]])
-	_room("attic", [[&"lamp", BaseGhost.Archetype.EXPLODER, Vector3(-11, 0, -22)]],
-			[[Vector3(-12.0, 0.0, -28.0), 1.4, "a trunk was opened"]])
-	_room("parlour", [
-		[&"grandfather_clock", BaseGhost.Archetype.MELEE, Vector3(12, 0, -28)],
-		[&"plates", BaseGhost.Archetype.MELEE, Vector3(6, 0, -24)],
-	], [])
-	for id in MissionHouse.PIECE_ROOMS:
-		var rid: String = MissionHouse.PIECE_ROOMS[id]
-		var gd: Array = MissionHouse.GUARDS[rid]
+	# What wakes where is the house's (MissionHouse.residents, room_triggers).
+	for rid in house.residents:
+		if house.rooms.has(rid):
+			_room(rid, house.residents[rid], house.room_triggers.get(rid, []))
+	for id in house.piece_rooms:
+		var rid: String = house.piece_rooms[id]
+		var gd: Array = house.guards[rid]
 		var b: AABB = house.rooms[rid].box
 		_room_specs[rid].append([gd[0], BaseGhost.Archetype.MELEE,
 				b.get_center() + Vector3(0, 0, -2), gd[1], id])
@@ -465,7 +478,7 @@ func _room(id: String, who: Array, triggers: Array) -> void:
 	r.net = net
 	r.doors = house.rooms[id].doors
 	add_child(r)
-	for l in house.lights[id]:
+	for l in house.lights.get(id, []):
 		r.add_light(l)
 	for t in triggers:
 		r.add_trigger(t[0], t[1], t[2])
@@ -683,8 +696,8 @@ func _build_seal() -> void:
 		n.visible = false
 		add_child(n)
 		piece_nodes[id] = n
-	frame_node = _marker(MissionHouse.FRAME, Color(0.6, 0.5, 0.9), "SealFrame")
-	portal_node = _marker(MissionHouse.PORTAL, Color(0.5, 0.2, 0.8), "PortalRunes")
+	frame_node = _marker(house.frame, Color(0.6, 0.5, 0.9), "SealFrame")
+	portal_node = _marker(house.portal, Color(0.5, 0.2, 0.8), "PortalRunes")
 	seal_node = MeshInstance3D.new()
 	seal_node.name = "Seal"
 	(seal_node as MeshInstance3D).mesh = DefenseLooks.brick_mesh(Vector2i(4, 4), 6, DefenseLooks.YELLOW, true)
@@ -725,7 +738,7 @@ func _show_seal() -> void:
 			MissionState.IN_FRAME:
 				n.visible = not bool(s.seal.whole)
 				var k := MissionState.PIECES.find(id)
-				n.position = MissionHouse.FRAME + Vector3((k - 1) * 0.8, 0.7, 0.0)
+				n.position = house.frame + Vector3((k - 1) * 0.8, 0.7, 0.0)
 			_:
 				n.visible = false
 	seal_node.visible = bool(s.seal.whole) and String(s.seal.carrier) == ""
@@ -753,15 +766,15 @@ func _check_players() -> void:
 		var p := body.global_position
 		match director.act():
 			MissionState.Act.APPROACH:
-				if p.z < MissionHouse.PORCH_Z:
+				if house.entered(p):
 					director.enter_act(MissionState.Act.ENTRY)
 			MissionState.Act.EXPLORE:
 				var held := MissionState.pieces_in(s, MissionState.IN_FRAME) \
 						+ MissionState.pieces_in(s, MissionState.CARRIED)
-				if held == 3 and s.checkpoint != "cp2" and _flat(p, MissionHouse.CONSERVATORY_DOOR) < 2.5:
+				if held == 3 and s.checkpoint != "cp2" and _flat(p, house.conservatory_door) < 2.5:
 					director.checkpoint_reached("cp2")
 			MissionState.Act.DESCENT:
-				if String(s.seal.carrier) == key and _flat(p, MissionHouse.PORTAL_DOOR) < 2.5:
+				if String(s.seal.carrier) == key and _flat(p, house.portal_door) < 2.5:
 					director.checkpoint_reached("cp4")
 					director.enter_act(MissionState.Act.DEFENSE)
 
@@ -802,15 +815,15 @@ func interact(pid: int) -> bool:
 			wallets.earn_gold(pid, GOLD_PER_PIECE)
 			_say("a piece of the Seal (%d of 3)" % MissionState.pieces_found(s), 3.0)
 			return true
-	for wid in MissionHouse.WINDOWS:
+	for wid in house.windows:
 		if panel_state.state_of(wid) == "broken" and _flat(p, panels.centre(wid)) <= BOARD_REACH:
 			if wallets.spend(pid, wallets.bricks_field(), BOARD_BRICKS):
 				panel_state.panel_set(wid, "boarded")
 				_say("boarded up", 1.5)
 				return true
-	if _flat(p, MissionHouse.STAIR_CENTRE) <= MissionHouse.STAIR_REACH and not stair_done():
+	if _flat(p, house.stair_centre) <= house.stair_reach and not stair_done():
 		return _rebuild_one(pid)
-	if director.act() == MissionState.Act.EXPLORE and _flat(p, MissionHouse.FRAME) <= FRAME_RADIUS:
+	if director.act() == MissionState.Act.EXPLORE and _flat(p, house.frame) <= FRAME_RADIUS:
 		var set_any := false
 		for id in s.pieces:
 			if s.pieces[id].where == MissionState.CARRIED and String(s.pieces[id].by) == key:
@@ -1036,11 +1049,11 @@ func _legs() -> void:
 
 ## The rebuild spot (HauntRun.md 10.3): how many of the stair's bricks.
 func stair_total() -> int:
-	return MissionHouse.stair_recipe().size()
+	return house.gap_recipe().size()
 
 
 func stair_done() -> bool:
-	return int(director.state.rebuild.get(MissionHouse.STAIR_ID, 0)) >= stair_total()
+	return int(director.state.rebuild.get(house.stair_id, 0)) >= stair_total()
 
 
 ## Host: player `pid` lays the stair's next brick from their own bricks.
@@ -1048,18 +1061,18 @@ func _rebuild_one(pid: int) -> bool:
 	if not wallets.spend(pid, wallets.bricks_field(), BRICKS_PER_STAIR_BRICK):
 		_say("no bricks to build with", 1.5)
 		return false
-	var n := int(director.state.rebuild.get(MissionHouse.STAIR_ID, 0)) + 1
-	director.rebuild_set(MissionHouse.STAIR_ID, n)
+	var n := int(director.state.rebuild.get(house.stair_id, 0)) + 1
+	director.rebuild_set(house.stair_id, n)
 	if n >= stair_total():
 		# The rebuild gap is whole: House's panel takes over the bricks.
-		panel_state.panel_set(MissionHouse.STAIR_ID, "intact")
+		panel_state.panel_set(house.stair_id, "intact")
 		_say("the attic stair stands", 3.0)
 	return true
 
 
 ## Every machine: the stair as far as it is built.
 func _show_stair() -> void:
-	var n := int(director.state.rebuild.get(MissionHouse.STAIR_ID, 0))
+	var n := int(director.state.rebuild.get(house.stair_id, 0))
 	if not _stair_laid.is_empty():
 		PhysicsServer3D.free_rid(_stair_laid.body)
 		if is_instance_valid(_stair_laid.mesh):
@@ -1071,12 +1084,8 @@ func _show_stair() -> void:
 	# whole, the panel itself stands (EstatePanels, "intact").
 	if n <= 0 or n >= stair_total():
 		return
-	var part := MissionHouse.stair_recipe().extract(0, n)
-	var d := part.chunk_dims()
-	var stud := BrickWorld.get_stud_metres()
-	var at := Vector3(MissionHouse.stair_cell()) * MissionHouse.CELL \
-			+ Vector3(d.x * stud * 0.5, 0.0, d.z * stud * 0.5)
-	_stair_laid = bricks.lay(part, Transform3D(Basis(), at))
+	var part := house.gap_recipe().extract(0, n)
+	_stair_laid = bricks.lay(part, house.gap_transform(part))
 
 
 ## A checkpoint loaded: each room as the state says (HauntRun.md 12.3). A room
@@ -1369,13 +1378,13 @@ func _draw_ghosts(delta: float) -> void:
 ## over the net (EstatePanelState.new(net), each panel added, attach).
 func _build_panels() -> void:
 	panel_state = EstatePanelState.new(net)
-	var r := MissionHouse.panel_recipe()
+	var r := house.panels_build()
 	for m in EstateShell.panel_marks(r):
 		panel_state.add(str(m.id), str(m.panel), str(m.get("starts", "intact")))
 	panel_shell = EstateShell.new()
 	panel_shell.name = "PanelShell"
 	add_child(panel_shell)
-	panel_shell.position = MissionHouse.shell_position(r)
+	panel_shell.transform = house.panels_transform(r)
 	panel_shell.build_from(r)
 	panels = EstatePanels.new()
 	panel_shell.add_child(panels)
@@ -1385,7 +1394,7 @@ func _build_panels() -> void:
 	panels.setup(panel_shell, bricks, states)
 	panel_state.attach(panels)
 	panel_state.changed.connect(func(id: String, st: String) -> void:
-		if id == MissionHouse.STAIR_ID:
+		if id == house.stair_id:
 			_show_stair()
 		elif st == "broken":
 			_say("glass bursts in -- board it up [E]", 2.5))
@@ -1448,22 +1457,22 @@ func _start_stand() -> void:
 		MissionState.Act.HOLDOUT:
 			if plan.has("holdout"):
 				stand.begin_plan("holdout", _lanes("holdout"), plan.holdout, ctx,
-						MissionHouse.FRAME, float(s.seal.health), float(s.seal.max))
+						house.frame, float(s.seal.health), float(s.seal.max))
 			else:
 				stand.begin("holdout", _lanes("holdout"), HauntStand.holdout_rounds(),
-						MissionHouse.FRAME, float(s.seal.health), float(s.seal.max))
+						house.frame, float(s.seal.health), float(s.seal.max))
 			_fresh_stand_extras()
 		MissionState.Act.DEFENSE:
 			var from := 0
 			if String(s.stand.kind) == "defense" and int(s.stand.round) >= 0:
 				from = int(s.stand.round) + (1 if String(s.stand.phase) == "cleared" else 0)
-			director.seal_set_on_portal(MissionHouse.PORTAL)
+			director.seal_set_on_portal(house.portal)
 			if plan.has("defense"):
 				stand.begin_plan("defense", _lanes("defense"), plan.defense, ctx,
-						MissionHouse.PORTAL, float(s.seal.health), float(s.seal.max), from)
+						house.portal, float(s.seal.health), float(s.seal.max), from)
 			else:
 				stand.begin("defense", _lanes("defense"), HauntStand.defense_rounds(),
-						MissionHouse.PORTAL, float(s.seal.health), float(s.seal.max), from)
+						house.portal, float(s.seal.health), float(s.seal.max), from)
 			if from == 0:
 				_fresh_stand_extras()
 
@@ -1691,14 +1700,14 @@ func _cue_act(act: int) -> void:
 			_say("THE SEAL ASSEMBLES -- hold the conservatory", 5.0)
 			if director.is_host:
 				# The house sends its ghosts in through the glass.
-				for wid in MissionHouse.WINDOWS:
+				for wid in house.windows:
 					panel_state.panel_set(wid, "broken")
 			_start_stand()
 		MissionState.Act.DESCENT:
 			stand.finish()
 			_ambient(Color(0.9, 0.2, 0.2), 0.2)
 			for id in rooms:
-				for l in house.lights[id]:
+				for l in house.lights.get(id, []):
 					(l as OmniLight3D).light_color = Color(1.0, 0.25, 0.2)
 					(l as OmniLight3D).light_energy = 0.3
 			if director.is_host and String(director.state.seal.carrier) == "":
@@ -1746,7 +1755,7 @@ func _on_restored(cp: String, why: String) -> void:
 	_show_wallet()
 	_show_seal()
 	pawn.health.reset()
-	pawn.place(house.checkpoints.get(cp, MissionHouse.PLAYER_START))
+	pawn.place(house.checkpoints.get(cp, house.player_start))
 	_restoring = false
 	if director.mode() == MissionState.Mode.STAND:
 		_start_stand()
@@ -1775,7 +1784,7 @@ func _place_free(kind: StringName, at: Vector3, yaw: float, tid: String) -> void
 
 func _respawn() -> void:
 	pawn.health.reset()
-	pawn.place(house.checkpoints.get(String(director.state.checkpoint), MissionHouse.PLAYER_START))
+	pawn.place(house.checkpoints.get(String(director.state.checkpoint), house.player_start))
 	_say("back at %s" % String(director.state.checkpoint).to_upper(), 2.5)
 
 
@@ -1792,7 +1801,7 @@ func _bar(id: String, shut: bool) -> void:
 			bricks.world.release_chunk(int(laid.chunk))
 		_bars.erase(id)
 		return
-	var d: Dictionary = MissionHouse.FRONT_DOOR if id == "front" else MissionHouse.CELLAR_DOOR
+	var d: Dictionary = house.front_door if id == "front" else house.cellar_door
 	var along: Vector3 = (d.along as Vector3).normalized()
 	var bar_basis := Basis(along, Vector3.UP, along.cross(Vector3.UP))
 	var r := HauntRoom._bar_recipe(float(d.width))
@@ -2001,7 +2010,7 @@ func _process(_delta: float) -> void:
 	_legs()
 	# E held at the rebuild spot lays a brick every REBUILD_EVERY s.
 	if Input.is_physical_key_pressed(KEY_E) and not pawn.health.is_dead() \
-			and _flat(pawn.body.global_position, MissionHouse.STAIR_CENTRE) <= MissionHouse.STAIR_REACH:
+			and _flat(pawn.body.global_position, house.stair_centre) <= house.stair_reach:
 		_e_held += _delta
 		if _e_held >= REBUILD_EVERY:
 			_e_held = 0.0

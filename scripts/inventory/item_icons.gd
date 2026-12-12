@@ -400,6 +400,22 @@ static func _model(d: Dictionary) -> Node3D:
 			_part(inner, _box(Vector3(1.0, 0.3, 1.0)), _mat(Color(0.24, 0.25, 0.27), 0.5), Vector3(0, 0.15, 0))
 			_part(inner, _box(Vector3(1.0, 0.12, 0.26)), _mat(col, 0.35), Vector3(0, 0.36, 0))
 			_part(inner, _box(Vector3(0.26, 0.12, 0.5)), _mat(col, 0.35), Vector3(0, 0.36, 0.25))
+		"bow":
+			# A bent stave and its string.
+			var wood := _mat(col, 0.7)
+			for i in 5:
+				var t := (i - 2) / 2.0
+				_part(inner, _box(Vector3(0.1, 0.24, 0.1)), wood, Vector3(-0.18 * (1.0 - t * t), t * 0.45, 0),
+						Basis(Vector3.BACK, -t * 0.6))
+			_part(inner, _box(Vector3(0.02, 0.92, 0.02)), _mat(Color(0.9, 0.88, 0.8), 0.6), Vector3(0.0, 0.0, 0))
+		"key":
+			# A ring, a shaft and two teeth, in the key's colour.
+			var metal := _mat(col, 0.3)
+			_part(inner, _box(Vector3(0.36, 0.36, 0.08)), metal, Vector3(-0.32, 0.0, 0))
+			_part(inner, _box(Vector3(0.18, 0.18, 0.1)), _mat(Color(0.05, 0.05, 0.05), 0.8), Vector3(-0.32, 0.0, 0))
+			_part(inner, _box(Vector3(0.62, 0.1, 0.08)), metal, Vector3(0.15, 0.0, 0))
+			_part(inner, _box(Vector3(0.08, 0.18, 0.08)), metal, Vector3(0.36, -0.12, 0))
+			_part(inner, _box(Vector3(0.08, 0.14, 0.08)), metal, Vector3(0.22, -0.1, 0))
 		"wrench":
 			var steel := _mat(col, 0.25)
 			var tilt := Basis(Vector3.BACK, deg_to_rad(-40.0))
@@ -419,6 +435,71 @@ static func _model(d: Dictionary) -> Node3D:
 				else:
 					_part(inner, _box(Vector3(0.06, 0.45, 0.5)), _mat(Color(0.25, 0.25, 0.27), 0.4), Vector3(0.46, 0.45, 0))
 					_part(inner, _box(Vector3(0.08, 0.28, 0.3)), dark, Vector3(0.47, 0.45, 0))
+			elif dm == "keyhole" or dm == "detector":
+				# A keyhole: a ring on top, a dark slot; a detector: a lens on its front.
+				_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(col, 0.6), Vector3(0, 0.45, 0))
+				if dm == "keyhole":
+					_part(inner, _box(Vector3(0.94, 0.14, 0.94)), _mat(Color(0.72, 0.13, 0.13), 0.4), Vector3(0, 0.68, 0))
+					_part(inner, _box(Vector3(0.04, 0.3, 0.12)), _mat(Color(0.05, 0.05, 0.05), 0.8), Vector3(0.46, 0.36, 0))
+				else:
+					_part(inner, _box(Vector3(0.05, 0.42, 0.55)), _mat(Color(0.35, 0.8, 0.9), 0.3), Vector3(0.47, 0.45, 0))
+			elif dm == "blade":
+				# A dark brick, a long steel blade over it.
+				_part(inner, _box(Vector3(0.7, 0.7, 0.7)), _mat(col, 0.6), Vector3(0, 0.35, 0))
+				_part(inner, _box(Vector3(1.4, 0.06, 0.24)), _mat(Color(0.8, 0.82, 0.86), 0.2), Vector3(0.5, 0.8, 0))
+			elif dm == "weight" or dm == "sound":
+				if dm == "weight":
+					_part(inner, _box(Vector3(1.0, 0.2, 1.0)), _mat(Color(0.35, 0.36, 0.38), 0.6), Vector3(0, 0.1, 0))
+					_part(inner, _box(Vector3(0.86, 0.16, 0.86)), _mat(col, 0.35), Vector3(0, 0.28, 0))
+				else:
+					_part(inner, _box(Vector3(0.8, 0.8, 0.8)), _mat(Color(0.38, 0.36, 0.42), 0.6), Vector3(0, 0.4, 0))
+					_part(inner, _cyl(0.36, 0.1, 0.4), _mat(col, 0.4), Vector3(0, 1.0, 0))
+			elif dm == "laser" or dm == "mirror" or dm == "lreceiver":
+				if dm == "mirror":
+					_part(inner, _box(Vector3(0.9, 0.2, 0.9)), _mat(Color(0.3, 0.3, 0.32), 0.6), Vector3(0, 0.1, 0))
+					_part(inner, _box(Vector3(1.2, 0.7, 0.05)), _mat(col, 0.05), Vector3(0, 0.55, 0), Basis(Vector3.UP, -PI * 0.25))
+				else:
+					_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(Color(0.25, 0.26, 0.3), 0.5), Vector3(0, 0.45, 0))
+					_part(inner, _box(Vector3(0.08, 0.2, 0.3) if dm == "laser" else Vector3(0.94, 0.24, 0.94)), _mat(Color(1.0, 0.2, 0.15), 0.2), Vector3(0.46 if dm == "laser" else 0.0, 0.45, 0))
+			elif dm == "float":
+				_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(col, 0.5), Vector3(0, 0.45, 0))
+				_part(inner, _box(Vector3(0.94, 0.16, 0.94)), _mat(Color(0.95, 0.95, 0.92), 0.5), Vector3(0, 0.5, 0))
+			elif dm == "smoke":
+				_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(col, 0.7), Vector3(0, 0.45, 0))
+				for i in 3:
+					_part(inner, _box(Vector3(0.04, 0.08, 0.66)), _mat(Color(0.12, 0.12, 0.12), 0.8), Vector3(0.46, 0.25 + i * 0.22, 0))
+			elif dm == "boulder":
+				_part(inner, _cyl(0.5, 0.5, 0.9), _mat(col, 0.85), Vector3(0, 0.45, 0))
+				_part(inner, _cyl(0.32, 0.5, 0.12), _mat(col.lightened(0.1), 0.85), Vector3(0, 0.96, 0))
+			elif dm == "glue" or dm == "ice":
+				_part(inner, _box(Vector3(1.0, 0.25, 1.0)), _mat(col, 0.85 if dm == "glue" else 0.05), Vector3(0, 0.125, 0))
+			elif dm == "pipepiece":
+				_part(inner, _box(Vector3(1.0, 0.2, 1.0)), _mat(Color(0.35, 0.36, 0.38), 0.6), Vector3(0, 0.1, 0))
+				_part(inner, _box(Vector3(1.0, 0.35, 0.35)), _mat(col, 0.35), Vector3(0, 0.4, 0))
+				_part(inner, _box(Vector3(0.35, 0.36, 0.5)), _mat(col, 0.35), Vector3(0, 0.4, 0.25))
+			elif dm == "falsewall":
+				# A grey brick with a faint outline drawn round it.
+				_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(col, 0.8, 0.6), Vector3(0, 0.45, 0))
+				_part(inner, _box(Vector3(0.94, 0.06, 0.94)), _mat(Color(0.95, 0.85, 0.4), 0.4), Vector3(0, 0.9, 0))
+			elif dm == "charge":
+				# A red brick, two dark bands, a yellow cap.
+				_part(inner, _box(Vector3(0.7, 0.95, 0.7)), _mat(col, 0.7), Vector3(0, 0.475, 0))
+				for y in [0.22, 0.72]:
+					_part(inner, _box(Vector3(0.74, 0.1, 0.74)), _mat(Color(0.12, 0.11, 0.1), 0.8), Vector3(0, y, 0))
+				_part(inner, _box(Vector3(0.2, 0.14, 0.2)), _mat(Color(0.95, 0.8, 0.3), 0.4), Vector3(0, 1.02, 0))
+			elif dm == "spikes" or dm == "crumble" or dm == "spring":
+				# A thin tile: spikes on it, a crack across it, or a green pad.
+				_part(inner, _box(Vector3(1.0, 0.25, 1.0)), _mat(col, 0.6), Vector3(0, 0.125, 0))
+				if dm == "spikes":
+					for ix in 3:
+						for iz in 3:
+							_part(inner, _cyl(0.0, 0.1, 0.5, 4), _mat(Color(0.8, 0.8, 0.84), 0.25),
+									Vector3((ix - 1) * 0.3, 0.5, (iz - 1) * 0.3))
+				elif dm == "crumble":
+					_part(inner, _box(Vector3(0.9, 0.04, 0.08)), _mat(Color(0.12, 0.1, 0.08), 0.9), Vector3(0, 0.27, 0),
+							Basis(Vector3.UP, 0.6))
+				else:
+					_part(inner, _box(Vector3(0.8, 0.2, 0.8)), _mat(Color(0.25, 0.65, 0.3), 0.5), Vector3(0, 0.35, 0))
 			elif dm == "placer" or dm == "breaker":
 				# A block facing +x: a placer's mouth with a brick half out of it,
 				# a breaker's steel bit.
@@ -490,6 +571,12 @@ static func _model(d: Dictionary) -> Node3D:
 				_part(inner, _box(Vector3(0.5, 0.06, 0.1)), _mat(Color(0.95, 0.93, 0.86), 0.5), Vector3(-0.05, 0.43, 0))
 				_part(inner, _cyl(0.16, 0.16, 0.06, 3), _mat(Color(0.95, 0.93, 0.86), 0.5), Vector3(0.28, 0.43, 0),
 						Basis(Vector3.UP, PI * 0.5))
+			elif dm == "resetlever":
+				# A stone post, a handle leaning back, a red knob.
+				_part(inner, _box(Vector3(0.45, 0.7, 0.45)), _mat(Color(0.62, 0.58, 0.5), 0.75), Vector3(0, 0.35, 0))
+				_part(inner, _box(Vector3(0.08, 0.6, 0.08)), _mat(Color(0.3, 0.3, 0.32), 0.5), Vector3(-0.12, 0.95, 0),
+						Basis(Vector3.BACK, 0.5))
+				_part(inner, _box(Vector3(0.2, 0.2, 0.2)), _mat(col, 0.4), Vector3(-0.27, 1.22, 0))
 			elif dm == "block":
 				# A stone block, a dark band, four studs.
 				_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(col, 0.8), Vector3(0, 0.45, 0))

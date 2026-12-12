@@ -425,6 +425,7 @@ func _walk_tick(delta: float, wish: Vector3, speed: float, on_floor: bool) -> bo
 	var h := Gravity.flat(b.velocity, pawn.up)
 	if on_floor:
 		var rate := GROUND_ACCEL if wish != Vector3.ZERO else GROUND_FRICTION
+		rate *= pawn.floor_grip   # an ice tile: the feet slide (Docs/MineWiring.md 42.8)
 		h = h.move_toward(wish * speed, rate * delta)
 		if Gravity.vert(b.velocity, pawn.up) <= Gravity.floor_rise():
 			b.velocity = Gravity.with_vert(b.velocity, pawn.up, Gravity.standing_vert())

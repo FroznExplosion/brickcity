@@ -255,10 +255,15 @@ gone. Gate 44/44 headless, td_probe all five sets.
 2026-12-11: the defense follows the Estate's rule (plasma chips a possessed brick at
 0.25 and reaches the spirit only once it breaks, f633a9c5); gate 44/44 and td_probe
 pass on it unchanged, because in round 1 the blasters break the bricks and the
-trapper burns the spirits that come out. A trapper alone on a possessed brick is
-slow now (130 x 0.25 a second on the brick) -- not in the gate. The gate's quit
+trapper burns the spirits that come out. Decided with the user the same day: the
+defense keeps this rule, and the trapper is the FINISHER -- it burns exposed spirits
+and boxes specials; breaking bricks is the kinetic towers' job. A trapper alone on a
+possessed brick chips it at about 54 a second (130 x 0.25, raised by the beam's
+counter bonus at the trapper's `base_counter` 0.55): a common's 104-health brick
+lasts about 2 s, then the common burns as it breaks. The gate checks this (rate
+under half the trapper's output, spirit untouched while the brick holds). The gate's quit
 had segfaulted (exit 139) since the Mire ring's static mesh cache (8343eec1); the
-cache hangs on the world node now.
+cache hangs on the world node now. Gate 46/46.
 
 Open:
 

@@ -596,7 +596,9 @@ list of sites + which feeds which. A seed for the temple, one for each site.
    **Built 2026-12-11 (section 13).**
 4. **Turntable** (the piston's move as a turn) -> **aqueduct** with real water
    (4.1), with the spout and drain. Then the lava variant.
+   **Built 2026-12-12 (section 15).**
 5. **Shape / mould** (4.2): the cell checker and the clue tile.
+   **Built 2026-12-12 (section 16).**
 6. **Statue** -> **chess** (knight's path, queens), Sokoban,
    point-the-statues. Mate-in-one from the Lichess set later.
 7. **Beams and mirrors** (4.4) on the turntable.
@@ -612,7 +614,7 @@ list of sites + which feeds which. A seed for the temple, one for each site.
 Decided 2026-12-01: 1 protected until solved (2.6); 2 solved for good,
 may differ by place later (2.2); 3 real water (4.1).
 
-4. **Reset -- not decided.** The options, so it can be picked later:
+4. **Reset -- decided 2026-12-11: b + d, built (section 14).** The options were:
    - **a. No reset**: the puzzle can be stuck (water spilled the wrong way,
      a block in a corner) -- bad unless the kind cannot get stuck.
    - **b. A reset lever by the site, free**: puts the pieces back to the
@@ -891,7 +893,7 @@ ground's studs, so no tile floor is needed for them to glide.
   (a plate's `down` was not saved; now read as up).
 
 **Not built (decisions for the user):**
-- **Reset of a stuck puzzle** (7, question 4). The board can in principle
+- ~~Reset~~: built, section 14. Was: **Reset of a stuck puzzle** (7, question 4). The board can in principle
   get stuck: a piece slides as far as it goes, so a move cannot always be
   undone, and a board from which the key never gets out may be reachable.
   Measured (2026-12-11, every 6th table board, the 60 boards a player
@@ -929,3 +931,151 @@ higher ground came down on the cleared patch where the locked chest goes
 brick cleared again just before); and the pickaxe, swung from the
 picture spot, took a detail piece on its ray instead of the floor (it now
 stands over the floor cell looking down).
+
+## 14. Reset (2026-12-11): the free lever, and a site left alone
+
+The user picked 7 q4 options **b + d**: "yes please" to a free reset lever
+plus a site that resets itself when no one is near.
+
+- **Reset lever** (`reset_lever`, a stone post, a red-knobbed handle, RESET
+  on both faces): every site lays one beside its solve brick (its left, or
+  its right when the left is taken), sealed with the puzzle. RMB: the puzzle
+  is laid again **as it started** -- the same kind and seed, the floor
+  levelled again (so bricks a player put on the board go too), every part
+  back: board pieces, pushed blocks, turned dials, lit plates. Free, as
+  often as wanted; "[a deep rumble -- the puzzle sets itself back]". Once
+  solved it does nothing ("[click -- it stays solved]"). A lever of no site
+  says so. `PuzzleSites.reset`.
+- **Left alone** (`_tend_reset`, every tick): a site that was **played**
+  (`moved`: a piece slid, a block pushed, a dial turned, a plate stepped on)
+  and is unsolved resets itself once the player has been more than
+  `AWAY_M` (24 m) from it for `AWAY_TICKS` (600 ticks = 60 s). It waits
+  until the player is within `LOADED_M` (96 m) again so its ground is
+  loaded. A site never played never resets. `moved` is saved; the countdown
+  starts again after a load. While a site waits, the wiring keeps ticking
+  (`PuzzleSites.waiting` in `MineWiring._live`).
+- Item, recipe, wiring-guide entry, icon.
+
+Tests: `puzzle_probe` 200 ok -- every kind lays its lever, sealed; a played
+board reset by RMB is back as it started and its answer still solves it;
+free and again; not once solved; a pushed block and a turned dial come back;
+left alone: never played -> no reset, a player near -> waits, gone 59 s ->
+not yet, 60 s -> reset, too far to be loaded -> waits, back in range ->
+resets, saved part way -> still played after a load. `--gate=puzzles`
+passes with RMB on the lever after the board is played (picture
+`puzzles_reset_lever.png`).
+
+## 15. Step 4, built (2026-12-12): the aqueduct, water and lava
+
+The user: "please continue" -- step 4 of the build order (section 6).
+`scripts/puzzles/puzzle_aqueduct.gd` (`PuzzleAqueduct`), kinds `aqueduct`
+and `lava_aqueduct`.
+
+- **Layout** (4.1, a size down): a **4 x 4 grid of 4-stud tiles** inside a
+  stone **rim** two studs wide (4.1 drew 5 x 5 with no rim; the rim keeps the
+  water in the 20 x 20 site). Each tile: a channel two studs wide walled a
+  brick high in **sandstone** (on the stone floor: the channels read from
+  above; their height says it too), a straight, bend, T or cross. A
+  **spout** notch in the rim's left side, **2 basins** (3 at difficulty 2):
+  a notch in the rim's inner stud with a pit a course deep under it.
+- **Turning** (4.1's turntables, without a device): **RMB on any brick of a
+  tile** -- its walls or its channel's floor -- turns it a quarter right;
+  shift + RMB left (`PuzzleSites.use_cell`, asked by the builder before a
+  brick is placed). The walls are placed bricks turned by the wiring's own
+  mover (`w._move` with a turn, MineWiring.md 37: the stand-in swings).
+  Not while someone stands in the tile ("[step off it to turn it]") or
+  something that is not its own is in it (a brick of the player's: "[it
+  will not turn -- something is in the way]"; the reset lever clears it). A
+  quick second click lands the first turn at once.
+- **The water** (decided 2026-12-01: real water). A single spout's water
+  runs only **5 studs** (MineWater.md 4.1, `flow_level`), not across 16. So
+  the site keeps a **SOURCE in every channel cell joined to the spout**:
+  as tiles turn, channels fill or run dry as far as they are joined, and the
+  water spills on into the basins' pits as real flowing water. The lava
+  variant pours lava (a picture: lava in the channels). A floor off the
+  course is raised to the next one (water lives in courses).
+- **Check**: every basin joined to the spout through the channels -- the
+  site's model, CPU only (`reach`). This is the one departure from 4.1,
+  which read the basins' fluid sensors: a player's own channel or a bucket
+  poured into a basin does not solve it. Real water is still what the
+  player sees reach the basins.
+- **Generate** (solvable by construction, 2.4): a random spanning tree of
+  the grid from the spout's tile (Prim's); the paths from it to each basin
+  give their tiles' pieces; the other tiles get decoys; every tile turned at
+  random, never already solved. The answer: the turns each path tile
+  needs (`s.data.turns` their sum).
+- **Reset**: the lever and the self-reset (14) take the site's sources and
+  lay it as it started; a new kind there (the wrench) takes them too.
+- Not built: the drain gate tile (4.1's reset parts: the reset lever does
+  it), a piece turned only while a lever is on, row turners, water wheels,
+  mixing lava and water as a puzzle (the channels of one kind hold one
+  fluid).
+
+Tests: `puzzle_probe` 215 ok -- 36 aqueducts (water and lava, every
+difficulty) laid unsolved with walls where the model says and water (a
+probe's own fluid) in exactly the joined cells, turned by RMB on their cells
+by their answer -- walls and water following every turn -- and solved;
+right then left; the floor turns it; someone in it, a player's brick in it;
+sealed; saved and loaded; reset; the next kind takes the water; a floor off
+the course. `--gate=puzzles` lays the aqueduct and the lava one (pictures),
+then a second solve brick's aqueduct solved by the builder's RMB on its
+tiles' bricks, and **real water stands in every basin's pit**
+(BrickFluid.cell_info); pictures `puzzles_aqueduct*.png`,
+`puzzles_lava_aqueduct.png`. The gate's first run found the quick second
+click refused mid-swing (fixed above).
+
+## 16. Step 5, built (2026-12-12): shape / mould
+
+The user: "next please". `scripts/puzzles/puzzle_shape.gd` (`PuzzleShape`),
+kind `shape`.
+
+- **Frame**: N x N studs (6; 8 at difficulty 2) in the middle of the site,
+  ringed by an inlay of dark stone in the floor's top plate (flush: nothing
+  to trip on, nothing the checker reads).
+- **Mural**: a clue tablet at the site's far end facing the solve brick, the
+  shape raised in gold on a dark face, centred; its right is the site's
+  right, its top the far end. RMB reads "BUILD THIS SHAPE IN THE FRAME, ONE
+  BRICK HIGH. ANY TURN WILL DO." (or "TURNED AS SHOWN.").
+- **Check** (CPU, `w._solid`): the frame's studs with a brick on the floor
+  (the course's bottom plate solid) are the shape's studs -- moved anywhere
+  in the frame, and nothing else on that course. What stands on top does not
+  count. Difficulty 0-1: any of the 4 turns; 2: as shown. Never mirrored. No
+  colour (2.7). It runs when the ground in the site changes:
+  `MineWiring.check` (every terrain edit) calls `PuzzleSites.ground_changed`,
+  which marks the site dirty -- and played, for the self-reset (14).
+- **Generate**: a random polyomino grown stud by stud (connected): 4-5 studs,
+  6-8, 9-12 by difficulty. The answer (wrench): those studs.
+- The frame's studs are the player's (not sealed); the floor under them is.
+  The reset lever (14) clears a half-built shape (the site is levelled).
+- Not built: keyhole, pieces given (tangram), mirror shape, rebuild what you
+  saw, 3D stacks, colour that matters (4.2 variants).
+
+Found and fixed on the way:
+- **The ground under a solve brick was not sealed** (2.6 protects the
+  brick): the gate's blast dug it out, leaving the brick hanging. The course
+  under an unsolved site's solve brick is sealed now (`reseal`).
+- **Aqueduct water left behind** (15): taking the sources left the water
+  running from them, which turns still and spreads (MineWater.md 4.1.6). Now
+  a drain takes every fluid cell in the site's channel and pit courses, and
+  a refresh takes the water standing in tiles cut off.
+
+The gate, 2026-12-12: the spawn of main's new generator sits under a
+**generated lake's top**; the lake's water is not stored until a cell is
+disturbed, and the aqueducts' water woke it and filled the patch. The gate
+now moves its patch along +x until no lake stands over it
+(`BrickFluid.lake_top`; it moved 9 times), lays the patch's stone 8 courses
+deep, and re-lays the ground under the first site before laying the shape
+puzzle there (its own blast had dug under that sealed floor, which fell when
+the seal lifted -- 2.6 working).
+
+Tests: `puzzle_probe` 226 ok -- 24 shapes (the mural carries the shape, not
+solved a stud short, solved built in the frame), turned (0-1 yes, 2 no
+unless the turn is the same shape), a stud more, the frame not sealed and
+the floor under it sealed, building counts as playing, saved, the reset
+lever clears it, built moved to the frame's far corner with a second course
+on top solves it; the ground under a solve brick sealed. `--gate=puzzles`:
+the wrench lays a shape (pictures `puzzles_shape.png`,
+`puzzles_shape_mural.png`), then the first site is taken away and a shape
+puzzle laid there is built through the terrain's own edit path: a stud
+short not solved, whole solved (`puzzles_shape_building.png`,
+`puzzles_shape_solved.png`); the floor dry where the aqueducts were.

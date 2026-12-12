@@ -50,6 +50,30 @@ extends SceneTree
 ##              using it, shift + RMB pulls it (not onto them), it steps up
 ##              onto a plate and presses it (a pressure tile too), never
 ##              into ground.
+##   reset      (MinePuzzles.md 14) every kind has a reset lever by its solve
+##              brick; RMB on it lays the puzzle again as it started (a played
+##              board, pushed blocks, turned dials back), free, again and
+##              again, not once solved; a played site with no player near
+##              resets itself after AWAY_TICKS, not before, not while someone
+##              is near, not when never played; saved, the countdown resumes.
+##   aqueduct   (MinePuzzles.md 15) over many seeds, both fluids, every
+##              difficulty: laid unsolved, every tile's walls in the ground
+##              where the model says; turned by RMB on its cells (the walls,
+##              the channel's floor) by its answer: the walls follow each
+##              turn, solved; the water (sources) is in exactly the cells
+##              joined to the spout, before and after; right then left is
+##              where it was; a tile with someone in it, or a brick of the
+##              player's in its channel, will not turn; reset and a new
+##              puzzle take its water; lava pours lava; a floor off the
+##              course is raised to it; saved and loaded.
+##   shape      (MinePuzzles.md 16) over many seeds and difficulties: laid
+##              unsolved, the frame's ring of dark stone in the floor, the
+##              mural carrying the shape; its studs built a course high in the
+##              frame solve it (the ground's change wakes the check), moved
+##              anywhere in the frame too; turned: yes at 0-1, no at 2; a stud
+##              more or less does not; a second course on top does not
+##              matter; the frame's studs are the player's (not sealed);
+##              the reset lever clears a half-built shape; saved.
 ##   weigh      hold them down and sum, over many seeds: laid unsolved, their
 ##              plan of pushes (and the plate to stand on) solves them, the
 ##              plan short of its last push does not, a sum must be held.
@@ -90,6 +114,7 @@ func _wiring() -> MineWiring:
 	w.solid_fn = _solid
 	w.clear_fn = func(lo: Vector3i, hi: Vector3i) -> Dictionary: return _fill(lo, hi, 0)
 	w.lay_fn = func(lo: Vector3i, hi: Vector3i, mat: int) -> Dictionary: return _fill(lo, hi, mat)
+	w.mark_fn = func(_lo: Vector3i, _hi: Vector3i, _mat: int) -> int: return 0
 	w.bodies_fn = func() -> Array: return []
 	root.add_child(w)
 	return w
@@ -110,6 +135,9 @@ func _init() -> void:
 	_sliding()
 	_blocks()
 	_weigh()
+	_aqueduct()
+	_shape()
+	_reset()
 	_items()
 	_w.queue_free()
 	PuzzleSites.boxes = []
@@ -350,7 +378,7 @@ func _new_seed() -> void:
 		seen.append(str(w.sites[id].kind))
 		var n := (w.sites[id].devs as Array).size()
 		var all := 0
-		for it in [&"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"slide_piece", &"slide_piece_long", &"slide_key"]:
+		for it in [&"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"slide_piece", &"slide_piece_long", &"slide_key", &"reset_lever"]:
 			all += _parts(w, it).size()
 		_ok("  %s: its parts only, none of the old one's" % seen[-1], n > 0 and all == n, "%d vs %d" % [all, n])
 	seen.sort()
@@ -683,15 +711,15 @@ func _chest() -> void:
 func _items() -> void:
 	print("items")
 	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest", &"slide_piece",
-			&"slide_piece_long", &"slide_key", &"push_block"]:
+			&"slide_piece_long", &"slide_key", &"push_block", &"reset_lever"]:
 		_ok("%s is an item" % id, ItemCatalog.has(id))
 	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long",
-			&"slide_key", &"push_block"]:
+			&"slide_key", &"push_block", &"reset_lever"]:
 		_ok("%s is a device" % id, MineWiring.is_device(id) and ItemCatalog.kind(id) == "device")
 	_ok("the locked chest is a chest", ItemCatalog.kind(&"locked_chest") == "chest")
 	var listed := WiringGuide.part_ids()
 	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest", &"slide_piece",
-			&"slide_piece_long", &"slide_key", &"push_block"]:
+			&"slide_piece_long", &"slide_key", &"push_block", &"reset_lever"]:
 		_ok("%s is in the wiring guide" % id, listed.has(id))
 
 
@@ -1021,3 +1049,394 @@ func _weigh() -> void:
 			tab = str(w.devices[c].text)
 	_ok("sum: every plate has a number, the tablet the target", nums and tab.contains(str(int(s.data.target))), tab)
 	w.free()
+
+
+func _lever_of(w: MineWiring, s: Dictionary) -> Vector3i:
+	for c in s.devs:
+		if w.devices.has(c) and w.devices[c].item == &"reset_lever":
+			return c
+	return Vector3i(1 << 30, 0, 0)
+
+
+func _reset() -> void:
+	print("reset")
+	var ok_all := true
+	for kind in PuzzleSites.KINDS:
+		var ws := _plate_site(kind, 4, 1)
+		var w: MineWiring = ws[0]
+		var lv := _lever_of(w, ws[1])
+		ok_all = ok_all and w.devices.has(lv) and PuzzleSites.device_sealed(w, lv)
+		w.free()
+	_ok("every kind lays a reset lever by its solve brick, sealed with it", ok_all)
+	# A board played, then reset by RMB: back as it started, still solvable.
+	var ws := _plate_site("sliding", 12, 1)
+	var w: MineWiring = ws[0]
+	var s: Dictionary = ws[1]
+	var start := str(s.data.pieces)
+	var sol: Array = PuzzleSites.solution(w, s)
+	for i in mini(3, sol.size() - 1):
+		_play_move(w, s, sol[i])
+	_ok("played: the board has moved", str(s.data.pieces) != start and bool(s.moved))
+	var r0 := PuzzleSites.resets
+	_ok("RMB on the reset lever", w.use_device(_lever_of(w, s), "use"))
+	_ok("the board is back as it started, every piece where it says", str(s.data.pieces) == start
+			and _piece_cells_ok(w, s) == "" and PuzzleSites.resets == r0 + 1 and not bool(s.moved))
+	_ok("the subtitle says so", PuzzleSites.last_said.contains("sets itself back"), PuzzleSites.last_said)
+	_ok("free, and again", w.use_device(_lever_of(w, s), "use") and PuzzleSites.resets == r0 + 2)
+	for m in sol:
+		_play_move(w, s, m)
+	_ticks(w, 2)
+	_ok("after a reset its answer still solves it", bool(s.solved))
+	w.use_device(_lever_of(w, s), "use")
+	_ok("solved: the lever resets nothing", bool(s.solved) and PuzzleSites.resets == r0 + 2
+			and PuzzleSites.last_said.contains("stays solved"))
+	w.free()
+	# Blocks pushed, dials turned: back too.
+	var wb := _plate_site("hold_down", 7, 1)
+	var bw: MineWiring = wb[0]
+	var bs: Dictionary = wb[1]
+	var plan: Array = PuzzleSites.solution(bw, bs)
+	var bi := int(plan[0][0])
+	var b0 := PuzzlePlates.block_of(bw, bs, bi)
+	_push_plan(bw, bs, plan[0])
+	var moved_away: bool = not bw.devices.has(b0) or bw.devices[b0].item != &"push_block"
+	bw.use_device(_lever_of(bw, bs), "use")
+	_ok("hold down: a pushed block is back where it started", moved_away and PuzzlePlates.block_of(bw, bs, bi) == b0,
+			"pushed %s, at %s, was %s, plan %s" % [moved_away, PuzzlePlates.block_of(bw, bs, bi), b0, str(plan[0])])
+	bw.free()
+	var wc := _plate_site("combination", 7, 1)
+	var cw: MineWiring = wc[0]
+	var cs: Dictionary = wc[1]
+	var dial := _parts(cw, &"dial")[0] as Vector3i
+	var d0 := int(cw.devices[dial].setting)
+	cw.use_device(dial, "use")
+	cw.use_device(_lever_of(cw, cs), "use")
+	_ok("combination: a turned dial is back", int(cw.devices[dial].setting) == d0)
+	cw.free()
+	# Left alone: resets itself after AWAY_TICKS with no player near.
+	var wa := _plate_site("sliding", 12, 1)
+	var aw: MineWiring = wa[0]
+	var a_s: Dictionary = wa[1]
+	var a_start := str(a_s.data.pieces)
+	var r1 := PuzzleSites.resets
+	var mid := (Vector3(a_s.lo) + Vector3(a_s.hi)) * 0.5 * 0.35
+	_ticks(aw, PuzzleSites.AWAY_TICKS + 5)
+	_ok("never played: no reset however long", PuzzleSites.resets == r1)
+	_play_move(aw, a_s, PuzzleSites.solution(aw, a_s)[0])
+	var played := str(a_s.data.pieces)
+	_bodies = [Vector3(mid.x, 0.0, mid.z)]   # the player on the board
+	_ticks(aw, PuzzleSites.AWAY_TICKS + 5)
+	_ok("played, a player near: it waits", str(a_s.data.pieces) == played)
+	_bodies = [Vector3(mid.x + 40.0, 0.0, mid.z)]   # gone, still in loaded range
+	_ticks(aw, PuzzleSites.AWAY_TICKS - 10)
+	_ok("gone a while: not yet", str(a_s.data.pieces) == played)
+	# Saved part way: the countdown starts again after a load, the board kept.
+	var saved: Variant = JSON.parse_string(JSON.stringify(aw.to_save()))
+	_ticks(aw, 20)
+	_ok("gone long enough: it set itself back", str(a_s.data.pieces) == a_start and not bool(a_s.moved))
+	var lb := _wiring()
+	lb.bodies_fn = func() -> Array: return _bodies
+	lb.restore(saved)
+	var ls: Dictionary = lb.sites.values()[0]
+	_ok("saved played: still played after a load", bool(ls.moved) and str(ls.data.pieces) == played)
+	_bodies = [Vector3(mid.x + 200.0, 0.0, mid.z)]   # far past the loaded range
+	_ticks(lb, PuzzleSites.AWAY_TICKS + 5)
+	_ok("too far for its ground to be loaded: it waits", str(ls.data.pieces) == played)
+	_bodies = [Vector3(mid.x + 60.0, 0.0, mid.z)]
+	_ticks(lb, 2)
+	_ok("back within range: it resets", str(ls.data.pieces) == a_start)
+	_bodies = []
+	lb.free()
+	aw.free()
+
+
+# --- step 4: the aqueduct (Docs/MinePuzzles.md 15) ----------------------------
+
+var _wet := {}   # course cell -> fluid (the probe's water)
+
+
+func _aq_site(kind: String, sd: int, diff := 1, y := 0) -> Array:
+	_wet.clear()
+	PuzzleAqueduct.place_fn = func(c: Vector3i, fl: int) -> void: _wet[c] = fl
+	PuzzleAqueduct.remove_fn = func(c: Vector3i) -> void: _wet.erase(c)
+	var w := _wiring()
+	_cells.clear()
+	_bodies = []
+	w.bodies_fn = func() -> Array: return _bodies
+	if y > 0:
+		_fill(Vector3i(-40, 0, -40), Vector3i(40, y - 1, 40), 1)
+	w.place_device(Vector3i(0, y, 0), &"solve_brick", false, true, 0)
+	var id := PuzzleSites.make_site(w, Vector3i(0, y, 0), 0, kind, sd, diff)
+	_ticks(w, 2)
+	return [w, w.sites[id]]
+
+
+## "" when every tile's walls in the ground are the model's.
+func _aq_walls_ok(w: MineWiring, s: Dictionary) -> String:
+	for j in PuzzleAqueduct.N:
+		for i in PuzzleAqueduct.N:
+			var o := PuzzleAqueduct._tile_uv(i, j)
+			var shut := {}
+			for r in PuzzleAqueduct.walls(PuzzleAqueduct.open_of(s, i, j)):
+				for a in range(int(r[0]), int(r[2]) + 1):
+					for b in range(int(r[1]), int(r[3]) + 1):
+						shut[Vector2i(a, b)] = true
+			for a in PuzzleAqueduct.T:
+				for b in PuzzleAqueduct.T:
+					var c := PuzzleAqueduct._at(w, s, o.x + a, o.y + b, 1)
+					if w._solid(c) != shut.has(Vector2i(a, b)):
+						return "tile %d,%d cell %d,%d: ground %s, model %s" % [i, j, a, b, w._solid(c), shut.has(Vector2i(a, b))]
+	return ""
+
+
+func _aq_wet_ok(w: MineWiring, s: Dictionary) -> String:
+	var want := {}
+	for c in PuzzleAqueduct.wet_cells(w, s):
+		want[c] = true
+	if want.size() != _wet.size():
+		return "%d wet, %d want" % [_wet.size(), want.size()]
+	for c in want:
+		if not _wet.has(c):
+			return "%s dry" % c
+	return ""
+
+
+## A cell of tile (i, j) to RMB: its corner wall (always a wall).
+func _aq_cell(w: MineWiring, s: Dictionary, i: int, j: int) -> Vector3i:
+	var o := PuzzleAqueduct._tile_uv(i, j)
+	return PuzzleAqueduct._at(w, s, o.x, o.y, 1)
+
+
+func _aqueduct() -> void:
+	print("aqueduct")
+	var ok_all := true
+	var bad := ""
+	var n := 0
+	for kind in ["aqueduct", "lava_aqueduct"]:
+		for diff in [0, 1, 2]:
+			for sd in 6:
+				var ws := _aq_site(kind, sd * 13 + diff, diff)
+				var w: MineWiring = ws[0]
+				var s: Dictionary = ws[1]
+				n += 1
+				var why := _aq_walls_ok(w, s)
+				if why == "" and (bool(s.solved) or PuzzleAqueduct.check(w, s)):
+					why = "starts solved"
+				if why == "":
+					why = _aq_wet_ok(w, s)
+				var fl := BrickFluid.LAVA if kind == "lava_aqueduct" else BrickFluid.WATER
+				if why == "" and _wet.values().any(func(f): return int(f) != fl):
+					why = "the wrong fluid"
+				var sol: Array = PuzzleSites.solution(w, s)
+				if why == "" and sol.is_empty():
+					why = "nothing to turn"
+				for m in sol:
+					if why != "":
+						break
+					for k in int(m[2]):
+						if not PuzzleSites.use_cell(w, _aq_cell(w, s, int(m[0]), int(m[1])), "use"):
+							why = "tile %s did not turn (%s)" % [str(m), PuzzleSites.last_said]
+							break
+					if why == "":
+						why = _aq_walls_ok(w, s)
+					if why == "":
+						why = _aq_wet_ok(w, s)
+				_ticks(w, 2)
+				if why == "" and not bool(s.solved):
+					why = "not solved by its turns"
+				if why != "":
+					ok_all = false
+					bad = "%s seed %d diff %d: %s" % [kind, sd * 13 + diff, diff, why]
+				w.free()
+	_ok("aqueducts (%d, water and lava): unsolved, walls as the model, water where joined; RMB by its answer solves it, walls and water following each turn" % n,
+			ok_all, bad)
+	# One closely.
+	var ws := _aq_site("aqueduct", 21, 1)
+	var w: MineWiring = ws[0]
+	var s: Dictionary = ws[1]
+	_ok("its tiles and floor are sealed", PuzzleSites.cell_sealed(_aq_cell(w, s, 1, 1)))
+	_ok("and the ground under its solve brick", PuzzleSites.cell_sealed(Vector3i(s.solve) + Vector3i(0, -1, 0))
+			and PuzzleSites.cell_sealed(Vector3i(s.solve) + Vector3i(0, -3, 0))
+			and not PuzzleSites.cell_sealed(Vector3i(s.solve) + Vector3i(0, -4, 0)))
+	var before := str(s.data.tiles)
+	PuzzleSites.use_cell(w, _aq_cell(w, s, 2, 2), "use")
+	PuzzleSites.use_cell(w, _aq_cell(w, s, 2, 2), "use2")
+	_ok("a turn right then left: as it was, walls too", str(s.data.tiles) == before and _aq_walls_ok(w, s) == "")
+	# The channel's floor turns it too.
+	var o := PuzzleAqueduct._tile_uv(1, 2)
+	var floor_cell := PuzzleAqueduct._at(w, s, o.x + 1, o.y + 1, -1)
+	var t0 := int(s.data.tiles[2 * 4 + 1][1])
+	PuzzleSites.use_cell(w, floor_cell, "use")
+	_ok("RMB on a tile's channel floor turns it", int(s.data.tiles[2 * 4 + 1][1]) != t0 and _aq_walls_ok(w, s) == "")
+	# Someone standing in it.
+	var mid := PuzzleAqueduct._at(w, s, o.x + 2, o.y + 2)
+	_bodies = [Vector3(mid.x * 0.35, mid.y * 0.14, mid.z * 0.35)]
+	var t1 := str(s.data.tiles)
+	PuzzleSites.use_cell(w, floor_cell, "use")
+	_ok("someone in the tile: it will not turn", str(s.data.tiles) == t1 and PuzzleSites.last_said.contains("step off"),
+			PuzzleSites.last_said)
+	_bodies = []
+	# A brick of the player's in the channel.
+	var oc: Vector2i = PuzzleAqueduct.open_cells(PuzzleAqueduct.open_of(s, 1, 2))[0]
+	var pc := PuzzleAqueduct._at(w, s, o.x + oc.x, o.y + oc.y, 0)
+	_fill(pc, pc + Vector3i(0, 2, 0), 1)
+	PuzzleSites.use_cell(w, floor_cell, "use")
+	_ok("a brick of the player's in it: it will not turn", str(s.data.tiles) == t1
+			and PuzzleSites.last_said.contains("in the way"), PuzzleSites.last_said)
+	_fill(pc, pc + Vector3i(0, 2, 0), 0)
+	# Saved and loaded.
+	var saved: Variant = JSON.parse_string(JSON.stringify(w.to_save()))
+	var wb := _wiring()
+	wb.restore(saved)
+	var sb: Dictionary = wb.sites.values()[0]
+	_ok("saved and loaded: the tiles, the water's cells", str(sb.data.tiles) == str(s.data.tiles)
+			and (sb.data.wet as Array).size() == (s.data.wet as Array).size() and str(sb.kind) == "aqueduct")
+	wb.free()
+	# Reset: the water taken, laid again as it started.
+	var lever := _lever_of(w, s)
+	w.use_device(lever, "use")
+	_ok("reset: as it started, the water only where that joins", _aq_walls_ok(w, s) == "" and _aq_wet_ok(w, s) == "")
+	# The wrench's next kind takes the water.
+	w.use_device(s.solve, "turn")
+	_ok("the next kind (lava): its water gone, only lava", str(s.kind) == "lava_aqueduct" and not _wet.is_empty()
+			and _wet.values().all(func(f): return int(f) == BrickFluid.LAVA), "%d cells, kind %s" % [_wet.size(), str(s.kind)])
+	w.use_device(s.solve, "turn")
+	_ok("and the next: none left", _wet.is_empty(), str(_wet.size()))
+	w.free()
+	# A floor off the course: raised to it.
+	var wy := _aq_site("aqueduct", 4, 1, 1)
+	var yw: MineWiring = wy[0]
+	var ys: Dictionary = wy[1]
+	_ok("a solve brick on a floor a plate off the course: the channels on the next course",
+			PuzzleAqueduct.base_y(ys) == 3 and _aq_walls_ok(yw, ys) == "" and yw._solid(PuzzleAqueduct._at(yw, ys, 5, 5, -1)))
+	yw.free()
+	PuzzleAqueduct.place_fn = Callable()
+	PuzzleAqueduct.remove_fn = Callable()
+
+
+# --- step 5: shape / mould (Docs/MinePuzzles.md 16) -----------------------------
+
+## Build cells (the frame's own (u, v)) a course high, as a player would: the
+## ground changes, the wiring is told.
+func _sh_build(w: MineWiring, s: Dictionary, cells: Array, fill := 1) -> void:
+	var fr := PuzzleShape.frame(s)
+	for c in cells:
+		var k := PuzzleSites.at(w, s, int(fr[0]) + int(c.x), int(fr[1]) + int(c.y))
+		_fill(k, k + Vector3i(0, 2, 0), fill)
+		w.check(k, k + Vector3i(0, 2, 0))
+
+
+func _sh_cells(s: Dictionary) -> Array:
+	return (s.data.cells as Array).map(func(a): return Vector2i(int(a[0]), int(a[1])))
+
+
+func _shape() -> void:
+	print("shape")
+	var ok_all := true
+	var bad := ""
+	var n := 0
+	for diff in [0, 1, 2]:
+		for sd in 8:
+			var ws := _plate_site("shape", sd * 17 + diff, diff)
+			var w: MineWiring = ws[0]
+			var s: Dictionary = ws[1]
+			n += 1
+			var why := ""
+			var cells := _sh_cells(s)
+			var g: Array = PuzzleShape.SIZES[diff]
+			if cells.size() < int(g[1]) or cells.size() > int(g[2]):
+				why = "%d studs" % cells.size()
+			var mural := _first_item(w, s, &"clue_tile")
+			if why == "" and (not w.devices.has(mural) or str(w.devices[mural].get("shape", [])) != str(s.data.cells)):
+				why = "the mural does not carry the shape"
+			if why == "" and bool(s.solved):
+				why = "starts solved"
+			_sh_build(w, s, cells.slice(0, cells.size() - 1))
+			_ticks(w, 2)
+			if why == "" and bool(s.solved):
+				why = "solved a stud short"
+			_sh_build(w, s, cells.slice(cells.size() - 1))
+			_ticks(w, 2)
+			if why == "" and not bool(s.solved):
+				why = "not solved by its shape"
+			if why != "":
+				ok_all = false
+				bad = "seed %d diff %d: %s" % [sd * 17 + diff, diff, why]
+			w.free()
+	_ok("shapes (%d): the mural carries it, unsolved, not a stud short, solved built in the frame" % n, ok_all, bad)
+	# Moved, turned, a stud more, a second course.
+	ok_all = true
+	bad = ""
+	for diff in [0, 1, 2]:
+		for sd in 6:
+			var ws := _plate_site("shape", sd * 5 + 300 + diff, diff)
+			var w: MineWiring = ws[0]
+			var s: Dictionary = ws[1]
+			var want := _sh_cells(s)
+			var nf := int(PuzzleShape.frame(s)[2])
+			# Turned a quarter, then moved to the frame's corner.
+			var t := PuzzleShape.normal(PuzzleShape.turned(want))
+			var fits: bool = t.all(func(c): return c.x < nf and c.y < nf)
+			var chiral_turn: bool = not PuzzleShape.same(t, want, false)
+			if fits:
+				_sh_build(w, s, t)
+				_ticks(w, 2)
+				var expect: bool = diff < 2 or not chiral_turn
+				if bool(s.solved) != expect:
+					ok_all = false
+					bad = "diff %d seed %d: turned -> solved %s, want %s" % [diff, sd, bool(s.solved), expect]
+			w.free()
+	_ok("turned a quarter: solves at difficulty 0-1, not at 2 (unless the turn is the same shape)", ok_all, bad)
+	var ws := _plate_site("shape", 77, 1)
+	var w: MineWiring = ws[0]
+	var s: Dictionary = ws[1]
+	var want := PuzzleShape.normal(_sh_cells(s))
+	var nf := int(PuzzleShape.frame(s)[2])
+	var span := Vector2i(0, 0)
+	for c in want:
+		span = Vector2i(maxi(span.x, c.x), maxi(span.y, c.y))
+	var off := Vector2i(nf - 1 - span.x, nf - 1 - span.y)
+	var moved: Array = want.map(func(c): return c + off)
+	_sh_build(w, s, moved)
+	var fr := PuzzleShape.frame(s)
+	var top := PuzzleSites.at(w, s, int(fr[0]) + moved[0].x, int(fr[1]) + moved[0].y, 3)
+	_fill(top, top + Vector3i(0, 2, 0), 1)   # a second course on top: does not count
+	# A stud more first: not yet.
+	var extra := Vector2i(-1, -1)
+	for u in nf:
+		for v in nf:
+			if extra.x < 0 and not moved.has(Vector2i(u, v)):
+				extra = Vector2i(u, v)
+	_sh_build(w, s, [extra])
+	_ticks(w, 2)
+	_ok("a stud more than the shape: not solved", not bool(s.solved))
+	var floor_free := not PuzzleSites.cell_sealed(PuzzleSites.at(w, s, int(fr[0]) + extra.x, int(fr[1]) + extra.y))
+	_ok("the frame's studs are the player's: not sealed (the floor under them is)", floor_free
+			and PuzzleSites.cell_sealed(PuzzleSites.at(w, s, int(fr[0]) + extra.x, int(fr[1]) + extra.y, -1)))
+	_ok("building in it counts as playing it (the self-reset)", bool(s.moved))
+	# Saved before it is solved: the mural's shape comes back.
+	var saved: Variant = JSON.parse_string(JSON.stringify(w.to_save()))
+	var wb := _wiring()
+	wb.restore(saved)
+	var sb: Dictionary = wb.sites.values()[0]
+	var mb := _first_item(wb, sb, &"clue_tile")
+	_ok("saved and loaded: the shape, its mural", str(sb.kind) == "shape" and wb.devices.has(mb)
+			and str(PuzzleShape.normal((wb.devices[mb].shape as Array).map(func(a): return Vector2i(int(a[0]), int(a[1]))))) == str(want))
+	wb.free()
+	# Reset clears the half-built shape.
+	w.use_device(_lever_of(w, s), "use")
+	_ok("the reset lever clears what was built in the frame", PuzzleShape.built(w, s).is_empty() and not bool(s.solved))
+	# Built again, moved to the far corner, a second course on top: solved.
+	_sh_build(w, s, moved)
+	_fill(top, top + Vector3i(0, 2, 0), 1)
+	w.check(top, top + Vector3i(0, 2, 0))
+	_ticks(w, 2)
+	_ok("built anywhere in the frame (moved to its far corner), a second course on top: solved", bool(s.solved))
+	w.free()
+
+
+func _first_item(w: MineWiring, s: Dictionary, item: StringName) -> Vector3i:
+	for c in s.devs:
+		if w.devices.has(c) and w.devices[c].item == item:
+			return c
+	return Vector3i(1 << 30, 0, 0)

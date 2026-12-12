@@ -718,6 +718,11 @@ func _break_cells() -> Array[Vector3i]:
 	return [a[0], z[1]]
 
 
+## No puzzle sites in the world (the common case: nothing to ask).
+func sites_empty() -> bool:
+	return host == null or host.wiring == null or (host.wiring.sites as Dictionary).is_empty()
+
+
 func break_target() -> bool:
 	if _is_fluid_item(hand_kind()):
 		return take_fluid()
@@ -943,6 +948,8 @@ func _exit_tree() -> void:
 
 
 func place_target() -> bool:
+	if hand_kind() == "bow":
+		return shoot_bow()      # aimed anywhere, the sky too (Docs/MineWiring.md 42.10)
 	if target.is_empty():
 		update_target()
 		if target.is_empty():
@@ -985,6 +992,11 @@ func place_target() -> bool:
 			if used and not inv.creative:
 				inv.add_item(ItemStack.make(it, 1))
 				inv.changed.emit()
+		elif hand_kind() != "wrench" and not Input.is_key_pressed(KEY_SHIFT) \
+				and WiringKeys.takes_hand(host.wiring.devices[dev].item):
+			# A keyhole takes the key in hand or gives its key back; an item
+			# detector is set to the item in hand (Docs/MineWiring.md 41.2).
+			used = _use_hand_part(dev)
 		else:
 			# Shift + RMB: a wire link's second antenna colour (stage 7). Where
 			# it was hit: a sliding brick's end (Docs/MinePuzzles.md 13).
@@ -996,6 +1008,12 @@ func place_target() -> bool:
 			log_blocks.append("use device %s" % dev)
 		target = {}
 		return used
+	# A puzzle's own ground (Docs/MinePuzzles.md 15): an aqueduct's tile turns.
+	if target.has("cell") and not rmb_repeat and hand_kind() != "wrench" and not sites_empty() \
+			and PuzzleSites.use_cell(host.wiring, target.cell, "use2" if Input.is_key_pressed(KEY_SHIFT) else "use"):
+		log_blocks.append("turn puzzle tile %s" % target.cell)
+		target = {}
+		return true
 	# A fence gate opens or shuts (Docs/MineCreatures.md 11), whatever is in the hand.
 	if host.mobs != null and not rmb_repeat and host.mobs.use_gate(target.get("cell", Vector3i(1 << 30, 0, 0))):
 		log_blocks.append("gate %s" % target.get("cell"))
@@ -1105,6 +1123,51 @@ func place_target() -> bool:
 	host.terrain_edited(res)
 	target = {}
 	return true
+
+
+## THE BOW (Docs/MineWiring.md 42.10): RMB shoots one arrow from what is
+## carried (creative: free) along the eye, BOW_EVERY s apart -- the shooter's
+## arrow (WiringArrow), hurting what it hits, lying where it lands.
+const BOW_EVERY := 0.7
+var _bow_next := 0.0
+var bow_shots := 0
+
+
+func shoot_bow() -> bool:
+	var now := Time.get_ticks_msec() / 1000.0
+	if now < _bow_next or host == null or host.wiring == null:
+		return false
+	if inv.take_item(&"arrow", 1) < 1:
+		log_blocks.append("bow: no arrows")
+		return false
+	_bow_next = now + BOW_EVERY
+	var ec: Camera3D = host._eye_camera()
+	var dir := -ec.global_transform.basis.z
+	var ex: Array[RID] = []
+	if host.get("pawn") != null and host.pawn.body != null:
+		ex.append(host.pawn.body.get_rid())
+	WiringArrow.shoot(host, ec.global_position + dir * 0.5, dir, host.drops, host.wiring, ex)
+	inv.changed.emit()
+	bow_shots += 1
+	log_blocks.append("bow shot")
+	return true
+
+
+## RMB with the hand's item on a keyhole or an item detector: a key goes in
+## (used from the hand) or comes back out (into the inventory, or dropped).
+func _use_hand_part(dev: Vector3i) -> bool:
+	var r: Dictionary = WiringKeys.use_hand(host.wiring, dev, inv.hand())
+	if r.has("say"):
+		PuzzleSites.say(host.wiring, str(r.say))
+	if int(r.get("take", 0)) > 0:
+		inv.consume_hand(int(r.take))
+	if r.has("give"):
+		var left := inv.add_item(r.give)
+		if left != null and host.drops != null:
+			host.drops.spawn(left, host.wiring.device_box(dev).get_center())
+	if bool(r.get("used", false)):
+		inv.changed.emit()
+	return bool(r.get("used", false))
 
 
 ## A PIECE item's RMB (Docs/TerrainRegions.md 14.6): in front of the step

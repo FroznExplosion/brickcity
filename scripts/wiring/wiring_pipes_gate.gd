@@ -290,8 +290,11 @@ func _part_c(x0: int, z0: int, y: int, top: int) -> void:
 			wet = true
 		if wet and int(wr.devices[outlet].get("moved", 0)) >= 4:
 			break
-	g.check("outlet: the valve opened, real water runs out of its front onto the ground (%d tiles)"
-			% int(wr.devices[outlet].get("moved", 0)), wet and int(wr.devices[outlet].get("moved", 0)) >= 4)
+	g.check(("outlet: the valve opened, real water runs out of its front onto the ground (%d tiles; outlet pressure %d,"
+			+ " valve %s, lake/river top at the pond %d, at its front %d, front %s)")
+			% [int(wr.devices[outlet].get("moved", 0)), int(wr.devices[outlet].out), wr.devices[valve].on,
+			BrickFluid.lake_top(a, b), BrickFluid.lake_top(front.x, front.z), BrickFluid.cell_info(front)],
+			wet and int(wr.devices[outlet].get("moved", 0)) >= 4)
 	await g._picture(Vector3((a + 3) * stud, y * plate, (b - 2) * stud), Vector3(-1.4, 2.4, 2.2), "wiring_pipes_out.png")
 	var fell := false
 	for i in 80:

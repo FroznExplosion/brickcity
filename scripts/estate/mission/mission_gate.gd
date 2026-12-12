@@ -157,7 +157,7 @@ func _possess_check(wall: TDDamageable) -> void:
 	put_down(g)
 	if is_instance_valid(wall):
 		s.repair_for(s.my_pid, String(wall.get_meta(&"tower_id", "")))
-	await go(MissionHouse.FRAME + Vector3(0, 0, 1.5))
+	await go(s.house.frame + Vector3(0, 0, 1.5))
 	await frames(2)
 
 
@@ -245,22 +245,22 @@ func _room_reset() -> void:
 func _rebuild() -> void:
 	var w := s.wallets
 	var before := w.get_value(s.my_pid, w.bricks_field())
-	await go(MissionHouse.STAIR_CENTRE + Vector3(1.2, 0, 0))
+	await go(s.house.stair_centre + Vector3(1.2, 0, 0))
 	var n := 0
 	while not s.stair_done() and n < 200:
 		s.interact(s.my_pid)
 		n += 1
 	await frames(3)
 	var spent := before - w.get_value(s.my_pid, w.bricks_field())
-	var top := MissionHouse.STAIR_CORNER + Vector3(0.2, 3.0, 0.9)
+	var top := s.house.stair_corner + Vector3(0.2, 3.0, 0.9)
 	var q := PhysicsRayQueryParameters3D.create(top, top + Vector3.DOWN * 3.0, Layers.STRUCTURE)
 	var ray_hit := s.get_world_3d().direct_space_state.intersect_ray(q)
 	var step_y: float = (ray_hit.position as Vector3).y if not ray_hit.is_empty() else -1.0
 	check("the attic stair built from %d of the player's bricks, its top step at %.2f m" % [roundi(spent), step_y],
-			s.stair_done() and int(spent) == s.stair_total() and absf(step_y - MissionHouse.ATTIC_FLOOR) < 0.05)
-	check("...and its rebuild-gap panel is intact (EstatePanelState: %s)" % s.panel_state.state_of(MissionHouse.STAIR_ID),
-			s.panel_state.state_of(MissionHouse.STAIR_ID) == "intact"
-			and s.panels.look(MissionHouse.STAIR_ID) == "intact")
+			s.stair_done() and int(spent) == s.stair_total() and absf(step_y - s.house.attic_floor) < 0.05)
+	check("...and its rebuild-gap panel is intact (EstatePanelState: %s)" % s.panel_state.state_of(s.house.stair_id),
+			s.panel_state.state_of(s.house.stair_id) == "intact"
+			and s.panels.look(s.house.stair_id) == "intact")
 
 
 ## The nursery's Hangman: its sinks reach the player (pull, slow, a scream).
@@ -325,7 +325,7 @@ func run(scene: MissionScene) -> void:
 	clear_free()
 
 	# ---------------------------------------------------------------- entry
-	await go(Vector3(0, 0, MissionHouse.PORCH_Z - 1.0))
+	await go(Vector3(0, 0, s.house.porch_z - 1.0))
 	await frames(5)
 	check("past the porch: ENTRY, the front door slams, the foyer wakes",
 			d.act() == MissionState.Act.ENTRY and s.door_shut("front")
@@ -379,7 +379,7 @@ func run(scene: MissionScene) -> void:
 	await frames(5)
 	await _rebuild()
 	for pid in ["p2", "p3"]:
-		var rid: String = MissionHouse.PIECE_ROOMS[pid]
+		var rid: String = s.house.piece_rooms[pid]
 		var room: HauntRoom = s.rooms[rid]
 		var b: AABB = s.house.rooms[rid].box
 		await go(b.get_center())
@@ -409,9 +409,9 @@ func run(scene: MissionScene) -> void:
 	await frames(5)
 
 	# ---------------------------------------------------------------- holdout
-	await go(MissionHouse.CONSERVATORY_DOOR + Vector3(0, 0, 0.5))
+	await go(s.house.conservatory_door + Vector3(0, 0, 0.5))
 	check("CP2 at the conservatory door with every piece", d.state.checkpoint == "cp2")
-	await go(MissionHouse.FRAME + Vector3(0, 0, 1.5))
+	await go(s.house.frame + Vector3(0, 0, 1.5))
 	s.interact(s.my_pid)
 	await frames(3)
 	check("the holdout bursts the conservatory's windows (panels %s, %s)" % [
@@ -462,7 +462,7 @@ func run(scene: MissionScene) -> void:
 	await _possess_check(wall)
 	var whole := await until(func() -> bool: return bool(d.state.seal.whole), 30.0, func() -> void:
 		for g in s.stand.live_ghosts():
-			if (g as BaseGhost).global_position.distance_to(MissionHouse.FRAME) < 9.0:
+			if (g as BaseGhost).global_position.distance_to(s.house.frame) < 9.0:
 				put_down(g))
 	await frames(3)
 	check("the Seal whole: DESCENT, CP3, the cellar door open, the stand over",
@@ -507,7 +507,7 @@ func run(scene: MissionScene) -> void:
 	clear_free()
 
 	# ---------------------------------------------------------------- defense
-	await go(MissionHouse.PORTAL_DOOR)
+	await go(s.house.portal_door)
 	await frames(3)
 	check("the portal door: CP4, DEFENSE, the Seal on the portal, one lane open",
 			d.state.checkpoint == "cp4" and d.act() == MissionState.Act.DEFENSE
