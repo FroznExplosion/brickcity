@@ -26,10 +26,11 @@ const GROUPS := [
 	["Logic", [&"not_gate", &"and_gate", &"or_gate", &"xor_gate", &"latch", &"delay", &"pulse", &"counter", &"comparator", &"sequencer"]],
 	["Shows and opens", [&"lamp", &"number_display", &"door", &"trapdoor", &"gate_tile"]],
 	["Moves bricks", [&"piston", &"sticky_piston", &"turntable", &"winch", &"release_brick"]],
+	["Lays and breaks", [&"placer", &"breaker"]],
 	["Traps", [&"dispenser", &"arrow", &"dropper", &"alarm"]],
 	["Wireless", [&"wire_transmitter", &"wire_receiver"]],
 	["Water pressure", [&"pipe", &"pipe_brick", &"intake", &"hose_reel", &"pump", &"valve", &"pressure_sensor", &"hydraulic_piston", &"outlet", &"water_jet"]],
-	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest"]],
+	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long", &"slide_key", &"push_block", &"locked_chest"]],
 ]
 
 ## A line more for the parts that need one.
@@ -54,6 +55,8 @@ const TIPS := {
 	&"piston": "It moves blocks you placed (and loose sand or gravel), never the world's own ground. Whatever stands on what it pushes rides along.",
 	&"turntable": "Swing mode, a wall section on it, a hidden lever: a revolving secret door. Step mode on a clock: a turning bridge.",
 	&"winch": "A portcullis: a row of bars hung from a top bar, the winch over the gateway hooked to it, a lever inside. The bars lift off the floor; the world's own ground is never pulled up with them.",
+	&"placer": "Behind a doorway, facing into it, on a pressure tile past the door: a wall that seals behind whoever walks in. Fill it with sand and it falls into the gap.",
+	&"breaker": "On a clock it eats one brick a pulse. Right-click for a reach of 2: standing on a brick in front of a piston, it clears the way for that brick too, so the piston can push both into the hole.",
 	&"release_brick": "Hold a bridge or a roof up on release bricks: power them and the real collapse drops it. One course of bricks alone is not joined sideways -- build two lapped courses so the rest holds until you let go.",
 	&"dispenser": "Weapons do damage (arrows, a gun's rounds, grenades); anything else lands as an item a few metres out. A gun stays in it and reloads by itself.",
 	&"dropper": "The quiet one: it only ever drops a pickup.",
@@ -69,7 +72,9 @@ const TIPS := {
 	&"water_jet": "Facing across a bridge, on a motion sensor and a pump: whoever crosses is blown off. Facing up: a fountain that throws you up a ledge.",
 	&"wire_transmitter": "Same two antenna colours = same channel. Use it to fire a trap far away with no wire to follow.",
 	&"solve_brick": "Set a wire receiver to its channel beside a door, a gate tile or a dropper: that is what the puzzle opens. It is sealed with the puzzle, and from then on only the puzzle opens it -- no lever or wire of yours. The wrench's right-click lays the next kind of puzzle.",
-	&"puzzle_plate": "Puzzles made of plates: light them all, light each once in a line, step them in the tablet's order, or play back the tune.",
+	&"puzzle_plate": "Puzzles made of plates: light them all, light each once in a line, step them in the tablet's order, play back the tune, hold them all down with blocks, or weigh them to the tablet's number.",
+	&"slide_key": "The parking puzzle: slide the other bricks out of the way until the key can slide out of the gap in the frame. A brick always slides as far as it can go.",
+	&"push_block": "Push one onto a plate or a pressure tile and it stays pressed -- with no one standing there.",
 	&"dial": "Every dial of a puzzle has a coloured symbol on top; the clue tablets name the symbols.",
 	&"locked_chest": "Put it beside a wire receiver on a solve brick's channel: the treasure of a puzzle.",
 }
@@ -83,6 +88,8 @@ const TRAPS := [
 	"VAULT ALARM: observers facing the vault walls, all wired to an alarm through a pulse (20 ticks) so the siren is heard. Digging in calls every zombie near.",
 	"FLOOD ROOM: a pressure tile inside the room -> a NOT gate -> the door, so stepping in shuts it; the same tile -> a shooter loaded with a water or lava bucket over the room. A fluid sensor at the bottom can open the door again when it is full.",
 	"LAMP LURE: a night sensor turning on lamps over a path of pressure tiles at dusk.",
+	"SEALED BEHIND: a pressure tile just inside a doorway -> a delay of 5 -> placers in the wall beside the doorway, facing into it and loaded with stone. Whoever walks in is bricked in. Disarm: shoot the wire, or break the wall.",
+	"BORE STEP: a breaker with a reach of 2 standing on a brick in front of a piston, both on one sequencer: breaker on (it bites two bricks deep in front), then piston out -- the brick and the breaker step into the hole. One step a piston: a piston does not follow what it pushed.",
 	"THE THIRD STEP: a pressure tile -> a counter set to 3 -> a trapdoor just past the tile: the third time someone steps on it, the floor drops.",
 ]
 

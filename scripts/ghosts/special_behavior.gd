@@ -685,18 +685,26 @@ func _drop_patch() -> GhostSlimePatch:
 ## a fresh TorusMesh and StandardMaterial3D each time cost a 14-21 ms frame,
 ## Docs/EstateHouse.md 9.20); each ring fades by its own node's `transparency`. On the ghost's
 ## floor, not at world height 0, so it shows on an upper storey too.
-static var _ring_mesh: TorusMesh = null
-static var _ring_mats := {}
+##
+## The shared torus and materials hang on the world node (meta), not in static vars: a static
+## var keeps them past the scene, until the script itself goes at exit, after the renderer --
+## and freeing their RIDs then segfaults the quit (exit 139, defense gate, 2026-12-11).
+const RING_CACHE := &"_ghost_ring_cache"
 
 func _ring(at: Vector3, radius: float, col: Color) -> void:
 	var parent := _world()
 	if parent == null:
 		return
-	if _ring_mesh == null:
-		_ring_mesh = TorusMesh.new()
-		_ring_mesh.inner_radius = 0.86
-		_ring_mesh.outer_radius = 1.0
-	var mat: StandardMaterial3D = _ring_mats.get(col)
+	var cache: Dictionary = parent.get_meta(RING_CACHE) if parent.has_meta(RING_CACHE) else {}
+	if cache.is_empty():
+		parent.set_meta(RING_CACHE, cache)
+	var ring_mesh: TorusMesh = cache.get(&"mesh")
+	if ring_mesh == null:
+		ring_mesh = TorusMesh.new()
+		ring_mesh.inner_radius = 0.86
+		ring_mesh.outer_radius = 1.0
+		cache[&"mesh"] = ring_mesh
+	var mat: StandardMaterial3D = cache.get(col)
 	if mat == null:
 		mat = StandardMaterial3D.new()
 		mat.albedo_color = col
@@ -706,9 +714,9 @@ func _ring(at: Vector3, radius: float, col: Color) -> void:
 		mat.emission = col
 		mat.emission_energy_multiplier = 2.2
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_ring_mats[col] = mat
+		cache[col] = mat
 	var mi := MeshInstance3D.new()
-	mi.mesh = _ring_mesh
+	mi.mesh = ring_mesh
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)

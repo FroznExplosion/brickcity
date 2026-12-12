@@ -419,6 +419,16 @@ static func _model(d: Dictionary) -> Node3D:
 				else:
 					_part(inner, _box(Vector3(0.06, 0.45, 0.5)), _mat(Color(0.25, 0.25, 0.27), 0.4), Vector3(0.46, 0.45, 0))
 					_part(inner, _box(Vector3(0.08, 0.28, 0.3)), dark, Vector3(0.47, 0.45, 0))
+			elif dm == "placer" or dm == "breaker":
+				# A block facing +x: a placer's mouth with a brick half out of it,
+				# a breaker's steel bit.
+				_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(col, 0.6), Vector3(0, 0.45, 0))
+				if dm == "placer":
+					_part(inner, _box(Vector3(0.04, 0.6, 0.66)), _mat(Color(0.06, 0.06, 0.07), 0.8), Vector3(0.46, 0.45, 0))
+					_part(inner, _box(Vector3(0.18, 0.46, 0.52)), _mat(Color(0.85, 0.62, 0.2), 0.5), Vector3(0.5, 0.45, 0))
+				else:
+					_part(inner, _cyl(0.0, 0.28, 0.4), _mat(Color(0.7, 0.72, 0.76), 0.25), Vector3(0.64, 0.45, 0),
+							Basis(Vector3.BACK, -PI * 0.5))
 			elif dm == "release":
 				# A yellow brick with a stud, a dark band and its copper stripe.
 				_part(inner, _box(Vector3(0.6, 0.9, 0.6)), _mat(col, 0.5), Vector3(0, 0.45, 0))
@@ -474,6 +484,19 @@ static func _model(d: Dictionary) -> Node3D:
 				_part(inner, _box(Vector3(1.0, 0.7, 1.0)), _mat(col, 0.3), Vector3(0, 0.35, 0))
 				_part(inner, _box(Vector3(1.02, 0.14, 1.02)), _mat(Color(0.15, 0.12, 0.08), 0.6), Vector3(0, 0.27, 0))
 				_part(inner, _box(Vector3(0.4, 0.1, 0.4)), _mat(Color(1.0, 0.85, 0.4), 0.2, 1.0, true), Vector3(0, 0.75, 0))
+			elif dm == "slide":
+				# A long brick lying flat (the item's colour), a pale arrow on top (+x).
+				_part(inner, _box(Vector3(1.1, 0.4, 0.55)), _mat(col, 0.6), Vector3(0, 0.2, 0))
+				_part(inner, _box(Vector3(0.5, 0.06, 0.1)), _mat(Color(0.95, 0.93, 0.86), 0.5), Vector3(-0.05, 0.43, 0))
+				_part(inner, _cyl(0.16, 0.16, 0.06, 3), _mat(Color(0.95, 0.93, 0.86), 0.5), Vector3(0.28, 0.43, 0),
+						Basis(Vector3.UP, PI * 0.5))
+			elif dm == "block":
+				# A stone block, a dark band, four studs.
+				_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(col, 0.8), Vector3(0, 0.45, 0))
+				_part(inner, _box(Vector3(0.92, 0.14, 0.92)), _mat(col.darkened(0.35), 0.8), Vector3(0, 0.3, 0))
+				for sx in [-0.22, 0.22]:
+					for sz in [-0.22, 0.22]:
+						_part(inner, _cyl(0.13, 0.13, 0.12), _mat(col, 0.8), Vector3(sx, 0.96, sz))
 			elif dm == "pplate":
 				# A stone slab, a lit clear top.
 				_part(inner, _box(Vector3(1.0, 0.2, 1.0)), _mat(col, 0.75), Vector3(0, 0.1, 0))

@@ -14,6 +14,10 @@ extends RefCounted
 ## in it (air over a floor, 8 bricks tall or more, under a roof); the camera flies there
 ## and takes two pictures down the room's longest runs, lit by a lamp at the
 ## eye: user://dev/tgen_cave_<biome>_<k>.png, each spot printed.
+##
+## `-- --gate=tgen --sky`: floating islands (TerrainGen2.md 4). A scan out
+## from the spawn finds the three nearest islands; each is pictured from
+## beside it, from under it and from over it: user://dev/tgen_sky_<k>_<view>.png.
 
 var _w: Node
 
@@ -43,6 +47,11 @@ func _run() -> void:
 	var c0 := Vector2i(floori(e.x / stud), floori(e.z / stud))
 	if "--caves" in OS.get_cmdline_user_args():
 		await _caves(c0)
+		print("[tgen] done")
+		w.get_tree().quit()
+		return
+	if "--sky" in OS.get_cmdline_user_args():
+		await _sky(c0)
 		print("[tgen] done")
 		w.get_tree().quit()
 		return
@@ -197,3 +206,67 @@ func _cave_shots(floor_at: Vector3, name: String) -> void:
 	if cam0 != null:
 		cam0.current = true
 	cam.queue_free()
+
+
+## The three nearest floating islands, each from beside, under and over.
+func _sky(c0: Vector2i) -> void:
+	var w := _w
+	var stud := BrickWorld.get_stud_metres()
+	var plate := BrickWorld.get_plate_metres()
+	var names: PackedStringArray = BrickTerrain.biome_names()
+	var found: Array = []
+	for r in range(0, 9000, 30):
+		var n := maxi(1, int(TAU * r / 30.0))
+		for k in n:
+			var a := TAU * k / n
+			var c := c0 + Vector2i(int(r * cos(a)), int(r * sin(a)))
+			if BrickTerrain.sky_island_at(c.x, c.y).x == 0:
+				continue
+			# Its middle: halfway between its rims along x and z.
+			var lo := c
+			var hi := c
+			while hi.x - c.x < 2000 and BrickTerrain.sky_island_at(hi.x + 4, c.y).x > 0:
+				hi.x += 4
+			while c.x - lo.x < 2000 and BrickTerrain.sky_island_at(lo.x - 4, c.y).x > 0:
+				lo.x -= 4
+			var mx := (lo.x + hi.x) / 2
+			lo.y = c.y
+			hi.y = c.y
+			while hi.y - c.y < 2000 and BrickTerrain.sky_island_at(mx, hi.y + 4).x > 0:
+				hi.y += 4
+			while c.y - lo.y < 2000 and BrickTerrain.sky_island_at(mx, lo.y - 4).x > 0:
+				lo.y -= 4
+			var mid := Vector2i(mx, (lo.y + hi.y) / 2)
+			var dup := false
+			for f in found:
+				if (f.mid as Vector2i).distance_to(mid) < 120:
+					dup = true
+			if dup:
+				continue
+			var s := BrickTerrain.sky_island_at(mid.x, mid.y)
+			if s.x == 0:
+				s = BrickTerrain.sky_island_at(c.x, c.y)
+			var rad := maxf(hi.x - lo.x, hi.y - lo.y) * 0.5 * stud
+			found.append({"mid": mid, "top": s.z, "bottom": s.y, "r": rad})
+			print("[tgen] island %d at %s over %s: courses %d..%d, about %.0f m across, ground %.0f m under it" % [
+					found.size() - 1, mid, names[BrickTerrain.biome_at(mid.x, mid.y)], s.y, s.z, rad * 2.0,
+					(s.y * 3 - BrickTerrain.surface_plate(mid.x + int(rad / stud) + 40, mid.y)) * plate])
+			if found.size() >= 3:
+				break
+		if found.size() >= 3:
+			break
+	if found.is_empty():
+		print("[tgen] no floating island within 9000 studs")
+		return
+	for i in found.size():
+		var f: Dictionary = found[i]
+		var m := Vector3((f.mid.x + 0.5) * stud, 0.0, (f.mid.y + 0.5) * stud)
+		var top_m := (int(f.top) * 3 + 3) * plate
+		var bot_m := int(f.bottom) * 3 * plate
+		var r := maxf(float(f.r), 8.0)
+		var side := m + Vector3(r * 2.2 + 10.0, (top_m + bot_m) * 0.5 + 6.0, r * 1.2)
+		await _view(side, Vector3(m.x, (top_m + bot_m) * 0.5, m.z) - side, "sky_%d_side" % i, 220)
+		var under := m + Vector3(r * 1.1 + 6.0, bot_m - 16.0, r * 0.4)
+		await _view(under, Vector3(m.x, bot_m, m.z) - under, "sky_%d_under" % i, 160)
+		var over := m + Vector3(-r * 1.2, top_m + 25.0, -r * 1.2)
+		await _view(over, Vector3(m.x, top_m, m.z) - over, "sky_%d_over" % i, 160)

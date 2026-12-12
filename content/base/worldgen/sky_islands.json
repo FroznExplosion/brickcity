@@ -1,0 +1,4 @@
+{"name": "Sky Islands", "seed": 20261116,
+ "gen": {"sky_amount": 2.5, "sky_density": 35.0, "sky_layers": 3, "sky_layer_gap_m": 28.0, "sky_falls": 0.6,
+  "biomes": [{"name": "Plains", "sky": 0.2}, {"name": "Forest", "sky": 0.25}, {"name": "Birch Forest", "sky": 0.2},
+   {"name": "Snowy Plains", "sky": 0.15}, {"name": "Desert", "sky": 0.1}, {"name": "Dry Ocean", "sky": 0.15, "sky_size_m": 60.0}]}}

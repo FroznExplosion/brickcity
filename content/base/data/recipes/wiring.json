@@ -38,6 +38,10 @@
 		{ "name": "Dial", "inputs": { "#stone": 3, "cable": 2 }, "station": "workbench", "output": "dial", "category": "items" },
 		{ "name": "Clue tablet", "inputs": { "#stone": 6 }, "station": "workbench", "output": "clue_tile", "category": "items" },
 		{ "name": "Puzzle plate", "inputs": { "#stone": 6, "glass": 3, "cable": 1 }, "station": "workbench", "output": "puzzle_plate", "category": "items" },
+		{ "name": "Sliding brick", "inputs": { "#stone": 6, "cable": 1 }, "station": "workbench", "output": "slide_piece", "category": "items" },
+		{ "name": "Long sliding brick", "inputs": { "#stone": 9, "cable": 1 }, "station": "workbench", "output": "slide_piece_long", "category": "items" },
+		{ "name": "Key brick", "inputs": { "gold_ingot": 2, "#stone": 4 }, "station": "workbench", "output": "slide_key", "category": "items" },
+		{ "name": "Pushable block", "inputs": { "#stone": 8 }, "station": "workbench", "output": "push_block", "category": "items" },
 		{ "name": "Locked chest", "inputs": { "chest": 1, "iron_ingot": 2, "cable": 1 }, "station": "workbench", "output": "locked_chest", "category": "items" },
 		{ "name": "Pipes", "inputs": { "iron_ingot": 1, "glass": 1 }, "station": "workbench", "output": "pipe", "count": 8, "category": "items" },
 		{ "name": "Intake", "inputs": { "#stone": 3, "iron_ingot": 2 }, "station": "workbench", "output": "intake", "category": "items" },
@@ -50,6 +54,8 @@
 		{ "name": "Pipe brick", "inputs": { "#stone": 12, "pipe": 4 }, "station": "workbench", "output": "pipe_brick", "count": 12, "category": "items" },
 		{ "name": "Hose reel", "inputs": { "wood": 6, "iron_ingot": 2, "pipe": 8 }, "station": "workbench", "output": "hose_reel", "category": "items" },
 		{ "name": "Turntable", "inputs": { "#stone": 12, "iron_ingot": 2, "cable": 2 }, "station": "workbench", "output": "turntable", "category": "items" },
-		{ "name": "Winch", "inputs": { "wood": 6, "iron_ingot": 2, "cable": 2 }, "station": "workbench", "output": "winch", "category": "items" }
+		{ "name": "Winch", "inputs": { "wood": 6, "iron_ingot": 2, "cable": 2 }, "station": "workbench", "output": "winch", "category": "items" },
+		{ "name": "Placer", "inputs": { "#stone": 12, "wood": 3, "iron_ingot": 1, "cable": 2 }, "station": "workbench", "output": "placer", "category": "items" },
+		{ "name": "Breaker", "inputs": { "#stone": 6, "iron_ingot": 3, "cable": 2 }, "station": "workbench", "output": "breaker", "category": "items" }
 	]
 }

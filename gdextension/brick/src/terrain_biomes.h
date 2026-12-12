@@ -22,6 +22,7 @@
 // Params are read by worker threads while tiles bake, so they are only
 // changed while nothing is baking (the scene tears its tiers down first).
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -56,6 +57,14 @@ struct BiomeDef {
     /// 15.11): the land biomes' blended by climate, as hilliness is, and the
     /// peaks' on mountains. Scales the terraces and their overhangs.
     float cliffs = 0.8f;
+    /// FLOATING ISLANDS over this biome (Docs/TerrainGen2.md 4): the share of
+    /// island cells over it that hold one (0 none), their radius, how much
+    /// the radius varies (0..1, either way), how high over the ground they
+    /// float. An island takes the biome under its middle.
+    float sky = 0.0f;
+    float sky_size_m = 30.0f;
+    float sky_size_var = 0.6f;
+    float sky_height_m = 40.0f;
     int map_colour = 0;                              ///< filament index, the map's biome view
 };
 
@@ -242,6 +251,19 @@ struct GenParams {
     float cave_biome_coverage = 0.45f;     ///< share of the underground in a cave biome (the rest plain)
     float cave_climate_influence = 0.5f;   ///< how much the surface's climate reaches down (fading by 80 m)
     float cave_banding = 0.3f;             ///< warmer with depth: biomes in layers
+    // --- floating islands (Docs/TerrainGen2.md 4; a biome's own settings in BiomeDef)
+    bool sky_islands = true;
+    float sky_amount = 1.0f;          ///< every biome's amount, x
+    float sky_density = 25.0f;        ///< island cells per km² (a biome's amount: the share holding one)
+    float sky_height_var = 0.5f;      ///< heights vary this share either way
+    float sky_thickness = 1.0f;       ///< the underside's depth, x
+    int sky_underside = 2;            ///< 0 flat, 1 tapered, 2 spiky
+    int sky_layers = 2;               ///< islands stacked over islands, 1-3
+    float sky_layer_gap_m = 24.0f;    ///< each layer this much higher
+    float sky_erosion = 0.5f;         ///< ragged rims
+    float sky_falls = 0.3f;           ///< waterfalls off rims (with springs on)
+    float sky_any = 0.0f;             ///< derived: the largest amount (0: no island anywhere)
+    uint32_t sky_sig = 0;             ///< derived: new each time params are set (the island memo's key)
     std::vector<DeepBand> bands;
     std::vector<CaveBiomeDef> cave_biomes;
     std::vector<OreDef> ores;
@@ -277,7 +299,20 @@ struct BColumn {
     int sb_raw = 0;
     bool lake = false;   ///< a lake's bowl (the jagged surface leaves it alone)
     float temp = 0.0f, humid = 0.0f;   ///< the surface's climate (the underground biomes mix it in)
+    /// FLOATING ISLANDS over the column (Docs/TerrainGen2.md 4): up to two
+    /// runs of courses [lo, hi], lowest first, every one over all the ground
+    /// can reach (band, jagged surface); each run's top, under and stone
+    /// materials and its under depth. `bound_p` includes them.
+    int sky_n = 0;
+    int sky_lo[2] = { 0, 0 }, sky_hi[2] = { 0, 0 };
+    uint8_t sky_top[2] = { 0, 0 }, sky_under[2] = { 0, 0 }, sky_stone[2] = { 0, 0 }, sky_ud[2] = { 0, 0 };
 };
+
+/// The top plate of the ground under any floating island: where a scan for
+/// the ground (not an island) starts.
+inline int ground_bound_p(const BColumn &c) {
+    return c.sky_n > 0 ? std::min(c.bound_p, c.sky_lo[0] * 3 - 1) : c.bound_p;
+}
 
 /// 0 classic (Field), 1 biomes.
 int gen_mode();
@@ -308,6 +343,15 @@ int cave_pool_water(const GenParams &p, uint32_t seed, int x, int yb, int z, boo
 /// 1 when the pool region holding (x, yb, z) is lava, not water (its
 /// underground biome's fluid, Docs/TerrainGen2.md 3).
 int cave_pool_lava(const GenParams &p, uint32_t seed, int x, int yb, int z);
+
+/// A waterfall off a floating island's rim into column (x, z): the course
+/// of its source (in this column's air, beside the island's top), INT_MIN
+/// when none. A few hashed columns only (sky_falls); BrickFluid's springs.
+int sky_fall_course(const GenParams &p, uint32_t seed, int x, int z);
+/// May column (x, z) have a floating island over it? False is sure; true
+/// asks biome_column. A few kept cells, no noise: for passes that would
+/// not otherwise make the column (the sky light's floors).
+bool sky_near(const GenParams &p, uint32_t seed, int x, int z);
 
 /// Lakes above the sea: the water level (a course) of the lake over column
 /// (x, z), INT_MIN when none; `bed`, when given, gets the course of its bowl's

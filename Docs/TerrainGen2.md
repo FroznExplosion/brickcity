@@ -282,6 +282,8 @@ Deep Caves, Flat.
 - 2026-12-10: the three found in the pictures fixed (section 12, "Fixed
   2026-12-10"): flooded caves hold water, the climate points re-balanced, the
   gate asks for a roofed room.
+- 2026-12-11: **stage 4 built** (section 13): floating islands as a
+  setting of every biome, the Floating Islands tab, a Sky Islands preset.
 
 ## 10. Stage 1 as built (2026-12-09)
 
@@ -436,3 +438,61 @@ Deep Caves, Flat.
   - Not changed: the blend of two biomes at an edge (Deep Dark with
     Crystal's glass) is by design; light, fog, sound and creature tags
     still to do.
+
+## 13. Stage 4 as built (2026-12-11, branch terrain-gen2)
+
+- **Where**: a jittered grid of island spots, `sky_density` a km² (25:
+  one spot in 200 m square), one grid a layer (`sky_layers` 2, each
+  `sky_layer_gap_m` 24 m higher, amount x0.55 and size x0.8 a layer). A spot
+  holds an island by the amount (`sky`) of the **biome under its middle**
+  (one column_base there, kept a thread), times `sky_amount`; the island
+  takes that biome's `sky_size_m` (radius), `sky_size_var`, `sky_height_m`
+  over the ground (varied by `sky_height_var`), and its top / under / stone
+  materials (over water's edges a land biome's by climate; snow over the
+  snow line). Not blended over climate as the plan said: each island is
+  one biome's, whole. Defaults: Jungle 0.35, Windswept Hills 0.3, Meadow
+  0.25, Badlands and Stony Peaks 0.2, Snowy Peaks 0.15, Dark Forest 0.12,
+  Savanna 0.1, Taiga 0.08, Dry Ocean 0.05 (big ones), the rest 0.
+- **Shape**: an ellipse (aspect 0.7-1.3, turned), warped by gradient
+  noise, its rim ragged (`sky_erosion`); a flattened dome on top with
+  bumps; under it `sky_underside` flat (a slab), tapered (a lumpy cone
+  `sky_thickness` x 0.7 r deep) or spiky (tapered + stalactites from 2x2
+  stud spots). Pure in (x, z): each column asks the 3x3 spots round it a
+  layer (kept cells), noise only inside an island's reach.
+- **The column**: up to two runs of courses (`BColumn::sky_lo/hi`, merged
+  where they touch, the two highest kept), always 12 courses over all the
+  ground can reach (overhang band, jagged surface), so no ground rule needs
+  to know them: `biome_cell` answers island cells first. `bound_p` grows to
+  the top run: every scan down from it (surface_plate, trees, the fluid's
+  tops, generated_tops) finds the island top. `ground_bound_p(c)` is the
+  ground's bound for scans that want the ground.
+- **Kept off islands**: the coarse far tier draws the ground under them
+  (`ground_plate`; a heightfield made an island a pillar down to the
+  ground); cliff springs scan the ground only. Island tops get trees
+  (surface_plate) and the top-course fit (generated_top).
+- **Sky light** (MineWorld.md 18): an island is no roof. The sky floor
+  walk starts under an island's bottom (the underside was black, read as
+  a cave). `sky_near` (kept spots, no noise) keeps the column decision to
+  the columns near an island.
+- **Waterfalls**: a spring source in the air beside an island's top, in
+  hashed columns (`sky_falls` 0.3: 1 in 333 columns; only rim columns
+  have one), with springs on. MineWater runs it over the edge.
+- Menu: the Floating Islands tab (globals, then each biome's amount,
+  size, variation, height). Preset: Sky Islands (amount x2.5, density 35,
+  3 layers, plains/forest/ocean islands too).
+- `BrickTerrain.sky_island_at(x, z)` -> (runs, top run's bottom, its top).
+  mine_world_probe: islands exist (1.2 % of columns), runs solid, air under
+  them, the surface is the top, none when off. `--gate=tgen --sky`: the
+  three nearest islands from beside, under and over.
+- **Cost**: plain tiles unchanged (33.5 / 36.4 ms on / off, interleaved,
+  3 rounds of 12 tiles). **Island tiles 71 ms against 33**: the tile's mask
+  reaches from the ground's skin up over the air gap to the island's top,
+  and every pass after the sample works the whole box. Under the 120 ms
+  limit and on workers, but open: an island as a part of its own (as B1
+  split the skin from the underground) would bake it at its own height.
+- Open: a small island wholly inside a collapse region falls when dug loose
+  (the attachment rule holds it only by the region's ring) -- ask the user
+  whether generated islands should be anchored; island far meshes (the
+  coarse tier does not draw them; past the near tiles they are gone);
+  island shadows on the far tier.
+
