@@ -19,6 +19,8 @@ extends SceneTree
 ##     channel's water stands over its bed and is held -- every neighbour is
 ##     water too (the same river, lower downstream: a fall) or ground at
 ##     least as high as the water; the water never sits under the sea's top.
+##   * rills (TerrainGen2.md 6b): on a 600-stud square, every column: rills
+##     add water columns; each one's water over its bed and held beside.
 ##   * floating islands (Docs/TerrainGen2.md 4): the defaults have some; an
 ##     island column is solid over its run and air under it down to the
 ##     ground (never touching what the ground can reach), the surface and
@@ -88,6 +90,7 @@ func _initialize() -> void:
 	_check_overhangs()
 	_check_sky_islands()
 	_check_rivers()
+	_check_rills()
 	_check_ores_and_bedrock()
 	_check_bake_cost()
 	_check_regenerate()
@@ -868,7 +871,8 @@ func _check_overhangs() -> void:
 
 func _check_rivers() -> void:
 	# Lakes on, as the mine world has them: the network's lakes too (5b).
-	BrickTerrain.set_gen_params({"lakes": true})
+	# Rills off here (16 km of them is a minute of patches): _check_rills.
+	BrickTerrain.set_gen_params({"lakes": true, "rills": false})
 	var none := -2147483648
 	var sea_top := int(floor(float(BrickTerrain.get_gen_params()["sea_m"]) / (BrickWorld.get_plate_metres() * 3.0))) - 1
 	var chan := 0
@@ -909,6 +913,51 @@ func _check_rivers() -> void:
 	_expect(floating == 0, "a channel's water stands over its bed (%d not)" % floating)
 	_expect(under_sea == 0, "no river under the sea's top (%d)" % under_sea)
 	_expect(spill <= chan / 50, "a channel holds its water: %d of %d spill beside" % [spill, chan])
+	_reset_gen()
+
+
+func _check_rills() -> void:
+	var none := -2147483648
+	var counts := []
+	var spill := 0
+	var floating := 0
+	var t0 := Time.get_ticks_usec()
+	# On a slope: the square whose middle has the steepest ground round it
+	# (the spawn is flat; rills want a course of fall every 4 studs).
+	var mid := Vector2i.ZERO
+	var steep := -1
+	for cz in range(-4000, 4001, 200):
+		for cx in range(-4000, 4001, 200):
+			var hs := [BrickTerrain.surface_plate(cx - 40, cz), BrickTerrain.surface_plate(cx + 40, cz),
+					BrickTerrain.surface_plate(cx, cz - 40), BrickTerrain.surface_plate(cx, cz + 40)]
+			var d: int = hs.max() - hs.min()
+			if d > steep and hs.min() > 160:
+				steep = d
+				mid = Vector2i(cx, cz)
+	for on in [false, true]:
+		BrickTerrain.set_gen_params({"lakes": true, "rills": on})
+		var n := 0
+		for z in range(mid.y - 300, mid.y + 300):
+			for x in range(mid.x - 300, mid.x + 300):
+				var lv := BrickTerrain.river_at(x, z)
+				if lv == none or BrickTerrain.sky_island_at(x, z).x > 0:
+					continue
+				n += 1
+				if not on:
+					continue
+				if BrickTerrain.surface_plate(x, z) / 3 >= lv:
+					floating += 1
+				for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					if BrickTerrain.river_at(x + d.x, z + d.y) != none or BrickTerrain.sky_island_at(x + d.x, z + d.y).x > 0:
+						continue
+					if BrickTerrain.surface_plate(x + d.x, z + d.y) / 3 < lv:
+						spill += 1
+		counts.append(n)
+	print("[mine] rills at %s (%d plates of fall over 80 studs): water columns on a 600-stud square %d without rills, %d with; %d spill beside, %d over their ground (%.0f ms)" % [
+			mid, steep, counts[0], counts[1], spill, floating, (Time.get_ticks_usec() - t0) / 1000.0])
+	_expect(counts[1] > counts[0], "rills add water down the slopes (%d -> %d)" % [counts[0], counts[1]])
+	_expect(floating == 0, "a rill's water stands over its bed (%d not)" % floating)
+	_expect(spill <= counts[1] / 20, "rills hold their water: %d of %d spill beside" % [spill, counts[1]])
 	_reset_gen()
 
 

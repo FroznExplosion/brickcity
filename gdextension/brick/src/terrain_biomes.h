@@ -182,6 +182,9 @@ struct GenParams {
     float stream_area_km2 = 0.07f;    ///< drainage a stream starts at
     float stream_width_m = 1.1f;      ///< at its source (up to a river's at the river's start)
     float stream_valley_m = 10.0f;    ///< the gully it has cut, at a river's start (less above)
+    // --- rills (Docs/TerrainGen2.md 6b): cuts 1-2 bricks where water runs down a slope
+    bool rills = false;
+    int rill_cells = 20;              ///< drainage a rill starts at, cells of 4x4 studs
     bool far_lands = false;
     float far_lands_intensity = 0.0f;
     // --- cliffs and overhangs
@@ -374,6 +377,19 @@ bool sky_near(const GenParams &p, uint32_t seed, int x, int z);
 /// it, over the bed), INT_MIN when the column is no channel. The first ask
 /// of a continent builds its network (~0.1 s; others asking then wait).
 int river_level_at(const GenParams &p, uint32_t seed, int x, int z);
+/// No rills on this thread while it lives (Docs/TerrainGen2.md 6b): the far
+/// tier's columns, whose cells cannot show a cut 1-2 bricks wide, and would
+/// build a rill patch (~14 ms) every 90 m out to kilometres.
+class NoRills {
+public:
+    NoRills();
+    ~NoRills();
+    NoRills(const NoRills &) = delete;
+    NoRills &operator=(const NoRills &) = delete;
+
+private:
+    bool was_;
+};
 /// Is a river's channel or a network lake within `extra_m` of column
 /// (x, z)? For the far tier, whose cells stand for many columns (a narrow
 /// channel would only show where a cell's middle fell in it).

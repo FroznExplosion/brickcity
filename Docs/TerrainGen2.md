@@ -313,6 +313,9 @@ Deep Caves, Flat.
   continent, stepped levels and falls, carved channels with water, the
   Rivers tab; dry valleys deleted. Next 5b (lakes as nodes, deltas,
   wetlands, map lines).
+- 2026-12-13: **6b rills built, OFF by default** (section 17): they cut
+  through the top course's pattern bricks (half bricks along every rill);
+  next, cuts of whole bricks.
 - 2026-12-12: **stage 6a built** (section 16): streams in gullies.
   Islands as a part of their own: the user wants it, deferred (section 13).
 - 2026-12-12: rivers flood the dips they cross (no levees); islands: tile
@@ -664,4 +667,41 @@ ground loads.
 - Next (6b): droplet erosion of the slopes (RTF's filter, section 6),
   or more streams on steep ground (the 128 m grid sees a hillside as one
   or two cells: a finer grid for slopes).
+
+## 17. Stage 6b as built (2026-12-13): rills -- off until they cut whole bricks
+
+The user's idea (2026-12-12), done in the generator: see where water would
+run down a slope, cut the bricks under it, the water there when the ground
+loads; cuts 1-2 bricks wide, near the player only in effect (pure in x, z;
+the far tier skips them: `NoRills` in the coarse builders).
+- **Patches** of 256 studs with a 96-stud margin, on a 4-stud grid of the
+  ground as rivers and streams left it (sample points jittered a stud or so
+  so 45-degree grid lines do not show). Routed by a priority flood from the
+  patch's edge and its water (a steepest-lower-neighbour rule died on every
+  terrace: brick-stepped ground is all flats and pits); drainage counted
+  down the flow. A cell draining `rill_cells` (20 cells of 4x4 studs) or
+  more, on a fall of a course or more to the next cell, cuts the line to it
+  1 course deep (2 where four times as much drains), 1.2 / 2.1 studs wide.
+  A patch takes ~14 ms; kept 256, built by the first thread that asks.
+- **Water**: a course under the rim (a 1-course cut stays dry), and a course
+  under every dry neighbour's plain ground; no water over the bed, a dry cut.
+  Columns beside a rill keep the plain top (no brick-jagged surface, no
+  overhang band), so that cap is the real ground. Found on the way: asking
+  `biome_column` for the neighbours inside the generator deadlocked (a
+  thread in the jagged surface's hook waiting for a patch another thread
+  built through the same hook): the plain ground only.
+- Probe (`mine_world_probe`, rills on): on the steepest 600-stud square near
+  the spawn, water columns 2606 -> 2887, 61 beside them lower (some of it a
+  wet stretch running into the dry cut below it, which is wanted).
+- **Why off**: `jut_probe` with rills on -- surface bricks end whole 793 of
+  899 pieces bad, a brick across a step breaks as one 35 of 60. A cut 1-2
+  studs wide slices through the top course's pattern bricks (2x4 and the
+  like), leaving half bricks along every rill. Off, jut passes (0 of 204,
+  60 of 60). Rivers' and streams' channel edges may do the same where they
+  cross the probe's ground (not seen yet).
+- **Next**: cut WHOLE top-course bricks along the rill -- the pattern
+  library knows each brick's footprint (the jagged surface's hook); a rill
+  touching a brick cuts all of it. `smooth_top` (the pattern's depth bands)
+  must then ignore rills, or a brick depends on itself.
+- Menu: Rills on the Rivers tab (on/off, drainage to start).
 

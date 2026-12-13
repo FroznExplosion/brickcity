@@ -330,6 +330,8 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     GP_FLOAT("stream_area_km2", stream_area_km2)
     GP_FLOAT("stream_width_m", stream_width_m)
     GP_FLOAT("stream_valley_m", stream_valley_m)
+    GP_BOOL("rills", rills)
+    GP_INT("rill_cells", rill_cells)
     GP_BOOL("far_lands", far_lands)
     GP_FLOAT("far_lands_intensity", far_lands_intensity)
     GP_FLOAT("cliff_amount", cliff_amount)
@@ -414,6 +416,7 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     p.stream_area_km2 = clampf(p.stream_area_km2, 0.02f, p.river_area_km2);
     p.stream_width_m = clampf(p.stream_width_m, 0.35f, p.river_width_m);
     p.stream_valley_m = clampf(p.stream_valley_m, 0.0f, 100.0f);
+    p.rill_cells = std::min(std::max(p.rill_cells, 2), 2000);
     p.biome_scale_m = std::max(p.biome_scale_m, 50.0f);
     p.cliff_step_m = std::max(p.cliff_step_m, 1.0f);
     p.overhang_size_m = clampf(p.overhang_size_m, 0.0f, 30.0f);
@@ -577,6 +580,8 @@ Dictionary gen_params_to_dict() {
     d["stream_area_km2"] = p.stream_area_km2;
     d["stream_width_m"] = p.stream_width_m;
     d["stream_valley_m"] = p.stream_valley_m;
+    d["rills"] = p.rills;
+    d["rill_cells"] = p.rill_cells;
     d["far_lands"] = p.far_lands;
     d["far_lands_intensity"] = p.far_lands_intensity;
     d["cliff_amount"] = p.cliff_amount;
@@ -2252,7 +2257,13 @@ bool river_near(const GenParams &p, uint32_t seed, int x, int z, float extra_m) 
     return false;
 }
 
+static int rill_depth(const GenParams &p, uint32_t seed, int x, int z);
+
 int river_level_at(const GenParams &p, uint32_t seed, int x, int z) {
+    // A rill's water (6b): the column's own answer.
+    if (p.rills && rill_depth(p, seed, x, z) > 0) {
+        return smooth_column(p, seed, x, z).river;
+    }
     if (!p.rivers) {
         return INT_MIN;
     }
@@ -2354,6 +2365,295 @@ int lake_level_at(const GenParams &p, uint32_t seed, int x, int z, int *bed) {
 }
 
 /// The column as the noise makes it, lakes cut, before the jagged surface.
+// --- rills (Docs/TerrainGen2.md 6b) -------------------------------------------
+//
+// The user's idea (2026-12-12): see where water would run down a hill, cut
+// the bricks under it, and have the water there when the ground loads. Done
+// in the generator, once a PATCH (RILL_P studs square, with RILL_M of margin
+// so a neighbour patch sees the same slopes): the ground as the rivers and
+// streams left it, on a RILL_G-stud grid; each cell drains to its steepest
+// lower neighbour; the drainage is counted down the slopes; where it passes
+// `rill_cells` cells on a slope of a course or more a cell, the line to the
+// next cell is cut 1 course deep (2 where four times as much drains), 1-2
+// studs wide, with water in it at the ground's old top less the cut's
+// second course: a rill, there when the section loads. Only near the
+// player matters (a cut 1-2 bricks wide is not seen from far), but it is
+// pure in (x, z) all the same: the far tier just never shows it.
+
+namespace {
+constexpr int RILL_P = 256;   ///< a patch, studs
+constexpr int RILL_M = 96;    ///< its margin, studs
+constexpr int RILL_G = 4;     ///< its grid, studs
+struct RillPatch {
+    std::vector<uint8_t> d;   ///< RILL_P x RILL_P: 0 none, else the cut's depth (courses)
+};
+struct RLEntry {
+    bool ready = false;
+    uint64_t used = 0;
+    std::shared_ptr<const RillPatch> pt;
+};
+std::mutex g_rlmx;
+std::condition_variable g_rlcv;
+std::unordered_map<int64_t, RLEntry> g_rills;
+uint32_t g_rlseed = 0;
+uint64_t g_rlclock = 0;
+/// A patch's own samples ask the ground without rills (no patch in a patch).
+thread_local bool t_no_rills = false;
+struct RLLast {
+    int px = INT_MIN, pz = 0;
+    uint32_t seed = 0, sig = 0;
+    std::shared_ptr<const RillPatch> pt;
+};
+thread_local RLLast t_rllast;
+} // namespace
+
+static std::shared_ptr<const RillPatch> rill_build(const GenParams &p, uint32_t seed, int px, int pz) {
+    auto pt = std::make_shared<RillPatch>();
+    pt->d.assign((size_t)RILL_P * RILL_P, 0);
+    constexpr int N = (RILL_P + 2 * RILL_M) / RILL_G;
+    const int ox = px * RILL_P - RILL_M, oz = pz * RILL_P - RILL_M;
+    std::vector<int> h((size_t)N * N, INT_MIN);
+    std::vector<uint8_t> ok((size_t)N * N, 0);
+    // Cell centres jittered a stud or so: a grid's 45-degree lines do not show.
+    std::vector<float> jx((size_t)N * N), jz((size_t)N * N);
+    const bool was = t_no_rills;
+    t_no_rills = true;
+    for (int gz = 0; gz < N; ++gz) {
+        for (int gx = 0; gx < N; ++gx) {
+            const size_t i = (size_t)gx + (size_t)N * gz;
+            const int cx = ox + gx * RILL_G, cz = oz + gz * RILL_G;
+            const uint32_t hh = nhash(cx, cz, 515, seed);
+            jx[i] = (float)cx + 2.0f + 1.6f * ((float)(hh & 255U) / 255.0f - 0.5f);
+            jz[i] = (float)cz + 2.0f + 1.6f * ((float)((hh >> 8) & 255U) / 255.0f - 0.5f);
+            const BColumn c = smooth_column(p, seed, (int)std::floor(jx[i]), (int)std::floor(jz[i]));
+            h[i] = c.sb;
+            ok[i] = !c.basin && !c.lake && c.river == INT_MIN ? 1 : 0;
+        }
+    }
+    t_no_rills = was;
+    // Routed as the rivers are (a priority flood from the patch's edge and
+    // its water): brick-stepped ground is full of flats and pits, and a
+    // steepest-lower-neighbour rule let the drainage die on every terrace.
+    static const int DX[8] = { 1, -1, 0, 0, 1, 1, -1, -1 }, DZ[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+    std::vector<int> recv((size_t)N * N, -1), order;
+    std::vector<uint8_t> seen((size_t)N * N, 0);
+    {
+        using QE = std::pair<int64_t, int>;
+        std::priority_queue<QE, std::vector<QE>, std::greater<QE>> q;
+        int64_t tick = 0;
+        auto prio = [&](int lvl) { return ((int64_t)(lvl + (1 << 20)) << 32) | (int64_t)(tick++); };
+        for (int gz = 0; gz < N; ++gz) {
+            for (int gx = 0; gx < N; ++gx) {
+                const size_t i = (size_t)gx + (size_t)N * gz;
+                if (gx == 0 || gz == 0 || gx == N - 1 || gz == N - 1 || !ok[i]) {
+                    seen[i] = 1;
+                    q.push(QE(prio(h[i]), (int)i));
+                }
+            }
+        }
+        std::vector<int> filled(h);
+        order.reserve((size_t)N * N);
+        while (!q.empty()) {
+            const int i = q.top().second;
+            q.pop();
+            const int gx = i % N, gz = i / N;
+            for (int k = 0; k < 8; ++k) {
+                const int nx = gx + DX[k], nz = gz + DZ[k];
+                if (nx < 0 || nz < 0 || nx >= N || nz >= N) {
+                    continue;
+                }
+                const size_t n = (size_t)nx + (size_t)N * nz;
+                if (seen[n]) {
+                    continue;
+                }
+                seen[n] = 1;
+                filled[n] = std::max(h[n], filled[(size_t)i]);
+                recv[n] = i;
+                order.push_back((int)n);
+                q.push(QE(prio(filled[n]), (int)n));
+            }
+        }
+    }
+    std::vector<float> acc((size_t)N * N, 1.0f);
+    for (auto it = order.rbegin(); it != order.rend(); ++it) {
+        const int r = recv[(size_t)*it];
+        if (r >= 0) {
+            acc[(size_t)r] += acc[(size_t)*it];
+        }
+    }
+    // The cuts, drawn along each rill cell's line to its receiver.
+    const float amin = (float)std::max(p.rill_cells, 2);
+    const int x0 = px * RILL_P, z0 = pz * RILL_P;
+    for (size_t i = 0; i < (size_t)N * N; ++i) {
+        const int r = recv[i];
+        if (!ok[i] || r < 0 || !ok[(size_t)r] || acc[i] < amin || h[i] - h[(size_t)r] < 1) {
+            continue;
+        }
+        const uint8_t depth = acc[i] >= amin * 4.0f ? 2 : 1;
+        const float rad = depth == 2 ? 1.05f : 0.6f;
+        const float ax = jx[i], az = jz[i], bx = jx[(size_t)r], bz = jz[(size_t)r];
+        const float len = std::sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az));
+        const int steps = std::max(1, (int)std::ceil(len * 2.0f));
+        for (int s = 0; s <= steps; ++s) {
+            const float t = (float)s / (float)steps;
+            const float qx = ax + (bx - ax) * t, qz = az + (bz - az) * t;
+            for (int cz = (int)std::floor(qz - rad); cz <= (int)std::floor(qz + rad); ++cz) {
+                for (int cx = (int)std::floor(qx - rad); cx <= (int)std::floor(qx + rad); ++cx) {
+                    const float dx = (float)cx + 0.5f - qx, dz = (float)cz + 0.5f - qz;
+                    if (dx * dx + dz * dz > rad * rad || cx < x0 || cz < z0 || cx >= x0 + RILL_P || cz >= z0 + RILL_P) {
+                        continue;
+                    }
+                    uint8_t &d = pt->d[(size_t)(cx - x0) + (size_t)RILL_P * (size_t)(cz - z0)];
+                    d = std::max(d, depth);
+                }
+            }
+        }
+    }
+    return pt;
+}
+
+/// The patch holding column (x, z): kept, or built by this thread (another
+/// asking meanwhile waits for it).
+static std::shared_ptr<const RillPatch> rill_patch(const GenParams &p, uint32_t seed, int px, int pz) {
+    RLLast &l = t_rllast;
+    if (l.px == px && l.pz == pz && l.seed == seed && l.sig == p.sky_sig && l.pt) {
+        return l.pt;
+    }
+    const int64_t k = rkey(px, pz) ^ ((int64_t)p.sky_sig * 0x9E3779B97F4A7C15LL);
+    std::shared_ptr<const RillPatch> pt;
+    {
+        std::unique_lock<std::mutex> lk(g_rlmx);
+        if (g_rlseed != seed) {
+            g_rills.clear();
+            g_rlseed = seed;
+        }
+        if (g_rills.size() > 256) {
+            uint64_t cut = UINT64_MAX;
+            for (const auto &e : g_rills) {
+                if (e.second.ready) {
+                    cut = std::min(cut, e.second.used);
+                }
+            }
+            for (auto e = g_rills.begin(); e != g_rills.end();) {
+                e = e->second.ready && e->second.used <= cut + 64 ? g_rills.erase(e) : std::next(e);
+            }
+        }
+        auto it = g_rills.find(k);
+        if (it == g_rills.end()) {
+            g_rills[k] = RLEntry();
+        } else {
+            g_rlcv.wait(lk, [&] {
+                auto jt = g_rills.find(k);
+                return jt == g_rills.end() || jt->second.ready;
+            });
+            auto jt = g_rills.find(k);
+            if (jt != g_rills.end()) {
+                pt = jt->second.pt;
+                jt->second.used = ++g_rlclock;
+            }
+        }
+    }
+    if (!pt) {
+        pt = rill_build(p, seed, px, pz);
+        std::lock_guard<std::mutex> lk(g_rlmx);
+        if (g_rlseed == seed) {
+            RLEntry &e = g_rills[k];
+            e.ready = true;
+            e.used = ++g_rlclock;
+            e.pt = pt;
+        }
+        g_rlcv.notify_all();
+    }
+    l.px = px;
+    l.pz = pz;
+    l.seed = seed;
+    l.sig = p.sky_sig;
+    l.pt = pt;
+    return pt;
+}
+
+NoRills::NoRills() : was_(t_no_rills) { t_no_rills = true; }
+NoRills::~NoRills() { t_no_rills = was_; }
+
+/// The rill cut at column (x, z), courses (0 none).
+static int rill_depth(const GenParams &p, uint32_t seed, int x, int z) {
+    if (!p.rills || t_no_rills || t_no_rivers) {
+        return 0;
+    }
+    const int px = fdiv(x, RILL_P), pz = fdiv(z, RILL_P);
+    const std::shared_ptr<const RillPatch> pt = rill_patch(p, seed, px, pz);
+    return pt->d[(size_t)(x - px * RILL_P) + (size_t)RILL_P * (size_t)(z - pz * RILL_P)];
+}
+
+/// rill_depth even where this thread has rills off (a rill's own neighbour
+/// test, which asks the plain ground round it).
+static int rill_depth_any(const GenParams &p, uint32_t seed, int x, int z) {
+    if (!p.rills || t_no_rivers) {
+        return 0;
+    }
+    const int px = fdiv(x, RILL_P), pz = fdiv(z, RILL_P);
+    const std::shared_ptr<const RillPatch> pt = rill_patch(p, seed, px, pz);
+    return pt->d[(size_t)(x - px * RILL_P) + (size_t)RILL_P * (size_t)(z - pz * RILL_P)];
+}
+
+/// The column's rill (smooth_column, after the rivers): cut down, water in it.
+static void rill_column(const GenParams &p, uint32_t seed, int x, int z, BColumn &col) {
+    if (col.basin || col.lake || col.river != INT_MIN) {
+        return;
+    }
+    const int d = rill_depth(p, seed, x, z);
+    if (d == 0) {
+        // Beside a rill: the plain top (no brick-jagged surface, no overhang
+        // band), so the rill's water, capped by this ground, is held by it.
+        static const int NX[4] = { 1, -1, 0, 0 }, NZ[4] = { 0, 0, 1, -1 };
+        for (int k = 0; k < 4; ++k) {
+            if (rill_depth(p, seed, x + NX[k], z + NZ[k]) > 0) {
+                col.lake = true;
+                col.amp = 0;
+                col.bound_p = (col.sb + 1) * PLATES_PER_CELL - 1;
+                break;
+            }
+        }
+        return;
+    }
+    if (col.sb - d < fbrick(p.sea_m)) {
+        return;
+    }
+    const int top = col.sb;
+    col.sb = top - d;
+    col.sb_raw = col.sb;
+    // Water a course under the rim (so only a 2-course cut holds any), and a
+    // course under the ground of every dry neighbour (one beside it that is no
+    // rill): on a side slope the downhill side is lower, and it would pour
+    // out. No water over the bed so: a dry cut.
+    int water = top - 1;   // a course under the rim: a 1-course cut stays dry
+    {
+        const NoRills plain;
+        static const int NX[4] = { 1, -1, 0, 0 }, NZ[4] = { 0, 0, 1, -1 };
+        for (int k = 0; k < 4; ++k) {
+            const int nx = x + NX[k], nz = z + NZ[k];
+            if (rill_depth_any(p, seed, nx, nz) > 0) {
+                continue;
+            }
+            // The plain ground only: biome_column here (the brick-jagged
+            // surface's hook) deadlocked against a thread holding the hook's
+            // lock while waiting for this patch (2026-12-13).
+            const BColumn n = smooth_column(p, seed, nx, nz);
+            if (n.river == INT_MIN && !n.basin) {
+                water = std::min(water, n.sb - 1);
+            }
+        }
+    }
+    col.river = water > col.sb ? water : INT_MIN;
+    col.lake = true;   // the cut keeps the noise's top (as a channel's)
+    col.amp = 0;       // and no overhang band over it (slopes mostly have one)
+    col.top = MAT_GRAVEL;
+    col.snow = false;
+    col.bound_p = (col.sb + 1) * PLATES_PER_CELL - 1;
+    const float deepest = std::max(p.caves ? p.cave_max_depth_m : 0.0f, p.ravines ? p.ravine_depth_m : 0.0f);
+    col.low_p = (col.sb - fbrick(deepest) - 2) * PLATES_PER_CELL;
+}
+
 static BColumn smooth_column(const GenParams &p, uint32_t seed, int x, int z) {
     BColumn col = column_base(p, seed, x, z);
     if (p.lakes) {
@@ -2374,6 +2674,9 @@ static BColumn smooth_column(const GenParams &p, uint32_t seed, int x, int z) {
     }
     if (p.rivers) {
         river_column(p, seed, x, z, col);
+    }
+    if (p.rills) {
+        rill_column(p, seed, x, z, col);
     }
     return col;
 }

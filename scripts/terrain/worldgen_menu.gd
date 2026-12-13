@@ -362,6 +362,10 @@ func _build_rivers_tab() -> void:
 	_float_slider(p, "Drainage a stream starts at (km²)", g, "stream_area_km2", 0.02, 1, 0.01)
 	_float_slider(p, "Width at the source (m)", g, "stream_width_m", 0.35, 5, 0.05)
 	_float_slider(p, "Gully width (m)", g, "stream_valley_m", 0, 60, 1)
+	_section(p, "Rills")
+	p.add_child(_note("Where water would run down a slope: cut a brick or two deep and wide, with the water in them. Made with the world, there when the ground loads; too small to see from far."))
+	_check(p, "Rills", g, "rills")
+	_int_slider(p, "Drainage a rill starts at (cells of 4x4 studs)", g, "rill_cells", 2, 400)
 
 
 func _build_caves_tab() -> void:
