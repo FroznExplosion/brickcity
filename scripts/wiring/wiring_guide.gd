@@ -31,6 +31,7 @@ const GROUPS := [
 	["Lays and breaks", [&"placer", &"breaker"]],
 	["Traps", [&"dispenser", &"arrow", &"dropper", &"alarm", &"spike_strip", &"crumble_tile", &"spring_tile", &"charge_brick", &"blade", &"turret", &"smoke_vent", &"boulder", &"glue_tile", &"ice_tile", &"primed_grenade", &"bow"]],
 	["Light beams", [&"laser", &"mirror", &"laser_receiver"]],
+	["Teleporters", [&"portal", &"teleport_pad"]],
 	["Wireless", [&"wire_transmitter", &"wire_receiver"]],
 	["Water pressure", [&"pipe", &"pipe_brick", &"intake", &"hose_reel", &"pump", &"valve", &"pressure_sensor", &"hydraulic_piston", &"outlet", &"water_jet", &"float_brick", &"pipe_straight", &"pipe_elbow", &"pipe_tee"]],
 	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long", &"slide_key", &"push_block", &"reset_lever", &"statue", &"locked_chest"]],
@@ -73,6 +74,8 @@ const TIPS := {
 	&"pipe_tee": "One tee feeds two outlets -- or splits a cistern's pressure to a ram and a sensor.",
 	&"primed_grenade": "A dropper of primed grenades over a doorway, a pressure tile under it: the grenade chute.",
 	&"bow": "Shoot the trip strings and pressure tiles of a trap from a distance -- or the charge brick in a wall.",
+	&"portal": "Three or more on one channel go round in a ring, in the order you laid them: a one-way loop of rooms. Far away is fine: the trip waits for the far side to load behind the portal's veil.",
+	&"teleport_pad": "Hide one under a false floor tile -- or wire it to a keyhole: the way out only opens with the key.",
 	&"toggle": "Behind a button: press once, the door opens; press again, it shuts.",
 	&"dice_brick": "A row of trapdoors on dice: nobody knows which floor drops. Coin mode behind a NOT gate: a door that is open half the time.",
 	&"timer_brick": "Wire the puzzle's answer to its right side: solved in time, the timer stops and the room never floods.",
@@ -139,6 +142,7 @@ const TRAPS := [
 	"THE SLIDE: an icy corridor down to a pit of spike strips, crumble tiles at its top so there is no going back.",
 	"PIPE PUZZLE: a cistern's pipe on one side of a 4 x 4 grid of turned pipe pieces, a pipe to a pressure sensor and a door on the other. Right-click the pieces until the water's pressure reaches it.",
 	"GRENADE CHUTE: a dropper loaded with primed grenades in the ceiling over a corridor, a trip string across it two studs before: the grenade lands where they will be.",
+	"THE WRONG DOOR: three portals on one channel round a hall; two lead to the next room, the third (laid last) to a sealed cell with spike strips. The ring's order is the puzzle.",
 	"THE THIRD STEP: a pressure tile -> a counter set to 3 -> a trapdoor just past the tile: the third time someone steps on it, the floor drops.",
 ]
 

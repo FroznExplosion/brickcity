@@ -1,0 +1,119 @@
+extends RefCounted
+## -- --gate=wiring, teleporters (Docs/MineWiring.md 44), in the real mine
+## world. Run after the medium parts, or alone with `-- --gate=wiring
+## --portals`.
+##
+## What each check is for:
+##   near      two pads 12 studs apart (both loaded): the player on foot
+##             stepping on the first stands on the second; a dropped item
+##             and a held zombie on the first go too.
+##   far       a portal here and one FAR_M away (its ground not loaded): the
+##             player walking into the first waits behind the veil (a jump
+##             counted as a wait), then stands in front of the far one, on
+##             its ground; the view's radii are back as they were.
+##   picture   user://dev/wiring_portal.png (the far side).
+
+const FAR_M := 600.0
+
+var g = null
+var w: Node = null
+
+
+func run(gate) -> void:
+	g = gate
+	w = gate.w
+	var wr: MineWiring = w.wiring
+	var stud := BrickWorld.get_stud_metres()
+	var plate := BrickWorld.get_plate_metres()
+	w.set_on_foot(false)
+	await w._frames(10)
+	var eye: Vector3 = w._eye()
+	var x0 := floori(eye.x / stud) - 30
+	var z0 := floori(eye.z / stud) + 30
+	var s0 := BrickTerrain.surface_plate(x0, z0)
+	var ground := floori(float(s0 + 1) / 3.0) * 3 - 1
+	var top := ground + 24
+	for res in [BrickTerrain.fill_box(Vector3i(x0 - 2, top + 1, z0 - 2), Vector3i(x0 + 21, top + 60, z0 + 13), 0, false),
+			BrickTerrain.fill_box(Vector3i(x0 - 2, ground - 15, z0 - 2), Vector3i(x0 + 21, top, z0 + 13), BrickTerrain.MAT_STONE, false)]:
+		w.terrain_edited(res)
+	await w._frames(30)
+	wr.clear()
+	await w._frames(2)
+	var y := top + 1
+	if w.mobs != null:
+		w.mobs.auto = false
+	# --- near: two pads
+	var a := Vector3i(x0 + 2, y, z0 + 2)
+	var b := Vector3i(x0 + 14, y, z0 + 2)
+	var ok_p: bool = wr.place_device(a, &"teleport_pad") and wr.place_device(b, &"teleport_pad")
+	await w._frames(10)
+	var on_a: Vector3 = wr.device_box(a).get_center() + Vector3(0, 0.2, 0)
+	var on_b: Vector3 = wr.device_box(b).get_center()
+	w.set_on_foot(true, on_a)
+	await w._frames(30)
+	var feet: Vector3 = w.player_feet_local()
+	var top_b: float = wr.device_box(b).end.y
+	g.check("near: the player on the first pad stands on the second (feet %s, pad top %.2f; %s)" % [feet, top_b, ok_p],
+			ok_p and Vector2(feet.x - on_b.x, feet.z - on_b.z).length() < 0.8 and absf(feet.y - top_b) < 0.4)
+	# Step off it (in the air: flying) and drop an item on the first.
+	w.set_on_foot(false)
+	w._fly_to(Vector3((x0 + 8.5) * stud, y * plate + 2.0, (z0 - 4.0) * stud), Vector3(0, 0, 1))
+	await w._frames(10)
+	var stack := ItemStack.make(&"stone", 3)
+	w.drops.spawn(stack, on_a + Vector3(0, 0.3, 0))
+	await w._frames(30)
+	var moved := false
+	for e in w.drops.drops:
+		if e.stack == stack and Vector2(e.pos.x - on_b.x, e.pos.z - on_b.z).length() < 0.8:
+			moved = true
+	g.check("near: a dropped item on the first goes to the second", moved)
+	var z = null
+	if w.mobs != null:
+		z = w.mobs.spawn_zombie(on_a + Vector3(0, 0.05, 0))
+		if z != null:
+			z.held = true
+	await w._frames(30)
+	var zf: Vector3 = z.feet() if z != null and is_instance_valid(z) else Vector3.INF
+	g.check("near: a zombie on the first goes to the second, on its top (%s, top %.2f)" % [zf, top_b],
+			z != null and Vector2(zf.x - on_b.x, zf.z - on_b.z).length() < 1.0 and absf(zf.y - top_b) < 0.5)
+	if z != null and is_instance_valid(z) and z.pawn != null:
+		z.pawn.health.apply_impact(1000.0, &"")
+	# --- far: a portal here, one FAR_M away on its own ground
+	var p1 := Vector3i(x0 + 4, y, z0 + 8)
+	var fx := x0 + int(FAR_M / stud)
+	var fz := z0 + 8
+	var fs := BrickTerrain.surface_plate(fx, fz)
+	var fy := floori(float(fs + 1) / 3.0) * 3 + 24
+	BrickTerrain.fill_box(Vector3i(fx - 4, fy - 6, fz - 4), Vector3i(fx + 6, fy - 1, fz + 6), BrickTerrain.MAT_STONE, false)
+	BrickTerrain.fill_box(Vector3i(fx - 4, fy, fz - 4), Vector3i(fx + 6, fy + 20, fz + 6), 0, false)
+	var p2 := Vector3i(fx, fy, fz)
+	var ok_far: bool = wr.place_device(p1, &"portal", false, false, 0) and wr.place_device(p2, &"portal", false, false, 0)
+	var loaded_before: bool = w.portal_loaded(WiringPortal.exit_of(wr, p2, wr.devices[p2]).feet) if ok_far else true
+	var near0: int = w._streamer.near_radius
+	var waits0: int = w.portal_waits
+	var box1: AABB = wr.device_box(p1)
+	# Walk into it: on foot in its opening, moving -x (into its +x front).
+	w.set_on_foot(true, Vector3(box1.get_center().x, box1.position.y + 0.05, box1.get_center().z))
+	if w.pawn != null:
+		w.pawn.body.velocity = w.global_transform.basis * Vector3(-2, 0, 0)
+	var t0 := Time.get_ticks_msec()
+	var landed := false
+	var ex: Dictionary = WiringPortal.exit_of(wr, p2, wr.devices[p2]) if ok_far else {"feet": Vector3.ZERO}
+	for i in 600:
+		await w._frames(4)
+		if not w.portal_busy and w.portal_waits > waits0:
+			var f2: Vector3 = w.player_feet_local()
+			if f2 != Vector3.INF and f2.distance_to(ex.feet) < 2.0:
+				landed = true
+				break
+	var secs := (Time.get_ticks_msec() - t0) / 1000.0
+	var f3: Vector3 = w.player_feet_local()
+	g.check("far: the far side not loaded at first (%s), the jump waited behind the veil (%d waits, %.1f s)"
+			% [not loaded_before, w.portal_waits - waits0, w.portal_wait_s], ok_far and not loaded_before and w.portal_waits > waits0)
+	g.check("far: the player stands in front of the far portal, on its ground (feet %s, exit %s, %.1f s)" % [f3, ex.feet, secs],
+			landed and w.on_foot)
+	await w._frames(60)
+	var f4: Vector3 = w.player_feet_local()
+	g.check("far: a second later still there (did not fall: %.2f m)" % [f4.distance_to(f3)], landed and f4.distance_to(f3) < 1.0)
+	g.check("far: the view's radius back (%d, was %d)" % [w._streamer.near_radius, near0], w._streamer.near_radius == near0)
+	await g._picture(Vector3((fx + 1.5) * stud, fy * plate + 1.0, (fz + 0.5) * stud), Vector3(3.5, 1.6, 2.5), "wiring_portal.png")

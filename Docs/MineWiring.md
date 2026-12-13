@@ -2443,6 +2443,61 @@ M3. **Wired rails**: booster (powered push, or brake), switch (a junction
 M4. **More carts**: a chest cart, carts bumping carts. Wider track later;
     generated mine tracks come with stage 8.
 
+## 44. Teleporters, built (from 2026-12-12)
+
+Section 43.2's plan. Code: `scripts/wiring/wiring_portal.gd`
+(`WiringPortal`); the player's jump in `scripts/terrain/mine_world.gd`
+(`portal_jump`). Probe: `tools/probes/wiring_portal_probe.gd`. Gate:
+`--gate=wiring --portals` (`scripts/wiring/wiring_portal_gate.gd`).
+
+### 44.1 T1, the parts and near teleports (2026-12-12)
+
+- **Portal** (`portal`, a standing doorway: 3 studs across its facing, 5
+  courses, posts and a lintel with colliders, a violet swirl in the opening
+  that has none) and **teleport pad** (`teleport_pad`, 2 x 2, a plate).
+- **Channel**: two antenna colours, as the wireless (RMB the first, shift +
+  RMB the second), shown as two little antennae on top. On one channel the
+  ends go round in a ring in the order they were laid (`order`, saved): two
+  are a pair, three or more a one-way loop.
+- **Who goes**: everything in its volume (a portal's opening and a little
+  either side; a pad's top) -- the player, creatures (`Pawn.place` by the
+  feet), dropped items (keeping their speed), rolling boulders. A portal
+  turns what comes through by the two doorways' facings: walking INTO one's
+  front, you come OUT of the next one's front, your speed and look turned
+  with it. A pad keeps the way you were going.
+- **No ping-pong**: what arrives counts as inside the far end (`incoming`,
+  carried into its next look) and goes again only after it has left it.
+- **Power**: with nothing wired to it, always on; with a wire or part
+  touching it, only while that powers it (a lever, a keyhole, a timer).
+  Arriving gives a pulse of 5 ticks out of every side.
+
+### 44.2 T2, far jumps for the player (2026-12-12)
+
+- `MineWorld.portal_jump(feet, dir, vel)`: the ground round the far end
+  built (`portal_loaded`: its tile and the eight round it in the streamer,
+  and the cave sections round it, `TerrainDeep.ready_box`) -- the player is
+  placed at once. Not built: the screen washes violet (`_portal_veil`), the
+  streamer's and the caves' radii drop for the trip (1 tile, 2 cave
+  sections), the player flies there (no collision, no gravity) and is held
+  until the ground is built (20 s at most), then lands on foot, the radii go
+  back to what they were (only the radii: `apply_view` lays the far tier out
+  again), and the veil fades. The old place drops behind by the streamer's
+  own hysteresis; the origin shift follows the eye as ever.
+- `portal_busy` keeps the portals from taking the player again mid-jump;
+  `portal_jumps`, `portal_waits`, `portal_wait_s` count for the gate.
+
+Tests: `wiring_portal_probe` -- 14 ok (movers and sends of the probe's own,
+`WiringPortal.movers_fn` / `send_fn`): two pads send to each other's top, no
+bounce back, home again after stepping off, a pad alone takes nothing, the
+far one pulses; a ring of three in laying order; doorways turn the move
+(into +x out of +z); a wired pad shut until powered; the order saved. The
+gate (7 ok): the player, a dropped item and a held zombie cross two near
+pads and stand on the far pad's top; the player walks into a portal whose
+partner is 600 m off on unloaded ground, waits behind the veil about a
+second, lands in front of it on its ground and stays there, the view's
+radius back. **Found by the gate**: setting a pawn's body position put its
+middle at the feet and it sank 1.5-2 m; `Pawn.place` by the feet now.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,
