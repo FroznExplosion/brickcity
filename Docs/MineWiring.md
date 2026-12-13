@@ -2565,6 +2565,44 @@ there may pick it up at once, so the portal's count is the check) and T5's 2
 (on the walled-off test slab the real pen check shuts it out; answered free,
 a deer of home's biome walks out).
 
+## 45. Minecarts, built (from 2026-12-13)
+
+Section 43.3's plan. Code: `scripts/wiring/wiring_rails.gd` (`WiringRails`),
+`scripts/wiring/wiring_cart.gd` (`WiringCart`); the rider in
+`scripts/terrain/mine_world.gd`. Probe: `tools/probes/wiring_cart_probe.gd`.
+Gate: `--gate=wiring --carts` (`scripts/wiring/wiring_cart_gate.gd`).
+
+### 45.1 M1, rails and the cart (2026-12-13)
+
+- **Rail** (`rail`): a PART a plate thick on top of a brick, one brick wide
+  -- so laying (RMB), taking (LMB), aiming, saving and breaking with its
+  ground are the parts' own. Its shape comes from the rails beside it, at its
+  level: two opposite, straight; two at right angles, a curve; one, straight
+  through it; a junction goes straight on when it can (switches are M3). A
+  rail laid or taken re-shapes its neighbours. (Each rail is a node of its
+  own, as every part is; a long line could be drawn as one mesh later.)
+- **Minecart** (`minecart`, item kind `cart`): RMB on a rail with it sets it
+  there. It runs on the rails, not free physics: a rail, the way it is going,
+  how far to the next rail, a speed (friction 0.35 m/s/s, 8 m/s at most). At
+  a rail with none ahead it takes the turn; at the end of the line it stops
+  on its last rail. Someone walking into it pushes it at their speed (still,
+  pushed the other way, it turns round). Its rail taken: the cart is taken
+  off (survival: its item). LMB takes it back unless ridden. Saved (its rail,
+  way, how far, speed), laid once its rail is back.
+- **Riding**: RMB on a cart -- in. The rider is carried each frame, looks
+  round freely (the legs are stilled, `Pawn.floor_speed` 0), W pushes it on
+  (1.6 m/s/s), S brakes; jump gets out, a step to its side.
+- Recipes: 16 rails from 3 iron and 1 wood; a minecart from 5 iron. The
+  guide's new "Minecarts" group, a tip each, THE LAST RIDE in the traps.
+
+Tests: `wiring_cart_probe` -- 14 ok: shapes (alone, straight, a corner's
+curve); a cart rolls six rails to the end and stops, friction slowing it;
+round a corner; pushed both ways; ridden with W and S (the probe's
+`WiringCart.ride_fn`); taken off when its rail goes; saved. The gate (7 ok):
+an L of rails with a curve at the corner; the builder sets a cart; the player
+gets in, rides round the corner with W held, stays with it, gets out beside
+it; LMB takes the cart.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

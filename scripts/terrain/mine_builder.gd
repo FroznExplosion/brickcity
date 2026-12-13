@@ -544,6 +544,13 @@ func update_target() -> void:
 			_outline.global_transform = Transform3D(Basis.from_scale(dbox.size * 1.02),
 					host.to_global(dbox.position - dbox.size * 0.01))
 			return
+	# A minecart nearer than the ground (Docs/MineWiring.md 45).
+	if host.wiring != null and not host.wiring.carts.is_empty():
+		var ct: Dictionary = host.wiring.ray_cart(from, dir, REACH)
+		if not ct.is_empty() and (target.is_empty() or float(ct.dist) < from.distance_to(target.position)):
+			target = {"cart": ct.cart, "position": ct.point}
+			_outline.visible = false
+			return
 	# A tree nearer than the ground (Docs/Inventory.md 13): its trunk or its
 	# canopy, outlined; LMB fells it.
 	var tree_hit: Dictionary = host.tree_ray(from, dir, REACH) if aim_trees else {}
@@ -758,6 +765,14 @@ func break_target() -> bool:
 		log_blocks.append("break chest %s" % target.chest)
 		target = {}
 		return true
+	if target.has("cart"):
+		# Taken back (survival: its item drops), unless someone rides it.
+		if is_instance_valid(target.cart) and not target.cart.rider:
+			host.wiring.remove_cart(target.cart, not inv.creative)
+			broken += 1
+			log_blocks.append("take cart")
+		target = {}
+		return true
 	if target.has("device"):
 		host.wiring.remove_device(target.device)
 		broken += 1
@@ -956,6 +971,24 @@ func place_target() -> bool:
 			return false
 	if target.has("tree"):
 		return false           # nothing is built onto a tree
+	if target.has("cart"):
+		# RMB on a cart: in (Docs/MineWiring.md 45).
+		if rmb_repeat or not is_instance_valid(target.cart) or not host.has_method("enter_cart"):
+			return false
+		host.enter_cart(target.cart)
+		target = {}
+		return true
+	if hand_kind() == "cart" and target.has("device") and WiringRails.rail_at(host.wiring, target.device):
+		# A minecart in the hand on a rail: set on it.
+		if rmb_repeat:
+			return false
+		var cart = host.wiring.place_cart(target.device)
+		if cart != null:
+			inv.consume_hand(1)
+			placed += 1
+			log_blocks.append("place cart %s" % target.device)
+		target = {}
+		return cart != null
 	if target.has("chest"):
 		# Shift + RMB on a backpack put down: picked up and worn (swapped for
 		# the one worn); else RMB opens it, whatever is in the hand.

@@ -400,6 +400,16 @@ static func _model(d: Dictionary) -> Node3D:
 			_part(inner, _box(Vector3(1.0, 0.3, 1.0)), _mat(Color(0.24, 0.25, 0.27), 0.5), Vector3(0, 0.15, 0))
 			_part(inner, _box(Vector3(1.0, 0.12, 0.26)), _mat(col, 0.35), Vector3(0, 0.36, 0))
 			_part(inner, _box(Vector3(0.26, 0.12, 0.5)), _mat(col, 0.35), Vector3(0, 0.36, 0.25))
+		"cart":
+			# An open iron box on four wheels.
+			var iron := _mat(col, 0.4)
+			_part(inner, _box(Vector3(1.0, 0.1, 0.8)), iron, Vector3(0, 0.2, 0))
+			for z in [-0.38, 0.38]:
+				_part(inner, _box(Vector3(1.0, 0.5, 0.06)), iron, Vector3(0, 0.45, z))
+			for x in [-0.47, 0.47]:
+				_part(inner, _box(Vector3(0.06, 0.5, 0.8)), iron, Vector3(x, 0.45, 0))
+				for z in [-0.3, 0.3]:
+					_part(inner, _cyl(0.12, 0.12, 0.06), _mat(Color(0.12, 0.12, 0.13), 0.7), Vector3(x * 0.6, 0.1, z), Basis(Vector3.RIGHT, PI * 0.5))
 		"bow":
 			# A bent stave and its string.
 			var wood := _mat(col, 0.7)
@@ -486,6 +496,11 @@ static func _model(d: Dictionary) -> Node3D:
 				else:
 					_part(inner, _box(Vector3(1.0, 0.2, 1.0)), _mat(Color(0.28, 0.26, 0.32), 0.6), Vector3(0, 0.1, 0))
 					_part(inner, _box(Vector3(0.7, 0.06, 0.7)), _mat(col, 0.3), Vector3(0, 0.23, 0))
+			elif dm == "rail":
+				for x in [-0.33, 0.0, 0.33]:
+					_part(inner, _box(Vector3(0.18, 0.12, 0.95)), _mat(Color(0.45, 0.32, 0.2), 0.8), Vector3(x, 0.06, 0))
+				for z in [-0.28, 0.28]:
+					_part(inner, _box(Vector3(1.0, 0.1, 0.08)), _mat(col, 0.3), Vector3(0, 0.17, z))
 			elif dm == "falsewall":
 				# A grey brick with a faint outline drawn round it.
 				_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(col, 0.8, 0.6), Vector3(0, 0.45, 0))

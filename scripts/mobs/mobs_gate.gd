@@ -82,6 +82,7 @@ func run(host: Node) -> void:
 	w.builder.aim_trees = false
 	_arena()
 	await w._frames(40)
+	await _await_floor()
 	# -- --only=<name>: one part (after the arena), for working on it.
 	var only := ""
 	for arg in OS.get_cmdline_user_args():
@@ -104,6 +105,12 @@ func _arena() -> void:
 	x0 = floori(eye.x / stud / 6.0) * 6 + 6
 	@warning_ignore("integer_division")
 	z0 = floori(eye.z / stud / 6.0) * 6 - SIZE / 2
+	# On dry ground (Docs/TerrainGen2.md 5): clearing the bricks leaves a
+	# river's, a stream's or a lake's generated water standing in the arena,
+	# and a floating island over it would be its "surface".
+	var dry := _dry_corner(x0, z0)
+	x0 = dry.x
+	z0 = dry.y
 	var s0 := BrickTerrain.surface_plate(x0, z0)
 	top = floori(float(s0 + 1) / 3.0) * 3 - 1
 	# Cleared over in slabs (fill_box refuses a box of more than 200k cells).
@@ -120,9 +127,16 @@ func _arena() -> void:
 				felled += 1
 	print("[mobs-gate] arena at column (%d, %d), ground plate %d, %d trees felled" % [x0, z0, top, felled])
 	# Solid under it, deep: cleared hills over a cave would otherwise come down
-	# (the ground's collapse) and take the floor with them.
-	for zs in range(z0 - 1, z0 + SIZE + 1, 16):
-		w.terrain_edited(BrickTerrain.fill_box(Vector3i(x0 - 1, top - 36, zs), Vector3i(x0 + SIZE, top - 7, mini(zs + 15, z0 + SIZE)), BrickTerrain.MAT_STONE, false))
+	# (the ground's collapse) and take the floor with them. Down to the lowest
+	# ground under the square at least: a gully or valley deeper than 12 m
+	# under it (TerrainGen2.md 6) left the player in a hole 15 m below the
+	# zombie (2026-12-12).
+	var low := top - 36
+	for dz in range(-1, SIZE + 1, 3):
+		for dx in range(-1, SIZE + 1, 3):
+			low = mini(low, BrickTerrain.surface_plate(x0 + dx, z0 + dz) - 6)
+	for zs in range(z0 - 1, z0 + SIZE + 1, 8):
+		w.terrain_edited(BrickTerrain.fill_box(Vector3i(x0 - 1, low, zs), Vector3i(x0 + SIZE, top - 7, mini(zs + 7, z0 + SIZE)), BrickTerrain.MAT_STONE, false))
 	for res in [BrickTerrain.fill_box(Vector3i(x0 - 1, top - 6, z0 - 1), Vector3i(x0 + SIZE, top - 1, z0 + SIZE), BrickTerrain.MAT_DIRT, false),
 			BrickTerrain.fill_box(Vector3i(x0 - 1, top, z0 - 1), Vector3i(x0 + SIZE, top, z0 + SIZE), BrickTerrain.MAT_GRASS, false),
 			# The ring wall, 3 bricks: nothing walks out round the tests' walls.
@@ -131,6 +145,58 @@ func _arena() -> void:
 			BrickTerrain.fill_box(Vector3i(x0 - 1, top + 1, z0 - 1), Vector3i(x0 - 1, top + 9, z0 + SIZE), BrickTerrain.MAT_STONE, false),
 			BrickTerrain.fill_box(Vector3i(x0 + SIZE, top + 1, z0 - 1), Vector3i(x0 + SIZE, top + 9, z0 + SIZE), BrickTerrain.MAT_STONE, false)]:
 		w.terrain_edited(res)
+
+
+## The nearest arena corner (on the 6-stud lattice) from (x, z) whose square,
+## and 6 studs round it, has no generated water, no floating island over it
+## and stands over the sea.
+func _dry_corner(x: int, z: int) -> Vector2i:
+	var none := -2147483648
+	var sea_p := (BrickFluid.get_sea_course() + 1) * 3   # over the sea's top
+	for r in range(0, 2400, 48):
+		var n := maxi(1, int(TAU * r / 48.0))
+		for k in n:
+			var cx := x + int(round(r * cos(TAU * k / n) / 6.0)) * 6
+			var cz := z + int(round(r * sin(TAU * k / n) / 6.0)) * 6
+			var ok := true
+			for dz in range(-6, SIZE + 7, 4):
+				for dx in range(-6, SIZE + 7, 4):
+					if BrickFluid.lake_top(cx + dx, cz + dz) != none or BrickTerrain.sky_island_at(cx + dx, cz + dz).x > 0 \
+							or BrickTerrain.surface_plate(cx + dx, cz + dz) < sea_p:
+						ok = false
+						break
+				if not ok:
+					break
+			if ok:
+				if r > 0:
+					print("[mobs-gate] arena moved %d studs to dry ground" % r)
+				return Vector2i(cx, cz)
+	return Vector2i(x, z)
+
+
+## Until the arena's floor is in the physics at its corners and middle (a
+## ray down finds it within 0.3 m), at most 10 s: the tiles are re-made on
+## workers, and a player put down before theirs is in falls through to the
+## ground as it was -- by the spawn a stream valley 15 m under the arena's
+## corner (TerrainGen2.md 6) left the zombie on the floor overhead, never
+## hitting (2026-12-12).
+func _await_floor() -> void:
+	var space: PhysicsDirectSpaceState3D = (w as Node3D).get_world_3d().direct_space_state
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 10000:
+		var all := true
+		for c in [Vector2(6, 6), Vector2(SIZE - 6, 6), Vector2(6, SIZE - 6), Vector2(SIZE - 6, SIZE - 6), Vector2(SIZE / 2.0, SIZE / 2.0), Vector2(80, 48), Vector2(20, 48)]:
+			var at := _at(c.x, c.y)
+			var q := PhysicsRayQueryParameters3D.create((w as Node3D).to_global(at + Vector3(0, 4, 0)), (w as Node3D).to_global(at - Vector3(0, 30, 0)))
+			var hit: Dictionary = space.intersect_ray(q)
+			if hit.is_empty() or absf((w as Node3D).to_local(hit.position).y - at.y) > 0.3:
+				all = false
+				break
+		if all:
+			print("[mobs-gate] the arena's floor is in the physics after %d ms" % (Time.get_ticks_msec() - t0))
+			return
+		await w._frames(5)
+	print("[mobs-gate] the arena's floor is NOT all in the physics after 10 s")
 
 
 ## Feet on the arena at column (x, z) from its corner (terrain frame).
@@ -214,7 +280,11 @@ func _zombie_checks() -> void:
 	await _until(func() -> bool: return z.hits > 0, 4.0)
 	check("chase: a zombie 21 m off reaches the player (%.1f m, on the field %s)" % [_flat_dist(z.feet(), m.player_feet()), used_field[0]],
 			close and used_field[0])
-	check("chase: it hits the player (%d hits)" % z.hits, z.hits > 0)
+	# (A hit needs the field's cost under 2.5, the reach, and feet within
+	# 1 m of height: say which failed.)
+	check("chase: it hits the player (%d hits; %.1f m off, %.2f m apart in height, field cost %.1f, player feet %s, zombie %s)" % [
+			z.hits, _flat_dist(z.feet(), m.player_feet()), m.player_feet().y - z.feet().y, m.field_cost(z.feet()),
+			m.player_feet(), z.feet()], z.hits > 0)
 	await w.get_tree().create_timer(0.5).timeout
 	var pb: CharacterBody3D = w.pawn.body
 	var landed := await _until(func() -> bool: return pb.is_on_floor(), 2.0)
