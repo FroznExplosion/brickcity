@@ -2498,6 +2498,27 @@ second, lands in front of it on its ground and stays there, the view's
 radius back. **Found by the gate**: setting a pawn's body position put its
 middle at the feet and it sank 1.5-2 m; `Pawn.place` by the feet now.
 
+### 44.3 T3, pre-warm (2026-12-12)
+
+- A view setting, **Pre-load portal destinations** (`WorldView`
+  `portal_prewarm`, default on; World view menu, under Bricks), as the user
+  chose (a game setting, not a portal's).
+- `MineWorld._portal_warm_step` (every 0.25 s): the nearest portal or pad
+  within 12 m whose far end is not built gets the 3 x 3 tiles round that end
+  PINNED -- `TerrainStreamer.pinned`, which the streamer already had (built,
+  with colliders, drawn only once they are in the view's square). No new
+  streamer code was needed: the "extra focus" of 43.2 is the pin. One at a
+  time; let go when the player walks away; the mine world only ever changes
+  a pin it set itself.
+- Then the jump finds the ground built and is instant (no veil, no wait).
+  Not pre-warmed: the caves (the deep tier has no pin) -- a portal under the
+  surface still waits for its cave sections behind the veil.
+
+Tests: `--gate=wiring --portals` -- 9 ok, T3's 2: standing near a portal
+whose partner is 1714 studs off, that side is built ahead (it was not at
+first), and walking in jumps with no wait. The far test before it runs with
+the setting off, in memory only (gates never save settings).
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

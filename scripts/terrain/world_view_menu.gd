@@ -55,6 +55,9 @@ func _build_content() -> void:
 			"Slopes and corners at the ground's steps, smooth tiles, stalactites: how far "
 			+ "round you they are drawn (High 30 m, Medium 21, Low 12). They fade out with "
 			+ "distance; past them the ground is plain steps. Off: none.")
+	_check(p, "Pre-load portal destinations", "portal_prewarm",
+			"Near a portal or teleport pad, the ground round where it leads is loaded ahead, so "
+			+ "going through is near instant. Off: the trip waits behind the portal's veil.")
 	_check(p, "Real brick edges near you", "chamfer",
 			"Real bevelled bricks over the ground near you, and a shot brick's hole shows "
 			+ "the bricks behind it at once. Off: flat ground with drawn seams.")
