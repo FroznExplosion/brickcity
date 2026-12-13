@@ -14,6 +14,8 @@ const RIDE_ACCEL := 1.6
 const BRAKE := 3.0
 const PUSH_REACH := 0.75
 const SEAT := 0.25
+## Gravity along a slope (m/s/s): up a course slows it, down speeds it.
+const SLOPE_G := 4.0
 
 var w = null
 var cell := Vector3i.ZERO
@@ -53,6 +55,7 @@ func _place() -> void:
 	position = where()
 	if dir != Vector3i.ZERO:
 		rotation.y = atan2(-float(dir.z), float(dir.x))
+		rotation.z = atan2(float(signi(dir.y)) * w._plate * 3.0, w._stud) if dir.y != 0 else 0.0
 
 
 ## One step of `dt` s: friction, the rider's push, the push of whoever walks
@@ -60,7 +63,7 @@ func _place() -> void:
 func step(dt: float, push := Vector3.ZERO) -> void:
 	if not WiringRails.rail_at(w, cell):
 		return   # its rail was taken (the wiring takes the cart off then)
-	var d := Vector3(dir)
+	var d := Vector3(WiringRails.flat(dir))
 	# Someone walking into it: as fast as they push, either way along it.
 	if push != Vector3.ZERO and dir != Vector3i.ZERO:
 		var along := push.dot(d)
@@ -77,10 +80,18 @@ func step(dt: float, push := Vector3.ZERO) -> void:
 		elif k < 0:
 			speed = maxf(speed - BRAKE * dt, 0.0)
 	speed = maxf(speed - FRICTION * dt, 0.0)
+	# On a slope: gravity along it (M2). Rolling back down when it stops on one.
+	if dir.y != 0:
+		speed -= SLOPE_G * signf(float(dir.y)) * dt
+		if speed < 0.0:
+			_reverse()
+			speed = -speed
 	if speed <= 0.0 or dir == Vector3i.ZERO:
 		return
 	var stud: float = w._stud
-	t += speed * dt / stud
+	var plate: float = w._plate
+	var len := stud if dir.y == 0 else sqrt(stud * stud + pow(plate * 3.0, 2))
+	t += speed * dt / len
 	while t >= 1.0:
 		t -= 1.0
 		cell += dir
@@ -110,7 +121,8 @@ func _reverse() -> void:
 
 ## Velocity (terrain frame), for the rider's landing and pushes.
 func velocity() -> Vector3:
-	return Vector3(dir) * speed
+	var v := Vector3(dir.x * w._stud, dir.y * w._plate, dir.z * w._stud)
+	return v.normalized() * speed if v != Vector3.ZERO else Vector3.ZERO
 
 
 func _build() -> void:

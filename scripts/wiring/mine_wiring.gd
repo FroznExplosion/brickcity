@@ -544,7 +544,8 @@ func say(text: String) -> void:
 func _process(delta: float) -> void:
 	if not _carts_saved.is_empty() and not devices.is_empty():
 		for e in _carts_saved:
-			var k := place_cart(Vector3i(int(e[0]), int(e[1]), int(e[2])), Vector3i(int(e[3]), 0, int(e[4])))
+			var k := place_cart(Vector3i(int(e[0]), int(e[1]), int(e[2])),
+					Vector3i(int(e[3]), int(e[7]) if e.size() > 7 else 0, int(e[4])))
 			if k != null:
 				k.t = float(e[5])
 				k.speed = float(e[6])
@@ -3806,7 +3807,7 @@ func to_save() -> Dictionary:
 		var cs: Array = []
 		for k in carts:
 			if is_instance_valid(k):
-				cs.append([k.cell.x, k.cell.y, k.cell.z, k.dir.x, k.dir.z, k.t, k.speed])
+				cs.append([k.cell.x, k.cell.y, k.cell.z, k.dir.x, k.dir.z, k.t, k.speed, k.dir.y])
 		out["carts"] = cs
 	if not pipes.is_empty():
 		var pflat: Array = []

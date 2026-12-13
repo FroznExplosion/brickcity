@@ -2603,6 +2603,23 @@ an L of rails with a curve at the corner; the builder sets a cart; the player
 gets in, rides round the corner with W held, stays with it, gets out beside
 it; LMB takes the cart.
 
+### 45.2 M2, slopes (2026-12-13)
+
+- A rail joins a rail on the next stud one course up or down (`links` gives
+  steps: a side, maybe with a course up or down). Build a slope as a stair of
+  bricks with a rail on each: the LOWER rail of each step draws a ramp rising
+  a course over its stud (its look, "Ramp"); a straight run prefers going on,
+  level or sloped.
+- The cart moves along a step (a course over a stud, its length counted) and
+  tips with it; on a slope gravity along it (4 m/s/s, gentler than true for
+  play) slows it going up and speeds it going down. Stopped on one, it rolls
+  back. The cart's way up or down is saved.
+
+Tests: `wiring_cart_probe` -- 18 ok, the slope's 4: the rail before a step
+joins the one on it; at 5 m/s a cart climbs to the top end; at 1 m/s it
+cannot and rolls back to the bottom end; going down speeds it up. The gate
+(9 ok): rails up a stone step, the ramp drawn, a cart at 6 m/s climbs it.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

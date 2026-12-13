@@ -18,13 +18,26 @@ static func rail_at(w, c: Vector3i) -> bool:
 	return o != null and o == c and w.devices.has(o) and is_rail(w.devices[o].item)
 
 
-## The sides of `c` with a rail beside it.
+const UP := Vector3i(0, 3, 0)
+
+
+## The steps from `c` to the rails it joins: a side (a rail beside it at its
+## level), or a side a course up or down (a slope, M2: the rail on the next
+## stud's brick one course higher or lower).
 static func links(w, c: Vector3i) -> Array[Vector3i]:
 	var out: Array[Vector3i] = []
 	for s in SIDES:
 		if rail_at(w, c + s):
 			out.append(s)
+		elif rail_at(w, c + s + UP):
+			out.append(s + UP)
+		elif rail_at(w, c + s - UP):
+			out.append(s - UP)
 	return out
+
+
+static func flat(v: Vector3i) -> Vector3i:
+	return Vector3i(v.x, 0, v.z)
 
 
 ## Its shape's two ends (for the look): two opposite sides (straight), two
@@ -34,21 +47,26 @@ static func shape(w, c: Vector3i) -> Array[Vector3i]:
 	if l.size() >= 2:
 		# Straight through when it can be (a junction prefers going on).
 		for a in l:
-			if l.has(-a):
-				return [a, -a]
+			for b in l:
+				if flat(b) == -flat(a):
+					return [a, b]
 		return [l[0], l[1]]
 	if l.size() == 1:
-		return [l[0], -l[0]]
+		return [l[0], -flat(l[0])]
 	return [SIDES[0], SIDES[1]]
 
 
-## Where a cart on rail `c` going `dir` goes next: on if a rail is ahead,
+## Where a cart on rail `c` going `dir` goes next (a step: a side, maybe a
+## course up or down): straight on if a rail is ahead (level or a slope),
 ## else round the curve (a rail at one side, not behind), else ZERO (the end).
 static func next_dir(w, c: Vector3i, dir: Vector3i) -> Vector3i:
-	if rail_at(w, c + dir):
-		return dir
-	for s in links(w, c):
-		if s != -dir and s != dir:
+	var h := flat(dir)
+	var l := links(w, c)
+	for s in l:
+		if flat(s) == h:
+			return s
+	for s in l:
+		if flat(s) != -h:
 			return s
 	return Vector3i.ZERO
 
@@ -74,6 +92,17 @@ static func build(w, root: Node3D, _box: AABB) -> void:
 	r.add_child(bars)
 	for sz in [-1, 1]:
 		w._add_box(bars, Vector3(stud * 1.0, plate * 0.3, stud * 0.08), Vector3(0, plate * 0.55, sz * stud * 0.28), steel)
+	# A ramp: bars rising a course over the stud toward +x (turned by `show`).
+	var ramp := Node3D.new()
+	ramp.name = "Ramp"
+	r.add_child(ramp)
+	var rise := plate * 3.0
+	var tilt := Node3D.new()
+	tilt.rotation.z = atan2(rise, stud)
+	tilt.position = Vector3(0, plate * 0.55 + rise * 0.5, 0)
+	ramp.add_child(tilt)
+	for sz in [-1, 1]:
+		w._add_box(tilt, Vector3(sqrt(stud * stud + rise * rise), plate * 0.3, stud * 0.08), Vector3(0, 0, sz * stud * 0.28), steel)
 	var curve := Node3D.new()
 	curve.name = "Curve"
 	r.add_child(curve)
@@ -90,25 +119,34 @@ static func show(w, c: Vector3i, node: Node3D) -> void:
 	if r == null:
 		return
 	var sh := shape(w, c)
-	var straight: bool = sh[0] == -sh[1]
-	(r.get_node("Bars") as Node3D).visible = straight
+	var up_to := Vector3i.ZERO
+	for e in sh:
+		if e.y > 0:
+			up_to = flat(e)
+	var straight: bool = flat(sh[0]) == -flat(sh[1])
+	(r.get_node("Ramp") as Node3D).visible = up_to != Vector3i.ZERO
+	(r.get_node("Bars") as Node3D).visible = straight and up_to == Vector3i.ZERO
 	(r.get_node("Curve") as Node3D).visible = not straight
-	if straight:
+	if up_to != Vector3i.ZERO:
+		r.rotation.y = atan2(-float(up_to.z), float(up_to.x))
+	elif straight:
 		r.rotation.y = 0.0 if sh[0].x != 0 else PI * 0.5
 	else:
 		# The curve's look joins +x and +z: turn it so it joins sh[0] and sh[1].
-		var a: Vector3i = sh[0]
-		var b: Vector3i = sh[1]
+		var a: Vector3i = flat(sh[0])
+		var b: Vector3i = flat(sh[1])
 		var sx := a.x if a.x != 0 else b.x
 		var sz := a.z if a.z != 0 else b.z
 		r.rotation.y = 0.0 if sx > 0 and sz > 0 else (PI * 0.5 if sx > 0 and sz < 0 else (PI if sx < 0 and sz < 0 else -PI * 0.5))
 
 
-## A rail laid or taken: the rails beside it change their shape.
+## A rail laid or taken: the rails beside it (and a course up or down)
+## change their shape.
 static func reshape_round(w, c: Vector3i) -> void:
 	for s in SIDES:
-		if rail_at(w, c + s):
-			w._show_device(c + s)
+		for k in [c + s, c + s + UP, c + s - UP]:
+			if rail_at(w, k):
+				w._show_device(k)
 
 
 static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
