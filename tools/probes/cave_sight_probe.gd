@@ -30,6 +30,8 @@ const RAY_MARGIN := 10.0
 const RAY_STEP := 1.0
 const RAYS := 6000
 const HALF_DEG := 75.0
+## The all-around rays' spacings measured (CaveSight casts them every way).
+const SPHERE_STEPS := [1.0, 1.5, 2.0]
 
 
 func _initialize() -> void:
@@ -58,6 +60,9 @@ func _initialize() -> void:
 		var sum := {"known": 0, "in_cone": 0, "drawn": 0, "every": 0, "n": 0, "truth": 0, "rays": 0,
 				"view_truth": 0, "ray_misses": 0, "ray_hits": 0}
 		var ray_worst := 0.0
+		var sphere_sum := []
+		for st in SPHERE_STEPS:
+			sphere_sum.append([0, 0, 0, 0.0, 0, 0])
 		var worst_ms := 0.0
 		for e in eyes:
 			var t0 := Time.get_ticks_msec()
@@ -67,6 +72,16 @@ func _initialize() -> void:
 			var line := "[sight] eye %s, Cave view %d: %d sections own ground (sampled in %d ms); every way: %d drawn (%.1f ms)" % [
 					_v(e), cv, owned, sample_ms, int(every.drawn_known), float(every.ms)]
 			_check_rays(e, Vector3.FORWARD, 180.0, cv, updown, every)
+			for sti in SPHERE_STEPS.size():
+				var rs := BrickTerrain.cave_rays(e, Vector3.FORWARD, 180.0, 180.0, SPHERE_STEPS[sti], cv, updown, updown)
+				_check_rays(e, Vector3.FORWARD, 180.0, cv, updown, rs, Vector2.ZERO, true)
+				var acc: Array = sphere_sum[sti]
+				acc[0] += last_misses
+				acc[1] += last_hits
+				acc[2] += int(rs.drawn)
+				acc[3] = maxf(acc[3], float(rs.ms))
+				acc[4] += int(rs.rays)
+				acc[5] += 1
 			for d in dirs:
 				var r := BrickTerrain.cave_sight(e, d, HALF_DEG, cv, updown, updown, 1, true)
 				worst_ms = maxf(worst_ms, float(r.ms))
@@ -96,6 +111,14 @@ func _initialize() -> void:
 					float(sum.every) / sum.n, worst_ms])
 			print("[sight] Cave view %d, the ray pass: %.0f drawn a view (%.0f sections hit in the camera's view), worst %.1f ms; %d of %d probe rays hit a section it hid" % [
 					cv, float(sum.rays) / sum.n, float(sum.view_truth) / sum.n, ray_worst, sum.ray_misses, sum.ray_hits])
+			for sti in SPHERE_STEPS.size():
+				var acc: Array = sphere_sum[sti]
+				print("[sight] Cave view %d, rays every way %.1f deg apart: %d rays, %.0f drawn (every-way search %.0f), worst %.1f ms on one thread; %d of %d probe rays (every way) hit a section they hid" % [
+						cv, SPHERE_STEPS[sti], acc[4] / maxi(1, acc[5]), float(acc[2]) / maxi(1, acc[5]),
+						float(sum.every) / sum.n, acc[3], acc[0], acc[1]])
+				if is_equal_approx(SPHERE_STEPS[sti], CaveSight.AROUND_STEP_DEG):
+					_expect(acc[0] == 0, "Cave view %d: the game's all-around rays (%.1f deg) hid no section a probe ray hits (%d of %d)" % [
+							cv, SPHERE_STEPS[sti], acc[0], acc[1]])
 			# The ray pass is sampled (one ray a degree), not conservative, but
 			# no probe ray in the camera's view has ever hit a section it hid:
 			# any miss is a hole the player would see while the rays are in use.
@@ -259,9 +282,15 @@ func _check_tasks(eye: Vector3, dir: Vector3, cv: int) -> void:
 		step_worst = maxf(step_worst, (Time.get_ticks_usec() - s0) / 1000.0)
 		OS.delay_msec(2)
 	print("[sight] Cave view %d, %s" % [cv, sight.report()])
+	# in_view (what TerrainDeep changes at once, the rest a few a frame).
+	var tile_m := float(BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
+	var ahead := TerrainDeep.section_of(eye + dir.normalized() * tile_m * 3.0)
+	var behind := TerrainDeep.section_of(eye - dir.normalized() * tile_m * 3.0)
+	_expect(sight.in_view(ahead) and not sight.in_view(behind) and sight.in_view(TerrainDeep.section_of(eye)),
+			"Cave view %d: in_view takes the eye's section and one 3 ahead, not one 3 behind" % cv)
 	_expect(sight.mode == 2, "Cave view %d: CaveSight's tasks landed the rays' answer (mode %d after %d ms)" % [
 			cv, sight.mode, Time.get_ticks_msec() - t0])
-	_expect(sight.drawn_rays > 0 and (CaveSight.FALLBACK_ALL or sight.drawn_every >= sight.drawn_rays / 2),
+	_expect(sight.drawn_rays > 0 and (not CaveSight.EVERY_WAY or sight.drawn_every >= sight.drawn_rays / 2),
 			"Cave view %d: both answers drew sections (rays %d, every way %d)" % [cv, sight.drawn_rays, sight.drawn_every])
 	print("[sight] Cave view %d: CaveSight.step on the main thread: worst %.2f ms" % [cv, step_worst])
 	sight.finish()

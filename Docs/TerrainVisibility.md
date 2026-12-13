@@ -442,10 +442,34 @@ the counts more than the frame times:
   more than walking far. `--gate=water` passes.
 - Probes passing: cave_sight (full), fluid, terrain_nav, creature, mine_world.
 
+**All-around rays (2026-12-13, now the default).** On a walk that really
+moves (the fixed `--walk --cave`: a 120-stud route, 89 turns, 21 m), the
+view-only rays' answer went stale on every sharp turn: 120-150 switches in
+15 s, everything drawn (or the every-way answer) until the next landed.
+`cave_rays` with a half-angle of 180 now casts every way, rows of latitude
+1.5 degrees apart (18,400 rays, ~4 ms of work, 4 bands interleaved by row);
+the answer stands for any turn while the eye is within 1.5 m, and new
+searches start only on moving 0.4 m or sections landing. Probe: 0 of ~30,000
+probe rays every way hit a hidden section at 1, 1.5 or 2 degrees (a failing
+check at 1.5); ~40 sections drawn against 645 for the every-way search.
+The every-way search is off (`-- --sight-fallback=every`); past the rays'
+answer everything is drawn, the sections in view at once and the rest 64 a
+frame (`TerrainDeep.sight_drain`). `-- --sight-rays=view`: the old rays.
+
+Same route, Cave view 8, the user's settings, nothing else running:
+
+| | GPU median / 90th | main mean | frames > 33 ms | workers' work | answer dropped | worst apply |
+|---|---|---|---|---|---|---|
+| view rays, everything past them | 12.0 / 17.1 ms | 10.1 ms | 18 | 190 ms/s | 120 times | 6.9 ms |
+| view rays, every-way fallback (24 s held back) | 10.8 / 15.5 ms | 9.9 ms | 13 | 320 ms/s | 152 times | 4.4 ms |
+| **all-around rays** (6 s held back) | **10.7 / 15.5 ms** | **8.7 ms** | **11** | **127 ms/s** | **once** | **2.6 ms** |
+
+Small machines (8 threads or fewer): 2 bands (1 at 4 or fewer) and a new
+search after 0.8 m instead of 0.4 m (`-- --sight-threads=N` plays one).
+
 **Open:**
-1. A cave walk that goes far (the steering is stuck in rock on today's
-   generator, sight on or off: a walk-gate issue, not cave sight's). Then
-   watch for pop-in at turns; widen DILATE / NEAR_B in `cave_rays` if seen.
+1. ~~A cave walk that goes far~~ the walk moves now (above). Still to do:
+   look at pictures for pop-in at turns while walking.
 2. A clean main-thread A/B, both runs from the same temperature with nothing
    else running (the machine was never quiet for long on 2026-12-12).
 3. Rays are sampled, not conservative: thin cracks under 1 degree can be
