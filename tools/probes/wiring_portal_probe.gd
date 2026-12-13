@@ -17,6 +17,17 @@ extends SceneTree
 ##             (moving -x) comes out of the second's front moving +z.
 ##   power     a wired pad (a lever beside it, off): shut; the lever on: open.
 ##   save      the laying order (the ring) comes back.
+##   inbox     the far pad's ground not loaded (the probe's loaded_fn): a
+##             dropped item sent there waits in its inbox (its speed kept) and
+##             comes out once the ground is (the probe's deliver_fn); a wild
+##             creature left near a pad is kept by it on a high roll, goes to
+##             the far pad's inbox on a low one, and one 10 m off is not kept;
+##             an inbox is saved.
+##   biome     the biome table loads; an end whose sender is not loaded lets
+##             out a creature of the sender's biome when its time comes (the
+##             probe's biome_fn: Taiga, roll 0: its first creature); shut in
+##             (the probe's free_fn): nothing, counted; the sender loaded too:
+##             nothing.
 var _pass := 0
 var _fail := 0
 var _extra := {}
@@ -97,9 +108,17 @@ func _init() -> void:
 	_doorway(_w)
 	_power(_w)
 	_save(_w)
+	_inboxes(_w)
+	_biomes(_w)
 	_items()
 	WiringPortal.movers_fn = Callable()
 	WiringPortal.send_fn = Callable()
+	WiringPortal.loaded_fn = Callable()
+	WiringPortal.deliver_fn = Callable()
+	WiringPortal.roll_fn = Callable()
+	WiringPortal.biome_fn = Callable()
+	WiringPortal.free_fn = Callable()
+	WiringPortal.arrive_fn = Callable()
 	_w.queue_free()
 	print("WIRING-PORTAL-PROBE %s (%d ok, %d fail)" % ["PASS" if _fail == 0 else "FAIL", _pass, _fail])
 	quit(0 if _fail == 0 else 1)
@@ -212,6 +231,102 @@ func _save(w: MineWiring) -> void:
 	w.clear()
 	w.restore(JSON.parse_string(JSON.stringify(saved)))
 	_ok("the laying order comes back", WiringPortal.next_of(w, cs[0]) == cs[1] and WiringPortal.next_of(w, cs[2]) == cs[0])
+
+
+var _loaded := true
+var _delivered: Array = []
+var _roll := 0.5
+
+
+func _inboxes(w: MineWiring) -> void:
+	print("inbox")
+	_fresh(w)
+	var a := Vector3i(0, 0, 0)
+	var b := Vector3i(10, 0, 0)
+	w.place_device(a, &"teleport_pad")
+	w.place_device(b, &"teleport_pad")
+	WiringPortal.send_fn = Callable()      # the real send, to see the inbox
+	WiringPortal.loaded_fn = func(_p: Vector3) -> bool: return _loaded
+	WiringPortal.deliver_fn = func(c: Vector3i, e: Dictionary, feet: Vector3, vel: Vector3) -> void:
+		_delivered.append([c, e, feet, vel])
+	WiringPortal.roll_fn = func() -> float: return _roll
+	_loaded = false
+	var drop := {"stack": ItemStack.make(&"stone", 3), "pos": Vector3.ZERO, "vel": Vector3(2, 1, 0), "node": null, "rest": false}
+	var m := _on(w, a, "drop1")
+	m.kind = "drop"
+	m.vel = Vector3(2, 1, 0)
+	m.ref = drop
+	_movers = [m]
+	w.tick()
+	var box: Array = w.devices[b].get("inbox", [])
+	_ok("an item sent to an unloaded pad waits in its inbox, its speed kept (%s)" % w.readout({"device": b}),
+			box.size() == 1 and str(box[0].kind) == "drop" and is_equal_approx(float(box[0].vel[0]), 2.0)
+			and w.readout({"device": b}).contains("1 items"))
+	_movers = []
+	_ticks(w, 3)
+	_ok("still waiting while unloaded", _delivered.is_empty())
+	_loaded = true
+	w.tick()
+	_ok("loaded: it comes out at the pad, still moving", _delivered.size() == 1 and _delivered[0][0] == b
+			and (_delivered[0][3] as Vector3).x > 1.9 and (w.devices[b].get("inbox", []) as Array).is_empty())
+	var near := w.device_box(a).get_center() + Vector3(1.0, 0, 0)
+	_roll = 0.9
+	_ok("a creature left by a pad, a high roll: kept by it", WiringPortal.keep_mob(w, &"deer", near, 30.0)
+			and (w.devices[a].inbox as Array).size() == 1)
+	_roll = 0.1
+	_ok("a low roll: gone through, in the far pad's inbox", WiringPortal.keep_mob(w, &"wolf", near, 20.0)
+			and (w.devices[b].get("inbox", []) as Array).size() == 1)
+	_ok("one 10 m off: not kept", not WiringPortal.keep_mob(w, &"pig", near + Vector3(10, 0, 0), 10.0))
+	_loaded = false
+	var saved := w.to_save()
+	w.clear()
+	w.restore(JSON.parse_string(JSON.stringify(saved)))
+	_ok("inboxes saved", (w.devices[a].get("inbox", []) as Array).size() == 1
+			and str((w.devices[b].get("inbox", []) as Array)[0].creature) == "wolf")
+	WiringPortal.send_fn = func(mm: Dictionary, feet: Vector3, vel: Vector3, dir: Vector3) -> void:
+		_sends.append({"id": mm.id, "feet": feet, "vel": vel, "dir": dir})
+	WiringPortal.loaded_fn = Callable()
+	WiringPortal.deliver_fn = Callable()
+
+
+var _arrived: Array = []
+var _free := true
+
+
+func _biomes(w: MineWiring) -> void:
+	print("biome")
+	_fresh(w)
+	var table := WiringPortal.biome_table()
+	_ok("the biome table loads (%d biomes; Taiga %s)" % [table.size(), table.get("Taiga", {})], table.size() >= 10
+			and (table.get("Taiga", {}) as Dictionary).has("wolf"))
+	var a := Vector3i(0, 0, 0)
+	var b := Vector3i(40, 0, 0)
+	w.place_device(a, &"teleport_pad")
+	w.place_device(b, &"teleport_pad")
+	var bx: float = w.device_box(b).get_center().x
+	WiringPortal.loaded_fn = func(p: Vector3) -> bool: return absf(p.x - bx) > 1.0   # b's side not loaded
+	WiringPortal.biome_fn = func(_p: Vector3) -> String: return "Taiga"
+	WiringPortal.free_fn = func(_p: Vector3) -> bool: return _free
+	WiringPortal.arrive_fn = func(c: Vector3i, kind: String) -> void: _arrived.append([c, kind])
+	WiringPortal.roll_fn = func() -> float: return 0.0
+	_movers = []
+	w.devices[a].next_arrival = 0
+	w.devices[b].next_arrival = 1 << 30
+	w.tick()
+	var first: String = str(WiringPortal.pick(table.Taiga, 0.0))
+	_ok("its time come, a %s of the far side's biome walks out of it (%s)" % [first, _arrived], _arrived.size() == 1
+			and _arrived[0][0] == a and _arrived[0][1] == first)
+	_ok("and its next is minutes off", int(w.devices[a].next_arrival) >= w.ticks + WiringPortal.ARRIVE_MIN - 1)
+	_free = false
+	w.devices[a].next_arrival = 0
+	w.tick()
+	_ok("shut in: nothing comes, counted", _arrived.size() == 1 and int(w.devices[a].get("shut_out", 0)) == 1)
+	_free = true
+	WiringPortal.loaded_fn = func(_p: Vector3) -> bool: return true
+	w.devices[a].next_arrival = 0
+	w.tick()
+	_ok("the sender loaded too: nothing (it would walk through itself)", _arrived.size() == 1)
+	WiringPortal.loaded_fn = Callable()
 
 
 func _items() -> void:

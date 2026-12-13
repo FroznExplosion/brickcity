@@ -34,6 +34,31 @@ static var movers_fn := Callable()
 static var send_fn := Callable()
 ## A probe's "is the ground at `pos` loaded": (pos) -> bool.
 static var loaded_fn := Callable()
+## A probe's delivery out of an inbox: (cell, entry, feet, vel) -> void.
+static var deliver_fn := Callable()
+## A probe's dice for creatures crossing: () -> float 0..1.
+static var roll_fn := Callable()
+
+## T4 (section 44.4): an inbox holds at most this many creatures and items.
+const INBOX_MOBS := 8
+const INBOX_ITEMS := 32
+## A wild creature this near a portal when the player leaves it behind is
+## kept by it; this likely it goes through to the far end instead.
+const KEEP_NEAR := 6.0
+const CROSS_CHANCE := 0.5
+
+## T5 (section 44.5): a creature of the far side's biome walks out of an end
+## every ARRIVE_MIN..ARRIVE_MAX ticks (2-5 minutes) -- unless it is shut in.
+const ARRIVE_MIN := 1200
+const ARRIVE_MAX := 3000
+const SPAWNS := "data/spawns/biome_spawns.json"
+static var _biomes := {}
+## A probe's biome at a place: (feet) -> name.
+static var biome_fn := Callable()
+## A probe's "can a creature walk away from here": (feet) -> bool.
+static var free_fn := Callable()
+## A probe's arrival: (cell, kind) -> void.
+static var arrive_fn := Callable()
 
 
 static func is_portal(item: StringName) -> bool:
@@ -54,6 +79,7 @@ static func on_place(w, _c: Vector3i, d: Dictionary) -> void:
 	w.portal_order += 1
 	d["order"] = w.portal_order
 	d["inside"] = {}
+	d["next_arrival"] = int(w.ticks) + randi_range(ARRIVE_MIN, ARRIVE_MAX)
 	d.timer = 1
 
 
@@ -120,6 +146,8 @@ static func turn_between(w, src: Dictionary, dst: Dictionary) -> float:
 # The tick (MineWiring._evaluate)
 
 static func evaluate(w) -> void:
+	deliver(w)
+	arrivals(w)
 	var movers: Array = movers_fn.call() if movers_fn.is_valid() else gather(w)
 	for c in w.devices.keys():
 		if not w.devices.has(c) or not is_tele(w.devices[c].item):
@@ -178,7 +206,235 @@ static func send(w, src: Vector3i, dst: Vector3i, m: Dictionary) -> void:
 	if send_fn.is_valid():
 		send_fn.call(m, ex.feet, vel, dir)
 		return
+	# Creatures and items to an end whose ground is not loaded wait in its
+	# inbox (the player's jump waits for the ground instead).
+	if str(m.kind) != "player" and not loaded(w, ex.feet):
+		if _to_inbox(w, dst, m, vel):
+			return
 	_move(w, m, ex.feet, vel, dir, yaw)
+
+
+# ---------------------------------------------------------------------------
+# T4: inboxes (section 44.4)
+
+## Is the ground at `pos` loaded (a probe's answer, else the host's)?
+static func loaded(w, pos: Vector3) -> bool:
+	if loaded_fn.is_valid():
+		return bool(loaded_fn.call(pos))
+	if w.host != null and w.host.has_method("portal_loaded"):
+		return bool(w.host.portal_loaded(pos))
+	return true
+
+
+static func _inbox(d: Dictionary) -> Array:
+	if not d.has("inbox"):
+		d["inbox"] = []
+	return d.inbox
+
+
+static func _count(box: Array, kind: String) -> int:
+	var n := 0
+	for e in box:
+		if str(e.kind) == kind:
+			n += 1
+	return n
+
+
+## `m` taken out of the world into end `dst`'s inbox. False when it is full
+## (then it goes on as if loaded).
+static func _to_inbox(w, dst: Vector3i, m: Dictionary, vel: Vector3) -> bool:
+	var box := _inbox(w.devices[dst])
+	match str(m.kind):
+		"drop":
+			if _count(box, "drop") >= INBOX_ITEMS:
+				return false
+			var e: Dictionary = m.ref
+			box.append({"kind": "drop", "stack": (e.stack as ItemStack).to_dict(), "vel": [vel.x, vel.y, vel.z]})
+			if w.drops != null:
+				var i: int = w.drops.drops.find(e)
+				if i >= 0:
+					w.drops._remove(i)
+			return true
+		"mob":
+			if _count(box, "mob") >= INBOX_MOBS:
+				return false
+			var mob = m.ref
+			box.append({"kind": "mob", "creature": String(mob.kind), "hp": float(mob.hp())})
+			_unmake_mob(w, mob)
+			return true
+	return false
+
+
+static func _unmake_mob(w, mob) -> void:
+	var mm = w.host.get("mobs") if w.host != null else null
+	if mm != null:
+		mm.mobs.erase(mob)
+	if mob.get("herd") != null:
+		mob.herd.members.erase(mob)
+	if mob.pawn != null and mob.pawn.body != null:
+		mob.pawn.body.queue_free()
+
+
+## A wild creature left behind near a portal (MineMobs._tiers, before it
+## would be forgotten): kept by the nearest end within KEEP_NEAR -- or, by
+## CROSS_CHANCE, gone through into the next end's inbox. True if kept.
+static func keep_mob(w, kind: StringName, feet: Vector3, hp: float) -> bool:
+	var best = null
+	var best_d := KEEP_NEAR
+	for c in w.devices:
+		if not is_tele(w.devices[c].item):
+			continue
+		var dd: float = w.device_box(c).get_center().distance_to(feet)
+		if dd < best_d:
+			best_d = dd
+			best = c
+	if best == null:
+		return false
+	var at = best
+	var nx = next_of(w, best)
+	var r: float = float(roll_fn.call()) if roll_fn.is_valid() else randf()
+	if nx != null and r < CROSS_CHANCE:
+		at = nx
+	var box := _inbox(w.devices[at])
+	if _count(box, "mob") >= INBOX_MOBS:
+		return false
+	box.append({"kind": "mob", "creature": String(kind), "hp": hp})
+	w.devices[at]["kept"] = int(w.devices[at].get("kept", 0)) + 1
+	return true
+
+
+## Ends with something waiting and their ground loaded let it out, at their
+## exit, items still moving as they went in.
+static func deliver(w) -> void:
+	for c in w.devices.keys():
+		if not w.devices.has(c) or not is_tele(w.devices[c].item):
+			continue
+		var d: Dictionary = w.devices[c]
+		var box: Array = d.get("inbox", [])
+		if box.is_empty():
+			continue
+		var ex := exit_of(w, c, d)
+		if not loaded(w, ex.feet):
+			continue
+		var turn := Vector3(ex.dir)
+		for e in box:
+			var vel := Vector3.ZERO
+			if e.has("vel"):
+				vel = Vector3(float(e.vel[0]), float(e.vel[1]), float(e.vel[2]))
+			if deliver_fn.is_valid():
+				deliver_fn.call(c, e, ex.feet, vel)
+				continue
+			if str(e.kind) == "drop" and w.drops != null:
+				w.drops.spawn(ItemStack.from_dict(e.stack), ex.feet + Vector3(0, 0.3, 0), vel)
+			elif str(e.kind) == "mob":
+				var mm = w.host.get("mobs") if w.host != null else null
+				if mm != null:
+					if str(e.creature) == "zombie":
+						mm.spawn_zombie(ex.feet + turn * 0.3, float(e.hp))
+					else:
+						mm.spawn_one(StringName(str(e.creature)), ex.feet + turn * 0.3)
+		d["delivered"] = int(d.get("delivered", 0)) + box.size()
+		d["inbox"] = []
+		d.out = 15
+		d["pulse"] = PULSE
+		w._show_device(c)
+
+
+# ---------------------------------------------------------------------------
+# T5: creatures of the far side's biome (section 44.5)
+
+## The end that sends to `c` (the one before it on its ring), or null.
+static func prev_of(w, c: Vector3i):
+	var r := ring(w, w.devices[c])
+	if r.size() < 2:
+		return null
+	return r[posmod(r.find(c) - 1, r.size())]
+
+
+## biome name -> {creature: weight} (data/spawns/biome_spawns.json, the last
+## pack's).
+static func biome_table() -> Dictionary:
+	if _biomes.is_empty():
+		var path := ContentPacks.resolve(SPAWNS)
+		if path != "":
+			var j = JSON.parse_string(FileAccess.get_file_as_string(path))
+			if j is Dictionary and j.get("biomes") is Dictionary:
+				_biomes = j.biomes
+	return _biomes
+
+
+static func biome_name(w, feet: Vector3) -> String:
+	if biome_fn.is_valid():
+		return str(biome_fn.call(feet))
+	var names := BrickTerrain.biome_names()
+	var b := BrickTerrain.biome_at(floori(feet.x / w._stud), floori(feet.z / w._stud))
+	return names[b] if b >= 0 and b < names.size() else ""
+
+
+## A creature of the weights `table` for a roll 0..1, or "".
+static func pick(table: Dictionary, r: float) -> String:
+	var total := 0.0
+	for k in table:
+		total += float(table[k])
+	if total <= 0.0:
+		return ""
+	var x := r * total
+	for k in table:
+		x -= float(table[k])
+		if x < 0.0:
+			return str(k)
+	return str(table.keys()[table.size() - 1])
+
+
+## Shut in: nothing can walk away from `feet` -- the creatures' own pen
+## check (TerrainNav.free_reach, as MineMobs judges a pen).
+static func shut_in(w, feet: Vector3) -> bool:
+	if free_fn.is_valid():
+		return not bool(free_fn.call(feet))
+	var mm = w.host.get("mobs") if w.host != null else null
+	if mm == null or mm.get("nav") == null:
+		return false
+	# A deer's body and the pens' reach (MineMobs.PEN_REACH, PEN_NODES).
+	return not bool(mm.nav.free_reach(feet, CreatureBook.get_def(&"deer").body, 32, 9000))
+
+
+## Now and then a creature of the far end's biome walks out of an end: the
+## end loaded and working, the one that sends to it NOT loaded (it came from
+## somewhere unseen), and the end not shut in (fenced, walled, a pit).
+static func arrivals(w) -> void:
+	for c in w.devices.keys():
+		if not w.devices.has(c) or not is_tele(w.devices[c].item):
+			continue
+		var d: Dictionary = w.devices[c]
+		if int(d.get("next_arrival", 0)) > int(w.ticks):
+			continue
+		d["next_arrival"] = int(w.ticks) + randi_range(ARRIVE_MIN, ARRIVE_MAX)
+		if not working(w, c, d):
+			continue
+		var src = prev_of(w, c)
+		if src == null:
+			continue
+		var from: Vector3 = exit_of(w, src, w.devices[src]).feet
+		var here: Vector3 = exit_of(w, c, d).feet
+		if loaded(w, from) or not loaded(w, here):
+			continue
+		if shut_in(w, here):
+			d["shut_out"] = int(d.get("shut_out", 0)) + 1
+			continue
+		var kind := pick(biome_table().get(biome_name(w, from), {}),
+				float(roll_fn.call()) if roll_fn.is_valid() else randf())
+		if kind == "":
+			continue
+		d["arrivals"] = int(d.get("arrivals", 0)) + 1
+		d.out = 15
+		d["pulse"] = PULSE
+		if arrive_fn.is_valid():
+			arrive_fn.call(c, kind)
+			continue
+		var mm = w.host.get("mobs") if w.host != null else null
+		if mm != null:
+			mm.spawn_one(StringName(kind), here)
+			mm.log_line("a %s came through a portal from %s" % [kind, biome_name(w, from)])
 
 
 ## Everything that can go through, from the host (terrain frame).
@@ -352,15 +608,23 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 	var n := ring(w, d).size()
 	out.append("alone on its channel" if n < 2 else "%d on its channel" % n)
 	out.append("open" if bool(d.on) else "shut: wired and unpowered")
+	var box: Array = d.get("inbox", [])
+	if not box.is_empty():
+		out.append("waiting to come out: %d creatures, %d items" % [_count(box, "mob"), _count(box, "drop")])
 	return out
 
 
 static func save_extra(d: Dictionary, e: Dictionary) -> void:
 	if is_tele(d.item):
 		e["order"] = int(d.get("order", 0))
+		if not (d.get("inbox", []) as Array).is_empty():
+			e["inbox"] = (d.inbox as Array).duplicate(true)
 
 
 static func restore_extra(w, d: Dictionary, e: Dictionary) -> void:
 	if is_tele(d.item):
 		d["order"] = int(e.get("order", d.get("order", 0)))
+		d["next_arrival"] = int(w.ticks) + randi_range(ARRIVE_MIN, ARRIVE_MAX)
+		if e.get("inbox") is Array:
+			d["inbox"] = (e.inbox as Array).duplicate(true)
 		w.portal_order = maxi(int(w.portal_order), int(d.order))
