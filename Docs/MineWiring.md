@@ -2620,6 +2620,36 @@ joins the one on it; at 5 m/s a cart climbs to the top end; at 1 m/s it
 cannot and rolls back to the bottom end; going down speeds it up. The gate
 (9 ok): rails up a stone step, the ramp drawn, a cart at 6 m/s climbs it.
 
+### 45.3 M3, wired rails (2026-12-13)
+
+Each is a rail (joins and shapes as one), told apart by its sleepers'
+colour, which glows while it is powered (a detector: while a cart is on it):
+
+- **Booster rail** (gold): powered, it pushes a cart on toward 6 m/s at 6
+  m/s/s (and starts one standing on it, the way it faces); unpowered, it
+  brakes carts at 4 m/s/s.
+- **Switch rail** (green): at a fork, unpowered, a cart goes straight on;
+  powered, it takes the turn (`WiringRails.next_dir`).
+- **Detector rail** (blue): 15 out of every side while a cart is on it (its
+  rail, or the next one once past halfway; `WiringRails.evaluate`).
+- **Stop rail** (red): a cart reaching it is held at its middle; powered, it
+  lets it go (1.5 m/s at least).
+- The wiring keeps ticking while carts exist (`_live`). Recipes from rails
+  (boosters with gold, detectors with a pressure tile). Guide tips, THE WRONG
+  TURN in the traps list.
+- **Fixed on the way** (found in the gate's picture: every rail's sleepers
+  red): the sky-lit copy of a part's material is shared by colour, and only
+  glowing, see-through or antenna meshes had their own -- so `set_colour` or
+  `set_glow` on one part's mesh showed on every part of that colour (the
+  keyhole's ring, the false wall's disguise and many "Glow" meshes too). Now
+  every mesh a part names gets its own copy (`MineWiring._light_device`).
+
+Tests: `wiring_cart_probe` -- 26 ok, M3's 8: a cart on an unpowered booster
+stays, the lever on starts and pushes it; a switch straight on, then the
+turn; a detector at 15 with the cart on it and 0 after; a stop holds a cart
+and its lever lets it go. The gate (11 ok): a line with a booster on a
+lever, a detector and a stop: launched, detected, held, let go.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

@@ -9,8 +9,30 @@ extends RefCounted
 const SIDES: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]
 
 
+## M3's rails (section 45.3), each a rail as well: a booster pushes a cart
+## on while powered and brakes it while not; a switch turns a cart at its
+## junction while powered (straight on while not); a detector gives 15 out
+## of every side while a cart is on it; a stop holds a cart until powered.
+const KINDS := [&"rail", &"booster_rail", &"switch_rail", &"detector_rail", &"stop_rail"]
+const BOOST_SPEED := 6.0
+const BOOST_ACCEL := 6.0
+const BOOST_BRAKE := 4.0
+const STOP_RELEASE := 1.5
+const TINTS := {&"rail": Color(0.45, 0.32, 0.2), &"booster_rail": Color(0.85, 0.65, 0.15),
+		&"switch_rail": Color(0.25, 0.6, 0.3), &"detector_rail": Color(0.25, 0.45, 0.8), &"stop_rail": Color(0.75, 0.15, 0.12)}
+
+
 static func is_rail(item: StringName) -> bool:
-	return item == &"rail"
+	return KINDS.has(item)
+
+
+## Which rail is at `c` (its item), or &"".
+static func kind_at(w, c: Vector3i) -> StringName:
+	return w.devices[c].item if rail_at(w, c) else &""
+
+
+static func powered(w, c: Vector3i) -> bool:
+	return w.power_in(c) > 0
 
 
 static func rail_at(w, c: Vector3i) -> bool:
@@ -62,6 +84,11 @@ static func shape(w, c: Vector3i) -> Array[Vector3i]:
 static func next_dir(w, c: Vector3i, dir: Vector3i) -> Vector3i:
 	var h := flat(dir)
 	var l := links(w, c)
+	if kind_at(w, c) == &"switch_rail" and powered(w, c):
+		# A powered switch: the turn first.
+		for s in l:
+			if flat(s) != h and flat(s) != -h:
+				return s
 	for s in l:
 		if flat(s) == h:
 			return s
@@ -86,7 +113,9 @@ static func build(w, root: Node3D, _box: AABB) -> void:
 	var wood: StandardMaterial3D = w._mat(Color(0.45, 0.32, 0.2), 0.8)
 	var steel: StandardMaterial3D = w._mat(Color(0.62, 0.63, 0.66), 0.3)
 	for i in 3:
-		w._add_box(r, Vector3(stud * 0.2, plate * 0.4, stud * 0.95), Vector3((i - 1) * stud * 0.33, plate * 0.2, 0), wood)
+		var sl: MeshInstance3D = w._add_box(r, Vector3(stud * 0.2, plate * 0.4, stud * 0.95), Vector3((i - 1) * stud * 0.33, plate * 0.2, 0),
+				w._mat(Color(0.45, 0.32, 0.2), 0.8))
+		sl.name = "S%d" % i
 	var bars := Node3D.new()
 	bars.name = "Bars"
 	r.add_child(bars)
@@ -113,11 +142,19 @@ static func build(w, root: Node3D, _box: AABB) -> void:
 
 
 ## Its look from its neighbours: straight along x or z, or a curve turned to
-## join its two ends.
+## join its two ends. M3's rails are told by their sleepers' colour, which
+## glows while powered (a detector: while a cart is on it).
 static func show(w, c: Vector3i, node: Node3D) -> void:
 	var r := node.get_node_or_null("Rail") as Node3D
 	if r == null:
 		return
+	var it: StringName = w.devices[c].item if w.devices.has(c) else &"rail"
+	var lit: bool = bool(w.devices[c].on) if w.devices.has(c) else false
+	for i in 3:
+		var sl := r.get_node_or_null("S%d" % i) as MeshInstance3D
+		if sl != null:
+			w.set_colour(sl, TINTS.get(it, TINTS[&"rail"]))
+			w.set_glow(sl, 2.0 if lit and it != &"rail" else 0.0)
 	var sh := shape(w, c)
 	var up_to := Vector3i.ZERO
 	for e in sh:
@@ -154,5 +191,37 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 	if not is_rail(d.item):
 		return out
 	var l := links(w, c)
-	out.append("a rail, joined %d way%s" % [l.size(), "" if l.size() == 1 else "s"])
+	out.append("joined %d way%s" % [l.size(), "" if l.size() == 1 else "s"])
+	match d.item:
+		&"booster_rail":
+			out.append("pushing carts on" if powered(w, c) else "braking carts (unpowered)")
+		&"switch_rail":
+			out.append("turning carts" if powered(w, c) else "straight on (unpowered)")
+		&"detector_rail":
+			out.append("a cart on it" if int(d.out) > 0 else "no cart on it")
+		&"stop_rail":
+			out.append("letting carts go" if powered(w, c) else "holding carts")
 	return out
+
+
+## The tick (MineWiring._evaluate): the powered look of M3's rails; detectors
+## give 15 while a cart is on them (its rail, or the next once past halfway).
+static func evaluate(w) -> void:
+	var on_rails := {}
+	for k in w.carts:
+		if is_instance_valid(k):
+			on_rails[k.cell if k.t < 0.5 else k.cell + k.dir] = true
+	for c in w.devices.keys():
+		if not w.devices.has(c):
+			continue
+		var d: Dictionary = w.devices[c]
+		if not is_rail(d.item) or d.item == &"rail":
+			continue
+		var lit := on_rails.has(c) if d.item == &"detector_rail" else powered(w, c)
+		if d.item == &"detector_rail":
+			var o := 15 if lit else 0
+			if o != int(d.out):
+				d.out = o
+		if lit != bool(d.on):
+			d.on = lit
+			w._show_device(c)

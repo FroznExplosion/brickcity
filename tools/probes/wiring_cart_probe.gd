@@ -23,6 +23,12 @@ extends SceneTree
 ##             at 5 m/s climbs to the top end, slower than on the flat; one at
 ##             1 m/s cannot and rolls back to the bottom end; from the top,
 ##             going down speeds it up.
+##   booster   a cart standing on a booster: unpowered, nothing (and a moving
+##             one braked); the lever on: it starts and is pushed to 6 m/s.
+##   switch    a T of rails, a switch at the fork: unpowered, straight on;
+##             powered, it takes the turn.
+##   detector  15 out of its sides while a cart is on it, 0 after it passed.
+##   stop      a cart reaching a stop is held there; the lever on lets it go.
 var _pass := 0
 var _fail := 0
 var _extra := {}
@@ -101,6 +107,7 @@ func _init() -> void:
 	_gone(_w)
 	_save(_w)
 	_slope(_w)
+	_wired(_w)
 	_items()
 	WiringCart.ride_fn = Callable()
 	_w.queue_free()
@@ -246,6 +253,81 @@ func _slope(w: MineWiring) -> void:
 		top_speed = maxf(top_speed, cart.speed)
 	_ok("from the top, going down speeds it up (%.2f m/s at most)" % top_speed, top_speed > 1.3 and cart.cell.y == 0)
 	_extra.clear()
+
+
+func _wired(w: MineWiring) -> void:
+	print("wired rails")
+	# Booster
+	_fresh(w)
+	_line(w, Vector3i(0, 0, 0), Vector3i(1, 0, 0), 30)
+	w.remove_device(Vector3i(2, 0, 0), false)
+	w.place_device(Vector3i(2, 0, 0), &"booster_rail")
+	w.place_device(Vector3i(2, 0, 1), &"lever")
+	var cart := w.place_cart(Vector3i(2, 0, 0), Vector3i(1, 0, 0))
+	w.tick()
+	_roll(cart, 0.5)
+	_ok("a cart on an unpowered booster: it stays", is_zero_approx(cart.speed) and cart.cell == Vector3i(2, 0, 0))
+	w.use_device(Vector3i(2, 0, 1))
+	w.tick()
+	w.tick()
+	var top := 0.0
+	for i in 40:
+		w.step_carts(0.05)
+		top = maxf(top, cart.speed)
+	_ok("the lever on: it starts and is pushed on (%.2f m/s at most)" % top, top > 1.0 and cart.cell.x > 2)
+	# Switch
+	_fresh(w)
+	_line(w, Vector3i(0, 0, 0), Vector3i(1, 0, 0), 8)
+	_line(w, Vector3i(4, 0, 1), Vector3i(0, 0, 1), 4)
+	w.remove_device(Vector3i(4, 0, 0), false)
+	w.place_device(Vector3i(4, 0, 0), &"switch_rail")
+	w.place_device(Vector3i(4, 0, -1), &"lever")
+	w.tick()
+	cart = w.place_cart(Vector3i(0, 0, 0), Vector3i(1, 0, 0))
+	cart.speed = 4.0
+	_roll(cart, 4.0)
+	_ok("a switch unpowered: straight on to the end (cell %s)" % cart.cell, cart.cell == Vector3i(7, 0, 0))
+	w.remove_cart(cart, false)
+	w.use_device(Vector3i(4, 0, -1))
+	w.tick()
+	w.tick()
+	cart = w.place_cart(Vector3i(0, 0, 0), Vector3i(1, 0, 0))
+	cart.speed = 4.0
+	_roll(cart, 4.0)
+	_ok("powered: it takes the turn (cell %s)" % cart.cell, cart.cell == Vector3i(4, 0, 4))
+	# Detector
+	_fresh(w)
+	_line(w, Vector3i(0, 0, 0), Vector3i(1, 0, 0), 12)
+	w.remove_device(Vector3i(5, 0, 0), false)
+	w.place_device(Vector3i(5, 0, 0), &"detector_rail")
+	cart = w.place_cart(Vector3i(0, 0, 0), Vector3i(1, 0, 0))
+	cart.speed = 2.0
+	var seen := false
+	for i in 80:
+		w.step_carts(0.05)
+		w.tick()
+		if int(w.devices[Vector3i(5, 0, 0)].out) == 15:
+			seen = true
+		if cart.cell.x >= 9:
+			break
+	_ok("a detector gives 15 while the cart is on it", seen)
+	_ok("and 0 once it has passed", int(w.devices[Vector3i(5, 0, 0)].out) == 0)
+	# Stop
+	_fresh(w)
+	_line(w, Vector3i(0, 0, 0), Vector3i(1, 0, 0), 12)
+	w.remove_device(Vector3i(5, 0, 0), false)
+	w.place_device(Vector3i(5, 0, 0), &"stop_rail")
+	w.place_device(Vector3i(5, 0, 1), &"lever")
+	cart = w.place_cart(Vector3i(0, 0, 0), Vector3i(1, 0, 0))
+	cart.speed = 3.0
+	_roll(cart, 3.0)
+	_ok("a cart reaching a stop is held there (cell %s)" % cart.cell, cart.cell == Vector3i(5, 0, 0) and cart.held
+			and is_zero_approx(cart.speed))
+	w.use_device(Vector3i(5, 0, 1))
+	w.tick()
+	w.tick()
+	_roll(cart, 3.0)
+	_ok("the lever on: it goes on (cell %s)" % cart.cell, cart.cell.x > 5 and not cart.held)
 
 
 func _items() -> void:
