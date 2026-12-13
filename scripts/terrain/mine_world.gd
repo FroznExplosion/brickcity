@@ -602,10 +602,12 @@ func generate(s: Dictionary) -> void:
 		if a.begins_with("--skin="):
 			skin = float(a.get_slice("=", 1))
 	BrickTerrain.set_skin_depth(skin)
-	# Each surface tile's cave faces more than 3 bricks under their column's
-	# top drawn apart, casting no sun shadow (Docs/TerrainVisibility.md B1).
-	# `-- --under=<m>`: another depth; 0, one mesh as before (A/B).
-	var under := 3.0 * BrickTerrain.get_brick_metres()
+	# Off (Docs/TerrainVisibility.md 6, A/B of 2026-12-13): a surface tile's
+	# cave faces more than 3 bricks under their column's top drawn apart
+	# (B1) gave no gain on the walk -- same GPU, same triangles -- and cave
+	# sight hides deep sections, never surface tiles' parts: 185 extra meshes
+	# for nothing. `-- --under=1.26` turns it on (for B2, if ever built).
+	var under := 0.0
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--under="):
 			under = float(a.get_slice("=", 1))

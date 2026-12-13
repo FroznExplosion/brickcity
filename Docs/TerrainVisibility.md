@@ -465,3 +465,24 @@ the counts more than the frame times:
    keeps its light.
 6. The kept map is never pruned (about 4.3 KB a section sampled). Prune
    past ~2x the Cave view from the eye if memory shows it.
+
+## B1 turned off (2026-12-13)
+
+The user asked whether step 3's split (B1, `set_under_split`) costs more
+than it saves: it was kept on as "the part B2 hides", but cave sight hides
+deep sections and never touches a surface tile's underground part, and B2
+is not built. A/B on the surface walk (`--gate=stop --walk --stop-mobs`,
+off / on / on / off, each from under 72 C with nothing else running, all
+four held back 6-12 s by heat, so trust the counts over the times):
+
+| | off (`--under=0`) | on (1.26 m) |
+|---|---|---|
+| GPU median, last 4 s | 9.8 / 9.7 ms | 9.7 / 9.7 ms |
+| triangles, most | 0.94 / 0.96 M | 0.94 / 0.93 M |
+| frames over 25 ms | 25 / 18 | 32 / 26 |
+| main thread mean | 4.53 / 4.11 ms | 3.96 / 4.00 ms |
+| meshes | 192 skins | 192 skins + 185 underground parts |
+
+No gain; the mine world now starts with it off (`under` 0). The code stays:
+`-- --under=1.26` turns it on, for B2 if that is ever built.
+
