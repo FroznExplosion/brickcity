@@ -1188,6 +1188,51 @@ var portal_waits := 0
 var portal_wait_s := 0.0
 ## How long a far jump waits for its ground at most (s).
 const PORTAL_WAIT_MAX := 20.0
+## The cart ridden (Docs/MineWiring.md 45), or null.
+var riding_cart = null
+
+
+## RMB on a cart: in it -- carried each frame, looking round freely, W / S
+## pushing it on or braking it (WiringCart.step), jump to get out.
+func enter_cart(cart) -> void:
+	if riding_cart != null or not on_foot or pawn == null:
+		return
+	riding_cart = cart
+	cart.rider = true
+	pawn.floor_speed = 0.0     # the legs do not walk the cart
+
+
+func _leave_cart() -> void:
+	var cart = riding_cart
+	riding_cart = null
+	if pawn != null:
+		pawn.floor_speed = 1.0
+	if cart == null or not is_instance_valid(cart):
+		return
+	cart.rider = false
+	# Out beside it, a step to its side.
+	var side := Vector3(-cart.dir.z, 0, cart.dir.x) * 0.6
+	pawn.place(to_global(cart.position + side + Vector3(0, 0.2, 0)))
+
+
+## Carts each frame; the rider carried with theirs.
+func _carts_step(delta: float) -> void:
+	if wiring == null:
+		return
+	var feet := player_feet_local() if on_foot else Vector3.INF
+	var vel := Vector3.ZERO
+	if pawn != null and on_foot and riding_cart == null:
+		vel = global_transform.basis.inverse() * pawn.body.velocity
+	wiring.step_carts(delta, feet if riding_cart == null else Vector3.INF, vel)
+	if riding_cart == null:
+		return
+	if not is_instance_valid(riding_cart) or not on_foot or Input.is_action_just_pressed(&"jump"):
+		_leave_cart()
+		return
+	pawn.place(to_global(riding_cart.position + Vector3(0, WiringCart.SEAT, 0)))
+	pawn.body.velocity = global_transform.basis * riding_cart.velocity()
+
+
 ## Pre-warm (section 44.3): within this many metres of a portal or pad, the
 ## ground round where it leads is held built (the streamer's `pinned`).
 const PORTAL_WARM_NEAR := 12.0
@@ -2397,6 +2442,7 @@ func _process(delta: float) -> void:
 	_behind_follow(eye)
 	_warm_light_step(eye)
 	_portal_warm_step(delta)   # portals' far sides loaded ahead (Docs/MineWiring.md 44.3)
+	_carts_step(delta)   # minecarts, and the one ridden (Docs/MineWiring.md 45)
 	_streamer.follow(Vector2(eye.x, eye.z))
 	_detail_step()
 	var pd := Time.get_ticks_usec()
