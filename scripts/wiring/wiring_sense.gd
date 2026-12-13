@@ -7,16 +7,19 @@ extends RefCounted
 ##                  pressure tile (RMB): anyone / players only / creatures
 ##                  only. A pushable block presses a tile set to anyone only.
 ##   weight plate   a tile a stud square giving a level by what is on it --
-##                  a body or a pushable block WEIGHT_BODY each, a dropped stack
-##                  WEIGHT_DROP -- 15 at most. Two plates and a comparator: a
-##                  balance.
+##                  a body WEIGHT_BODY each (half of 15: the user, 2026-12-12),
+##                  a part standing on it its own weight (PuzzleWeights.on_top:
+##                  a jug by its filling, a pushable block as a body), a
+##                  dropped stack WEIGHT_DROP -- 15 at most. Two plates and a
+##                  comparator: a balance; jugs on plates: a lock of weights
+##                  (Docs/MinePuzzles.md 19).
 ##   sound sensor   hears, within its reach (RMB: 8 / 16 / 32 m), what is loud:
 ##                  a shot (the noises the herds hear, MineMobs.noise), a blast,
 ##                  an alarm (MineWiring.hear) -- and a player running within
 ##                  half its reach. 15 for SOUND_HOLD ticks after the last.
 
 const WHO_NAMES := ["anyone", "players only", "creatures only"]
-const WEIGHT_BODY := 5
+const WEIGHT_BODY := 7
 const WEIGHT_DROP := 1
 const LEVEL := 15
 const SOUND_REACH := [8.0, 16.0, 32.0]
@@ -107,8 +110,7 @@ static func weight(w, c: Vector3i, bodies: Array) -> int:
 		if q.x >= box.position.x - 0.1 and q.x <= box.end.x + 0.1 and q.z >= box.position.z - 0.1 \
 				and q.z <= box.end.z + 0.1 and q.y >= top - 0.25 and q.y <= top + 0.5:
 			n += WEIGHT_BODY
-	if PuzzleBlocks.weighs_on(w, c):
-		n += WEIGHT_BODY
+	n += PuzzleWeights.on_top(w, c)
 	if w.drops != null:
 		var over := AABB(box.position, Vector3(box.size.x, box.size.y + 0.6, box.size.z)).grow(0.05)
 		for e in w.drops.drops:

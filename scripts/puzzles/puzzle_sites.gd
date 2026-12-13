@@ -51,7 +51,7 @@ const CLEAR := 12
 ## Every kind; a solve brick placed by a player gets one at random
 ## (`place_kind` set: that one), and the wrench's RMB steps to the next.
 const KINDS := ["combination", "lights_out", "light_once", "order", "simon", "sliding", "hold_down", "sum",
-		"aqueduct", "lava_aqueduct", "shape", "knight", "queens", "point", "mirrors"]
+		"aqueduct", "lava_aqueduct", "shape", "knight", "queens", "point", "mirrors", "weights"]
 ## Colour + shape + name: a colour is never the only way to tell two apart.
 const SYMBOLS := [
 	{"name": "RED CIRCLE", "colour": Color(0.78, 0.14, 0.12), "shape": "circle"},
@@ -81,6 +81,12 @@ static var _unsealing := false
 ## builder around `use_device`: a sliding brick's end (PuzzleSlide). INF: not
 ## known (a probe, a pad).
 static var use_at := Vector3.INF
+## The item in the player's hand while a part is used (set by the builder
+## around `use_device`): {"id", "kind", "tiles"}; {} when not known. What the
+## part took from it comes back in `hand_result` ({"tiles": n} a bucket left
+## with n, {"consume": n}).
+static var use_hand := {}
+static var hand_result := {}
 ## How long a moved part takes to glide to its new place (s).
 const GLIDE := 0.25
 ## RESET (Docs/MinePuzzles.md 7 q4, decided 2026-12-11: b + d). Every site has
@@ -110,7 +116,7 @@ static func is_bound(w, c: Vector3i) -> bool:
 
 
 static func is_part(item: StringName) -> bool:
-	return item in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"reset_lever", &"statue"] \
+	return item in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"reset_lever", &"statue", &"jug", &"note_brick"] \
 			or PuzzleSlide.is_piece(item)
 
 
@@ -340,6 +346,8 @@ static func _generate(w, s: Dictionary) -> void:
 			PuzzleStatues.make(w, s, rng)
 		"mirrors":
 			PuzzleMirrors.make(w, s, rng)
+		"weights":
+			PuzzleWeights.make(w, s, rng)
 		_:
 			if PuzzlePlates.is_kind(str(s.kind)):
 				PuzzlePlates.make(w, s, rng)
@@ -599,6 +607,8 @@ static func evaluate(w) -> void:
 		_tend_reset(w, s, player)
 		if not bool(s.solved) and PuzzleMirrors.is_kind(str(s.kind)):
 			PuzzleMirrors.tend(w, s)
+		if not bool(s.solved) and PuzzleWeights.is_kind(str(s.kind)):
+			PuzzleWeights.tend(w, s)
 		if not bool(s.solved) and PuzzlePlates.is_kind(str(s.kind)):
 			if bodies == null:
 				bodies = w.bodies_fn.call() if w.bodies_fn.is_valid() else []
@@ -647,6 +657,8 @@ static func check(w, s: Dictionary) -> bool:
 			return PuzzleStatues.check(w, s)
 		"mirrors":
 			return PuzzleMirrors.check(w, s)
+		"weights":
+			return PuzzleWeights.check(w, s)
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.check(w, s)
 	return false
@@ -674,6 +686,10 @@ static func use(w, c: Vector3i, d: Dictionary, how: String) -> bool:
 			return PuzzleBlocks.use(w, c, d, how)
 		&"statue":
 			return PuzzleStatues.use(w, c, d, how)
+		&"jug":
+			return PuzzleWeights.use(w, c, d, how)
+		&"note_brick":
+			return false
 		&"reset_lever":
 			if how == "turn":
 				return false
@@ -750,6 +766,10 @@ static func build(w, root: Node3D, item: StringName, box: AABB, facing: int) -> 
 			PuzzleBlocks.build(w, root, box)
 		&"statue":
 			PuzzleStatues.build(w, root, turn, box)
+		&"jug":
+			PuzzleWeights.build(w, root, item, box)
+		&"note_brick":
+			PuzzleNote.build(w, root, box)
 		&"reset_lever":
 			# A stone post, a red-knobbed handle leaning back, RESET cut in.
 			w._add_box(root, Vector3(stud * 0.6, plate * 2.2, stud * 0.6), Vector3(0, plate * 1.1, 0), w._mat(TEMPLE, 0.75))
@@ -831,6 +851,12 @@ static func show(w, d: Dictionary, node: Node3D) -> void:
 		return
 	if d.item == &"statue":
 		PuzzleStatues.show(w, d, node)
+		return
+	if d.item == &"jug":
+		PuzzleWeights.show(w, d, node)
+		return
+	if d.item == &"note_brick":
+		PuzzleNote.show(w, d, node)
 		return
 	match d.item:
 		&"puzzle_plate":
@@ -923,6 +949,10 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 			out.append_array(PuzzleBlocks.readout())
 		&"statue":
 			out.append_array(PuzzleStatues.readout(d))
+		&"jug":
+			out.append_array(PuzzleWeights.readout(d))
+		&"note_brick":
+			out.append_array(PuzzleNote.readout(d))
 		&"reset_lever":
 			out.append("RMB: its puzzle laid again as it started (free; not once solved)")
 			var rs := site_of(w, c)
@@ -953,6 +983,8 @@ static func solution(_w, s: Dictionary) -> Array:
 			return PuzzleStatues.solution(_w, s)
 		"mirrors":
 			return PuzzleMirrors.solution(s)
+		"weights":
+			return PuzzleWeights.solution(s)
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.solution(s)
 	return []
@@ -1122,7 +1154,8 @@ static func restore(w, saved) -> void:
 
 
 static func save_extra(d: Dictionary, e: Dictionary) -> void:
-	for k in ["site", "sym", "text", "bound", "gx", "gy", "lit", "piece", "tint", "blk", "num", "shape", "n", "k", "at", "fixed", "decoy"]:
+	for k in ["site", "sym", "text", "bound", "gx", "gy", "lit", "piece", "tint", "blk", "num", "shape", "n", "k", "at", "fixed",
+			"decoy", "stuff", "parts"]:
 		if d.has(k):
 			e[k] = d[k]
 
@@ -1136,7 +1169,7 @@ static func restore_extra(w, c: Vector3i, d: Dictionary, e: Dictionary) -> void:
 		d["text"] = str(e.text)
 	if e.has("bound"):
 		d["bound"] = int(e.bound)
-	for k in ["gx", "gy", "tint", "blk", "num", "n"]:
+	for k in ["gx", "gy", "tint", "blk", "num", "n", "parts"]:
 		if e.has(k):
 			d[k] = int(e[k])
 	if e.has("shape"):
@@ -1147,6 +1180,8 @@ static func restore_extra(w, c: Vector3i, d: Dictionary, e: Dictionary) -> void:
 		d["at"] = _ints(e.at)
 	if e.has("fixed"):
 		d["fixed"] = bool(e.fixed)
+	if e.has("stuff"):
+		d["stuff"] = str(e.stuff)
 	if e.has("piece"):
 		# A sliding piece's number, or a statue's kind of piece.
 		d["piece"] = str(e.piece) if e.piece is String else int(e.piece)

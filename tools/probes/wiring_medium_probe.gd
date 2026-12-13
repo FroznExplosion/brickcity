@@ -294,10 +294,11 @@ func _weight(w: MineWiring) -> void:
 	_ok("nothing on it: 0", int(w.devices[wp].out) == 0)
 	_bodies.append(_at(w, 0, 1, 0))
 	_ticks(w, 2)
-	_ok("one body: 5", int(w.devices[wp].out) == 5)
+	_ok("one body: %d (half of 15)" % WiringSense.WEIGHT_BODY, int(w.devices[wp].out) == WiringSense.WEIGHT_BODY)
 	_bodies.append(_at(w, 0, 1, 0) + Vector3(0.05, 0, 0))
 	_ticks(w, 2)
-	_ok("two: 10 (%s)" % w.readout({"device": wp}), int(w.devices[wp].out) == 10)
+	_ok("two: %d (%s)" % [2 * WiringSense.WEIGHT_BODY, w.readout({"device": wp})],
+			int(w.devices[wp].out) == 2 * WiringSense.WEIGHT_BODY)
 
 
 var _now := 0.0
