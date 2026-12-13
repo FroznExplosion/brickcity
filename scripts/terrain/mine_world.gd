@@ -6280,6 +6280,7 @@ func _run_stop_gate() -> void:
 	var cave_far := 0.0
 	var cave0 := Vector3.ZERO
 	var cave_t := 0.0
+	var cave_i0 := -1
 	if cave:
 		var e := _eye()
 		var c := _find_walk_cave(Vector2i(floori(e.x / stud), floori(e.z / stud)))
@@ -6337,8 +6338,12 @@ func _run_stop_gate() -> void:
 			var b: Vector3i = _walk_path[i0 + 1]
 			var f := cave_t - i0
 			var nd := Vector3(b.x - a.x, 0, b.z - a.z).normalized()
-			if nd.dot(dir) < 0.99:
-				cave_turns += 1
+			if i0 != cave_i0 and i0 > 0:
+				# A turn where the route's next step leaves its last one's way.
+				var pa: Vector3i = _walk_path[i0 - 1]
+				if Vector3(a.x - pa.x, 0, a.z - pa.z).normalized().dot(nd) < 0.5:
+					cave_turns += 1
+			cave_i0 = i0
 			dir = dir.lerp(nd, 0.2).normalized()
 			cfloor = a.y if f < 0.5 else b.y
 			cpos = Vector3((lerpf(a.x, b.x, f) + 0.5) * stud, (cfloor + 1) * plate, (lerpf(a.z, b.z, f) + 0.5) * stud)
@@ -6543,6 +6548,7 @@ func _run_stop_gate() -> void:
 ## stand in, a floor 3 x 3 studs) near `c0`, studs. x = 1 << 30: none.
 func _find_walk_cave(c0: Vector2i) -> Vector3i:
 	var tried := 0
+	var best: Array[Vector3i] = []
 	for r in range(0, 900, 6):
 		for k in 8:
 			var a := TAU * k / 8.0 + r * 0.37
@@ -6573,8 +6579,17 @@ func _find_walk_cave(c0: Vector2i) -> Vector3i:
 			if path.size() >= 150:
 				_walk_path = path
 				return Vector3i(x, yp, z)
-			if tried >= 40:
-				return Vector3i(1 << 30, 0, 0)
+			if path.size() > best.size():
+				best = path
+			if tried >= 80:
+				break
+		if tried >= 80:
+			break
+	# None that long: the longest found, if it is a walk at all.
+	print("[mine-stop] cave walk: no 150-stud route in %d rooms, the longest %d studs" % [tried, best.size()])
+	if best.size() >= 60:
+		_walk_path = best
+		return best[0]
 	return Vector3i(1 << 30, 0, 0)
 
 
@@ -6599,7 +6614,7 @@ func _cave_path(start: Vector3i, budget: int) -> Array[Vector3i]:
 			var k := Vector2i(c.x + d.x, c.z + d.y)
 			if prev.has(k):
 				continue
-			var f := _cave_floor(k.x, k.y, c.y)
+			var f := _cave_floor(k.x, k.y, c.y, 9)
 			if f == -(1 << 30):
 				continue
 			var n := Vector3i(k.x, f, k.y)
@@ -6624,11 +6639,11 @@ func _cave_body_free(x: int, fp: int, z: int) -> bool:
 	return true
 
 
-## The floor a walker at floor `fp` reaches in column (x, z): a step up or
-## down of 6 plates (0.8 m). Not more down: from a deeper pit it could not
+## The floor a walker at floor `fp` reaches in column (x, z): a step up of
+## `up` plates (6: 0.8 m; the cave walk's route search climbs 9) or down 6. Not more down: from a deeper pit it could not
 ## climb back. -(1 << 30): none.
-func _cave_floor(x: int, z: int, fp: int) -> int:
-	for y in range(fp + 6, fp - 7, -1):
+func _cave_floor(x: int, z: int, fp: int, up := 6) -> int:
+	for y in range(fp + up, fp - 7, -1):
 		if _cave_body_free(x, y, z):
 			return y
 	return -(1 << 30)
