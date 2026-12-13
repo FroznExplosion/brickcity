@@ -412,6 +412,18 @@ Push blocks onto the pressure tiles; walls make it a puzzle. Generate by
 reverse play (pull blocks off the targets from a solved state). Pushable
 block only.
 
+**What it needs, checked 2026-12-12 (`scripts/pawn/pawn.gd`):** a jump is
+4.2 m/s at a gravity of 20: 0.44 m, one brick. The walk steps up a brick and
+3 cm by itself (`STEP_HEIGHT`), and that step is not kept to the ground: it
+runs whenever the body is stopped against a wall, in the air too, so a jump
+and a step reach about 0.89 m -- **a block two bricks tall (0.84 m) is
+climbed**. The body is 0.525 m across (a stud and a half), so the stud gaps
+of a 3-stud grid of 2-stud blocks are not walked through. So Sokoban's
+blocks and walls want to be **three bricks tall** (1.26 m), its blocks
+**not pullable** (the pull of 13 would make it trivial), on the 3-stud grid.
+A player can still build stairs of their own bricks in a site -- a clever
+answer, as elsewhere. Not built yet (the user, 2026-12-12: check first).
+
 ### 4.10 Statues and rings
 
 - **Point the statues**: four statues on turntables; turn each to face its
@@ -603,6 +615,7 @@ list of sites + which feeds which. A seed for the temple, one for each site.
    point-the-statues. Mate-in-one from the Lichess set later.
    **Built 2026-12-12 except Sokoban (section 17).**
 7. **Beams and mirrors** (4.4) on the turntable.
+   **Built 2026-12-12 on the wiring's lasers (section 18).**
 8. **Weight plate** (scales, heavy plates), **water jugs**, **note brick**
    (with its subtitles, 4.11), circuits.
 9. **Room-sized** (4.16): crate jam, water levels, be the knight first --
@@ -1135,3 +1148,39 @@ down, an idol turned (pictures `puzzles_knight*.png`, `puzzles_queens*.png`,
 `puzzles_point*.png`). The gate's "no aqueduct water left" check now counts
 only sources and still water: a spring's running water beyond the site had
 reached one corner (the world's, not the puzzles').
+
+## 18. Step 7, built (2026-12-12): mirrors, on the wiring's lasers
+
+The user: "please check the things for sokoban then build step 7" (Sokoban:
+4.9 has the findings). While this step was under way the wiring area merged
+its own **laser, mirror and laser receiver** (`WiringLaser`, MineWiring.md
+42.4: 1 x 1 parts, a mirror "/" or "\" that RMB flips, a receiver lit while
+a beam ends on it, a body cuts the beam, glass passes it). A second set of
+beam parts would have been a duplicate, so the puzzle is laid with theirs
+and this step adds only the site kind: `scripts/puzzles/puzzle_mirrors.gd`
+(`PuzzleMirrors`), kind `mirrors`.
+
+- **Board**: an 8 x 8 grid of points two studs apart; a laser before its
+  near row shining in, a receiver where its path ends; two of each at
+  difficulty 2 (paths never share a point).
+- **Generate** (2.4): straight runs of 1-3 points and 2-4 quarter turns from
+  each laser, a mirror at each turn set to turn the beam the path's way,
+  decoy mirrors off the paths (2 / 3 / 5); every mirror flipped at random,
+  never laid solved. The answer: each path mirror's setting.
+- **Check**: every receiver of the site lit at once. The wiring traces the
+  beams every tick, so a mirrors site is checked every tick; a flip (the
+  wiring's own RMB) counts as playing it, for the self-reset (14).
+- What 4.4 asked that is not here: mirrors on turntables (a flip is the
+  wiring's mirror), catchers in a colour order, a beam through rings.
+
+Tests: `puzzle_probe` 260 ok -- 24 mirror puzzles (every difficulty: one or
+two lasers and receivers) laid unsolved and solved by RMB on their mirrors;
+all but the last mirror right is not solved; someone standing in the beam
+keeps it unsolved, stepping out solves it; a flip counts as playing; the
+parts sealed until solved; saved and loaded, solved after. Checked over 120
+seeds: with the last path mirror wrong no decoy ever routes the beam to a
+receiver. `--gate=puzzles` lays it (pictures `puzzles_mirrors.png`,
+`puzzles_mirrors_beam.png`), sets every mirror right by RMB but the last --
+made wrong first: righting the others first can pass a moment with all of
+them right, which solves the site for good (the gate's first run did) --
+and the beam is drawn and does not end on the receiver.

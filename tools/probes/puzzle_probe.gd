@@ -82,6 +82,12 @@ extends SceneTree
 ##              sends the knight back to its start; a fixed queen will not
 ##              lift, a taken square is refused; an idol turned right then
 ##              left is as it was; saved and loaded (the pieces' kinds).
+##   mirrors    (MinePuzzles.md 18, on the wiring's laser parts) over many
+##              seeds and difficulties: laid unsolved (a beam ends on no
+##              receiver or not on all); the mirrors flipped by RMB to their
+##              answer: every receiver lit, solved; a body in a beam cuts it
+##              (not solved while it stands there); a flip counts as playing
+##              it; the parts are sealed; saved and loaded.
 ##   weigh      hold them down and sum, over many seeds: laid unsolved, their
 ##              plan of pushes (and the plate to stand on) solves them, the
 ##              plan short of its last push does not, a sum must be held.
@@ -146,6 +152,7 @@ func _init() -> void:
 	_aqueduct()
 	_shape()
 	_statues()
+	_mirrors()
 	_reset()
 	_items()
 	_w.queue_free()
@@ -387,7 +394,7 @@ func _new_seed() -> void:
 		seen.append(str(w.sites[id].kind))
 		var n := (w.sites[id].devs as Array).size()
 		var all := 0
-		for it in [&"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"slide_piece", &"slide_piece_long", &"slide_key", &"reset_lever", &"statue"]:
+		for it in [&"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"slide_piece", &"slide_piece_long", &"slide_key", &"reset_lever", &"statue", &"laser", &"mirror", &"laser_receiver"]:
 			all += _parts(w, it).size()
 		_ok("  %s: its parts only, none of the old one's" % seen[-1], n > 0 and all == n, "%d vs %d" % [all, n])
 	seen.sort()
@@ -1604,3 +1611,88 @@ func _statues() -> void:
 	_ok("a tablet with a symbol on each of the four sides", tabs.size() == 4
 			and tabs.all(func(c): return int(pw.devices[c].get("sym", -1)) >= 0))
 	pw.free()
+
+
+# --- step 7: mirrors (Docs/MinePuzzles.md 18) ------------------------------------
+
+func _mi_solve(w: MineWiring, s: Dictionary, upto := -1) -> void:
+	var want: Array = PuzzleSites.solution(w, s)
+	for k in want.size():
+		if upto >= 0 and k >= upto:
+			break
+		var c := PuzzleMirrors.mirror_of(w, s, k)
+		if int(w.devices[c].setting) != int(want[k]):
+			w.use_device(c, "use")
+
+
+func _mirrors() -> void:
+	print("mirrors")
+	var ok_all := true
+	var bad := ""
+	var n := 0
+	for diff in [0, 1, 2]:
+		for sd in 8:
+			var ws := _plate_site("mirrors", sd * 23 + diff, diff)
+			var w: MineWiring = ws[0]
+			var s: Dictionary = ws[1]
+			n += 1
+			var why := ""
+			var recv := _parts(w, &"laser_receiver").size()
+			var lasers := _parts(w, &"laser").size()
+			if recv != (2 if diff >= 2 else 1) or lasers != recv:
+				why = "%d lasers, %d receivers" % [lasers, recv]
+			_ticks(w, 3)
+			if why == "" and bool(s.solved):
+				why = "starts solved"
+			_mi_solve(w, s)
+			_ticks(w, 3)
+			if why == "" and not bool(s.solved):
+				var stops := []
+				for c in _parts(w, &"laser"):
+					stops.append(str(w.devices[c].get("stop", "?")))
+				why = "not solved by its mirrors (beams stopped by %s)" % str(stops)
+			if why != "":
+				ok_all = false
+				bad = "seed %d diff %d: %s" % [sd * 23 + diff, diff, why]
+			w.free()
+	_ok("mirror puzzles (%d): laid unsolved, the right flips by RMB light every receiver" % n, ok_all, bad)
+	var ws := _plate_site("mirrors", 40, 1)
+	var w: MineWiring = ws[0]
+	var s: Dictionary = ws[1]
+	_ticks(w, 2)
+	_ok("not played yet", not bool(s.moved))
+	var want: Array = PuzzleSites.solution(w, s)
+	_mi_solve(w, s, want.size() - 1)
+	_ticks(w, 2)
+	_ok("a flip counts as playing it (the self-reset)", bool(s.moved) or want.size() <= 1)
+	_ok("all but the last mirror right: not solved", not bool(s.solved)
+			or int(w.devices[PuzzleMirrors.mirror_of(w, s, want.size() - 1)].setting) == int(want[-1]))
+	# A body standing in the beam: no light at the receiver.
+	var las: Vector3i = _parts(w, &"laser")[0]
+	var lb := w.device_box(las)
+	var fr: Vector3i = PuzzleSites.SIDES[int(w.devices[las].facing)]
+	_bodies = [lb.get_center() + Vector3(fr) * 0.7 - Vector3(0, lb.size.y * 0.5, 0)]
+	_mi_solve(w, s)
+	_ticks(w, 3)
+	_ok("someone standing in the beam: not solved", not bool(s.solved), str(w.devices[las].get("stop", "")))
+	_bodies = []
+	_ticks(w, 3)
+	_ok("stepped out: the beam reaches, solved", bool(s.solved))
+	var m0 := PuzzleMirrors.mirror_of(w, s, 0)
+	_ok("its parts are sealed until solved (now solved: free)", not PuzzleSites.device_sealed(w, m0))
+	w.free()
+	var w2s := _plate_site("mirrors", 41, 2)
+	var w2: MineWiring = w2s[0]
+	var s2: Dictionary = w2s[1]
+	_ok("unsolved: a mirror is sealed", PuzzleSites.device_sealed(w2, PuzzleMirrors.mirror_of(w2, s2, 0))
+			and not w2.remove_device(PuzzleMirrors.mirror_of(w2, s2, 0), false))
+	var saved: Variant = JSON.parse_string(JSON.stringify(w2.to_save()))
+	var wb := _wiring()
+	wb.bodies_fn = func() -> Array: return _bodies
+	wb.restore(saved)
+	var sb: Dictionary = wb.sites.values()[0]
+	_mi_solve(wb, sb)
+	_ticks(wb, 3)
+	_ok("saved and loaded: its mirrors numbered, solved after", str(sb.kind) == "mirrors" and bool(sb.solved))
+	wb.free()
+	w2.free()

@@ -51,7 +51,7 @@ const CLEAR := 12
 ## Every kind; a solve brick placed by a player gets one at random
 ## (`place_kind` set: that one), and the wrench's RMB steps to the next.
 const KINDS := ["combination", "lights_out", "light_once", "order", "simon", "sliding", "hold_down", "sum",
-		"aqueduct", "lava_aqueduct", "shape", "knight", "queens", "point"]
+		"aqueduct", "lava_aqueduct", "shape", "knight", "queens", "point", "mirrors"]
 ## Colour + shape + name: a colour is never the only way to tell two apart.
 const SYMBOLS := [
 	{"name": "RED CIRCLE", "colour": Color(0.78, 0.14, 0.12), "shape": "circle"},
@@ -338,6 +338,8 @@ static func _generate(w, s: Dictionary) -> void:
 			PuzzleShape.make(w, s, rng)
 		"knight", "queens", "point":
 			PuzzleStatues.make(w, s, rng)
+		"mirrors":
+			PuzzleMirrors.make(w, s, rng)
 		_:
 			if PuzzlePlates.is_kind(str(s.kind)):
 				PuzzlePlates.make(w, s, rng)
@@ -595,6 +597,8 @@ static func evaluate(w) -> void:
 	for id in w.sites.keys():
 		var s: Dictionary = w.sites[id]
 		_tend_reset(w, s, player)
+		if not bool(s.solved) and PuzzleMirrors.is_kind(str(s.kind)):
+			PuzzleMirrors.tend(w, s)
 		if not bool(s.solved) and PuzzlePlates.is_kind(str(s.kind)):
 			if bodies == null:
 				bodies = w.bodies_fn.call() if w.bodies_fn.is_valid() else []
@@ -641,6 +645,8 @@ static func check(w, s: Dictionary) -> bool:
 			return PuzzleShape.check(w, s)
 		"knight", "queens", "point":
 			return PuzzleStatues.check(w, s)
+		"mirrors":
+			return PuzzleMirrors.check(w, s)
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.check(w, s)
 	return false
@@ -945,6 +951,8 @@ static func solution(_w, s: Dictionary) -> Array:
 			return PuzzleShape.solution(s)
 		"knight", "queens", "point":
 			return PuzzleStatues.solution(_w, s)
+		"mirrors":
+			return PuzzleMirrors.solution(s)
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.solution(s)
 	return []
@@ -1114,7 +1122,7 @@ static func restore(w, saved) -> void:
 
 
 static func save_extra(d: Dictionary, e: Dictionary) -> void:
-	for k in ["site", "sym", "text", "bound", "gx", "gy", "lit", "piece", "tint", "blk", "num", "shape", "n", "k", "at", "fixed"]:
+	for k in ["site", "sym", "text", "bound", "gx", "gy", "lit", "piece", "tint", "blk", "num", "shape", "n", "k", "at", "fixed", "decoy"]:
 		if d.has(k):
 			e[k] = d[k]
 
