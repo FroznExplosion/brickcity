@@ -1188,6 +1188,52 @@ var portal_waits := 0
 var portal_wait_s := 0.0
 ## How long a far jump waits for its ground at most (s).
 const PORTAL_WAIT_MAX := 20.0
+## Pre-warm (section 44.3): within this many metres of a portal or pad, the
+## ground round where it leads is held built (the streamer's `pinned`).
+const PORTAL_WARM_NEAR := 12.0
+var _portal_pin := Rect2i()
+var _portal_warm_in := 0.0
+## The far end being warmed now (Vector3i), or null; for the gate.
+var portal_warming = null
+
+
+## Pre-warm: the nearest portal or pad within PORTAL_WARM_NEAR whose far
+## end is not built gets its 3 x 3 tiles pinned -- built with their
+## colliders, not drawn (the coarse tier shows there) -- so the jump finds
+## them built. One at a time; let go when the player walks away. The caves
+## are not pre-warmed (the deep tier has no pin): a jump underground still
+## waits for them behind the veil.
+func _portal_warm_step(delta: float) -> void:
+	_portal_warm_in -= delta
+	if _portal_warm_in > 0.0 or _streamer == null or wiring == null:
+		return
+	_portal_warm_in = 0.25
+	var want := Rect2i()
+	portal_warming = null
+	if bool(WorldView.get_value("portal_prewarm")):
+		var f := player_feet_local()
+		var best := PORTAL_WARM_NEAR
+		for c in wiring.devices:
+			var d: Dictionary = wiring.devices[c]
+			if not WiringPortal.is_tele(d.item) or f == Vector3.INF:
+				continue
+			var dist: float = wiring.device_box(c).get_center().distance_to(f)
+			if dist > best:
+				continue
+			var nx = WiringPortal.next_of(wiring, c)
+			if nx == null:
+				continue
+			best = dist
+			var ex: Vector3 = WiringPortal.exit_of(wiring, nx, wiring.devices[nx]).feet
+			var tile_m := float(BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
+			var t := Vector2i(floori(ex.x / tile_m), floori(ex.z / tile_m))
+			want = Rect2i(t - Vector2i.ONE, Vector2i(3, 3))
+			portal_warming = nx
+	if want != _portal_pin:
+		# Only the pin it set: never another's.
+		if _streamer.pinned == _portal_pin:
+			_streamer.pinned = want
+		_portal_pin = want
 
 
 ## The player goes through a portal to `feet` (terrain frame), facing `dir`
@@ -2350,6 +2396,7 @@ func _process(delta: float) -> void:
 	var p0 := Time.get_ticks_usec()
 	_behind_follow(eye)
 	_warm_light_step(eye)
+	_portal_warm_step(delta)   # portals' far sides loaded ahead (Docs/MineWiring.md 44.3)
 	_streamer.follow(Vector2(eye.x, eye.z))
 	_detail_step()
 	var pd := Time.get_ticks_usec()

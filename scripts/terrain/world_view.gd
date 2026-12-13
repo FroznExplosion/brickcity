@@ -24,6 +24,7 @@ const DEFAULTS := {
 	"cave_fade": true,      ## caves fade to black where their drawing ends
 	"sun_shadows": 0,       ## 0 Near (LOD 0, 2 cascades), 1 Near cheaper (1), 2 Far (120 m)
 	"ground_detail": 1,     ## slopes, corners, tiles, spikes (TerrainRegions.md 14): 0 High, 1 Medium, 2 Low, 3 Off
+	"portal_prewarm": true, ## near a portal, load its far side's ground ahead (Docs/MineWiring.md 44.3)
 }
 
 ## The limits the menu and the world both clamp to.
@@ -95,3 +96,4 @@ static func _clamp() -> void:
 			values[k] = clampf(float(values[k]), float(r[0]), float(r[1]))
 	values["chamfer"] = bool(values["chamfer"])
 	values["cave_fade"] = bool(values["cave_fade"])
+	values["portal_prewarm"] = bool(values["portal_prewarm"])

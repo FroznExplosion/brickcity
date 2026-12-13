@@ -11,6 +11,11 @@ extends RefCounted
 ##             player walking into the first waits behind the veil (a jump
 ##             counted as a wait), then stands in front of the far one, on
 ##             its ground; the view's radii are back as they were.
+##   prewarm   at the far side, a portal leading another FAR_M on: standing
+##             near it with "Pre-load portal destinations" on, its far side is
+##             pinned and built ahead; walking in is then no wait at all.
+##             (The far test above runs with it off: in memory only, never
+##             saved.)
 ##   picture   user://dev/wiring_portal.png (the far side).
 
 const FAR_M := 600.0
@@ -78,7 +83,8 @@ func run(gate) -> void:
 			z != null and Vector2(zf.x - on_b.x, zf.z - on_b.z).length() < 1.0 and absf(zf.y - top_b) < 0.5)
 	if z != null and is_instance_valid(z) and z.pawn != null:
 		z.pawn.health.apply_impact(1000.0, &"")
-	# --- far: a portal here, one FAR_M away on its own ground
+	# --- far: a portal here, one FAR_M away on its own ground (pre-warm off)
+	WorldView.values["portal_prewarm"] = false
 	var p1 := Vector3i(x0 + 4, y, z0 + 8)
 	var fx := x0 + int(FAR_M / stud)
 	var fz := z0 + 8
@@ -117,3 +123,43 @@ func run(gate) -> void:
 	g.check("far: a second later still there (did not fall: %.2f m)" % [f4.distance_to(f3)], landed and f4.distance_to(f3) < 1.0)
 	g.check("far: the view's radius back (%d, was %d)" % [w._streamer.near_radius, near0], w._streamer.near_radius == near0)
 	await g._picture(Vector3((fx + 1.5) * stud, fy * plate + 1.0, (fz + 0.5) * stud), Vector3(3.5, 1.6, 2.5), "wiring_portal.png")
+	# --- prewarm: a pair from here another FAR_M on, pre-warm on
+	WorldView.values["portal_prewarm"] = true
+	var p3 := Vector3i(fx, fy, fz + 4)
+	var gx := fx + int(FAR_M / stud)
+	var gs := BrickTerrain.surface_plate(gx, fz + 4)
+	var gy := floori(float(gs + 1) / 3.0) * 3 + 24
+	BrickTerrain.fill_box(Vector3i(gx - 4, gy - 6, fz), Vector3i(gx + 6, gy - 1, fz + 10), BrickTerrain.MAT_STONE, false)
+	BrickTerrain.fill_box(Vector3i(gx - 4, gy, fz), Vector3i(gx + 6, gy + 20, fz + 10), 0, false)
+	var p4 := Vector3i(gx, gy, fz + 4)
+	# Beside the new portal, nearer it than the one just come through (the
+	# nearest is the one warmed).
+	w.set_on_foot(true, Vector3((fx - 1.5) * stud, fy * plate + 0.05, (fz + 5.5) * stud))
+	await w._frames(10)
+	var ok_w: bool = wr.place_device(p3, &"portal", false, false, 0) and wr.place_device(p4, &"portal", false, false, 0)
+	wr.use_device(p3)
+	wr.use_device(p4)      # their own channel, apart from the first pair's
+	var ex4: Dictionary = WiringPortal.exit_of(wr, p4, wr.devices[p4]) if ok_w else {"feet": Vector3.ZERO}
+	var cold: bool = not w.portal_loaded(ex4.feet)
+	# Stand near it (not in it) until its far side is built.
+	var warm := false
+	for i in 300:
+		await w._frames(4)
+		if w.portal_loaded(ex4.feet):
+			warm = true
+			break
+	g.check("prewarm: standing near a portal, its far side %d studs off is built ahead (cold at first %s, warming %s)"
+			% [int(FAR_M / stud), cold, w.portal_warming], ok_w and cold and warm and w.portal_warming == p4)
+	var waits1: int = w.portal_waits
+	var box3: AABB = wr.device_box(p3)
+	w.set_on_foot(true, Vector3(box3.get_center().x, box3.position.y + 0.05, box3.get_center().z))
+	var at_far := false
+	for i in 100:
+		await w._frames(2)
+		var f5: Vector3 = w.player_feet_local()
+		if f5 != Vector3.INF and f5.distance_to(ex4.feet) < 2.0:
+			at_far = true
+			break
+	g.check("prewarm: walking in, the jump is instant -- no wait (%d waits)" % (w.portal_waits - waits1),
+			at_far and w.portal_waits == waits1)
+	WorldView.values["portal_prewarm"] = WorldView.DEFAULTS["portal_prewarm"]
