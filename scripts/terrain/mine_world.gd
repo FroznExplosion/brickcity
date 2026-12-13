@@ -1122,11 +1122,14 @@ func _sight_step(eye: Vector3) -> void:
 	var view := (global_transform.basis.inverse() * c.global_basis).orthonormalized()
 	var vp := get_viewport().get_visible_rect().size
 	var half := CaveSight.half_view(c, vp.x / maxf(vp.y, 1.0))
-	if sight.step(eye, view, half, _deep.radius, _deep.up, _deep.down):
-		var t0 := Time.get_ticks_usec()
+	var t0 := Time.get_ticks_usec()
+	var applied := sight.step(eye, view, half, _deep.radius, _deep.up, _deep.down)
+	t0 = Time.get_ticks_usec()
+	if applied:
 		_deep.apply_sight()
 		if water != null:
 			water.call("apply_sight")
+	if _deep.sight_drain() > 0 or applied:
 		sight.note_apply((Time.get_ticks_usec() - t0) / 1000.0)
 
 

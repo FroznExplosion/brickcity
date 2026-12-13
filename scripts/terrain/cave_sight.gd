@@ -29,6 +29,15 @@ var enabled := true
 ## Degrees past the camera's view the rays cover, each way.
 const RAY_MARGIN_DEG := 10.0
 const RAY_STEP_DEG := 1.0
+## AROUND (the default): the rays go every way, AROUND_STEP_DEG apart, so a
+## turn never leaves their answer behind -- only moving RAY_MOVE_M does. A
+## walk with sharp turns dropped the view-only rays' answer 120-150 times in
+## 15 s (everything drawn until the next landed). cave_sight_probe: every
+## way at 1.5 degrees, 0 of ~30,000 probe rays hit a hidden section, ~40
+## sections drawn, ~4 ms of work (1 ms a band on 4 workers).
+## -- --sight-rays=view: the view-only rays (A/B).
+static var AROUND := true
+const AROUND_STEP_DEG := 1.5
 ## The rays' answer stands while the eye is this close to where they started.
 const RAY_MOVE_M := 1.5
 ## A new search after the eye moves or turns this far (machines with 8
@@ -54,9 +63,13 @@ var dirty := false
 ## 4 bands with 12+ threads, 2 with 8, 1 with 4 or fewer (the pool has one
 ## worker a thread; -- --sight-threads=N plays a machine with N threads).
 static var RAY_BANDS := 4
-## -- --sight-fallback=all: past the rays' answer draw everything (no
-## every-way search), for the A/B of what the every-way answer saves.
-static var FALLBACK_ALL := false
+## Past the rays' answer (turned or moved past their reach before the next
+## lands) everything is drawn; TerrainDeep shows the sections in view at once
+## and the rest a few a frame. The every-way search used to fill that gap:
+## at Cave view 8 it cost ~140-185 ms of worker time a second and saved no
+## GPU the frustum did not (Docs/TerrainVisibility.md 7).
+## -- --sight-fallback=every brings it back (A/B).
+static var EVERY_WAY := false
 static var _sized := false
 
 
@@ -70,8 +83,10 @@ static func size_for_machine() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--sight-threads="):
 			threads = maxi(1, int(a.get_slice("=", 1)))
-		if a == "--sight-fallback=all":
-			FALLBACK_ALL = true
+		if a == "--sight-fallback=every":
+			EVERY_WAY = true
+		if a == "--sight-rays=view":
+			AROUND = false
 	RAY_BANDS = 4 if threads >= 12 else (2 if threads >= 8 else 1)
 	if threads <= 8:
 		RESEARCH_M = 0.8
@@ -94,6 +109,10 @@ var _ray_cols := PackedInt64Array()
 var _ray_box := [0, 0, 0, 0, 0]
 var _ray_eye := Vector3(INF, INF, INF)
 var _ray_basis := Basis()
+## The eye and view of the last step, for in_view.
+var _view_eye := Vector3(INF, INF, INF)
+var _view_fwd := Vector3.FORWARD
+var _view_half := PI
 var _have_rays := false
 var _started_ms := -100000
 
@@ -145,6 +164,13 @@ static func cell_of(p: Vector3) -> Vector3i:
 			floori(p.z / stud / CELL_STUDS))
 
 
+## The rays' answer still stands: the eye within RAY_MOVE_M of where they
+## started and (view-only rays) the view within their margin.
+func _rays_fresh(eye: Vector3, view: Basis) -> bool:
+	return _have_rays and eye.distance_to(_ray_eye) <= RAY_MOVE_M \
+			and (AROUND or turned(_ray_basis, view) <= RAY_MARGIN_DEG)
+
+
 ## The camera's half field of view, degrees: x across, y up.
 static func half_view(cam: Camera3D, aspect: float) -> Vector2:
 	var t := tan(deg_to_rad(cam.fov * 0.5))
@@ -174,15 +200,17 @@ func step(eye: Vector3, view: Basis, half: Vector2, radius: int, up: int, down: 
 		WorkerThreadPool.wait_for_task_completion(_every_task)   # done: frees it
 		_every_task = -1
 		changed = _take_every(_every_job) or changed
+	_view_eye = eye
+	_view_fwd = -view.z.normalized()
+	_view_half = deg_to_rad(maxf(half.x, half.y) + RAY_MARGIN_DEG)
 	var c := cell_of(eye)
 	var m := 0
-	if enabled and FALLBACK_ALL and _have_rays and eye.distance_to(_ray_eye) <= RAY_MOVE_M \
-			and turned(_ray_basis, view) <= RAY_MARGIN_DEG:
+	if enabled and not EVERY_WAY and _rays_fresh(eye, view):
 		m = 2
 	elif enabled and _have_every and absi(c.x - _cell.x) <= BLOCK and absi(c.y - _cell.y) <= BLOCK \
 			and absi(c.z - _cell.z) <= BLOCK:
 		m = 1
-		if _have_rays and eye.distance_to(_ray_eye) <= RAY_MOVE_M and turned(_ray_basis, view) <= RAY_MARGIN_DEG:
+		if _rays_fresh(eye, view):
 			m = 2
 	if m != mode:
 		mode = m
@@ -202,19 +230,19 @@ func step(eye: Vector3, view: Basis, half: Vector2, radius: int, up: int, down: 
 		_rays_dirty = true
 		_every_dirty = true
 	if _ray_group < 0 and (_rays_dirty or not _have_rays or eye.distance_to(_ray_eye) > RESEARCH_M
-			or turned(_ray_basis, view) > TURN_DEG):
+			or (not AROUND and turned(_ray_basis, view) > TURN_DEG)):
 		_rays_dirty = false
 		if _first_usec == 0:
 			_first_usec = Time.get_ticks_usec()
 		var bands := []
 		bands.resize(RAY_BANDS)
-		_ray_job = [eye, -view.z, half + Vector2.ONE * RAY_MARGIN_DEG, radius, up, down, view, bands,
-				Time.get_ticks_usec()]
+		var span := Vector2(180.0, 180.0) if AROUND else half + Vector2.ONE * RAY_MARGIN_DEG
+		_ray_job = [eye, -view.z, span, radius, up, down, view, bands, Time.get_ticks_usec()]
 		# High priority: a few ms of work that would otherwise queue behind the
 		# section bakes (Cave view 8 walk: 5.5 ms of work answered in 38-158 ms).
 		_ray_group = WorkerThreadPool.add_group_task(_run_band.bind(_ray_job), RAY_BANDS, -1, true,
 				"cave sight rays")
-	if not FALLBACK_ALL and _every_task < 0 and (_every_dirty or not _have_every or c != _cell):
+	if EVERY_WAY and _every_task < 0 and (_every_dirty or not _have_every or c != _cell):
 		_every_dirty = false
 		_every_job = [eye, -view.z, radius, up, down, c, null, Time.get_ticks_usec()]
 		_every_task = WorkerThreadPool.add_task(_run_every.bind(_every_job), false, "cave sight every way")
@@ -224,7 +252,8 @@ func step(eye: Vector3, view: Basis, half: Vector2, radius: int, up: int, down: 
 ## One band of the rays' rows, on a worker (the group task passes the band).
 static func _run_band(band: int, job: Array) -> void:
 	var h: Vector2 = job[2]
-	var r := BrickTerrain.cave_rays(job[0], job[1], h.x, h.y, RAY_STEP_DEG, job[3], job[4], job[5],
+	var step := AROUND_STEP_DEG if h.x >= 180.0 else RAY_STEP_DEG
+	var r := BrickTerrain.cave_rays(job[0], job[1], h.x, h.y, step, job[3], job[4], job[5],
 			band, RAY_BANDS)
 	(job[7] as Array)[band] = r   # each band its own slot
 
@@ -301,6 +330,25 @@ static func _in_box(b: Array, k: Vector3i) -> bool:
 			and k.y >= b[2] and k.y < b[2] + b[4]
 
 
+## Deep section k inside the camera's view (and RAY_MARGIN_DEG more) as of
+## the last step: a cone round the view's widest half-angle, widened by the
+## section's own reach. Changes to these are applied at once; the rest can
+## wait a few frames (TerrainDeep.sight_drain).
+func in_view(k: Vector3i) -> bool:
+	if _view_eye.x == INF:
+		return true
+	var tile_m := float(BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
+	var sec_m := float(BrickTerrain.get_deep_section_plates()) * BrickWorld.get_plate_metres()
+	var centre := Vector3((k.x + 0.5) * tile_m, (k.y + 0.5) * sec_m, (k.z + 0.5) * tile_m)
+	var r := 0.5 * sqrt(2.0 * tile_m * tile_m + sec_m * sec_m)
+	var to := centre - _view_eye
+	var d := to.length()
+	if d <= r:
+		return true
+	var ang := acos(clampf(to.dot(_view_fwd) / d, -1.0, 1.0))
+	return ang <= _view_half + asin(clampf(r / d, 0.0, 1.0))
+
+
 ## Deep section k: drawn?
 func seen(k: Vector3i) -> bool:
 	if mode == 0:
@@ -357,10 +405,10 @@ func work_per_s() -> Vector2:
 
 func report() -> String:
 	var w := work_per_s()
-	return "cave sight: %s; rays %d searches on %d workers (answer in mean %.1f ms, worst %.1f ms; a band's work worst %.1f ms), every way %d searches (mean %.1f ms, worst %.1f ms)%s; drawn %d by the rays, %d every way, %d switches; applied %d times (mean %.2f ms, worst %.2f ms on the main thread); workers' work %.0f ms a second (rays %.0f, every way %.0f; %.0f %% of one thread)" % [
-			["everything", "every way", "rays"][mode], ray_searches, RAY_BANDS,
+	return "cave sight: %s; rays (%s) %d searches on %d workers (answer in mean %.1f ms, worst %.1f ms; a band's work worst %.1f ms), every way %d searches (mean %.1f ms, worst %.1f ms)%s; drawn %d by the rays, %d every way, %d switches; applied %d times (mean %.2f ms, worst %.2f ms on the main thread); workers' work %.0f ms a second (rays %.0f, every way %.0f; %.0f %% of one thread)" % [
+			["everything", "every way", "rays"][mode], "every way" if AROUND else "the view", ray_searches, RAY_BANDS,
 			ray_ms_sum / maxf(1.0, float(ray_searches)), ray_ms_worst, ray_band_worst,
 			every_searches, every_ms_sum / maxf(1.0, float(every_searches)), every_ms_worst,
-			" (off: everything drawn past the rays)" if FALLBACK_ALL else "",
+			"" if EVERY_WAY else " (off: everything drawn past the rays)",
 			drawn_rays, drawn_every, switches, applied, apply_ms_sum / maxf(1.0, float(applied)),
 			apply_ms_worst, w.x + w.y, w.x, w.y, (w.x + w.y) / 10.0]

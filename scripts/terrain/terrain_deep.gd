@@ -130,6 +130,10 @@ var trace := {}
 ## world steps it after `follow` and calls apply_sight when it changed.
 var sight := CaveSight.new()
 var _hidden := {}
+## Sections whose sight changed while out of view, shown or hidden a few a
+## frame (sight_drain).
+var _sight_wait := {}
+const SIGHT_DRAIN := 64
 var stale_trace := {}
 
 
@@ -148,6 +152,8 @@ func _exit_tree() -> void:
 
 ## What cave sight says, onto every drawn section (a refresh waiting for its
 ## swap stays hidden until then; the swap asks again).
+## Sections in view change at once; the rest wait in _sight_wait for
+## sight_drain (a switch to "everything" turns ~600 back on: 8 ms in one frame).
 func apply_sight() -> void:
 	for k in _hidden.keys():
 		if _secs.get(k) == null:
@@ -157,8 +163,37 @@ func apply_sight() -> void:
 		if t == null:
 			continue
 		var unseen := not sight.seen(k)
-		if unseen != _hidden.has(k):
+		if unseen == _hidden.has(k):
+			_sight_wait.erase(k)
+		elif sight.in_view(k):
+			_sight_wait.erase(k)
 			_show_sec(k, t)
+		else:
+			_sight_wait[k] = true
+
+
+## Each frame: queued sections that came into view at once, then up to `n`
+## more. Returns how many it changed.
+func sight_drain(n := SIGHT_DRAIN) -> int:
+	if _sight_wait.is_empty():
+		return 0
+	var done := 0
+	var left := n
+	for k in _sight_wait.keys():
+		var t = _secs.get(k)
+		var now := sight.in_view(k)
+		if t == null:
+			_sight_wait.erase(k)
+			continue
+		if not now and left <= 0:
+			continue
+		_sight_wait.erase(k)
+		if (not sight.seen(k)) != _hidden.has(k):
+			_show_sec(k, t)
+			done += 1
+		if not now:
+			left -= 1
+	return done
 
 
 func _show_sec(k: Vector3i, tile: TerrainTile) -> void:
@@ -835,6 +870,8 @@ func clear() -> void:
 		if _secs[k] != null:
 			(_secs[k] as TerrainTile).queue_free()
 	_secs.clear()
+	_hidden.clear()
+	_sight_wait.clear()
 	_batch_of.clear()
 	_holds.clear()
 	_dirty.clear()

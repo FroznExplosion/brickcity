@@ -1215,7 +1215,8 @@ public:
     /// `half_x_deg` x `half_y_deg` round `dir` (no roll), each to its first
     /// solid brick of the kept sections; the sections they hit (and near
     /// them, and near the eye) and the fluid cells they crossed, as cave_sight.
-    /// `band`/`bands`: only the grid's rows of that band (of `bands` even
+    /// half_x_deg >= 180: every way (rows of latitude, rays `step_deg` apart).
+    /// `band`/`bands`: only every `bands`-th row from `band` (of `bands`
     /// ones), so several workers can share one view; the bands' answers
     /// together are the whole view's (`rows` says how many rows there are).
     /// Re-entrant: calls may run at once on different threads.

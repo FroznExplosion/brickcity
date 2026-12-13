@@ -478,61 +478,77 @@ Dictionary BrickTerrain::cave_rays(Vector3 eye, Vector3 dir, double half_x_deg, 
     Vector3 r = f.cross(Vector3(0, 1, 0));
     r = r.length_squared() < 1e-6 ? Vector3(1, 0, 0) : r.normalized();
     const Vector3 u = r.cross(f);
-    const double hx = std::min(89.0, half_x_deg) * Math_PI / 180.0, hy = std::min(89.0, half_y_deg) * Math_PI / 180.0;
     const double st = std::max(0.05, step_deg) * Math_PI / 180.0;
-    const int nx = (int)std::ceil(2.0 * hx / st) + 1, ny = (int)std::ceil(2.0 * hy / st) + 1;
+    // Every way (half_x_deg >= 180): rows of latitude `step` apart, each ring
+    // as many rays as keep them `step` apart round it. Else the view's grid.
+    const bool sphere = half_x_deg >= 180.0;
+    const double hx = std::min(89.0, half_x_deg) * Math_PI / 180.0, hy = std::min(89.0, half_y_deg) * Math_PI / 180.0;
+    const int nx = (int)std::ceil(2.0 * hx / st) + 1;
+    const int ny = sphere ? std::max(1, (int)std::ceil(Math_PI / st)) : (int)std::ceil(2.0 * hy / st) + 1;
     int64_t steps = 0, n_rays = 0;
-    // This call's band of rows (the whole grid by default).
+    auto cast = [&](const Vector3 &dm) {
+        // Brick space: unit cells.
+        double dx = dm.x / STUD_M, dy = dm.y / BRICK_M, dz = dm.z / STUD_M;
+        int x = (int)std::floor(ox), y = (int)std::floor(oy), z = (int)std::floor(oz);
+        if (x < 0 || y < 0 || z < 0 || x >= BX || y >= BY || z >= BZ) {
+            return;
+        }
+        ++n_rays;
+        const int sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1, sz = dz > 0 ? 1 : -1;
+        auto first = [](double o, int c, double d) -> double {
+            if (std::abs(d) < 1e-12) {
+                return 1e30;
+            }
+            return ((d > 0 ? c + 1 : c) - o) / d;
+        };
+        double tx = first(ox, x, dx), ty = first(oy, y, dy), tz = first(oz, z, dz);
+        const double ddx = std::abs(dx) < 1e-12 ? 1e30 : std::abs(1.0 / dx);
+        const double ddy = std::abs(dy) < 1e-12 ? 1e30 : std::abs(1.0 / dy);
+        const double ddz = std::abs(dz) < 1e-12 ? 1e30 : std::abs(1.0 / dz);
+        int px = x, py = y, pz = z;
+        for (;;) {
+            ++steps;
+            if (!open_at(x, y, z)) {
+                mark_box(x - DILATE, y - DILATE, z - DILATE, x + DILATE, y + DILATE, z + DILATE);
+                mark_box(px, py, pz, px, py, pz);
+                break;
+            }
+            cols[(size_t)(z / TILE) * nt + x / TILE] |= 1ull << (y / CELL_B);
+            px = x; py = y; pz = z;
+            if (tx < ty && tx < tz) {
+                x += sx;
+                tx += ddx;
+            } else if (ty < tz) {
+                y += sy;
+                ty += ddy;
+            } else {
+                z += sz;
+                tz += ddz;
+            }
+            if (x < 0 || y < 0 || z < 0 || x >= BX || y >= BY || z >= BZ) {
+                break;
+            }
+        }
+    };
+    // This call's band: every `bands`-th row from `band` (interleaved, so the
+    // bands share the long rows near the horizon evenly).
     bands = std::max(1, bands);
     band = std::clamp(band, 0, bands - 1);
-    const int b_lo = (int)((int64_t)ny * band / bands), b_hi = (int)((int64_t)ny * (band + 1) / bands);
-    for (int b = b_lo; b < b_hi; ++b) {
+    for (int b = band; b < ny; b += bands) {
+        if (sphere) {
+            const double el = -Math_PI * 0.5 + (b + 0.5) * Math_PI / ny;
+            const double ce = std::cos(el), se = std::sin(el);
+            const int na = std::max(1, (int)std::ceil(2.0 * Math_PI * ce / st));
+            for (int a = 0; a < na; ++a) {
+                const double az = (a + 0.5) * 2.0 * Math_PI / na;
+                cast(Vector3((real_t)(ce * std::cos(az)), (real_t)se, (real_t)(ce * std::sin(az))));
+            }
+            continue;
+        }
         const double ay = -hy + 2.0 * hy * b / std::max(1, ny - 1);
         for (int a = 0; a < nx; ++a) {
             const double ax = -hx + 2.0 * hx * a / std::max(1, nx - 1);
-            const Vector3 dm = (f + r * (real_t)std::tan(ax) + u * (real_t)std::tan(ay)).normalized();
-            // Brick space: unit cells.
-            double dx = dm.x / STUD_M, dy = dm.y / BRICK_M, dz = dm.z / STUD_M;
-            int x = (int)std::floor(ox), y = (int)std::floor(oy), z = (int)std::floor(oz);
-            if (x < 0 || y < 0 || z < 0 || x >= BX || y >= BY || z >= BZ) {
-                continue;
-            }
-            ++n_rays;
-            const int sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1, sz = dz > 0 ? 1 : -1;
-            auto first = [](double o, int c, double d) -> double {
-                if (std::abs(d) < 1e-12) {
-                    return 1e30;
-                }
-                return ((d > 0 ? c + 1 : c) - o) / d;
-            };
-            double tx = first(ox, x, dx), ty = first(oy, y, dy), tz = first(oz, z, dz);
-            const double ddx = std::abs(dx) < 1e-12 ? 1e30 : std::abs(1.0 / dx);
-            const double ddy = std::abs(dy) < 1e-12 ? 1e30 : std::abs(1.0 / dy);
-            const double ddz = std::abs(dz) < 1e-12 ? 1e30 : std::abs(1.0 / dz);
-            int px = x, py = y, pz = z;
-            for (;;) {
-                ++steps;
-                if (!open_at(x, y, z)) {
-                    mark_box(x - DILATE, y - DILATE, z - DILATE, x + DILATE, y + DILATE, z + DILATE);
-                    mark_box(px, py, pz, px, py, pz);
-                    break;
-                }
-                cols[(size_t)(z / TILE) * nt + x / TILE] |= 1ull << (y / CELL_B);
-                px = x; py = y; pz = z;
-                if (tx < ty && tx < tz) {
-                    x += sx;
-                    tx += ddx;
-                } else if (ty < tz) {
-                    y += sy;
-                    ty += ddy;
-                } else {
-                    z += sz;
-                    tz += ddz;
-                }
-                if (x < 0 || y < 0 || z < 0 || x >= BX || y >= BY || z >= BZ) {
-                    break;
-                }
-            }
+            cast((f + r * (real_t)std::tan(ax) + u * (real_t)std::tan(ay)).normalized());
         }
     }
     PackedInt32Array secs;
