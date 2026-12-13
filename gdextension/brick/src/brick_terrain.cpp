@@ -16695,7 +16695,7 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("cave_sight", "eye", "dir", "half_deg", "radius", "up", "down", "block", "count_cone"),
         &BrickTerrain::cave_sight, DEFVAL(false));
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("cave_rays", "eye", "dir", "half_x_deg", "half_y_deg", "step_deg",
-            "radius", "up", "down"), &BrickTerrain::cave_rays);
+            "radius", "up", "down", "band", "bands"), &BrickTerrain::cave_rays, DEFVAL(0), DEFVAL(1));
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("cave_sight_kept"), &BrickTerrain::cave_sight_kept);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("cave_sight_forget"), &BrickTerrain::cave_sight_forget);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("cave_sight_sample_box", "eye", "radius", "up", "down"),

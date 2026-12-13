@@ -4,7 +4,9 @@ extends RefCounted
 ## CAVE SIGHT (Docs/TerrainVisibility.md 7): underground, only the deep
 ## sections (and fluid tiles) the eye can see are drawn.
 ##
-## Two answers, both on a worker, never waited on (CLAUDE.md):
+## Two answers, each its own worker task, never waited on (CLAUDE.md); the
+## rays split into RAY_BANDS bands of rows, one worker each, merged when all
+## are done, so their answer lands in about a band's time:
 ##   * RAYS (BrickTerrain.cave_rays): a grid of rays, one a degree, over the
 ##     view and RAY_MARGIN_DEG more each way, each to its first solid brick;
 ##     the sections they hit, those within a few bricks, and those round the
@@ -44,8 +46,15 @@ var mode := 0
 ## Sections changed (landed, rebuilt) since the last search started.
 var dirty := false
 
-var _task := -1
-var _job: Array = []
+## The rays run as one group task of RAY_BANDS bands of rows (one worker
+## each); the every-way search as its own task, so the rays' answer never
+## waits behind it (Cave view 8: rays ~6 ms of work, every way up to ~80).
+const RAY_BANDS := 4
+var _ray_group := -1
+var _ray_job: Array = []
+var _rays_dirty := false
+var _every_task := -1
+var _every_job: Array = []
 ## The every-way answer and the cell its search started from.
 var _every := {}
 var _every_cols := PackedInt64Array()
@@ -63,9 +72,15 @@ var _have_rays := false
 var _started_ms := -100000
 
 ## For the reports.
-var searches := 0
-var search_ms_sum := 0.0
-var search_ms_worst := 0.0
+## From a search's start to the frame its answer was taken (wall time).
+var ray_searches := 0
+var ray_ms_sum := 0.0
+var ray_ms_worst := 0.0
+## The busiest band's own work, ms (what one worker spent).
+var ray_band_worst := 0.0
+var every_searches := 0
+var every_ms_sum := 0.0
+var every_ms_worst := 0.0
 var drawn_rays := 0
 var drawn_every := 0
 var switches := 0
@@ -116,10 +131,14 @@ static func turned(a: Basis, b: Basis) -> float:
 ## what is drawn changed (a search landed, or the answer in use switched).
 func step(eye: Vector3, view: Basis, half: Vector2, radius: int, up: int, down: int) -> bool:
 	var changed := false
-	if _task >= 0 and WorkerThreadPool.is_task_completed(_task):
-		WorkerThreadPool.wait_for_task_completion(_task)
-		_task = -1
-		changed = _take(_job)
+	if _ray_group >= 0 and WorkerThreadPool.is_group_task_completed(_ray_group):
+		WorkerThreadPool.wait_for_group_task_completion(_ray_group)   # done: frees it
+		_ray_group = -1
+		changed = _take_rays(_ray_job) or changed
+	if _every_task >= 0 and WorkerThreadPool.is_task_completed(_every_task):
+		WorkerThreadPool.wait_for_task_completion(_every_task)   # done: frees it
+		_every_task = -1
+		changed = _take_every(_every_job) or changed
 	var c := cell_of(eye)
 	var m := 0
 	if enabled and _have_every and absi(c.x - _cell.x) <= BLOCK and absi(c.y - _cell.y) <= BLOCK \
@@ -136,56 +155,95 @@ func step(eye: Vector3, view: Basis, half: Vector2, radius: int, up: int, down: 
 		_have_rays = false
 		_every_dirty = true
 		return changed
-	if _task < 0:
-		var now := Time.get_ticks_msec()
-		var landed := dirty and now - _started_ms >= LANDED_WAIT_MS
-		var need := not _have_rays or eye.distance_to(_ray_eye) > RESEARCH_M \
-				or turned(_ray_basis, view) > TURN_DEG or landed or c != _cell
-		if need:
-			if landed or c != _cell or not _have_every:
-				_every_dirty = true
-			dirty = false
-			_started_ms = now
-			var look := -view.z
-			_job = [eye, look, half + Vector2.ONE * RAY_MARGIN_DEG, radius, up, down, c, view, _every_dirty, null]
-			_every_dirty = false
-			_task = WorkerThreadPool.add_task(_run.bind(_job), false, "cave sight")
+	# Sections landing (their air changed what is seen): both answers again,
+	# at most every LANDED_WAIT_MS.
+	var now := Time.get_ticks_msec()
+	if dirty and now - _started_ms >= LANDED_WAIT_MS:
+		dirty = false
+		_started_ms = now
+		_rays_dirty = true
+		_every_dirty = true
+	if _ray_group < 0 and (_rays_dirty or not _have_rays or eye.distance_to(_ray_eye) > RESEARCH_M
+			or turned(_ray_basis, view) > TURN_DEG):
+		_rays_dirty = false
+		var bands := []
+		bands.resize(RAY_BANDS)
+		_ray_job = [eye, -view.z, half + Vector2.ONE * RAY_MARGIN_DEG, radius, up, down, view, bands,
+				Time.get_ticks_usec()]
+		# High priority: a few ms of work that would otherwise queue behind the
+		# section bakes (Cave view 8 walk: 5.5 ms of work answered in 38-158 ms).
+		_ray_group = WorkerThreadPool.add_group_task(_run_band.bind(_ray_job), RAY_BANDS, -1, true,
+				"cave sight rays")
+	if _every_task < 0 and (_every_dirty or not _have_every or c != _cell):
+		_every_dirty = false
+		_every_job = [eye, -view.z, radius, up, down, c, null, Time.get_ticks_usec()]
+		_every_task = WorkerThreadPool.add_task(_run_every.bind(_every_job), false, "cave sight every way")
 	return changed
 
 
-static func _run(job: Array) -> void:
-	var t0 := Time.get_ticks_usec()
-	var every = null
-	if job[8]:
-		every = BrickTerrain.cave_sight(job[0], job[1], 180.0, job[3], job[4], job[5], BLOCK)
+## One band of the rays' rows, on a worker (the group task passes the band).
+static func _run_band(band: int, job: Array) -> void:
 	var h: Vector2 = job[2]
-	var rays := BrickTerrain.cave_rays(job[0], job[1], h.x, h.y, RAY_STEP_DEG, job[3], job[4], job[5])
-	job[9] = [every, rays, float(Time.get_ticks_usec() - t0) / 1000.0]
+	var r := BrickTerrain.cave_rays(job[0], job[1], h.x, h.y, RAY_STEP_DEG, job[3], job[4], job[5],
+			band, RAY_BANDS)
+	(job[7] as Array)[band] = r   # each band its own slot
 
 
-func _take(job: Array) -> bool:
-	if job[9] == null:
-		return false
-	var every = job[9][0]
-	var rays: Dictionary = job[9][1]
-	var ms := float(job[9][2])
-	searches += 1
-	search_ms_sum += ms
-	search_ms_worst = maxf(search_ms_worst, ms)
-	if every != null:
-		_every = _keys((every as Dictionary).sections)
-		_every_cols = every.cols
-		_every_box = [int(every.tx0), int(every.tz0), int(every.sy0), int(every.nt), int(every.ns)]
-		_cell = job[6]
-		_have_every = true
-		drawn_every = _every.size()
-	_rays = _keys(rays.sections)
-	_ray_cols = rays.cols
-	_ray_box = [int(rays.tx0), int(rays.tz0), int(rays.sy0), int(rays.nt), int(rays.ns)]
+static func _run_every(job: Array) -> void:
+	job[6] = BrickTerrain.cave_sight(job[0], job[1], 180.0, job[2], job[3], job[4], BLOCK)
+
+
+## The bands, merged: a section any band drew, a fluid cell any band crossed.
+func _take_rays(job: Array) -> bool:
+	var bands: Array = job[7]
+	var secs := {}
+	var cols := PackedInt64Array()
+	var box := []
+	var work := 0.0
+	for r in bands:
+		if r == null:
+			return false
+		var d: Dictionary = r
+		var ps: PackedInt32Array = d.sections
+		for i in range(0, ps.size(), 3):
+			secs[Vector3i(ps[i], ps[i + 1], ps[i + 2])] = true
+		var pc: PackedInt64Array = d.cols
+		if cols.is_empty():
+			cols = pc
+			box = [int(d.tx0), int(d.tz0), int(d.sy0), int(d.nt), int(d.ns)]
+		else:
+			for i in pc.size():
+				cols[i] |= pc[i]
+		work = maxf(work, float(d.ms))
+	var ms := (Time.get_ticks_usec() - int(job[8])) / 1000.0
+	ray_searches += 1
+	ray_ms_sum += ms
+	ray_ms_worst = maxf(ray_ms_worst, ms)
+	ray_band_worst = maxf(ray_band_worst, work)
+	_rays = secs
+	_ray_cols = cols
+	_ray_box = box
 	_ray_eye = job[0]
-	_ray_basis = job[7]
+	_ray_basis = job[6]
 	_have_rays = true
 	drawn_rays = _rays.size()
+	return true
+
+
+func _take_every(job: Array) -> bool:
+	if job[6] == null:
+		return false
+	var every: Dictionary = job[6]
+	var ms := (Time.get_ticks_usec() - int(job[7])) / 1000.0
+	every_searches += 1
+	every_ms_sum += ms
+	every_ms_worst = maxf(every_ms_worst, ms)
+	_every = _keys(every.sections)
+	_every_cols = every.cols
+	_every_box = [int(every.tx0), int(every.tz0), int(every.sy0), int(every.nt), int(every.ns)]
+	_cell = job[5]
+	_have_every = true
+	drawn_every = _every.size()
 	return true
 
 
@@ -241,13 +299,18 @@ static func _per_section() -> int:
 
 ## Leaving the tree: the search in flight finished (not during play).
 func finish() -> void:
-	if _task >= 0:
-		WorkerThreadPool.wait_for_task_completion(_task)
-		_task = -1
+	if _ray_group >= 0:
+		WorkerThreadPool.wait_for_group_task_completion(_ray_group)
+		_ray_group = -1
+	if _every_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_every_task)
+		_every_task = -1
 
 
 func report() -> String:
-	return "cave sight: %s, %d searches (mean %.1f ms, worst %.1f ms on a worker), drawn %d by the rays, %d every way, %d switches; applied %d times (mean %.2f ms, worst %.2f ms on the main thread)" % [
-			["everything", "every way", "rays"][mode], searches, search_ms_sum / maxf(1.0, float(searches)),
-			search_ms_worst, drawn_rays, drawn_every, switches, applied, apply_ms_sum / maxf(1.0, float(applied)),
+	return "cave sight: %s; rays %d searches on %d workers (answer in mean %.1f ms, worst %.1f ms; a band's work worst %.1f ms), every way %d searches (mean %.1f ms, worst %.1f ms); drawn %d by the rays, %d every way, %d switches; applied %d times (mean %.2f ms, worst %.2f ms on the main thread)" % [
+			["everything", "every way", "rays"][mode], ray_searches, RAY_BANDS,
+			ray_ms_sum / maxf(1.0, float(ray_searches)), ray_ms_worst, ray_band_worst,
+			every_searches, every_ms_sum / maxf(1.0, float(every_searches)), every_ms_worst,
+			drawn_rays, drawn_every, switches, applied, apply_ms_sum / maxf(1.0, float(applied)),
 			apply_ms_worst]

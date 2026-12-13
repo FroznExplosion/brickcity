@@ -1215,8 +1215,12 @@ public:
     /// `half_x_deg` x `half_y_deg` round `dir` (no roll), each to its first
     /// solid brick of the kept sections; the sections they hit (and near
     /// them, and near the eye) and the fluid cells they crossed, as cave_sight.
+    /// `band`/`bands`: only the grid's rows of that band (of `bands` even
+    /// ones), so several workers can share one view; the bands' answers
+    /// together are the whole view's (`rows` says how many rows there are).
+    /// Re-entrant: calls may run at once on different threads.
     static Dictionary cave_rays(Vector3 eye, Vector3 dir, double half_x_deg, double half_y_deg, double step_deg,
-            int radius, int up, int down);
+            int radius, int up, int down, int band = 0, int bands = 1);
     static int cave_sight_kept();
     static void cave_sight_forget();
     /// Probes: sample every section of the box (so cave_sight knows them).

@@ -450,8 +450,17 @@ the counts more than the frame times:
    else running (the machine was never quiet for long on 2026-12-12).
 3. Rays are sampled, not conservative: thin cracks under 1 degree can be
    missed until the next search.
-4. Cave view 8 searches (worst 82 ms) could be cut by the kept map's size
-   (item 6) or by searching only the cone.
+4. ~~Cave view 8 searches (worst 82 ms)~~ DONE 2026-12-12: the 82 ms was
+   the rays waiting behind the every-way search in one task, then queueing
+   behind section bakes. Now `cave_rays(..., band, bands)` takes a band of
+   the grid's rows; CaveSight runs RAY_BANDS (4) bands as one HIGH-priority
+   group task (polled, merged on the main thread) and the every-way search
+   as its own low-priority task. Cave view 8 walk: the rays' answer in mean
+   38.5 -> 20.8 ms, worst 158 -> 59 ms (about one frame of it is waiting for
+   the next frame to take it), a band's work 5-10 ms, 152 -> 274 searches in
+   15 s. The every-way answer (the fallback for fast turns) still takes mean
+   ~60 ms, worst ~200 ms: it is searched only on a cell change or sections
+   landing. cave_sight_probe checks the bands together equal the whole view.
 5. Lava lights are left on (light goes round corners); a hidden fluid tile
    keeps its light.
 6. The kept map is never pruned (about 4.3 KB a section sampled). Prune
