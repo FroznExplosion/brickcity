@@ -972,17 +972,21 @@ func place_target() -> bool:
 	if target.has("tree"):
 		return false           # nothing is built onto a tree
 	if target.has("cart"):
-		# RMB on a cart: in (Docs/MineWiring.md 45).
-		if rmb_repeat or not is_instance_valid(target.cart) or not host.has_method("enter_cart"):
+		# RMB on a cart: in (Docs/MineWiring.md 45); a chest cart: its slots.
+		if rmb_repeat or not is_instance_valid(target.cart):
 			return false
-		host.enter_cart(target.cart)
+		if target.cart.kind == "chest":
+			if host.has_method("open_wire_slots"):
+				host.open_wire_slots(Vector3i(target.cart.get_instance_id() % 100000, -99999, 0), target.cart.slots, "Chest cart")
+		elif host.has_method("enter_cart"):
+			host.enter_cart(target.cart)
 		target = {}
 		return true
 	if hand_kind() == "cart" and target.has("device") and WiringRails.rail_at(host.wiring, target.device):
 		# A minecart in the hand on a rail: set on it.
 		if rmb_repeat:
 			return false
-		var cart = host.wiring.place_cart(target.device)
+		var cart = host.wiring.place_cart(target.device, Vector3i.ZERO, "chest" if str(hand_def().get("cart", "")) == "chest" else "cart")
 		if cart != null:
 			inv.consume_hand(1)
 			placed += 1

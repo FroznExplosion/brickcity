@@ -2650,6 +2650,29 @@ turn; a detector at 15 with the cart on it and 0 after; a stop holds a cart
 and its lever lets it go. The gate (11 ok): a line with a booster on a
 lever, a detector and a stop: launched, detected, held, let go.
 
+### 45.4 M4, chest carts, bumps, hurting (2026-12-13)
+
+- **Chest cart** (`chest_minecart`, kind `cart` with `"cart": "chest"`; from
+  a minecart and a chest): a cart with 27 slots. RMB opens them (the chest
+  screen) instead of riding; taken or its rail gone, its things fall out.
+  Saved with them. An **item detector** facing the rail it stands on reads
+  it (`WiringKeys.slots_in_front`): a station that waits for its load.
+- **Bumps** (`MineWiring._bump_carts`, each frame, carts within 0.95 stud):
+  one running into a standing one gives it its speed and stops by it; head
+  on, both turn round with each other's speed; one catching one going its
+  way gives it the faster speed.
+- **Hurting**: a cart at 3 m/s or more hurts a body it runs into, 0.1 of a
+  melee hit a m/s (0.3-1.0, a placeholder), at most every 0.5 s -- the
+  crusher's whole-body test (`WiringFloor.hurt`), leaving out its rider
+  above it.
+- Wider track (two bricks) and generated mine tracks are later (43.3).
+
+Tests: `wiring_cart_probe` -- 33 ok, M4's 7: a chest cart's 27 slots, read
+by a detector, saved with them; into a standing cart (it stops by it, the
+other goes on); head on (both turn); a body hurt at 4 m/s, the rider not.
+The gate (15 ok): the builder sets a chest cart, RMB opens it, a boosted cart
+runs into it and it rolls on.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

@@ -554,7 +554,9 @@ func _process(delta: float) -> void:
 	if not _carts_saved.is_empty() and not devices.is_empty():
 		for e in _carts_saved:
 			var k := place_cart(Vector3i(int(e[0]), int(e[1]), int(e[2])),
-					Vector3i(int(e[3]), int(e[7]) if e.size() > 7 else 0, int(e[4])))
+					Vector3i(int(e[3]), int(e[7]) if e.size() > 7 else 0, int(e[4])), str(e[8]) if e.size() > 8 else "cart")
+			if k != null and k.kind == "chest" and e.size() > 9 and e[9] is Array:
+				Inventory._load_array(k.slots, e[9])
 			if k != null:
 				k.t = float(e[5])
 				k.speed = float(e[6])
@@ -1162,14 +1164,14 @@ var _carts_saved: Array = []
 
 ## A cart on rail `c`, going `dir` (ZERO: along its shape). Null if no rail
 ## is there or a cart stands on it.
-func place_cart(c: Vector3i, dir := Vector3i.ZERO) -> WiringCart:
+func place_cart(c: Vector3i, dir := Vector3i.ZERO, kind := "cart") -> WiringCart:
 	if not WiringRails.rail_at(self, c):
 		return null
 	for k in carts:
 		if is_instance_valid(k) and k.cell == c:
 			return null
 	var d := dir if dir != Vector3i.ZERO else WiringRails.shape(self, c)[0]
-	var cart := WiringCart.make(self, c, d)
+	var cart := WiringCart.make(self, c, d, kind)
 	carts.append(cart)
 	_changed()
 	return cart
@@ -1180,8 +1182,15 @@ func remove_cart(cart, drop := true) -> void:
 	if not is_instance_valid(cart):
 		return
 	carts.erase(cart)
+	# A chest cart's things fall out (M4), wherever it went.
+	if drops != null:
+		for s in cart.slots:
+			if s != null:
+				drops.spawn(s, cart.position + Vector3(0, 0.4, 0), Vector3(randf_range(-1, 1), 2.0, randf_range(-1, 1)))
+	if host != null and host.has_method("close_wire_slots"):
+		host.close_wire_slots(WiringTraps.slot_key(Vector3i(cart.get_instance_id() % 100000, -99999, 0)))
 	if drop:
-		_drop(&"minecart", cart.position + Vector3(0, 0.3, 0))
+		_drop(&"chest_minecart" if cart.kind == "chest" else &"minecart", cart.position + Vector3(0, 0.3, 0))
 	cart.queue_free()
 	_changed()
 
@@ -1217,7 +1226,45 @@ func step_carts(dt: float, feet := Vector3.INF, vel := Vector3.ZERO) -> void:
 				and absf(feet.y - k.position.y) < 1.0:
 			push = Vector3(vel.x, 0, vel.z)
 		k.step(dt, push)
+	_bump_carts()
 
+
+## Carts that meet on a line bump (M4): one into a standing one gives it its
+## speed and stops; head on, both turn round, each with the other's speed;
+## one catching one going its way gives it the faster speed.
+func _bump_carts() -> void:
+	for i in carts.size():
+		for j in range(i + 1, carts.size()):
+			var a = carts[i]
+			var b = carts[j]
+			if not is_instance_valid(a) or not is_instance_valid(b):
+				continue
+			if a.position.distance_to(b.position) > _stud * 0.95:
+				continue
+			var ad := Vector3(WiringRails.flat(a.dir))
+			var bd := Vector3(WiringRails.flat(b.dir))
+			var to_b: Vector3 = (b.position - a.position)
+			var a_closing: bool = a.speed > 0.0 and ad.dot(to_b) > 0.0
+			var b_closing: bool = b.speed > 0.0 and bd.dot(-to_b) > 0.0
+			if not a_closing and not b_closing:
+				continue
+			if a_closing and b_closing:
+				var sa: float = a.speed
+				a.speed = b.speed
+				b.speed = sa
+				a._reverse()
+				b._reverse()
+			else:
+				var mover = a if a_closing else b
+				var other = b if a_closing else a
+				var md := Vector3(WiringRails.flat(mover.dir))
+				if Vector3(WiringRails.flat(other.dir)).dot(md) < 0.0:
+					other._reverse()
+				var hit: float = mover.speed
+				mover.speed = minf(other.speed, hit)
+				other.speed = maxf(other.speed, hit)
+			a.bumps += 1
+			b.bumps += 1
 
 ## A bullet reached `p` (terrain frame): a device or cable there breaks. A
 ## shot cuts a wire (Docs/MineWiring.md 3.1). True if something broke.
@@ -3827,7 +3874,8 @@ func to_save() -> Dictionary:
 		var cs: Array = []
 		for k in carts:
 			if is_instance_valid(k):
-				cs.append([k.cell.x, k.cell.y, k.cell.z, k.dir.x, k.dir.z, k.t, k.speed, k.dir.y])
+				cs.append([k.cell.x, k.cell.y, k.cell.z, k.dir.x, k.dir.z, k.t, k.speed, k.dir.y, k.kind,
+						Inventory._save_array(k.slots) if k.kind == "chest" else []])
 		out["carts"] = cs
 	if not pipes.is_empty():
 		var pflat: Array = []

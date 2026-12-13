@@ -221,7 +221,7 @@ static func _complete(e: Dictionary) -> Dictionary:
 	# A piece's detail layer (`detail`: TerrainTile.DETAIL_KINDS' node name,
 	# Docs/TerrainRegions.md 14.6).
 	for k in ["break_area", "break_repeat", "model", "crop", "fertility", "boost_days", "mulch", "smelter", "plates",
-			"grid", "counts_as", "durability", "gate", "creature", "locked", "detail"]:
+			"grid", "counts_as", "durability", "gate", "creature", "locked", "detail", "cart"]:
 		if e.has(k):
 			out[k] = e[k]
 	return out

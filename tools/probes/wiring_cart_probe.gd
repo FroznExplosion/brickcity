@@ -29,6 +29,12 @@ extends SceneTree
 ##             powered, it takes the turn.
 ##   detector  15 out of its sides while a cart is on it, 0 after it passed.
 ##   stop      a cart reaching a stop is held there; the lever on lets it go.
+##   chest     a chest cart has 27 slots, saved with what is in them; an item
+##             detector facing its rail reads them.
+##   bump      a cart running into a standing one: it slows, the other goes;
+##             head on: both turn round.
+##   hurt      a cart at 4 m/s running into a body hurts it (the probe's
+##             hurt_fn); a body riding on top is not hurt.
 var _pass := 0
 var _fail := 0
 var _extra := {}
@@ -108,8 +114,10 @@ func _init() -> void:
 	_save(_w)
 	_slope(_w)
 	_wired(_w)
+	_m4(_w)
 	_items()
 	WiringCart.ride_fn = Callable()
+	WiringFloor.hurt_fn = Callable()
 	_w.queue_free()
 	print("WIRING-CART-PROBE %s (%d ok, %d fail)" % ["PASS" if _fail == 0 else "FAIL", _pass, _fail])
 	quit(0 if _fail == 0 else 1)
@@ -328,6 +336,84 @@ func _wired(w: MineWiring) -> void:
 	w.tick()
 	_roll(cart, 3.0)
 	_ok("the lever on: it goes on (cell %s)" % cart.cell, cart.cell.x > 5 and not cart.held)
+
+
+var _hurt_bodies: Array = []
+var _hurts: Array = []
+
+
+func _m4(w: MineWiring) -> void:
+	print("chest, bump, hurt")
+	_fresh(w)
+	_line(w, Vector3i(0, 0, 0), Vector3i(1, 0, 0), 14)
+	var ch := w.place_cart(Vector3i(3, 0, 0), Vector3i(1, 0, 0), "chest")
+	_ok("a chest cart has 27 slots", ch != null and ch.kind == "chest" and ch.slots.size() == 27)
+	ch.slots[4] = ItemStack.make(&"arrow", 7)
+	w.place_device(Vector3i(3, 0, 1), &"item_detector", false, false, 3)   # facing -z: the rail
+	WiringKeys.use_hand(w, Vector3i(3, 0, 1), ItemStack.make(&"arrow", 1))
+	_ticks_w(w, 8)
+	_ok("an item detector facing its rail reads it (arrows: 15)", int(w.devices[Vector3i(3, 0, 1)].out) == 15)
+	var saved := w.to_save()
+	w.clear()
+	w.restore(JSON.parse_string(JSON.stringify(saved)))
+	w._process(0.016)
+	var k = w.carts[0] if not w.carts.is_empty() else null
+	_ok("saved with what is in it", k != null and k.kind == "chest" and k.slots[4] != null and k.slots[4].count == 7)
+	# Bump: into a standing cart
+	_fresh(w)
+	_line(w, Vector3i(0, 0, 0), Vector3i(1, 0, 0), 14)
+	var a := w.place_cart(Vector3i(0, 0, 0), Vector3i(1, 0, 0))
+	var b := w.place_cart(Vector3i(4, 0, 0), Vector3i(1, 0, 0))
+	a.speed = 4.0
+	_roll(a, 1.2)
+	_ok("into a standing cart: it stops by it, the other goes on (a at %s, b at %s)" % [a.cell, b.cell],
+			a.bumps >= 1 and a.cell.x <= 4 and b.cell.x >= 8)
+	# Head on
+	_fresh(w)
+	_line(w, Vector3i(0, 0, 0), Vector3i(1, 0, 0), 14)
+	a = w.place_cart(Vector3i(1, 0, 0), Vector3i(1, 0, 0))
+	b = w.place_cart(Vector3i(9, 0, 0), Vector3i(-1, 0, 0))
+	a.speed = 3.0
+	b.speed = 3.0
+	_roll(a, 1.5)
+	_ok("head on: both turn round (%s, %s)" % [a.dir, b.dir], a.dir == Vector3i(-1, 0, 0) and b.dir == Vector3i(1, 0, 0))
+	# Hurt
+	_fresh(w)
+	_line(w, Vector3i(0, 0, 0), Vector3i(1, 0, 0), 14)
+	_hurts.clear()
+	WiringFloor.hurt_fn = func(_ww, box: AABB, melees: float, whole := false, skip_above := INF) -> int:
+		var n := 0
+		for q in _hurt_bodies:
+			var f: Vector3 = q
+			if f.y < skip_above - 0.05 and AABB(f - Vector3(0.3, 0, 0.3), Vector3(0.6, 1.8, 0.6)).intersects(box):
+				n += 1
+		if n > 0:
+			_hurts.append(melees)
+		return n
+	a = w.place_cart(Vector3i(0, 0, 0), Vector3i(1, 0, 0))
+	_hurt_bodies = [WiringRails.middle(w, Vector3i(6, 0, 0))]
+	a.speed = 4.5
+	_roll(a, 0.6)
+	_ok("at 4 m/s into a body: hurt (%s)" % [_hurts], not _hurts.is_empty())
+	_hurts.clear()
+	_fresh(w)
+	_line(w, Vector3i(0, 0, 0), Vector3i(1, 0, 0), 14)
+	a = w.place_cart(Vector3i(0, 0, 0), Vector3i(1, 0, 0))
+	a.speed = 4.5
+	a.rider = true
+	WiringCart.ride_fn = func() -> int: return 0
+	for i in 12:
+		_hurt_bodies = [a.position + Vector3(0, w._plate * 2.2, 0)]
+		w.step_carts(0.05)
+	_ok("its rider on top is not hurt", _hurts.is_empty())
+	_hurt_bodies = []
+	WiringCart.ride_fn = Callable()
+	WiringFloor.hurt_fn = Callable()
+
+
+func _ticks_w(w: MineWiring, n: int) -> void:
+	for i in n:
+		w.tick()
 
 
 func _items() -> void:

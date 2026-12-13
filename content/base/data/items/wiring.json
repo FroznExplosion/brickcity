@@ -150,6 +150,8 @@
 			"description": "While a cart is on it, it powers the wires and parts beside it." },
 		"stop_rail": { "name": "Stop rail", "kind": "device", "model": "rail", "max_stack": 64, "hand": "any", "colour": "#bf261f", "glyph": "=",
 			"description": "Holds a cart that reaches it until it is powered, then lets it go -- a station, a gate." },
+		"chest_minecart": { "name": "Chest cart", "kind": "cart", "cart": "chest", "max_stack": 4, "hand": "any", "colour": "#8c6136", "glyph": "U",
+			"description": "A minecart with a chest in it (27 slots). Set it on a rail; right-click opens it. Push it, or let boosters carry it -- a supply line. An item detector beside the rails reads what it carries." },
 		"toggle": { "name": "Toggle", "kind": "device", "model": "gate", "max_stack": 64, "hand": "any", "colour": "#d9669e", "glyph": "T",
 			"description": "Each time its back turns on, its front flips: on, then off, then on. One button opens and shuts a door. Right-click flips it by hand. Placed facing away from you." },
 		"dice_brick": { "name": "Dice brick", "kind": "device", "model": "gate", "max_stack": 64, "hand": "any", "colour": "#edebe0", "glyph": "?",

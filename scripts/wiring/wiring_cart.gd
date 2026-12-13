@@ -23,6 +23,15 @@ var dir := Vector3i(1, 0, 0)
 var t := 0.0
 var speed := 0.0
 var rider := false
+## "cart" or "chest" (M4: a chest cart's slots, Inventory.CHEST_SIZE).
+var kind := "cart"
+var slots: Array = []
+## Hurting at speed (M4): HURT_SPEED and over, every HURT_EVERY s at most.
+const HURT_SPEED := 3.0
+const HURT_EVERY := 0.5
+var _hurt_in := 0.0
+var hurts := 0
+var bumps := 0
 ## Held by an unpowered stop rail (M3).
 var held := false
 ## Rails passed and stops at an end, for probes and gates.
@@ -32,12 +41,15 @@ var ended := 0
 static var ride_fn := Callable()
 
 
-static func make(p_w, at: Vector3i, p_dir: Vector3i) -> WiringCart:
+static func make(p_w, at: Vector3i, p_dir: Vector3i, p_kind := "cart") -> WiringCart:
 	var c := WiringCart.new()
 	c.name = "Cart"
 	c.w = p_w
 	c.cell = at
 	c.dir = p_dir
+	c.kind = p_kind
+	if p_kind == "chest":
+		c.slots = Inventory._empty(Inventory.CHEST_SIZE)
 	c._build()
 	(p_w as Node).add_child(c)
 	c._place()
@@ -106,6 +118,14 @@ func step(dt: float, push := Vector3.ZERO) -> void:
 			speed = -speed
 	if speed <= 0.0 or dir == Vector3i.ZERO:
 		return
+	# Fast, it hurts whoever it runs into (not its rider, above it).
+	_hurt_in -= dt
+	if speed >= HURT_SPEED and _hurt_in <= 0.0:
+		var box := AABB(position - Vector3(w._stud * 0.5, 0.0, w._stud * 0.5), Vector3(w._stud, w._plate * 2.4, w._stud))
+		var n := WiringFloor.hurt(w, box, clampf(speed * 0.1, 0.3, 1.0), true, position.y + w._plate * 2.0)
+		if n > 0:
+			hurts += n
+			_hurt_in = HURT_EVERY
 	var stud: float = w._stud
 	var plate: float = w._plate
 	var len := stud if dir.y == 0 else sqrt(stud * stud + pow(plate * 3.0, 2))
@@ -173,3 +193,6 @@ func _build() -> void:
 		w._add_box(self, Vector3(stud * 0.06, plate * 1.6, stud * 0.8), Vector3(sx * stud * 0.45, plate * 1.7, 0), iron)
 		for sz in [-1, 1]:
 			w._add_box(self, Vector3(stud * 0.2, plate * 0.5, stud * 0.06), Vector3(sx * stud * 0.28, plate * 0.35, sz * stud * 0.33), dark)
+	if kind == "chest":
+		w._add_box(self, Vector3(stud * 0.8, plate * 1.4, stud * 0.66), Vector3(0, plate * 1.65, 0), w._mat(Color(0.55, 0.38, 0.2), 0.8))
+		w._add_box(self, Vector3(stud * 0.82, plate * 0.15, stud * 0.68), Vector3(0, plate * 2.2, 0), w._mat(Color(0.35, 0.36, 0.4), 0.4))
