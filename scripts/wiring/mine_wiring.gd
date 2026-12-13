@@ -185,6 +185,13 @@ const DEVICES := {
 	# a pad 2 x 2.
 	&"portal": {"kind": "portal", "plates": 15, "w": 3, "facing": true},
 	&"teleport_pad": {"kind": "tpad", "plates": 1, "w": 2, "d": 2},
+	# Minecarts (section 45): a rail is a part a plate thick (wiring_rails.gd).
+	&"rail": {"kind": "rail", "plates": 1},
+	# M3 (section 45.3): rails the wiring works; a detector drives every side.
+	&"booster_rail": {"kind": "rail", "plates": 1},
+	&"switch_rail": {"kind": "rail", "plates": 1},
+	&"detector_rail": {"kind": "rail", "plates": 1, "omni": true},
+	&"stop_rail": {"kind": "rail", "plates": 1},
 	# Stage 7 (section 20): scripts/wiring/wiring_links.gd. A receiver drives
 	# every side (omni); a transmitter drives nothing.
 	&"wire_transmitter": {"kind": "transmitter", "plates": 3},
@@ -226,6 +233,10 @@ const DEVICES := {
 	&"reset_lever": {"kind": "resetlever", "plates": 3, "facing": true},
 	# Step 6 (MinePuzzles.md 17): a chess piece or an idol, 2 bricks tall.
 	&"statue": {"kind": "statue", "plates": 6, "w": 2, "d": 2, "facing": true},
+	# Step 8 (MinePuzzles.md 19): the jug (on the weight plate above), the
+	# note brick.
+	&"jug": {"kind": "jug", "plates": 3},
+	&"note_brick": {"kind": "note", "plates": 3, "reads": true},
 }
 ## The fifth facing: up (a piston laid looking steeply down).
 const FACE_UP := 4
@@ -320,6 +331,8 @@ var boulders_rolled := 0
 var floored := {}
 ## The last laying order handed to a portal or pad (their rings, section 44).
 var portal_order := 0
+## The minecarts (WiringCart, section 45), children of the wiring.
+var carts: Array = []
 var _changed_cells: Array[Vector3i] = []
 var _logic_dirty := false
 var _draw_dirty := false
@@ -538,6 +551,16 @@ func say(text: String) -> void:
 
 
 func _process(delta: float) -> void:
+	if not _carts_saved.is_empty() and not devices.is_empty():
+		for e in _carts_saved:
+			var k := place_cart(Vector3i(int(e[0]), int(e[1]), int(e[2])),
+					Vector3i(int(e[3]), int(e[7]) if e.size() > 7 else 0, int(e[4])), str(e[8]) if e.size() > 8 else "cart")
+			if k != null and k.kind == "chest" and e.size() > 9 and e[9] is Array:
+				Inventory._load_array(k.slots, e[9])
+			if k != null:
+				k.t = float(e[5])
+				k.speed = float(e[6])
+		_carts_saved = []
 	if _say_left > 0.0:
 		_say_left -= delta
 		if _say_left <= 0.0 and _say != null:
@@ -596,7 +619,7 @@ func tick() -> void:
 
 ## Anything that changes by itself: a sensor, a timer, a gate, a leak.
 func _live() -> bool:
-	if not leaks.is_empty() or not smokes.is_empty():
+	if not leaks.is_empty() or not smokes.is_empty() or not carts.is_empty():
 		return true
 	for c in devices:
 		var d: Dictionary = devices[c]
@@ -612,6 +635,8 @@ func _live() -> bool:
 			return true    # a quarter still to make
 		if k == "winch" and WiringWinch.live(self, c, d):
 			return true    # still winching
+		if k == "note" and PuzzleNote.live(d):
+			return true    # a held note buzzes
 		if k == "crumble" or k == "spring" or k == "glue" or k == "ice" or k == "portal" or k == "tpad" or k == "weight" or k == "sound" or k == "laser" or k == "float" \
 				or (k == "smoke" and bool(d.on)) or k == "boulder" \
 				or (k == "turret" and int(d.prev) > 0) \
@@ -752,6 +777,8 @@ func _supported(c: Vector3i, item: StringName, facing: int) -> bool:
 		# breaking when its holder goes (WiringFloor.evaluate).
 		return devices.has(c) or WiringFloor.held(self, c)
 	if str(DEVICES.get(item, {}).get("kind", "")) == "block":
+		return PuzzleBlocks.supported(self, c, item, facing)   # ground, or a plate under it
+	if str(DEVICES.get(item, {}).get("kind", "")) == "jug":
 		return PuzzleBlocks.supported(self, c, item, facing)   # ground, or a plate under it
 	if str(DEVICES.get(item, {}).get("kind", "")) == "trapdoor":
 		for b in fp:
@@ -894,6 +921,8 @@ func place_device(c0: Vector3i, item: StringName, on := false, force := false, f
 	WiringSense.on_place(self, c, devices[c])
 	WiringFloat.on_place(self, c, devices[c])
 	WiringPortal.on_place(self, c, devices[c])
+	if WiringRails.is_rail(item):
+		WiringRails.reshape_round(self, c)   # the rails beside it change shape
 	PuzzleSites.on_place(self, c, devices[c], force)
 	if not sites.is_empty() and not force:
 		PuzzleSites.reseal(self)   # a receiver put on a site's channel is sealed with it
@@ -1058,6 +1087,8 @@ func remove_device(c: Vector3i, drop := true) -> bool:
 		_drop(d.item, box.get_center())
 	if not sites.is_empty():
 		PuzzleSites.reseal(self)
+	if WiringRails.is_rail(d.item):
+		WiringRails.reshape_round(self, c)
 	_logic_dirty = true
 	_pairs_dirty = true
 	_changed()
@@ -1123,6 +1154,117 @@ func ray_device(from: Vector3, dir: Vector3, reach: float) -> Dictionary:
 			best = {"cell": c, "dist": d, "point": hit}
 	return best
 
+
+# ---------------------------------------------------------------------------
+# Minecarts (section 45)
+
+## Carts saved, laid once the rails are back (restore's devices come first).
+var _carts_saved: Array = []
+
+
+## A cart on rail `c`, going `dir` (ZERO: along its shape). Null if no rail
+## is there or a cart stands on it.
+func place_cart(c: Vector3i, dir := Vector3i.ZERO, kind := "cart") -> WiringCart:
+	if not WiringRails.rail_at(self, c):
+		return null
+	for k in carts:
+		if is_instance_valid(k) and k.cell == c:
+			return null
+	var d := dir if dir != Vector3i.ZERO else WiringRails.shape(self, c)[0]
+	var cart := WiringCart.make(self, c, d, kind)
+	carts.append(cart)
+	_changed()
+	return cart
+
+
+## A cart taken (LMB) or its rail gone: an item where it was (survival).
+func remove_cart(cart, drop := true) -> void:
+	if not is_instance_valid(cart):
+		return
+	carts.erase(cart)
+	# A chest cart's things fall out (M4), wherever it went.
+	if drops != null:
+		for s in cart.slots:
+			if s != null:
+				drops.spawn(s, cart.position + Vector3(0, 0.4, 0), Vector3(randf_range(-1, 1), 2.0, randf_range(-1, 1)))
+	if host != null and host.has_method("close_wire_slots"):
+		host.close_wire_slots(WiringTraps.slot_key(Vector3i(cart.get_instance_id() % 100000, -99999, 0)))
+	if drop:
+		_drop(&"chest_minecart" if cart.kind == "chest" else &"minecart", cart.position + Vector3(0, 0.3, 0))
+	cart.queue_free()
+	_changed()
+
+
+## The nearest cart along a ray (terrain frame): {"cart", "dist", "point"}.
+func ray_cart(from: Vector3, dir: Vector3, reach: float) -> Dictionary:
+	var best := {}
+	for k in carts:
+		if not is_instance_valid(k):
+			continue
+		var box := AABB(k.position - Vector3(_stud * 0.5, 0.0, _stud * 0.5), Vector3(_stud, _plate * 2.8, _stud))
+		var hit = box.intersects_ray(from, dir)
+		if hit == null:
+			continue
+		var d := from.distance_to(hit)
+		if d <= reach and (best.is_empty() or d < float(best.dist)):
+			best = {"cart": k, "dist": d, "point": hit}
+	return best
+
+
+## Carts move (each frame): pushed by `feet` walking at `vel` (terrain frame)
+## into one it is not riding; a cart whose rail is gone is taken off.
+func step_carts(dt: float, feet := Vector3.INF, vel := Vector3.ZERO) -> void:
+	for k in carts.duplicate():
+		if not is_instance_valid(k):
+			carts.erase(k)
+			continue
+		if not WiringRails.rail_at(self, k.cell):
+			remove_cart(k)
+			continue
+		var push := Vector3.ZERO
+		if feet != Vector3.INF and not k.rider and Vector2(feet.x - k.position.x, feet.z - k.position.z).length() < WiringCart.PUSH_REACH \
+				and absf(feet.y - k.position.y) < 1.0:
+			push = Vector3(vel.x, 0, vel.z)
+		k.step(dt, push)
+	_bump_carts()
+
+
+## Carts that meet on a line bump (M4): one into a standing one gives it its
+## speed and stops; head on, both turn round, each with the other's speed;
+## one catching one going its way gives it the faster speed.
+func _bump_carts() -> void:
+	for i in carts.size():
+		for j in range(i + 1, carts.size()):
+			var a = carts[i]
+			var b = carts[j]
+			if not is_instance_valid(a) or not is_instance_valid(b):
+				continue
+			if a.position.distance_to(b.position) > _stud * 0.95:
+				continue
+			var ad := Vector3(WiringRails.flat(a.dir))
+			var bd := Vector3(WiringRails.flat(b.dir))
+			var to_b: Vector3 = (b.position - a.position)
+			var a_closing: bool = a.speed > 0.0 and ad.dot(to_b) > 0.0
+			var b_closing: bool = b.speed > 0.0 and bd.dot(-to_b) > 0.0
+			if not a_closing and not b_closing:
+				continue
+			if a_closing and b_closing:
+				var sa: float = a.speed
+				a.speed = b.speed
+				b.speed = sa
+				a._reverse()
+				b._reverse()
+			else:
+				var mover = a if a_closing else b
+				var other = b if a_closing else a
+				var md := Vector3(WiringRails.flat(mover.dir))
+				if Vector3(WiringRails.flat(other.dir)).dot(md) < 0.0:
+					other._reverse()
+				var hit: float = mover.speed
+				mover.speed = minf(other.speed, hit)
+				other.speed = maxf(other.speed, hit)
+			a.bumps += 1
+			b.bumps += 1
 
 ## A bullet reached `p` (terrain frame): a device or cable there breaks. A
 ## shot cuts a wire (Docs/MineWiring.md 3.1). True if something broke.
@@ -1279,6 +1421,10 @@ func clear() -> void:
 		WiringLaser.on_remove(self, c, devices[c])   # its beam's boxes
 	devices.clear()
 	WiringSmoke.clear(self)
+	for k in carts:
+		if is_instance_valid(k):
+			k.queue_free()
+	carts.clear()
 	_occupied.clear()
 	sites.clear()
 	sealed_devices.clear()
@@ -1523,6 +1669,8 @@ func _evaluate() -> void:
 		if lit != bool(d.lit):
 			d.lit = lit
 			_show_device(c)
+		if PuzzleNote.is_note(d.item):
+			PuzzleNote.step(self, c, d)   # a note on the rise, a buzz while held (MinePuzzles.md 19)
 	# 3a. Pistons: power rising pushes, falling retracts (a sticky one pulls
 	# its brick back). A stalled push tries again next tick; past
 	# PUSHES_PER_TICK the rest wait a tick. Gone through a copy of the keys:
@@ -1611,6 +1759,7 @@ func _evaluate() -> void:
 	WiringFloat.evaluate(self)   # float bricks (42.5)
 	WiringBoulder.evaluate(self)   # boulders let go (42.7)
 	WiringPortal.evaluate(self)   # portals and pads (44)
+	WiringRails.evaluate(self)   # wired rails, detectors (45.3)
 	# 3e. Puzzle sites: checked where something changed; a solved site's
 	# solve brick and channel on (Docs/MinePuzzles.md 2.2).
 	PuzzleSites.evaluate(self)
@@ -2951,6 +3100,7 @@ func readout(target: Dictionary) -> String:
 		parts.append_array(WiringSmoke.readout(self, c, d))
 		parts.append_array(WiringBoulder.readout(self, c, d))
 		parts.append_array(WiringPortal.readout(self, c, d))
+		parts.append_array(WiringRails.readout(self, c, d))
 		parts.append_array(WiringLinks.readout(self, c, d))
 		parts.append_array(WiringPipes.readout(self, c, d))
 		if WiringTurns.is_turntable(d.item):
@@ -3177,7 +3327,9 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringPipes.build_piece(self, root, item, box, facing)
 		"portal", "tpad":
 			WiringPortal.build(self, root, item, box, facing)
-		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever", "statue":
+		"rail":
+			WiringRails.build(self, root, box)
+		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever", "statue", "jug", "note":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
 			_add_box(root, Vector3(_stud * 0.92, _plate, _stud * 0.92), Vector3(0, _plate * 0.5, 0), stone)
@@ -3505,7 +3657,11 @@ func _light_device(root: Node3D) -> void:
 		var m: ShaderMaterial = _sky.item_material(std)
 		# Its own copy where its glow, see-through or colour changes (set_glow,
 		# set_alpha, set_colour: a link's antennas take its channel's colours).
-		if std.emission_enabled or std.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED 				or str(mi.name).begins_with("Ant"):
+		# Any mesh a part NAMED is one it changes (a "Glow", a rail's sleepers,
+		# a keyhole's ring, a false wall's disguise): shared by colour, one
+		# part's change showed on every part of that colour (section 45.3).
+		if std.emission_enabled or std.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED \
+				or not (str(mi.name).begins_with("@") or str(mi.name).begins_with("MeshInstance3D")):
 			m = m.duplicate()
 			if std.emission_enabled:
 				m.set_shader_parameter(&"emission", std.emission)
@@ -3593,7 +3749,9 @@ func _show_device(c: Vector3i) -> void:
 			WiringPipes.show_piece(self, d, node)
 		"portal", "tpad":
 			WiringPortal.show(self, d, node)
-		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever", "statue":
+		"rail":
+			WiringRails.show(self, c, node)
+		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever", "statue", "jug", "note":
 			PuzzleSites.show(self, d, node)
 		"switch":
 			var arm := node.get_node_or_null("Arm") as Node3D
@@ -3712,6 +3870,13 @@ func to_save() -> Dictionary:
 	for k in wires:
 		wflat.append_array([k.x, k.y, k.z])
 	var out := {"cables": flat, "devices": devs, "wires": wflat}
+	if not carts.is_empty():
+		var cs: Array = []
+		for k in carts:
+			if is_instance_valid(k):
+				cs.append([k.cell.x, k.cell.y, k.cell.z, k.dir.x, k.dir.z, k.t, k.speed, k.dir.y, k.kind,
+						Inventory._save_array(k.slots) if k.kind == "chest" else []])
+		out["carts"] = cs
 	if not pipes.is_empty():
 		var pflat: Array = []
 		var bflat: Array = []
@@ -3737,6 +3902,7 @@ func restore(saved) -> void:
 	clear()
 	if not (saved is Dictionary):
 		return
+	_carts_saved = saved.get("carts", []) if saved.get("carts") is Array else []
 	var flat = saved.get("cables", [])
 	if flat is Array:
 		for i in range(0, flat.size() - 2, 3):

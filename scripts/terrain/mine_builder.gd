@@ -544,6 +544,13 @@ func update_target() -> void:
 			_outline.global_transform = Transform3D(Basis.from_scale(dbox.size * 1.02),
 					host.to_global(dbox.position - dbox.size * 0.01))
 			return
+	# A minecart nearer than the ground (Docs/MineWiring.md 45).
+	if host.wiring != null and not host.wiring.carts.is_empty():
+		var ct: Dictionary = host.wiring.ray_cart(from, dir, REACH)
+		if not ct.is_empty() and (target.is_empty() or float(ct.dist) < from.distance_to(target.position)):
+			target = {"cart": ct.cart, "position": ct.point}
+			_outline.visible = false
+			return
 	# A tree nearer than the ground (Docs/Inventory.md 13): its trunk or its
 	# canopy, outlined; LMB fells it.
 	var tree_hit: Dictionary = host.tree_ray(from, dir, REACH) if aim_trees else {}
@@ -758,6 +765,14 @@ func break_target() -> bool:
 		log_blocks.append("break chest %s" % target.chest)
 		target = {}
 		return true
+	if target.has("cart"):
+		# Taken back (survival: its item drops), unless someone rides it.
+		if is_instance_valid(target.cart) and not target.cart.rider:
+			host.wiring.remove_cart(target.cart, not inv.creative)
+			broken += 1
+			log_blocks.append("take cart")
+		target = {}
+		return true
 	if target.has("device"):
 		host.wiring.remove_device(target.device)
 		broken += 1
@@ -956,6 +971,28 @@ func place_target() -> bool:
 			return false
 	if target.has("tree"):
 		return false           # nothing is built onto a tree
+	if target.has("cart"):
+		# RMB on a cart: in (Docs/MineWiring.md 45); a chest cart: its slots.
+		if rmb_repeat or not is_instance_valid(target.cart):
+			return false
+		if target.cart.kind == "chest":
+			if host.has_method("open_wire_slots"):
+				host.open_wire_slots(Vector3i(target.cart.get_instance_id() % 100000, -99999, 0), target.cart.slots, "Chest cart")
+		elif host.has_method("enter_cart"):
+			host.enter_cart(target.cart)
+		target = {}
+		return true
+	if hand_kind() == "cart" and target.has("device") and WiringRails.rail_at(host.wiring, target.device):
+		# A minecart in the hand on a rail: set on it.
+		if rmb_repeat:
+			return false
+		var cart = host.wiring.place_cart(target.device, Vector3i.ZERO, "chest" if str(hand_def().get("cart", "")) == "chest" else "cart")
+		if cart != null:
+			inv.consume_hand(1)
+			placed += 1
+			log_blocks.append("place cart %s" % target.device)
+		target = {}
+		return cart != null
 	if target.has("chest"):
 		# Shift + RMB on a backpack put down: picked up and worn (swapped for
 		# the one worn); else RMB opens it, whatever is in the hand.
@@ -1001,9 +1038,21 @@ func place_target() -> bool:
 			# Shift + RMB: a wire link's second antenna colour (stage 7). Where
 			# it was hit: a sliding brick's end (Docs/MinePuzzles.md 13).
 			PuzzleSites.use_at = target.get("position", Vector3.INF)
+			# The hand's item, for a part that takes from it (a jug: water from
+			# a bucket, sand; Docs/MinePuzzles.md 19).
+			var hh := inv.hand()
+			PuzzleSites.use_hand = {} if hh == null else {"id": hh.id, "kind": hand_kind(),
+					"tiles": int(hh.data.get("tiles", 0))}
+			PuzzleSites.hand_result = {}
 			used = host.wiring.use_device(dev, "turn" if hand_kind() == "wrench"
 					else ("use2" if Input.is_key_pressed(KEY_SHIFT) else "use"))
 			PuzzleSites.use_at = Vector3.INF
+			if used and hh != null and PuzzleSites.hand_result.has("tiles"):
+				_set_data(hh, "tiles", int(PuzzleSites.hand_result.tiles))
+			if used and PuzzleSites.hand_result.has("consume") and not inv.creative:
+				inv.consume_hand(int(PuzzleSites.hand_result.consume))
+			PuzzleSites.use_hand = {}
+			PuzzleSites.hand_result = {}
 		if used:
 			log_blocks.append("use device %s" % dev)
 		target = {}

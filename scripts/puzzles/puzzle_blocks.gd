@@ -89,7 +89,7 @@ static func _holds(w, k: Vector3i, own := Vector3i(1 << 30, 0, 0)) -> bool:
 	var dv = w._device_at(k)
 	if dv == null or dv == own or not w.devices.has(dv):
 		return false
-	return w.devices[dv].item in [&"puzzle_plate", &"pressure_tile"]
+	return w.devices[dv].item in [&"puzzle_plate", &"pressure_tile", &"weight_plate"]
 
 
 ## Placing: held up under every stud (ground, a plate, a pressure tile).
@@ -106,7 +106,7 @@ static func weighs_on(w, c: Vector3i) -> bool:
 	var top: int = c.y + int(w.plates_of(d.item))
 	for k in w.footprint(c, d.item, int(d.facing)):
 		var dv = w._device_at(Vector3i(k.x, top, k.z))
-		if dv != null and w.devices.has(dv) and w.devices[dv].item == ITEM and (dv as Vector3i).y == top:
+		if dv != null and w.devices.has(dv) and w.devices[dv].item in [ITEM, &"jug", &"statue"] and (dv as Vector3i).y == top:
 			return true
 	return false
 

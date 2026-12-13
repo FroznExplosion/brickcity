@@ -31,9 +31,11 @@ const RAY_MARGIN_DEG := 10.0
 const RAY_STEP_DEG := 1.0
 ## The rays' answer stands while the eye is this close to where they started.
 const RAY_MOVE_M := 1.5
-## A new search after the eye moves or turns this far.
-const RESEARCH_M := 0.4
-const TURN_DEG := 3.0
+## A new search after the eye moves or turns this far (machines with 8
+## threads or fewer: 0.8 m and 5 degrees, half the searches; still inside
+## RAY_MOVE_M and RAY_MARGIN_DEG, so the rays' answer stays in use).
+static var RESEARCH_M := 0.4
+static var TURN_DEG := 3.0
 ## Cells round the eye's the every-way search starts from (each 8 studs x 8 bricks).
 const BLOCK := 1
 const CELL_STUDS := 8
@@ -49,7 +51,31 @@ var dirty := false
 ## The rays run as one group task of RAY_BANDS bands of rows (one worker
 ## each); the every-way search as its own task, so the rays' answer never
 ## waits behind it (Cave view 8: rays ~6 ms of work, every way up to ~80).
-const RAY_BANDS := 4
+## 4 bands with 12+ threads, 2 with 8, 1 with 4 or fewer (the pool has one
+## worker a thread; -- --sight-threads=N plays a machine with N threads).
+static var RAY_BANDS := 4
+## -- --sight-fallback=all: past the rays' answer draw everything (no
+## every-way search), for the A/B of what the every-way answer saves.
+static var FALLBACK_ALL := false
+static var _sized := false
+
+
+## The machine's threads (or --sight-threads=N) set the bands and how often
+## the rays search; once.
+static func size_for_machine() -> void:
+	if _sized:
+		return
+	_sized = true
+	var threads := OS.get_processor_count()
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--sight-threads="):
+			threads = maxi(1, int(a.get_slice("=", 1)))
+		if a == "--sight-fallback=all":
+			FALLBACK_ALL = true
+	RAY_BANDS = 4 if threads >= 12 else (2 if threads >= 8 else 1)
+	if threads <= 8:
+		RESEARCH_M = 0.8
+		TURN_DEG = 5.0
 var _ray_group := -1
 var _ray_job: Array = []
 var _rays_dirty := false
@@ -79,6 +105,11 @@ var ray_ms_worst := 0.0
 ## The busiest band's own work, ms (what one worker spent).
 var ray_band_worst := 0.0
 var every_searches := 0
+## Work on the workers (sum of the bands' own ms, the every-way search's),
+## from the first search on: the CPU cave sight takes, waiting not counted.
+var ray_work_ms := 0.0
+var every_work_ms := 0.0
+var _first_usec := 0
 var every_ms_sum := 0.0
 var every_ms_worst := 0.0
 var drawn_rays := 0
@@ -101,6 +132,10 @@ func note_apply(ms: float) -> void:
 	apply_ms_worst = maxf(apply_ms_worst, ms)
 	last_apply_ms = ms
 	last_apply_frame = Engine.get_process_frames()
+
+
+func _init() -> void:
+	size_for_machine()
 
 
 static func cell_of(p: Vector3) -> Vector3i:
@@ -141,7 +176,10 @@ func step(eye: Vector3, view: Basis, half: Vector2, radius: int, up: int, down: 
 		changed = _take_every(_every_job) or changed
 	var c := cell_of(eye)
 	var m := 0
-	if enabled and _have_every and absi(c.x - _cell.x) <= BLOCK and absi(c.y - _cell.y) <= BLOCK \
+	if enabled and FALLBACK_ALL and _have_rays and eye.distance_to(_ray_eye) <= RAY_MOVE_M \
+			and turned(_ray_basis, view) <= RAY_MARGIN_DEG:
+		m = 2
+	elif enabled and _have_every and absi(c.x - _cell.x) <= BLOCK and absi(c.y - _cell.y) <= BLOCK \
 			and absi(c.z - _cell.z) <= BLOCK:
 		m = 1
 		if _have_rays and eye.distance_to(_ray_eye) <= RAY_MOVE_M and turned(_ray_basis, view) <= RAY_MARGIN_DEG:
@@ -166,6 +204,8 @@ func step(eye: Vector3, view: Basis, half: Vector2, radius: int, up: int, down: 
 	if _ray_group < 0 and (_rays_dirty or not _have_rays or eye.distance_to(_ray_eye) > RESEARCH_M
 			or turned(_ray_basis, view) > TURN_DEG):
 		_rays_dirty = false
+		if _first_usec == 0:
+			_first_usec = Time.get_ticks_usec()
 		var bands := []
 		bands.resize(RAY_BANDS)
 		_ray_job = [eye, -view.z, half + Vector2.ONE * RAY_MARGIN_DEG, radius, up, down, view, bands,
@@ -174,7 +214,7 @@ func step(eye: Vector3, view: Basis, half: Vector2, radius: int, up: int, down: 
 		# section bakes (Cave view 8 walk: 5.5 ms of work answered in 38-158 ms).
 		_ray_group = WorkerThreadPool.add_group_task(_run_band.bind(_ray_job), RAY_BANDS, -1, true,
 				"cave sight rays")
-	if _every_task < 0 and (_every_dirty or not _have_every or c != _cell):
+	if not FALLBACK_ALL and _every_task < 0 and (_every_dirty or not _have_every or c != _cell):
 		_every_dirty = false
 		_every_job = [eye, -view.z, radius, up, down, c, null, Time.get_ticks_usec()]
 		_every_task = WorkerThreadPool.add_task(_run_every.bind(_every_job), false, "cave sight every way")
@@ -215,6 +255,7 @@ func _take_rays(job: Array) -> bool:
 			for i in pc.size():
 				cols[i] |= pc[i]
 		work = maxf(work, float(d.ms))
+		ray_work_ms += float(d.ms)
 	var ms := (Time.get_ticks_usec() - int(job[8])) / 1000.0
 	ray_searches += 1
 	ray_ms_sum += ms
@@ -238,6 +279,7 @@ func _take_every(job: Array) -> bool:
 	every_searches += 1
 	every_ms_sum += ms
 	every_ms_worst = maxf(every_ms_worst, ms)
+	every_work_ms += float(every.ms)
 	_every = _keys(every.sections)
 	_every_cols = every.cols
 	_every_box = [int(every.tx0), int(every.tz0), int(every.sy0), int(every.nt), int(every.ns)]
@@ -307,10 +349,18 @@ func finish() -> void:
 		_every_task = -1
 
 
+## Worker ms a second since the first search (rays, every way).
+func work_per_s() -> Vector2:
+	var secs := maxf(0.001, (Time.get_ticks_usec() - _first_usec) / 1e6) if _first_usec > 0 else 1.0
+	return Vector2(ray_work_ms, every_work_ms) / secs
+
+
 func report() -> String:
-	return "cave sight: %s; rays %d searches on %d workers (answer in mean %.1f ms, worst %.1f ms; a band's work worst %.1f ms), every way %d searches (mean %.1f ms, worst %.1f ms); drawn %d by the rays, %d every way, %d switches; applied %d times (mean %.2f ms, worst %.2f ms on the main thread)" % [
+	var w := work_per_s()
+	return "cave sight: %s; rays %d searches on %d workers (answer in mean %.1f ms, worst %.1f ms; a band's work worst %.1f ms), every way %d searches (mean %.1f ms, worst %.1f ms)%s; drawn %d by the rays, %d every way, %d switches; applied %d times (mean %.2f ms, worst %.2f ms on the main thread); workers' work %.0f ms a second (rays %.0f, every way %.0f; %.0f %% of one thread)" % [
 			["everything", "every way", "rays"][mode], ray_searches, RAY_BANDS,
 			ray_ms_sum / maxf(1.0, float(ray_searches)), ray_ms_worst, ray_band_worst,
 			every_searches, every_ms_sum / maxf(1.0, float(every_searches)), every_ms_worst,
+			" (off: everything drawn past the rays)" if FALLBACK_ALL else "",
 			drawn_rays, drawn_every, switches, applied, apply_ms_sum / maxf(1.0, float(applied)),
-			apply_ms_worst]
+			apply_ms_worst, w.x + w.y, w.x, w.y, (w.x + w.y) / 10.0]

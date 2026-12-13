@@ -2565,6 +2565,114 @@ there may pick it up at once, so the portal's count is the check) and T5's 2
 (on the walled-off test slab the real pen check shuts it out; answered free,
 a deer of home's biome walks out).
 
+## 45. Minecarts, built (from 2026-12-13)
+
+Section 43.3's plan. Code: `scripts/wiring/wiring_rails.gd` (`WiringRails`),
+`scripts/wiring/wiring_cart.gd` (`WiringCart`); the rider in
+`scripts/terrain/mine_world.gd`. Probe: `tools/probes/wiring_cart_probe.gd`.
+Gate: `--gate=wiring --carts` (`scripts/wiring/wiring_cart_gate.gd`).
+
+### 45.1 M1, rails and the cart (2026-12-13)
+
+- **Rail** (`rail`): a PART a plate thick on top of a brick, one brick wide
+  -- so laying (RMB), taking (LMB), aiming, saving and breaking with its
+  ground are the parts' own. Its shape comes from the rails beside it, at its
+  level: two opposite, straight; two at right angles, a curve; one, straight
+  through it; a junction goes straight on when it can (switches are M3). A
+  rail laid or taken re-shapes its neighbours. (Each rail is a node of its
+  own, as every part is; a long line could be drawn as one mesh later.)
+- **Minecart** (`minecart`, item kind `cart`): RMB on a rail with it sets it
+  there. It runs on the rails, not free physics: a rail, the way it is going,
+  how far to the next rail, a speed (friction 0.35 m/s/s, 8 m/s at most). At
+  a rail with none ahead it takes the turn; at the end of the line it stops
+  on its last rail. Someone walking into it pushes it at their speed (still,
+  pushed the other way, it turns round). Its rail taken: the cart is taken
+  off (survival: its item). LMB takes it back unless ridden. Saved (its rail,
+  way, how far, speed), laid once its rail is back.
+- **Riding**: RMB on a cart -- in. The rider is carried each frame, looks
+  round freely (the legs are stilled, `Pawn.floor_speed` 0), W pushes it on
+  (1.6 m/s/s), S brakes; jump gets out, a step to its side.
+- Recipes: 16 rails from 3 iron and 1 wood; a minecart from 5 iron. The
+  guide's new "Minecarts" group, a tip each, THE LAST RIDE in the traps.
+
+Tests: `wiring_cart_probe` -- 14 ok: shapes (alone, straight, a corner's
+curve); a cart rolls six rails to the end and stops, friction slowing it;
+round a corner; pushed both ways; ridden with W and S (the probe's
+`WiringCart.ride_fn`); taken off when its rail goes; saved. The gate (7 ok):
+an L of rails with a curve at the corner; the builder sets a cart; the player
+gets in, rides round the corner with W held, stays with it, gets out beside
+it; LMB takes the cart.
+
+### 45.2 M2, slopes (2026-12-13)
+
+- A rail joins a rail on the next stud one course up or down (`links` gives
+  steps: a side, maybe with a course up or down). Build a slope as a stair of
+  bricks with a rail on each: the LOWER rail of each step draws a ramp rising
+  a course over its stud (its look, "Ramp"); a straight run prefers going on,
+  level or sloped.
+- The cart moves along a step (a course over a stud, its length counted) and
+  tips with it; on a slope gravity along it (4 m/s/s, gentler than true for
+  play) slows it going up and speeds it going down. Stopped on one, it rolls
+  back. The cart's way up or down is saved.
+
+Tests: `wiring_cart_probe` -- 18 ok, the slope's 4: the rail before a step
+joins the one on it; at 5 m/s a cart climbs to the top end; at 1 m/s it
+cannot and rolls back to the bottom end; going down speeds it up. The gate
+(9 ok): rails up a stone step, the ramp drawn, a cart at 6 m/s climbs it.
+
+### 45.3 M3, wired rails (2026-12-13)
+
+Each is a rail (joins and shapes as one), told apart by its sleepers'
+colour, which glows while it is powered (a detector: while a cart is on it):
+
+- **Booster rail** (gold): powered, it pushes a cart on toward 6 m/s at 6
+  m/s/s (and starts one standing on it, the way it faces); unpowered, it
+  brakes carts at 4 m/s/s.
+- **Switch rail** (green): at a fork, unpowered, a cart goes straight on;
+  powered, it takes the turn (`WiringRails.next_dir`).
+- **Detector rail** (blue): 15 out of every side while a cart is on it (its
+  rail, or the next one once past halfway; `WiringRails.evaluate`).
+- **Stop rail** (red): a cart reaching it is held at its middle; powered, it
+  lets it go (1.5 m/s at least).
+- The wiring keeps ticking while carts exist (`_live`). Recipes from rails
+  (boosters with gold, detectors with a pressure tile). Guide tips, THE WRONG
+  TURN in the traps list.
+- **Fixed on the way** (found in the gate's picture: every rail's sleepers
+  red): the sky-lit copy of a part's material is shared by colour, and only
+  glowing, see-through or antenna meshes had their own -- so `set_colour` or
+  `set_glow` on one part's mesh showed on every part of that colour (the
+  keyhole's ring, the false wall's disguise and many "Glow" meshes too). Now
+  every mesh a part names gets its own copy (`MineWiring._light_device`).
+
+Tests: `wiring_cart_probe` -- 26 ok, M3's 8: a cart on an unpowered booster
+stays, the lever on starts and pushes it; a switch straight on, then the
+turn; a detector at 15 with the cart on it and 0 after; a stop holds a cart
+and its lever lets it go. The gate (11 ok): a line with a booster on a
+lever, a detector and a stop: launched, detected, held, let go.
+
+### 45.4 M4, chest carts, bumps, hurting (2026-12-13)
+
+- **Chest cart** (`chest_minecart`, kind `cart` with `"cart": "chest"`; from
+  a minecart and a chest): a cart with 27 slots. RMB opens them (the chest
+  screen) instead of riding; taken or its rail gone, its things fall out.
+  Saved with them. An **item detector** facing the rail it stands on reads
+  it (`WiringKeys.slots_in_front`): a station that waits for its load.
+- **Bumps** (`MineWiring._bump_carts`, each frame, carts within 0.95 stud):
+  one running into a standing one gives it its speed and stops by it; head
+  on, both turn round with each other's speed; one catching one going its
+  way gives it the faster speed.
+- **Hurting**: a cart at 3 m/s or more hurts a body it runs into, 0.1 of a
+  melee hit a m/s (0.3-1.0, a placeholder), at most every 0.5 s -- the
+  crusher's whole-body test (`WiringFloor.hurt`), leaving out its rider
+  above it.
+- Wider track (two bricks) and generated mine tracks are later (43.3).
+
+Tests: `wiring_cart_probe` -- 33 ok, M4's 7: a chest cart's 27 slots, read
+by a detector, saved with them; into a standing cart (it stops by it, the
+other goes on); head on (both turn); a body hurt at 4 m/s, the rider not.
+The gate (15 ok): the builder sets a chest cart, RMB opens it, a boosted cart
+runs into it and it rolls on.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

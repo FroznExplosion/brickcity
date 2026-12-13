@@ -32,9 +32,10 @@ const GROUPS := [
 	["Traps", [&"dispenser", &"arrow", &"dropper", &"alarm", &"spike_strip", &"crumble_tile", &"spring_tile", &"charge_brick", &"blade", &"turret", &"smoke_vent", &"boulder", &"glue_tile", &"ice_tile", &"primed_grenade", &"bow"]],
 	["Light beams", [&"laser", &"mirror", &"laser_receiver"]],
 	["Teleporters", [&"portal", &"teleport_pad"]],
+	["Minecarts", [&"rail", &"minecart", &"booster_rail", &"switch_rail", &"detector_rail", &"stop_rail", &"chest_minecart"]],
 	["Wireless", [&"wire_transmitter", &"wire_receiver"]],
 	["Water pressure", [&"pipe", &"pipe_brick", &"intake", &"hose_reel", &"pump", &"valve", &"pressure_sensor", &"hydraulic_piston", &"outlet", &"water_jet", &"float_brick", &"pipe_straight", &"pipe_elbow", &"pipe_tee"]],
-	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long", &"slide_key", &"push_block", &"reset_lever", &"statue", &"locked_chest"]],
+	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long", &"slide_key", &"push_block", &"reset_lever", &"statue", &"jug", &"note_brick", &"locked_chest"]],
 ]
 
 ## A line more for the parts that need one.
@@ -76,6 +77,13 @@ const TIPS := {
 	&"bow": "Shoot the trip strings and pressure tiles of a trap from a distance -- or the charge brick in a wall.",
 	&"portal": "Three or more on one channel go round in a ring, in the order you laid them: a one-way loop of rooms. Far away is fine: the trip waits for the far side to load behind the portal's veil.",
 	&"teleport_pad": "Hide one under a false floor tile -- or wire it to a keyhole: the way out only opens with the key.",
+	&"rail": "A rail ends where nothing joins it: a cart stops there. Two rails at right angles make a corner.",
+	&"minecart": "Ride it through a mine: W to roll on, S to brake. A cart left standing is pushed by anyone walking into it.",
+	&"booster_rail": "A few in a row on a lever: a launch. On a hill, powered boosters carry a cart up what it could not climb.",
+	&"switch_rail": "A lever beside it chooses the line. Wired to a detector rail before it, the cart sends itself.",
+	&"detector_rail": "Before a stop rail, through a delay to the stop: carts wait a moment at the station and go on by themselves.",
+	&"stop_rail": "Its lever: the station's departure. A button gives a short pulse: just long enough to let one cart go.",
+	&"chest_minecart": "A stop rail and an item detector at the station: the cart waits until it is loaded with what the detector wants, then goes.",
 	&"toggle": "Behind a button: press once, the door opens; press again, it shuts.",
 	&"dice_brick": "A row of trapdoors on dice: nobody knows which floor drops. Coin mode behind a NOT gate: a door that is open half the time.",
 	&"timer_brick": "Wire the puzzle's answer to its right side: solved in time, the timer stops and the room never floods.",
@@ -111,6 +119,8 @@ const TIPS := {
 	&"slide_key": "The parking puzzle: slide the other bricks out of the way until the key can slide out of the gap in the frame. A brick always slides as far as it can go.",
 	&"reset_lever": "Stuck? Pull it: the puzzle starts again. Walk away from a half-done puzzle and it sets itself back after a minute.",
 	&"statue": "Chess puzzles: walk the knight to the gold square, or place the queens so none attacks another. Idols: turn each to face the tablet with its symbol.",
+	&"jug": "On a weight plate it weighs what it holds: empty 1, half water 5, full water 9, half sand 8, full sand 15 -- you weigh 7. With a comparator: a lock of weights.",
+	&"note_brick": "A doorbell on a pressure tile, an alarm on a lever: one note when the power comes, a buzz while it stays.",
 	&"push_block": "Push one onto a plate or a pressure tile and it stays pressed -- with no one standing there.",
 	&"dial": "Every dial of a puzzle has a coloured symbol on top; the clue tablets name the symbols.",
 	&"locked_chest": "Put it beside a wire receiver on a solve brick's channel: the treasure of a puzzle.",
@@ -143,6 +153,8 @@ const TRAPS := [
 	"PIPE PUZZLE: a cistern's pipe on one side of a 4 x 4 grid of turned pipe pieces, a pipe to a pressure sensor and a door on the other. Right-click the pieces until the water's pressure reaches it.",
 	"GRENADE CHUTE: a dropper loaded with primed grenades in the ceiling over a corridor, a trip string across it two studs before: the grenade lands where they will be.",
 	"THE WRONG DOOR: three portals on one channel round a hall; two lead to the next room, the third (laid last) to a sealed cell with spike strips. The ring's order is the puzzle.",
+	"THE LAST RIDE: rails into a dark tunnel that ends at a pit: a cart pushed in rolls to the edge and stops -- lay a crumble tile under the last rail.",
+	"THE WRONG TURN: a switch rail before a fork, one line to the exit, the other off a cliff edge into a pit -- wired to a detector rail the cart passes, through a counter: the third cart goes the wrong way.",
 	"THE THIRD STEP: a pressure tile -> a counter set to 3 -> a trapdoor just past the tile: the third time someone steps on it, the floor drops.",
 ]
 

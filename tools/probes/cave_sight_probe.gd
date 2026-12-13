@@ -261,7 +261,7 @@ func _check_tasks(eye: Vector3, dir: Vector3, cv: int) -> void:
 	print("[sight] Cave view %d, %s" % [cv, sight.report()])
 	_expect(sight.mode == 2, "Cave view %d: CaveSight's tasks landed the rays' answer (mode %d after %d ms)" % [
 			cv, sight.mode, Time.get_ticks_msec() - t0])
-	_expect(sight.drawn_rays > 0 and sight.drawn_every >= sight.drawn_rays / 2,
+	_expect(sight.drawn_rays > 0 and (CaveSight.FALLBACK_ALL or sight.drawn_every >= sight.drawn_rays / 2),
 			"Cave view %d: both answers drew sections (rays %d, every way %d)" % [cv, sight.drawn_rays, sight.drawn_every])
 	print("[sight] Cave view %d: CaveSight.step on the main thread: worst %.2f ms" % [cv, step_worst])
 	sight.finish()

@@ -618,6 +618,7 @@ list of sites + which feeds which. A seed for the temple, one for each site.
    **Built 2026-12-12 on the wiring's lasers (section 18).**
 8. **Weight plate** (scales, heavy plates), **water jugs**, **note brick**
    (with its subtitles, 4.11), circuits.
+   **Built 2026-12-13 except circuits (section 19).**
 9. **Room-sized** (4.16): crate jam, water levels, be the knight first --
    they reuse 3, 4 and 2.
 10. **Temples in the world** (section 5), with the traps for wrong answers
@@ -1184,3 +1185,52 @@ receiver. `--gate=puzzles` lays it (pictures `puzzles_mirrors.png`,
 made wrong first: righting the others first can pass a moment with all of
 them right, which solves the site for good (the gate's first run did) --
 and the beam is drawn and does not end on the receiver.
+
+## 19. Step 8, built (2026-12-13): jugs on weight plates, the note brick
+
+The user, 2026-12-12: merge weight plates and jugs -- "based off the weight
+on a plate is how much power the plate outputs", a jug half full for a
+little power, full for all, **players give half power**, weights as a code;
+sand jugs too. The note brick: the basics, one procedural sound, "play note
+when powered and buzz when continually powered".
+
+- **The weight plate is the wiring's** (`WiringSense`, MineWiring.md 42.2,
+  already merged: a stud square giving 0-15 by the weight on it, a dropped
+  stack 1). Two small changes there: a body now weighs **7** (half of 15;
+  was 5 -- the user's call), and a part standing on it counts by its own
+  weight (`PuzzleWeights.on_top`; a pushable block or a statue as a body, as
+  before). `wiring_medium_probe`'s two body checks now read the constant.
+  Its comparator tip still holds (two bodies 14 >= 10, one 7 < 10).
+- **Jug** (`jug`, a stud square, a brick tall; `scripts/puzzles/
+  puzzle_weights.gd`): water or sand by halves -- RMB with a bucket pours a
+  brick of water in (three of its nine tiles), RMB with sand puts one in
+  (used up), shift + RMB tips it out; never both. Weighs: empty 1, half
+  water 5, full water 9, half sand 8, full sand 15 (and it shows the figure
+  and W / S over it: 2.7). It stands on the ground or on a plate. The
+  builder hands the part the item in the hand and takes back what it used
+  (`PuzzleSites.use_hand`, `hand_result`).
+- **Site "weights"**: 2 / 3 / 4 weight plates in a row, a jug on each but
+  perhaps one left bare for the player ("STAND HERE"), the wiring's number
+  display beside each showing its weight, a tablet behind it with the
+  weight it wants; a well (a water source in a pit) and a heap of sand to
+  dig. Weigh every plate to its number at once and hold it a second. The
+  player brings a bucket (the tablet says so). Generated from a chosen
+  filling (2.4).
+- **Note brick** (`note_brick`, `puzzle_note.gd`): reads the power at its
+  sides like a lamp. Power on: one bell-like note (660 Hz and its octave,
+  a fast strike, a long fade), its top lights and bounces, "[note]". Kept
+  on: after a second, a buzz (a low 110 Hz rasp) every second, "[buzz]".
+  Both sounds are made in code (AudioStreamWAV), one pitch.
+- Not built: tunes (4.11), circuits (4.12: asked the user what they want).
+
+Tests: `puzzle_probe` 294 ok -- a plate's levels (nothing 0, a body 7, a jug
+1 / 5 / 9 / 8 / 15, a block 7, at most 15), the jug from a bucket (3 tiles
+a half, the bucket left with less, too little refused) and sand (one used),
+never mixed, full is full, tipped out, saved; 24 weights sites solved by
+their plan the player's way, not before a second; the well's water and its
+reset; the note brick (a note on, buzzes held on, quiet off, a note again);
+the wiring's and the jug's body weight agree. `wiring_medium_probe` 81,
+`wiring_parts_probe` 115, `wiring_probe` 201, `wiring_traps_probe` 113 ok.
+`--gate=puzzles`: a jug filled from a real bucket by RMB reads 5 on its
+plate, tipped out and sand put in 8 (`puzzles_weights*.png`); a note brick
+on a lever plays and then buzzes (`puzzles_note.png`).

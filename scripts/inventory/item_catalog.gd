@@ -14,7 +14,7 @@ extends RefCounted
 
 const KINDS := ["block", "fluid", "bucket", "source_bucket", "chest", "station", "tool", "backpack", "gun", "grenade",
 		"hoe", "seed", "scythe", "can", "fertiliser", "wire", "device", "wrench", "fence", "shield", "spawner", "arrow",
-		"food", "piece", "key", "bow", "misc"]
+		"food", "piece", "key", "bow", "cart", "misc"]
 ## Which hand an item may be in (zylanntest's HandUse). Since 2026-11-26
 ## only "two" limits a slot: a two-handed item never goes in the off-hand
 ## (Inventory.slot_accepts); "right" and "off" say how an item is meant to
@@ -221,7 +221,7 @@ static func _complete(e: Dictionary) -> Dictionary:
 	# A piece's detail layer (`detail`: TerrainTile.DETAIL_KINDS' node name,
 	# Docs/TerrainRegions.md 14.6).
 	for k in ["break_area", "break_repeat", "model", "crop", "fertility", "boost_days", "mulch", "smelter", "plates",
-			"grid", "counts_as", "durability", "gate", "creature", "locked", "detail"]:
+			"grid", "counts_as", "durability", "gate", "creature", "locked", "detail", "cart"]:
 		if e.has(k):
 			out[k] = e[k]
 	return out
