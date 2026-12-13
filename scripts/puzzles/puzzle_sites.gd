@@ -51,7 +51,8 @@ const CLEAR := 12
 ## Every kind; a solve brick placed by a player gets one at random
 ## (`place_kind` set: that one), and the wrench's RMB steps to the next.
 const KINDS := ["combination", "lights_out", "light_once", "order", "simon", "sliding", "hold_down", "sum",
-		"aqueduct", "lava_aqueduct", "shape", "knight", "queens", "point", "mirrors", "weights"]
+		"aqueduct", "lava_aqueduct", "shape", "knight", "queens", "point", "mirrors", "weights",
+		"circuit_read", "circuit_fix"]
 ## Colour + shape + name: a colour is never the only way to tell two apart.
 const SYMBOLS := [
 	{"name": "RED CIRCLE", "colour": Color(0.78, 0.14, 0.12), "shape": "circle"},
@@ -348,6 +349,8 @@ static func _generate(w, s: Dictionary) -> void:
 			PuzzleMirrors.make(w, s, rng)
 		"weights":
 			PuzzleWeights.make(w, s, rng)
+		"circuit_read", "circuit_fix":
+			PuzzleCircuits.make(w, s, rng)
 		_:
 			if PuzzlePlates.is_kind(str(s.kind)):
 				PuzzlePlates.make(w, s, rng)
@@ -531,6 +534,29 @@ static func relay(w, c: Vector3i, nc: Vector3i, nf: int, glide: bool) -> Vector3
 	return nc
 
 
+## Device `c` laid again as `item` (a circuit's socket changing its gate):
+## the same cell, facing and puzzle extras. The new cell.
+static func relay_item(w, c: Vector3i, item: StringName) -> Vector3i:
+	var d: Dictionary = w.devices[c]
+	var keep := {}
+	for k in d:
+		if not (k in ["node", "item", "out", "prev", "queue", "timer"]):
+			keep[k] = d[k]
+	_unsealing = true
+	w.remove_device(c, false)
+	var ok: bool = w.place_device(c, item, false, true, int(keep.facing), int(keep.setting))
+	_unsealing = false
+	if not ok:
+		return c
+	for k in keep:
+		w.devices[c][k] = keep[k]
+	w._show_device(c)
+	if not w.sites.is_empty():
+		reseal(w)
+	w._logic_dirty = true
+	return c
+
+
 ## Cell (u across, v forward, dy up) of the site's floor top.
 static func at(w, s: Dictionary, u: int, v: int, dy := 0) -> Vector3i:
 	var f := int(s.facing)
@@ -609,6 +635,8 @@ static func evaluate(w) -> void:
 			PuzzleMirrors.tend(w, s)
 		if not bool(s.solved) and PuzzleWeights.is_kind(str(s.kind)):
 			PuzzleWeights.tend(w, s)
+		if not bool(s.solved) and PuzzleCircuits.is_kind(str(s.kind)):
+			PuzzleCircuits.tend(w, s)
 		if not bool(s.solved) and PuzzlePlates.is_kind(str(s.kind)):
 			if bodies == null:
 				bodies = w.bodies_fn.call() if w.bodies_fn.is_valid() else []
@@ -659,6 +687,8 @@ static func check(w, s: Dictionary) -> bool:
 			return PuzzleMirrors.check(w, s)
 		"weights":
 			return PuzzleWeights.check(w, s)
+		"circuit_read", "circuit_fix":
+			return PuzzleCircuits.check(w, s)
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.check(w, s)
 	return false
@@ -985,6 +1015,8 @@ static func solution(_w, s: Dictionary) -> Array:
 			return PuzzleMirrors.solution(s)
 		"weights":
 			return PuzzleWeights.solution(s)
+		"circuit_read", "circuit_fix":
+			return PuzzleCircuits.solution(s)
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.solution(s)
 	return []
@@ -1155,7 +1187,7 @@ static func restore(w, saved) -> void:
 
 static func save_extra(d: Dictionary, e: Dictionary) -> void:
 	for k in ["site", "sym", "text", "bound", "gx", "gy", "lit", "piece", "tint", "blk", "num", "shape", "n", "k", "at", "fixed",
-			"decoy", "stuff", "parts"]:
+			"decoy", "stuff", "parts", "slot"]:
 		if d.has(k):
 			e[k] = d[k]
 
@@ -1182,6 +1214,8 @@ static func restore_extra(w, c: Vector3i, d: Dictionary, e: Dictionary) -> void:
 		d["fixed"] = bool(e.fixed)
 	if e.has("stuff"):
 		d["stuff"] = str(e.stuff)
+	if e.has("slot"):
+		d["slot"] = bool(e.slot)
 	if e.has("piece"):
 		# A sliding piece's number, or a statue's kind of piece.
 		d["piece"] = str(e.piece) if e.piece is String else int(e.piece)
