@@ -11,6 +11,14 @@ extends RefCounted
 ##             player walking into the first waits behind the veil (a jump
 ##             counted as a wait), then stands in front of the far one, on
 ##             its ground; the view's radii are back as they were.
+##   inbox     an item tossed into the near portal while the far side is not
+##             loaded waits in the far portal's inbox (gone from here), and
+##             comes out in front of it once the player's arrival loads it.
+##   biome     at the far side (its sender back home not loaded), an arrival
+##             made due now: the test slab is an island with cliffs all round,
+##             so the creatures' real pen check finds it shut in and nothing
+##             comes (counted); with the pen check answered "free", a creature
+##             of home's biome walks out of it.
 ##   prewarm   at the far side, a portal leading another FAR_M on: standing
 ##             near it with "Pre-load portal destinations" on, its far side is
 ##             pinned and built ahead; walking in is then no wait at all.
@@ -98,6 +106,17 @@ func run(gate) -> void:
 	var near0: int = w._streamer.near_radius
 	var waits0: int = w.portal_waits
 	var box1: AABB = wr.device_box(p1)
+	# --- inbox: an item tossed into it now waits at the unloaded far end
+	var toss := ItemStack.make(&"stone", 5)
+	w.drops.spawn(toss, Vector3(box1.get_center().x, box1.position.y + 0.6, box1.get_center().z), Vector3(-1.5, 0.5, 0))
+	await w._frames(20)
+	var gone := true
+	for e in w.drops.drops:
+		if e.stack == toss:
+			gone = false
+	var waiting: int = (wr.devices[p2].get("inbox", []) as Array).size() if ok_far else 0
+	g.check("inbox: an item tossed into the portal waits in the far one's inbox (%d waiting, gone here %s)" % [waiting, gone],
+			gone and waiting == 1)
 	# Walk into it: on foot in its opening, moving -x (into its +x front).
 	w.set_on_foot(true, Vector3(box1.get_center().x, box1.position.y + 0.05, box1.get_center().z))
 	if w.pawn != null:
@@ -122,7 +141,29 @@ func run(gate) -> void:
 	var f4: Vector3 = w.player_feet_local()
 	g.check("far: a second later still there (did not fall: %.2f m)" % [f4.distance_to(f3)], landed and f4.distance_to(f3) < 1.0)
 	g.check("far: the view's radius back (%d, was %d)" % [w._streamer.near_radius, near0], w._streamer.near_radius == near0)
+	# (It comes out where the player lands: the player may pick it up at once,
+	# so the portal's own count says it came out.)
+	g.check("inbox: the far side loaded, the tossed item came out of it (%d delivered)" % int(wr.devices[p2].get("delivered", 0)),
+			int(wr.devices[p2].get("delivered", 0)) >= 1 and (wr.devices[p2].get("inbox", []) as Array).is_empty())
 	await g._picture(Vector3((fx + 1.5) * stud, fy * plate + 1.0, (fz + 0.5) * stud), Vector3(3.5, 1.6, 2.5), "wiring_portal.png")
+	# --- biome: an arrival made due now at the far portal
+	var n0: int = w.mobs.mobs.size() if w.mobs != null else 0
+	var a0 := int(wr.devices[p2].get("arrivals", 0))
+	var home: String = WiringPortal.biome_name(wr, WiringPortal.exit_of(wr, p1, wr.devices[p1]).feet)
+	var shut0 := int(wr.devices[p2].get("shut_out", 0))
+	wr.devices[p2]["next_arrival"] = 0
+	await w._frames(30)
+	g.check("biome: on the walled-off test slab the pen check shuts it out (shut out %d, arrivals %d)"
+			% [int(wr.devices[p2].get("shut_out", 0)) - shut0, int(wr.devices[p2].get("arrivals", 0)) - a0],
+			int(wr.devices[p2].get("shut_out", 0)) == shut0 + 1 and int(wr.devices[p2].get("arrivals", 0)) == a0)
+	WiringPortal.free_fn = func(_p: Vector3) -> bool: return true
+	wr.devices[p2]["next_arrival"] = 0
+	await w._frames(30)
+	WiringPortal.free_fn = Callable()
+	var n1: int = w.mobs.mobs.size() if w.mobs != null else 0
+	g.check("biome: a creature of home's biome (%s: %s) walked out of the far portal (%d arrivals, creatures %d -> %d)"
+			% [home, WiringPortal.biome_table().get(home, {}), int(wr.devices[p2].get("arrivals", 0)) - a0, n0, n1],
+			int(wr.devices[p2].get("arrivals", 0)) == a0 + 1 and n1 > n0)
 	# --- prewarm: a pair from here another FAR_M on, pre-warm on
 	WorldView.values["portal_prewarm"] = true
 	var p3 := Vector3i(fx, fy, fz + 4)

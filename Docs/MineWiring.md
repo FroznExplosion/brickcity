@@ -2519,6 +2519,52 @@ whose partner is 1714 studs off, that side is built ahead (it was not at
 first), and walking in jumps with no wait. The far test before it runs with
 the setting off, in memory only (gates never save settings).
 
+### 44.4 T4, inboxes (2026-12-12)
+
+- Each end keeps an **inbox** (saved): a creature or an item sent to an end
+  whose ground is not loaded (`WiringPortal.loaded` -> `MineWorld.portal_loaded`)
+  is taken out of the world into it -- an item as its stack and its speed
+  (turned as it went through), a creature as its kind and health -- at most
+  8 creatures and 32 items (then they go on as if it were loaded). The
+  player's own jump waits for the ground instead (44.2).
+- **Delivered** once that end's ground is loaded: items come out at its exit
+  still moving as they went in (a toss comes out tossed), creatures walk out
+  (`MineMobs.spawn_one`, a zombie `spawn_zombie` with its health). Both
+  ends loaded: the hand-over is instant, as before.
+- **Creatures left behind**: a wild creature within 6 m of an end when the
+  player leaves it behind (`MineMobs._tiers`, which forgot wild ones) is
+  kept by that end -- or, one time in two, goes through into the next end's
+  inbox (`keep_mob`). A small change in `scripts/mobs/mine_mobs.gd`. Penned
+  animals are parked as before.
+- The readout says what is waiting.
+
+### 44.5 T5, creatures of the far side's biome (2026-12-12)
+
+- `content/base/data/spawns/biome_spawns.json` (the user's pick: a biome
+  table): which creatures live in which biome, with weights, for every one of
+  the 20 surface biomes. Not in `data/creatures` (CreatureBook reads every file
+  there). A mod's file of the same name replaces it (`ContentPacks.resolve`).
+- Every 2-5 minutes an end whose SENDER (the end before it on its ring) is
+  not loaded -- the creature came from somewhere unseen -- and which is itself
+  loaded and working lets out a creature of the sender's biome
+  (`WiringPortal.arrivals`, `pick` by weight).
+- **Unless it is shut in**: the creatures' own pen check
+  (`TerrainNav.free_reach` from its exit, a deer's body, the pens' reach)
+  finds nothing can walk away from it -- a portal fenced or walled off, in a
+  pit, on a small island -- then nothing comes (counted, `shut_out`). A wired
+  end that is unpowered lets nothing out either.
+
+Tests: `wiring_portal_probe` -- 26 ok: T4's 7 (an item waits in an unloaded
+pad's inbox with its speed and comes out when loaded; a creature kept on a
+high roll, sent on a low one, not kept 10 m off; inboxes saved) and T5's 5
+(the table loads; an arrival of the sender's biome when due; shut in:
+nothing, counted; the sender loaded: nothing). `--gate=wiring --portals` --
+13 ok: T4's 2 (an item tossed into the near portal waits at the unloaded far
+one and comes out once the player's arrival loads it -- the player standing
+there may pick it up at once, so the portal's count is the check) and T5's 2
+(on the walled-off test slab the real pen check shuts it out; answered free,
+a deer of home's biome walks out).
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,
