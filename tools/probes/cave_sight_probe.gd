@@ -102,6 +102,10 @@ func _initialize() -> void:
 			_expect(sum.ray_misses == 0, "Cave view %d: the ray pass hid no section a probe ray in view hits (%d of %d)" % [
 					cv, sum.ray_misses, sum.ray_hits])
 
+	for cv in cvs:
+		_check_bands(eyes[0], dirs[0], cv)
+		_check_tasks(eyes[0], dirs[0], cv)
+
 	BrickTerrain.set_deep_tier(false)
 	BrickTerrain.set_generator(0)
 	BrickTerrain.set_bond_top(false)
@@ -205,6 +209,62 @@ func _check_rays(eye: Vector3, dir: Vector3, half_deg: float, cv: int, updown: i
 		_fail("eye %s looking %s (%s): %d of %d rays hit a hidden section; first: %s" % [
 				_v(eye), _v(dir), "every way" if half_deg >= 180.0 else "cone", misses, hits, first_miss])
 	return seen.size()
+
+
+## The rays in bands (CaveSight runs them on RAY_BANDS workers): together
+## exactly the whole view's answer, sections and fluid cells alike.
+func _check_bands(eye: Vector3, dir: Vector3, cv: int) -> void:
+	var ud := clampi(ceili(cv / 2.0), 1, 4)
+	BrickTerrain.cave_sight_sample_box(eye, cv, ud, ud)
+	var hx := VIEW.x + RAY_MARGIN
+	var hy := VIEW.y + RAY_MARGIN
+	var whole := BrickTerrain.cave_rays(eye, dir, hx, hy, RAY_STEP, cv, ud, ud)
+	var n := CaveSight.RAY_BANDS
+	var secs := {}
+	var cols := PackedInt64Array()
+	var rays := 0
+	for b in n:
+		var r := BrickTerrain.cave_rays(eye, dir, hx, hy, RAY_STEP, cv, ud, ud, b, n)
+		rays += int(r.rays)
+		var ps: PackedInt32Array = r.sections
+		for i in range(0, ps.size(), 3):
+			secs[Vector3i(ps[i], ps[i + 1], ps[i + 2])] = true
+		var pc: PackedInt64Array = r.cols
+		if cols.is_empty():
+			cols = pc.duplicate()
+		else:
+			for i in pc.size():
+				cols[i] |= pc[i]
+	var want := {}
+	var ws: PackedInt32Array = whole.sections
+	for i in range(0, ws.size(), 3):
+		want[Vector3i(ws[i], ws[i + 1], ws[i + 2])] = true
+	_expect(rays == int(whole.rays), "Cave view %d: %d bands cast the whole view's rays (%d of %d)" % [cv, n, rays, int(whole.rays)])
+	_expect(secs.size() == want.size() and want.keys().all(func(k) -> bool: return secs.has(k)),
+			"Cave view %d: %d bands draw the whole view's sections (%d, whole %d)" % [cv, n, secs.size(), want.size()])
+	_expect(cols == whole.cols, "Cave view %d: %d bands cross the whole view's fluid cells" % [cv, n])
+
+
+## CaveSight end to end: its tasks land a rays answer (merged bands) and an
+## every-way answer, and the main thread never waits (step only polls).
+func _check_tasks(eye: Vector3, dir: Vector3, cv: int) -> void:
+	var ud := clampi(ceili(cv / 2.0), 1, 4)
+	var sight := CaveSight.new()
+	var view := Basis.looking_at(dir, Vector3.UP)
+	var t0 := Time.get_ticks_msec()
+	var step_worst := 0.0
+	while sight.mode != 2 and Time.get_ticks_msec() - t0 < 5000:
+		var s0 := Time.get_ticks_usec()
+		sight.step(eye, view, Vector2(VIEW.x, VIEW.y), cv, ud, ud)
+		step_worst = maxf(step_worst, (Time.get_ticks_usec() - s0) / 1000.0)
+		OS.delay_msec(2)
+	print("[sight] Cave view %d, %s" % [cv, sight.report()])
+	_expect(sight.mode == 2, "Cave view %d: CaveSight's tasks landed the rays' answer (mode %d after %d ms)" % [
+			cv, sight.mode, Time.get_ticks_msec() - t0])
+	_expect(sight.drawn_rays > 0 and sight.drawn_every >= sight.drawn_rays / 2,
+			"Cave view %d: both answers drew sections (rays %d, every way %d)" % [cv, sight.drawn_rays, sight.drawn_every])
+	print("[sight] Cave view %d: CaveSight.step on the main thread: worst %.2f ms" % [cv, step_worst])
+	sight.finish()
 
 
 func _v(v: Vector3) -> String:
