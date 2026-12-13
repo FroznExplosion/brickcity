@@ -10,7 +10,10 @@ extends RefCounted
 ##             player on it -- the player's feet stay with the cart.
 ##   out       out (what jump does): the player stands beside the cart.
 ##   take      LMB on the cart: it is taken back.
-##   picture   user://dev/wiring_cart.png.
+##   slope     rails up a step one course high (a stone block, rails on it):
+##             the rail before it draws a ramp; a cart rolling at 6 m/s climbs
+##             to the top.
+##   picture   user://dev/wiring_cart.png, wiring_cart_slope.png.
 
 var g = null
 var w: Node = null
@@ -86,3 +89,26 @@ func run(gate) -> void:
 	w.builder.break_target()
 	await w._frames(4)
 	g.check("take: LMB takes the cart back", wr.carts.is_empty())
+	# --- slope: rails up a step
+	var sz := z0 + 16
+	w.terrain_edited(BrickTerrain.fill_box(Vector3i(x0 + 6, y, sz), Vector3i(x0 + 9, y + 2, sz), BrickTerrain.MAT_STONE, false))
+	await w._frames(6)
+	for i in 4:
+		wr.place_device(Vector3i(x0 + 2 + i, y, sz), &"rail")
+		wr.place_device(Vector3i(x0 + 6 + i, y + 3, sz), &"rail")
+	await w._frames(6)
+	var foot := Vector3i(x0 + 5, y, sz)
+	var ramp := (wr.devices[foot].node as Node3D).get_node_or_null("Rail/Ramp") as Node3D if wr.devices.has(foot) else null
+	g.check("slope: the rail before the step joins the one on it and draws a ramp (%s)" % [WiringRails.links(wr, foot)],
+			WiringRails.links(wr, foot).has(Vector3i(1, 3, 0)) and ramp != null and ramp.visible)
+	var sc := wr.place_cart(Vector3i(x0 + 2, y, sz), Vector3i(1, 0, 0))
+	if sc != null:
+		sc.speed = 6.0
+	for i in 120:
+		await w._frames(2)
+		if sc == null or (sc.cell.y == y + 3 and is_zero_approx(sc.speed)):
+			break
+	g.check("slope: a cart at 6 m/s climbs to the top (cell %s)" % [sc.cell if sc != null else "none"],
+			sc != null and sc.cell.y == y + 3)
+	w.set_on_foot(false)   # the picture flies the camera
+	await g._picture(WiringRails.middle(wr, foot) + Vector3(0, 0.3, 0), Vector3(-1.5, 1.4, -2.2), "wiring_cart_slope.png")

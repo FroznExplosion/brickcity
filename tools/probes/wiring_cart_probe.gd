@@ -18,6 +18,11 @@ extends SceneTree
 ##             brakes to a stop.
 ##   gone      a cart whose rail is taken is taken off (step_carts).
 ##   save      a cart comes back on its rail, its way and speed.
+##   slope     two rails, then a brick and two rails on it a course up: the
+##             rail before the brick joins the one on it (a step up); a cart
+##             at 5 m/s climbs to the top end, slower than on the flat; one at
+##             1 m/s cannot and rolls back to the bottom end; from the top,
+##             going down speeds it up.
 var _pass := 0
 var _fail := 0
 var _extra := {}
@@ -95,6 +100,7 @@ func _init() -> void:
 	_ride(_w)
 	_gone(_w)
 	_save(_w)
+	_slope(_w)
 	_items()
 	WiringCart.ride_fn = Callable()
 	_w.queue_free()
@@ -207,6 +213,39 @@ func _save(w: MineWiring) -> void:
 	var k = w.carts[0] if not w.carts.is_empty() else null
 	_ok("the cart comes back on its rail, its way and speed", k != null and k.cell == Vector3i(2, 0, 0)
 			and k.dir == Vector3i(-1, 0, 0) and is_equal_approx(k.speed, 1.5))
+
+
+func _slope(w: MineWiring) -> void:
+	print("slope")
+	_fresh(w)
+	_extra.clear()
+	for x in [2, 3]:
+		for y in 3:
+			_extra[Vector3i(x, y, 0)] = _stone
+	_line(w, Vector3i(0, 0, 0), Vector3i(1, 0, 0), 2)
+	w.place_device(Vector3i(2, 3, 0), &"rail")
+	w.place_device(Vector3i(3, 3, 0), &"rail")
+	_ok("the rail before the brick joins the one on it, a course up (%s)" % [WiringRails.links(w, Vector3i(1, 0, 0))],
+			WiringRails.links(w, Vector3i(1, 0, 0)).has(Vector3i(1, 3, 0)))
+	var cart := w.place_cart(Vector3i(0, 0, 0), Vector3i(1, 0, 0))
+	cart.speed = 5.0
+	_roll(cart, 3.0)
+	_ok("at 5 m/s it climbs to the top end (cell %s, %.2f m/s left)" % [cart.cell, cart.speed],
+			cart.cell == Vector3i(3, 3, 0))
+	w.remove_cart(cart, false)
+	cart = w.place_cart(Vector3i(0, 0, 0), Vector3i(1, 0, 0))
+	cart.speed = 1.0
+	_roll(cart, 4.0)
+	_ok("at 1 m/s it cannot: it rolls back to the bottom end (cell %s)" % cart.cell, cart.cell == Vector3i(0, 0, 0))
+	w.remove_cart(cart, false)
+	cart = w.place_cart(Vector3i(3, 3, 0), Vector3i(-1, 0, 0))
+	cart.speed = 1.0
+	var top_speed := 0.0
+	for i in 40:
+		w.step_carts(0.05)
+		top_speed = maxf(top_speed, cart.speed)
+	_ok("from the top, going down speeds it up (%.2f m/s at most)" % top_speed, top_speed > 1.3 and cart.cell.y == 0)
+	_extra.clear()
 
 
 func _items() -> void:
