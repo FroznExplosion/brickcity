@@ -226,6 +226,10 @@ const DEVICES := {
 	&"reset_lever": {"kind": "resetlever", "plates": 3, "facing": true},
 	# Step 6 (MinePuzzles.md 17): a chess piece or an idol, 2 bricks tall.
 	&"statue": {"kind": "statue", "plates": 6, "w": 2, "d": 2, "facing": true},
+	# Step 8 (MinePuzzles.md 19): the jug (on the weight plate above), the
+	# note brick.
+	&"jug": {"kind": "jug", "plates": 3},
+	&"note_brick": {"kind": "note", "plates": 3, "reads": true},
 }
 ## The fifth facing: up (a piston laid looking steeply down).
 const FACE_UP := 4
@@ -612,6 +616,8 @@ func _live() -> bool:
 			return true    # a quarter still to make
 		if k == "winch" and WiringWinch.live(self, c, d):
 			return true    # still winching
+		if k == "note" and PuzzleNote.live(d):
+			return true    # a held note buzzes
 		if k == "crumble" or k == "spring" or k == "glue" or k == "ice" or k == "portal" or k == "tpad" or k == "weight" or k == "sound" or k == "laser" or k == "float" \
 				or (k == "smoke" and bool(d.on)) or k == "boulder" \
 				or (k == "turret" and int(d.prev) > 0) \
@@ -752,6 +758,8 @@ func _supported(c: Vector3i, item: StringName, facing: int) -> bool:
 		# breaking when its holder goes (WiringFloor.evaluate).
 		return devices.has(c) or WiringFloor.held(self, c)
 	if str(DEVICES.get(item, {}).get("kind", "")) == "block":
+		return PuzzleBlocks.supported(self, c, item, facing)   # ground, or a plate under it
+	if str(DEVICES.get(item, {}).get("kind", "")) == "jug":
 		return PuzzleBlocks.supported(self, c, item, facing)   # ground, or a plate under it
 	if str(DEVICES.get(item, {}).get("kind", "")) == "trapdoor":
 		for b in fp:
@@ -1523,6 +1531,8 @@ func _evaluate() -> void:
 		if lit != bool(d.lit):
 			d.lit = lit
 			_show_device(c)
+		if PuzzleNote.is_note(d.item):
+			PuzzleNote.step(self, c, d)   # a note on the rise, a buzz while held (MinePuzzles.md 19)
 	# 3a. Pistons: power rising pushes, falling retracts (a sticky one pulls
 	# its brick back). A stalled push tries again next tick; past
 	# PUSHES_PER_TICK the rest wait a tick. Gone through a copy of the keys:
@@ -3177,7 +3187,7 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringPipes.build_piece(self, root, item, box, facing)
 		"portal", "tpad":
 			WiringPortal.build(self, root, item, box, facing)
-		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever", "statue":
+		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever", "statue", "jug", "note":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
 			_add_box(root, Vector3(_stud * 0.92, _plate, _stud * 0.92), Vector3(0, _plate * 0.5, 0), stone)
@@ -3593,7 +3603,7 @@ func _show_device(c: Vector3i) -> void:
 			WiringPipes.show_piece(self, d, node)
 		"portal", "tpad":
 			WiringPortal.show(self, d, node)
-		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever", "statue":
+		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever", "statue", "jug", "note":
 			PuzzleSites.show(self, d, node)
 		"switch":
 			var arm := node.get_node_or_null("Arm") as Node3D

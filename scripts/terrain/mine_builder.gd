@@ -1001,9 +1001,21 @@ func place_target() -> bool:
 			# Shift + RMB: a wire link's second antenna colour (stage 7). Where
 			# it was hit: a sliding brick's end (Docs/MinePuzzles.md 13).
 			PuzzleSites.use_at = target.get("position", Vector3.INF)
+			# The hand's item, for a part that takes from it (a jug: water from
+			# a bucket, sand; Docs/MinePuzzles.md 19).
+			var hh := inv.hand()
+			PuzzleSites.use_hand = {} if hh == null else {"id": hh.id, "kind": hand_kind(),
+					"tiles": int(hh.data.get("tiles", 0))}
+			PuzzleSites.hand_result = {}
 			used = host.wiring.use_device(dev, "turn" if hand_kind() == "wrench"
 					else ("use2" if Input.is_key_pressed(KEY_SHIFT) else "use"))
 			PuzzleSites.use_at = Vector3.INF
+			if used and hh != null and PuzzleSites.hand_result.has("tiles"):
+				_set_data(hh, "tiles", int(PuzzleSites.hand_result.tiles))
+			if used and PuzzleSites.hand_result.has("consume") and not inv.creative:
+				inv.consume_hand(int(PuzzleSites.hand_result.consume))
+			PuzzleSites.use_hand = {}
+			PuzzleSites.hand_result = {}
 		if used:
 			log_blocks.append("use device %s" % dev)
 		target = {}

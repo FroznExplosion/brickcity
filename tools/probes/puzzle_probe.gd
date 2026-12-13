@@ -88,6 +88,17 @@ extends SceneTree
 ##              answer: every receiver lit, solved; a body in a beam cuts it
 ##              (not solved while it stands there); a flip counts as playing
 ##              it; the parts are sealed; saved and loaded.
+##   weights    (MinePuzzles.md 19) the weight plate's level: nothing 0, a
+##              body 7, a jug by its filling (1 / 5 / 9 / 8 / 15), a block
+##              15, at most 15, given out as power; the jug filled from a
+##              bucket (three tiles a half, the bucket left with less) and
+##              with sand (one used), never both, full is full, tipped out;
+##              over many seeds the site's plan (jugs filled the player's way,
+##              the player standing where it says) solves it once held, not
+##              before; its well is real water, taken away by a reset.
+##   note       a note brick: power on plays its note once (subtitle,
+##              lit), held on it buzzes every second after the first, off is
+##              quiet, on again a note again.
 ##   weigh      hold them down and sum, over many seeds: laid unsolved, their
 ##              plan of pushes (and the plate to stand on) solves them, the
 ##              plan short of its last push does not, a sum must be held.
@@ -153,6 +164,8 @@ func _init() -> void:
 	_shape()
 	_statues()
 	_mirrors()
+	_weights()
+	_note()
 	_reset()
 	_items()
 	_w.queue_free()
@@ -394,7 +407,7 @@ func _new_seed() -> void:
 		seen.append(str(w.sites[id].kind))
 		var n := (w.sites[id].devs as Array).size()
 		var all := 0
-		for it in [&"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"slide_piece", &"slide_piece_long", &"slide_key", &"reset_lever", &"statue", &"laser", &"mirror", &"laser_receiver"]:
+		for it in [&"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"slide_piece", &"slide_piece_long", &"slide_key", &"reset_lever", &"statue", &"laser", &"mirror", &"laser_receiver", &"weight_plate", &"jug", &"number_display"]:
 			all += _parts(w, it).size()
 		_ok("  %s: its parts only, none of the old one's" % seen[-1], n > 0 and all == n, "%d vs %d" % [all, n])
 	seen.sort()
@@ -727,15 +740,15 @@ func _chest() -> void:
 func _items() -> void:
 	print("items")
 	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest", &"slide_piece",
-			&"slide_piece_long", &"slide_key", &"push_block", &"reset_lever", &"statue"]:
+			&"slide_piece_long", &"slide_key", &"push_block", &"reset_lever", &"statue", &"jug", &"note_brick"]:
 		_ok("%s is an item" % id, ItemCatalog.has(id))
 	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long",
-			&"slide_key", &"push_block", &"reset_lever", &"statue"]:
+			&"slide_key", &"push_block", &"reset_lever", &"statue", &"jug", &"note_brick"]:
 		_ok("%s is a device" % id, MineWiring.is_device(id) and ItemCatalog.kind(id) == "device")
 	_ok("the locked chest is a chest", ItemCatalog.kind(&"locked_chest") == "chest")
 	var listed := WiringGuide.part_ids()
 	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest", &"slide_piece",
-			&"slide_piece_long", &"slide_key", &"push_block", &"reset_lever", &"statue"]:
+			&"slide_piece_long", &"slide_key", &"push_block", &"reset_lever", &"statue", &"jug", &"note_brick"]:
 		_ok("%s is in the wiring guide" % id, listed.has(id))
 
 
@@ -1696,3 +1709,153 @@ func _mirrors() -> void:
 	_ok("saved and loaded: its mirrors numbered, solved after", str(sb.kind) == "mirrors" and bool(sb.solved))
 	wb.free()
 	w2.free()
+
+
+# --- step 8: weights, jugs, the note brick (Docs/MinePuzzles.md 19) -------------
+
+## RMB on a jug holding `id` (a bucket with `tiles`, or sand).
+func _jug_use(w: MineWiring, c: Vector3i, id: StringName, tiles := 0, how := "use") -> bool:
+	PuzzleSites.use_hand = {"id": id, "kind": "bucket" if id == &"bucket" else "", "tiles": tiles}
+	PuzzleSites.hand_result = {}
+	var ok := w.use_device(c, how)
+	PuzzleSites.use_hand = {}
+	return ok
+
+
+func _weights() -> void:
+	print("weights")
+	var w := _wiring()
+	_cells.clear()
+	_bodies = []
+	w.bodies_fn = func() -> Array: return _bodies
+	var pl := Vector3i(0, 0, 0)
+	w.place_device(pl, &"weight_plate", false, false)
+	_ticks(w, 2)
+	_ok("a weight plate with nothing on it: 0", w.output_of(pl) == 0)
+	var top := w.device_box(pl)
+	_bodies = [Vector3(top.get_center().x, top.end.y, top.get_center().z)]
+	_ticks(w, 2)
+	_ok("a player on it: 7 (half)", w.output_of(pl) == PuzzleWeights.WEIGHT_BODY, str(w.output_of(pl)))
+	_bodies = []
+	_ok("a jug put on a weight plate", w.place_device(pl + Vector3i(0, 1, 0), &"jug", false, false))
+	_ok("the wiring's and the jug's weight of a body agree", PuzzleWeights.WEIGHT_BODY == WiringSense.WEIGHT_BODY)
+	var jug := pl + Vector3i(0, 1, 0)
+	_ticks(w, 2)
+	_ok("an empty jug: 1", w.output_of(pl) == 1)
+	_ok("a bucket with too little: refused", not _jug_use(w, jug, &"bucket", 2))
+	_ok("a bucket of water: half (5), the bucket left with 3 tiles less", _jug_use(w, jug, &"bucket", 9)
+			and int(PuzzleSites.hand_result.get("tiles", -1)) == 6)
+	_ticks(w, 2)
+	_ok("  the plate reads 5", w.output_of(pl) == 5, str(w.output_of(pl)))
+	_ok("sand into water: refused", not _jug_use(w, jug, &"sand"))
+	_jug_use(w, jug, &"bucket", 6)
+	_ticks(w, 2)
+	_ok("full of water: 9", w.output_of(pl) == 9, str(w.output_of(pl)))
+	_ok("full is full", not _jug_use(w, jug, &"bucket", 9))
+	_ok("shift + RMB tips it out: 1", _jug_use(w, jug, &"", 0, "use2") and int(w.devices[jug].parts) == 0)
+	_ok("sand: one used, half (8)", _jug_use(w, jug, &"sand") and int(PuzzleSites.hand_result.get("consume", 0)) == 1)
+	_jug_use(w, jug, &"sand")
+	_ticks(w, 2)
+	_ok("full of sand: 15", w.output_of(pl) == 15)
+	_bodies = [Vector3(top.get_center().x, top.end.y, top.get_center().z)]
+	_ticks(w, 2)
+	_ok("full sand and a player: still 15 (at most)", w.output_of(pl) == 15)
+	_bodies = []
+	var pl2 := Vector3i(6, 0, 0)
+	w.place_device(pl2, &"weight_plate", false, false)
+	w.place_device(pl2 + Vector3i(0, 1, 0), &"push_block", false, true)
+	_ticks(w, 2)
+	_ok("a pushable block: as a body (7)", w.output_of(pl2) == PuzzleWeights.WEIGHT_BODY, str(w.output_of(pl2)))
+	var saved: Variant = JSON.parse_string(JSON.stringify(w.to_save()))
+	var wb := _wiring()
+	wb.restore(saved)
+	_ok("saved and loaded: the jug's sand", str(wb.devices[jug].stuff) == "sand" and int(wb.devices[jug].parts) == 2)
+	wb.free()
+	w.free()
+	# The site.
+	_wet.clear()
+	PuzzleAqueduct.place_fn = func(c: Vector3i, fl: int) -> void: _wet[c] = fl
+	PuzzleAqueduct.remove_fn = func(c: Vector3i) -> void: _wet.erase(c)
+	var ok_all := true
+	var bad := ""
+	var n := 0
+	for diff in [0, 1, 2]:
+		for sd in 8:
+			_wet.clear()
+			var ws := _plate_site("weights", sd * 29 + diff, diff)
+			var sw: MineWiring = ws[0]
+			var s: Dictionary = ws[1]
+			n += 1
+			var why := ""
+			var plan: Array = PuzzleSites.solution(sw, s)
+			if plan.size() != [2, 3, 4][diff]:
+				why = "%d plates" % plan.size()
+			if why == "" and _wet.is_empty():
+				why = "no well"
+			var stand := -1
+			for i in plan.size():
+				var p: Array = plan[i]
+				var jc := PuzzleWeights.jug_of(sw, s, i)
+				for k in int(p[1]):
+					if why == "" and not _jug_use(sw, jc, &"bucket" if str(p[0]) == "water" else &"sand", 9):
+						why = "jug %d would not take %s (%s)" % [i, str(p[0]), PuzzleSites.last_said]
+				if bool(p[2]):
+					stand = i
+			if stand >= 0:
+				var bx := sw.device_box(PuzzleWeights.plate_of(sw, s, stand))
+				_bodies = [Vector3(bx.get_center().x, bx.end.y, bx.get_center().z)]
+			_ticks(sw, PuzzleWeights.HOLD - 3)
+			if why == "" and bool(s.solved):
+				why = "solved before it was held"
+			_ticks(sw, 6)
+			if why == "" and not bool(s.solved):
+				var got: Array = []
+				for i in plan.size():
+					got.append(sw.output_of(PuzzleWeights.plate_of(sw, s, i)))
+				why = "not solved: plates %s, wanted %s" % [str(got), str(s.data.targets)]
+			_bodies = []
+			if why != "":
+				ok_all = false
+				bad = "seed %d diff %d: %s" % [sd * 29 + diff, diff, why]
+			sw.free()
+	_ok("weights sites (%d): the plan, filled the player's way, solves it once held a second" % n, ok_all, bad)
+	_wet.clear()
+	var wr := _plate_site("weights", 5, 1)
+	var rw: MineWiring = wr[0]
+	var rs: Dictionary = wr[1]
+	var well := _wet.size()
+	rw.use_device(_lever_of(rw, rs), "use")
+	_ok("its well is water (sources), laid again by a reset, none left over", well > 0 and _wet.size() == well)
+	rw.free()
+	PuzzleAqueduct.place_fn = Callable()
+	PuzzleAqueduct.remove_fn = Callable()
+
+
+func _note() -> void:
+	print("note")
+	var w := _wiring()
+	_cells.clear()
+	w.place_device(Vector3i(0, 0, 0), &"note_brick", false, false)
+	w.place_device(Vector3i(1, 0, 0), &"lever", false, false)
+	_ticks(w, 3)
+	var n0 := PuzzleNote.notes
+	var b0 := PuzzleNote.buzzes
+	_ok("unpowered: quiet", PuzzleNote.notes == n0 and not bool(w.devices[Vector3i.ZERO].lit))
+	w.use_device(Vector3i(1, 0, 0), "use")
+	_ticks(w, 3)
+	_ok("power comes on: one note, lit, '[note]'", PuzzleNote.notes == n0 + 1 and bool(w.devices[Vector3i.ZERO].lit)
+			and PuzzleSites.last_said == "[note]", PuzzleSites.last_said)
+	_ok("  no buzz yet", PuzzleNote.buzzes == b0)
+	_ticks(w, PuzzleNote.BUZZ_AFTER + 2 * PuzzleNote.BUZZ_EVERY)
+	_ok("held on: it buzzes every second after the first ('[buzz]')", PuzzleNote.buzzes - b0 >= 2
+			and PuzzleNote.notes == n0 + 1 and PuzzleSites.last_said == "[buzz]", "%d buzzes" % (PuzzleNote.buzzes - b0))
+	w.use_device(Vector3i(1, 0, 0), "use")
+	var b1 := PuzzleNote.buzzes
+	_ticks(w, 30)
+	_ok("power off: quiet", PuzzleNote.buzzes == b1 and PuzzleNote.notes == n0 + 1)
+	w.use_device(Vector3i(1, 0, 0), "use")
+	_ticks(w, 3)
+	_ok("on again: a note again", PuzzleNote.notes == n0 + 2)
+	_ok("its sounds are made in code (a note, a buzz)", PuzzleNote._note() != null and PuzzleNote._buzz() != null
+			and PuzzleNote._note().data.size() > 1000)
+	w.free()

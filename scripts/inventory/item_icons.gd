@@ -580,6 +580,12 @@ static func _model(d: Dictionary) -> Node3D:
 				_part(inner, _box(Vector3(0.5, 0.06, 0.1)), _mat(Color(0.95, 0.93, 0.86), 0.5), Vector3(-0.05, 0.43, 0))
 				_part(inner, _cyl(0.16, 0.16, 0.06, 3), _mat(Color(0.95, 0.93, 0.86), 0.5), Vector3(0.28, 0.43, 0),
 						Basis(Vector3.UP, PI * 0.5))
+			elif dm == "jug":
+				_part(inner, _cyl(0.3, 0.42, 0.7), _mat(col, 0.7), Vector3(0, 0.35, 0))
+				_part(inner, _cyl(0.22, 0.26, 0.2), _mat(col.darkened(0.2), 0.7), Vector3(0, 0.8, 0))
+			elif dm == "note":
+				_part(inner, _box(Vector3(0.85, 0.7, 0.85)), _mat(col, 0.6), Vector3(0, 0.35, 0))
+				_part(inner, _box(Vector3(0.6, 0.12, 0.6)), _mat(Color(0.95, 0.85, 0.5), 0.3, 1.0, true), Vector3(0, 0.76, 0))
 			elif dm == "statue":
 				# A plinth and a knight's figure.
 				_part(inner, _box(Vector3(0.9, 0.2, 0.9)), _mat(col.darkened(0.3), 0.8), Vector3(0, 0.1, 0))

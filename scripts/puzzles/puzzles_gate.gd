@@ -53,6 +53,10 @@ extends RefCounted
 ##   mirrors   (18) the wrench lays the mirrors puzzle on the wiring's laser
 ##             parts; every mirror set right by RMB but the last: the beam is
 ##             drawn and does not end on its receiver (pictures).
+##   weights   (19) the wrench lays a weights puzzle; a jug filled by RMB
+##             from a real bucket (three tiles gone) reads 5 on its plate,
+##             tipped out and sand put in, 8 (pictures).
+##   note      a note brick and a lever: on, its note; kept on, a buzz.
 ##   pictures  user://dev/puzzles_*.png -- every kind (gold brick, dials and
 ##             their numbers, tablets and symbols, plate glow), the sealed and
 ##             tablet subtitles, simon playing, the solved door and chest, and
@@ -457,6 +461,35 @@ func run(host: Node) -> void:
 			and wr.devices[las].has("beam") and str(wr.devices[las].get("stop", "")) != "a receiver" and not bool(s.solved))
 	await _overview(s, "puzzles_mirrors_beam.png")
 
+	# --- weights (19): a jug filled from a real bucket and with sand by RMB,
+	# the plate under it reads its weight
+	check("wrench -> weights", await _wrench(wr, sb, s, "weights"))
+	await w._frames(10)
+	await _overview(s, "puzzles_weights.png")
+	var jug := PuzzleWeights.jug_of(wr, s, 0)
+	var jk := 0
+	if jug.x == 1 << 30:
+		jug = PuzzleWeights.jug_of(wr, s, 1)
+		jk = 1
+	var inv2: Inventory = w.builder.inv
+	_hold(&"bucket")
+	inv2.hand().data["tiles"] = 9
+	await _rmb_device(wr, jug)
+	check("weights: RMB with a bucket pours a half of water in, the bucket 3 tiles lighter",
+			str(wr.devices[jug].stuff) == "water" and int(wr.devices[jug].parts) == 1 and int(inv2.hand().data.get("tiles", 0)) == 6)
+	await w._frames(6)
+	var plate0 := PuzzleWeights.plate_of(wr, s, jk)
+	check("weights: the plate under it reads 5 (%d)" % int(wr.devices[plate0].out), int(wr.devices[plate0].out) == 5)
+	w.builder.target = {"device": jug, "position": wr.device_box(jug).get_center()}
+	wr.use_device(jug, "use2")
+	_hold(&"sand")
+	await _rmb_device(wr, jug)
+	await w._frames(6)
+	check("weights: tipped out, then sand: half sand, the plate reads 8 (%d)" % int(wr.devices[plate0].out),
+			str(wr.devices[jug].stuff) == "sand" and int(wr.devices[plate0].out) == 8)
+	await _picture(wr.device_box(jug).get_center(), Vector3(-fwd) * 1.6 + Vector3(0, 1.4, 0), "puzzles_weights_jug.png", true)
+	check("weights: not solved by one jug", not bool(s.solved) or (s.data.targets as Array).size() == 1)
+
 	# --- combination: the dials, a tablet read out, then solved
 	check("wrench -> combination", await _wrench(wr, sb, s, "combination"))
 	await _overview(s, "puzzles_combination.png")
@@ -496,6 +529,9 @@ func run(host: Node) -> void:
 
 	# --- a third site beside it: a shape built in the frame, solved
 	await _shape_solved(wr, x0, z0, y, top, s, sb)
+
+	# --- the note brick (19): a lever beside it, on: a note; kept on: a buzz
+	await _note_brick(wr, x0, z0, y)
 
 	# --- the items' icons in the hotbar (the padlock on the locked chest)
 	var inv: Inventory = w.builder.inv
@@ -667,6 +703,25 @@ func _rmb_cell(c: Vector3i) -> void:
 			"position": Vector3((c.x + 0.5) * stud, (c.y + 1) * plate, (c.z + 0.5) * stud)}
 	w.builder.place_target()
 	await w._frames(14)
+
+
+## A note brick and a lever beside it, behind the first site: the lever on
+## plays the note, kept on it buzzes.
+func _note_brick(wr: MineWiring, x0: int, z0: int, y: int) -> void:
+	var nb := Vector3i(x0 - 3, y, z0 + 8)
+	var lv := nb + Vector3i(1, 0, 0)
+	check("a note brick and a lever beside it", wr.place_device(nb, &"note_brick", false, false)
+			and wr.place_device(lv, &"lever", false, false))
+	var n0 := PuzzleNote.notes
+	var b0 := PuzzleNote.buzzes
+	_hold(&"stone")
+	await _rmb_device(wr, lv)
+	await w._frames(12)
+	check("note: the lever on plays its note ('[note]')", PuzzleNote.notes == n0 + 1)
+	await _picture(wr.device_box(nb).get_center(), Vector3(-1.4, 1.2, -1.4), "puzzles_note.png", true)
+	await w._frames(150)
+	check("note: kept on, it buzzes (%d)" % (PuzzleNote.buzzes - b0), PuzzleNote.buzzes > b0 and PuzzleNote.notes == n0 + 1)
+	await _rmb_device(wr, lv)
 
 
 func _finish() -> void:
