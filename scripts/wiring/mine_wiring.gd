@@ -187,6 +187,11 @@ const DEVICES := {
 	&"teleport_pad": {"kind": "tpad", "plates": 1, "w": 2, "d": 2},
 	# Minecarts (section 45): a rail is a part a plate thick (wiring_rails.gd).
 	&"rail": {"kind": "rail", "plates": 1},
+	# M3 (section 45.3): rails the wiring works; a detector drives every side.
+	&"booster_rail": {"kind": "rail", "plates": 1},
+	&"switch_rail": {"kind": "rail", "plates": 1},
+	&"detector_rail": {"kind": "rail", "plates": 1, "omni": true},
+	&"stop_rail": {"kind": "rail", "plates": 1},
 	# Stage 7 (section 20): scripts/wiring/wiring_links.gd. A receiver drives
 	# every side (omni); a transmitter drives nothing.
 	&"wire_transmitter": {"kind": "transmitter", "plates": 3},
@@ -608,7 +613,7 @@ func tick() -> void:
 
 ## Anything that changes by itself: a sensor, a timer, a gate, a leak.
 func _live() -> bool:
-	if not leaks.is_empty() or not smokes.is_empty():
+	if not leaks.is_empty() or not smokes.is_empty() or not carts.is_empty():
 		return true
 	for c in devices:
 		var d: Dictionary = devices[c]
@@ -1697,6 +1702,7 @@ func _evaluate() -> void:
 	WiringFloat.evaluate(self)   # float bricks (42.5)
 	WiringBoulder.evaluate(self)   # boulders let go (42.7)
 	WiringPortal.evaluate(self)   # portals and pads (44)
+	WiringRails.evaluate(self)   # wired rails, detectors (45.3)
 	# 3e. Puzzle sites: checked where something changed; a solved site's
 	# solve brick and channel on (Docs/MinePuzzles.md 2.2).
 	PuzzleSites.evaluate(self)
@@ -3594,7 +3600,11 @@ func _light_device(root: Node3D) -> void:
 		var m: ShaderMaterial = _sky.item_material(std)
 		# Its own copy where its glow, see-through or colour changes (set_glow,
 		# set_alpha, set_colour: a link's antennas take its channel's colours).
-		if std.emission_enabled or std.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED 				or str(mi.name).begins_with("Ant"):
+		# Any mesh a part NAMED is one it changes (a "Glow", a rail's sleepers,
+		# a keyhole's ring, a false wall's disguise): shared by colour, one
+		# part's change showed on every part of that colour (section 45.3).
+		if std.emission_enabled or std.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED \
+				or not (str(mi.name).begins_with("@") or str(mi.name).begins_with("MeshInstance3D")):
 			m = m.duplicate()
 			if std.emission_enabled:
 				m.set_shader_parameter(&"emission", std.emission)

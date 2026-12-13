@@ -23,6 +23,8 @@ var dir := Vector3i(1, 0, 0)
 var t := 0.0
 var speed := 0.0
 var rider := false
+## Held by an unpowered stop rail (M3).
+var held := false
 ## Rails passed and stops at an end, for probes and gates.
 var passed := 0
 var ended := 0
@@ -80,6 +82,22 @@ func step(dt: float, push := Vector3.ZERO) -> void:
 		elif k < 0:
 			speed = maxf(speed - BRAKE * dt, 0.0)
 	speed = maxf(speed - FRICTION * dt, 0.0)
+	# The rail under it (M3): a booster pushes on or brakes; a stop holds it
+	# until powered, then lets it go.
+	match WiringRails.kind_at(w, cell):
+		&"booster_rail":
+			if WiringRails.powered(w, cell):
+				if speed < WiringRails.BOOST_SPEED:
+					speed = minf(speed + WiringRails.BOOST_ACCEL * dt, WiringRails.BOOST_SPEED)
+			else:
+				speed = maxf(speed - WiringRails.BOOST_BRAKE * dt, 0.0)
+		&"stop_rail":
+			if held:
+				if WiringRails.powered(w, cell):
+					held = false
+					speed = maxf(speed, WiringRails.STOP_RELEASE)
+				else:
+					speed = 0.0
 	# On a slope: gravity along it (M2). Rolling back down when it stops on one.
 	if dir.y != 0:
 		speed -= SLOPE_G * signf(float(dir.y)) * dt
@@ -104,6 +122,12 @@ func step(dt: float, push := Vector3.ZERO) -> void:
 			ended += 1
 			break
 		dir = nd
+		if WiringRails.kind_at(w, cell) == &"stop_rail" and not WiringRails.powered(w, cell):
+			# Held at the stop's middle until it is powered.
+			t = 0.0
+			speed = 0.0
+			held = true
+			break
 	_place()
 
 

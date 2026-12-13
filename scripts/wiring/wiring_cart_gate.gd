@@ -13,6 +13,9 @@ extends RefCounted
 ##   slope     rails up a step one course high (a stone block, rails on it):
 ##             the rail before it draws a ramp; a cart rolling at 6 m/s climbs
 ##             to the top.
+##   wired     a line: a booster on a lever, a detector, a stop rail on a lever:
+##             the booster launches a standing cart, the detector fires as it
+##             passes, the stop holds it; the stop's lever lets it go on.
 ##   picture   user://dev/wiring_cart.png, wiring_cart_slope.png.
 
 var g = null
@@ -110,5 +113,40 @@ func run(gate) -> void:
 			break
 	g.check("slope: a cart at 6 m/s climbs to the top (cell %s)" % [sc.cell if sc != null else "none"],
 			sc != null and sc.cell.y == y + 3)
+	# --- wired rails: booster, detector, stop
+	var wz := z0 + 20
+	for i in 16:
+		var c := Vector3i(x0 + 2 + i, y, wz)
+		var it: StringName = &"rail"
+		if i == 0:
+			it = &"booster_rail"
+		elif i == 5:
+			it = &"detector_rail"
+		elif i == 9:
+			it = &"stop_rail"
+		wr.place_device(c, it)
+	var blev := Vector3i(x0 + 2, y, wz - 1)
+	var slev := Vector3i(x0 + 11, y, wz - 1)
+	wr.place_device(blev, &"lever")
+	wr.place_device(slev, &"lever")
+	await w._frames(10)
+	var wc := wr.place_cart(Vector3i(x0 + 2, y, wz), Vector3i(1, 0, 0))
+	wr.use_device(blev)
+	var fired := false
+	for i in 150:
+		await w._frames(2)
+		if int(wr.devices[Vector3i(x0 + 7, y, wz)].out) == 15:
+			fired = true
+		if wc != null and wc.held:
+			break
+	g.check("wired: the booster launched the cart, the detector fired as it passed, the stop holds it (cell %s, fired %s)"
+			% [wc.cell if wc != null else "none", fired], wc != null and fired and wc.held and wc.cell == Vector3i(x0 + 11, y, wz))
+	wr.use_device(slev)
+	for i in 120:
+		await w._frames(2)
+		if wc != null and wc.cell.x >= x0 + 17:
+			break
+	g.check("wired: the stop's lever lets it go on (cell %s)" % [wc.cell if wc != null else "none"],
+			wc != null and not wc.held and wc.cell.x > x0 + 11)
 	w.set_on_foot(false)   # the picture flies the camera
 	await g._picture(WiringRails.middle(wr, foot) + Vector3(0, 0.3, 0), Vector3(-1.5, 1.4, -2.2), "wiring_cart_slope.png")
