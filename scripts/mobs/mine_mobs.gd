@@ -715,6 +715,11 @@ func _tiers(f: Vector3) -> void:
 			if m.kind != &"zombie" and m.penned:
 				parked.append({"kind": m.kind, "p": m.last_feet, "hp": m.hp(), "herd": int(m.herd.get_meta(&"uid"))})
 				log_line("a penned %s parked" % m.kind)
+			elif host != null and host.get("wiring") != null \
+					and WiringPortal.keep_mob(host.wiring, m.kind, m.last_feet, m.hp()):
+				# Left behind by a portal: kept by it, or gone through it
+				# (Docs/MineWiring.md 44.4), not forgotten.
+				log_line("a %s was kept by a portal" % m.kind)
 			elif m.kind == &"zombie":
 				_zombie_gone_at = now() - ZOMBIE_AGAIN + 5.0
 			m.pawn.body.queue_free()

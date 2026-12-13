@@ -2443,6 +2443,128 @@ M3. **Wired rails**: booster (powered push, or brake), switch (a junction
 M4. **More carts**: a chest cart, carts bumping carts. Wider track later;
     generated mine tracks come with stage 8.
 
+## 44. Teleporters, built (from 2026-12-12)
+
+Section 43.2's plan. Code: `scripts/wiring/wiring_portal.gd`
+(`WiringPortal`); the player's jump in `scripts/terrain/mine_world.gd`
+(`portal_jump`). Probe: `tools/probes/wiring_portal_probe.gd`. Gate:
+`--gate=wiring --portals` (`scripts/wiring/wiring_portal_gate.gd`).
+
+### 44.1 T1, the parts and near teleports (2026-12-12)
+
+- **Portal** (`portal`, a standing doorway: 3 studs across its facing, 5
+  courses, posts and a lintel with colliders, a violet swirl in the opening
+  that has none) and **teleport pad** (`teleport_pad`, 2 x 2, a plate).
+- **Channel**: two antenna colours, as the wireless (RMB the first, shift +
+  RMB the second), shown as two little antennae on top. On one channel the
+  ends go round in a ring in the order they were laid (`order`, saved): two
+  are a pair, three or more a one-way loop.
+- **Who goes**: everything in its volume (a portal's opening and a little
+  either side; a pad's top) -- the player, creatures (`Pawn.place` by the
+  feet), dropped items (keeping their speed), rolling boulders. A portal
+  turns what comes through by the two doorways' facings: walking INTO one's
+  front, you come OUT of the next one's front, your speed and look turned
+  with it. A pad keeps the way you were going.
+- **No ping-pong**: what arrives counts as inside the far end (`incoming`,
+  carried into its next look) and goes again only after it has left it.
+- **Power**: with nothing wired to it, always on; with a wire or part
+  touching it, only while that powers it (a lever, a keyhole, a timer).
+  Arriving gives a pulse of 5 ticks out of every side.
+
+### 44.2 T2, far jumps for the player (2026-12-12)
+
+- `MineWorld.portal_jump(feet, dir, vel)`: the ground round the far end
+  built (`portal_loaded`: its tile and the eight round it in the streamer,
+  and the cave sections round it, `TerrainDeep.ready_box`) -- the player is
+  placed at once. Not built: the screen washes violet (`_portal_veil`), the
+  streamer's and the caves' radii drop for the trip (1 tile, 2 cave
+  sections), the player flies there (no collision, no gravity) and is held
+  until the ground is built (20 s at most), then lands on foot, the radii go
+  back to what they were (only the radii: `apply_view` lays the far tier out
+  again), and the veil fades. The old place drops behind by the streamer's
+  own hysteresis; the origin shift follows the eye as ever.
+- `portal_busy` keeps the portals from taking the player again mid-jump;
+  `portal_jumps`, `portal_waits`, `portal_wait_s` count for the gate.
+
+Tests: `wiring_portal_probe` -- 14 ok (movers and sends of the probe's own,
+`WiringPortal.movers_fn` / `send_fn`): two pads send to each other's top, no
+bounce back, home again after stepping off, a pad alone takes nothing, the
+far one pulses; a ring of three in laying order; doorways turn the move
+(into +x out of +z); a wired pad shut until powered; the order saved. The
+gate (7 ok): the player, a dropped item and a held zombie cross two near
+pads and stand on the far pad's top; the player walks into a portal whose
+partner is 600 m off on unloaded ground, waits behind the veil about a
+second, lands in front of it on its ground and stays there, the view's
+radius back. **Found by the gate**: setting a pawn's body position put its
+middle at the feet and it sank 1.5-2 m; `Pawn.place` by the feet now.
+
+### 44.3 T3, pre-warm (2026-12-12)
+
+- A view setting, **Pre-load portal destinations** (`WorldView`
+  `portal_prewarm`, default on; World view menu, under Bricks), as the user
+  chose (a game setting, not a portal's).
+- `MineWorld._portal_warm_step` (every 0.25 s): the nearest portal or pad
+  within 12 m whose far end is not built gets the 3 x 3 tiles round that end
+  PINNED -- `TerrainStreamer.pinned`, which the streamer already had (built,
+  with colliders, drawn only once they are in the view's square). No new
+  streamer code was needed: the "extra focus" of 43.2 is the pin. One at a
+  time; let go when the player walks away; the mine world only ever changes
+  a pin it set itself.
+- Then the jump finds the ground built and is instant (no veil, no wait).
+  Not pre-warmed: the caves (the deep tier has no pin) -- a portal under the
+  surface still waits for its cave sections behind the veil.
+
+Tests: `--gate=wiring --portals` -- 9 ok, T3's 2: standing near a portal
+whose partner is 1714 studs off, that side is built ahead (it was not at
+first), and walking in jumps with no wait. The far test before it runs with
+the setting off, in memory only (gates never save settings).
+
+### 44.4 T4, inboxes (2026-12-12)
+
+- Each end keeps an **inbox** (saved): a creature or an item sent to an end
+  whose ground is not loaded (`WiringPortal.loaded` -> `MineWorld.portal_loaded`)
+  is taken out of the world into it -- an item as its stack and its speed
+  (turned as it went through), a creature as its kind and health -- at most
+  8 creatures and 32 items (then they go on as if it were loaded). The
+  player's own jump waits for the ground instead (44.2).
+- **Delivered** once that end's ground is loaded: items come out at its exit
+  still moving as they went in (a toss comes out tossed), creatures walk out
+  (`MineMobs.spawn_one`, a zombie `spawn_zombie` with its health). Both
+  ends loaded: the hand-over is instant, as before.
+- **Creatures left behind**: a wild creature within 6 m of an end when the
+  player leaves it behind (`MineMobs._tiers`, which forgot wild ones) is
+  kept by that end -- or, one time in two, goes through into the next end's
+  inbox (`keep_mob`). A small change in `scripts/mobs/mine_mobs.gd`. Penned
+  animals are parked as before.
+- The readout says what is waiting.
+
+### 44.5 T5, creatures of the far side's biome (2026-12-12)
+
+- `content/base/data/spawns/biome_spawns.json` (the user's pick: a biome
+  table): which creatures live in which biome, with weights, for every one of
+  the 20 surface biomes. Not in `data/creatures` (CreatureBook reads every file
+  there). A mod's file of the same name replaces it (`ContentPacks.resolve`).
+- Every 2-5 minutes an end whose SENDER (the end before it on its ring) is
+  not loaded -- the creature came from somewhere unseen -- and which is itself
+  loaded and working lets out a creature of the sender's biome
+  (`WiringPortal.arrivals`, `pick` by weight).
+- **Unless it is shut in**: the creatures' own pen check
+  (`TerrainNav.free_reach` from its exit, a deer's body, the pens' reach)
+  finds nothing can walk away from it -- a portal fenced or walled off, in a
+  pit, on a small island -- then nothing comes (counted, `shut_out`). A wired
+  end that is unpowered lets nothing out either.
+
+Tests: `wiring_portal_probe` -- 26 ok: T4's 7 (an item waits in an unloaded
+pad's inbox with its speed and comes out when loaded; a creature kept on a
+high roll, sent on a low one, not kept 10 m off; inboxes saved) and T5's 5
+(the table loads; an arrival of the sender's biome when due; shut in:
+nothing, counted; the sender loaded: nothing). `--gate=wiring --portals` --
+13 ok: T4's 2 (an item tossed into the near portal waits at the unloaded far
+one and comes out once the player's arrival loads it -- the player standing
+there may pick it up at once, so the portal's count is the check) and T5's 2
+(on the walled-off test slab the real pen check shuts it out; answered free,
+a deer of home's biome walks out).
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

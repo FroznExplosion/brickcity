@@ -3,6 +3,7 @@
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/variant/packed_int64_array.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -411,7 +412,7 @@ Dictionary BrickTerrain::cave_sight(Vector3 eye, Vector3 dir, double half_deg, i
 }
 
 Dictionary BrickTerrain::cave_rays(Vector3 eye, Vector3 dir, double half_x_deg, double half_y_deg, double step_deg,
-        int radius, int up, int down) {
+        int radius, int up, int down, int band, int bands) {
     const uint64_t t0 = Time::get_singleton()->get_ticks_usec();
     Dictionary out;
     radius = std::max(0, radius);
@@ -481,7 +482,11 @@ Dictionary BrickTerrain::cave_rays(Vector3 eye, Vector3 dir, double half_x_deg, 
     const double st = std::max(0.05, step_deg) * Math_PI / 180.0;
     const int nx = (int)std::ceil(2.0 * hx / st) + 1, ny = (int)std::ceil(2.0 * hy / st) + 1;
     int64_t steps = 0, n_rays = 0;
-    for (int b = 0; b < ny; ++b) {
+    // This call's band of rows (the whole grid by default).
+    bands = std::max(1, bands);
+    band = std::clamp(band, 0, bands - 1);
+    const int b_lo = (int)((int64_t)ny * band / bands), b_hi = (int)((int64_t)ny * (band + 1) / bands);
+    for (int b = b_lo; b < b_hi; ++b) {
         const double ay = -hy + 2.0 * hy * b / std::max(1, ny - 1);
         for (int a = 0; a < nx; ++a) {
             const double ax = -hx + 2.0 * hx * a / std::max(1, nx - 1);
@@ -556,6 +561,7 @@ Dictionary BrickTerrain::cave_rays(Vector3 eye, Vector3 dir, double half_x_deg, 
     out["ns"] = ns;
     out["drawn"] = secs.size() / 3;
     out["rays"] = n_rays;
+    out["rows"] = ny;
     out["steps"] = steps;
     out["ms"] = (double)(Time::get_singleton()->get_ticks_usec() - t0) / 1000.0;
     return out;
