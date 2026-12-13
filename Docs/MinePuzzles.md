@@ -618,7 +618,7 @@ list of sites + which feeds which. A seed for the temple, one for each site.
    **Built 2026-12-12 on the wiring's lasers (section 18).**
 8. **Weight plate** (scales, heavy plates), **water jugs**, **note brick**
    (with its subtitles, 4.11), circuits.
-   **Built 2026-12-13 except circuits (section 19).**
+   **Built 2026-12-13 (sections 19, 20).**
 9. **Room-sized** (4.16): crate jam, water levels, be the knight first --
    they reuse 3, 4 and 2.
 10. **Temples in the world** (section 5), with the traps for wrong answers
@@ -1234,3 +1234,43 @@ the wiring's and the jug's body weight agree. `wiring_medium_probe` 81,
 `--gate=puzzles`: a jug filled from a real bucket by RMB reads 5 on its
 plate, tipped out and sand put in 8 (`puzzles_weights*.png`); a note brick
 on a lever plays and then buzzes (`puzzles_note.png`).
+
+## 20. Circuits, built (2026-12-13): read the circuit, fix the circuit
+
+The user picked from four ideas (19's message): "read the circuit" first,
+then "fix the circuit" ("yes please" to that order). Timing locks and
+weigh-and-compare are still ideas. `scripts/puzzles/puzzle_circuits.gd`
+(`PuzzleCircuits`), kinds `circuit_read` and `circuit_fix`, laid with the
+wiring's own levers, cables, AND / OR / XOR / NOT gates and a lamp.
+
+- **The circuit** is a tree: 3 / 4 / 5 lettered levers (a tablet with A, B,
+  C ... below each), gates over them, the lamp at the far end. A gate faces
+  the far end; a two-input gate reads its left and right sides, a NOT its
+  back. Each output's wire runs up and across to the input it feeds, laid
+  so that no two wires touch (one net each) and nothing sits at a gate's
+  unused side. A legend tablet names the gates by colour.
+- **Read**: switch the levers so the lamp lights. Generated so the lamp is
+  dark with every lever off and lit for between one and a quarter of the
+  settings; solved when the levers' settings make the circuit true.
+- **Fix**: one socket (two at difficulty 2) -- a two-input gate on a gold
+  inlay whose gate RMB changes (AND -> OR -> XOR); a tablet names the
+  settings the lamp must light for ("ABC / BD ONLY"). Wrong to start with;
+  solved when the circuit lights for exactly those, every setting.
+- **The check reads the model** (the levers, the sockets' gates), not the
+  lamp: a wire cut, or a player's own wire to the lamp, neither cheats nor
+  breaks it; the lamp shows the circuit working. A sealed gate or lever is
+  not turned by the wrench any more ("[it will not move ...]": a turned
+  gate would break its circuit), and the parts cannot be taken until it is
+  solved.
+- Colour is how the gates are told apart (the wiring's look), so the legend
+  says the colours; the wrench names each gate too. Worth a symbol on the
+  gates one day (2.7).
+
+Tests: `puzzle_probe` 304 ok -- 30 circuits (both kinds, every difficulty)
+laid so the REAL lamp, the wiring's gates ticked, lights for exactly the
+lever settings the model says, every setting thrown by RMB; read: dark with
+the levers off, its lit setting solves it; fix: solved by setting its
+sockets by RMB; a sealed gate not turned by the wrench; a socket's gate
+changed by RMB; saved and loaded, solved after. `--gate=puzzles` lays both
+(pictures `puzzles_circuit_*.png`): a lever thrown by the builder's RMB, the
+lamp as the logic says; a socket clicked to the next gate.

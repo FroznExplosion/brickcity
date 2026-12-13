@@ -942,6 +942,11 @@ func use_device(c: Vector3i, how := "use") -> bool:
 		return false
 	var d: Dictionary = devices[c]
 	var def: Dictionary = DEVICES[d.item]
+	if d.has("slot") and how != "turn":
+		return PuzzleCircuits.cycle(self, c, d)   # a circuit puzzle's socket (MinePuzzles.md 20)
+	if how == "turn" and PuzzleSites.device_sealed(self, c) and not PuzzleSites.is_part(d.item):
+		PuzzleSites.say(self, "[it will not move -- its puzzle holds it]")
+		return false   # a sealed puzzle's gate or lever is not turned
 	if PuzzleSites.is_part(d.item):
 		if not PuzzleSites.use(self, c, d, how):
 			return false

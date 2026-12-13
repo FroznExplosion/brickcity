@@ -57,6 +57,8 @@ extends RefCounted
 ##             from a real bucket (three tiles gone) reads 5 on its plate,
 ##             tipped out and sand put in, 8 (pictures).
 ##   note      a note brick and a lever: on, its note; kept on, a buzz.
+##   circuits  (20) read: a lever thrown by RMB, the real lamp as the logic
+##             says; fix: a socket's gate changed by RMB (pictures).
 ##   pictures  user://dev/puzzles_*.png -- every kind (gold brick, dials and
 ##             their numbers, tablets and symbols, plate glow), the sealed and
 ##             tablet subtitles, simon playing, the solved door and chest, and
@@ -489,6 +491,39 @@ func run(host: Node) -> void:
 			str(wr.devices[jug].stuff) == "sand" and int(wr.devices[plate0].out) == 8)
 	await _picture(wr.device_box(jug).get_center(), Vector3(-fwd) * 1.6 + Vector3(0, 1.4, 0), "puzzles_weights_jug.png", true)
 	check("weights: not solved by one jug", not bool(s.solved) or (s.data.targets as Array).size() == 1)
+
+	# --- circuits (20): read -- a lever thrown by RMB to a setting that keeps
+	# the lamp dark, the real lamp as the logic says; fix -- a socket clicked
+	check("wrench -> read the circuit", await _wrench(wr, sb, s, "circuit_read"))
+	await w._frames(20)
+	await _overview(s, "puzzles_circuit_read.png")
+	_hold(&"stone")
+	var ck := int(s.data.k)
+	var dark_lever := -1
+	for i in ck:
+		var on: Array = []
+		for j in ck:
+			on.append(j == i)
+		if not PuzzleCircuits.eval_node(s.data.tree, on):
+			dark_lever = i
+			break
+	if dark_lever >= 0:
+		await _rmb_device(wr, PuzzleCircuits.lever_of(wr, s, dark_lever))
+		await w._frames(40)
+		check("circuit: lever %s on by RMB, the lamp dark as the logic says, not solved" % PuzzleCircuits.LETTERS[dark_lever],
+				bool(wr.devices[PuzzleCircuits.lever_of(wr, s, dark_lever)].on)
+				and not bool(wr.devices[PuzzleCircuits.lamp_of(wr, s)].lit) and not bool(s.solved))
+		await _overview(s, "puzzles_circuit_lever.png")
+	check("wrench -> fix the circuit", await _wrench(wr, sb, s, "circuit_fix"))
+	await w._frames(20)
+	await _overview(s, "puzzles_circuit_fix.png")
+	_hold(&"stone")
+	var sock := PuzzleCircuits.gate_of(wr, s, int(s.data.sockets[0]))
+	var sop := PuzzleCircuits.op_of(wr.devices[sock].item)
+	await _rmb_device(wr, sock)
+	check("circuit: RMB on the socket changes its gate (%s -> %s)" % [sop, PuzzleCircuits.op_of(wr.devices[sock].item)],
+			PuzzleCircuits.op_of(wr.devices[sock].item) != sop)
+	await _picture(wr.device_box(sock).get_center(), Vector3(-fwd) * 1.8 + Vector3(0, 1.6, 0), "puzzles_circuit_socket.png", true)
 
 	# --- combination: the dials, a tablet read out, then solved
 	check("wrench -> combination", await _wrench(wr, sb, s, "combination"))

@@ -99,6 +99,13 @@ extends SceneTree
 ##   note       a note brick: power on plays its note once (subtitle,
 ##              lit), held on it buzzes every second after the first, off is
 ##              quiet, on again a note again.
+##   circuits   (MinePuzzles.md 20) read and fix, over many seeds and
+##              difficulties: the circuit laid so the REAL lamp (the wiring's
+##              gates, ticked) lights for exactly the lever settings the model
+##              says, every setting flipped by RMB; read: off with every lever
+##              off, solved by its lit setting; fix: wrong to start, the
+##              sockets set by RMB to the answer solve it; a sealed gate is
+##              not turned by the wrench; saved and loaded.
 ##   weigh      hold them down and sum, over many seeds: laid unsolved, their
 ##              plan of pushes (and the plate to stand on) solves them, the
 ##              plan short of its last push does not, a sum must be held.
@@ -166,6 +173,7 @@ func _init() -> void:
 	_mirrors()
 	_weights()
 	_note()
+	_circuits()
 	_reset()
 	_items()
 	_w.queue_free()
@@ -407,7 +415,8 @@ func _new_seed() -> void:
 		seen.append(str(w.sites[id].kind))
 		var n := (w.sites[id].devs as Array).size()
 		var all := 0
-		for it in [&"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"slide_piece", &"slide_piece_long", &"slide_key", &"reset_lever", &"statue", &"laser", &"mirror", &"laser_receiver", &"weight_plate", &"jug", &"number_display"]:
+		for it in [&"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"slide_piece", &"slide_piece_long", &"slide_key", &"reset_lever", &"statue", &"laser", &"mirror", &"laser_receiver", &"weight_plate", &"jug", &"number_display", &"lever", &"lamp", &"and_gate",
+				&"or_gate", &"xor_gate", &"not_gate"]:
 			all += _parts(w, it).size()
 		_ok("  %s: its parts only, none of the old one's" % seen[-1], n > 0 and all == n, "%d vs %d" % [all, n])
 	seen.sort()
@@ -1859,3 +1868,114 @@ func _note() -> void:
 	_ok("its sounds are made in code (a note, a buzz)", PuzzleNote._note() != null and PuzzleNote._buzz() != null
 			and PuzzleNote._note().data.size() > 1000)
 	w.free()
+
+
+# --- circuits (Docs/MinePuzzles.md 20) --------------------------------------------
+
+## Levers set to `on` by RMB, the wiring ticked through every gate layer.
+func _ci_set(w: MineWiring, s: Dictionary, on: Array) -> void:
+	for i in on.size():
+		var c := PuzzleCircuits.lever_of(w, s, i)
+		if bool(w.devices[c].on) != bool(on[i]):
+			w.use_device(c, "use")
+	_ticks(w, 16)
+
+
+func _circuits() -> void:
+	print("circuits")
+	var ok_all := true
+	var bad := ""
+	var n := 0
+	for kind in ["circuit_read", "circuit_fix"]:
+		for diff in [0, 1, 2]:
+			for sd in 5:
+				var ws := _plate_site(kind, sd * 31 + diff, diff)
+				var w: MineWiring = ws[0]
+				var s: Dictionary = ws[1]
+				n += 1
+				var why := ""
+				if not s.data.has("tree"):
+					why = "no circuit laid"
+				var k := int(s.data.get("k", 0))
+				var ops: Dictionary = PuzzleCircuits.socket_ops(w, s) if why == "" else {}
+				# The real lamp against the model, every setting.
+				if why == "":
+					for on in PuzzleCircuits.settings(k):
+						_ci_set(w, s, on)
+						var want := PuzzleCircuits.eval_node(s.data.tree, on, ops)
+						var lit := bool(w.devices[PuzzleCircuits.lamp_of(w, s)].lit)
+						if lit != want:
+							why = "levers %s: lamp %s, the model %s" % [str(on), lit, want]
+							break
+				if why == "" and kind == "circuit_read":
+					var none: Array = []
+					for i in k:
+						none.append(false)
+					if PuzzleCircuits.eval_node(s.data.tree, none):
+						why = "lit with every lever off"
+				if why == "" and kind == "circuit_fix":
+					_ci_set(w, s, PuzzleCircuits.settings(k)[0])
+					_ticks(w, 2)
+					if bool(s.solved):
+						why = "starts solved"
+					for m in PuzzleSites.solution(w, s):
+						var g := PuzzleCircuits.gate_of(w, s, int(m[0]))
+						var guard := 0
+						while why == "" and PuzzleCircuits.op_of(w.devices[g].item) != str(m[1]) and guard < 3:
+							w.use_device(g, "use")
+							g = PuzzleCircuits.gate_of(w, s, int(m[0]))
+							guard += 1
+					_ticks(w, 2)
+					if why == "" and not bool(s.solved):
+						why = "not solved by its sockets"
+				if why != "":
+					ok_all = false
+					bad = "%s seed %d diff %d: %s" % [kind, sd * 31 + diff, diff, why]
+				w.free()
+	_ok("circuits (%d): the real lamp lights exactly as the model, every lever setting; fix solved by its sockets" % n,
+			ok_all, bad)
+	# Read: solved by the lit setting (a fresh site: testing others first
+	# would have solved it already).
+	var wr := _plate_site("circuit_read", 77, 1)
+	var rw: MineWiring = wr[0]
+	var rs: Dictionary = wr[1]
+	var first: String = PuzzleSites.solution(rw, rs)[0]
+	var on: Array = []
+	for i in int(rs.data.k):
+		on.append(first.contains(PuzzleCircuits.LETTERS[i]))
+	_ok("read: not solved with the levers off", not bool(rs.solved))
+	_ci_set(rw, rs, on)
+	_ok("read: the lever setting %s lights the lamp and solves it" % first, bool(rs.solved)
+			and bool(rw.devices[PuzzleCircuits.lamp_of(rw, rs)].lit))
+	rw.free()
+	var wf := _plate_site("circuit_fix", 78, 2)
+	var fw: MineWiring = wf[0]
+	var fs: Dictionary = wf[1]
+	var sock := PuzzleCircuits.gate_of(fw, fs, int(fs.data.sockets[0]))
+	var any_gate := Vector3i(1 << 30, 0, 0)
+	for c in fs.devs:
+		if fw.devices.has(c) and PuzzleCircuits.op_of(fw.devices[c].item) != "" and not fw.devices[c].has("slot"):
+			any_gate = c
+	var f0 := int(fw.devices[any_gate].facing) if fw.devices.has(any_gate) else -1
+	if fw.devices.has(any_gate):
+		fw.use_device(any_gate, "turn")
+	_ok("a sealed gate is not turned by the wrench", not fw.devices.has(any_gate) or int(fw.devices[any_gate].facing) == f0)
+	var op0 := PuzzleCircuits.op_of(fw.devices[sock].item)
+	fw.use_device(sock, "use")
+	_ok("RMB on a socket changes its gate", PuzzleCircuits.op_of(fw.devices[sock].item) != op0
+			and bool(fw.devices[sock].get("slot", false)))
+	var saved: Variant = JSON.parse_string(JSON.stringify(fw.to_save()))
+	var fb := _wiring()
+	fb.bodies_fn = func() -> Array: return []
+	fb.restore(saved)
+	var fbs: Dictionary = fb.sites.values()[0]
+	for m in PuzzleSites.solution(fb, fbs):
+		var g := PuzzleCircuits.gate_of(fb, fbs, int(m[0]))
+		var guard := 0
+		while PuzzleCircuits.op_of(fb.devices[g].item) != str(m[1]) and guard < 3:
+			fb.use_device(g, "use")
+			guard += 1
+	_ticks(fb, 2)
+	_ok("saved and loaded: the circuit, its sockets; solved after", bool(fbs.solved))
+	fb.free()
+	fw.free()
