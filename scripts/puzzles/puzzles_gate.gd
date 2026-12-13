@@ -50,6 +50,9 @@ extends RefCounted
 ##             statues; the knight walked by RMB (statue, then square) to a
 ##             move short of the gold, a queen lifted and set down, an idol
 ##             turned a quarter (pictures).
+##   mirrors   (18) the wrench lays the mirrors puzzle on the wiring's laser
+##             parts; every mirror set right by RMB but the last: the beam is
+##             drawn and does not end on its receiver (pictures).
 ##   pictures  user://dev/puzzles_*.png -- every kind (gold brick, dials and
 ##             their numbers, tablets and symbols, plate glow), the sealed and
 ##             tablet subtitles, simon playing, the solved door and chest, and
@@ -423,6 +426,36 @@ func run(host: Node) -> void:
 	check("point: RMB turns an idol a quarter right", int(wr.devices[PuzzleStatues.statue_of(wr, s, 0)].facing) == wr.right_of(f_before))
 	await _picture(wr.device_box(PuzzleStatues.statue_of(wr, s, 0)).get_center(), Vector3(-fwd) * 2.2 + Vector3(0, 1.6, 0),
 			"puzzles_point_idol.png")
+
+	# --- mirrors (18), on the wiring's lasers: every mirror set right by RMB but
+	# the last, which is left wrong -- the beam drawn, stopped short
+	check("wrench -> mirrors", await _wrench(wr, sb, s, "mirrors"))
+	await w._frames(10)
+	await _overview(s, "puzzles_mirrors.png")
+	_hold(&"stone")
+	var mwant: Array = PuzzleSites.solution(wr, s)
+	# The last one made wrong FIRST: righting the others first could pass a
+	# moment with every mirror right, and the site would solve (latched).
+	var order: Array = [mwant.size() - 1] + range(mwant.size() - 1)
+	for k in order:
+		var mc := PuzzleMirrors.mirror_of(wr, s, k)
+		var set_right := int(wr.devices[mc].setting) == int(mwant[k])
+		if set_right == (k == mwant.size() - 1):
+			await _rmb_device(wr, mc)
+	await w._frames(10)
+	var flips_ok := true
+	for k in mwant.size():
+		var good := int(wr.devices[PuzzleMirrors.mirror_of(wr, s, k)].setting) == int(mwant[k])
+		flips_ok = flips_ok and good == (k != mwant.size() - 1)
+	check("mirrors: RMB flips them, all right but the last", flips_ok)
+	var las := _first_of(wr, s, &"laser")
+	print("[puzzles-gate] mirrors: want %s, have %s, beam %s, stop %s, solved %s, seed %d" % [mwant,
+			range(mwant.size()).map(func(k): return int(wr.devices[PuzzleMirrors.mirror_of(wr, s, k)].setting)),
+			wr.devices[las].has("beam") if las.x != 1 << 30 else "-", wr.devices[las].get("stop", "-") if las.x != 1 << 30 else "-",
+			s.solved, int(s.seed)])
+	check("mirrors: the beam drawn, not on its receiver, not solved", las.x != 1 << 30
+			and wr.devices[las].has("beam") and str(wr.devices[las].get("stop", "")) != "a receiver" and not bool(s.solved))
+	await _overview(s, "puzzles_mirrors_beam.png")
 
 	# --- combination: the dials, a tablet read out, then solved
 	check("wrench -> combination", await _wrench(wr, sb, s, "combination"))
