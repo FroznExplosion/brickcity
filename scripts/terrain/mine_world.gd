@@ -763,6 +763,10 @@ func generate(s: Dictionary) -> void:
 	# The sections under a cave mouth near the eye, before it goes under
 	# (Docs/TerrainVisibility.md A1). `-- --no-prefetch`: off (A/B).
 	_deep.prefetch = not ("--no-prefetch" in OS.get_cmdline_user_args())
+	# Underground, only the sections (and fluid tiles) a line of sight through
+	# air reaches are drawn (Docs/TerrainVisibility.md 7). `-- --no-sight`:
+	# every one in range (A/B).
+	_sight_on = not ("--no-sight" in OS.get_cmdline_user_args())
 	_deep.entrances = _streamer.entrances
 	add_child(_deep)
 	_deep.setup(_mat)
@@ -1101,6 +1105,64 @@ func _eye_camera() -> Camera3D:
 	return cam if on_foot else walker.camera
 
 
+var _sight_on := true
+
+
+## CAVE SIGHT (Docs/TerrainVisibility.md 7): on while the deep tier is; its
+## search runs on a worker, and what it hides changes only when it lands or
+## the view turns past its cone.
+func _sight_step(eye: Vector3) -> void:
+	var sight := _deep.sight
+	sight.enabled = _sight_on and _deep.active
+	if water != null and water.get("sight") == null:
+		water.set("sight", sight)
+	var c := _eye_camera()
+	var view := (global_transform.basis.inverse() * c.global_basis).orthonormalized()
+	var vp := get_viewport().get_visible_rect().size
+	var half := CaveSight.half_view(c, vp.x / maxf(vp.y, 1.0))
+	if sight.step(eye, view, half, _deep.radius, _deep.up, _deep.down):
+		var t0 := Time.get_ticks_usec()
+		_deep.apply_sight()
+		if water != null:
+			water.call("apply_sight")
+		sight.note_apply((Time.get_ticks_usec() - t0) / 1000.0)
+
+
+## Deep sections inside the camera's frustum (what Godot would draw), drawn
+## and hidden by cave sight: the draws it saves. CPU maths only (gates).
+func sight_in_view() -> String:
+	var planes := _eye_camera().get_frustum()
+	var tile_m := float(BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
+	var sec_m := float(BrickTerrain.get_deep_section_plates()) * BrickWorld.get_plate_metres()
+	var shown := 0
+	var hidden := 0
+	for k in _deep._secs:
+		var t = _deep._secs[k]
+		if t == null:
+			continue
+		var lo := to_global(Vector3(k.x * tile_m, k.y * sec_m, k.z * tile_m))
+		var hi := lo + Vector3(tile_m, sec_m, tile_m)
+		var inside := true
+		for pl in planes:
+			# The box's corner furthest along the plane's inside (-normal).
+			var c := Vector3(lo.x if pl.normal.x > 0.0 else hi.x, lo.y if pl.normal.y > 0.0 else hi.y,
+					lo.z if pl.normal.z > 0.0 else hi.z)
+			if pl.distance_to(c) > 0.0:
+				inside = false
+				break
+		if inside:
+			if (t as TerrainTile).visible:
+				shown += 1
+			else:
+				hidden += 1
+	return "in the camera's view: %d sections drawn, %d hidden by cave sight" % [shown, hidden]
+
+
+func sight_report() -> String:
+	return "%s; %d sections hidden, %d fluid tiles hidden" % [_deep.sight.report(), _deep.hidden_count(),
+			int(water.call("sight_hidden")) if water != null else 0]
+
+
 ## The eye in the TERRAIN frame -- the one BrickTerrain, BrickFluid, the
 ## tiles, trees, water and pieces (all children of this node) are laid out
 ## in. It is the global position until the first origin shift moves this
@@ -1112,6 +1174,124 @@ func _eye() -> Vector3:
 ## Flying, at a TERRAIN-frame position (the gates' placements).
 func _fly_to(at: Vector3, facing: Vector3) -> void:
 	walker.place(to_global(at), facing)
+
+
+# ---------------------------------------------------------------------------
+# Portals (Docs/MineWiring.md 44): the player's jump
+
+## A jump under way: the portals leave the player alone until it lands.
+var portal_busy := false
+## Jumps made, and how many had to wait for the far side's ground.
+var portal_jumps := 0
+var portal_waits := 0
+## The longest wait for the far side's ground (s).
+var portal_wait_s := 0.0
+## How long a far jump waits for its ground at most (s).
+const PORTAL_WAIT_MAX := 20.0
+
+
+## The player goes through a portal to `feet` (terrain frame), facing `dir`
+## (ZERO: keeps the look) with `vel`. Loaded there: at once. Not loaded: the
+## portal's veil over the screen, the view's radii lowered for the trip, the
+## player flown there (no collision, no gravity) and held until the ground
+## round it is built, then landed, the radii put back (WiringPortal.send).
+func portal_jump(feet: Vector3, dir: Vector3, vel: Vector3, _yaw: float) -> void:
+	if portal_busy:
+		return
+	portal_jumps += 1
+	if portal_loaded(feet):
+		_portal_land(feet, dir, vel)
+		return
+	portal_busy = true
+	portal_waits += 1
+	_portal_far(feet, dir, vel)
+
+
+## Is the ground round `feet` built (the tile it is in and the eight round
+## it; and the cave sections there when it is under the surface)?
+func portal_loaded(feet: Vector3) -> bool:
+	if _streamer == null:
+		return true
+	var tile_m := float(BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
+	var t := Vector2i(floori(feet.x / tile_m), floori(feet.z / tile_m))
+	var built: Array = _streamer.tiles_at()
+	for dx in [-1, 0, 1]:
+		for dz in [-1, 0, 1]:
+			if not built.has(t + Vector2i(dx, dz)):
+				return false
+	if _deep != null:
+		var stud := BrickWorld.get_stud_metres()
+		var plate := BrickWorld.get_plate_metres()
+		var c := Vector3i(floori(feet.x / stud), floori(feet.y / plate), floori(feet.z / stud))
+		if not _deep.ready_box(c - Vector3i(8, 6, 8), c + Vector3i(8, 12, 8)):
+			return false
+	return true
+
+
+func _portal_land(feet: Vector3, dir: Vector3, vel: Vector3) -> void:
+	if on_foot and pawn != null:
+		pawn.place(to_global(feet) + global_transform.basis.y * 0.05)   # by the feet, not the body's middle
+		pawn.body.velocity = global_transform.basis * vel
+		if dir != Vector3.ZERO:
+			FpsRig.face(cam, pawn, global_transform.basis * dir)
+	else:
+		_fly_to(feet + Vector3.UP, dir if dir != Vector3.ZERO else Vector3.FORWARD)
+
+
+func _portal_far(feet: Vector3, dir: Vector3, vel: Vector3) -> void:
+	var veil := _portal_veil(true)
+	var was_foot := on_foot
+	var near: int = _streamer.near_radius if _streamer != null else 0
+	var deep: int = _deep.radius if _deep != null else 0
+	if was_foot:
+		set_on_foot(false)
+	# The view lowered for the trip: the few tiles round the far side first.
+	if _streamer != null:
+		_streamer.near_radius = 1
+		_streamer.keep_radius = 3
+	if _deep != null:
+		_deep.radius = mini(deep, 2)
+	_fly_to(feet + Vector3.UP * 1.6, dir if dir != Vector3.ZERO else Vector3.FORWARD)
+	var t0 := Time.get_ticks_msec()
+	while not portal_loaded(feet) and (Time.get_ticks_msec() - t0) / 1000.0 < PORTAL_WAIT_MAX:
+		await get_tree().process_frame
+		_fly_to(feet + Vector3.UP * 1.6, dir if dir != Vector3.ZERO else Vector3.FORWARD)
+	portal_wait_s = maxf(portal_wait_s, (Time.get_ticks_msec() - t0) / 1000.0)
+	# The radii back as they were (only those: apply_view lays the far tier out again).
+	if _streamer != null:
+		_streamer.near_radius = near
+		_streamer.keep_radius = near + 2
+	if _deep != null:
+		_deep.radius = deep
+	if was_foot:
+		set_on_foot(true, feet)
+		if pawn != null:
+			pawn.body.velocity = global_transform.basis * vel
+			if dir != Vector3.ZERO:
+				FpsRig.face(cam, pawn, global_transform.basis * dir)
+	portal_busy = false
+	_portal_veil(false, veil)
+
+
+## The portal's veil: the screen washed violet while a far jump loads.
+func _portal_veil(on: bool, veil: CanvasLayer = null) -> CanvasLayer:
+	if on:
+		var layer := CanvasLayer.new()
+		layer.layer = 90
+		var r := ColorRect.new()
+		r.color = Color(0.35, 0.15, 0.6, 0.0)
+		r.set_anchors_preset(Control.PRESET_FULL_RECT)
+		r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		layer.add_child(r)
+		add_child(layer)
+		r.create_tween().tween_property(r, "color:a", 0.95, 0.25)
+		return layer
+	if veil != null and is_instance_valid(veil):
+		var r2 := veil.get_child(0) as ColorRect
+		var tw := r2.create_tween()
+		tw.tween_property(r2, "color:a", 0.0, 0.35)
+		tw.tween_callback(veil.queue_free)
+	return null
 
 
 ## The eye where it is drawn (global): the one to place nodes from.
@@ -2174,6 +2354,7 @@ func _process(delta: float) -> void:
 	_detail_step()
 	var pd := Time.get_ticks_usec()
 	_deep.follow(eye)
+	_sight_step(eye)
 	var p1 := Time.get_ticks_usec()
 	_far.cover(_streamer, false)
 	_far.relod(eye, false)
@@ -3499,7 +3680,8 @@ func _metrics_log_counts() -> Dictionary:
 	_pworst.clear()
 	return {"speed": "%.0f" % _speed, "hold": fast_hold,
 			"tiles": "%d (%d baking, %d built)" % [_streamer.tile_count(), _streamer._tasks.size(), _streamer.built_count()],
-			"deep": "%d (%d baking, %d built)" % [_deep._secs.size(), _deep._tasks.size(), _deep.built],
+			"deep": "%d (%d baking, %d built, %d hidden)" % [_deep._secs.size(), _deep._tasks.size(), _deep.built,
+					_deep.hidden_count()],
 			"far": "%d applies%s" % [_far.applies, " +next" if _far_next != null else ""],
 			"water": "%.1f" % (water.last_us / 1000.0 if water != null else 0.0),
 			"mobs": mobs.mobs.size() if mobs != null else 0,
@@ -5512,6 +5694,27 @@ var _gpu_saved_sh := {}
 ## last row is the sky alone. Each row: the frame left, and what that step
 ## took (against the row before). Then all back, and the render scale rows
 ## (FSR upscaling) with everything on.
+## -- --gpu-sight-ab: the cave view with cave sight on, off and on again
+## (Docs/TerrainVisibility.md 7), in one run so the chip's heat is the same.
+func _gpu_sight_ab() -> void:
+	var on1 := await _gpu_measure()
+	print(_gpu_line("cave sight on", on1, {}))
+	print("[gpu]   " + sight_in_view())
+	_sight_on = false
+	await _frames(60)
+	var off := await _gpu_measure()
+	print(_gpu_line("cave sight off", off, on1))
+	print("[gpu] off: " + sight_report())
+	print("[gpu]   " + sight_in_view())
+	_sight_on = true
+	await _frames(90)
+	var on2 := await _gpu_measure()
+	print(_gpu_line("cave sight on again", on2, off))
+	print("[gpu] on again: " + sight_report())
+	print("[gpu]   " + sight_in_view())
+	await _shot(UserPaths.DEV + "mine_gpu_cave_sight.png")
+
+
 func _gpu_ladder(view_name: String) -> void:
 	print("[gpu] --- ladder: %s ---" % view_name)
 	var vp := get_viewport()
@@ -6009,6 +6212,9 @@ func _run_gpu_gate() -> void:
 			print("[gpu] cave room at (%d, %d, %d), %.0f m under the ground: %d deep built, %d water tiles, %d lava lights" % [
 					c.x, c.y, c.z, _ground_m(c.x, c.z) - cpos.y, _deep.built, water.drawn, water.lava_lights()])
 			await _shot(UserPaths.DEV + "mine_gpu_cave_%s.png" % tag)
+			print("[gpu] " + sight_report())
+			if "--gpu-sight-ab" in OS.get_cmdline_user_args():
+				await _gpu_sight_ab()
 			if "--gpu-ladder" in OS.get_cmdline_user_args():
 				await _gpu_ladder("in a cave room")
 			else:
@@ -6297,7 +6503,9 @@ func _run_stop_gate() -> void:
 			_stop_slow_notes.append("%.0f ms (frame %d): draw %.0f, %d pipelines compiled%s, %d tiles built so far, %d creatures, %d deep built, %d water tiles, %d lava lights%s" % [
 					clock.last_ms, mv_frames, float(clock.last.get("draw", 0.0)), pc_new, pc_by, _streamer.built_count(),
 					mobs.mobs.size() if mobs != null else 0, _deep.built, water.drawn, water.lava_lights(),
-					"; water %.0f ms: %s" % [water.last_us / 1000.0, water.last_parts] if water.last_us > 5000 else ""])
+					"; water %.0f ms: %s" % [water.last_us / 1000.0, water.last_parts] if water.last_us > 5000 else ""]
+					+ ("; cave sight applied %.2f ms" % _deep.sight.last_apply_ms
+					if Engine.get_process_frames() - _deep.sight.last_apply_frame <= 1 else ""))
 		mv_frames += 1
 		mv_mobs_worst = maxf(mv_mobs_worst, float(_ptimes.get("mobs", 0.0)))
 		if clock.last_ms > 25.0:
@@ -6344,6 +6552,7 @@ func _run_stop_gate() -> void:
 	print("[mine-stop] moving: %d frames over 33 ms; the worst (ms, process, draw, near, far, deep, scripts, step, trees, water, collapse, reanchor, pre, post, all of the mine's _process): %s" % [
 			mv_slow, mv_worst.slice(0, 6).map(func(r: Array) -> String: return "%.0f/%.0f/%.0f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f" % r)])
 	print("[mine-stop] moving: near tier %s" % _streamer.report())
+	print("[mine-stop] %s" % sight_report())
 	for l in far_hitch_log:
 		print(l)
 	for l in _stop_slow_notes:

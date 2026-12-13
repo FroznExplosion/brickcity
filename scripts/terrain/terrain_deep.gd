@@ -125,6 +125,11 @@ var slow_bakes: Array[String] = []
 ## Frame numbers by section: its last bake started, landed, drawn (the
 ## cave-shot report's trace).
 var trace := {}
+## CAVE SIGHT (Docs/TerrainVisibility.md 7): which sections a line of sight
+## can reach; the rest are hidden (`_hidden`), never their colliders. The mine
+## world steps it after `follow` and calls apply_sight when it changed.
+var sight := CaveSight.new()
+var _hidden := {}
 var stale_trace := {}
 
 
@@ -138,6 +143,35 @@ func _exit_tree() -> void:
 	for k in _tasks:
 		WorkerThreadPool.wait_for_task_completion(_tasks[k][0])
 	_tasks.clear()
+	sight.finish()
+
+
+## What cave sight says, onto every drawn section (a refresh waiting for its
+## swap stays hidden until then; the swap asks again).
+func apply_sight() -> void:
+	for k in _hidden.keys():
+		if _secs.get(k) == null:
+			_hidden.erase(k)
+	for k in _secs:
+		var t = _secs[k]
+		if t == null:
+			continue
+		var unseen := not sight.seen(k)
+		if unseen != _hidden.has(k):
+			_show_sec(k, t)
+
+
+func _show_sec(k: Vector3i, tile: TerrainTile) -> void:
+	var shown := sight.seen(k)
+	tile.visible = shown
+	if shown:
+		_hidden.erase(k)
+	else:
+		_hidden[k] = true
+
+
+func hidden_count() -> int:
+	return _hidden.size()
 
 
 static func section_of(p: Vector3) -> Vector3i:
@@ -485,8 +519,10 @@ func _land(t0: int) -> void:
 			continue
 		_secs[k] = tile
 		drawn_gen[k] = gen
+		sight.dirty = true
 		if tile != null:
 			tile.add_instances()
+			_show_sec(k, tile)
 			if _near(k):
 				_collide_pending[k] = true
 
@@ -518,6 +554,7 @@ func _drop() -> void:
 		_out_since.erase(k)
 		var tile = _secs[k]
 		_secs.erase(k)
+		_hidden.erase(k)
 		_dirty.erase(k)
 		_cells_dirty.erase(k)
 		trace.erase(k)
@@ -753,6 +790,7 @@ func _swap_now(k: Vector3i) -> void:
 		if tile != null and is_instance_valid(tile):
 			(tile as TerrainTile).apply()
 			refreshed_in_place += 1
+			sight.dirty = true
 			# Its collider was still being added when the bake came (or it
 			# had none): added again from the new boxes.
 			if _near(k) and not (tile as TerrainTile).has_collision():
@@ -765,9 +803,11 @@ func _swap_now(k: Vector3i) -> void:
 		(old as TerrainTile).recycle()
 		(old as TerrainTile).queue_free()
 	_secs[k] = tile
+	sight.dirty = true
+	_hidden.erase(k)
 	if tile != null:
 		(tile as TerrainTile).add_instances()
-		(tile as TerrainTile).visible = true
+		_show_sec(k, tile)
 
 
 func _drop_swap(k: Vector3i) -> void:

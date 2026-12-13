@@ -144,6 +144,7 @@ func sample(ms: float) -> void:
 			return
 	# A long quiet spell (60 s) at the same scale: the wait comes back down.
 	if _since_change > 240 and _up_wait > UP_WAIT_MIN:
+		@warning_ignore("integer_division")
 		_up_wait = maxi(_up_wait / 2, UP_WAIT_MIN)
 		_since_change = HOLD + 1
 

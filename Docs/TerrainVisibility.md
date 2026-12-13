@@ -345,3 +345,114 @@ this change.
 **Next:** B2 (per-frame visibility search) is the step that would hide the
 underground parts on the surface; it needs A2's face bits, which section 5
 found would not save loading but could still drive drawing.
+
+## 7. Cave sight: B2 for the deep tier (2026-12-10, merged 2026-12-12)
+
+Built by the view-perf chat (Docs/HandoffExportPerf.md 3.4: the cave's GPU).
+Underground, deep sections (and fluid tiles) the eye cannot see are hidden
+(`TerrainTile.visible`, never their colliders). Surface tiles are untouched,
+so this does not overlap step 3 (B1).
+
+**How.** `brick_cave_sight.cpp/.h`, `scripts/terrain/cave_sight.gd`:
+- `sample_section` calls `cave_sight_note`, which keeps for each section its
+  bricks' air bits (4 KB) and, per 8x8x8-brick cell, the faces its air
+  touches and the face pairs one pocket joins (Minecraft's 15 bits).
+  Glass and plates the section does not own count as air; a section not
+  kept (or from another field) counts as all air.
+- `BrickTerrain.cave_rays(eye, dir, hx, hy, step, radius, up, down)`: a
+  grid of rays (1 degree) over the view plus 10 degrees, each to its first
+  solid brick. Draws the hit section, sections within 3 bricks of the hit,
+  the air cell before it and everything within 12 bricks of the eye. It
+  also returns per-column fluid cells crossed.
+- `BrickTerrain.cave_sight(...)`: the face-pair search, never turning back,
+  from a 3x3x3 block of cells round the eye. Conservative, and loose: the
+  fallback answer.
+- `CaveSight.step` (from `MineWorld._sight_step`, after `_deep.follow`):
+  both run on a WorkerThreadPool task, never waited on. Each frame the
+  answer in use is chosen:
+  - mode 2, the rays: while the view has turned at most 10 degrees and the
+    eye has moved at most 1.5 m since that search;
+  - mode 1, every way: while the eye is in the search's start block;
+  - mode 0: everything drawn.
+  A new search starts after 0.4 m, 3 degrees, or sections landing (at most
+  every 250 ms). `TerrainDeep.apply_sight`/`_show_sec` and
+  `MineWater.apply_sight`/`_sight_tile` apply the answer; a refresh's swap
+  asks again. `-- --no-sight` turns it off (A/B).
+
+**Numbers.** `tools/probes/cave_sight_probe.gd` (headless; `-- --quick` =
+Cave view 4 only) uses 5 deep-cave eyes, 6 views each:
+
+| per view | Cave view 4 | Cave view 8 |
+|---|---|---|
+| sections owning ground | 356 | 1904 |
+| in a 75-degree cone (~what the frustum keeps) | 198 | 928 |
+| face-pair search, cone | 101 | 298 |
+| face-pair search, every way | 186 | 645 |
+| ray pass | 20 | 21 |
+| sections dense probe rays really hit | 12 | 12 |
+
+(Re-run 2026-12-12 after TerrainGen2 stages 4-5 were merged: the counts moved
+a little with the generator.)
+
+- **Safety:**
+  - Face-pair search: 0 probe rays hit a section it hid (the probe fails on
+    any).
+  - Ray pass: 0 of 37,626 (Cave view 4) and 0 of 37,649 (8) random rays in
+    the camera's view hit a section it hid. A failing check since
+    2026-12-12, threshold 0.
+- **Cost on a worker (probe):** search worst 13 ms at Cave view 8, rays
+  worst 6 ms at 8 and 5 ms at 4.
+- **In the game** (`--gate=gpu --gpu-cave --gpu-user-settings --gpu-sight-ab
+  --gpu-rows=none`: on, off, on in one run; the user's settings, Cave view
+  4, fov 90; quiet machine, peak 98 C, not held back):
+  - In the camera's view: 107 sections drawn with sight off; 18 drawn and
+    89 hidden with it on.
+  - Draws 0.47k -> 0.32-0.37k, triangles 1.19M -> 0.78M, GPU 7.5 -> 5.6-6.7 ms.
+  - Measuring order moves the GPU figure by about 1 ms, so trust the counts
+    more than the milliseconds.
+  - Earlier, with the face-pair search alone: 107 -> 85 in view, GPU in
+    the noise.
+
+**Cave walks** (2026-12-12; `--gate=stop --walk --cave --stop-user-settings
+--metrics-log --stop-mobs`, with and without `--no-sight`). Other chats'
+runs were going during some of them and the starting heat differed, so trust
+the counts more than the frame times:
+
+| | CV 4 off | CV 4 on | CV 8 off | CV 8 on |
+|---|---|---|---|---|
+| started at | 79 C | 68 C | 65 C | 62 C |
+| other runs going | the wiring gate, far probe | none | none | gpu_ring_probe, an import |
+| frames over 33 ms | 25 | 42 | 15 | 62 |
+| main thread mean | 10.3 ms | 10.9 ms | 9.4 ms | 10.3 ms |
+| GPU median, last 4 s | 9.4 ms | 11.2 ms | 12.4 ms | 9.3 ms |
+| triangles, most | 1.20M | 0.91M | 1.30M | 0.72M |
+
+- **Applying an answer** (TerrainDeep + MineWater `apply_sight`, now timed in
+  the `cave sight:` line): mean 0.64-0.85 ms, worst 3.3 ms, 100-180 times in
+  a 15 s walk. Slow frames do not line up with it: the stop gate tags a slow
+  frame that applied one ("cave sight applied X ms"), and the worst frames'
+  time is `post` (mobs, towns, HUD: 20-54 ms), with `deep` at 0.1-3.6 ms.
+- **Searches at Cave view 8** take mean 24 ms, worst 82 ms on a worker
+  (Cave view 4: 5-7 ms, worst 26). Never waited on; a new search starts at
+  most every 250 ms after sections land, so answers trail by about one search.
+- **Pop-in:** no hole seen in the `--gate=entrance` pictures (inside the
+  tunnel, 7.8 m under: walls, roof and floor complete; floor section drawn
+  2 frames after the eye arrived). The walk's steering stays in one cave
+  room on this seed (6-12 m covered, frames "in rock"), so it tested turning
+  more than walking far. `--gate=water` passes.
+- Probes passing: cave_sight (full), fluid, terrain_nav, creature, mine_world.
+
+**Open:**
+1. A cave walk that goes far (the steering is stuck in rock on today's
+   generator, sight on or off: a walk-gate issue, not cave sight's). Then
+   watch for pop-in at turns; widen DILATE / NEAR_B in `cave_rays` if seen.
+2. A clean main-thread A/B, both runs from the same temperature with nothing
+   else running (the machine was never quiet for long on 2026-12-12).
+3. Rays are sampled, not conservative: thin cracks under 1 degree can be
+   missed until the next search.
+4. Cave view 8 searches (worst 82 ms) could be cut by the kept map's size
+   (item 6) or by searching only the cone.
+5. Lava lights are left on (light goes round corners); a hidden fluid tile
+   keeps its light.
+6. The kept map is never pruned (about 4.3 KB a section sampled). Prune
+   past ~2x the Cave view from the eye if memory shows it.

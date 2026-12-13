@@ -78,7 +78,8 @@ LMB, facing, wrench) and `mine_world.gd` (setup, check, shot, blast, save,
    (MineWiring.md 42: ten steps, each merged). Tests:
    `tools/probes/wiring_medium_probe.gd` (81 ok; the pipe pieces in
    `wiring_pipes_probe`), `--gate=wiring --medium`. Teleporters and
-   minecarts are parked until the user talks them over -- ask them next.
+   minecarts: planned 2026-12-12 (MineWiring.md 43), teleporters first
+   (T1-T5), then minecarts (M1-M4, one brick wide first).
 5. **8 Generated traps -- NEXT after the big two are talked over**: the world stamps trap rooms (dungeons, towers)
    into the field, using the 5c/5d parts.
 6. **2b Ponder-style dioramas**: a small animated scene per part, played
