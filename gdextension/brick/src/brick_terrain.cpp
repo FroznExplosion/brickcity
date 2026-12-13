@@ -7487,6 +7487,7 @@ PackedByteArray BrickTerrain::gen_preview(int64_t seed, Dictionary params, int c
 /// edge hides the join against a blocky neighbour, whose tops sit at the MAX
 /// of a cell and so can stand above this edge.
 static Dictionary build_coarse_smooth(int tx0, int tz0, int span, int step, uint64_t t0) {
+    const NoRills no_rills;   // a far cell cannot show a rill (TerrainGen2.md 6b)
     // SMOOTH FAR GROUND THAT READS AS BRICK (Terrain.md 19.20):
     //   * corner heights snapped to a brick COURSE, so gentle ground is flat
     //     shelves joined by short ramps -- terraces, not a rubber sheet;
@@ -7598,6 +7599,7 @@ static Dictionary build_coarse_smooth(int tx0, int tz0, int span, int step, uint
 }
 
 Dictionary BrickTerrain::build_coarse(int tx0, int tz0, int span, int step) {
+    const brick::NoRills no_rills;   // a far cell cannot show a rill (TerrainGen2.md 6b)
     const uint64_t t0 = Time::get_singleton()->get_ticks_usec();
     span = std::max(span, 1);
     step = std::max(step, 1);
