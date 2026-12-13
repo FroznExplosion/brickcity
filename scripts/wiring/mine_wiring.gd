@@ -185,6 +185,8 @@ const DEVICES := {
 	# a pad 2 x 2.
 	&"portal": {"kind": "portal", "plates": 15, "w": 3, "facing": true},
 	&"teleport_pad": {"kind": "tpad", "plates": 1, "w": 2, "d": 2},
+	# Minecarts (section 45): a rail is a part a plate thick (wiring_rails.gd).
+	&"rail": {"kind": "rail", "plates": 1},
 	# Stage 7 (section 20): scripts/wiring/wiring_links.gd. A receiver drives
 	# every side (omni); a transmitter drives nothing.
 	&"wire_transmitter": {"kind": "transmitter", "plates": 3},
@@ -320,6 +322,8 @@ var boulders_rolled := 0
 var floored := {}
 ## The last laying order handed to a portal or pad (their rings, section 44).
 var portal_order := 0
+## The minecarts (WiringCart, section 45), children of the wiring.
+var carts: Array = []
 var _changed_cells: Array[Vector3i] = []
 var _logic_dirty := false
 var _draw_dirty := false
@@ -538,6 +542,13 @@ func say(text: String) -> void:
 
 
 func _process(delta: float) -> void:
+	if not _carts_saved.is_empty() and not devices.is_empty():
+		for e in _carts_saved:
+			var k := place_cart(Vector3i(int(e[0]), int(e[1]), int(e[2])), Vector3i(int(e[3]), 0, int(e[4])))
+			if k != null:
+				k.t = float(e[5])
+				k.speed = float(e[6])
+		_carts_saved = []
 	if _say_left > 0.0:
 		_say_left -= delta
 		if _say_left <= 0.0 and _say != null:
@@ -894,6 +905,8 @@ func place_device(c0: Vector3i, item: StringName, on := false, force := false, f
 	WiringSense.on_place(self, c, devices[c])
 	WiringFloat.on_place(self, c, devices[c])
 	WiringPortal.on_place(self, c, devices[c])
+	if WiringRails.is_rail(item):
+		WiringRails.reshape_round(self, c)   # the rails beside it change shape
 	PuzzleSites.on_place(self, c, devices[c], force)
 	if not sites.is_empty() and not force:
 		PuzzleSites.reseal(self)   # a receiver put on a site's channel is sealed with it
@@ -1058,6 +1071,8 @@ func remove_device(c: Vector3i, drop := true) -> bool:
 		_drop(d.item, box.get_center())
 	if not sites.is_empty():
 		PuzzleSites.reseal(self)
+	if WiringRails.is_rail(d.item):
+		WiringRails.reshape_round(self, c)
 	_logic_dirty = true
 	_pairs_dirty = true
 	_changed()
@@ -1122,6 +1137,72 @@ func ray_device(from: Vector3, dir: Vector3, reach: float) -> Dictionary:
 		if d <= reach and (best.is_empty() or d < best.dist):
 			best = {"cell": c, "dist": d, "point": hit}
 	return best
+
+
+# ---------------------------------------------------------------------------
+# Minecarts (section 45)
+
+## Carts saved, laid once the rails are back (restore's devices come first).
+var _carts_saved: Array = []
+
+
+## A cart on rail `c`, going `dir` (ZERO: along its shape). Null if no rail
+## is there or a cart stands on it.
+func place_cart(c: Vector3i, dir := Vector3i.ZERO) -> WiringCart:
+	if not WiringRails.rail_at(self, c):
+		return null
+	for k in carts:
+		if is_instance_valid(k) and k.cell == c:
+			return null
+	var d := dir if dir != Vector3i.ZERO else WiringRails.shape(self, c)[0]
+	var cart := WiringCart.make(self, c, d)
+	carts.append(cart)
+	_changed()
+	return cart
+
+
+## A cart taken (LMB) or its rail gone: an item where it was (survival).
+func remove_cart(cart, drop := true) -> void:
+	if not is_instance_valid(cart):
+		return
+	carts.erase(cart)
+	if drop:
+		_drop(&"minecart", cart.position + Vector3(0, 0.3, 0))
+	cart.queue_free()
+	_changed()
+
+
+## The nearest cart along a ray (terrain frame): {"cart", "dist", "point"}.
+func ray_cart(from: Vector3, dir: Vector3, reach: float) -> Dictionary:
+	var best := {}
+	for k in carts:
+		if not is_instance_valid(k):
+			continue
+		var box := AABB(k.position - Vector3(_stud * 0.5, 0.0, _stud * 0.5), Vector3(_stud, _plate * 2.8, _stud))
+		var hit = box.intersects_ray(from, dir)
+		if hit == null:
+			continue
+		var d := from.distance_to(hit)
+		if d <= reach and (best.is_empty() or d < float(best.dist)):
+			best = {"cart": k, "dist": d, "point": hit}
+	return best
+
+
+## Carts move (each frame): pushed by `feet` walking at `vel` (terrain frame)
+## into one it is not riding; a cart whose rail is gone is taken off.
+func step_carts(dt: float, feet := Vector3.INF, vel := Vector3.ZERO) -> void:
+	for k in carts.duplicate():
+		if not is_instance_valid(k):
+			carts.erase(k)
+			continue
+		if not WiringRails.rail_at(self, k.cell):
+			remove_cart(k)
+			continue
+		var push := Vector3.ZERO
+		if feet != Vector3.INF and not k.rider and Vector2(feet.x - k.position.x, feet.z - k.position.z).length() < WiringCart.PUSH_REACH \
+				and absf(feet.y - k.position.y) < 1.0:
+			push = Vector3(vel.x, 0, vel.z)
+		k.step(dt, push)
 
 
 ## A bullet reached `p` (terrain frame): a device or cable there breaks. A
@@ -1279,6 +1360,10 @@ func clear() -> void:
 		WiringLaser.on_remove(self, c, devices[c])   # its beam's boxes
 	devices.clear()
 	WiringSmoke.clear(self)
+	for k in carts:
+		if is_instance_valid(k):
+			k.queue_free()
+	carts.clear()
 	_occupied.clear()
 	sites.clear()
 	sealed_devices.clear()
@@ -2951,6 +3036,7 @@ func readout(target: Dictionary) -> String:
 		parts.append_array(WiringSmoke.readout(self, c, d))
 		parts.append_array(WiringBoulder.readout(self, c, d))
 		parts.append_array(WiringPortal.readout(self, c, d))
+		parts.append_array(WiringRails.readout(self, c, d))
 		parts.append_array(WiringLinks.readout(self, c, d))
 		parts.append_array(WiringPipes.readout(self, c, d))
 		if WiringTurns.is_turntable(d.item):
@@ -3177,6 +3263,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringPipes.build_piece(self, root, item, box, facing)
 		"portal", "tpad":
 			WiringPortal.build(self, root, item, box, facing)
+		"rail":
+			WiringRails.build(self, root, box)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever", "statue":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
@@ -3593,6 +3681,8 @@ func _show_device(c: Vector3i) -> void:
 			WiringPipes.show_piece(self, d, node)
 		"portal", "tpad":
 			WiringPortal.show(self, d, node)
+		"rail":
+			WiringRails.show(self, c, node)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever", "statue":
 			PuzzleSites.show(self, d, node)
 		"switch":
@@ -3712,6 +3802,12 @@ func to_save() -> Dictionary:
 	for k in wires:
 		wflat.append_array([k.x, k.y, k.z])
 	var out := {"cables": flat, "devices": devs, "wires": wflat}
+	if not carts.is_empty():
+		var cs: Array = []
+		for k in carts:
+			if is_instance_valid(k):
+				cs.append([k.cell.x, k.cell.y, k.cell.z, k.dir.x, k.dir.z, k.t, k.speed])
+		out["carts"] = cs
 	if not pipes.is_empty():
 		var pflat: Array = []
 		var bflat: Array = []
@@ -3737,6 +3833,7 @@ func restore(saved) -> void:
 	clear()
 	if not (saved is Dictionary):
 		return
+	_carts_saved = saved.get("carts", []) if saved.get("carts") is Array else []
 	var flat = saved.get("cables", [])
 	if flat is Array:
 		for i in range(0, flat.size() - 2, 3):
