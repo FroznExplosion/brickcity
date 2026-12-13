@@ -181,6 +181,10 @@ const DEVICES := {
 	&"pipe_straight": {"kind": "pipepiece", "plates": 3, "facing": true},
 	&"pipe_elbow": {"kind": "pipepiece", "plates": 3, "facing": true},
 	&"pipe_tee": {"kind": "pipepiece", "plates": 3, "facing": true},
+	# Teleporters (section 44): wiring_portal.gd. A doorway 3 wide, 5 courses;
+	# a pad 2 x 2.
+	&"portal": {"kind": "portal", "plates": 15, "w": 3, "facing": true},
+	&"teleport_pad": {"kind": "tpad", "plates": 1, "w": 2, "d": 2},
 	# Stage 7 (section 20): scripts/wiring/wiring_links.gd. A receiver drives
 	# every side (omni); a transmitter drives nothing.
 	&"wire_transmitter": {"kind": "transmitter", "plates": 3},
@@ -314,6 +318,8 @@ var crushed := 0
 var boulders_rolled := 0
 ## Pawns standing on glue or ice the wiring set (WiringFloor.floors).
 var floored := {}
+## The last laying order handed to a portal or pad (their rings, section 44).
+var portal_order := 0
 var _changed_cells: Array[Vector3i] = []
 var _logic_dirty := false
 var _draw_dirty := false
@@ -606,7 +612,7 @@ func _live() -> bool:
 			return true    # a quarter still to make
 		if k == "winch" and WiringWinch.live(self, c, d):
 			return true    # still winching
-		if k == "crumble" or k == "spring" or k == "glue" or k == "ice" or k == "weight" or k == "sound" or k == "laser" or k == "float" \
+		if k == "crumble" or k == "spring" or k == "glue" or k == "ice" or k == "portal" or k == "tpad" or k == "weight" or k == "sound" or k == "laser" or k == "float" \
 				or (k == "smoke" and bool(d.on)) or k == "boulder" \
 				or (k == "turret" and int(d.prev) > 0) \
 				or ((k == "spikes" or k == "blade") and bool(d.on)):
@@ -887,6 +893,7 @@ func place_device(c0: Vector3i, item: StringName, on := false, force := false, f
 	WiringSecret.on_place(self, c, devices[c])
 	WiringSense.on_place(self, c, devices[c])
 	WiringFloat.on_place(self, c, devices[c])
+	WiringPortal.on_place(self, c, devices[c])
 	PuzzleSites.on_place(self, c, devices[c], force)
 	if not sites.is_empty() and not force:
 		PuzzleSites.reseal(self)   # a receiver put on a site's channel is sealed with it
@@ -966,6 +973,8 @@ func use_device(c: Vector3i, how := "use") -> bool:
 				WiringSmoke.use(self, c, d)
 			"pipepiece":
 				WiringPipes.turn_piece(self, c, d)
+			"portal", "tpad":
+				WiringPortal.use(self, c, d, how)
 			"turret":
 				if how == "use2":
 					return WiringSense.use_who(self, c, d)
@@ -1601,6 +1610,7 @@ func _evaluate() -> void:
 	WiringLaser.evaluate(self, bodies)   # lasers, mirrors, receivers (42.4)
 	WiringFloat.evaluate(self)   # float bricks (42.5)
 	WiringBoulder.evaluate(self)   # boulders let go (42.7)
+	WiringPortal.evaluate(self)   # portals and pads (44)
 	# 3e. Puzzle sites: checked where something changed; a solved site's
 	# solve brick and channel on (Docs/MinePuzzles.md 2.2).
 	PuzzleSites.evaluate(self)
@@ -2940,6 +2950,7 @@ func readout(target: Dictionary) -> String:
 		parts.append_array(WiringFloat.readout(self, c, d))
 		parts.append_array(WiringSmoke.readout(self, c, d))
 		parts.append_array(WiringBoulder.readout(self, c, d))
+		parts.append_array(WiringPortal.readout(self, c, d))
 		parts.append_array(WiringLinks.readout(self, c, d))
 		parts.append_array(WiringPipes.readout(self, c, d))
 		if WiringTurns.is_turntable(d.item):
@@ -3164,6 +3175,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringBoulder.build(self, root, box)
 		"pipepiece":
 			WiringPipes.build_piece(self, root, item, box, facing)
+		"portal", "tpad":
+			WiringPortal.build(self, root, item, box, facing)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever", "statue":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
@@ -3578,6 +3591,8 @@ func _show_device(c: Vector3i) -> void:
 			WiringSmoke.show(self, d, node)
 		"pipepiece":
 			WiringPipes.show_piece(self, d, node)
+		"portal", "tpad":
+			WiringPortal.show(self, d, node)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever", "statue":
 			PuzzleSites.show(self, d, node)
 		"switch":
@@ -3691,6 +3706,7 @@ func to_save() -> Dictionary:
 		WiringKeys.save_extra(d, devs[key_of(c)])
 		WiringSecret.save_extra(d, devs[key_of(c)])
 		WiringSense.save_extra(d, devs[key_of(c)])
+		WiringPortal.save_extra(d, devs[key_of(c)])
 		PuzzleSites.save_extra(d, devs[key_of(c)])
 	var wflat: Array = []
 	for k in wires:
@@ -3761,6 +3777,7 @@ func restore(saved) -> void:
 				WiringLogic.restore_extra(devices[at], e)
 				WiringKeys.restore_extra(devices[at], e)
 				WiringSense.restore_extra(devices[at], e)
+				WiringPortal.restore_extra(self, devices[at], e)
 				if WiringSecret.is_secret(devices[at].item):
 					WiringSecret.restore_extra(devices[at], e)
 					_show_device(at)

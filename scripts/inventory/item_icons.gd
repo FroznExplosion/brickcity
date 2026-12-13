@@ -477,6 +477,15 @@ static func _model(d: Dictionary) -> Node3D:
 				_part(inner, _box(Vector3(1.0, 0.2, 1.0)), _mat(Color(0.35, 0.36, 0.38), 0.6), Vector3(0, 0.1, 0))
 				_part(inner, _box(Vector3(1.0, 0.35, 0.35)), _mat(col, 0.35), Vector3(0, 0.4, 0))
 				_part(inner, _box(Vector3(0.35, 0.36, 0.5)), _mat(col, 0.35), Vector3(0, 0.4, 0.25))
+			elif dm == "portal" or dm == "tpad":
+				if dm == "portal":
+					for z in [-0.4, 0.4]:
+						_part(inner, _box(Vector3(0.25, 1.0, 0.2)), _mat(Color(0.28, 0.26, 0.32), 0.6), Vector3(0, 0.5, z))
+					_part(inner, _box(Vector3(0.25, 0.15, 1.0)), _mat(Color(0.28, 0.26, 0.32), 0.6), Vector3(0, 1.0, 0))
+					_part(inner, _box(Vector3(0.05, 0.85, 0.6)), _mat(col, 0.3), Vector3(0, 0.47, 0))
+				else:
+					_part(inner, _box(Vector3(1.0, 0.2, 1.0)), _mat(Color(0.28, 0.26, 0.32), 0.6), Vector3(0, 0.1, 0))
+					_part(inner, _box(Vector3(0.7, 0.06, 0.7)), _mat(col, 0.3), Vector3(0, 0.23, 0))
 			elif dm == "falsewall":
 				# A grey brick with a faint outline drawn round it.
 				_part(inner, _box(Vector3(0.9, 0.9, 0.9)), _mat(col, 0.8, 0.6), Vector3(0, 0.45, 0))

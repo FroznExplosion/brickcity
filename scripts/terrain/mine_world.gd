@@ -1176,6 +1176,124 @@ func _fly_to(at: Vector3, facing: Vector3) -> void:
 	walker.place(to_global(at), facing)
 
 
+# ---------------------------------------------------------------------------
+# Portals (Docs/MineWiring.md 44): the player's jump
+
+## A jump under way: the portals leave the player alone until it lands.
+var portal_busy := false
+## Jumps made, and how many had to wait for the far side's ground.
+var portal_jumps := 0
+var portal_waits := 0
+## The longest wait for the far side's ground (s).
+var portal_wait_s := 0.0
+## How long a far jump waits for its ground at most (s).
+const PORTAL_WAIT_MAX := 20.0
+
+
+## The player goes through a portal to `feet` (terrain frame), facing `dir`
+## (ZERO: keeps the look) with `vel`. Loaded there: at once. Not loaded: the
+## portal's veil over the screen, the view's radii lowered for the trip, the
+## player flown there (no collision, no gravity) and held until the ground
+## round it is built, then landed, the radii put back (WiringPortal.send).
+func portal_jump(feet: Vector3, dir: Vector3, vel: Vector3, _yaw: float) -> void:
+	if portal_busy:
+		return
+	portal_jumps += 1
+	if portal_loaded(feet):
+		_portal_land(feet, dir, vel)
+		return
+	portal_busy = true
+	portal_waits += 1
+	_portal_far(feet, dir, vel)
+
+
+## Is the ground round `feet` built (the tile it is in and the eight round
+## it; and the cave sections there when it is under the surface)?
+func portal_loaded(feet: Vector3) -> bool:
+	if _streamer == null:
+		return true
+	var tile_m := float(BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
+	var t := Vector2i(floori(feet.x / tile_m), floori(feet.z / tile_m))
+	var built: Array = _streamer.tiles_at()
+	for dx in [-1, 0, 1]:
+		for dz in [-1, 0, 1]:
+			if not built.has(t + Vector2i(dx, dz)):
+				return false
+	if _deep != null:
+		var stud := BrickWorld.get_stud_metres()
+		var plate := BrickWorld.get_plate_metres()
+		var c := Vector3i(floori(feet.x / stud), floori(feet.y / plate), floori(feet.z / stud))
+		if not _deep.ready_box(c - Vector3i(8, 6, 8), c + Vector3i(8, 12, 8)):
+			return false
+	return true
+
+
+func _portal_land(feet: Vector3, dir: Vector3, vel: Vector3) -> void:
+	if on_foot and pawn != null:
+		pawn.place(to_global(feet) + global_transform.basis.y * 0.05)   # by the feet, not the body's middle
+		pawn.body.velocity = global_transform.basis * vel
+		if dir != Vector3.ZERO:
+			FpsRig.face(cam, pawn, global_transform.basis * dir)
+	else:
+		_fly_to(feet + Vector3.UP, dir if dir != Vector3.ZERO else Vector3.FORWARD)
+
+
+func _portal_far(feet: Vector3, dir: Vector3, vel: Vector3) -> void:
+	var veil := _portal_veil(true)
+	var was_foot := on_foot
+	var near: int = _streamer.near_radius if _streamer != null else 0
+	var deep: int = _deep.radius if _deep != null else 0
+	if was_foot:
+		set_on_foot(false)
+	# The view lowered for the trip: the few tiles round the far side first.
+	if _streamer != null:
+		_streamer.near_radius = 1
+		_streamer.keep_radius = 3
+	if _deep != null:
+		_deep.radius = mini(deep, 2)
+	_fly_to(feet + Vector3.UP * 1.6, dir if dir != Vector3.ZERO else Vector3.FORWARD)
+	var t0 := Time.get_ticks_msec()
+	while not portal_loaded(feet) and (Time.get_ticks_msec() - t0) / 1000.0 < PORTAL_WAIT_MAX:
+		await get_tree().process_frame
+		_fly_to(feet + Vector3.UP * 1.6, dir if dir != Vector3.ZERO else Vector3.FORWARD)
+	portal_wait_s = maxf(portal_wait_s, (Time.get_ticks_msec() - t0) / 1000.0)
+	# The radii back as they were (only those: apply_view lays the far tier out again).
+	if _streamer != null:
+		_streamer.near_radius = near
+		_streamer.keep_radius = near + 2
+	if _deep != null:
+		_deep.radius = deep
+	if was_foot:
+		set_on_foot(true, feet)
+		if pawn != null:
+			pawn.body.velocity = global_transform.basis * vel
+			if dir != Vector3.ZERO:
+				FpsRig.face(cam, pawn, global_transform.basis * dir)
+	portal_busy = false
+	_portal_veil(false, veil)
+
+
+## The portal's veil: the screen washed violet while a far jump loads.
+func _portal_veil(on: bool, veil: CanvasLayer = null) -> CanvasLayer:
+	if on:
+		var layer := CanvasLayer.new()
+		layer.layer = 90
+		var r := ColorRect.new()
+		r.color = Color(0.35, 0.15, 0.6, 0.0)
+		r.set_anchors_preset(Control.PRESET_FULL_RECT)
+		r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		layer.add_child(r)
+		add_child(layer)
+		r.create_tween().tween_property(r, "color:a", 0.95, 0.25)
+		return layer
+	if veil != null and is_instance_valid(veil):
+		var r2 := veil.get_child(0) as ColorRect
+		var tw := r2.create_tween()
+		tw.tween_property(r2, "color:a", 0.0, 0.35)
+		tw.tween_callback(veil.queue_free)
+	return null
+
+
 ## The eye where it is drawn (global): the one to place nodes from.
 func _eye_render() -> Vector3:
 	return _eye_camera().global_position
