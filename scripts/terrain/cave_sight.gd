@@ -170,7 +170,9 @@ func step(eye: Vector3, view: Basis, half: Vector2, radius: int, up: int, down: 
 		bands.resize(RAY_BANDS)
 		_ray_job = [eye, -view.z, half + Vector2.ONE * RAY_MARGIN_DEG, radius, up, down, view, bands,
 				Time.get_ticks_usec()]
-		_ray_group = WorkerThreadPool.add_group_task(_run_band.bind(_ray_job), RAY_BANDS, -1, false,
+		# High priority: a few ms of work that would otherwise queue behind the
+		# section bakes (Cave view 8 walk: 5.5 ms of work answered in 38-158 ms).
+		_ray_group = WorkerThreadPool.add_group_task(_run_band.bind(_ray_job), RAY_BANDS, -1, true,
 				"cave sight rays")
 	if _every_task < 0 and (_every_dirty or not _have_every or c != _cell):
 		_every_dirty = false
