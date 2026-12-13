@@ -165,7 +165,7 @@ blocking:
   - `tools/probes/wiring_parts_probe.gd` (115 ok: all of 5c)
   - `tools/probes/wiring_medium_probe.gd` (81 ok: all of 5d but the pipe pieces)
   - `puzzle_probe` (135), `inventory_probe` (166) as neighbours.
-  - `res://scenes/terrain_test.tscn -- --gate=wiring` (245 ok, windowed,
+  - `res://scenes/terrain_test.tscn -- --gate=wiring` (273 ok, windowed,
     about 4 min). `--traps`, `--gaps`, `--pipes`, `--turns`, `--bore`, `--parts`, `--medium`, `--portals`, `--carts` run one part
     alone. Each part's patch must start clean (`wr.clear()`): a leftover
     device from an earlier part blocks placing.
