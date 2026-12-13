@@ -16,6 +16,9 @@ extends RefCounted
 ##   wired     a line: a booster on a lever, a detector, a stop rail on a lever:
 ##             the booster launches a standing cart, the detector fires as it
 ##             passes, the stop holds it; the stop's lever lets it go on.
+##   chest     RMB with a chest cart sets one on a rail; RMB on it opens its
+##             slots (the inventory screen, closed again); a cart launched by a
+##             powered booster runs into it and it rolls on (bumped).
 ##   picture   user://dev/wiring_cart.png, wiring_cart_slope.png.
 
 var g = null
@@ -36,8 +39,8 @@ func run(gate) -> void:
 	var s0 := BrickTerrain.surface_plate(x0, z0)
 	var ground := floori(float(s0 + 1) / 3.0) * 3 - 1
 	var top := ground + 24
-	for res in [BrickTerrain.fill_box(Vector3i(x0 - 2, top + 1, z0 - 2), Vector3i(x0 + 21, top + 60, z0 + 21), 0, false),
-			BrickTerrain.fill_box(Vector3i(x0 - 2, ground - 15, z0 - 2), Vector3i(x0 + 21, top, z0 + 21), BrickTerrain.MAT_STONE, false)]:
+	for res in [BrickTerrain.fill_box(Vector3i(x0 - 2, top + 1, z0 - 2), Vector3i(x0 + 21, top + 60, z0 + 27), 0, false),
+			BrickTerrain.fill_box(Vector3i(x0 - 2, ground - 15, z0 - 2), Vector3i(x0 + 21, top, z0 + 27), BrickTerrain.MAT_STONE, false)]:
 		w.terrain_edited(res)
 	await w._frames(30)
 	wr.clear()
@@ -148,5 +151,42 @@ func run(gate) -> void:
 			break
 	g.check("wired: the stop's lever lets it go on (cell %s)" % [wc.cell if wc != null else "none"],
 			wc != null and not wc.held and wc.cell.x > x0 + 11)
+	# --- chest cart: set, opened, bumped
+	var cz := z0 + 23
+	for i in 14:
+		wr.place_device(Vector3i(x0 + 2 + i, y, cz), &"booster_rail" if i == 0 else &"rail")
+	var clev := Vector3i(x0 + 2, y, cz - 1)
+	wr.place_device(clev, &"lever")
+	await w._frames(6)
+	w.set_on_foot(false)
+	w._fly_to(Vector3((x0 + 6.5) * stud, y * plate + 1.2, (cz - 3.0) * stud), Vector3(0, 0, 1))
+	await w._frames(6)
+	g._hold(&"chest_minecart")
+	var cc_at := Vector3i(x0 + 8, y, cz)
+	w.builder.target = {"device": cc_at, "position": WiringRails.middle(wr, cc_at)}
+	var cc_ok: bool = w.builder.place_target()
+	var cc: WiringCart = null
+	for k in wr.carts:
+		if k.cell == cc_at:
+			cc = k
+	g.check("chest: RMB with a chest cart sets one (%s)" % cc_ok, cc_ok and cc != null and cc.kind == "chest" and cc.slots.size() == 27)
+	if cc != null:
+		w.builder.target = {"cart": cc, "position": cc.position}
+		w.builder.place_target()
+		await w._frames(6)
+		var opened: bool = w.inventory_open()
+		w.close_wire_slots(WiringTraps.slot_key(Vector3i(cc.get_instance_id() % 100000, -99999, 0)))
+		if w.inventory_open():
+			w.toggle_inventory()
+		await w._frames(4)
+		g.check("chest: RMB on it opens its slots", opened)
+		var pc := wr.place_cart(Vector3i(x0 + 2, y, cz), Vector3i(1, 0, 0))
+		wr.use_device(clev)
+		for i in 150:
+			await w._frames(2)
+			if cc.cell.x > cc_at.x + 1:
+				break
+		g.check("chest: a boosted cart runs into it and it rolls on (cell %s, bumps %d)" % [cc.cell, cc.bumps],
+				pc != null and cc.bumps >= 1 and cc.cell.x > cc_at.x)
 	w.set_on_foot(false)   # the picture flies the camera
 	await g._picture(WiringRails.middle(wr, foot) + Vector3(0, 0.3, 0), Vector3(-1.5, 1.4, -2.2), "wiring_cart_slope.png")

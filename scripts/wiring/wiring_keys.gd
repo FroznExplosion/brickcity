@@ -143,6 +143,10 @@ static func evaluate(w) -> void:
 ## when there is nothing that holds items.
 static func slots_in_front(w, c: Vector3i, d: Dictionary):
 	var n: Vector3i = c + SIDES[clampi(int(d.facing), 0, 3)]
+	# A chest cart standing (or passing) on the rail in front (section 45.4).
+	for k in w.carts:
+		if is_instance_valid(k) and k.kind == "chest" and k.cell == n:
+			return k.slots
 	for dy in 3:
 		var o = w._device_at(n + Vector3i(0, dy, 0))
 		if o != null and w.devices.has(o) and w.devices[o].has("slots"):
