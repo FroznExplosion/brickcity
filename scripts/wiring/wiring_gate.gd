@@ -77,6 +77,8 @@ extends RefCounted
 ## after the cheap parts; `--medium` runs it alone.
 ## Teleporters (Docs/MineWiring.md 44): wiring_portal_gate.gd, last;
 ## `--portals` runs it alone.
+## Minecarts (Docs/MineWiring.md 45): wiring_cart_gate.gd, last; `--carts`
+## runs it alone.
 ## Preloaded by mine_world.gd (`--gate=wiring`).
 
 var w: Node = null
@@ -100,6 +102,10 @@ func run(host: Node) -> void:
 	w.builder.aim_trees = false
 	if "--traps" in OS.get_cmdline_user_args():
 		await _traps()   # the traps kit alone (Docs/MineWiring.md 19)
+		_finish()
+		return
+	if "--carts" in OS.get_cmdline_user_args():
+		await _carts()   # minecarts alone (Docs/MineWiring.md 45)
 		_finish()
 		return
 	if "--portals" in OS.get_cmdline_user_args():
@@ -651,6 +657,7 @@ func run(host: Node) -> void:
 	await _parts()
 	await _medium()
 	await _portals()
+	await _carts()
 	_finish()
 
 
@@ -668,6 +675,11 @@ func _traps() -> void:
 ## The turntable: scripts/wiring/wiring_turn_gate.gd.
 func _turns() -> void:
 	await preload("res://scripts/wiring/wiring_turn_gate.gd").new().run(self)
+
+
+## Minecarts: scripts/wiring/wiring_cart_gate.gd.
+func _carts() -> void:
+	await preload("res://scripts/wiring/wiring_cart_gate.gd").new().run(self)
 
 
 ## Teleporters: scripts/wiring/wiring_portal_gate.gd.

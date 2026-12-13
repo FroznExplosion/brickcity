@@ -1188,6 +1188,51 @@ var portal_waits := 0
 var portal_wait_s := 0.0
 ## How long a far jump waits for its ground at most (s).
 const PORTAL_WAIT_MAX := 20.0
+## The cart ridden (Docs/MineWiring.md 45), or null.
+var riding_cart = null
+
+
+## RMB on a cart: in it -- carried each frame, looking round freely, W / S
+## pushing it on or braking it (WiringCart.step), jump to get out.
+func enter_cart(cart) -> void:
+	if riding_cart != null or not on_foot or pawn == null:
+		return
+	riding_cart = cart
+	cart.rider = true
+	pawn.floor_speed = 0.0     # the legs do not walk the cart
+
+
+func _leave_cart() -> void:
+	var cart = riding_cart
+	riding_cart = null
+	if pawn != null:
+		pawn.floor_speed = 1.0
+	if cart == null or not is_instance_valid(cart):
+		return
+	cart.rider = false
+	# Out beside it, a step to its side.
+	var side := Vector3(-cart.dir.z, 0, cart.dir.x) * 0.6
+	pawn.place(to_global(cart.position + side + Vector3(0, 0.2, 0)))
+
+
+## Carts each frame; the rider carried with theirs.
+func _carts_step(delta: float) -> void:
+	if wiring == null:
+		return
+	var feet := player_feet_local() if on_foot else Vector3.INF
+	var vel := Vector3.ZERO
+	if pawn != null and on_foot and riding_cart == null:
+		vel = global_transform.basis.inverse() * pawn.body.velocity
+	wiring.step_carts(delta, feet if riding_cart == null else Vector3.INF, vel)
+	if riding_cart == null:
+		return
+	if not is_instance_valid(riding_cart) or not on_foot or Input.is_action_just_pressed(&"jump"):
+		_leave_cart()
+		return
+	pawn.place(to_global(riding_cart.position + Vector3(0, WiringCart.SEAT, 0)))
+	pawn.body.velocity = global_transform.basis * riding_cart.velocity()
+
+
 ## Pre-warm (section 44.3): within this many metres of a portal or pad, the
 ## ground round where it leads is held built (the streamer's `pinned`).
 const PORTAL_WARM_NEAR := 12.0
@@ -2397,6 +2442,7 @@ func _process(delta: float) -> void:
 	_behind_follow(eye)
 	_warm_light_step(eye)
 	_portal_warm_step(delta)   # portals' far sides loaded ahead (Docs/MineWiring.md 44.3)
+	_carts_step(delta)   # minecarts, and the one ridden (Docs/MineWiring.md 45)
 	_streamer.follow(Vector2(eye.x, eye.z))
 	_detail_step()
 	var pd := Time.get_ticks_usec()
@@ -6433,7 +6479,8 @@ func _run_stop_gate() -> void:
 	var stud := BrickWorld.get_stud_metres()
 	var plate := BrickWorld.get_plate_metres()
 	# --walk --cave: the walk is in a cave, 4-28 m under the ground, steered
-	# along the cave floor (_cave_steer); its own cost is printed apart.
+	# along a route over the cave floor found first (_cave_path); its own cost
+	# is printed apart.
 	var cave := walk and "--cave" in OS.get_cmdline_user_args()
 	var dir := Vector3(1.0, 0.0, 0.3).normalized()
 	var cpos := Vector3.ZERO
@@ -6442,8 +6489,9 @@ func _run_stop_gate() -> void:
 	var cave_turns := 0
 	var cave_back := 0
 	var cave_far := 0.0
-	var cave_rock := 0
 	var cave0 := Vector3.ZERO
+	var cave_t := 0.0
+	var cave_i0 := -1
 	if cave:
 		var e := _eye()
 		var c := _find_walk_cave(Vector2i(floori(e.x / stud), floori(e.z / stud)))
@@ -6453,10 +6501,10 @@ func _run_stop_gate() -> void:
 			return
 		cfloor = c.y
 		cpos = Vector3((c.x + 0.5) * stud, (c.y + 1) * plate, (c.z + 0.5) * stud)
-		dir = _cave_open_dir(c.x, c.y, c.z)[0]
+		dir = Vector3(_walk_path[1].x - c.x, 0, _walk_path[1].z - c.z).normalized()
 		cave0 = cpos
-		print("[mine-stop] cave walk from (%d, %d, %d), %.0f m under the ground" % [c.x, c.y, c.z,
-				_ground_m(c.x, c.z) - cpos.y])
+		print("[mine-stop] cave walk from (%d, %d, %d), %.0f m under the ground, a route of %d studs" % [c.x, c.y, c.z,
+				_ground_m(c.x, c.z) - cpos.y, _walk_path.size()])
 		_fly_to(cpos + Vector3(0, 1.7, 0), dir)
 		walker.pitch = -0.1
 	else:
@@ -6490,16 +6538,26 @@ func _run_stop_gate() -> void:
 	while Time.get_ticks_msec() - t0 < secs:
 		if cave:
 			var cu := Time.get_ticks_usec()
-			var st: Array = _cave_steer(cpos, cfloor, dir, speed * get_process_delta_time())
-			cpos = st[0]
-			cfloor = st[1]
-			if st[2] != dir:
-				cave_turns += 1
-			if st[3] == 2:
+			# Along the route, a stud a node; back along it at its end.
+			cave_t += speed * get_process_delta_time() / stud
+			if cave_t >= _walk_path.size() - 1:
+				_walk_path.reverse()
+				cave_t = 0.0
 				cave_back += 1
-			elif st[3] == 3:
-				cave_rock += 1
-			dir = st[2]
+			var i0 := floori(cave_t)
+			var a: Vector3i = _walk_path[i0]
+			var b: Vector3i = _walk_path[i0 + 1]
+			var f := cave_t - i0
+			var nd := Vector3(b.x - a.x, 0, b.z - a.z).normalized()
+			if i0 != cave_i0 and i0 > 0:
+				# A turn where the route's next step leaves its last one's way.
+				var pa: Vector3i = _walk_path[i0 - 1]
+				if Vector3(a.x - pa.x, 0, a.z - pa.z).normalized().dot(nd) < 0.5:
+					cave_turns += 1
+			cave_i0 = i0
+			dir = dir.lerp(nd, 0.2).normalized()
+			cfloor = a.y if f < 0.5 else b.y
+			cpos = Vector3((lerpf(a.x, b.x, f) + 0.5) * stud, (cfloor + 1) * plate, (lerpf(a.z, b.z, f) + 0.5) * stud)
 			cave_far = maxf(cave_far, Vector2(cpos.x - cave0.x, cpos.z - cave0.z).length())
 			walker.place(to_global(cpos + Vector3(0, 1.7, 0)), dir)
 			walker.pitch = -0.1
@@ -6613,8 +6671,8 @@ func _run_stop_gate() -> void:
 		print("[mine-stop] moving: far rings re-anchored %d times, the last %.1f ms (%s)" % [_reanchors,
 				_last_reanchor_ms, _reanchor_parts])
 	if cave:
-		print("[mine-stop] cave walk: reached %.0f m from the start, %d turns, %d dead ends, %d frames in rock (no way found), steering worst %.2f ms (in process); deep tier %s"
-				% [cave_far, cave_turns, cave_back, cave_rock, cave_us / 1000.0, _deep.report()])
+		print("[mine-stop] cave walk: reached %.0f m from the start, %d turns, %d times back along the route, steering worst %.2f ms (in process); deep tier %s"
+				% [cave_far, cave_turns, cave_back, cave_us / 1000.0, _deep.report()])
 	# Worst ms per "<kind> <step>" only: the tallies (" n", " count", ...) are
 	# in the same dictionary and, sorted with them, filled the top 10 alone.
 	var inst_keys := TerrainTile.instance_ms.keys().filter(func(k) -> bool:
@@ -6700,6 +6758,8 @@ func _run_stop_gate() -> void:
 ## --cave's start: a cave room 4-28 m under the ground (tall enough to
 ## stand in, a floor 3 x 3 studs) near `c0`, studs. x = 1 << 30: none.
 func _find_walk_cave(c0: Vector2i) -> Vector3i:
+	var tried := 0
+	var best: Array[Vector3i] = []
 	for r in range(0, 900, 6):
 		for k in 8:
 			var a := TAU * k / 8.0 + r * 0.37
@@ -6720,10 +6780,64 @@ func _find_walk_cave(c0: Vector2i) -> Vector3i:
 				for dx in range(-1, 2):
 					if _cave_floor(x + dx, z + dz, yp) != yp:
 						flat = false
-			# Not a pocket: a way out at least 60 studs (21 m) long.
-			if flat and int(_cave_open_dir(x, yp, z)[1]) >= 60:
+			if not flat:
+				continue
+			# Not a pocket: a route over the cave floor at least 150 studs
+			# (52 m) long. The new caves' floors are rough (TerrainGen2.md
+			# 2): a heading held and a wall followed stayed in one room.
+			tried += 1
+			var path := _cave_path(Vector3i(x, yp, z), 4000)
+			if path.size() >= 150:
+				_walk_path = path
 				return Vector3i(x, yp, z)
+			if path.size() > best.size():
+				best = path
+			if tried >= 80:
+				break
+		if tried >= 80:
+			break
+	# None that long: the longest found, if it is a walk at all.
+	print("[mine-stop] cave walk: no 150-stud route in %d rooms, the longest %d studs" % [tried, best.size()])
+	if best.size() >= 60:
+		_walk_path = best
+		return best[0]
 	return Vector3i(1 << 30, 0, 0)
+
+
+## The cave walk's route (from _find_walk_cave): floor cells a stud apart.
+var _walk_path: Array[Vector3i] = []
+
+
+## The longest walk from `start` over the cave floor (a breadth-first search
+## of up to `budget` columns, steps of _cave_floor's): the cells from start to
+## the one farthest by steps, (x, floor plate, z) each.
+func _cave_path(start: Vector3i, budget: int) -> Array[Vector3i]:
+	var prev := {Vector2i(start.x, start.z): Vector3i(1 << 30, 0, 0)}
+	var at := {Vector2i(start.x, start.z): start}
+	var q: Array[Vector3i] = [start]
+	var head := 0
+	var last := start
+	while head < q.size() and q.size() < budget:
+		var c: Vector3i = q[head]
+		head += 1
+		last = c
+		for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var k := Vector2i(c.x + d.x, c.z + d.y)
+			if prev.has(k):
+				continue
+			var f := _cave_floor(k.x, k.y, c.y, 9)
+			if f == -(1 << 30):
+				continue
+			var n := Vector3i(k.x, f, k.y)
+			prev[k] = c
+			at[k] = n
+			q.append(n)
+	var path: Array[Vector3i] = []
+	var cur := last
+	while cur.x != 1 << 30:
+		path.push_front(cur)
+		cur = prev[Vector2i(cur.x, cur.z)]
+	return path
 
 
 ## Room for the walker over a floor brick at plate `fp`: 13 plates (1.8 m).
@@ -6736,11 +6850,11 @@ func _cave_body_free(x: int, fp: int, z: int) -> bool:
 	return true
 
 
-## The floor a walker at floor `fp` reaches in column (x, z): a step up or
-## down of 6 plates (0.8 m). Not more down: from a deeper pit it could not
+## The floor a walker at floor `fp` reaches in column (x, z): a step up of
+## `up` plates (6: 0.8 m; the cave walk's route search climbs 9) or down 6. Not more down: from a deeper pit it could not
 ## climb back. -(1 << 30): none.
-func _cave_floor(x: int, z: int, fp: int) -> int:
-	for y in range(fp + 6, fp - 7, -1):
+func _cave_floor(x: int, z: int, fp: int, up := 6) -> int:
+	for y in range(fp + up, fp - 7, -1):
 		if _cave_body_free(x, y, z):
 			return y
 	return -(1 << 30)
@@ -6765,36 +6879,6 @@ func _cave_open_dir(x: int, fp: int, z: int) -> Array:
 			best_n = n
 			best = d
 	return [best, best_n]
-
-
-## One step of the cave walk: `pos` (terrain frame, the feet), on floor
-## `fp`, heading `dir`, `step` metres. Looks 1.2 m ahead; blocked, it
-## follows the wall on its left: right turns first (to 157 degrees), then
-## left, else back, so it leaves a dead end instead of bouncing in it. Returns
-## [pos, floor, dir, 0 ahead | 1 turned | 2 turned back | 3 no way].
-func _cave_steer(pos: Vector3, fp: int, dir: Vector3, step: float) -> Array:
-	var stud := BrickWorld.get_stud_metres()
-	var plate := BrickWorld.get_plate_metres()
-	var how := 0
-	var tries := [0.0]
-	for i in range(1, 8):
-		tries.append(-i * PI / 8.0)
-	for i in range(1, 8):
-		tries.append(i * PI / 8.0)
-	tries.append(PI)
-	for t: float in tries:
-		var d := dir.rotated(Vector3.UP, t)
-		var la := pos + d * 1.2
-		var f := _cave_floor(floori(la.x / stud), floori(la.z / stud), fp)
-		if f == -(1 << 30):
-			continue
-		var np := pos + d * step
-		var nf := _cave_floor(floori(np.x / stud), floori(np.z / stud), fp)
-		if nf == -(1 << 30):
-			continue
-		how = 0 if t == 0.0 else (2 if t == PI else 1)
-		return [Vector3(np.x, (nf + 1) * plate, np.z), nf, d, how]
-	return [pos, fp, dir, 3]
 
 
 ## -- --gate=spawn: the first new ground after the world is made. Flying at

@@ -78,8 +78,9 @@ LMB, facing, wrench) and `mine_world.gd` (setup, check, shot, blast, save,
    (MineWiring.md 42: ten steps, each merged). Tests:
    `tools/probes/wiring_medium_probe.gd` (81 ok; the pipe pieces in
    `wiring_pipes_probe`), `--gate=wiring --medium`. Teleporters and
-   minecarts: planned 2026-12-12 (MineWiring.md 43), teleporters first
-   (T1-T5), then minecarts (M1-M4, one brick wide first).
+   minecarts: planned 2026-12-12 (MineWiring.md 43). **Teleporters T1-T5
+   DONE 2026-12-12** (MineWiring.md 44; `wiring_portal_probe`, `--portals`).
+   **Minecarts M1-M4 -- NEXT** (one brick wide first).
 5. **8 Generated traps -- NEXT after the big two are talked over**: the world stamps trap rooms (dungeons, towers)
    into the field, using the 5c/5d parts.
 6. **2b Ponder-style dioramas**: a small animated scene per part, played
@@ -164,7 +165,7 @@ blocking:
   - `tools/probes/wiring_medium_probe.gd` (81 ok: all of 5d but the pipe pieces)
   - `puzzle_probe` (135), `inventory_probe` (166) as neighbours.
   - `res://scenes/terrain_test.tscn -- --gate=wiring` (245 ok, windowed,
-    about 4 min). `--traps`, `--gaps`, `--pipes`, `--turns`, `--bore`, `--parts`, `--medium` run one part
+    about 4 min). `--traps`, `--gaps`, `--pipes`, `--turns`, `--bore`, `--parts`, `--medium`, `--portals` run one part
     alone. Each part's patch must start clean (`wr.clear()`): a leftover
     device from an earlier part blocks placing.
   - Never run `terrain_test.tscn` without a `--gate` flag: it re-saves the

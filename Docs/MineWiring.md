@@ -2519,6 +2519,107 @@ whose partner is 1714 studs off, that side is built ahead (it was not at
 first), and walking in jumps with no wait. The far test before it runs with
 the setting off, in memory only (gates never save settings).
 
+### 44.4 T4, inboxes (2026-12-12)
+
+- Each end keeps an **inbox** (saved): a creature or an item sent to an end
+  whose ground is not loaded (`WiringPortal.loaded` -> `MineWorld.portal_loaded`)
+  is taken out of the world into it -- an item as its stack and its speed
+  (turned as it went through), a creature as its kind and health -- at most
+  8 creatures and 32 items (then they go on as if it were loaded). The
+  player's own jump waits for the ground instead (44.2).
+- **Delivered** once that end's ground is loaded: items come out at its exit
+  still moving as they went in (a toss comes out tossed), creatures walk out
+  (`MineMobs.spawn_one`, a zombie `spawn_zombie` with its health). Both
+  ends loaded: the hand-over is instant, as before.
+- **Creatures left behind**: a wild creature within 6 m of an end when the
+  player leaves it behind (`MineMobs._tiers`, which forgot wild ones) is
+  kept by that end -- or, one time in two, goes through into the next end's
+  inbox (`keep_mob`). A small change in `scripts/mobs/mine_mobs.gd`. Penned
+  animals are parked as before.
+- The readout says what is waiting.
+
+### 44.5 T5, creatures of the far side's biome (2026-12-12)
+
+- `content/base/data/spawns/biome_spawns.json` (the user's pick: a biome
+  table): which creatures live in which biome, with weights, for every one of
+  the 20 surface biomes. Not in `data/creatures` (CreatureBook reads every file
+  there). A mod's file of the same name replaces it (`ContentPacks.resolve`).
+- Every 2-5 minutes an end whose SENDER (the end before it on its ring) is
+  not loaded -- the creature came from somewhere unseen -- and which is itself
+  loaded and working lets out a creature of the sender's biome
+  (`WiringPortal.arrivals`, `pick` by weight).
+- **Unless it is shut in**: the creatures' own pen check
+  (`TerrainNav.free_reach` from its exit, a deer's body, the pens' reach)
+  finds nothing can walk away from it -- a portal fenced or walled off, in a
+  pit, on a small island -- then nothing comes (counted, `shut_out`). A wired
+  end that is unpowered lets nothing out either.
+
+Tests: `wiring_portal_probe` -- 26 ok: T4's 7 (an item waits in an unloaded
+pad's inbox with its speed and comes out when loaded; a creature kept on a
+high roll, sent on a low one, not kept 10 m off; inboxes saved) and T5's 5
+(the table loads; an arrival of the sender's biome when due; shut in:
+nothing, counted; the sender loaded: nothing). `--gate=wiring --portals` --
+13 ok: T4's 2 (an item tossed into the near portal waits at the unloaded far
+one and comes out once the player's arrival loads it -- the player standing
+there may pick it up at once, so the portal's count is the check) and T5's 2
+(on the walled-off test slab the real pen check shuts it out; answered free,
+a deer of home's biome walks out).
+
+## 45. Minecarts, built (from 2026-12-13)
+
+Section 43.3's plan. Code: `scripts/wiring/wiring_rails.gd` (`WiringRails`),
+`scripts/wiring/wiring_cart.gd` (`WiringCart`); the rider in
+`scripts/terrain/mine_world.gd`. Probe: `tools/probes/wiring_cart_probe.gd`.
+Gate: `--gate=wiring --carts` (`scripts/wiring/wiring_cart_gate.gd`).
+
+### 45.1 M1, rails and the cart (2026-12-13)
+
+- **Rail** (`rail`): a PART a plate thick on top of a brick, one brick wide
+  -- so laying (RMB), taking (LMB), aiming, saving and breaking with its
+  ground are the parts' own. Its shape comes from the rails beside it, at its
+  level: two opposite, straight; two at right angles, a curve; one, straight
+  through it; a junction goes straight on when it can (switches are M3). A
+  rail laid or taken re-shapes its neighbours. (Each rail is a node of its
+  own, as every part is; a long line could be drawn as one mesh later.)
+- **Minecart** (`minecart`, item kind `cart`): RMB on a rail with it sets it
+  there. It runs on the rails, not free physics: a rail, the way it is going,
+  how far to the next rail, a speed (friction 0.35 m/s/s, 8 m/s at most). At
+  a rail with none ahead it takes the turn; at the end of the line it stops
+  on its last rail. Someone walking into it pushes it at their speed (still,
+  pushed the other way, it turns round). Its rail taken: the cart is taken
+  off (survival: its item). LMB takes it back unless ridden. Saved (its rail,
+  way, how far, speed), laid once its rail is back.
+- **Riding**: RMB on a cart -- in. The rider is carried each frame, looks
+  round freely (the legs are stilled, `Pawn.floor_speed` 0), W pushes it on
+  (1.6 m/s/s), S brakes; jump gets out, a step to its side.
+- Recipes: 16 rails from 3 iron and 1 wood; a minecart from 5 iron. The
+  guide's new "Minecarts" group, a tip each, THE LAST RIDE in the traps.
+
+Tests: `wiring_cart_probe` -- 14 ok: shapes (alone, straight, a corner's
+curve); a cart rolls six rails to the end and stops, friction slowing it;
+round a corner; pushed both ways; ridden with W and S (the probe's
+`WiringCart.ride_fn`); taken off when its rail goes; saved. The gate (7 ok):
+an L of rails with a curve at the corner; the builder sets a cart; the player
+gets in, rides round the corner with W held, stays with it, gets out beside
+it; LMB takes the cart.
+
+### 45.2 M2, slopes (2026-12-13)
+
+- A rail joins a rail on the next stud one course up or down (`links` gives
+  steps: a side, maybe with a course up or down). Build a slope as a stair of
+  bricks with a rail on each: the LOWER rail of each step draws a ramp rising
+  a course over its stud (its look, "Ramp"); a straight run prefers going on,
+  level or sloped.
+- The cart moves along a step (a course over a stud, its length counted) and
+  tips with it; on a slope gravity along it (4 m/s/s, gentler than true for
+  play) slows it going up and speeds it going down. Stopped on one, it rolls
+  back. The cart's way up or down is saved.
+
+Tests: `wiring_cart_probe` -- 18 ok, the slope's 4: the rail before a step
+joins the one on it; at 5 m/s a cart climbs to the top end; at 1 m/s it
+cannot and rolls back to the bottom end; going down speeds it up. The gate
+(9 ok): rails up a stone step, the ramp drawn, a cart at 6 m/s climbs it.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

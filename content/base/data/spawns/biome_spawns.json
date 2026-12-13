@@ -1,0 +1,25 @@
+{
+	"_about": "Which creatures live in which biome, with weights (Docs/MineWiring.md 44.5). Used for creatures that walk out of a portal from its far side's biome. A mod or DLC pack's own file of this name replaces this one (ContentPacks.resolve).",
+	"biomes": {
+		"Plains": { "pig": 4, "deer": 2, "rabbit": 3, "boar": 1 },
+		"Meadow": { "pig": 3, "deer": 2, "rabbit": 4 },
+		"Forest": { "deer": 4, "boar": 3, "rabbit": 2, "wolf": 1 },
+		"Birch Forest": { "deer": 4, "rabbit": 3, "boar": 1 },
+		"Dark Forest": { "wolf": 3, "boar": 3, "zombie": 2 },
+		"Taiga": { "wolf": 3, "deer": 3, "rabbit": 2 },
+		"Snowy Taiga": { "wolf": 4, "deer": 2, "rabbit": 2 },
+		"Snowy Plains": { "rabbit": 4, "wolf": 2 },
+		"Windswept Hills": { "deer": 2, "rabbit": 2, "wolf": 2 },
+		"Savanna": { "boar": 3, "deer": 2, "rabbit": 2 },
+		"Jungle": { "boar": 3, "pig": 2, "zombie": 1 },
+		"Desert": { "rabbit": 3, "zombie": 2 },
+		"Badlands": { "rabbit": 2, "zombie": 3 },
+		"Beach": { "pig": 1, "rabbit": 2 },
+		"Snowy Beach": { "rabbit": 2 },
+		"Stony Shore": { "rabbit": 1 },
+		"River": { "deer": 2, "boar": 1 },
+		"Stony Peaks": { "wolf": 1 },
+		"Snowy Peaks": { "wolf": 1 },
+		"Dry Ocean": { "zombie": 1 }
+	}
+}
