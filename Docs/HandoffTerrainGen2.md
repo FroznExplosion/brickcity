@@ -112,3 +112,54 @@ equals a fresh fill" (394 and 222 cells) on main's own copy too.
 The user paces chats by weekly usage (95 % at this handoff, resets
 2026-12-15). Land small merges, one stage at a time, and stop at a merged
 point when usage runs low.
+
+## 8. Update 2026-12-13 (second chat): what was added, what is open
+
+All merged and pushed (main d4a6a9f0); main's DLL rebuilt. Worktree
+`bc-tgen` (branch `terrain-gen2`) is clean and up to date.
+
+| What | Merge | Doc |
+|---|---|---|
+| Stage 4: floating islands per biome (amount, size, variation, height; layers, underside, rims, waterfalls), Floating Islands tab, Sky Islands preset | 2478e27c | TerrainGen2.md 13 |
+| Islands: tile sample skips the air gap (71 -> 61 ms, rest is the island's own bricks); islands follow the 500-cell float rule (probed) | 7837de60 | 13 |
+| Stage 5a: rivers per continent (drainage grid 128 m, priority flood, stepped levels + waterfalls), Rivers tab, dry valleys deleted | b8e69fee | 14 |
+| Stage 5b: network lakes, estuaries, map rivers; lake-size fix; far-tier river tint; dips flood (marsh) instead of levees | b968c9d5, 27813863, 341ce26f | 15 |
+| Stage 6a: streams in their gullies (drainage under a river's) | 61b3f373 | 16 |
+| Stage 6b: rills -- built, OFF by default (cut half pattern bricks) | d4a6a9f0 | 17 |
+| Gates fixed for the new terrain: --gate=mobs (arena waits for its floor), --gate=stop --walk --cave (walks a searched route) | 323b4f01 | -- |
+| TerrainVisibility B1 split OFF by default (A/B: no gain) | 79851f69 | TerrainVisibility.md, end |
+
+**Next, in order:**
+1. **Rills cut whole bricks** (TerrainGen2.md 17 "Next"), then turn them on
+   and check jut_probe passes WITH them, and picture a hillside rill.
+   Check river/stream channel edges for the same half bricks.
+2. Islands as a separate piece (the user wants it, deferred): bakes an
+   island at its own height instead of one tall tile mask.
+3. Open from section 13-16: far-tier water cells at bank height (light blue
+   blocks), flood outlines straight where the reach ends, rivers short on
+   the spawn's continent (small basins), river-network build (~40 ms a
+   continent) and rill patches (~14 ms) can run on the main thread the
+   first time it asks.
+4. Then stage 7 (structures, props, zones, worm caves) and 8 (menu,
+   presets); stage 3 leftovers (cave light, fog, sound, creature tags).
+
+**User decisions (2026-12-12):** erosion only at world generation, never
+from player water; streams/rills there when the ground loads (generated
+as source water, no simulation, no fade); slopes (angled bricks) count as
+plain bricks for water; islands follow the bricks' float rule (500 cells);
+islands should become their own piece (later).
+
+**Traps found this round:**
+- After `git merge main` in the worktree: `python -m SCons` AND `--import`
+  before any windowed run -- stale classes or DLL hung the gates three
+  times (no output, idle CPU until the timeout).
+- Never call `biome_column` from inside the generator's column path
+  (smooth_column and below): it deadlocked against the jagged surface's
+  hook. Ask `smooth_column` (plain ground) there.
+- `lake_top` / `river_at` answer rivers, streams and network lakes too:
+  probes that look for a lake must skip `river_at` water (edge_slopes did).
+- An untracked `.uid` from `--import` in the worktree blocks
+  `git merge main`: delete it (main tracks it).
+- Default GenParams have `lakes` off (presets turn it on); network lakes,
+  rivers' water and rills need it on.
+
