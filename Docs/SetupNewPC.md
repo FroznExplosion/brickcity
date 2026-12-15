@@ -13,7 +13,7 @@ on `main` (`3c630d3f`, pushed).
 | everything (worktrees, merges, Claude Code's Bash) | Git for Windows | **installed 2026-12-15** (2.56.1, `C:\Program Files\Git`) |
 | the build (`python -m SCons`), `heat_sum.py` | Python 3 + SCons | **installed** (3.13.17 user install, SCons 4.11.1) |
 | the build (MSVC) | Visual Studio Build Tools, C++ workload + Windows SDK | **installed** (2022 Build Tools, MSVC 14.44, SDK 10.0.26100) |
-| probes and passes | Godot 4.8 **console** exe | missing; only `OneDrive\Desktop\Godot_v4.8.exe` (it runs headless probes with `--log-file` for output) |
+| probes and passes | Godot 4.8 **console** exe | installed 2026-12-15: `C:\Tools\Godot\Godot_v4.8-stable_win64_console.exe` (and the editor exe beside it; official zip, SHA-512 checked). Use this path in place of CLAUDE.md's 4.6.2 one |
 | editing | VS Code (optional) | **installed** |
 
 Shells opened before the install do not have the new PATH: use
@@ -53,7 +53,7 @@ git config --global user.name "Lukas"
 - VS Code extensions worth adding: *godot-tools* (GDScript) and *C/C++*.
 - Godot: download the 4.8 **console** build too (the Windows zip has both
   `Godot_v4.8-stable_win64.exe` and `..._console.exe`). Put both in a folder
-  outside OneDrive, e.g. `C:\Tools\Godot\`.
+  outside OneDrive, e.g. `C:\Tools\Godot\` (done on this PC).
 
 ## 3. Move the project out of OneDrive (recommended)
 
@@ -70,7 +70,8 @@ In brickcity's main folder:
 1. `git status`: see what is uncommitted (the 4.8 upgrade's own changes to
    `project.godot` and `.import`/`.uid` files, the user's old uncommitted
    `project.godot`, `scenes/terrain_test.tscn`, `CLAUDE.md` edits). Commit the
-   4.8 upgrade on its own.
+   4.8 upgrade on its own. (Done 2026-12-15 as `14382728`; `CLAUDE.md`'s
+   spaces-to-tabs edit was left uncommitted.)
 2. `git worktree prune`: forgets the 60+ worktrees whose folders were on the
    old PC. `.claude\worktrees\` (2.3 GB) is a copy of old chat worktrees whose
    `.git` files point at the old paths; check none holds work you want, then
