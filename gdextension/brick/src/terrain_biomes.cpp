@@ -2257,12 +2257,15 @@ bool river_near(const GenParams &p, uint32_t seed, int x, int z, float extra_m) 
     return false;
 }
 
-static int rill_depth(const GenParams &p, uint32_t seed, int x, int z);
+static int rill_info(const GenParams &p, uint32_t seed, int x, int z);
+constexpr int RILL_NEAR = 4;   ///< rill_info's bit: within RILL_RING of a cut
 
 int river_level_at(const GenParams &p, uint32_t seed, int x, int z) {
-    // A rill's water (6b): the column's own answer.
-    if (p.rills && rill_depth(p, seed, x, z) > 0) {
-        return smooth_column(p, seed, x, z).river;
+    // A rill's water (6b, 17): the column's own answer, which the whole
+    // bricks the rill takes decide (biome_ground), so in its whole ring.
+    // (Never asked from inside the column path: BrickFluid and probes.)
+    if (p.rills && (rill_info(p, seed, x, z) & RILL_NEAR) != 0) {
+        return biome_column(p, seed, x, z).river;
     }
     if (!p.rivers) {
         return INT_MIN;
@@ -2379,13 +2382,34 @@ int lake_level_at(const GenParams &p, uint32_t seed, int x, int z, int *bed) {
 // second course: a rill, there when the section loads. Only near the
 // player matters (a cut 1-2 bricks wide is not seen from far), but it is
 // pure in (x, z) all the same: the far tier just never shows it.
+//
+// WHOLE BRICKS (section 17, 2026-12-15): the patch's cut is only where the
+// rill runs. smooth_column marks it (BColumn::rill_d, rill_near) and keeps
+// the noise's top; the brick-jagged surface (biome_ground, surf_brick) then
+// takes every pattern brick with a cell over a rill column's bed whole, and
+// the columns that brick covers drop with it: the rill is whole bricks wide.
+// Its bed and water are decided there too. smooth_top so never sees a rill,
+// and the pattern's depth bands (which ask it) cannot depend on one.
+//
+// LOCKS (a deadlock, 2026-12-13): a patch is built by the first thread that
+// asks; others wait for it. So nothing a patch build runs may wait on
+// anything that waits on a patch: rill_build asks smooth_column only, with
+// t_no_rills set (no patch in a patch), and smooth_column and everything
+// under it never call the surface hook or biome_column. The hook's own
+// reads (PatternView -> smooth_top) run under NoRills: they never touch a
+// patch. biome_ground (hook, then patches through smooth_column) is outside.
 
 namespace {
 constexpr int RILL_P = 256;   ///< a patch, studs
 constexpr int RILL_M = 96;    ///< its margin, studs
 constexpr int RILL_G = 4;     ///< its grid, studs
+/// How far from a cut a pattern brick touching it may reach (the longest
+/// brick is 6 studs): columns in this ring have no overhang band.
+constexpr int RILL_RING = 5;
 struct RillPatch {
-    std::vector<uint8_t> d;   ///< RILL_P x RILL_P: 0 none, else the cut's depth (courses)
+    /// RILL_P x RILL_P: bits 0-1 the cut's depth (courses, 0 none), bit 2
+    /// (RILL_NEAR) within RILL_RING studs of a cut.
+    std::vector<uint8_t> d;
 };
 struct RLEntry {
     bool ready = false;
@@ -2491,20 +2515,27 @@ static std::shared_ptr<const RillPatch> rill_build(const GenParams &p, uint32_t 
         }
         const uint8_t depth = acc[i] >= amin * 4.0f ? 2 : 1;
         const float rad = depth == 2 ? 1.05f : 0.6f;
+        // The ring: any column a brick touching the cut can reach (a 3x6 at
+        // most: 5 studs along, 2 across, from the cut column's middle).
+        const float ring = rad + (float)RILL_RING + 0.5f;
         const float ax = jx[i], az = jz[i], bx = jx[(size_t)r], bz = jz[(size_t)r];
         const float len = std::sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az));
         const int steps = std::max(1, (int)std::ceil(len * 2.0f));
         for (int s = 0; s <= steps; ++s) {
             const float t = (float)s / (float)steps;
             const float qx = ax + (bx - ax) * t, qz = az + (bz - az) * t;
-            for (int cz = (int)std::floor(qz - rad); cz <= (int)std::floor(qz + rad); ++cz) {
-                for (int cx = (int)std::floor(qx - rad); cx <= (int)std::floor(qx + rad); ++cx) {
+            for (int cz = std::max((int)std::floor(qz - ring), z0); cz <= std::min((int)std::floor(qz + ring), z0 + RILL_P - 1); ++cz) {
+                for (int cx = std::max((int)std::floor(qx - ring), x0); cx <= std::min((int)std::floor(qx + ring), x0 + RILL_P - 1); ++cx) {
                     const float dx = (float)cx + 0.5f - qx, dz = (float)cz + 0.5f - qz;
-                    if (dx * dx + dz * dz > rad * rad || cx < x0 || cz < z0 || cx >= x0 + RILL_P || cz >= z0 + RILL_P) {
+                    const float d2 = dx * dx + dz * dz;
+                    if (d2 > ring * ring) {
                         continue;
                     }
                     uint8_t &d = pt->d[(size_t)(cx - x0) + (size_t)RILL_P * (size_t)(cz - z0)];
-                    d = std::max(d, depth);
+                    d |= (uint8_t)RILL_NEAR;
+                    if (d2 <= rad * rad && (d & 3) < depth) {
+                        d = (uint8_t)((d & ~3) | depth);
+                    }
                 }
             }
         }
@@ -2575,8 +2606,10 @@ static std::shared_ptr<const RillPatch> rill_patch(const GenParams &p, uint32_t 
 NoRills::NoRills() : was_(t_no_rills) { t_no_rills = true; }
 NoRills::~NoRills() { t_no_rills = was_; }
 
-/// The rill cut at column (x, z), courses (0 none).
-static int rill_depth(const GenParams &p, uint32_t seed, int x, int z) {
+/// The patch's byte at column (x, z): the cut's depth (bits 0-1) and
+/// RILL_NEAR; 0 where this thread has no rills (a patch's own samples, the
+/// far tier, the pattern's depth bands).
+static int rill_info(const GenParams &p, uint32_t seed, int x, int z) {
     if (!p.rills || t_no_rills || t_no_rivers) {
         return 0;
     }
@@ -2585,73 +2618,56 @@ static int rill_depth(const GenParams &p, uint32_t seed, int x, int z) {
     return pt->d[(size_t)(x - px * RILL_P) + (size_t)RILL_P * (size_t)(z - pz * RILL_P)];
 }
 
-/// rill_depth even where this thread has rills off (a rill's own neighbour
-/// test, which asks the plain ground round it).
-static int rill_depth_any(const GenParams &p, uint32_t seed, int x, int z) {
-    if (!p.rills || t_no_rivers) {
-        return 0;
-    }
-    const int px = fdiv(x, RILL_P), pz = fdiv(z, RILL_P);
-    const std::shared_ptr<const RillPatch> pt = rill_patch(p, seed, px, pz);
-    return pt->d[(size_t)(x - px * RILL_P) + (size_t)RILL_P * (size_t)(z - pz * RILL_P)];
+int rill_at(const GenParams &p, uint32_t seed, int x, int z) {
+    return rill_info(p, seed, x, z) & 3;
 }
 
-/// The column's rill (smooth_column, after the rivers): cut down, water in it.
-static void rill_column(const GenParams &p, uint32_t seed, int x, int z, BColumn &col) {
+/// The column's rill (smooth_column, after the rivers): marked, NOT cut --
+/// the noise's top stays, and biome_ground takes whole bricks (17). In the
+/// ring round a cut no overhang band, so the column rule applies there.
+static void rill_mark(const GenParams &p, uint32_t seed, int x, int z, BColumn &col) {
     if (col.basin || col.lake || col.river != INT_MIN) {
         return;
     }
-    const int d = rill_depth(p, seed, x, z);
-    if (d == 0) {
-        // Beside a rill: the plain top (no brick-jagged surface, no overhang
-        // band), so the rill's water, capped by this ground, is held by it.
-        static const int NX[4] = { 1, -1, 0, 0 }, NZ[4] = { 0, 0, 1, -1 };
-        for (int k = 0; k < 4; ++k) {
-            if (rill_depth(p, seed, x + NX[k], z + NZ[k]) > 0) {
-                col.lake = true;
-                col.amp = 0;
-                col.bound_p = (col.sb + 1) * PLATES_PER_CELL - 1;
-                break;
-            }
-        }
+    const int b = rill_info(p, seed, x, z);
+    if ((b & RILL_NEAR) == 0) {
         return;
     }
-    if (col.sb - d < fbrick(p.sea_m)) {
-        return;
+    col.rill_near = true;
+    const int d = b & 3;
+    if (d > 0 && col.sb - d >= fbrick(p.sea_m)) {
+        col.rill_d = (uint8_t)d;
     }
+    if (col.amp > 0) {
+        col.amp = 0;
+        col.bound_p = (col.sb + 1) * PLATES_PER_CELL - 1;
+    }
+}
+
+/// A rill's bed and water with no pattern bricks to follow (the surface hook
+/// off): the column cut alone, as stage 6b first did. Water a course under
+/// the rim (so only a 2-course cut holds any) and a course under the ground
+/// of every dry neighbour (one beside it that is no rill): on a side slope
+/// the downhill side is lower, and it would pour out.
+static void rill_cut_plain(const GenParams &p, uint32_t seed, int x, int z, BColumn &col) {
     const int top = col.sb;
-    col.sb = top - d;
-    col.sb_raw = col.sb;
-    // Water a course under the rim (so only a 2-course cut holds any), and a
-    // course under the ground of every dry neighbour (one beside it that is no
-    // rill): on a side slope the downhill side is lower, and it would pour
-    // out. No water over the bed so: a dry cut.
-    int water = top - 1;   // a course under the rim: a 1-course cut stays dry
-    {
-        const NoRills plain;
-        static const int NX[4] = { 1, -1, 0, 0 }, NZ[4] = { 0, 0, 1, -1 };
-        for (int k = 0; k < 4; ++k) {
-            const int nx = x + NX[k], nz = z + NZ[k];
-            if (rill_depth_any(p, seed, nx, nz) > 0) {
-                continue;
-            }
-            // The plain ground only: biome_column here (the brick-jagged
-            // surface's hook) deadlocked against a thread holding the hook's
-            // lock while waiting for this patch (2026-12-13).
-            const BColumn n = smooth_column(p, seed, nx, nz);
-            if (n.river == INT_MIN && !n.basin) {
-                water = std::min(water, n.sb - 1);
-            }
+    col.sb = top - col.rill_d;
+    int water = top - 1;
+    static const int NX[4] = { 1, -1, 0, 0 }, NZ[4] = { 0, 0, 1, -1 };
+    for (int k = 0; k < 4; ++k) {
+        const int nx = x + NX[k], nz = z + NZ[k];
+        if ((rill_info(p, seed, nx, nz) & 3) != 0) {
+            continue;
+        }
+        const BColumn n = smooth_column(p, seed, nx, nz);
+        if (n.river == INT_MIN && !n.basin) {
+            water = std::min(water, n.sb - 1);
         }
     }
     col.river = water > col.sb ? water : INT_MIN;
-    col.lake = true;   // the cut keeps the noise's top (as a channel's)
-    col.amp = 0;       // and no overhang band over it (slopes mostly have one)
     col.top = MAT_GRAVEL;
     col.snow = false;
     col.bound_p = (col.sb + 1) * PLATES_PER_CELL - 1;
-    const float deepest = std::max(p.caves ? p.cave_max_depth_m : 0.0f, p.ravines ? p.ravine_depth_m : 0.0f);
-    col.low_p = (col.sb - fbrick(deepest) - 2) * PLATES_PER_CELL;
 }
 
 static BColumn smooth_column(const GenParams &p, uint32_t seed, int x, int z) {
@@ -2676,7 +2692,7 @@ static BColumn smooth_column(const GenParams &p, uint32_t seed, int x, int z) {
         river_column(p, seed, x, z, col);
     }
     if (p.rills) {
-        rill_column(p, seed, x, z, col);
+        rill_mark(p, seed, x, z, col);
     }
     return col;
 }
@@ -2704,15 +2720,23 @@ namespace {
 struct SurfCol {
     int x = INT_MIN, z = 0;
     uint32_t seed = 0, epoch = 0;
+    bool no_rills = false;   ///< made under NoRills (the far tier's threads)
     int sb = 0, amp = 0;
     bool fixed = false;   ///< a lake's bowl: the rule leaves it
+    int rd = 0;           ///< a rill's cut here (courses under sb), 0 none
 };
 /// Each brick's answer, kept a thread: 1 ground whole, -1 air whole, 0 as the
-/// noise has it (it touches a fixed column).
+/// noise has it (it touches a fixed column), RILL_AIR taken by a rill.
+constexpr int RILL_AIR = -2;
 struct SurfBrick {
     int x = INT_MIN, c = 0, z = 0;
     uint32_t dims = 0, seed = 0, epoch = 0;
+    bool no_rills = false;
     int8_t d = 0;
+    /// RILL_AIR: the water's rim of the rills it touches (a course under the
+    /// lowest one's noise top), INT_MIN when one of them is 1 course deep
+    /// (a dry cut).
+    int w = INT_MIN;
 };
 struct SurfThread {
     SurfCol cols[8192];
@@ -2723,15 +2747,17 @@ thread_local SurfThread *t_surf = nullptr;
 
 inline const SurfCol &surf_col(SurfThread &t, const GenParams &p, uint32_t seed, uint32_t ep, int x, int z) {
     SurfCol &s = t.cols[((uint32_t)x * 73856093u ^ (uint32_t)z * 19349663u) & 8191u];
-    if (s.x != x || s.z != z || s.seed != seed || s.epoch != ep) {
+    if (s.x != x || s.z != z || s.seed != seed || s.epoch != ep || s.no_rills != t_no_rills) {
         const BColumn c = smooth_column(p, seed, x, z);
         s.x = x;
         s.z = z;
         s.seed = seed;
         s.epoch = ep;
+        s.no_rills = t_no_rills;
         s.sb = c.sb;
         s.amp = c.amp;
         s.fixed = c.lake;
+        s.rd = c.rill_d;
     }
     return s;
 }
@@ -2759,20 +2785,33 @@ inline bool surf_ground(int sb, int amp, int x, int c, int z, uint32_t seed) {
 }
 
 int surf_brick(SurfThread &t, const GenParams &p, uint32_t seed, uint32_t ep, int bx, int bc, int bz, int sx,
-        int sh, int sz) {
+        int sh, int sz, int *w_out = nullptr) {
     const uint32_t dims = (uint32_t)sx | ((uint32_t)sz << 8) | ((uint32_t)sh << 16);
     SurfBrick &s = t.bricks[((uint32_t)bx * 73856093u ^ (uint32_t)bz * 19349663u ^ (uint32_t)bc * 83492791u)
             & 8191u];
-    if (s.x == bx && s.c == bc && s.z == bz && s.dims == dims && s.seed == seed && s.epoch == ep) {
+    if (s.x == bx && s.c == bc && s.z == bz && s.dims == dims && s.seed == seed && s.epoch == ep
+            && s.no_rills == t_no_rills) {
+        if (w_out != nullptr) {
+            *w_out = s.w;
+        }
         return s.d;
     }
     int n = 0, under = 0;
     bool fixed = false;
-    for (int iz = bz; iz < bz + sz && !fixed; ++iz) {
-        for (int ix = bx; ix < bx + sx && !fixed; ++ix) {
+    // RILLS (TerrainGen2.md 17): a brick with a cell over a rill column's bed
+    // is the rill's, whole -- first, whatever else it touches.
+    bool rill = false, dry = false;
+    int rim = INT_MAX;
+    for (int iz = bz; iz < bz + sz; ++iz) {
+        for (int ix = bx; ix < bx + sx; ++ix) {
             const SurfCol &sc = surf_col(t, p, seed, ep, ix, iz);
             const int sb = sc.sb, amp = sc.amp;
-            fixed = sc.fixed;
+            fixed = fixed || sc.fixed;
+            if (sc.rd > 0 && bc + sh - 1 > sb - sc.rd) {
+                rill = true;
+                dry = dry || sc.rd < 2;
+                rim = std::min(rim, sb - 1);
+            }
             for (int cc = bc; cc < bc + sh; ++cc) {
                 ++n;
                 under += surf_ground(sb, amp, ix, cc, iz, seed) ? 1 : 0;
@@ -2780,7 +2819,9 @@ int surf_brick(SurfThread &t, const GenParams &p, uint32_t seed, uint32_t ep, in
         }
     }
     int d = 0;
-    if (!fixed) {
+    if (rill) {
+        d = RILL_AIR;
+    } else if (!fixed) {
         d = under == 0 ? -1 : under == n ? 1 : under * 2 > n ? 1 : under * 2 < n ? -1
                 : ((hash3(bx, bc * 7 + 0x5F3, bz) & 1U) ? 1 : -1);
     }
@@ -2790,7 +2831,12 @@ int surf_brick(SurfThread &t, const GenParams &p, uint32_t seed, uint32_t ep, in
     s.dims = dims;
     s.seed = seed;
     s.epoch = ep;
+    s.no_rills = t_no_rills;
     s.d = (int8_t)d;
+    s.w = rill && !dry ? rim : INT_MIN;
+    if (w_out != nullptr) {
+        *w_out = s.w;
+    }
     return d;
 }
 
@@ -2849,10 +2895,23 @@ int band_cell(CaveBrickFn f, const GenParams &p, const BColumn &c, uint32_t seed
 }
 } // namespace
 
-static BColumn biome_ground(const GenParams &p, uint32_t seed, int x, int z) {
+/// The column's ground by the brick-jagged surface, the rills' whole bricks
+/// taken (TerrainGen2.md 17), without a rill's water: `cut` when its top was
+/// lowered by a rill (a brick of one, or its own cut), `w` that water's rim
+/// (INT_MIN: a dry cut). With the hook off, a rill column is cut alone
+/// (rill_cut_plain, water and all).
+static BColumn ground_core(const GenParams &p, uint32_t seed, int x, int z, bool &cut, int &w) {
+    cut = false;
+    w = INT_MIN;
     BColumn col = smooth_column(p, seed, x, z);
     const CaveBrickFn f = g_surf.load(std::memory_order_relaxed);
-    if (f == nullptr || col.lake) {
+    if (col.lake) {
+        return col;
+    }
+    if (f == nullptr) {
+        if (col.rill_d > 0) {
+            rill_cut_plain(p, seed, x, z, col);
+        }
         return col;
     }
     if (col.amp > 0) {
@@ -2879,10 +2938,27 @@ static BColumn biome_ground(const GenParams &p, uint32_t seed, int x, int z) {
             break;
         }
     }
+    // A rill's bricks passed on the way down make this column the rill's.
+    bool rill = col.rill_d > 0, dry = col.rill_d == 1;
+    int rim = col.rill_d >= 2 ? h0 - 1 : INT_MAX;
     if (top == INT_MIN) {
         const int lowest = fbrick(p.sea_m + p.bedrock_m) + 3;
         for (int c = h0; c >= std::max(h0 - DOWN, lowest); --c) {
-            if (surf_solid(t, f, p, seed, ep, x, c, z, h0)) {
+            int bx, bc, bz, sx, sh, sz;
+            bool solid = c <= h0;
+            if (f(x, c, z, bx, bc, bz, sx, sh, sz)) {
+                int bw = INT_MIN;
+                const int d = surf_brick(t, p, seed, ep, bx, bc, bz, sx, sh, sz, &bw);
+                if (d == RILL_AIR) {
+                    rill = true;
+                    dry = dry || bw == INT_MIN;
+                    if (bw != INT_MIN) {
+                        rim = std::min(rim, bw);
+                    }
+                }
+                solid = d == 0 ? c <= h0 : d > 0;
+            }
+            if (solid) {
                 top = c;
                 break;
             }
@@ -2891,10 +2967,47 @@ static BColumn biome_ground(const GenParams &p, uint32_t seed, int x, int z) {
             top = std::max(h0 - DOWN - 1, lowest - 1);
         }
     }
+    if (col.rill_d > 0) {
+        // Its own cut at least (a thread with no brick to ask: the library
+        // being made).
+        top = std::min(top, h0 - col.rill_d);
+    }
     if (top != h0) {
         col.sb = top;
         col.bound_p = (col.sb + col.amp + 1) * PLATES_PER_CELL - 1;
     }
+    if (rill && top < h0) {
+        cut = true;
+        w = dry || rim == INT_MAX ? INT_MIN : rim;
+        col.top = MAT_GRAVEL;   // the rill's bed
+        col.snow = false;
+    }
+    return col;
+}
+
+static BColumn biome_ground(const GenParams &p, uint32_t seed, int x, int z) {
+    bool cut = false;
+    int w = INT_MIN;
+    BColumn col = ground_core(p, seed, x, z, cut, w);
+    if (!cut || w == INT_MIN || g_surf.load(std::memory_order_relaxed) == nullptr) {
+        return col;
+    }
+    // A rill's water, held by every neighbour that is no rill's: on a side
+    // slope the downhill side is lower, and it would pour out. Neighbours
+    // the rill took hold their own (the same rim, or a dry cut lower down:
+    // a wet stretch running into the dry cut below it, as a brook does).
+    static const int NX[4] = { 1, -1, 0, 0 }, NZ[4] = { 0, 0, 1, -1 };
+    for (int k = 0; k < 4; ++k) {
+        bool ncut = false;
+        int nw = INT_MIN;
+        const BColumn n = ground_core(p, seed, x + NX[k], z + NZ[k], ncut, nw);
+        if (ncut || n.river != INT_MIN || n.basin) {
+            continue;
+        }
+        // An overhang column's own top may be anywhere in its band.
+        w = std::min(w, n.amp > 0 ? n.sb - n.amp : n.sb);
+    }
+    col.river = w > col.sb ? w : INT_MIN;
     return col;
 }
 
@@ -2905,6 +3018,9 @@ BColumn biome_column(const GenParams &p, uint32_t seed, int x, int z) {
 }
 
 int smooth_top(uint32_t seed, int x, int z) {
+    // The rills never move it (17); NoRills so the pattern's band lookup
+    // (the surface hook's own read) never builds or waits on a rill patch.
+    const NoRills plain;
     return smooth_column(gen_params(), seed, x, z).sb;
 }
 
@@ -3535,6 +3651,11 @@ static bool cave_raw(const GenParams &p, const BColumn &c, uint32_t seed, int x,
     // Sealed under a river's channel and banks, and a lake's bowl: water
     // over a cave roof would pour in (TerrainGen2.md 5).
     if (c.lake && cdepth <= 4) {
+        return false;
+    }
+    // And under a rill's bricks (TerrainGen2.md 17), from the column's top:
+    // a bed the whole bricks took can lie a few courses under the noise's.
+    if (c.rill_near && yb > c.sb - 4) {
         return false;
     }
     if (t_cave_memo == nullptr) {

@@ -1368,6 +1368,9 @@ public:
     /// A river's water top course over column (x, z), -2147483648 none
     /// (Docs/TerrainGen2.md 5).
     static int river_at(int x, int z);
+    /// A rill's cut at column (x, z) as its patch has it, courses, 0 none
+    /// (Docs/TerrainGen2.md 17: the ground takes whole bricks round it).
+    static int rill_at(int x, int z);
     static PackedStringArray cave_biome_names();
     static PackedByteArray gen_preview(int64_t seed, Dictionary params, int cx, int cz, int w, int h,
             int step, int mode);

@@ -182,8 +182,9 @@ struct GenParams {
     float stream_area_km2 = 0.07f;    ///< drainage a stream starts at
     float stream_width_m = 1.1f;      ///< at its source (up to a river's at the river's start)
     float stream_valley_m = 10.0f;    ///< the gully it has cut, at a river's start (less above)
-    // --- rills (Docs/TerrainGen2.md 6b): cuts 1-2 bricks where water runs down a slope
-    bool rills = false;
+    // --- rills (Docs/TerrainGen2.md 6b, 17): cuts where water runs down a
+    // slope, whole pattern bricks wide (the jagged surface's rule)
+    bool rills = true;
     int rill_cells = 20;              ///< drainage a rill starts at, cells of 4x4 studs
     bool far_lands = false;
     float far_lands_intensity = 0.0f;
@@ -319,6 +320,12 @@ struct BColumn {
     int cont_cx = 0, cont_cz = 0;      ///< its continent's cell (the river network's key)
     /// A river's channel: its water's top course, INT_MIN none (TerrainGen2.md 5).
     int river = INT_MIN;
+    /// RILLS (TerrainGen2.md 17): the cut's depth in courses under the noise's
+    /// top here (0 none), and within RILL_RING studs of a cut (no overhang
+    /// band; the bricks a rill takes are all in this ring). `sb` stays the
+    /// noise's top in smooth_column: biome_ground cuts whole bricks.
+    uint8_t rill_d = 0;
+    bool rill_near = false;
     /// FLOATING ISLANDS over the column (Docs/TerrainGen2.md 4): up to two
     /// runs of courses [lo, hi], lowest first, every one over all the ground
     /// can reach (band, jagged surface); each run's top, under and stone
@@ -377,6 +384,10 @@ bool sky_near(const GenParams &p, uint32_t seed, int x, int z);
 /// it, over the bed), INT_MIN when the column is no channel. The first ask
 /// of a continent builds its network (~0.1 s; others asking then wait).
 int river_level_at(const GenParams &p, uint32_t seed, int x, int z);
+/// A rill's cut at column (x, z) as its patch has it, courses (0 none); the
+/// ground there is cut by whole bricks, so the column's top may be lower
+/// (probes: BrickTerrain.rill_at).
+int rill_at(const GenParams &p, uint32_t seed, int x, int z);
 /// No rills on this thread while it lives (Docs/TerrainGen2.md 6b): the far
 /// tier's columns, whose cells cannot show a cut 1-2 bricks wide, and would
 /// build a rill patch (~14 ms) every 90 m out to kilometres.

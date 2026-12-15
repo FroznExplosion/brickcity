@@ -282,8 +282,50 @@ func _sky(c0: Vector2i) -> void:
 		await _view(over, Vector3(m.x, top_m, m.z) - over, "sky_%d_over" % i, 160)
 
 
-## A river channel and a waterfall near the spawn, each from its bank.
-func _rivers(c0: Vector2i) -> void:
+## A hillside rill (TerrainGen2.md 17): the nearest 2-course rill on ground
+## falling 3 courses or more over 20 studs along it, from beside and above:
+## user://dev/tgen_river_rill_side.png, _above.png. Its cut is whole bricks.
+func _rill(c0: Vector2i) -> void:
+	var w := _w
+	var stud := BrickWorld.get_stud_metres()
+	var plate := BrickWorld.get_plate_metres()
+	var none := -2147483648
+	var at := Vector2i(1 << 30, 0)
+	var t0 := Time.get_ticks_msec()
+	for r in range(0, 6000, 6):
+		var n := maxi(1, int(TAU * r / 6.0))
+		for k in n:
+			var c := c0 + Vector2i(int(r * cos(TAU * k / n)), int(r * sin(TAU * k / n)))
+			if BrickTerrain.rill_at(c.x, c.y) < 2:
+				continue
+			var hs := [BrickTerrain.surface_plate(c.x - 10, c.y), BrickTerrain.surface_plate(c.x + 10, c.y),
+					BrickTerrain.surface_plate(c.x, c.y - 10), BrickTerrain.surface_plate(c.x, c.y + 10)]
+			if int(hs.max()) - int(hs.min()) >= 9:
+				at = c
+				break
+		if at.x != 1 << 30:
+			break
+	print("[tgen] rill scan %d ms" % (Time.get_ticks_msec() - t0))
+	if at.x == 1 << 30:
+		print("[tgen] no hillside rill within 6000 studs")
+		return
+	var top := BrickTerrain.surface_plate(at.x, at.y)
+	var lv := BrickTerrain.river_at(at.x, at.y)
+	print("[tgen] rill at %s, top plate %d, water %s" % [at, top, "none" if lv == none else str(lv)])
+	var g := Vector3((at.x + 0.5) * stud, (top + 1) * plate, (at.y + 0.5) * stud)
+	# Downhill: the lower side of the four, so the camera looks up the rill.
+	var down := Vector2i(1, 0)
+	var lowest := 1 << 30
+	for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		var h := BrickTerrain.surface_plate(at.x + d.x * 10, at.y + d.y * 10)
+		if h < lowest:
+			lowest = h
+			down = d
+	var side := Vector3(down.y, 0, -down.x)
+	var from := g + Vector3(down.x, 0, down.y) * 5.0 + side * 3.0 + Vector3(0, 3.5, 0)
+	await w._frames(10)
+	await _view(from, g - from, "river_rill_side", 300)
+	await _view(g + Vector3(-3, 9, -3), Vector3(0.3, -1.0, 0.3), "river_rill_above", 240)
 	var w := _w
 	var stud := BrickWorld.get_stud_metres()
 	var plate := BrickWorld.get_plate_metres()
@@ -360,6 +402,7 @@ func _rivers(c0: Vector2i) -> void:
 		await _view(bw + Vector3(9, 7, 7), Vector3(-9, -7, -7), "river_stream", 300)
 	else:
 		print("[tgen] no stream within 9000 studs")
+	await _rill(c0)
 	# The far tier from high up: rivers as lines of water-coloured cells.
 	await _view(water + Vector3(-60, 150, -60), Vector3(1, -0.55, 1), "river_far", 300)
 	if lake.x != 1 << 30:
