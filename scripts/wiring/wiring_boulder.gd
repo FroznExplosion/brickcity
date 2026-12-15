@@ -67,6 +67,7 @@ static func let_go(w, c: Vector3i) -> void:
 	var d: Dictionary = w.devices[c]
 	var box: AABB = w.device_box(c)
 	var dir := Vector3(WiringTraps.SIDES[clampi(int(d.facing), 0, 3)])
+	WiringDungeon.spend(w, c)   # a trap room's boulder comes back (section 46)
 	w.remove_device(c, false)
 	w.boulders_rolled += 1
 	if not (w as Node).is_inside_tree() or w.host == null:

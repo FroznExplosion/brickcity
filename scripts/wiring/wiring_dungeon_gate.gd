@@ -11,6 +11,9 @@ extends RefCounted
 ##   spikes    a zombie held on a near strip is hurt (its health drops).
 ##   arrows    RMB on the stone: an arrow wall in its place; the player walking
 ##             across its string fires all four shooters (an arrow each).
+##   rearm     (step D2) the player flies 40 m off: within about a minute
+##             (AWAY_TICKS) the shooters are full again; back across the
+##             string, all four fire again.
 ##   picture   user://dev/wiring_dungeon_spikes.png, wiring_dungeon_arrows.png.
 
 var g = null
@@ -128,3 +131,35 @@ func run(gate) -> void:
 	w.set_on_foot(false)
 	await g._picture(Vector3((across.x + 0.5) * stud, y * plate + 1.0, (across.z + 0.5) * stud), Vector3(-1.0, 1.4, -3.0),
 			"wiring_dungeon_arrows.png")
+	# --- rearm: away, back, again
+	var before := WiringDungeon.rearmed
+	w._fly_to(Vector3((across.x + 0.5) * stud, y * plate + 3.0, (across.z + 0.5) * stud - 40.0), Vector3(0, 0, 1))
+	var t0 := Time.get_ticks_msec()
+	for i in 200:
+		await w._frames(30)
+		if WiringDungeon.rearmed > before:
+			break
+	var full := 0
+	for c: Vector3i in shooters:
+		var sl = wr.devices[c].slots[0] if wr.devices.has(c) else null
+		if sl != null and int(sl.count) == WiringDungeon.ARROWS:
+			full += 1
+	g.check("rearm: 40 m off, the room re-arms in about a minute (%.0f s), its shooters full (%d of 4)"
+			% [(Time.get_ticks_msec() - t0) / 1000.0, full], WiringDungeon.rearmed > before and full == 4)
+	var shots0 := 0
+	for c: Vector3i in shooters:
+		shots0 += int(wr.devices[c].get("fired", 0))
+	w.set_on_foot(true, Vector3((start.x + 0.5) * stud, y * plate + 0.05, (start.z + 0.5) * stud))
+	await w._frames(20)
+	w.set_on_foot(false)
+	w.set_on_foot(true, Vector3((across.x + 0.5) * stud, y * plate + 0.05, (across.z + 0.5) * stud))
+	var shots1 := shots0
+	for i in 20:
+		await w._frames(3)
+		shots1 = 0
+		for c: Vector3i in shooters:
+			shots1 += int(wr.devices[c].get("fired", 0))
+		if shots1 >= shots0 + 4:
+			break
+	g.check("rearm: back across the string, all four fire again (%d more shots)" % (shots1 - shots0), shots1 - shots0 >= 4)
+	w.set_on_foot(false)

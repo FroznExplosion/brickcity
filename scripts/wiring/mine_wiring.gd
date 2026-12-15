@@ -368,6 +368,8 @@ var _readout: Label = null
 var sites := {}
 ## Generated trap rooms (WiringDungeon, Docs/MineWiring.md 46): id -> record.
 var rooms := {}
+## A room's parts as laid: cell -> room id (re-arming tells spent from broken).
+var room_parts := {}
 var sealed_devices := {}
 var puzzle_chan := {}
 ## Puzzle subtitles (Docs/MinePuzzles.md 2.7): a line at the bottom.
@@ -648,6 +650,8 @@ func _live() -> bool:
 			return true    # a step on it, or spikes up hurting again
 	if not sites.is_empty() and PuzzleSites.waiting(self):
 		return true    # a played puzzle counting down to reset itself (MinePuzzles.md 14)
+	if not rooms.is_empty() and WiringDungeon.waiting(self):
+		return true    # a sprung trap room counting down to re-arm (section 46)
 	return false
 
 
@@ -1088,6 +1092,7 @@ func remove_device(c: Vector3i, drop := true) -> bool:
 	WiringTraps.on_remove(self, c, d)
 	WiringKeys.on_remove(self, c, d)
 	WiringLaser.on_remove(self, c, d)
+	WiringDungeon.on_remove(self, c, d)
 	if str(DEVICES[d.item].kind) == "gatetile":
 		_gatetiles_dirty = true   # what it held may fall (the next tick)
 	if lamp_light_of.has(c):
@@ -1440,6 +1445,7 @@ func clear() -> void:
 	_occupied.clear()
 	sites.clear()
 	rooms.clear()
+	room_parts.clear()
 	sealed_devices.clear()
 	puzzle_chan = {}
 	PuzzleSites.boxes = []
@@ -1776,6 +1782,8 @@ func _evaluate() -> void:
 	# 3e. Puzzle sites: checked where something changed; a solved site's
 	# solve brick and channel on (Docs/MinePuzzles.md 2.2).
 	PuzzleSites.evaluate(self)
+	# 3e'. Generated trap rooms left alone re-arm (Docs/MineWiring.md 46.2).
+	WiringDungeon.tend(self)
 	# 3f. Wireless links: each channel's level, out of its receivers.
 	WiringLinks.evaluate(self)
 	# 4. Gates: the next output from what they read now, applied together.

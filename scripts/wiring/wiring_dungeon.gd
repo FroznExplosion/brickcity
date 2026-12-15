@@ -16,6 +16,16 @@ extends RefCounted
 ##               of trap. Every part it places is in the room's `stock`
 ##               (where, what, facing, setting, slots), so the room knows what
 ##               it had (re-arming, 46.2: step D2).
+##   re-arming   (46.2, step D2) a part that uses itself up says so
+##               (`spend`: a crumble tile falling, a charge going off, a
+##               boulder let go) and is `spent`; any other way a stocked part
+##               goes (LMB, a shot, a blast: the player's doing) it is
+##               `broken`. A room with something spent, or a shooter short of
+##               its stock, re-arms once no player has been within
+##               PuzzleSites.AWAY_M of it for AWAY_TICKS, while one is within
+##               LOADED_M (its ground loaded): the spent parts are placed
+##               again where nothing stands in their way, the shooters filled
+##               to their stock. Broken parts stay gone: disarming sticks.
 ##   trap stone  a creative part (2 x 2, as the solve brick): placed, a room
 ##               is laid in front of it, its door two studs ahead. RMB: the
 ##               next kind, laid again in the same place.
@@ -50,6 +60,10 @@ const ARROWS := 8
 const NO_STONE := Vector3i(0, -1073741824, 0)
 static var made := 0
 static var misses: Array = []
+## Rooms re-armed (the probe, the gate).
+static var rearmed := 0
+## Set while a room takes its own parts away (not the player's doing).
+static var _taking := false
 
 
 static func is_stone(item: StringName) -> bool:
@@ -174,6 +188,7 @@ static func _put(w, r: Dictionary, i: int, y: int, k: int, item: StringName, way
 		return false
 	var d: Dictionary = w.devices[c]
 	r.stock.append({"at": c, "item": String(item), "facing": int(d.facing), "setting": int(d.setting)})
+	w.room_parts[c] = int(r.id)
 	return true
 
 
@@ -277,13 +292,127 @@ static func take_room(w, id: int) -> void:
 	var r: Dictionary = w.rooms.get(id, {})
 	if r.is_empty():
 		return
+	_taking = true
 	for e: Dictionary in r.stock:
 		if w.devices.has(e.at) and String(w.devices[e.at].item) == str(e.item):
 			w.remove_device(e.at, false)
+		w.room_parts.erase(e.at)
+	_taking = false
 	for c: Vector3i in r.cables:
 		if w.cables.has(c):
 			w.remove_cable(c, false)
 	w.rooms.erase(id)
+
+
+# ---------------------------------------------------------------------------
+# Re-arming (Docs/MineWiring.md 46.2, step D2)
+
+## The room a part at `c` belongs to (as laid), or 0.
+static func room_at(w, c: Vector3i) -> int:
+	return int(w.room_parts.get(c, 0))
+
+
+## A room's part at `c` used itself up (a crumble tile fell, a charge went
+## off, a boulder was let go): it comes back when the room re-arms. Called
+## by the part's own code just before it takes itself away.
+static func spend(w, c: Vector3i) -> void:
+	var id := room_at(w, c)
+	if id == 0 or not w.rooms.has(id):
+		return
+	w.rooms[id].spent[c] = true
+	w.rooms[id].broken.erase(c)
+
+
+## A device is taken away (MineWiring.remove_device): a room's part that did
+## not spend itself was broken by someone -- it never comes back.
+static func on_remove(w, c: Vector3i, _d: Dictionary) -> void:
+	if _taking:
+		return
+	var id := room_at(w, c)
+	if id == 0 or not w.rooms.has(id):
+		return
+	var r: Dictionary = w.rooms[id]
+	if not r.spent.has(c):
+		r.broken[c] = true
+
+
+## Does room `r` want re-arming: a part spent, a stocked shooter short?
+static func needs(w, r: Dictionary) -> bool:
+	if not (r.spent as Dictionary).is_empty():
+		return true
+	for e: Dictionary in r.stock:
+		if not e.has("slots") or not w.devices.has(e.at):
+			continue
+		var d: Dictionary = w.devices[e.at]
+		if String(d.item) != str(e.item):
+			continue
+		var want: Array = e.slots[0]
+		var slots: Array = d.get("slots", [])
+		var s = slots[0] if not slots.is_empty() else null
+		if s == null or (s as ItemStack).is_empty() or String(s.id) != str(want[0]) or int(s.count) < int(want[1]):
+			return true
+	return false
+
+
+## Any room waiting to re-arm (the wiring keeps ticking: MineWiring._live).
+static func waiting(w) -> bool:
+	for id in w.rooms:
+		if needs(w, w.rooms[id]):
+			return true
+	return false
+
+
+## Each tick: a room that wants re-arming, with no player within AWAY_M for
+## AWAY_TICKS, re-arms -- while a player is within LOADED_M (its ground
+## loaded; with no player known, at once).
+static func tend(w) -> void:
+	if w.rooms.is_empty():
+		return
+	var player := Vector3.INF
+	var asked := false
+	for id in w.rooms.keys():
+		var r: Dictionary = w.rooms[id]
+		if not needs(w, r):
+			r.away = 0
+			continue
+		if not asked:
+			player = PuzzleBlocks._player(w)
+			asked = true
+		var dist := INF
+		if player != Vector3.INF:
+			var mid := (Vector3(r.lo) + Vector3(r.hi) + Vector3.ONE) * 0.5
+			dist = Vector2(mid.x * float(w._stud) - player.x, mid.z * float(w._stud) - player.z).length()
+		if dist < PuzzleSites.AWAY_M:
+			r.away = 0
+			continue
+		r.away = int(r.away) + 1
+		if int(r.away) >= PuzzleSites.AWAY_TICKS and (player == Vector3.INF or dist <= PuzzleSites.LOADED_M):
+			rearm(w, int(id))
+
+
+## The room as its trap left it put back: its spent parts placed again where
+## nothing stands in their way (a part that cannot go stays spent), its
+## shooters filled to their stock. Broken parts stay gone.
+static func rearm(w, id: int) -> void:
+	var r: Dictionary = w.rooms.get(id, {})
+	if r.is_empty():
+		return
+	for e: Dictionary in r.stock:
+		var c: Vector3i = e.at
+		if r.spent.has(c) and not w.devices.has(c):
+			if w.place_device(c, StringName(str(e.item)), false, false, int(e.facing), int(e.setting)):
+				w.room_parts[c] = id
+				r.spent.erase(c)
+		elif r.spent.has(c) and w.devices.has(c) and String(w.devices[c].item) == str(e.item):
+			r.spent.erase(c)
+		if e.has("slots") and w.devices.has(c) and String(w.devices[c].item) == str(e.item) and not r.broken.has(c):
+			var want: Array = e.slots[0]
+			w.devices[c].slots[0] = ItemStack.make(StringName(str(want[0])), int(want[1]))
+	r.away = 0
+	r.sprung = false
+	rearmed += 1
+	w._logic_dirty = true
+	w._changed()
 
 
 ## The room laid from the trap stone at `c` (its record's `stone`), or 0.
@@ -396,12 +525,28 @@ static func to_save(w) -> Array:
 		var st: Vector3i = r.stone
 		out.append({"id": int(id), "kind": str(r.kind), "seed": int(r.seed), "facing": int(r.facing),
 				"origin": [o.x, o.y, o.z], "stone": [st.x, st.y, st.z], "stock": stock, "cables": cables,
-				"sprung": bool(r.sprung)})
+				"sprung": bool(r.sprung), "spent": _flat(r.spent), "broken": _flat(r.broken)})
+	return out
+
+
+static func _flat(cells: Dictionary) -> Array:
+	var out := []
+	for c: Vector3i in cells:
+		out.append_array([c.x, c.y, c.z])
+	return out
+
+
+static func _unflat(a) -> Dictionary:
+	var out := {}
+	if a is Array:
+		for i in range(0, a.size() - 2, 3):
+			out[Vector3i(int(a[i]), int(a[i + 1]), int(a[i + 2]))] = true
 	return out
 
 
 static func restore(w, data) -> void:
 	w.rooms.clear()
+	w.room_parts.clear()
 	if not data is Array:
 		return
 	for e in data:
@@ -420,6 +565,9 @@ static func restore(w, data) -> void:
 			if s.get("slots") is Array:
 				en["slots"] = (s.slots as Array).duplicate(true)
 			r.stock.append(en)
+			w.room_parts[en.at] = int(r.id)
+		r.spent = _unflat(e.get("spent", []))
+		r.broken = _unflat(e.get("broken", []))
 		var cf: Array = e.get("cables", [])
 		for i in range(0, cf.size() - 2, 3):
 			r.cables.append(Vector3i(int(cf[i]), int(cf[i + 1]), int(cf[i + 2])))
