@@ -326,6 +326,10 @@ func _rill(c0: Vector2i) -> void:
 	await w._frames(10)
 	await _view(from, g - from, "river_rill_side", 300)
 	await _view(g + Vector3(-3, 9, -3), Vector3(0.3, -1.0, 0.3), "river_rill_above", 240)
+
+
+## A river channel and a waterfall near the spawn, each from its bank.
+func _rivers(c0: Vector2i) -> void:
 	var w := _w
 	var stud := BrickWorld.get_stud_metres()
 	var plate := BrickWorld.get_plate_metres()

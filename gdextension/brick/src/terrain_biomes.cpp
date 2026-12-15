@@ -2724,10 +2724,13 @@ struct SurfCol {
     int sb = 0, amp = 0;
     bool fixed = false;   ///< a lake's bowl: the rule leaves it
     int rd = 0;           ///< a rill's cut here (courses under sb), 0 none
+    bool near = false;    ///< in a rill's ring (BColumn::rill_near)
 };
 /// Each brick's answer, kept a thread: 1 ground whole, -1 air whole, 0 as the
 /// noise has it (it touches a fixed column), RILL_AIR taken by a rill.
 constexpr int RILL_AIR = -2;
+/// How far under a column's noise top a rill's bank may cave in.
+constexpr int CAVE_DEPTH = 6;
 struct SurfBrick {
     int x = INT_MIN, c = 0, z = 0;
     uint32_t dims = 0, seed = 0, epoch = 0;
@@ -2758,6 +2761,7 @@ inline const SurfCol &surf_col(SurfThread &t, const GenParams &p, uint32_t seed,
         s.amp = c.amp;
         s.fixed = c.lake;
         s.rd = c.rill_d;
+        s.near = c.rill_near;
     }
     return s;
 }
@@ -2800,13 +2804,16 @@ int surf_brick(SurfThread &t, const GenParams &p, uint32_t seed, uint32_t ep, in
     bool fixed = false;
     // RILLS (TerrainGen2.md 17): a brick with a cell over a rill column's bed
     // is the rill's, whole -- first, whatever else it touches.
-    bool rill = false, dry = false;
+    bool rill = false, dry = false, near_all = true;
     int rim = INT_MAX;
+    int col_sb[64];
     for (int iz = bz; iz < bz + sz; ++iz) {
         for (int ix = bx; ix < bx + sx; ++ix) {
             const SurfCol &sc = surf_col(t, p, seed, ep, ix, iz);
             const int sb = sc.sb, amp = sc.amp;
             fixed = fixed || sc.fixed;
+            near_all = near_all && sc.near;
+            col_sb[std::min((size_t)63, (size_t)(ix - bx) + (size_t)sx * (size_t)(iz - bz))] = sb;
             if (sc.rd > 0 && bc + sh - 1 > sb - sc.rd) {
                 rill = true;
                 dry = dry || sc.rd < 2;
@@ -2818,6 +2825,34 @@ int surf_brick(SurfThread &t, const GenParams &p, uint32_t seed, uint32_t ep, in
             }
         }
     }
+    if (!rill && near_all && under > 0) {
+        // A bank caving in (17): a brick resting on one the rill took, wholly
+        // in its ring and partly ground, is taken too -- else it would stand
+        // over the cut on the columns that dropped, a piece of it kept. Down
+        // at most CAVE_DEPTH courses under each column's noise top: a pure
+        // function of the brick, whatever asks first.
+        const CaveBrickFn f = g_surf.load(std::memory_order_relaxed);
+        for (int iz = bz; iz < bz + sz && f != nullptr; ++iz) {
+            for (int ix = bx; ix < bx + sx; ++ix) {
+                const int below = bc - 1;
+                if (below < col_sb[std::min((size_t)63, (size_t)(ix - bx) + (size_t)sx * (size_t)(iz - bz))] - CAVE_DEPTH) {
+                    continue;
+                }
+                int ux, uc, uz, usx, ush, usz;
+                if (!f(ix, below, iz, ux, uc, uz, usx, ush, usz)) {
+                    continue;
+                }
+                int bw = INT_MIN;
+                if (surf_brick(t, p, seed, ep, ux, uc, uz, usx, ush, usz, &bw) == RILL_AIR) {
+                    rill = true;
+                    dry = dry || bw == INT_MIN;
+                    if (bw != INT_MIN) {
+                        rim = std::min(rim, bw);
+                    }
+                }
+            }
+        }
+    }
     int d = 0;
     if (rill) {
         d = RILL_AIR;
@@ -2825,17 +2860,20 @@ int surf_brick(SurfThread &t, const GenParams &p, uint32_t seed, uint32_t ep, in
         d = under == 0 ? -1 : under == n ? 1 : under * 2 > n ? 1 : under * 2 < n ? -1
                 : ((hash3(bx, bc * 7 + 0x5F3, bz) & 1U) ? 1 : -1);
     }
-    s.x = bx;
-    s.c = bc;
-    s.z = bz;
-    s.dims = dims;
-    s.seed = seed;
-    s.epoch = ep;
-    s.no_rills = t_no_rills;
-    s.d = (int8_t)d;
-    s.w = rill && !dry ? rim : INT_MIN;
+    // (The slot again: the caving-in check above may have reused it.)
+    SurfBrick &o = t.bricks[((uint32_t)bx * 73856093u ^ (uint32_t)bz * 19349663u ^ (uint32_t)bc * 83492791u)
+            & 8191u];
+    o.x = bx;
+    o.c = bc;
+    o.z = bz;
+    o.dims = dims;
+    o.seed = seed;
+    o.epoch = ep;
+    o.no_rills = t_no_rills;
+    o.d = (int8_t)d;
+    o.w = rill && !dry ? rim : INT_MIN;
     if (w_out != nullptr) {
-        *w_out = s.w;
+        *w_out = o.w;
     }
     return d;
 }
@@ -2941,30 +2979,58 @@ static BColumn ground_core(const GenParams &p, uint32_t seed, int x, int z, bool
     // A rill's bricks passed on the way down make this column the rill's.
     bool rill = col.rill_d > 0, dry = col.rill_d == 1;
     int rim = col.rill_d >= 2 ? h0 - 1 : INT_MAX;
-    if (top == INT_MIN) {
-        const int lowest = fbrick(p.sea_m + p.bedrock_m) + 3;
-        for (int c = h0; c >= std::max(h0 - DOWN, lowest); --c) {
-            int bx, bc, bz, sx, sh, sz;
-            bool solid = c <= h0;
-            if (f(x, c, z, bx, bc, bz, sx, sh, sz)) {
-                int bw = INT_MIN;
-                const int d = surf_brick(t, p, seed, ep, bx, bc, bz, sx, sh, sz, &bw);
-                if (d == RILL_AIR) {
-                    rill = true;
-                    dry = dry || bw == INT_MIN;
-                    if (bw != INT_MIN) {
-                        rim = std::min(rim, bw);
-                    }
-                }
-                solid = d == 0 ? c <= h0 : d > 0;
+    const int lowest = fbrick(p.sea_m + p.bedrock_m) + 3;
+    // Course c's brick: solid, or a rill's (`taken`, its rim noted).
+    auto ask = [&](int c, bool &taken) -> bool {
+        taken = false;
+        int bx, bc, bz, sx, sh, sz;
+        if (!f(x, c, z, bx, bc, bz, sx, sh, sz)) {
+            return c <= h0;
+        }
+        int bw = INT_MIN;
+        const int d = surf_brick(t, p, seed, ep, bx, bc, bz, sx, sh, sz, &bw);
+        if (d == RILL_AIR) {
+            taken = true;
+            rill = true;
+            dry = dry || bw == INT_MIN;
+            if (bw != INT_MIN) {
+                rim = std::min(rim, bw);
             }
-            if (solid) {
-                top = c;
-                break;
+            return false;
+        }
+        return d == 0 ? c <= h0 : d > 0;
+    };
+    // Down from `from`: the first course whose brick stands.
+    auto down = [&](int from) -> int {
+        for (int c = from; c >= std::max(h0 - DOWN, lowest); --c) {
+            bool taken = false;
+            if (ask(c, taken)) {
+                return c;
             }
         }
-        if (top == INT_MIN) {
-            top = std::max(h0 - DOWN - 1, lowest - 1);
+        return std::max(h0 - DOWN - 1, lowest - 1);
+    };
+    if (top == INT_MIN) {
+        top = down(h0);
+    }
+    if (col.rill_near) {
+        // No ground kept over a brick a rill took (17): everything under a
+        // column's top is ground, so a brick standing over the rill's (a
+        // raised column, a brick mostly in the ground) would leave a piece
+        // of it. The top goes under the lowest one within a rill's reach.
+        for (int guard = 0; guard < 4; ++guard) {
+            int low = INT_MIN;
+            for (int c = top; c >= std::max(top - 8, lowest); --c) {
+                bool taken = false;
+                ask(c, taken);
+                if (taken) {
+                    low = c;
+                }
+            }
+            if (low == INT_MIN) {
+                break;
+            }
+            top = down(low - 1);
         }
     }
     if (col.rill_d > 0) {
