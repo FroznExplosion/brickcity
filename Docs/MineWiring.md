@@ -2758,6 +2758,47 @@ a cave, under a hill or as a ruin on the surface.
 Not in this stage: handmade rooms; guns in the vault (LootRoller is the
 weapons area's); the Ponder dioramas (2b, next).
 
+### 46.4 D1, built (2026-12-15): the core, the trap stone, two kits
+
+Code: `scripts/wiring/wiring_dungeon.gd` (`WiringDungeon`); hooks in
+`MineWiring` (DEVICES `trap_stone`, `rooms`, place, use, look, readout,
+clear, save); the trap stone's icon (`ItemIcons`, model `trapstone`).
+
+- **A room** is a box of dark stone (its inside 6 studs across, 6 courses
+  high, LONG studs along), a stone floor, door gaps 4 studs wide and 5
+  courses high front and back, and service lanes in its walls for the
+  wiring. Laid through the wiring's `lay_fn` / `clear_fn` and `_edited`, so
+  a probe's ground works as the terrain does.
+- **Spike corridor** (19 long): 8 rows of 6 spike strips, a row of wire
+  between each pair. A clock in a lane behind the left wall -- a NOT gate
+  fed back through a delay of 10 -- flips every 11 ticks; the far half takes
+  it through a second delay of 11, so its spikes are up while the near
+  half's are down. The wire reaches each wire row through a wire brick in
+  the left wall: shoot one and its two rows stay down.
+- **Arrow wall** (14 long): a trip string across the corridor at the middle;
+  its right hook stands against a column of wire bricks in the right wall
+  that carries the trip up to the wire behind four shooters (8 arrows
+  each) at chest height behind arrow slits, two either side of the string.
+- **Trap stone** (`trap_stone`, creative only: no recipe, so the guide's
+  recipe check leaves it out): placed, a spike corridor is laid in front of
+  it, its door 2 studs past the stone; RMB lays the next kind in its place
+  (the old room's parts and wire taken; its ground stays, the next room cuts
+  its own). Its seed comes from where it stands.
+- Saved: the rooms (`rooms` in the wiring's save: kind, seed, facing,
+  origin, the stone, the stock with its slots, the wire).
+
+Tests: `wiring_dungeon_probe` -- 30 ok (no misses; 48 strips, 24 wire
+tiles; laid again the same; the clock's two halves up, never together; a
+body on a strip hurt only while up; a shot wire brick leaves its rows down;
+the arrow wall's string strung, no shot until crossed, then all four fire
+once; saved and restored; the trap stone and its RMB). `--gate=wiring
+--dungeon` -- 7 ok (on a stone plateau: laid with nothing missed, inside
+clear, walls solid; the halves' clock in the real tick; a held zombie on a
+strip hurt; RMB to an arrow wall; the player crossing the string fires all
+four). **Found by the gate**: a creature spawned in a room lands on its
+roof (a spawn finds the ground's top): the gate puts it on the strip by its
+feet.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,
