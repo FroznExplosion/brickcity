@@ -1,6 +1,6 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene format=3 uid="uid://bne5rbukncntu"]
 
-[ext_resource type="Script" path="res://scripts/estate/capture/capture_room_scene.gd" id="1_capture"]
+[ext_resource type="Script" uid="uid://b6akhdsisap16" path="res://scripts/estate/capture/capture_room_scene.gd" id="1_capture"]
 
-[node name="CaptureRoom" type="Node3D"]
+[node name="CaptureRoom" type="Node3D" unique_id=1041964989]
 script = ExtResource("1_capture")

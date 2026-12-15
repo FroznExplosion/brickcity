@@ -18,6 +18,7 @@ dest_files=["res://.godot/imported/metal_albedo_rough.webp-f30c2425ae11959224069
 
 compress/mode=2
 compress/high_quality=true
+compress/high_quality_mode=0
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

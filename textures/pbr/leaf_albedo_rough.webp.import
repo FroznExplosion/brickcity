@@ -18,6 +18,7 @@ dest_files=["res://.godot/imported/leaf_albedo_rough.webp-a30721cef2772b6efc9f87
 
 compress/mode=2
 compress/high_quality=true
+compress/high_quality_mode=0
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

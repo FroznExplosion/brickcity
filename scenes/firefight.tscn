@@ -1,8 +1,8 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene format=3 uid="uid://ba13t2fp8wo5v"]
 
-[ext_resource type="Script" path="res://scripts/city_scene.gd" id="1_city"]
+[ext_resource type="Script" uid="uid://dganjxne1qc5w" path="res://scripts/city_scene.gd" id="1_city"]
 
-[node name="Firefight" type="Node3D"]
+[node name="Firefight" type="Node3D" unique_id=393244015]
 script = ExtResource("1_city")
 respawn_buildings = false
 terrain_ground = true

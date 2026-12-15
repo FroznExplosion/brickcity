@@ -1,6 +1,6 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene format=3 uid="uid://i44xsmaxr8vj"]
 
-[ext_resource type="Script" path="res://scripts/estate/mission/prologue_scene.gd" id="1_prologue"]
+[ext_resource type="Script" uid="uid://cl44ti0uu8an0" path="res://scripts/estate/mission/prologue_scene.gd" id="1_prologue"]
 
-[node name="Prologue" type="Node3D"]
+[node name="Prologue" type="Node3D" unique_id=313532425]
 script = ExtResource("1_prologue")

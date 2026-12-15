@@ -1,6 +1,6 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene format=3 uid="uid://cij8kv08a78hg"]
 
-[ext_resource type="Script" path="res://scripts/estate/mission/robbers_scene.gd" id="1_robbers"]
+[ext_resource type="Script" uid="uid://pa2fbln4kxyx" path="res://scripts/estate/mission/robbers_scene.gd" id="1_robbers"]
 
-[node name="Robbers" type="Node3D"]
+[node name="Robbers" type="Node3D" unique_id=1115801728]
 script = ExtResource("1_robbers")

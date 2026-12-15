@@ -1,8 +1,8 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene format=3 uid="uid://p8b4gqgg2434"]
 
-[ext_resource type="Script" path="res://scripts/city_scene.gd" id="1_city"]
+[ext_resource type="Script" uid="uid://dganjxne1qc5w" path="res://scripts/city_scene.gd" id="1_city"]
 
-[node name="CombatArena" type="Node3D"]
+[node name="CombatArena" type="Node3D" unique_id=870858976]
 script = ExtResource("1_city")
 respawn_buildings = false
 terrain_ground = true

@@ -1,6 +1,6 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene format=3 uid="uid://dmb00vjb1858k"]
 
-[ext_resource type="Script" path="res://scripts/estate/house/estate_builder.gd" id="1"]
+[ext_resource type="Script" uid="uid://idw386bqg1j1" path="res://scripts/estate/house/estate_builder.gd" id="1"]
 
-[node name="EstateBuilder" type="Node3D"]
+[node name="EstateBuilder" type="Node3D" unique_id=2097946331]
 script = ExtResource("1")
