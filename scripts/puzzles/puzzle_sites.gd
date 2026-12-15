@@ -52,7 +52,7 @@ const CLEAR := 12
 ## (`place_kind` set: that one), and the wrench's RMB steps to the next.
 const KINDS := ["combination", "lights_out", "light_once", "order", "simon", "sliding", "hold_down", "sum",
 		"aqueduct", "lava_aqueduct", "shape", "knight", "queens", "point", "mirrors", "weights",
-		"circuit_read", "circuit_fix"]
+		"circuit_read", "circuit_fix", "sokoban"]
 ## Colour + shape + name: a colour is never the only way to tell two apart.
 const SYMBOLS := [
 	{"name": "RED CIRCLE", "colour": Color(0.78, 0.14, 0.12), "shape": "circle"},
@@ -117,7 +117,7 @@ static func is_bound(w, c: Vector3i) -> bool:
 
 
 static func is_part(item: StringName) -> bool:
-	return item in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"reset_lever", &"statue", &"jug", &"note_brick"] \
+	return item in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"reset_lever", &"statue", &"jug", &"note_brick", &"sokoban_crate"] \
 			or PuzzleSlide.is_piece(item)
 
 
@@ -351,6 +351,8 @@ static func _generate(w, s: Dictionary) -> void:
 			PuzzleWeights.make(w, s, rng)
 		"circuit_read", "circuit_fix":
 			PuzzleCircuits.make(w, s, rng)
+		"sokoban":
+			PuzzleSokoban.make(w, s, rng)
 		_:
 			if PuzzlePlates.is_kind(str(s.kind)):
 				PuzzlePlates.make(w, s, rng)
@@ -490,6 +492,9 @@ static func _take_parts(w, s: Dictionary) -> void:
 	for c in s.devs:
 		if w.devices.has(c):
 			w.remove_device(c, false)
+	# Wires a kind laid (a circuit's): taken too, not dropped.
+	for k in (s.get("data", {}) as Dictionary).get("cables", []):
+		w.remove_cable(_vi(k), false)
 	_unsealing = false
 	s.devs = []
 
@@ -689,6 +694,8 @@ static func check(w, s: Dictionary) -> bool:
 			return PuzzleWeights.check(w, s)
 		"circuit_read", "circuit_fix":
 			return PuzzleCircuits.check(w, s)
+		"sokoban":
+			return PuzzleSokoban.check(w, s)
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.check(w, s)
 	return false
@@ -714,6 +721,8 @@ static func use(w, c: Vector3i, d: Dictionary, how: String) -> bool:
 	match d.item:
 		&"push_block":
 			return PuzzleBlocks.use(w, c, d, how)
+		&"sokoban_crate":
+			return PuzzleSokoban.use(w, c, d, how)
 		&"statue":
 			return PuzzleStatues.use(w, c, d, how)
 		&"jug":
@@ -794,6 +803,8 @@ static func build(w, root: Node3D, item: StringName, box: AABB, facing: int) -> 
 	match item:
 		&"push_block":
 			PuzzleBlocks.build(w, root, box)
+		&"sokoban_crate":
+			PuzzleBlocks.build(w, root, box, PuzzleSokoban.COLOUR)
 		&"statue":
 			PuzzleStatues.build(w, root, turn, box)
 		&"jug":
@@ -977,6 +988,8 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 				out.append("weighs %d" % int(d.num))
 		&"push_block":
 			out.append_array(PuzzleBlocks.readout())
+		&"sokoban_crate":
+			out.append_array(PuzzleSokoban.readout(site_of(w, c)))
 		&"statue":
 			out.append_array(PuzzleStatues.readout(d))
 		&"jug":
@@ -1017,6 +1030,8 @@ static func solution(_w, s: Dictionary) -> Array:
 			return PuzzleWeights.solution(s)
 		"circuit_read", "circuit_fix":
 			return PuzzleCircuits.solution(s)
+		"sokoban":
+			return PuzzleSokoban.solution(s)
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.solution(s)
 	return []
@@ -1187,7 +1202,7 @@ static func restore(w, saved) -> void:
 
 static func save_extra(d: Dictionary, e: Dictionary) -> void:
 	for k in ["site", "sym", "text", "bound", "gx", "gy", "lit", "piece", "tint", "blk", "num", "shape", "n", "k", "at", "fixed",
-			"decoy", "stuff", "parts", "slot"]:
+			"decoy", "stuff", "parts", "slot", "crate"]:
 		if d.has(k):
 			e[k] = d[k]
 
@@ -1201,7 +1216,7 @@ static func restore_extra(w, c: Vector3i, d: Dictionary, e: Dictionary) -> void:
 		d["text"] = str(e.text)
 	if e.has("bound"):
 		d["bound"] = int(e.bound)
-	for k in ["gx", "gy", "tint", "blk", "num", "n", "parts"]:
+	for k in ["gx", "gy", "tint", "blk", "num", "n", "parts", "crate"]:
 		if e.has(k):
 			d[k] = int(e[k])
 	if e.has("shape"):

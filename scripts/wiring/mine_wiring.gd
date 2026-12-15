@@ -230,6 +230,7 @@ const DEVICES := {
 	&"slide_piece_long": {"kind": "slide", "plates": 3, "w": 3, "d": 9, "facing": true},
 	&"slide_key": {"kind": "slide", "plates": 3, "w": 3, "d": 6, "facing": true},
 	&"push_block": {"kind": "block", "plates": 3, "w": 2, "d": 2},
+	&"sokoban_crate": {"kind": "block", "plates": 9, "w": 2, "d": 2},
 	&"reset_lever": {"kind": "resetlever", "plates": 3, "facing": true},
 	# Stage 8 (section 46): generated traps' creative trap stone (wiring_dungeon.gd).
 	&"trap_stone": {"kind": "trapstone", "plates": 3, "w": 2, "d": 2, "facing": true},

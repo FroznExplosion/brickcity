@@ -238,10 +238,14 @@ static func _lay_out(w, s: Dictionary, tree: Dictionary, k: int, sockets: Array,
 			if gold > 0:
 				w._edited(w.lay_fn.call(c + Vector3i(0, -1, 0), c + Vector3i(0, -1, 0), gold))
 		PuzzleSites._put(w, s, c, ITEM_OF[op], f, 0, extra)
+	# The wires, kept on the site so a reset or a new puzzle takes them
+	# (PuzzleSites._take_parts); the lamp's wire out of the top gate's front.
+	var laid: Array = []
+	cables.append(Vector2i(int(tree.u), root_v + 1))
 	for q in cables:
-		w.place_cable(PuzzleSites.at(w, s, q.x, q.y), true)
-	# The lamp: a wire out of the top gate's front, the lamp after it.
-	w.place_cable(PuzzleSites.at(w, s, int(tree.u), root_v + 1), true)
+		var cc: Vector3i = PuzzleSites.at(w, s, q.x, q.y)
+		if w.place_cable(cc, true):
+			laid.append(PuzzleSites._v(cc))
 	PuzzleSites._put(w, s, PuzzleSites.at(w, s, int(tree.u), root_v + 2), &"lamp", 0, 0, {"k": -1})
 	var lamp_on: Array = []
 	for on in settings(k):
@@ -251,7 +255,7 @@ static func _lay_out(w, s: Dictionary, tree: Dictionary, k: int, sockets: Array,
 				if bool(on[i]):
 					names += LETTERS[i]
 			lamp_on.append(names)
-	s.data = {"tree": tree, "k": k, "sockets": sockets, "lamp_on": lamp_on}
+	s.data = {"tree": tree, "k": k, "sockets": sockets, "lamp_on": lamp_on, "cables": laid}
 	var legend := "BLUE: AND -- ALL ON\nGREEN: OR -- ANY ON\nPURPLE: XOR -- ODD ON\nRED: NOT -- ON WHEN OFF"
 	PuzzleSites._put(w, s, PuzzleSites.at(w, s, 1, PuzzleSites.SIZE - 2), &"clue_tile", back, 0, {"text": legend})
 	var rule := "SWITCH THE LEVERS\nSO THE LAMP LIGHTS."
