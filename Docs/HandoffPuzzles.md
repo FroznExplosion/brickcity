@@ -32,7 +32,7 @@ it stands, what is next, and how to test. Code: `scripts/puzzles/`.
 ## How to test
 
 - Probe: `--headless --path . --script res://tools/probes/puzzle_probe.gd`.
-  329 ok at the Sokoban merge.
+  332 ok at the Sokoban merge (98e4746a).
 - Gate: `--path . res://scenes/terrain_test.tscn -- --gate=puzzles`.
   - It needs a window. Launch it from Git Bash in a worktree with
     `override.cfg` (CLAUDE.md).

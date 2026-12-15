@@ -1361,7 +1361,8 @@ jump and a step reach 0.89 m; 1.26 m is not climbed), **no pulling**, on the
   plate presses it (`weighs_on`). Item, recipe (20 stone), guide entry and
   tip; the icon is the block's.
 
-Tests: `puzzle_probe` 329 ok (304 before) -- the table (every answer, pushed
+Tests: `puzzle_probe` 332 ok (304 before; 3 of them the circuit wires: kept on
+the site, the same after a reset, none left by the next kind) -- the table (every answer, pushed
 by the game's rules, solves its level in its graded pushes; a search finds
 none shorter; mirrored still solves); the rules (shut in, blocked, nowhere
 to stand behind, a legal push); 24 levels laid in the world over every
