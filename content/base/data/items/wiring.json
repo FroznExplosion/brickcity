@@ -192,6 +192,8 @@
 			"description": "Ore with copper-red veins: what wire is made from." },
 		"solve_brick": { "name": "Solve brick", "kind": "device", "model": "solve", "max_stack": 16, "hand": "any", "colour": "#dba833", "glyph": "S",
 			"description": "A gold 2x2 brick. Place it and a puzzle is laid in front of it (20 x 20 studs, levelled). It gives power, and sends on its channel like a wire transmitter, once the puzzle is solved -- for good. Until then the puzzle, and what the channel opens, cannot be broken. Right-click: the channel's first colour; shift + right-click: the second." },
+		"trap_stone": { "name": "Trap stone", "kind": "device", "model": "trapstone", "max_stack": 16, "hand": "any", "colour": "#424045", "glyph": "!",
+			"description": "Creative only. Place it and a room of traps is laid in front of it, its door two studs ahead -- the kind of room the world generates. Right-click: the next kind, laid again in the same place." },
 		"dial": { "name": "Dial", "kind": "device", "model": "dial", "max_stack": 64, "hand": "any", "colour": "#9e9480", "glyph": "0",
 			"description": "A stone block with a number, 0 to 9. Right-click: +1; shift + right-click: -1. It gives its number as power to what touches it." },
 		"clue_tile": { "name": "Clue tablet", "kind": "device", "model": "clue", "max_stack": 64, "hand": "any", "colour": "#857e70", "glyph": "?",

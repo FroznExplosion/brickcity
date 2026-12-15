@@ -1,0 +1,429 @@
+class_name WiringDungeon
+extends RefCounted
+## GENERATED TRAPS (Docs/MineWiring.md 46): rooms of traps laid by code from a
+## KIND and a SEED, set up with the wiring's own parts (5c, 5d, rails). Never
+## names MineWiring (two class_name scripts typing each other leak at exit):
+## `w` is the wiring, untyped -- the WiringLinks / PuzzleSites way.
+##
+##   room        a record in `w.rooms` (id -> record): kind, seed, where its
+##               inside starts (`origin`, plate cell of the first stud of its
+##               floor), its facing (the way through it), its box, what it
+##               laid. A room cuts its own shell -- a box of dark stone with
+##               its inside cleared, a door gap front and back on the facing
+##               line -- so a kit works in a cave, under a hill or on the
+##               surface alike. Same kind and seed: the same room.
+##   kit         `_make_<kind>`: the parts, wire and wire bricks of one kind
+##               of trap. Every part it places is in the room's `stock`
+##               (where, what, facing, setting, slots), so the room knows what
+##               it had (re-arming, 46.2: step D2).
+##   trap stone  a creative part (2 x 2, as the solve brick): placed, a room
+##               is laid in front of it, its door two studs ahead. RMB: the
+##               next kind, laid again in the same place.
+##
+## Coordinates inside a room are (i, y, k): i studs to the right of its
+## facing from its left inside wall, y plates over its floor, k studs along
+## its facing from its entrance. Its inside is WIDE x LONG(kind) studs,
+## TALL plates; the walls are the studs round that.
+
+const SIDES: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]
+const COURSE := 3
+## The kinds, in the order the trap stone steps them.
+const KINDS := ["spike_corridor", "arrow_wall"]
+const NAMES := {"spike_corridor": "Spike corridor", "arrow_wall": "Arrow wall"}
+## Studs along the facing, inside.
+const LONG := {"spike_corridor": 19, "arrow_wall": 14}
+## Studs across, inside; plates high, inside (6 courses: 2.5 m).
+const WIDE := 6
+const TALL := 18
+## The door gaps front and back: studs across (in the middle), plates high.
+const DOOR_WIDE := 4
+const DOOR_TALL := 15
+## The spike corridor's clock: a NOT gate fed back through a delay of
+## CLOCK_DELAY ticks flips every CLOCK_DELAY + 1 ticks; the far half of the
+## corridor gets it CLOCK_DELAY + 1 ticks later, so its spikes are up while
+## the near half's are down.
+const CLOCK_DELAY := 10
+## Arrows in each shooter of the arrow wall.
+const ARROWS := 8
+## Rooms laid, parts that would not go where their kit put them (the probe).
+## No trap stone (a room laid by the world or a probe).
+const NO_STONE := Vector3i(0, -1073741824, 0)
+static var made := 0
+static var misses: Array = []
+
+
+static func is_stone(item: StringName) -> bool:
+	return item == &"trap_stone"
+
+
+static func kind_name(kind: String) -> String:
+	return str(NAMES.get(kind, kind))
+
+
+static func _mat(name: String, fallback: int) -> int:
+	var i := Array(BrickTerrain.material_names()).find(name)
+	return i if i > 0 else fallback
+
+
+static func wall_material() -> int:
+	return _mat("dark stone", 4)
+
+
+static func floor_material() -> int:
+	return _mat("stone", 4)
+
+
+static func _right_of(f: int) -> int:
+	var s := SIDES[f]
+	return SIDES.find(Vector3i(-s.z, 0, s.x))
+
+
+## A world facing from a room's own: "fwd", "back", "right", "left".
+static func face(r: Dictionary, way: String) -> int:
+	var f := int(r.facing)
+	match way:
+		"back":
+			return SIDES.find(-SIDES[f])
+		"right":
+			return _right_of(f)
+		"left":
+			return SIDES.find(-SIDES[_right_of(f)])
+	return f
+
+
+## Plate cell of room `r` at (i, y, k).
+static func at(r: Dictionary, i: int, y: int, k: int) -> Vector3i:
+	var fwd: Vector3i = SIDES[int(r.facing)]
+	var right: Vector3i = SIDES[_right_of(int(r.facing))]
+	return (r.origin as Vector3i) + right * i + fwd * k + Vector3i(0, y, 0)
+
+
+## The world box of a room's (i0..i1, y0..y1, k0..k1).
+static func box(r: Dictionary, i0: int, i1: int, y0: int, y1: int, k0: int, k1: int) -> Array:
+	var a := at(r, i0, y0, k0)
+	var b := at(r, i1, y1, k1)
+	return [Vector3i(mini(a.x, b.x), mini(a.y, b.y), mini(a.z, b.z)), Vector3i(maxi(a.x, b.x), maxi(a.y, b.y), maxi(a.z, b.z))]
+
+
+# ---------------------------------------------------------------------------
+# Making a room
+
+## Lay a room of `kind` with its inside starting at plate cell `origin` (its
+## floor's top, a course line), facing `facing`. Returns its id (0: no such
+## kind).
+static func make_room(w, origin: Vector3i, facing: int, kind: String, sd: int, stone := NO_STONE) -> int:
+	if not LONG.has(kind):
+		return 0
+	var id := 1
+	while w.rooms.has(id):
+		id += 1
+	var r := {"id": id, "kind": kind, "seed": sd, "facing": clampi(facing, 0, 3), "origin": origin,
+			"long": int(LONG[kind]), "stock": [], "cables": [], "made": [], "spent": {}, "broken": {},
+			"sprung": false, "away": 0, "stone": stone}
+	var bx := box(r, -4, WIDE + 3, -COURSE, TALL + COURSE - 1, -1, int(r.long))
+	r["lo"] = bx[0]
+	r["hi"] = bx[1]
+	w.rooms[id] = r
+	_lay_room(w, r)
+	made += 1
+	return id
+
+
+## The room's shell and its kit, from its kind and seed.
+static func _lay_room(w, r: Dictionary) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([str(r.kind), int(r.seed)])
+	_shell(w, r)
+	match str(r.kind):
+		"spike_corridor":
+			_make_spike_corridor(w, r, rng)
+		"arrow_wall":
+			_make_arrow_wall(w, r, rng)
+	w._logic_dirty = true
+	w._changed()
+
+
+## A solid box of dark stone round the room (its service lanes either side
+## included), its inside cleared, a stone floor, the door gaps.
+static func _shell(w, r: Dictionary) -> void:
+	var lng := int(r.long)
+	var wall := wall_material()
+	_fill(w, r, -4, WIDE + 3, -COURSE, TALL + COURSE - 1, -1, lng, wall)
+	_fill(w, r, 0, WIDE - 1, -COURSE, -1, 0, lng - 1, floor_material())
+	_fill(w, r, 0, WIDE - 1, 0, TALL - 1, 0, lng - 1, 0)
+	@warning_ignore("integer_division")
+	var d0 := WIDE / 2 - DOOR_WIDE / 2
+	for k in [-1, lng]:
+		_fill(w, r, d0, d0 + DOOR_WIDE - 1, 0, DOOR_TALL - 1, k, k, 0)
+
+
+## Ground laid (or cleared, `mat` 0) over a room's (i, y, k) box.
+static func _fill(w, r: Dictionary, i0: int, i1: int, y0: int, y1: int, k0: int, k1: int, mat: int) -> void:
+	var bx := box(r, i0, i1, y0, y1, k0, k1)
+	var res: Dictionary = w.lay_fn.call(bx[0], bx[1], mat) if mat != 0 else w.clear_fn.call(bx[0], bx[1])
+	w._edited(res)
+
+
+## A part of the kit: placed and stocked. False (and counted in `misses`) if
+## it would not go.
+static func _put(w, r: Dictionary, i: int, y: int, k: int, item: StringName, way := "fwd", setting := -1) -> bool:
+	var c := at(r, i, y, k)
+	var f := face(r, way)
+	if not w.place_device(c, item, false, false, f, setting):
+		misses.append([int(r.id), String(item), c])
+		return false
+	var d: Dictionary = w.devices[c]
+	r.stock.append({"at": c, "item": String(item), "facing": int(d.facing), "setting": int(d.setting)})
+	return true
+
+
+## A wire tile on the floor at (i, y, k).
+static func _wire(w, r: Dictionary, i: int, y: int, k: int) -> bool:
+	var c := at(r, i, y, k)
+	if not w.place_cable(c):
+		misses.append([int(r.id), "cable", c])
+		return false
+	r.cables.append(c)
+	return true
+
+
+## Shooter slots filled with `n` of `id`, and the stock told what it holds.
+static func _load(w, r: Dictionary, i: int, y: int, k: int, id: StringName, n: int) -> void:
+	var c := at(r, i, y, k)
+	if not w.devices.has(c):
+		return
+	w.devices[c].slots[0] = ItemStack.make(id, n)
+	for e: Dictionary in r.stock:
+		if e.at == c:
+			e["slots"] = [[String(id), n]]
+
+
+# ---------------------------------------------------------------------------
+# Kits
+
+## SPIKE CORRIDOR: rows of spike strips across the corridor, each pair of rows
+## either side of a row of wire tiles. The near half's rows are up while the
+## far half's are down, then the other way, a second each: cross a half while
+## it is down, wait on a copper line. The clock is in a service lane behind
+## the left wall (a NOT gate fed back through a delay); the wire reaches the
+## rows through wire bricks in that wall -- shoot one and its rows stay down.
+static func _make_spike_corridor(w, r: Dictionary, _rng: RandomNumberGenerator) -> void:
+	var lng := int(r.long)
+	var wire := WiringLinks.wire_material()
+	# The service lane: i = -2 all along, i = -3 beside the clock.
+	_fill(w, r, -2, -2, 0, COURSE - 1, 0, lng - 2, 0)
+	_fill(w, r, -3, -3, 0, COURSE - 1, 0, 2, 0)
+	# The rows: k = 2 S, 3 wire, 4 S, 6 S, 7 wire, 8 S (near half);
+	# 11 S, 12 wire, 13 S, 15 S, 16 wire, 17 S (far half).
+	var near_lines := [3, 7]
+	var far_lines := [12, 16]
+	for k in near_lines + far_lines:
+		_fill(w, r, -1, -1, 0, COURSE - 1, k, k, wire)   # the wire brick in the wall
+		for i in WIDE:
+			_wire(w, r, i, 0, k)
+		for s in [-1, 1]:
+			for i in WIDE:
+				_put(w, r, i, 0, k + s, &"spike_strip")
+	# The clock: X = (-2, 0) (-3, 0); NOT at (-2, 1) facing on; the delay at
+	# (-3, 1) facing back, from Y to X; Y = (-3, 2) and the lane 2..9.
+	_wire(w, r, -2, 0, 0)
+	_wire(w, r, -3, 0, 0)
+	_put(w, r, -2, 0, 1, &"not_gate", "fwd")
+	_put(w, r, -3, 0, 1, &"delay", "back", CLOCK_DELAY)
+	_wire(w, r, -3, 0, 2)
+	for k in range(2, 10):
+		_wire(w, r, -2, 0, k)
+	# The far half: the near half's wire through a delay of a half beat.
+	_put(w, r, -2, 0, 10, &"delay", "fwd", CLOCK_DELAY + 1)
+	for k in range(11, lng - 1):
+		_wire(w, r, -2, 0, k)
+
+
+## ARROW WALL: a trip string across the corridor at shin height; crossing it
+## fires the shooters behind arrow slits in the right wall, at chest height,
+## either side of where the string is. The string's right hook stands on a
+## column of wire bricks in the wall that carries the trip up to the
+## shooters' wire. Cut the string (shoot a hook) or a wire brick and it is
+## safe; walk round the string you cannot.
+static func _make_arrow_wall(w, r: Dictionary, _rng: RandomNumberGenerator) -> void:
+	var wire := WiringLinks.wire_material()
+	var trip := 6
+	var shots := [4, 5, 7, 8]
+	var up := 2 * COURSE   # the slits' and shooters' floor
+	# The shooters' lane (i = WIDE + 1) and their wire's lane (WIDE + 2).
+	_fill(w, r, WIDE + 2, WIDE + 2, up, up + COURSE - 1, shots[0], shots[-1], 0)
+	_fill(w, r, WIDE + 1, WIDE + 1, up, up + COURSE - 1, trip, trip, 0)
+	for k in shots:
+		_fill(w, r, WIDE + 1, WIDE + 1, up, up + COURSE - 1, k, k, 0)
+		_fill(w, r, WIDE, WIDE, up, up + COURSE - 1, k, k, 0)   # the slit
+	# The column of wire bricks in the right wall at the string.
+	_fill(w, r, WIDE, WIDE, 0, up + COURSE - 1, trip, trip, wire)
+	_put(w, r, 0, 0, trip, &"trip_hook", "right")
+	_put(w, r, WIDE - 1, 0, trip, &"trip_hook", "left")
+	_wire(w, r, WIDE + 1, up, trip)
+	for k in range(shots[0], shots[-1] + 1):
+		_wire(w, r, WIDE + 2, up, k)
+	for k in shots:
+		if _put(w, r, WIDE + 1, up, k, &"dispenser", "left"):
+			_load(w, r, WIDE + 1, up, k, &"arrow", ARROWS)
+
+
+# ---------------------------------------------------------------------------
+# Taking a room away (the trap stone laying another kind)
+
+## Its parts and wire taken (nothing dropped) and the record gone. Its
+## ground stays: the next room laid there cuts its own.
+static func take_room(w, id: int) -> void:
+	var r: Dictionary = w.rooms.get(id, {})
+	if r.is_empty():
+		return
+	for e: Dictionary in r.stock:
+		if w.devices.has(e.at) and String(w.devices[e.at].item) == str(e.item):
+			w.remove_device(e.at, false)
+	for c: Vector3i in r.cables:
+		if w.cables.has(c):
+			w.remove_cable(c, false)
+	w.rooms.erase(id)
+
+
+## The room laid from the trap stone at `c` (its record's `stone`), or 0.
+static func room_of_stone(w, c: Vector3i) -> int:
+	for id in w.rooms:
+		if w.rooms[id].stone == c:
+			return int(id)
+	return 0
+
+
+# ---------------------------------------------------------------------------
+# The trap stone
+
+## Where the room of a trap stone at `c` facing `f` starts: its entrance two
+## studs past the stone, the door's middle on the stone's middle, its floor
+## on the course line nearest the stone's foot.
+static func origin_for(c: Vector3i, f: int) -> Vector3i:
+	var fwd := SIDES[f]
+	var right := SIDES[_right_of(f)]
+	@warning_ignore("integer_division")
+	var o: Vector3i = c + fwd * 4 - right * (WIDE / 2 - 1)
+	o.y = roundi(c.y / float(COURSE)) * COURSE
+	return o
+
+
+## Placed by a player (not a restore): its room, the first kind (or the one
+## `setting` names).
+static func on_place(w, c: Vector3i, d: Dictionary, force: bool) -> void:
+	if not is_stone(d.item) or force:
+		return
+	var k := clampi(int(d.setting), 0, KINDS.size() - 1)
+	d.setting = k
+	make_room(w, origin_for(c, int(d.facing)), int(d.facing), str(KINDS[k]), _seed_at(c), c)
+
+
+static func _seed_at(c: Vector3i) -> int:
+	return absi(hash([c.x, c.y, c.z])) % 100000
+
+
+## RMB: the next kind, laid again in the same place.
+static func use(w, c: Vector3i, d: Dictionary, _how: String) -> bool:
+	var k := (int(d.setting) + 1) % KINDS.size()
+	d.setting = k
+	var old := room_of_stone(w, c)
+	if old != 0:
+		take_room(w, old)
+	make_room(w, origin_for(c, int(d.facing)), int(d.facing), str(KINDS[k]), _seed_at(c), c)
+	say(w, "[%s]" % kind_name(str(KINDS[k])))
+	return true
+
+
+## Said as a subtitle (the wiring's `say`, as the puzzles' lines are).
+static var last_said := ""
+
+
+static func say(w, text: String) -> void:
+	last_said = text
+	if w.has_method("say"):
+		w.say(text)
+
+
+static func build(w, root: Node3D, bx: AABB, _facing: int) -> void:
+	var body := StaticBody3D.new()
+	body.name = "Body"
+	body.collision_layer = Layers.WORLD
+	body.collision_mask = 0
+	var shape := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = bx.size
+	shape.shape = bs
+	shape.position = Vector3(0, bx.size.y * 0.5, 0)
+	body.add_child(shape)
+	root.add_child(body)
+	w._add_box(root, Vector3(bx.size.x * 0.98, bx.size.y * 0.98, bx.size.z * 0.98), Vector3(0, bx.size.y * 0.49, 0),
+			w._mat(Color(0.26, 0.25, 0.27), 0.8))
+	# A red skull-ish mark on top: a warning, not a puzzle's gold.
+	w._add_box(root, Vector3(bx.size.x * 0.5, w._plate * 0.08, bx.size.z * 0.5), Vector3(0, bx.size.y, 0),
+			w._mat(Color(0.72, 0.14, 0.1), 0.5))
+
+
+static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
+	var out: Array[String] = []
+	if not is_stone(d.item):
+		return out
+	var id := room_of_stone(w, c)
+	out.append("%s (RMB: the next kind)" % kind_name(str(KINDS[clampi(int(d.setting), 0, KINDS.size() - 1)])))
+	if id != 0:
+		out.append("room %d, seed %d" % [id, int(w.rooms[id].seed)])
+	return out
+
+
+# ---------------------------------------------------------------------------
+# Saved with the wiring
+
+static func to_save(w) -> Array:
+	var out := []
+	for id in w.rooms:
+		var r: Dictionary = w.rooms[id]
+		var stock := []
+		for e: Dictionary in r.stock:
+			var c: Vector3i = e.at
+			var s := {"at": [c.x, c.y, c.z], "item": str(e.item), "facing": int(e.facing), "setting": int(e.setting)}
+			if e.has("slots"):
+				s["slots"] = (e.slots as Array).duplicate(true)
+			stock.append(s)
+		var cables := []
+		for c: Vector3i in r.cables:
+			cables.append_array([c.x, c.y, c.z])
+		var o: Vector3i = r.origin
+		var st: Vector3i = r.stone
+		out.append({"id": int(id), "kind": str(r.kind), "seed": int(r.seed), "facing": int(r.facing),
+				"origin": [o.x, o.y, o.z], "stone": [st.x, st.y, st.z], "stock": stock, "cables": cables,
+				"sprung": bool(r.sprung)})
+	return out
+
+
+static func restore(w, data) -> void:
+	w.rooms.clear()
+	if not data is Array:
+		return
+	for e in data:
+		if not e is Dictionary or not LONG.has(str(e.get("kind", ""))):
+			continue
+		var o: Array = e.get("origin", [0, 0, 0])
+		var st: Array = e.get("stone", [0, NO_STONE.y, 0])
+		var r := {"id": int(e.get("id", 0)), "kind": str(e.kind), "seed": int(e.get("seed", 0)),
+				"facing": clampi(int(e.get("facing", 0)), 0, 3), "origin": Vector3i(int(o[0]), int(o[1]), int(o[2])),
+				"long": int(LONG[str(e.kind)]), "stock": [], "cables": [], "made": [], "spent": {}, "broken": {},
+				"sprung": bool(e.get("sprung", false)), "away": 0, "stone": Vector3i(int(st[0]), int(st[1]), int(st[2]))}
+		for s in e.get("stock", []):
+			var a: Array = s.get("at", [0, 0, 0])
+			var en := {"at": Vector3i(int(a[0]), int(a[1]), int(a[2])), "item": str(s.get("item", "")),
+					"facing": int(s.get("facing", 0)), "setting": int(s.get("setting", 0))}
+			if s.get("slots") is Array:
+				en["slots"] = (s.slots as Array).duplicate(true)
+			r.stock.append(en)
+		var cf: Array = e.get("cables", [])
+		for i in range(0, cf.size() - 2, 3):
+			r.cables.append(Vector3i(int(cf[i]), int(cf[i + 1]), int(cf[i + 2])))
+		var bx := box(r, -4, WIDE + 3, -COURSE, TALL + COURSE - 1, -1, int(r.long))
+		r["lo"] = bx[0]
+		r["hi"] = bx[1]
+		w.rooms[r.id] = r

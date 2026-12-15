@@ -35,6 +35,7 @@ const GROUPS := [
 	["Minecarts", [&"rail", &"minecart", &"booster_rail", &"switch_rail", &"detector_rail", &"stop_rail", &"chest_minecart"]],
 	["Wireless", [&"wire_transmitter", &"wire_receiver"]],
 	["Water pressure", [&"pipe", &"pipe_brick", &"intake", &"hose_reel", &"pump", &"valve", &"pressure_sensor", &"hydraulic_piston", &"outlet", &"water_jet", &"float_brick", &"pipe_straight", &"pipe_elbow", &"pipe_tee"]],
+	["Generated traps", [&"trap_stone"]],
 	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long", &"slide_key", &"push_block", &"reset_lever", &"statue", &"jug", &"note_brick", &"locked_chest"]],
 ]
 
