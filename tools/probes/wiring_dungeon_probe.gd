@@ -25,6 +25,14 @@ extends SceneTree
 ##   save      the rooms come back from the wiring's save (kind, seed,
 ##             facing, origin, stock with its slots, wire), and the parts with
 ##             them (the wiring's own save).
+##   rearm     (step D2) the arrow wall's shooters, one arrow short each:
+##             with a body inside the room, no re-arm however long; the body
+##             60 m off (still within LOADED_M), after AWAY_TICKS they are
+##             full again, once. In the spike corridor: a strip that spent
+##             itself (`spend`, as a crumble tile does) comes back; one taken
+##             as the player takes it (broken) does not; a spent one whose
+##             cell has a brick in it now stays spent (nothing laid over the
+##             player's brick). Spent and broken are saved.
 ##   stone     a trap stone placed facing +z lays a spike corridor in front
 ##             of it (its door two studs ahead); RMB: an arrow wall in its
 ##             place, the corridor's parts gone, one room.
@@ -128,6 +136,8 @@ func _init() -> void:
 	var aid := _arrows()
 	print("save")
 	_save(id, aid)
+	print("rearm")
+	_rearm(id, aid)
 	print("stone")
 	_stone_part()
 	WiringFloor.hurt_fn = Callable()
@@ -317,6 +327,57 @@ func _save(id: int, aid: int) -> void:
 			parts += 1
 	_ok("its parts are back as devices (%d of %d)" % [parts, w2.rooms[id].stock.size()], parts == w2.rooms[id].stock.size())
 	w2.queue_free()
+
+
+func _shots_left(aid: int) -> Array:
+	var out := []
+	for e: Dictionary in _w.rooms[aid].stock:
+		if str(e.item) == "dispenser" and _w.devices.has(e.at):
+			var s = _w.devices[e.at].slots[0]
+			out.append(s.count if s != null else 0)
+	return out
+
+
+func _rearm(id: int, aid: int) -> void:
+	var stud := BrickWorld.get_stud_metres()
+	var r: Dictionary = _w.rooms[aid]
+	_ok("the arrow wall wants re-arming (%s left)" % [_shots_left(aid)], WiringDungeon.needs(_w, r))
+	WiringDungeon.rearmed = 0
+	var inside := WiringDungeon.at(r, 3, 0, 1)   # inside its door, off the string
+	_bodies = [Vector3((inside.x + 0.5) * stud, 0.0, (inside.z + 0.5) * stud)]
+	_ticks(PuzzleSites.AWAY_TICKS + 20)
+	_ok("someone inside: not re-armed however long (%s left, %d re-armed)" % [_shots_left(aid), WiringDungeon.rearmed],
+			_shots_left(aid) == [7, 7, 7, 7] and WiringDungeon.rearmed == 0)
+	_bodies = [Vector3(10.0, 0.0, 60.0)]
+	_ticks(PuzzleSites.AWAY_TICKS - 20)
+	_ok("everyone 60 m off: not yet before AWAY_TICKS (%s)" % [_shots_left(aid)], _shots_left(aid) == [7, 7, 7, 7])
+	_ticks(30)
+	_ok("after AWAY_TICKS: the shooters are full again, once (%s, %d re-armed)" % [_shots_left(aid), WiringDungeon.rearmed],
+			_shots_left(aid) == [8, 8, 8, 8] and WiringDungeon.rearmed == 1)
+	# The spike corridor: one spent, one broken, one spent and built over.
+	var s: Dictionary = _w.rooms[id]
+	var c1 := WiringDungeon.at(s, 0, 0, 2)
+	var c2 := WiringDungeon.at(s, 1, 0, 2)
+	var c3 := WiringDungeon.at(s, 2, 0, 2)
+	WiringDungeon.spend(_w, c1)
+	_w.remove_device(c1, false)
+	_w.remove_device(c2, true)
+	WiringDungeon.spend(_w, c3)
+	_w.remove_device(c3, false)
+	_w._edited(_box_edit(c3, c3, _stone))   # the player's brick where it stood
+	_ok("spent and broken told apart (spent %s, broken %s)" % [s.spent.keys(), s.broken.keys()],
+			s.spent.has(c1) and s.spent.has(c3) and s.broken.has(c2) and not s.spent.has(c2))
+	var saved := _w.to_save()
+	var w2 := _new_wiring()
+	w2.restore(saved)
+	var s2: Dictionary = w2.rooms.get(id, {})
+	_ok("spent and broken are saved", not s2.is_empty() and s2.spent.has(c1) and s2.spent.has(c3) and s2.broken.has(c2))
+	w2.queue_free()
+	_ticks(PuzzleSites.AWAY_TICKS + 10)
+	_ok("re-armed: the spent strip is back", _w.devices.has(c1) and _w.devices[c1].item == &"spike_strip")
+	_ok("the broken one is not", not _w.devices.has(c2) and s.broken.has(c2))
+	_ok("nothing is laid over the player's brick: that one stays spent", not _w.devices.has(c3) and s.spent.has(c3))
+	_bodies = []
 
 
 func _stone_part() -> void:

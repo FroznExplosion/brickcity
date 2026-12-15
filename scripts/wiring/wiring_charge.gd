@@ -63,6 +63,7 @@ static func go_off(w, c: Vector3i) -> void:
 	if not w.devices.has(c):
 		return
 	var at: Vector3 = w.device_box(c).get_center()
+	WiringDungeon.spend(w, c)   # a trap room's charge comes back (section 46)
 	w.remove_device(c, false)
 	w.charges_gone += 1
 	if blast_fn.is_valid():

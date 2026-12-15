@@ -109,6 +109,7 @@ static func evaluate(w, bodies: Array) -> void:
 	for c in gone:
 		if w.devices.has(c):
 			w.devices[c]["fell"] = true
+			WiringDungeon.spend(w, c)   # a trap room's tile comes back (section 46)
 			fall_look(w, c)
 			w.remove_device(c, false)
 	floors(w)

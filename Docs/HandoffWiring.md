@@ -89,7 +89,8 @@ LMB, facing, wrench) and `mine_world.gd` (setup, check, shot, blast, save,
    world puts them is still the user's to decide (step D8 waits on it).
    **D1 DONE 2026-12-15** (46.4: `WiringDungeon`, the trap stone, spike
    corridor, arrow wall; `wiring_dungeon_probe` 30 ok, `--gate=wiring
-   --dungeon` 7 ok). Next: D2, re-arming. Worktree `C:\Users\lbaun\bc-dungeon`,
+   --dungeon` 7 ok). **D2 DONE 2026-12-15** (46.5: re-arming;
+   probe 39 ok, gate part 9 ok). Next: D3, the floor kits. Worktree `C:\Users\lbaun\bc-dungeon`,
    branch `mine-dungeon` (godot-cpp junction linked: remove it first).
 6. **2b Ponder-style dioramas**: a small animated scene per part, played
    from the guide.

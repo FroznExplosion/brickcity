@@ -2799,6 +2799,39 @@ four). **Found by the gate**: a creature spawned in a room lands on its
 roof (a spawn finds the ground's top): the gate puts it on the strip by its
 feet.
 
+### 46.5 D2, built (2026-12-15): re-arming
+
+- **Spent or broken.** A room knows its parts as laid (`room_parts`, cell ->
+  room). A part that uses itself up says so before it goes
+  (`WiringDungeon.spend`): the crumble tile as it falls (`WiringFloor`), the
+  charge brick as it goes off (`WiringCharge.go_off`), the boulder as it is
+  let go (`WiringBoulder.let_go`). Any other way one of its parts goes
+  (`MineWiring.remove_device`: LMB, a shot, a blast) is the player's doing:
+  `broken`. A room taking its own parts away (the trap stone's RMB) is
+  neither.
+- **When.** A room wants re-arming while a part is spent or a stocked
+  shooter holds less than its stock. It re-arms as a played puzzle site
+  resets (MinePuzzles.md 14): once no player has been within
+  `PuzzleSites.AWAY_M` (24 m) for `AWAY_TICKS` (60 s), while one is within
+  `LOADED_M` (96 m) so its ground is loaded (`WiringDungeon.tend`, in the
+  tick after the puzzle sites; the wiring keeps ticking while a room waits).
+- **What.** Its spent parts are placed again -- through `place_device`, so
+  only where nothing stands (a brick of the player's in the way: it stays
+  spent until the way is clear) -- and its shooters are filled to their
+  stock. Broken parts never come back: disarming a trap sticks. (A shooter's
+  arrows taken by hand count as used: it is filled again.)
+- A boulder that comes back is a new one: the rolled one stays where it
+  stopped, a piece to pick up.
+- Saved: `spent` and `broken` with each room.
+
+Tests: `wiring_dungeon_probe` -- 39 ok, D2's 9: with someone inside the
+arrow wall it never re-arms; with everyone 60 m off, not before AWAY_TICKS,
+then once, its shooters full; in the spike corridor a strip that spent
+itself comes back, one taken by hand does not, one built over stays spent;
+spent and broken saved. `--gate=wiring --dungeon` -- 9 ok, D2's 2: the
+player 40 m off, the arrow wall re-arms after 60 s with its shooters full,
+and fires all four again when crossed.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,
