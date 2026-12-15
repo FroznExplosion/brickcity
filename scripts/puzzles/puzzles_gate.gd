@@ -59,6 +59,10 @@ extends RefCounted
 ##   note      a note brick and a lever: on, its note; kept on, a buzz.
 ##   circuits  (20) read: a lever thrown by RMB, the real lamp as the logic
 ##             says; fix: a socket's gate changed by RMB (pictures).
+##   sokoban   (21) the wrench lays a crate level: the wall three bricks tall,
+##             open at the entrance; every push of its answer but the last by
+##             RMB with the player flown into the cell behind the crate; not
+##             solved yet, the last push would solve it (pictures).
 ##   pictures  user://dev/puzzles_*.png -- every kind (gold brick, dials and
 ##             their numbers, tablets and symbols, plate glow), the sealed and
 ##             tablet subtitles, simon playing, the solved door and chest, and
@@ -517,6 +521,18 @@ func run(host: Node) -> void:
 	check("wrench -> fix the circuit", await _wrench(wr, sb, s, "circuit_fix"))
 	await w._frames(20)
 	await _overview(s, "puzzles_circuit_fix.png")
+	# One click from a wrong gate lands on the answer half the time, and a
+	# solved site is solved for good: the wrench could then lay no next kind.
+	# So the same kind is laid again (a new seed) until the click is not the
+	# answer.
+	for tries in 12:
+		var ops := PuzzleCircuits.socket_ops(wr, s)
+		var so0 := int(s.data.sockets[0])
+		ops[so0] = PuzzleCircuits.OPS[(PuzzleCircuits.OPS.find(str(ops[so0])) + 1) % PuzzleCircuits.OPS.size()]
+		if not PuzzleCircuits._same(s.data.tree, int(s.data.k), ops):
+			break
+		PuzzleSites.reroll(wr, int(s.id), randi() % 100000, false)
+		await w._frames(8)
 	_hold(&"stone")
 	var sock := PuzzleCircuits.gate_of(wr, s, int(s.data.sockets[0]))
 	var sop := PuzzleCircuits.op_of(wr.devices[sock].item)
@@ -524,6 +540,57 @@ func run(host: Node) -> void:
 	check("circuit: RMB on the socket changes its gate (%s -> %s)" % [sop, PuzzleCircuits.op_of(wr.devices[sock].item)],
 			PuzzleCircuits.op_of(wr.devices[sock].item) != sop)
 	await _picture(wr.device_box(sock).get_center(), Vector3(-fwd) * 1.8 + Vector3(0, 1.6, 0), "puzzles_circuit_socket.png", true)
+
+	# --- Sokoban (21): walls three bricks tall, the entrance open; the answer
+	# but its last push played the player's way -- flown into the cell behind
+	# each crate, RMB on it
+	check("wrench -> sokoban", await _wrench(wr, sb, s, "sokoban"))
+	await _overview(s, "puzzles_sokoban.png")
+	# From straight above: the gold targets, the crates, the walls.
+	await _picture(_site_mid(s), Vector3(0, PuzzleSites.SIZE * stud * 1.15, 0) - Vector3(fwd) * 0.6, "puzzles_sokoban_top.png")
+	var ent := int(s.data.entrance)
+	var gap_c := PuzzleSites.at(wr, s, 1 + ent * PuzzleSokoban.SQ + 1, 0, PuzzleSokoban.TALL - 1)
+	var ring_c := PuzzleSites.at(wr, s, 0, 0, PuzzleSokoban.TALL - 1)
+	check("sokoban: the wall three bricks tall, open at the entrance",
+			BrickTerrain.solid_at(gap_c.x, gap_c.y, gap_c.z) == 0 and BrickTerrain.solid_at(ring_c.x, ring_c.y, ring_c.z) != 0)
+	var sk_answer: Array = PuzzleSites.solution(wr, s)
+	var sk_start := str(s.data.crates)
+	_hold(&"stone")
+	var sk_went := 0
+	for i in sk_answer.size() - 1:
+		var m: Array = sk_answer[i]
+		var k := int(m[0])
+		var want := PuzzleSokoban.step(int(s.data.crates[k]), int(m[1]))
+		var behind := PuzzleSokoban.step(int(s.data.crates[k]), int(m[1]) ^ 1)
+		var bk := PuzzleSites.at(wr, s, 1 + (behind % 6) * 3 + 1, 1 + (behind / 6) * 3 + 1)
+		var way := Vector3(PuzzleSites.SIDES[MineWiring.right_of(f)]) * float(PuzzleSokoban.DIRS[int(m[1])].x) \
+				+ Vector3(fwd) * float(PuzzleSokoban.DIRS[int(m[1])].y)
+		w._fly_to(Vector3((bk.x + 0.5) * stud, bk.y * plate, (bk.z + 0.5) * stud), way)
+		await w._frames(6)
+		var sk_kc := PuzzleSokoban.device_of(wr, s, k)
+		w.builder.target = {"device": sk_kc, "position": wr.device_box(sk_kc).get_center()}
+		w.builder.place_target()
+		await w._frames(8)
+		if int(s.data.crates[k]) != want:
+			print("[puzzles-gate] sokoban push: player %s, cell %d" % [PuzzleBlocks._player(wr),
+					PuzzleSokoban.cell_at(wr, s, PuzzleBlocks._player(wr))])
+			check("sokoban: push %d %s went (%s)" % [i, str(m), PuzzleSites.last_said], false)
+			break
+		sk_went += 1
+	w._fly_to(Vector3(mid.x, y * plate + 4.0, mid.z) - Vector3(fwd) * 6.0, Vector3(fwd))
+	await w._frames(12)
+	check("sokoban: %d of %d pushes by RMB from right behind" % [sk_went, sk_answer.size() - 1],
+			sk_went == sk_answer.size() - 1)
+	check("sokoban: not solved before its last push", not bool(s.solved))
+	var last: Array = sk_answer[sk_answer.size() - 1]
+	check("sokoban: the last push would solve it", PuzzleSokoban.solved(
+			PuzzleSokoban.pushed(s.data.crates, int(last[0]), int(last[1])), s.data.targets))
+	await _overview(s, "puzzles_sokoban_played.png")
+	var sc := PuzzleSokoban.device_of(wr, s, int(last[0]))
+	if wr.devices.has(sc):
+		await _picture(wr.device_box(sc).get_center(), Vector3(-fwd) * 2.4 + Vector3(0, 1.4, 0) + Vector3(right) * 1.4,
+				"puzzles_sokoban_crate.png")
+	check("sokoban: played (%s)" % sk_start, str(s.data.crates) != sk_start)
 
 	# --- combination: the dials, a tablet read out, then solved
 	check("wrench -> combination", await _wrench(wr, sb, s, "combination"))
