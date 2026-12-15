@@ -232,6 +232,8 @@ const DEVICES := {
 	&"push_block": {"kind": "block", "plates": 3, "w": 2, "d": 2},
 	&"sokoban_crate": {"kind": "block", "plates": 9, "w": 2, "d": 2},
 	&"reset_lever": {"kind": "resetlever", "plates": 3, "facing": true},
+	# Stage 8 (section 46): generated traps' creative trap stone (wiring_dungeon.gd).
+	&"trap_stone": {"kind": "trapstone", "plates": 3, "w": 2, "d": 2, "facing": true},
 	# Step 6 (MinePuzzles.md 17): a chess piece or an idol, 2 bricks tall.
 	&"statue": {"kind": "statue", "plates": 6, "w": 2, "d": 2, "facing": true},
 	# Step 8 (MinePuzzles.md 19): the jug (on the weight plate above), the
@@ -365,6 +367,8 @@ var _readout: Label = null
 ## Puzzle sites (PuzzleSites): id -> record; the devices their seal keeps;
 ## every solved site's channel (its level) for the wireless links.
 var sites := {}
+## Generated trap rooms (WiringDungeon, Docs/MineWiring.md 46): id -> record.
+var rooms := {}
 var sealed_devices := {}
 var puzzle_chan := {}
 ## Puzzle subtitles (Docs/MinePuzzles.md 2.7): a line at the bottom.
@@ -925,6 +929,7 @@ func place_device(c0: Vector3i, item: StringName, on := false, force := false, f
 	if WiringRails.is_rail(item):
 		WiringRails.reshape_round(self, c)   # the rails beside it change shape
 	PuzzleSites.on_place(self, c, devices[c], force)
+	WiringDungeon.on_place(self, c, devices[c], force)
 	if not sites.is_empty() and not force:
 		PuzzleSites.reseal(self)   # a receiver put on a site's channel is sealed with it
 	_show_device(c)
@@ -1010,6 +1015,8 @@ func use_device(c: Vector3i, how := "use") -> bool:
 				WiringPipes.turn_piece(self, c, d)
 			"portal", "tpad":
 				WiringPortal.use(self, c, d, how)
+			"trapstone":
+				return WiringDungeon.use(self, c, d, how)
 			"turret":
 				if how == "use2":
 					return WiringSense.use_who(self, c, d)
@@ -1433,6 +1440,7 @@ func clear() -> void:
 	carts.clear()
 	_occupied.clear()
 	sites.clear()
+	rooms.clear()
 	sealed_devices.clear()
 	puzzle_chan = {}
 	PuzzleSites.boxes = []
@@ -3107,6 +3115,7 @@ func readout(target: Dictionary) -> String:
 		parts.append_array(WiringBoulder.readout(self, c, d))
 		parts.append_array(WiringPortal.readout(self, c, d))
 		parts.append_array(WiringRails.readout(self, c, d))
+		parts.append_array(WiringDungeon.readout(self, c, d))
 		parts.append_array(WiringLinks.readout(self, c, d))
 		parts.append_array(WiringPipes.readout(self, c, d))
 		if WiringTurns.is_turntable(d.item):
@@ -3335,6 +3344,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringPortal.build(self, root, item, box, facing)
 		"rail":
 			WiringRails.build(self, root, box)
+		"trapstone":
+			WiringDungeon.build(self, root, box, facing)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever", "statue", "jug", "note":
 			PuzzleSites.build(self, root, item, box, facing)
 		"switch":
@@ -3901,6 +3912,8 @@ func to_save() -> Dictionary:
 		out["leaks"] = lflat
 	if not sites.is_empty():
 		out["puzzles"] = PuzzleSites.to_save(self)
+	if not rooms.is_empty():
+		out["rooms"] = WiringDungeon.to_save(self)
 	return out
 
 
@@ -3935,6 +3948,7 @@ func restore(saved) -> void:
 			pipes[Vector3i(int(bflat[i]), int(bflat[i + 1]), int(bflat[i + 2]))] = true
 	# The puzzle sites before their parts: the parts are sealed by them.
 	PuzzleSites.restore(self, saved.get("puzzles", []))
+	WiringDungeon.restore(self, saved.get("rooms", []))
 	var devs = saved.get("devices", {})
 	if devs is Dictionary:
 		for k in devs:

@@ -83,9 +83,14 @@ LMB, facing, wrench) and `mine_world.gd` (setup, check, shot, blast, save,
    DONE 2026-12-12** (MineWiring.md 44; `wiring_portal_probe`, `--portals`).
    **Minecarts M1-M4 DONE 2026-12-13** (MineWiring.md 45; `wiring_cart_probe`,
    `--carts`). Later: two-brick track, generated mine tracks (with stage 8).
-5. **8 Generated traps -- NEXT, waiting on the user's answers (3a)**: the
-   world stamps trap rooms (dungeons, towers) into the field, using the
-   5c/5d parts and the rails.
+5. **8 Generated traps -- PLANNED 2026-12-15, being built** (MineWiring.md
+   46; the user's answers in 3a): code kits of trap rooms, re-arming, a
+   puzzle-site vault at a dungeon's end, generated mine tracks. Where the
+   world puts them is still the user's to decide (step D8 waits on it).
+   **D1 DONE 2026-12-15** (46.4: `WiringDungeon`, the trap stone, spike
+   corridor, arrow wall; `wiring_dungeon_probe` 30 ok, `--gate=wiring
+   --dungeon` 7 ok). Next: D2, re-arming. Worktree `C:\Users\lbaun\bc-dungeon`,
+   branch `mine-dungeon` (godot-cpp junction linked: remove it first).
 6. **2b Ponder-style dioramas**: a small animated scene per part, played
    from the guide.
 
@@ -108,8 +113,11 @@ The chat checked how the world already stamps things before planning:
   of ground with a kind, seed and difficulty, protected until solved. A
   dungeon's end could be one.
 
-Four questions were put to the user and **not answered yet** (the chat ran
-out of usage). Ask them again before building; the recommended answer first:
+**Answered 2026-12-15** (the plan is MineWiring.md 46): 1 **deferred**
+(decide where later; rooms are tried with a creative `trap_stone` and the
+gate until then); 2 **code kits only**; 3 **a puzzle site**; 4 **they
+re-arm**, putting back only what the trap itself used -- what the player
+broke or took stays gone. The questions as they were asked:
 
 1. Where should the world generate traps? **Underground dungeons**
    (recommended) / surface ruins and towers / rigged rooms in towns.
