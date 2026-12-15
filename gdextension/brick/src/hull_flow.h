@@ -36,7 +36,9 @@ public:
     /// cells of doors that are open now.
     void set_passable(const PackedByteArray &state, int inside_state, const PackedInt32Array &open_door_cells);
 
-    float get(int i) const;
+    /// A cell's water, uncapped. Not named `get`: Godot 4.8 refuses a method
+    /// that shadows Object.get, and scripts then call Object.get(StringName).
+    float amount(int i) const;
     /// Capped at full: what is drawn and what weighs.
     float level(int i) const;
     void set_fill(int i, float v);

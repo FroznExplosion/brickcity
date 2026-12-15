@@ -1,4 +1,4 @@
-# Handoff: mine-world wiring (2026-12-11)
+# Handoff: mine-world wiring (2026-12-11, updated 2026-12-15)
 
 The design and history are in `Docs/MineWiring.md`; this note says where it
 stands, what is left and what to build next. In game it is called **wire /
@@ -26,8 +26,9 @@ wiring** (the item "Wire" keeps the id `cable`; redstone ore shows as "Wire ore"
 | 5d | the medium parts: crusher (moves hurt), blade; sensor who, weight plate, sound sensor; turret; laser, mirror, receiver; float brick; smoke vent; boulder; glue and ice tiles; pipe pieces; bow, primed grenade | 40, 42 |
 | 5c | the cheap parts: toggle, dice, timer, counter level; keys, keyhole, item detector; spike strip, crumble tile, spring tile; charge brick; false wall, hidden button; the alarm calls wolves and boars | 40, 41 |
 
-Last merge into main: stage 5b (placer and breaker), 2026-12-11. Branch
-`mine-wiring` has nothing unmerged.
+Also merged since: 5c, 5d, teleporters (T1-T5) and minecarts (M1-M4); the
+last wiring merge into main was 2026-12-13 (minecarts, the 273-ok gate).
+Branch `mine-wiring` has nothing unmerged.
 
 Code: `scripts/wiring/` -- 5c's `wiring_logic.gd`, `wiring_keys.gd`,
 `wiring_floor.gd`, `wiring_charge.gd`, `wiring_secret.gd`; 5d's
@@ -82,13 +83,46 @@ LMB, facing, wrench) and `mine_world.gd` (setup, check, shot, blast, save,
    DONE 2026-12-12** (MineWiring.md 44; `wiring_portal_probe`, `--portals`).
    **Minecarts M1-M4 DONE 2026-12-13** (MineWiring.md 45; `wiring_cart_probe`,
    `--carts`). Later: two-brick track, generated mine tracks (with stage 8).
-5. **8 Generated traps -- NEXT after the big two are talked over**: the world stamps trap rooms (dungeons, towers)
-   into the field, using the 5c/5d parts.
+5. **8 Generated traps -- NEXT, waiting on the user's answers (3a)**: the
+   world stamps trap rooms (dungeons, towers) into the field, using the
+   5c/5d parts and the rails.
 6. **2b Ponder-style dioramas**: a small animated scene per part, played
    from the guide.
 
 Every new device must go in `WiringGuide.GROUPS` with a recipe
 (`wiring_traps_probe` fails otherwise).
+
+## 3a. Stage 8, generated traps: where planning stopped (2026-12-13)
+
+The chat checked how the world already stamps things before planning:
+
+- **Towns** (`scripts/terrain/mine_buildings.gd`, "Towns (stage 8)"): one
+  town at most per 768-stud region, `TOWN_CHANCE` 0.4 from a seeded hash
+  (`town_at`), laid when the player comes within `TOWN_NEAR` (260 studs),
+  towers stamped one a tend from `_queue`, `towns_done` remembers regions.
+  `fit_out(host, corner, base, params)` (same file) fills a building with
+  wiring parts. **Generated traps can follow the same path**: a per-region
+  seeded chance, laid when near, stamped a piece a tend, fitted out with
+  devices placed through the wiring's normal `place_device`.
+- **Puzzle sites** (Docs/MinePuzzles.md 2.1-2.5) are the other model: a box
+  of ground with a kind, seed and difficulty, protected until solved. A
+  dungeon's end could be one.
+
+Four questions were put to the user and **not answered yet** (the chat ran
+out of usage). Ask them again before building; the recommended answer first:
+
+1. Where should the world generate traps? **Underground dungeons**
+   (recommended) / surface ruins and towers / rigged rooms in towns.
+2. How are the trap rooms made? **Code kits first, then handmade rooms**
+   (recommended) / handmade rooms first / code kits only.
+3. What waits at the end of a dungeon? **A locked chest and a key hunt**
+   (recommended; the 5c keys and keyholes) / an open treasure chest / a
+   puzzle site.
+4. Once sprung, do traps re-arm? **They re-arm** (recommended) / everything
+   is one-shot.
+
+Generated mine tracks (minecarts' "later", MineWiring.md 43.3) belong with
+this stage too.
 
 ## 4. Small open items in what is built
 

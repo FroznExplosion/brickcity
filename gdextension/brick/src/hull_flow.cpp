@@ -38,12 +38,12 @@ void HullFlow::set_passable(const PackedByteArray &state, int inside_state, cons
     }
 }
 
-float HullFlow::get(int i) const {
+float HullFlow::amount(int i) const {
     return (i >= 0 && (size_t)i < fill.size()) ? fill[i] : 0.0f;
 }
 
 float HullFlow::level(int i) const {
-    return std::min(get(i), 1.0f);
+    return std::min(amount(i), 1.0f);
 }
 
 bool HullFlow::is_passable(int i) const {
@@ -437,7 +437,7 @@ void HullFlow::_bind_methods() {
             &HullFlow::air_fill);
     ClassDB::bind_method(D_METHOD("setup", "dims"), &HullFlow::setup);
     ClassDB::bind_method(D_METHOD("set_passable", "state", "inside_state", "open_door_cells"), &HullFlow::set_passable);
-    ClassDB::bind_method(D_METHOD("get", "i"), &HullFlow::get);
+    ClassDB::bind_method(D_METHOD("amount", "i"), &HullFlow::amount);
     ClassDB::bind_method(D_METHOD("level", "i"), &HullFlow::level);
     ClassDB::bind_method(D_METHOD("set_fill", "i", "v"), &HullFlow::set_fill);
     ClassDB::bind_method(D_METHOD("add", "i", "v"), &HullFlow::add);

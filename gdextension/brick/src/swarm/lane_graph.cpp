@@ -678,20 +678,23 @@ void LaneGraph::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("_set_edge_points", "v"), &LaneGraph::_set_edge_points);
 	ClassDB::bind_method(D_METHOD("_get_edge_points"), &LaneGraph::_get_edge_points);
 
+	// Plural names: Godot 4.8 refuses a property named like a method (node_kind(n),
+	// edge_from(e) ... above), and dropped these six, so duplicate() and a saved .tres
+	// lost the graph. No .tres in the project used the old names (levels save as JSON).
 	const uint32_t ST = PROPERTY_USAGE_STORAGE;
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_VECTOR3_ARRAY, "node_pos", PROPERTY_HINT_NONE, "", ST),
 			"_set_node_pos", "_get_node_pos");
-	ADD_PROPERTY(PropertyInfo(Variant::PACKED_INT32_ARRAY, "node_kind", PROPERTY_HINT_NONE, "", ST),
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_INT32_ARRAY, "node_kinds", PROPERTY_HINT_NONE, "", ST),
 			"_set_node_kind", "_get_node_kind");
-	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "node_id", PROPERTY_HINT_NONE, "", ST),
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "node_ids", PROPERTY_HINT_NONE, "", ST),
 			"_set_node_id", "_get_node_id");
-	ADD_PROPERTY(PropertyInfo(Variant::PACKED_INT32_ARRAY, "edge_from", PROPERTY_HINT_NONE, "", ST),
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_INT32_ARRAY, "edge_froms", PROPERTY_HINT_NONE, "", ST),
 			"_set_edge_from", "_get_edge_from");
-	ADD_PROPERTY(PropertyInfo(Variant::PACKED_INT32_ARRAY, "edge_to", PROPERTY_HINT_NONE, "", ST),
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_INT32_ARRAY, "edge_tos", PROPERTY_HINT_NONE, "", ST),
 			"_set_edge_to", "_get_edge_to");
-	ADD_PROPERTY(PropertyInfo(Variant::PACKED_FLOAT32_ARRAY, "edge_width", PROPERTY_HINT_NONE, "", ST),
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_FLOAT32_ARRAY, "edge_widths", PROPERTY_HINT_NONE, "", ST),
 			"_set_edge_width", "_get_edge_width");
-	ADD_PROPERTY(PropertyInfo(Variant::PACKED_FLOAT32_ARRAY, "edge_weight", PROPERTY_HINT_NONE, "", ST),
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_FLOAT32_ARRAY, "edge_weights", PROPERTY_HINT_NONE, "", ST),
 			"_set_edge_weight", "_get_edge_weight");
 	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "edge_points", PROPERTY_HINT_NONE, "", ST),
 			"_set_edge_points", "_get_edge_points");

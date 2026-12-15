@@ -89,7 +89,7 @@ func grid_rebuilt() -> void:
 	_passable_again()
 	for i in flow.wet():
 		if not flow.is_passable(i):
-			went_out -= flow.add(i, -flow.get(i))
+			went_out -= flow.add(i, -flow.amount(i))
 	_leaked.clear()
 	trapped.clear()
 	inflow.clear()
@@ -132,7 +132,7 @@ func in_compartment(ci: int) -> float:
 	var t := 0.0
 	for i in flow.wet():
 		if air.state[i] == HullAir.INSIDE and air._root(air.comp[i]) == r:
-			t += flow.get(i)
+			t += flow.amount(i)
 	return t
 
 
@@ -141,7 +141,7 @@ func any() -> bool:
 
 
 func fill_at(i: int) -> float:
-	return flow.get(i)
+	return flow.amount(i)
 
 
 ## A cell's water, capped at full: what is drawn and what weighs.
@@ -213,7 +213,7 @@ func _holes(dt: float, depth_at: Callable) -> void:
 	for i in flow.wet():
 		if air.state[i] == HullAir.INSIDE:
 			var r := air._root(air.comp[i])
-			held[r] = float(held.get(r, 0.0)) + flow.get(i)
+			held[r] = float(held.get(r, 0.0)) + flow.amount(i)
 	for ci in air._parent.size():
 		if air._parent[ci] != ci or air._breach[ci].is_empty():
 			continue
@@ -249,7 +249,7 @@ func _holes(dt: float, depth_at: Callable) -> void:
 				var cap := 1.0 + d / cell_h
 				var q := INFLOW * sqrt(d) * dt / nb.size()
 				for j in nb:
-					var add := minf(clampf(cap - flow.get(j), 0.0, q), budget)
+					var add := minf(clampf(cap - flow.amount(j), 0.0, q), budget)
 					if add > 0.0:
 						var got := flow.add(j, add)
 						came_in += got
@@ -308,7 +308,7 @@ func _drain_top(top: Array, floor_h: float, amount: float) -> void:
 		if left <= 0.0 or float(e[0]) < floor_h - 0.5:
 			break
 		var i: int = e[1]
-		var t := minf(flow.get(i), left)
+		var t := minf(flow.amount(i), left)
 		if t <= 0.0:
 			continue
 		went_out -= flow.add(i, -t)
@@ -327,7 +327,7 @@ func pump(dt: float, cells: float, ci := -1) -> float:
 			break
 		if r >= 0 and (air.state[i] != HullAir.INSIDE or air._root(air.comp[i]) != r):
 			continue
-		took -= flow.add(i, -minf(flow.get(i), want - took))
+		took -= flow.add(i, -minf(flow.amount(i), want - took))
 	went_out += took
 	if took > 0.0:
 		changed = true
