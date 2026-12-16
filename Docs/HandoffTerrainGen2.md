@@ -196,3 +196,24 @@ rebuilding main's godot-cpp through theirs at the same time).
   ground on hills -- 6 % of columns are rill lines and 26 % sit lower than
   without rills -- `rill_cells` (20) is the knob if that is too much.
 
+**For the next chat (start here):**
+- All of section 9 is merged into main (last merge 2f38380d) and pushed;
+  main's debug and release DLLs are built. Next is item 2 of "Next, in
+  order" (islands as their own piece) unless the user says otherwise.
+- The worktree `C:\dev\bc-rills` (branch `tgen-rills`) may still exist:
+  reuse it (`git merge main`, build, `--import`) or make a fresh one. Its
+  godot-cpp is a real clone, so a plain `git worktree remove` is safe there.
+- Traps from this round, on top of those above:
+  - `river_level_at` (and so `BrickTerrain.river_at`, BrickFluid's water)
+    now calls `biome_column` for rill-ring and river columns: never call
+    it from the generator's column path (smooth_column and below).
+  - A brick's answer (`surf_brick`) must stay a pure function of the
+    noise (smooth_column): the rill cave-in looks DOWN, the river support
+    looks UP; they never meet because river columns are never in a rill's
+    ring. Keep it so, or the recursion can loop.
+  - Fitted mine_world_probe takes ~5 min: run it in the background. Its
+    sky-light share check fails on this PC on main too (timing).
+  - To test a water rule fast: count `river_at` columns and spill on a
+    grid with `jagged_surface` off vs on (the 17.2 numbers came that way;
+    mine_world's river check is the same count).
+
