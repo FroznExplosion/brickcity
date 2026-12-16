@@ -1371,6 +1371,7 @@ public:
     /// A rill's cut at column (x, z) as its patch has it, courses, 0 none
     /// (Docs/TerrainGen2.md 17: the ground takes whole bricks round it).
     static int rill_at(int x, int z);
+    static int river_kind(int x, int z);
     static PackedStringArray cave_biome_names();
     static PackedByteArray gen_preview(int64_t seed, Dictionary params, int cx, int cz, int w, int h,
             int step, int mode);

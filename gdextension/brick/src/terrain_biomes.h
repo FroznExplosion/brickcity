@@ -315,7 +315,14 @@ struct BColumn {
     /// (Docs/TerrainRegions.md 15) moved `sb` to whole pattern bricks. The
     /// caves and the sea's seal go by this one, so they do not move with it.
     int sb_raw = 0;
-    bool lake = false;   ///< a lake's bowl (the jagged surface leaves it alone)
+    bool lake = false;   ///< a lake's bowl (the jagged surface leaves it alone), or a river's
+    /// A river's channel or bank (`lake` too, for the caves' seal), which the
+    /// jagged surface does NOT leave: its bricks end whole, held to the water
+    /// (TerrainGen2.md 17.2). Not a stream's (they stay `lake` alone).
+    bool chan = false;
+    /// A `chan` column's water top course: the channel's, or on a bank the
+    /// channel's beside it (wet once its bricks leave it under that).
+    int chan_w = INT_MIN;
     float temp = 0.0f, humid = 0.0f;   ///< the surface's climate (the underground biomes mix it in)
     int cont_cx = 0, cont_cz = 0;      ///< its continent's cell (the river network's key)
     /// A river's channel: its water's top course, INT_MIN none (TerrainGen2.md 5).
@@ -388,6 +395,9 @@ int river_level_at(const GenParams &p, uint32_t seed, int x, int z);
 /// ground there is cut by whole bricks, so the column's top may be lower
 /// (probes: BrickTerrain.rill_at).
 int rill_at(const GenParams &p, uint32_t seed, int x, int z);
+/// Probes: 1 a river's channel or bank (whole bricks, 17.2), 2 a stream's
+/// (the noise's tops), 0 neither.
+int river_kind(const GenParams &p, uint32_t seed, int x, int z);
 /// No rills on this thread while it lives (Docs/TerrainGen2.md 6b): the far
 /// tier's columns, whose cells cannot show a cut 1-2 bricks wide, and would
 /// build a rill patch (~14 ms) every 90 m out to kilometres.

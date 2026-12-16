@@ -131,9 +131,8 @@ All merged and pushed (main d4a6a9f0); main's DLL rebuilt. Worktree
 
 **Next, in order:**
 1. ~~Rills cut whole bricks~~ -- done 2026-12-16 (section 9 here,
-   TerrainGen2.md 17.1). Left of it: river and stream channel edges have
-   the same half bricks (measured, not changed: a fix moves where channels
-   hold water -- the user's call).
+   TerrainGen2.md 17.1). Rivers' edges too (17.2). Left: streams' edges
+   keep half bricks (whole bricks dried or spilt them; 17.2 says why).
 2. Islands as a separate piece (the user wants it, deferred): bakes an
    island at its own height instead of one tall tile mask.
 3. Open from section 13-16: far-tier water cells at bank height (light blue
@@ -185,7 +184,13 @@ rebuilding main's godot-cpp through theirs at the same time).
 - Traps this round: on the new PC `python` in Git Bash is the Store stub --
   use `%LOCALAPPDATA%\Programs\Python\Python313\python.exe`; a build fails
   "file in use" while a probe holds the DLL.
-- Open for the user: (a) channel edges (above); (b) rills take a lot of
+- Then (user's yes, same day): rivers' channels and banks end in whole
+  bricks too (TerrainGen2.md 17.2): `chan` columns, the majority at the
+  water's edge, held by ground outside the river, water from the final
+  tops (`chan_water`). Streams stay per column (too narrow and shallow for
+  whole bricks: they dried or spilt). jut_probe now CHECKS a river's edges
+  (<= 3 % pieces) and tells rivers from streams (`BrickTerrain.river_kind`).
+- Open for the user: (a) streams' edges (above); (b) rills take a lot of
   ground on hills -- 6 % of columns are rill lines and 26 % sit lower than
   without rills -- `rill_cells` (20) is the knob if that is too much.
 

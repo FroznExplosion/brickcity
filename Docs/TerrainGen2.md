@@ -746,13 +746,47 @@ the far tier skips them: `NoRills` in the coarse builders).
   leaves out loose tops -- gravel, sand -- which break as 1x1 by design).
   Fitted mine_world_probe: water 2606 -> 2835 columns on the steep square,
   64 spill (5 % allowed), 0 floating. A patch ~12 ms, as before.
-- **Rivers' and streams' edges** (jut_probe reports, no check): their
-  channel and bank columns keep the noise's top (`lake`), so bricks across
-  their edges are cut too. Near the spawn: a river, over its water 0 whole /
-  35 pieces, at or under it 14 / 23; a stream 0 / 22 and 24 / 26. Not
-  changed here: taking those bricks whole moves where a channel holds its
-  water (banks would drop to the water line). Open, for the user.
+- **Rivers' and streams' edges**: their channel and bank columns kept the
+  noise's top (`lake`), so bricks across their edges were cut too (near the
+  spawn 35 of 35 over the water, 25 of 63 at or under it -- a wide
+  stream's, as it turned out). Rivers: whole since 17.2; streams: still so.
 - Pictures: `--gate=tgen --rivers` -> tgen_river_rill_side / _above: a
   gravel thread down a notch of whole grass bricks.
 - Known, not rills': the fitted mine_world_probe's "sky light pass under 60 %
   of a tile's bake" reads 63-65 % on this PC on main too.
+
+### 17.2 Rivers' edges whole bricks (2026-12-16)
+
+- **Which columns**: a river's channel and banks (and a network lake's
+  bowl) are `chan` now: still `lake` (the caves' seal, no rill there), but
+  the jagged surface no longer leaves them. Each carries `chan_w`, the
+  water's top course there (on a bank, the channel's beside it). A
+  stream's channel and banks stay as the noise has them (below).
+- **The rule** (`surf_brick`): the majority, as any brick. At or under the
+  water of a channel column it touches (`wl`): (1) touching ground outside
+  the river's columns at its course (a network lake's rim, a valley where
+  the bank is thin) it stands -- that ground holds the water and has none
+  to take; (2) a brick under one that stands stands too, asked up through
+  the river's columns only, else the columns under the upper brick kept a
+  piece of it under the water. So a channel's edge moves a brick either
+  way: a bed filled to the water's top is dry, a bank whose brick the water
+  took is wet.
+- **Water** (`ground_core`, `chan_water`): a `chan` column under `chan_w`
+  by its bricks holds water at `chan_w`, no higher than any neighbour that
+  keeps none (asked one step further, as the rills'). `river_level_at`
+  answers `chan` columns from `biome_column` with the surface hook on (only
+  BrickFluid and probes ask it). Hook off: as before.
+- **Streams stay**: a stream is a course deep and 1-3 m wide (a brick or
+  two), its water a course over each column's own ground. Tried whole: down
+  a slope the bricks raise a bed a course here and drop a bank a course
+  there; holding the water dried the stream (steep square 2606 -> 893
+  water columns), letting it follow its bed spilt it (541 of 2158). So
+  their edges keep pieces (jut_probe: 48 of 72 across the water's edge).
+- **Numbers** (seed 424242, surface on): rivers grid 7093 -> 6664 water
+  columns (-6 %: filled beds and wet banks about even, filling a little
+  ahead), spill 37 -> 47 (2 % allowed), 0 standing over their bed. jut_probe
+  checks a river's edges (at most 3 % pieces): 0 of 144 at the nearest
+  river (a network lake's shore; its rim was the last 5 pieces before the
+  hold rule). (17.1's "river" numbers were a wide stream's: the probe now
+  tells them apart.) New probe API
+  `BrickTerrain.river_kind(x, z)`: 1 river, 2 stream, 0 neither.
