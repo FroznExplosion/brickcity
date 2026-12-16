@@ -282,8 +282,9 @@ func _sky(c0: Vector2i) -> void:
 		await _view(over, Vector3(m.x, top_m, m.z) - over, "sky_%d_over" % i, 160)
 
 
-## A hillside rill (TerrainGen2.md 17): the nearest 2-course rill on ground
-## falling 3 courses or more over 20 studs along it, from beside and above:
+## A hillside rill (TerrainGen2.md 17): the nearest 2-course rill on grass or
+## dirt, away from rivers and streams, on ground falling 3 courses or more
+## over 20 studs, from beside and above:
 ## user://dev/tgen_river_rill_side.png, _above.png. Its cut is whole bricks.
 func _rill(c0: Vector2i) -> void:
 	var w := _w
@@ -292,11 +293,12 @@ func _rill(c0: Vector2i) -> void:
 	var none := -2147483648
 	var at := Vector2i(1 << 30, 0)
 	var t0 := Time.get_ticks_msec()
+	var river_b: int = Array(BrickTerrain.biome_names()).find("River")
 	for r in range(0, 6000, 6):
 		var n := maxi(1, int(TAU * r / 6.0))
 		for k in n:
 			var c := c0 + Vector2i(int(r * cos(TAU * k / n)), int(r * sin(TAU * k / n)))
-			if BrickTerrain.rill_at(c.x, c.y) < 2:
+			if BrickTerrain.rill_at(c.x, c.y) < 2 or not _soft_ground(c) or _near_channel(c, river_b):
 				continue
 			var hs := [BrickTerrain.surface_plate(c.x - 10, c.y), BrickTerrain.surface_plate(c.x + 10, c.y),
 					BrickTerrain.surface_plate(c.x, c.y - 10), BrickTerrain.surface_plate(c.x, c.y + 10)]
@@ -321,11 +323,31 @@ func _rill(c0: Vector2i) -> void:
 		if h < lowest:
 			lowest = h
 			down = d
+	# From down the slope, a little aside and well over the ground.
 	var side := Vector3(down.y, 0, -down.x)
-	var from := g + Vector3(down.x, 0, down.y) * 5.0 + side * 3.0 + Vector3(0, 3.5, 0)
-	await w._frames(10)
+	var from := g + Vector3(down.x, 0, down.y) * 9.0 + side * 4.0 + Vector3(0, 7.0, 0)
 	await _view(from, g - from, "river_rill_side", 300)
-	await _view(g + Vector3(-3, 9, -3), Vector3(0.3, -1.0, 0.3), "river_rill_above", 240)
+	await _view(g + Vector3(-3, 12, -3), Vector3(0.25, -1.0, 0.25), "river_rill_above", 240)
+
+
+## Grass or dirt 6 studs round (not a stony slope, where a cut barely shows).
+func _soft_ground(c: Vector2i) -> bool:
+	for d in [Vector2i(6, 0), Vector2i(-6, 0), Vector2i(0, 6), Vector2i(0, -6)]:
+		var q: Vector2i = c + d
+		var m := BrickTerrain.solid_at(q.x, BrickTerrain.surface_plate(q.x, q.y), q.y)
+		if m == 4 or m == 5 or m == 7 or m == 8 or m == 0:   # stone, dark stone, snow, gravel, air
+			return false
+	return true
+
+
+## A river's or stream's channel or bank (their biome) within 30 studs.
+func _near_channel(c: Vector2i, river_b: int) -> bool:
+	for r in [0, 15, 30]:
+		for k in 8:
+			var a := TAU * k / 8.0
+			if BrickTerrain.biome_at(c.x + int(r * cos(a)), c.y + int(r * sin(a))) == river_b:
+				return true
+	return false
 
 
 ## A river channel and a waterfall near the spawn, each from its bank.

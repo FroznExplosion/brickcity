@@ -3045,10 +3045,39 @@ static BColumn ground_core(const GenParams &p, uint32_t seed, int x, int z, bool
     if (rill && top < h0) {
         cut = true;
         w = dry || rim == INT_MAX ? INT_MIN : rim;
-        col.top = MAT_GRAVEL;   // the rill's bed
-        col.snow = false;
+        if (col.rill_d > 0) {
+            // The rill's own line is its gravel bed; the columns its whole
+            // bricks took keep their own top (grass down the notch's sides).
+            col.top = MAT_GRAVEL;
+            col.snow = false;
+        }
     }
     return col;
+}
+
+/// A cut column's water (TerrainGen2.md 17): its rim `w`, held by every
+/// neighbour that keeps no water of its own -- on a side slope the downhill
+/// side is lower, and it would pour out. A neighbour the rill took holds its
+/// own water (a wet stretch running into the dry cut below it, as a brook
+/// does) when, asked one step further (`depth`), it has some; else it is a
+/// bank like any other. INT_MIN: none.
+static int rill_water(const GenParams &p, uint32_t seed, int x, int z, int sb, int w, int depth) {
+    static const int NX[4] = { 1, -1, 0, 0 }, NZ[4] = { 0, 0, 1, -1 };
+    for (int k = 0; k < 4 && w > sb; ++k) {
+        const int nx = x + NX[k], nz = z + NZ[k];
+        bool ncut = false;
+        int nw = INT_MIN;
+        const BColumn n = ground_core(p, seed, nx, nz, ncut, nw);
+        if (n.river != INT_MIN || n.basin) {
+            continue;
+        }
+        if (ncut && nw != INT_MIN && (depth == 0 || rill_water(p, seed, nx, nz, n.sb, nw, depth - 1) != INT_MIN)) {
+            continue;
+        }
+        // An overhang column's own top may be anywhere in its band.
+        w = std::min(w, n.amp > 0 ? n.sb - n.amp : n.sb);
+    }
+    return w > sb ? w : INT_MIN;
 }
 
 static BColumn biome_ground(const GenParams &p, uint32_t seed, int x, int z) {
@@ -3058,22 +3087,7 @@ static BColumn biome_ground(const GenParams &p, uint32_t seed, int x, int z) {
     if (!cut || w == INT_MIN || g_surf.load(std::memory_order_relaxed) == nullptr) {
         return col;
     }
-    // A rill's water, held by every neighbour that is no rill's: on a side
-    // slope the downhill side is lower, and it would pour out. Neighbours
-    // the rill took hold their own (the same rim, or a dry cut lower down:
-    // a wet stretch running into the dry cut below it, as a brook does).
-    static const int NX[4] = { 1, -1, 0, 0 }, NZ[4] = { 0, 0, 1, -1 };
-    for (int k = 0; k < 4; ++k) {
-        bool ncut = false;
-        int nw = INT_MIN;
-        const BColumn n = ground_core(p, seed, x + NX[k], z + NZ[k], ncut, nw);
-        if (ncut || n.river != INT_MIN || n.basin) {
-            continue;
-        }
-        // An overhang column's own top may be anywhere in its band.
-        w = std::min(w, n.amp > 0 ? n.sb - n.amp : n.sb);
-    }
-    col.river = w > col.sb ? w : INT_MIN;
+    col.river = rill_water(p, seed, x, z, col.sb, w, 1);
     return col;
 }
 
