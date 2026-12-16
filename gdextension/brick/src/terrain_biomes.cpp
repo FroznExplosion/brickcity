@@ -2072,6 +2072,8 @@ struct RHit {
     int sb = INT_MAX;        ///< the ground the river leaves
     float near = 1e9f;       ///< metres past the channel's edge (0 inside)
     bool lake = false;       ///< in a network lake's ellipse: its water is `water`
+    int edge = INT_MIN;      ///< on a bank: the water's top course beside it (17.2)
+    bool stream = false;     ///< in a stream's channel or banks, no river's (17.2)
     bool flood = false;      ///< ground under a river's level beside it: flooded (a marsh)
     float lake_r2 = 0.0f;    ///< how far out in it, 0 middle .. 1 edge (squared)
 };
@@ -2115,6 +2117,7 @@ static RHit river_hit(const GenParams &p, uint32_t seed, float fx, float fz, int
         return o;
     }
     int ch_sb = INT_MAX, sb = INT_MAX;
+    bool rch = false, sst = false;
     for (uint32_t id : it->second) {
         const RSeg &s = net->segs[id];
         const float ex = s.bx - s.ax, ez = s.bz - s.az;
@@ -2142,8 +2145,11 @@ static RHit river_hit(const GenParams &p, uint32_t seed, float fx, float fz, int
                 o.channel = true;
                 o.water = std::max(o.water, Ls);
                 ch_sb = std::min(ch_sb, Ls - s.depth);
+                sst = true;
             } else if (d < s.hw + s.bank) {
                 o.bank = true;
+                sst = true;
+                o.edge = std::max(o.edge, Ls);
                 sb = std::min(sb, std::min(g, Ls + 1));
             } else if (g > Ls + 1) {
                 const float k = (d - s.hw - s.bank) / std::max(s.valley, 0.01f);   // a V: a gully
@@ -2157,16 +2163,20 @@ static RHit river_hit(const GenParams &p, uint32_t seed, float fx, float fz, int
             o.channel = true;
             o.water = std::max(o.water, L);
             ch_sb = std::min(ch_sb, L - s.depth);
+            rch = true;
         } else if (g <= L) {
             // Ground under the water beside the channel (a dip it crosses):
             // flooded at the river's level, its own ground kept -- a marsh,
             // not a levee standing over the land like an aqueduct.
             o.channel = true;
             o.flood = true;
+            rch = true;
             o.water = std::max(o.water, L);
             ch_sb = std::min(ch_sb, std::min(g, L - 1));
         } else if (d < s.hw + s.bank) {
             o.bank = true;
+            rch = true;
+            o.edge = std::max(o.edge, L);
             sb = std::min(sb, L + 1);   // cut down to a course over the water
             const float k = smoothstep(s.hw + s.bank, s.reach, d);
             sb = std::min(sb, L + 1 + (int)std::lround((float)(g - L - 1) * k));
@@ -2176,6 +2186,7 @@ static RHit river_hit(const GenParams &p, uint32_t seed, float fx, float fz, int
     }
     o.bank = o.bank || o.channel;
     o.sb = o.channel ? ch_sb : sb;
+    o.stream = sst && !rch;
     return o;
 }
 
@@ -2195,8 +2206,14 @@ static void river_column(const GenParams &p, uint32_t seed, int x, int z, BColum
     }
     const int own_top = col.top;
     if (r.bank) {
-        // The channel and its banks keep the noise's top (as a lake's bowl).
+        // The channel and its banks: whole bricks held to the water by the
+        // jagged surface (surf_brick, TerrainGen2.md 17.2).
         col.lake = true;
+        // (A stream's stay as the noise has them: a course deep and a brick
+        // or two wide, its water a course over each column's own ground --
+        // whole bricks either dried it down a slope or spilt it.)
+        col.chan = !r.stream;
+        col.chan_w = r.water != INT_MIN ? r.water : r.edge;
         col.river = r.water;
         col.biome = B_RIVER;
         const BiomeDef &b = p.biomes[(size_t)B_RIVER];
@@ -2280,7 +2297,13 @@ int river_level_at(const GenParams &p, uint32_t seed, int x, int z) {
         return INT_MIN;
     }
     // Then the column's own answer (a lake's bowl or a basin takes none).
-    return smooth_column(p, seed, x, z).river;
+    const BColumn c = smooth_column(p, seed, x, z);
+    if (c.chan && g_surf.load(std::memory_order_relaxed) != nullptr) {
+        // Whole bricks moved its top (17.2): a bed filled to the water's top
+        // is dry, a bank whose brick the water took is wet.
+        return biome_column(p, seed, x, z).river;
+    }
+    return c.river;
 }
 
 // --- lakes above the sea (Docs/MineWater.md 14.8) -----------------------------
@@ -2622,6 +2645,11 @@ int rill_at(const GenParams &p, uint32_t seed, int x, int z) {
     return rill_info(p, seed, x, z) & 3;
 }
 
+int river_kind(const GenParams &p, uint32_t seed, int x, int z) {
+    const BColumn c = smooth_column(p, seed, x, z);
+    return c.chan ? 1 : c.lake && c.biome == B_RIVER ? 2 : 0;
+}
+
 /// The column's rill (smooth_column, after the rivers): marked, NOT cut --
 /// the noise's top stays, and biome_ground takes whole bricks (17). In the
 /// ring round a cut no overhang band, so the column rule applies there.
@@ -2723,6 +2751,7 @@ struct SurfCol {
     bool no_rills = false;   ///< made under NoRills (the far tier's threads)
     int sb = 0, amp = 0;
     bool fixed = false;   ///< a lake's bowl: the rule leaves it
+    int rl = INT_MIN;     ///< a river's channel or bank: the water's top course there (17.2)
     int rd = 0;           ///< a rill's cut here (courses under sb), 0 none
     bool near = false;    ///< in a rill's ring (BColumn::rill_near)
 };
@@ -2759,7 +2788,8 @@ inline const SurfCol &surf_col(SurfThread &t, const GenParams &p, uint32_t seed,
         s.no_rills = t_no_rills;
         s.sb = c.sb;
         s.amp = c.amp;
-        s.fixed = c.lake;
+        s.fixed = c.lake && !c.chan;
+        s.rl = c.chan ? c.chan_w : INT_MIN;
         s.rd = c.rill_d;
         s.near = c.rill_near;
     }
@@ -2807,13 +2837,28 @@ int surf_brick(SurfThread &t, const GenParams &p, uint32_t seed, uint32_t ep, in
     bool rill = false, dry = false, near_all = true;
     int rim = INT_MAX;
     int col_sb[64];
+    // RIVERS (17.2): the highest water over a channel column it touches, and
+    // whether it touches ground at its course outside the river's columns
+    // (a network lake's rim, a valley where the bank is thin).
+    int wl = INT_MIN;
+    bool hold = false;
+    bool col_rl[64];
     for (int iz = bz; iz < bz + sz; ++iz) {
         for (int ix = bx; ix < bx + sx; ++ix) {
             const SurfCol &sc = surf_col(t, p, seed, ep, ix, iz);
             const int sb = sc.sb, amp = sc.amp;
             fixed = fixed || sc.fixed;
             near_all = near_all && sc.near;
-            col_sb[std::min((size_t)63, (size_t)(ix - bx) + (size_t)sx * (size_t)(iz - bz))] = sb;
+            const size_t ci = std::min((size_t)63, (size_t)(ix - bx) + (size_t)sx * (size_t)(iz - bz));
+            col_sb[ci] = sb;
+            col_rl[ci] = sc.rl != INT_MIN;
+            if (sc.rl != INT_MIN) {
+                if (sb < sc.rl) {
+                    wl = std::max(wl, sc.rl);
+                }
+            } else if ((amp > 0 ? sb - amp : sb) >= bc) {
+                hold = true;
+            }
             if (sc.rd > 0 && bc + sh - 1 > sb - sc.rd) {
                 rill = true;
                 dry = dry || sc.rd < 2;
@@ -2859,6 +2904,34 @@ int surf_brick(SurfThread &t, const GenParams &p, uint32_t seed, uint32_t ep, in
     } else if (!fixed) {
         d = under == 0 ? -1 : under == n ? 1 : under * 2 > n ? 1 : under * 2 < n ? -1
                 : ((hash3(bx, bc * 7 + 0x5F3, bz) & 1U) ? 1 : -1);
+        if (wl != INT_MIN && bc <= wl && d < 0) {
+            // At or under a river's water (17.2), by the majority like any
+            // brick: a channel's edge moves a brick either way (a column of
+            // the river's left under the water takes it: ground_core). But
+            // touching ground outside the river's columns it stands: that
+            // ground holds the water and has none to take. And a brick under
+            // one that stands stands too, else the columns under the upper
+            // one would keep a piece of it under the water: asked up through
+            // the river's columns only (a rill's ring never holds one, so
+            // this never meets the caving-in check's way down).
+            if (hold) {
+                d = 1;
+            } else {
+                const CaveBrickFn f = g_surf.load(std::memory_order_relaxed);
+                for (int iz = bz; iz < bz + sz && f != nullptr && d < 0; ++iz) {
+                    for (int ix = bx; ix < bx + sx && d < 0; ++ix) {
+                        if (!col_rl[std::min((size_t)63, (size_t)(ix - bx) + (size_t)sx * (size_t)(iz - bz))]) {
+                            continue;
+                        }
+                        int ux, uc, uz, usx, ush, usz;
+                        if (f(ix, bc + sh, iz, ux, uc, uz, usx, ush, usz)
+                                && surf_brick(t, p, seed, ep, ux, uc, uz, usx, ush, usz) > 0) {
+                            d = 1;
+                        }
+                    }
+                }
+            }
+        }
     }
     // (The slot again: the caving-in check above may have reused it.)
     SurfBrick &o = t.bricks[((uint32_t)bx * 73856093u ^ (uint32_t)bz * 19349663u ^ (uint32_t)bc * 83492791u)
@@ -2943,7 +3016,7 @@ static BColumn ground_core(const GenParams &p, uint32_t seed, int x, int z, bool
     w = INT_MIN;
     BColumn col = smooth_column(p, seed, x, z);
     const CaveBrickFn f = g_surf.load(std::memory_order_relaxed);
-    if (col.lake) {
+    if (col.lake && !col.chan) {
         return col;
     }
     if (f == nullptr) {
@@ -2967,8 +3040,10 @@ static BColumn ground_core(const GenParams &p, uint32_t seed, int x, int z, bool
     // Up: a brick over the noise's top that is mostly ground (two courses
     // with none end it). Else down: the first course whose brick stands.
     constexpr int UP = 6, DOWN = 24;
+    // (A river's bed: up to its banks, bricks over the water standing.)
+    const int up = col.chan && col.chan_w != INT_MIN ? std::max(UP, col.chan_w + 3 - h0) : UP;
     int top = INT_MIN, miss = 0;
-    for (int c = h0 + 1; c <= h0 + UP; ++c) {
+    for (int c = h0 + 1; c <= h0 + up; ++c) {
         if (surf_solid(t, f, p, seed, ep, x, c, z, h0)) {
             top = c;
             miss = 0;
@@ -3042,7 +3117,12 @@ static BColumn ground_core(const GenParams &p, uint32_t seed, int x, int z, bool
         col.sb = top;
         col.bound_p = (col.sb + col.amp + 1) * PLATES_PER_CELL - 1;
     }
-    if (rill && top < h0) {
+    if (col.chan && col.chan_w != INT_MIN) {
+        // A river's column under its water by its bricks holds it, a bank
+        // the water's bricks took included; a bed they filled is dry (17.2).
+        col.river = top < col.chan_w ? col.chan_w : INT_MIN;
+    }
+    if (rill && top < h0 && !col.chan) {
         cut = true;
         w = dry || rim == INT_MAX ? INT_MIN : rim;
         if (col.rill_d > 0) {
@@ -3080,10 +3160,39 @@ static int rill_water(const GenParams &p, uint32_t seed, int x, int z, int sb, i
     return w > sb ? w : INT_MIN;
 }
 
+/// How many steps out chan_water asks whether a neighbour keeps its water.
+constexpr int CHAN_ASK = 1;
+
+/// A river's column's water (17.2), held: no higher than any neighbour that
+/// has none of its own (by ground_core: its bricks left it under its water),
+/// asked CHAN_ASK steps out (a neighbour whose own water would pour out is
+/// a bank like any other).
+static int chan_water(const GenParams &p, uint32_t seed, int x, int z, int sb, int w, int depth) {
+    static const int NX[4] = { 1, -1, 0, 0 }, NZ[4] = { 0, 0, 1, -1 };
+    for (int k = 0; k < 4 && w > sb; ++k) {
+        bool ncut = false;
+        int nw = INT_MIN;
+        const BColumn n = ground_core(p, seed, x + NX[k], z + NZ[k], ncut, nw);
+        if (n.basin) {
+            continue;
+        }
+        if (n.chan && n.river != INT_MIN
+                && (depth == 0 || chan_water(p, seed, x + NX[k], z + NZ[k], n.sb, n.river, depth - 1) != INT_MIN)) {
+            continue;
+        }
+        w = std::min(w, n.amp > 0 ? n.sb - n.amp : n.sb);
+    }
+    return w > sb ? w : INT_MIN;
+}
+
 static BColumn biome_ground(const GenParams &p, uint32_t seed, int x, int z) {
     bool cut = false;
     int w = INT_MIN;
     BColumn col = ground_core(p, seed, x, z, cut, w);
+    if (col.chan && col.river != INT_MIN && g_surf.load(std::memory_order_relaxed) != nullptr) {
+        col.river = chan_water(p, seed, x, z, col.sb, col.river, CHAN_ASK);
+        return col;
+    }
     if (!cut || w == INT_MIN || g_surf.load(std::memory_order_relaxed) == nullptr) {
         return col;
     }

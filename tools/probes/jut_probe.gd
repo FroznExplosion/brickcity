@@ -427,12 +427,14 @@ func _rills(tops: Dictionary) -> void:
 	_channel_edges()
 
 
-## RIVER AND STREAM EDGES (TerrainGen2.md 17, report only): their channels
-## and banks keep the noise's top column by column (the jagged surface leaves
-## any brick touching them), so a brick across a channel's edge may be cut.
-## Counted near the spawn's nearest river and stream: bricks of the top two
-## courses touching a water column and a dry one, whole or pieces, over the
-## water's top course or at/under it (water sits in those cells).
+## RIVER AND STREAM EDGES (TerrainGen2.md 17.2): a river's channel and banks
+## end in whole bricks like any ground (at most 3 % pieces, as the surface);
+## a stream's keep the noise's tops (reported only: a brick or two wide, a
+## course deep -- whole bricks dried or spilt it). Counted near the spawn's
+## nearest river and stream (`river_kind`): bricks of the top two courses
+## touching a water column (`river_at`), whole or pieces, over the water's
+## top course or at/under it (water sits in those cells), and those across
+## the water's edge (touching a dry column too).
 func _channel_edges() -> void:
 	var none := -2147483648
 	var sea := BrickFluid.get_sea_course()
@@ -448,9 +450,10 @@ func _channel_edges() -> void:
 			var wide := BrickTerrain.river_at(c.x + 5, c.y) != none and BrickTerrain.river_at(c.x - 5, c.y) != none
 			var narrow := BrickTerrain.river_at(c.x + 8, c.y) == none and BrickTerrain.river_at(c.x - 8, c.y) == none \
 					and BrickTerrain.river_at(c.x, c.y + 8) == none and BrickTerrain.river_at(c.x, c.y - 8) == none
-			if wide and river.x == 1 << 30:
+			var kind := BrickTerrain.river_kind(c.x, c.y)
+			if wide and kind == 1 and river.x == 1 << 30:
 				river = c
-			if narrow and stream.x == 1 << 30:
+			if narrow and kind == 2 and stream.x == 1 << 30:
 				stream = c
 		if river.x != 1 << 30 and stream.x != 1 << 30:
 			break
@@ -466,7 +469,7 @@ func _channel_edges() -> void:
 				tops[Vector2i(x, z)] = TerrainFit.surface_at(x, z)
 				wet[Vector2i(x, z)] = BrickTerrain.river_at(x, z)
 		var seen := {}
-		var counts := {"over": [0, 0], "under": [0, 0]}   # [whole, pieces]
+		var counts := {"over": [0, 0], "under": [0, 0], "edge": [0, 0]}   # [whole, pieces]
 		for k: Vector2i in tops:
 			var sa: Vector3i = tops[k]
 			for c in [sa.y, sa.y + 1]:
@@ -497,12 +500,19 @@ func _channel_edges() -> void:
 						for cc in range(int(b.c), int(b.c) + int(b.h)):
 							n += 1
 							ground += 1 if BrickTerrain.solid_at(xx, cc * 3 + 1, zz) != 0 else 0
-				if not known or not any_wet or not any_dry or ground == 0:
+				if not known or not any_wet or ground == 0:
 					continue
 				var side := "over" if int(b.c) > level else "under"
 				counts[side][0 if ground == n else 1] += 1
-		print("    edges: %s at %s -- over the water %d whole, %d pieces; at/under it %d whole, %d pieces" % [
-				pair[0], at, counts.over[0], counts.over[1], counts.under[0], counts.under[1]])
+				if any_dry:
+					counts.edge[0 if ground == n else 1] += 1
+		print("    edges: %s at %s -- over the water %d whole, %d pieces; at/under it %d whole, %d pieces; across the water's edge %d whole, %d pieces" % [
+				pair[0], at, counts.over[0], counts.over[1], counts.under[0], counts.under[1], counts.edge[0], counts.edge[1]])
+		if pair[0] == "river":
+			var whole: int = counts.over[0] + counts.under[0]
+			var pieces: int = counts.over[1] + counts.under[1]
+			_expect(whole > 20 and pieces * 100 <= (whole + pieces) * 3,
+					"a river's edges end whole (%d of %d pieces)" % [pieces, whole + pieces])
 
 
 ## A rill within 8 studs (its water is river_at's too): not a channel.
