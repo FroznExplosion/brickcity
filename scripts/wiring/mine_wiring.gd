@@ -236,6 +236,9 @@ const DEVICES := {
 	# their facing as the sliding bricks are.
 	&"jam_crate": {"kind": "slide", "plates": 12, "w": 5, "d": 10, "facing": true},
 	&"jam_crate_long": {"kind": "slide", "plates": 12, "w": 5, "d": 15, "facing": true},
+	# A water-levels room's wheel and gauge (MinePuzzles.md 21.6).
+	&"sluice_wheel": {"kind": "dial", "plates": 6, "w": 2, "d": 2, "facing": true},
+	&"water_gauge": {"kind": "clue", "plates": 6, "w": 2, "facing": true},
 	&"reset_lever": {"kind": "resetlever", "plates": 3, "facing": true},
 	# Stage 8 (section 46): generated traps' creative trap stone (wiring_dungeon.gd).
 	&"trap_stone": {"kind": "trapstone", "plates": 3, "w": 2, "d": 2, "facing": true},

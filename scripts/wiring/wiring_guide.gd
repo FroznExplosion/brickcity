@@ -36,7 +36,7 @@ const GROUPS := [
 	["Wireless", [&"wire_transmitter", &"wire_receiver"]],
 	["Water pressure", [&"pipe", &"pipe_brick", &"intake", &"hose_reel", &"pump", &"valve", &"pressure_sensor", &"hydraulic_piston", &"outlet", &"water_jet", &"float_brick", &"pipe_straight", &"pipe_elbow", &"pipe_tee"]],
 	["Generated traps", [&"trap_stone"]],
-	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long", &"slide_key", &"push_block", &"sokoban_crate", &"knight_tile", &"jam_crate", &"jam_crate_long", &"reset_lever", &"statue", &"jug", &"note_brick", &"locked_chest"]],
+	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long", &"slide_key", &"push_block", &"sokoban_crate", &"knight_tile", &"jam_crate", &"jam_crate_long", &"sluice_wheel", &"water_gauge", &"reset_lever", &"statue", &"jug", &"note_brick", &"locked_chest"]],
 ]
 
 ## A line more for the parts that need one.
@@ -127,6 +127,8 @@ const TIPS := {
 	&"knight_tile": "Be the knight: land only a knight's move from where you stood, never on a cross -- every other tile drops open. Fall in and climb out by the entrance to try again.",
 	&"jam_crate": "Crate jam: you are the key. Push a crate a square from behind one of its ends, never pulled, and open a way on foot to the gold square by the far gap -- then walk out.",
 	&"jam_crate_long": "A long jam crate: three squares, pushed a square at a time from behind one of its ends.",
+	&"sluice_wheel": "Water levels: each wheel runs a sluice until the water stops by itself -- you cannot stop it part way. Watch the gauges and the gold marks; the order of the runs is the puzzle.",
+	&"water_gauge": "Reads a tank of a water-levels room: courses of water, of how many, and its gold mark.",
 	&"dial": "Every dial of a puzzle has a coloured symbol on top; the clue tablets name the symbols.",
 	&"locked_chest": "Put it beside a wire receiver on a solve brick's channel: the treasure of a puzzle.",
 }

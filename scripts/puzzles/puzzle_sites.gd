@@ -53,12 +53,12 @@ const CLEAR := 12
 ## temple), never by a solve brick a player places.
 const ROOM_SIZE := 36
 const ROOM_CLEAR := 30
-const ROOM_KINDS := ["knight_room", "crate_jam"]
+const ROOM_KINDS := ["knight_room", "crate_jam", "water_levels"]
 ## Every kind; a solve brick placed by a player gets one at random
 ## (`place_kind` set: that one), and the wrench's RMB steps to the next.
 const KINDS := ["combination", "lights_out", "light_once", "order", "simon", "sliding", "hold_down", "sum",
 		"aqueduct", "lava_aqueduct", "shape", "knight", "queens", "point", "mirrors", "weights",
-		"circuit_read", "circuit_fix", "sokoban", "knight_room", "crate_jam"]
+		"circuit_read", "circuit_fix", "sokoban", "knight_room", "crate_jam", "water_levels"]
 ## Colour + shape + name: a colour is never the only way to tell two apart.
 const SYMBOLS := [
 	{"name": "RED CIRCLE", "colour": Color(0.78, 0.14, 0.12), "shape": "circle"},
@@ -75,6 +75,9 @@ const TEMPLE := Color(0.62, 0.58, 0.5)
 static var subtitles := true
 ## Sealed terrain: [lo, hi] plate-cell boxes of every unsolved site.
 static var boxes: Array = []
+## Unsolved water-levels rooms' tanks and cistern ([lo, hi] plate boxes): no
+## block laid in them, no bucket in or out (MinePuzzles.md 21.6).
+static var water_boxes: Array = []
 ## Shots, digs and blasts the seal turned away (probes, the gate).
 static var refused := 0
 ## Told when the seal turns something away (the mine world: a subtitle).
@@ -124,7 +127,7 @@ static func is_bound(w, c: Vector3i) -> bool:
 
 static func is_part(item: StringName) -> bool:
 	return item in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"reset_lever", &"statue", &"jug", &"note_brick", &"sokoban_crate", &"knight_tile"] \
-			or PuzzleSlide.is_piece(item) or PuzzleCrateJam.is_crate(item)
+			or PuzzleSlide.is_piece(item) or PuzzleCrateJam.is_crate(item) or PuzzleWaterLevels.is_part(item)
 
 
 static func symbol_name(i: int) -> String:
@@ -139,6 +142,17 @@ static func cell_sealed(c: Vector3i) -> bool:
 		var lo: Vector3i = b[0]
 		var hi: Vector3i = b[1]
 		if c.x >= lo.x and c.y >= lo.y and c.z >= lo.z and c.x <= hi.x and c.y <= hi.y and c.z <= hi.z:
+			return true
+	return false
+
+
+## Does the box lo..hi touch an unsolved water-levels room's water? (A
+## block, a bucket: refused.)
+static func water_sealed(lo: Vector3i, hi: Vector3i) -> bool:
+	for b in water_boxes:
+		var a: Vector3i = b[0]
+		var z: Vector3i = b[1]
+		if lo.x <= z.x and hi.x >= a.x and lo.y <= z.y and hi.y >= a.y and lo.z <= z.z and hi.z >= a.z:
 			return true
 	return false
 
@@ -201,6 +215,7 @@ static func device_sealed(w, c: Vector3i) -> bool:
 ## on a site's channel is sealed with it).
 static func reseal(w) -> void:
 	boxes = []
+	water_boxes = []
 	var devs := {}
 	for id in w.sites:
 		var s: Dictionary = w.sites[id]
@@ -208,6 +223,7 @@ static func reseal(w) -> void:
 			continue
 		for b in s.made:
 			boxes.append([b[0], b[1]])
+		water_boxes.append_array(PuzzleWaterLevels.water_boxes(s))
 		# The course the solve brick stands on: blasting it out from under the
 		# brick is breaking the brick (2.6).
 		if w.devices.has(s.solve):
@@ -341,6 +357,8 @@ static func clear_of(kind: String) -> int:
 ## box)? The wiring keeps ticking for it: a knight room's landings, a crate
 ## jam's exit.
 static func room_live(w) -> bool:
+	if PuzzleWaterLevels.running(w):
+		return true   # a sluice's run moves its water on, whoever is near
 	var p := Vector3.INF
 	for id in w.sites:
 		var s: Dictionary = w.sites[id]
@@ -415,6 +433,7 @@ static func _generate(w, s: Dictionary) -> void:
 	_generating = true
 	_take_parts(w, s)
 	PuzzleAqueduct.drain(w, s)   # its water (an aqueduct's), before the new layout
+	PuzzleWaterLevels.drain(w, s)   # a water-levels room's
 	_fill(w, s)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([str(s.kind), int(s.seed)])
@@ -443,6 +462,8 @@ static func _generate(w, s: Dictionary) -> void:
 			PuzzleKnightRoom.make(w, s, rng)
 		"crate_jam":
 			PuzzleCrateJam.make(w, s, rng)
+		"water_levels":
+			PuzzleWaterLevels.make(w, s, rng)
 		_:
 			if PuzzlePlates.is_kind(str(s.kind)):
 				PuzzlePlates.make(w, s, rng)
@@ -684,6 +705,8 @@ static func reroll(w, id: int, sd := -1, next_kind := false) -> bool:
 			# Another size: what the old one stood over its floor is cleared
 			# (a room's walls), its pit filled, then the new box.
 			_take_parts(w, s)
+			PuzzleAqueduct.drain(w, s)
+			PuzzleWaterLevels.drain(w, s)   # before its data goes
 			_fill(w, s)
 			s.data = {}
 			var lo: Vector3i = s.lo
@@ -707,6 +730,7 @@ static func remove_site(w, id: int) -> void:
 	var s: Dictionary = w.sites[id]
 	_take_parts(w, s)
 	PuzzleAqueduct.drain(w, s)
+	PuzzleWaterLevels.drain(w, s)
 	_fill(w, s)
 	w.sites.erase(id)
 	for c in w.devices:
@@ -750,6 +774,8 @@ static func evaluate(w) -> void:
 			PuzzleKnightRoom.tend(w, s)
 		if not bool(s.solved) and PuzzleCrateJam.is_kind(str(s.kind)):
 			PuzzleCrateJam.tend(w, s)
+		if not bool(s.solved) and PuzzleWaterLevels.is_kind(str(s.kind)):
+			PuzzleWaterLevels.tend(w, s)
 		if not bool(s.solved) and PuzzlePlates.is_kind(str(s.kind)):
 			if bodies == null:
 				bodies = w.bodies_fn.call() if w.bodies_fn.is_valid() else []
@@ -808,6 +834,8 @@ static func check(w, s: Dictionary) -> bool:
 			return PuzzleKnightRoom.check(w, s)
 		"crate_jam":
 			return PuzzleCrateJam.check(w, s)
+		"water_levels":
+			return PuzzleWaterLevels.check(w, s)
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.check(w, s)
 	return false
@@ -844,8 +872,10 @@ static func use(w, c: Vector3i, d: Dictionary, how: String) -> bool:
 			return PuzzleStatues.use(w, c, d, how)
 		&"jug":
 			return PuzzleWeights.use(w, c, d, how)
-		&"note_brick", &"knight_tile":
+		&"note_brick", &"knight_tile", &"water_gauge":
 			return false
+		&"sluice_wheel":
+			return PuzzleWaterLevels.use(w, c, d, how)
 		&"reset_lever":
 			if how == "turn":
 				return false
@@ -919,6 +949,9 @@ static func build(w, root: Node3D, item: StringName, box: AABB, facing: int) -> 
 		return
 	if PuzzleCrateJam.is_crate(item):
 		PuzzleCrateJam.build(w, turn, item)
+		return
+	if PuzzleWaterLevels.is_part(item):
+		PuzzleWaterLevels.build(w, root, turn, item, box)
 		return
 	match item:
 		&"push_block":
@@ -1012,6 +1045,9 @@ static func show(w, d: Dictionary, node: Node3D) -> void:
 		return
 	if PuzzleCrateJam.is_crate(d.item):
 		PuzzleCrateJam.show(w, d, node)
+		return
+	if PuzzleWaterLevels.is_part(d.item):
+		PuzzleWaterLevels.show(w, d, node)
 		return
 	if d.item == &"statue":
 		PuzzleStatues.show(w, d, node)
@@ -1117,6 +1153,8 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 			out.append_array(PuzzleKnightRoom.readout(w, c, d))
 		&"jam_crate", &"jam_crate_long":
 			out.append_array(PuzzleCrateJam.readout(site_of(w, c)))
+		&"sluice_wheel", &"water_gauge":
+			out.append_array(PuzzleWaterLevels.readout(w, c, d))
 		&"statue":
 			out.append_array(PuzzleStatues.readout(d))
 		&"jug":
@@ -1163,6 +1201,8 @@ static func solution(_w, s: Dictionary) -> Array:
 			return PuzzleKnightRoom.solution(s)
 		"crate_jam":
 			return PuzzleCrateJam.solution(s)
+		"water_levels":
+			return PuzzleWaterLevels.solution(s)
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.solution(s)
 	return []

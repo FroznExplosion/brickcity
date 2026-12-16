@@ -1145,6 +1145,9 @@ func place_target() -> bool:
 	var n: Vector3i = target.normal
 	var to := b + n
 	var c := _cells(to)
+	if PuzzleSites.water_sealed(c[0], c[1]) and (_is_fluid_item(k) or k == "block"):
+		PuzzleSites.refuse()   # a water-levels room's tank (Docs/MinePuzzles.md 21.6)
+		return false
 	if _is_fluid_item(k):
 		return pour(to)
 	if k != "block":
@@ -1455,6 +1458,10 @@ func take_fluid() -> bool:
 	var hit: Dictionary = BrickFluid.ray_cell(host.to_local(cam.global_position),
 			-cam.global_transform.basis.z, REACH)
 	if hit.is_empty() or int(hit.fluid) == 0:
+		return false
+	var hc: Vector3i = hit.cell
+	if PuzzleSites.water_sealed(Vector3i(hc.x, hc.y * 3, hc.z), Vector3i(hc.x, hc.y * 3 + 2, hc.z)):
+		PuzzleSites.refuse()   # a water-levels room's tank (Docs/MinePuzzles.md 21.6)
 		return false
 	var h := inv.hand()
 	match hand_kind():

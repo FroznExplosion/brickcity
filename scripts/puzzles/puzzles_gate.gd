@@ -75,6 +75,13 @@ extends RefCounted
 ##             crate's end; not solved till walked: on foot (pawn driven) from
 ##             the step outside the entrance, square by square along the way
 ##             to the exit square (solved), out of its gap (pictures).
+##   water levels (21.6) the wrench lays it; the real water (BrickFluid,
+##             read back with cell_info: a gate may) as the model says once
+##             laid; the answer by the builder's RMB on the wheels, each run
+##             timed and read back (the model's depths, flat, none lost); the
+##             water still a while later (none drifted, the active cells
+##             logged); solved by the last run only; the pawn put in the low
+##             tank swims; pictures.
 ##   pictures  user://dev/puzzles_*.png -- every kind (gold brick, dials and
 ##             their numbers, tablets and symbols, plate glow), the sealed and
 ##             tablet subtitles, simon playing, the solved door and chest, and
@@ -613,6 +620,11 @@ func run(host: Node) -> void:
 	# builder's RMB from behind each crate's end, then walked on foot from the
 	# entrance along the opened way and out of the exit.
 	await _crate_jam(wr, sb, s, fwd, right)
+
+	# --- water levels (21.6): real water. The answer worked by the builder's
+	# RMB on the wheels; after every run the fluid read back against the
+	# model; the pawn swimming in the low tank.
+	await _water_levels(wr, sb, s, fwd, right)
 
 	# --- combination: the dials, a tablet read out, then solved
 	check("wrench -> combination", await _wrench(wr, sb, s, "combination"))
@@ -1270,3 +1282,117 @@ func _crate_jam(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, righ
 	PuzzleSites.reseal(wr)
 	await w._frames(10)
 
+
+
+# --- water levels (Docs/MinePuzzles.md 21.6) -----------------------------------
+
+## Each vessel's real water, in courses: [depth or -1 (not flat / not whole), units in all].
+func _wl_read(wr: MineWiring, s: Dictionary) -> Array:
+	var depths := []
+	var units := 0
+	var b := PuzzleWaterLevels.base(s)
+	for v in 4:
+		var per := -2
+		for x0 in PuzzleWaterLevels.INNER:
+			for z0 in PuzzleWaterLevels.INNER:
+				var c := PuzzleSites.at(wr, s, int(PuzzleWaterLevels.U0[v]) + x0, PuzzleWaterLevels.V0 + z0)
+				var t := 0
+				for k in int(PuzzleWaterLevels.CAP[v]) + 1:
+					var info: Dictionary = BrickFluid.cell_info(Vector3i(c.x, b + int(PuzzleWaterLevels.FLOOR[v]) + k, c.z))
+					if int(info.get("fluid", 0)) == BrickFluid.WATER:
+						t += int(info.get("units", 0))
+				units += t
+				if per == -2:
+					per = t
+				elif per != t:
+					per = -1
+		depths.append(per / 6 if per >= 0 and per % 6 == 0 else -1)
+	return [depths, units]
+
+
+func _water_levels(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, right: Vector3i) -> void:
+	check("wrench -> water levels", await _wrench(wr, sb, s, "water_levels"))
+	if str(s.kind) != "water_levels":
+		return
+	# A goal deep enough to swim in (the low tank at 3 courses or more): the
+	# same kind laid again until it is.
+	for tries in 40:
+		if int(PuzzleWaterLevels.goal_of(s).get(PuzzleWaterLevels.LOW, 0)) >= 3:
+			break
+		PuzzleSites.reroll(wr, int(s.id), randi() % 100000, false)
+		await w._frames(4)
+	var rmid := _site_mid(s)
+	var rsize := PuzzleSites.ROOM_SIZE * stud
+	await w._frames(30)
+	var r0 := _wl_read(wr, s)
+	print("[puzzles-gate] water levels: laid %s, model %s, %d units; goal %s; sluices %s; answer %s" % [str(r0[0]), str(s.data.depth),
+			int(r0[1]), str(s.data.goal), str(s.data.sluices), str(s.data.solution)])
+	check("water levels: the real water laid as the model says (%s)" % str(r0[0]), r0[0] == s.data.depth)
+	var units0 := int(r0[1])
+	var wheels := (s.devs as Array).filter(func(c): return wr.devices.has(c) and wr.devices[c].item == &"sluice_wheel")
+	check("water levels: 5 wheels, the tanks sealed to blocks and buckets", wheels.size() == 5
+			and not PuzzleSites.water_boxes.is_empty())
+	await _picture(rmid + Vector3(fwd) * rsize * 0.2, -Vector3(fwd) * rsize * 0.55 + Vector3(0, rsize * 0.35, 0), "puzzles_water_levels.png")
+	var gauge := _first_of(wr, s, &"water_gauge")
+	var g_at := wr.device_box(gauge).get_center()
+	await _picture(g_at, -Vector3(fwd) * 2.6 + Vector3(0, 0.6, 0) + Vector3(right) * 0.6, "puzzles_water_levels_gauge.png")
+	# The answer by the builder's RMB, each run timed and read back.
+	var answer: Array = PuzzleSites.solution(wr, s)
+	_hold(&"stone")
+	var went := 0
+	for i in answer.size():
+		var k := int(answer[i])
+		var wc := Vector3i(1 << 30, 0, 0)
+		for c in wheels:
+			if wr.devices.has(c) and int(wr.devices[c].n) == k:
+				wc = c
+		var at := wr.device_box(wc).get_center() - Vector3(PuzzleSites.SIDES[int(wr.devices[wc].facing)]) * -1.2
+		w._fly_to(Vector3(at.x, float(Vector3i(s.solve).y) * plate, at.z), -Vector3(PuzzleSites.SIDES[int(wr.devices[wc].facing)]))
+		await w._frames(4)
+		w.builder.target = {"device": wc, "position": wr.device_box(wc).get_center()}
+		var t0 := Time.get_ticks_msec()
+		w.builder.place_target()
+		var tiles := int((s.data.run as Dictionary).get("tiles", 0))
+		while not (s.data.run as Dictionary).is_empty() and Time.get_ticks_msec() - t0 < 20000:
+			await w.get_tree().process_frame
+		var run_s := (Time.get_ticks_msec() - t0) / 1000.0
+		await w._frames(20)
+		var r := _wl_read(wr, s)
+		print("[puzzles-gate] water levels: move %d (wheel %d): %d tiles in %.1f s; real %s, model %s, units %d" % [i, k, tiles, run_s,
+				str(r[0]), str(s.data.depth), int(r[1])])
+		if tiles == 0 or r[0] != s.data.depth or int(r[1]) != units0:
+			check("water levels: move %d (wheel %d) ran, the real water as the model says, none lost (%s)" % [i, k, PuzzleSites.last_said], false)
+			break
+		if i == 0:
+			await _picture(rmid + Vector3(fwd) * rsize * 0.2, -Vector3(fwd) * rsize * 0.55 + Vector3(0, rsize * 0.35, 0), "puzzles_water_levels_run.png")
+		went += 1
+		if i < answer.size() - 1 and bool(s.solved):
+			check("water levels: not solved before the last run", false)
+	check("water levels: %d of %d runs by RMB, each read back as the model says, none lost" % [went, answer.size()], went == answer.size())
+	await w._frames(20)
+	check("water levels: at the gold, solved", bool(s.solved))
+	# Left alone a while: nothing drifts, nothing stays awake.
+	await w._frames(120)
+	var r2 := _wl_read(wr, s)
+	print("[puzzles-gate] water levels: 2 s later %s, %d units, %d fluid cells awake" % [str(r2[0]), int(r2[1]), BrickFluid.active_count()])
+	check("water levels: still, a while later (%s)" % str(r2[0]), r2[0] == s.data.depth and int(r2[1]) == units0)
+	await _picture(rmid + Vector3(fwd) * rsize * 0.2, -Vector3(fwd) * rsize * 0.55 + Vector3(0, rsize * 0.35, 0), "puzzles_water_levels_solved.png")
+	# The pawn in the low tank: deep enough (past 1.05 m), it swims.
+	var low_m := float(s.data.depth[PuzzleWaterLevels.LOW]) * 3.0 * plate
+	var li := PuzzleWaterLevels.inner(wr, s, PuzzleWaterLevels.LOW)
+	var lmid := (Vector3(li[0]) + Vector3(li[1]) + Vector3.ONE) * 0.5
+	if low_m > 1.1:
+		w.set_on_foot(true, Vector3(lmid.x * stud, float(li[0].y) * plate + low_m * 0.5, lmid.z * stud))
+		w.player.drive_uncaptured = true
+		await w._frames(60)
+		check("water levels: the pawn in the low tank (%.2f m deep) swims" % low_m, w.pawn.moves != null and w.pawn.moves.swimming)
+		w.player.drive_uncaptured = false
+		w.set_on_foot(false)
+		await w._frames(10)
+	else:
+		print("[puzzles-gate] water levels: the low tank %.2f m deep at the goal: too shallow to swim in this room" % low_m)
+	# Solved for good; the gate goes on with the same solve brick (as after the
+	# crate jam): back unsolved, sealed.
+	s.solved = false
+	PuzzleSites.reseal(wr)
+	await w._frames(10)
