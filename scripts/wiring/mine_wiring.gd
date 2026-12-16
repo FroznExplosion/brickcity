@@ -231,6 +231,7 @@ const DEVICES := {
 	&"slide_key": {"kind": "slide", "plates": 3, "w": 3, "d": 6, "facing": true},
 	&"push_block": {"kind": "block", "plates": 3, "w": 2, "d": 2},
 	&"sokoban_crate": {"kind": "block", "plates": 9, "w": 2, "d": 2},
+	&"knight_tile": {"kind": "ktile", "plates": 1, "w": 4, "d": 4},
 	&"reset_lever": {"kind": "resetlever", "plates": 3, "facing": true},
 	# Stage 8 (section 46): generated traps' creative trap stone (wiring_dungeon.gd).
 	&"trap_stone": {"kind": "trapstone", "plates": 3, "w": 2, "d": 2, "facing": true},
@@ -651,6 +652,8 @@ func _live() -> bool:
 			return true    # a step on it, or spikes up hurting again
 	if not sites.is_empty() and PuzzleSites.waiting(self):
 		return true    # a played puzzle counting down to reset itself (MinePuzzles.md 14)
+	if not sites.is_empty() and PuzzleKnightRoom.live(self):
+		return true    # a knight room with the player near: its landings (MinePuzzles.md 21.4)
 	if not rooms.is_empty() and WiringDungeon.waiting(self):
 		return true    # a sprung trap room counting down to re-arm (section 46)
 	return false
@@ -787,6 +790,10 @@ func _supported(c: Vector3i, item: StringName, facing: int) -> bool:
 		return devices.has(c) or WiringFloor.held(self, c)
 	if str(DEVICES.get(item, {}).get("kind", "")) == "block":
 		return PuzzleBlocks.supported(self, c, item, facing)   # ground, or a plate under it
+	if str(DEVICES.get(item, {}).get("kind", "")) == "ktile":
+		# A knight room's tile spans its pit (Docs/MinePuzzles.md 21.4): held
+		# by its room. A builder's own needs ground under it.
+		return devices.has(c) or PuzzleBlocks.supported(self, c, item, facing)
 	if str(DEVICES.get(item, {}).get("kind", "")) == "jug":
 		return PuzzleBlocks.supported(self, c, item, facing)   # ground, or a plate under it
 	if str(DEVICES.get(item, {}).get("kind", "")) == "trapdoor":
@@ -3356,6 +3363,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringDungeon.build(self, root, box, facing)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever", "statue", "jug", "note":
 			PuzzleSites.build(self, root, item, box, facing)
+		"ktile":
+			PuzzleKnightRoom.build(self, root, box)
 		"switch":
 			_add_box(root, Vector3(_stud * 0.92, _plate, _stud * 0.92), Vector3(0, _plate * 0.5, 0), stone)
 			var pivot := Node3D.new()
@@ -3778,6 +3787,8 @@ func _show_device(c: Vector3i) -> void:
 			WiringRails.show(self, c, node)
 		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever", "statue", "jug", "note":
 			PuzzleSites.show(self, d, node)
+		"ktile":
+			PuzzleKnightRoom.show(self, d, node)
 		"switch":
 			var arm := node.get_node_or_null("Arm") as Node3D
 			if arm != null:

@@ -1304,7 +1304,7 @@ Asked what comes after step 8 and the circuits:
    every tile not a knight's move away opens; a bad landing drops you; in
    the pit the board stays open until you climb back to the entrance.
    The knight room goes first of the three because it is the simplest:
-   it carries the room plumbing, and each later step adds one new thing.
+   it carries the room plumbing, and each later step adds one new thing. **Built 2026-12-16 (21.4).**
 3. **Crate jam**, a 36-stud room: 6 x 6 squares of 5 studs, crates 5 x 10 and
    5 x 15 studs, 4 bricks tall, pushed from the square behind an end, as far
    as they go. A table from `tools/make/make_crate_jam.gd` whose solver
@@ -1386,3 +1386,113 @@ the time, and a solved site is solved for good. When it did, the wrench
 could lay no next kind and the stop after it failed: "wrench -> combination"
 on main, run on 2026-12-15. The gate now lays the same kind again with a new
 seed until the click is not the answer.
+
+### 21.4 Step 2, built (2026-12-16): room sites, and be the knight
+
+**Room sites.** A site's size now comes from its kind (`PuzzleSites.size_of`,
+`clear_of`). Every kind so far is 20 studs with 12 plates of air. The room
+kinds (`ROOM_KINDS`, only `knight_room` for now) are 36 studs with 30
+plates of air: one fixed room size, so room kinds can swap within it (7 q7).
+`_box` works the box out from the solve brick, its facing and the kind.
+
+- **Placing.** A solve brick a player places lays only 20-stud kinds.
+  Rooms come from the wrench, and later from temples.
+- **The wrench.** It still steps through every kind. Into or out of a room,
+  the old kind's parts go first. What stood over its floor is cleared (a
+  room's walls) and its pit is filled with stone (`fill`). Then the site gets
+  its new box.
+- **The shell.** `PuzzleSites.room_shell` lays walls 2 studs thick round the
+  edge, from under the floor up to the height the kind asks for. All of it
+  is sealed.
+  - The entrance is a gap in the near wall.
+  - In front of it is a step 2 studs deep at the floor's height, with the
+    air cleared over it. It is outside the site and not sealed. In the gate,
+    an earlier blast had left a crater where the entrance opened, 1.68 m
+    down, and the walk in failed there.
+- **The cost.** Laying a knight room by the wrench takes 27.6 ms in the RMB.
+  The worst frame of the 16 after it is 17.2 ms. A circuit costs 33 ms, so
+  there is no need to spread a room over frames. The gate logs this for
+  every kind, with the editor closed and no other runs going.
+
+**Be the knight** (`scripts/puzzles/puzzle_knight_room.gd`, kind
+`knight_room`, part `knight_tile`):
+
+- **The board.** 8 x 8 knight tiles of 4 x 4 studs (1.4 m), a plate thick,
+  over a pit 2 bricks deep (0.84 m) with a stone floor. The walls are 4 bricks
+  tall.
+  - Safe tiles are stone. Tiles that give way are dark with a red cross. The
+    goal is gold with studs, and the start is ringed in gold.
+  - A tile is a new device kind, `ktile`. Its two leaves are hinged at its
+    left and right edges and swing down into the pit (exactly the pit's
+    depth). While it is shut it has a collider. The room holds it up
+    (`_supported`); a builder's own tile needs ground under it.
+- **The start.** It is on the front row, in column 1 or 6, so the entrance
+  is clear of the solve brick and its reset lever. The rule tablet stands in
+  a niche in the front wall, left of the entrance.
+- **A landing.** The site's tick reads the player's feet. A landing is
+  standing (within 0.12 m of the tiles' top) on a shut tile you were not
+  already on.
+  - It is legal if it is the start, coming from the entrance, or a safe tile
+    a knight's move from the last one. Then every tile but yours and the
+    knight's moves from it drops open.
+  - Anything else opens under you: a cross, or a tile you walked onto.
+  - In the pit (more than 0.3 m under the tiles) the whole board stays open.
+  - Back at floor level off the board (the entrance, the wall's top) every
+    tile shuts, and you start again.
+- **Solved.** A legal landing on the gold tile. The board shuts for good.
+- **What cannot cheat it.** Every landing is judged against the last tile
+  you stood on, so a grapple or a builder's own bricks in the pit skip
+  nothing. Creatures are not read.
+- **Generation.** The statue knight's walk (17) at 8 x 8 from the start:
+  3 / 5 / 7 moves by difficulty, decoys added, laid again if they give a
+  short cut.
+- **The wiring keeps ticking** while an unsolved knight room has the player
+  within 8 studs of it (`PuzzleKnightRoom.live`).
+- Item (Knight tile, 8 stone), recipe, guide entry and tip; the icon is the
+  plate's.
+
+**Measured with the real pawn** (the gate):
+- A sprint and a tap of jump carry 3.17 m from take-off to landing. That
+  clears the open tile (1.40 m) and lands a (1, 2) or (2, 1) knight's move
+  from near the start's middle.
+- **By a side wall the pawn wall-runs and flies on.** A jump from (1, 0) to
+  (0, 2), along the left wall, went 4.08 m and overshot the tile. For a
+  player that makes the edge columns harder (or a trick).
+- From the pit (0.84 m) a jump at the entrance's edge mantles out.
+
+Tests: `puzzle_probe` 356 ok (332 before).
+- A room's box, walls, entrance, the step in front, the pit and its floor,
+  and the seal.
+- The landings, by feet:
+  - laid along the answer, only the knight's moves stay shut each time, and
+    the gold solves it and shuts the board;
+  - 12 seeds over every difficulty, each answer safe knight's moves that
+    solve it when landed;
+  - from the entrance only the start holds;
+  - a cross a knight's move away gives way;
+  - fallen in, the board stays open until the entrance, then it shuts.
+- Saved part way and loaded, the rest of the answer solves it. The reset
+  lever.
+- 40 solve bricks placed with no room among them. The wrench into a room and
+  out of it (its walls gone, its pit filled).
+
+**The gate (`--gate=puzzles`)** has a knight room stop after Sokoban:
+- The wrench lays a room, laid again until the start is in column 1 and the
+  first jump is not along a side wall.
+- On foot, walked in from the step through the entrance onto the start.
+  The knight's moves stay shut and the rest open; flown over it, the board
+  is as it was.
+- A real sprint and jump onto the answer's next tile. The take-off is timed
+  from the measured speed.
+- Off that tile into the pit: every tile opens, 0.84 m down. Then climbed
+  out by the entrance: the tiles shut.
+- Pictures: `puzzles_knight_room.png`, `puzzles_knight_room_open.png` (from
+  above, round the start) and `puzzles_knight_room_pit.png`.
+- On this PC (no heat log here), runs one at a time.
+
+**The gate's pawn driving (for the next room steps):** `w.player.drive_uncaptured
+= true`, `Input.action_press` for `move_forward` and `sprint`, and
+`FpsRig.face` to turn. A jump starts on its press, an input event that
+`action_press` does not send, so set `w.pawn.intents.jump = true`. A
+picture taken on foot shows the pawn's eyes: fly (`set_on_foot(false)`) for
+an overview.
