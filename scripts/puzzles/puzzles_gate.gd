@@ -69,6 +69,12 @@ extends RefCounted
 ##             sprint and jump onto the answer's next tile; off it into the
 ##             pit (all open), climbed out by the entrance (all shut). Logs
 ##             every kind's laying cost (the RMB, the worst frame after).
+##   crate jam (21.5) the wrench lays it in the same room size (walls, the
+##             entrance and exit open, its crates, the way shut); the answer
+##             pushed by RMB with the player flown into the square behind each
+##             crate's end; not solved till walked: on foot (pawn driven) from
+##             the step outside the entrance, square by square along the way
+##             to the exit square (solved), out of its gap (pictures).
 ##   pictures  user://dev/puzzles_*.png -- every kind (gold brick, dials and
 ##             their numbers, tablets and symbols, plate glow), the sealed and
 ##             tablet subtitles, simon playing, the solved door and chest, and
@@ -603,6 +609,11 @@ func run(host: Node) -> void:
 	# and the climb out by the entrance.
 	await _knight_room(wr, sb, s, fwd, right)
 
+	# --- crate jam (21.5): the same room size. The answer pushed by the
+	# builder's RMB from behind each crate's end, then walked on foot from the
+	# entrance along the opened way and out of the exit.
+	await _crate_jam(wr, sb, s, fwd, right)
+
 	# --- combination: the dials, a tablet read out, then solved
 	check("wrench -> combination", await _wrench(wr, sb, s, "combination"))
 	await _overview(s, "puzzles_combination.png")
@@ -1113,3 +1124,149 @@ func _kr_where(wr: MineWiring, s: Dictionary, what: String) -> void:
 	print("[puzzles-gate] knight room, %s: feet %s, (u, v) %s, tile %s, %.2f m over the tiles; at %s, fallen %s, open %d, start %s, gap %s, on floor %s"
 			% [what, p, uv, PuzzleKnightRoom.tile_at_uv(uv), p.y - float(Vector3i(s.solve).y) * plate, str(s.data.at),
 			str(s.data.fallen), _kr_open(wr, s), str(s.data.start), PuzzleKnightRoom.gap(s), w.pawn.is_on_floor()])
+
+
+# --- crate jam (Docs/MinePuzzles.md 21.5) ---------------------------------------
+
+## Square `sq`'s middle on the floor (terrain frame, m).
+func _cj_mid(wr: MineWiring, s: Dictionary, sq: int) -> Vector3:
+	var i := sq % PuzzleCrateJam.N
+	@warning_ignore("integer_division")
+	var j := sq / PuzzleCrateJam.N
+	var a := PuzzleSites.at(wr, s, PuzzleCrateJam.OFF + i * PuzzleCrateJam.SQ + 2, PuzzleCrateJam.OFF + j * PuzzleCrateJam.SQ + 2)
+	return Vector3((a.x + 0.5) * stud, float(Vector3i(s.solve).y) * plate, (a.z + 0.5) * stud)
+
+
+## The squares walked from the entrance's to the exit's (a breadth-first
+## search over the entrance's region), or [].
+func _cj_route(s: Dictionary) -> Array:
+	var n := PuzzleCrateJam.N
+	var reach := PuzzleCrateJam.region(s.data.pieces, int(s.data.entrance))
+	var from := PuzzleCrateJam.cell(int(s.data.entrance), 0)
+	var to := PuzzleCrateJam.cell(int(s.data.exit), n - 1)
+	var prev := {from: -1}
+	var q := [from]
+	while not q.is_empty():
+		var c: int = q.pop_front()
+		if c == to:
+			var out := []
+			while c >= 0:
+				out.push_front(c)
+				c = int(prev[c])
+			return out
+		for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var i: int = c % n + d.x
+			@warning_ignore("integer_division")
+			var j: int = c / n + d.y
+			if i < 0 or j < 0 or i >= n or j >= n:
+				continue
+			var k := j * n + i
+			if (reach >> k) & 1 and not prev.has(k):
+				prev[k] = c
+				q.append(k)
+	return []
+
+
+## On foot: walk to `to` (terrain frame), turning to it each frame. True if
+## within 0.3 m before `ms`.
+func _cj_walk(to: Vector3, ms: int) -> bool:
+	_keys(true, [&"move_forward"])
+	var t0 := Time.get_ticks_msec()
+	var ok := false
+	while Time.get_ticks_msec() - t0 < ms:
+		var feet: Vector3 = w.player_feet_local()
+		var d := Vector3(to.x - feet.x, 0, to.z - feet.z)
+		if d.length() < 0.3:
+			ok = true
+			break
+		FpsRig.face(w.cam, w.pawn, w.to_global(d.normalized()) - w.to_global(Vector3.ZERO))
+		await w.get_tree().physics_frame
+	_keys(false, [&"move_forward"])
+	return ok
+
+
+func _crate_jam(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, right: Vector3i) -> void:
+	check("wrench -> crate jam", await _wrench(wr, sb, s, "crate_jam"))
+	if str(s.kind) != "crate_jam":
+		return
+	var rmid := _site_mid(s)
+	var rsize := PuzzleSites.ROOM_SIZE * stud
+	await _picture(rmid, -Vector3(fwd) * rsize * 0.95 + Vector3(0, rsize * 0.85, 0), "puzzles_crate_jam.png")
+	var en := PuzzleCrateJam.span(int(s.data.entrance))
+	var ex := PuzzleCrateJam.span(int(s.data.exit))
+	var gin := PuzzleSites.at(wr, s, en.x + 2, 1, 6)
+	var gout := PuzzleSites.at(wr, s, ex.x + 2, 34, 6)
+	var cwall := PuzzleSites.at(wr, s, 0, 20, 6)
+	var crates := (s.devs as Array).filter(func(c): return wr.devices.has(c) and PuzzleCrateJam.is_crate(wr.devices[c].item))
+	check("crate jam: walls 4 bricks tall, open at the entrance and the exit; %d crates" % crates.size(),
+			BrickTerrain.solid_at(gin.x, gin.y, gin.z) == 0 and BrickTerrain.solid_at(gout.x, gout.y, gout.z) == 0
+			and BrickTerrain.solid_at(cwall.x, cwall.y, cwall.z) != 0 and crates.size() == (s.data.pieces as Array).size())
+	check("crate jam: the way to the exit shut at the start",
+			not PuzzleCrateJam.is_open(s.data.pieces, int(s.data.entrance), int(s.data.exit)))
+	var answer: Array = PuzzleSites.solution(wr, s)
+	var start := str(s.data.pieces)
+	_hold(&"stone")
+	var went := 0
+	for i in answer.size():
+		var m: Array = answer[i]
+		var n := int(m[0])
+		var p: Array = s.data.pieces[n]
+		var want: Array = PuzzleCrateJam.pushed(s.data.pieces, n, int(m[1]))[n]
+		var bh := _cj_mid(wr, s, PuzzleCrateJam.behind(p, int(m[1])))
+		var way := (Vector3(right) if int(p[3]) == 0 else Vector3(fwd)) * float(int(m[1]))
+		w._fly_to(bh, way)
+		await w._frames(6)
+		var kc := PuzzleCrateJam.device_of(wr, s, n)
+		w.builder.target = {"device": kc, "position": wr.device_box(kc).get_center()}
+		w.builder.place_target()
+		await w._frames(8)
+		if str(s.data.pieces[n]) != str(want):
+			print("[puzzles-gate] crate jam push: player %s, square %d, said %s" % [PuzzleBlocks._player(wr),
+					PuzzleCrateJam.square_at(PuzzleCrateJam.uv_at(wr, s, PuzzleBlocks._player(wr))), PuzzleSites.last_said])
+			check("crate jam: push %d %s went" % [i, str(m)], false)
+			break
+		if i == 0:
+			var kc2 := PuzzleCrateJam.device_of(wr, s, n)
+			await _picture(wr.device_box(kc2).get_center(), -way * 4.5 + Vector3(0, 2.4, 0) + Vector3(right if int(p[3]) == 1 else fwd) * 2.5,
+					"puzzles_crate_jam_crate.png")
+		went += 1
+	check("crate jam: %d of %d pushes by RMB from behind an end" % [went, answer.size()], went == answer.size())
+	check("crate jam: the way open, not solved before you walk it",
+			PuzzleCrateJam.is_open(s.data.pieces, int(s.data.entrance), int(s.data.exit)) and not bool(s.solved))
+	await _picture(rmid, Vector3(0, rsize * 1.1, 0) - Vector3(fwd) * 0.6, "puzzles_crate_jam_open.png")
+	# On foot from the step outside the entrance, square by square to the exit
+	# and out of its gap.
+	var route := _cj_route(s)
+	var top_m := float(Vector3i(s.solve).y) * plate
+	var e := PuzzleSites.at(wr, s, en.x + 2, -2, 0)
+	w.set_on_foot(true, Vector3((e.x + 0.5) * stud, top_m + 0.05, (e.z + 0.5) * stud))
+	w.player.drive_uncaptured = true
+	await w._frames(30)
+	var walked := not route.is_empty()
+	for sq in route:
+		if not await _cj_walk(_cj_mid(wr, s, int(sq)), 6000):
+			print("[puzzles-gate] crate jam walk: stuck before square %d at %s" % [int(sq), w.player_feet_local()])
+			walked = false
+			break
+	check("crate jam: walked on foot from the entrance along the opened way (%d squares) to the exit" % route.size(), walked)
+	await w._frames(20)
+	check("crate jam: on the exit square: solved", bool(s.solved))
+	var o := PuzzleSites.at(wr, s, ex.x + 2, PuzzleSites.ROOM_SIZE, 0)
+	var out := Vector3((o.x + 0.5) * stud, top_m, (o.z + 0.5) * stud)
+	check("crate jam: and out of the exit's gap onto the step", await _cj_walk(out, 4000))
+	print("[puzzles-gate] crate jam: board of %d pushes (%s), the way %s" % [answer.size(), start, str(route)])
+	w.player.drive_uncaptured = false
+	w.set_on_foot(false)
+	await w._frames(20)
+	# Flown (on foot a picture is the pawn's eyes): from over the board,
+	# looking out through the exit's gap to the step.
+	await _picture(out + Vector3(0, 0.8, 0), -Vector3(fwd) * 6.0 + Vector3(0, 3.2, 0), "puzzles_crate_jam_out.png")
+	# Solved for good: the wrench lays no other kind on a solved site. The
+	# gate goes on with the same solve brick (the combination's door and chest
+	# come next), so it sets the site back unsolved and sealed: a gate's step,
+	# not a thing a player can do.
+	s.solved = false
+	s.data.reached = false
+	PuzzleSites.reseal(wr)
+	await w._frames(10)
+

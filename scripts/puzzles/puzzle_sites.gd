@@ -53,12 +53,12 @@ const CLEAR := 12
 ## temple), never by a solve brick a player places.
 const ROOM_SIZE := 36
 const ROOM_CLEAR := 30
-const ROOM_KINDS := ["knight_room"]
+const ROOM_KINDS := ["knight_room", "crate_jam"]
 ## Every kind; a solve brick placed by a player gets one at random
 ## (`place_kind` set: that one), and the wrench's RMB steps to the next.
 const KINDS := ["combination", "lights_out", "light_once", "order", "simon", "sliding", "hold_down", "sum",
 		"aqueduct", "lava_aqueduct", "shape", "knight", "queens", "point", "mirrors", "weights",
-		"circuit_read", "circuit_fix", "sokoban", "knight_room"]
+		"circuit_read", "circuit_fix", "sokoban", "knight_room", "crate_jam"]
 ## Colour + shape + name: a colour is never the only way to tell two apart.
 const SYMBOLS := [
 	{"name": "RED CIRCLE", "colour": Color(0.78, 0.14, 0.12), "shape": "circle"},
@@ -124,7 +124,7 @@ static func is_bound(w, c: Vector3i) -> bool:
 
 static func is_part(item: StringName) -> bool:
 	return item in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"reset_lever", &"statue", &"jug", &"note_brick", &"sokoban_crate", &"knight_tile"] \
-			or PuzzleSlide.is_piece(item)
+			or PuzzleSlide.is_piece(item) or PuzzleCrateJam.is_crate(item)
 
 
 static func symbol_name(i: int) -> String:
@@ -337,6 +337,28 @@ static func clear_of(kind: String) -> int:
 	return ROOM_CLEAR if is_room(kind) else CLEAR
 
 
+## Is there an unsolved room with the player near (within 8 studs of its
+## box)? The wiring keeps ticking for it: a knight room's landings, a crate
+## jam's exit.
+static func room_live(w) -> bool:
+	var p := Vector3.INF
+	for id in w.sites:
+		var s: Dictionary = w.sites[id]
+		if bool(s.solved) or not is_room(str(s.kind)):
+			continue
+		if p == Vector3.INF:
+			p = PuzzleBlocks._player(w)
+			if p == Vector3.INF:
+				return false
+		var lo: Vector3i = s.lo
+		var hi: Vector3i = s.hi
+		var x := p.x / float(w._stud)
+		var z := p.z / float(w._stud)
+		if x >= lo.x - 8 and x <= hi.x + 9 and z >= lo.z - 8 and z <= hi.z + 9:
+			return true
+	return false
+
+
 ## The site's box from its solve brick, facing and kind: in front of the
 ## brick, the brick in the middle of its near side.
 static func _box(w, s: Dictionary) -> void:
@@ -419,6 +441,8 @@ static func _generate(w, s: Dictionary) -> void:
 			PuzzleSokoban.make(w, s, rng)
 		"knight_room":
 			PuzzleKnightRoom.make(w, s, rng)
+		"crate_jam":
+			PuzzleCrateJam.make(w, s, rng)
 		_:
 			if PuzzlePlates.is_kind(str(s.kind)):
 				PuzzlePlates.make(w, s, rng)
@@ -724,6 +748,8 @@ static func evaluate(w) -> void:
 			PuzzleCircuits.tend(w, s)
 		if not bool(s.solved) and PuzzleKnightRoom.is_kind(str(s.kind)):
 			PuzzleKnightRoom.tend(w, s)
+		if not bool(s.solved) and PuzzleCrateJam.is_kind(str(s.kind)):
+			PuzzleCrateJam.tend(w, s)
 		if not bool(s.solved) and PuzzlePlates.is_kind(str(s.kind)):
 			if bodies == null:
 				bodies = w.bodies_fn.call() if w.bodies_fn.is_valid() else []
@@ -780,6 +806,8 @@ static func check(w, s: Dictionary) -> bool:
 			return PuzzleSokoban.check(w, s)
 		"knight_room":
 			return PuzzleKnightRoom.check(w, s)
+		"crate_jam":
+			return PuzzleCrateJam.check(w, s)
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.check(w, s)
 	return false
@@ -802,6 +830,11 @@ static func use(w, c: Vector3i, d: Dictionary, how: String) -> bool:
 		if moved:
 			w._logic_dirty = true
 		return moved
+	if PuzzleCrateJam.is_crate(d.item):
+		var pushed := PuzzleCrateJam.use(w, c, d, how)
+		if pushed:
+			w._logic_dirty = true
+		return pushed
 	match d.item:
 		&"push_block":
 			return PuzzleBlocks.use(w, c, d, how)
@@ -883,6 +916,9 @@ static func build(w, root: Node3D, item: StringName, box: AABB, facing: int) -> 
 	root.add_child(turn)
 	if PuzzleSlide.is_piece(item):
 		PuzzleSlide.build(w, turn, item)
+		return
+	if PuzzleCrateJam.is_crate(item):
+		PuzzleCrateJam.build(w, turn, item)
 		return
 	match item:
 		&"push_block":
@@ -973,6 +1009,9 @@ static func build(w, root: Node3D, item: StringName, box: AABB, facing: int) -> 
 static func show(w, d: Dictionary, node: Node3D) -> void:
 	if PuzzleSlide.is_piece(d.item):
 		PuzzleSlide.show(w, d, node)
+		return
+	if PuzzleCrateJam.is_crate(d.item):
+		PuzzleCrateJam.show(w, d, node)
 		return
 	if d.item == &"statue":
 		PuzzleStatues.show(w, d, node)
@@ -1076,6 +1115,8 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 			out.append_array(PuzzleSokoban.readout(site_of(w, c)))
 		&"knight_tile":
 			out.append_array(PuzzleKnightRoom.readout(w, c, d))
+		&"jam_crate", &"jam_crate_long":
+			out.append_array(PuzzleCrateJam.readout(site_of(w, c)))
 		&"statue":
 			out.append_array(PuzzleStatues.readout(d))
 		&"jug":
@@ -1120,6 +1161,8 @@ static func solution(_w, s: Dictionary) -> Array:
 			return PuzzleSokoban.solution(s)
 		"knight_room":
 			return PuzzleKnightRoom.solution(s)
+		"crate_jam":
+			return PuzzleCrateJam.solution(s)
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.solution(s)
 	return []
