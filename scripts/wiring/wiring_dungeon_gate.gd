@@ -14,7 +14,10 @@ extends RefCounted
 ##   rearm     (step D2) the player flies 40 m off: within about a minute
 ##             (AWAY_TICKS) the shooters are full again; back across the
 ##             string, all four fire again.
-##   picture   user://dev/wiring_dungeon_spikes.png, wiring_dungeon_arrows.png.
+##   floor     (D3) the crumbling bridge, the third step, the slide: see
+##             _floor_kits.
+##   picture   user://dev/wiring_dungeon_spikes.png, wiring_dungeon_arrows.png,
+##             wiring_dungeon_bridge.png, wiring_dungeon_slide.png.
 
 var g = null
 var w: Node = null
@@ -162,4 +165,97 @@ func run(gate) -> void:
 		if shots1 >= shots0 + 4:
 			break
 	g.check("rearm: back across the string, all four fire again (%d more shots)" % (shots1 - shots0), shots1 - shots0 >= 4)
+	w.set_on_foot(false)
+	await _floor_kits(wr, s, y, stud, plate)
+
+
+## Stage 8 D3, the floor kits, each laid by RMB on the same trap stone:
+##   bridge   the crumbling bridge laid with nothing missed; the player
+##            standing on its walkway: the tile gives way and the player ends
+##            up in the pit under it.
+##   third    the third step: the player crosses its string three times; the
+##            trapdoor opens on the third only.
+##   slide    the slide: the player standing on its ice has the ice's grip.
+func _floor_kits(wr: MineWiring, s: Vector3i, y: int, stud: float, plate: float) -> void:
+	var feet := func(r: Dictionary, i: int, dy: int, k: int) -> Vector3:
+		var c := WiringDungeon.at(r, i, dy, k)
+		return Vector3((c.x + 0.5) * stud, c.y * plate + 0.05, (c.z + 0.5) * stud)
+	# --- bridge
+	WiringDungeon.misses.clear()
+	wr.use_device(s)
+	await w._frames(10)
+	var id := WiringDungeon.room_of_stone(wr, s)
+	g.check("bridge: RMB lays a crumbling bridge, nothing missed (%s)" % [WiringDungeon.misses],
+			id > 0 and wr.rooms[id].kind == "crumbling_bridge" and WiringDungeon.misses.is_empty())
+	if id == 0:
+		return
+	var r: Dictionary = wr.rooms[id]
+	var tile := WiringDungeon.at(r, 2, 0, 7)
+	w.set_on_foot(true, feet.call(r, 2, 1, 7))
+	await w._frames(2)
+	var f0: Vector3 = w.player_feet_local()
+	var cracked := false
+	var fell := false
+	var low := INF
+	for i in 80:
+		await w._frames(3)
+		var f: Vector3 = w.player_feet_local()
+		low = minf(low, f.y)
+		cracked = cracked or (wr.devices.has(tile) and bool(wr.devices[tile].get("cracked", false)))
+		if not wr.devices.has(tile) and f.y < (y - 3) * plate:
+			fell = true
+			break
+	var want: Vector3 = feet.call(r, 2, 1, 7)
+	g.check("bridge: the player on the walkway -- the tile gives way and the player drops into the pit (lowest %.2f m under the floor, now %.2f; placed at %s for %s, cracked %s, tile there %s)"
+			% [y * plate - low, y * plate - w.player_feet_local().y, f0, want, cracked, wr.devices.has(tile)], fell)
+	await g._picture(feet.call(r, 2, 0, 9) + Vector3(0, 0.5, 0), Vector3(-1.5, 2.0, -3.5), "wiring_dungeon_bridge.png")
+	w.set_on_foot(false)
+	# --- third step
+	WiringDungeon.misses.clear()
+	wr.use_device(s)
+	await w._frames(10)
+	id = WiringDungeon.room_of_stone(wr, s)
+	g.check("third: RMB lays the third step, nothing missed (%s)" % [WiringDungeon.misses],
+			id > 0 and wr.rooms[id].kind == "third_step" and WiringDungeon.misses.is_empty())
+	if id == 0:
+		return
+	r = wr.rooms[id]
+	var door := WiringDungeon.at(r, 2, 0, 8)
+	var opened := []
+	for n in 3:
+		var was := false
+		w.set_on_foot(false)
+		w.set_on_foot(true, feet.call(r, 2, 0, 1))
+		await w._frames(10)
+		w.set_on_foot(false)
+		w.set_on_foot(true, feet.call(r, 2, 0, 4))
+		for i in 30:
+			await w._frames(2)
+			was = was or (wr.devices.has(door) and bool(wr.devices[door].on))
+		w.set_on_foot(false)
+		w._fly_to(feet.call(r, 2, 0, 1) + Vector3(0, 1.5, 0), Vector3(0, 0, 1))
+		for i in 20:
+			await w._frames(3)
+			was = was or (wr.devices.has(door) and bool(wr.devices[door].on))
+		opened.append(was)
+	g.check("third: crossed three times, the trapdoor opens on the third only (%s)" % [opened], opened == [false, false, true])
+	# --- slide
+	WiringDungeon.misses.clear()
+	wr.use_device(s)
+	await w._frames(10)
+	id = WiringDungeon.room_of_stone(wr, s)
+	g.check("slide: RMB lays the slide, nothing missed (%s)" % [WiringDungeon.misses],
+			id > 0 and wr.rooms[id].kind == "slide" and WiringDungeon.misses.is_empty())
+	if id == 0:
+		return
+	r = wr.rooms[id]
+	w.set_on_foot(true, feet.call(r, 2, 1, 9))
+	var grip := 1.0
+	for i in 30:
+		await w._frames(2)
+		if w.pawn != null:
+			grip = minf(grip, w.pawn.floor_grip)
+	g.check("slide: the player on its ice slides (grip %.2f, feet %s for %s, under them %s)" % [grip, w.player_feet_local(),
+			feet.call(r, 2, 1, 9), WiringFloor.ground_of(wr, w.player_feet_local())], is_equal_approx(grip, WiringFloor.ICE_GRIP))
+	await g._picture(feet.call(r, 2, 0, 12) + Vector3(0, 0.5, 0), Vector3(-1.5, 2.0, -3.5), "wiring_dungeon_slide.png")
 	w.set_on_foot(false)

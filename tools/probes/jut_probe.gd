@@ -212,9 +212,11 @@ func _surface() -> void:
 		for z in TILE:
 			for x in TILE:
 				var sa: Vector3i = TerrainFit.surface_at(t.x * TILE + x, t.y * TILE + z)
-				if sa.x != sa.y:
+				# A rill's column is cut with the setting off too (alone, by
+				# column: TerrainGen2.md 17); the rule moves no other top.
+				if sa.x != sa.y and BrickTerrain.rill_at(t.x * TILE + x, t.y * TILE + z) == 0:
 					moved_off += 1
-	_expect(moved_off == 0, "surface off is off: every top the noise's (%d moved)" % moved_off)
+	_expect(moved_off == 0, "surface off is off: every top the noise's, rills' aside (%d moved)" % moved_off)
 	TerrainFit.configure(Presets.complete_bricks(Presets.fit_top_flag().merged({"jagged_surface": true}, true)))
 	TerrainFit.set_enabled(true)
 	var up := 0
@@ -279,7 +281,7 @@ func _surface() -> void:
 			# A brick across a step (15.8): ground, one course, some of its
 			# columns' tops on it and some over it (outside the band); 8 cells at
 			# most (grass on a 2x6 is a medium brick past medium_max: the body
-			# splits it, so it is left out).
+			# splits it, so it is left out; so are loose tops, always 1x1).
 			if all_known and ground == n and int(b.h) == 1 and glo == int(b.c) and ghi > int(b.c) and int(b.sx) * int(b.sz) <= 8 and steps.size() < 60:
 				# Outside the overhang band, its top cells one material.
 				var no_band := true
@@ -290,7 +292,10 @@ func _surface() -> void:
 						no_band = no_band and q.z == 0
 						if q.y == int(b.c):
 							top_mats[BrickTerrain.solid_at(xx, q.y * 3 + 2, zz)] = true
-				if no_band and top_mats.size() == 1:
+				# Loose tops (sand, red sand, gravel -- a rill's bed, 17) are
+				# 1x1 whatever the bond says: they break as 1x1s.
+				var loose := top_mats.has(3) or top_mats.has(8) or top_mats.has(10)
+				if no_band and top_mats.size() == 1 and not loose:
 					steps.append(b)
 			# Crossed by the noise's line, every column known, none in the
 			# overhang band (its tops are not a column's: surface_plate over
@@ -312,6 +317,7 @@ func _surface() -> void:
 				pieces += 1
 	print("    surface: %d bricks the line crosses, %d whole, %d keep a piece" % [crossed, whole, pieces])
 	_expect(crossed > 100 and pieces * 100 <= crossed * 3, "surface bricks end whole (%d of %d pieces)" % [pieces, crossed])
+	_rills(tops)
 	# A brick across a step breaks as ONE brick, this course only, whether a
 	# top cell or a covered cell of it is hit (find_brick_cell's runs).
 	var step_ok := 0
@@ -362,6 +368,150 @@ func _surface() -> void:
 	BrickTerrain.clear_terrain_edits()
 	TerrainFit.configure(Presets.complete_bricks(Presets.fit_top_flag().merged({"jagged_surface": false}, true)))
 	BrickTerrain.set_bond_top(false)
+
+
+## RILLS (Docs/TerrainGen2.md 17), on by default: a rill takes every pattern
+## brick it touches whole. What each check is for:
+##   * some: the surface's tiles have rill columns (else nothing is judged).
+##   * open: a rill column's top is at or under its bed (the noise's top less
+##     its cut): no brick stands over a rill.
+##   * whole: every brick with a cell over a rill column's bed (the bricks the
+##     rill takes), every column known, ends all air -- or keeps a piece where
+##     it lies under a brick that stands (a column stays a column, as the
+##     surface rule's pieces). At most 3 % keep one.
+func _rills(tops: Dictionary) -> void:
+	var cols := 0
+	var shut := 0
+	var seen := {}
+	var taken := 0
+	var kept := 0
+	var first_bad := ""
+	for k: Vector2i in tops:
+		var r := BrickTerrain.rill_at(k.x, k.y)
+		if r <= 0:
+			continue
+		cols += 1
+		var sa: Vector3i = tops[k]
+		var bed := sa.x - r
+		if sa.y > bed:
+			shut += 1
+		for c in range(bed + 1, sa.x + 2):
+			var b: Dictionary = TerrainFit.brick_at(k.x, c, k.y)
+			if b.is_empty():
+				continue
+			var key := Vector3i(b.x, b.c, b.z)
+			if seen.has(key):
+				continue
+			seen[key] = true
+			var n := 0
+			var ground := 0
+			var known := true
+			for zz in range(int(b.z), int(b.z) + int(b.sz)):
+				for xx in range(int(b.x), int(b.x) + int(b.sx)):
+					if not tops.has(Vector2i(xx, zz)):
+						known = false
+					for cc in range(int(b.c), int(b.c) + int(b.h)):
+						n += 1
+						ground += 1 if BrickTerrain.solid_at(xx, cc * 3 + 1, zz) != 0 else 0
+			if not known:
+				continue
+			taken += 1
+			if ground != 0:
+				kept += 1
+				if first_bad == "":
+					first_bad = "%s: %d of %d ground" % [b, ground, n]
+	print("    rills: %d rill columns, %d bricks taken, %d keep a piece%s" % [cols, taken, kept, "" if first_bad == "" else " (first %s)" % first_bad])
+	_expect(cols > 0 and taken > 0, "the surface's tiles have rills (%d columns, %d bricks)" % [cols, taken])
+	_expect(shut == 0, "a rill column's top is at or under its bed (%d over it)" % shut)
+	_expect(kept * 100 <= taken * 3, "a rill takes whole bricks (%d of %d keep a piece)" % [kept, taken])
+	_channel_edges()
+
+
+## RIVER AND STREAM EDGES (TerrainGen2.md 17, report only): their channels
+## and banks keep the noise's top column by column (the jagged surface leaves
+## any brick touching them), so a brick across a channel's edge may be cut.
+## Counted near the spawn's nearest river and stream: bricks of the top two
+## courses touching a water column and a dry one, whole or pieces, over the
+## water's top course or at/under it (water sits in those cells).
+func _channel_edges() -> void:
+	var none := -2147483648
+	var sea := BrickFluid.get_sea_course()
+	var river := Vector2i(1 << 30, 0)
+	var stream := Vector2i(1 << 30, 0)
+	for r in range(0, 6000, 8):
+		var n := maxi(1, int(TAU * r / 8.0))
+		for i in n:
+			var c := Vector2i(int(r * cos(TAU * i / n)), int(r * sin(TAU * i / n)))
+			var lv := BrickTerrain.river_at(c.x, c.y)
+			if lv == none or lv < sea + 4 or _rill_near(c):
+				continue
+			var wide := BrickTerrain.river_at(c.x + 5, c.y) != none and BrickTerrain.river_at(c.x - 5, c.y) != none
+			var narrow := BrickTerrain.river_at(c.x + 8, c.y) == none and BrickTerrain.river_at(c.x - 8, c.y) == none \
+					and BrickTerrain.river_at(c.x, c.y + 8) == none and BrickTerrain.river_at(c.x, c.y - 8) == none
+			if wide and river.x == 1 << 30:
+				river = c
+			if narrow and stream.x == 1 << 30:
+				stream = c
+		if river.x != 1 << 30 and stream.x != 1 << 30:
+			break
+	for pair in [["river", river], ["stream", stream]]:
+		var at: Vector2i = pair[1]
+		if at.x == 1 << 30:
+			print("    edges: no %s within 6000 studs" % pair[0])
+			continue
+		var tops := {}
+		var wet := {}
+		for z in range(at.y - 24, at.y + 24):
+			for x in range(at.x - 24, at.x + 24):
+				tops[Vector2i(x, z)] = TerrainFit.surface_at(x, z)
+				wet[Vector2i(x, z)] = BrickTerrain.river_at(x, z)
+		var seen := {}
+		var counts := {"over": [0, 0], "under": [0, 0]}   # [whole, pieces]
+		for k: Vector2i in tops:
+			var sa: Vector3i = tops[k]
+			for c in [sa.y, sa.y + 1]:
+				var b: Dictionary = TerrainFit.brick_at(k.x, c, k.y)
+				if b.is_empty():
+					continue
+				var key := Vector3i(b.x, b.c, b.z)
+				if seen.has(key):
+					continue
+				seen[key] = true
+				var known := true
+				var any_wet := false
+				var any_dry := false
+				var level := none
+				var n := 0
+				var ground := 0
+				for zz in range(int(b.z), int(b.z) + int(b.sz)):
+					for xx in range(int(b.x), int(b.x) + int(b.sx)):
+						var q := Vector2i(xx, zz)
+						if not tops.has(q):
+							known = false
+							continue
+						if int(wet[q]) != none:
+							any_wet = true
+							level = maxi(level, int(wet[q]))
+						else:
+							any_dry = true
+						for cc in range(int(b.c), int(b.c) + int(b.h)):
+							n += 1
+							ground += 1 if BrickTerrain.solid_at(xx, cc * 3 + 1, zz) != 0 else 0
+				if not known or not any_wet or not any_dry or ground == 0:
+					continue
+				var side := "over" if int(b.c) > level else "under"
+				counts[side][0 if ground == n else 1] += 1
+		print("    edges: %s at %s -- over the water %d whole, %d pieces; at/under it %d whole, %d pieces" % [
+				pair[0], at, counts.over[0], counts.over[1], counts.under[0], counts.under[1]])
+
+
+## A rill within 8 studs (its water is river_at's too): not a channel.
+func _rill_near(c: Vector2i) -> bool:
+	for dz in range(-8, 9, 2):
+		for dx in range(-8, 9, 2):
+			if BrickTerrain.rill_at(c.x + dx, c.y + dz) > 0:
+				return true
+	return false
 
 
 ## Each cell of the boxes (course granularity), its material at the course's

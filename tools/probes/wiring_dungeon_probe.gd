@@ -33,6 +33,16 @@ extends SceneTree
 ##             as the player takes it (broken) does not; a spent one whose
 ##             cell has a brick in it now stays spent (nothing laid over the
 ##             player's brick). Spent and broken are saved.
+##   bridge    (D3) a crumbling bridge: no misses; a walkway of 20 crumble
+##             tiles; the pit's spikes up with nobody near (a NOT gate);
+##             stepped on, a tile cracks and falls (spent), the tiles beside
+##             it still hang; everyone away, it comes back.
+##   third     the third step: its string strung; crossed once, twice: the
+##             trapdoor stays shut; the third time it opens, then shuts again
+##             (a pulse of 20 ticks).
+##   slide     the slide: no misses; 24 crumble tiles, 54 ice tiles; the spike
+##             rows at its end up; a crumble tile over the hole stepped on
+##             falls.
 ##   stone     a trap stone placed facing +z lays a spike corridor in front
 ##             of it (its door two studs ahead); RMB: an arrow wall in its
 ##             place, the corridor's parts gone, one room.
@@ -138,6 +148,12 @@ func _init() -> void:
 	_save(id, aid)
 	print("rearm")
 	_rearm(id, aid)
+	print("bridge")
+	_bridge()
+	print("third")
+	_third()
+	print("slide")
+	_slide()
 	print("stone")
 	_stone_part()
 	WiringFloor.hurt_fn = Callable()
@@ -378,6 +394,93 @@ func _rearm(id: int, aid: int) -> void:
 	_ok("the broken one is not", not _w.devices.has(c2) and s.broken.has(c2))
 	_ok("nothing is laid over the player's brick: that one stays spent", not _w.devices.has(c3) and s.spent.has(c3))
 	_bodies = []
+
+
+func _feet_on(r: Dictionary, i: int, y: int, k: int) -> Vector3:
+	var c := WiringDungeon.at(r, i, y, k)
+	var stud := BrickWorld.get_stud_metres()
+	var plate := BrickWorld.get_plate_metres()
+	return Vector3((c.x + 0.5) * stud, c.y * plate, (c.z + 0.5) * stud)
+
+
+func _dev(r: Dictionary, i: int, y: int, k: int) -> Dictionary:
+	return _w.devices.get(WiringDungeon.at(r, i, y, k), {})
+
+
+func _bridge() -> void:
+	WiringDungeon.misses.clear()
+	var id := WiringDungeon.make_room(_w, Vector3i(120, 0, 0), 0, "crumbling_bridge", 3)
+	_ok("a crumbling bridge is laid, nothing missed (%s)" % [WiringDungeon.misses], id > 0 and WiringDungeon.misses.is_empty())
+	if id == 0:
+		return
+	var r: Dictionary = _w.rooms[id]
+	_ok("a walkway of 20 crumble tiles (%d)" % _count(_w, id, "crumble_tile"), _count(_w, id, "crumble_tile") == 20)
+	_bodies = []
+	_ticks(4)
+	_ok("the pit's spikes are up with nobody near", bool(_dev(r, 2, -WiringDungeon.PIT, 7).get("on", false))
+			and bool(_dev(r, 2, -WiringDungeon.PIT, 5).get("on", false)))
+	var tile := WiringDungeon.at(r, 2, 0, 6)
+	_bodies = [_feet_on(r, 2, 1, 6)]
+	_ticks(3)
+	var cracked := bool(_dev(r, 2, 0, 6).get("cracked", false))
+	_ticks(12)
+	_bodies = []
+	_ok("stepped on, a tile cracks and falls (%s, gone %s, spent %s)" % [cracked, not _w.devices.has(tile), r.spent.has(tile)],
+			cracked and not _w.devices.has(tile) and r.spent.has(tile))
+	_ok("the tiles beside it still hang", _w.devices.has(WiringDungeon.at(r, 2, 0, 7)) and _w.devices.has(WiringDungeon.at(r, 3, 0, 6)))
+	_bodies = [Vector3(10.0, 0.0, 60.0)]
+	_ticks(PuzzleSites.AWAY_TICKS + 10)
+	_bodies = []
+	_ok("everyone away: it comes back", _w.devices.has(tile) and _w.devices[tile].item == &"crumble_tile" and not r.spent.has(tile))
+
+
+func _third() -> void:
+	WiringDungeon.misses.clear()
+	var id := WiringDungeon.make_room(_w, Vector3i(180, 0, 0), 0, "third_step", 5)
+	_ok("the third step is laid, nothing missed (%s)" % [WiringDungeon.misses], id > 0 and WiringDungeon.misses.is_empty())
+	if id == 0:
+		return
+	var r: Dictionary = _w.rooms[id]
+	_bodies = []
+	_ticks(4)
+	var hook := WiringDungeon.at(r, 1, 0, 4)
+	_ok("its string is strung", _w.pairs.has(hook))
+	var door := WiringDungeon.at(r, 2, 0, 8)
+	var opened := []
+	for n in 3:
+		var was := false
+		_bodies = [_feet_on(r, 2, 0, 4)]
+		for t in 6:
+			_w.tick()
+			was = was or bool(_w.devices.get(door, {}).get("on", false))
+		_bodies = []
+		for t in 30:
+			_w.tick()
+			was = was or bool(_w.devices.get(door, {}).get("on", false))
+		opened.append(was)
+	_ok("crossed once, twice: the trapdoor stays shut; the third time it opens (%s)" % [opened], opened == [false, false, true])
+	_ticks(10)
+	_ok("and shuts again", _w.devices.has(door) and not bool(_w.devices[door].on))
+
+
+func _slide() -> void:
+	WiringDungeon.misses.clear()
+	var id := WiringDungeon.make_room(_w, Vector3i(240, 0, 0), 0, "slide", 9)
+	_ok("the slide is laid, nothing missed (%s)" % [WiringDungeon.misses], id > 0 and WiringDungeon.misses.is_empty())
+	if id == 0:
+		return
+	var r: Dictionary = _w.rooms[id]
+	_ok("24 crumble tiles, 54 ice tiles (%d, %d)" % [_count(_w, id, "crumble_tile"), _count(_w, id, "ice_tile")],
+			_count(_w, id, "crumble_tile") == 24 and _count(_w, id, "ice_tile") == 54)
+	_bodies = []
+	_ticks(4)
+	var sp := int(r.long) - 6
+	_ok("the spike rows at its end are up", bool(_dev(r, 3, 0, sp).get("on", false)) and bool(_dev(r, 3, 0, sp + 2).get("on", false)))
+	var tile := WiringDungeon.at(r, 2, 0, 1)
+	_bodies = [_feet_on(r, 2, 1, 1)]
+	_ticks(15)
+	_bodies = []
+	_ok("a crumble tile over the hole, stepped on, falls (spent)", not _w.devices.has(tile) and r.spent.has(tile))
 
 
 func _stone_part() -> void:
