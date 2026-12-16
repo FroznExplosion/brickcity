@@ -130,9 +130,10 @@ All merged and pushed (main d4a6a9f0); main's DLL rebuilt. Worktree
 | TerrainVisibility B1 split OFF by default (A/B: no gain) | 79851f69 | TerrainVisibility.md, end |
 
 **Next, in order:**
-1. **Rills cut whole bricks** (TerrainGen2.md 17 "Next"), then turn them on
-   and check jut_probe passes WITH them, and picture a hillside rill.
-   Check river/stream channel edges for the same half bricks.
+1. ~~Rills cut whole bricks~~ -- done 2026-12-16 (section 9 here,
+   TerrainGen2.md 17.1). Left of it: river and stream channel edges have
+   the same half bricks (measured, not changed: a fix moves where channels
+   hold water -- the user's call).
 2. Islands as a separate piece (the user wants it, deferred): bakes an
    island at its own height instead of one tall tile mask.
 3. Open from section 13-16: far-tier water cells at bank height (light blue
@@ -162,4 +163,29 @@ islands should become their own piece (later).
   `git merge main`: delete it (main tracks it).
 - Default GenParams have `lakes` off (presets turn it on); network lakes,
   rivers' water and rills need it on.
+
+## 9. Update 2026-12-16 (new PC, third chat): rills cut whole bricks, on
+
+Branch `tgen-rills`, worktree `C:\dev\bc-rills` (outside OneDrive; its
+godot-cpp is a standalone clone, NOT a junction -- other chats' builds were
+rebuilding main's godot-cpp through theirs at the same time).
+
+- Rills are part of the brick-jagged surface now: a pattern brick with a
+  cell over a rill's bed is taken whole, ring columns never keep ground over
+  a taken brick, banks resting on a taken brick cave in, gravel only on the
+  rill's own line, water held by its banks. `rills` on by default.
+  TerrainGen2.md 17.1 has the rule and the numbers.
+- New probe API: `BrickTerrain.rill_at(x, z)` (the patch's cut depth).
+- jut_probe: a rill check (some, open, whole) and a report-only count of
+  half bricks at river and stream edges; "surface off is off" skips rill
+  columns; the step check skips loose (1x1) tops.
+- All generator probes pass, plain and (mine_world) `--fitted`, except the
+  fitted mine_world's sky-light share (63-65 %), which main fails too on
+  this PC (not rills'; timing, other chats' runs were going).
+- Traps this round: on the new PC `python` in Git Bash is the Store stub --
+  use `%LOCALAPPDATA%\Programs\Python\Python313\python.exe`; a build fails
+  "file in use" while a probe holds the DLL.
+- Open for the user: (a) channel edges (above); (b) rills take a lot of
+  ground on hills -- 6 % of columns are rill lines and 26 % sit lower than
+  without rills -- `rill_cells` (20) is the knob if that is too much.
 

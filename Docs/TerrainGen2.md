@@ -668,7 +668,7 @@ ground loads.
   or more streams on steep ground (the 128 m grid sees a hillside as one
   or two cells: a finer grid for slopes).
 
-## 17. Stage 6b as built (2026-12-13): rills -- off until they cut whole bricks
+## 17. Stage 6b as built (2026-12-13): rills -- whole bricks and on since 2026-12-16 (17.1)
 
 The user's idea (2026-12-12), done in the generator: see where water would
 run down a slope, cut the bricks under it, the water there when the ground
@@ -705,3 +705,54 @@ the far tier skips them: `NoRills` in the coarse builders).
   must then ignore rills, or a brick depends on itself.
 - Menu: Rills on the Rivers tab (on/off, drainage to start).
 
+
+### 17.1 Rills cut whole bricks -- on by default (2026-12-16)
+
+- **The rule** (terrain_biomes.cpp, the rill section's comment): the patch
+  now marks each column's cut depth and a RING (within `RILL_RING` = 5 studs
+  of a cut: any pattern brick touching a rill lies in it; no overhang band
+  there). `smooth_column` no longer cuts: its top stays the noise's, so
+  `smooth_top` -- the pattern's depth bands -- never sees a rill (and runs
+  under `NoRills`, so the surface hook never builds or waits on a patch).
+  The brick-jagged surface does the cut: `surf_brick` answers `RILL_AIR` for
+  any brick with a cell over a rill column's bed (its noise top less the
+  cut), whatever else it touches; the columns it covers drop with it, so a
+  rill is whole bricks wide.
+- **No ground over a taken brick**: everything under a column's top is
+  ground, so a column whose top a standing brick raised kept a cell of the
+  rill's brick under it (486 of 2562 rill bricks kept a piece). A ring
+  column's top now goes under the lowest taken brick within 8 courses.
+- **Banks cave in**: a brick resting on a taken one, wholly in the ring and
+  partly ground, is taken too (down `CAVE_DEPTH` = 6 courses under each
+  column's noise top: a pure function of the brick). Else the brick over the
+  cut kept a piece where its columns dropped (193 of 1038 surface pieces).
+- **Bed and water** (`ground_core`, `rill_water`): the rill's own line is its
+  gravel bed; columns its bricks took keep their own top (grass down the
+  notch). A 2-course rill's water is a course under the lowest rim it
+  touches, held by every neighbour that keeps none: a neighbour the rill took
+  counts as holding its own only if, asked one step further, it has water.
+  `river_level_at` answers ring columns from `biome_column` (only BrickFluid
+  and probes ask it). With the surface hook off, a rill column is cut alone
+  (`rill_cut_plain`, as 6b did). Caves are sealed 4 courses under a ring
+  column's top.
+- **Locks**: unchanged rules (17's comment): a patch build asks
+  `smooth_column` only; nothing in `smooth_column` or under it calls the hook
+  or `biome_column`.
+- **Numbers** (default world, seed 424242): jut_probe's 48 tiles have 3046
+  rill columns (6.2 %); 26 % of the surface's columns sit lower than with
+  rills off (whole bricks and caved banks; most of the jagged surface's
+  pieces are near rills). jut_probe passes with rills on: 0 of 2562 rill
+  bricks keep a piece, surface 7 of 688, steps 60 of 60 (the step check now
+  leaves out loose tops -- gravel, sand -- which break as 1x1 by design).
+  Fitted mine_world_probe: water 2606 -> 2835 columns on the steep square,
+  64 spill (5 % allowed), 0 floating. A patch ~12 ms, as before.
+- **Rivers' and streams' edges** (jut_probe reports, no check): their
+  channel and bank columns keep the noise's top (`lake`), so bricks across
+  their edges are cut too. Near the spawn: a river, over its water 0 whole /
+  35 pieces, at or under it 14 / 23; a stream 0 / 22 and 24 / 26. Not
+  changed here: taking those bricks whole moves where a channel holds its
+  water (banks would drop to the water line). Open, for the user.
+- Pictures: `--gate=tgen --rivers` -> tgen_river_rill_side / _above: a
+  gravel thread down a notch of whole grass bricks.
+- Known, not rills': the fitted mine_world_probe's "sky light pass under 60 %
+  of a tile's bake" reads 63-65 % on this PC on main too.
