@@ -2673,6 +2673,203 @@ other goes on); head on (both turn); a body hurt at 4 m/s, the rider not.
 The gate (15 ok): the builder sets a chest cart, RMB opens it, a boosted cart
 runs into it and it rolls on.
 
+## 46. Stage 8, generated traps: the plan (2026-12-15)
+
+Build order point 8 (section 10): rooms the world stamps in, set up with the
+parts of 5c and 5d, the rails and the carts.
+
+### 46.1 The user's answers (2026-12-15)
+
+The four questions of HandoffWiring.md 3a, and two follow-ups:
+
+1. **Where** the world makes traps: **deferred**, to decide later.
+2. **How** rooms are made: **code kits only** (no handmade rooms).
+3. **At the end of a dungeon**: **a puzzle site** (MinePuzzles.md 2), the
+   locked chest it guards is the reward.
+4. **Re-arm**: **yes**. A room puts back **what the trap used** (fallen
+   crumble tiles, spent charges, a rolled boulder, shooters' ammo, a
+   dropped bridge). What the **player** broke or took stays gone: disarming
+   a trap sticks.
+5. Until "where" is decided, rooms are tried with a **creative item** and
+   the gate. World placement is the last step, built once the user picks.
+
+So the kits are **location-free**: each room cuts its own shell (a box
+cleared, walls, floor and roof of placed bricks), and the same kit works in
+a cave, under a hill or as a ruin on the surface.
+
+### 46.2 The shape of it (the towns' and the puzzle sites' way)
+
+- `scripts/wiring/wiring_dungeon.gd` (`WiringDungeon`, static, `w` untyped:
+  the WiringLinks / PuzzleSites way). The wiring keeps `rooms` (id ->
+  record), saved beside `sites`.
+- **A room**: `{id, kind, seed, at, facing, lo, hi, made (the bricks it laid:
+  [lo, hi, mat]), stock (its devices: cell, item, facing, setting, slots),
+  spent, broken, sprung, away}`.
+- **A kit** = `_make_<kind>(w, r, rng)`: the shell, then the parts, laid with
+  what is there: `BrickTerrain.fill_box` / `mark_placed` through the host's
+  `terrain_edited` (as `MineBuildings.stamp_cells`), devices through
+  `place_device` (every result checked), wire through `place_cable`. Same
+  seed, same room. Rooms open front and back on their facing line, so they
+  chain.
+- **A dungeon** = a chain from a seed: an entry, 2-5 trap rooms (harder
+  deeper), track pieces between some, and the **vault**: a puzzle site (a
+  solve brick, `PuzzleSites.make_site`) whose channel opens the vault door,
+  and a locked chest. Stamped **a piece a tend** (as
+  `MineBuildings.tend_towns`), never all in one frame.
+- **Re-arm**: a room that was sprung re-arms once no player has been within
+  `PuzzleSites.AWAY_M` of it for `AWAY_TICKS`, while within `LOADED_M` (the
+  puzzle sites' reset, MinePuzzles.md 14). It puts back its `spent` devices,
+  refills its shooters to their stock and lays again its own bricks where
+  they are now air -- never over a brick or part of the player's. A part
+  that uses itself up says so (`WiringDungeon.spend`): a crumble tile
+  falling, a charge going off, a release brick letting go, a boulder let go,
+  a shooter shooting. Any other way a stocked part goes (LMB, a shot, a
+  blast) is `broken`, and stays gone.
+- **Not sealed**: a trap room breaks as the ground does (section 8: the
+  player's own weapons disarm a trap). Only the vault's puzzle site is
+  sealed, by its own rules (MinePuzzles.md 2.6).
+- **Creative item** `trap_stone` (a 2 x 2 stone part, as the solve brick):
+  placed, a room is laid in front of it; the wrench's RMB steps the kind and
+  lays it again; shift + RMB on it lays a whole dungeon. In the guide with a
+  tip; the creative catalog only (no recipe).
+
+### 46.3 Steps (each merged on its own)
+
+- **D0** this plan.
+- **D1** the core, the trap stone, the kits **spike corridor** and **arrow
+  wall**. Probe `tools/probes/wiring_dungeon_probe.gd`; gate part
+  `--gate=wiring --dungeon` (`scripts/wiring/wiring_dungeon_gate.gd`).
+- **D2** re-arm: spent / broken, the spend hooks, refills, `_tend_rearm`.
+- **D3** floor kits: **crumbling bridge**, **the third step** (pressure tile
+  -> counter 3 -> trapdoor over a pit), **the slide** (ice down to spikes).
+- **D4** heavy kits: **collapsing bridge** (release bricks), **crusher hall**,
+  **temple run** (boulder), **cave-in behind** (charges on a delay).
+- **D5** sight kits: **laser hall**, **smoke and spikes**, **guard post**
+  (turret).
+- **D6** the dungeon chain and the vault (a puzzle site, a locked chest with
+  loot from `content/base/data/loot/dungeon_vault.json`).
+- **D7** generated mine tracks: track pieces between rooms (rails on a brick
+  bed, slopes, a cart at a stop rail, boosters); **the last ride** and **the
+  wrong turn** as trap tracks.
+- **D8** world placement -- **waits on the user's "where"**: a seeded chance
+  per region (as `town_at`), laid when the player comes near (as
+  `tend_towns`), the regions done saved. Ask again before starting it.
+
+Not in this stage: handmade rooms; guns in the vault (LootRoller is the
+weapons area's); the Ponder dioramas (2b, next).
+
+### 46.4 D1, built (2026-12-15): the core, the trap stone, two kits
+
+Code: `scripts/wiring/wiring_dungeon.gd` (`WiringDungeon`); hooks in
+`MineWiring` (DEVICES `trap_stone`, `rooms`, place, use, look, readout,
+clear, save); the trap stone's icon (`ItemIcons`, model `trapstone`).
+
+- **A room** is a box of dark stone (its inside 6 studs across, 6 courses
+  high, LONG studs along), a stone floor, door gaps 4 studs wide and 5
+  courses high front and back, and service lanes in its walls for the
+  wiring. Laid through the wiring's `lay_fn` / `clear_fn` and `_edited`, so
+  a probe's ground works as the terrain does.
+- **Spike corridor** (19 long): 8 rows of 6 spike strips, a row of wire
+  between each pair. A clock in a lane behind the left wall -- a NOT gate
+  fed back through a delay of 10 -- flips every 11 ticks; the far half takes
+  it through a second delay of 11, so its spikes are up while the near
+  half's are down. The wire reaches each wire row through a wire brick in
+  the left wall: shoot one and its two rows stay down.
+- **Arrow wall** (14 long): a trip string across the corridor at the middle;
+  its right hook stands against a column of wire bricks in the right wall
+  that carries the trip up to the wire behind four shooters (8 arrows
+  each) at chest height behind arrow slits, two either side of the string.
+- **Trap stone** (`trap_stone`, creative only: no recipe, so the guide's
+  recipe check leaves it out): placed, a spike corridor is laid in front of
+  it, its door 2 studs past the stone; RMB lays the next kind in its place
+  (the old room's parts and wire taken; its ground stays, the next room cuts
+  its own). Its seed comes from where it stands.
+- Saved: the rooms (`rooms` in the wiring's save: kind, seed, facing,
+  origin, the stone, the stock with its slots, the wire).
+
+Tests: `wiring_dungeon_probe` -- 30 ok (no misses; 48 strips, 24 wire
+tiles; laid again the same; the clock's two halves up, never together; a
+body on a strip hurt only while up; a shot wire brick leaves its rows down;
+the arrow wall's string strung, no shot until crossed, then all four fire
+once; saved and restored; the trap stone and its RMB). `--gate=wiring
+--dungeon` -- 7 ok (on a stone plateau: laid with nothing missed, inside
+clear, walls solid; the halves' clock in the real tick; a held zombie on a
+strip hurt; RMB to an arrow wall; the player crossing the string fires all
+four). **Found by the gate**: a creature spawned in a room lands on its
+roof (a spawn finds the ground's top): the gate puts it on the strip by its
+feet.
+
+### 46.5 D2, built (2026-12-15): re-arming
+
+- **Spent or broken.** A room knows its parts as laid (`room_parts`, cell ->
+  room). A part that uses itself up says so before it goes
+  (`WiringDungeon.spend`): the crumble tile as it falls (`WiringFloor`), the
+  charge brick as it goes off (`WiringCharge.go_off`), the boulder as it is
+  let go (`WiringBoulder.let_go`). Any other way one of its parts goes
+  (`MineWiring.remove_device`: LMB, a shot, a blast) is the player's doing:
+  `broken`. A room taking its own parts away (the trap stone's RMB) is
+  neither.
+- **When.** A room wants re-arming while a part is spent or a stocked
+  shooter holds less than its stock. It re-arms as a played puzzle site
+  resets (MinePuzzles.md 14): once no player has been within
+  `PuzzleSites.AWAY_M` (24 m) for `AWAY_TICKS` (60 s), while one is within
+  `LOADED_M` (96 m) so its ground is loaded (`WiringDungeon.tend`, in the
+  tick after the puzzle sites; the wiring keeps ticking while a room waits).
+- **What.** Its spent parts are placed again -- through `place_device`, so
+  only where nothing stands (a brick of the player's in the way: it stays
+  spent until the way is clear) -- and its shooters are filled to their
+  stock. Broken parts never come back: disarming a trap sticks. (A shooter's
+  arrows taken by hand count as used: it is filled again.)
+- A boulder that comes back is a new one: the rolled one stays where it
+  stopped, a piece to pick up.
+- Saved: `spent` and `broken` with each room.
+
+Tests: `wiring_dungeon_probe` -- 39 ok, D2's 9: with someone inside the
+arrow wall it never re-arms; with everyone 60 m off, not before AWAY_TICKS,
+then once, its shooters full; in the spike corridor a strip that spent
+itself comes back, one taken by hand does not, one built over stays spent;
+spent and broken saved. `--gate=wiring --dungeon` -- 9 ok, D2's 2: the
+player 40 m off, the arrow wall re-arms after 60 s with its shooters full,
+and fires all four again when crossed.
+
+### 46.6 D3, built (2026-12-16): the floor kits
+
+The trap stone's RMB now steps through five kinds: spike corridor, arrow
+wall, crumbling bridge, the third step, the slide.
+
+- **Crumbling bridge** (16 long): a pit four courses deep across the room
+  (`_pit`: a box of wall round and under it, since the shell reaches only a
+  course down), spike strips on its floor that are always up (a NOT gate
+  with nothing at its back drives a wire row between two rows of strips),
+  steps up out of it at its far end. Over it a walkway two studs wide of 20
+  crumble tiles, from the near floor to the far floor, each held by the
+  last. A tile stepped on cracks and falls a second later.
+- **The third step** (14 long): pillars narrow the room to a passage two
+  studs wide. A trip string across it (its hooks in niches in the pillars)
+  feeds a counter of 3 in a lane inside the left pillar, then a pulse of 20
+  ticks, a wire brick in the pillar's face, a trapdoor four studs past the
+  string: the third passing opens it for two seconds. Under it a pit three
+  courses deep that runs on past the trapdoor and steps up at its end.
+- **The slide** (20 long): four rows of crumble tiles at the way in (the
+  floor under the middle two gone, two courses deep: no going back once they
+  fall), nine rows of ice, then two rows of spike strips either side of a
+  wire row, always up (a NOT gate in a lane behind the left wall, a wire
+  brick), before the way out.
+- **Re-arming** now places spent parts in passes until nothing more comes
+  back: a crumble walkway is held tile by tile, from whichever end stands.
+
+Tests: `wiring_dungeon_probe` -- 53 ok, D3's 14 (each kit laid with nothing
+missed and its parts counted; the bridge pit's spikes up with nobody near; a
+walkway tile stepped on falls, spent, its neighbours still hang, and comes
+back; the third step's trapdoor stays shut for two passings and opens on
+the third, then shuts; the slide's spike rows up, a crumble tile over its
+hole falls). `--gate=wiring --dungeon` -- 15 ok, D3's 6: each kit by RMB on
+the trap stone with nothing missed; the player standing on the bridge's
+walkway drops into the pit as the tile goes; three real passings open the
+trapdoor on the third only; the player on the slide's ice has the ice's grip.
+**Found by the gate**: a player just placed is still settling for a second
+or two (set a few tenths of a metre up): a check must wait for it.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

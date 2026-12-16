@@ -106,6 +106,23 @@ extends SceneTree
 ##              off, solved by its lit setting; fix: wrong to start, the
 ##              sockets set by RMB to the answer solve it; a sealed gate is
 ##              not turned by the wrench; saved and loaded.
+##   sokoban    (MinePuzzles.md 21) the level table (every answer, pushed by
+##              the game's rules, solves its level in its graded pushes; a
+##              search finds none shorter; mirrored still solves); the rules
+##              (a push refused when it would shut the player in, into a wall,
+##              or with nowhere behind to stand); laid in the world over many
+##              seeds and difficulties, walls and crates where the model says,
+##              solved by RMB from right behind and only by the last push; not
+##              from a diagonal, never pulled; sealed; saved part way and
+##              loaded; the reset lever; a crate alone pushed, not pulled.
+##   knight room (MinePuzzles.md 21.4) a room site: 36 studs, its walls
+##              and entrance, the pit and its floor, all sealed; a placed
+##              solve brick never lays a room; the wrench into a room and out
+##              (its walls cleared, its pit filled); over many seeds, landed
+##              along the answer by feet: every tile but the knight's moves
+##              opens, the gold tile solves it; a cross or a non-L landing
+##              gives way, the pit keeps the board open until the entrance,
+##              then it shuts; saved and loaded part way; the reset lever.
 ##   weigh      hold them down and sum, over many seeds: laid unsolved, their
 ##              plan of pushes (and the plate to stand on) solves them, the
 ##              plan short of its last push does not, a sum must be held.
@@ -174,6 +191,9 @@ func _init() -> void:
 	_weights()
 	_note()
 	_circuits()
+	_circuit_wires()
+	_sokoban()
+	_knight_room()
 	_reset()
 	_items()
 	_w.queue_free()
@@ -415,7 +435,7 @@ func _new_seed() -> void:
 		seen.append(str(w.sites[id].kind))
 		var n := (w.sites[id].devs as Array).size()
 		var all := 0
-		for it in [&"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"slide_piece", &"slide_piece_long", &"slide_key", &"reset_lever", &"statue", &"laser", &"mirror", &"laser_receiver", &"weight_plate", &"jug", &"number_display", &"lever", &"lamp", &"and_gate",
+		for it in [&"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"sokoban_crate", &"knight_tile", &"slide_piece", &"slide_piece_long", &"slide_key", &"reset_lever", &"statue", &"laser", &"mirror", &"laser_receiver", &"weight_plate", &"jug", &"number_display", &"lever", &"lamp", &"and_gate",
 				&"or_gate", &"xor_gate", &"not_gate"]:
 			all += _parts(w, it).size()
 		_ok("  %s: its parts only, none of the old one's" % seen[-1], n > 0 and all == n, "%d vs %d" % [all, n])
@@ -749,15 +769,15 @@ func _chest() -> void:
 func _items() -> void:
 	print("items")
 	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest", &"slide_piece",
-			&"slide_piece_long", &"slide_key", &"push_block", &"reset_lever", &"statue", &"jug", &"note_brick"]:
+			&"slide_piece_long", &"slide_key", &"push_block", &"sokoban_crate", &"reset_lever", &"statue", &"jug", &"note_brick"]:
 		_ok("%s is an item" % id, ItemCatalog.has(id))
 	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long",
-			&"slide_key", &"push_block", &"reset_lever", &"statue", &"jug", &"note_brick"]:
+			&"slide_key", &"push_block", &"sokoban_crate", &"reset_lever", &"statue", &"jug", &"note_brick"]:
 		_ok("%s is a device" % id, MineWiring.is_device(id) and ItemCatalog.kind(id) == "device")
 	_ok("the locked chest is a chest", ItemCatalog.kind(&"locked_chest") == "chest")
 	var listed := WiringGuide.part_ids()
 	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest", &"slide_piece",
-			&"slide_piece_long", &"slide_key", &"push_block", &"reset_lever", &"statue", &"jug", &"note_brick"]:
+			&"slide_piece_long", &"slide_key", &"push_block", &"sokoban_crate", &"reset_lever", &"statue", &"jug", &"note_brick"]:
 		_ok("%s is in the wiring guide" % id, listed.has(id))
 
 
@@ -1979,3 +1999,394 @@ func _circuits() -> void:
 	_ok("saved and loaded: the circuit, its sockets; solved after", bool(fbs.solved))
 	fb.free()
 	fw.free()
+
+
+# --- Sokoban (Docs/MinePuzzles.md 4.9, 21) ----------------------------------------
+
+## A body standing in board cell `c` of a Sokoban site (its middle stud).
+func _sk_stand(w: MineWiring, s: Dictionary, c: int) -> void:
+	var u := 1 + (c % PuzzleSokoban.N) * PuzzleSokoban.SQ + 1
+	var v := 1 + (c / PuzzleSokoban.N) * PuzzleSokoban.SQ + 1
+	var k := PuzzleSites.at(w, s, u, v)
+	_bodies = [Vector3((k.x + 0.5) * w._stud, k.y * w._plate, (k.z + 0.5) * w._stud)]
+
+
+## Push [crate, way] the player's way: stand in the cell behind it, RMB.
+func _sk_push(w: MineWiring, s: Dictionary, m: Array) -> bool:
+	var k := int(m[0])
+	var c := int(s.data.crates[k])
+	_sk_stand(w, s, PuzzleSokoban.step(c, int(m[1]) ^ 1))
+	var ok := w.use_device(PuzzleSokoban.device_of(w, s, k), "use")
+	_bodies = []
+	return ok
+
+
+## "" if every crate's device lies where the model says, else why not.
+func _sk_crates_ok(w: MineWiring, s: Dictionary) -> String:
+	for k in (s.data.crates as Array).size():
+		var dc := PuzzleSokoban.device_of(w, s, k)
+		if not w.devices.has(dc):
+			return "crate %d has no device" % k
+		var r := PuzzleSokoban._rect(w, s, int(s.data.crates[k]))
+		var lo: Vector3i = r[0]
+		var hi: Vector3i = r[1]
+		for q in w.cells_of(dc, w.devices[dc].item, int(w.devices[dc].facing)):
+			if q.x < lo.x or q.y < lo.y or q.z < lo.z or q.x > hi.x or q.y > hi.y or q.z > hi.z:
+				return "crate %d: cell %s outside %s..%s" % [k, q, lo, hi]
+	return ""
+
+
+func _sokoban() -> void:
+	print("sokoban")
+	var table := PuzzleSokoban.table()
+	var by_grade := [0, 0, 0]
+	var ok_all := true
+	var bad := ""
+	for lv in table:
+		var u := PuzzleSokoban.unpack(lv)
+		var end := PuzzleSokoban.play(u.walls, u.crates, u.entrance, u.solution)
+		if end.is_empty() or not PuzzleSokoban.solved(end, u.targets) or (u.solution as Array).size() != int(u.pushes) \
+				or PuzzleSokoban.solved(u.crates, u.targets):
+			ok_all = false
+			bad = "level %s" % str(lv.crates)
+		for gi in 3:
+			if int(lv.pushes) >= int(PuzzleSokoban.GRADES[gi][0]) and int(lv.pushes) <= int(PuzzleSokoban.GRADES[gi][1]):
+				by_grade[gi] += 1
+	_ok("the level table: %d levels, every grade has some %s" % [table.size(), str(by_grade)],
+			table.size() >= 60 and by_grade.all(func(n): return n >= 5))
+	_ok("every level's answer, pushed by the game's rules, solves it in its graded pushes", ok_all, bad)
+	ok_all = true
+	for i in range(0, table.size(), maxi(1, table.size() / 12)):
+		var u := PuzzleSokoban.unpack(table[i])
+		var found := PuzzleSokoban.solve(u.walls, u.crates, u.targets, u.entrance)
+		if found.size() != int(u.pushes):
+			ok_all = false
+			bad = "level %d: graded %d, search %d" % [i, int(u.pushes), found.size()]
+	_ok("a search finds no shorter answer (every 12th level)", ok_all, bad)
+	var mu := PuzzleSokoban.unpack(PuzzleSokoban.mirrored(table[table.size() - 1]))
+	var mend := PuzzleSokoban.play(mu.walls, mu.crates, mu.entrance, mu.solution)
+	_ok("mirrored, a level's answer still solves it", not mend.is_empty() and PuzzleSokoban.solved(mend, mu.targets))
+	# The rules: pushed only from behind, never into a wall or a crate, and
+	# never so that the player is cut off from the entrance. A ring: the
+	# entrance (0,0), up column 0 to (0,3), round by column 1.
+	var open := [PuzzleSokoban.cell(0, 0), PuzzleSokoban.cell(0, 1), PuzzleSokoban.cell(0, 2), PuzzleSokoban.cell(0, 3),
+			PuzzleSokoban.cell(1, 1), PuzzleSokoban.cell(1, 2), PuzzleSokoban.cell(1, 3)]
+	var walls := ((1 << 36) - 1) & ~PuzzleSokoban.mask(open)
+	var ent := PuzzleSokoban.cell(0, 0)
+	var crate := [PuzzleSokoban.cell(0, 2)]
+	_ok("a push that would cut the player off from the entrance is refused ('shut')",
+			PuzzleSokoban.why_not(walls, crate, ent, 0, 3) == "shut", PuzzleSokoban.why_not(walls, crate, ent, 0, 3))
+	_ok("a push into a wall is refused ('blocked')", PuzzleSokoban.why_not(walls, [PuzzleSokoban.cell(1, 2)], ent, 0, 0) == "blocked")
+	_ok("a push with no cell behind it to stand in is refused ('behind')",
+			PuzzleSokoban.why_not(walls, [PuzzleSokoban.cell(0, 1)], ent, 0, 0) == "behind")
+	_ok("and one from a cell the player can reach goes ('')",
+			PuzzleSokoban.why_not(walls, [PuzzleSokoban.cell(1, 2)], ent, 0, 2) == "")
+	# In the world, every difficulty, many seeds, solved by RMB from behind.
+	ok_all = true
+	var laid := 0
+	for diff in [0, 1, 2]:
+		for sd in 8:
+			var ws := _plate_site("sokoban", sd * 11 + diff, diff)
+			var w: MineWiring = ws[0]
+			var sk: Dictionary = ws[1]
+			laid += 1
+			var why := _sk_crates_ok(w, sk)
+			if why == "" and (bool(sk.solved) or PuzzleSokoban.check(w, sk)):
+				why = "starts solved"
+			var g: Array = PuzzleSokoban.GRADES[diff]
+			if why == "" and (int(sk.data.pushes) < int(g[0]) or int(sk.data.pushes) > int(g[1])):
+				why = "graded %d for difficulty %d" % [int(sk.data.pushes), diff]
+			if why == "":
+				# The walls stand where the model says, three bricks tall; the
+				# entrance is open.
+				for c in 36:
+					var wc := PuzzleSites.at(w, sk, 1 + (c % 6) * 3 + 2, 1 + (c / 6) * 3 + 2, PuzzleSokoban.TALL - 1)
+					if w._solid(wc) != bool((int(sk.data.walls) >> c) & 1):
+						why = "cell %d: wall %s" % [c, w._solid(wc)]
+				var e := int(sk.data.entrance)
+				if w._solid(PuzzleSites.at(w, sk, 1 + e * 3 + 1, 0)) or not w._solid(PuzzleSites.at(w, sk, 0, 0, PuzzleSokoban.TALL - 1)):
+					why = "the ring: entrance shut or corner open"
+			if why == "":
+				var sol: Array = PuzzleSites.solution(w, sk)
+				for i in sol.size():
+					if not _sk_push(w, sk, sol[i]):
+						why = "push %s did not go (%s)" % [str(sol[i]), PuzzleSites.last_said]
+						break
+					_ticks(w, 2)
+					if i < sol.size() - 1 and bool(sk.solved):
+						why = "solved before its last push"
+						break
+				if why == "" and not bool(sk.solved):
+					why = "not solved by its answer"
+				if why == "":
+					why = _sk_crates_ok(w, sk)
+			if why != "":
+				ok_all = false
+				bad = "seed %d diff %d: %s" % [sd * 11 + diff, diff, why]
+			w.free()
+	_ok("laid in the world (%d levels): unsolved, walls and crates where the model says; pushed from behind by RMB, solved only by the last push" % laid,
+			ok_all, bad)
+	# One level looked at closely.
+	var one := _plate_site("sokoban", 4, 1)
+	var w: MineWiring = one[0]
+	var s: Dictionary = one[1]
+	var sol0: Array = PuzzleSites.solution(w, s)
+	var m0: Array = sol0[0]
+	var c0 := PuzzleSokoban.device_of(w, s, int(m0[0]))
+	_ok("a crate is sealed: it cannot be taken", not w.remove_device(c0, false) and w.devices.has(c0))
+	var wall_cell := PuzzleSites.at(w, s, 0, 5, 4)
+	_ok("its walls are sealed", PuzzleSites.cell_sealed(wall_cell))
+	var before := str(s.data.crates)
+	var at0 := int(s.data.crates[int(m0[0])])
+	# From a cell off its lines (a diagonal), or two cells away: refused.
+	var side := -1
+	for a in [0, 1]:
+		for b in [2, 3]:
+			var q := PuzzleSokoban.step(at0, a)
+			if side < 0 and q >= 0 and PuzzleSokoban.step(q, b) >= 0:
+				side = PuzzleSokoban.step(q, b)
+	_sk_stand(w, s, side)
+	w.use_device(c0, "use")
+	_bodies = []
+	_ok("RMB from a diagonal cell, not right behind: it stays, '[push it from right behind]'",
+			str(s.data.crates) == before and PuzzleSites.last_said == "[push it from right behind]", PuzzleSites.last_said)
+	_sk_stand(w, s, PuzzleSokoban.step(at0, int(m0[1]) ^ 1))
+	w.use_device(c0, "use2")
+	_bodies = []
+	_ok("shift + RMB never pulls it", str(s.data.crates) == before and PuzzleSites.last_said == "[it is too heavy to pull]")
+	_ok("RMB from right behind pushes it a cell", _sk_push(w, s, m0) and _sk_crates_ok(w, s) == ""
+			and int(s.data.crates[int(m0[0])]) == PuzzleSokoban.step(at0, int(m0[1])))
+	# Saved part way, loaded: the crates, and the rest of the answer solves it.
+	var saved: Variant = JSON.parse_string(JSON.stringify(w.to_save()))
+	var wb := _wiring()
+	wb.bodies_fn = func() -> Array: return _bodies
+	wb.restore(saved)
+	var sb: Dictionary = wb.sites.values()[0]
+	_ok("saved and loaded: the level and its crates", str(sb.kind) == "sokoban"
+			and str(sb.data.crates) == str(s.data.crates) and _sk_crates_ok(wb, sb) == "", _sk_crates_ok(wb, sb))
+	var went := true
+	for i in range(1, sol0.size()):
+		went = _sk_push(wb, sb, sol0[i]) and went
+	_ticks(wb, 2)
+	_ok("and the rest of its answer solves it", went and bool(sb.solved))
+	wb.free()
+	# The reset lever: the crates back where they started.
+	var lever := _lever_of(w, s)
+	w.use_device(lever, "use")
+	_ok("the reset lever puts the crates back as they started", str(s.data.crates) == before and _sk_crates_ok(w, s) == ""
+			and not bool(s.solved), "%s -> %s" % [before, str(s.data.crates)])
+	w.free()
+	# A crate alone: pushed a step away, never pulled.
+	var w2 := _wiring()
+	_cells.clear()
+	w2.bodies_fn = func() -> Array: return _bodies
+	_ok("a crate placed alone on the ground", w2.place_device(Vector3i(0, 0, 0), &"sokoban_crate", false, false))
+	var zc := w2.device_box(Vector3i(0, 0, 0)).get_center().z
+	_bodies = [Vector3(-1.0, 0.0, zc)]
+	w2.use_device(Vector3i(0, 0, 0), "use")
+	_ok("alone, RMB pushes it a step away", w2.devices.has(Vector3i(PuzzleBlocks.STEP, 0, 0)))
+	_bodies = [Vector3(-1.5, 0.0, zc)]
+	w2.use_device(Vector3i(PuzzleBlocks.STEP, 0, 0), "use2")
+	_ok("alone, shift + RMB does not pull it", w2.devices.has(Vector3i(PuzzleBlocks.STEP, 0, 0)))
+	_bodies = []
+	w2.free()
+
+
+## A circuit's wires belong to its site: a reset lays them again (no more,
+## no fewer), the next kind takes them all (none left on the new floor).
+func _circuit_wires() -> void:
+	print("circuit wires")
+	var ws := _plate_site("circuit_fix", 7, 1)
+	var w: MineWiring = ws[0]
+	var s: Dictionary = ws[1]
+	var n0 := (w.cables as Dictionary).size()
+	_ok("a circuit's wires are kept on its site (%d)" % n0, n0 > 0 and (s.data.cables as Array).size() == n0)
+	PuzzleSites.reset(w, int(s.id))
+	_ok("reset: the same wires again, no more (%d)" % (w.cables as Dictionary).size(), (w.cables as Dictionary).size() == n0)
+	PuzzleSites.reroll(w, int(s.id), 3, true)
+	_ok("the next kind (%s): no wire of the circuit's left" % str(s.kind), (w.cables as Dictionary).is_empty())
+	w.free()
+
+
+# --- be the knight (MinePuzzles.md 21.4) ---------------------------------------
+
+## Feet on tile q (its middle, on its top); NONE: at the entrance, outside.
+func _kr_feet(w: MineWiring, s: Dictionary, q: Vector2i, dy := 0.0) -> Vector3:
+	var top := float(Vector3i(s.solve).y) * w._plate + dy
+	if q == PuzzleKnightRoom.NONE:
+		var g := PuzzleKnightRoom.gap(s)
+		var e := PuzzleSites.at(w, s, g.x + 1, 0, 0)
+		return Vector3((e.x + 0.5) * w._stud, top, (e.z + 0.5) * w._stud)
+	var bx := PuzzleKnightRoom.tile_box(w, s, q)
+	var mid := (Vector3(bx[0]) + Vector3(bx[1]) + Vector3.ONE) * 0.5
+	return Vector3(mid.x * w._stud, top, mid.z * w._stud)
+
+
+func _kr_go(w: MineWiring, s: Dictionary, q: Vector2i, dy := 0.0) -> void:
+	_bodies = [_kr_feet(w, s, q, dy)]
+	_ticks(w, 1)
+
+
+## The tiles open now, as "i,j" keys.
+func _kr_open(w: MineWiring, s: Dictionary) -> Dictionary:
+	var out := {}
+	for c in s.devs:
+		if w.devices.has(c) and w.devices[c].item == &"knight_tile" and bool(w.devices[c].on):
+			var a: Array = PuzzleSites._ints(w.devices[c].at)
+			out[Vector2i(int(a[0]), int(a[1]))] = true
+	return out
+
+
+## Open is exactly "not q and not a knight's move from q".
+func _kr_open_ok(w: MineWiring, s: Dictionary, q: Vector2i) -> bool:
+	var open := _kr_open(w, s)
+	for j in 8:
+		for i in 8:
+			var r := Vector2i(i, j)
+			if open.has(r) != (r != q and not PuzzleKnightRoom.is_jump(q, r)):
+				return false
+	return true
+
+
+func _knight_room() -> void:
+	print("knight room")
+	var ws := _plate_site("knight_room", 11, 1)
+	var w: MineWiring = ws[0]
+	var s: Dictionary = ws[1]
+	var mat := PuzzleSites.temple_material()
+	_ok("a room site: 36 studs, 30 plates of air", Vector3i(s.lo).x == 2 and Vector3i(s.hi).x == 37
+			and Vector3i(s.hi).z - Vector3i(s.lo).z == 35 and Vector3i(s.hi).y == 29, "%s..%s" % [s.lo, s.hi])
+	_ok("64 knight tiles, all shut, sealed", _parts(w, &"knight_tile").size() == 64 and _kr_open(w, s).is_empty()
+			and _parts(w, &"knight_tile").all(func(c): return PuzzleSites.device_sealed(w, c)))
+	var g := PuzzleKnightRoom.gap(s)
+	var wall := PuzzleSites.at(w, s, 35, 20, 11)
+	var gapc := PuzzleSites.at(w, s, g.x + 1, 1, 5)
+	_ok("walls 4 bricks tall round it, none over", _solid(wall.x, wall.y, wall.z) == mat
+			and _solid(wall.x, wall.y + 1, wall.z) == 0 and PuzzleSites.cell_sealed(wall))
+	_ok("the entrance in front of the start tile, its floor stone", _solid(gapc.x, gapc.y, gapc.z) == 0
+			and _solid(gapc.x, -1, gapc.z) == mat and int(s.data.start[1]) == 0)
+	var step0 := PuzzleSites.at(w, s, g.x, -2, -1)
+	var step1 := PuzzleSites.at(w, s, g.y, -1, 4)
+	_ok("a step in front of the entrance at the floor's height, clear over it", _solid(step0.x, step0.y, step0.z) == mat
+			and _solid(step1.x, step1.y, step1.z) == 0 and not PuzzleSites.cell_sealed(step0))
+	var under := PuzzleSites.at(w, s, 10, 10, -2)
+	var pfloor := PuzzleSites.at(w, s, 10, 10, -7)
+	_ok("the pit two bricks deep under the board, its floor stone, sealed", _solid(under.x, under.y, under.z) == 0
+			and _solid(pfloor.x, pfloor.y, pfloor.z) == mat and PuzzleSites.cell_sealed(pfloor))
+	var tab := _parts(w, &"clue_tile")
+	_ok("the rule tablet in its niche by the entrance", tab.size() == 1 and str(w.devices[tab[0]].text).begins_with("BE THE KNIGHT"))
+	# The answer, landed by feet: the board opens round each landing.
+	var path: Array = PuzzleSites.solution(w, s)
+	_kr_go(w, s, PuzzleKnightRoom.NONE)
+	var steps_ok := true
+	var detail := ""
+	for i in path.size():
+		var q := Vector2i(int(path[i][0]), int(path[i][1]))
+		_kr_go(w, s, q, 1.0)    # in the air over it: nothing
+		_kr_go(w, s, q)
+		if i < path.size() - 1 and (not _kr_open_ok(w, s, q) or bool(s.solved)):
+			steps_ok = false
+			detail = "landing %d on %s: %d open" % [i, q, _kr_open(w, s).size()]
+	_ticks(w, 1)
+	_ok("landed along the answer (%d moves): only the knight's moves stay shut each time" % (path.size() - 1), steps_ok, detail)
+	_ok("the gold tile solves it, the board shut for good", bool(s.solved) and _kr_open(w, s).is_empty())
+	w.free()
+	# Over many seeds and difficulties: the answer is knight's moves over safe
+	# tiles, landing it solves the room.
+	var all_ok := true
+	for sd in 12:
+		ws = _plate_site("knight_room", 100 + sd, sd % 3)
+		w = ws[0]
+		s = ws[1]
+		var pa: Array = PuzzleSites.solution(w, s)
+		var safe := PuzzleKnightRoom._safe(s)
+		var good: bool = pa.size() >= int([4, 5, 7][sd % 3]) - 1 and Vector2i(int(pa[0][0]), int(pa[0][1])) == PuzzleKnightRoom._q(s.data.start)
+		_kr_go(w, s, PuzzleKnightRoom.NONE)
+		for i in pa.size():
+			var q := Vector2i(int(pa[i][0]), int(pa[i][1]))
+			good = good and safe.has(q) and (i == 0 or PuzzleKnightRoom.is_jump(Vector2i(int(pa[i - 1][0]), int(pa[i - 1][1])), q))
+			_kr_go(w, s, q)
+		_ticks(w, 1)
+		if not (good and bool(s.solved)):
+			all_ok = false
+			detail = "seed %d" % (100 + sd)
+		w.free()
+	_ok("12 seeds, 3 difficulties: each answer is safe knight's moves, landed it solves", all_ok, detail)
+	# Bad landings.
+	ws = _plate_site("knight_room", 23, 2)
+	w = ws[0]
+	s = ws[1]
+	var st := PuzzleKnightRoom._q(s.data.start)
+	var safe2 := PuzzleKnightRoom._safe(s)
+	_kr_go(w, s, PuzzleKnightRoom.NONE)
+	var side := st + Vector2i(1 if st.x < 7 else -1, 0)
+	_kr_go(w, s, side)
+	_ok("from the entrance only the start holds: the tile beside it gives way", _kr_open(w, s).has(side)
+			and PuzzleKnightRoom._q(s.data.at) == PuzzleKnightRoom.NONE)
+	_kr_go(w, s, side, -0.8)
+	_ok("fallen in: every tile opens", bool(s.data.fallen) and _kr_open(w, s).size() == 64)
+	_kr_go(w, s, Vector2i(5, 5), -0.8)
+	_kr_go(w, s, st, 0.0)
+	_ok("the pit keeps the board open (feet at the tiles' height over an open tile)", _kr_open(w, s).size() == 64)
+	_kr_go(w, s, PuzzleKnightRoom.NONE)
+	_ok("out at the entrance: the tiles shut, start again", not bool(s.data.fallen) and _kr_open(w, s).is_empty())
+	_kr_go(w, s, st)
+	var bad := PuzzleKnightRoom.NONE
+	for d in PuzzleKnightRoom.JUMPS:
+		var r: Vector2i = st + d
+		if r.x >= 0 and r.y >= 0 and r.x < 8 and r.y < 8 and not safe2.has(r):
+			bad = r
+	_ok("the start landed: the knight's moves shut, the rest open", _kr_open_ok(w, s, st))
+	if bad != PuzzleKnightRoom.NONE:
+		_kr_go(w, s, bad)
+		_ok("a cross a knight's move away gives way under you", _kr_open(w, s).has(bad) and not bool(s.solved))
+	else:
+		_ok("(no cross a knight's move from the start in this seed)", true)
+	_kr_go(w, s, PuzzleKnightRoom.NONE)
+	# Saved part way (on the start), loaded: the same board, and the answer.
+	_kr_go(w, s, st)
+	var saved: Variant = JSON.parse_string(JSON.stringify(w.to_save()))
+	var wb := _wiring()
+	wb.bodies_fn = func() -> Array: return _bodies
+	wb.restore(saved)
+	var sb: Dictionary = wb.sites.values()[0]
+	_ok("saved and loaded: on the start, the same tiles open", str(sb.kind) == "knight_room"
+			and PuzzleKnightRoom._q(sb.data.at) == st and _kr_open_ok(wb, sb, st))
+	var pb: Array = PuzzleSites.solution(wb, sb)
+	for i in range(1, pb.size()):
+		_kr_go(wb, sb, Vector2i(int(pb[i][0]), int(pb[i][1])))
+	_ticks(wb, 1)
+	_ok("  and the rest of the answer solves it", bool(sb.solved))
+	wb.free()
+	# The reset lever: the board as it started.
+	_kr_go(w, s, st)
+	PuzzleSites.reset(w, int(s.id))
+	_ok("the reset lever: every tile shut, off the board", _kr_open(w, s).is_empty()
+			and PuzzleKnightRoom._q(s.data.at) == PuzzleKnightRoom.NONE and _parts(w, &"knight_tile").size() == 64)
+	w.free()
+	# Rooms only by the wrench; the wrench in and out of one.
+	PuzzleSites.place_kind = ""
+	var rooms := 0
+	for i in 40:
+		var wr := _wiring()
+		_cells.clear()
+		wr.place_device(Vector3i(0, 0, 0), &"solve_brick", false, false, 0)
+		for id in wr.sites:
+			rooms += 1 if PuzzleSites.is_room(str(wr.sites[id].kind)) else 0
+		wr.free()
+	PuzzleSites.place_kind = "combination"
+	_ok("40 solve bricks placed: no room among them", rooms == 0)
+	ws = _plate_site("sokoban", 3, 1)
+	w = ws[0]
+	s = ws[1]
+	w.use_device(Vector3i.ZERO, "turn")
+	var far := PuzzleSites.at(w, s, 35, 20, 5)
+	_ok("the wrench from sokoban: a knight room, 36 studs", str(s.kind) == "knight_room"
+			and Vector3i(s.hi).x == 37 and _solid(far.x, far.y, far.z) == mat)
+	var pit := PuzzleSites.at(w, s, 10, 10, -2)
+	w.use_device(Vector3i.ZERO, "turn")
+	_ok("and on: back to 20 studs, the room's walls gone, its pit filled", str(s.kind) == PuzzleSites.KINDS[0]
+			and Vector3i(s.hi).x == 21 and _solid(far.x, far.y, far.z) == 0 and _solid(pit.x, pit.y, pit.z) == mat
+			and _parts(w, &"knight_tile").is_empty())
+	w.free()
+	PuzzleSites.reseal(_w)

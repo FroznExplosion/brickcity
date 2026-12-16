@@ -572,7 +572,8 @@ func _items() -> void:
 		made[StringName(str(r.output))] = r
 	var no_recipe: Array = []
 	for id in listed:
-		if id != &"cable" and not made.has(id):
+		# The trap stone is creative only (Docs/MineWiring.md 46): no recipe.
+		if id != &"cable" and id != &"trap_stone" and not made.has(id):
 			no_recipe.append(id)
 	_ok("every part in the guide has a crafting recipe (missing: %s)" % [no_recipe], no_recipe.is_empty())
 	var sm := Smelting.recipe_of(&"redstone_ore")

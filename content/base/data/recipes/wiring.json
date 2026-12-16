@@ -91,6 +91,8 @@
 		{ "name": "Jug", "inputs": { "clay": 4 }, "station": "workbench", "output": "jug", "category": "items" },
 		{ "name": "Note brick", "inputs": { "wood": 4, "iron_ingot": 1, "cable": 1 }, "station": "workbench", "output": "note_brick", "category": "items" },
 		{ "name": "Pushable block", "inputs": { "#stone": 8 }, "station": "workbench", "output": "push_block", "category": "items" },
+		{ "name": "Stone crate", "inputs": { "#stone": 20 }, "station": "workbench", "output": "sokoban_crate", "category": "items" },
+		{ "name": "Knight tile", "inputs": { "#stone": 8 }, "station": "workbench", "output": "knight_tile", "category": "items" },
 		{ "name": "Locked chest", "inputs": { "chest": 1, "iron_ingot": 2, "cable": 1 }, "station": "workbench", "output": "locked_chest", "category": "items" },
 		{ "name": "Pipes", "inputs": { "iron_ingot": 1, "glass": 1 }, "station": "workbench", "output": "pipe", "count": 8, "category": "items" },
 		{ "name": "Intake", "inputs": { "#stone": 3, "iron_ingot": 2 }, "station": "workbench", "output": "intake", "category": "items" },
