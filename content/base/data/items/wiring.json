@@ -224,6 +224,10 @@
 			"description": "A 5 x 10 stud wooden crate four bricks tall, lying along its length. Stand right behind one of its ends and right-click: it moves a square away from you. It cannot be pulled, and in a crate jam it will not move if that would shut you away from the entrance." },
 		"jam_crate_long": { "name": "Long jam crate", "kind": "device", "model": "slide", "max_stack": 16, "hand": "any", "colour": "#7f5733", "glyph": "J",
 			"description": "A 5 x 15 stud wooden crate four bricks tall: push it from behind one of its ends, a square at a time, never pulled." },
+		"sluice_wheel": { "name": "Sluice wheel", "kind": "device", "model": "dial", "max_stack": 16, "hand": "any", "colour": "#41454b", "glyph": "W",
+			"description": "An iron wheel on a stone post. In a water-levels room each one works a sluice between two tanks (or the pump): right-click and the water runs until it stops -- the tops level, the higher tank down to the sill, or the lower one full." },
+		"water_gauge": { "name": "Water gauge", "kind": "device", "model": "clue", "max_stack": 16, "hand": "any", "colour": "#7d8a99", "glyph": "G",
+			"description": "A stone tablet that reads a water-levels room's tank: how many courses of water it holds, of how many, and its gold mark." },
 		"locked_chest": { "name": "Locked chest", "kind": "chest", "locked": true, "hand": "any", "colour": "#5a3a1c", "glyph": "L",
 			"description": "A chest that will not open, and cannot be broken, until a puzzle opens it: a solved solve brick, or a wire receiver on a solved puzzle's channel, touching it. A lever or wire of your own never opens it. Once open it stays open." }
 	}

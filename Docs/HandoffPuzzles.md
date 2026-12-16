@@ -20,21 +20,25 @@ it stands, what is next, and how to test. Code: `scripts/puzzles/`.
   `tools/make/make_crate_jam.gd`, about 2.5 minutes). A push moves a crate one
   square, not as far as it goes: the boards were at most 6 pushes deep
   otherwise (21.5).
+- **Water levels: built** (MinePuzzles.md 21.6). Kind `water_levels` (a
+  room), parts `sluice_wheel` and `water_gauge`
+  (`scripts/puzzles/puzzle_water_levels.gd`). Three glass tanks and a
+  cistern of real still water; each wheel runs a sluice (or the pump) as one
+  whole move; the model (whole courses) is the truth, and play never reads
+  the water back. Generated when laid; no table.
+- **The room puzzles of 21.2 are all built.**
 - The user's decisions for what follows are in MinePuzzles.md 21.1, and the
   step list is in 21.2.
 
 ## What is next (21.2), each its own merge
 
-1. **Water levels** (a 36-stud room: add it to `ROOM_KINDS`): puzzle
-   sluices that move real still water fast. **Show the user the design (the
-   sketch in 21.2) before building it.**
-2. Still only ideas, for the user to order: timing lock and weigh-and-compare
+1. Still only ideas, for the user to order: timing lock and weigh-and-compare
    (circuits, 19-20); the temples (step 10).
 
 ## How to test
 
 - Probe: `--headless --path . --script res://tools/probes/puzzle_probe.gd`.
-  390 ok at the crate jam merge.
+  415 ok at the water levels merge.
 - Gate: `--path . res://scenes/terrain_test.tscn -- --gate=puzzles`.
   - It needs a window. Launch it from Git Bash in a worktree with
     `override.cfg` (CLAUDE.md).
@@ -66,6 +70,7 @@ it stands, what is next, and how to test. Code: `scripts/puzzles/`.
 - The gate drives the pawn on foot in the knight room stop: how is in
   MinePuzzles.md 21.4, last paragraph; the crate jam stop walks a route of
   squares with `_cj_walk` (turn to the point each frame, forward held).
-  Reuse it for water levels (swim up).
+  The water levels stop reads the real water back with `BrickFluid.cell_info`
+  (a gate may; play must not: it waits on the fluid's worker).
 - The puzzles gate counts frames, not seconds, so steps that wait on time can
   behave differently on a faster PC.

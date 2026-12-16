@@ -135,6 +135,17 @@ extends SceneTree
 ##              answer opens the way and the exit square solves it; the reset
 ##              lever; 12 seeds by RMB from behind, solved only on the exit
 ##              after the last push; a shutting push refused; a crate alone.
+##   water levels (MinePuzzles.md 21.6) the model's rules (levelling with a
+##              course left, the sill, full, falling in below the sill, the
+##              pump); 36 rooms over every difficulty: each answer the fewest,
+##              in its grade, not at the goal to start, the water conserved;
+##              laid in the world (a stand-in fluid counting tiles): the tanks,
+##              glass fronts, gold marks, the cistern dug, sealed, the water as
+##              the model says, the wheels, gauges and tablet; the answer by
+##              RMB, each run's tiles moved and conserved, solved only by the
+##              last; a wheel while water runs, a wheel that moves nothing; the
+##              tanks closed to a block and a bucket until solved; saved part
+##              way and loaded; the reset lever.
 ##   weigh      hold them down and sum, over many seeds: laid unsolved, their
 ##              plan of pushes (and the plate to stand on) solves them, the
 ##              plan short of its last push does not, a sum must be held.
@@ -207,6 +218,7 @@ func _init() -> void:
 	_sokoban()
 	_knight_room()
 	_crate_jam()
+	_water_levels()
 	_reset()
 	_items()
 	_w.queue_free()
@@ -448,7 +460,7 @@ func _new_seed() -> void:
 		seen.append(str(w.sites[id].kind))
 		var n := (w.sites[id].devs as Array).size()
 		var all := 0
-		for it in [&"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"sokoban_crate", &"knight_tile", &"jam_crate", &"jam_crate_long", &"slide_piece", &"slide_piece_long", &"slide_key", &"reset_lever", &"statue", &"laser", &"mirror", &"laser_receiver", &"weight_plate", &"jug", &"number_display", &"lever", &"lamp", &"and_gate",
+		for it in [&"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"sokoban_crate", &"knight_tile", &"jam_crate", &"jam_crate_long", &"sluice_wheel", &"water_gauge", &"slide_piece", &"slide_piece_long", &"slide_key", &"reset_lever", &"statue", &"laser", &"mirror", &"laser_receiver", &"weight_plate", &"jug", &"number_display", &"lever", &"lamp", &"and_gate",
 				&"or_gate", &"xor_gate", &"not_gate"]:
 			all += _parts(w, it).size()
 		_ok("  %s: its parts only, none of the old one's" % seen[-1], n > 0 and all == n, "%d vs %d" % [all, n])
@@ -2401,10 +2413,20 @@ func _knight_room() -> void:
 	_ok("on: a crate jam in the same room, the knight's pit filled, its tiles gone", str(s.kind) == "crate_jam"
 			and Vector3i(s.hi).x == 37 and _solid(far.x, far.y, far.z) == mat and _solid(pit.x, pit.y, pit.z) == mat
 			and _parts(w, &"knight_tile").is_empty() and _parts(w, &"jam_crate").size() + _parts(w, &"jam_crate_long").size() > 0)
+	_water.clear()
+	PuzzleWaterLevels.fluid_fn = _wl_fluid
 	w.use_device(Vector3i.ZERO, "turn")
-	_ok("and on: back to 20 studs, the room's walls gone, its crates too", str(s.kind) == PuzzleSites.KINDS[0]
+	var cis := PuzzleSites.at(w, s, 26, 26, -12)
+	var had_water := not _water.is_empty()
+	_ok("on: water levels in the same room, its crates gone, its cistern dug", str(s.kind) == "water_levels"
+			and Vector3i(s.hi).x == 37 and _parts(w, &"jam_crate").is_empty() and _parts(w, &"jam_crate_long").is_empty()
+			and _parts(w, &"sluice_wheel").size() == 5 and _solid(cis.x, cis.y, cis.z) == 0)
+	w.use_device(Vector3i.ZERO, "turn")
+	_ok("and on: back to 20 studs, the room's walls gone, its cistern filled", str(s.kind) == PuzzleSites.KINDS[0]
 			and Vector3i(s.hi).x == 21 and _solid(far.x, far.y, far.z) == 0 and _solid(pit.x, pit.y, pit.z) == mat
-			and _parts(w, &"jam_crate").is_empty() and _parts(w, &"jam_crate_long").is_empty())
+			and _solid(cis.x, cis.y, cis.z) == mat and _parts(w, &"sluice_wheel").is_empty())
+	_ok("  its water taken with it (none left to spill)", had_water and _water.is_empty(), str(_water.size()))
+	PuzzleWaterLevels.fluid_fn = Callable()
 	w.free()
 	PuzzleSites.reseal(_w)
 
@@ -2653,4 +2675,220 @@ func _crate_jam() -> void:
 	_ok("alone, RMB from behind its end: it slides away along its length", moved)
 	_bodies = []
 	w2.free()
+	PuzzleSites.reseal(_w)
+
+
+# --- water levels (MinePuzzles.md 21.6) -----------------------------------------
+
+## The stand-in fluid: tiles per water cell (x, course, z).
+var _water := {}
+
+
+func _wl_fluid(op: String, cell: Vector3i, tiles: int) -> void:
+	var have := int(_water.get(cell, 0))
+	if op == "place":
+		_water[cell] = have + tiles
+	elif tiles < 0 or have - tiles <= 0:
+		_water.erase(cell)
+	else:
+		_water[cell] = have - tiles
+
+
+## Each vessel's water as laid, in courses (-1: not a whole, flat course
+## count: a cell off its neighbours, or more than a cell holds).
+func _wl_laid(w: MineWiring, s: Dictionary) -> Array:
+	var out := []
+	var b := PuzzleWaterLevels.base(s)
+	for v in 4:
+		var per := -2
+		for x0 in PuzzleWaterLevels.INNER:
+			for z0 in PuzzleWaterLevels.INNER:
+				var c := PuzzleSites.at(w, s, int(PuzzleWaterLevels.U0[v]) + x0, PuzzleWaterLevels.V0 + z0)
+				var t := 0
+				for k in int(PuzzleWaterLevels.CAP[v]) + 1:
+					var n := int(_water.get(Vector3i(c.x, b + int(PuzzleWaterLevels.FLOOR[v]) + k, c.z), 0))
+					if n > 3:
+						t = -1000
+					t += n
+				if per == -2:
+					per = t
+				elif per != t:
+					per = -1
+		out.append(per / 3 if per >= 0 and per % 3 == 0 else -1)
+	return out
+
+
+func _wl_total() -> int:
+	var t := 0
+	for c in _water:
+		t += int(_water[c])
+	return t
+
+
+func _wl_wheel(w: MineWiring, s: Dictionary, k: int) -> Vector3i:
+	for c in s.devs:
+		if w.devices.has(c) and w.devices[c].item == &"sluice_wheel" and int(w.devices[c].n) == k:
+			return c
+	return Vector3i(1 << 30, 0, 0)
+
+
+## Turn wheel k by RMB and tick till its run ends. True if it ran.
+func _wl_turn(w: MineWiring, s: Dictionary, k: int) -> bool:
+	var ok := w.use_device(_wl_wheel(w, s, k), "use")
+	for i in 200:
+		if (s.data.run as Dictionary).is_empty():
+			break
+		_ticks(w, 1)
+	_ticks(w, 2)
+	return ok
+
+
+func _water_levels() -> void:
+	print("water levels")
+	var WL := PuzzleWaterLevels
+	# The rules.
+	var sl := [WL.HIGH, WL.MID, 4]
+	_ok("levelling: high 3 over middle 0 -> a course of difference stays", WL.run([3, 0, 0, 0], sl) == [1, 2, 0, 0])
+	_ok("the sill: the higher one stops at it", WL.run([3, 0, 0, 0], [WL.HIGH, WL.MID, 6]) == [2, 1, 0, 0])
+	_ok("full: the lower one stops it", WL.run([3, 3, 0, 0], [WL.HIGH, WL.LOW, 4]) == [0, 3, 3, 0]
+			and WL.run([3, 0, 4, 0], [WL.HIGH, WL.LOW, 4]) == [])
+	_ok("below the sill the water falls in: the low tank drains whole to the cistern",
+			WL.run([0, 0, 3, 0], [WL.LOW, WL.CIST, 0]) == [0, 0, 0, 3])
+	_ok("level already, or a course apart over the sill: nothing moves", WL.run([0, 2, 0, 0], sl) == []
+			and WL.run([1, 2, 0, 0], sl) == [])
+	_ok("the pump: a course from the cistern to the high tank, not into a full one",
+			WL.pump([0, 0, 0, 2]) == [1, 0, 0, 1] and WL.pump([3, 0, 0, 2]) == [] and WL.pump([0, 0, 0, 0]) == [])
+	# Generated rooms: every answer the fewest, in its grade, conserving.
+	var g_ok := true
+	var detail := ""
+	var sizes := [{}, {}, {}]
+	for sd in 36:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 7000 + sd
+		var dif := sd % 3
+		var p := WL.generate(rng, dif)
+		if p.is_empty():
+			g_ok = false
+			detail = "seed %d: none" % sd
+			continue
+		var d: Array = p.start
+		var total := 0
+		for x in d:
+			total += int(x)
+		var good: bool = not WL.at_goal(d, p.goal) and (p.goal as Dictionary).size() == (2 if dif == 2 else 1)
+		for k in p.solution:
+			d = WL.move(d, p.sluices, int(k))
+			var t := 0
+			for x in d:
+				t += int(x)
+			good = good and not d.is_empty() and t == total
+			if d.is_empty():
+				break
+		var g: Array = WL.GRADES[dif]
+		good = good and WL.at_goal(d, p.goal) and (p.solution as Array).size() >= int(g[0]) and (p.solution as Array).size() <= int(g[1]) \
+				and WL.solve(p.start, p.sluices, p.goal).size() == (p.solution as Array).size()
+		sizes[dif][(p.solution as Array).size()] = true
+		if not good:
+			g_ok = false
+			detail = "seed %d, difficulty %d" % [sd, dif]
+	_ok("36 rooms over 3 difficulties: each answer reaches the gold, the fewest, in its grade, the water conserved %s"
+			% str(sizes.map(func(m): return m.keys())), g_ok, detail)
+	# Laid in the world, with a fluid of the probe's own.
+	_water.clear()
+	WL.fluid_fn = _wl_fluid
+	var ws := _plate_site("water_levels", 31, 1)
+	var w: MineWiring = ws[0]
+	var s: Dictionary = ws[1]
+	var mat := PuzzleSites.temple_material()
+	_ok("a room site: 36 studs, 5 wheels, 4 gauges, the tablet", Vector3i(s.hi).x - Vector3i(s.lo).x == 35
+			and _parts(w, &"sluice_wheel").size() == 5 and _parts(w, &"water_gauge").size() == 4
+			and _parts(w, &"clue_tile").size() == 1 and str(w.devices[_parts(w, &"clue_tile")[0]].text).begins_with("WATER LEVELS"))
+	_ok("the water laid as the model says, flat (%s)" % str(_wl_laid(w, s)), _wl_laid(w, s) == s.data.depth, str(s.data.depth))
+	var b := WL.base(s)
+	var hi := PuzzleSites.at(w, s, 8, 26, 3 * (b + 4) + 1)
+	var under := PuzzleSites.at(w, s, 8, 26, 3 * (b + 4) - 1)
+	var glass := PuzzleSites.at(w, s, 8, 22, 3 * (b + 4) + 1)
+	var cis := PuzzleSites.at(w, s, 26, 26, 3 * (b - 4))
+	_ok("the high tank: open inside 4 courses up, a stone plinth under it, a glass front", _solid(hi.x, hi.y, hi.z) == 0
+			and _solid(under.x, under.y, under.z) == mat and _solid(glass.x, glass.y, glass.z) == PuzzleStatues._mat_named("glass"))
+	_ok("the cistern dug under the low tank, its walls sealed", _solid(cis.x, cis.y, cis.z) == 0
+			and PuzzleSites.cell_sealed(PuzzleSites.at(w, s, 22, 26, 3 * (b - 4))))
+	var goal := WL.goal_of(s)
+	var gm := PuzzleSites.at(w, s, WL.U0[WL.LOW], 22, 3 * (b + int(goal[WL.LOW])) - 1)
+	_ok("the gold mark in the low tank's glass at the goal's top", _solid(gm.x, gm.y, gm.z) == PuzzleStatues._mat_named("gold ore"))
+	var inside := PuzzleSites.at(w, s, 26, 26, 3 * b + 1)
+	_ok("the tanks are closed to a block and a bucket while unsolved", PuzzleSites.water_sealed(inside, inside)
+			and not PuzzleSites.water_sealed(PuzzleSites.at(w, s, 10, 10, 1), PuzzleSites.at(w, s, 10, 10, 1)))
+	# The answer by RMB, run by run.
+	var sol: Array = PuzzleSites.solution(w, s)
+	var total := _wl_total()
+	var start := (s.data.depth as Array).duplicate()
+	var runs_ok := true
+	detail = ""
+	for i in sol.size():
+		if i == 1:
+			# A wheel while the water runs: refused.
+			w.use_device(_wl_wheel(w, s, int(sol[i])), "use")
+			_ticks(w, 1)
+			var other := (int(sol[i]) + 1) % 5
+			var said_before := PuzzleSites.last_said
+			w.use_device(_wl_wheel(w, s, other), "use")
+			_ok("a wheel turned while the water runs: '[the water is still running]'",
+					PuzzleSites.last_said == "[the water is still running]", PuzzleSites.last_said + " / " + said_before)
+			for t in 200:
+				if (s.data.run as Dictionary).is_empty():
+					break
+				_ticks(w, 1)
+			_ticks(w, 2)
+		elif not _wl_turn(w, s, int(sol[i])):
+			runs_ok = false
+			detail = "move %d (wheel %d) did not run: %s" % [i, int(sol[i]), PuzzleSites.last_said]
+		if _wl_laid(w, s) != s.data.depth or _wl_total() != total:
+			runs_ok = false
+			detail = "move %d: laid %s, model %s, tiles %d of %d" % [i, _wl_laid(w, s), s.data.depth, _wl_total(), total]
+		if i < sol.size() - 1 and bool(s.solved):
+			runs_ok = false
+			detail = "solved after move %d of %d" % [i + 1, sol.size()]
+		if i == 1:
+			# Saved part way, loaded: the depths, and the rest solves it.
+			var saved: Variant = JSON.parse_string(JSON.stringify(w.to_save()))
+			var wb := _wiring()
+			wb.restore(saved)
+			var sb: Dictionary = wb.sites.values()[0]
+			_ok("saved and loaded part way: the depths and the marks", sb.data.depth == s.data.depth
+					and WL.goal_of(sb) == WL.goal_of(s) and _parts(wb, &"sluice_wheel").size() == 5)
+			wb.free()
+			PuzzleSites.reseal(w)
+	_ok("the answer (%d moves) by RMB on the wheels: each run moves the water the model says, none lost, solved only by the last"
+			% sol.size(), runs_ok and bool(s.solved), detail)
+	_ok("solved: the tanks open to blocks and buckets again", not PuzzleSites.water_sealed(inside, inside))
+	w.free()
+	# A wheel that moves nothing; the reset lever.
+	_water.clear()
+	ws = _plate_site("water_levels", 32, 0)
+	w = ws[0]
+	s = ws[1]
+	var start2 := (s.data.depth as Array).duplicate()
+	var still := -1
+	for k in 5:
+		if WL.move(start2, s.data.sluices, k).is_empty():
+			still = k
+	if still >= 0:
+		w.use_device(_wl_wheel(w, s, still), "use")
+		_ok("a wheel that would move nothing: nothing runs, it says so", (s.data.run as Dictionary).is_empty()
+				and PuzzleSites.last_said.contains("nothing"), PuzzleSites.last_said)
+	else:
+		_ok("(every wheel moves water at the start of this room)", true)
+	var first := int(PuzzleSites.solution(w, s)[0])
+	_wl_turn(w, s, first)
+	_ok("a run played", s.data.depth != start2)
+	w.use_device(_lever_of(w, s), "use")
+	_ticks(w, 2)
+	_ok("the reset lever: the water as it started, laid again", s.data.depth == start2 and _wl_laid(w, s) == start2
+			and (s.data.run as Dictionary).is_empty(), "%s %s" % [s.data.depth, _wl_laid(w, s)])
+	PuzzleSites.remove_site(w, int(s.id))
+	_ok("the site taken away: its water gone", _water.is_empty(), str(_water.size()))
+	w.free()
+	WL.fluid_fn = Callable()
+	_water.clear()
 	PuzzleSites.reseal(_w)
