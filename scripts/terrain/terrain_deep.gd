@@ -554,7 +554,7 @@ func _land(t0: int) -> void:
 			continue
 		_secs[k] = tile
 		drawn_gen[k] = gen
-		sight.dirty = true
+		sight.note_landed(k)
 		if tile != null:
 			tile.add_instances()
 			_show_sec(k, tile)
@@ -825,7 +825,9 @@ func _swap_now(k: Vector3i) -> void:
 		if tile != null and is_instance_valid(tile):
 			(tile as TerrainTile).apply()
 			refreshed_in_place += 1
-			sight.dirty = true
+			# Its air changed: drawn until an answer that knew it.
+			sight.note_landed(k)
+			_show_sec(k, tile as TerrainTile)
 			# Its collider was still being added when the bake came (or it
 			# had none): added again from the new boxes.
 			if _near(k) and not (tile as TerrainTile).has_collision():
@@ -838,7 +840,7 @@ func _swap_now(k: Vector3i) -> void:
 		(old as TerrainTile).recycle()
 		(old as TerrainTile).queue_free()
 	_secs[k] = tile
-	sight.dirty = true
+	sight.note_landed(k)
 	_hidden.erase(k)
 	if tile != null:
 		(tile as TerrainTile).add_instances()

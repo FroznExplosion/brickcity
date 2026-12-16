@@ -1163,6 +1163,40 @@ func sight_in_view() -> String:
 	return "in the camera's view: %d sections drawn, %d hidden by cave sight" % [shown, hidden]
 
 
+## The deep sections in the camera's frustum that are hidden, by why: the
+## answer in use hides them, or it says seen and they were not shown yet
+## (waiting for TerrainDeep.sight_drain). Keys of the first, for a closer look.
+func sight_hidden_why() -> Dictionary:
+	var planes := _eye_camera().get_frustum()
+	var tile_m := float(BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
+	var sec_m := float(BrickTerrain.get_deep_section_plates()) * BrickWorld.get_plate_metres()
+	var answer: Array[Vector3i] = []
+	var lag := 0
+	var waiting := 0
+	for k in _deep._secs:
+		var t = _deep._secs[k]
+		if t == null or (t as TerrainTile).visible:
+			continue
+		var lo := to_global(Vector3(k.x * tile_m, k.y * sec_m, k.z * tile_m))
+		var hi := lo + Vector3(tile_m, sec_m, tile_m)
+		var inside := true
+		for pl in planes:
+			var c := Vector3(lo.x if pl.normal.x > 0.0 else hi.x, lo.y if pl.normal.y > 0.0 else hi.y,
+					lo.z if pl.normal.z > 0.0 else hi.z)
+			if pl.distance_to(c) > 0.0:
+				inside = false
+				break
+		if not inside:
+			continue
+		if _deep.sight.seen(k):
+			lag += 1
+			if _deep._sight_wait.has(k):
+				waiting += 1
+		else:
+			answer.append(k)
+	return {"answer": answer, "lag": lag, "waiting": waiting}
+
+
 func sight_report() -> String:
 	return "%s; %d sections hidden, %d fluid tiles hidden" % [_deep.sight.report(), _deep.hidden_count(),
 			int(water.call("sight_hidden")) if water != null else 0]
@@ -6497,6 +6531,17 @@ func _run_stop_gate() -> void:
 	var cave0 := Vector3.ZERO
 	var cave_t := 0.0
 	var cave_i0 := -1
+	# --sight-shots (with --cave): the pop-in check (Docs/TerrainVisibility.md
+	# 7, open item 1). A few frames into each turn, and each second without
+	# one, the walk stops on a walking frame's cave sight answer
+	# (_sight_checkpoint). Its pictures stall frames: never time a run with it.
+	var shots := cave and "--sight-shots" in OS.get_cmdline_user_args()
+	var shot_frame := -1
+	var shot_n := 0
+	var shot_last := 0
+	var shot_paused := 0
+	var shot_xf := Transform3D()
+	_sight_checks.clear()
 	if cave:
 		var e := _eye()
 		var c := _find_walk_cave(Vector2i(floori(e.x / stud), floori(e.z / stud)))
@@ -6540,7 +6585,17 @@ func _run_stop_gate() -> void:
 	var mv_missing_n := 0
 	var mv_built0 := _streamer.built_count()
 	var mv_deep0: int = _deep.built
-	while Time.get_ticks_msec() - t0 < secs:
+	while Time.get_ticks_msec() - t0 < secs + shot_paused:
+		# Walking time, the checkpoints' pauses left out.
+		var wt := Time.get_ticks_msec() - t0 - shot_paused
+		if shots and shot_n < SIGHT_CHECKS and (mv_frames == shot_frame
+				or (shot_frame < 0 and wt - shot_last >= 1000)):
+			var p0 := Time.get_ticks_msec()
+			await _sight_checkpoint(shot_n, cave_turns, mv_frames == shot_frame, shot_xf)
+			shot_n += 1
+			shot_frame = -1
+			shot_paused += Time.get_ticks_msec() - p0
+			shot_last = wt
 		if cave:
 			var cu := Time.get_ticks_usec()
 			# Along the route, a stud a node; back along it at its end.
@@ -6559,6 +6614,9 @@ func _run_stop_gate() -> void:
 				var pa: Vector3i = _walk_path[i0 - 1]
 				if Vector3(a.x - pa.x, 0, a.z - pa.z).normalized().dot(nd) < 0.5:
 					cave_turns += 1
+					# A few frames into the turn (the view swings over ~10 frames).
+					if shots and shot_frame < 0:
+						shot_frame = mv_frames + (cave_turns % 3) * 3 + 2
 			cave_i0 = i0
 			dir = dir.lerp(nd, 0.2).normalized()
 			cfloor = a.y if f < 0.5 else b.y
@@ -6566,6 +6624,7 @@ func _run_stop_gate() -> void:
 			cave_far = maxf(cave_far, Vector2(cpos.x - cave0.x, cpos.z - cave0.z).length())
 			walker.place(to_global(cpos + Vector3(0, 1.7, 0)), dir)
 			walker.pitch = -0.1
+			shot_xf = walker.global_transform
 			cave_us = maxi(cave_us, Time.get_ticks_usec() - cu)
 		else:
 			walker.global_position += dir * speed * get_process_delta_time()
@@ -6678,6 +6737,19 @@ func _run_stop_gate() -> void:
 	if cave:
 		print("[mine-stop] cave walk: reached %.0f m from the start, %d turns, %d times back along the route, steering worst %.2f ms (in process); deep tier %s"
 				% [cave_far, cave_turns, cave_back, cave_us / 1000.0, _deep.report()])
+	if shots:
+		var popped := _sight_checks.filter(func(r: Dictionary) -> bool: return int(r.pop) > 0)
+		var streamed := popped.filter(func(r: Dictionary) -> bool: return int(r.built) > 0)
+		# The eye in rock (the route squeezes under a low roof): from inside,
+		# culled back faces show the world beyond, which the rays rightly hide.
+		var in_air := _sight_checks.filter(func(r: Dictionary) -> bool: return not r.rock)
+		var air_pop := in_air.filter(func(r: Dictionary) -> bool: return int(r.pop) > 0)
+		print("[sight-check] %d checkpoints (%d in turns, %d with the eye in rock): %d with pop-in blocks (%d of them with sections built between), worst %d blocks; eye in air: %d of %d with pop-in, worst %d blocks; most moved from the search %.2f m"
+				% [_sight_checks.size(), _sight_checks.filter(func(r: Dictionary) -> bool: return r.at_turn).size(),
+				_sight_checks.size() - in_air.size(), popped.size(), streamed.size(),
+				_sight_checks.reduce(func(m, r): return maxi(m, int(r.pop)), 0), air_pop.size(), in_air.size(),
+				in_air.reduce(func(m, r): return maxi(m, int(r.pop)), 0),
+				_sight_checks.reduce(func(m, r): return maxf(m, float(r.moved)), 0.0)])
 	# Worst ms per "<kind> <step>" only: the tallies (" n", " count", ...) are
 	# in the same dictionary and, sorted with them, filled the top 10 alone.
 	var inst_keys := TerrainTile.instance_ms.keys().filter(func(k) -> bool:
@@ -6758,6 +6830,245 @@ func _run_stop_gate() -> void:
 	print("[mine-stop] after the stop: detail nodes made %d in all, tiles drained %d, waiting %d" % [
 			TerrainTile.details_made, _details_drained, TerrainTile.details_waiting()])
 	get_tree().quit()
+
+
+## --sight-shots: checkpoints a walk takes at most, and what each found.
+const SIGHT_CHECKS := 30
+var _sight_checks: Array[Dictionary] = []
+
+
+## The cave walk's pop-in check (--sight-shots; Docs/TerrainVisibility.md 7,
+## open item 1). Called on the frame after a walking frame was drawn, before
+## the world's _process: cave sight's answer is held as that frame drew it
+## (CaveSight.frozen), the walker stands still, and pictures are taken:
+##   A  the held answer (what the player saw on that frame);
+##   A2 the same 4 frames later (what changes on its own: water, flicker);
+##   B  cave sight off, everything drawn.
+## 8x8-pixel blocks that differ A to B but not A to A2 are something cave
+## sight hid that was on screen: pop-in. A section built between A and B is
+## streaming, not sight; the checkpoint says so.
+func _sight_checkpoint(n: int, turns: int, at_turn: bool, xf: Transform3D) -> void:
+	var sight := _deep.sight
+	sight.frozen = true
+	# The walker held where that frame drew it (the flight drifts on its own),
+	# the HUD hidden (its text changes every frame).
+	var was_frozen := walker.frozen
+	walker.frozen = true
+	walker.global_transform = xf
+	walker.velocity = Vector3.ZERO
+	var layers: Array[CanvasLayer] = []
+	for l in get_tree().root.find_children("*", "CanvasLayer", true, false):
+		if (l as CanvasLayer).visible:
+			layers.append(l)
+			(l as CanvasLayer).visible = false
+	# And what is in the hands (it sways on its own).
+	var hands_shown := hands != null and hands.visible
+	if hands_shown:
+		hands.visible = false
+	# The gun and arms on the camera sway and bob on their own clock (their
+	# lights stay: hiding one would change the picture).
+	var held_meshes: Array[GeometryInstance3D] = []
+	for c in [cam, walker.camera if walker != null else null]:
+		if c == null:
+			continue
+		for g in (c as Node).find_children("*", "GeometryInstance3D", true, false):
+			if (g as GeometryInstance3D).visible:
+				held_meshes.append(g)
+				(g as GeometryInstance3D).visible = false
+	var eye := _eye()
+	var view := (global_transform.basis.inverse() * _eye_camera().global_basis).orthonormalized()
+	var age := sight.ray_age(eye, view)
+	var mode := sight.mode
+	var built0: int = _deep.built
+	await _held_frames(3, xf)
+	await RenderingServer.frame_post_draw
+	var a := get_viewport().get_texture().get_image()
+	var in_a := sight_in_view()
+	var why := sight_hidden_why()
+	var ek := TerrainDeep.section_of(eye)
+	var ans: Array[Vector3i] = why.answer
+	in_a += "; hidden in view: %d by the answer (%s), %d the answer says seen (%d waiting to drain); eye's section %s, %d landed waiting for an answer" % [
+			ans.size(), ", ".join(ans.slice(0, 6).map(func(k: Vector3i) -> String: return str(k - ek))),
+			why.lag, why.waiting, ek, sight.landed_count()]
+	# The same rays cast now, from this eye, in one piece: does a fresh pass
+	# draw what the answer in use hides?
+	var fresh := BrickTerrain.cave_rays(eye, -view.z, 180.0, 180.0, CaveSight.AROUND_STEP_DEG,
+			_deep.radius, _deep.up, _deep.down, 0, 1)
+	var fs: PackedInt32Array = fresh.sections
+	var fset := {}
+	for i in range(0, fs.size(), 3):
+		fset[Vector3i(fs[i], fs[i + 1], fs[i + 2])] = true
+	var in_fresh := ans.filter(func(k: Vector3i) -> bool: return fset.has(k)).size()
+	# What is not built yet round the eye (the near tier's tiles; deep
+	# sections within one of the eye's that own ground but are not drawn).
+	var deep_missing := 0
+	for dz in range(-1, 2):
+		for dy in range(-1, 2):
+			for dx in range(-1, 2):
+				var k := ek + Vector3i(dx, dy, dz)
+				if not _deep._secs.has(k):
+					deep_missing += 1
+	# Fluid tiles hidden inside the frustum, and how many a ray crossing the
+	# cell just above their mesh would have shown.
+	var fl_hidden := 0
+	var fl_above := 0
+	if water != null:
+		var planes := _eye_camera().get_frustum()
+		var tiles: Dictionary = water.get("_tiles")
+		for t in tiles:
+			var mi := tiles[t] as MeshInstance3D
+			if mi == null or mi.visible:
+				continue
+			var box := (mi.mesh as ArrayMesh).get_aabb()
+			var gb := mi.global_transform * box
+			var inside := true
+			for pl in planes:
+				var c := Vector3(gb.position.x if pl.normal.x > 0.0 else gb.end.x,
+						gb.position.y if pl.normal.y > 0.0 else gb.end.y, gb.position.z if pl.normal.z > 0.0 else gb.end.z)
+				if pl.distance_to(c) > 0.0:
+					inside = false
+					break
+			if not inside:
+				continue
+			fl_hidden += 1
+			var cell_m := CaveSight.CELL_PLATES * BrickWorld.get_plate_metres()
+			if sight.fluid_seen(t, box.position.y, box.end.y + cell_m):
+				fl_above += 1
+	in_a += "; fluid tiles hidden in view %d (%d seen one cell higher)" % [fl_hidden, fl_above]
+	var stud := BrickWorld.get_stud_metres()
+	var plate := BrickWorld.get_plate_metres()
+	var eye_rock := BrickTerrain.solid_at(floori(eye.x / stud), floori(eye.y / plate), floori(eye.z / stud)) != 0
+	in_a += "; a fresh pass draws %d sections, %d of the %d hidden in view; near tiles missing %d, deep sections round the eye not built %d of 27; eye %s" % [
+			fset.size(), in_fresh, ans.size(), _streamer._wanted_missing(Vector2(eye.x, eye.z)), deep_missing,
+			"IN ROCK" if eye_rock else "in air"]
+	await _held_frames(4, xf)
+	await RenderingServer.frame_post_draw
+	var a2 := get_viewport().get_texture().get_image()
+	built0 = _deep.built
+	sight.frozen = false
+	_sight_on = false
+	await _held_frames(4, xf)
+	await RenderingServer.frame_post_draw
+	var b := get_viewport().get_texture().get_image()
+	var built1: int = _deep.built
+	for l in layers:
+		if is_instance_valid(l):
+			l.visible = true
+	if hands_shown:
+		hands.visible = true
+	for g in held_meshes:
+		if is_instance_valid(g):
+			g.visible = true
+	walker.frozen = was_frozen
+	var noise := _img_diff(a, a2)
+	var off := _img_diff(a, b)
+	# Blocks that differ with sight off and not on their own -- nor beside
+	# one that does (an edge shimmering, a mote drifting, spill over).
+	var ob: PackedByteArray = off.mask
+	var bx := int(off.bx)
+	var nb := PackedByteArray()
+	nb.resize(ob.size())
+	var nm: PackedByteArray = noise.mask
+	for i in nm.size():
+		if nm[i] == 0:
+			continue
+		var x := i % bx
+		@warning_ignore("integer_division")
+		var y := i / bx
+		for dy in range(-1, 2):
+			for dx in range(-1, 2):
+				var j := (y + dy) * bx + x + dx
+				if x + dx >= 0 and x + dx < bx and j >= 0 and j < nb.size():
+					nb[j] = 1
+	var pop := 0
+	for i in ob.size():
+		if ob[i] != 0 and nb[i] == 0:
+			pop += 1
+	var r := {"n": n, "turns": turns, "at_turn": at_turn, "mode": mode, "moved": age.x, "turned": age.y,
+			"pop": pop, "off_blocks": int(off.blocks), "noise_blocks": int(noise.blocks),
+			"built": built1 - built0, "rock": eye_rock}
+	_sight_checks.append(r)
+	print("[sight-check] #%d %s (turn %d): answer %s, %.2f m and %.0f deg from its search; blocks differing: sight off %d, on their own %d, POP-IN %d%s; %s"
+			% [n, "in a turn" if at_turn else "walking", turns, ["everything", "every way", "rays"][mode], age.x,
+			age.y, off.blocks, noise.blocks, pop,
+			" (%d sections built between: streaming)" % (built1 - built0) if built1 != built0 else "", in_a])
+	if pop > 0 or n % 5 == 0:
+		var dev := UserPaths.DEV + "sight_walk_%02d_" % n
+		a.save_png(dev + "on.png")
+		b.save_png(dev + "off.png")
+		_diff_picture(a, ob, nb).save_png(dev + "diff.png")
+		print("[sight-check] #%d pictures %s{on,off,diff}.png" % [n, dev])
+	_sight_on = true
+	for i in 120:
+		await get_tree().process_frame
+		if sight.mode == 2:
+			break
+
+
+## `n` frames with the walker put back at `xf` each one, still.
+func _held_frames(n: int, xf: Transform3D) -> void:
+	for i in n:
+		await get_tree().process_frame
+		walker.global_transform = xf
+		walker.velocity = Vector3.ZERO
+		walker.reset_physics_interpolation()
+
+
+## Pixels whose colour moved more than 24/255 on a channel, a over b, and the
+## 8x8 blocks with 16 or more of them (mask: 1 a block that differs).
+static func _img_diff(a: Image, b: Image) -> Dictionary:
+	a.convert(Image.FORMAT_RGB8)
+	b.convert(Image.FORMAT_RGB8)
+	var w := mini(a.get_width(), b.get_width())
+	var h := mini(a.get_height(), b.get_height())
+	var da := a.get_data()
+	var db := b.get_data()
+	var aw := a.get_width()
+	var bw := b.get_width()
+	@warning_ignore("integer_division")
+	var bx := (w + 7) / 8
+	@warning_ignore("integer_division")
+	var by := (h + 7) / 8
+	var counts := PackedInt32Array()
+	counts.resize(bx * by)
+	var px := 0
+	for y in h:
+		var ia := y * aw * 3
+		var ib := y * bw * 3
+		var row := (y >> 3) * bx
+		for x in w:
+			var j := x * 3
+			if absi(da[ia + j] - db[ib + j]) > 24 or absi(da[ia + j + 1] - db[ib + j + 1]) > 24 \
+					or absi(da[ia + j + 2] - db[ib + j + 2]) > 24:
+				px += 1
+				counts[row + (x >> 3)] += 1
+	var mask := PackedByteArray()
+	mask.resize(bx * by)
+	var blocks := 0
+	for i in counts.size():
+		if counts[i] >= 16:
+			mask[i] = 1
+			blocks += 1
+	return {"px": px, "blocks": blocks, "mask": mask, "bx": bx}
+
+
+## Picture A darkened, pop-in blocks red, blocks that change on their own blue.
+static func _diff_picture(a: Image, pop: PackedByteArray, noise: PackedByteArray) -> Image:
+	var img := a.duplicate() as Image
+	img.convert(Image.FORMAT_RGB8)
+	var w := img.get_width()
+	var h := img.get_height()
+	@warning_ignore("integer_division")
+	var bx := (w + 7) / 8
+	img.adjust_bcs(0.5, 1.0, 0.6)
+	for i in pop.size():
+		var c := Color(1, 0, 0) if pop[i] != 0 and noise[i] == 0 else (Color(0.2, 0.4, 1) if noise[i] != 0 else Color())
+		if c == Color():
+			continue
+		@warning_ignore("integer_division")
+		var r := Rect2i((i % bx) * 8, (i / bx) * 8, 8, 8)
+		img.fill_rect(r.intersection(Rect2i(0, 0, w, h)), c.lerp(Color(0, 0, 0), 0.3))
+	return img
 
 
 ## --cave's start: a cave room 4-28 m under the ground (tall enough to

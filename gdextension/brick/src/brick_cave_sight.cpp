@@ -62,6 +62,12 @@ struct Kept {
 
 std::mutex g_mx;
 std::unordered_map<uint64_t, Kept> g_kept;
+/// The field serial at the last world change (cave_sight_world_changed):
+/// sections noted before it are another world's and count as not kept. Any
+/// other field bump (a setting that bakes every tile again: chamfer, ground
+/// detail, skin depth) keeps them: their bricks are what is still drawn until
+/// each section is baked again, and then noted again.
+uint32_t g_min_field = 0;
 
 inline uint64_t key_of(int tx, int sy, int tz) {
     return ((uint64_t)(uint32_t)(tx & 0x1FFFFF) << 42) | ((uint64_t)(uint32_t)(sy & 0x1FFFFF) << 21)
@@ -198,6 +204,9 @@ void cave_sight_note(int tx, int sy, int tz, uint32_t field, const TileSample &s
         }
     }
     std::lock_guard<std::mutex> lk(g_mx);
+    if (field < g_min_field) {
+        return;   // baked from the world before the change
+    }
     g_kept[key_of(tx, sy, tz)] = kept;
 }
 
@@ -208,6 +217,13 @@ int cave_sight_count() {
 
 void cave_sight_clear() {
     std::lock_guard<std::mutex> lk(g_mx);
+    g_kept.clear();
+}
+
+void cave_sight_world_changed() {
+    const uint32_t f = field_serial();
+    std::lock_guard<std::mutex> lk(g_mx);
+    g_min_field = f;
     g_kept.clear();
 }
 
@@ -240,10 +256,9 @@ Dictionary BrickTerrain::cave_sight(Vector3 eye, Vector3 dir, double half_deg, i
         std::lock_guard<std::mutex> lk(g_mx);
         for (int j = 0; j < nt; ++j) {
             for (int i = 0; i < nt; ++i) {
-                const uint32_t field = (uint32_t)(tile_version(tx0 + i, tz0 + j) >> 32);
                 for (int k = 0; k < ns; ++k) {
                     auto it = g_kept.find(key_of(tx0 + i, sy0 + k, tz0 + j));
-                    if (it == g_kept.end() || it->second.field != field) {
+                    if (it == g_kept.end() || it->second.field < g_min_field) {
                         continue;
                     }
                     known[si(i, k, j)] = 1;
@@ -430,10 +445,9 @@ Dictionary BrickTerrain::cave_rays(Vector3 eye, Vector3 dir, double half_x_deg, 
         std::lock_guard<std::mutex> lk(g_mx);
         for (int j = 0; j < nt; ++j) {
             for (int i = 0; i < nt; ++i) {
-                const uint32_t field = (uint32_t)(tile_version(tx0 + i, tz0 + j) >> 32);
                 for (int k = 0; k < ns; ++k) {
                     auto it = g_kept.find(key_of(tx0 + i, sy0 + k, tz0 + j));
-                    if (it != g_kept.end() && it->second.field == field) {
+                    if (it != g_kept.end() && it->second.field >= g_min_field) {
                         air[si(i, k, j)] = it->second.air;
                     }
                 }
