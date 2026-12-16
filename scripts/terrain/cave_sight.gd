@@ -40,6 +40,20 @@ static var AROUND := true
 const AROUND_STEP_DEG := 1.5
 ## The rays' answer stands while the eye is this close to where they started.
 const RAY_MOVE_M := 1.5
+## A moving eye: the rays are cast again from AHEAD_M along its way, and
+## from AHEAD_M along the view's level forward when that points more than
+## AHEAD_APART_DEG elsewhere (where a player walks after a turn), each stepped
+## back to air if in rock, AHEAD_STEP_DEG apart, all drawn. An answer serves
+## the eye for a while after its search: the cave walk's check caught one
+## hiding the room round a corner the eye had walked 0.5 m towards
+## (2026-12-15), and one hiding the floor past a corner the walker had just
+## turned to (2026-12-16, Cave view 8). What a corner opens up is large; 3
+## degrees find it.
+const AHEAD_M := 0.75
+const AHEAD_STEP_DEG := 3.0
+const AHEAD_APART_DEG := 30.0
+## -- --sight-ahead=0: no second pass (A/B).
+static var AHEAD := true
 ## A new search after the eye moves or turns this far (machines with 8
 ## threads or fewer: 0.8 m and 5 degrees, half the searches; still inside
 ## RAY_MOVE_M and RAY_MARGIN_DEG, so the rays' answer stays in use).
@@ -56,6 +70,17 @@ const LANDED_WAIT_MS := 250
 var mode := 0
 ## Sections changed (landed, rebuilt) since the last search started.
 var dirty := false
+## Sections landed (built or rebuilt) since the rays' answer in use started,
+## by the count of searches started when each landed: drawn until an answer
+## from a search started after it lands. The search before counted them as
+## air (a section not kept), its rays went through them, and its answer hid
+## them -- the ground behind showed through until the next search (the cave
+## walk's pop-in check, 2026-12-15).
+var _landed := {}
+var _searches_started := 0
+## A gate holds the answer in use as it is (`step` does nothing): the cave
+## walk's pop-in check (`--sight-shots`) pictures a walking frame's answer.
+var frozen := false
 
 ## The rays run as one group task of RAY_BANDS bands of rows (one worker
 ## each); the every-way search as its own task, so the rays' answer never
@@ -87,6 +112,8 @@ static func size_for_machine() -> void:
 			EVERY_WAY = true
 		if a == "--sight-rays=view":
 			AROUND = false
+		if a == "--sight-ahead=0":
+			AHEAD = false
 	RAY_BANDS = 4 if threads >= 12 else (2 if threads >= 8 else 1)
 	if threads <= 8:
 		RESEARCH_M = 0.8
@@ -144,6 +171,17 @@ var last_apply_ms := 0.0
 var last_apply_frame := -10
 
 
+## Deep section k landed (TerrainDeep): drawn until an answer that knew it.
+func note_landed(k: Vector3i) -> void:
+	dirty = true
+	if enabled:
+		_landed[k] = _searches_started
+
+
+func landed_count() -> int:
+	return _landed.size()
+
+
 ## The world applied an answer, taking `ms` on the main thread.
 func note_apply(ms: float) -> void:
 	applied += 1
@@ -171,6 +209,14 @@ func _rays_fresh(eye: Vector3, view: Basis) -> bool:
 			and (AROUND or turned(_ray_basis, view) <= RAY_MARGIN_DEG)
 
 
+## How far the eye moved (m) and the view turned (degrees) since the rays'
+## answer in use was searched (a gate's report; INF without one).
+func ray_age(eye: Vector3, view: Basis) -> Vector2:
+	if not _have_rays:
+		return Vector2(INF, INF)
+	return Vector2(eye.distance_to(_ray_eye), turned(_ray_basis, view))
+
+
 ## The camera's half field of view, degrees: x across, y up.
 static func half_view(cam: Camera3D, aspect: float) -> Vector2:
 	var t := tan(deg_to_rad(cam.fov * 0.5))
@@ -191,6 +237,8 @@ static func turned(a: Basis, b: Basis) -> float:
 ## Each frame, the eye and the camera's basis in the terrain frame. True when
 ## what is drawn changed (a search landed, or the answer in use switched).
 func step(eye: Vector3, view: Basis, half: Vector2, radius: int, up: int, down: int) -> bool:
+	if frozen:
+		return false
 	var changed := false
 	if _ray_group >= 0 and WorkerThreadPool.is_group_task_completed(_ray_group):
 		WorkerThreadPool.wait_for_group_task_completion(_ray_group)   # done: frees it
@@ -220,6 +268,7 @@ func step(eye: Vector3, view: Basis, half: Vector2, radius: int, up: int, down: 
 		_have_every = false
 		_have_rays = false
 		_every_dirty = true
+		_landed.clear()
 		return changed
 	# Sections landing (their air changed what is seen): both answers again,
 	# at most every LANDED_WAIT_MS.
@@ -237,7 +286,9 @@ func step(eye: Vector3, view: Basis, half: Vector2, radius: int, up: int, down: 
 		var bands := []
 		bands.resize(RAY_BANDS)
 		var span := Vector2(180.0, 180.0) if AROUND else half + Vector2.ONE * RAY_MARGIN_DEG
-		_ray_job = [eye, -view.z, span, radius, up, down, view, bands, Time.get_ticks_usec()]
+		_searches_started += 1
+		_ray_job = [eye, -view.z, span, radius, up, down, view, bands, Time.get_ticks_usec(), _searches_started,
+				_ahead_eyes(eye, view) if AROUND and AHEAD else []]
 		# High priority: a few ms of work that would otherwise queue behind the
 		# section bakes (Cave view 8 walk: 5.5 ms of work answered in 38-158 ms).
 		_ray_group = WorkerThreadPool.add_group_task(_run_band.bind(_ray_job), RAY_BANDS, -1, true,
@@ -249,12 +300,60 @@ func step(eye: Vector3, view: Basis, half: Vector2, radius: int, up: int, down: 
 	return changed
 
 
-## One band of the rays' rows, on a worker (the group task passes the band).
+## The eyes ahead (main thread, a few brick reads): AHEAD_M along the way
+## since the last search, if the eye has moved; and AHEAD_M along the view's
+## level forward unless that is within AHEAD_APART_DEG of the way.
+func _ahead_eyes(eye: Vector3, view: Basis) -> Array:
+	var out := []
+	var way := Vector3.ZERO
+	if _ray_eye.x != INF and (eye - _ray_eye).length() >= 0.1:
+		way = (eye - _ray_eye).normalized()
+		var p: Variant = _air_along(eye, way)
+		if p != null:
+			out.append(p)
+	var fwd := Vector3(-view.z.x, 0.0, -view.z.z)
+	if fwd.length() > 0.1:
+		fwd = fwd.normalized()
+		if way == Vector3.ZERO or rad_to_deg(fwd.angle_to(way)) > AHEAD_APART_DEG:
+			var p: Variant = _air_along(eye, fwd)
+			if p != null:
+				out.append(p)
+	return out
+
+
+## The point AHEAD_M along dir from the eye, stepped back towards the eye
+## while in rock; null when there is no air ahead.
+static func _air_along(eye: Vector3, dir: Vector3) -> Variant:
+	var stud := BrickWorld.get_stud_metres()
+	var plate := BrickWorld.get_plate_metres()
+	for f in [1.0, 0.75, 0.5, 0.25]:
+		var p: Vector3 = eye + dir * (AHEAD_M * f)
+		if BrickTerrain.solid_at(floori(p.x / stud), floori(p.y / plate), floori(p.z / stud)) == 0:
+			return p
+	return null
+
+
+## One band of the rays' rows, on a worker (the group task passes the band);
+## and the same band from each eye ahead, drawn with it.
 static func _run_band(band: int, job: Array) -> void:
 	var h: Vector2 = job[2]
 	var step := AROUND_STEP_DEG if h.x >= 180.0 else RAY_STEP_DEG
 	var r := BrickTerrain.cave_rays(job[0], job[1], h.x, h.y, step, job[3], job[4], job[5],
 			band, RAY_BANDS)
+	for ahead in job[10]:
+		var r2 := BrickTerrain.cave_rays(ahead, job[1], h.x, h.y, AHEAD_STEP_DEG, job[3], job[4], job[5],
+				band, RAY_BANDS)
+		var ps: PackedInt32Array = r.sections
+		ps.append_array(r2.sections)
+		r.sections = ps
+		r.ms = float(r.ms) + float(r2.ms)
+		# Its fluid cells, when its box is the eye's (the same tile and section).
+		if int(r2.tx0) == int(r.tx0) and int(r2.tz0) == int(r.tz0) and int(r2.sy0) == int(r.sy0):
+			var c: PackedInt64Array = r.cols
+			var c2: PackedInt64Array = r2.cols
+			for i in mini(c.size(), c2.size()):
+				c[i] |= c2[i]
+			r.cols = c
 	(job[7] as Array)[band] = r   # each band its own slot
 
 
@@ -297,6 +396,11 @@ func _take_rays(job: Array) -> bool:
 	_ray_basis = job[6]
 	_have_rays = true
 	drawn_rays = _rays.size()
+	# Sections landed before this search started: it knew them.
+	var gen := int(job[9])
+	for k in _landed.keys():
+		if int(_landed[k]) < gen:
+			_landed.erase(k)
 	return true
 
 
@@ -351,7 +455,7 @@ func in_view(k: Vector3i) -> bool:
 
 ## Deep section k: drawn?
 func seen(k: Vector3i) -> bool:
-	if mode == 0:
+	if mode == 0 or _landed.has(k):
 		return true
 	var b: Array = _ray_box if mode == 2 else _every_box
 	if not _in_box(b, k):

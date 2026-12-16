@@ -467,13 +467,100 @@ Same route, Cave view 8, the user's settings, nothing else running:
 Small machines (8 threads or fewer): 2 bands (1 at 4 or fewer) and a new
 search after 0.8 m instead of 0.4 m (`-- --sight-threads=N` plays one).
 
+**Walk check: pictures while walking and turning (2026-12-16, new PC).**
+`-- --sight-shots` on the cave walk (`--gate=stop --walk --cave
+--stop-user-settings --sight-shots`, add `--view-cave_tiles=8`): 30
+checkpoints, 2-8 frames after a route turn and every second between. At
+each, the answer in use is frozen (`CaveSight.frozen`) and the walker held
+where it was that frame; the HUD, the gun and the arms are hidden. Picture A
+(what the player saw), A2 four frames later (what changes on its own: dust
+motes, a swaying light), then cave sight off (everything drawn) and picture B.
+8x8-pixel blocks that differ between A and B, beyond A2's (grown by a
+block), are pop-in. Each checkpoint also casts a fresh ray pass from the eye
+(does it draw a section the answer hid: a stale answer?), lists what is not
+built yet (streaming, not sight) and says whether the eye is in rock.
+Pictures go to `user://dev/sight_walk_NN_{on,off,diff}.png` (any with pop-in,
+and every 5th; red = pop-in, blue = changes on their own).
+
+Found and fixed:
+1. **Sections landing after a search started** were hidden by its answer
+   (its rays went through them as air). A section that lands is now drawn
+   until an answer from a search started after it
+   (`CaveSight.note_landed`, from `TerrainDeep`'s three landing spots).
+2. **A setting that bakes every tile again** (any field bump) made every
+   kept section count as air, so rays went through walls and the walls'
+   sections were hidden until baked again. Kept sections now stay until the
+   *world* changes (seed, generator, its parameters, edits cleared:
+   `cave_sight_world_changed`); a bake of the old world noted later is
+   refused.
+3. **Stale answers round corners.** An answer serves the eye up to 1.5 m
+   from its search; the check caught one hiding a room round a corner the
+   eye had walked 0.5 m towards (Cave view 4) and one hiding the floor past
+   a corner the walker had just turned to (Cave view 8: a strip of floor at
+   the screen's right edge, 211 blocks). The rays are now cast again, 3
+   degrees apart, from 0.75 m ahead along the way since the last search and
+   from 0.75 m along the view's level forward when that points more than 30
+   degrees elsewhere (each stepped back to air if in rock). `--sight-ahead=0`
+   turns them off.
+
+Results with the three fixes (the same 120-stud route, 89 turns):
+
+| | Cave view 4 | Cave view 8 |
+|---|---|---|
+| checkpoints (in turns) | 30 (29) | 30 (29) |
+| eye in rock (not counted, below) | 10 | 11 |
+| eye in air: with any block differing beyond noise | 8 of 20 | 8 of 19 |
+| eye in air: worst | 3 blocks | 5 blocks |
+| a fresh pass draws a section the answer hid (eye in air) | 1 checkpoint, 0 blocks on screen | 0 |
+| eye moved from the answer's search, most | 0.53 m | 0.51 m |
+
+- **The pictures** (eye in air): A and B show the same walls, roof and
+  floor; the few differing blocks are dust motes drifting between the two
+  pictures (B is taken a few frames after A). Before fix 3 the Cave view 8 run
+  had the floor strip above; before the gun was hidden, its sway and its
+  light on the floor made up the rest.
+- **Eye in rock:** the walk's route runs under low roofs and the camera goes
+  into the rock. From inside, the back faces are culled and the picture shows
+  the world beyond (sky, the next caves); sight off draws those sections, so
+  these checkpoints differ by 600-3400 blocks. A player's eye is kept out of
+  rock by its collider, so these are not pop-in.
+
+**Main-thread A/B on the new PC (2026-12-16; a new baseline, not comparable
+with the tables above).** 7700X + RTX 3070 Ti; ABBA order (rays, every way,
+every way, rays), Cave view 8, `--gate=stop --walk --cave --stop-user-settings
+--metrics-log`, with and without `--sight-fallback=every`; the editor closed,
+no other Godot process running (run 4 waited for another chat's probe to
+end), 5 minutes idle before each, GPU at 44-45 C at the start (run 4: 41 C;
+the GPU is at a third of its load here, so heat does not hold it back). The
+frame is held to 60 Hz (16.67 ms), so the main thread is the measure.
+
+| | main thread mean / 90th / 99th | frames > 33 ms | GPU median / 90th, last 4 s | workers' work | switches | worst apply |
+|---|---|---|---|---|---|---|
+| all-around rays, run 1 | 5.79 / 9.80 / 18.74 ms | 0 | 3.9 / 5.2 ms | 130 ms/s | 1 | 3.48 ms |
+| every-way fallback, run 2 | 5.79 / 9.48 / 18.11 ms | 2 | 4.5 / 5.5 ms | 234 ms/s | 1 | 2.08 ms |
+| every-way fallback, run 3 | 5.67 / 9.09 / 18.04 ms | 0 | 4.0 / 5.2 ms | 229 ms/s | 1 | 1.86 ms |
+| all-around rays, run 4 | 5.44 / 8.65 / 17.58 ms | 0 | 4.3 / 5.3 ms | 114 ms/s | 1 | 1.91 ms |
+
+- The main thread is the same either way (rays 5.62 ms, every way 5.73 ms,
+  mean of the two runs: inside run-to-run noise). The every-way search
+  costs the workers ~105 ms a second more (109-112 searches, mean 34 ms,
+  worst 133 ms) for an answer never used: the rays' answer dropped once in
+  each run. Keep it off.
+- The rays (with the eyes ahead): 256-264 searches in 15 s, answer in mean
+  16.7 ms, worst 37 ms; a band's work worst 12 ms.
+- The two frames over 33 ms (run 2) are a draw spike (30 ms) and a 30 ms
+  process frame, neither with the sight applied.
+
 **Open:**
-1. ~~A cave walk that goes far~~ the walk moves now (above). Still to do:
-   look at pictures for pop-in at turns while walking.
-2. A clean main-thread A/B, both runs from the same temperature with nothing
-   else running (the machine was never quiet for long on 2026-12-12).
-3. Rays are sampled, not conservative: thin cracks under 1 degree can be
-   missed until the next search.
+1. ~~Pictures for pop-in at turns while walking~~ DONE 2026-12-16 (walk
+   check above): three causes fixed; with the eye in air nothing pops in
+   at Cave view 4 or 8.
+2. ~~A clean main-thread A/B~~ DONE 2026-12-16 on the new PC (above): no
+   main-thread difference; the every-way fallback stays off.
+3. Rays are sampled, not conservative: thin cracks under 1.5 degrees (3 from
+   the eyes ahead) can be missed until the next search. The walk check saw
+   none (a fresh pass from the eye never drew a section on screen that the
+   answer hid), but a crack narrower than the step is still possible.
 4. ~~Cave view 8 searches (worst 82 ms)~~ DONE 2026-12-12: the 82 ms was
    the rays waiting behind the every-way search in one task, then queueing
    behind section bakes. Now `cave_rays(..., band, bands)` takes a band of

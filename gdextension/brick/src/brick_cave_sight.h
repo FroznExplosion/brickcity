@@ -30,6 +30,9 @@ void cave_sight_note(int tx, int sy, int tz, uint32_t field, const TileSample &s
 /// How many sections are kept; forget them all.
 int cave_sight_count();
 void cave_sight_clear();
+/// The world changed (seed, generator, its edits cleared): every kept section
+/// forgotten, and any noted later from a bake of the old world refused.
+void cave_sight_world_changed();
 /// sample_section alone (brick_terrain.cpp): notes the section's links.
 bool section_sample_only(int tx, int sy, int tz);
 

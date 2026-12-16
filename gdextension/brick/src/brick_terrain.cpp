@@ -1265,6 +1265,7 @@ int deepest_edit_near(int tx, int tz) {
 
 void clear_edits() {
     bump_field_version();
+    cave_sight_world_changed();   // the old edits' caves
     std::unique_lock<std::shared_mutex> lk(g_edit_rw);
     g_edits.clear();
     g_tile_floor.clear();
@@ -3267,6 +3268,7 @@ void BrickTerrain::configure(int64_t world_seed) {
     g_field.seed = (uint32_t)(world_seed & 0xffffffff);
     brick::fit_world_changed();   // the pattern library was the old world's
     brick::bump_field_version();
+    brick::cave_sight_world_changed();
 }
 
 int BrickTerrain::get_field_version() { return FIELD_VERSION; }
@@ -7446,18 +7448,21 @@ void BrickTerrain::set_generator(int mode) {
     brick::set_gen_mode(mode);
     brick::fit_world_changed();
     brick::bump_field_version();
+    brick::cave_sight_world_changed();
 }
 int BrickTerrain::get_generator() { return brick::gen_mode(); }
 void BrickTerrain::set_gen_params(Dictionary params) {
     brick::gen_params_from_dict(params);
     brick::fit_world_changed();
     brick::bump_field_version();
+    brick::cave_sight_world_changed();
 }
 Dictionary BrickTerrain::get_gen_params() { return brick::gen_params_to_dict(); }
 void BrickTerrain::reset_gen_params() {
     brick::reset_gen_params();
     brick::fit_world_changed();
     brick::bump_field_version();
+    brick::cave_sight_world_changed();
 }
 int BrickTerrain::biome_at(int x, int z) {
     return brick::biome_column(g_field.seed, x, z).biome;
