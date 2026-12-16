@@ -48,11 +48,17 @@ const COURSE := 3
 const SIZE := 20
 ## Plates of air cleared over a site's floor.
 const CLEAR := 12
+## ROOMS (Docs/MinePuzzles.md 4.16, 21.4): one fixed room size, its side in
+## studs and the air over it. A room is laid only by the wrench (and later a
+## temple), never by a solve brick a player places.
+const ROOM_SIZE := 36
+const ROOM_CLEAR := 30
+const ROOM_KINDS := ["knight_room"]
 ## Every kind; a solve brick placed by a player gets one at random
 ## (`place_kind` set: that one), and the wrench's RMB steps to the next.
 const KINDS := ["combination", "lights_out", "light_once", "order", "simon", "sliding", "hold_down", "sum",
 		"aqueduct", "lava_aqueduct", "shape", "knight", "queens", "point", "mirrors", "weights",
-		"circuit_read", "circuit_fix", "sokoban"]
+		"circuit_read", "circuit_fix", "sokoban", "knight_room"]
 ## Colour + shape + name: a colour is never the only way to tell two apart.
 const SYMBOLS := [
 	{"name": "RED CIRCLE", "colour": Color(0.78, 0.14, 0.12), "shape": "circle"},
@@ -117,7 +123,7 @@ static func is_bound(w, c: Vector3i) -> bool:
 
 
 static func is_part(item: StringName) -> bool:
-	return item in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"reset_lever", &"statue", &"jug", &"note_brick", &"sokoban_crate"] \
+	return item in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"reset_lever", &"statue", &"jug", &"note_brick", &"sokoban_crate", &"knight_tile"] \
 			or PuzzleSlide.is_piece(item)
 
 
@@ -293,7 +299,8 @@ static func on_place(w, c: Vector3i, d: Dictionary, force: bool) -> void:
 	while used.has(ch) and ch < 64:
 		ch += 1
 	d.setting = ch % 64
-	var kind := place_kind if place_kind != "" else str(KINDS[randi() % KINDS.size()])
+	var small := KINDS.filter(func(k): return not is_room(k))
+	var kind := place_kind if place_kind != "" else str(small[randi() % small.size()])
 	make_site(w, c, int(d.facing), kind, randi() % 100000, 1)
 
 
@@ -303,15 +310,10 @@ static func make_site(w, c: Vector3i, f: int, kind: String, sd: int, difficulty 
 	var id := 1
 	while w.sites.has(id):
 		id += 1
-	var fwd := SIDES[f]
-	var right := SIDES[w.right_of(f)]
-	@warning_ignore("integer_division")
-	var start: Vector3i = c + fwd * 2 - right * (SIZE / 2 - 1)
-	var far: Vector3i = start + fwd * (SIZE - 1) + right * (SIZE - 1)
 	var s := {"id": id, "kind": kind, "seed": sd, "difficulty": difficulty, "facing": f,
-			"start": start, "lo": _min(start, far), "hi": _max(start, far) + Vector3i(0, CLEAR - 1, 0),
 			"solve": c, "solved": false, "latch": true, "made": [], "devs": [], "data": {},
 			"channel": int(w.devices[c].setting) if w.devices.has(c) else 0, "dirty": true}
+	_box(w, s)
 	w.sites[id] = s
 	if w.devices.has(c):
 		w.devices[c]["site"] = id
@@ -322,6 +324,67 @@ static func make_site(w, c: Vector3i, f: int, kind: String, sd: int, difficulty 
 	return id
 
 
+static func is_room(kind: String) -> bool:
+	return ROOM_KINDS.has(kind)
+
+
+## A kind's site side (studs) and the air over its floor (plates).
+static func size_of(kind: String) -> int:
+	return ROOM_SIZE if is_room(kind) else SIZE
+
+
+static func clear_of(kind: String) -> int:
+	return ROOM_CLEAR if is_room(kind) else CLEAR
+
+
+## The site's box from its solve brick, facing and kind: in front of the
+## brick, the brick in the middle of its near side.
+static func _box(w, s: Dictionary) -> void:
+	var f := int(s.facing)
+	var n := size_of(str(s.kind))
+	var fwd := SIDES[f]
+	var right := SIDES[w.right_of(f)]
+	@warning_ignore("integer_division")
+	var start: Vector3i = Vector3i(s.solve) + fwd * 2 - right * (n / 2 - 1)
+	var far: Vector3i = start + fwd * (n - 1) + right * (n - 1)
+	s.start = start
+	s.lo = _min(start, far)
+	s.hi = _max(start, far) + Vector3i(0, clear_of(str(s.kind)) - 1, 0)
+
+
+## A room's walls (2 studs thick, round the site's edge), from `dy0` under
+## the floor's top to `tall` plates over it, with an entrance in the near
+## wall from u0 to u1, and a step in front of it. Sealed with the floor.
+static func room_shell(w, s: Dictionary, dy0: int, tall: int, u0: int, u1: int) -> void:
+	var n := size_of(str(s.kind))
+	var rects := [[0, 0, n - 1, 1], [0, n - 2, n - 1, n - 1], [0, 2, 1, n - 3], [n - 2, 2, n - 1, n - 3]]
+	for r in rects:
+		var a := at(w, s, int(r[0]), int(r[1]), dy0)
+		var b := at(w, s, int(r[2]), int(r[3]), tall - 1)
+		w._edited(w.lay_fn.call(_min(a, b), _max(a, b), temple_material()))
+		s.made.append([_min(a, b), _max(a, b)])
+	var g0 := at(w, s, u0, 0, 0)
+	var g1 := at(w, s, u1, 1, tall - 1)
+	w._edited(w.clear_fn.call(_min(g0, g1), _max(g0, g1)))
+	# A step outside the entrance, 2 studs deep, at the floor's height: the
+	# ground there may be anything (a crater, a drop). Not the site's: not
+	# sealed, not cleared again.
+	var a0 := at(w, s, u0, -2, -COURSE)
+	var a1 := at(w, s, u1, -1, -1)
+	w._edited(w.lay_fn.call(_min(a0, a1), _max(a0, a1), temple_material()))
+	var c0 := at(w, s, u0, -2, 0)
+	var c1 := at(w, s, u1, -1, tall - 1)
+	w._edited(w.clear_fn.call(_min(c0, c1), _max(c0, c1)))
+
+
+## What a kind dug out under its floor (a knight room's pit), filled with
+## stone again before the site is laid anew or taken away.
+static func _fill(w, s: Dictionary) -> void:
+	var f = (s.get("data", {}) as Dictionary).get("fill", [])
+	if f is Array and f.size() == 2:
+		w._edited(w.lay_fn.call(_vi(f[0]), _vi(f[1]), temple_material()))
+
+
 ## Lay the site's puzzle from its kind and seed (the old one taken first).
 static var _generating := false
 
@@ -330,6 +393,7 @@ static func _generate(w, s: Dictionary) -> void:
 	_generating = true
 	_take_parts(w, s)
 	PuzzleAqueduct.drain(w, s)   # its water (an aqueduct's), before the new layout
+	_fill(w, s)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([str(s.kind), int(s.seed)])
 	_level(w, s)
@@ -353,6 +417,8 @@ static func _generate(w, s: Dictionary) -> void:
 			PuzzleCircuits.make(w, s, rng)
 		"sokoban":
 			PuzzleSokoban.make(w, s, rng)
+		"knight_room":
+			PuzzleKnightRoom.make(w, s, rng)
 		_:
 			if PuzzlePlates.is_kind(str(s.kind)):
 				PuzzlePlates.make(w, s, rng)
@@ -475,7 +541,7 @@ static func _level(w, s: Dictionary) -> void:
 	# even where the ground was stone at that height already, so the terrain
 	# grows no rocks or tufts on it (ground as generated only; MinePuzzles.md
 	# 12). Both land before the world hears of either: it never sees the hole.
-	var cleared: Dictionary = w.clear_fn.call(flo, Vector3i(hi.x, y0 + CLEAR - 1, hi.z))
+	var cleared: Dictionary = w.clear_fn.call(flo, Vector3i(hi.x, y0 + clear_of(str(s.kind)) - 1, hi.z))
 	var laid: Dictionary = w.lay_fn.call(flo, fhi, temple_material())
 	w._edited(cleared)
 	w._edited(laid)
@@ -588,7 +654,20 @@ static func reroll(w, id: int, sd := -1, next_kind := false) -> bool:
 	if bool(s.solved):
 		return false
 	if next_kind:
-		s.kind = KINDS[(KINDS.find(str(s.kind)) + 1) % KINDS.size()]
+		var was := str(s.kind)
+		s.kind = KINDS[(KINDS.find(was) + 1) % KINDS.size()]
+		if size_of(was) != size_of(str(s.kind)) or clear_of(was) != clear_of(str(s.kind)):
+			# Another size: what the old one stood over its floor is cleared
+			# (a room's walls), its pit filled, then the new box.
+			_take_parts(w, s)
+			_fill(w, s)
+			s.data = {}
+			var lo: Vector3i = s.lo
+			var hi: Vector3i = s.hi
+			s.made = []
+			reseal(w)
+			w._edited(w.clear_fn.call(Vector3i(lo.x, Vector3i(s.solve).y, lo.z), hi))
+			_box(w, s)
 	s.seed = sd if sd >= 0 else randi() % 100000
 	_generate(w, s)
 	reseal(w)
@@ -604,6 +683,7 @@ static func remove_site(w, id: int) -> void:
 	var s: Dictionary = w.sites[id]
 	_take_parts(w, s)
 	PuzzleAqueduct.drain(w, s)
+	_fill(w, s)
 	w.sites.erase(id)
 	for c in w.devices:
 		if int(w.devices[c].get("bound", -1)) == id:
@@ -642,6 +722,8 @@ static func evaluate(w) -> void:
 			PuzzleWeights.tend(w, s)
 		if not bool(s.solved) and PuzzleCircuits.is_kind(str(s.kind)):
 			PuzzleCircuits.tend(w, s)
+		if not bool(s.solved) and PuzzleKnightRoom.is_kind(str(s.kind)):
+			PuzzleKnightRoom.tend(w, s)
 		if not bool(s.solved) and PuzzlePlates.is_kind(str(s.kind)):
 			if bodies == null:
 				bodies = w.bodies_fn.call() if w.bodies_fn.is_valid() else []
@@ -696,6 +778,8 @@ static func check(w, s: Dictionary) -> bool:
 			return PuzzleCircuits.check(w, s)
 		"sokoban":
 			return PuzzleSokoban.check(w, s)
+		"knight_room":
+			return PuzzleKnightRoom.check(w, s)
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.check(w, s)
 	return false
@@ -727,7 +811,7 @@ static func use(w, c: Vector3i, d: Dictionary, how: String) -> bool:
 			return PuzzleStatues.use(w, c, d, how)
 		&"jug":
 			return PuzzleWeights.use(w, c, d, how)
-		&"note_brick":
+		&"note_brick", &"knight_tile":
 			return false
 		&"reset_lever":
 			if how == "turn":
@@ -990,6 +1074,8 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 			out.append_array(PuzzleBlocks.readout())
 		&"sokoban_crate":
 			out.append_array(PuzzleSokoban.readout(site_of(w, c)))
+		&"knight_tile":
+			out.append_array(PuzzleKnightRoom.readout(w, c, d))
 		&"statue":
 			out.append_array(PuzzleStatues.readout(d))
 		&"jug":
@@ -1032,6 +1118,8 @@ static func solution(_w, s: Dictionary) -> Array:
 			return PuzzleCircuits.solution(s)
 		"sokoban":
 			return PuzzleSokoban.solution(s)
+		"knight_room":
+			return PuzzleKnightRoom.solution(s)
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.solution(s)
 	return []

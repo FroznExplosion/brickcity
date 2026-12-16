@@ -1,4 +1,4 @@
-# Handoff: mine-world puzzles (2026-12-15)
+# Handoff: mine-world puzzles (2026-12-16)
 
 The plan and everything built is in `Docs/MinePuzzles.md`; this page is where
 it stands, what is next, and how to test. Code: `scripts/puzzles/`.
@@ -9,30 +9,27 @@ it stands, what is next, and how to test. Code: `scripts/puzzles/`.
 - **Sokoban: built** (MinePuzzles.md 21.3). Kind `sokoban`, part
   `sokoban_crate`, levels from `content/base/puzzles/sokoban_levels.json`
   (written by `tools/make/make_sokoban.gd`, about 5 s).
+- **Room sites and be the knight: built** (MinePuzzles.md 21.4). Site size
+  by kind (`size_of`, `clear_of`, `ROOM_KINDS`, 36 studs);
+  `PuzzleSites.room_shell` (walls, entrance, a step outside); kind
+  `knight_room`, part `knight_tile` (`scripts/puzzles/puzzle_knight_room.gd`).
 - The user's decisions for what follows are in MinePuzzles.md 21.1, and the
   step list is in 21.2.
 
 ## What is next (21.2), each its own merge
 
-1. **Room sites and be the knight**:
-   - per-kind site size and clearance (rooms 36 studs);
-   - a room's walled shell;
-   - rooms only from the wrench;
-   - knight tiles over a pit, where the tiles that aren't a knight's move
-     away open when you land.
-   - Check the ~1.4 m run-jump with the real pawn in the gate.
-2. **Crate jam**: you are the key. Crates 4 bricks tall, pushed from an end.
+1. **Crate jam** (a 36-stud room: add it to `ROOM_KINDS`): you are the key. Crates 4 bricks tall, pushed from an end.
    The table comes from a new `tools/make/make_crate_jam.gd`, with the player
    counted as a piece.
-3. **Water levels**: puzzle sluices that move real still water fast. **Show
+2. **Water levels**: puzzle sluices that move real still water fast. **Show
    the user the design (the sketch in 21.2) before building it.**
-4. Still only ideas, for the user to order: timing lock and weigh-and-compare
+3. Still only ideas, for the user to order: timing lock and weigh-and-compare
    (circuits, 19-20); the temples (step 10).
 
 ## How to test
 
 - Probe: `--headless --path . --script res://tools/probes/puzzle_probe.gd`.
-  332 ok at the Sokoban merge (98e4746a).
+  356 ok at the knight room merge.
 - Gate: `--path . res://scenes/terrain_test.tscn -- --gate=puzzles`.
   - It needs a window. Launch it from Git Bash in a worktree with
     `override.cfg` (CLAUDE.md).
@@ -61,5 +58,8 @@ it stands, what is next, and how to test. Code: `scripts/puzzles/`.
   - The first build there takes about 3 minutes.
 - A new `class_name` needs `--headless --import` before a `--script` run can
   find it.
+- The gate drives the pawn on foot in the knight room stop: how is in
+  MinePuzzles.md 21.4, last paragraph. Reuse it for crate jam (walk out of
+  the exit) and water levels (swim up).
 - The puzzles gate counts frames, not seconds, so steps that wait on time can
   behave differently on a faster PC.

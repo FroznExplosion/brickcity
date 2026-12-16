@@ -63,6 +63,12 @@ extends RefCounted
 ##             open at the entrance; every push of its answer but the last by
 ##             RMB with the player flown into the cell behind the crate; not
 ##             solved yet, the last push would solve it (pictures).
+##   knight room (21.4) the wrench lays a 36-stud room (walls, entrance, 64
+##             tiles shut); on foot (pawn driven by actions) walked in onto
+##             the start, the knight's moves shut and the rest open; a real
+##             sprint and jump onto the answer's next tile; off it into the
+##             pit (all open), climbed out by the entrance (all shut). Logs
+##             every kind's laying cost (the RMB, the worst frame after).
 ##   pictures  user://dev/puzzles_*.png -- every kind (gold brick, dials and
 ##             their numbers, tablets and symbols, plate glow), the sealed and
 ##             tablet subtitles, simon playing, the solved door and chest, and
@@ -106,7 +112,7 @@ func run(host: Node) -> void:
 	# no lake stands over any of the patch's corners or middle.
 	for step in 12:
 		var dry := true
-		for p in [Vector2i(0, 0), Vector2i(-34, -26), Vector2i(30, -26), Vector2i(-34, 26), Vector2i(30, 26)]:
+		for p in [Vector2i(0, 0), Vector2i(-34, -26), Vector2i(40, -26), Vector2i(-34, 26), Vector2i(40, 26)]:
 			if BrickFluid.lake_top(x0 + p.x, z0 + p.y) >= floori((top + 1) / 3.0) - 2:
 				dry = false
 		if dry:
@@ -115,8 +121,8 @@ func run(host: Node) -> void:
 		x0 += 72
 		s0 = BrickTerrain.surface_plate(x0, z0)
 		top = floori(float(s0 + 1) / 3.0) * 3 - 1
-	for res in [BrickTerrain.fill_box(Vector3i(x0 - 34, top + 1, z0 - 26), Vector3i(x0 + 30, top + 180, z0 + 26), 0, false),
-			BrickTerrain.fill_box(Vector3i(x0 - 34, top - 24, z0 - 26), Vector3i(x0 + 30, top, z0 + 26), BrickTerrain.MAT_STONE, false)]:
+	for res in [BrickTerrain.fill_box(Vector3i(x0 - 34, top + 1, z0 - 26), Vector3i(x0 + 40, top + 180, z0 + 26), 0, false),
+			BrickTerrain.fill_box(Vector3i(x0 - 34, top - 24, z0 - 26), Vector3i(x0 + 40, top, z0 + 26), BrickTerrain.MAT_STONE, false)]:
 		w.terrain_edited(res)
 	# Trees are not cells: fell the ones standing on the patch.
 	var fell: Array[Vector2i] = []
@@ -124,7 +130,7 @@ func run(host: Node) -> void:
 		var lists: Array = w._trees._cells.values() if w._trees.streaming else [w._trees._placed]
 		for rows in lists:
 			for row in rows:
-				if int(row.x) >= x0 - 38 and int(row.x) <= x0 + 30 and int(row.z) >= z0 - 30 and int(row.z) <= z0 + 26:
+				if int(row.x) >= x0 - 38 and int(row.x) <= x0 + 40 and int(row.z) >= z0 - 30 and int(row.z) <= z0 + 26:
 					fell.append(Vector2i(int(row.x), int(row.z)))
 	for c in fell:
 		w.fell_tree(c)
@@ -592,6 +598,11 @@ func run(host: Node) -> void:
 				"puzzles_sokoban_crate.png")
 	check("sokoban: played (%s)" % sk_start, str(s.data.crates) != sk_start)
 
+	# --- be the knight (21.4): a room, 36 studs. Walked in onto the start on
+	# foot; a real run-jump to the answer's next tile; a fall into the pit
+	# and the climb out by the entrance.
+	await _knight_room(wr, sb, s, fwd, right)
+
 	# --- combination: the dials, a tablet read out, then solved
 	check("wrench -> combination", await _wrench(wr, sb, s, "combination"))
 	await _overview(s, "puzzles_combination.png")
@@ -836,8 +847,19 @@ func _finish() -> void:
 func _wrench(wr: MineWiring, sb: Vector3i, s: Dictionary, kind: String) -> bool:
 	_hold(&"wrench")
 	w.builder.target = {"device": sb, "position": wr.device_box(sb).get_center()}
+	# What laying it costs (MinePuzzles.md 21.4): the RMB's own time, and the
+	# worst frame of the 16 after it (the ground meshed again). A number to
+	# read, not a check: trustworthy only with the editor closed and no other
+	# runs going (CLAUDE.md).
+	var t0 := Time.get_ticks_usec()
 	var ok: bool = w.builder.place_target()
-	await w._frames(16)
+	var lay_ms := (Time.get_ticks_usec() - t0) / 1000.0
+	var worst := 0.0
+	for i in 16:
+		var f0 := Time.get_ticks_usec()
+		await w.get_tree().process_frame
+		worst = maxf(worst, (Time.get_ticks_usec() - f0) / 1000.0)
+	print("[puzzles-gate] laid %s: %.1f ms in the RMB, the worst frame after %.1f ms" % [kind, lay_ms, worst])
 	return ok and str(s.kind) == kind and not bool(s.solved)
 
 
@@ -913,3 +935,181 @@ func _hold(id: StringName) -> void:
 	if not inv.select_item(id):
 		inv.pick(id)
 	check("%s in the hand" % id, inv.hand() != null and inv.hand().id == id)
+
+
+# --- be the knight (Docs/MinePuzzles.md 21.4) ---------------------------------
+
+## Tile q's middle on its top (terrain frame, m).
+func _kr_mid(wr: MineWiring, s: Dictionary, q: Vector2i) -> Vector3:
+	var bx := PuzzleKnightRoom.tile_box(wr, s, q)
+	var m := (Vector3(bx[0]) + Vector3(bx[1]) + Vector3.ONE) * 0.5
+	return Vector3(m.x * stud, float(Vector3i(s.solve).y) * plate, m.z * stud)
+
+
+func _kr_open(wr: MineWiring, s: Dictionary) -> int:
+	var n := 0
+	for c in s.devs:
+		if wr.devices.has(c) and wr.devices[c].item == &"knight_tile" and bool(wr.devices[c].on):
+			n += 1
+	return n
+
+
+func _keys(down: bool, names: Array) -> void:
+	for a in names:
+		if down:
+			Input.action_press(a)
+		else:
+			Input.action_release(a)
+
+
+func _knight_room(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, _right: Vector3i) -> void:
+	check("wrench -> knight room", await _wrench(wr, sb, s, "knight_room"))
+	if str(s.kind) != "knight_room":
+		return
+	# The start in column 1 (the left; the first run's walk in failed there,
+	# 2026-12-16), its first jump not to a tile along a side wall (there the
+	# pawn wall-runs and flies on: 4.08 m, past the tile, 2026-12-16): the
+	# same kind laid again until it is.
+	for tries in 24:
+		var p1: Array = s.data.path[1] if (s.data.get("path", []) as Array).size() > 1 else [0, 0]
+		if int(s.data.start[0]) == 1 and int(p1[0]) > 0 and int(p1[0]) < 7:
+			break
+		PuzzleSites.reroll(wr, int(s.id), randi() % 100000, false)
+		await w._frames(8)
+	var rmid := _site_mid(s)
+	var rsize := PuzzleSites.ROOM_SIZE * stud
+	await _picture(rmid, -Vector3(fwd) * rsize * 0.95 + Vector3(0, rsize * 0.85, 0), "puzzles_knight_room.png")
+	var g := PuzzleKnightRoom.gap(s)
+	var kgap := PuzzleSites.at(wr, s, g.x + 1, 1, 6)
+	var kwall := PuzzleSites.at(wr, s, 0, 0, 6)
+	var tiles := (s.devs as Array).filter(func(c): return wr.devices.has(c) and wr.devices[c].item == &"knight_tile")
+	check("knight room: walls 4 bricks tall, open at the entrance; 64 tiles, shut",
+			BrickTerrain.solid_at(kgap.x, kgap.y, kgap.z) == 0 and BrickTerrain.solid_at(kwall.x, kwall.y, kwall.z) != 0
+			and tiles.size() == 64 and _kr_open(wr, s) == 0)
+	var path: Array = PuzzleSites.solution(wr, s)
+	var q0 := Vector2i(int(path[0][0]), int(path[0][1]))
+	var q1 := Vector2i(int(path[1][0]), int(path[1][1]))
+	var top_m := float(Vector3i(s.solve).y) * plate
+	# On foot outside the entrance, walked in onto the start.
+	var e := PuzzleSites.at(wr, s, g.x + 1, -2, 0)
+	w.set_on_foot(true, Vector3((e.x + 1.0) * stud, top_m + 0.05, (e.z + 0.5) * stud) - Vector3(fwd) * 0.0)
+	w.player.drive_uncaptured = true
+	FpsRig.face(w.cam, w.pawn, w.to_global(Vector3(fwd)) - w.to_global(Vector3.ZERO))
+	await w._frames(30)
+	_keys(true, [&"move_forward"])
+	var t0 := Time.get_ticks_msec()
+	while PuzzleKnightRoom._q(s.data.at) != q0 and Time.get_ticks_msec() - t0 < 4000:
+		await w.get_tree().physics_frame
+		if Time.get_ticks_msec() - t0 > 3900:
+			_kr_where(wr, s, "still walking in")
+	_keys(false, [&"move_forward"])
+	await w._frames(40)
+	_kr_where(wr, s, "walked in")
+	check("knight room: walked in onto the start: the knight's moves shut, the rest open (%d open)" % _kr_open(wr, s),
+			PuzzleKnightRoom._q(s.data.at) == q0 and _kr_open(wr, s) >= 64 - 1 - 8 and _kr_open(wr, s) <= 64 - 3)
+	# The board open round the start, from above: flown (a picture moves the
+	# flying camera; on foot it is the pawn's eyes). High over the board the
+	# feet land nowhere, so the board keeps its state; back on foot on the
+	# start, the same tile.
+	w.set_on_foot(false)
+	await _picture(rmid, Vector3(0, rsize * 1.1, 0) - Vector3(fwd) * 0.6, "puzzles_knight_room_open.png")
+	check("knight room: flown over it, the board as it was (%d open)" % _kr_open(wr, s),
+			PuzzleKnightRoom._q(s.data.at) == q0 and _kr_open(wr, s) >= 64 - 1 - 8)
+	w.set_on_foot(true, _kr_mid(wr, s, q0) + Vector3(0, 0.05, 0))
+	await w._frames(20)
+	# The run-jump: from the start's back, along the line to the next tile,
+	# a sprint and a tap of jump short of the start's edge.
+	var a := _kr_mid(wr, s, q0)
+	var b := _kr_mid(wr, s, q1)
+	var dir := Vector3(b.x - a.x, 0, b.z - a.z).normalized()
+	w.pawn.place(w.to_global(a - dir * 0.5 + Vector3(0, 0.05, 0)))
+	FpsRig.face(w.cam, w.pawn, w.to_global(dir) - w.to_global(Vector3.ZERO))
+	await w._frames(30)
+	_keys(true, [&"move_forward", &"sprint"])
+	var took := Vector3.INF
+	var landed := Vector3.INF
+	var reached := false
+	var was_air := false
+	t0 = Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 3000:
+		await w.get_tree().physics_frame
+		var feet: Vector3 = w.player_feet_local()
+		# Off at the point where the run's speed times a tap jump's time in
+		# the air (0.58 s) lands on the tile's middle, or at the start's edge.
+		var hv := Vector2(w.pawn.body.velocity.x, w.pawn.body.velocity.z).length()
+		var left := (b - feet).dot(dir)
+		if took == Vector3.INF and ((feet - a).dot(dir) >= 0.45 or (left <= hv * 0.58 and (feet - a).dot(dir) >= 0.0)):
+			took = feet
+			w.pawn.intents.jump = true
+		if took != Vector3.INF and not w.pawn.is_on_floor():
+			was_air = true
+		if was_air and w.pawn.is_on_floor() and landed == Vector3.INF:
+			landed = feet
+			_keys(false, [&"move_forward", &"sprint"])
+		reached = reached or PuzzleKnightRoom._q(s.data.at) == q1
+		if landed != Vector3.INF and Time.get_ticks_msec() - t0 > 1500:
+			break
+	_keys(false, [&"move_forward", &"sprint"])
+	var flat := Vector2(landed.x - took.x, landed.z - took.z).length() if landed != Vector3.INF and took != Vector3.INF else -1.0
+	print("[puzzles-gate] knight room: run-jump %s -> %s, %.2f m from take-off to landing (%.2f m from the start's middle); the gap over the open tile %.2f m"
+			% [q0, q1, flat, (took - a).dot(dir) if took != Vector3.INF else -1.0, _sq_m()])
+	check("knight room: a real run-jump lands on the next tile of the answer (%.2f m)" % flat, reached)
+	await w._frames(20)
+	# A fall: off the tile, towards the open tile beside it nearer the
+	# middle (never a knight's move: always open), into the pit.
+	if not bool(s.data.fallen):
+		var side := q1 + Vector2i(1 if q1.x < 4 else -1, 0)
+		var to_side: Vector3 = _kr_mid(wr, s, side) - w.player_feet_local()
+		FpsRig.face(w.cam, w.pawn, w.to_global(Vector3(to_side.x, 0, to_side.z).normalized()) - w.to_global(Vector3.ZERO))
+		await w._frames(4)
+		_keys(true, [&"move_forward"])
+		t0 = Time.get_ticks_msec()
+		while not bool(s.data.fallen) and Time.get_ticks_msec() - t0 < 3000:
+			await w.get_tree().physics_frame
+		_keys(false, [&"move_forward"])
+	await w._frames(30)
+	check("knight room: off the tile into the pit, every tile opens (%d)" % _kr_open(wr, s),
+			bool(s.data.fallen) and _kr_open(wr, s) == 64)
+	var pit_feet: Vector3 = w.player_feet_local()
+	check("knight room: down in the pit (%.2f m under the tiles)" % (top_m - pit_feet.y), top_m - pit_feet.y > 0.6)
+	await _picture(pit_feet + Vector3(0, 0.3, 0), -dir * 2.5 + Vector3(0, 2.2, 0), "puzzles_knight_room_pit.png")
+	# The climb out: at the entrance's ledge, run at it and jump.
+	var ge := PuzzleSites.at(wr, s, g.x + 1, 1, 0)
+	var gm := Vector3((ge.x + 0.5) * stud, top_m, (ge.z + 0.5) * stud)
+	var gin := PuzzleSites.at(wr, s, g.x + 1, 3, 0)
+	w.pawn.place(w.to_global(Vector3((gin.x + 0.5) * stud, pit_feet.y + 0.05, (gin.z + 0.5) * stud)))
+	await w._frames(20)
+	var to_gap := Vector3(gm.x, 0, gm.z) - Vector3(w.player_feet_local().x, 0, w.player_feet_local().z)
+	FpsRig.face(w.cam, w.pawn, w.to_global(to_gap.normalized()) - w.to_global(Vector3.ZERO))
+	# Held jump is the action; a jump starts on its press (an input event,
+	# which action_press does not send): pressed again every half second.
+	_keys(true, [&"move_forward", &"jump"])
+	t0 = Time.get_ticks_msec()
+	var pressed_at := -1000
+	while bool(s.data.fallen) and Time.get_ticks_msec() - t0 < 5000:
+		if Time.get_ticks_msec() - pressed_at > 500 and w.pawn.is_on_floor():
+			w.pawn.intents.jump = true
+			pressed_at = Time.get_ticks_msec()
+		await w.get_tree().physics_frame
+	_keys(false, [&"move_forward", &"jump"])
+	await w._frames(30)
+	_kr_where(wr, s, "climbed out")
+	check("knight room: climbed out by the entrance: the tiles shut, start again",
+			not bool(s.data.fallen) and _kr_open(wr, s) == 0 and PuzzleKnightRoom._q(s.data.at) == PuzzleKnightRoom.NONE)
+	w.player.drive_uncaptured = false
+	w.set_on_foot(false)
+	await w._frames(20)
+
+
+func _sq_m() -> float:
+	return PuzzleKnightRoom.SQ * stud
+
+
+## Where the feet are, for the log: the site's (u, v), the tile, over the tiles' top.
+func _kr_where(wr: MineWiring, s: Dictionary, what: String) -> void:
+	var p: Vector3 = w.player_feet_local()
+	var cell := Vector3i(floori(p.x / stud), 0, floori(p.z / stud))
+	var uv := PuzzleKnightRoom.uv_of(wr, s, cell)
+	print("[puzzles-gate] knight room, %s: feet %s, (u, v) %s, tile %s, %.2f m over the tiles; at %s, fallen %s, open %d, start %s, gap %s, on floor %s"
+			% [what, p, uv, PuzzleKnightRoom.tile_at_uv(uv), p.y - float(Vector3i(s.solve).y) * plate, str(s.data.at),
+			str(s.data.fallen), _kr_open(wr, s), str(s.data.start), PuzzleKnightRoom.gap(s), w.pawn.is_on_floor()])
