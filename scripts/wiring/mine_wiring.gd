@@ -232,6 +232,10 @@ const DEVICES := {
 	&"push_block": {"kind": "block", "plates": 3, "w": 2, "d": 2},
 	&"sokoban_crate": {"kind": "block", "plates": 9, "w": 2, "d": 2},
 	&"knight_tile": {"kind": "ktile", "plates": 1, "w": 4, "d": 4},
+	# A crate jam's crates (MinePuzzles.md 21.5): four bricks tall, laid along
+	# their facing as the sliding bricks are.
+	&"jam_crate": {"kind": "slide", "plates": 12, "w": 5, "d": 10, "facing": true},
+	&"jam_crate_long": {"kind": "slide", "plates": 12, "w": 5, "d": 15, "facing": true},
 	&"reset_lever": {"kind": "resetlever", "plates": 3, "facing": true},
 	# Stage 8 (section 46): generated traps' creative trap stone (wiring_dungeon.gd).
 	&"trap_stone": {"kind": "trapstone", "plates": 3, "w": 2, "d": 2, "facing": true},
@@ -652,8 +656,8 @@ func _live() -> bool:
 			return true    # a step on it, or spikes up hurting again
 	if not sites.is_empty() and PuzzleSites.waiting(self):
 		return true    # a played puzzle counting down to reset itself (MinePuzzles.md 14)
-	if not sites.is_empty() and PuzzleKnightRoom.live(self):
-		return true    # a knight room with the player near: its landings (MinePuzzles.md 21.4)
+	if not sites.is_empty() and PuzzleSites.room_live(self):
+		return true    # a room with the player near: its landings, its exit (MinePuzzles.md 21.4, 21.5)
 	if not rooms.is_empty() and WiringDungeon.waiting(self):
 		return true    # a sprung trap room counting down to re-arm (section 46)
 	return false

@@ -123,6 +123,18 @@ extends SceneTree
 ##              opens, the gold tile solves it; a cross or a non-L landing
 ##              gives way, the pit keeps the board open until the entrance,
 ##              then it shuts; saved and loaded part way; the reset lever.
+##   crate jam  (MinePuzzles.md 21.5) the board table (every answer, pushed by
+##              the game's rules, opens the exit in its graded pushes, none
+##              shorter, none open at the start, mirrored too; every grade
+##              filled); the rules (shut, behind, blocked, a square a push);
+##              laid in the world: the room's walls, margin, entrance and exit
+##              gaps, the step outside the exit, the marks, the tablet, the
+##              crates where the model says, sealed; refused from beside it,
+##              from on top, a pull; the exit stood on while shut (climbed
+##              over) does nothing; saved part way and loaded, the rest of the
+##              answer opens the way and the exit square solves it; the reset
+##              lever; 12 seeds by RMB from behind, solved only on the exit
+##              after the last push; a shutting push refused; a crate alone.
 ##   weigh      hold them down and sum, over many seeds: laid unsolved, their
 ##              plan of pushes (and the plate to stand on) solves them, the
 ##              plan short of its last push does not, a sum must be held.
@@ -194,6 +206,7 @@ func _init() -> void:
 	_circuit_wires()
 	_sokoban()
 	_knight_room()
+	_crate_jam()
 	_reset()
 	_items()
 	_w.queue_free()
@@ -435,7 +448,7 @@ func _new_seed() -> void:
 		seen.append(str(w.sites[id].kind))
 		var n := (w.sites[id].devs as Array).size()
 		var all := 0
-		for it in [&"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"sokoban_crate", &"knight_tile", &"slide_piece", &"slide_piece_long", &"slide_key", &"reset_lever", &"statue", &"laser", &"mirror", &"laser_receiver", &"weight_plate", &"jug", &"number_display", &"lever", &"lamp", &"and_gate",
+		for it in [&"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"sokoban_crate", &"knight_tile", &"jam_crate", &"jam_crate_long", &"slide_piece", &"slide_piece_long", &"slide_key", &"reset_lever", &"statue", &"laser", &"mirror", &"laser_receiver", &"weight_plate", &"jug", &"number_display", &"lever", &"lamp", &"and_gate",
 				&"or_gate", &"xor_gate", &"not_gate"]:
 			all += _parts(w, it).size()
 		_ok("  %s: its parts only, none of the old one's" % seen[-1], n > 0 and all == n, "%d vs %d" % [all, n])
@@ -2385,8 +2398,259 @@ func _knight_room() -> void:
 			and Vector3i(s.hi).x == 37 and _solid(far.x, far.y, far.z) == mat)
 	var pit := PuzzleSites.at(w, s, 10, 10, -2)
 	w.use_device(Vector3i.ZERO, "turn")
-	_ok("and on: back to 20 studs, the room's walls gone, its pit filled", str(s.kind) == PuzzleSites.KINDS[0]
+	_ok("on: a crate jam in the same room, the knight's pit filled, its tiles gone", str(s.kind) == "crate_jam"
+			and Vector3i(s.hi).x == 37 and _solid(far.x, far.y, far.z) == mat and _solid(pit.x, pit.y, pit.z) == mat
+			and _parts(w, &"knight_tile").is_empty() and _parts(w, &"jam_crate").size() + _parts(w, &"jam_crate_long").size() > 0)
+	w.use_device(Vector3i.ZERO, "turn")
+	_ok("and on: back to 20 studs, the room's walls gone, its crates too", str(s.kind) == PuzzleSites.KINDS[0]
 			and Vector3i(s.hi).x == 21 and _solid(far.x, far.y, far.z) == 0 and _solid(pit.x, pit.y, pit.z) == mat
-			and _parts(w, &"knight_tile").is_empty())
+			and _parts(w, &"jam_crate").is_empty() and _parts(w, &"jam_crate_long").is_empty())
 	w.free()
+	PuzzleSites.reseal(_w)
+
+
+# --- crate jam (MinePuzzles.md 21.5) -------------------------------------------
+
+## Feet in the middle of square `sq` (j * 6 + i), `dy` over the floor's top.
+func _cj_feet(w: MineWiring, s: Dictionary, sq: int, dy := 0.0) -> Vector3:
+	var i := sq % PuzzleCrateJam.N
+	var j := sq / PuzzleCrateJam.N
+	var a := PuzzleSites.at(w, s, PuzzleCrateJam.OFF + i * PuzzleCrateJam.SQ + 2, PuzzleCrateJam.OFF + j * PuzzleCrateJam.SQ + 2)
+	return Vector3((a.x + 0.5) * w._stud, float(Vector3i(s.solve).y) * w._plate + dy, (a.z + 0.5) * w._stud)
+
+
+## Push [crate, way] the player's way: stand behind its end, RMB.
+func _cj_push(w: MineWiring, s: Dictionary, m: Array) -> bool:
+	var n := int(m[0])
+	_bodies = [_cj_feet(w, s, PuzzleCrateJam.behind(s.data.pieces[n], int(m[1])))]
+	var ok := w.use_device(PuzzleCrateJam.device_of(w, s, n), "use")
+	_bodies = []
+	return ok
+
+
+## "" if every crate's device lies where the model says, else why not.
+func _cj_ok(w: MineWiring, s: Dictionary) -> String:
+	for n in (s.data.pieces as Array).size():
+		var dc := PuzzleCrateJam.device_of(w, s, n)
+		if not w.devices.has(dc):
+			return "crate %d has no device" % n
+		var r := PuzzleCrateJam.rect(w, s, s.data.pieces[n])
+		var lo: Vector3i = r[0]
+		var hi: Vector3i = r[1]
+		var cells: Array = w.cells_of(dc, w.devices[dc].item, int(w.devices[dc].facing))
+		var want := (hi.x - lo.x + 1) * (hi.y - lo.y + 1) * (hi.z - lo.z + 1)
+		if cells.size() != want:
+			return "crate %d: %d cells, its rectangle %d" % [n, cells.size(), want]
+		for q in cells:
+			if q.x < lo.x or q.y < lo.y or q.z < lo.z or q.x > hi.x or q.y > hi.y or q.z > hi.z:
+				return "crate %d: cell %s outside %s..%s" % [n, q, lo, hi]
+	return ""
+
+
+## Stand on the exit square (on the floor, or `dy` up) and tick.
+func _cj_exit(w: MineWiring, s: Dictionary, dy := 0.0) -> void:
+	_bodies = [_cj_feet(w, s, PuzzleCrateJam.cell(int(s.data.exit), PuzzleCrateJam.N - 1), dy)]
+	_ticks(w, 2)
+	_bodies = []
+
+
+func _crate_jam() -> void:
+	print("crate jam")
+	# The table: every answer, pushed by the game's rules, opens the exit in
+	# exactly its graded pushes; a search finds none shorter; none starts open;
+	# mirrored it still works.
+	var table := PuzzleCrateJam.table()
+	var t_ok := true
+	var detail := ""
+	var per := [0, 0, 0]
+	for k in table.size():
+		var b: Dictionary = table[k]
+		var e := int(b.entrance)
+		var x := int(b.exit)
+		var end := PuzzleCrateJam.play(b.pieces, e, b.solution)
+		var good: bool = not PuzzleCrateJam.is_open(b.pieces, e, x) and not end.is_empty() \
+				and PuzzleCrateJam.is_open(end, e, x) and (b.solution as Array).size() == int(b.moves) \
+				and e <= 1 and PuzzleCrateJam.region(b.pieces, e) != 0
+		if good and k % 4 == 0:
+			good = PuzzleCrateJam.solve(b.pieces, e, x).size() == int(b.moves)
+		if good and k % 4 == 1:
+			var mb := PuzzleCrateJam.mirrored(b)
+			var me := PuzzleCrateJam.play(mb.pieces, int(mb.entrance), mb.solution)
+			good = not me.is_empty() and PuzzleCrateJam.is_open(me, int(mb.entrance), int(mb.exit))
+		if not good:
+			t_ok = false
+			detail = "board %d" % k
+		for gi in 3:
+			var g: Array = PuzzleCrateJam.GRADES[gi]
+			if int(b.moves) >= int(g[0]) and int(b.moves) <= int(g[1]):
+				per[gi] += 1
+	_ok("the board table (%d): each answer opens the exit in its graded pushes, none shorter, none open at the start, mirrored too"
+			% table.size(), t_ok and table.size() >= 60, detail)
+	_ok("every grade has boards %s" % str(per), per.all(func(c): return c >= 15))
+	# The rules on boards of the probe's own.
+	_ok("a push that would cover the entrance: 'shut'", PuzzleCrateJam.why_not([[1, 1, 2, 1]], 1, 0, -1) == "shut")
+	_ok("from its other end it goes", PuzzleCrateJam.why_not([[1, 1, 2, 1]], 1, 0, 1) == "")
+	_ok("nowhere to stand behind its end (the board's edge): 'behind'", PuzzleCrateJam.why_not([[0, 2, 2, 0]], 1, 0, 1) == "behind")
+	_ok("a square behind it walled off from the entrance: 'behind'",
+			PuzzleCrateJam.why_not([[0, 1, 2, 0], [2, 0, 2, 1], [1, 3, 2, 0], [3, 2, 2, 0]], 0, 1, -1) == "behind")
+	_ok("against the board's edge: 'blocked'", PuzzleCrateJam.why_not([[4, 5, 2, 0]], 1, 0, 1) == "blocked")
+	_ok("a push moves it one square", PuzzleCrateJam.pushed([[1, 1, 2, 1]], 0, 1) == [[1, 2, 2, 1]])
+	# Laid in the world.
+	var ws := _plate_site("crate_jam", 7, 1)
+	var w: MineWiring = ws[0]
+	var s: Dictionary = ws[1]
+	var mat := PuzzleSites.temple_material()
+	var en := PuzzleCrateJam.span(int(s.data.entrance))
+	var ex := PuzzleCrateJam.span(int(s.data.exit))
+	_ok("a room site: 36 studs, its entrance clear of the solve brick and the lever",
+			Vector3i(s.hi).x - Vector3i(s.lo).x == 35 and (en.y < 15 or en.x > 20), "%s" % en)
+	var crates := _parts(w, &"jam_crate").size() + _parts(w, &"jam_crate_long").size()
+	_ok("its crates laid where the model says, sealed", crates == (s.data.pieces as Array).size() and _cj_ok(w, s) == ""
+			and _parts(w, &"jam_crate").all(func(c): return PuzzleSites.device_sealed(w, c)), _cj_ok(w, s))
+	var wall := PuzzleSites.at(w, s, 35, 20, 11)
+	var margin := PuzzleSites.at(w, s, 2, 20, 5)
+	_ok("walls 4 bricks tall, a stud of wall inside round the board, sealed", _solid(wall.x, wall.y, wall.z) == mat
+			and _solid(wall.x, wall.y + 1, wall.z) == 0 and _solid(margin.x, margin.y, margin.z) == mat and PuzzleSites.cell_sealed(margin))
+	var gin := PuzzleSites.at(w, s, en.x + 2, 1, 5)
+	var gin2 := PuzzleSites.at(w, s, en.x + 2, 2, 0)
+	var gout := PuzzleSites.at(w, s, ex.x + 2, 34, 5)
+	var gout2 := PuzzleSites.at(w, s, ex.x + 2, 33, 0)
+	var ostep := PuzzleSites.at(w, s, ex.x + 2, 36, -1)
+	var oair := PuzzleSites.at(w, s, ex.x + 2, 37, 6)
+	_ok("the entrance and the exit open through the wall and its margin", _solid(gin.x, gin.y, gin.z) == 0
+			and _solid(gin2.x, gin2.y, gin2.z) == 0 and _solid(gout.x, gout.y, gout.z) == 0 and _solid(gout2.x, gout2.y, gout2.z) == 0)
+	_ok("a step outside the exit at the floor's height, clear over it", _solid(ostep.x, ostep.y, ostep.z) == mat
+			and _solid(oair.x, oair.y, oair.z) == 0)
+	var ein := PuzzleSites.at(w, s, en.x + 2, PuzzleCrateJam.OFF + 2, -1)
+	var xin := PuzzleSites.at(w, s, ex.x + 2, PuzzleCrateJam.OFF + 5 * PuzzleCrateJam.SQ + 2, -1)
+	_ok("the entrance square inlaid dark, the exit's gold", _solid(ein.x, ein.y, ein.z) == PuzzleStatues._mat_named("dark stone")
+			and _solid(xin.x, xin.y, xin.z) == PuzzleStatues._mat_named("gold ore"))
+	var tab := _parts(w, &"clue_tile")
+	_ok("the rule tablet by the entrance", tab.size() == 1 and str(w.devices[tab[0]].text).begins_with("YOU ARE THE KEY"))
+	# Refusals: from the side, from on top, a pull; the exit before it is open.
+	var sol: Array = PuzzleSites.solution(w, s)
+	var before := str(s.data.pieces)
+	var n0 := int(sol[0][0])
+	var c0 := PuzzleCrateJam.device_of(w, s, n0)
+	var p0: Array = s.data.pieces[n0]
+	var bh := PuzzleCrateJam.behind(p0, int(sol[0][1]))
+	var side := -1
+	for q in PuzzleSlide.squares(p0):
+		for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var r: Vector2i = q + d
+			if r.x >= 0 and r.y >= 0 and r.x < 6 and r.y < 6 and (PuzzleCrateJam.region(s.data.pieces, int(s.data.entrance)) >> (r.y * 6 + r.x)) & 1 \
+					and PuzzleCrateJam.cell(r.x, r.y) != PuzzleCrateJam.behind(p0, 1) and PuzzleCrateJam.cell(r.x, r.y) != PuzzleCrateJam.behind(p0, -1):
+				side = PuzzleCrateJam.cell(r.x, r.y)
+	if side >= 0:
+		_bodies = [_cj_feet(w, s, side)]
+		w.use_device(c0, "use")
+		_ok("RMB from beside it, not behind an end: it stays, '[push it from its end]'",
+				str(s.data.pieces) == before and PuzzleSites.last_said == "[push it from its end]", PuzzleSites.last_said)
+	else:
+		_ok("(no square beside the first crate in this seed)", true)
+	_bodies = [_cj_feet(w, s, bh, 1.68)]
+	w.use_device(c0, "use")
+	_ok("RMB from over the square behind it (on a crate, in the air): it stays", str(s.data.pieces) == before)
+	_bodies = [_cj_feet(w, s, bh)]
+	w.use_device(c0, "use2")
+	_ok("shift + RMB never pulls it", str(s.data.pieces) == before and PuzzleSites.last_said == "[it is too heavy to pull]")
+	_cj_exit(w, s)
+	_ok("feet on the exit square while the way is shut (climbed over): not solved, and it says why",
+			not bool(s.solved) and PuzzleSites.last_said.begins_with("[nothing"), PuzzleSites.last_said)
+	_ok("RMB from right behind its end pushes it a square", _cj_push(w, s, sol[0]) and _cj_ok(w, s) == ""
+			and str(s.data.pieces[n0]) == str(PuzzleCrateJam.pushed(str_to_var(before), n0, int(sol[0][1]))[n0]), _cj_ok(w, s))
+	# Saved part way, loaded: the crates, and the rest of the answer solves it.
+	var saved: Variant = JSON.parse_string(JSON.stringify(w.to_save()))
+	var wb := _wiring()
+	wb.bodies_fn = func() -> Array: return _bodies
+	wb.restore(saved)
+	var sb: Dictionary = wb.sites.values()[0]
+	_ok("saved and loaded: the board and its crates", str(sb.kind) == "crate_jam"
+			and str(sb.data.pieces) == str(s.data.pieces) and _cj_ok(wb, sb) == "", _cj_ok(wb, sb))
+	var went := true
+	for i in range(1, sol.size()):
+		went = _cj_push(wb, sb, sol[i]) and went
+	_ticks(wb, 2)
+	_ok("  the rest of the answer pushed: the way open, not solved till you stand there", went and _cj_ok(wb, sb) == ""
+			and PuzzleCrateJam.is_open(sb.data.pieces, int(sb.data.entrance), int(sb.data.exit)) and not bool(sb.solved))
+	_cj_exit(wb, sb, 1.0)
+	_ok("  in the air over the exit: not yet", not bool(sb.solved))
+	_cj_exit(wb, sb)
+	_ok("  on the exit square: solved", bool(sb.solved))
+	wb.free()
+	# The reset lever: the crates back where they started.
+	w.use_device(_lever_of(w, s), "use")
+	_ok("the reset lever puts the crates back as they started", str(s.data.pieces) == before and _cj_ok(w, s) == ""
+			and not bool(s.solved))
+	w.free()
+	# Over many seeds and difficulties: the answer pushed by RMB from behind,
+	# the exit stood on after the last push solves it, and not before.
+	var all_ok := true
+	detail = ""
+	for sd in 12:
+		ws = _plate_site("crate_jam", 200 + sd, sd % 3)
+		w = ws[0]
+		s = ws[1]
+		var sl: Array = PuzzleSites.solution(w, s)
+		var g: Array = PuzzleCrateJam.GRADES[sd % 3]
+		var good: bool = sl.size() >= int(g[0]) and sl.size() <= int(g[1]) and _cj_ok(w, s) == ""
+		for i in sl.size():
+			if i == sl.size() - 1:
+				_cj_exit(w, s)
+				good = good and not bool(s.solved)
+			good = _cj_push(w, s, sl[i]) and good
+		good = good and _cj_ok(w, s) == ""
+		_cj_exit(w, s)
+		if not (good and bool(s.solved)):
+			all_ok = false
+			detail = "seed %d: %s" % [200 + sd, _cj_ok(w, s)]
+		w.free()
+	_ok("12 seeds, 3 difficulties: pushed by RMB along the answer, the exit solves it, not a push sooner", all_ok, detail)
+	# A push that would shut you away from the entrance: refused in the world
+	# (legal pushes made at random by RMB until one would shut).
+	var found := false
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	for sd in 30:
+		ws = _plate_site("crate_jam", 300 + sd, sd % 3)
+		w = ws[0]
+		s = ws[1]
+		for step in 30:
+			var ps: Array = s.data.pieces
+			var legal := []
+			for n in ps.size():
+				for sg in [1, -1]:
+					var why := PuzzleCrateJam.why_not(ps, int(s.data.entrance), n, sg)
+					if why == "shut" and not found:
+						found = true
+						var was := str(ps)
+						_cj_push(w, s, [n, sg])
+						_ok("a push that would shut you away from the entrance: refused, it says so (seed %d, %d pushes in)" % [300 + sd, step],
+								str(s.data.pieces) == was and _cj_ok(w, s) == ""
+								and PuzzleSites.last_said == "[it would shut you away from the entrance]", PuzzleSites.last_said)
+					elif why == "":
+						legal.append([n, sg])
+			if found or legal.is_empty():
+				break
+			_cj_push(w, s, legal[rng.randi_range(0, legal.size() - 1)])
+		w.free()
+		if found:
+			break
+	_ok("a shutting push was found to try", found)
+	# A crate alone: from behind its end it slides along, not from its side.
+	var w2 := _wiring()
+	_cells.clear()
+	w2.bodies_fn = func() -> Array: return _bodies
+	_ok("a jam crate placed alone on the ground", w2.place_device(Vector3i(0, 0, 0), &"jam_crate", false, false, 0))
+	var box := w2.device_box(Vector3i(0, 0, 0))
+	_bodies = [Vector3(box.get_center().x, 0.0, box.get_center().z + box.size.z * 0.5 + 0.5)]
+	w2.use_device(Vector3i(0, 0, 0), "use")
+	_ok("alone, RMB from its side: it stays", w2.devices.has(Vector3i(0, 0, 0)))
+	_bodies = [Vector3(box.position.x - 0.5, 0.0, box.get_center().z)]
+	w2.use_device(Vector3i(0, 0, 0), "use")
+	var moved := not w2.devices.has(Vector3i(0, 0, 0)) and w2.devices.size() == 1 \
+			and w2.device_box(w2.devices.keys()[0]).position.x > box.position.x
+	_ok("alone, RMB from behind its end: it slides away along its length", moved)
+	_bodies = []
+	w2.free()
 	PuzzleSites.reseal(_w)

@@ -182,27 +182,6 @@ static func _tablet(w, s: Dictionary) -> void:
 
 # --- the tick ------------------------------------------------------------------
 
-## Is there an unsolved knight room with the player near (the wiring keeps
-## ticking for it)?
-static func live(w) -> bool:
-	var p := Vector3.INF
-	for id in w.sites:
-		var s: Dictionary = w.sites[id]
-		if bool(s.solved) or not is_kind(str(s.kind)):
-			continue
-		if p == Vector3.INF:
-			p = PuzzleBlocks._player(w)
-			if p == Vector3.INF:
-				return false
-		var lo: Vector3i = s.lo
-		var hi: Vector3i = s.hi
-		var x := p.x / float(w._stud)
-		var z := p.z / float(w._stud)
-		if x >= lo.x - 8 and x <= hi.x + 9 and z >= lo.z - 8 and z <= hi.z + 9:
-			return true
-	return false
-
-
 ## Each tick of an unsolved knight room: where the player's feet are.
 static func tend(w, s: Dictionary) -> void:
 	if not s.data.has("start"):
