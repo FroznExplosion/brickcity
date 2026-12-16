@@ -2832,6 +2832,44 @@ spent and broken saved. `--gate=wiring --dungeon` -- 9 ok, D2's 2: the
 player 40 m off, the arrow wall re-arms after 60 s with its shooters full,
 and fires all four again when crossed.
 
+### 46.6 D3, built (2026-12-16): the floor kits
+
+The trap stone's RMB now steps through five kinds: spike corridor, arrow
+wall, crumbling bridge, the third step, the slide.
+
+- **Crumbling bridge** (16 long): a pit four courses deep across the room
+  (`_pit`: a box of wall round and under it, since the shell reaches only a
+  course down), spike strips on its floor that are always up (a NOT gate
+  with nothing at its back drives a wire row between two rows of strips),
+  steps up out of it at its far end. Over it a walkway two studs wide of 20
+  crumble tiles, from the near floor to the far floor, each held by the
+  last. A tile stepped on cracks and falls a second later.
+- **The third step** (14 long): pillars narrow the room to a passage two
+  studs wide. A trip string across it (its hooks in niches in the pillars)
+  feeds a counter of 3 in a lane inside the left pillar, then a pulse of 20
+  ticks, a wire brick in the pillar's face, a trapdoor four studs past the
+  string: the third passing opens it for two seconds. Under it a pit three
+  courses deep that runs on past the trapdoor and steps up at its end.
+- **The slide** (20 long): four rows of crumble tiles at the way in (the
+  floor under the middle two gone, two courses deep: no going back once they
+  fall), nine rows of ice, then two rows of spike strips either side of a
+  wire row, always up (a NOT gate in a lane behind the left wall, a wire
+  brick), before the way out.
+- **Re-arming** now places spent parts in passes until nothing more comes
+  back: a crumble walkway is held tile by tile, from whichever end stands.
+
+Tests: `wiring_dungeon_probe` -- 53 ok, D3's 14 (each kit laid with nothing
+missed and its parts counted; the bridge pit's spikes up with nobody near; a
+walkway tile stepped on falls, spent, its neighbours still hang, and comes
+back; the third step's trapdoor stays shut for two passings and opens on
+the third, then shuts; the slide's spike rows up, a crumble tile over its
+hole falls). `--gate=wiring --dungeon` -- 15 ok, D3's 6: each kit by RMB on
+the trap stone with nothing missed; the player standing on the bridge's
+walkway drops into the pit as the tile goes; three real passings open the
+trapdoor on the third only; the player on the slide's ice has the ice's grip.
+**Found by the gate**: a player just placed is still settling for a second
+or two (set a few tenths of a metre up): a check must wait for it.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

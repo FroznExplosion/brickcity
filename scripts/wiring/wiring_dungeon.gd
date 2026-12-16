@@ -38,10 +38,13 @@ extends RefCounted
 const SIDES: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]
 const COURSE := 3
 ## The kinds, in the order the trap stone steps them.
-const KINDS := ["spike_corridor", "arrow_wall"]
-const NAMES := {"spike_corridor": "Spike corridor", "arrow_wall": "Arrow wall"}
+const KINDS := ["spike_corridor", "arrow_wall", "crumbling_bridge", "third_step", "slide"]
+const NAMES := {"spike_corridor": "Spike corridor", "arrow_wall": "Arrow wall",
+		"crumbling_bridge": "Crumbling bridge", "third_step": "The third step", "slide": "The slide"}
 ## Studs along the facing, inside.
-const LONG := {"spike_corridor": 19, "arrow_wall": 14}
+const LONG := {"spike_corridor": 19, "arrow_wall": 14, "crumbling_bridge": 16, "third_step": 14, "slide": 20}
+## A pit's depth under a room's floor, plates (4 courses: deeper than a jump).
+const PIT := 12
 ## Studs across, inside; plates high, inside (6 courses: 2.5 m).
 const WIDE := 6
 const TALL := 18
@@ -153,6 +156,12 @@ static func _lay_room(w, r: Dictionary) -> void:
 			_make_spike_corridor(w, r, rng)
 		"arrow_wall":
 			_make_arrow_wall(w, r, rng)
+		"crumbling_bridge":
+			_make_crumbling_bridge(w, r, rng)
+		"third_step":
+			_make_third_step(w, r, rng)
+		"slide":
+			_make_slide(w, r, rng)
 	w._logic_dirty = true
 	w._changed()
 
@@ -283,6 +292,104 @@ static func _make_arrow_wall(w, r: Dictionary, _rng: RandomNumberGenerator) -> v
 			_load(w, r, WIDE + 1, up, k, &"arrow", ARROWS)
 
 
+## A pit `depth` plates deep under the floor over (i0..i1, k0..k1): a box of
+## wall round and under it (the shell reaches only a course down), then
+## cleared.
+static func _pit(w, r: Dictionary, i0: int, i1: int, k0: int, k1: int, depth: int) -> void:
+	_fill(w, r, i0 - 1, i1 + 1, -depth - COURSE, -COURSE - 1, k0 - 1, k1 + 1, wall_material())
+	_fill(w, r, i0, i1, -depth, -1, k0, k1, 0)
+
+
+## CRUMBLING BRIDGE: a pit four courses deep across the room, spike strips
+## on its floor (always up: a NOT gate with nothing at its back drives them),
+## steps up out of it at its far end. Over it a walkway two studs wide of
+## crumble tiles, held from the floor at both ends: each tile cracks when
+## stepped on and falls a second later. Run.
+static func _make_crumbling_bridge(w, r: Dictionary, _rng: RandomNumberGenerator) -> void:
+	var lng := int(r.long)
+	var bottom := -PIT
+	_pit(w, r, 0, WIDE - 1, 4, lng - 5, PIT)
+	# Steps out at the far end: a course a stud.
+	_fill(w, r, 0, WIDE - 1, bottom, bottom + COURSE - 1, lng - 7, lng - 5, floor_material())
+	_fill(w, r, 0, WIDE - 1, bottom + COURSE, bottom + 2 * COURSE - 1, lng - 6, lng - 5, floor_material())
+	_fill(w, r, 0, WIDE - 1, bottom + 2 * COURSE, bottom + 3 * COURSE - 1, lng - 5, lng - 5, floor_material())
+	# The spikes: NOT gate at (0, 4) facing on, a wire at (0, 5), a wire row
+	# at k = 6, strips either side of it.
+	_put(w, r, 0, bottom, 4, &"not_gate", "fwd")
+	_wire(w, r, 0, bottom, 5)
+	for i in WIDE:
+		_wire(w, r, i, bottom, 6)
+		_put(w, r, i, bottom, 7, &"spike_strip")
+	for i in range(1, WIDE):
+		_put(w, r, i, bottom, 5, &"spike_strip")
+	# The walkway, laid from the near floor outward (each held by the last),
+	# onto the far floor.
+	for k in range(3, lng - 3):
+		for i in [2, 3]:
+			_put(w, r, i, 0, k, &"crumble_tile")
+
+
+## THE THIRD STEP: the room narrows to a passage two studs wide between
+## pillars. A trip string across it (its hooks in niches in the pillars)
+## counts the passings: the third one opens a trapdoor four studs past it,
+## for two seconds (a counter of 3, then a pulse of 20 ticks). Under it a
+## pit three courses deep, with steps up out of its far end. The wiring is
+## in a lane inside the left pillar; a wire brick in the pillar's face drives
+## the trapdoor.
+static func _make_third_step(w, r: Dictionary, _rng: RandomNumberGenerator) -> void:
+	var lng := int(r.long)
+	var wall := wall_material()
+	var wire := WiringLinks.wire_material()
+	var trip := 4
+	var drop := 8
+	var deep := 3 * COURSE
+	_fill(w, r, 0, 1, 0, TALL - 1, 3, lng - 3, wall)
+	_fill(w, r, WIDE - 2, WIDE - 1, 0, TALL - 1, 3, lng - 3, wall)
+	# The left pillar's lane, the hooks' niches.
+	_fill(w, r, 0, 0, 0, COURSE - 1, trip, drop, 0)
+	_fill(w, r, 1, 1, 0, COURSE - 1, trip, trip, 0)
+	_fill(w, r, WIDE - 2, WIDE - 2, 0, COURSE - 1, trip, trip, 0)
+	_fill(w, r, 1, 1, 0, COURSE - 1, drop, drop, wire)
+	# The pit under the trapdoor and on past it, steps up at its end.
+	_pit(w, r, 2, 3, drop, drop + 3, deep)
+	_fill(w, r, 2, 3, -deep, -deep + COURSE - 1, drop + 2, drop + 3, floor_material())
+	_fill(w, r, 2, 3, -deep + COURSE, -deep + 2 * COURSE - 1, drop + 3, drop + 3, floor_material())
+	_put(w, r, 1, 0, trip, &"trip_hook", "right")
+	_put(w, r, WIDE - 2, 0, trip, &"trip_hook", "left")
+	_wire(w, r, 0, 0, trip)
+	_put(w, r, 0, 0, trip + 1, &"counter", "fwd", 3)
+	_wire(w, r, 0, 0, trip + 2)
+	_put(w, r, 0, 0, trip + 3, &"pulse", "fwd", 20)
+	_wire(w, r, 0, 0, drop)
+	_put(w, r, 2, 0, drop, &"trapdoor", "fwd")
+
+
+## THE SLIDE: crumble tiles at the way in (the floor under the middle two rows
+## gone: no going back once they fall), a long run of ice, then three rows of
+## spike strips always up (a NOT gate in a lane behind the left wall, the
+## wire through a wire brick) before the way out. Jump them -- off ice.
+static func _make_slide(w, r: Dictionary, _rng: RandomNumberGenerator) -> void:
+	var lng := int(r.long)
+	var wire := WiringLinks.wire_material()
+	var spikes := lng - 6   # S, wire, S at spikes .. spikes + 2
+	_pit(w, r, 0, WIDE - 1, 1, 2, 2 * COURSE)
+	for k in range(0, 4):
+		for i in WIDE:
+			_put(w, r, i, 0, k, &"crumble_tile")
+	for k in range(5, spikes):
+		for i in WIDE:
+			_put(w, r, i, 0, k, &"ice_tile")
+	_fill(w, r, -2, -2, 0, COURSE - 1, spikes - 1, spikes + 1, 0)
+	_fill(w, r, -1, -1, 0, COURSE - 1, spikes + 1, spikes + 1, wire)
+	_put(w, r, -2, 0, spikes - 1, &"not_gate", "fwd")
+	_wire(w, r, -2, 0, spikes)
+	_wire(w, r, -2, 0, spikes + 1)
+	for i in WIDE:
+		_wire(w, r, i, 0, spikes + 1)
+		_put(w, r, i, 0, spikes, &"spike_strip")
+		_put(w, r, i, 0, spikes + 2, &"spike_strip")
+
+
 # ---------------------------------------------------------------------------
 # Taking a room away (the trap stone laying another kind)
 
@@ -397,14 +504,22 @@ static func rearm(w, id: int) -> void:
 	var r: Dictionary = w.rooms.get(id, {})
 	if r.is_empty():
 		return
+	# Passes until nothing more comes back: a crumble walkway is held tile by
+	# tile, from whichever end still stands.
+	var placed := true
+	while placed:
+		placed = false
+		for e: Dictionary in r.stock:
+			var c: Vector3i = e.at
+			if r.spent.has(c) and not w.devices.has(c):
+				if w.place_device(c, StringName(str(e.item)), false, false, int(e.facing), int(e.setting)):
+					w.room_parts[c] = id
+					r.spent.erase(c)
+					placed = true
+			elif r.spent.has(c) and w.devices.has(c) and String(w.devices[c].item) == str(e.item):
+				r.spent.erase(c)
 	for e: Dictionary in r.stock:
 		var c: Vector3i = e.at
-		if r.spent.has(c) and not w.devices.has(c):
-			if w.place_device(c, StringName(str(e.item)), false, false, int(e.facing), int(e.setting)):
-				w.room_parts[c] = id
-				r.spent.erase(c)
-		elif r.spent.has(c) and w.devices.has(c) and String(w.devices[c].item) == str(e.item):
-			r.spent.erase(c)
 		if e.has("slots") and w.devices.has(c) and String(w.devices[c].item) == str(e.item) and not r.broken.has(c):
 			var want: Array = e.slots[0]
 			w.devices[c].slots[0] = ItemStack.make(StringName(str(want[0])), int(want[1]))
