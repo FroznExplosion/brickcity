@@ -781,7 +781,8 @@ the far tier skips them: `NoRills` in the coarse builders).
   a slope the bricks raise a bed a course here and drop a bank a course
   there; holding the water dried the stream (steep square 2606 -> 893
   water columns), letting it follow its bed spilt it (541 of 2158). So
-  their edges keep pieces (jut_probe: 48 of 72 across the water's edge).
+  their edges keep pieces (jut_probe: 48 of 72 across the water's edge);
+  the user's call (2026-12-16): leave them so, rather than widen streams.
 - **Numbers** (seed 424242, surface on): rivers grid 7093 -> 6664 water
   columns (-6 %: filled beds and wet banks about even, filling a little
   ahead), spill 37 -> 47 (2 % allowed), 0 standing over their bed. jut_probe
