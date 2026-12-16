@@ -68,13 +68,15 @@ static func push(w, c: Vector3i, dir: Vector3i) -> bool:
 ## Would the block at `own` stand at `nc`: its cells free, held up under
 ## every stud?
 static func _fits(w, own: Vector3i, nc: Vector3i, bodies: Array) -> bool:
-	var fp: Array = w.footprint(nc, ITEM, 0)
+	# The block's own size (a Sokoban crate is taller: PuzzleSokoban).
+	var item: StringName = w.devices[own].item if w.devices.has(own) else ITEM
+	var fp: Array = w.footprint(nc, item, 0)
 	var lo: Vector3i = fp[0]
 	var hi: Vector3i = fp[0]
 	for k in fp:
 		lo = PuzzleSites._min(lo, k)
 		hi = PuzzleSites._max(hi, k)
-	if not PuzzleSlide._cells_clear(w, lo, hi + Vector3i(0, w.plates_of(ITEM) - 1, 0), own, bodies):
+	if not PuzzleSlide._cells_clear(w, lo, hi + Vector3i(0, w.plates_of(item) - 1, 0), own, bodies):
 		return false
 	for k in fp:
 		if not _holds(w, k + Vector3i.DOWN, own):
@@ -106,7 +108,7 @@ static func weighs_on(w, c: Vector3i) -> bool:
 	var top: int = c.y + int(w.plates_of(d.item))
 	for k in w.footprint(c, d.item, int(d.facing)):
 		var dv = w._device_at(Vector3i(k.x, top, k.z))
-		if dv != null and w.devices.has(dv) and w.devices[dv].item in [ITEM, &"jug", &"statue"] and (dv as Vector3i).y == top:
+		if dv != null and w.devices.has(dv) and w.devices[dv].item in [ITEM, &"sokoban_crate", &"jug", &"statue"] and (dv as Vector3i).y == top:
 			return true
 	return false
 
@@ -114,13 +116,16 @@ static func weighs_on(w, c: Vector3i) -> bool:
 # --- the look -----------------------------------------------------------------
 
 ## A stone block, a darker band, four studs on top.
-static func build(w, root: Node3D, box: AABB) -> void:
+static func build(w, root: Node3D, box: AABB, colour := COLOUR) -> void:
 	var stud: float = w._stud
 	var h := box.size.y
 	w._add_box(root, Vector3(box.size.x * 0.97, h * 0.97, box.size.z * 0.97), Vector3(0, h * 0.485, 0),
-			w._mat(COLOUR, 0.8))
-	w._add_box(root, Vector3(box.size.x * 0.99, h * 0.16, box.size.z * 0.99), Vector3(0, h * 0.3, 0),
-			w._mat(COLOUR.darkened(0.35), 0.8))
+			w._mat(colour, 0.8))
+	# A dark band a brick up (a tall crate gets one a brick from its top too).
+	var band: float = w._plate * 0.48
+	for y in ([w._plate, h - w._plate * 1.5] if h > w._plate * 4.5 else [h * 0.3]):
+		w._add_box(root, Vector3(box.size.x * 0.99, band, box.size.z * 0.99), Vector3(0, y, 0),
+				w._mat(colour.darkened(0.35), 0.8))
 	for x in [-0.5, 0.5]:
 		for z in [-0.5, 0.5]:
 			var cyl := CylinderMesh.new()
@@ -129,7 +134,7 @@ static func build(w, root: Node3D, box: AABB) -> void:
 			cyl.height = w._plate * 0.5
 			var mi := MeshInstance3D.new()
 			mi.mesh = cyl
-			mi.material_override = w._mat(COLOUR, 0.8)
+			mi.material_override = w._mat(colour, 0.8)
 			mi.position = Vector3(x * stud, h + cyl.height * 0.5 - 0.005, z * stud)
 			root.add_child(mi)
 

@@ -589,6 +589,10 @@ static func _model(d: Dictionary) -> Node3D:
 				_part(inner, _box(Vector3(1.0, 0.7, 1.0)), _mat(col, 0.3), Vector3(0, 0.35, 0))
 				_part(inner, _box(Vector3(1.02, 0.14, 1.02)), _mat(Color(0.15, 0.12, 0.08), 0.6), Vector3(0, 0.27, 0))
 				_part(inner, _box(Vector3(0.4, 0.1, 0.4)), _mat(Color(1.0, 0.85, 0.4), 0.2, 1.0, true), Vector3(0, 0.75, 0))
+			elif dm == "trapstone":
+				# A dark 2x2 stone, a red warning mark on top (Docs/MineWiring.md 46).
+				_part(inner, _box(Vector3(1.0, 0.7, 1.0)), _mat(col, 0.8), Vector3(0, 0.35, 0))
+				_part(inner, _box(Vector3(0.5, 0.08, 0.5)), _mat(Color(0.72, 0.14, 0.1), 0.5), Vector3(0, 0.74, 0))
 			elif dm == "slide":
 				# A long brick lying flat (the item's colour), a pale arrow on top (+x).
 				_part(inner, _box(Vector3(1.1, 0.4, 0.55)), _mat(col, 0.6), Vector3(0, 0.2, 0))
