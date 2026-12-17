@@ -1591,6 +1591,7 @@ static void sky_column(const GenParams &p, uint32_t seed, int x, int z, BColumn 
         col.sky_stone[k] = r.stone;
         col.sky_ud[k] = r.ud;
     }
+    col.ground_p = col.bound_p;
     col.bound_p = std::max(col.bound_p, (col.sky_hi[col.sky_n - 1] + 1) * PLATES_PER_CELL - 1);
 }
 
@@ -1622,6 +1623,34 @@ bool sky_near(const GenParams &p, uint32_t seed, int x, int z) {
                 const SkyCell &s = sky_cell(p, seed, layer, i0 + di, j0 + dj);
                 const float dx = fx - s.cx, dz = fz - s.cz, reach = s.r * 1.45f;
                 if (s.on && dx * dx + dz * dz <= reach * reach) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+bool sky_near_rect(const GenParams &p, uint32_t seed, int x0, int z0, int x1, int z1) {
+    if (p.sky_any <= 0.0f) {
+        return false;
+    }
+    const float ax = (float)x0 * STUD_M, az = (float)z0 * STUD_M;
+    const float bx = (float)x1 * STUD_M, bz = (float)z1 * STUD_M;
+    const float g = sky_grid_m(p);
+    const int i0 = (int)std::floor(ax / g) - 1, i1 = (int)std::floor(bx / g) + 1;
+    const int j0 = (int)std::floor(az / g) - 1, j1 = (int)std::floor(bz / g) + 1;
+    for (int layer = 0; layer < p.sky_layers; ++layer) {
+        for (int j = j0; j <= j1; ++j) {
+            for (int i = i0; i <= i1; ++i) {
+                const SkyCell &s = sky_cell(p, seed, layer, i, j);
+                if (!s.on) {
+                    continue;
+                }
+                const float dx = s.cx - std::max(ax, std::min(s.cx, bx));
+                const float dz = s.cz - std::max(az, std::min(s.cz, bz));
+                const float reach = s.r * 1.45f;
+                if (dx * dx + dz * dz <= reach * reach) {
                     return true;
                 }
             }

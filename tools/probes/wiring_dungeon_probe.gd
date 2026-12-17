@@ -60,6 +60,19 @@ extends SceneTree
 ##   cavein    the cave-in: no misses; the block hangs on four release
 ##             bricks; crossing the string, after the delay, they let go;
 ##             the block gone: re-armed, laid again and held.
+##   laser     (D5) the laser hall: no misses; three receivers lit (the chest
+##             one round two mirrors), no shot; a body in the shin beam: its
+##             receiver dark, the four shooters fire, the alarm sounds; the
+##             chest beam cut on its first crossing: they fire again; nobody
+##             in the beams: all lit; everyone away: the shooters full.
+##   smoke     smoke and spikes: no misses; the turret shoots someone in the
+##             clear; the tiles at the way in: both vents smoke, the spikes
+##             after a delay, the turret blind in the smoke; the spikes' pulse
+##             over; the smoke thins and the turret sees again.
+##   guard     the guard post: no misses; someone inside who came round the
+##             tiles: the turret sleeps; across the way in's tiles it wakes
+##             after the delay and shoots, stays awake deeper in; across the
+##             way out's tiles it sleeps; everyone away: its arrows filled.
 ##   stone     a trap stone placed facing +z lays a spike corridor in front
 ##             of it (its door two studs ahead); RMB: an arrow wall in its
 ##             place, the corridor's parts gone, one room.
@@ -182,6 +195,12 @@ func _init() -> void:
 	_temple()
 	print("cavein")
 	_cave_in()
+	print("laser")
+	_laser_hall()
+	print("smoke")
+	_smoke()
+	print("guard")
+	_guard()
 	print("stone")
 	_stone_part()
 	WiringFloor.hurt_fn = Callable()
@@ -654,6 +673,139 @@ func _cave_in() -> void:
 	_drop_relay(r)
 	_away_rearm(r)
 	_ok("the block gone, everyone away: laid again and held", _w._solid(block) and _none_on(rel))
+
+
+func _fired(cells: Array) -> int:
+	var n := 0
+	for c: Vector3i in cells:
+		n += int(_w.devices.get(c, {}).get("fired", 0))
+	return n
+
+
+func _out(c: Vector3i) -> int:
+	return int(_w.devices.get(c, {}).get("out", -1))
+
+
+func _laser_hall() -> void:
+	var r := _laid("laser_hall", Vector3i(540, 0, 0), 23)
+	if r.is_empty():
+		return
+	_bodies = []
+	_ticks(4)
+	var chest := 3 * WiringDungeon.COURSE
+	var rec := [WiringDungeon.at(r, -1, 0, 3), WiringDungeon.at(r, -1, chest, 9), WiringDungeon.at(r, -1, 0, 12)]
+	var shooters := []
+	for k in [4, 7, 10, 13]:
+		shooters.append(WiringDungeon.at(r, -2, 2 * WiringDungeon.COURSE, k))
+	var alarm := WiringDungeon.at(r, -3, 0, 14)
+	_ok("three beams, every receiver lit (the chest one by two mirrors), no shot (%s, %d)" % [rec.map(_out), _fired(shooters)],
+			rec.map(_out) == [15, 15, 15] and _fired(shooters) == 0 and not bool(_w.devices.get(alarm, {}).get("on", true)))
+	_bodies = [_feet_on(r, 2, 0, 3)]
+	_ticks(3)
+	_ok("a body in the shin beam: its receiver dark, the four shooters fire once each, the alarm sounds (%s, %d shots)"
+			% [rec.map(_out), _fired(shooters)], _out(rec[0]) == 0 and _fired(shooters) == 4
+			and bool(_w.devices.get(alarm, {}).get("on", false)))
+	_bodies = []
+	_ticks(6)
+	_bodies = [_feet_on(r, 2, 0, 6)]
+	_ticks(3)
+	_ok("the chest beam's first crossing cut (after the mirrors, its receiver at k 9 dark): they fire again (%s, %d shots)"
+			% [rec.map(_out), _fired(shooters)], _out(rec[1]) == 0 and _out(rec[0]) == 15 and _fired(shooters) == 8)
+	_bodies = []
+	_ticks(4)
+	_ok("nobody in the beams: all lit, the alarm quiet", rec.map(_out) == [15, 15, 15]
+			and not bool(_w.devices.get(alarm, {}).get("on", true)))
+	_away_rearm(r)
+	var full := true
+	for c: Vector3i in shooters:
+		var s = _w.devices[c].slots[0]
+		full = full and s != null and (s as ItemStack).count == WiringDungeon.ARROWS
+	_ok("everyone away: the shooters are full again", full)
+
+
+func _smoke() -> void:
+	var r := _laid("smoke_and_spikes", Vector3i(600, 0, 0), 29)
+	if r.is_empty():
+		return
+	_bodies = []
+	_ticks(4)
+	var lng := int(r.long)
+	var head := 2 * WiringDungeon.COURSE
+	var tur := WiringDungeon.at(r, WiringDungeon.WIDE - 1, head, lng - 1)
+	var vents := [WiringDungeon.at(r, -1, head, 3), WiringDungeon.at(r, -1, head, 9)]
+	var strip := WiringDungeon.at(r, 2, 0, 8)
+	var mine := func() -> int:
+		var n := 0
+		for s in _w.smokes:
+			if vents.has(s.src):
+				n += 1
+		return n
+	_bodies = [_feet_on(r, 2, 0, 4)]
+	_ticks(12)
+	var f0 := _fired([tur])
+	_ok("the turret on its pillar is on and shoots someone in the clear corridor (%d shots)" % f0,
+			bool(_w.devices.get(tur, {}).get("sees", false)) and f0 > 0)
+	_bodies = [_feet_on(r, 2, 0, 1)]
+	_ticks(3)
+	var strip_early := bool(_w.devices.get(strip, {}).get("on", false))
+	_ok("on the tiles at the way in: both vents smoke, the spikes not up yet (%d clouds)" % mine.call(),
+			mine.call() == 2 and not strip_early)
+	_bodies = [_feet_on(r, 2, 0, 4)]
+	var up := false
+	var seen := false
+	var f1 := _fired([tur])
+	for i in 30:
+		_w.tick()
+		up = up or bool(_w.devices.get(strip, {}).get("on", false))
+		# Its last look (every WiringTurret.FIRE_EVERY ticks) was before the smoke.
+		if i >= WiringTurret.FIRE_EVERY:
+			seen = seen or bool(_w.devices.get(tur, {}).get("sees", false))
+	_ok("after the delay the spikes come up, and in the smoke the turret sees nobody (spikes %s, seen %s, %d shots)"
+			% [up, seen, _fired([tur]) - f1], up and not seen and _fired([tur]) == f1)
+	_ok("the spikes' pulse is over: down again", not bool(_w.devices.get(strip, {}).get("on", true)))
+	var thin := false
+	for i in 80:
+		_w.tick()
+		if mine.call() == 0 and bool(_w.devices.get(tur, {}).get("sees", false)):
+			thin = true
+			break
+	_ok("the smoke thins: the turret sees them again (%d clouds)" % mine.call(), thin)
+	_bodies = []
+
+
+func _guard() -> void:
+	var r := _laid("guard_post", Vector3i(660, 0, 0), 31)
+	if r.is_empty():
+		return
+	_bodies = []
+	_ticks(4)
+	var tur := WiringDungeon.at(r, 2, 3 * WiringDungeon.COURSE, 6)
+	_bodies = [_feet_on(r, 4, 0, 3)]
+	_ticks(15)
+	_ok("someone inside who came round the tiles: the turret sleeps (%d shots)" % _fired([tur]), _fired([tur]) == 0)
+	_bodies = [_feet_on(r, 4, 0, 1)]
+	_ticks(2)
+	_bodies = [_feet_on(r, 4, 0, 3)]
+	_ticks(5)
+	var early := _fired([tur])
+	_ticks(20)
+	_ok("across the way in's tiles: it wakes after the delay and shoots (%d then %d shots)" % [early, _fired([tur])],
+			early == 0 and _fired([tur]) > 0)
+	_bodies = [_feet_on(r, 4, 0, 10)]
+	_ticks(12)
+	_ok("still awake off the tiles, deeper in", int(_w.devices[tur].prev) > 0)
+	_bodies = [_feet_on(r, 4, 0, int(r.long) - 2)]
+	_ticks(3)
+	_bodies = [_feet_on(r, 4, 0, 10)]
+	_ticks(3)
+	var f := _fired([tur])
+	_ticks(25)
+	_ok("across the way out's tiles: it sleeps again (%d more shots)" % (_fired([tur]) - f),
+			int(_w.devices[tur].prev) == 0 and _fired([tur]) == f)
+	_bodies = []
+	_away_rearm(r)
+	var s = _w.devices[tur].slots[0]
+	_ok("everyone away: its arrows filled again (%s)" % [s], s != null and (s as ItemStack).count == WiringDungeon.TURRET_ARROWS)
 
 
 func _stone_part() -> void:

@@ -340,12 +340,15 @@ struct BColumn {
     int sky_n = 0;
     int sky_lo[2] = { 0, 0 }, sky_hi[2] = { 0, 0 };
     uint8_t sky_top[2] = { 0, 0 }, sky_under[2] = { 0, 0 }, sky_stone[2] = { 0, 0 }, sky_ud[2] = { 0, 0 };
+    /// With runs: `bound_p` before they raised it -- the highest plate the
+    /// ground can reach (TerrainGen2.md 18: the ground tile stops there).
+    int ground_p = 0;
 };
 
 /// The top plate of the ground under any floating island: where a scan for
 /// the ground (not an island) starts.
 inline int ground_bound_p(const BColumn &c) {
-    return c.sky_n > 0 ? std::min(c.bound_p, c.sky_lo[0] * 3 - 1) : c.bound_p;
+    return c.sky_n > 0 ? std::min(c.ground_p, c.sky_lo[0] * 3 - 1) : c.bound_p;
 }
 
 /// 0 classic (Field), 1 biomes.
@@ -386,6 +389,9 @@ int sky_fall_course(const GenParams &p, uint32_t seed, int x, int z);
 /// asks biome_column. A few kept cells, no noise: for passes that would
 /// not otherwise make the column (the sky light's floors).
 bool sky_near(const GenParams &p, uint32_t seed, int x, int z);
+/// Could any island reach a column of the stud rectangle [x0, x1) x [z0, z1)?
+/// sky_near for a rectangle (kept spots, no noise): false means none does.
+bool sky_near_rect(const GenParams &p, uint32_t seed, int x0, int z0, int x1, int z1);
 
 /// A river's water over column (x, z): its top course (water at and under
 /// it, over the bed), INT_MIN when the column is no channel. The first ask
