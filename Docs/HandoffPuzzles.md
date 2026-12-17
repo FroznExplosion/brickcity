@@ -47,25 +47,23 @@ The user has not ordered these yet; ask before starting any:
 - the **temples** (step 10). A temple is the other way, besides the wrench,
   that rooms are meant to appear.
 
-Open points noticed, not acted on:
-- **The Sokoban crate's description is stale.** It says the crate is "too
-  tall to climb", but at 1.26 m it is within the pawn's mantle (1.68 m). The
-  puzzle is not broken: pushes are judged on the model, and a square stood
-  on from a crate's top is never "behind" one. Only the text in
-  `content/base/data/items/wiring.json` and 4.9's note are out of date.
-- **The pawn's wall-run in the knight room** (21.4): a jump along a side
-  wall can carry 4.08 m and overshoot the tile. The user has not said
-  whether that is a challenge or a trick. The gate avoids those jumps.
-- **Water left under a site.** A site's `_level` clears the ground but not
-  standing water. The gate's own lake water shows on the water-levels
-  room's walkway in its pictures. This is true of every kind.
-- `inventory_layout_probe` fails one check on main ("(640, 400): the editor
-  tab keeps the size"). It is not from the puzzles.
+The open points the room puzzles left (MinePuzzles.md 21.7, 2026-12-16):
+- Fixed: the Sokoban crate's text no longer says it is too tall to climb.
+- Decided and fixed: the knight room's wall-run is a challenge (the user);
+  its tip says so.
+- Fixed: `inventory_layout_probe` passes again (the recipe editor's lists
+  clip their text).
+- **Still open: water left in a site's box.** Removing it cell by cell from
+  GDScript (about 14 000 queued removes for a room) slowed the fluid so much
+  that the gate's water-levels stop failed, so it was taken out. It needs a
+  box drain in `brick_fluid.cpp` that touches only wet cells (C++ in the
+  terrain and water area; every folder's library rebuilt). It waits for the
+  user's go-ahead.
 
 ## How to test
 
 - Probe: `--headless --path . --script res://tools/probes/puzzle_probe.gd`.
-  415 ok at the water levels merge. Every group's purpose is in its header.
+  415 ok (21.7). Every group's purpose is in its header.
 - Gate: `--path . res://scenes/terrain_test.tscn -- --gate=puzzles`.
   - It needs a window. Launch it from Git Bash in a worktree with
     `override.cfg` (CLAUDE.md), and **only when no other chat has a windowed

@@ -422,7 +422,10 @@ of a 3-stud grid of 2-stud blocks are not walked through. So Sokoban's
 blocks and walls want to be **three bricks tall** (1.26 m), its blocks
 **not pullable** (the pull of 13 would make it trivial), on the 3-stud grid.
 A player can still build stairs of their own bricks in a site -- a clever
-answer, as elsewhere. Built 2026-12-15 (section 21).
+answer, as elsewhere. Built 2026-12-15 (section 21). **Since then the pawn
+mantles** (a tap of jump and a ledge grab, 1.68 m), so a crate is climbed
+after all. That breaks nothing: a push is judged on the model, and a square
+stood on from a crate's top is never behind one (21.7).
 
 ### 4.10 Statues and rings
 
@@ -1321,7 +1324,7 @@ Asked what comes after step 8 and the circuits:
 ### 21.3 Step 1, built (2026-12-15): Sokoban
 
 4.9's findings set the rules: crates and walls **three bricks tall** (a
-jump and a step reach 0.89 m; 1.26 m is not climbed), **no pulling**, on the
+jump and a step reach 0.89 m), **no pulling**, on the
 3-stud grid. `scripts/puzzles/puzzle_sokoban.gd` (`PuzzleSokoban`), kind
 `sokoban`, part `sokoban_crate`.
 
@@ -1462,7 +1465,8 @@ plates of air: one fixed room size, so room kinds can swap within it (7 q7).
   from near the start's middle.
 - **By a side wall the pawn wall-runs and flies on.** A jump from (1, 0) to
   (0, 2), along the left wall, went 4.08 m and overshot the tile. For a
-  player that makes the edge columns harder (or a trick).
+  player that makes the edge columns harder. **The user, 2026-12-16: a
+  challenge, kept** (21.7).
 - From the pit (0.84 m) a jump at the entrance's edge mantles out.
 
 Tests: `puzzle_probe` 356 ok (332 before).
@@ -1740,4 +1744,54 @@ may; play must not).
 - The pale blue bricks on the walkway at the left in the pictures are the
   gate's own lake water from earlier stops, under the room's footprint (a
   site's `_level` clears the ground, not the water layer). That is true of
-  every kind, not this one; it is noted, not changed.
+  every kind, not this one. Still open: 21.7 says why.
+
+### 21.7 The open points (2026-12-16)
+
+The handoff after 21.6 left four points open; the user said to fix them.
+Three are fixed; the water is not.
+
+- **The wall-run in the knight room is a challenge** (the user,
+  2026-12-16). The pawn's movement is unchanged. A jump along a side wall
+  turns into a wall-run and carries about 4.1 m, past a knight's move. The
+  knight tile's tip says so: let go of forward, or crouch, to land short
+  (a wall-run starts only while moving forward along the flight, and a
+  crouch ends it). The gate still avoids those jumps: it tests the landings,
+  not the player.
+- **The Sokoban crate's text.** "Too tall to climb" is gone from its item
+  description: the pawn mantles 1.68 m, and the crate is 1.26 m. Climbing on
+  top gets you nowhere, since a push is judged on the model (4.9's note).
+- **Water standing in a site's box: tried, taken out, still open.**
+  `_level` clears the ground but not the fluid. The first try queued a
+  `BrickFluid.remove` for every cell of the cleared box after the clear (a
+  room: 36 x 36 studs x 11 courses, about 14 000 removes). `puzzle_probe`
+  passed, and the gate's pictures had no water left on the walkway, but the
+  gate failed at water levels in both runs: the tanks were still empty when
+  the gate read them 30 frames after the lay.
+  - A remove reaches its cell through `wcell`, which makes the cell and fills
+    in its column's generated fluid (springs, lakes, cave pools). 14 000 of
+    them, and the water they woke, kept the fluid's worker behind: 68 825
+    cells were still awake 2 s after the last run. The tanks' own `place`
+    commands waited behind them.
+  - Drying a box only once (on the first lay, not on each of the gate's up
+    to 40 re-lays) failed the same way: 68 887 awake. The single dry at the
+    knight room was enough.
+  - Without the drying the same gate passed (the tanks as the model says on
+    the first read) with 25 520 cells awake 2 s after the last run, against
+    0 on 2026-12-16. The water round this patch is busier than it was.
+  - The fix that would work: a fluid command that drains a box in one go,
+    on the fluid's worker, touching only the cells that hold water (no
+    `wcell` for a dry cell). That is C++ in `brick_fluid.cpp` (the terrain
+    and water area), and every folder's library must be rebuilt for it, the
+    main folder's too. It waits for the user's go-ahead.
+- **`inventory_layout_probe`** failed at 640 x 400: the editor tab's right
+  panel grew 10 px. The recipe editor's three lists (station, tab, load a
+  recipe) were as wide as their longest entry, and the recipe names grow
+  with the content. They now take the room they are given and clip their
+  text (`RecipeEditorPanel._narrow`). This is not a puzzles file; it is a
+  small fix in the inventory.
+
+Tests: `puzzle_probe` 415 ok, `inventory_layout_probe` 33 ok, 0 failed;
+`wiring_probe`, `wiring_traps_probe`, `wiring_medium_probe`,
+`wiring_dungeon_probe`, `inventory_probe`, `content_packs_probe`,
+`place_probe` pass. The puzzles gate passes without the drying.
