@@ -278,6 +278,10 @@ func _sky(c0: Vector2i) -> void:
 		var side := m + Vector3(r * 2.2 + 10.0, (top_m + bot_m) * 0.5 + 6.0, r * 1.2)
 		await _view(side, Vector3(m.x, (top_m + bot_m) * 0.5, m.z) - side, "sky_%d_side" % i, 220)
 		var under := m + Vector3(r * 1.1 + 6.0, bot_m - 16.0, r * 0.4)
+		# Over the ground there (an island over a valley is only a few metres
+		# up: the camera was in the ground).
+		var ug := BrickTerrain.ground_surface_plate(floori(under.x / stud), floori(under.z / stud))
+		under.y = maxf(under.y, (ug + 1) * plate + 2.0)
 		await _view(under, Vector3(m.x, bot_m, m.z) - under, "sky_%d_under" % i, 160)
 		var over := m + Vector3(-r * 1.2, top_m + 25.0, -r * 1.2)
 		await _view(over, Vector3(m.x, top_m, m.z) - over, "sky_%d_over" % i, 160)

@@ -134,8 +134,8 @@ All merged and pushed (main d4a6a9f0); main's DLL rebuilt. Worktree
    TerrainGen2.md 17.1). Rivers' edges too (17.2). Streams' edges keep
    half bricks: the user's call, 2026-12-16 -- leave them (whole bricks
    dried or spilt them; widening streams was the other way, declined).
-2. Islands as a separate piece (the user wants it, deferred): bakes an
-   island at its own height instead of one tall tile mask.
+2. ~~Islands as a separate piece~~ -- done 2026-12-17 (section 10 here,
+   TerrainGen2.md 18).
 3. Open from section 13-16: far-tier water cells at bank height (light blue
    blocks), flood outlines straight where the reach ends, rivers short on
    the spawn's continent (small basins), river-network build (~40 ms a
@@ -216,4 +216,44 @@ rebuilding main's godot-cpp through theirs at the same time).
   - To test a water rule fast: count `river_at` columns and spill on a
     grid with `jagged_surface` off vs on (the 17.2 numbers came that way;
     mine_world's river check is the same count).
+
+## 10. Update 2026-12-17 (fourth chat): islands as their own piece
+
+Branch `tgen-rills`, worktree `C:\dev\bc-rills`. The user's choices
+(2026-12-16): split, plus a farther range; the ground under an island a
+normal top, trees too.
+
+- The split is per column: the ground tile owns each column's plates under
+  its lowest island plate, `BrickTerrain.build_island` the rest. A
+  thread-local part (`t_part`) runs build_tile's whole bake for the island
+  piece; every tile-keyed bake cache keys by `piece_key`.
+  `BColumn.ground_p` is the ground's own bound under islands.
+- `TerrainIslands` streams the pieces 10 tiles round the eye
+  (`-- --island-radius=N`); `-- --no-island-pieces` is the tall tile as
+  before. On by default (C++ and the mine world).
+- Trees under islands (Trees.scatter, `_under_island`).
+- Numbers and probes: TerrainGen2.md 18. New probe `island_piece_probe`
+  (headless, 10 s). All 8 generator probes, terrain_vis and the new one pass
+  with it on (and the 9 with it off before it was turned on).
+- Merged in two steps: the bake with the flag off (main 6e898c9a), then the
+  streaming, on.
+
+**Traps this round:**
+- `BrickTerrain.release_caches` is not bound; flipping `set_island_pieces`
+  bumps the field version (every kept cell made again), which is what the
+  cost rounds use.
+- An island piece's columns with no island have their "top" at the
+  window's floor: pieces and top boxes there are dropped
+  (`pack_sampled`, `make_colliders`). Anything new that walks a tile's
+  columns' tops must skip `tp < lo_owned()` in an island piece.
+- Readers that take a tile's live cells as the column's cells (solid_at,
+  the light) are why the ground keeps live cells only when its window holds
+  no island plate.
+- The heat log does not run on this PC (SetupNewPC.md 4): no heat numbers
+  after windowed runs.
+
+**Open:** islands past 10 tiles are still not drawn (no far meshes); no
+island shadows; block light does not cross from an island piece to the
+ground under it (5 m and more apart). Next in order: item 3 of the list in
+section 8.
 
