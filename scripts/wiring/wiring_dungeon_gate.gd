@@ -18,10 +18,14 @@ extends RefCounted
 ##             _floor_kits.
 ##   heavy     (D4) the collapsing bridge, the crusher hall, the temple run,
 ##             the cave-in: see _heavy_kits.
+##   sight     (D5) the laser hall, smoke and spikes, the guard post: see
+##             _sight_kits.
 ##   picture   user://dev/wiring_dungeon_spikes.png, wiring_dungeon_arrows.png,
 ##             wiring_dungeon_bridge.png, wiring_dungeon_slide.png,
 ##             wiring_dungeon_collapse.png, wiring_dungeon_crusher.png,
-##             wiring_dungeon_temple.png, wiring_dungeon_cavein.png.
+##             wiring_dungeon_temple.png, wiring_dungeon_cavein.png,
+##             wiring_dungeon_laser.png, wiring_dungeon_smoke.png,
+##             wiring_dungeon_guard.png.
 
 var g = null
 var w: Node = null
@@ -172,6 +176,7 @@ func run(gate) -> void:
 	w.set_on_foot(false)
 	await _floor_kits(wr, s, y, stud, plate)
 	await _heavy_kits(wr, s, y, stud, plate)
+	await _sight_kits(wr, s, y, stud, plate)
 
 
 ## Stage 8 D3, the floor kits, each laid by RMB on the same trap stone:
@@ -611,4 +616,118 @@ func _heavy_kits(wr: MineWiring, s: Vector3i, y: int, stud: float, plate: float)
 	g.check("cavein: across the string, the block comes down out of the roof by the way in (held %s, now %s; %d pieces of it in the corridor; release bricks then %s, now %s; %s; player %s for %s)"
 			% [held, _solid(block), fallen, trip_rel, _releases(wr, r), outs, w.player_feet_local(), feet.call(r, 2, 0, 10)], held and not _solid(block) and fallen >= 1)
 	await g._picture(feet.call(r, 2, 0, 9) + Vector3(0, 1.0, 0), Vector3(0.0, 0.8, 3.0), "wiring_dungeon_cavein.png")
+	w.set_on_foot(false)
+
+
+## Shots by the shooters (or turrets) at `cells`.
+func _shots(wr: MineWiring, cells: Array) -> int:
+	var n := 0
+	for c: Vector3i in cells:
+		n += int(wr.devices.get(c, {}).get("fired", 0))
+	return n
+
+
+## Stage 8 D5, the sight kits, each by RMB on the same trap stone:
+##   laser     the laser hall: every receiver lit (the chest beam round its
+##             two mirrors); the player steps into the shin beam -- its
+##             receiver goes dark, the four shooters fire, the alarm sounds.
+##   smoke     smoke and spikes: the player on the tiles at the way in --
+##             both vents smoke, the spikes come up after the delay, and the
+##             turret, blind in the smoke, does not shoot; the smoke thins and
+##             it shoots.
+##   guard     the guard post: the player inside without crossing the tiles
+##             -- the turret sleeps; across them it wakes and shoots.
+func _sight_kits(wr: MineWiring, s: Vector3i, y: int, stud: float, plate: float) -> void:
+	var feet := func(r: Dictionary, i: int, dy: int, k: int) -> Vector3:
+		var c := WiringDungeon.at(r, i, dy, k)
+		return Vector3((c.x + 0.5) * stud, c.y * plate + 0.05, (c.z + 0.5) * stud)
+	var co := WiringDungeon.COURSE
+	# --- laser hall
+	var r: Dictionary = await _next_kind(wr, s, "laser_hall", "a laser hall")
+	if r.is_empty():
+		return
+	await w._frames(20)
+	var rec := [WiringDungeon.at(r, -1, 0, 3), WiringDungeon.at(r, -1, 3 * co, 9), WiringDungeon.at(r, -1, 0, 12)]
+	var shooters := []
+	for k in [4, 7, 10, 13]:
+		shooters.append(WiringDungeon.at(r, -2, 2 * co, k))
+	var alarm := WiringDungeon.at(r, -3, 0, 14)
+	var lit := []
+	for c: Vector3i in rec:
+		lit.append(int(wr.devices.get(c, {}).get("out", -1)))
+	w.set_on_foot(true, feet.call(r, 2, 0, 3))
+	var dark := false
+	var sounded := false
+	for i in 30:
+		await w._frames(3)
+		dark = dark or int(wr.devices.get(rec[0], {}).get("out", 15)) == 0
+		sounded = sounded or bool(wr.devices.get(alarm, {}).get("on", false))
+		if _shots(wr, shooters) >= 4 and sounded:
+			break
+	g.check("laser: every receiver lit; the player steps into the shin beam -- its receiver goes dark, the four shooters fire, the alarm sounds (lit %s, dark %s, %d shots, alarm %s)"
+			% [lit, dark, _shots(wr, shooters), sounded], lit == [15, 15, 15] and dark and _shots(wr, shooters) >= 4 and sounded)
+	w.set_on_foot(false)
+	await g._picture(feet.call(r, 2, 0, 6) + Vector3(0, 1.0, 0), Vector3(-1.4, 1.4, -3.4), "wiring_dungeon_laser.png")
+	# --- smoke and spikes
+	r = await _next_kind(wr, s, "smoke_and_spikes", "smoke and spikes")
+	if r.is_empty():
+		return
+	await w._frames(20)
+	var tur := WiringDungeon.at(r, WiringDungeon.WIDE - 1, 2 * co, int(r.long) - 1)
+	var vents := [WiringDungeon.at(r, -1, 2 * co, 3), WiringDungeon.at(r, -1, 2 * co, 9)]
+	var strip := WiringDungeon.at(r, 2, 0, 8)
+	var clouds := func() -> int:
+		var n := 0
+		for sm in wr.smokes:
+			if vents.has(sm.src):
+				n += 1
+		return n
+	w.set_on_foot(true, feet.call(r, 2, 1, 1))
+	await w._frames(14)
+	w.set_on_foot(false)
+	w.set_on_foot(true, feet.call(r, 2, 0, 4))
+	var f0 := _shots(wr, [tur])
+	var most := 0
+	var up := false
+	for i in 40:
+		await w._frames(3)
+		most = maxi(most, clouds.call())
+		up = up or bool(wr.devices.get(strip, {}).get("on", false))
+	var blind := _shots(wr, [tur]) - f0
+	g.check("smoke: on the tiles at the way in -- both vents smoke, the spikes come up after the delay, the turret shoots nothing through the smoke (%d clouds, spikes %s, %d shots)"
+			% [most, up, blind], most == 2 and up and blind == 0)
+	await g._picture(feet.call(r, 2, 0, 6) + Vector3(0, 0.8, 0), Vector3(-1.2, 1.2, -3.4), "wiring_dungeon_smoke.png")
+	w.set_on_foot(true, feet.call(r, 2, 0, 4))
+	var f1 := _shots(wr, [tur])
+	var shot := false
+	for i in 150:
+		await w._frames(3)
+		if clouds.call() == 0 and _shots(wr, [tur]) > f1:
+			shot = true
+			break
+	g.check("smoke: the smoke thins -- the turret sees the player and shoots (%d clouds, %d shots)" % [clouds.call(), _shots(wr, [tur]) - f1], shot)
+	w.set_on_foot(false)
+	# --- guard post
+	r = await _next_kind(wr, s, "guard_post", "a guard post")
+	if r.is_empty():
+		return
+	await w._frames(20)
+	var gt := WiringDungeon.at(r, 2, 3 * co, 6)
+	w.set_on_foot(true, feet.call(r, 4, 0, 3))
+	await w._frames(60)
+	var asleep: bool = _shots(wr, [gt]) == 0 and int(wr.devices.get(gt, {}).get("prev", 1)) == 0
+	w.set_on_foot(false)
+	w.set_on_foot(true, feet.call(r, 4, 1, 1))
+	await w._frames(14)
+	w.set_on_foot(false)
+	w.set_on_foot(true, feet.call(r, 4, 0, 3))
+	var woke := false
+	for i in 40:
+		await w._frames(3)
+		if _shots(wr, [gt]) > 0:
+			woke = true
+			break
+	g.check("guard: inside without crossing the tiles the turret sleeps; across them it wakes and shoots (asleep %s, %d shots)"
+			% [asleep, _shots(wr, [gt])], asleep and woke)
+	await g._picture(feet.call(r, 2, 0, 6) + Vector3(0, 1.0, 0), Vector3(-1.4, 1.4, -3.4), "wiring_dungeon_guard.png")
 	w.set_on_foot(false)
