@@ -324,6 +324,11 @@ Deep Caves, Flat.
 - 2026-12-11: **stage 5b built** (section 15): lakes as network nodes,
   estuaries, river lines on the map. Left of stage 5: wetlands, rivers on
   the far tier, closed basins without a river, underground rivers.
+- 2026-12-16: rills cut whole bricks, on; rivers' edges whole bricks
+  (17.1, 17.2).
+- 2026-12-17: **islands as their own piece** (section 18): baked apart
+  from the ground (per column), streamed 10 tiles out by TerrainIslands,
+  the ground under them a normal top with trees. On by default.
 
 ## 10. Stage 1 as built (2026-12-09)
 
@@ -538,7 +543,7 @@ Deep Caves, Flat.
   triangles 13.0k / 6.3k. It is the island's own bricks -- about a second
   ground surface -- not the air. Smaller would need fewer faces (the spiky
   underside is most of them) or the island as its own part. **The user
-  (2026-12-12): islands should be a separate piece; deferred till later.**
+  (2026-12-12): islands should be a separate piece; deferred till later.** Done 2026-12-17 (18).
 - **Islands follow the bricks' rule** (the user, 2026-12-12): a loose group
   of `float_cells` (500, Bricks tab) or more stays where it is, smaller ones
   fall once an edit reaches them (TerrainRegions.md 11, with the fitted
@@ -548,7 +553,8 @@ Deep Caves, Flat.
   stray cell fall (plain and `--fitted`).
 - Open: island far meshes (the
   coarse tier does not draw them; past the near tiles they are gone);
-  island shadows on the far tier.
+  island shadows on the far tier. **2026-12-17: islands are their own piece
+  (18), streamed 10 tiles out; past that still none, and no shadows.**
 
 ## 14. Stage 5a as built (2026-12-11, branch terrain-gen2)
 
@@ -791,3 +797,73 @@ the far tier skips them: `NoRills` in the coarse builders).
   hold rule). (17.1's "river" numbers were a wide stream's: the probe now
   tells them apart.) New probe API
   `BrickTerrain.river_kind(x, z)`: 1 river, 2 stream, 0 neither.
+
+## 18. Islands as their own piece (2026-12-17, branch tgen-rills)
+
+The user (2026-12-12, again 2026-12-16): islands should be a piece of their
+own; with it, seen further off, and the ground under them a normal top
+(grass, pattern bricks, trees). Before, a tile with an island baked ONE box
+from the ground's floor up to the island's top (13): the island was the
+column's top, so the ground under it was drawn as cut faces (a cave floor),
+with no top pieces and no trees, and past the near tiles the islands were
+gone (the coarse tier draws only the ground).
+
+- **The split is per column** (`island_cap`): a column's islands start at
+  its lowest island plate (`sky_lo[0] * 3`); the ground tile owns the plates
+  under it, the island piece that plate and those over it -- a block laid on
+  an island is the island's, one under it the ground's. Per column, so a
+  hill beside an island never forces the two into one box. `BColumn.ground_p`
+  keeps `bound_p` from before the islands raised it, so `ground_bound_p` is
+  the ground's own bound and the ground tile's window stops there (it
+  reached up to the island's bottom before: the air gap sampled for nothing).
+- **The bake**: `BrickTerrain.build_island(tx, tz)` runs build_tile's whole
+  bake with a thread-local part (`t_part` 1): `sample_tile` takes the window
+  from the tile's lowest island plate (one guard plate of air under it, not
+  owned) to its highest island bound, the other part's plates air. Every
+  cache a surface bake keys by its tile keys by `piece_key` (the generated
+  cells, the packs, the region cache and its kept parts); the fit's
+  generated tops follow the part (`brick::bake_part`). A column with no
+  island over it has nothing in the piece: its pieces and top box are
+  dropped (its "top" was the window's floor: a floor in the sky). The
+  ground keeps live cells only where its window holds no island plate
+  (readers take live cells as the column's cells); an island piece keeps
+  none.
+- **Reads by part**: brick finding (`find_brick_cell`, `find_bricks`), the
+  collapse survey and rain (`rain_top`) read the island piece's top course
+  where the cell is an island's (`brick::part_at`, `PartScope`);
+  `surface_plate` stays the highest (the island's top), and
+  `BrickTerrain.ground_surface_plate(x, z)` is the ground's under it.
+- **Streaming**: `TerrainIslands` (scripts/terrain/terrain_islands.gd), a
+  child of the mine world beside TerrainDeep: the island pieces of the
+  tiles in a square of `radius` 10 tiles (112 m; `-- --island-radius=N`)
+  round the eye, against the ground's 3 detailed (5 kept). A tile asks
+  `island_window` on a worker first -- the island spots, no noise
+  (`sky_near_rect`, then `sky_near` a column) -- and one without islands is
+  kept as none. Colliders within the ground's collide radius; studs,
+  scatter and details within their ranges; no sun shadow (the ground's is
+  baked, as before). An edit's box (and its light box) rebakes the pieces
+  whose islands it reaches; falling-piece holds as TerrainDeep's.
+- **Trees under islands** (`Trees.scatter`): where a tree spot has an
+  island over it, the ground under it grows one too, at its own jitter (the
+  felling key is x, z), where the island's underside clears the tallest
+  tree (19 courses and a brick).
+- **On by default**; `-- --no-island-pieces` in the mine world (and
+  `BrickTerrain.set_island_pieces(false)`) is the tall tile as before.
+
+**Numbers** (island_piece_probe, seed 424242, 12 island tiles, 3 rounds
+interleaved, a new field each bake so nothing is kept):
+
+| | tall tile (off) | ground + island piece (on) |
+|---|---|---|
+| bake, ms a tile | 27.3 | 10.4 + 14.9 = 25.3 |
+| live cells kept, 12 tiles | 6.1 MB | 0.9 MB (the ground's; none for islands) |
+| triangles | 116.4k | 117.0k |
+| top pieces | 2958 | 5965 (the ground under the islands has them now) |
+| studs | 17.7k | 13.5k (that ground was a cave floor, studded more often) |
+
+**Probes**: `island_piece_probe` (new): island_window finds every island
+tile and none where no island is; the ground bake draws nothing in an
+island's run, the island piece nothing (triangle or box) under its lowest
+island plate; the ground's top under an island is the ground's; both parts
+pass the audit (every exposed face drawn, no air in a box, every touched
+cell collided); off is as before. The generator probes pass with it on.

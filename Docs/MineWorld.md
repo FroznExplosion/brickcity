@@ -600,6 +600,11 @@ The design it follows:
 - Collision: the cave colliders (section 13) per section, within the collide
   radius; sections take the same hold while flying fast (section 14) and
   live inside the mine world node (section 15).
+- **Floating islands are a tier of their own** (2026-12-17,
+  Docs/TerrainGen2.md 18): the surface tiles stop under each column's
+  islands, and `TerrainIslands` streams the island pieces
+  (`BrickTerrain.build_island`) 10 tiles round the eye, further than the
+  detailed tiles. `-- --no-island-pieces`: in the tiles as before.
 
 
 ## 17. Where the GPU goes (`-- --gate=gpu`, 2026-11-20)

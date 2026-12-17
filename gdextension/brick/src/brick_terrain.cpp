@@ -1007,12 +1007,6 @@ static inline int part_bound(const BColumn &c, int part) {
     return cap == INT_MAX ? c.bound_p : ground_bound_p(c);
 }
 int brick::bake_part() { return island_pieces() ? t_part : 0; }
-int brick::part_at(int x, int yp, int z) {
-    if (!island_pieces() || !biomes_on() || !sky_near(gen_params(), g_field.seed, x, z)) {
-        return 0;
-    }
-    return yp >= island_cap(biome_column(g_field.seed, x, z)) ? 1 : 0;
-}
 brick::PartScope::PartScope(int part) : was(t_part) { t_part = part; }
 brick::PartScope::~PartScope() { t_part = was; }
 
@@ -12832,6 +12826,12 @@ Vector2i BrickTerrain::island_window(int tx, int tz) {
 }
 
 void BrickTerrain::set_thread_part(int part) { t_part = part == 1 ? 1 : 0; }
+int brick::part_at(int x, int yp, int z) {
+    if (!island_pieces() || !biomes_on() || !sky_near(gen_params(), g_field.seed, x, z)) {
+        return 0;
+    }
+    return yp >= island_cap(biome_column(g_field.seed, x, z)) ? 1 : 0;
+}
 int BrickTerrain::ground_surface_plate(int x, int z) { return ground_plate(x, z); }
 void BrickTerrain::set_mesh_region(int studs) {
     g_mesh_region.store(studs == 16 ? 16 : 0, std::memory_order_relaxed);
