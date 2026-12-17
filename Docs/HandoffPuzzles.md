@@ -128,7 +128,7 @@ Open points noticed, not acted on:
   - Before new work: `git merge main`, then rebuild (`python -m SCons` in
     `gdextension/brick`) if C++ came in.
   - Merge into main from the main folder
-    (`C:\Users\lbaun\OneDrive\Desktop\Godot Games\brickcity`) with
+    (`C:\dev\brickcity`; it was in OneDrive until 2026-12-16) with
     `git merge --no-ff puzzles-room`, then `git push origin main`.
   - The main folder has the user's own uncommitted edit to CLAUDE.md: leave
     it.

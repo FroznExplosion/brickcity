@@ -63,6 +63,11 @@ can become cloud-only placeholders (brickcity's `.git` already is a OneDrive
 reparse point), and 3.5 GB churns. `Documents` is redirected to OneDrive too,
 so use a plain folder, e.g. `C:\dev\brickcity` (copy with Godot and all chats closed, then work only in the new copy).
 
+**Done 2026-12-16:** copied to `C:\dev\brickcity` (every file checked: same count and bytes); the
+live worktrees (`C:\dev\bc-rills`, `C:\Users\lbaun\bc-dungeon`, `C:\Users\lbaun\bc-puzzles-room`)
+repaired to it, and bc-dungeon's godot-cpp junction relinked to its godot-cpp. The OneDrive copy is
+deleted once OneDrive is unlinked. A "Godot Games" shortcut on the Desktop opens `C:\dev`.
+
 ## 4. First steps after the install (a Claude chat can do these)
 
 In brickcity's main folder:
