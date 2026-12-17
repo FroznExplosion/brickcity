@@ -86,7 +86,7 @@ static func evaluate(w, bodies: Array) -> void:
 					d.timer = int(d.timer) - 1
 					if int(d.timer) == 0:
 						gone.append(c)
-				elif w._pressed(c, bodies) or not held(w, c):
+				elif w._pressed(c, bodies) or _under_body(w, c, bodies) or not held(w, c):
 					d.timer = CRUMBLE_TICKS
 					d["cracked"] = true
 					w._show_device(c)
@@ -113,6 +113,27 @@ static func evaluate(w, bodies: Array) -> void:
 			fall_look(w, c)
 			w.remove_device(c, false)
 	floors(w)
+
+
+## How far round the feet a body stands (about a pawn's radius,
+## Pawn.BODY_RADIUS 0.26 m).
+const BODY_REACH := 0.25
+
+
+## Is someone standing on a crumble tile, even partly: their footprint
+## (BODY_REACH round the feet) over it, the feet at its top? A body is wider
+## than a stud: one standing still where a tile fell was held up by the edges
+## of the tiles round the hole and never dropped (section 46.7).
+static func _under_body(w, c: Vector3i, bodies: Array) -> bool:
+	var box: AABB = w.device_box(c)
+	var top := box.end.y
+	for p in bodies:
+		var q: Vector3 = p
+		if q.x >= box.position.x - BODY_REACH and q.x <= box.end.x + BODY_REACH \
+				and q.z >= box.position.z - BODY_REACH and q.z <= box.end.z + BODY_REACH \
+				and q.y >= top - 0.25 and q.y <= top + 0.5:
+			return true
+	return false
 
 
 ## What the floor under feet at `feet` (terrain frame) is: "glue", "ice" or "".

@@ -43,6 +43,23 @@ extends SceneTree
 ##   slide     the slide: no misses; 24 crumble tiles, 54 ice tiles; the spike
 ##             rows at its end up; a crumble tile over the hole stepped on
 ##             falls.
+##   collapse  (D4) a collapsing bridge: no misses; four release bricks
+##             holding a deck (one placed brick, 2 x 10); the tiles before it
+##             -> after the delay all four
+##             let go; the deck gone (the collapse's part, done here by hand):
+##             everyone away, it is laid again and they hold.
+##   crusher   the crusher hall: no misses; both slabs hang up; someone on
+##             the first slab's tiles: it comes down on them (hurt -- the
+##             probe's hurt_fn takes the body's whole box for a crush), the
+##             second stays up; off: it goes up again. The left blade hurts
+##             one in its sweep, not one on the far side.
+##   temple    the temple run: no misses; the idol (a jug) weighs on its plate, the
+##             boulder waits; the idol taken, the boulder is let go (spent);
+##             re-armed without its idol it does not come back (broken: the
+##             room wants nothing more).
+##   cavein    the cave-in: no misses; the block hangs on four release
+##             bricks; crossing the string, after the delay, they let go;
+##             the block gone: re-armed, laid again and held.
 ##   stone     a trap stone placed facing +z lays a spike corridor in front
 ##             of it (its door two studs ahead); RMB: an arrow wall in its
 ##             place, the corridor's parts gone, one room.
@@ -127,10 +144,13 @@ func _init() -> void:
 	_w = _new_wiring()
 	WiringTraps.edit_fn = func(lo: Vector3i, hi: Vector3i, mat: int) -> void: _box_edit(lo, hi, mat)
 	var hurt := [0]
-	WiringFloor.hurt_fn = func(_w2, box: AABB, _m: float, _whole := false, _skip := INF) -> int:
+	WiringFloor.hurt_fn = func(_w2, box: AABB, _m: float, whole := false, _skip := INF) -> int:
 		var n := 0
 		for f: Vector3 in _bodies:
-			if box.grow(0.1).has_point(f + Vector3(0, 0.05, 0)):
+			if whole:
+				if AABB(f - Vector3(0.3, 0.0, 0.3), Vector3(0.6, 1.8, 0.6)).intersects(box):
+					n += 1
+			elif box.grow(0.1).has_point(f + Vector3(0, 0.05, 0)):
 				n += 1
 		hurt[0] += n
 		return n
@@ -154,6 +174,14 @@ func _init() -> void:
 	_third()
 	print("slide")
 	_slide()
+	print("collapse")
+	_collapse()
+	print("crusher")
+	_crusher(hurt)
+	print("temple")
+	_temple()
+	print("cavein")
+	_cave_in()
 	print("stone")
 	_stone_part()
 	WiringFloor.hurt_fn = Callable()
@@ -420,7 +448,12 @@ func _bridge() -> void:
 	_ok("the pit's spikes are up with nobody near", bool(_dev(r, 2, -WiringDungeon.PIT, 7).get("on", false))
 			and bool(_dev(r, 2, -WiringDungeon.PIT, 5).get("on", false)))
 	var tile := WiringDungeon.at(r, 2, 0, 6)
-	_bodies = [_feet_on(r, 2, 1, 6)]
+	# Near the tile's corner away from the two checked beside it: from its
+	# middle a body's footprint (WiringFloor.BODY_REACH) reaches them too.
+	var on := _feet_on(r, 2, 1, 6)
+	var sh := (on - _feet_on(r, 3, 1, 7)).sign() * 0.12
+	sh.y = 0.0
+	_bodies = [on + sh]
 	_ticks(3)
 	var cracked := bool(_dev(r, 2, 0, 6).get("cracked", false))
 	_ticks(12)
@@ -481,6 +514,146 @@ func _slide() -> void:
 	_ticks(15)
 	_bodies = []
 	_ok("a crumble tile over the hole, stepped on, falls (spent)", not _w.devices.has(tile) and r.spent.has(tile))
+
+
+func _laid(kind: String, at: Vector3i, sd: int) -> Dictionary:
+	WiringDungeon.misses.clear()
+	var id := WiringDungeon.make_room(_w, at, 0, kind, sd)
+	_ok("%s is laid, nothing missed (%s)" % [kind, WiringDungeon.misses], id > 0 and WiringDungeon.misses.is_empty())
+	return _w.rooms.get(id, {})
+
+
+func _all_on(cells: Array) -> bool:
+	for c: Vector3i in cells:
+		if not _w.devices.has(c) or not bool(_w.devices[c].on):
+			return false
+	return true
+
+
+func _none_on(cells: Array) -> bool:
+	for c: Vector3i in cells:
+		if not _w.devices.has(c) or bool(_w.devices[c].on) or not _w._solid(c):
+			return false
+	return true
+
+
+func _drop_relay(r: Dictionary) -> void:
+	for e: Array in r.relay:
+		_w._edited(_box_edit(e[0], e[1], 0))
+
+
+## Everyone 40 m off room `r` (out of AWAY_M, within LOADED_M) for AWAY_TICKS.
+func _away_rearm(r: Dictionary) -> void:
+	var stud := BrickWorld.get_stud_metres()
+	var mid := (Vector3(r.lo) + Vector3(r.hi) + Vector3.ONE) * 0.5 * stud
+	_bodies = [Vector3(mid.x, 0.0, mid.z + 40.0)]
+	_ticks(PuzzleSites.AWAY_TICKS + 40)
+	_bodies = []
+
+
+func _collapse() -> void:
+	var r := _laid("collapsing_bridge", Vector3i(300, 0, 0), 11)
+	if r.is_empty():
+		return
+	_bodies = []
+	_ticks(4)
+	var rel := [WiringDungeon.at(r, 2, -6, 4), WiringDungeon.at(r, 3, -6, 4), WiringDungeon.at(r, 2, -6, 13), WiringDungeon.at(r, 3, -6, 13)]
+	var deck := WiringDungeon.at(r, 2, -2, 8)
+	var dc := Vector3i(deck.x, -1, deck.z)
+	_ok("four release bricks laid and holding, the deck on them (one placed brick: %s)" % [_placed.get(dc, Vector4i())],
+			_none_on(rel) and _w._solid(deck) and _placed.has(dc) and _placed[dc].z * _placed[dc].w == 20)
+	_bodies = [_feet_on(r, 3, 1, 1)]
+	_ticks(2)
+	_bodies = []
+	var early := _all_on(rel)
+	var went := false
+	for i in 14:
+		_w.tick()
+		went = went or _all_on(rel)
+	_ok("the tiles -> after the delay, all four let go (not at once: %s)" % (not early), went and not early)
+	_drop_relay(r)
+	_ok("the deck gone: the room wants re-arming", WiringDungeon.needs(_w, r))
+	_away_rearm(r)
+	_ok("everyone away: the deck is laid again as one brick, the release bricks hold", _w._solid(deck) and _none_on(rel)
+			and _placed.has(dc) and not WiringDungeon.needs(_w, r))
+
+
+func _crusher(hurt: Array) -> void:
+	var r := _laid("crusher_hall", Vector3i(360, 0, 0), 13)
+	if r.is_empty():
+		return
+	_bodies = []
+	_ticks(6)
+	var up1 := WiringDungeon.at(r, 2, WiringDungeon.TALL - 3, 4)
+	var dn1 := WiringDungeon.at(r, 2, 3, 4)
+	var up2 := WiringDungeon.at(r, 2, WiringDungeon.TALL - 3, 10)
+	_ok("both slabs hang up", _w._solid(up1) and _w._solid(up2) and not _w._solid(dn1))
+	var h0: int = hurt[0]
+	_bodies = [_feet_on(r, 2, 1, 5)]
+	_ticks(24)
+	_ok("someone stopping on the first slab's tiles: it comes down on them (hurt %d), the second stays up"
+			% (int(hurt[0]) - h0), _w._solid(dn1) and not _w._solid(up1) and int(hurt[0]) > h0 and _w._solid(up2))
+	_bodies = []
+	_ticks(24)
+	_ok("off the tiles: it goes up again", _w._solid(up1) and not _w._solid(dn1))
+	h0 = hurt[0]
+	_bodies = [_feet_on(r, 4, 0, 13)]
+	_ticks(12)
+	var far: int = int(hurt[0]) - h0
+	h0 = hurt[0]
+	_bodies = [_feet_on(r, 1, 0, 13)]
+	_ticks(12)
+	_ok("the left blade hurts one in its sweep (%d), not one on the far side (%d)" % [int(hurt[0]) - h0, far],
+			int(hurt[0]) > h0 and far == 0)
+	_bodies = []
+
+
+func _temple() -> void:
+	var r := _laid("temple_run", Vector3i(420, 0, 0), 17)
+	if r.is_empty():
+		return
+	_bodies = []
+	_ticks(6)
+	var up: int = WiringDungeon.RISE.temple_run
+	var land := int(r.long) - 3
+	var bc := WiringDungeon.at(r, 2, up, land + 1)
+	var sc := WiringDungeon.at(r, 1, up, land - 2)
+	var pc := WiringDungeon.at(r, 1, up - 1, land - 2)
+	_ok("the idol weighs on its plate (%d), the boulder waits" % int(_w.devices.get(pc, {}).get("out", -1)),
+			_w.devices.has(sc) and _w.devices.has(bc) and int(_w.devices.get(pc, {}).get("out", 0)) > 0)
+	var rolled0: int = _w.boulders_rolled
+	_w.remove_device(sc, true)
+	_ticks(4)
+	_ok("the idol taken: the boulder is let go (spent)", not _w.devices.has(bc) and _w.boulders_rolled > rolled0
+			and r.spent.has(bc))
+	_away_rearm(r)
+	_ok("re-armed without its idol: the boulder stays gone, the room wants nothing more",
+			not _w.devices.has(bc) and r.broken.has(bc) and not r.spent.has(bc) and not WiringDungeon.needs(_w, r))
+
+
+func _cave_in() -> void:
+	var r := _laid("cave_in", Vector3i(480, 0, 0), 19)
+	if r.is_empty():
+		return
+	_bodies = []
+	_ticks(4)
+	var t := WiringDungeon.TALL + 6
+	var rel := [WiringDungeon.at(r, 1, t, 2), WiringDungeon.at(r, WiringDungeon.WIDE - 2, t, 2),
+			WiringDungeon.at(r, 1, t, 4), WiringDungeon.at(r, WiringDungeon.WIDE - 2, t, 4)]
+	var block := WiringDungeon.at(r, 2, WiringDungeon.TALL + 1, 3)
+	_ok("the block hangs on four release bricks; the string is strung", _none_on(rel) and _w._solid(block)
+			and _w.pairs.has(WiringDungeon.at(r, 0, 0, 10)))
+	_bodies = [_feet_on(r, 2, 0, 10)]
+	_ticks(2)
+	_bodies = []
+	var went := false
+	for i in 14:
+		_w.tick()
+		went = went or _all_on(rel)
+	_ok("crossing the string: after the delay, all four let go", went)
+	_drop_relay(r)
+	_away_rearm(r)
+	_ok("the block gone, everyone away: laid again and held", _w._solid(block) and _none_on(rel))
 
 
 func _stone_part() -> void:

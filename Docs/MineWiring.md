@@ -2870,6 +2870,93 @@ trapdoor on the third only; the player on the slide's ice has the ice's grip.
 **Found by the gate**: a player just placed is still settling for a second
 or two (set a few tenths of a metre up): a check must wait for it.
 
+### 46.7 D4, built (2026-12-16): the heavy kits
+
+The trap stone's RMB now steps through nine kinds: the five before, then the
+collapsing bridge, the crusher hall, the temple run, the cave-in.
+
+- **Collapsing bridge** (18 long): a pit across the room, steps up out of it
+  at the far end, and over it a deck: ONE placed brick, 2 x 10 studs, resting
+  at its ends on four release bricks on the pit's rim, a course under the
+  floor's. (The bond holds a course only by what is over or under it, never
+  by what is beside it, and a placed brick is a brick of its own: the deck
+  rests on the release bricks and on nothing else.) A row of pressure tiles a
+  stud before it -> a delay of 5 -> a row of wire brick under the floor
+  against the release bricks at each end (the far one reached by a wire round
+  the gap, in a lane behind the left wall, a stripe down the wall at each
+  end). Whoever crosses the tiles is half a second onto the deck when it
+  drops, and the real collapse takes it into the pit. Disarm: shoot a stripe,
+  or jump the tiles and run.
+- **Crusher hall** (18 long): two slabs (a course of three 2 x 3 placed
+  bricks under a course of two bridging them: one clutched group) hang in
+  pockets in the ceiling on winches in niches of the side walls. A NOT gate
+  keeps each winch powered (up); a row of pressure tiles under a slab -> a
+  delay of 6 -> its NOT: whoever stops under it, the slab comes down four
+  courses (`CRUSH_TRAVEL`) on them, and goes up once they are off. Near the
+  way out two blades swing in the walls, always (left, then right). The NOT
+  gates are laid already on (`_set_out`), so a slab does not move on the
+  first tick.
+- **The temple run** (20 long, climbs `RISE` 9 plates): from a hall at the
+  way in, a passage three studs wide climbs a ramp (a plate a stud) to a
+  landing where a boulder fills it; the way on is a door at the landing's
+  height, past the boulder. Near the ramp's top the idol -- a jug (it weighs
+  even empty; a statue may not stand on a plate) on a weight plate -> wire
+  in the passage's wall -> the back of a NOT gate against the boulder. Take
+  the idol and the boulder is let go down the ramp and out through the hall;
+  dodge into the alcove beside the way in. Leave it, and the boulder blocks
+  the way on. The plate is laid at the jug's weight, so the boulder does not
+  go on the first tick.
+- **Cave-in** (14 long): by the way in, a block of rock (4 x 3 studs, two
+  courses) in a shaft over the corridor, an air gap round its sides, HANGING
+  from four release bricks between its top and the rock over the shaft. A
+  trip string near the way out -> a delay of 5 -> a stripe down the left
+  wall -> a ring of wire in the rock touching the release bricks: they let
+  go and the real collapse drops the block, burying the way back.
+- **What a trap drops is laid again.** A room remembers the bricks its trap
+  drops (`relay`: the deck, the block; saved with the room). Re-arming lays
+  them again where they are air, once its release bricks hold again; a
+  placed brick (the deck) comes back as one brick, and only when all of it
+  is gone. A room with a dropped relay wants re-arming.
+- **A trap whose trigger is gone for good is spent for good.** A spent part
+  that would go off the moment it is placed again (the temple's boulder,
+  with its idol taken) is taken back and counted broken: the room wants
+  nothing more.
+- **Crumble tiles crack under anyone standing partly on them**
+  (`WiringFloor._under_body`, a body's footprint `BODY_REACH` 0.25 m round
+  the feet), not only under the feet: a body is wider than a stud, and one
+  standing still where a tile fell was held up by the tiles round the hole
+  and never dropped (found by the gate on the crumbling bridge).
+
+Tests: `wiring_dungeon_probe` -- 71 ok, D4's 18 (each kit laid with nothing
+missed; the bridge's four release bricks hold a deck of one placed brick,
+the tiles -> after the delay all four let go, the deck gone the room wants
+re-arming and, everyone away, it is laid again as one brick and held; both
+crusher slabs hang, one stopping on the first slab's tiles is crushed while
+the second stays up, off the tiles it goes up again, the left blade hurts
+one in its sweep and not one on the far side; the idol weighs on its plate,
+taken the boulder is let go, re-armed without the idol it stays gone,
+broken; the cave-in's block hangs on four release bricks, crossing the
+string lets them go, and re-arming lays the block again). `--gate=wiring
+--dungeon` -- 24 ok, D4's 9: each kit by RMB on the trap stone with
+nothing missed; the player across the tiles onto the deck falls with it into
+the pit; a zombie held on the first slab's tiles is crushed (its health
+drops) and the slab goes up again once it is gone; the idol taken, the
+boulder rolls more than 3.5 m down toward the way in; the player across the
+string, the block comes down out of the roof and lies in the corridor.
+
+**Found by the gate and by laying the real kit on real ground:**
+
+- The collapsing bridge's deck never fell: the kit's own top step out of
+  the pit sat under the deck's end and held it up. The step now stops
+  either side of the deck.
+- The gate lays every room in the same place, so what one room left (a pit
+  under the floor, fallen pieces, a rolling boulder, rubble thrown as the
+  room was laid) spoiled the next. The gate now takes the player away,
+  takes the release bricks, fills the ground under the room and clears the
+  air over it, and waits for the collapse to settle before each kind.
+- Held zombies are no bodies to the wiring (`MineWiring.creature_feet`): the
+  crusher check counts its one itself, as the medium gate does.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,
