@@ -217,7 +217,7 @@
 		"push_block": { "name": "Pushable block", "kind": "device", "model": "block", "max_stack": 16, "hand": "any", "colour": "#78706b", "glyph": "B",
 			"description": "A heavy 2x2 stone block. Right-click: push it a step away from you; shift + right-click: pull it a step towards you. It climbs onto a plate or pressure tile, and its weight presses it." },
 		"sokoban_crate": { "name": "Stone crate", "kind": "device", "model": "block", "max_stack": 16, "hand": "any", "colour": "#786b5c", "glyph": "C",
-			"description": "A 2x2 stone crate three bricks tall: too tall to climb. In a crate puzzle, stand right behind it and right-click: it moves one cell away from you. It cannot be pulled, and it will not move if that would shut you in." },
+			"description": "A 2x2 stone crate three bricks tall. In a crate puzzle, stand right behind it and right-click: it moves one cell away from you. Climbing on top gets you nowhere: a push is only ever from the floor behind it. It cannot be pulled, and it will not move if that would shut you in." },
 		"knight_tile": { "name": "Knight tile", "kind": "device", "model": "pplate", "max_stack": 64, "hand": "any", "colour": "#cbc7b8", "glyph": "N",
 			"description": "A 4x4 stone floor tile that drops open in two leaves. A knight room's board is made of them: land only a knight's move from the last one." },
 		"jam_crate": { "name": "Jam crate", "kind": "device", "model": "slide", "max_stack": 16, "hand": "any", "colour": "#8f663d", "glyph": "J",
