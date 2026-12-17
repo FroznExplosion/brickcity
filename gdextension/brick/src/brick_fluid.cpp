@@ -1316,6 +1316,8 @@ uint32_t g_rain_seq = 0;
 /// A column's top solid plate (packed_tops), or INT_MIN.
 int rain_top(int x, int z) {
     const int tx = fdiv(x, SX), tz = fdiv(z, SX);
+    // Under an island the rain lands on it (Docs/TerrainGen2.md 18).
+    const PartScope part(part_at(x, INT_MAX, z));
     const std::shared_ptr<const TileTops> pk = packed_tops(tx, tz);
     if (!pk || pk->top.size() < (size_t)(SX * SX)) return INT_MIN;
     return pk->top[(size_t)(x - tx * SX) + (size_t)SX * (size_t)(z - tz * SX)];

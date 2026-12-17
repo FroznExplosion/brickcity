@@ -664,6 +664,16 @@ uint32_t field_serial();
 /// The part this thread bakes (Docs/TerrainGen2.md 18): 0 the ground (the
 /// whole tile with island pieces off), 1 a tile's floating islands.
 int bake_part();
+/// The part that owns plate `yp` of column (x, z): 1 where island pieces are
+/// on and the plate is at or over the column's lowest island plate, else 0.
+/// part_at(x, INT_MAX, z): the part of the column's top.
+int part_at(int x, int yp, int z);
+/// This thread bakes and reads tops for `part` while it lives.
+struct PartScope {
+    int was;
+    explicit PartScope(int part);
+    ~PartScope();
+};
 
 /// A tile's top course packed into pieces (pack_tile's output): `owner` is
 /// TILE x TILE, x fastest, the piece owning each column's top course or -1.
@@ -1147,7 +1157,7 @@ public:
     /// ISLANDS AS THEIR OWN PIECE (Docs/TerrainGen2.md 18). On, a tile's
     /// floating islands are not in build_tile's result: build_island bakes
     /// them (the same keys as build_tile; empty where the tile has none),
-    /// each column's plates from its lowest island plate up. Off (default),
+    /// each column's plates from its lowest island plate up (default). Off,
     /// build_tile has them and build_island is empty. Changing it is a new
     /// field (every kept cell made again).
     static void set_island_pieces(bool on);

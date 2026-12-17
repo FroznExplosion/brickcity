@@ -980,7 +980,7 @@ static inline int64_t tile_key(int tx, int tz) {
 // (BrickTerrain.build_island) the island's and those over it. Per column, so
 // a hill beside an island never forces the two into one box. Off, the tile
 // is one piece as before (t_part stays 0 and every cap is INT_MAX).
-static std::atomic<bool> g_island_pieces{ false };
+static std::atomic<bool> g_island_pieces{ true };
 /// The part this thread's sample and bake are for: 0 the ground (the whole
 /// tile, off), 1 the islands. Every cache a surface bake keys by its tile
 /// keys by piece_key, so the two parts never read each other's.
@@ -1007,6 +1007,8 @@ static inline int part_bound(const BColumn &c, int part) {
     return cap == INT_MAX ? c.bound_p : ground_bound_p(c);
 }
 int brick::bake_part() { return island_pieces() ? t_part : 0; }
+brick::PartScope::PartScope(int part) : was(t_part) { t_part = part; }
+brick::PartScope::~PartScope() { t_part = was; }
 
 bool placed_at(int x, int course, int z, int &rx, int &rz, int &rsx, int &rsz) {
     if (g_placed.size() == 0) {
@@ -4618,6 +4620,9 @@ Dictionary BrickTerrain::find_brick_cell(Vector3i cell) {
     }
     const int tx = floor_div(x, TILE), tz = floor_div(z, TILE);
     const int lx = x - tx * TILE, lz = z - tz * TILE;
+    // An island's cell is the island piece's, its top course the island's
+    // (Docs/TerrainGen2.md 18).
+    const brick::PartScope part(brick::part_at(x, yp, z));
     // The tile sampled (its live cells, step 2) without the open-air fill a
     // brick's shape never reads, and its kept tops: the packs are no longer
     // kept (Docs/TerrainRegions.md 12.5).
@@ -5020,6 +5025,8 @@ Dictionary BrickTerrain::find_bricks(Vector3i lo, Vector3i hi) {
     }
     // Bond bricks reach past the box and across tiles: each is taken once.
     std::set<int64_t> bond_taken;
+    // In an island (Docs/TerrainGen2.md 18): the island piece's bricks.
+    const brick::PartScope part(brick::part_at((x0 + x1) / 2, y0, (z0 + z1) / 2));
     for (int tz = floor_div(z0, TILE); tz <= floor_div(z1, TILE); ++tz) {
         for (int tx = floor_div(x0, TILE); tx <= floor_div(x1, TILE); ++tx) {
             TileSample s;
@@ -12819,6 +12826,12 @@ Vector2i BrickTerrain::island_window(int tx, int tz) {
 }
 
 void BrickTerrain::set_thread_part(int part) { t_part = part == 1 ? 1 : 0; }
+int brick::part_at(int x, int yp, int z) {
+    if (!island_pieces() || !biomes_on() || !sky_near(gen_params(), g_field.seed, x, z)) {
+        return 0;
+    }
+    return yp >= island_cap(biome_column(g_field.seed, x, z)) ? 1 : 0;
+}
 int BrickTerrain::ground_surface_plate(int x, int z) { return ground_plate(x, z); }
 void BrickTerrain::set_mesh_region(int studs) {
     g_mesh_region.store(studs == 16 ? 16 : 0, std::memory_order_relaxed);
