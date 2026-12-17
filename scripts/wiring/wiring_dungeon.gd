@@ -39,19 +39,25 @@ const SIDES: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(
 const COURSE := 3
 ## The kinds, in the order the trap stone steps them.
 const KINDS := ["spike_corridor", "arrow_wall", "crumbling_bridge", "third_step", "slide",
-		"collapsing_bridge", "crusher_hall", "temple_run", "cave_in"]
+		"collapsing_bridge", "crusher_hall", "temple_run", "cave_in", "laser_hall", "smoke_and_spikes", "guard_post"]
 const NAMES := {"spike_corridor": "Spike corridor", "arrow_wall": "Arrow wall",
 		"crumbling_bridge": "Crumbling bridge", "third_step": "The third step", "slide": "The slide",
 		"collapsing_bridge": "Collapsing bridge", "crusher_hall": "Crusher hall", "temple_run": "The temple run",
-		"cave_in": "Cave-in"}
+		"cave_in": "Cave-in", "laser_hall": "Laser hall", "smoke_and_spikes": "Smoke and spikes",
+		"guard_post": "Guard post"}
 ## Studs along the facing, inside.
 const LONG := {"spike_corridor": 19, "arrow_wall": 14, "crumbling_bridge": 16, "third_step": 14, "slide": 20,
-		"collapsing_bridge": 18, "crusher_hall": 18, "temple_run": 20, "cave_in": 14}
+		"collapsing_bridge": 18, "crusher_hall": 18, "temple_run": 20, "cave_in": 14,
+		"laser_hall": 15, "smoke_and_spikes": 16, "guard_post": 14}
 ## How far a room's way out stands over its way in, plates (a dungeon's chain
 ## lays the next room there): the temple run climbs.
 const RISE := {"temple_run": 9}
 ## The crusher hall's slabs: courses a winch lets one down.
 const CRUSH_TRAVEL := 4
+## The turrets' arrows (the smoke room's, the guard post's).
+const TURRET_ARROWS := 12
+## The smoke vents' linger: 6 s (WiringSmoke.LINGER).
+const SMOKE_LINGER := 1
 ## A pit's depth under a room's floor, plates (4 courses: deeper than a jump).
 const PIT := 12
 ## Studs across, inside; plates high, inside (6 courses: 2.5 m).
@@ -179,6 +185,12 @@ static func _lay_room(w, r: Dictionary) -> void:
 			_make_temple_run(w, r, rng)
 		"cave_in":
 			_make_cave_in(w, r, rng)
+		"laser_hall":
+			_make_laser_hall(w, r, rng)
+		"smoke_and_spikes":
+			_make_smoke_and_spikes(w, r, rng)
+		"guard_post":
+			_make_guard_post(w, r, rng)
 	w._logic_dirty = true
 	w._changed()
 
@@ -618,6 +630,168 @@ static func _make_cave_in(w, r: Dictionary, _rng: RandomNumberGenerator) -> void
 	_put(w, r, -2, 0, 7, &"delay", "back", 5)
 	for k in range(8, trip + 1):
 		_wire(w, r, -2, 0, k)
+
+
+## A mirror's setting ("/" 0, "\" 1, seen from above) that turns a beam going
+## the room's way `from_way` to `to_way`.
+static func _mirror(r: Dictionary, from_way: String, to_way: String) -> int:
+	var a: Vector3i = SIDES[face(r, from_way)]
+	var b: Vector3i = SIDES[face(r, to_way)]
+	return 0 if WiringLaser.reflect(a, 0) == b else 1
+
+
+## A turret at (i, y, k) facing `way`: players only, loaded with arrows.
+static func _turret(w, r: Dictionary, i: int, y: int, k: int, way: String) -> void:
+	if not _put(w, r, i, y, k, &"turret", way):
+		return
+	w.devices[at(r, i, y, k)]["who"] = 1
+	_load(w, r, i, y, k, &"arrow", TURRET_ARROWS)
+
+
+## LASER HALL: three beams across the corridor -- at shin height at k 3 and
+## 12, and at chest height a beam from the left wall that a mirror in the
+## right wall turns along a slot in it and a second mirror sends back across
+## at k 9 (it crosses the room twice). Lasers and mirrors in niches; every
+## receiver in a niche of the left wall, each into the back of a NOT gate in
+## the lane behind it. The NOT gates' fronts share one wire (a wire is an OR:
+## its level is the most any part gives it): a beam cut, the wire comes on --
+## the alarm at the far end sounds, and four shooters behind arrow slits in
+## the left wall fire across at chest height. The chest receiver's NOT is
+## brought down by a column of wire brick. Disarm: shoot the shooters
+## through their slits; breaking a laser or a receiver sets the trap off (its
+## NOT gate comes on).
+static func _make_laser_hall(w, r: Dictionary, _rng: RandomNumberGenerator) -> void:
+	var wire := WiringLinks.wire_material()
+	var chest := 3 * COURSE    # the high beam's lasers, mirrors, receiver
+	var slit := 2 * COURSE     # the shooters' course
+	var shots := [4, 7, 10, 13]
+	# Niches: the shin lasers (right wall), the chest laser (left wall), the
+	# mirrors and the slot between them (right wall), the receivers.
+	for k in [3, 12]:
+		_fill(w, r, WIDE, WIDE, 0, COURSE - 1, k, k, 0)
+		_fill(w, r, -1, -2, 0, COURSE - 1, k, k, 0)
+	_fill(w, r, -1, -1, chest, chest + COURSE - 1, 6, 6, 0)
+	_fill(w, r, WIDE, WIDE, chest, chest + COURSE - 1, 6, 9, 0)
+	_fill(w, r, -1, -2, chest, chest + COURSE - 1, 9, 9, 0)
+	# The lane: its floor run (k 3 .. 13), the shooters' run, the alarm.
+	_fill(w, r, -3, -3, 0, COURSE - 1, 3, 13, 0)
+	_fill(w, r, -3, -3, slit, slit + COURSE - 1, shots[0], shots[-1], 0)
+	for k in shots:
+		_fill(w, r, -1, -2, slit, slit + COURSE - 1, k, k, 0)
+	# The column of wire brick that joins the lane's runs and the chest NOT.
+	_fill(w, r, -3, -3, 0, chest + COURSE - 1, 9, 9, wire)
+	_put(w, r, WIDE, 0, 3, &"laser", "left")
+	_put(w, r, WIDE, 0, 12, &"laser", "left")
+	_put(w, r, -1, chest, 6, &"laser", "right")
+	_put(w, r, WIDE, chest, 6, &"mirror", "fwd", _mirror(r, "right", "fwd"))
+	_put(w, r, WIDE, chest, 9, &"mirror", "fwd", _mirror(r, "fwd", "left"))
+	for p in [[0, 3], [chest, 9], [0, 12]]:
+		var y: int = p[0]
+		var k: int = p[1]
+		_put(w, r, -1, y, k, &"laser_receiver")
+		_set_out(w, r, -1, y, k, WiringLaser.LEVEL)   # lit as laid: no volley on the first tick
+		_put(w, r, -2, y, k, &"not_gate", "left")
+	for k in range(3, 14):
+		if k != 9:
+			_wire(w, r, -3, 0, k)
+	for k in range(shots[0], shots[-1] + 1):
+		if k != 9:
+			_wire(w, r, -3, slit, k)
+	for k in shots:
+		if _put(w, r, -2, slit, k, &"dispenser", "right"):
+			_load(w, r, -2, slit, k, &"arrow", ARROWS)
+	_fill(w, r, -3, -3, 0, COURSE - 1, 14, 14, 0)
+	_put(w, r, -3, 0, 14, &"alarm")
+
+
+## SMOKE AND SPIKES: a row of pressure tiles at the way in. A column of wire
+## brick in the left wall takes it to two lanes behind the wall: the upper
+## one to two smoke vents in the wall at head height (k 3 and 9: a grey
+## cloud over the corridor's first twelve studs, lingering 6 s), the lower
+## one through a delay of 8 and a pulse of 20 to two pairs of spike-strip
+## rows (k 6-8, 10-12) by wire bricks in the wall. On a stone pillar by the
+## way out stands a turret (players only), powered always by a NOT gate in
+## the wall: it cannot see through the smoke, and shoots once it thins.
+## Whoever steps in is blind on the spikes for two seconds, then in the
+## turret's sight. Disarm: shoot the turret, or the wire bricks.
+static func _make_smoke_and_spikes(w, r: Dictionary, _rng: RandomNumberGenerator) -> void:
+	var lng := int(r.long)
+	var wire := WiringLinks.wire_material()
+	var head := 2 * COURSE    # the vents and their lane
+	_fill(w, r, -2, -2, 0, COURSE - 1, 0, 11, 0)
+	_fill(w, r, -2, -2, head, head + COURSE - 1, 0, 9, 0)
+	_fill(w, r, -1, -1, 0, head + COURSE - 1, 0, 0, wire)
+	for i in WIDE:
+		_wire(w, r, i, 0, 0)
+		_put(w, r, i, 0, 1, &"pressure_tile")
+	# The vents.
+	for k in [3, 9]:
+		_fill(w, r, -1, -1, head, head + COURSE - 1, k, k, 0)
+		_put(w, r, -1, head, k, &"smoke_vent", "right", SMOKE_LINGER)
+	for k in range(0, 10):
+		_wire(w, r, -2, head, k)
+	# The spikes: a delay, a pulse, the wire bricks, the rows.
+	_wire(w, r, -2, 0, 0)
+	_put(w, r, -2, 0, 1, &"delay", "fwd", 8)
+	_wire(w, r, -2, 0, 2)
+	_put(w, r, -2, 0, 3, &"pulse", "fwd", 20)
+	for k in range(4, 12):
+		_wire(w, r, -2, 0, k)
+	for k in [7, 11]:
+		_fill(w, r, -1, -1, 0, COURSE - 1, k, k, wire)
+		for i in WIDE:
+			_wire(w, r, i, 0, k)
+			_put(w, r, i, 0, k - 1, &"spike_strip")
+			_put(w, r, i, 0, k + 1, &"spike_strip")
+	# The turret on its pillar, its NOT in a niche of the right wall.
+	_fill(w, r, WIDE - 1, WIDE - 1, 0, head - 1, lng - 1, lng - 1, floor_material())
+	_fill(w, r, WIDE, WIDE, head, head + COURSE - 1, lng - 1, lng - 1, 0)
+	_turret(w, r, WIDE - 1, head, lng - 1, "back")
+	_put(w, r, WIDE, head, lng - 1, &"not_gate", "left")
+	_set_out(w, r, WIDE, head, lng - 1, 15)
+
+
+## GUARD POST: a stone pillar in the middle of the room (2 x 2 studs, three
+## courses), a turret on it (players only) standing on a column of wire brick
+## that runs down its corner to a wire on the floor (a part finds a wire
+## brick right under it; one beside it, over the pillar, would blind it that
+## way). It sleeps until
+## someone is inside: a row of pressure tiles at the way in -> a delay of 10
+## -> the set side of a latch in the lane behind the left wall; a row at the
+## way out -> its reset side. The latch's front reaches the floor's wire by
+## wire bricks over it and through the wall. Run for the far door, or hide
+## behind the pillar and shoot the copper.
+static func _make_guard_post(w, r: Dictionary, _rng: RandomNumberGenerator) -> void:
+	var lng := int(r.long)
+	var wire := WiringLinks.wire_material()
+	var top := 3 * COURSE   # the pillar's top: the turret's course
+	var out_k := lng - 1    # the way out's wire row; its tiles a stud before
+	var post := 6           # the pillar: i 2..3, k post..post + 1
+	_fill(w, r, 2, 3, 0, top - 1, post, post + 1, floor_material())
+	_fill(w, r, 2, 2, 0, top - 1, post, post, wire)
+	_turret(w, r, 2, top, post, "back")
+	_wire(w, r, 0, 0, post)
+	_wire(w, r, 1, 0, post)
+	# The tiles, their rows of wire, the wire bricks into the lane.
+	for p in [[0, 1], [out_k, out_k - 1]]:
+		var wk: int = p[0]
+		_fill(w, r, -1, -1, 0, COURSE - 1, wk, wk, wire)
+		for i in WIDE:
+			_wire(w, r, i, 0, wk)
+			_put(w, r, i, 0, int(p[1]), &"pressure_tile")
+	# The lane: set from the way in (k 0 .. post - 1), reset from the way out
+	# (post + 1 .. out_k), the latch between, its front over the wall.
+	_fill(w, r, -2, -2, 0, COURSE - 1, 0, out_k, 0)
+	_wire(w, r, -2, 0, 0)
+	_put(w, r, -2, 0, 1, &"delay", "fwd", 10)
+	for k in range(2, post):
+		_wire(w, r, -2, 0, k)
+	_put(w, r, -2, 0, post, &"latch", "left")
+	for k in range(post + 1, out_k + 1):
+		_wire(w, r, -2, 0, k)
+	_fill(w, r, -3, -3, 0, 2 * COURSE - 1, post, post, wire)
+	_fill(w, r, -2, -2, COURSE, 2 * COURSE - 1, post, post, wire)
+	_fill(w, r, -1, -1, 0, 2 * COURSE - 1, post, post, wire)
 
 
 # ---------------------------------------------------------------------------

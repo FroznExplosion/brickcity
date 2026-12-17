@@ -2957,6 +2957,67 @@ string, the block comes down out of the roof and lies in the corridor.
 - Held zombies are no bodies to the wiring (`MineWiring.creature_feet`): the
   crusher check counts its one itself, as the medium gate does.
 
+### 46.8 D5, built (2026-12-16): the sight kits
+
+The trap stone's RMB now steps through twelve kinds: the nine before, then
+the laser hall, smoke and spikes, the guard post.
+
+- **Laser hall** (15 long): three beams across the corridor -- at shin
+  height at k 3 and 12, and at chest height one from the left wall that a
+  mirror in the right wall turns along a slot in it and a second mirror
+  sends back across at k 9 (it crosses the room twice). Every receiver is
+  in a niche of the left wall, into the back of a NOT gate in the lane
+  behind it; the NOT gates' fronts share one wire (a wire is an OR: its
+  level is the most any part gives it, so no OR gate is needed), brought
+  together by a column of wire brick. A beam cut: the alarm at the far end
+  sounds and four shooters behind arrow slits in the left wall fire across
+  at chest height. The receivers are laid lit (`_set_out`), so nothing
+  fires on the first tick. The mirrors' "/" or "\" is worked out from the
+  room's facing (`_mirror`). Disarm: shoot the shooters through their slits;
+  breaking a laser or a receiver sets the trap off (its NOT gate comes on).
+- **Smoke and spikes** (16 long): a row of pressure tiles at the way in; a
+  column of wire brick in the left wall takes it to two lanes behind the
+  wall. The upper lane feeds two smoke vents at head height (k 3 and 9: a
+  cloud over the corridor's first twelve studs, lingering 6 s); the lower
+  one goes through a delay of 8 and a pulse of 20 to two pairs of
+  spike-strip rows (k 6-8, 10-12) by wire bricks in the wall. On a stone
+  pillar by the way out a turret (players only, 12 arrows), powered always
+  by a NOT gate in the wall: it cannot see through the smoke and shoots
+  once it thins. Whoever steps in is blind on the spikes for two seconds,
+  then in the turret's sight.
+- **Guard post** (14 long): a stone pillar in the middle (2 x 2 studs, three
+  courses) with a turret on it (players only, 12 arrows) standing on a
+  column of wire brick down its corner to a wire on the floor. A row of
+  pressure tiles at the way in -> a delay of 10 -> the set side of a latch
+  in the lane behind the left wall; a row at the way out -> its reset side.
+  The latch's front reaches the floor's wire by wire bricks over it and
+  through the wall. It sleeps until someone is inside, and stays awake until
+  they leave by the far door.
+- **A part finds a wire brick right under it** (`WiringLinks.side_nets`'
+  `under`), so the guard post's turret stands on its copper: a wire brick
+  beside the turret over the pillar blinded it that way (found by the probe:
+  the turret never saw the way in).
+- Re-arming: the shooters and turrets are filled to their stock as before;
+  nothing in these three kits spends itself.
+
+Tests: `wiring_dungeon_probe` -- 89 ok, D5's 18 (each kit laid with nothing
+missed; the laser hall's three receivers lit and no shot, a body in the shin
+beam darkens its receiver, fires the four shooters once and sounds the alarm,
+a body in the chest beam's first crossing darkens the receiver at the end of
+its mirrored path and they fire again, nobody in the beams all lit, and
+re-armed the shooters are full; the smoke room's turret shoots someone in the
+clear, the tiles start both vents and not yet the spikes, the spikes come up
+after the delay while the turret, in the smoke, sees nobody, the pulse ends,
+the smoke thins and it sees again; the guard post's turret sleeps for someone
+who came round the tiles, wakes after the delay once they cross them and
+shoots, stays awake deeper in, sleeps again past the way out's tiles, and is
+filled again on re-arm). `--gate=wiring --dungeon` -- 31 ok, D5's 7:
+each kit by RMB on the trap stone with nothing missed; the player in the shin
+beam darkens its receiver, the four shooters fire and the alarm sounds; on the
+smoke room's tiles both vents smoke and the spikes come up while the turret
+shoots nothing, and once the smoke thins it shoots; the guard post's turret
+sleeps until the player crosses the tiles, then wakes and shoots.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,
