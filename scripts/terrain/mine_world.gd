@@ -210,6 +210,8 @@ var _lava_relight := {}
 var _lava_relight_in := 0.0
 var lava_relit_tiles := 0
 var _gen_ms := 0.0
+## Engine start to this world's _ready, ms (--gate=load).
+var _ready_at_ms := 0
 var _reanchors := 0
 var _last_reanchor_ms := 0.0
 var _reanchor_parts := ""
@@ -221,6 +223,7 @@ var _tree_variants: Array = []
 
 
 func _ready() -> void:
+	_ready_at_ms = Time.get_ticks_msec()
 	# LB is the hotbar and B fly here: the grapple's and melee's pad buttons
 	# are muted (their keys still work; Docs/Controller.md 7).
 	InputDefaults.pad_muted = [&"grapple", &"melee"] as Array[StringName]
@@ -443,6 +446,8 @@ func _ready() -> void:
 			_run_water_gate()
 		elif "--gate=sea" in OS.get_cmdline_user_args():
 			_run_sea_gate()
+		elif "--gate=load" in OS.get_cmdline_user_args():
+			_run_load_gate()
 		elif "--gate=ocean" in OS.get_cmdline_user_args():
 			_run_ocean_gate()
 		elif "--gate=gen" in OS.get_cmdline_user_args():
@@ -7234,6 +7239,55 @@ func _run_spawn_gate() -> void:
 		print("[mine-spawn]   slow %s" % n)
 	TerrainTile.profile_instances = false
 	get_tree().quit()
+
+
+## -- --gate=load: how long the world takes to come up (Docs/MineWater.md
+## 12.2). Engine start to _ready, generating (the shore field apart), then
+## each of the first frames with what _process spent in it, until 20 in a
+## row are under 100 ms. On 2026-12-16 generating was 80 s (74 s of it the
+## shore field); after the fix 6 s, 15 s in all. FAIL past LOAD_GEN_MS or
+## LOAD_FIELD_MS (generous: they catch a regression of that size, not noise).
+const LOAD_GEN_MS := 20000.0
+const LOAD_FIELD_MS := 2000.0
+func _run_load_gate() -> void:
+	var t_gen := Time.get_ticks_msec()
+	var frames: Array[String] = []
+	var slow_ms := 0.0
+	var calm := 0
+	var f0 := Time.get_ticks_usec()
+	for i in 600:
+		await get_tree().process_frame
+		var ms := float(Time.get_ticks_usec() - f0) / 1000.0
+		f0 = Time.get_ticks_usec()
+		if ms > 100.0 and frames.size() < 16:
+			frames.append("f%d %.0f ms (%s)" % [i, ms, ", ".join(_ptimes.keys().filter(
+					func(k): return _ptimes[k] is float and _ptimes[k] > 5.0).map(
+					func(k): return "%s %.0f" % [k, _ptimes[k]]))])
+		if ms > 100.0:
+			slow_ms += ms
+			calm = 0
+		else:
+			calm += 1
+		if i >= 30 and calm >= 20:
+			break
+	var first := Time.get_ticks_msec() - t_gen
+	var total := Time.get_ticks_msec()
+	print("[mine-load] engine start to _ready %d ms; generated in %.0f ms (shore field %.0f ms); "
+			% [_ready_at_ms, _gen_ms, water.last_field_ms]
+			+ "running smoothly %d ms later (%.0f ms in frames over 100 ms); %d ms in all"
+			% [first, slow_ms, total])
+	for f in frames:
+		print("[mine-load]   slow %s" % f)
+	print("[mine-load] %s" % _streamer.report())
+	var fails := 0
+	if water.last_field_ms > LOAD_FIELD_MS:
+		print("[mine-load] FAIL the shore field took %.0f ms (budget %.0f)" % [water.last_field_ms, LOAD_FIELD_MS])
+		fails += 1
+	if _gen_ms > LOAD_GEN_MS:
+		print("[mine-load] FAIL generating took %.0f ms (budget %.0f)" % [_gen_ms, LOAD_GEN_MS])
+		fails += 1
+	print("[mine-load] %s" % ("passed" if fails == 0 else "%d FAILED" % fails))
+	get_tree().quit(1 if fails > 0 else 0)
 
 
 ## -- --gate=flight: only the fast flight (below), from the spawn.

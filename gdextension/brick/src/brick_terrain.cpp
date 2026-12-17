@@ -17175,11 +17175,32 @@ PackedFloat32Array BrickWave::compute_shore_field(int cx, int cz, int half_studs
     std::vector<float> g_shore((size_t)n * n * 2, 0.0f);
     std::vector<float> dist((size_t)n * n);
     const float INF = 1.0e9f;
-    for (int iz = 0; iz < n; ++iz) {
+    // THE GROUND, cheaply (Docs/MineWater.md 12.2). The field is a sample
+    // every `step` studs, so it never needed a column's exact top: in the
+    // biome world a column no edit is near takes the noise's top as the far
+    // tier draws it (smooth_top: no brick-jagged surface, no rills, no
+    // floating island over it). The exact top -- the whole jagged surface,
+    // a river's bricks (TerrainGen2.md 17.2), an overhang, a scan down
+    // every course -- was ~130 us a sample on the mine world (590k samples:
+    // 75 s of its load, 2026-12-16); this is ~3 us. Columns near an edit
+    // still scan, for the dug-pit rule below. Rows on up to 8 threads.
+    const bool smooth = biomes_on();
+    const uint32_t seed = g_field.seed;
+    auto row = [&](int iz) {
         std::shared_lock<std::shared_mutex> rd(g_edit_rw);
         for (int ix = 0; ix < n; ++ix) {
             const int gx = ix * step - half_studs + cx;
             const int gz = iz * step - half_studs + cz;
+            const size_t k = (size_t)iz * n + ix;
+            if (smooth) {
+                const int tx = floor_div(gx, TILE), tz = floor_div(gz, TILE);
+                if (highest_edit_near(tx, tz) == INT_MIN && deepest_edit_near(tx, tz) == INT_MAX) {
+                    const float g = (float)((brick::smooth_top(seed, gx, gz) + 1) * PLATES_PER_CELL) * PLATE_M;
+                    g_shore[k * 2] = g;
+                    dist[k] = g < (float)g_sea_level ? INF : 0.0f;
+                    continue;
+                }
+            }
             float ground = (float)(BrickTerrain::surface_plate(gx, gz) + 1) * PLATE_M;
             // Ground dug below the sea where the world as generated was dry
             // is not sea: the sea tiers must not draw in it. Its water is a
@@ -17191,9 +17212,25 @@ PackedFloat32Array BrickWave::compute_shore_field(int cx, int cz, int half_studs
                 // and the tiers drew sea down a pit dug inland.
                 ground = (float)g_sea_level + 100.0f;
             }
-            const size_t k = (size_t)iz * n + ix;
             g_shore[k * 2] = ground;
             dist[k] = ground < (float)g_sea_level ? INF : 0.0f;
+        }
+    };
+    {
+        const int crew = std::max(1, std::min({ 8, n, (int)std::thread::hardware_concurrency() }));
+        std::atomic<int> next{ 0 };
+        auto work = [&]() {
+            for (int iz = next.fetch_add(1); iz < n; iz = next.fetch_add(1)) {
+                row(iz);
+            }
+        };
+        std::vector<std::thread> helpers;
+        for (int i = 1; i < crew; ++i) {
+            helpers.emplace_back(work);
+        }
+        work();
+        for (std::thread &t : helpers) {
+            t.join();
         }
     }
     // Two-pass chamfer distance, in cells: a close enough Euclidean for
