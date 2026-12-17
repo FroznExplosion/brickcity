@@ -124,7 +124,7 @@ const TIPS := {
 	&"note_brick": "A doorbell on a pressure tile, an alarm on a lever: one note when the power comes, a buzz while it stays.",
 	&"push_block": "Push one onto a plate or a pressure tile and it stays pressed -- with no one standing there.",
 	&"sokoban_crate": "Crate puzzles: push every crate onto a gold square. Only from right behind, never pulled -- think before you push one into a corner (or use the reset lever).",
-	&"knight_tile": "Be the knight: land only a knight's move from where you stood, never on a cross -- every other tile drops open. Fall in and climb out by the entrance to try again.",
+	&"knight_tile": "Be the knight: land only a knight's move from where you stood, never on a cross -- every other tile drops open. Fall in and climb out by the entrance to try again. Mind the side walls: a jump along one turns into a wall-run and carries you further (let go of forward, or crouch, to land short).",
 	&"jam_crate": "Crate jam: you are the key. Push a crate a square from behind one of its ends, never pulled, and open a way on foot to the gold square by the far gap -- then walk out.",
 	&"jam_crate_long": "A long jam crate: three squares, pushed a square at a time from behind one of its ends.",
 	&"sluice_wheel": "Water levels: each wheel runs a sluice until the water stops by itself -- you cannot stop it part way. Watch the gauges and the gold marks; the order of the runs is the puzzle.",

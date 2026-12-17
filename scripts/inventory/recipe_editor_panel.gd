@@ -93,6 +93,7 @@ func _ready() -> void:
 			_stations.append(id)
 			_station.add_item("At: " + str(ItemCatalog.get_def(id).get("name", id)))
 	_station.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_narrow(_station)
 	opts.add_child(_station)
 	_tab = OptionButton.new()
 	_tab.focus_mode = Control.FOCUS_NONE
@@ -100,6 +101,7 @@ func _ready() -> void:
 	for c in RecipeBook.CATEGORIES:
 		_tab.add_item("Tab: " + str(c).capitalize())
 	_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_narrow(_tab)
 	opts.add_child(_tab)
 	add_child(opts)
 	var buttons := HBoxContainer.new()
@@ -117,6 +119,8 @@ func _ready() -> void:
 	_load.item_selected.connect(func(i: int) -> void:
 		if i > 0:
 			load_recipe(RecipeBook.by_name(_load.get_item_text(i))))
+	_load.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_narrow(_load)
 	buttons.add_child(_load)
 	add_child(buttons)
 	_status = Label.new()
@@ -124,6 +128,15 @@ func _ready() -> void:
 	add_child(_status)
 	_fill_load_list()
 	set_grid(n)
+
+
+## A list as wide as the room it is given, its text clipped, never as wide as
+## its longest entry: the recipes' and stations' names grow with the content,
+## and the inventory screen keeps one size (Docs/Inventory.md 14.1).
+func _narrow(o: OptionButton) -> void:
+	o.fit_to_longest_item = false
+	o.clip_text = true
+	o.custom_minimum_size.x = 60.0
 
 
 func _cell_slot() -> InvSlot:
