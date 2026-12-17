@@ -772,6 +772,9 @@ Dictionary TerrainCollapse::survey(Vector3i lo, Vector3i hi, double tension, dou
     const Vector3i l(std::min(lo.x, hi.x), std::min(lo.y, hi.y), std::min(lo.z, hi.z));
     const Vector3i h(std::max(lo.x, hi.x), std::max(lo.y, hi.y), std::max(lo.z, hi.z));
     Attempt a;
+    // Ground in an island (Docs/TerrainGen2.md 18): its top course is the
+    // island piece's.
+    const brick::PartScope part(brick::part_at((l.x + h.x) / 2, l.y, (l.z + h.z) / 2));
     double sample_ms = 0.0, solve_ms = 0.0, tops_ms = 0.0, bond_ms = 0.0, world_ms = 0.0;
     int up = 0, side = 0;
     int up_max = GROW_TIMES, side_max = GROW_SIDE_TIMES;

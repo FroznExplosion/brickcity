@@ -66,6 +66,10 @@ const TREE_NEAR_M := 25.0
 const TREE_FADE_M := 30.0
 ## The underground under the surface tiles (Docs/MineWorld.md 16).
 var _deep: TerrainDeep = null
+## The floating islands, a piece a tile (Docs/TerrainGen2.md 18), streamed
+## further out than the ground's detailed tiles. Null with
+## `-- --no-island-pieces` (the islands then in the ground's tiles, as before).
+var _islands: TerrainIslands = null
 var _rig: LightRig = null
 
 var walker: PlanetWalker
@@ -612,6 +616,10 @@ func generate(s: Dictionary) -> void:
 		if a.begins_with("--under="):
 			under = float(a.get_slice("=", 1))
 	BrickTerrain.set_under_split(under)
+	# Islands as their own piece (Docs/TerrainGen2.md 18): the ground tiles
+	# stop under them, TerrainIslands bakes them apart and draws them further
+	# out. `-- --no-island-pieces`: in the ground's tiles as before (A/B).
+	BrickTerrain.set_island_pieces(not ("--no-island-pieces" in OS.get_cmdline_user_args()))
 	BrickTerrain.reset_gen_params()
 	BrickTerrain.set_gen_params(settings.gen)
 	# The ground's brick fill (Docs/TerrainRegions.md 11). Stage B: held, not
@@ -772,6 +780,15 @@ func generate(s: Dictionary) -> void:
 	_deep.entrances = _streamer.entrances
 	add_child(_deep)
 	_deep.setup(_mat)
+	if BrickTerrain.get_island_pieces():
+		_islands = TerrainIslands.new()
+		_islands.name = "Islands"
+		for a in OS.get_cmdline_user_args():
+			if a.begins_with("--island-radius="):
+				_islands.radius = int(a.get_slice("=", 1))
+		_islands.collide_radius = _streamer.collide_radius
+		add_child(_islands)
+		_islands.setup(_mat)
 
 	_far = _new_far(_tile_of(feet))
 	_far.build(_far_tiles(), _mat, Rect2i(), _streamer.align)
@@ -1626,6 +1643,8 @@ func place_detail(kind: String, x: Vector3, y: Vector3, z: Vector3, o: Vector3, 
 		_flush_edits()
 	if _deep != null:
 		_deep.refresh_box(res.lo, res.hi)
+	if _islands != null:
+		_islands.refresh_box(res.lo, res.hi)
 	return res
 
 
@@ -1910,6 +1929,10 @@ func terrain_edited(res: Dictionary) -> void:
 	tick.call("sky_lit")
 	if _deep != null and res.has("box_lo"):
 		_deep.refresh_box(res.box_lo, res.box_hi)
+	if _islands != null and res.has("box_lo"):
+		_islands.refresh_box(res.box_lo, res.box_hi)
+	if _islands != null and res.has("light_lo"):
+		_islands.refresh_box(res.light_lo, res.light_hi)
 	# ...and the deep sections whose cells' light it changed.
 	if _deep != null and res.has("light_lo"):
 		_deep.refresh_light_box(res.light_lo, res.light_hi)
@@ -1996,6 +2019,10 @@ func _edit_now(res: Dictionary) -> void:
 		parts["water"] = (Time.get_ticks_usec() - t0) / 1000.0
 	if _deep != null and res.has("box_lo"):
 		_deep.refresh_box(res.box_lo, res.box_hi)
+	if _islands != null and res.has("box_lo"):
+		_islands.refresh_box(res.box_lo, res.box_hi)
+	if _islands != null and res.has("light_lo"):
+		_islands.refresh_box(res.light_lo, res.light_hi)
 	if _deep != null and res.has("light_lo"):
 		_deep.refresh_light_box(res.light_lo, res.light_hi)
 	if edit_log_on:
@@ -2144,6 +2171,8 @@ func hold_ground(rect: Rect2i, lo, hi, who) -> void:
 		_streamer.hold_tiles(rect, who, _pending_tiles)
 	if _deep != null and lo != null:
 		_deep.hold_box(lo, hi, who)
+	if _islands != null and lo != null:
+		_islands.hold_box(lo, hi, who)
 
 
 func unhold_ground(rect: Rect2i, who) -> void:
@@ -2151,6 +2180,8 @@ func unhold_ground(rect: Rect2i, who) -> void:
 		_streamer.unhold(rect, who)
 	if _deep != null:
 		_deep.unhold(who)
+	if _islands != null:
+		_islands.unhold(who)
 
 
 ## Could the ground over it swap now, holds by others aside: every tile and
@@ -2162,6 +2193,8 @@ func ground_ready(rect: Rect2i, lo, hi, who) -> bool:
 		return false
 	if not _streamer.tiles_ready(rect, who):
 		return false
+	if _islands != null and lo != null and not _islands.ready_box(lo, hi, who):
+		return false
 	return _deep == null or lo == null or _deep.ready_box(lo, hi, who)
 
 
@@ -2171,6 +2204,8 @@ func swap_ground(rect: Rect2i, lo, hi) -> void:
 		_streamer.swap_ready(rect)
 	if _deep != null and lo != null:
 		_deep.swap_ready_box(lo, hi)
+	if _islands != null and lo != null:
+		_islands.swap_ready_box(lo, hi)
 
 
 ## Is tile `t` in the near-detail tier (LOD 0)? Settled pieces elsewhere are
@@ -2450,6 +2485,8 @@ func _speed_step(eye: Vector3, delta: float) -> void:
 		fast_hold = hold
 		_streamer.hold = hold
 		_deep.hold = hold
+		if _islands != null:
+			_islands.hold = hold
 		_far.hold = hold
 		if _far_next != null:
 			_far_next.hold = hold
@@ -2486,6 +2523,8 @@ func _process(delta: float) -> void:
 	_detail_step()
 	var pd := Time.get_ticks_usec()
 	_deep.follow(eye)
+	if _islands != null:
+		_islands.follow(eye)
 	_sight_step(eye)
 	var p1 := Time.get_ticks_usec()
 	_far.cover(_streamer, false)
@@ -2972,6 +3011,8 @@ func apply_view() -> void:
 		# The cave sections' reach follows the detail's (TerrainDeep.apply_reach).
 		if _deep != null:
 			_deep.apply_reach()
+		if _islands != null:
+			_islands.apply_reach()
 	var far := _camera_far()
 	if walker != null:
 		walker.camera.far = far
@@ -3885,6 +3926,7 @@ func _update_hud() -> void:
 				_material_name(BrickTerrain.material_at(c.x, c.y))],
 		"near  %s" % _streamer.report(),
 		"deep  %s" % _deep.report(),
+		"isles %s" % (_islands.report() if _islands != null else "in the ground tiles (--no-island-pieces)"),
 		_slow_line(),
 		"far   %d blocks, %d hidden, %.0fk tris, anchor %s, re-centred %d (%.0f ms)" % [
 				_far.block_count(), _far.hidden_count(), _far.triangle_count() / 1000.0,

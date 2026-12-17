@@ -249,7 +249,53 @@ static func scatter(rect: Rect2i, world_seed: int, max_trees: int = 2000,
 			out.append({"cell": Vector3i(x, hi_p + 1, z), "variant": variant})
 			if out.size() >= max_trees:
 				return out
+			# UNDER A FLOATING ISLAND (Docs/TerrainGen2.md 18): the ground
+			# there is a top of its own, so it grows a tree too, at its own
+			# jitter (felling is keyed by x and z: never the island tree's
+			# spot), where the island's underside clears the tallest tree.
+			var under := _under_island(world_seed, gx, gz, x, z, variant, sea_plate)
+			if not under.is_empty():
+				out.append(under)
+				if out.size() >= max_trees:
+					return out
 	return out
+
+
+## Plates a tree needs over the ground it stands on: the tallest trunk and
+## its crown, and a brick.
+const UNDER_CLEAR_PLATES := (13 + 6) * 3 + 3
+
+
+## The ground tree under an island over (x, z) -- {} when there is no
+## island there, or it hangs too low, or the ground is too steep.
+static func _under_island(world_seed: int, gx: int, gz: int, x: int, z: int,
+		variant: int, sea_plate: int) -> Dictionary:
+	if not BrickTerrain.get_island_pieces():
+		return {}   # off: the ground under an island is the tall tile's cut faces
+	var isl := BrickTerrain.sky_island_at(x, z)
+	# One run only: with two, the lower run's bottom is not known here.
+	if isl.x != 1:
+		return {}
+	var ux := gx + int(_hash(world_seed + 5, gx, gz) * (SPACING - 4))
+	var uz := gz + int(_hash(world_seed + 6, gx, gz) * (SPACING - 4))
+	if ux == x and uz == z:
+		return {}
+	var lo_p := 1 << 30
+	var hi_p := -(1 << 30)
+	for d in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1)]:
+		var u := BrickTerrain.sky_island_at(ux + d.x, uz + d.y)
+		if u.x != 0 and (u.x != 1 or u.y * 3 - BrickTerrain.ground_surface_plate(ux + d.x, uz + d.y) < UNDER_CLEAR_PLATES):
+			return {}
+		var p := BrickTerrain.ground_surface_plate(ux + d.x, uz + d.y)
+		lo_p = mini(lo_p, p)
+		hi_p = maxi(hi_p, p)
+	if hi_p - lo_p > MAX_STEP_PLATES or lo_p <= sea_plate + 2:
+		return {}
+	if isl.y * 3 - (hi_p + 1) < UNDER_CLEAR_PLATES:
+		return {}
+	if BrickTerrain.pad_at(ux, uz) >= 0 or BrickTerrain.pad_at(ux + 1, uz + 1) >= 0:
+		return {}
+	return {"cell": Vector3i(ux, hi_p + 1, uz), "variant": variant}
 
 
 ## Where a tree's placed recipe (rebased to its min corner) goes so its trunk
