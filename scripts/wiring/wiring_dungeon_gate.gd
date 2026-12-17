@@ -16,8 +16,12 @@ extends RefCounted
 ##             string, all four fire again.
 ##   floor     (D3) the crumbling bridge, the third step, the slide: see
 ##             _floor_kits.
+##   heavy     (D4) the collapsing bridge, the crusher hall, the temple run,
+##             the cave-in: see _heavy_kits.
 ##   picture   user://dev/wiring_dungeon_spikes.png, wiring_dungeon_arrows.png,
-##             wiring_dungeon_bridge.png, wiring_dungeon_slide.png.
+##             wiring_dungeon_bridge.png, wiring_dungeon_slide.png,
+##             wiring_dungeon_collapse.png, wiring_dungeon_crusher.png,
+##             wiring_dungeon_temple.png, wiring_dungeon_cavein.png.
 
 var g = null
 var w: Node = null
@@ -167,6 +171,7 @@ func run(gate) -> void:
 	g.check("rearm: back across the string, all four fire again (%d more shots)" % (shots1 - shots0), shots1 - shots0 >= 4)
 	w.set_on_foot(false)
 	await _floor_kits(wr, s, y, stud, plate)
+	await _heavy_kits(wr, s, y, stud, plate)
 
 
 ## Stage 8 D3, the floor kits, each laid by RMB on the same trap stone:
@@ -181,9 +186,11 @@ func _floor_kits(wr: MineWiring, s: Vector3i, y: int, stud: float, plate: float)
 		var c := WiringDungeon.at(r, i, dy, k)
 		return Vector3((c.x + 0.5) * stud, c.y * plate + 0.05, (c.z + 0.5) * stud)
 	# --- bridge
+	await _fresh_ground(wr, s)
 	WiringDungeon.misses.clear()
 	wr.use_device(s)
 	await w._frames(10)
+	await _settle()
 	var id := WiringDungeon.room_of_stone(wr, s)
 	g.check("bridge: RMB lays a crumbling bridge, nothing missed (%s)" % [WiringDungeon.misses],
 			id > 0 and wr.rooms[id].kind == "crumbling_bridge" and WiringDungeon.misses.is_empty())
@@ -206,14 +213,16 @@ func _floor_kits(wr: MineWiring, s: Vector3i, y: int, stud: float, plate: float)
 			fell = true
 			break
 	var want: Vector3 = feet.call(r, 2, 1, 7)
-	g.check("bridge: the player on the walkway -- the tile gives way and the player drops into the pit (lowest %.2f m under the floor, now %.2f; placed at %s for %s, cracked %s, tile there %s)"
-			% [y * plate - low, y * plate - w.player_feet_local().y, f0, want, cracked, wr.devices.has(tile)], fell)
+	g.check("bridge: the player on the walkway -- the tile gives way and the player drops into the pit (lowest %.2f m under the floor, now %.2f; placed at %s for %s, cracked %s, tile there %s; %s)"
+			% [y * plate - low, y * plate - w.player_feet_local().y, f0, want, cracked, wr.devices.has(tile), _under(want)], fell)
 	await g._picture(feet.call(r, 2, 0, 9) + Vector3(0, 0.5, 0), Vector3(-1.5, 2.0, -3.5), "wiring_dungeon_bridge.png")
 	w.set_on_foot(false)
 	# --- third step
+	await _fresh_ground(wr, s)
 	WiringDungeon.misses.clear()
 	wr.use_device(s)
 	await w._frames(10)
+	await _settle()
 	id = WiringDungeon.room_of_stone(wr, s)
 	g.check("third: RMB lays the third step, nothing missed (%s)" % [WiringDungeon.misses],
 			id > 0 and wr.rooms[id].kind == "third_step" and WiringDungeon.misses.is_empty())
@@ -240,22 +249,366 @@ func _floor_kits(wr: MineWiring, s: Vector3i, y: int, stud: float, plate: float)
 		opened.append(was)
 	g.check("third: crossed three times, the trapdoor opens on the third only (%s)" % [opened], opened == [false, false, true])
 	# --- slide
+	await _fresh_ground(wr, s)
 	WiringDungeon.misses.clear()
 	wr.use_device(s)
 	await w._frames(10)
+	await _settle()
 	id = WiringDungeon.room_of_stone(wr, s)
 	g.check("slide: RMB lays the slide, nothing missed (%s)" % [WiringDungeon.misses],
 			id > 0 and wr.rooms[id].kind == "slide" and WiringDungeon.misses.is_empty())
 	if id == 0:
 		return
 	r = wr.rooms[id]
-	w.set_on_foot(true, feet.call(r, 2, 1, 9))
+	await w._frames(20)     # the tiles' bodies in before the player stands on them
+	# Placed again until the feet are on the ice (a player just set down
+	# settles for a second or two, and once was found off the tile).
+	var on_ice: Vector3 = feet.call(r, 2, 1, 9)
+	# Rubble thrown when the room was laid lies about for its 7 s: the player
+	# set down on a piece of it stood on that, not on the ice.
+	var rubble := 0
+	for i in 300:
+		rubble = _rubble_near(on_ice)
+		if rubble == 0:
+			break
+		await w._frames(2)
 	var grip := 1.0
-	for i in 30:
+	for attempt in 3:
+		w.set_on_foot(true, on_ice)
+		await w._frames(30)
+		if absf(w.player_feet_local().y - on_ice.y) < 0.3:
+			break
+		w.set_on_foot(false)
+	for i in 60:
 		await w._frames(2)
 		if w.pawn != null:
 			grip = minf(grip, w.pawn.floor_grip)
-	g.check("slide: the player on its ice slides (grip %.2f, feet %s for %s, under them %s)" % [grip, w.player_feet_local(),
-			feet.call(r, 2, 1, 9), WiringFloor.ground_of(wr, w.player_feet_local())], is_equal_approx(grip, WiringFloor.ICE_GRIP))
+	g.check("slide: the player on its ice slides (grip %.2f, feet %s for %s, under them %s; %s; rubble near %d)" % [grip, w.player_feet_local(),
+			feet.call(r, 2, 1, 9), WiringFloor.ground_of(wr, w.player_feet_local()), _under(on_ice), rubble], is_equal_approx(grip, WiringFloor.ICE_GRIP))
 	await g._picture(feet.call(r, 2, 0, 12) + Vector3(0, 0.5, 0), Vector3(-1.5, 2.0, -3.5), "wiring_dungeon_slide.png")
+	w.set_on_foot(false)
+
+
+## The next kind by RMB on the trap stone: its room, checked laid with
+## nothing missed.
+func _next_kind(wr: MineWiring, s: Vector3i, kind: String, what: String) -> Dictionary:
+	await _fresh_ground(wr, s)
+	WiringDungeon.misses.clear()
+	wr.use_device(s)
+	await w._frames(10)
+	await _settle()
+	var id := WiringDungeon.room_of_stone(wr, s)
+	var ok: bool = id > 0 and wr.rooms[id].kind == kind and WiringDungeon.misses.is_empty()
+	g.check("%s: RMB lays %s, nothing missed (%s)" % [kind.split("_")[0], what, WiringDungeon.misses], ok)
+	return wr.rooms[id] if ok else {}
+
+
+## Every kind is laid in the same place, and what one left behind spoiled
+## the next (an older pit under the floor let it fall, a hook with it; the
+## player stood on a fallen piece): before the next, solid ground under the
+## room as it was, open air over its roof, no pieces lying about.
+func _fresh_ground(wr: MineWiring, s: Vector3i) -> void:
+	var id := WiringDungeon.room_of_stone(wr, s)
+	if id == 0:
+		return
+	var r: Dictionary = wr.rooms[id]
+	# The player out of it, flying, a few metres before the way in: standing
+	# in the next room as it is laid, they would set off its floor.
+	var away := WiringDungeon.at(r, 2, 4 * WiringDungeon.TALL, -10)
+	var stud := BrickWorld.get_stud_metres()
+	var plate := BrickWorld.get_plate_metres()
+	w.set_on_foot(false)
+	w._fly_to(Vector3((away.x + 0.5) * stud, away.y * plate, (away.z + 0.5) * stud), Vector3(0, 0, 1))
+	# Its release bricks first: taken later, they would clear their cells in
+	# the ground laid here.
+	for e: Dictionary in r.stock:
+		if str(e.item) == "release_brick" and wr.devices.has(e.at):
+			wr.remove_device(e.at, false)
+	WiringTraps.flush(wr)
+	var t := WiringDungeon.TALL + WiringDungeon.COURSE
+	var under: Array = WiringDungeon.box(r, -5, WiringDungeon.WIDE + 4, -6 * WiringDungeon.COURSE, -WiringDungeon.COURSE - 1, -2, 22)
+	var over: Array = WiringDungeon.box(r, -5, WiringDungeon.WIDE + 4, t, t + 16 * WiringDungeon.COURSE, -2, 22)
+	w.terrain_edited(BrickTerrain.fill_box(under[0], under[1], BrickTerrain.MAT_STONE, false))
+	w.terrain_edited(BrickTerrain.fill_box(over[0], over[1], 0, false))
+	await w._frames(30)
+	if w.collapse != null:
+		w.collapse.reset()
+	await w._frames(2)
+
+
+## A room just laid: what its edits left loose has fallen (the collapse
+## idle, at most 3 s), and its pieces are gone -- a check starts on the room
+## alone.
+func _settle() -> void:
+	for i in 90:
+		if w.collapse == null or not w.collapse.busy():
+			break
+		await w._frames(2)
+	if w.collapse != null:
+		w.collapse.reset()
+	await w._frames(4)
+
+
+## A room's release bricks: how many times each let go, which are let go now,
+## which cells are solid (for a check's message).
+func _releases(wr: MineWiring, r: Dictionary) -> String:
+	var out := []
+	for e: Dictionary in r.stock:
+		if str(e.item) == "release_brick":
+			var d: Dictionary = wr.devices.get(e.at, {})
+			out.append("%d%s%s" % [int(d.get("released", 0)), "L" if bool(d.get("on", false)) else "",
+					"#" if _solid(e.at) else "_"])
+	return " ".join(out)
+
+
+## Which courses of a stud column are solid, bottom up (a check's message).
+func _column(r: Dictionary, i: int, k: int, y0: int, y1: int) -> String:
+	var s := ""
+	for c in range(floori(y0 / 3.0), floori(y1 / 3.0) + 1):
+		s += "#" if _solid(WiringDungeon.at(r, i, c * 3, k)) else "."
+	return s
+
+
+## What stands under the player (a check's message): the ray down's
+## collider and the mobs within 4 m of `at`.
+func _under(at: Vector3) -> String:
+	var from: Vector3 = w.to_global(w.player_feet_local() + Vector3(0, 0.3, 0))
+	var q := PhysicsRayQueryParameters3D.create(from, from + Vector3(0, -3.0, 0))
+	if w.pawn != null and w.pawn.body != null:
+		q.exclude = [w.pawn.body.get_rid()]
+	var hit: Dictionary = w.get_world_3d().direct_space_state.intersect_ray(q)
+	var near := []
+	if w.mobs != null:
+		for m in w.mobs.mobs:
+			if m != null and is_instance_valid(m) and m.has_method("feet") and (m.feet() as Vector3).distance_to(at) < 4.0:
+				near.append("%s %s%s" % [m.get_class(), m.feet(), " dead" if "dead" in m and m.dead else ""])
+	return "ray hits %s at %s, mobs near %s" % [hit.get("collider"), w.to_local(hit.get("position", Vector3.ZERO)) if not hit.is_empty() else null, near]
+
+
+## Pieces of rubble (TerrainDebris) within 3 m of `at`.
+func _rubble_near(at: Vector3) -> int:
+	var n := 0
+	if w.debris != null:
+		for b: RigidBody3D in w.debris.bodies:
+			if is_instance_valid(b) and w.to_local(b.global_position).distance_to(at) < 3.0:
+				n += 1
+	return n
+
+
+## Collapse pieces whose middle is in a room's box `i0..i1, y0..y1, k0..k1`.
+func _pieces_in(r: Dictionary, i0: int, i1: int, y0: int, y1: int, k0: int, k1: int) -> int:
+	if w.collapse == null:
+		return 0
+	var bx: Array = WiringDungeon.box(r, i0, i1, y0, y1, k0, k1)
+	var stud := BrickWorld.get_stud_metres()
+	var plate := BrickWorld.get_plate_metres()
+	var aabb := AABB(Vector3(bx[0].x * stud, bx[0].y * plate, bx[0].z * stud),
+			Vector3((bx[1].x - bx[0].x + 1) * stud, (bx[1].y - bx[0].y + 1) * plate, (bx[1].z - bx[0].z + 1) * stud))
+	var n := 0
+	for p in w.collapse.pieces.pieces:
+		if p.body != null and is_instance_valid(p.body) and aabb.has_point(w.to_local(p.body.global_position)):
+			n += 1
+	return n
+
+
+func _solid(c: Vector3i) -> bool:
+	return BrickTerrain.solid_at(c.x, c.y, c.z) != 0
+
+
+## Stage 8 D4, the heavy kits, each by RMB on the same trap stone (the real
+## collapse and the real physics):
+##   collapse  the collapsing bridge: the player crosses the tiles and stands
+##             on the deck -- the release bricks let go, the deck falls, the
+##             player with it into the pit.
+##   crusher   the crusher hall: a zombie held on the first slab's tiles --
+##             the slab comes down on it (its health drops); once it is gone
+##             the slab goes up again.
+##   temple    the temple run: the idol taken -- the boulder is let go and
+##             rolls down the steps toward the way in.
+##   cavein    the cave-in: the player crosses the string -- the block comes
+##             down out of the roof and lies in the corridor by the way in.
+func _heavy_kits(wr: MineWiring, s: Vector3i, y: int, stud: float, plate: float) -> void:
+	var feet := func(r: Dictionary, i: int, dy: int, k: int) -> Vector3:
+		var c := WiringDungeon.at(r, i, dy, k)
+		return Vector3((c.x + 0.5) * stud, c.y * plate + 0.05, (c.z + 0.5) * stud)
+	# --- collapsing bridge
+	var r: Dictionary = await _next_kind(wr, s, "collapsing_bridge", "a collapsing bridge")
+	if r.is_empty():
+		return
+	await w._frames(20)
+	var deck := WiringDungeon.at(r, 2, -2, 8)
+	var deck_was := _solid(deck)
+	# On the tiles for a wiring tick or two (10 a second), then onto the deck.
+	w.set_on_foot(true, feet.call(r, 3, 1, 1))
+	await w._frames(14)
+	w.set_on_foot(false)
+	w.set_on_foot(true, feet.call(r, 2, 0, 7))
+	var fell := false
+	var low := INF
+	var tile_hit := 0
+	for e: Dictionary in r.stock:
+		if str(e.item) == "pressure_tile" and wr.devices.has(e.at):
+			tile_hit = maxi(tile_hit, int(wr.devices[e.at].get("out", 0)))
+	var rel_mid := _releases(wr, r)
+	var mid_c := WiringDungeon.at(r, 2, -2, 8)
+	var end_c := WiringDungeon.at(r, 2, -2, 4)
+	var rect_mid := BrickTerrain.placed_rect(mid_c.x, floori(mid_c.y / 3.0), mid_c.z)
+	var rect_end := BrickTerrain.placed_rect(end_c.x, floori(end_c.y / 3.0), end_c.z)
+	var surveys0: int = w.collapse.surveys if w.collapse != null else -1
+	if w.collapse != null:
+		w.collapse.survey_log = []
+	var let0: int = w.collapse.groups_let_go if w.collapse != null else 0
+	var probe := ""
+	for i in 80:
+		await w._frames(3)
+		if probe == "" and _releases(wr, r).contains("L_"):
+			# The moment they let go: the survey asked here, and what keeps a group.
+			var rl := WiringDungeon.at(r, 2, -6, 4)
+			var rh := WiringDungeon.at(r, 3, -4, int(r.long) - 5)
+			var sv: Dictionary = TerrainCollapse.survey(Vector3i(mini(rl.x, rh.x), rl.y, mini(rl.z, rh.z)),
+					Vector3i(maxi(rl.x, rh.x), rh.y, maxi(rl.z, rh.z)), BrickStrength.tension() * 4.0, BrickPalette.MASS_PER_CELL, 4.0)
+			var gs := []
+			for gg: PackedInt32Array in sv.get("groups", []):
+				var runs := PackedInt32Array()
+				for j in range(0, gg.size(), 6):
+					for dz in gg[j + 4]:
+						for dx in gg[j + 3]:
+							runs.append_array([gg[j] + dx, gg[j + 2] + dz, gg[j + 1], gg[j + 1] + 2])
+				gs.append("%d bricks at %s held %s sealed %s" % [gg.size() / 6, Vector3i(gg[0], gg[1], gg[2]) if gg.size() > 2 else null,
+						wr.holds(gg), PuzzleSites.runs_sealed(runs)])
+			probe = "now %s: solved %s, %d groups %s" % [_releases(wr, r), sv.get("solved"), gs.size(), gs]
+		var f: Vector3 = w.player_feet_local()
+		low = minf(low, f.y)
+		if not _solid(deck) and f.y < (y - 6) * plate:
+			fell = true
+			break
+	var slog: Variant = w.collapse.survey_log if w.collapse != null else null
+	if w.collapse != null:
+		w.collapse.survey_log = null
+	g.check("collapse: across the tiles onto the deck -- it lets go and falls, the player with it (deck there %s, now %s; lowest %.2f m under the floor; tiles %d; release bricks then %s, now %s; placed mid %s end %s; surveys %d -> %d %s; let go %d; asked %s)"
+			% [deck_was, _solid(deck), y * plate - low, tile_hit, rel_mid, _releases(wr, r), rect_mid, rect_end,
+			surveys0, w.collapse.surveys if w.collapse != null else -1, slog,
+			(w.collapse.groups_let_go if w.collapse != null else 0) - let0, probe], deck_was and fell)
+	await g._picture(feet.call(r, 2, 0, 3) + Vector3(0, 1.2, 0), Vector3(-1.0, 1.8, -3.0), "wiring_dungeon_collapse.png")
+	w.set_on_foot(false)
+	# --- crusher hall
+	r = await _next_kind(wr, s, "crusher_hall", "a crusher hall")
+	if r.is_empty():
+		return
+	var up1 := WiringDungeon.at(r, 2, WiringDungeon.TALL - 3, 4)
+	var dn1 := WiringDungeon.at(r, 2, 3, 4)
+	var hung := _solid(up1) and not _solid(dn1)
+	var tile := WiringDungeon.at(r, 2, 0, 5)
+	var on_tile := Vector3((tile.x + 0.5) * stud, (tile.y + 1) * plate + 0.02, (tile.z + 0.5) * stud)
+	var z = w.mobs.spawn_zombie(on_tile) if w.mobs != null else null
+	if z != null:
+		z.held = true
+	# Held zombies are no bodies to the wiring (MineWiring.creature_feet):
+	# this one is counted here, as the medium gate does.
+	var old_fn: Callable = wr.bodies_fn
+	wr.bodies_fn = func() -> Array:
+		var out: Array = old_fn.call()
+		if z != null and is_instance_valid(z) and not z.dead:
+			out.append(z.feet())
+		return out
+	w._fly_to(on_tile + Vector3(0, 1.4, -3.0 * stud), Vector3(0, 0, 1))
+	var hp0: float = z.hp() if z != null else 0.0
+	await w._frames(4)
+	if z != null and z.pawn != null and z.feet().distance_to(on_tile) > 0.3:
+		z.pawn.place(wr.to_global(on_tile))
+	# The slab comes down a course a move; the moves take their time.
+	var wc := WiringDungeon.at(r, -1, WiringDungeon.TALL, 3)
+	var down := false
+	for i in 120:
+		await w._frames(3)
+		# Held on its tile (a held zombie still drifts a little).
+		if z != null and is_instance_valid(z) and not z.dead and z.pawn != null \
+				and Vector2(z.feet().x - on_tile.x, z.feet().z - on_tile.z).length() > 0.12:
+			z.pawn.place(wr.to_global(on_tile))
+		if _solid(dn1) and int(wr.devices.get(wc, {}).get("raised", -1)) == 0:
+			down = true
+			break
+	await w._frames(10)
+	var hp1: float = z.hp() if z != null and is_instance_valid(z) else hp0
+	var tc := WiringDungeon.at(r, 2, 0, 5)
+	g.check("crusher: a zombie stopped on the first slab's tiles -- the slab comes down on it (hung up %s, down %s, hp %.0f -> %.0f; tile %s, winch raised %s stall '%s'; slab columns i0 %s i2 %s i5 %s; zombie feet %s for %s)"
+			% [hung, down, hp0, hp1, wr.devices.get(tc, {}).get("out"), wr.devices.get(wc, {}).get("raised"),
+			wr.devices.get(wc, {}).get("stall", ""), _column(r, 0, 4, 0, 23), _column(r, 2, 4, 0, 23), _column(r, 5, 4, 0, 23), z.feet() if z != null and is_instance_valid(z) else null, on_tile],
+			hung and down and z != null and hp1 < hp0)
+	await g._picture(on_tile + Vector3(0, 0.6, 0), Vector3(-1.2, 1.0, -3.2), "wiring_dungeon_crusher.png")
+	if z != null and is_instance_valid(z) and z.pawn != null and not z.dead:
+		z.pawn.health.apply_impact(1000.0, &"")
+	wr.bodies_fn = old_fn
+	var back_up := false
+	for i in 60:
+		await w._frames(3)
+		if _solid(up1) and not _solid(dn1):
+			back_up = true
+			break
+	g.check("crusher: nobody on its tiles, the slab goes up again", back_up)
+	# --- temple run
+	r = await _next_kind(wr, s, "temple_run", "the temple run")
+	if r.is_empty():
+		return
+	var top: int = WiringDungeon.RISE.temple_run
+	var land := int(r.long) - 3
+	var bc := WiringDungeon.at(r, 2, top, land + 1)
+	var jug := WiringDungeon.at(r, 1, top, land - 2)
+	await w._frames(10)
+	var waits: bool = wr.devices.has(bc) and wr.devices.has(jug)
+	var bstart: Vector3 = wr.device_box(bc).get_center() if wr.devices.has(bc) else Vector3.ZERO
+	var rolled0 := wr.boulders_rolled
+	w._fly_to(feet.call(r, 2, 0, 1) + Vector3(0, 1.4, 0), Vector3(0, 0, 1))
+	wr.remove_device(jug, true)
+	var ball: Node3D = null
+	var moved := -1.0
+	for i in 120:
+		await w._frames(3)
+		for ch in wr.get_children():
+			if ch is WiringBoulder:
+				ball = ch
+		if ball != null:
+			moved = maxf(moved, ball.position.distance_to(bstart))
+			if moved > 3.5:
+				break
+	g.check("temple: the idol taken, the boulder is let go and rolls down toward the way in (waited %s, moved %.2f m)"
+			% [waits, moved], waits and wr.boulders_rolled == rolled0 + 1 and moved > 3.5)
+	await g._picture(feet.call(r, 2, 0, 3) + Vector3(0, 0.8, 0), Vector3(-1.0, 1.6, -3.0), "wiring_dungeon_temple.png")
+	# A boulder still rolling would break the next room's bricks (it breaks
+	# what it hits hard): gone before the next room is laid here.
+	for ch in wr.get_children():
+		if ch is WiringBoulder:
+			ch.queue_free()
+	await w._frames(2)
+	# --- cave-in
+	r = await _next_kind(wr, s, "cave_in", "a cave-in")
+	if r.is_empty():
+		return
+	var block := WiringDungeon.at(r, 2, WiringDungeon.TALL + 1, 3)
+	await w._frames(20)
+	var held := _solid(block)
+	# Across the string: standing in it for a wiring tick or two, then on.
+	w.set_on_foot(true, feet.call(r, 2, 0, 10))
+	await w._frames(14)
+	w.set_on_foot(false)
+	w.set_on_foot(true, feet.call(r, 2, 0, 12))
+	var fallen := 0
+	var trip_rel := _releases(wr, r)
+	var hook_a := WiringDungeon.at(r, 0, 0, int(r.long) - 4)
+	var hook_b := WiringDungeon.at(r, WiringDungeon.WIDE - 1, 0, int(r.long) - 4)
+	var dly := WiringDungeon.at(r, -2, 0, 7)
+	var outs := "hooks %s %s out %s %s, delay %s out %s" % [wr.devices.get(hook_a, {}).get("item"), wr.devices.get(hook_b, {}).get("item"),
+			wr.devices.get(hook_a, {}).get("out"), wr.devices.get(hook_b, {}).get("out"),
+			wr.devices.get(dly, {}).get("item"), wr.devices.get(dly, {}).get("out")]
+	outs += "; b's cell solid %s, under it %s, pairs %s" % [_solid(hook_b), _solid(hook_b - Vector3i(0, 1, 0)), wr.pairs.size()]
+	for i in 60:
+		await w._frames(4)
+		if not _solid(block):
+			# The block comes down as pieces of the collapse, lying where they land.
+			fallen = _pieces_in(r, 0, WiringDungeon.WIDE - 1, 0, WiringDungeon.TALL - 1, 0, 6)
+			if fallen >= 1 and i > 30:
+				break
+	g.check("cavein: across the string, the block comes down out of the roof by the way in (held %s, now %s; %d pieces of it in the corridor; release bricks then %s, now %s; %s; player %s for %s)"
+			% [held, _solid(block), fallen, trip_rel, _releases(wr, r), outs, w.player_feet_local(), feet.call(r, 2, 0, 10)], held and not _solid(block) and fallen >= 1)
+	await g._picture(feet.call(r, 2, 0, 9) + Vector3(0, 1.0, 0), Vector3(0.0, 0.8, 3.0), "wiring_dungeon_cavein.png")
 	w.set_on_foot(false)

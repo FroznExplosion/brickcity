@@ -38,11 +38,20 @@ extends RefCounted
 const SIDES: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]
 const COURSE := 3
 ## The kinds, in the order the trap stone steps them.
-const KINDS := ["spike_corridor", "arrow_wall", "crumbling_bridge", "third_step", "slide"]
+const KINDS := ["spike_corridor", "arrow_wall", "crumbling_bridge", "third_step", "slide",
+		"collapsing_bridge", "crusher_hall", "temple_run", "cave_in"]
 const NAMES := {"spike_corridor": "Spike corridor", "arrow_wall": "Arrow wall",
-		"crumbling_bridge": "Crumbling bridge", "third_step": "The third step", "slide": "The slide"}
+		"crumbling_bridge": "Crumbling bridge", "third_step": "The third step", "slide": "The slide",
+		"collapsing_bridge": "Collapsing bridge", "crusher_hall": "Crusher hall", "temple_run": "The temple run",
+		"cave_in": "Cave-in"}
 ## Studs along the facing, inside.
-const LONG := {"spike_corridor": 19, "arrow_wall": 14, "crumbling_bridge": 16, "third_step": 14, "slide": 20}
+const LONG := {"spike_corridor": 19, "arrow_wall": 14, "crumbling_bridge": 16, "third_step": 14, "slide": 20,
+		"collapsing_bridge": 18, "crusher_hall": 18, "temple_run": 20, "cave_in": 14}
+## How far a room's way out stands over its way in, plates (a dungeon's chain
+## lays the next room there): the temple run climbs.
+const RISE := {"temple_run": 9}
+## The crusher hall's slabs: courses a winch lets one down.
+const CRUSH_TRAVEL := 4
 ## A pit's depth under a room's floor, plates (4 courses: deeper than a jump).
 const PIT := 12
 ## Studs across, inside; plates high, inside (6 courses: 2.5 m).
@@ -135,7 +144,7 @@ static func make_room(w, origin: Vector3i, facing: int, kind: String, sd: int, s
 	while w.rooms.has(id):
 		id += 1
 	var r := {"id": id, "kind": kind, "seed": sd, "facing": clampi(facing, 0, 3), "origin": origin,
-			"long": int(LONG[kind]), "stock": [], "cables": [], "made": [], "spent": {}, "broken": {},
+			"long": int(LONG[kind]), "stock": [], "cables": [], "made": [], "relay": [], "spent": {}, "broken": {},
 			"sprung": false, "away": 0, "stone": stone}
 	var bx := box(r, -4, WIDE + 3, -COURSE, TALL + COURSE - 1, -1, int(r.long))
 	r["lo"] = bx[0]
@@ -162,6 +171,14 @@ static func _lay_room(w, r: Dictionary) -> void:
 			_make_third_step(w, r, rng)
 		"slide":
 			_make_slide(w, r, rng)
+		"collapsing_bridge":
+			_make_collapsing_bridge(w, r, rng)
+		"crusher_hall":
+			_make_crusher_hall(w, r, rng)
+		"temple_run":
+			_make_temple_run(w, r, rng)
+		"cave_in":
+			_make_cave_in(w, r, rng)
 	w._logic_dirty = true
 	w._changed()
 
@@ -189,10 +206,11 @@ static func _fill(w, r: Dictionary, i0: int, i1: int, y0: int, y1: int, k0: int,
 
 ## A part of the kit: placed and stocked. False (and counted in `misses`) if
 ## it would not go.
-static func _put(w, r: Dictionary, i: int, y: int, k: int, item: StringName, way := "fwd", setting := -1) -> bool:
+static func _put(w, r: Dictionary, i: int, y: int, k: int, item: StringName, way := "fwd", setting := -1,
+		force := false) -> bool:
 	var c := at(r, i, y, k)
 	var f := face(r, way)
-	if not w.place_device(c, item, false, false, f, setting):
+	if not w.place_device(c, item, false, force, f, setting):
 		misses.append([int(r.id), String(item), c])
 		return false
 	var d: Dictionary = w.devices[c]
@@ -390,6 +408,218 @@ static func _make_slide(w, r: Dictionary, _rng: RandomNumberGenerator) -> void:
 		_put(w, r, i, 0, spikes + 2, &"spike_strip")
 
 
+## Bricks the trap itself drops (a bridge's deck, a roof's block): laid now
+## and remembered, so re-arming lays them again where they are gone.
+## `placed`: the box is one placed brick (a course high), laid and marked
+## whole, and laid again only when all of it is gone.
+static func _relay(w, r: Dictionary, i0: int, i1: int, y0: int, y1: int, k0: int, k1: int, mat: int,
+		placed := false) -> void:
+	var bx := box(r, i0, i1, y0, y1, k0, k1)
+	if placed:
+		var res: Dictionary = w.lay_fn.call(bx[0], bx[1], mat)
+		w.mark_fn.call(bx[0], bx[1], mat)
+		w._edited(res)
+	else:
+		_fill(w, r, i0, i1, y0, y1, k0, k1, mat)
+	r.relay.append([bx[0], bx[1], mat, placed])
+
+
+## A part's level as laid: an always-on NOT gate starts on, so what it holds
+## (a winch's slab) does not move the first tick; a weight plate starts at
+## what stands on it.
+static func _set_out(w, r: Dictionary, i: int, y: int, k: int, level: int) -> void:
+	var c := at(r, i, y, k)
+	if w.devices.has(c):
+		w.devices[c].out = level
+
+
+## COLLAPSING BRIDGE: a pit across the room (steps out at its far end) and
+## over it a deck: ONE placed brick, 2 x 10 studs, resting at its ends on
+## four release bricks that stand on the pit's rim under the floor's course.
+## (The bond holds a course only by what is over or under it, never by what
+## is beside it, and a placed brick is a brick of its own: the deck rests on
+## the release bricks and nothing else.) A row of pressure tiles a stud
+## before it (not next to wire: a part finds wire a course under its side)
+## -> a delay of 5 -> a row of wire brick under the floor at each end,
+## against the release bricks, the far one reached by a wire round the gap
+## (a lane behind the left wall, a stripe down the wall at each end).
+## Whoever crosses the tiles is half a second onto the deck when it drops.
+## Disarm: shoot the stripe in the wall, or jump the tiles and run.
+static func _make_collapsing_bridge(w, r: Dictionary, _rng: RandomNumberGenerator) -> void:
+	var lng := int(r.long)
+	var wire := WiringLinks.wire_material()
+	var k0 := 5
+	var k1 := lng - 6
+	var bottom := -PIT
+	var seat := -2 * COURSE    # the release bricks' course, under the floor's
+	_pit(w, r, 0, WIDE - 1, k0, k1, PIT)
+	_fill(w, r, 0, WIDE - 1, bottom, bottom + COURSE - 1, k1 - 2, k1, floor_material())
+	_fill(w, r, 0, WIDE - 1, bottom + COURSE, bottom + 2 * COURSE - 1, k1 - 1, k1, floor_material())
+	# The top step either side of the deck only: under it, the deck would
+	# rest on it as well as on the release bricks (and never fall).
+	_fill(w, r, 0, 1, bottom + 2 * COURSE, bottom + 3 * COURSE - 1, k1, k1, floor_material())
+	_fill(w, r, 4, WIDE - 1, bottom + 2 * COURSE, bottom + 3 * COURSE - 1, k1, k1, floor_material())
+	# The deck's place (the floor's course at its ends too), the seats.
+	_fill(w, r, 2, 3, seat, -1, k0 - 1, k0 - 1, 0)
+	_fill(w, r, 2, 3, seat, -1, k1 + 1, k1 + 1, 0)
+	for k in [k0 - 2, k1 + 2]:
+		_fill(w, r, 0, WIDE - 1, seat, seat + COURSE - 1, k, k, wire)
+		_fill(w, r, -1, -1, seat, COURSE - 1, k, k, wire)
+	_fill(w, r, -2, -2, 0, COURSE - 1, 0, k1 + 2, 0)
+	_fill(w, r, -1, -1, 0, COURSE - 1, 0, 0, wire)
+	_fill(w, r, -2, -2, 0, COURSE - 1, 2, 2, wire)
+	for i in [2, 3]:
+		_put(w, r, i, seat, k0 - 1, &"release_brick")
+		_put(w, r, i, seat, k1 + 1, &"release_brick")
+	# Laid now (not at the tick's end), so the deck has them to rest on.
+	WiringTraps.flush(w)
+	_relay(w, r, 2, 3, -COURSE, -1, k0 - 1, k1 + 1, floor_material(), true)
+	for i in WIDE:
+		_wire(w, r, i, 0, 0)
+		_put(w, r, i, 0, 1, &"pressure_tile")
+	_wire(w, r, -2, 0, 0)
+	_put(w, r, -2, 0, 1, &"delay", "fwd", 5)
+	for k in range(k0 - 2, k1 + 3):
+		_wire(w, r, -2, 0, k)
+
+
+## CRUSHER HALL: two slabs of placed bricks (a course of three 2 x 3 bricks
+## under a course of two bridging them: one clutched group) hang in pockets
+## of the ceiling on winches standing in niches of the side walls. A NOT
+## gate keeps each winch powered (up); a row of pressure tiles under a slab
+## -> a delay of 6 -> its NOT: whoever stops under it, the slab comes down
+## four courses on them, and goes up again once they are off. Near the way
+## out two blades swing in the walls, always (left, then right: zigzag).
+static func _make_crusher_hall(w, r: Dictionary, _rng: RandomNumberGenerator) -> void:
+	var wall := wall_material()
+	var wire := WiringLinks.wire_material()
+	var top := TALL + COURSE    # the pockets' roof
+	_fill(w, r, -1, WIDE, top, top + COURSE - 1, 2, 12, wall)
+	for s in [[3, -1, -2, "right"], [9, WIDE, WIDE + 1, "left"]]:
+		var k: int = s[0]
+		var niche: int = s[1]
+		var lane: int = s[2]
+		var tile_k := k + 2
+		_fill(w, r, 0, WIDE - 1, TALL, top - 1, k, k + 2, 0)      # the pocket
+		_fill(w, r, niche, niche, TALL, top - 1, k, k, 0)            # the winch's niche
+		_fill(w, r, lane, lane, 0, top - 1, k, k, wire)               # up to the winch
+		_fill(w, r, lane, lane, 0, COURSE - 1, k + 1, k + 3, 0)       # NOT, delay, wire
+		_fill(w, r, niche, niche, 0, COURSE - 1, k + 3, k + 3, wire)  # through the wall
+		_put(w, r, niche, TALL, k, &"winch", str(s[3]), CRUSH_TRAVEL)
+		var wc := at(r, niche, TALL, k)
+		if w.devices.has(wc):
+			w.devices[wc]["raised"] = CRUSH_TRAVEL
+		_slab(w, r, k, wall)
+		_put(w, r, lane, 0, k + 1, &"not_gate", "back")
+		_set_out(w, r, lane, 0, k + 1, 15)
+		_put(w, r, lane, 0, k + 2, &"delay", "back", 6)
+		_wire(w, r, lane, 0, k + 3)
+		for i in WIDE:
+			_put(w, r, i, 0, tile_k, &"pressure_tile")
+			_wire(w, r, i, 0, k + 3)
+	# The blades: in niches, each driven by a NOT gate behind it.
+	for b in [[13, -1, -2, "right", "left"], [16, WIDE, WIDE + 1, "left", "right"]]:
+		var k: int = b[0]
+		_fill(w, r, b[1], b[1], 0, COURSE - 1, k, k, 0)
+		_fill(w, r, b[2], b[2], 0, COURSE - 1, k, k, 0)
+		_put(w, r, b[1], 0, k, &"blade", str(b[3]))
+		_put(w, r, b[2], 0, k, &"not_gate", str(b[3]))
+		_set_out(w, r, b[2], 0, k, 15)
+
+
+## A crusher slab at k0..k0+2, laid up (its bottom course at TALL - COURSE,
+## its top in the pocket), every brick laid and marked as a placed brick
+## before the world hears of any (held by its winch, not by the walls).
+static func _slab(w, r: Dictionary, k0: int, mat: int) -> void:
+	var y0 := TALL - COURSE
+	var out := {}
+	for b in [[0, 1, y0], [2, 3, y0], [4, 5, y0], [1, 2, TALL], [3, 4, TALL]]:
+		var bx := box(r, b[0], b[1], b[2], b[2] + COURSE - 1, k0, k0 + 2)
+		out = w._merge(out, w.lay_fn.call(bx[0], bx[1], mat))
+		w.mark_fn.call(bx[0], bx[1], mat)
+	w._edited(out)
+
+
+## THE TEMPLE RUN: from a hall at the way in, a passage three studs wide
+## climbs a ramp (a plate a stud) to a landing where a boulder fills the
+## passage; the way on (a door at the landing's height) is past it. Near
+## the ramp's top the idol (an urn: a jug, which weighs even empty -- a
+## statue may not stand on a plate) on a weight plate -> wire bricks in the
+## passage's wall -> the back of a NOT gate in a niche against the boulder.
+## Take the idol and the boulder is let go down the ramp, out through the
+## hall; dodge into the alcove beside the way in. Leave it, and the boulder
+## blocks the way on.
+static func _make_temple_run(w, r: Dictionary, _rng: RandomNumberGenerator) -> void:
+	var lng := int(r.long)
+	var wall := wall_material()
+	var wire := WiringLinks.wire_material()
+	var up: int = RISE.temple_run
+	var hi := TALL + up - 1      # the ceiling over the passage
+	var land := lng - 3          # the landing: land .. lng - 1
+	var foot := land - up        # the ramp: foot .. land - 1, a plate a stud
+	_fill(w, r, -4, WIDE + 3, TALL + COURSE, hi + COURSE, -1, lng, wall)
+	_fill(w, r, 0, 0, 0, hi, foot, lng - 1, wall)
+	_fill(w, r, 4, WIDE - 1, 0, hi, foot, lng - 1, wall)
+	_fill(w, r, 1, 3, TALL, hi, foot, lng - 1, 0)
+	for k in range(foot, land):
+		_fill(w, r, 1, 3, 0, k - foot, k, k, floor_material())
+	_fill(w, r, 1, 3, 0, up - 1, land, lng - 1, floor_material())
+	# The way out at the landing's height; the alcove.
+	_fill(w, r, 1, 4, 0, hi, lng, lng, wall)
+	_fill(w, r, 1, 3, up, up + DOOR_TALL - 1, lng, lng, 0)
+	_fill(w, r, -2, -1, 0, DOOR_TALL - 1, 1, 2, 0)
+	# The idol two studs down the ramp, its wire round to the NOT's back.
+	var ik := land - 2
+	var iy := ik - foot + 1          # the ramp's top there
+	var cy := floori(iy / float(COURSE)) * COURSE   # its wire's course
+	_put(w, r, 1, iy, ik, &"weight_plate")
+	_put(w, r, 1, iy + 1, ik, &"jug")
+	# The plate starts at the urn's weight: its first tick's level reaches the
+	# wire only after the gates have read it, and the boulder must not go.
+	_set_out(w, r, 1, iy, ik, PuzzleWeights.JUG_EMPTY)
+	_fill(w, r, 0, 0, cy, cy + COURSE - 1, ik, ik + 1, wire)
+	_fill(w, r, -1, -1, cy, up + COURSE - 1, ik + 1, land, wire)
+	_fill(w, r, 0, 0, up, up + COURSE - 1, land, land, 0)
+	_put(w, r, 0, up, land, &"not_gate", "right")
+	_set_out(w, r, 0, up, land, 0)
+	_put(w, r, 2, up, land + 1, &"boulder", "back")
+
+
+## CAVE-IN: by the way in, a block of rock (4 x 3 studs, two courses) in a
+## shaft over the corridor, an air gap round its sides, HANGING from four
+## release bricks between its top and the rock over the shaft (the bond holds
+## by what is over and under, never beside). Rows of wire brick across the
+## shaft's top course, front and back, touch the release bricks; a ring in the
+## rock joins them and comes down the left wall as a stripe. A trip string
+## near the way out -> a delay of 5 -> the stripe: the release bricks let go
+## and the real collapse drops the block, burying the way back.
+static func _make_cave_in(w, r: Dictionary, _rng: RandomNumberGenerator) -> void:
+	var wall := wall_material()
+	var wire := WiringLinks.wire_material()
+	var t := TALL
+	var hang := t + 2 * COURSE    # the release bricks' course, over the block
+	_fill(w, r, -1, WIDE, t + COURSE, t + 4 * COURSE - 1, 0, 6, wall)
+	_fill(w, r, 0, WIDE - 1, t, t + 3 * COURSE - 1, 1, 5, 0)
+	_fill(w, r, 0, WIDE - 1, hang, hang + COURSE - 1, 1, 1, wire)
+	_fill(w, r, 0, WIDE - 1, hang, hang + COURSE - 1, 5, 5, wire)
+	_fill(w, r, -1, -1, hang, hang + COURSE - 1, 1, 6, wire)
+	_fill(w, r, -1, -1, 0, hang - 1, 6, 6, wire)
+	for p in [[1, 2], [WIDE - 2, 2], [1, 4], [WIDE - 2, 4]]:
+		_put(w, r, p[0], hang, p[1], &"release_brick")
+	WiringTraps.flush(w)
+	_relay(w, r, 1, WIDE - 2, t, t + 2 * COURSE - 1, 2, 4, wall)
+	# The trip, its wire back to the stripe.
+	var trip := int(r.long) - 4
+	_fill(w, r, -2, -2, 0, COURSE - 1, 6, trip, 0)
+	_fill(w, r, -2, -2, 0, COURSE - 1, 6, 6, wire)
+	_fill(w, r, -1, -1, 0, COURSE - 1, trip, trip, wire)
+	_put(w, r, 0, 0, trip, &"trip_hook", "right")
+	_put(w, r, WIDE - 1, 0, trip, &"trip_hook", "left")
+	_put(w, r, -2, 0, 7, &"delay", "back", 5)
+	for k in range(8, trip + 1):
+		_wire(w, r, -2, 0, k)
+
+
 # ---------------------------------------------------------------------------
 # Taking a room away (the trap stone laying another kind)
 
@@ -447,6 +677,8 @@ static func on_remove(w, c: Vector3i, _d: Dictionary) -> void:
 static func needs(w, r: Dictionary) -> bool:
 	if not (r.spent as Dictionary).is_empty():
 		return true
+	if not _gone(w, r).is_empty():
+		return true
 	for e: Dictionary in r.stock:
 		if not e.has("slots") or not w.devices.has(e.at):
 			continue
@@ -497,6 +729,52 @@ static func tend(w) -> void:
 			rearm(w, int(id))
 
 
+## The cells of a room's relay boxes that are air with no part in them: what
+## the trap dropped (a bridge's deck, a roof's block) and nothing stands in.
+static func _gone(w, r: Dictionary) -> Array:
+	var out := []
+	for e: Array in r.get("relay", []):
+		var lo: Vector3i = e[0]
+		var hi: Vector3i = e[1]
+		var cells := []
+		var whole := true
+		for x in range(lo.x, hi.x + 1):
+			for z in range(lo.z, hi.z + 1):
+				for y in range(lo.y, hi.y + 1):
+					var c := Vector3i(x, y, z)
+					if not w._solid(c) and w._device_at(c) == null:
+						cells.append([c, int(e[2])])
+					else:
+						whole = false
+		if e.size() > 3 and bool(e[3]):
+			# One placed brick: back only when all of it is gone (whole), as
+			# one brick again.
+			if whole and not cells.is_empty():
+				out.append([lo, int(e[2]), hi])
+		else:
+			out.append_array(cells)
+	return out
+
+
+## Is one of the room's release bricks let go (or not yet laid)? Its relay
+## waits for them: they hold what it lays.
+static func _released(w, r: Dictionary) -> bool:
+	for e: Dictionary in r.stock:
+		if str(e.item) == "release_brick" and w.devices.has(e.at):
+			var d: Dictionary = w.devices[e.at]
+			if bool(d.on) or bool(d.get("pending", false)):
+				return true
+	return false
+
+
+## Would part `item` placed at `c` go off at once (a boulder powered or with
+## nothing under it: the idol it guarded is gone)?
+static func _would_go(w, c: Vector3i, item: String) -> bool:
+	if item == "boulder":
+		return w.power_in(c) > 0 or WiringBoulder.loose(w, c)
+	return false
+
+
 ## The room as its trap left it put back: its spent parts placed again where
 ## nothing stands in their way (a part that cannot go stays spent), its
 ## shooters filled to their stock. Broken parts stay gone.
@@ -513,11 +791,31 @@ static func rearm(w, id: int) -> void:
 			var c: Vector3i = e.at
 			if r.spent.has(c) and not w.devices.has(c):
 				if w.place_device(c, StringName(str(e.item)), false, false, int(e.facing), int(e.setting)):
+					if _would_go(w, c, str(e.item)):
+						# Its trigger is gone for good (the idol taken): the
+						# trap is spent for good, as if broken.
+						_taking = true
+						w.remove_device(c, false)
+						_taking = false
+						r.spent.erase(c)
+						r.broken[c] = true
+						continue
 					w.room_parts[c] = id
 					r.spent.erase(c)
 					placed = true
 			elif r.spent.has(c) and w.devices.has(c) and String(w.devices[c].item) == str(e.item):
 				r.spent.erase(c)
+	# What the trap dropped, laid again where it is air -- once its release
+	# bricks hold again.
+	var gone := _gone(w, r)
+	if not gone.is_empty() and not _released(w, r):
+		var res := {}
+		for g: Array in gone:
+			var hi: Vector3i = g[2] if g.size() > 2 else g[0]
+			res = w._merge(res, w.lay_fn.call(g[0], hi, int(g[1])))
+			if g.size() > 2:
+				w.mark_fn.call(g[0], hi, int(g[1]))
+		w._edited(res)
 	for e: Dictionary in r.stock:
 		var c: Vector3i = e.at
 		if e.has("slots") and w.devices.has(c) and String(w.devices[c].item) == str(e.item) and not r.broken.has(c):
@@ -640,7 +938,17 @@ static func to_save(w) -> Array:
 		var st: Vector3i = r.stone
 		out.append({"id": int(id), "kind": str(r.kind), "seed": int(r.seed), "facing": int(r.facing),
 				"origin": [o.x, o.y, o.z], "stone": [st.x, st.y, st.z], "stock": stock, "cables": cables,
-				"sprung": bool(r.sprung), "spent": _flat(r.spent), "broken": _flat(r.broken)})
+				"sprung": bool(r.sprung), "spent": _flat(r.spent), "broken": _flat(r.broken),
+				"relay": _relay_save(r.get("relay", []))})
+	return out
+
+
+static func _relay_save(boxes: Array) -> Array:
+	var out := []
+	for e: Array in boxes:
+		var lo: Vector3i = e[0]
+		var hi: Vector3i = e[1]
+		out.append([lo.x, lo.y, lo.z, hi.x, hi.y, hi.z, int(e[2]), 1 if e.size() > 3 and bool(e[3]) else 0])
 	return out
 
 
@@ -671,7 +979,7 @@ static func restore(w, data) -> void:
 		var st: Array = e.get("stone", [0, NO_STONE.y, 0])
 		var r := {"id": int(e.get("id", 0)), "kind": str(e.kind), "seed": int(e.get("seed", 0)),
 				"facing": clampi(int(e.get("facing", 0)), 0, 3), "origin": Vector3i(int(o[0]), int(o[1]), int(o[2])),
-				"long": int(LONG[str(e.kind)]), "stock": [], "cables": [], "made": [], "spent": {}, "broken": {},
+				"long": int(LONG[str(e.kind)]), "stock": [], "cables": [], "made": [], "relay": [], "spent": {}, "broken": {},
 				"sprung": bool(e.get("sprung", false)), "away": 0, "stone": Vector3i(int(st[0]), int(st[1]), int(st[2]))}
 		for s in e.get("stock", []):
 			var a: Array = s.get("at", [0, 0, 0])
@@ -683,6 +991,10 @@ static func restore(w, data) -> void:
 			w.room_parts[en.at] = int(r.id)
 		r.spent = _unflat(e.get("spent", []))
 		r.broken = _unflat(e.get("broken", []))
+		for b in e.get("relay", []):
+			if b is Array and b.size() >= 7:
+				r.relay.append([Vector3i(int(b[0]), int(b[1]), int(b[2])), Vector3i(int(b[3]), int(b[4]), int(b[5])), int(b[6]),
+						b.size() > 7 and int(b[7]) != 0])
 		var cf: Array = e.get("cables", [])
 		for i in range(0, cf.size() - 2, 3):
 			r.cables.append(Vector3i(int(cf[i]), int(cf[i + 1]), int(cf[i + 2])))
