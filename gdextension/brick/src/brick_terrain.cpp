@@ -973,6 +973,41 @@ static inline int64_t tile_key(int tx, int tz) {
     return ((int64_t)(tx & 0xFFFFFFF) << 28) | (int64_t)(tz & 0xFFFFFFF);
 }
 
+// --- islands as their own piece (Docs/TerrainGen2.md 18) ---------------------
+//
+// On, a tile's floating islands are baked apart from its ground: the ground
+// tile owns each column's plates UNDER its islands, the island piece
+// (BrickTerrain.build_island) the island's and those over it. Per column, so
+// a hill beside an island never forces the two into one box. Off, the tile
+// is one piece as before (t_part stays 0 and every cap is INT_MAX).
+static std::atomic<bool> g_island_pieces{ false };
+/// The part this thread's sample and bake are for: 0 the ground (the whole
+/// tile, off), 1 the islands. Every cache a surface bake keys by its tile
+/// keys by piece_key, so the two parts never read each other's.
+static thread_local int t_part = 0;
+static inline bool island_pieces() { return g_island_pieces.load(std::memory_order_relaxed); }
+static inline int64_t piece_key(int tx, int tz) {
+    return tile_key(tx, tz) | (t_part == 1 ? ((int64_t)1 << 60) : 0);
+}
+/// The plate a column's islands start at with island pieces on (INT_MAX: no
+/// island, or off). The ground owns the plates under it.
+static inline int island_cap(const BColumn &c) {
+    return (island_pieces() && c.sky_n > 0) ? c.sky_lo[0] * PLATES_PER_CELL : INT_MAX;
+}
+/// Does part `part` own plate `yp` of a column whose islands start at `cap`?
+static inline bool part_owns(int part, int cap, int yp) {
+    return part == 1 ? yp >= cap : yp < cap;
+}
+/// The highest plate part `part` may hold in column `c` (INT_MIN: none).
+static inline int part_bound(const BColumn &c, int part) {
+    const int cap = island_cap(c);
+    if (part == 1) {
+        return cap == INT_MAX ? INT_MIN : c.bound_p;
+    }
+    return cap == INT_MAX ? c.bound_p : ground_bound_p(c);
+}
+int brick::bake_part() { return island_pieces() ? t_part : 0; }
+
 bool placed_at(int x, int course, int z, int &rx, int &rz, int &rsx, int &rsz) {
     if (g_placed.size() == 0) {
         return false;
@@ -1468,6 +1503,9 @@ struct GenTile {
     int gy0 = 0, gys = 0;           ///< the plates `vox` holds
     std::vector<uint8_t> vox;       ///< SPAN * gys * SPAN, TileSample's layout
     std::vector<int16_t> top;       ///< generated top plate a column, gy0 - 1: none
+    /// Island pieces on: each column's island_cap (TileSample::idx), for the
+    /// edits' mask; empty when no column of it has an island.
+    std::vector<int> cap;
 };
 struct GenStore {
     std::mutex lock;
@@ -1851,10 +1889,16 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
     // The field's serial: configure, the generator and its params bump it.
     const uint64_t ver0 = tile_version(tx, tz);
     const uint32_t field = (uint32_t)(ver0 >> 32);
-    const uint64_t gkey = (uint64_t)tile_key(tx, tz);
+    // Islands as their own piece (18): which part this sample is, and each
+    // column's island cap (the edits' mask) once known.
+    const bool split = biomes && island_pieces();
+    const int part = split ? t_part : 0;
+    std::vector<int> caps;
+    const uint64_t gkey = (uint64_t)piece_key(tx, tz);
     // The live cells (step 2): the cells as they are now, edits written in.
+    // The ground's only: an island piece is made from its generated cells.
     LiveCells live;
-    const bool have_live = biomes && !t_no_live && live_find(g_live, gkey, field, live);
+    const bool have_live = biomes && part == 0 && !t_no_live && live_find(g_live, gkey, field, live);
     std::shared_ptr<const GenTile> gen = (biomes && !have_live) ? gen_find(g_gen, gkey, field) : nullptr;
     if (have_live) {
         hi = live.hi;
@@ -1866,19 +1910,45 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
         lo = gen->lo;
         deep = gen->deep;
         deep_rav = gen->deep_rav;
+        caps = gen->cap;
     } else if (biomes) {
         bcols.resize((size_t)SPAN * SPAN);
+        bool any_cap = false;
+        if (split) {
+            caps.assign((size_t)SPAN * SPAN, INT_MAX);
+        }
         for (int lz = -MARGIN; lz < TILE + MARGIN; ++lz) {
             for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
                 const BColumn c = biome_column(f.seed, gx0 + lx, gz0 + lz);
                 bcols[TileSample::idx(lx, lz)] = c;
-                hi = std::max(hi, c.bound_p);
+                const int cap = island_cap(c);
+                if (split) {
+                    caps[TileSample::idx(lx, lz)] = cap;
+                    any_cap = any_cap || cap != INT_MAX;
+                }
+                if (part == 1) {
+                    // The island piece: from the lowest island plate up to
+                    // the highest island's bound.
+                    if (cap != INT_MAX) {
+                        lo = std::min(lo, cap);
+                        hi = std::max(hi, c.bound_p);
+                    }
+                    continue;
+                }
+                hi = std::max(hi, cap == INT_MAX ? c.bound_p : ground_bound_p(c));
                 lo = std::min(lo, (c.sb - c.amp + 1) * PLATES_PER_CELL - 1);
                 deep = std::min(deep, c.low_p);
                 if (c.ravine) {
                     deep_rav = std::min(deep_rav, c.low_p);
                 }
             }
+        }
+        if (!any_cap) {
+            caps.clear();
+        }
+        if (part == 1 && hi < lo) {
+            lo = 1;   // no island: an empty piece (hi < lo)
+            hi = 0;
         }
     } else {
         for (int lz = -MARGIN; lz < TILE + MARGIN; ++lz) {
@@ -1902,19 +1972,24 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
     // The deep tier owns everything under the generated floor: the mask
     // stops there (plus one guard plate, sampled, not drawn), and what is dug
     // below it is the sections' (Docs/MineWorld.md 16).
-    const bool deep_tier = biomes && g_deep_tier;
+    const bool deep_tier = biomes && g_deep_tier && part == 0;
     // Reach whatever has been dug, plus a little, or the bottom of a deep pit
     // falls outside the mask and is never meshed.
-    const int dug = deep_tier ? INT_MAX : deepest_edit_near(tx, tz);
+    const int dug = (deep_tier || part == 1) ? INT_MAX : deepest_edit_near(tx, tz);
     if (dug != INT_MAX) {
         out.y0 = std::min(out.y0, dug - 6);
     }
-    if (deep_tier) {
+    if (part == 1) {
+        // The island piece: its lowest island plate up, one guard plate of
+        // air under it (sampled, not drawn: the ground's).
+        out.y0 = lo;
+    }
+    if (deep_tier || part == 1) {
         out.own_lo = out.y0;
         out.y0 -= 1;
     }
     out.ysize = top_plate - out.y0 + 1;
-    if (deep_tier) {
+    if (deep_tier || part == 1) {
         out.own_hi = out.y0 + out.ysize;
     }
     out.vox.assign((size_t)SPAN * out.ysize * SPAN, (uint8_t)MAT_AIR);
@@ -1992,9 +2067,12 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
                 // The air between the ground and a floating island over it
                 // (TerrainGen2.md 4) is air: no cell asked there.
                 const int gap_lo = ground_bound_p(c), gap_hi = c.sky_n > 0 ? c.sky_lo[0] * PLATES_PER_CELL : INT_MIN;
+                // Islands as their own piece (18): the other part's plates
+                // are air here.
+                const int cap = island_cap(c);
                 for (int yp = out.y0; yp < out.y0 + out.ysize; ++yp) {
                     uint8_t v = (uint8_t)MAT_AIR;
-                    if (yp > gap_lo && yp < gap_hi) {
+                    if ((yp > gap_lo && yp < gap_hi) || (split && !part_owns(part, cap, yp))) {
                         out.vox[out.vidx(lx, yp, lz)] = v;
                         continue;
                     }
@@ -2023,12 +2101,52 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
         made->gys = out.ysize;
         made->vox = out.vox;
         made->top = out.gtp;
+        if (split) {
+            if (caps.empty()) {
+                caps.assign((size_t)SPAN * SPAN, INT_MAX);
+                bool any_cap = false;
+                for (size_t i = 0; i < bcols.size(); ++i) {
+                    caps[i] = island_cap(bcols[i]);
+                    any_cap = any_cap || caps[i] != INT_MAX;
+                }
+                if (!any_cap) {
+                    caps.clear();
+                }
+            }
+            made->cap = caps;
+        }
         gen_keep(g_gen, gkey, field, std::move(made));
+    } else if (split && gen) {
+        caps = gen->cap;
     }
     if (biomes && !no_edits && !from_live) {
         apply_edits(out);
     }
-    if (biomes && !from_live && !t_no_live) {
+    // Islands as their own piece (18): an edit belongs to the part that owns
+    // its plate -- a block laid on an island is the island's, one under it
+    // the ground's.
+    bool spans_caps = false;
+    if (split && !from_live) {
+        if (part == 1 && caps.empty()) {
+            std::fill(out.vox.begin(), out.vox.end(), (uint8_t)MAT_AIR);
+        }
+        for (size_t i = 0; i < caps.size(); ++i) {
+            const int cap = caps[i];
+            if (part == 0 && cap >= out.y0 + out.ysize) {
+                continue;
+            }
+            spans_caps = spans_caps || part == 0;
+            const int lx = (int)(i % SPAN) - MARGIN, lz = (int)(i / SPAN) - MARGIN;
+            for (int yp = out.y0; yp < out.y0 + out.ysize; ++yp) {
+                if (!part_owns(part, cap, yp)) {
+                    out.vox[out.vidx(lx, yp, lz)] = (uint8_t)MAT_AIR;
+                }
+            }
+        }
+    }
+    // The ground's live cells only where they hold no island plate: readers
+    // (solid_at, the light) take them as the column's cells.
+    if (biomes && !from_live && !t_no_live && part == 0 && !spans_caps) {
         LiveCells made;
         made.tx = tx;
         made.tz = tz;
@@ -2119,7 +2237,7 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
                 const int b = rest % out.ysize;
                 const int c = rest / out.ysize;
                 const int lx = a - MARGIN, yp = b + out.y0, lz = c - MARGIN;
-                if (sky_pass && !out.entrance && lx >= 0 && lz >= 0 && lx < TILE && lz < TILE
+                if (sky_pass && part == 0 && !out.entrance && lx >= 0 && lz >= 0 && lx < TILE && lz < TILE
                         && (yp < entrance_under || yp < out.y0 + PLATES_PER_CELL)) {
                     out.entrance = true;
                 }
@@ -2168,8 +2286,9 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
             }
         }
         // With a deep tier under it the floor is open too: air there may be
-        // a cave going on down into a section.
-        if (deep_tier) {
+        // a cave going on down into a section. An island piece's floor is
+        // the open air under its islands.
+        if (deep_tier || part == 1) {
             for (int lz = -MARGIN; lz < TILE + MARGIN; ++lz) {
                 for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
                     push(lx, out.y0, lz);
@@ -4593,7 +4712,7 @@ std::shared_ptr<const brick::TilePack> brick::packed_tile(int tx, int tz, TileSa
 /// find's sample (no open-air fill) packs the same.
 std::shared_ptr<const brick::TilePack> brick::pack_sampled(int tx, int tz, const TileSample &s, uint64_t ver,
         std::shared_ptr<const TileTops> *tops_out) {
-    const uint64_t k = (uint64_t)tile_key(tx, tz);
+    const uint64_t k = (uint64_t)piece_key(tx, tz);
     {
         std::lock_guard<std::mutex> lk(g_packs.lock);
         auto it = g_packs.tiles.find(k);
@@ -4609,6 +4728,26 @@ std::shared_ptr<const brick::TilePack> brick::pack_sampled(int tx, int tz, const
     // Packed; kept whole for the recent tiles, as TileTops for the rest.
     auto fresh = std::make_shared<TilePack>();
     pack_tile(g_field, s, fresh->pieces, fresh->owner);
+    if (brick::bake_part() == 1) {
+        // An island piece (Docs/TerrainGen2.md 18): a column with no island
+        // over it has nothing in the piece -- its "top" is the window's
+        // floor, and a piece there would be a floor in the sky.
+        std::vector<int32_t> remap(fresh->pieces.size(), -1);
+        std::vector<Piece> kept;
+        kept.reserve(fresh->pieces.size());
+        for (size_t k = 0; k < fresh->pieces.size(); ++k) {
+            if (fresh->pieces[k].top >= s.lo_owned()) {
+                remap[k] = (int32_t)kept.size();
+                kept.push_back(fresh->pieces[k]);
+            }
+        }
+        if (kept.size() != fresh->pieces.size()) {
+            fresh->pieces = std::move(kept);
+            for (int32_t &o : fresh->owner) {
+                o = o >= 0 ? remap[(size_t)o] : -1;
+            }
+        }
+    }
     fresh->top.resize((size_t)TILE * TILE);
     for (int lz = 0; lz < TILE; ++lz) {
         for (int lx = 0; lx < TILE; ++lx) {
@@ -4681,7 +4820,7 @@ std::shared_ptr<const brick::TileTops> brick::packed_tops(int tx, int tz, bool *
     }
     {
         const uint64_t ver = tile_version(tx, tz);
-        const uint64_t k = (uint64_t)tile_key(tx, tz);
+        const uint64_t k = (uint64_t)piece_key(tx, tz);
         std::lock_guard<std::mutex> lk(g_packs.lock);
         auto it = g_packs.tiles.find(k);
         if (it != g_packs.tiles.end() && it->second.version == ver) {
@@ -4695,7 +4834,7 @@ std::shared_ptr<const brick::TileTops> brick::packed_tops(int tx, int tz, bool *
     }
     TileSample s;
     packed_tile(tx, tz, s);
-    const uint64_t k = (uint64_t)tile_key(tx, tz);
+    const uint64_t k = (uint64_t)piece_key(tx, tz);
     std::lock_guard<std::mutex> lk(g_packs.lock);
     auto it = g_packs.tiles.find(k);
     if (it != g_packs.tiles.end()) {
@@ -4718,7 +4857,7 @@ std::shared_ptr<const brick::TileTops> brick::packed_tops(int tx, int tz, bool *
 std::shared_ptr<const brick::TileTops> brick::packed_tops_sampled(int tx, int tz, const TileSample &s, uint64_t ver) {
     {
         std::lock_guard<std::mutex> lk(g_packs.lock);
-        auto it = g_packs.tiles.find((uint64_t)tile_key(tx, tz));
+        auto it = g_packs.tiles.find((uint64_t)piece_key(tx, tz));
         if (it != g_packs.tiles.end() && it->second.version == ver) {
             it->second.used = ++g_packs.clock;
             ++g_packs.hits;
@@ -8598,7 +8737,7 @@ bool brick::generated_cells(int tx, int tz, int y_lo, int y_hi, std::vector<uint
             done[(size_t)(yp - y_lo)] = 1;
         }
     };
-    const uint64_t gkey = (uint64_t)tile_key(tx, tz);
+    const uint64_t gkey = (uint64_t)piece_key(tx, tz);
     std::shared_ptr<const GenTile> gen = t_gen_made_only ? nullptr : gen_find(g_gen, gkey, field);
     if (!gen && !t_gen_made_only && g_gen_share && y_hi > INT_MIN / 2) {
         // The tile's own sample makes its generated cells and KEEPS them
@@ -8638,6 +8777,9 @@ bool brick::generated_cells(int tx, int tz, int y_lo, int y_hi, std::vector<uint
         for (int lx = lx0; lx < lx1; ++lx) {
             const int gx = tx * TILE + lx, gz = tz * TILE + lz;
             const BColumn c = biome_column(g_field.seed, gx, gz);
+            // Islands as their own piece (18): this bake's part's cells.
+            const int cap = island_cap(c);
+            const int part = island_pieces() ? t_part : 0;
             int last_b = INT_MIN;
             uint8_t last_v = (uint8_t)MAT_AIR;
             for (int yp = y_lo; yp < y_hi; ++yp) {
@@ -8647,7 +8789,7 @@ bool brick::generated_cells(int tx, int tz, int y_lo, int y_hi, std::vector<uint
                 uint8_t v = (uint8_t)MAT_AIR;
                 if (yp < bed) {
                     v = 255;   // under the bedrock: no cell
-                } else if (yp <= c.bound_p) {
+                } else if (yp <= c.bound_p && part_owns(part, cap, yp)) {
                     const int yb = floor_div(yp, PLATES_PER_CELL);
                     if (yb != last_b) {
                         last_b = yb;
@@ -8660,13 +8802,15 @@ bool brick::generated_cells(int tx, int tz, int y_lo, int y_hi, std::vector<uint
             if (!gen) {
                 // The generated top: the highest solid course under the
                 // bound, its top plate (none above the bound).
-                int yb = floor_div(c.bound_p, PLATES_PER_CELL);
-                const int floor_b = floor_div(bed, PLATES_PER_CELL);
+                const int bound = part_bound(c, part);
+                const int floor_b = part == 1 && bound != INT_MIN
+                        ? floor_div(cap, PLATES_PER_CELL) : floor_div(bed, PLATES_PER_CELL);
+                int yb = bound == INT_MIN ? floor_b - 1 : floor_div(bound, PLATES_PER_CELL);
                 while (yb >= floor_b && biome_cell(c, seed, gx, yb, gz) == MAT_AIR) {
                     --yb;
                 }
                 gtop[(size_t)lx + TILE * lz] = (int16_t)(yb >= floor_b
-                        ? std::min(c.bound_p, yb * PLATES_PER_CELL + PLATES_PER_CELL - 1) : bed - 1);
+                        ? std::min(bound, yb * PLATES_PER_CELL + PLATES_PER_CELL - 1) : bed - 1);
             }
         }
     }
@@ -8679,10 +8823,13 @@ bool brick::generated_tops(int tx, int tz, int16_t *plate, uint8_t *mat) {
     }
     const uint32_t field = (uint32_t)(tile_version(tx, tz) >> 32);
     const std::shared_ptr<const GenTile> gen = t_gen_made_only ? nullptr
-            : gen_find(g_gen, (uint64_t)tile_key(tx, tz), field);
+            : gen_find(g_gen, (uint64_t)piece_key(tx, tz), field);
     const uint32_t seed = g_field.seed;
     const int bed = biome_bedrock_plate();
     const int floor_b = floor_div(bed, PLATES_PER_CELL);
+    // Islands as their own piece (18): the tops of this bake's part -- the
+    // ground's under its islands, or the islands' (none: no island there).
+    const int part = island_pieces() ? t_part : 0;
     for (int lz = 0; lz < TILE; ++lz) {
         for (int lx = 0; lx < TILE; ++lx) {
             const int i = lx + TILE * lz;
@@ -8690,6 +8837,11 @@ bool brick::generated_tops(int tx, int tz, int16_t *plate, uint8_t *mat) {
             if (gen) {
                 // The kept sample: its top, and its cell there while it holds it.
                 const int tp = gen->top[TileSample::idx(lx, lz)];
+                if (part == 1 && tp < gen->gy0) {
+                    plate[i] = (int16_t)(bed - 1);
+                    mat[i] = 255;
+                    continue;
+                }
                 plate[i] = (int16_t)tp;
                 if (tp >= gen->gy0 && tp < gen->gy0 + gen->gys) {
                     mat[i] = gen->vox[(size_t)(MARGIN + lx) + SPAN * ((size_t)(tp - gen->gy0) + (size_t)gen->gys * (lz + MARGIN))];
@@ -8705,13 +8857,16 @@ bool brick::generated_tops(int tx, int tz, int16_t *plate, uint8_t *mat) {
             // generated_cells' top: the highest solid course under the
             // bound; the cell that ends the walk is the material there.
             const BColumn c = biome_column(seed, gx, gz);
-            int yb = floor_div(c.bound_p, PLATES_PER_CELL);
+            const int bound = part_bound(c, part);
+            const int stop_b = part == 1 && bound != INT_MIN
+                    ? floor_div(island_cap(c), PLATES_PER_CELL) : floor_b;
+            int yb = bound == INT_MIN ? floor_b - 1 : floor_div(bound, PLATES_PER_CELL);
             int m = MAT_AIR;
-            while (yb >= floor_b && (m = biome_cell(c, seed, gx, yb, gz)) == MAT_AIR) {
+            while (yb >= stop_b && (m = biome_cell(c, seed, gx, yb, gz)) == MAT_AIR) {
                 --yb;
             }
-            if (yb >= floor_b) {
-                plate[i] = (int16_t)std::min(c.bound_p, yb * PLATES_PER_CELL + PLATES_PER_CELL - 1);
+            if (yb >= stop_b) {
+                plate[i] = (int16_t)std::min(bound, yb * PLATES_PER_CELL + PLATES_PER_CELL - 1);
                 mat[i] = (uint8_t)m;
             } else {
                 plate[i] = (int16_t)(bed - 1);
@@ -12392,7 +12547,7 @@ constexpr size_t RCACHE_MAX = 25;   // the light ring's 5 x 5
 static void region_cache_get(int tx, int tz, std::vector<std::shared_ptr<const RegionOut>> &out,
         uint64_t *geo_seq = nullptr) {
     std::lock_guard<std::mutex> lk(g_rcache->lock);
-    auto it = g_rcache->tiles.find(tile_key(tx, tz));
+    auto it = g_rcache->tiles.find(piece_key(tx, tz));
     if (it != g_rcache->tiles.end()) {
         out = it->second.r;
         it->second.used = ++g_rcache->clock;
@@ -12406,7 +12561,7 @@ static void region_cache_put(int tx, int tz, const std::vector<std::shared_ptr<c
         uint64_t geo_seq = 0) {
     std::vector<std::shared_ptr<const RegionOut>> old;   // freed out of the lock
     std::lock_guard<std::mutex> lk(g_rcache->lock);
-    RegionCache::Tile &t = g_rcache->tiles[tile_key(tx, tz)];
+    RegionCache::Tile &t = g_rcache->tiles[piece_key(tx, tz)];
     old.swap(t.r);
     t.r = r;
     t.geo_seq = geo_seq;
@@ -12557,7 +12712,7 @@ static bool region_cache_swap(int tx, int tz, const std::vector<std::shared_ptr<
         const std::vector<std::shared_ptr<const RegionOut>> &now, uint64_t geo_seq) {
     std::vector<std::shared_ptr<const RegionOut>> old;   // freed out of the lock
     std::lock_guard<std::mutex> lk(g_rcache->lock);
-    auto it = g_rcache->tiles.find(tile_key(tx, tz));
+    auto it = g_rcache->tiles.find(piece_key(tx, tz));
     if (it == g_rcache->tiles.end() || it->second.r != was) {
         return false;
     }
@@ -12610,6 +12765,61 @@ Dictionary BrickTerrain::build_tile(int tx, int tz) {
 Dictionary BrickTerrain::build_tile_uncached(int tx, int tz) {
     return build_tile_impl(tx, tz, false);
 }
+
+void BrickTerrain::set_island_pieces(bool on) {
+    if (on != g_island_pieces.load(std::memory_order_relaxed)) {
+        g_island_pieces.store(on, std::memory_order_relaxed);
+        brick::bump_field_version();
+    }
+}
+bool BrickTerrain::get_island_pieces() { return island_pieces(); }
+
+Dictionary BrickTerrain::build_island(int tx, int tz) {
+    struct PartScope {
+        int was;
+        PartScope() : was(t_part) { t_part = 1; }
+        ~PartScope() { t_part = was; }
+    } scope;
+    if (!island_pieces() || !biomes_on()) {
+        // Nothing of its own: the whole tile is build_tile's.
+        t_part = 0;
+        Dictionary d;
+        d["mesh"] = Array();
+        d["empty"] = true;
+        return d;
+    }
+    return build_tile_impl(tx, tz, true);
+}
+
+Vector2i BrickTerrain::island_window(int tx, int tz) {
+    if (!island_pieces() || !biomes_on()) {
+        return Vector2i(1, 0);
+    }
+    const GenParams &p = gen_params();
+    const uint32_t seed = g_field.seed;
+    const int x0 = tx * TILE, z0 = tz * TILE;
+    if (!sky_near_rect(p, seed, x0, z0, x0 + TILE, z0 + TILE)) {
+        return Vector2i(1, 0);
+    }
+    int lo = INT_MAX, hi = INT_MIN;
+    for (int lz = 0; lz < TILE; ++lz) {
+        for (int lx = 0; lx < TILE; ++lx) {
+            if (!sky_near(p, seed, x0 + lx, z0 + lz)) {
+                continue;
+            }
+            const BColumn c = biome_column(seed, x0 + lx, z0 + lz);
+            const int cap = island_cap(c);
+            if (cap != INT_MAX) {
+                lo = std::min(lo, cap);
+                hi = std::max(hi, c.bound_p);
+            }
+        }
+    }
+    return hi >= lo ? Vector2i(lo, hi) : Vector2i(1, 0);
+}
+
+void BrickTerrain::set_thread_part(int part) { t_part = part == 1 ? 1 : 0; }
+int BrickTerrain::ground_surface_plate(int x, int z) { return ground_plate(x, z); }
 void BrickTerrain::set_mesh_region(int studs) {
     g_mesh_region.store(studs == 16 ? 16 : 0, std::memory_order_relaxed);
     region_cache_clear();
@@ -13032,6 +13242,17 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         const bool any_open = cave_open_columns(s, false, col_open);
         const int R = coll_region();
         std::vector<uint8_t> want;
+        if (brick::bake_part() == 1) {
+            // An island piece's columns with no island: no top box (18).
+            for (int lz = 0; lz < TILE; ++lz) {
+                for (int lx = 0; lx < TILE; ++lx) {
+                    if (s.tp[TileSample::idx(lx, lz)] < s.lo_owned()) {
+                        done[(size_t)lx + TILE * lz] = 1;
+                        cov[(size_t)lx + TILE * lz] = 0;
+                    }
+                }
+            }
+        }
         for (int rz = 0; rz < TILE; rz += R) {
             for (int rx = 0; rx < TILE; rx += R) {
                 box_regions.push_back((int32_t)(boxes.size() / 6));
@@ -14329,7 +14550,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                     | (g_sky_light.load(std::memory_order_relaxed) ? 1u : 0u),
             fills, (uint64_t)placed_serial() };
         std::lock_guard<std::mutex> lk(g_rcache->glock);
-        auto it = g_rcache->gparts.find(tile_key(tx, tz));
+        auto it = g_rcache->gparts.find(piece_key(tx, tz));
         if (it != g_rcache->gparts.end()) {
             for (int k = 0; k < 4; ++k) {
                 if (it->second[k] != now[k]) {
@@ -14337,7 +14558,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                 }
             }
         }
-        g_rcache->gparts[tile_key(tx, tz)] = now;
+        g_rcache->gparts[piece_key(tx, tz)] = now;
     }
     std::vector<std::shared_ptr<RegionOut>> outs(regs.size());
     std::vector<std::shared_ptr<const RegionOut>> use(regs.size());
@@ -16689,6 +16910,18 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::pack_tile);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_piece_stride"),
         &BrickTerrain::get_piece_stride);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_island_pieces", "on"),
+        &BrickTerrain::set_island_pieces);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_island_pieces"),
+        &BrickTerrain::get_island_pieces);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("build_island", "tx", "tz"),
+        &BrickTerrain::build_island);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("island_window", "tx", "tz"),
+        &BrickTerrain::island_window);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("ground_surface_plate", "x", "z"),
+        &BrickTerrain::ground_surface_plate);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_thread_part", "part"),
+        &BrickTerrain::set_thread_part);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("build_tile", "tx", "tz"),
         &BrickTerrain::build_tile);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_deep_tier", "on"),

@@ -661,6 +661,9 @@ bool generated_tops(int tx, int tz, int16_t *plate, uint8_t *mat);
 void set_generated_made_only(bool on);
 /// The field's serial: changes with the world (seed, generator, params).
 uint32_t field_serial();
+/// The part this thread bakes (Docs/TerrainGen2.md 18): 0 the ground (the
+/// whole tile with island pieces off), 1 a tile's floating islands.
+int bake_part();
 
 /// A tile's top course packed into pieces (pack_tile's output): `owner` is
 /// TILE x TILE, x fastest, the piece owning each column's top course or -1.
@@ -1141,6 +1144,29 @@ public:
     /// build_tile with no kept region used or kept (Docs/HandoffEditCells.md
     /// 5a: the bench's region-joined == fresh check).
     static Dictionary build_tile_uncached(int tx, int tz);
+    /// ISLANDS AS THEIR OWN PIECE (Docs/TerrainGen2.md 18). On, a tile's
+    /// floating islands are not in build_tile's result: build_island bakes
+    /// them (the same keys as build_tile; empty where the tile has none),
+    /// each column's plates from its lowest island plate up. Off (default),
+    /// build_tile has them and build_island is empty. Changing it is a new
+    /// field (every kept cell made again).
+    static void set_island_pieces(bool on);
+    static bool get_island_pieces();
+    static Dictionary build_island(int tx, int tz);
+    /// The plates of tile (tx, tz)'s own columns its island piece holds:
+    /// (lowest island plate, highest island bound), or (1, 0) for none --
+    /// from the island spots first (no noise), so a tile far from every
+    /// island costs nothing. The streamer bakes island pieces only where it
+    /// is not empty.
+    static Vector2i island_window(int tx, int tz);
+    /// The ground's top plate under any floating island (surface_plate is
+    /// the highest: an island's top where there is one). Trees under
+    /// islands (Docs/TerrainGen2.md 18).
+    static int ground_surface_plate(int x, int z);
+    /// Probes: the part this (the calling) thread's samples and bakes are
+    /// for -- 0 the ground, 1 the islands -- so audit_tile, sample_stats,
+    /// kept_tile_geometry and the like answer for an island piece. Leave it 0.
+    static void set_thread_part(int part);
     /// Step 5c (Docs/HandoffEditCells.md): a light-only rewrite of a tile from
     /// its kept regions -- the attribute streams of its surfaces (`layout`:
     /// stride, then the offsets of COLOR, TEX_UV, TEX_UV2, CUSTOM0, -1 when
