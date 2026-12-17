@@ -91,8 +91,11 @@ LMB, facing, wrench) and `mine_world.gd` (setup, check, shot, blast, save,
    corridor, arrow wall; `wiring_dungeon_probe` 30 ok, `--gate=wiring
    --dungeon` 7 ok). **D2 DONE 2026-12-15** (46.5: re-arming;
    probe 39 ok, gate part 9 ok). **D3 DONE 2026-12-16** (46.6: crumbling
-   bridge, the third step, the slide; probe 53 ok, gate part 15 ok). Next:
-   D4, the heavy kits. Worktree `C:\Users\lbaun\bc-dungeon`,
+   bridge, the third step, the slide; probe 53 ok, gate part 15 ok).
+   **D4 DONE 2026-12-16** (46.7: collapsing bridge, crusher hall, the temple
+   run, cave-in; probe 71 ok, gate part 24 ok). **D5 DONE 2026-12-16**
+   (46.8: laser hall, smoke and spikes, guard post; probe 89 ok, gate part
+   31 ok). Next: D6, the dungeon chain and the vault. Worktree `C:\Users\lbaun\bc-dungeon`,
    branch `mine-dungeon` (godot-cpp junction linked: remove it first).
 6. **2b Ponder-style dioramas**: a small animated scene per part, played
    from the guide.

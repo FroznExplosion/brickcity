@@ -2870,6 +2870,154 @@ trapdoor on the third only; the player on the slide's ice has the ice's grip.
 **Found by the gate**: a player just placed is still settling for a second
 or two (set a few tenths of a metre up): a check must wait for it.
 
+### 46.7 D4, built (2026-12-16): the heavy kits
+
+The trap stone's RMB now steps through nine kinds: the five before, then the
+collapsing bridge, the crusher hall, the temple run, the cave-in.
+
+- **Collapsing bridge** (18 long): a pit across the room, steps up out of it
+  at the far end, and over it a deck: ONE placed brick, 2 x 10 studs, resting
+  at its ends on four release bricks on the pit's rim, a course under the
+  floor's. (The bond holds a course only by what is over or under it, never
+  by what is beside it, and a placed brick is a brick of its own: the deck
+  rests on the release bricks and on nothing else.) A row of pressure tiles a
+  stud before it -> a delay of 5 -> a row of wire brick under the floor
+  against the release bricks at each end (the far one reached by a wire round
+  the gap, in a lane behind the left wall, a stripe down the wall at each
+  end). Whoever crosses the tiles is half a second onto the deck when it
+  drops, and the real collapse takes it into the pit. Disarm: shoot a stripe,
+  or jump the tiles and run.
+- **Crusher hall** (18 long): two slabs (a course of three 2 x 3 placed
+  bricks under a course of two bridging them: one clutched group) hang in
+  pockets in the ceiling on winches in niches of the side walls. A NOT gate
+  keeps each winch powered (up); a row of pressure tiles under a slab -> a
+  delay of 6 -> its NOT: whoever stops under it, the slab comes down four
+  courses (`CRUSH_TRAVEL`) on them, and goes up once they are off. Near the
+  way out two blades swing in the walls, always (left, then right). The NOT
+  gates are laid already on (`_set_out`), so a slab does not move on the
+  first tick.
+- **The temple run** (20 long, climbs `RISE` 9 plates): from a hall at the
+  way in, a passage three studs wide climbs a ramp (a plate a stud) to a
+  landing where a boulder fills it; the way on is a door at the landing's
+  height, past the boulder. Near the ramp's top the idol -- a jug (it weighs
+  even empty; a statue may not stand on a plate) on a weight plate -> wire
+  in the passage's wall -> the back of a NOT gate against the boulder. Take
+  the idol and the boulder is let go down the ramp and out through the hall;
+  dodge into the alcove beside the way in. Leave it, and the boulder blocks
+  the way on. The plate is laid at the jug's weight, so the boulder does not
+  go on the first tick.
+- **Cave-in** (14 long): by the way in, a block of rock (4 x 3 studs, two
+  courses) in a shaft over the corridor, an air gap round its sides, HANGING
+  from four release bricks between its top and the rock over the shaft. A
+  trip string near the way out -> a delay of 5 -> a stripe down the left
+  wall -> a ring of wire in the rock touching the release bricks: they let
+  go and the real collapse drops the block, burying the way back.
+- **What a trap drops is laid again.** A room remembers the bricks its trap
+  drops (`relay`: the deck, the block; saved with the room). Re-arming lays
+  them again where they are air, once its release bricks hold again; a
+  placed brick (the deck) comes back as one brick, and only when all of it
+  is gone. A room with a dropped relay wants re-arming.
+- **A trap whose trigger is gone for good is spent for good.** A spent part
+  that would go off the moment it is placed again (the temple's boulder,
+  with its idol taken) is taken back and counted broken: the room wants
+  nothing more.
+- **Crumble tiles crack under anyone standing partly on them**
+  (`WiringFloor._under_body`, a body's footprint `BODY_REACH` 0.25 m round
+  the feet), not only under the feet: a body is wider than a stud, and one
+  standing still where a tile fell was held up by the tiles round the hole
+  and never dropped (found by the gate on the crumbling bridge).
+
+Tests: `wiring_dungeon_probe` -- 71 ok, D4's 18 (each kit laid with nothing
+missed; the bridge's four release bricks hold a deck of one placed brick,
+the tiles -> after the delay all four let go, the deck gone the room wants
+re-arming and, everyone away, it is laid again as one brick and held; both
+crusher slabs hang, one stopping on the first slab's tiles is crushed while
+the second stays up, off the tiles it goes up again, the left blade hurts
+one in its sweep and not one on the far side; the idol weighs on its plate,
+taken the boulder is let go, re-armed without the idol it stays gone,
+broken; the cave-in's block hangs on four release bricks, crossing the
+string lets them go, and re-arming lays the block again). `--gate=wiring
+--dungeon` -- 24 ok, D4's 9: each kit by RMB on the trap stone with
+nothing missed; the player across the tiles onto the deck falls with it into
+the pit; a zombie held on the first slab's tiles is crushed (its health
+drops) and the slab goes up again once it is gone; the idol taken, the
+boulder rolls more than 3.5 m down toward the way in; the player across the
+string, the block comes down out of the roof and lies in the corridor.
+
+**Found by the gate and by laying the real kit on real ground:**
+
+- The collapsing bridge's deck never fell: the kit's own top step out of
+  the pit sat under the deck's end and held it up. The step now stops
+  either side of the deck.
+- The gate lays every room in the same place, so what one room left (a pit
+  under the floor, fallen pieces, a rolling boulder, rubble thrown as the
+  room was laid) spoiled the next. The gate now takes the player away,
+  takes the release bricks, fills the ground under the room and clears the
+  air over it, and waits for the collapse to settle before each kind.
+- Held zombies are no bodies to the wiring (`MineWiring.creature_feet`): the
+  crusher check counts its one itself, as the medium gate does.
+
+### 46.8 D5, built (2026-12-16): the sight kits
+
+The trap stone's RMB now steps through twelve kinds: the nine before, then
+the laser hall, smoke and spikes, the guard post.
+
+- **Laser hall** (15 long): three beams across the corridor -- at shin
+  height at k 3 and 12, and at chest height one from the left wall that a
+  mirror in the right wall turns along a slot in it and a second mirror
+  sends back across at k 9 (it crosses the room twice). Every receiver is
+  in a niche of the left wall, into the back of a NOT gate in the lane
+  behind it; the NOT gates' fronts share one wire (a wire is an OR: its
+  level is the most any part gives it, so no OR gate is needed), brought
+  together by a column of wire brick. A beam cut: the alarm at the far end
+  sounds and four shooters behind arrow slits in the left wall fire across
+  at chest height. The receivers are laid lit (`_set_out`), so nothing
+  fires on the first tick. The mirrors' "/" or "\" is worked out from the
+  room's facing (`_mirror`). Disarm: shoot the shooters through their slits;
+  breaking a laser or a receiver sets the trap off (its NOT gate comes on).
+- **Smoke and spikes** (16 long): a row of pressure tiles at the way in; a
+  column of wire brick in the left wall takes it to two lanes behind the
+  wall. The upper lane feeds two smoke vents at head height (k 3 and 9: a
+  cloud over the corridor's first twelve studs, lingering 6 s); the lower
+  one goes through a delay of 8 and a pulse of 20 to two pairs of
+  spike-strip rows (k 6-8, 10-12) by wire bricks in the wall. On a stone
+  pillar by the way out a turret (players only, 12 arrows), powered always
+  by a NOT gate in the wall: it cannot see through the smoke and shoots
+  once it thins. Whoever steps in is blind on the spikes for two seconds,
+  then in the turret's sight.
+- **Guard post** (14 long): a stone pillar in the middle (2 x 2 studs, three
+  courses) with a turret on it (players only, 12 arrows) standing on a
+  column of wire brick down its corner to a wire on the floor. A row of
+  pressure tiles at the way in -> a delay of 10 -> the set side of a latch
+  in the lane behind the left wall; a row at the way out -> its reset side.
+  The latch's front reaches the floor's wire by wire bricks over it and
+  through the wall. It sleeps until someone is inside, and stays awake until
+  they leave by the far door.
+- **A part finds a wire brick right under it** (`WiringLinks.side_nets`'
+  `under`), so the guard post's turret stands on its copper: a wire brick
+  beside the turret over the pillar blinded it that way (found by the probe:
+  the turret never saw the way in).
+- Re-arming: the shooters and turrets are filled to their stock as before;
+  nothing in these three kits spends itself.
+
+Tests: `wiring_dungeon_probe` -- 89 ok, D5's 18 (each kit laid with nothing
+missed; the laser hall's three receivers lit and no shot, a body in the shin
+beam darkens its receiver, fires the four shooters once and sounds the alarm,
+a body in the chest beam's first crossing darkens the receiver at the end of
+its mirrored path and they fire again, nobody in the beams all lit, and
+re-armed the shooters are full; the smoke room's turret shoots someone in the
+clear, the tiles start both vents and not yet the spikes, the spikes come up
+after the delay while the turret, in the smoke, sees nobody, the pulse ends,
+the smoke thins and it sees again; the guard post's turret sleeps for someone
+who came round the tiles, wakes after the delay once they cross them and
+shoots, stays awake deeper in, sleeps again past the way out's tiles, and is
+filled again on re-arm). `--gate=wiring --dungeon` -- 31 ok, D5's 7:
+each kit by RMB on the trap stone with nothing missed; the player in the shin
+beam darkens its receiver, the four shooters fire and the alarm sounds; on the
+smoke room's tiles both vents smoke and the spikes come up while the turret
+shoots nothing, and once the smoke thins it shoots; the guard post's turret
+sleeps until the player crosses the tiles, then wakes and shoots.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,
