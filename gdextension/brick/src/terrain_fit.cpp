@@ -2162,7 +2162,9 @@ TopCache &top_cache() {
 
 bool brick::generated_top(int x, int z, int &plate, int &mat) {
     const int tx = fdiv(x, TILE), tz = fdiv(z, TILE);
-    const int64_t k = ((int64_t)tx << 32) ^ (int64_t)(uint32_t)tz;
+    // The bake's part (Docs/TerrainGen2.md 18): an island piece fits to the
+    // islands' tops, the ground under them to its own.
+    const int64_t k = (((int64_t)tx << 32) ^ (int64_t)(uint32_t)tz) ^ ((int64_t)brick::bake_part() << 62);
     const uint32_t f = brick::field_serial();
     TopCache &tc = top_cache();
     std::shared_ptr<const TopTile> t;
