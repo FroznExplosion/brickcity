@@ -622,7 +622,7 @@ The DLL is godot-cpp's template_debug, which is /O2 (`optimize=speed_trace`): op
 | a column read from the field the first time water reaches it | **10-13 us** (16 courses x 3 plates) | — |
 | a tile mesh | **0.10-0.34 ms** | 0.2-0.6 ms |
 | a calm world | **0.07 ms a tick, 0 awake** | 0 |
-| the shore field, 3072 studs each way every 8 | **261 ms** on a worker | — |
+| the shore field, 3072 studs each way every 8 | **261 ms** on a worker (mine world: 12.2) | — |
 
 So a tick with 20k flowing cells is ~18 ms on the worker at 10 Hz (~18 % of a core), not 1 ms;
 the 64k budget is ~57 ms. Fine off the main thread; the budget may want lowering to ~20k.
@@ -635,6 +635,33 @@ shows the rest was column reads, not rules.
 The bench also found two rule bugs, fixed in stage 5: a big still spill stopped spreading
 after one ring and stood three deep for ever (fixed by the edge distance, 4.2.6), and a
 drying tile could lose its timer to a same-tick write (timers now run first).
+
+### 12.2 The shore field at load (2026-12-16)
+
+The 261 ms above was the classic field's ground. On the mine world (biomes, the fitted ground
+bricks, rivers) the field had become **74 s** of an 80 s generate, the world ~1.5-2.5 min from
+start to the first frames: each of its 590k samples (3072 studs each way, every 8) scanned the
+column's EXACT top -- the brick-jagged surface, a river's whole bricks (TerrainGen2.md 17.2:
+`chan_water` asks up to ~20 neighbour columns), the rills' patches, a scan down every course.
+About 130 us a sample; 6a6bd388 (17.2) took the whole load from ~48 s to ~79 s.
+
+The field is a sample every 8 studs, so it never needed a column's exact top. Now, in the biome
+world, a column with no edit near (`highest_edit_near` / `deepest_edit_near` of its tile) takes
+the noise's top as the far tier draws it (`smooth_top`: no jagged surface, no rills, no floating
+island), ~3 us; a column near an edit still scans (the dug-pit rule, 7.2). Rows on up to 8
+threads. **~0.1-0.3 s**; the world 15 s from start to smooth frames (6 s generating).
+
+- The shoreline may move a sample where the jagged surface moved a brick: 6 of 16k samples
+  round the probe's coast differ wet/dry from the exact rule.
+- The sea now goes on under a floating island over it. The exact top was the island's, so the
+  old field cut a hole in the sea under every one (35 samples round the probe's coast).
+- Checks: `tools/probes/mine_load_probe.gd` (headless: a 2 s budget, the same sea, islands, dug
+  pits) and `res://scenes/terrain_test.tscn -- --gate=load` (windowed: the load phase by phase,
+  FAIL past 2 s for the field or 20 s for generating).
+
+The other readers still pay the exact top: `surface_plate` ~60-140 us a column and
+`generated_plate` ~40 us on the mine world (the probe prints both), most of it the rivers' 17.2
+bricks. Tiles and the far tier read it on workers; the load no longer waits on it.
 
 ## 13. Decided with the user (2026-11-17)
 
