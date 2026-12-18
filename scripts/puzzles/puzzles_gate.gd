@@ -560,6 +560,103 @@ func run(host: Node) -> void:
 			PuzzleCircuits.op_of(wr.devices[sock].item) != sop)
 	await _picture(wr.device_box(sock).get_center(), Vector3(-fwd) * 1.8 + Vector3(0, 1.6, 0), "puzzles_circuit_socket.png", true)
 
+	# --- meet the pulse (21.9): the buttons pressed by RMB in the real tick,
+	# one late by more than a pulse: the pulse seen running up its chain's
+	# lamps, the gate dark, not solved (a solved site would stop the wrench).
+	check("wrench -> meet the pulse", await _wrench(wr, sb, s, "timing_pulse"))
+	await w._frames(20)
+	await _overview(s, "puzzles_timing_pulse.png")
+	_hold(&"stone")
+	var q_tplan: Array = PuzzleTiming.pulse_plan(s)
+	q_tplan[0] = int(q_tplan[0]) + int(s.data.pulse) + 20
+	var q_tp0: int = wr.ticks
+	var q_hi_t := 0
+	for v in q_tplan:
+		q_hi_t = maxi(q_hi_t, int(v))
+	var q_chain_lit := false
+	var q_gate_lit := false
+	var q_pressed := {}
+	var q_shot := false
+	while wr.ticks <= q_tp0 + q_hi_t + 60:
+		for i in q_tplan.size():
+			if not q_pressed.has(i) and wr.ticks >= q_tp0 + int(q_tplan[i]):
+				q_pressed[i] = true
+				w.builder.target = {"device": PuzzleTiming.part_of(wr, s, &"button", i),
+						"position": wr.device_box(PuzzleTiming.part_of(wr, s, &"button", i)).get_center()}
+				w.builder.place_target()
+		for c in s.devs:
+			if wr.devices.has(c) and wr.devices[c].item == &"lamp" and int(wr.devices[c].get("k", 0)) >= 300 \
+					and int(wr.devices[c].k) < 400 and bool(wr.devices[c].get("lit", false)):
+				q_chain_lit = true
+				if not q_shot and q_pressed.size() == q_tplan.size():
+					q_shot = true
+					await _picture(_site_mid(s), _over(s) * 0.7, "puzzles_timing_pulse_run.png")
+		q_gate_lit = q_gate_lit or bool(wr.devices[PuzzleTiming.part_of(wr, s, &"lamp", 401)].get("lit", false))
+		await w.get_tree().process_frame
+	check("meet the pulse: the buttons by RMB, a pulse seen running up its chain's lamps", q_chain_lit)
+	check("meet the pulse: one pressed late by more than a pulse, the gate stays dark, not solved",
+			not q_gate_lit and not bool(s.solved))
+
+	# --- weigh and compare (21.10): the chain (an even seed) with a jug filled
+	# by RMB and its plate's wire reaching the comparators; the balance (an
+	# odd seed): the sealed jug refuses a bucket, yours filled, the scale's
+	# lamps as the weights say.
+	check("wrench -> weigh and compare", await _wrench(wr, sb, s, "weigh_compare"))
+	# A chain the stop's one jug (half water, 5) does not solve: a solved site
+	# is solved for good and the wrench could lay nothing after it.
+	for tries in 40:
+		PuzzleSites.reroll(wr, int(s.id), 2 * (randi() % 50000), false)
+		var one: Array = []
+		for i in int(s.data.get("n", 0)):
+			one.append(5 if i == 0 else 1)
+		if not s.data.has("rels") or not PuzzleCompare.all_on(s.data.rels, one):
+			break
+	await w._frames(20)
+	check("weigh and compare: the chain laid (%s)" % str(s.data.get("layout", "")), str(s.data.get("layout", "")) == "chain")
+	await _overview(s, "puzzles_compare_chain.png")
+	var q_cj := PuzzleCompare.jug_of(wr, s, 0)
+	var q_inv3: Inventory = w.builder.inv
+	_hold(&"bucket")
+	q_inv3.hand().data["tiles"] = 9
+	await _rmb_device(wr, q_cj)
+	await w._frames(40)
+	var q_cw := PuzzleCompare.weights_now(wr, s)
+	var q_lamps_ok := true
+	var q_ri := 0
+	for r in s.data.rels:
+		var q_lit := bool(wr.devices[PuzzleCompare.lamp_of(wr, s, 300 + q_ri)].get("lit", false))
+		q_lamps_ok = q_lamps_ok and q_lit == PuzzleCompare.rel_on(r, q_cw)
+		q_ri += 1
+	check("weigh and compare: a jug by RMB weighs 5, every lamp as its comparator says (%s)" % str(q_cw),
+			int(q_cw[0]) == 5 and q_lamps_ok)
+	await _picture(_site_mid(s), _over(s) * 0.75, "puzzles_compare_chain_lit.png")
+	PuzzleSites.reroll(wr, int(s.id), 2 * (randi() % 50000) + 1, false)
+	await w._frames(20)
+	check("weigh and compare: the balance laid", str(s.data.get("layout", "")) == "balance")
+	await _overview(s, "puzzles_compare_balance.png")
+	var q_pairs: Array = s.data.get("pairs", [])
+	var q_pj := 0
+	for j in q_pairs.size():
+		if not bool(q_pairs[j].bare):
+			q_pj = j
+			break
+	var q_sealed_jug := PuzzleCompare.jug_of(wr, s, q_pj * 2)
+	_hold(&"bucket")
+	q_inv3.hand().data["tiles"] = 9
+	await _rmb_device(wr, q_sealed_jug)
+	check("weigh and compare: the sealed jug refuses a bucket", not wr.devices[q_sealed_jug].has("stuff")
+			or str(wr.devices[q_sealed_jug].get("stuff", "")) == "")
+	var q_mine := PuzzleCompare.jug_of(wr, s, q_pj * 2 + 1)
+	q_inv3.hand().data["tiles"] = 9
+	await _rmb_device(wr, q_mine)
+	await w._frames(40)
+	var q_hid := int(q_pairs[q_pj].hidden)
+	var q_bl := bool(wr.devices[PuzzleCompare.lamp_of(wr, s, 300 + q_pj * 2)].get("lit", false))
+	var q_fl := bool(wr.devices[PuzzleCompare.lamp_of(wr, s, 301 + q_pj * 2)].get("lit", false))
+	check("weigh and compare: yours half water (5) against a sealed %d: lamps behind %s, in front %s" % [q_hid, q_bl, q_fl],
+			q_bl == (q_hid >= 5) and q_fl == (5 >= q_hid) and not bool(s.solved))
+	await _picture(wr.device_box(q_sealed_jug).get_center(), Vector3(-fwd) * 1.8 + Vector3(0, 1.4, 0), "puzzles_compare_scale.png", true)
+
 	# --- Sokoban (21): walls three bricks tall, the entrance open; the answer
 	# but its last push played the player's way -- flown into the cell behind
 	# each crate, RMB on it
@@ -626,6 +723,11 @@ func run(host: Node) -> void:
 	# model; the pawn swimming in the low tank.
 	await _water_levels(wr, sb, s, fwd, right)
 
+	# --- beat the timer (21.9): a room. The button by RMB starts the timer
+	# (its seconds over it, counting); a lever by RMB; at 0 the levers fall
+	# back, not solved.
+	await _timing_run(wr, sb, s, fwd)
+
 	# --- combination: the dials, a tablet read out, then solved
 	check("wrench -> combination", await _wrench(wr, sb, s, "combination"))
 	await _overview(s, "puzzles_combination.png")
@@ -668,6 +770,12 @@ func run(host: Node) -> void:
 
 	# --- the note brick (19): a lever beside it, on: a note; kept on: a buzz
 	await _note_brick(wr, x0, z0, y)
+
+	# --- a temple (21.11): laid a piece a call from the queue beside the
+	# patch; its shrine, stair, halls and chamber; the first hall solved by RMB
+	# on its dials opens its door and lifts the next hall's seal; a wrong move
+	# lights the trap lamp; the chest locked with loot.
+	await _temple(wr, x0, z0)
 
 	# --- the items' icons in the hotbar (the padlock on the locked chest)
 	var inv: Inventory = w.builder.inv
@@ -1287,6 +1395,161 @@ func _crate_jam(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, righ
 # --- water levels (Docs/MinePuzzles.md 21.6) -----------------------------------
 
 ## Each vessel's real water, in courses: [depth or -1 (not flat / not whole), units in all].
+func _timing_run(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i) -> void:
+	check("wrench -> beat the timer", await _wrench(wr, sb, s, "timing_run"))
+	if str(s.kind) != "timing_run":
+		return
+	var rmid := _site_mid(s)
+	var rsize := PuzzleSites.ROOM_SIZE * stud
+	await w._frames(30)
+	await _picture(rmid, -Vector3(fwd) * rsize * 0.95 + Vector3(0, rsize * 0.85, 0), "puzzles_timing_run.png")
+	_hold(&"stone")
+	var t := PuzzleTiming.part_of(wr, s, &"timer_brick", -99)
+	await _rmb_device(wr, PuzzleTiming.part_of(wr, s, &"button", -1))
+	await w._frames(30)
+	check("beat the timer: the button by RMB starts the timer (%d s, %d ticks left)" % [int(s.data.secs), int(wr.devices[t].get("left", 0))],
+			int(wr.devices[t].get("left", 0)) > 0 and bool(s.data.run))
+	var lv := PuzzleTiming.part_of(wr, s, &"lever", 0)
+	await _rmb_device(wr, lv)
+	check("beat the timer: a lever thrown by RMB", bool(wr.devices[lv].on))
+	await _picture(wr.device_box(t).get_center(), Vector3(-fwd) * 2.0 + Vector3(0, 1.4, 0), "puzzles_timing_timer.png", true)
+	var until: int = wr.ticks + int(s.data.secs) * 10 + 20
+	while wr.ticks < until and bool(s.data.run):
+		await w.get_tree().process_frame
+	await w._frames(10)
+	check("beat the timer: at 0 the levers fall back, not solved", not bool(wr.devices[lv].on) and not bool(s.solved)
+			and not bool(s.data.run))
+
+
+## A plate cell's middle, metres.
+func _m(c: Vector3i) -> Vector3:
+	return Vector3((c.x + 0.5) * stud, c.y * plate, (c.z + 0.5) * stud)
+
+
+func _temple(wr: MineWiring, x0: int, z0: int) -> void:
+	var tx := x0
+	var tz := z0 + 60
+	var g := PuzzleTemple.ground_of(tx, tz, 2)
+	PuzzleTemple.kinds_override = ["combination", "timing_pulse"]
+	var p := PuzzleTemple.plan(7, tx, tz, PuzzleTemple.floor_top(g), 2)
+	PuzzleTemple.kinds_override = []
+	var n := (p.halls as Array).size()
+	var sites0 := wr.sites.size()
+	PuzzleTemple.queue.clear()
+	PuzzleTemple.start(p)
+	var pieces := 0
+	var worst_ms := 0.0
+	var each: Array = []
+	while not PuzzleTemple.queue.is_empty():
+		var t0 := Time.get_ticks_usec()
+		PuzzleTemple.tend(wr)
+		var ms := (Time.get_ticks_usec() - t0) / 1000.0
+		worst_ms = maxf(worst_ms, ms)
+		each.append(snappedf(ms, 0.1))
+		pieces += 1
+		await w._frames(20)
+	print("[puzzles-gate] temple: %d halls %s, ground %s, %d pieces, the slowest %.1f ms (%s; this desktop, 2026-12-18)" % [n,
+			str((p.halls as Array).map(func(h): return str(h.kind))), str(g), pieces, worst_ms, str(each)])
+	check("temple: laid a piece a call (%d), a site in each of its %d halls" % [pieces, n],
+			pieces == n * 2 + 4 and wr.sites.size() == sites0 + n)
+	await w._frames(120)
+	# Dry: no water on the stair's steps nor on any hall's floor.
+	var wet := []
+	for st in PuzzleTemple.DEPTH:
+		var c := PuzzleTemple.cell(p, 0, -PuzzleTemple.STAIR - 2 + st * 2, (PuzzleTemple.DEPTH - st - 1) * PuzzleTemple.COURSE)
+		var b := BrickFluid.cell_of(_m(c) + Vector3(0, 0.05, 0))
+		if BrickFluid.any_fluid(b - Vector3i(1, 0, 1), b + Vector3i(2, 0, 2), 1):
+			wet.append("step %d" % st)
+	for j in n:
+		var hj: Dictionary = p.halls[j]
+		var hb := PuzzleTemple.box(p, PuzzleTemple.hall_c(hj).x, PuzzleTemple.hall_c(hj).y, PuzzleTemple.hall_k(p, j),
+				PuzzleTemple.hall_k(p, j) + PuzzleTemple.hall_len(hj) - 1, 0, 0)
+		var b0 := Vector3i(hb[0].x, floori(hb[0].y / 3.0), hb[0].z)
+		var b1 := Vector3i(hb[1].x, floori(hb[1].y / 3.0), hb[1].z)
+		if BrickFluid.any_fluid(b0, b1, 1):
+			wet.append("hall %d" % j)
+	if not wet.is_empty():
+		for st in [4, 8, 11]:
+			var c := PuzzleTemple.cell(p, 0, -PuzzleTemple.STAIR - 2 + st * 2, (PuzzleTemple.DEPTH - st - 1) * PuzzleTemple.COURSE)
+			print("[puzzles-gate] temple step %d %s: %s" % [st, str(c), str(BrickFluid.cell_info(BrickFluid.cell_of(_m(c) + Vector3(0, 0.05, 0))))])
+		# Where it comes from: every wet cell round the shrine and the stair,
+		# in the temple's own (c, k, course over y0).
+		var found := []
+		for k in range(-PuzzleTemple.STAIR - 2 - PuzzleTemple.SHRINE_D - 8, 2):
+			for c in range(-8, 10):
+				for yb in range(-1, PuzzleTemple.DEPTH + 7):
+					var q := PuzzleTemple.cell(p, c, k, yb * PuzzleTemple.COURSE)
+					var info: Dictionary = BrickFluid.cell_info(Vector3i(q.x, floori(q.y / 3.0), q.z))
+					if int(info.fluid) != 0 and found.size() < 40:
+						found.append("(c%d k%d b%d kind%d amt%d)" % [c, k, yb, int(info.kind), int(info.amount)])
+		print("[puzzles-gate] temple water near the stair: %s" % " ".join(found))
+		for kk in [-18, -17, -16, -15]:
+			var col := ""
+			for y in range(18, 48):
+				col += "#" if wr._solid(PuzzleTemple.cell(p, 1, kk, y)) else "."
+			print("[puzzles-gate] temple c1 k%d plates 18..47 over y0: %s" % [kk, col])
+		var hc := PuzzleTemple.cell(p, 0, 5, 0)
+		print("[puzzles-gate] temple hall 0 %s: %s, sea course %d, lake top %d" % [str(hc), str(BrickFluid.cell_info(BrickFluid.cell_of(_m(hc) + Vector3(0, 0.05, 0)))),
+				BrickFluid.get_sea_course(), BrickFluid.lake_top(hc.x, hc.z)])
+	check("temple: dry, the stair and every hall's floor (%s)" % str(wet), wet.is_empty())
+	var top := PuzzleTemple.DEPTH * PuzzleTemple.COURSE
+	var front := _m(PuzzleTemple.cell(p, 0, -PuzzleTemple.STAIR - 2 - PuzzleTemple.SHRINE_D - PuzzleTemple.WALL, top + 6))
+	var fwd := Vector3(PuzzleTemple.SIDES[int(p.f)])
+	await _picture(front, -fwd * 9.0 + Vector3(2.0, 4.0, 0), "puzzles_temple_shrine.png")
+	var head := _m(PuzzleTemple.cell(p, 0, -PuzzleTemple.STAIR - 4, top))
+	await _picture(head + fwd * 7.0 + Vector3(0, -2.5, 0), -fwd * 6.0 + Vector3(0, 4.1, 0), "puzzles_temple_stair.png")
+	var s0: Dictionary = {}
+	var s1: Dictionary = {}
+	for id in wr.sites:
+		if int(wr.sites[id].get("temple", -1)) == int(p.id):
+			if int(wr.sites[id].hall) == 0:
+				s0 = wr.sites[id]
+			elif int(wr.sites[id].hall) == 1:
+				s1 = wr.sites[id]
+	check("temple: the halls' sites found", not s0.is_empty() and not s1.is_empty())
+	if s0.is_empty() or s1.is_empty():
+		return
+	var h1: Dictionary = p.halls[1]
+	var in1 := PuzzleTemple.cell(p, 0, PuzzleTemple.hall_k(p, 1) + PuzzleTemple.hall_len(h1) - 2, 2)
+	check("temple: the second hall sealed while the first is unsolved", PuzzleSites.cell_sealed(in1))
+	var hall0 := _m(PuzzleTemple.cell(p, 0, 0, 0))
+	await _picture(hall0 + fwd * 8.0, -fwd * 8.0 + Vector3(0, 2.2, 0), "puzzles_temple_hall.png")
+	# A wrong move: the trap lamp in the hall's far corner.
+	var lamp := Vector3i(1 << 30, 0, 0)
+	var cc := PuzzleTemple.hall_c(p.halls[0])
+	var lc := PuzzleTemple.cell(p, cc.x + 1, PuzzleTemple.hall_len(p.halls[0]) - 1, 0)
+	if wr.devices.has(lc) and wr.devices[lc].item == &"lamp":
+		lamp = lc
+	PuzzleSites.wrong(wr, s0)
+	var lit := false
+	for i in 30:
+		await w.get_tree().process_frame
+		lit = lit or (wr.devices.has(lamp) and bool(wr.devices[lamp].get("lit", false)))
+	check("temple: a wrong move lights the hall's trap lamp", lit)
+	# The first hall solved by RMB on its dials.
+	var dials := (s0.devs as Array).filter(func(c): return wr.devices.has(c) and wr.devices[c].item == &"dial")
+	var code: Array = PuzzleSites.solution(wr, s0)
+	_hold(&"stone")
+	for i in dials.size():
+		var guard := 0
+		while int(wr.devices[dials[i]].setting) != int(code[i]) and guard < 12:
+			w.builder.target = {"device": dials[i], "position": wr.device_box(dials[i]).get_center()}
+			w.builder.place_target()
+			guard += 1
+	await w._frames(30)
+	var door0 := Vector3i(1 << 30, 0, 0)
+	for c in wr.devices:
+		if wr.devices[c].item == &"door" and int(wr.devices[c].get("bound", -1)) == int(s0.id):
+			door0 = c
+	check("temple: the first hall solved by its dials, its door opens", bool(s0.solved) and wr.devices.has(door0)
+			and wr.is_open(door0))
+	check("temple: the second hall's seal lifts", not PuzzleSites.cell_sealed(in1))
+	await _picture(_m(door0) + Vector3(0, 1.0, 0), -fwd * 4.0 + Vector3(0, 1.6, 0), "puzzles_temple_door.png")
+	var key := str(p.get("chest", ""))
+	check("temple: the chamber's chest locked, with loot", key != "" and w.chests.locked(key)
+			and w.chests.chests.has(key))
+
+
 func _wl_read(wr: MineWiring, s: Dictionary) -> Array:
 	var depths := []
 	var units := 0

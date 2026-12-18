@@ -1828,3 +1828,197 @@ Tests: `fluid_probe` 90 ok; `puzzle_probe` 415 ok; `wiring_probe`,
 as the model says, and **16 319 fluid cells awake** 2 s after the last run
 (25 520 without the drain, 68 825 with the cell-by-cell removes). The
 walkway in `puzzles_water_levels.png` has no water left on it.
+
+### 21.9 Timing locks, built (2026-12-18)
+
+The user, 2026-12-18: all three of the waiting ideas (timing lock,
+weigh-and-compare, temples), the timing lock as **both** versions, two
+kinds. `scripts/puzzles/puzzle_timing.gd` (`PuzzleTiming`), laid with the
+wiring's own parts; no new items.
+
+- **Beat the timer** (`timing_run`) is a **room** (36 studs, in
+  `ROOM_KINDS`). The builder's RMB reaches 6 m and a 20-stud site is 7 m
+  across: in one you could throw every lever from the middle.
+  - A start button by the entrance runs a timer brick, its seconds over it,
+    a lamp on its front (it lights at 0).
+  - 3 / 4 / 5 levers round the room, at least 12 studs apart and 10 from
+    the start. At difficulty 1 and 2, one or two low walls (two bricks, a
+    jump) across the room.
+  - Throw every lever before 0: the timer stops, solved. At 0 the levers
+    fall back off ("[a bell -- time is up ...]"). The button starts it
+    afresh, and turns off any lever thrown before the start.
+  - The seconds: the shortest walk from the button round the levers (every
+    order tried) at a walk (2.8 m/s), a second a lever and a hurdle, and 2
+    to start. **The slower setting** (2.7: `PuzzlePlates.slow`, Simon's)
+    doubles them. A seed's room in the gate: 15 s for 4 levers.
+  - The timer keeps its own seconds (`secs`; `WiringLogic.seconds` reads
+    it), not one of the brick's steps (5, 10, 15, 30 ...: too coarse).
+- **Meet the pulse** (`timing_pulse`), a 20-stud site.
+  - Two buttons, A and B (three at difficulty 2), each into a pulse gate
+    (5 ticks; 10 with the slower setting) and a chain of four delay gates
+    (1-10 ticks each) up to one AND gate with a lamp. A lamp beside every
+    link of each chain: the pulse is seen running up it.
+  - Press the buttons so the pulses meet at the AND: the chains' sums
+    differ by 0.8-3 s (8-30 ticks), so the button with the shorter chain is
+    pressed later by the difference.
+  - The check is the model: each button's last press plus its chain's sum,
+    all within a pulse of each other; solved at the tick they meet.
+- **Held parts.** A sealed puzzle's timer, delays, pulse gates (and 21.10's
+  comparators) refuse RMB ("[it will not move -- its puzzle holds it]"):
+  their settings are the puzzle. The flag is `held` on the device
+  (`MineWiring.use_device`), saved.
+- The checks read the model (the timer's count and the levers; the
+  buttons' presses and the chains' sums), never a lamp: a player's wire
+  into a chain does not cheat it.
+
+### 21.10 Weigh and compare, built (2026-12-18)
+
+The user: **both** layouts. One kind, `weigh_compare`
+(`scripts/puzzles/puzzle_compare.gd`, `PuzzleCompare`), its layout by the
+seed (even: chain, odd: balance). Plates and jugs are the weights site's
+(19), the comparator and NOT gate the wiring's (MineWiring 31). The well and
+the sand heap are now `PuzzleWeights.supplies`, shared.
+
+- **Chain**: 3 weight plates in a row (4 at difficulty 2), an empty jug on
+  each, a number display in front of each. A wire from each plate up to:
+  - one comparator between each two neighbours: on while the plate at its
+    back weighs something and at least as much as the one at its side;
+  - one comparator alone (two at difficulty 2): on while its plate weighs
+    at least the number over it;
+  - some of them through a NOT; a lamp at the end of each.
+  - Light every lamp and hold it a second. Generated so that 1 to 6 / 3 / 2
+    fillings (by difficulty) light them all, and the empty jugs do not.
+  - The wires are laid apart: a stub and a branch a stud from each other,
+    each comparator's other side empty, so each wire is one plate's.
+- **Balance**: 1 / 2 / 3 pairs of plates side by side (diagonal neighbours,
+  the comparators beside them, no wires but a stud to each lamp).
+  - One plate of a pair holds a **sealed jug**: its weight hidden ("?"),
+    RMB refused. The other an empty jug of yours, or once at most nothing
+    ("NO JUG HERE": you weigh 7, the sealed side too).
+  - Two comparators per pair, back to back: the lamp behind lights while
+    the sealed side is at least as heavy, the lamp in front while yours is;
+    both lit, balanced. Balance every pair and hold it a second.
+  - A sealed jug is a jug with `w` (its weight) in its record:
+    `PuzzleWeights.device_weight` reads it.
+- The check reads the plates' weights (the wiring's sensors) against the
+  model, never a lamp.
+
+Tests for both: `puzzle_probe` 434 ok:
+- meet the pulse over 15 sites: the buttons pressed by RMB at the plan's
+  ticks, the REAL AND lamp lights and it is solved; one press late by a
+  pulse, neither; a held delay not stepped.
+- beat the timer over 12 rooms: every lever after the button solves it and
+  stops the timer; a lever thrown before the start falls back; one short at
+  0, all fall back, the bell said; a held timer not stepped; saved and
+  loaded with its own seconds, then solved; the slower setting about twice
+  the seconds.
+- chain over 18 sites: few answers, none with the jugs empty; the REAL
+  lamps as the model for random fillings; its answer filled by RMB solves
+  it once held, not before; a held comparator not stepped.
+- balance over 15 sites: the lamps as the scale says for every filling, the
+  sealed jug refuses a bucket, its answer (or standing on the bare plate)
+  solves it.
+
+`--gate=puzzles` (2026-12-18), all three by the builder's RMB:
+- meet the pulse pressed with one button late: a pulse seen running up its
+  lamps, the gate dark, not solved;
+- the chain with a jug filled from a bucket (5), every lamp as its
+  comparator says; the balance's sealed jug refusing a bucket, yours half
+  water against a sealed 8: the lamp behind lit, the one in front dark;
+- beat the timer started by the button, a lever thrown, the levers back off
+  at 0, not solved.
+- Pictures: `puzzles_timing_pulse*.png`, `puzzles_compare_*.png`,
+  `puzzles_timing_run.png`, `puzzles_timing_timer.png`.
+
+### 21.11 Temples, built (2026-12-18)
+
+Step 10 (section 5). The user, 2026-12-18: temples **both** on the surface
+and underground (a shrine above, the rooms below); a wrong answer **does
+nothing for now but gives a wiring signal**, for traps later.
+`scripts/puzzles/puzzle_temple.gd` (`PuzzleTemple`).
+
+- **The shape** (from one seed, along one line, facing one way):
+  - a **shrine** on the surface: stone, 10 x 6 studs inside, a doorway 4
+    wide; its floor a course over the highest ground under it, with two
+    steps up to it, so water running on the ground never runs in;
+  - a **stair** out of its back, 4 wide, a course down every 2 studs, 12
+    courses (5 m): a room's 30 plates of air and its roof stay under the
+    ground;
+  - **2-4 halls**, each a puzzle site (`PuzzleSites.make_site`) with an
+    aisle round it, walls 2 studs, a roof; harder deeper in (difficulty
+    `3j / n`); the kinds drawn from the small kinds that lay on a plain
+    floor (no aqueduct, no weights: water), and at most one room
+    (knight room, crate jam, beat the timer), the last hall;
+  - in the wall after each hall a **door** and a receiver on the hall's
+    site's channel in a niche beside it (the dungeon vault's way,
+    MineWiring.md 46.9): solved, the door opens;
+  - past the last hall the **chamber**: the **locked chest**, a receiver
+    on the last site's channel touching it, the loot the dungeon vault's
+    table (`WiringDungeon.roll_loot`, more for more halls).
+- **The seal**: each site guards what lies past it (`guard`: the next
+  hall's shell, or the chamber's). Nothing past the first unsolved hall can
+  be dug into; solving a hall opens its door and lifts the next hall's seal.
+- **Wrong answers** (`PuzzleSites.wrong`): each temple site has a **trap
+  channel** of its own (`trap`), on for a second (WRONG_TICKS) when a wrong
+  move is made there: a plate out of order (light once, order, simon), a
+  knight room tile that gives way, the knight statue back to its start,
+  the timer at 0, pulses that missed. A receiver on it and a lamp stand in
+  each hall's far left corner: the place to wire a trap to. Nothing else
+  happens. Any site counts its `wrongs`; only a site with a trap channel
+  sends.
+- **Laid a piece a call**, never in one frame: the shrine, the stair, each
+  hall's shell, then its site and the door into it, the chamber's shell,
+  then its chest. A queue (`PuzzleTemple.queue`), saved with the world.
+- **In the world** as towns are (`tend_world`, MineBuildings.tend_towns):
+  at most one temple in a 1024-stud region, 35 % of regions, near the
+  region's middle, laid when the player comes within 200 studs; not over
+  the sea nor on ground that climbs more than 15 plates under the shrine.
+  The regions done are saved (`temples` in the world file).
+- **A world setting**, "Temples (puzzle halls under a shrine)" under Towns
+  in the world menu, saved as `temples`. **Off for a world that does not
+  say**, as towns are: a world from before never has a temple stamped over
+  what its player built.
+- **Fixed on the way**: `PuzzleSites.reseal` bound every door any site
+  touched to the LAST site it walked (`devs` was all sites'); each site now
+  binds only its own (`mine`). Two sites with doors in one world (a temple,
+  or a vault beside a placed site) opened each other's doors.
+- The halls are dark: no light comes in (as the dungeon vault's chamber).
+- **What the real world taught** (the gate, 2026-12-18):
+  - The stair laid as thin walls and a roof a course thick, a bridge where
+    the ground dips, lost its walls and roof to the terrain's collapse (its
+    stress rules, TerrainCollapse.md) a moment after it was laid, and the
+    ground's water ran down it into the first hall. Now the stair is cut out
+    of one block of stone as wide as the shrine and as high as its roof, and
+    the shrine, the steps up to it and the stair stand on stone down to the
+    halls' level: one mass on the ground. The gate checks the stair's steps
+    and every hall's floor are dry.
+  - Every cleared box is dried with `BrickFluid.drain_box` (21.8).
+- **The aqueduct's drain** (every site with water: aqueducts, a weights or
+  weigh-and-compare well) queued a remove for each of its site's 800 cells
+  at each reset or new seed. The gate re-lays weigh and compare a few times,
+  and the fluid fell behind: water levels' tanks read empty 30 frames after
+  they were laid (21.7's failure) in five runs in a row. It is one
+  `drain_box` now; water levels passes, 0 cells awake after it.
+- **Laying cost** (this desktop, 2026-12-18; the first measured here): the
+  pieces of a two-hall temple (combination, meet the pulse) took 28, 4, 5,
+  20, 137, 155, 31 and 16 ms. The meet-the-pulse hall's shell and its
+  contents are the dear ones (its site alone lays in 118 ms by the wrench:
+  ~40 parts); worth a look later.
+
+Tests: `puzzle_probe` 446 ok, the temple group's 12: the plan over 40
+seeds (same seed same temple, 2-4 halls, never easier deeper, a room only
+last); laid with three-ish combination halls: the shrine's floor, the stair
+walled and roofed a course down every 2 studs, a site in each hall inside it
+with a trap channel of its own, a door after each hall shut and bound, the
+first hall open and every hall past it and the chamber sealed; a wrong move
+puts the trap receiver on and off; the first hall solved opens its door and
+lifts the second hall's seal, the chamber's stays; saved and loaded the
+same; the queue lays two pieces a hall and four more, saved part way.
+`wiring_dungeon_probe` 121, `wiring_probe`, `wiring_traps_probe`,
+`wiring_medium_probe` pass (the reseal fix). `--gate=puzzles` passes (187
+checks): a temple laid by the queue beside the patch (combination, meet the
+pulse), dry, the second hall sealed, a wrong move lights the trap lamp, the
+first hall solved by RMB on its dials opens its door and lifts the seal, the
+chest locked with loot; pictures `puzzles_temple_shrine.png`, `_stair.png`,
+`_hall.png`, `_door.png`. The crate jam's walk out of its exit onto the step
+failed in 2 of 14 runs (a walk on foot; not touched here).

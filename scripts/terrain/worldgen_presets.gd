@@ -186,6 +186,9 @@ static func complete(d: Dictionary) -> Dictionary:
 		# The city's towers laid in some regions (Docs/TerrainBuildings.md 8):
 		# off for a world from before.
 		"towns": bool(d.get("towns", false)),
+		# Puzzle temples in some regions (Docs/MinePuzzles.md 21.11): off for
+		# a world from before, as towns (never stamped over a player's own).
+		"temples": bool(d.get("temples", false)),
 		"spawn": d.get("spawn", null),
 		"bricks": complete_bricks(d.get("bricks", {})),
 	}

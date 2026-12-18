@@ -34,6 +34,8 @@ static func is_logic(item: StringName) -> bool:
 
 
 static func seconds(d: Dictionary) -> int:
+	if d.has("secs"):
+		return int(d.secs)   # a timing lock's own (PuzzleTiming), held
 	return int(TIMER_SECONDS[clampi(int(d.setting), 0, TIMER_SECONDS.size() - 1)])
 
 

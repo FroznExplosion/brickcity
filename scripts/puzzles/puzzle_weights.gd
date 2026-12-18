@@ -54,6 +54,8 @@ static func jug_weight(stuff: String, parts: int) -> int:
 static func device_weight(d: Dictionary) -> int:
 	match d.item:
 		&"jug":
+			if d.has("w"):
+				return int(d.w)   # a sealed jug of a weigh-and-compare's (PuzzleCompare)
 			return jug_weight(str(d.get("stuff", "")), int(d.get("parts", 0)))
 		&"push_block", &"statue":
 			return WEIGHT_BODY
@@ -80,6 +82,9 @@ static func on_top(w, c: Vector3i) -> int:
 ## out (shift). Sets PuzzleSites.hand_result for the builder.
 static func use(w, c: Vector3i, d: Dictionary, how: String) -> bool:
 	if how == "turn":
+		return false
+	if d.has("w"):
+		PuzzleSites.say(w, "[the jug is sealed -- weigh it against yours]")
 		return false
 	var stuff := str(d.get("stuff", ""))
 	var parts := int(d.get("parts", 0))
@@ -188,10 +193,15 @@ static func show(w, d: Dictionary, node: Node3D) -> void:
 	if lab != null:
 		# The weight in figures and the stuff in a letter (not only a colour).
 		lab.text = "%d%s" % [jug_weight(stuff, parts), "" if parts == 0 else (" W" if stuff == "water" else " S")]
+		if d.has("w"):
+			lab.text = "?"   # sealed: its weight is the puzzle
 
 
 static func readout(d: Dictionary) -> Array[String]:
 	var out: Array[String] = []
+	if d.has("w"):
+		out.append("a sealed jug: its weight is hidden")
+		return out
 	out.append("the jug: %s" % describe(str(d.get("stuff", "")), int(d.get("parts", 0))))
 	out.append("RMB with a bucket: water in; with sand: sand in; shift+RMB: tip it out")
 	return out
@@ -232,9 +242,18 @@ static func make(w, s: Dictionary, rng: RandomNumberGenerator) -> void:
 		PuzzleSites._put(w, s, PuzzleSites.at(w, s, u, 8), &"number_display", back, 0, {"k": i})
 		PuzzleSites._put(w, s, PuzzleSites.at(w, s, u, 11), &"clue_tile", back, 0,
 				{"text": "WEIGH\n%d%s" % [int(targets[i]), "\n(STAND HERE)" if bool(plan[i].player) else ""]})
-	# The well: a pit a course deep with a water source in it.
-	var wl := PuzzleSites.at(w, s, 2, 15, -3)
-	var wh := PuzzleSites.at(w, s, 3, 16, -1)
+	supplies(w, s, Vector2i(2, 15), Vector2i(15, 15))
+	PuzzleSites._put(w, s, PuzzleSites.at(w, s, 7, 1), &"clue_tile", back, 0,
+			{"text": "WEIGH EVERY PLATE TO ITS NUMBER.\nA JUG HOLDS WATER OR SAND BY HALVES.\nYOU WEIGH %d. BRING A BUCKET." % WEIGHT_BODY})
+
+
+## The well (a pit a course deep, 2 x 2 studs, water sources in it; its
+## cells kept in s.data.wet for the reset to take) with its corner at site
+## stud `well`, and a heap of sand to dig (3 x 2 studs, two bricks high) at
+## `sand`. A weights site's and a weigh-and-compare site's.
+static func supplies(w, s: Dictionary, well: Vector2i, sand_at: Vector2i) -> void:
+	var wl := PuzzleSites.at(w, s, well.x, well.y, -3)
+	var wh := PuzzleSites.at(w, s, well.x + 1, well.y + 1, -1)
 	var wlo := PuzzleSites._min(wl, wh)
 	var whi := PuzzleSites._max(wl, wh)
 	w._edited(w.clear_fn.call(wlo, whi))
@@ -246,13 +265,10 @@ static func make(w, s: Dictionary, rng: RandomNumberGenerator) -> void:
 			PuzzleAqueduct._pour(w, cell, BrickFluid.WATER)
 			wet.append(PuzzleSites._v(cell))
 	s.data.wet = wet
-	# The sand heap to dig: 3 x 2 studs, two bricks high.
 	var sand := Array(BrickTerrain.material_names()).find("sand")
-	var sl := PuzzleSites.at(w, s, 15, 15)
-	var sh := PuzzleSites.at(w, s, 17, 16, 5)
+	var sl := PuzzleSites.at(w, s, sand_at.x, sand_at.y)
+	var sh := PuzzleSites.at(w, s, sand_at.x + 2, sand_at.y + 1, 5)
 	w._edited(w.lay_fn.call(PuzzleSites._min(sl, sh), PuzzleSites._max(sl, sh), sand if sand > 0 else PuzzleSites.temple_material()))
-	PuzzleSites._put(w, s, PuzzleSites.at(w, s, 7, 1), &"clue_tile", back, 0,
-			{"text": "WEIGH EVERY PLATE TO ITS NUMBER.\nA JUG HOLDS WATER OR SAND BY HALVES.\nYOU WEIGH %d. BRING A BUCKET." % WEIGHT_BODY})
 
 
 static func plate_of(w, s: Dictionary, i: int) -> Vector3i:

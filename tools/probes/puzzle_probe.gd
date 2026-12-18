@@ -146,6 +146,34 @@ extends SceneTree
 ##              last; a wheel while water runs, a wheel that moves nothing; the
 ##              tanks closed to a block and a bucket until solved; saved part
 ##              way and loaded; the reset lever.
+##   timing     (MinePuzzles.md 21.9) meet the pulse, over many seeds and
+##              difficulties: the buttons pressed by RMB at the plan's ticks:
+##              the REAL AND lamp lights and it is solved; one press late by
+##              a pulse's length: never lit, not solved; a held delay is not
+##              stepped by RMB. Beat the timer: a room; the button starts
+##              the timer (its own seconds), every lever by RMB solves it and
+##              stops it; one short at 0: the levers fall back, not solved,
+##              again from the button solves it; levers thrown before the
+##              start fall back on it; the slower setting doubles the
+##              seconds; a held timer is not stepped; saved and loaded.
+##   compare    (MinePuzzles.md 21.10) chain: over many seeds, its relations
+##              met by a handful of fillings at most, none with the jugs
+##              empty; the REAL lamps light exactly as the model for random
+##              fillings; its answer filled by RMB solves it once held, not
+##              before; a held comparator is not stepped. Balance: the two
+##              lamps of a pair as the scale says, the sealed jug refuses a
+##              bucket, its answer (or standing on the bare plate) solves it.
+##   temple     (MinePuzzles.md 21.11) the plan: same seed same temple, 2-4
+##              halls, never easier deeper, a room only last; laid (three
+##              combination halls): the shrine's floor, the stair a course
+##              down every 2 studs to the halls' floor, each hall's site in
+##              its hall, a door shut and bound in each wall after a hall,
+##              every hall past the first sealed (a guard) and the chamber
+##              too; a wrong move puts the hall's trap channel on (its
+##              receiver 15) and off again; the first hall solved: its door
+##              opens, the next hall's seal lifts, the one after stays; saved
+##              and loaded, the same; the queue lays a piece a call and is
+##              saved.
 ##   weigh      hold them down and sum, over many seeds: laid unsolved, their
 ##              plan of pushes (and the plate to stand on) solves them, the
 ##              plan short of its last push does not, a sum must be held.
@@ -215,6 +243,9 @@ func _init() -> void:
 	_note()
 	_circuits()
 	_circuit_wires()
+	_timing()
+	_compare()
+	_temple()
 	_sokoban()
 	_knight_room()
 	_crate_jam()
@@ -461,7 +492,7 @@ func _new_seed() -> void:
 		var n := (w.sites[id].devs as Array).size()
 		var all := 0
 		for it in [&"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"sokoban_crate", &"knight_tile", &"jam_crate", &"jam_crate_long", &"sluice_wheel", &"water_gauge", &"slide_piece", &"slide_piece_long", &"slide_key", &"reset_lever", &"statue", &"laser", &"mirror", &"laser_receiver", &"weight_plate", &"jug", &"number_display", &"lever", &"lamp", &"and_gate",
-				&"or_gate", &"xor_gate", &"not_gate"]:
+				&"or_gate", &"xor_gate", &"not_gate", &"button", &"timer_brick", &"pulse", &"delay", &"comparator"]:
 			all += _parts(w, it).size()
 		_ok("  %s: its parts only, none of the old one's" % seen[-1], n > 0 and all == n, "%d vs %d" % [all, n])
 	seen.sort()
@@ -2229,7 +2260,8 @@ func _circuit_wires() -> void:
 	PuzzleSites.reset(w, int(s.id))
 	_ok("reset: the same wires again, no more (%d)" % (w.cables as Dictionary).size(), (w.cables as Dictionary).size() == n0)
 	PuzzleSites.reroll(w, int(s.id), 3, true)
-	_ok("the next kind (%s): no wire of the circuit's left" % str(s.kind), (w.cables as Dictionary).is_empty())
+	_ok("the next kind (%s): no wire of the circuit's left, only its own" % str(s.kind),
+			(w.cables as Dictionary).size() == (s.data.get("cables", []) as Array).size())
 	w.free()
 
 
@@ -2422,12 +2454,421 @@ func _knight_room() -> void:
 			and Vector3i(s.hi).x == 37 and _parts(w, &"jam_crate").is_empty() and _parts(w, &"jam_crate_long").is_empty()
 			and _parts(w, &"sluice_wheel").size() == 5 and _solid(cis.x, cis.y, cis.z) == 0)
 	w.use_device(Vector3i.ZERO, "turn")
+	_ok("on: beat the timer in the same room, the wheels gone, its cistern filled", str(s.kind) == "timing_run"
+			and Vector3i(s.hi).x == 37 and _parts(w, &"sluice_wheel").is_empty() and _solid(cis.x, cis.y, cis.z) == mat
+			and _parts(w, &"timer_brick").size() == 1)
+	w.use_device(Vector3i.ZERO, "turn")
 	_ok("and on: back to 20 studs, the room's walls gone, its cistern filled", str(s.kind) == PuzzleSites.KINDS[0]
 			and Vector3i(s.hi).x == 21 and _solid(far.x, far.y, far.z) == 0 and _solid(pit.x, pit.y, pit.z) == mat
 			and _solid(cis.x, cis.y, cis.z) == mat and _parts(w, &"sluice_wheel").is_empty())
 	_ok("  its water taken with it (none left to spill)", had_water and _water.is_empty(), str(_water.size()))
 	PuzzleWaterLevels.fluid_fn = Callable()
 	w.free()
+	PuzzleSites.reseal(_w)
+
+
+# --- timing locks (MinePuzzles.md 21.9) -------------------------------------------
+
+func _timing() -> void:
+	print("timing")
+	var ok_all := true
+	var bad := ""
+	var n := 0
+	for diff in [0, 1, 2]:
+		for sd in 5:
+			var ws := _plate_site("timing_pulse", sd * 13 + diff, diff)
+			var w: MineWiring = ws[0]
+			var s: Dictionary = ws[1]
+			n += 1
+			var why := ""
+			var m := int(s.data.get("m", 0))
+			if m != (3 if diff == 2 else 2) or _parts(w, &"delay").size() != m * PuzzleTiming.DELAYS:
+				why = "%d chains, %d delays" % [m, _parts(w, &"delay").size()]
+			var plan: Array = PuzzleTiming.pulse_plan(s)
+			if why == "" and _tp_play(w, s, plan, -1) != [true, true]:
+				why = "the plan %s: lamp / solved %s" % [str(plan), str(_tp_play(w, s, plan, -1))]
+			w.free()
+			if why == "":
+				# One press late by a pulse: the pulses miss.
+				var ws2 := _plate_site("timing_pulse", sd * 13 + diff, diff)
+				var w2: MineWiring = ws2[0]
+				var s2: Dictionary = ws2[1]
+				var late := plan.duplicate()
+				late[0] = int(late[0]) + int(s2.data.pulse)
+				var got := _tp_play(w2, s2, late, -1)
+				if got != [false, false]:
+					why = "late by a pulse %s: lamp / solved %s" % [str(late), str(got)]
+				w2.free()
+			if why != "":
+				ok_all = false
+				bad = "pulse seed %d diff %d: %s" % [sd * 13 + diff, diff, why]
+	_ok("meet the pulse (%d): pressed at the plan's ticks the REAL gate lights, solved; late by a pulse, neither" % n,
+			ok_all, bad)
+	var hw := _plate_site("timing_pulse", 4, 1)
+	var dl: Vector3i = _parts(hw[0], &"delay")[0]
+	var st := int(hw[0].devices[dl].setting)
+	hw[0].use_device(dl, "use")
+	_ok("a held delay is not stepped by RMB", int(hw[0].devices[dl].setting) == st)
+	hw[0].free()
+	# Beat the timer.
+	ok_all = true
+	bad = ""
+	n = 0
+	for diff in [0, 1, 2]:
+		for sd in 4:
+			var ws := _plate_site("timing_run", sd * 17 + diff, diff)
+			var w: MineWiring = ws[0]
+			var s: Dictionary = ws[1]
+			n += 1
+			var why := ""
+			var levers := _parts(w, &"lever")
+			var t := PuzzleTiming.part_of(w, s, &"timer_brick", -99)
+			if levers.size() != [3, 4, 5][diff] or not w.devices.has(t):
+				why = "%d levers" % levers.size()
+			elif Vector3i(s.hi).x - Vector3i(s.lo).x != PuzzleSites.ROOM_SIZE - 1:
+				why = "not a room"
+			elif WiringLogic.seconds(w.devices[t]) != int(s.data.secs) or int(s.data.secs) < 5:
+				why = "the timer's seconds %d, the site's %d" % [WiringLogic.seconds(w.devices[t]), int(s.data.secs)]
+			if why == "":
+				w.use_device(levers[0], "use")
+				_ticks(w, 2)
+				w.use_device(PuzzleTiming.part_of(w, s, &"button", -1), "use")
+				_ticks(w, 3)
+				if bool(w.devices[levers[0]].on):
+					why = "a lever thrown before the start stayed on"
+				for c in levers:
+					w.use_device(c, "use")
+					_ticks(w, 2)
+				_ticks(w, 3)
+				if why == "" and not bool(s.solved):
+					why = "every lever in time: not solved"
+				if why == "" and int(w.devices[t].get("left", 0)) != 0:
+					why = "the timer still runs"
+			if why != "":
+				ok_all = false
+				bad = "run seed %d diff %d: %s" % [sd * 17 + diff, diff, why]
+			w.free()
+	_ok("beat the timer (%d): a room; the button starts it, every lever in time solves it and stops it" % n, ok_all, bad)
+	var rw := _plate_site("timing_run", 9, 1)
+	var w3: MineWiring = rw[0]
+	var s3: Dictionary = rw[1]
+	var levers3 := _parts(w3, &"lever")
+	w3.use_device(PuzzleTiming.part_of(w3, s3, &"button", -1), "use")
+	_ticks(w3, 3)
+	for c in levers3.slice(0, levers3.size() - 1):
+		w3.use_device(c, "use")
+	_ticks(w3, int(s3.data.secs) * 10 + 8)
+	_ok("one lever short at 0: the levers fall back, not solved", not bool(s3.solved)
+			and levers3.all(func(c): return not bool(w3.devices[c].on)), PuzzleSites.last_said)
+	_ok("  the bell is said", PuzzleSites.last_said.contains("time is up"), PuzzleSites.last_said)
+	var tt := PuzzleTiming.part_of(w3, s3, &"timer_brick", -99)
+	var tsec := WiringLogic.seconds(w3.devices[tt])
+	w3.use_device(tt, "use")
+	_ok("a held timer is not stepped by RMB", WiringLogic.seconds(w3.devices[tt]) == tsec)
+	var saved: Variant = JSON.parse_string(JSON.stringify(w3.to_save()))
+	var w4 := _wiring()
+	w4.restore(saved)
+	var s4: Dictionary = w4.sites.values()[0]
+	var t4 := PuzzleTiming.part_of(w4, s4, &"timer_brick", -99)
+	_ok("saved and loaded: the timer's own seconds, held", w4.devices.has(t4) and WiringLogic.seconds(w4.devices[t4]) == tsec
+			and bool(w4.devices[t4].get("held", false)))
+	w4.use_device(PuzzleTiming.part_of(w4, s4, &"button", -1), "use")
+	_ticks(w4, 3)
+	for c in _parts(w4, &"lever"):
+		w4.use_device(c, "use")
+	_ticks(w4, 3)
+	_ok("  again from the button, every lever: solved", bool(s4.solved))
+	w4.free()
+	w3.free()
+	PuzzlePlates.slow = true
+	var sw := _plate_site("timing_run", 9, 1)
+	var slow_secs := int(sw[1].data.secs)
+	sw[0].free()
+	PuzzlePlates.slow = false
+	_ok("the slower setting: about twice the seconds (%d, %d)" % [slow_secs, tsec], slow_secs >= tsec * 2 - 1 and slow_secs <= tsec * 2 + 1)
+
+
+## Press each button by RMB at its plan's tick (-1 none); then tick on.
+## [the AND's lamp lit at any tick, solved].
+func _tp_play(w: MineWiring, s: Dictionary, plan: Array, _skip: int) -> Array:
+	var lamp := PuzzleTiming.part_of(w, s, &"lamp", 401)
+	var hi := 0
+	for v in plan:
+		hi = maxi(hi, int(v))
+	var lit := false
+	for t in hi + 80:
+		for i in plan.size():
+			if int(plan[i]) == t:
+				w.use_device(PuzzleTiming.part_of(w, s, &"button", i), "use")
+		w.tick()
+		lit = lit or bool(w.devices[lamp].get("lit", false))
+	return [lit, bool(s.solved)]
+
+
+# --- weigh and compare (MinePuzzles.md 21.10) ---------------------------------------
+
+func _cmp_fill(w: MineWiring, jug: Vector3i, stuff: String, halves: int) -> bool:
+	_jug_use(w, jug, &"", 0, "use2")
+	for k in halves:
+		if not _jug_use(w, jug, &"bucket" if stuff == "water" else &"sand", 9):
+			return false
+	return true
+
+
+func _compare() -> void:
+	print("compare")
+	var ok_all := true
+	var bad := ""
+	var n := 0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	for diff in [0, 1, 2]:
+		for sd in 6:
+			var ws := _plate_site("weigh_compare", sd * 2 * 7 + diff * 2, diff)   # even: chain
+			var w: MineWiring = ws[0]
+			var s: Dictionary = ws[1]
+			n += 1
+			var why := ""
+			if str(s.data.get("layout", "")) != "chain":
+				why = "not a chain"
+			elif int(s.data.answers) < 1 or int(s.data.answers) > [6, 3, 2][diff]:
+				why = "%d answers" % int(s.data.answers)
+			elif bool(s.solved):
+				why = "starts solved"
+			var nn := int(s.data.get("n", 0))
+			# Random fillings: every lamp as the model says.
+			for trial in 6:
+				if why != "":
+					break
+				for i in nn:
+					var f: Array = PuzzleWeights.FILLINGS[rng.randi_range(0, PuzzleWeights.FILLINGS.size() - 1)]
+					_cmp_fill(w, PuzzleCompare.jug_of(w, s, i), str(f[0]), int(f[1]))
+				_ticks(w, 4)
+				var wts := PuzzleCompare.weights_now(w, s)
+				var ri := 0
+				for r in s.data.rels:
+					var lit := bool(w.devices[PuzzleCompare.lamp_of(w, s, 300 + ri)].get("lit", false))
+					if lit != PuzzleCompare.rel_on(r, wts):
+						why = "weights %s, relation %s: lamp %s" % [str(wts), str(r), lit]
+						break
+					ri += 1
+			if why == "":
+				var w2 := _plate_site("weigh_compare", sd * 2 * 7 + diff * 2, diff)
+				var mw: MineWiring = w2[0]
+				var ms: Dictionary = w2[1]
+				for p in PuzzleSites.solution(mw, ms):
+					_cmp_fill(mw, PuzzleCompare.jug_of(mw, ms, int(p[0])), str(p[1]), int(p[2]))
+				_ticks(mw, PuzzleCompare.HOLD - 3)
+				if bool(ms.solved):
+					why = "solved before it was held"
+				_ticks(mw, 8)
+				if why == "" and not bool(ms.solved):
+					why = "its answer did not solve it: %s" % str(PuzzleCompare.weights_now(mw, ms))
+				mw.free()
+			if why != "":
+				ok_all = false
+				bad = "chain seed %d diff %d: %s" % [sd * 2 * 7 + diff * 2, diff, why]
+			w.free()
+	_ok("weigh and compare, chain (%d): few answers, none empty; the REAL lamps as the model; its answer solves it held" % n,
+			ok_all, bad)
+	var hw := _plate_site("weigh_compare", 4, 1)
+	var cm: Vector3i = _parts(hw[0], &"comparator")[0]
+	var th := int(hw[0].devices[cm].setting)
+	hw[0].use_device(cm, "use")
+	_ok("a held comparator is not stepped by RMB", int(hw[0].devices[cm].setting) == th)
+	hw[0].free()
+	# Balance.
+	ok_all = true
+	bad = ""
+	n = 0
+	for diff in [0, 1, 2]:
+		for sd in 5:
+			var seed: int = sd * 2 * 7 + diff * 2 + 1   # odd: balance
+			var ws := _plate_site("weigh_compare", seed, diff)
+			var w: MineWiring = ws[0]
+			var s: Dictionary = ws[1]
+			n += 1
+			var why := ""
+			var pairs: Array = s.data.get("pairs", [])
+			if str(s.data.get("layout", "")) != "balance" or pairs.size() != diff + 1:
+				why = "%d pairs" % pairs.size()
+			for j in pairs.size():
+				if why != "":
+					break
+				if bool(pairs[j].bare):
+					continue
+				var hid := PuzzleCompare.jug_of(w, s, j * 2)
+				if _jug_use(w, hid, &"bucket", 9):
+					why = "the sealed jug took water"
+				# Try each filling: the lamps as the scale says.
+				for f in PuzzleWeights.FILLINGS:
+					_cmp_fill(w, PuzzleCompare.jug_of(w, s, j * 2 + 1), str(f[0]), int(f[1]))
+					_ticks(w, 4)
+					var mine := PuzzleWeights.jug_weight(str(f[0]), int(f[1]))
+					var back_lit := bool(w.devices[PuzzleCompare.lamp_of(w, s, 300 + j * 2)].get("lit", false))
+					var front_lit := bool(w.devices[PuzzleCompare.lamp_of(w, s, 301 + j * 2)].get("lit", false))
+					if back_lit != (int(pairs[j].hidden) >= mine) or front_lit != (mine >= int(pairs[j].hidden)):
+						why = "pair %d hidden %d, mine %d: lamps %s / %s" % [j, int(pairs[j].hidden), mine, back_lit, front_lit]
+						break
+			if why == "":
+				var w2 := _plate_site("weigh_compare", seed, diff)
+				var mw: MineWiring = w2[0]
+				var ms: Dictionary = w2[1]
+				for p in PuzzleSites.solution(mw, ms):
+					if bool(p[3]):
+						var bx := mw.device_box(PuzzleCompare.plate_of(mw, ms, int(p[0])))
+						_bodies = [Vector3(bx.get_center().x, bx.end.y, bx.get_center().z)]
+					else:
+						_cmp_fill(mw, PuzzleCompare.jug_of(mw, ms, int(p[0])), str(p[1]), int(p[2]))
+				_ticks(mw, PuzzleCompare.HOLD + 6)
+				if not bool(ms.solved):
+					why = "its answer did not solve it: %s" % str(PuzzleCompare.weights_now(mw, ms))
+				_bodies = []
+				mw.free()
+			if why != "":
+				ok_all = false
+				bad = "balance seed %d diff %d: %s" % [seed, diff, why]
+			w.free()
+	_ok("weigh and compare, balance (%d): the lamps as the scale says, the sealed jug shut, its answer solves it" % n,
+			ok_all, bad)
+
+
+# --- temples (MinePuzzles.md 21.11) ------------------------------------------------
+
+func _temple() -> void:
+	print("temple")
+	var same := true
+	var shape_ok := true
+	var bad := ""
+	for sd in 40:
+		var p := PuzzleTemple.plan(sd, 0, 18, 0, sd % 4)
+		if str(p) != str(PuzzleTemple.plan(sd, 0, 18, 0, sd % 4)):
+			same = false
+		var hs: Array = p.halls
+		if hs.size() < 2 or hs.size() > 4:
+			shape_ok = false
+			bad = "seed %d: %d halls" % [sd, hs.size()]
+		for j in hs.size():
+			if j > 0 and int(hs[j].difficulty) < int(hs[j - 1].difficulty):
+				shape_ok = false
+				bad = "seed %d: easier deeper" % sd
+			if PuzzleTemple.ROOMS.has(str(hs[j].kind)) and j != hs.size() - 1:
+				shape_ok = false
+				bad = "seed %d: a room not last" % sd
+	_ok("temple plans (40): the same seed the same temple", same)
+	_ok("  2-4 halls, never easier deeper, a room only last", shape_ok, bad)
+	var w := _wiring()
+	_cells.clear()
+	PuzzleTemple.kinds_override = ["combination"]
+	var p := PuzzleTemple.plan(3, 0, 18, 0, 0)
+	PuzzleTemple.kinds_override = []
+	var n := (p.halls as Array).size()
+	PuzzleTemple.lay(w, p)
+	_ticks(w, 3)
+	var mat := PuzzleSites.temple_material()
+	var top := PuzzleTemple.DEPTH * PuzzleTemple.COURSE
+	var sh := PuzzleTemple.cell(p, 0, -PuzzleTemple.STAIR - 4, top - 1)
+	_ok("the shrine's floor is stone at the ground's top, air over it", _solid(sh.x, sh.y, sh.z) == mat
+			and _solid(sh.x, sh.y + 1, sh.z) == 0)
+	var stair_ok := true
+	for st in PuzzleTemple.DEPTH:
+		var k0 := -PuzzleTemple.STAIR - 2 + st * 2
+		var fl := top - PuzzleTemple.COURSE * (st + 1)
+		var a := PuzzleTemple.cell(p, 0, k0, fl)
+		var rf := PuzzleTemple.cell(p, 0, k0, fl + PuzzleTemple.SHRINE_TALL + 1)
+		var wl := PuzzleTemple.cell(p, -2, k0, fl + 4)
+		if _solid(a.x, a.y, a.z) != 0 or _solid(a.x, a.y - 1, a.z) != mat or _solid(rf.x, rf.y, rf.z) != mat \
+				or _solid(wl.x, wl.y, wl.z) != mat:
+			stair_ok = false
+			bad = "step %d at %s" % [st, a]
+	_ok("the stair: a course down every 2 studs to the halls' floor, walled and roofed", stair_ok, bad)
+	var sites_ok := w.sites.size() == n
+	for id in w.sites:
+		var s: Dictionary = w.sites[id]
+		var j := int(s.get("hall", -1))
+		var h: Dictionary = p.halls[j]
+		var hb := PuzzleTemple.box(p, PuzzleTemple.hall_c(h).x, PuzzleTemple.hall_c(h).y, PuzzleTemple.hall_k(p, j),
+				PuzzleTemple.hall_k(p, j) + PuzzleTemple.hall_len(h) - 1, 0, 0)
+		var lo: Vector3i = s.lo
+		var hi: Vector3i = s.hi
+		if lo.x < hb[0].x or lo.z < hb[0].z or hi.x > hb[1].x or hi.z > hb[1].z or str(s.kind) != "combination":
+			sites_ok = false
+			bad = "hall %d: site %s..%s, hall %s..%s" % [j, lo, hi, hb[0], hb[1]]
+		if not s.has("trap") or int(s.trap) == int(s.channel):
+			sites_ok = false
+	_ok("a site in each hall (%d), inside it, each with a trap channel of its own" % n, sites_ok, bad)
+	var doors := _parts(w, &"door")
+	_ok("a door after each hall (%d), shut and bound" % doors.size(), doors.size() == n
+			and doors.all(func(c): return not w.is_open(c) and w.devices[c].has("bound")))
+	var hall_mid := func(j: int) -> Vector3i:
+		var hh: Dictionary = p.halls[j]
+		return PuzzleTemple.cell(p, 0, PuzzleTemple.hall_k(p, j) + PuzzleTemple.hall_len(hh) - 2, 2)
+	var chamber := PuzzleTemple.cell(p, 0, PuzzleTemple.hall_k(p, n) + 4, 2)
+	var sealed_ok := not PuzzleSites.cell_sealed(hall_mid.call(0)) and PuzzleSites.cell_sealed(chamber)
+	for j in range(1, n):
+		sealed_ok = sealed_ok and PuzzleSites.cell_sealed(hall_mid.call(j))
+	_ok("the first hall open, every hall past it and the chamber sealed", sealed_ok)
+	var s0: Dictionary = {}
+	var s1: Dictionary = {}
+	for id in w.sites:
+		if int(w.sites[id].hall) == 0:
+			s0 = w.sites[id]
+		if int(w.sites[id].hall) == 1:
+			s1 = w.sites[id]
+	var trap_rx := Vector3i(1 << 30, 0, 0)
+	for c in w.devices:
+		if w.devices[c].item == &"wire_receiver" and int(w.devices[c].setting) == int(s0.trap):
+			trap_rx = c
+	PuzzleSites.wrong(w, s0)
+	_ticks(w, 3)
+	var on_now := w.devices.has(trap_rx) and w.output_of(trap_rx) > 0
+	_ticks(w, PuzzleSites.WRONG_TICKS + 4)
+	_ok("a wrong move: the hall's trap receiver on, then off again", on_now and w.output_of(trap_rx) == 0,
+			"%s, then %d" % [on_now, w.output_of(trap_rx) if w.devices.has(trap_rx) else -1])
+	var code: Array = PuzzleSites.solution(w, s0)
+	var i := 0
+	for c in s0.devs:
+		if w.devices.has(c) and w.devices[c].item == &"dial":
+			w.devices[c].setting = int(code[i])
+			i += 1
+	s0.dirty = true
+	w._logic_dirty = true
+	_ticks(w, 4)
+	var door0 := Vector3i(1 << 30, 0, 0)
+	for c in doors:
+		if int(w.devices[c].bound) == int(s0.id):
+			door0 = c
+	_ok("the first hall solved: its door opens", bool(s0.solved) and w.is_open(door0), "solved %s, door %s %s, bound %s" % [s0.solved, door0, w.is_open(door0) if w.devices.has(door0) else "none", str(doors.map(func(c): return w.devices[c].get("bound", -1)))])
+	_ok("  the second hall's seal lifts%s" % ("; the third's stays" if n > 2 else ", the chamber's stays"),
+			not PuzzleSites.cell_sealed(hall_mid.call(1)) and PuzzleSites.cell_sealed(hall_mid.call(2) if n > 2 else chamber))
+	var saved: Variant = JSON.parse_string(JSON.stringify(w.to_save()))
+	var w2 := _wiring()
+	w2.restore(saved)
+	_ticks(w2, 3)
+	var t2 := 0
+	for id in w2.sites:
+		if w2.sites[id].has("trap") and w2.sites[id].has("guard"):
+			t2 += 1
+	_ok("saved and loaded: the trap channels and guards, the same seal", t2 == n
+			and not PuzzleSites.cell_sealed(hall_mid.call(1)) and PuzzleSites.cell_sealed(chamber))
+	w2.free()
+	w.free()
+	PuzzleSites.reseal(_w)
+	# The queue: a piece a call, saved.
+	var w3 := _wiring()
+	_cells.clear()
+	PuzzleTemple.queue.clear()
+	PuzzleTemple.start(p)
+	var calls := 0
+	PuzzleTemple.tend(w3)
+	calls += 1
+	var mid_q: Variant = JSON.parse_string(JSON.stringify(PuzzleTemple.to_save()))
+	PuzzleTemple.from_save(mid_q)
+	while PuzzleTemple.tend(w3):
+		calls += 1
+	_ok("the queue lays a piece a call (%d), saved part way and on" % calls, calls == n * 2 + 4 and w3.sites.size() == n
+			and _parts(w3, &"door").size() == n)
+	w3.free()
 	PuzzleSites.reseal(_w)
 
 

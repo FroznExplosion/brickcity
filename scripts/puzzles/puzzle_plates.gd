@@ -447,6 +447,7 @@ static func _step_order(w, s: Dictionary, c: Vector3i) -> void:
 		s.data.pos = 0
 		_all_out(w, s)
 		PuzzleSites.say(w, "[wrong -- the plates go dark]")
+		PuzzleSites.wrong(w, s)
 
 
 static func _show_ticks() -> int:
@@ -513,6 +514,7 @@ static func _tick_simon(w, s: Dictionary, stepped: Array) -> void:
 				else:
 					_all_out(w, s)
 					PuzzleSites.say(w, "[buzz -- wrong; listen again]")
+					PuzzleSites.wrong(w, s)
 					data.phase = "pause"
 					data.t = 0
 					return

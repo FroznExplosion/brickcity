@@ -475,11 +475,20 @@ static func drain(w, s: Dictionary) -> void:
 	# course and the pits' (water left running turns still and would spread
 	# over whatever is laid there next).
 	var course := floori(base_y(s) / 3.0)
-	for u in PuzzleSites.SIZE:
-		for v in PuzzleSites.SIZE:
-			var c := _at(w, s, u, v)
-			for b in [course - 1, course]:
-				_take(w, Vector3i(c.x, b, c.z))
+	if not remove_fn.is_valid() and w.host != null:
+		# One box drain on the fluid's worker, touching only the wet cells
+		# (MinePuzzles.md 21.8): a remove a cell was 800 commands a reset,
+		# thousands for a gate re-laying a site, and the fluid fell behind.
+		var a := _at(w, s, 0, 0)
+		var b := _at(w, s, PuzzleSites.SIZE - 1, PuzzleSites.SIZE - 1)
+		BrickFluid.drain_box(Vector3i(mini(a.x, b.x), course - 1, mini(a.z, b.z)),
+				Vector3i(maxi(a.x, b.x), course, maxi(a.z, b.z)), 0)
+	else:
+		for u in PuzzleSites.SIZE:
+			for v in PuzzleSites.SIZE:
+				var c := _at(w, s, u, v)
+				for b in [course - 1, course]:
+					_take(w, Vector3i(c.x, b, c.z))
 	s.data.wet = []
 
 

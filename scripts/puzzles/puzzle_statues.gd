@@ -416,6 +416,7 @@ static func move(w, s: Dictionary, k: int, q: Vector2i) -> bool:
 			nc = PuzzleSites.relay(w, nc, PuzzleSlide.anchor(w, sb[0], sb[1], f), f, true)
 			w.devices[nc]["at"] = [st.x, st.y]
 			PuzzleSites.say(w, "[the floor gives -- the knight is back at its start]")
+			PuzzleSites.wrong(w, s)
 			return true
 	PuzzleSites.say(w, "[the %s sets down]" % str(d.piece))
 	return true

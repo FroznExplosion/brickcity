@@ -973,6 +973,10 @@ func use_device(c: Vector3i, how := "use") -> bool:
 	if how == "turn" and PuzzleSites.device_sealed(self, c) and not PuzzleSites.is_part(d.item):
 		PuzzleSites.say(self, "[it will not move -- its puzzle holds it]")
 		return false   # a sealed puzzle's gate or lever is not turned
+	if d.has("held") and PuzzleSites.device_sealed(self, c):
+		# A puzzle's timer, delay or comparator: its setting is the puzzle.
+		PuzzleSites.say(self, "[it will not move -- its puzzle holds it]")
+		return false
 	if PuzzleSites.is_part(d.item):
 		if not PuzzleSites.use(self, c, d, how):
 			return false
