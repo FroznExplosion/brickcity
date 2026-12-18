@@ -282,3 +282,15 @@ four) got tower 21, the last of six storeys or more -- "shellhit", last in line,
 "farrules" do: `collapse_probe` 61, 3 runs of 3 (one with tower 16 hit). **Not §5.5:** with
 it reverted, tower 16 was hit in 2 runs of 4; with it, 5 of 10 -- the same. How tower 17 comes
 down decides it.
+
+### 5.8 A piece takes the swing of the body it leaves (2026-12-18)
+A piece shed from a moving one took the parent's linear velocity only, wherever it sat on it, so
+the top of a toppling tower that snapped off fell at the speed of the tower's middle. Now it
+takes `v + w x r`, r from the parent's centre of mass (asked of the physics server while the
+body is still in its space, `IslandManager.centre_of_mass`) to the group's box centre
+(`spawn`'s `spin_pivot`; `_shed` and a shell piece made bricks pass it). Crumbs get it too, since
+it is applied before the crumble. `MAX_DEBRIS_SPEED` still caps the result.
+`spin_split_probe` 9 (a 26 m tower turning at 0.6 rad/s: its top and foot leave at -7.7 and
++7.7 m/s, where both left at 0 before). `debris` 29, `float` 50, `hang` 10, `seam` 23;
+`collapse_probe` 56 / 1 -- "the building topples" fails the same on main (run with Godot 4.8,
+the 4.6.2 console binary being gone).

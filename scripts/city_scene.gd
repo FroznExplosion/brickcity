@@ -3615,7 +3615,8 @@ func _piece_to_bricks(p: ShellPiece) -> BrickIsland:
 		var done := authority.commit_entry(e)
 		var piece := DamageLog.piece_id(done.seq) if done != null else -1
 		var _t2 := Time.get_ticks_usec()
-		isl = islands.spawn(chunk, ids, p.linear_velocity, p.angular_velocity, piece, p.building)
+		isl = islands.spawn(chunk, ids, p.linear_velocity, p.angular_velocity, piece, p.building,
+				IslandManager.centre_of_mass(p))
 		var _t3 := Time.get_ticks_usec()
 		if isl != null and isl.is_valid():
 			world.heal_joints(isl.chunk)
