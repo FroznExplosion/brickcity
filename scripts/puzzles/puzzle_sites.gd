@@ -590,6 +590,13 @@ static func _level(w, s: Dictionary) -> void:
 	var laid: Dictionary = w.lay_fn.call(flo, fhi, temple_material())
 	w._edited(cleared)
 	w._edited(laid)
+	# The water standing in the cleared box goes too (a lake's, a spill's):
+	# one command, the fluid's own worker touching only the wet cells
+	# (MinePuzzles.md 21.8). Queued before the kind lays its own water.
+	if w.host != null:
+		var top := y0 + clear_of(str(s.kind)) - 1
+		BrickFluid.drain_box(Vector3i(lo.x, floori(flo.y / float(COURSE)), lo.z),
+				Vector3i(hi.x, floori(top / float(COURSE)), hi.z))
 
 
 ## Stone, as the floor's material (the terrain's own stone).

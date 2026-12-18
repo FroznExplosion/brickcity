@@ -1744,7 +1744,7 @@ may; play must not).
 - The pale blue bricks on the walkway at the left in the pictures are the
   gate's own lake water from earlier stops, under the room's footprint (a
   site's `_level` clears the ground, not the water layer). That is true of
-  every kind, not this one. Still open: 21.7 says why.
+  every kind, not this one. Fixed in 21.8: `_level` drains the box.
 
 ### 21.7 The open points (2026-12-16)
 
@@ -1795,3 +1795,36 @@ Tests: `puzzle_probe` 415 ok, `inventory_layout_probe` 33 ok, 0 failed;
 `wiring_probe`, `wiring_traps_probe`, `wiring_medium_probe`,
 `wiring_dungeon_probe`, `inventory_probe`, `content_packs_probe`,
 `place_probe` pass. The puzzles gate passes without the drying.
+
+### 21.8 The box drain (2026-12-18)
+
+The user said to build the box drain 21.7 left open.
+
+- **`BrickFluid.drain_box(lo, hi, fluid = 0)`** (`brick_fluid.cpp`, the
+  terrain and water area's code): one command, cells (stud, course, stud)
+  inclusive, `fluid` 0 both, 1 water, 2 lava. It runs on the fluid's worker
+  with the next tick, in queue order with the other commands.
+  - Only sections that exist are read. A section never made (and not
+    parked) holds only generated fluid, and the ground's edit for the same
+    box has already made its sections. A section with no wet cells, its
+    columns all read, is skipped whole.
+  - Only wet cells are written: no `wcell`, no `remove`, no wake inside the
+    box.
+  - Then the wet cells in the shell round the box (its six faces) wake, so
+    water outside runs in as into any hole.
+- **`PuzzleSites._level`** queues it after the clear and the floor's lay,
+  over the cleared box in courses, when there is a host (not in the
+  headless probe). The kind's own water (a water-levels room's tanks) is
+  placed after it, so it comes later in the queue.
+- **`fluid_probe`**, a new section "drain": half a walled pool drained. A
+  lava drain leaves the water; the drained half is dry after one tick; 252
+  cells awake after that tick (the 31 edge cells and what they wake as they
+  run in); the rest keeps its water once settled (2790 of 2790 units); a
+  dry box with no sections wakes nothing.
+
+Tests: `fluid_probe` 90 ok; `puzzle_probe` 415 ok; `wiring_probe`,
+`wiring_traps_probe`, `wiring_medium_probe`, `wiring_dungeon_probe`,
+`mine_world_probe` pass. The puzzles gate passes with the drain: the tanks
+as the model says, and **16 319 fluid cells awake** 2 s after the last run
+(25 520 without the drain, 68 825 with the cell-by-cell removes). The
+walkway in `puzzles_water_levels.png` has no water left on it.
