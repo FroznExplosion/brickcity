@@ -6568,6 +6568,7 @@ func _run_stop_gate() -> void:
 	# along a route over the cave floor found first (_cave_path); its own cost
 	# is printed apart.
 	var cave := walk and "--cave" in OS.get_cmdline_user_args()
+	var isle_walk := walk and not cave and "--stop-isle" in OS.get_cmdline_user_args()
 	var dir := Vector3(1.0, 0.0, 0.3).normalized()
 	var cpos := Vector3.ZERO
 	var cfloor := 0
@@ -6604,6 +6605,42 @@ func _run_stop_gate() -> void:
 				_ground_m(c.x, c.z) - cpos.y, _walk_path.size()])
 		_fly_to(cpos + Vector3(0, 1.7, 0), dir)
 		walker.pitch = -0.1
+	elif isle_walk:
+		# --walk --stop-isle: the walk passes under the nearest floating island
+		# (TerrainGen2.md 18), from 40 m before it, for the island pieces' A/B
+		# (-- --no-island-pieces). Waits for the near tiles and the island
+		# pieces there before the clock starts.
+		var e := _eye()
+		var c0 := Vector2i(floori(e.x / stud), floori(e.z / stud))
+		var isle := Vector2i(1 << 30, 0)
+		for r in range(0, 9000, 30):
+			var n := maxi(1, int(TAU * r / 30.0))
+			for k in n:
+				var a := TAU * k / n
+				var c := c0 + Vector2i(int(r * cos(a)), int(r * sin(a)))
+				if BrickTerrain.sky_island_at(c.x, c.y).x > 0:
+					isle = c
+					break
+			if isle.x != 1 << 30:
+				break
+		if isle.x == 1 << 30:
+			print("[mine-stop] no floating island within 9000 studs: SKIPPED")
+			get_tree().quit()
+			return
+		var back := dir * (40.0 / stud)
+		var s := Vector2i(isle.x - int(back.x), isle.y - int(back.z))
+		var g := float(BrickTerrain.ground_surface_plate(s.x, s.y) + 1) * plate
+		print("[mine-stop] island walk: an island over (%d, %d), %.0f m from the spawn; the walk starts 40 m before it" % [
+				isle.x, isle.y, Vector2(isle - c0).length() * stud])
+		_fly_to(Vector3((s.x + 0.5) * stud, g + 1.7, (s.y + 0.5) * stud), Vector3(dir.x, -0.1, dir.z).normalized())
+		walker.pitch = -0.15
+		var w0 := Time.get_ticks_msec()
+		while Time.get_ticks_msec() - w0 < 30000:
+			await _frames(10)
+			var p := to_local(walker.global_position)
+			if _streamer._wanted_missing(Vector2(p.x, p.z)) == 0 and (_islands == null or _islands._tasks.is_empty()):
+				break
+		print("[mine-stop] island walk: streamed in %.1f s" % ((Time.get_ticks_msec() - w0) / 1000.0))
 	else:
 		_fly_to(_eye() + Vector3(0, 1.0 if walk else 10.0, 0), Vector3(1, -0.1, 0.3).normalized())
 		walker.pitch = -0.15 if walk else -0.3
@@ -6678,6 +6715,9 @@ func _run_stop_gate() -> void:
 		if walk and not cave:
 			var tp := to_local(walker.global_position)
 			var gy := _ground_m(floori(tp.x / stud), floori(tp.z / stud))
+			if isle_walk:
+				# Under the island: its ground, not its top.
+				gy = float(BrickTerrain.ground_surface_plate(floori(tp.x / stud), floori(tp.z / stud)) + 1) * plate
 			walker.global_position.y = gy + 1.7
 		await get_tree().process_frame
 		# Pipelines compiled this frame (a gate's read; never in play).
@@ -6812,6 +6852,7 @@ func _run_stop_gate() -> void:
 			% ["walked" if walk else "flew", secs / 1000.0, speed, fast_hold,
 			mv_gpu[mv_gpu.size() >> 1] if not mv_gpu.is_empty() else 0.0,
 			mv_gpu[int(mv_gpu.size() * 0.9)] if not mv_gpu.is_empty() else 0.0, mv_tris])
+	print("[mine-stop] isles %s" % (_islands.report() if _islands != null else "in the ground tiles (--no-island-pieces)"))
 	# The tiles' underground parts (Docs/TerrainVisibility.md B1): how many
 	# and their triangles, against the skins'.
 	var parts := [0, 0, 0, 0]
