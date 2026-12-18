@@ -3615,8 +3615,10 @@ func _piece_to_bricks(p: ShellPiece) -> BrickIsland:
 		var done := authority.commit_entry(e)
 		var piece := DamageLog.piece_id(done.seq) if done != null else -1
 		var _t2 := Time.get_ticks_usec()
+		# Taken whole: the chunk was laid for this piece and holds nothing else,
+		# so it becomes the piece's (no copy; IslandManager._take_whole).
 		isl = islands.spawn(chunk, ids, p.linear_velocity, p.angular_velocity, piece, p.building,
-				IslandManager.centre_of_mass(p))
+				IslandManager.centre_of_mass(p), true)
 		var _t3 := Time.get_ticks_usec()
 		if isl != null and isl.is_valid():
 			world.heal_joints(isl.chunk)
@@ -3625,7 +3627,7 @@ func _piece_to_bricks(p: ShellPiece) -> BrickIsland:
 				float(_t1 - _t0) / 1000.0, float(_t2 - _t1) / 1000.0,
 				float(_t3 - _t2) / 1000.0, str(islands.spawn_last),
 				float(Time.get_ticks_usec() - _t3) / 1000.0]
-	if chunk >= 0:
+	if chunk >= 0 and (isl == null or isl.chunk != chunk):
 		world.release_chunk(chunk)
 	shell_pieces_bricked += 1
 	p.queue_free()

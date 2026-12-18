@@ -130,14 +130,14 @@ func apply(e: DamageLog.Entry) -> bool:
 			var source: int = int(on_shell_bricks.call(e))
 			if source < 0:
 				return _miss(e, "no shell piece chunk")
-			var lines_lo := int(e.limit)
-			var ids := world.get_blocks_in_band(source, lines_lo, int(e.radius))
-			var cut: Dictionary = world.split_island(source, ids)
-			world.release_chunk(source)
-			if cut.is_empty():
+			# The chunk was laid for the piece alone and becomes the piece, as the
+			# host's does (IslandManager._take_whole): no copy.
+			if world.get_alive_block_count(source) == 0:
+				world.release_chunk(source)
 				return _miss(e, "shell piece had no bricks")
-			world.heal_joints(int(cut.chunk))
-			_add_piece(DamageLog.piece_id(e.seq), int(cut.chunk), e.target)
+			world.set_chunk_anchored(source, false)
+			world.heal_joints(source)
+			_add_piece(DamageLog.piece_id(e.seq), source, e.target)
 		DamageLog.Kind.DETACH:
 			var from_piece := bool(e.flags & DamageLog.FLAG_FROM_PIECE)
 			var source := piece_chunk(e.target) if from_piece \
