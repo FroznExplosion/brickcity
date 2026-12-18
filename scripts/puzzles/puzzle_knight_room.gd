@@ -233,6 +233,7 @@ static func step(w, s: Dictionary, p: Vector3) -> void:
 		w.devices[c].on = true
 		w._show_device(c)
 		PuzzleSites.say(w, "[crack -- the tile gives way]" if not safe.has(q) else "[crack -- not a knight's move]")
+		PuzzleSites.wrong(w, s)
 		return
 	s.data.at = [q.x, q.y]
 	if q == _q(s.data.goal):

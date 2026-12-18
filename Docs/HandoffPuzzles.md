@@ -1,4 +1,4 @@
-# Handoff: mine-world puzzles (2026-12-16, end of the room puzzles)
+# Handoff: mine-world puzzles (2026-12-18, timing locks, weigh and compare, temples)
 
 The plan and everything built is in `Docs/MinePuzzles.md`; this page says
 where it stands, what is next, how to test, and what the last chat learnt.
@@ -16,14 +16,19 @@ Everything below is merged into `main` and pushed. Nothing is half done.
 | Room sites and be the knight (`knight_room`) | 21.4 | 195be58d |
 | Crate jam (`crate_jam`) | 21.5 | a2fda124 |
 | Water levels (`water_levels`) | 21.6 | b92bd5d2 |
+| The box drain (`BrickFluid.drain_box`) | 21.8 | 8c13dc3d |
+| Timing locks (`timing_run` room, `timing_pulse`) | 21.9 | this merge |
+| Weigh and compare (`weigh_compare`, chain / balance) | 21.10 | this merge |
+| Temples (`PuzzleTemple`), wrong moves (`PuzzleSites.wrong`) | 21.11 | this merge |
 
 - **The room kinds** (`PuzzleSites.ROOM_KINDS`) share one size: 36 studs, 30
   plates of air.
   - Only the wrench lays a room; a solve brick placed by a player never does.
   - `PuzzleSites.room_shell` lays the walls, the entrance and a step outside
     it.
-  - The wrench's RMB steps the kinds in this order: ..., sokoban,
-    knight_room, crate_jam, water_levels, then back to combination.
+  - The wrench's RMB steps the kinds in this order: ..., circuit_fix,
+    timing_pulse, weigh_compare, sokoban, knight_room, crate_jam,
+    water_levels, timing_run, then back to combination.
 - **Sokoban:** levels from `content/base/puzzles/sokoban_levels.json`,
   written by `tools/make/make_sokoban.gd` (about 5 s).
 - **Crate jam:** parts `jam_crate` and `jam_crate_long`.
@@ -40,12 +45,35 @@ Everything below is merged into `main` and pushed. Nothing is half done.
   - The user approved the design first (21.6 lists what changed from it:
     no float brick, no real hole in the walls, whole courses).
 
+- **Timing locks** (`puzzle_timing.gd`): beat the timer is a ROOM (RMB
+  reaches 6 m); meet the pulse a 20-stud site. A puzzle's timer, delays,
+  pulse gates and comparators are `held`: RMB refused while sealed.
+- **Weigh and compare** (`puzzle_compare.gd`): one kind, layout by the
+  seed's parity (even chain, odd balance). A sealed jug has `w`.
+- **Temples** (`puzzle_temple.gd`): shrine, a stair cut from one stone
+  block, 2-4 halls, the chamber's locked chest; each site guards what lies
+  past it; laid a piece a call from a saved queue; placed by the world as
+  towns are, when the world setting "Temples" is on (off for a world that
+  does not say).
+- **Wrong moves** (`PuzzleSites.wrong`): a site's `trap` channel on for a
+  second. Only temple halls have one, a receiver and lamp in the far left
+  corner. No trap is wired to it yet (the user: later).
+
 ## What is next
 
-The user has not ordered these yet; ask before starting any:
-- the **timing lock** and **weigh-and-compare** circuit ideas (19-20);
-- the **temples** (step 10). A temple is the other way, besides the wrench,
-  that rooms are meant to appear.
+Nothing ordered. Worth asking the user about:
+- **Traps on the temples' trap channels** (the user: "likely just set a
+  wiring signal that we'll use for traps"): which traps, per kind.
+- **Temples on by default?** The "Temples" world setting is off for a world
+  that does not say, so old worlds are never stamped into. New worlds could
+  have it on.
+- **Light in the halls**: they are dark underground (as the dungeon vault).
+- **The meet-the-pulse hall's laying cost** (~150 ms a piece, 21.11).
+- The wiring area's dungeon world placement (MineWiring 46, D8) waited on
+  the user's "where"; temples now have an answer (both). Their chat may
+  want to know.
+- Gears and axles (Create-style kinetics): the user asked how; a design
+  sketch was given in chat (2026-12-18), no doc yet.
 
 The open points the room puzzles left (MinePuzzles.md 21.7, 2026-12-16):
 - Fixed: the Sokoban crate's text no longer says it is too tall to climb.
@@ -62,12 +90,14 @@ The open points the room puzzles left (MinePuzzles.md 21.7, 2026-12-16):
 ## How to test
 
 - Probe: `--headless --path . --script res://tools/probes/puzzle_probe.gd`.
-  415 ok (21.7). Every group's purpose is in its header.
+  446 ok (21.11). Every group's purpose is in its header.
 - Gate: `--path . res://scenes/terrain_test.tscn -- --gate=puzzles`.
   - It needs a window. Launch it from Git Bash in a worktree with
     `override.cfg` (CLAUDE.md), and **only when no other chat has a windowed
     Godot running** (check the processes; wait if one does).
-  - It runs about 5 minutes. Pictures go to
+  - It runs about 3.5 minutes on this desktop (187 checks, 2026-12-18).
+  - The crate jam's walk on foot out of its exit failed in 2 of 14 runs:
+    a flaky walk, not a puzzle bug. Run again before chasing it. Pictures go to
     `%APPDATA%\Godot\app_userdata\Brickcity\dev\puzzles_*.png`; look at the
     room ones before calling a look done.
   - It dies silently on a script error: the window stays open and never
@@ -119,7 +149,7 @@ The open points the room puzzles left (MinePuzzles.md 21.7, 2026-12-16):
 ## The worktree and this PC (the desktop, since 2026-12-14)
 
 - Worktree `C:\Users\lbaun\bc-puzzles-room`, branch `puzzles-room`, level
-  with main after b92bd5d2.
+  with main after this merge.
   - It has `override.cfg`, a built library and its own godot-cpp clone, so
     it can be reused.
   - Before new work: `git merge main`, then rebuild (`python -m SCons` in
@@ -127,8 +157,8 @@ The open points the room puzzles left (MinePuzzles.md 21.7, 2026-12-16):
   - Merge into main from the main folder
     (`C:\dev\brickcity`; it was in OneDrive until 2026-12-16) with
     `git merge --no-ff puzzles-room`, then `git push origin main`.
-  - The main folder has the user's own uncommitted edit to CLAUDE.md: leave
-    it.
+  - Other chats may have uncommitted work in the main folder: leave it,
+    never stage it.
 - Tools:
   - git: `C:\Program Files\Git\cmd\git.exe`
   - Python: `%LOCALAPPDATA%\Programs\Python\Python313\python.exe`
@@ -143,7 +173,11 @@ The open points the room puzzles left (MinePuzzles.md 21.7, 2026-12-16):
     about 3 minutes.
 - A new `class_name` needs `--headless --import` before a `--script` run can
   find it.
-- CLAUDE.md's heat log cannot read this PC's CPU (it reads a fixed 16.9 C):
-  say so after a windowed run, and run them one at a time.
+- No heat rule on this PC (CLAUDE.md "The machine"): check free RAM before
+  a windowed run, run them one at a time, and never alongside another
+  chat's (other chats ask by message for a quiet window: answer them).
+- **Water levels is the canary for a busy fluid**: if its tanks read empty
+  30 frames after laying, something queued too many fluid commands before
+  it (21.7, 21.11). Use `BrickFluid.drain_box`, never a remove per cell.
 - The puzzles gate counts frames, not seconds, so steps that wait on time can
   behave differently on a faster PC.

@@ -1,0 +1,477 @@
+class_name PuzzleTemple
+extends RefCounted
+## TEMPLES (Docs/MinePuzzles.md 5, 21.11; step 10; the user, 2026-12-18:
+## both -- a shrine on the surface, its rooms underground; a wrong answer
+## only a wiring signal for now, for traps later).
+##
+##   shrine      a stone portico on the surface (10 x 6 studs inside, a
+##               doorway 4 wide at its front), its floor on the highest ground
+##               under it, stone laid down to the lowest.
+##   stair       4 studs wide, a course down every 2 studs, DEPTH courses (5 m),
+##               roofed and walled in temple stone, out of the shrine's back.
+##   halls       2-4 in a row along the stair's line, underground (the stair's
+##               foot's floor). Each a puzzle site (PuzzleSites.make_site,
+##               harder deeper in; one room kind at most, last) with an aisle
+##               round it, walls 2 studs, a roof, and in its far wall a DOOR
+##               a receiver on the site's channel opens (the dungeon vault's
+##               way, MineWiring.md 46.9). Solved, the door opens.
+##   chamber     past the last hall: the LOCKED CHEST, a receiver on the last
+##               site's channel touching it; the loot is the dungeon vault's
+##               table (WiringDungeon.roll_loot), more for more halls.
+##   the seal    each site guards what lies past it (`guard`): the next hall's
+##               shell, or the chamber. Nothing past the first unsolved hall
+##               can be dug into until it is solved (MinePuzzles.md 2.6).
+##   wrong       each site has a TRAP CHANNEL of its own (`trap`): on for a
+##               moment when a wrong move is made there (PuzzleSites.wrong).
+##               A receiver on it with a lamp stands in each hall's far
+##               corner: the place to wire a trap to. Nothing else, for now.
+##
+## Laid a PIECE A CALL (the shrine and the stair, each hall, the chamber),
+## never all in one frame, from a queue (`queue`, saved). The world places
+## them as it places towns (`tend_world`, MineBuildings.tend_towns): at most
+## one in a REGION, by the seed, when the player comes within NEAR.
+##
+## Coordinates in a temple: (c, k, y): c studs to the right of the line, k
+## studs along its facing from the first hall's inside near edge, y plates
+## over the halls' floor top (y0). The line runs through the solve bricks'
+## first column and the doors' first.
+##
+## Reaches the world only through `w` (MinePuzzles.md 11).
+
+const SIDES: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]
+const COURSE := 3
+## Courses from the shrine's floor down to the halls' (a room's 30 plates of air and
+## its roof stay under the ground).
+const DEPTH := 12
+## The stair: studs long (a course every 2), its half-width's columns c -1..2.
+const STAIR := DEPTH * 2
+## A small hall's air (plates); the door is DOOR_PLATES.
+const TALL := 18
+const DOOR_PLATES := 14
+const WALL := 2
+## The shrine's inside: k from -STAIR - 2 - SHRINE_D to -STAIR - 3, c -4..5.
+const SHRINE_D := 6
+const SHRINE_TALL := 15
+## The chamber's inside: 8 x 8 studs.
+const CHAMBER := 8
+## Kinds a hall may hold: the small sites that lay on a plain floor (no
+## water: the aqueducts; not weights, whose well is water too), and the
+## rooms that fit (the knight room's pit is its own).
+const SMALL := ["combination", "lights_out", "light_once", "order", "simon", "sliding", "hold_down", "sum",
+		"shape", "knight", "queens", "point", "mirrors", "circuit_read", "circuit_fix", "sokoban",
+		"timing_pulse", "weigh_compare"]
+const ROOMS := ["knight_room", "crate_jam", "timing_run"]
+## World placement: studs a side of a region, the share of regions with one,
+## how near (studs) the player comes before it is laid.
+const REGION := 1024
+const CHANCE := 0.35
+const NEAR := 200
+## Most the shrine's ground may climb (plates) and still be built on.
+const SLOPE := 15
+
+## Regions whose temple is queued or laid (or found to have none).
+static var done := {}
+## Pieces to lay: {"plan": plan, "piece": i}; and the temples laid so far.
+static var queue: Array = []
+static var laid := 0
+## A probe's or gate's kinds instead of the plan's (each hall in turn).
+static var kinds_override: Array = []
+
+
+# --- the plan --------------------------------------------------------------------
+
+## A temple from its seed, at stud (x, z) on the surface with its shrine's
+## floor top at plate `ground`, facing `f`: {seed, at: [x, ground, z], f,
+## halls: [{kind, difficulty, seed}], id}.
+static func plan(sd: int, x: int, z: int, ground: int, f: int) -> Dictionary:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(["temple", sd])
+	var n := rng.randi_range(2, 4)
+	var halls: Array = []
+	var smalls: Array = SMALL.duplicate()
+	PuzzleSites._shuffle(smalls, rng)
+	var room := rng.randf() < 0.4
+	for j in n:
+		var kind: String = smalls[j]
+		if room and j == n - 1:
+			kind = ROOMS[rng.randi_range(0, ROOMS.size() - 1)]
+		if not kinds_override.is_empty():
+			kind = str(kinds_override[j % kinds_override.size()])
+		halls.append({"kind": kind, "difficulty": clampi(floori(3.0 * j / n), 0, 2), "seed": rng.randi_range(0, 99999)})
+	return {"seed": sd, "at": [x, ground, z], "f": f, "halls": halls, "id": sd}
+
+
+static func y0_of(p: Dictionary) -> int:
+	return int(p.at[1]) - DEPTH * COURSE
+
+
+## The hall's side (studs), its air (plates), its inside's length.
+static func hall_n(h: Dictionary) -> int:
+	return PuzzleSites.size_of(str(h.kind))
+
+
+static func hall_tall(h: Dictionary) -> int:
+	return maxi(TALL, PuzzleSites.clear_of(str(h.kind)))
+
+
+static func hall_len(h: Dictionary) -> int:
+	return hall_n(h) + 6
+
+
+## The inside's first and last c of hall `h`.
+static func hall_c(h: Dictionary) -> Vector2i:
+	var n := hall_n(h)
+	@warning_ignore("integer_division")
+	return Vector2i(-(n / 2 - 1) - 2, n / 2 + 2)
+
+
+## The first k of hall j's inside (the chamber's: j = halls).
+static func hall_k(p: Dictionary, j: int) -> int:
+	var k := 0
+	for i in j:
+		k += hall_len(p.halls[i]) + WALL
+	return k
+
+
+## Plate cell of temple point (c, k, y).
+static func cell(p: Dictionary, c: int, k: int, y: int) -> Vector3i:
+	var f := int(p.f)
+	var fwd: Vector3i = SIDES[f]
+	var right: Vector3i = _right(f)
+	var o := Vector3i(int(p.at[0]), y0_of(p), int(p.at[2]))
+	# The line starts STAIR + SHRINE_D + 4 studs in front of the shrine's
+	# middle: `at` is the shrine's doorway.
+	var k0 := k + STAIR + 2 + SHRINE_D + WALL
+	return o + right * c + fwd * k0 + Vector3i(0, y, 0)
+
+
+static func _right(f: int) -> Vector3i:
+	var fwd: Vector3i = SIDES[f]
+	return Vector3i(-fwd.z, 0, fwd.x)
+
+
+## The world facing of a temple's "right": SIDES index.
+static func right_f(p: Dictionary) -> int:
+	return SIDES.find(_right(int(p.f)))
+
+
+## The box of temple points (c0..c1, k0..k1, y0..y1), plate cells, lo..hi.
+static func box(p: Dictionary, c0: int, c1: int, k0: int, k1: int, ya: int, yb: int) -> Array:
+	var a := cell(p, c0, k0, ya)
+	var b := cell(p, c1, k1, yb)
+	return [PuzzleSites._min(a, b), PuzzleSites._max(a, b)]
+
+
+static func _fill(w, p: Dictionary, c0: int, c1: int, k0: int, k1: int, ya: int, yb: int, mat: int) -> void:
+	var b := box(p, c0, c1, k0, k1, ya, yb)
+	if mat == 0:
+		w._edited(w.clear_fn.call(b[0], b[1]))
+	else:
+		w._edited(w.lay_fn.call(b[0], b[1], mat))
+
+
+## A shell: stone from c0 - WALL .. c1 + WALL, k0 - WALL .. k1 + WALL, a
+## course under the floor to a course over `tall`; the inside cleared (and
+## dried, a cave's water). Its walls' doorways are cut by the caller.
+static func _shell(w, p: Dictionary, c0: int, c1: int, k0: int, k1: int, tall: int) -> void:
+	var mat := PuzzleSites.temple_material()
+	_fill(w, p, c0 - WALL, c1 + WALL, k0 - WALL, k1 + WALL, -COURSE, tall + COURSE - 1, mat)
+	_fill(w, p, c0, c1, k0, k1, 0, tall - 1, 0)
+	_dry(w, p, c0, c1, k0, k1, 0, tall - 1)
+
+
+## The water in a cleared box taken (a cave's, a spring's): one command
+## (BrickFluid.drain_box, MinePuzzles.md 21.8).
+static func _dry(w, p: Dictionary, c0: int, c1: int, k0: int, k1: int, ya: int, yb: int) -> void:
+	if w.host == null:
+		return
+	var b := box(p, c0, c1, k0, k1, ya, yb)
+	BrickFluid.drain_box(Vector3i(b[0].x, floori(b[0].y / 3.0), b[0].z), Vector3i(b[1].x, floori(b[1].y / 3.0), b[1].z))
+
+
+# --- laying ------------------------------------------------------------------------
+
+## Queue a temple to be laid a piece a call (`tend`).
+static func start(p: Dictionary) -> void:
+	for i in pieces(p):
+		queue.append({"plan": p, "piece": i})
+
+
+## Two a hall (its shell, then what is in it), the shrine and its stair,
+## the chamber's shell and its chest: each piece one frame's work.
+static func pieces(p: Dictionary) -> int:
+	return (p.halls as Array).size() * 2 + 4
+
+
+## Lay the next queued piece. True if one was laid.
+static func tend(w) -> bool:
+	if queue.is_empty():
+		return false
+	var q: Dictionary = queue.pop_front()
+	lay_piece(w, q.plan, int(q.piece))
+	return true
+
+
+## Lay a whole temple now (probes; the gate uses the queue).
+static func lay(w, p: Dictionary) -> void:
+	for i in pieces(p):
+		lay_piece(w, p, i)
+
+
+static func lay_piece(w, p: Dictionary, i: int) -> void:
+	var n := (p.halls as Array).size()
+	if i == 0:
+		_lay_shrine(w, p)
+	elif i == 1:
+		_lay_stair(w, p)
+	elif i < 2 + 2 * n:
+		var j := (i - 2) >> 1
+		if (i - 2) % 2 == 0:
+			_hall_shell(w, p, j)
+		else:
+			_lay_hall(w, p, j)
+	elif i == 2 + 2 * n:
+		_chamber_shell(w, p)
+	else:
+		_lay_chamber(w, p)
+		laid += 1
+
+
+static func _lay_shrine(w, p: Dictionary) -> void:
+	var mat := PuzzleSites.temple_material()
+	var top := DEPTH * COURSE   # the shrine's floor top over y0
+	var ks0 := -STAIR - 2 - SHRINE_D
+	var ks1 := -STAIR - 3
+	# Foundation: stone from the halls' level up to the shrine's floor (the
+	# ground may be lower at one side), then the shrine's walls and roof.
+	# Down to the halls' level, not a few courses: where the ground falls away
+	# under it a shrine on stilts of nothing is a bridge, and the terrain's
+	# collapse takes what is not held (the gate's spot, 2026-12-18).
+	_fill(w, p, -4 - WALL, 5 + WALL, ks0 - WALL, ks1, -COURSE, top - 1, mat)
+	_fill(w, p, -4 - WALL, 5 + WALL, ks0 - WALL, ks1, top, top + SHRINE_TALL + COURSE - 1, mat)
+	_fill(w, p, -4, 5, ks0, ks1, top, top + SHRINE_TALL - 1, 0)
+	# Its doorway, 4 wide, and the pillars' look: the front wall's middle open.
+	_fill(w, p, -1, 2, ks0 - WALL, ks0 - 1, top, top + 11, 0)
+	# Air in front of the doorway (a hill may stand there), and two steps
+	# up to it: the floor stands a course over the ground.
+	_fill(w, p, -2, 3, ks0 - WALL - 5, ks0 - WALL - 1, top - COURSE, top + 11, 0)
+	_fill(w, p, -2, 3, ks0 - WALL - 3, ks0 - WALL - 1, -COURSE, top - 1, mat)
+	_fill(w, p, -2, 3, ks0 - WALL - 5, ks0 - WALL - 4, -COURSE, top - COURSE - 1, mat)
+	_dry(w, p, -4, 5, ks0, ks1, top, top + SHRINE_TALL - 1)
+	# Its back wall (the stair cuts its way through it).
+	_fill(w, p, -4 - WALL, 5 + WALL, ks1 + 1, ks1 + WALL, top, top + SHRINE_TALL + COURSE - 1, mat)
+
+
+## The stair: a course down every 2 studs, out of the shrine's back, cut
+## out of one block of stone as wide as the shrine and as high as its roof.
+## Laid as thin walls and a roof a course thick it was a bridge over the
+## ground's dips, and the terrain's collapse (its stress rules, TerrainCollapse.md)
+## took the roof and walls (the gate, 2026-12-18): a block holds.
+static func _lay_stair(w, p: Dictionary) -> void:
+	var mat := PuzzleSites.temple_material()
+	var top := DEPTH * COURSE
+	var k_end := -STAIR - 2 + DEPTH * 2 - 1
+	_fill(w, p, -4 - WALL, 5 + WALL, -STAIR - 2, k_end, -COURSE, top + SHRINE_TALL + COURSE - 1, mat)
+	for s in DEPTH:
+		var k0 := -STAIR - 2 + s * 2
+		var fl := top - COURSE * (s + 1)   # this step's floor top
+		_fill(w, p, -1, 2, k0, k0 + 1, fl, fl + SHRINE_TALL - 1, 0)
+		_dry(w, p, -1, 2, k0, k0 + 1, fl, fl + SHRINE_TALL - 1)
+
+
+static func _hall_shell(w, p: Dictionary, j: int) -> void:
+	var h: Dictionary = p.halls[j]
+	var cc := hall_c(h)
+	var k0 := hall_k(p, j)
+	_shell(w, p, cc.x, cc.y, k0, k0 + hall_len(h) - 1, hall_tall(h))
+	_fill(w, p, cc.x, cc.y, k0, k0 + hall_len(h) - 1, -COURSE, -1, PuzzleSites.temple_material())
+
+
+static func _lay_hall(w, p: Dictionary, j: int) -> void:
+	var h: Dictionary = p.halls[j]
+	var cc := hall_c(h)
+	var k0 := hall_k(p, j)
+	var k1 := k0 + hall_len(h) - 1
+	var f := int(p.f)
+	if j == 0:
+		# The way in from the stair's foot: 4 wide, through the near wall.
+		_fill(w, p, -1, 2, k0 - WALL, k0 - 1, 0, SHRINE_TALL - 1, 0)
+	else:
+		_door(w, p, k0, int(w.sites.get(int(p.halls[j - 1].get("site", -1)), {}).get("channel", 0)))
+	var ch := free_channel(w)
+	var sb := cell(p, 0, k0 + 1, 0)
+	if not w.place_device(sb, &"solve_brick", false, true, f, ch):
+		push_warning("PuzzleTemple: no solve brick at %s" % sb)
+		return
+	var sid: int = PuzzleSites.make_site(w, sb, f, str(h.kind), int(h.seed), int(h.difficulty))
+	var s: Dictionary = w.sites[sid]
+	s["temple"] = int(p.id)
+	s["hall"] = j
+	h["site"] = sid
+	# The trap channel's receiver and lamp in the far corner (left).
+	s["trap"] = free_channel(w, [ch])
+	w.place_device(cell(p, cc.x, k1, 0), &"wire_receiver", false, true, f, int(s.trap))
+	w.place_device(cell(p, cc.x + 1, k1, 0), &"lamp", false, true, f, 0)
+	s["guard"] = [_next_box(p, j)]
+	PuzzleSites.reseal(w)
+
+
+## What site j guards: the next hall's shell, or the chamber's.
+static func _next_box(p: Dictionary, j: int) -> Array:
+	var n := (p.halls as Array).size()
+	if j + 1 < n:
+		var h: Dictionary = p.halls[j + 1]
+		var cc := hall_c(h)
+		var k0 := hall_k(p, j + 1)
+		return box(p, cc.x - WALL, cc.y + WALL, k0, k0 + hall_len(h) + WALL - 1, -COURSE, hall_tall(h) + COURSE - 1)
+	var kc := hall_k(p, n)
+	return box(p, -3 - WALL, 4 + WALL, kc, kc + CHAMBER + WALL - 1, -COURSE, TALL + COURSE - 1)
+
+
+## The door into the room whose inside starts at k0, in the wall before it
+## (the last room's far wall): its gap, the door, and a receiver on
+## `ch` (the site before's channel) in a niche beside it, which opens it.
+## Laid with the room after the wall, so no shell lays stone over a door.
+static func _door(w, p: Dictionary, k0: int, ch: int) -> void:
+	_fill(w, p, 0, 1, k0 - WALL, k0 - 1, 0, DOOR_PLATES - 1, 0)
+	_fill(w, p, -1, -1, k0 - WALL, k0 - WALL, 0, COURSE - 1, 0)
+	w.place_device(cell(p, 0, k0 - WALL, 0), &"door", false, true, int(p.f), 0)
+	w.place_device(cell(p, -1, k0 - WALL, 0), &"wire_receiver", false, true, int(p.f), ch)
+
+
+static func _chamber_shell(w, p: Dictionary) -> void:
+	var k0 := hall_k(p, (p.halls as Array).size())
+	_shell(w, p, -3, 4, k0, k0 + CHAMBER - 1, TALL)
+	_fill(w, p, -3, 4, k0, k0 + CHAMBER - 1, -COURSE, -1, PuzzleSites.temple_material())
+
+
+static func _lay_chamber(w, p: Dictionary) -> void:
+	var n := (p.halls as Array).size()
+	var k0 := hall_k(p, n)
+	var last: Dictionary = w.sites.get(int(p.halls[n - 1].get("site", -1)), {})
+	var ch := int(last.get("channel", 0))
+	_door(w, p, k0, ch)
+	# The chest in the middle (a chest stands on its own 2-stud grid), a
+	# receiver on the last site's channel touching it on its door side.
+	var c := cell(p, 0, k0 + 3, 0)
+	var block := MineChests.block_of(c)
+	var lo := Vector3i(block.x * MineChests.STUDS, block.y, block.z * MineChests.STUDS)
+	var back: Vector3i = -SIDES[int(p.f)]
+	var recv := lo + Vector3i(-1 if back.x < 0 else (MineChests.STUDS if back.x > 0 else 0), 0,
+			-1 if back.z < 0 else (MineChests.STUDS if back.z > 0 else 0))
+	w.place_device(recv, &"wire_receiver", false, true, int(p.f), ch)
+	p["chest"] = ""
+	var chests = w._chests() if w.has_method("_chests") else null
+	if chests != null:
+		var key := MineChests.key_of(block)
+		if chests.chests.has(key):
+			chests.remove(key)
+		if chests.place(block, WiringDungeon.roll_loot(int(p.seed), n + 1), true, &"locked_chest"):
+			p["chest"] = key
+	PuzzleSites.reseal(w)
+
+
+## A channel no solve brick, transmitter, site (its own or its trap's) uses,
+## nor any in `also`.
+static func free_channel(w, also := []) -> int:
+	var used := {}
+	for k in w.devices:
+		var e: Dictionary = w.devices[k]
+		if e.item == &"wire_transmitter" or e.item == &"solve_brick":
+			used[int(e.setting)] = true
+	for id in w.sites:
+		used[int(w.sites[id].channel)] = true
+		if w.sites[id].has("trap"):
+			used[int(w.sites[id].trap)] = true
+	for a in also:
+		used[int(a)] = true
+	var ch := 9
+	while used.has(ch) and ch < 63:
+		ch += 1
+	return ch
+
+
+# --- the world ----------------------------------------------------------------------
+
+## The temple of region `r` from the world's seed, or {}: {x, z, f, seed}
+## (its doorway's stud, its facing). A region's spot is near its middle.
+static func site_at(sd: int, r: Vector2i) -> Dictionary:
+	var s := sd & 0x3FFFFFFF
+	if BrickTerrain.hashf(r.x, r.y, s ^ 0x7E3B) >= CHANCE:
+		return {}
+	var half := REGION >> 1
+	var x := r.x * REGION + half + int((BrickTerrain.hashf(r.x, r.y, s ^ 0x7E31) - 0.5) * half)
+	var z := r.y * REGION + half + int((BrickTerrain.hashf(r.x, r.y, s ^ 0x7E32) - 0.5) * half)
+	var f := int(BrickTerrain.hashf(r.x, r.y, s ^ 0x7E33) * 4.0) % 4
+	return {"x": x, "z": z, "f": f, "seed": int(BrickTerrain.hashf(r.x, r.y, s ^ 0x7E34) * 100000.0)}
+
+
+## The world (MineWorld, every half second): the temples near stud `at` not
+## queued yet are planned and queued, on dry land that is not too steep (a
+## spot over the sea or up a slope gets none); then the next piece is laid.
+## True if something was laid.
+static func tend_world(w, sd: int, at: Vector2i, sea_plate: int) -> bool:
+	if queue.is_empty():
+		var r0 := Vector2i(floori(float(at.x) / REGION), floori(float(at.y) / REGION))
+		for dz in range(-1, 2):
+			for dx in range(-1, 2):
+				var r := r0 + Vector2i(dx, dz)
+				var key := "%d,%d" % [r.x, r.y]
+				if done.has(key):
+					continue
+				var t := site_at(sd, r)
+				if t.is_empty():
+					done[key] = true
+					continue
+				if Vector2(int(t.x), int(t.z)).distance_to(Vector2(at)) > NEAR:
+					continue
+				done[key] = true
+				var g := ground_of(int(t.x), int(t.z), int(t.f))
+				if g.y - g.x > SLOPE or g.x <= sea_plate + 2:
+					continue
+				start(plan(int(t.seed), int(t.x), int(t.z), floor_top(g), int(t.f)))
+	return tend(w)
+
+
+## The lowest and highest ground top (plates) under a shrine at stud (x, z)
+## facing f: Vector2i(low, high).
+static func ground_of(x: int, z: int, f: int) -> Vector2i:
+	var p := {"at": [x, 0, z], "f": f}
+	var lo := 1 << 30
+	var hi := -(1 << 30)
+	for c in range(-6, 8, 2):
+		for k in range(-STAIR - 2 - SHRINE_D - WALL, -STAIR - 2, 2):
+			var q := cell(p, c, k, 0)
+			var sp := BrickTerrain.surface_plate(q.x, q.z)
+			lo = mini(lo, sp)
+			hi = maxi(hi, sp)
+	return Vector2i(lo, hi)
+
+
+## A floor top on a course's line, over plate `top`.
+static func _course_top(top: int) -> int:
+	return (floori(top / float(COURSE)) + 1) * COURSE
+
+
+## The shrine's floor top over its ground (low, high): a course over the
+## highest, behind steps, so water running on the ground never runs in and
+## down the stair (the gate's spot by a waterfall, 2026-12-18).
+static func floor_top(g: Vector2i) -> int:
+	return _course_top(g.y) + COURSE
+
+
+static func to_save() -> Dictionary:
+	return {"done": done.keys(), "queue": queue.duplicate(true), "laid": laid}
+
+
+static func from_save(data) -> void:
+	done.clear()
+	queue.clear()
+	laid = 0
+	if data is Dictionary:
+		for k in data.get("done", []):
+			done[str(k)] = true
+		for q in data.get("queue", []):
+			if q is Dictionary:
+				queue.append(PuzzleSites._ints(q))
+		laid = int(data.get("laid", 0))

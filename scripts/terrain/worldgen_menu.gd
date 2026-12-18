@@ -233,6 +233,8 @@ func _build_world_tab() -> void:
 	p.add_child(_note("View settings apply at once, in this world, with their own Apply. Everything on these tabs is the world itself: it takes effect when you press Generate world."))
 	# Towns: city towers stamped into the ground (Docs/TerrainBuildings.md 8).
 	_check(p, "Towns (city buildings)", s, "towns")
+	# Temples: a shrine and puzzle halls under it (Docs/MinePuzzles.md 21.11).
+	_check(p, "Temples (puzzle halls under a shrine)", s, "temples")
 	_float_slider(p, "World height scale", s.gen, "height_scale", 0.2, 3.0, 0.05)
 	_section(p, "Game mode")
 	# Not part of the settings being edited: it changes THIS world at once,

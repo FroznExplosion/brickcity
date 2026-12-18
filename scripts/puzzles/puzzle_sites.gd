@@ -53,12 +53,13 @@ const CLEAR := 12
 ## temple), never by a solve brick a player places.
 const ROOM_SIZE := 36
 const ROOM_CLEAR := 30
-const ROOM_KINDS := ["knight_room", "crate_jam", "water_levels"]
+const ROOM_KINDS := ["knight_room", "crate_jam", "water_levels", "timing_run"]
 ## Every kind; a solve brick placed by a player gets one at random
 ## (`place_kind` set: that one), and the wrench's RMB steps to the next.
 const KINDS := ["combination", "lights_out", "light_once", "order", "simon", "sliding", "hold_down", "sum",
 		"aqueduct", "lava_aqueduct", "shape", "knight", "queens", "point", "mirrors", "weights",
-		"circuit_read", "circuit_fix", "sokoban", "knight_room", "crate_jam", "water_levels"]
+		"circuit_read", "circuit_fix", "timing_pulse", "weigh_compare", "sokoban", "knight_room", "crate_jam",
+		"water_levels", "timing_run"]
 ## Colour + shape + name: a colour is never the only way to tell two apart.
 const SYMBOLS := [
 	{"name": "RED CIRCLE", "colour": Color(0.78, 0.14, 0.12), "shape": "circle"},
@@ -109,6 +110,12 @@ const AWAY_TICKS := 600
 const LOADED_M := 96.0
 ## Resets done (probes, the gate).
 static var resets := 0
+## WRONG MOVES (Docs/MinePuzzles.md 21.11; the user, 2026-12-18: nothing
+## for now, a wiring signal for traps later). A wrong move puts the site's
+## TRAP CHANNEL (`trap`, a temple hall's) on for WRONG_TICKS: a receiver on
+## it is where a trap is wired. Counted on the site (`wrongs`) and here.
+const WRONG_TICKS := 10
+static var wrongs := 0
 
 
 ## What a site's channel or solve brick opens, and binds to the site.
@@ -243,7 +250,9 @@ static func reseal(w) -> void:
 		if w.devices.has(s.solve):
 			devs[s.solve] = true
 		# What its channel opens: the receivers on it, the parts beside them
-		# and beside the solve brick, and a door's frame.
+		# and beside the solve brick, and a door's frame. `mine`: this site's
+		# alone (bound to it; `devs` is every site's).
+		var mine := {}
 		var near: Array = []
 		if w.devices.has(s.solve):
 			near.append(s.solve)
@@ -251,6 +260,7 @@ static func reseal(w) -> void:
 			var d: Dictionary = w.devices[c]
 			if d.item == &"wire_receiver" and int(d.setting) == int(s.channel):
 				devs[c] = true
+				mine[c] = true
 				near.append(c)
 		# A gate tile bound brings the gate tiles touching it (a bridge opens
 		# as one): `near` grows while it is walked.
@@ -258,8 +268,9 @@ static func reseal(w) -> void:
 		while i < near.size():
 			for k in _touching(w, near[i]):
 				var it: StringName = w.devices[k].item
-				if it in BINDS and not devs.has(k):
+				if it in BINDS and not mine.has(k):
 					devs[k] = true
+					mine[k] = true
 					if it == &"gate_tile":
 						near.append(k)
 					if it == &"door" or it == &"trapdoor":
@@ -271,7 +282,7 @@ static func reseal(w) -> void:
 		for c in near:
 			if c != s.solve and w.devices.has(c):
 				w.devices[c]["bound"] = int(id)
-		for k in devs:
+		for k in mine:
 			if w.devices.has(k) and BINDS.has(w.devices[k].item):
 				w.devices[k]["bound"] = int(id)
 	w.sealed_devices = devs
@@ -460,6 +471,10 @@ static func _generate(w, s: Dictionary) -> void:
 			PuzzleWeights.make(w, s, rng)
 		"circuit_read", "circuit_fix":
 			PuzzleCircuits.make(w, s, rng)
+		"timing_run", "timing_pulse":
+			PuzzleTiming.make(w, s, rng)
+		"weigh_compare":
+			PuzzleCompare.make(w, s, rng)
 		"sokoban":
 			PuzzleSokoban.make(w, s, rng)
 		"knight_room":
@@ -547,12 +562,14 @@ static func ground_changed(w, lo: Vector3i, hi: Vector3i) -> void:
 				s.moved = true
 
 
-## Is any site waiting to reset itself (played, unsolved)? Keeps the wiring
-## ticking (MineWiring._live).
+## Is any site waiting to reset itself (played, unsolved), or giving its
+## trap signal? Keeps the wiring ticking (MineWiring._live).
 static func waiting(w) -> bool:
 	for id in w.sites:
 		var s: Dictionary = w.sites[id]
 		if not bool(s.solved) and bool(s.get("moved", false)):
+			return true
+		if int(s.get("wrong", 0)) > 0:
 			return true
 	return false
 
@@ -781,6 +798,10 @@ static func evaluate(w) -> void:
 			PuzzleWeights.tend(w, s)
 		if not bool(s.solved) and PuzzleCircuits.is_kind(str(s.kind)):
 			PuzzleCircuits.tend(w, s)
+		if not bool(s.solved) and PuzzleTiming.is_kind(str(s.kind)):
+			PuzzleTiming.tend(w, s)
+		if not bool(s.solved) and PuzzleCompare.is_kind(str(s.kind)):
+			PuzzleCompare.tend(w, s)
 		if not bool(s.solved) and PuzzleKnightRoom.is_kind(str(s.kind)):
 			PuzzleKnightRoom.tend(w, s)
 		if not bool(s.solved) and PuzzleCrateJam.is_kind(str(s.kind)):
@@ -801,6 +822,10 @@ static func evaluate(w) -> void:
 				say(w, "[a heavy click -- the seal opens]")
 		if bool(s.solved):
 			chan[int(s.channel)] = 15
+		if int(s.get("wrong", 0)) > 0:
+			s.wrong = int(s.wrong) - 1
+			if s.has("trap"):
+				chan[int(s.trap)] = 15
 	w.puzzle_chan = chan
 	for c in w.devices:
 		var d: Dictionary = w.devices[c]
@@ -839,6 +864,10 @@ static func check(w, s: Dictionary) -> bool:
 			return PuzzleWeights.check(w, s)
 		"circuit_read", "circuit_fix":
 			return PuzzleCircuits.check(w, s)
+		"timing_run", "timing_pulse":
+			return PuzzleTiming.check(w, s)
+		"weigh_compare":
+			return PuzzleCompare.check(w, s)
 		"sokoban":
 			return PuzzleSokoban.check(w, s)
 		"knight_room":
@@ -850,6 +879,18 @@ static func check(w, s: Dictionary) -> bool:
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.check(w, s)
 	return false
+
+
+## A wrong move at site `s` (a plate out of order, a tile that gives way, the
+## knight back to its start, the timer at 0, pulses that missed): its trap
+## channel on for WRONG_TICKS.
+static func wrong(w, s: Dictionary) -> void:
+	if s.is_empty() or bool(s.get("solved", false)):
+		return
+	wrongs += 1
+	s["wrongs"] = int(s.get("wrongs", 0)) + 1
+	s["wrong"] = WRONG_TICKS
+	w._logic_dirty = true
 
 
 ## A part of a site was used: its site checks again next tick.
@@ -1206,6 +1247,10 @@ static func solution(_w, s: Dictionary) -> Array:
 			return PuzzleWeights.solution(s)
 		"circuit_read", "circuit_fix":
 			return PuzzleCircuits.solution(s)
+		"timing_run", "timing_pulse":
+			return PuzzleTiming.solution(s)
+		"weigh_compare":
+			return PuzzleCompare.solution(s)
 		"sokoban":
 			return PuzzleSokoban.solution(s)
 		"knight_room":
@@ -1354,6 +1399,11 @@ static func to_save(w) -> Array:
 				"solve": _v(s.solve), "solved": bool(s.solved), "latch": bool(s.latch), "made": made,
 				"devs": devs, "channel": int(s.channel), "data": s.data.duplicate(true),
 				"moved": bool(s.get("moved", false))})
+		for k in ["trap", "temple", "hall", "wrongs"]:
+			if s.has(k):
+				out[-1][k] = int(s[k])
+		if s.has("guard"):
+			out[-1]["guard"] = (s.guard as Array).map(func(b): return [_v(b[0]), _v(b[1])])
 	return out
 
 
@@ -1379,12 +1429,17 @@ static func restore(w, saved) -> void:
 					"made": made, "devs": devs, "channel": int(e.get("channel", 0)),
 					"data": _ints(e.get("data", {})) if e.get("data", {}) is Dictionary else {}, "dirty": true,
 					"moved": bool(e.get("moved", false)), "away": 0}
+			for k in ["trap", "temple", "hall", "wrongs"]:
+				if e.has(k):
+					w.sites[id][k] = int(e[k])
+			if e.get("guard", null) is Array:
+				w.sites[id]["guard"] = (e.guard as Array).map(func(b): return [_vi(b[0]), _vi(b[1])])
 	reseal(w)
 
 
 static func save_extra(d: Dictionary, e: Dictionary) -> void:
 	for k in ["site", "sym", "text", "bound", "gx", "gy", "lit", "piece", "tint", "blk", "num", "shape", "n", "k", "at", "fixed",
-			"decoy", "stuff", "parts", "slot", "crate"]:
+			"decoy", "stuff", "parts", "slot", "crate", "secs", "held", "w"]:
 		if d.has(k):
 			e[k] = d[k]
 
@@ -1398,7 +1453,7 @@ static func restore_extra(w, c: Vector3i, d: Dictionary, e: Dictionary) -> void:
 		d["text"] = str(e.text)
 	if e.has("bound"):
 		d["bound"] = int(e.bound)
-	for k in ["gx", "gy", "tint", "blk", "num", "n", "parts", "crate"]:
+	for k in ["gx", "gy", "tint", "blk", "num", "n", "parts", "crate", "secs", "w"]:
 		if e.has(k):
 			d[k] = int(e[k])
 	if e.has("shape"):
@@ -1413,6 +1468,8 @@ static func restore_extra(w, c: Vector3i, d: Dictionary, e: Dictionary) -> void:
 		d["stuff"] = str(e.stuff)
 	if e.has("slot"):
 		d["slot"] = bool(e.slot)
+	if e.has("held"):
+		d["held"] = bool(e.held)
 	if e.has("piece"):
 		# A sliding piece's number, or a statue's kind of piece.
 		d["piece"] = str(e.piece) if e.piece is String else int(e.piece)
