@@ -495,6 +495,20 @@ var rises_capped := 0
 ## Pieces that left a turning body and took its swing with them (spawn).
 var spin_inherited := 0
 
+## A chunk taken over as a piece as it is: what split_island answers for a copy
+## of it, without the copy. A shell piece made bricks (CityScene._piece_to_bricks)
+## lays its storeys into a chunk of its own and used to copy every brick of it
+## into another -- 6-9 ms of a 9-14 ms conversion for 12,500 bricks, the worst
+## tick of a big collapse (2026-12-18, the new desktop). Not anchored: it falls.
+func _take_whole(chunk: int) -> Dictionary:
+	var count := world.get_alive_block_count(chunk)
+	if count == 0:
+		return {}
+	world.set_chunk_anchored(chunk, false)
+	var com := world.get_chunk_com(chunk)
+	return {"chunk": chunk, "local_com": com, "com": world.get_chunk_transform(chunk) * com,
+			"mass": world.get_chunk_mass(chunk), "block_count": count}
+
 
 ## A body's centre of mass in world space: what its angular velocity turns
 ## about. Its own position when it is in no space (no state to ask).
@@ -1365,21 +1379,15 @@ func _box_seen(box: AABB, planes: Array[Plane] = []) -> bool:
 
 
 ## A group's world box, from its blocks, while they are still in `chunk`.
+## By cells, in C++ (get_blocks_box): it was a GDScript walk of every brick's
+## ticks, 2-10 ms for a shell piece of 7,000-26,000 bricks made bricks while
+## the heap had any (spawn's heap wake), 2026-12-18. A cell box can be a part
+## of a cell larger than the ticks' -- both callers want "at least where it is".
 func _group_box(chunk: int, block_ids: PackedInt32Array) -> AABB:
-	var tick_m: float = BrickWorld.get_cell_size().x / float(BrickWorld.ticks_per_stud())
-	var lo := Vector3(INF, INF, INF)
-	var hi := -lo
-	for id in block_ids:
-		var ticks: Array = world.get_block_ticks(chunk, id)
-		if ticks.is_empty():
-			continue
-		var a := Vector3(ticks[0] as Vector3i) * tick_m
-		var b := a + Vector3(ticks[1] as Vector3i) * tick_m
-		lo = Vector3(minf(lo.x, a.x), minf(lo.y, a.y), minf(lo.z, a.z))
-		hi = Vector3(maxf(hi.x, b.x), maxf(hi.y, b.y), maxf(hi.z, b.z))
-	if lo.x == INF:
+	var box := world.get_blocks_box(chunk, block_ids)
+	if box.size == Vector3.ZERO:
 		return AABB()
-	return world.get_chunk_transform(chunk) * AABB(lo, hi - lo)
+	return world.get_chunk_transform(chunk) * box
 
 
 ## DEBRIS_UNSEEN_MS in physics ticks, at whatever rate the project runs them.
@@ -1427,9 +1435,14 @@ func can_be_seen(point: Vector3) -> bool:
 ## linear velocity: one at r from its centre moves at v + w x r. Without it the
 ## top of a toppling tower that snaps off falls at the speed of the tower's
 ## middle instead of flying out on its swing.
+##
+## `whole`: `block_ids` are every brick `source` has, and the piece takes
+## `source` itself as its chunk instead of a copy (_take_whole). The caller then
+## must not release `source` when a piece came back on it.
 func spawn(source: int, block_ids: PackedInt32Array,
 		inherit_linear := Vector3.ZERO, inherit_angular := Vector3.ZERO,
-		piece_id := -1, owner_id := -1, spin_pivot := Vector3.INF) -> BrickIsland:
+		piece_id := -1, owner_id := -1, spin_pivot := Vector3.INF,
+		whole := false) -> BrickIsland:
 	var _t0 := Time.get_ticks_usec()
 	if spin_pivot.is_finite() and inherit_angular != Vector3.ZERO:
 		var at := (world.get_chunk_transform(source)
@@ -1485,7 +1498,8 @@ func spawn(source: int, block_ids: PackedInt32Array,
 	var cls: Array = spawn_census.landmark if landmark else spawn_census.small
 	cls[0] += 1
 	cls[1] += block_ids.size()
-	var split: Dictionary = world.split_island(source, block_ids)
+	var split: Dictionary = _take_whole(source) if whole \
+			else world.split_island(source, block_ids)
 	spawn_prof.split += float(Time.get_ticks_usec() - _t0) / 1000.0
 	var _t := Time.get_ticks_usec()
 	var _w := [0.0, float(_t - _t0) / 1000.0, 0.0, 0.0, 0.0, block_ids.size(), 0.0, 0.0, 0]
