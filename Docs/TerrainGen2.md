@@ -867,3 +867,26 @@ island's run, the island piece nothing (triangle or box) under its lowest
 island plate; the ground's top under an island is the ground's; both parts
 pass the audit (every exposed face drawn, no air in a box, every touched
 cell collided); off is as before. The generator probes pass with it on.
+
+**The walk A/B** (2026-12-18, editor closed, nothing else running; heat
+not logged on this PC). `--gate=stop --walk --stop-mobs --stop-isle`: the
+walk starts 40 m before the nearest island (126 m from the spawn) and
+passes under it; `--stop-isle` waits for the near tiles and island pieces
+first. On / off / off / on:
+
+| | on | off |
+|---|---|---|
+| GPU median, last 4 s | 3.8 / 3.9 ms | 4.0 / 3.9 ms |
+| triangles, most | 0.63 / 0.61 M | 0.56 / 0.56 M |
+| frames over 25 ms | 7 / 9 | 6 / 6 |
+| main thread mean | 2.88 / 3.03 ms | 2.55 / 2.75 ms |
+| frame mean | 17.44 / 17.44 ms | 17.24 / 17.29 ms |
+| streamed in before the walk | 4.8 / 5.0 s | 2.7 / 2.7 s |
+
+On draws 14 island pieces (bake mean 42 ms on a worker, worst frame for
+them 1.3 ms). The pieces cost about 0.3 ms of main thread and a few
+frames over 25 ms; the GPU is the same, with islands now in view out to
+10 tiles. Every run has one ~360 ms frame near frame 500, all in draw,
+on and off alike: not the islands'. The plain walk (`--walk`, no island
+on its route) is the same on and off (GPU 4.4 / 4.6 ms, 9 / 9 frames
+over 25 ms).

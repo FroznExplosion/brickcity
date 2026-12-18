@@ -1228,6 +1228,43 @@ func _run() -> void:
 	BrickFluid.set_cold_test(false)
 	var warm := BrickFluid.freeze_scan(10, 64)
 	_ok("nothing freezes where it is not cold", warm.is_empty(), "%d cells" % (warm.size() / 4))
+
+	# Drain a box (MinePuzzles.md 21.8): a puzzle site's cleared box emptied
+	# in one command. Half a walled pool drained: that half dry at once, the
+	# rest runs in and keeps its water; only the cells round the box wake.
+	_sec("drain")
+	_floor(9000, -20, 9040, 20)
+	for wall in [[Vector3i(9004, 0, -16), Vector3i(9036, 0, -16)], [Vector3i(9004, 0, 16), Vector3i(9036, 0, 16)],
+			[Vector3i(9004, 0, -16), Vector3i(9004, 0, 16)], [Vector3i(9036, 0, -16), Vector3i(9036, 0, 16)]]:
+		var wl := Vector3i(wall[0].x, W * 3, wall[0].z)
+		var wh := Vector3i(wall[1].x, W * 3 + 5, wall[1].z)
+		BrickTerrain.fill_box(wl, wh, 4, false)
+		BrickFluid.terrain_changed(wl, wh)
+	for x in range(9005, 9036):
+		for z in range(-15, 16):
+			BrickFluid.place(Vector3i(x, W, z), 1, BrickFluid.STILL, 3)
+	_settle(50)
+	var pool := _region_units(9005, 9035, -15, 15, W)
+	var half := _region_units(9005, 9020, -15, 15, W)
+	BrickFluid.drain_box(Vector3i(9005, W, -15), Vector3i(9020, W + 1, 15), 2)
+	BrickFluid.tick_now(1)
+	_ok("a lava drain leaves water", _region_units(9005, 9035, -15, 15, W) == pool,
+			"%d of %d units" % [_region_units(9005, 9035, -15, 15, W), pool])
+	BrickFluid.drain_box(Vector3i(9005, W, -15), Vector3i(9020, W + 1, 15))
+	BrickFluid.tick_now(1)
+	var awake := BrickFluid.active_count()
+	_ok("a drained box is dry at once, past the edge the water runs in to", _region_units(9005, 9018, -15, 15, W) == 0,
+			"%d units left in it" % _region_units(9005, 9018, -15, 15, W))
+	# (The 31 wet cells on its edge, and those they wake as they run in that tick.)
+	_ok("draining wakes only the cells round the box", awake <= 10 * 31, "%d awake" % awake)
+	_settle(600)
+	var left := _region_units(9005, 9035, -15, 15, W)
+	_ok("the rest of the pool keeps its water", pool > 0 and left <= pool - half and left >= (pool - half) * 9 / 10,
+			"%d units, %d before the drain, %d drained" % [left, pool, half])
+	BrickFluid.drain_box(Vector3i(9500, W, 0), Vector3i(9600, W + 10, 100))
+	BrickFluid.tick_now(1)
+	_ok("a dry box drains to nothing and wakes nothing", BrickFluid.active_count() == 0,
+			"%d awake" % BrickFluid.active_count())
 	BrickFluid.reset(20.0, false)
 	BrickTerrain.clear_terrain_edits()
 

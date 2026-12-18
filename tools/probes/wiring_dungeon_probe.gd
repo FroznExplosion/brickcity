@@ -76,6 +76,24 @@ extends SceneTree
 ##   stone     a trap stone placed facing +z lays a spike corridor in front
 ##             of it (its door two studs ahead); RMB: an arrow wall in its
 ##             place, the corridor's parts gone, one room.
+##   plan      (D6) a dungeon's plan: same seed, same plan; an entry, 2-5
+##             trap rooms, the vault; no room of an easier tier after a
+##             harder one; after the temple run the next room is RISE higher.
+##   loot      the vault's table (content/base/data/loot/dungeon_vault.json)
+##             is read; a roll is known items only, the same for the same
+##             seed, more for a longer dungeon; no guns or shields.
+##   dungeon   a dungeon with the temple run: nothing laid in the frame it
+##             was planned in, then one piece a tick, nothing missed; each
+##             way out is air on the next way in, a floor under it; the vault
+##             holds its site, its door shut and bound, the locked chest locked
+##             with the table's loot, the chamber sealed; solved: the door
+##             opens, the chest opens, the seal lets go. Saved half laid, the
+##             load lays the rest; a vault saved and loaded is sealed again.
+##   vaults    each puzzle kind a vault may hold lays on a plain floor; a
+##             vault taken leaves no site, part or chest.
+##   stone_dungeon  shift + RMB on the trap stone: its room taken, a dungeon
+##             laid in front of it; again: another one (a new seed); RMB: the
+##             dungeon taken (rooms, sites, chests), one room in its place.
 
 var _pass := 0
 var _fail := 0
@@ -203,6 +221,16 @@ func _init() -> void:
 	_guard()
 	print("stone")
 	_stone_part()
+	print("plan")
+	_plan()
+	print("loot")
+	_loot()
+	print("dungeon")
+	_dungeon()
+	print("vaults")
+	_vault_kinds()
+	print("stone_dungeon")
+	_stone_dungeon()
 	WiringFloor.hurt_fn = Callable()
 	WiringTraps.edit_fn = Callable()
 	print("wiring_dungeon_probe: %d ok, %d failed" % [_pass, _fail])
@@ -831,3 +859,256 @@ func _stone_part() -> void:
 			left += 1
 	_ok("RMB: an arrow wall in its place, the corridor's %d strips gone (%d left), one room" % [strips, left],
 			id2 > 0 and _w.rooms[id2].kind == "arrow_wall" and left == 0 and _w.rooms.size() == 1)
+
+
+# ---------------------------------------------------------------------------
+# D6: the dungeon chain and the vault
+
+## A wiring of its own with a chest store behind it (the mine world's
+## `chests`, its lock: a puzzle's power beside the chest).
+func _dungeon_wiring() -> MineWiring:
+	var w := _new_wiring()
+	var src := GDScript.new()
+	src.source_code = "extends Node\nvar chests = null\nvar on_foot = false\nvar pawn = null\nvar mobs = null\n"
+	src.reload()
+	var holder := Node.new()
+	holder.set_script(src)
+	root.add_child(holder)
+	var ch := MineChests.new()
+	holder.add_child(ch)
+	holder.set("chests", ch)
+	w.host = holder
+	ch.lock_fn = func(key: String) -> bool:
+		var lo := ch.lo_cell(ch.chests[key].block)
+		return not PuzzleSites.powered_beside(w, lo, lo + Vector3i(MineChests.STUDS - 1, MineChests.PLATES - 1, MineChests.STUDS - 1))
+	return w
+
+
+func _tier(kind: String) -> int:
+	for t in WiringDungeon.TIERS.size():
+		if (WiringDungeon.TIERS[t] as Array).has(kind):
+			return t
+	return -1
+
+
+func _vault_room(w: MineWiring) -> Dictionary:
+	for id in w.rooms:
+		if str(w.rooms[id].kind) == "vault":
+			return w.rooms[id]
+	return {}
+
+
+## The dungeon's pieces laid, a tick each. Returns the rooms laid per tick.
+func _lay_out(w: MineWiring, gid: int) -> Array:
+	var per: Array = []
+	var n: int = (w.dungeons[gid].pieces as Array).size()
+	for i in n + 3:
+		var before := w.rooms.size()
+		w.tick()
+		per.append(w.rooms.size() - before)
+	return per
+
+
+func _plan() -> void:
+	var same := true
+	var tiers_ok := true
+	var ends_ok := true
+	var counts := {}
+	for sd in range(1, 80):
+		var p := WiringDungeon.plan(sd)
+		same = same and str(p) == str(WiringDungeon.plan(sd))
+		var kinds: Array = p.kinds
+		counts[int(p.traps)] = true
+		ends_ok = ends_ok and kinds[0] == "entry" and kinds[-1] == "vault" and kinds.size() == int(p.traps) + 2 \
+				and int(p.traps) >= 2 and int(p.traps) <= 5 and WiringDungeon.VAULT_PUZZLES.has(str(p.puzzle))
+		var last := -1
+		for j in range(1, kinds.size() - 1):
+			var t := _tier(str(kinds[j]))
+			tiers_ok = tiers_ok and t >= last and t >= 0
+			last = t
+	_ok("same seed, same plan", same)
+	_ok("an entry, 2-5 trap rooms, the vault (seen %s)" % [counts.keys()], ends_ok and counts.size() >= 3)
+	_ok("harder deeper in: no room of an easier tier after a harder one", tiers_ok)
+	var o := Vector3i(10, 3, 20)
+	_ok("after the temple run the next room starts RISE plates higher",
+			WiringDungeon.next_origin(o, 2, "temple_run", "slide").y == o.y + int(WiringDungeon.RISE.temple_run)
+			and WiringDungeon.next_origin(o, 2, "slide", "arrow_wall").y == o.y)
+
+
+func _loot() -> void:
+	var a := WiringDungeon.roll_loot(4242, 3)
+	var b := WiringDungeon.roll_loot(4242, 3)
+	var ids := []
+	var n := 0
+	var known := true
+	for s in a:
+		if s != null:
+			n += 1
+			ids.append(str(s.id))
+			known = known and ItemCatalog.has(s.id) and int(s.count) >= 1
+	_ok("the vault table is read (%s)" % WiringDungeon.LOOT_FILE, not WiringDungeon.loot_table().is_empty())
+	_ok("loot: %d stacks %s, all known items" % [n, ids], n >= 4 and known)
+	_ok("same seed, same loot", str(a.map(func(s): return [s.id, s.count] if s != null else null))
+			== str(b.map(func(s): return [s.id, s.count] if s != null else null)))
+	var many := 0
+	for s in WiringDungeon.roll_loot(4242, 5):
+		if s != null:
+			many += 1
+	_ok("a longer dungeon, more loot (%d > %d)" % [many, n], many > n)
+	var guns := false
+	for sd in 40:
+		for s in WiringDungeon.roll_loot(sd, 5):
+			if s != null and ItemCatalog.kind(s.id) in ["gun", "weapon", "shield"]:
+				guns = true
+	_ok("no guns or shields in a vault (the weapons area's)", not guns)
+
+
+func _dungeon() -> void:
+	var w := _dungeon_wiring()
+	WiringDungeon.misses.clear()
+	var sd := 0
+	for t in range(1, 200):
+		var p := WiringDungeon.plan(t)
+		if (p.kinds as Array).has("temple_run"):
+			sd = t
+			break
+	_ok("a seed with the temple run (the vault after it climbs) (%d)" % sd, sd > 0)
+	var gid := WiringDungeon.make_dungeon(w, Vector3i(300, 0, 0), 2, sd)
+	var g: Dictionary = w.dungeons[gid]
+	_ok("planned, nothing laid in the same frame (%s)" % [WiringDungeon.plan(sd).kinds], w.rooms.is_empty())
+	var per := _lay_out(w, gid)
+	_ok("one piece a tick (%s)" % [per], per.max() == 1 and w.rooms.size() == (g.pieces as Array).size())
+	_ok("every piece laid with nothing missed (%s)" % [WiringDungeon.misses], WiringDungeon.misses.is_empty())
+	# The chain: each room's way out is air where the next's way in is.
+	var through := true
+	var why := ""
+	for j in range(0, (g.rooms as Array).size() - 1):
+		var r: Dictionary = w.rooms[g.rooms[j]]
+		var nx: Dictionary = w.rooms[g.rooms[j + 1]]
+		var up := int(WiringDungeon.RISE.get(str(r.kind), 0))
+		@warning_ignore("integer_division")
+		var mid := WiringDungeon.WIDE / 2 - 1
+		var out := WiringDungeon.at(r, mid, up + 1, int(r.long))
+		@warning_ignore("integer_division")
+		var inn := WiringDungeon.at(nx, int(nx.wide) / 2 - 1, 1, -1)
+		var floor_ok := _solid(inn.x, inn.y - 2, inn.z) != 0
+		if out != inn or _solid(out.x, out.y, out.z) != 0 or not floor_ok:
+			through = false
+			why += " %s->%s %s/%s solid %d floor %s" % [r.kind, nx.kind, out, inn, _solid(out.x, out.y, out.z), floor_ok]
+		# Walked in a step: the next room's floor is under its door, inside.
+		var step := WiringDungeon.at(nx, int(nx.wide) / 2 - 1, -1, 0)
+		if _solid(step.x, step.y, step.z) == 0:
+			through = false
+			why += " %s no floor" % nx.kind
+	_ok("the rooms chain: each way out opens on the next way in%s" % why, through)
+	var v := _vault_room(w)
+	var vd: Dictionary = v.get("vault", {})
+	var sid := int(vd.get("site", 0))
+	_ok("the vault holds a puzzle site (%s, site %d)" % [vd.get("puzzle", ""), sid], w.sites.has(sid)
+			and str(w.sites[sid].kind) == str(g.puzzle) and not (w.sites[sid].devs as Array).is_empty())
+	var ch = w.host.chests
+	var key := str(vd.get("chest", ""))
+	_ok("a locked chest in the chamber (%s), locked" % key, ch.chests.has(key) and ch.locked(key))
+	var slots: Array = ch.slots_of(key)
+	_ok("its loot is the table's for the vault's seed",
+			str(slots.map(func(s): return [s.id, s.count] if s != null else null))
+			== str(WiringDungeon.roll_loot(int(v.seed), int(g.traps)).map(func(s): return [s.id, s.count] if s != null else null)))
+	@warning_ignore("integer_division")
+	var vb := int(v.wide) / 2 - 1
+	var door := WiringDungeon.at(v, vb, 0, WiringDungeon.VAULT_WALL)
+	_ok("the vault door shut, bound to the site", w.devices.has(door) and not w.is_open(door) and PuzzleSites.is_bound(w, door))
+	var wallc := WiringDungeon.at(v, 3, 3, WiringDungeon.VAULT_WALL)
+	var sidec := WiringDungeon.at(v, -1, 3, WiringDungeon.VAULT_WALL + 3)
+	_ok("the chamber's walls are sealed with the site", PuzzleSites.cell_sealed(wallc) and PuzzleSites.cell_sealed(sidec))
+	# Solved: the door opens, the chest unlocks, the seal lets go.
+	# (Solved by hand: the wiring's evaluate reseals as a site comes solved;
+	# set here, the probe reseals.)
+	w.sites[sid].solved = true
+	PuzzleSites.reseal(w)
+	w._logic_dirty = true
+	for i in 4:
+		w.tick()
+	_ok("solved: the vault door opens", w.is_open(door))
+	_ok("and the locked chest opens", not ch.locked(key))
+	_ok("and the chamber is no longer sealed", not PuzzleSites.cell_sealed(wallc))
+	# Saved half laid, restored, finished.
+	var w2 := _dungeon_wiring()
+	var g2 := WiringDungeon.make_dungeon(w2, Vector3i(600, 0, 0), 0, sd + 1)
+	w2.tick()
+	w2.tick()
+	var saved := w2.to_save()
+	var w3 := _dungeon_wiring()
+	w3.restore(saved)
+	# (The load ticks once itself: it may lay the third piece already.)
+	_ok("saved half laid: the plan and its 2 rooms come back, laying goes on (next %s, rooms %d)" % [
+			w3.dungeons[g2].next if w3.dungeons.has(g2) else "-", w3.rooms.size()],
+			w3.dungeons.has(g2) and int(w3.dungeons[g2].next) in [2, 3] and w3.rooms.size() == int(w3.dungeons[g2].next)
+			and str(w3.dungeons[g2].pieces) == str(w2.dungeons[g2].pieces))
+	_lay_out(w3, g2)
+	_ok("and the rest is laid after the load (%d rooms)" % w3.rooms.size(),
+			w3.rooms.size() == (w3.dungeons[g2].pieces as Array).size() and not _vault_room(w3).is_empty())
+	var v3 := _vault_room(w3)
+	var s3 := int(v3.vault.site)
+	var saved3 := w3.to_save()
+	var w4 := _dungeon_wiring()
+	w4.restore(saved3)
+	var wc3 := WiringDungeon.at(v3, 3, 3, WiringDungeon.VAULT_WALL)
+	_ok("a vault saved and loaded: its site, its chamber sealed again", w4.sites.has(s3)
+			and w4.sites[s3].has("guard") and PuzzleSites.cell_sealed(wc3))
+	for x in [w2, w3, w4]:
+		x.clear()
+	PuzzleSites.reseal(w)
+
+
+## Every puzzle kind a vault may hold lays on a plain floor, and a vault
+## taken leaves no part, site or chest.
+func _vault_kinds() -> void:
+	var w := _dungeon_wiring()
+	var bad := []
+	var left := []
+	for kind in WiringDungeon.VAULT_PUZZLES:
+		WiringDungeon.misses.clear()
+		var id := WiringDungeon.make_room(w, Vector3i(900, 0, 0), 0, "vault", 31, WiringDungeon.NO_STONE,
+				{"vault": {"puzzle": kind, "difficulty": 1, "rooms": 3}})
+		var v: Dictionary = w.rooms[id].vault
+		var sid := int(v.site)
+		if not WiringDungeon.misses.is_empty() or not w.sites.has(sid) or str(w.sites[sid].kind) != kind \
+				or (w.sites[sid].devs as Array).is_empty() or not w.host.chests.chests.has(str(v.chest)):
+			bad.append("%s %s" % [kind, WiringDungeon.misses])
+		var key := str(v.chest)
+		WiringDungeon.take_room(w, id)
+		if not w.sites.is_empty() or not w.devices.is_empty() or w.host.chests.chests.has(key):
+			left.append("%s sites %d devices %d" % [kind, w.sites.size(), w.devices.size()])
+			w.clear()
+	_ok("each of the %d vault puzzles lays (%s)" % [WiringDungeon.VAULT_PUZZLES.size(), bad], bad.is_empty())
+	_ok("a vault taken leaves no site, part or chest (%s)" % [left], left.is_empty())
+	w.clear()
+	PuzzleSites.reseal(w)
+
+
+## Shift + RMB on the trap stone: a dungeon in place of its room; RMB again:
+## the dungeon taken, one room.
+func _stone_dungeon() -> void:
+	var w := _dungeon_wiring()
+	var s := Vector3i(1200, 0, 0)
+	w.place_device(s, &"trap_stone", false, false, 2)
+	_ok("a trap stone with its room", WiringDungeon.room_of_stone(w, s) != 0)
+	w.use_device(s, "use2")
+	var gid := WiringDungeon.dungeon_of_stone(w, s)
+	_ok("shift + RMB: its room taken, a dungeon planned (%d)" % gid, gid != 0 and w.rooms.is_empty())
+	_lay_out(w, gid)
+	var n: int = (w.dungeons[gid].pieces as Array).size()
+	_ok("laid in front of it (%d rooms, the first at the stone's room)" % w.rooms.size(), w.rooms.size() == n
+			and w.rooms[w.dungeons[gid].rooms[0]].origin == WiringDungeon.origin_for(s, 2))
+	var first_seed := int(w.dungeons[gid].seed)
+	w.use_device(s, "use2")
+	var g2 := WiringDungeon.dungeon_of_stone(w, s)
+	_ok("shift + RMB again: another dungeon (seed %d, was %d)" % [int(w.dungeons[g2].seed), first_seed],
+			g2 != 0 and int(w.dungeons[g2].seed) != first_seed and w.rooms.is_empty() and w.sites.is_empty())
+	_lay_out(w, g2)
+	w.use_device(s, "use")
+	_ok("RMB: the dungeon taken, one room in its place (rooms %d, sites %d, chests %d)" % [w.rooms.size(), w.sites.size(),
+			w.host.chests.chests.size()], WiringDungeon.dungeon_of_stone(w, s) == 0 and w.rooms.size() == 1
+			and w.sites.is_empty() and w.host.chests.chests.is_empty())
+	w.clear()
+	PuzzleSites.reseal(w)

@@ -95,7 +95,11 @@ LMB, facing, wrench) and `mine_world.gd` (setup, check, shot, blast, save,
    **D4 DONE 2026-12-16** (46.7: collapsing bridge, crusher hall, the temple
    run, cave-in; probe 71 ok, gate part 24 ok). **D5 DONE 2026-12-16**
    (46.8: laser hall, smoke and spikes, guard post; probe 89 ok, gate part
-   31 ok). Next: D6, the dungeon chain and the vault. Worktree `C:\Users\lbaun\bc-dungeon`,
+   31 ok). **D6 DONE 2026-12-18** (46.9: the dungeon chain from one seed,
+   laid a piece a tick, shift + RMB on the trap stone; the vault: a puzzle
+   site, its door, a locked chest of `dungeon_vault.json` loot, the chamber
+   sealed with the site; probe 121 ok, gate part 35 ok). Next: D7, generated
+   mine tracks; D8 (world placement) waits on the user's "where". Worktree `C:\Users\lbaun\bc-dungeon`,
    branch `mine-dungeon` (godot-cpp junction linked: remove it first).
 6. **2b Ponder-style dioramas**: a small animated scene per part, played
    from the guide.

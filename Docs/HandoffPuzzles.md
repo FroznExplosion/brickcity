@@ -53,12 +53,11 @@ The open points the room puzzles left (MinePuzzles.md 21.7, 2026-12-16):
   its tip says so.
 - Fixed: `inventory_layout_probe` passes again (the recipe editor's lists
   clip their text).
-- **Still open: water left in a site's box.** Removing it cell by cell from
-  GDScript (about 14 000 queued removes for a room) slowed the fluid so much
-  that the gate's water-levels stop failed, so it was taken out. It needs a
-  box drain in `brick_fluid.cpp` that touches only wet cells (C++ in the
-  terrain and water area; every folder's library rebuilt). It waits for the
-  user's go-ahead.
+- Fixed (21.8, 2026-12-18, the user's go-ahead): water left in a site's
+  box. `_level` queues one `BrickFluid.drain_box` over the cleared box (new
+  C++ in `brick_fluid.cpp`): the fluid's worker empties only the wet cells
+  and wakes only the wet cells round the box. Every folder's library must
+  be rebuilt to have `drain_box`, the main folder's too.
 
 ## How to test
 

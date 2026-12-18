@@ -82,6 +82,10 @@ public:
     static void place(Vector3i cell, int fluid, int kind, int amount);
     /// Take up to `amount` plates out of a cell (-1: all; a SOURCE goes).
     static void remove(Vector3i cell, int amount);
+    /// Empty every cell of the box lo..hi (cells, inclusive) of `fluid`
+    /// (0 both, 1 water, 2 lava), in one command on the next tick: only wet
+    /// cells are touched, and only the wet cells round the box wake.
+    static void drain_box(Vector3i lo, Vector3i hi, int fluid = 0);
 
     /// Call every frame. Starts a tick on a worker when one is due and none is
     /// running. Returns true when a tick finished since the last call and its

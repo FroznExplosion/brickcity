@@ -1402,9 +1402,76 @@ void rain_cmd(const Cmd &c) {
     }
 }
 
+/// DRAIN A BOX (Docs/MinePuzzles.md 21.8): every cell of the box c.a..c.b
+/// (cells, inclusive) emptied of `c.fluid` (0 both), in one command. Only
+/// the sections that are there are read (a section never made, and not
+/// parked, holds nothing but generated fluid, and a box the ground's edit
+/// just reached has its sections made by that edit's own command). Nothing
+/// inside is woken -- it is dry now -- only the wet cells round the box, so
+/// water outside runs in as it would into any hole. One remove per cell
+/// woke ~69 000 cells for a room (21.7).
+void drain_cmd(const Cmd &c) {
+    const int x0 = c.a.x, x1 = c.b.x, b0 = c.a.y, b1 = c.b.y, z0 = c.a.z, z1 = c.b.z;
+    std::lock_guard<std::recursive_mutex> lk(g_state);
+    int drained = 0;
+    for (int sb = fdiv(b0, SB); sb <= fdiv(b1, SB); ++sb) {
+        for (int sz = fdiv(z0, SX); sz <= fdiv(z1, SX); ++sz) {
+            for (int sx = fdiv(x0, SX); sx <= fdiv(x1, SX); ++sx) {
+                Section *s = sec_find(sx, sb, sz);
+                if (s == nullptr) {
+                    if (g_parked.find(pack3(sx, sb, sz)) == g_parked.end()) continue;
+                    s = sec_make(sx, sb, sz);
+                }
+                if (s->wet == 0) {
+                    // Only columns already read can be known dry this way.
+                    bool all_ready = true;
+                    for (int i = 0; i < SCOL && all_ready; ++i) all_ready = s->ready[i] != 0;
+                    if (all_ready) continue;
+                }
+                const int lx0 = std::max(x0 - sx * SX, 0), lx1 = std::min(x1 - sx * SX, SX - 1);
+                const int lz0 = std::max(z0 - sz * SX, 0), lz1 = std::min(z1 - sz * SX, SX - 1);
+                const int lb0 = std::max(b0 - sb * SB, 0), lb1 = std::min(b1 - sb * SB, SB - 1);
+                for (int lz = lz0; lz <= lz1; ++lz) {
+                    for (int lx = lx0; lx <= lx1; ++lx) {
+                        if (!s->ready[lx + SX * lz]) sample_into(s, lx, lz);
+                        for (int lb = lb0; lb <= lb1; ++lb) {
+                            const Cell &cl = s->c[Section::idx(lx, lb, lz)];
+                            if (!c_wet(cl)) continue;
+                            if (c.fluid != 0 && c_fluid(cl) != c.fluid) continue;
+                            write_cell(sx * SX + lx, sb * SB + lb, sz * SX + lz, Cell{ cl.solid, 0, 0, 0 });
+                            ++drained;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (drained == 0) return;
+    // The shell round the box: wet cells there wake (they may run in).
+    auto shell = [&](int x, int b, int z) {
+        const int sx = fdiv(x, SX), sb = fdiv(b, SB), sz = fdiv(z, SX);
+        Section *s = sec_find(sx, sb, sz);
+        if (s == nullptr || s->wet == 0) return;
+        const int lx = x - sx * SX, lz = z - sz * SX;
+        if (!s->ready[lx + SX * lz]) return;
+        if (c_wet(s->c[Section::idx(lx, b - sb * SB, lz)])) wake(x, b, z);
+    };
+    for (int b = b0; b <= b1; ++b) {
+        for (int z = z0; z <= z1; ++z) { shell(x0 - 1, b, z); shell(x1 + 1, b, z); }
+        for (int x = x0; x <= x1; ++x) { shell(x, b, z0 - 1); shell(x, b, z1 + 1); }
+    }
+    for (int z = z0; z <= z1; ++z) {
+        for (int x = x0; x <= x1; ++x) { shell(x, b0 - 1, z); shell(x, b1 + 1, z); }
+    }
+}
+
 void apply_cmd(const Cmd &c) {
     if (c.type == 12) {
         rain_cmd(c);
+        return;
+    }
+    if (c.type == 13) {
+        drain_cmd(c);
         return;
     }
     if (c.type == 0) {
@@ -3200,6 +3267,16 @@ void BrickFluid::remove(Vector3i cell, int amount) {
     push_cmd(c);
 }
 
+void BrickFluid::drain_box(Vector3i lo, Vector3i hi, int fluid) {
+    Cmd c;
+    c.type = 13;
+    c.a = Vector3i(std::min(lo.x, hi.x), std::min(lo.y, hi.y), std::min(lo.z, hi.z));
+    c.b = Vector3i(std::max(lo.x, hi.x), std::max(lo.y, hi.y), std::max(lo.z, hi.z));
+    if ((int64_t)(c.b.x - c.a.x + 1) * (c.b.z - c.a.z + 1) * (c.b.y - c.a.y + 1) > 4000000) return;
+    c.fluid = fluid;
+    push_cmd(c);
+}
+
 bool BrickFluid::update(double delta) {
     join_if_done();
     if (g_have_results) return true;
@@ -3997,6 +4074,7 @@ void BrickFluid::_bind_methods() {
     ClassDB::bind_static_method("BrickFluid", D_METHOD("terrain_changed", "lo", "hi"), &BrickFluid::terrain_changed);
     ClassDB::bind_static_method("BrickFluid", D_METHOD("place", "cell", "fluid", "kind", "amount"), &BrickFluid::place);
     ClassDB::bind_static_method("BrickFluid", D_METHOD("remove", "cell", "amount"), &BrickFluid::remove);
+    ClassDB::bind_static_method("BrickFluid", D_METHOD("drain_box", "lo", "hi", "fluid"), &BrickFluid::drain_box, DEFVAL(0));
     ClassDB::bind_static_method("BrickFluid", D_METHOD("update", "delta"), &BrickFluid::update);
     ClassDB::bind_static_method("BrickFluid", D_METHOD("take"), &BrickFluid::take);
     ClassDB::bind_static_method("BrickFluid", D_METHOD("tick_now", "ticks"), &BrickFluid::tick_now);

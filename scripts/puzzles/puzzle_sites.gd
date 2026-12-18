@@ -223,6 +223,10 @@ static func reseal(w) -> void:
 			continue
 		for b in s.made:
 			boxes.append([b[0], b[1]])
+		# What a site guards beside its own ground (a dungeon vault's chamber,
+		# WiringDungeon._guard): sealed with it, open once it is solved.
+		for b in s.get("guard", []):
+			boxes.append([b[0], b[1]])
 		water_boxes.append_array(PuzzleWaterLevels.water_boxes(s))
 		# The course the solve brick stands on: blasting it out from under the
 		# brick is breaking the brick (2.6).
@@ -590,6 +594,13 @@ static func _level(w, s: Dictionary) -> void:
 	var laid: Dictionary = w.lay_fn.call(flo, fhi, temple_material())
 	w._edited(cleared)
 	w._edited(laid)
+	# The water standing in the cleared box goes too (a lake's, a spill's):
+	# one command, the fluid's own worker touching only the wet cells
+	# (MinePuzzles.md 21.8). Queued before the kind lays its own water.
+	if w.host != null:
+		var top := y0 + clear_of(str(s.kind)) - 1
+		BrickFluid.drain_box(Vector3i(lo.x, floori(flo.y / float(COURSE)), lo.z),
+				Vector3i(hi.x, floori(top / float(COURSE)), hi.z))
 
 
 ## Stone, as the floor's material (the terrain's own stone).
