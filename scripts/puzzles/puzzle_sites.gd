@@ -223,6 +223,10 @@ static func reseal(w) -> void:
 			continue
 		for b in s.made:
 			boxes.append([b[0], b[1]])
+		# What a site guards beside its own ground (a dungeon vault's chamber,
+		# WiringDungeon._guard): sealed with it, open once it is solved.
+		for b in s.get("guard", []):
+			boxes.append([b[0], b[1]])
 		water_boxes.append_array(PuzzleWaterLevels.water_boxes(s))
 		# The course the solve brick stands on: blasting it out from under the
 		# brick is breaking the brick (2.6).

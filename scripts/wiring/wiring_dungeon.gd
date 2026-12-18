@@ -28,7 +28,19 @@ extends RefCounted
 ##               to their stock. Broken parts stay gone: disarming sticks.
 ##   trap stone  a creative part (2 x 2, as the solve brick): placed, a room
 ##               is laid in front of it, its door two studs ahead. RMB: the
-##               next kind, laid again in the same place.
+##               next kind, laid again in the same place. Shift + RMB: a
+##               whole dungeon instead.
+##   dungeon     (46.9, step D6) a chain planned from one seed (`plan`): an
+##               entry, 2-5 trap rooms drawn from TIERS (harder deeper in),
+##               the vault. Each room starts past the last one's way out, as
+##               much higher as it climbs (RISE). Laid a piece a tick
+##               (`_tend_dungeons`), never all in one frame. Kept in
+##               `w.dungeons`; its rooms are rooms as any other.
+##   vault       the dungeon's end: a puzzle site (PuzzleSites.make_site) on
+##               a channel of its own, a vault wall whose door a receiver on
+##               that channel opens, and past it a locked chest (opened by a
+##               second receiver) of loot from dungeon_vault.json. The
+##               chamber is sealed with the site (its `guard`) until solved.
 ##
 ## Coordinates inside a room are (i, y, k): i studs to the right of its
 ## facing from its left inside wall, y plates over its floor, k studs along
@@ -44,14 +56,17 @@ const NAMES := {"spike_corridor": "Spike corridor", "arrow_wall": "Arrow wall",
 		"crumbling_bridge": "Crumbling bridge", "third_step": "The third step", "slide": "The slide",
 		"collapsing_bridge": "Collapsing bridge", "crusher_hall": "Crusher hall", "temple_run": "The temple run",
 		"cave_in": "Cave-in", "laser_hall": "Laser hall", "smoke_and_spikes": "Smoke and spikes",
-		"guard_post": "Guard post"}
+		"guard_post": "Guard post", "entry": "Dungeon entry", "vault": "The vault"}
 ## Studs along the facing, inside.
 const LONG := {"spike_corridor": 19, "arrow_wall": 14, "crumbling_bridge": 16, "third_step": 14, "slide": 20,
 		"collapsing_bridge": 18, "crusher_hall": 18, "temple_run": 20, "cave_in": 14,
-		"laser_hall": 15, "smoke_and_spikes": 16, "guard_post": 14}
+		"laser_hall": 15, "smoke_and_spikes": 16, "guard_post": 14, "entry": 8, "vault": 31}
 ## How far a room's way out stands over its way in, plates (a dungeon's chain
 ## lays the next room there): the temple run climbs.
 const RISE := {"temple_run": 9}
+## Studs across, inside, where a kind is not WIDE: the vault holds a puzzle
+## site (PuzzleSites.SIZE) with an aisle either side.
+const WIDE_OF := {"vault": 24}
 ## The crusher hall's slabs: courses a winch lets one down.
 const CRUSH_TRAVEL := 4
 ## The turrets' arrows (the smoke room's, the guard post's).
@@ -82,6 +97,11 @@ static var misses: Array = []
 static var rearmed := 0
 ## Set while a room takes its own parts away (not the player's doing).
 static var _taking := false
+
+
+## A kind's inside width, studs.
+static func wide_of(kind: String) -> int:
+	return int(WIDE_OF.get(kind, WIDE))
 
 
 static func is_stone(item: StringName) -> bool:
@@ -143,7 +163,7 @@ static func box(r: Dictionary, i0: int, i1: int, y0: int, y1: int, k0: int, k1: 
 ## Lay a room of `kind` with its inside starting at plate cell `origin` (its
 ## floor's top, a course line), facing `facing`. Returns its id (0: no such
 ## kind).
-static func make_room(w, origin: Vector3i, facing: int, kind: String, sd: int, stone := NO_STONE) -> int:
+static func make_room(w, origin: Vector3i, facing: int, kind: String, sd: int, stone := NO_STONE, extra := {}) -> int:
 	if not LONG.has(kind):
 		return 0
 	var id := 1
@@ -151,14 +171,21 @@ static func make_room(w, origin: Vector3i, facing: int, kind: String, sd: int, s
 		id += 1
 	var r := {"id": id, "kind": kind, "seed": sd, "facing": clampi(facing, 0, 3), "origin": origin,
 			"long": int(LONG[kind]), "stock": [], "cables": [], "made": [], "relay": [], "spent": {}, "broken": {},
-			"sprung": false, "away": 0, "stone": stone}
-	var bx := box(r, -4, WIDE + 3, -COURSE, TALL + COURSE - 1, -1, int(r.long))
-	r["lo"] = bx[0]
-	r["hi"] = bx[1]
+			"sprung": false, "away": 0, "stone": stone, "wide": wide_of(kind)}
+	r.merge(extra, true)
+	_bounds(r)
 	w.rooms[id] = r
 	_lay_room(w, r)
 	made += 1
 	return id
+
+
+## A room's box (`lo`, `hi`): its shell, and what a climbing room lays over it.
+static func _bounds(r: Dictionary) -> void:
+	var up := int(RISE.get(str(r.kind), 0))
+	var bx := box(r, -4, int(r.wide) + 3, -COURSE, TALL + COURSE - 1 + up, -1, int(r.long))
+	r["lo"] = bx[0]
+	r["hi"] = bx[1]
 
 
 ## The room's shell and its kit, from its kind and seed.
@@ -191,6 +218,10 @@ static func _lay_room(w, r: Dictionary) -> void:
 			_make_smoke_and_spikes(w, r, rng)
 		"guard_post":
 			_make_guard_post(w, r, rng)
+		"entry":
+			_make_entry(w, r, rng)
+		"vault":
+			_make_vault(w, r, rng)
 	w._logic_dirty = true
 	w._changed()
 
@@ -199,13 +230,15 @@ static func _lay_room(w, r: Dictionary) -> void:
 ## included), its inside cleared, a stone floor, the door gaps.
 static func _shell(w, r: Dictionary) -> void:
 	var lng := int(r.long)
+	var wd := int(r.wide)
 	var wall := wall_material()
-	_fill(w, r, -4, WIDE + 3, -COURSE, TALL + COURSE - 1, -1, lng, wall)
-	_fill(w, r, 0, WIDE - 1, -COURSE, -1, 0, lng - 1, floor_material())
-	_fill(w, r, 0, WIDE - 1, 0, TALL - 1, 0, lng - 1, 0)
+	_fill(w, r, -4, wd + 3, -COURSE, TALL + COURSE - 1, -1, lng, wall)
+	_fill(w, r, 0, wd - 1, -COURSE, -1, 0, lng - 1, floor_material())
+	_fill(w, r, 0, wd - 1, 0, TALL - 1, 0, lng - 1, 0)
 	@warning_ignore("integer_division")
-	var d0 := WIDE / 2 - DOOR_WIDE / 2
-	for k in [-1, lng]:
+	var d0 := wd / 2 - DOOR_WIDE / 2
+	# The vault is a dungeon's end: no way on.
+	for k in ([-1] if str(r.kind) == "vault" else [-1, lng]):
 		_fill(w, r, d0, d0 + DOOR_WIDE - 1, 0, DOOR_TALL - 1, k, k, 0)
 
 
@@ -220,8 +253,11 @@ static func _fill(w, r: Dictionary, i0: int, i1: int, y0: int, y1: int, k0: int,
 ## it would not go.
 static func _put(w, r: Dictionary, i: int, y: int, k: int, item: StringName, way := "fwd", setting := -1,
 		force := false) -> bool:
-	var c := at(r, i, y, k)
-	var f := face(r, way)
+	return _put_at(w, r, at(r, i, y, k), item, face(r, way), setting, force)
+
+
+## A part of the kit at plate cell `c`, facing world facing `f`.
+static func _put_at(w, r: Dictionary, c: Vector3i, item: StringName, f: int, setting := -1, force := false) -> bool:
 	if not w.place_device(c, item, false, force, f, setting):
 		misses.append([int(r.id), String(item), c])
 		return false
@@ -797,12 +833,302 @@ static func _make_guard_post(w, r: Dictionary, _rng: RandomNumberGenerator) -> v
 # ---------------------------------------------------------------------------
 # Taking a room away (the trap stone laying another kind)
 
+## THE ENTRY: a plain hall, the dungeon's way in (its trap stone in front).
+## Two pillars either side of the way through, a course short of the roof.
+static func _make_entry(w, r: Dictionary, _rng: RandomNumberGenerator) -> void:
+	var wall := wall_material()
+	var lng := int(r.long)
+	for k in [2, lng - 3]:
+		_fill(w, r, 0, 0, 0, TALL - COURSE - 1, k, k, wall)
+		_fill(w, r, WIDE - 1, WIDE - 1, 0, TALL - COURSE - 1, k, k, wall)
+
+
+## The vault's plan (Docs/MineWiring.md 46.9): the solve brick at (VB, 1) in
+## the middle of the near aisle, its puzzle site (PuzzleSites.SIZE square)
+## from k 3, the vault wall across at VK with its door (2 studs, a receiver
+## on the site's channel in a niche beside it), the chamber past it with the
+## locked chest and a second receiver touching it.
+const VAULT_WALL := 24
+const DOOR_PLATES := 14
+## A dungeon's vault: what the trap rooms guard. Its record's `vault`:
+## {puzzle, difficulty, rooms (trap rooms before it), site, chest}.
+static func _make_vault(w, r: Dictionary, rng: RandomNumberGenerator) -> void:
+	var v: Dictionary = r.get("vault", {})
+	r["vault"] = v
+	var wd := int(r.wide)
+	var lng := int(r.long)
+	var wall := wall_material()
+	@warning_ignore("integer_division")
+	var vb := wd / 2 - 1
+	var vk := VAULT_WALL
+	# The vault wall, its door gap and the receiver's niche.
+	_fill(w, r, 0, wd - 1, 0, TALL - 1, vk, vk, wall)
+	_fill(w, r, vb, vb + 1, 0, DOOR_PLATES - 1, vk, vk, 0)
+	_fill(w, r, vb - 1, vb - 1, 0, COURSE - 1, vk, vk, 0)
+	var ch := free_channel(w)
+	_put(w, r, vb, 0, vk, &"door", "fwd")
+	_put(w, r, vb - 1, 0, vk, &"wire_receiver", "fwd", ch)
+	# The chest in the chamber's middle (a chest stands on its own 2-stud
+	# grid), a receiver on the channel touching it on its door side.
+	var cell := at(r, vb, 0, vk + 3)
+	var block := MineChests.block_of(cell)
+	var lo := Vector3i(block.x * MineChests.STUDS, block.y, block.z * MineChests.STUDS)
+	var back: Vector3i = SIDES[face(r, "back")]
+	var recv := lo + Vector3i(-1 if back.x < 0 else (MineChests.STUDS if back.x > 0 else 0), 0,
+			-1 if back.z < 0 else (MineChests.STUDS if back.z > 0 else 0))
+	_put_at(w, r, recv, &"wire_receiver", face(r, "fwd"), ch)
+	var chests = w._chests() if w.has_method("_chests") else null
+	v["chest"] = ""
+	if chests != null:
+		var key := MineChests.key_of(block)
+		if chests.chests.has(key):
+			chests.remove(key)
+		if chests.place(block, roll_loot(int(r.seed), int(v.get("rooms", 2))), true, &"locked_chest"):
+			v["chest"] = key
+		else:
+			misses.append([int(r.id), "locked_chest", lo])
+	# The puzzle: a solve brick on its channel, the site laid by its kind.
+	var kind := str(v.get("puzzle", ""))
+	if not VAULT_PUZZLES.has(kind):
+		kind = str(VAULT_PUZZLES[rng.randi_range(0, VAULT_PUZZLES.size() - 1)])
+	v["puzzle"] = kind
+	v["site"] = 0
+	if _put(w, r, vb, 0, 1, &"solve_brick", "fwd", ch, true):
+		var sid: int = PuzzleSites.make_site(w, at(r, vb, 0, 1), face(r, "fwd"), kind, int(r.seed),
+				int(v.get("difficulty", 1)))
+		v["site"] = sid
+		_guard(w, r)
+		w.sites[sid]["dungeon"] = true
+	# The chamber held by the seal with the site (wall, door's wall, floor,
+	# roof): the way in is the puzzle, not a pickaxe round the door.
+	PuzzleSites.reseal(w)
+
+
+## The vault's chamber as a box the seal holds while its site is unsolved
+## (PuzzleSites.reseal reads a site's `guard`).
+static func _guard(w, r: Dictionary) -> void:
+	var v: Dictionary = r.get("vault", {})
+	var sid := int(v.get("site", 0))
+	if not w.sites.has(sid):
+		return
+	var b := box(r, -1, int(r.wide), -COURSE, TALL + COURSE - 1, VAULT_WALL, int(r.long))
+	w.sites[sid]["guard"] = [[b[0], b[1]]]
+
+
+## The puzzle kinds a vault may hold: the small sites that lay on a plain
+## floor (no water, not the rooms).
+const VAULT_PUZZLES := ["combination", "lights_out", "light_once", "order", "simon", "sliding", "hold_down",
+		"sum", "shape", "knight", "queens", "point", "mirrors", "weights", "circuit_read", "circuit_fix", "sokoban"]
+
+
+## A channel no solve brick, transmitter or site uses (as a solve brick a
+## player places gets: PuzzleSites.on_place).
+static func free_channel(w) -> int:
+	var used := {}
+	for k in w.devices:
+		var e: Dictionary = w.devices[k]
+		if e.item == &"wire_transmitter" or e.item == &"solve_brick":
+			used[int(e.setting)] = true
+	for id in w.sites:
+		used[int(w.sites[id].channel)] = true
+	var ch := 9
+	while used.has(ch) and ch < 63:
+		ch += 1
+	return ch
+
+
+## THE VAULT'S LOOT (content/base/data/loot/dungeon_vault.json; a pack's own
+## file of that name replaces it): `always` and `rolls` draws from `pool` by
+## weight, more for a longer dungeon (`per_room` a trap room). Same seed, same
+## loot. No guns: those are the weapons area's (LootRoller). Returns the
+## chest's slots.
+const LOOT_FILE := "data/loot/dungeon_vault.json"
+static func roll_loot(sd: int, rooms: int) -> Array:
+	var slots := Inventory._empty(Inventory.CHEST_SIZE)
+	var t := loot_table()
+	if t.is_empty():
+		return slots
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(["vault_loot", sd])
+	var got: Array = []
+	for e in t.get("always", []):
+		got.append(_draw(e, rng))
+	var pool: Array = t.get("pool", [])
+	var sum := 0.0
+	for e in pool:
+		sum += maxf(float(e.get("weight", 1)), 0.0)
+	var roll: Dictionary = t.get("rolls", {})
+	var n := int(roll.get("base", 3)) + int(roll.get("per_room", 1)) * rooms
+	for i in n:
+		if sum <= 0.0:
+			break
+		var x := rng.randf() * sum
+		for e in pool:
+			x -= maxf(float(e.get("weight", 1)), 0.0)
+			if x < 0.0:
+				got.append(_draw(e, rng))
+				break
+	var at_slot := 0
+	for st in got:
+		if st == null or at_slot >= slots.size():
+			continue
+		slots[at_slot] = st
+		at_slot += 1
+	return slots
+
+
+## One entry of the table drawn: an ItemStack, or null for an unknown item.
+static func _draw(e, rng: RandomNumberGenerator):
+	if not e is Dictionary or not ItemCatalog.has(StringName(str(e.get("item", "")))):
+		return null
+	var id := StringName(str(e.item))
+	var cap := maxi(int(ItemCatalog.get_def(id).get("max_stack", 64)), 1)
+	var n := clampi(rng.randi_range(int(e.get("min", 1)), maxi(int(e.get("max", 1)), int(e.get("min", 1)))), 1, cap)
+	return ItemStack.make(id, n)
+
+
+static var _loot := {}
+static func loot_table() -> Dictionary:
+	if _loot.is_empty():
+		var path := ContentPacks.resolve(LOOT_FILE)
+		if path != "":
+			var d = JSON.parse_string(FileAccess.get_file_as_string(path))
+			if d is Dictionary:
+				_loot = d
+	return _loot
+
+
+# ---------------------------------------------------------------------------
+# Dungeons (Docs/MineWiring.md 46.2, 46.9, step D6)
+
+## The trap kinds by how hard they are: a dungeon draws its rooms from these,
+## harder deeper in.
+const TIERS := [["spike_corridor", "arrow_wall", "third_step", "guard_post"],
+		["crumbling_bridge", "slide", "laser_hall", "smoke_and_spikes", "cave_in"],
+		["collapsing_bridge", "crusher_hall", "temple_run"]]
+const MIN_TRAPS := 2
+const MAX_TRAPS := 5
+## Dungeons laid, and pieces laid (the probe, the gate).
+static var dungeons_made := 0
+static var pieces_laid := 0
+
+
+## A dungeon's plan from its seed: its kinds in order (the entry, 2-5 trap
+## rooms, the vault), its vault's puzzle and difficulty.
+static func plan(sd: int) -> Dictionary:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(["dungeon", sd])
+	var n := rng.randi_range(MIN_TRAPS, MAX_TRAPS)
+	var kinds := ["entry"]
+	for j in n:
+		# The tier by how deep: the first room of the easy ones, the last of
+		# the hardest a dungeon this long reaches.
+		@warning_ignore("integer_division")
+		var tier := clampi(j * TIERS.size() / n + (1 if n <= 2 and j == n - 1 else 0), 0, TIERS.size() - 1)
+		var pool: Array = (TIERS[tier] as Array).filter(func(k): return not kinds.has(k))
+		if pool.is_empty():
+			pool = TIERS[tier]
+		kinds.append(str(pool[rng.randi_range(0, pool.size() - 1)]))
+	kinds.append("vault")
+	var puzzle := str(VAULT_PUZZLES[rng.randi_range(0, VAULT_PUZZLES.size() - 1)])
+	return {"kinds": kinds, "traps": n, "puzzle": puzzle, "difficulty": 0 if n <= 2 else (1 if n <= 4 else 2)}
+
+
+## Where the room after a `prev` room (at `o`, facing `f`) starts for a
+## `next` kind: past its way out, its door on the same line, as much higher
+## as the room climbs (RISE).
+static func next_origin(o: Vector3i, f: int, prev: String, next: String) -> Vector3i:
+	var r := {"origin": o, "facing": f}
+	@warning_ignore("integer_division")
+	var di := (wide_of(prev) - wide_of(next)) / 2
+	return at(r, di, int(RISE.get(prev, 0)), int(LONG[prev]) + 1)
+
+
+## A dungeon planned from `sd`, its entry at `origin` facing `f`, its pieces
+## laid one a tend (`_tend_dungeons`), never all in one frame. Returns its id.
+static func make_dungeon(w, origin: Vector3i, f: int, sd: int, stone := NO_STONE) -> int:
+	var id := 1
+	while w.dungeons.has(id):
+		id += 1
+	var p := plan(sd)
+	var pieces := []
+	var o := origin
+	var kinds: Array = p.kinds
+	for j in kinds.size():
+		if j > 0:
+			o = next_origin(o, f, str(kinds[j - 1]), str(kinds[j]))
+		pieces.append([str(kinds[j]), o])
+	w.dungeons[id] = {"id": id, "seed": sd, "facing": clampi(f, 0, 3), "stone": stone, "pieces": pieces,
+			"next": 0, "rooms": [], "puzzle": str(p.puzzle), "difficulty": int(p.difficulty), "traps": int(p.traps)}
+	dungeons_made += 1
+	w._logic_dirty = true
+	w._changed()
+	return id
+
+
+## Is a dungeon still being laid?
+static func laying(w) -> bool:
+	for id in w.dungeons:
+		var g: Dictionary = w.dungeons[id]
+		if int(g.next) < (g.pieces as Array).size():
+			return true
+	return false
+
+
+## One piece of one dungeon laid (the tick's tend). True if one was.
+static func _tend_dungeons(w) -> bool:
+	for id in w.dungeons:
+		var g: Dictionary = w.dungeons[id]
+		var j := int(g.next)
+		if j >= (g.pieces as Array).size():
+			continue
+		var pc: Array = g.pieces[j]
+		var kind := str(pc[0])
+		var extra := {"dungeon": int(id), "depth": j}
+		if kind == "vault":
+			extra["vault"] = {"puzzle": str(g.puzzle), "difficulty": int(g.difficulty), "rooms": int(g.traps)}
+		var rid := make_room(w, pc[1], int(g.facing), kind, absi(hash([int(g.seed), j])) % 100000, NO_STONE, extra)
+		g.rooms.append(rid)
+		g.next = j + 1
+		pieces_laid += 1
+		if int(g.next) >= (g.pieces as Array).size():
+			say(w, "[the dungeon is laid: %d trap rooms, then the vault]" % int(g.traps))
+		return true
+	return false
+
+
+## A dungeon taken: its rooms (and so its vault's site and chest) and the
+## record. Its ground stays.
+static func take_dungeon(w, id: int) -> void:
+	var g: Dictionary = w.dungeons.get(id, {})
+	if g.is_empty():
+		return
+	for rid in g.rooms:
+		take_room(w, int(rid))
+	w.dungeons.erase(id)
+
+
+## The dungeon laid from the trap stone at `c`, or 0.
+static func dungeon_of_stone(w, c: Vector3i) -> int:
+	for id in w.dungeons:
+		if w.dungeons[id].stone == c:
+			return int(id)
+	return 0
+
+
 ## Its parts and wire taken (nothing dropped) and the record gone. Its
 ## ground stays: the next room laid there cuts its own.
 static func take_room(w, id: int) -> void:
 	var r: Dictionary = w.rooms.get(id, {})
 	if r.is_empty():
 		return
+	# A vault's site and chest first: the site's seal holds its parts.
+	var v: Dictionary = r.get("vault", {})
+	if w.sites.has(int(v.get("site", 0))):
+		PuzzleSites.remove_site(w, int(v.site))
+	var chests = w._chests() if w.has_method("_chests") else null
+	if chests != null and str(v.get("chest", "")) != "":
+		chests.remove(str(v.chest))
 	_taking = true
 	for e: Dictionary in r.stock:
 		if w.devices.has(e.at) and String(w.devices[e.at].item) == str(e.item):
@@ -869,6 +1195,8 @@ static func needs(w, r: Dictionary) -> bool:
 
 ## Any room waiting to re-arm (the wiring keeps ticking: MineWiring._live).
 static func waiting(w) -> bool:
+	if laying(w):
+		return true
 	for id in w.rooms:
 		if needs(w, w.rooms[id]):
 			return true
@@ -879,6 +1207,8 @@ static func waiting(w) -> bool:
 ## AWAY_TICKS, re-arms -- while a player is within LOADED_M (its ground
 ## loaded; with no player known, at once).
 static func tend(w) -> void:
+	if not w.dungeons.is_empty():
+		_tend_dungeons(w)
 	if w.rooms.is_empty():
 		return
 	var player := Vector3.INF
@@ -1039,13 +1369,23 @@ static func _seed_at(c: Vector3i) -> int:
 	return absi(hash([c.x, c.y, c.z])) % 100000
 
 
-## RMB: the next kind, laid again in the same place.
-static func use(w, c: Vector3i, d: Dictionary, _how: String) -> bool:
-	var k := (int(d.setting) + 1) % KINDS.size()
-	d.setting = k
+## RMB: the next kind, laid again in the same place. Shift + RMB: a whole
+## dungeon instead (an entry, 2-5 trap rooms, the vault), a new one each time.
+static func use(w, c: Vector3i, d: Dictionary, how: String) -> bool:
 	var old := room_of_stone(w, c)
 	if old != 0:
 		take_room(w, old)
+	var od := dungeon_of_stone(w, c)
+	if od != 0:
+		take_dungeon(w, od)
+	if how == "use2":
+		var n := int(d.get("dungeons", 0)) + 1
+		d["dungeons"] = n
+		var did := make_dungeon(w, origin_for(c, int(d.facing)), int(d.facing), absi(hash([_seed_at(c), n])) % 100000, c)
+		say(w, "[a dungeon: %d trap rooms, then the vault]" % int(w.dungeons[did].traps))
+		return true
+	var k := (int(d.setting) + 1) % KINDS.size()
+	d.setting = k
 	make_room(w, origin_for(c, int(d.facing)), int(d.facing), str(KINDS[k]), _seed_at(c), c)
 	say(w, "[%s]" % kind_name(str(KINDS[k])))
 	return true
@@ -1085,7 +1425,15 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 	if not is_stone(d.item):
 		return out
 	var id := room_of_stone(w, c)
-	out.append("%s (RMB: the next kind)" % kind_name(str(KINDS[clampi(int(d.setting), 0, KINDS.size() - 1)])))
+	var did := dungeon_of_stone(w, c)
+	if did != 0:
+		var g: Dictionary = w.dungeons[did]
+		out.append("Dungeon, seed %d: %d trap rooms, the vault a %s (RMB: one room again)" % [int(g.seed), int(g.traps),
+				str(g.puzzle).replace("_", " ")])
+		if int(g.next) < (g.pieces as Array).size():
+			out.append("laying: %d of %d" % [int(g.next), (g.pieces as Array).size()])
+		return out
+	out.append("%s (RMB: the next kind; shift + RMB: a dungeon)" % kind_name(str(KINDS[clampi(int(d.setting), 0, KINDS.size() - 1)])))
 	if id != 0:
 		out.append("room %d, seed %d" % [id, int(w.rooms[id].seed)])
 	return out
@@ -1113,8 +1461,49 @@ static func to_save(w) -> Array:
 		out.append({"id": int(id), "kind": str(r.kind), "seed": int(r.seed), "facing": int(r.facing),
 				"origin": [o.x, o.y, o.z], "stone": [st.x, st.y, st.z], "stock": stock, "cables": cables,
 				"sprung": bool(r.sprung), "spent": _flat(r.spent), "broken": _flat(r.broken),
-				"relay": _relay_save(r.get("relay", []))})
+				"relay": _relay_save(r.get("relay", [])), "dungeon": int(r.get("dungeon", 0)),
+				"vault": (r.get("vault", {}) as Dictionary).duplicate(true)})
 	return out
+
+
+## The dungeons: their plans and how far they are laid (the rooms saved as
+## rooms).
+static func dungeons_save(w) -> Array:
+	var out := []
+	for id in w.dungeons:
+		var g: Dictionary = w.dungeons[id]
+		var pieces := []
+		for pc: Array in g.pieces:
+			var o: Vector3i = pc[1]
+			pieces.append([str(pc[0]), o.x, o.y, o.z])
+		var st: Vector3i = g.stone
+		out.append({"id": int(id), "seed": int(g.seed), "facing": int(g.facing), "stone": [st.x, st.y, st.z],
+				"pieces": pieces, "next": int(g.next), "rooms": (g.rooms as Array).duplicate(),
+				"puzzle": str(g.puzzle), "difficulty": int(g.difficulty), "traps": int(g.traps)})
+	return out
+
+
+static func dungeons_restore(w, data) -> void:
+	w.dungeons.clear()
+	if not data is Array:
+		return
+	for e in data:
+		if not e is Dictionary:
+			continue
+		var pieces := []
+		for pc in e.get("pieces", []):
+			if pc is Array and pc.size() >= 4 and LONG.has(str(pc[0])):
+				pieces.append([str(pc[0]), Vector3i(int(pc[1]), int(pc[2]), int(pc[3]))])
+		var st: Array = e.get("stone", [0, NO_STONE.y, 0])
+		var rooms := []
+		for rid in e.get("rooms", []):
+			rooms.append(int(rid))
+		var id := int(e.get("id", 0))
+		w.dungeons[id] = {"id": id, "seed": int(e.get("seed", 0)), "facing": clampi(int(e.get("facing", 0)), 0, 3),
+				"stone": Vector3i(int(st[0]), int(st[1]), int(st[2])), "pieces": pieces,
+				"next": clampi(int(e.get("next", 0)), 0, pieces.size()), "rooms": rooms,
+				"puzzle": str(e.get("puzzle", "combination")), "difficulty": int(e.get("difficulty", 1)),
+				"traps": int(e.get("traps", 2))}
 
 
 static func _relay_save(boxes: Array) -> Array:
@@ -1154,7 +1543,14 @@ static func restore(w, data) -> void:
 		var r := {"id": int(e.get("id", 0)), "kind": str(e.kind), "seed": int(e.get("seed", 0)),
 				"facing": clampi(int(e.get("facing", 0)), 0, 3), "origin": Vector3i(int(o[0]), int(o[1]), int(o[2])),
 				"long": int(LONG[str(e.kind)]), "stock": [], "cables": [], "made": [], "relay": [], "spent": {}, "broken": {},
-				"sprung": bool(e.get("sprung", false)), "away": 0, "stone": Vector3i(int(st[0]), int(st[1]), int(st[2]))}
+				"sprung": bool(e.get("sprung", false)), "away": 0, "stone": Vector3i(int(st[0]), int(st[1]), int(st[2])),
+				"wide": wide_of(str(e.kind)), "dungeon": int(e.get("dungeon", 0))}
+		if e.get("vault") is Dictionary:
+			var v: Dictionary = (e.vault as Dictionary).duplicate(true)
+			for key in ["site", "difficulty", "rooms"]:
+				if v.has(key):
+					v[key] = int(v[key])
+			r["vault"] = v
 		for s in e.get("stock", []):
 			var a: Array = s.get("at", [0, 0, 0])
 			var en := {"at": Vector3i(int(a[0]), int(a[1]), int(a[2])), "item": str(s.get("item", "")),
@@ -1172,7 +1568,8 @@ static func restore(w, data) -> void:
 		var cf: Array = e.get("cables", [])
 		for i in range(0, cf.size() - 2, 3):
 			r.cables.append(Vector3i(int(cf[i]), int(cf[i + 1]), int(cf[i + 2])))
-		var bx := box(r, -4, WIDE + 3, -COURSE, TALL + COURSE - 1, -1, int(r.long))
-		r["lo"] = bx[0]
-		r["hi"] = bx[1]
+		_bounds(r)
 		w.rooms[r.id] = r
+		# A vault's chamber: its site's guard (the sites are restored first).
+		if r.has("vault"):
+			_guard(w, r)

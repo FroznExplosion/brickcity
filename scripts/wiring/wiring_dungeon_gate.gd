@@ -20,12 +20,15 @@ extends RefCounted
 ##             the cave-in: see _heavy_kits.
 ##   sight     (D5) the laser hall, smoke and spikes, the guard post: see
 ##             _sight_kits.
+##   dungeon   (D6) shift + RMB: a whole dungeon and its vault: see
+##             _dungeon_chain.
 ##   picture   user://dev/wiring_dungeon_spikes.png, wiring_dungeon_arrows.png,
 ##             wiring_dungeon_bridge.png, wiring_dungeon_slide.png,
 ##             wiring_dungeon_collapse.png, wiring_dungeon_crusher.png,
 ##             wiring_dungeon_temple.png, wiring_dungeon_cavein.png,
 ##             wiring_dungeon_laser.png, wiring_dungeon_smoke.png,
-##             wiring_dungeon_guard.png.
+##             wiring_dungeon_guard.png, wiring_dungeon_vault.png,
+##             wiring_dungeon_chest.png.
 
 var g = null
 var w: Node = null
@@ -177,6 +180,7 @@ func run(gate) -> void:
 	await _floor_kits(wr, s, y, stud, plate)
 	await _heavy_kits(wr, s, y, stud, plate)
 	await _sight_kits(wr, s, y, stud, plate)
+	await _dungeon_chain(wr, s, y, stud, plate)
 
 
 ## Stage 8 D3, the floor kits, each laid by RMB on the same trap stone:
@@ -731,3 +735,110 @@ func _sight_kits(wr: MineWiring, s: Vector3i, y: int, stud: float, plate: float)
 			% [asleep, _shots(wr, [gt])], asleep and woke)
 	await g._picture(feet.call(r, 2, 0, 6) + Vector3(0, 1.0, 0), Vector3(-1.4, 1.4, -3.4), "wiring_dungeon_guard.png")
 	w.set_on_foot(false)
+
+
+## Stage 8 D6, the dungeon chain and the vault, from the same trap stone:
+##   chain    shift + RMB lays a whole dungeon in front of the stone (its
+##            room taken first): not all in the frame it was asked for, then
+##            a piece a tick until every piece is laid, nothing missed; each
+##            room's way out is open air on the next one's way in, over its
+##            floor, in the real ground.
+##   vault    the vault holds the puzzle site, its door shut and the locked
+##            chest locked; the chamber's wall is sealed; the player standing
+##            in the vault's aisle stays there (a floor under them).
+##   solved   the vault's puzzle (made a combination lock for the gate) solved
+##            by RMB on its dials: the door opens, the chest unlocks.
+##   picture  user://dev/wiring_dungeon_vault.png (the vault from its way in:
+##            the puzzle, the vault wall and its door), wiring_dungeon_chest.png
+##            (through the open door: the chest).
+func _dungeon_chain(wr: MineWiring, s: Vector3i, y: int, stud: float, plate: float) -> void:
+	var feet := func(r: Dictionary, i: int, dy: int, k: int) -> Vector3:
+		var c := WiringDungeon.at(r, i, dy, k)
+		return Vector3((c.x + 0.5) * stud, c.y * plate + 0.05, (c.z + 0.5) * stud)
+	await _fresh_ground(wr, s)
+	# A long plateau for it: stone under, air over, as far as a dungeon goes
+	# (an entry, five rooms of up to 20 studs, the vault).
+	var span := 8 + 5 * 21 + 34
+	var lo := Vector3i(s.x - 24, y - 15 - WiringDungeon.COURSE, s.z - 4)
+	var hi := Vector3i(s.x + 26, y - 1, s.z + span)
+	w.terrain_edited(BrickTerrain.fill_box(lo, hi, BrickTerrain.MAT_STONE, false))
+	w.terrain_edited(BrickTerrain.fill_box(Vector3i(lo.x, y, lo.z), Vector3i(hi.x, y + 60, hi.z), 0, false))
+	await w._frames(30)
+	if w.collapse != null:
+		w.collapse.reset()
+	WiringDungeon.misses.clear()
+	var laid0 := WiringDungeon.pieces_laid
+	wr.use_device(s, "use2")
+	var gid := WiringDungeon.dungeon_of_stone(wr, s)
+	var at_once := wr.rooms.size()
+	if gid == 0:
+		g.check("chain: shift + RMB on the trap stone plans a dungeon", false)
+		return
+	var gd: Dictionary = wr.dungeons[gid]
+	# The gate's vault is a combination lock: it is solved by RMB, the way
+	# the player does.
+	gd.puzzle = "combination"
+	var n: int = (gd.pieces as Array).size()
+	for i in 120:
+		await w._frames(2)
+		if not WiringDungeon.laying(wr):
+			break
+	await _settle()
+	g.check("chain: shift + RMB lays a dungeon of %d pieces (%s), none in the frame it was asked for, a piece a tick, nothing missed (%s)"
+			% [n, (gd.pieces as Array).map(func(p): return p[0]), WiringDungeon.misses],
+			at_once == 0 and WiringDungeon.pieces_laid - laid0 == n and wr.rooms.size() == n and WiringDungeon.misses.is_empty())
+	var why := ""
+	for j in range(0, n - 1):
+		var r: Dictionary = wr.rooms[gd.rooms[j]]
+		var nx: Dictionary = wr.rooms[gd.rooms[j + 1]]
+		var up := int(WiringDungeon.RISE.get(str(r.kind), 0))
+		@warning_ignore("integer_division")
+		var out := WiringDungeon.at(r, WiringDungeon.WIDE / 2 - 1, up + 1, int(r.long))
+		@warning_ignore("integer_division")
+		var step := WiringDungeon.at(nx, int(nx.wide) / 2 - 1, -1, 0)
+		if _solid(out) or not _solid(step):
+			why += " %s->%s (door %s, floor %s)" % [r.kind, nx.kind, _solid(out), _solid(step)]
+	g.check("chain: each room's way out opens on the next one's way in, over its floor%s" % why, why == "")
+	# --- the vault
+	var v: Dictionary = wr.rooms[gd.rooms[n - 1]]
+	var vd: Dictionary = v.get("vault", {})
+	var sid := int(vd.get("site", 0))
+	@warning_ignore("integer_division")
+	var vb := int(v.wide) / 2 - 1
+	var door := WiringDungeon.at(v, vb, 0, WiringDungeon.VAULT_WALL)
+	var key := str(vd.get("chest", ""))
+	var wallc := WiringDungeon.at(v, 3, 3, WiringDungeon.VAULT_WALL)
+	w.set_on_foot(true, feet.call(v, vb - 4, 0, 0))
+	await w._frames(60)
+	var f: Vector3 = w.player_feet_local() if w.has_method("player_feet_local") else Vector3.INF
+	var stand := feet.call(v, vb - 4, 0, 0) as Vector3
+	g.check("vault: its puzzle site (%s), the door shut, the chest locked, the chamber sealed; the player stands in its aisle (%.2f m off)"
+			% [wr.sites.get(sid, {}).get("kind", "-"), f.distance_to(stand)],
+			wr.sites.has(sid) and str(wr.sites[sid].kind) == "combination" and wr.devices.has(door) and not wr.is_open(door)
+			and w.chests.chests.has(key) and w.chests.locked(key) and PuzzleSites.cell_sealed(wallc) and f.distance_to(stand) < 0.5)
+	w.set_on_foot(false)
+	await g._picture(feet.call(v, vb, 0, 14) + Vector3(0, 0.5, 0), (feet.call(v, vb, 0, 1) - feet.call(v, vb, 0, 14)) + Vector3(0, 1.3, 0),
+			"wiring_dungeon_vault.png")
+	# --- solved by the dials
+	var s0: Dictionary = wr.sites.get(sid, {})
+	var code: Array = s0.get("data", {}).get("code", [])
+	var i := 0
+	for c in s0.get("devs", []):
+		if not wr.devices.has(c) or wr.devices[c].item != &"dial" or i >= code.size():
+			continue
+		for t in 10:
+			if int(wr.devices[c].setting) == int(code[i]):
+				break
+			wr.use_device(c, "use")
+		i += 1
+	var opened := false
+	for t in 40:
+		await w._frames(3)
+		if wr.is_open(door) and not w.chests.locked(key):
+			opened = true
+			break
+	g.check("solved: the dials set to the code -- the vault door opens and the chest unlocks (door %s, chest locked %s)"
+			% [wr.is_open(door), w.chests.locked(key)], opened)
+	var chest_at := feet.call(v, vb, 0, WiringDungeon.VAULT_WALL + 3) as Vector3
+	await g._picture(chest_at + Vector3(0, 0.3, 0), (feet.call(v, vb, 0, WiringDungeon.VAULT_WALL - 4) - chest_at) + Vector3(0, 1.2, 0),
+			"wiring_dungeon_chest.png")
