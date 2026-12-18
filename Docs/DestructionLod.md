@@ -294,3 +294,29 @@ it is applied before the crumble. `MAX_DEBRIS_SPEED` still caps the result.
 +7.7 m/s, where both left at 0 before). `debris` 29, `float` 50, `hang` 10, `seam` 23;
 `collapse_probe` 56 / 1 -- "the building topples" fails the same on main (run with Godot 4.8,
 the 4.6.2 console binary being gone).
+
+### 5.9 A shell piece made bricks is not copied (2026-12-18)
+The user: a collapse looks good with little lag but stutters when a lot of bricks break at once.
+`big_city.tscn -- --big --shot` on the new desktop: the slow ticks (14-25 ms, a missed 60 Hz
+frame) were a blast reaching a **shell piece** -- a toppling block of storeys falling as one
+shell -- and making it bricks (`CityScene._piece_to_bricks`) in the tick: its storeys laid into a
+chunk of their own (1-2 ms), then `spawn` **copied every brick of that chunk into another**
+(`split_island`, 2-9 ms for 2,600-26,600 bricks) and the first was thrown away. And once the heap
+had bricks, `spawn` found the group's box for the heap's wake by a GDScript walk of every brick
+(`_group_box`, 2-10 ms more on the same pieces).
+* The chunk was laid for the piece alone, so the piece takes it as it is: `spawn(..., whole)` ->
+  `IslandManager._take_whole` (the mass, centre and count split_island answers, no copy); the
+  replayer's SHELL_BRICKS does the same, so a twin's pieces match (piece commands name bricks
+  by cell, not id).
+* `_group_box` is `BrickWorld.get_blocks_box` (by cells, C++).
+Traced: a conversion's split 2.3-10.5 -> 0.05-0.2 ms, spawn 3-16 -> 1.1-3.8 ms. Two alternated
+pairs: the worst script tick 25.0 / 18.4 -> 12.3 / 13.2 ms, the blasts on pieces in it 10.3 / 15.1
+-> 0.4 / 0.0 ms. (Frame counts over 33 ms not comparable: the user's beat-em editor and game and
+another chat's probe ran alongside.)
+**Tried and dropped:** putting off a piece's big cuts (`_shed`) to a tick with room. It waited
+2-8 cuts a run and moved no slow tick -- the stutter was not there -- and its runs showed physics
+step spikes of 22-25 ms the runs without it did not.
+Checks: `--big --shot` replay 12 / 12 buildings and 35-47 / 35-47 pieces identical; `shellhit` 2,
+`storey_unit` 45, `replay` PASS, `far_rules` 9, `farcut` 4, `storey` 4, `debris` 29, `float` 50,
+`hang` 10, `seam` 23, `spin_split` 9; `collapse_probe` 56 / 1, "the building topples" failing
+as on main.
