@@ -379,6 +379,8 @@ var sites := {}
 var rooms := {}
 ## A room's parts as laid: cell -> room id (re-arming tells spent from broken).
 var room_parts := {}
+## Dungeons (WiringDungeon, 46.9): id -> a chain of rooms laid a piece a tick.
+var dungeons := {}
 var sealed_devices := {}
 var puzzle_chan := {}
 ## Puzzle subtitles (Docs/MinePuzzles.md 2.7): a line at the bottom.
@@ -661,7 +663,7 @@ func _live() -> bool:
 		return true    # a played puzzle counting down to reset itself (MinePuzzles.md 14)
 	if not sites.is_empty() and PuzzleSites.room_live(self):
 		return true    # a room with the player near: its landings, its exit (MinePuzzles.md 21.4, 21.5)
-	if not rooms.is_empty() and WiringDungeon.waiting(self):
+	if (not rooms.is_empty() or not dungeons.is_empty()) and WiringDungeon.waiting(self):
 		return true    # a sprung trap room counting down to re-arm (section 46)
 	return false
 
@@ -1461,6 +1463,7 @@ func clear() -> void:
 	sites.clear()
 	rooms.clear()
 	room_parts.clear()
+	dungeons.clear()
 	sealed_devices.clear()
 	puzzle_chan = {}
 	PuzzleSites.boxes = []
@@ -3940,6 +3943,8 @@ func to_save() -> Dictionary:
 		out["puzzles"] = PuzzleSites.to_save(self)
 	if not rooms.is_empty():
 		out["rooms"] = WiringDungeon.to_save(self)
+	if not dungeons.is_empty():
+		out["dungeons"] = WiringDungeon.dungeons_save(self)
 	return out
 
 
@@ -3975,6 +3980,7 @@ func restore(saved) -> void:
 	# The puzzle sites before their parts: the parts are sealed by them.
 	PuzzleSites.restore(self, saved.get("puzzles", []))
 	WiringDungeon.restore(self, saved.get("rooms", []))
+	WiringDungeon.dungeons_restore(self, saved.get("dungeons", []))
 	var devs = saved.get("devices", {})
 	if devs is Dictionary:
 		for k in devs:

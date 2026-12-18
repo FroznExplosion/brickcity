@@ -3018,6 +3018,79 @@ smoke room's tiles both vents smoke and the spikes come up while the turret
 shoots nothing, and once the smoke thins it shoots; the guard post's turret
 sleeps until the player crosses the tiles, then wakes and shoots.
 
+### 46.9 D6, built (2026-12-18): the dungeon chain and the vault
+
+**Shift + RMB on the trap stone lays a whole dungeon** in front of it (its
+own room taken first); again, another one (a new seed each time); a plain
+RMB takes the dungeon and lays one room again.
+
+- **The plan** (`WiringDungeon.plan`, from one seed): an **entry** (a plain
+  hall 8 long, two pillars), **2-5 trap rooms**, the **vault**. The trap
+  kinds are in three tiers (`TIERS`: spike corridor, arrow wall, the third
+  step, guard post / crumbling bridge, the slide, laser hall, smoke and
+  spikes, cave-in / collapsing bridge, crusher hall, temple run); room j of
+  n draws from tier `3j / n` (the last of a two-room dungeon from the
+  hardest), no kind twice. So deeper is never easier, and the last room is
+  always a tier-3 one.
+- **The chain**: each room starts past the last one's way out
+  (`next_origin`: its back wall is the last one's front wall, its door on
+  the same line), as much higher as the last one climbs (`RISE`: after the
+  temple run, 9 plates up). A room is as wide as its kind (`WIDE_OF`: the
+  vault 24 studs), kept centred on the line.
+- **Laid a piece a tick** (`_tend_dungeons`, first thing in
+  `WiringDungeon.tend`): nothing in the frame the dungeon is asked for, then
+  one room each wiring tick until all are laid. A dungeon is kept in the
+  wiring's `dungeons` (its plan and how far it is laid, saved with the
+  wiring as `dungeons`); a load half-way lays the rest. Its rooms are rooms
+  like any other (re-arming and all), each with its `dungeon` and `depth`.
+- **The vault** (31 long, 24 wide; `_make_vault`): the solve brick in the
+  middle of the near aisle on a free channel (`free_channel`, as a placed
+  solve brick gets), its puzzle site in front of it (`PuzzleSites.make_site`,
+  one of `VAULT_PUZZLES`: the small kinds that lay on a plain floor, no
+  water, no rooms; difficulty 0 for two trap rooms, 1 for three or four, 2
+  for five). Past the site the **vault wall** with its **door** (2 studs,
+  14 plates) and a **receiver on the channel** in a niche beside it; past
+  the wall the chamber and the **locked chest**, a second receiver touching
+  it. The site binds and seals the door and the receivers (MinePuzzles.md
+  2.6, 2.8): solved, the door opens and the chest unlocks.
+- **The chamber is sealed with the site** until it is solved: a site may
+  now carry a `guard` (boxes `PuzzleSites.reseal` seals with its own
+  ground), and the vault's is the chamber (its walls, the vault wall, floor
+  and roof). The way in is the puzzle, not a pickaxe round the door. The
+  trap rooms stay unsealed (46.2).
+- **The loot**: `content/base/data/loot/dungeon_vault.json` (a pack's own
+  file of that name replaces it): `always`, then `rolls.base` +
+  `rolls.per_room` x trap rooms draws from `pool` by weight, each a stack of
+  `min`-`max` cut to the item's stack size; same seed, same loot; an unknown
+  item is left out (`WiringDungeon.roll_loot`). Gold, iron, wire ore,
+  arrows, grow mix, fruit saplings, backpacks, the mega pickaxe. **No guns
+  and no shields**: those are the weapons area's (LootRoller,
+  ShieldGenerator).
+- **Taken** (the stone's RMB, `take_dungeon`): its rooms, and with the vault
+  its site and its chest. The ground stays, as for one room.
+
+Tests: `wiring_dungeon_probe` -- 121 ok, D6's 32 (the plan:
+same seed same plan, 2-5 trap rooms between the entry and the vault, never
+easier deeper, RISE after the temple run; the loot: read, known items, same
+seed same loot, more for a longer dungeon, no guns or shields; a dungeon
+with the temple run laid a piece a tick with nothing missed, each way out
+open on the next way in over its floor, the vault's site, its door shut and
+bound, the chest locked with the table's loot, the chamber sealed; solved:
+the door opens, the chest opens, the seal lets go; saved half laid the load
+lays the rest; a vault loaded is sealed again; each of the 17 vault puzzles
+lays, and a vault taken leaves nothing; the stone's shift + RMB, again, and
+RMB). `--gate=wiring --dungeon` -- 35 ok, D6's 4:
+shift + RMB on the trap stone lays a dungeon (in the gate's run: entry,
+spike corridor, the slide, crusher hall, vault) a piece a tick with nothing
+missed, none in the frame it was asked for; each way out open on the next way
+in over its floor in the real ground; the vault's site, its door shut, the
+chest locked, the chamber sealed, and the player stands in its aisle; the
+vault (made a combination lock for the gate) solved by RMB on its dials:
+the door opens and the chest unlocks. Pictures `wiring_dungeon_vault.png`
+(the vault from its way in) and `wiring_dungeon_chest.png` (through the open
+door, the chest and its receiver). The chamber has no light of its own: it
+is dark until the player brings one.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,
