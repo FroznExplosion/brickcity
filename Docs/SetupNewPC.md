@@ -112,3 +112,7 @@ To change once the folder is settled:
     on the RTX 3070 Ti. Check the monitor is plugged into the GeForce card,
     and that Godot reports the 3070 Ti at start.
   - Timing numbers from the old PC are not comparable with new ones.
+
+**Done 2026-12-18:** CLAUDE.md now names `C:\dev\brickcity` and the 4.8 console Godot, replaces
+the Legion Go's crash, heat and driver-memory sections with "The machine" (this desktop's specs;
+the monitor is on the GeForce), and says every measurement from before 2026-12-14 is void.

@@ -6,7 +6,7 @@ not step on each other.
 ## One chat, one worktree
 
 - Each chat works in **its own git worktree** on its own branch, never in another
-  chat's folder. The main folder (`C:\Users\lbaun\Documents\brickcity`, branch
+  chat's folder. The main folder (`C:\dev\brickcity`, branch
   `main`) is where the user runs Godot; work reaches it by merging.
 - **Before each task:** bring your branch up to date — `git merge main` (or
   `git rebase main` if the branch is private and unpushed).
@@ -104,17 +104,17 @@ The engine library is **not committed**; each worktree builds its own.
 
 - A new worktree has an empty `gdextension/brick/godot-cpp` (a submodule).
   Link the main folder's already-built copy instead of cloning and building it:
-  `cmd /c mklink /J gdextension\brick\godot-cpp C:\Users\lbaun\Documents\brickcity\gdextension\brick\godot-cpp`
+  `cmd /c mklink /J gdextension\brick\godot-cpp C:\dev\brickcity\gdextension\brick\godot-cpp`
   (remove the empty directory first).
 - Build: `python -m SCons` from `gdextension/brick` (`scons` is not on PATH).
   The Godot editor locks the DLL of the folder it has open — that is only ever
   the main folder, so worktree builds are never blocked.
 - Before running scripts, refresh Godot's caches once:
-  `Godot_v4.6.2-stable_win64_console.exe --headless --path . --import`.
+  `Godot_v4.8-stable_win64_console.exe --headless --path . --import`.
 
 ## Testing
 
-- Console Godot: `C:\Users\lbaun\Downloads\godot_bin_tmp\Godot_v4.6.2-stable_win64_console.exe`.
+- Console Godot: `C:\Tools\Godot\Godot_v4.8-stable_win64_console.exe` (the project is 4.8).
 - Probes: `--headless --path . --script res://tools/probes/<name>_probe.gd` (build mode:
   `place_probe`, `city_place_probe`, `palette_probe`, `shaped_probe`, `scale_probe`,
   `wood_probe` (materials; Docs/PbrWood.md);
@@ -130,36 +130,35 @@ The engine library is **not committed**; each worktree builds its own.
   helpers go there too. They need a window: headless they hang after setup.
 - Run the probes your change could affect before merging.
 
-### Open issue: the PC crashes and shuts itself off
+### The machine (since 2026-12-14)
 
-We are tracking whole-PC crashes: the screen freezes, goes black, and the
-machine is off (Kernel-Power 41, bugcheck 0, no blue screen, no dump). Most
-have come during test runs, especially windowed `combat_arena` passes
-(2026-10-06, 10-07, twice on 10-09). Suspects: heat, or the AMD graphics
-driver (Legion Go, Ryzen Z1 Extreme; driver 32.0.23044.19 of 2026-06-28 --
-the newest there is: AMD and Lenovo appear to have stopped Z1 Extreme driver
-updates in 2026, so updating is not an option).
+A desktop: Gigabyte B650M, Ryzen 7 7700X (8 cores / 16 threads), GeForce
+RTX 3070 Ti 8 GB (NVIDIA driver 621.47), 31 GB RAM, Windows 11 Pro. The
+monitor is on the GeForce (1360x768, 60 Hz on 2026-12-18); the CPU's Radeon
+iGPU drives nothing. Setup notes: Docs/SetupNewPC.md.
 
-- `tools/heat_log.ps1` runs at login (user's Startup folder) and writes
-  temperature, throttling, CPU/GPU load, free RAM and every running Godot
-  process (what it runs, its RAM) about every 7 s to
-  `%LOCALAPPDATA%\brickcity-heat\heat_<date>.csv`.
-- **After every windowed or long test run**, say in chat the peak temperature
-  and whether the chip was held back: `python tools/heat_sum.py <start> [<end>]`
-  (or `--last <minutes>`). Held back is a sample at 99 C or more (the chip
-  throttles itself there; `passive_pct` does not show it), `passive_pct` under
-  100, or a throttle reason -- the log's `limit` column. If a run was held
-  back, do not start the next windowed run until it has cooled under 80 C.
-- **When the user says the PC crashed or was found off**, read the heat log
-  first: the last lines before the gap show the temperature, load and which
-  Godot runs were going. Match the gap with the System event log
-  (Kernel-Power 41 / EventLog 6008) and the chats' last tool calls, and report
-  what was running and whether it looks like heat (90 °C or more, throttling)
-  or the driver (normal readings up to the end).
-- If the heat log has no lines for today, the logger is not running: tell the
-  user (it is started by `brickcity heat log` in their Startup folder).
-- Until the cause is known, do not run several windowed passes back to back
-  or at the same time as another chat's; run one, then check the heat log.
+**Every measurement taken before 2026-12-14 is void.** It came from the old
+machine, a Legion Go (Ryzen Z1 Extreme APU, a fill-limited iGPU sharing its
+power with the CPU, 40 GB). Frame and GPU times, worker costs, budgets, "fits
+60 fps", draw-call and triangle limits, and every A/B in Docs were taken there.
+- Do not quote an old number as how the game performs, nor as a baseline for a
+  new one: measure both sides again on this machine.
+- A decision made BECAUSE of an old number (a cap, a budget, a "not worth it")
+  may no longer hold; say so when you meet one in your area, and re-measure
+  before relying on it. Correctness results (probe pass counts) still hold.
+- When you add a measurement to a doc, date it; numbers dated 2026-12-14 or
+  later are this machine's.
+
+The old machine's crash tracking, heat rules and driver-memory leak were the
+Z1 APU's and are gone with it. On this one:
+- `tools/heat_log.ps1` does not work here (Windows' thermal zone reads a fixed
+  value, not the CPU) and is not started at login. No temperature rule applies
+  until a working sensor is set up; `nvidia-smi` gives the GPU's temperature.
+- If the PC crashes or shuts off, read the System event log (Kernel-Power 41 /
+  EventLog 6008) and the chats' last tool calls and report what was running.
+- Before a long or windowed run, check free RAM (`Get-CimInstance
+  Win32_OperatingSystem`, FreePhysicalMemory); do not start one under ~1.5 GB
+  free (the game needs ~3 GB).
 
 ### Test windows stay out of the user's way
 
@@ -194,34 +193,6 @@ to do all three, and Escape (their way out) paused the pass.
   never the saving form, never `reset_tab`/`reset_all`/`rebind`: it would write
   the defaults over the user's own `settings.cfg`.
 
-### Low memory that is not the game: the graphics driver
-
-The AMD driver keeps memory it never gives back. After 19 days up
-(2026-11-29) 32.7 of 40.7 GB was committed while every process together held
-11.2 GB: kernel pools 6 GB, the desktop compositor (dwm) 2.6 GB of GPU memory,
-~13 GB held by drivers. Runs then hit LOW RAM or were stopped for low memory.
-
-- **When runs keep hitting low memory**, check before blaming the game:
-  free RAM and commit (`Get-CimInstance Win32_OperatingSystem`: FreePhysicalMemory,
-  TotalVirtualMemorySize - FreeVirtualMemory) against all processes' private
-  bytes summed. A gap of several GB is the driver, not a leak in a run.
-  The heat log records it every few seconds (`driver_mb`, with the kernel
-  pools), and `heat_sum.py` prints it over a run's span and says DRIVER
-  MEMORY HIGH past 6 GB: a run whose span shows it climbing is one that
-  feeds the driver.
-- Then suggest to the user, in this order:
-  1. **Win + Ctrl + Shift + B** -- resets the graphics driver (the screen blinks
-     black for a second; programs and chats keep running). Frees the
-     compositor's GPU memory and the driver's desktop state.
-  2. **A full Restart** (Start -> Restart, not Shut down: with Fast Startup on, a
-     shut down keeps the kernel and its leaks). The chats come back with
-     `claude --resume <session id>`.
-- Never start a windowed run while free RAM is under ~1.5 GB: the game needs
-  ~3 GB and the run pages or is stopped.
-- No newer driver exists (see the crash section), so the answer is the reset
-  and periodic restarts. The user does restarts; Fast Startup off makes a
-  Shut down clear it too.
-
 ### Know what a test measures, and prune what no longer matters
 
 - Before running a probe or pass (or trusting its result), read what each
@@ -253,6 +224,7 @@ times several-fold). Correctness probes and gates are fine with it open.
 - Never close the user's editor yourself.
 - Report numbers taken with other test runs going (other chats' Godot
   processes) as unreliable, and say so.
-- Same for a run short of RAM: `heat_sum.py` prints `LOW RAM` when free memory
-  fell under 200 MB. Paging then stalls a frame 350-520 ms wherever it is
-  (Docs/BrickBevel.md 6): the worst frame is not the game's, the mean still is.
+- Same for a run short of RAM (free memory under ~200 MB): paging stalls a
+  frame wherever it is, so the worst frame is not the game's; the mean still is.
+- Numbers from before 2026-12-14 are another machine's (see The machine):
+  never compare a new measurement with one of them.
