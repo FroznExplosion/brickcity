@@ -252,6 +252,10 @@ normal top, trees too.
 - The heat log does not run on this PC (SetupNewPC.md 4): no heat numbers
   after windowed runs.
 
+Walk A/B (2026-12-18, `--gate=stop --walk --stop-isle`): pieces on cost
+about 0.3 ms main thread and a few frames over 25 ms, GPU the same
+(TerrainGen2.md 18).
+
 **Open:** islands past 10 tiles are still not drawn (no far meshes); no
 island shadows; block light does not cross from an island piece to the
 ground under it (5 m and more apart). Next in order: item 3 of the list in
