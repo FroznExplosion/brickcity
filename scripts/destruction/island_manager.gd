@@ -492,6 +492,17 @@ const MAX_DEBRIS_SPIN := 14.0
 ## flying. Not one the wind holds (hold_awake): a tornado lifts on purpose.
 const MAX_RISE_SPEED := 4.0
 var rises_capped := 0
+## Pieces that left a turning body and took its swing with them (spawn).
+var spin_inherited := 0
+
+
+## A body's centre of mass in world space: what its angular velocity turns
+## about. Its own position when it is in no space (no state to ask).
+static func centre_of_mass(body: RigidBody3D) -> Vector3:
+	var state := PhysicsServer3D.body_get_direct_state(body.get_rid())
+	if state == null:
+		return body.global_position
+	return state.transform.origin + state.center_of_mass
 
 ## **A blast pushes what it reaches** (Docs/CollapseNext.md 1.10 (4)). It used to
 ## take bricks and push nothing: a piece beside it woke and stayed where it was.
@@ -1410,10 +1421,21 @@ func can_be_seen(point: Vector3) -> bool:
 ## Lift a group out of `source` and give it a chunk, a body and a way to be
 ## drawn. Returns null when the piece was small, unseen and therefore discarded.
 ## `piece_id` comes from record_detach, which the caller runs first.
+##
+## `spin_pivot` is the world centre of mass of the body the blocks leave, when
+## they leave a moving one. A turning body's bricks do not all move at its
+## linear velocity: one at r from its centre moves at v + w x r. Without it the
+## top of a toppling tower that snaps off falls at the speed of the tower's
+## middle instead of flying out on its swing.
 func spawn(source: int, block_ids: PackedInt32Array,
 		inherit_linear := Vector3.ZERO, inherit_angular := Vector3.ZERO,
-		piece_id := -1, owner_id := -1) -> BrickIsland:
+		piece_id := -1, owner_id := -1, spin_pivot := Vector3.INF) -> BrickIsland:
 	var _t0 := Time.get_ticks_usec()
+	if spin_pivot.is_finite() and inherit_angular != Vector3.ZERO:
+		var at := (world.get_chunk_transform(source)
+				* world.get_blocks_box(source, block_ids)).get_center()
+		inherit_linear += inherit_angular.cross(at - spin_pivot)
+		spin_inherited += 1
 	# What lay on these bricks lies on nothing once they leave.
 	if heap != null and heap.count > 0:
 		_heap_support_gone(_group_box(source, block_ids))
@@ -3854,6 +3876,8 @@ func _shed(isl: BrickIsland, groups: Array) -> int:
 		return 0
 	var linear := isl.body.linear_velocity
 	var angular := isl.body.angular_velocity
+	# What the body turns about, read while it is still in its space.
+	var pivot := centre_of_mass(isl.body)
 
 	# One space lift for the whole split, not one per group: disabling a shape
 	# on a body that is IN a space costs time proportional to its shape count,
@@ -3894,7 +3918,7 @@ func _shed(isl: BrickIsland, groups: Array) -> int:
 		var _ts := Time.get_ticks_usec()
 		_shedding = true
 		_shed_cause = isl.shed_cause
-		var came := spawn(isl.chunk, moved, linear, angular, child, isl.owner)
+		var came := spawn(isl.chunk, moved, linear, angular, child, isl.owner, pivot)
 		_shedding = false
 		if came != null and is_blind(came):
 			isl.waiting_children.append(came)
