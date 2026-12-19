@@ -213,6 +213,17 @@ const DEVICES := {
 	# Stage 4b (section 37): scripts/wiring/wiring_turntable.gd. 2 x 2, laid
 	# in front-right of where it is placed (as a trapdoor).
 	&"turntable": {"kind": "turntable", "plates": 3, "w": 2, "d": 2, "facing": true},
+	# Kinetics (Docs/MineKinetics.md): scripts/kinetics/kinetics.gd. A part's
+	# axis is its facing's line; up faces up (a vertical axis).
+	&"shaft": {"kind": "kinetic", "plates": 3, "facing": true, "up": true},
+	&"cog": {"kind": "kinetic", "plates": 3, "facing": true, "up": true},
+	&"large_cog": {"kind": "kinetic", "plates": 3, "facing": true, "up": true},
+	&"gearbox": {"kind": "kinetic", "plates": 3},
+	&"hand_crank": {"kind": "kinetic", "plates": 3, "facing": true, "up": true},
+	&"motor": {"kind": "kinetic", "plates": 3, "facing": true, "up": true},
+	&"clutch": {"kind": "kinetic", "plates": 3, "facing": true, "up": true},
+	&"gearshift": {"kind": "kinetic", "plates": 3, "facing": true, "up": true},
+	&"speedometer": {"kind": "kinetic", "plates": 3, "facing": true, "up": true, "omni": true},
 	# Section 38: scripts/wiring/wiring_winch.gd. Its rope goes down in front.
 	&"winch": {"kind": "winch", "plates": 3, "facing": true},
 	# Stage 5b (section 39): scripts/wiring/wiring_bore.gd. A placer lays a
@@ -650,6 +661,8 @@ func _live() -> bool:
 			return true    # a stalled push tries again each tick
 		if k == "turntable" and WiringTurns.live(d):
 			return true    # a quarter still to make
+		if k == "kinetic" and Kinetics.live(d):
+			return true    # turning: what stands on it is carried (MineKinetics.md 4)
 		if k == "winch" and WiringWinch.live(self, c, d):
 			return true    # still winching
 		if k == "note" and PuzzleNote.live(d):
@@ -990,7 +1003,7 @@ func use_device(c: Vector3i, how := "use") -> bool:
 	if how == "turn":
 		if not bool(def.get("facing", false)) or footprint(c, d.item, 0).size() > 1:
 			return false   # a door or trapdoor is taken up and laid again
-		if str(def.kind) == "piston":
+		if str(def.kind) == "piston" or str(def.kind) == "kinetic":
 			if bool(d.on):
 				return false   # extended: not turned
 			# +x, +z, -x, -z, then up, then +x again.
@@ -1021,6 +1034,9 @@ func use_device(c: Vector3i, how := "use") -> bool:
 				d.on = not bool(d.on)
 			"turntable":
 				WiringTurns.use(self, c, d)
+			"kinetic":
+				if not Kinetics.use(self, c, d, how):
+					return false
 			"winch":
 				WiringWinch.use(self, c, d)
 			"breaker":
@@ -1677,6 +1693,10 @@ func _evaluate() -> void:
 	# 1b. Pipes: intakes, valves, the pipe nets' pressure, pressure sensors
 	# (section 32).
 	WiringPipes.evaluate(self)
+	# 1c. Kinetics: the networks' speeds when anything changed, the
+	# speedometers' levels, what stands on a turning part carried
+	# (Docs/MineKinetics.md).
+	Kinetics.evaluate(self)
 	# 2. Net levels from every driver's output (gates' from the last tick).
 	# Pipe nets keep the pressure just worked out.
 	var old := {}
@@ -3151,6 +3171,8 @@ func readout(target: Dictionary) -> String:
 			parts.append_array(WiringTurns.readout(self, c, d))
 		if WiringWinch.is_winch(d.item):
 			parts.append_array(WiringWinch.readout(self, c, d))
+		if Kinetics.is_kinetic(d.item):
+			parts.append_array(Kinetics.readout(self, c, d))
 		if PuzzleSites.is_part(d.item) or PuzzleSites.device_sealed(self, c):
 			parts.append_array(PuzzleSites.readout(self, c, d))
 		return " | ".join(parts)
@@ -3343,6 +3365,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringPipes.build(self, root, str(def.kind), box)
 		"turntable":
 			WiringTurns.build(self, root, box)
+		"kinetic":
+			Kinetics.build(self, root, item, box, facing)
 		"winch":
 			WiringWinch.build(self, root, box)
 		"placer", "breaker":
@@ -3773,6 +3797,8 @@ func _show_device(c: Vector3i) -> void:
 			WiringPipes.show(self, c, d, node)
 		"turntable":
 			WiringTurns.show(self, c, d, node)
+		"kinetic":
+			Kinetics.show(self, d, node)
 		"winch":
 			WiringWinch.show(self, c, d, node)
 		"placer", "breaker":
@@ -3911,6 +3937,7 @@ func to_save() -> Dictionary:
 			devs[key_of(c)]["program"] = (d.program as Array).duplicate()
 		WiringTraps.save_extra(d, devs[key_of(c)])
 		WiringLogic.save_extra(d, devs[key_of(c)])
+		Kinetics.save_extra(d, devs[key_of(c)])
 		WiringKeys.save_extra(d, devs[key_of(c)])
 		WiringSecret.save_extra(d, devs[key_of(c)])
 		WiringSense.save_extra(d, devs[key_of(c)])
@@ -3999,6 +4026,7 @@ func restore(saved) -> void:
 				WiringLogic.restore_extra(devices[at], e)
 				WiringKeys.restore_extra(devices[at], e)
 				WiringSense.restore_extra(devices[at], e)
+				Kinetics.restore_extra(devices[at], e)
 				WiringPortal.restore_extra(self, devices[at], e)
 				if WiringSecret.is_secret(devices[at].item):
 					WiringSecret.restore_extra(devices[at], e)

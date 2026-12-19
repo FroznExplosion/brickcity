@@ -1,0 +1,172 @@
+# Mine world: kinetics -- shafts, cogs and what they turn
+
+The user, 2026-12-18: gears, axles and the like, as in the Create mod for
+Minecraft, but "no physics gears, axles": they talk to each other in code, not
+by touching. A player standing on a spinning gear spins at its rpm; one
+standing on a spinning axle is carried off it -- not by physics, by knowing
+what is under the feet. And: what else would complete it and work with the
+wiring? 2026-12-19: "write up the doc and start on gears and things".
+
+This is the plan (sections 1-6) and what is built (7 on).
+
+## 1. The idea in one paragraph
+
+A kinetic part is a wiring device (the wiring's grid, its DEVICES table, its
+save, its seal), with an **axis**. Parts that touch along their axis are
+joined; cogs side by side mesh. Joined and meshed parts make a **network**;
+a network's speeds are worked out **once, when something in it changes** (a
+part placed or broken, a source switched, a clutch thrown) by walking it from
+its sources. Nothing turns in the physics engine and nothing is worked out a
+frame: the parts are drawn turning by a shader from their speed and the time,
+and what stands on one is moved by a rule (section 4).
+
+## 2. Parts (stage K1 unless said)
+
+Every part is one stud, a brick tall, with a facing; its axis is its facing's
+line (x, z, or up: y).
+
+| Part | Does |
+|---|---|
+| **Shaft** | joins what is before and after it along its axis |
+| **Cog** | a shaft with a small gear on it: also meshes with cogs beside it (in the plane across its axis, the same axis): the other way round, the same speed |
+| **Large cog** | a gear 3 studs across on one stud: meshes with cogs a diagonal away (the same axis): the cog turns twice as fast, the other way; on an upright axis it is a 3-stud turntable to stand on |
+| **Gearbox** | a box joining up to six shafts on its faces, turning the line through right angles; opposite faces turn opposite ways (a bevel cross) |
+| **Hand crank** | a source: RMB turns it (32 rpm) for two seconds more; shift + RMB the other way |
+| **Motor** | a source, the wiring's way in: powered, it turns at its speed (RMB: 16, 32, 64, 128 rpm; shift + RMB the direction) |
+| **Clutch** | a shaft that comes apart while powered |
+| **Gearshift** | a shaft that turns what is after it the other way while powered |
+| **Speedometer** | a shaft that gives the wiring its speed as a level (256 rpm = 15), out of every side |
+| Water wheel (K2) | a source turned by the water running past it (`BrickFluid.flow_at`): speed by the flow |
+| Windmill bearing (K3) | a source: sails of placed bricks, faster higher up |
+
+A network with two sources that disagree (different speeds, or different
+ways round at a meeting) **jams**: every part in it stops and shows it
+(a red mark, the wrench says "jammed"). So does a loop of cogs that would
+have to turn two ways at once.
+
+## 3. How it runs (the performance the user asked for)
+
+- **The graph.** Each part's joins come from its kind, its axis and its
+  neighbours' (table in 2): along the axis (ratio 1; a gearbox's faces by
+  their side), cogs side by side (-1), a cog a diagonal from a large cog (-2
+  one way, -1/2 the other). A clutch's join is cut while powered; a
+  gearshift's is -1 while powered.
+- **Solved on change only.** The wiring's tick asks the kinetics once
+  (`Kinetics.evaluate`): if the parts, or a source's or clutch's state,
+  differ from the last solve, every network is walked again from its
+  sources (a flood: each part gets its speed from the join it was reached
+  by; a part reached twice at two speeds jams its network). Otherwise
+  nothing. A quiet machine costs nothing.
+- **Drawn by the shader.** A turning part's meshes use one spatial shader
+  (`shaders/kinetic_spin.gdshader`) that turns the vertices about the part's
+  axis by `a0 + rpm * (t - t0)`: the speed, an angle and a start time are
+  instance uniforms set when its speed changes (the angle carried over, so
+  it never jumps), and the time is one global uniform set once a frame. A
+  thousand turning cogs cost the GPU's vertex work and no CPU.
+- **Colliders stay still.** A part's collider is round across its axis (a
+  cylinder) or its box, and never turns: a turning round thing has the same
+  shape at every angle.
+- **Stress (K2).** Sources give stress capacity, users take some (a fan, a
+  millstone); a network asking more than it has stops. One sum a network,
+  worked out with the walk.
+
+## 4. Standing on what turns (K1)
+
+No physics: the wiring's floor rule (the glue and ice tiles' way,
+MineWiring.md 42.8) asks what part is under each pawn's feet.
+
+- On a part with an **upright axis** (a cog, a large cog): the pawn is
+  carried round the axis: its feet move at `w x r` (r from the axis to the
+  feet) and it turns at `w` (the player's view turns with it).
+- On a part with a **level axis** (a shaft, a cog on its side): its top
+  moves at `w * radius` across the axis, and the pawn is carried that way --
+  off it, unless it walks against it.
+- `Pawn.floor_move` (m/s) and `Pawn.floor_turn` (rad/s) carry it; the
+  wiring sets them each tick and clears them when the pawn steps off. The
+  pawn moves by `move_and_collide` (walls stop it); the player's camera
+  turns by `floor_turn`.
+
+## 5. With the wiring
+
+- **In**: the motor (power turns it), the clutch, the gearshift. A
+  sequencer running a gearshift is a machine that runs back and forth.
+- **Out**: the speedometer's level (a comparator on it: "only when it runs
+  fast"); later a stress gauge (K2) and a rotation sensor (a pulse a turn).
+- The parts are wiring devices: placed, broken, saved, sealed in a puzzle
+  site and moved by pistons like any other.
+
+## 6. Stages
+
+- **K1** (this): the graph, shaft, cog, large cog, gearbox, hand crank,
+  motor, clutch, gearshift, speedometer; the shader; standing on them; the
+  items, recipes, the guide's "Motion" group; `kinetic_probe`; a gate.
+- **K2**: stress; the water wheel (real water); users: **fan** (pushes
+  bodies and items along its axis, blows smoke), **millstone** (ore to
+  dust, a slow recipe), **mechanical saw and drill** (the breaker's edit
+  path, turned), **mechanical press**; a stress gauge.
+- **K3**: **belts** (carry what stands on them along, as section 4 in a
+  line), the **windmill**, the **bearing** (turns a structure of placed
+  bricks: the turntable's move, kept turning), the **rope pulley** (the
+  winch's), a **pump** that drives the hydraulics (MineWiring 32).
+- **K4**: puzzles: a gear-ratio lock (make the last shaft turn at exactly N:
+  a speedometer on a comparator), a water wheel that runs only once an
+  aqueduct is solved, temple halls with machines.
+
+Not here: free-moving gears, chains as physics, tooth-perfect meshing (the
+cogs are drawn half a tooth apart when they mesh, and turn in step).
+
+## 7. K1, built (2026-12-19)
+
+Code: `scripts/kinetics/kinetics.gd` (`Kinetics`, static, `w` untyped), the
+shader `shaders/kinetic_spin.gdshader` and its global `kinetic_time`
+(`project.godot`), hooks in `MineWiring` (DEVICES kind "kinetic", build,
+show, RMB, readout, `_live`, save; `Kinetics.evaluate` in `_evaluate` before
+the nets' levels), `Pawn.floor_move` / `floor_turn` and the player's view
+turn (`PlayerController`). The parts are items with workbench recipes and a
+"Shafts and cogs" group in the wiring guide.
+
+- **The parts as section 2 says.** Turned meshes are merged into one mesh a
+  colour, centred on the axis (the shader turns a mesh about its own
+  origin). A wrench turn steps a part +x, +z, -x, -z, up, as a piston's, and
+  builds it again (its colliders follow).
+- **Gearbox sign**: a part on a + face of the box turns as the box, on a -
+  face the other way. So straight through a gearbox the turn reverses about
+  the axis (a bevel cross), and round a corner it depends on the faces.
+- **The speeds** are solved when the signature changes (the parts, their
+  facings, the sources' speeds, the clutches' and gearshifts' power): a
+  quiet machine solves nothing (the probe: 20 ticks, 0 solves).
+- **Jammed**: a red "JAMMED" over every part of the network, the wrench says
+  so.
+- **Carry**: the cell under the feet, or an upright large cog whose disc
+  reaches the feet (its collider is a cylinder 1.45 studs round). On an
+  upright part: moved at w x r and turned at w; on a level one: moved across
+  its axis at w r. The pawn moves by `move_and_collide` while on the floor;
+  the player's camera turns by `add_look`.
+
+Cost (this desktop, 2026-12-19): a line of 2000 shafts on one motor, the
+tick that solves it 40 ms, a tick with nothing new 20 ms, of which the
+kinetics' change check is 2.7 ms -- the rest is the wiring's own tick over
+2000 devices, which runs every tick while anything turns. Cheaper change
+checks (a version the wiring bumps on a placed or broken part) when it
+matters.
+
+Tests: `kinetic_probe` 30 ok -- the crank (RMB, winds down, the other way);
+cogs side by side and a brick over, not across axes; a large cog's diagonal
+cog twice as fast the other way, not one right beside it; the gearbox's
+faces, two gearboxes do not join; clutch and gearshift powered and not; two
+motors that disagree jam, turned round they run; a speedometer's level
+lights a lamp; quiet ticks solve nothing; the carry's numbers on an upright
+large cog and a level shaft; saved and loaded; 2000 shafts; the items and
+the guide. `--gate=kinetic` (`scripts/kinetics/kinetics_gate.gd`, a window):
+in the world a lever by RMB turns a motor under an upright large cog (16
+rpm) and its diagonal cog (-32), a speedometer at 128 rpm gives 8 and lights
+its lamp; the player on foot on the disc is carried 95 degrees in a second
+(the cog 96) at the same distance from the middle (0.40 -> 0.46 m) and the
+view turns 96 degrees; the lever off, it stops and the player stands still.
+Pictures `kinetic_gears.png` and `kinetic_gears_later.png` (0.4 s apart: the
+teeth moved), `kinetic_ride.png`. The wiring, puzzle, inventory (layout
+too: the guide's group name kept short), content and place probes pass.
+
+Next: K2 (section 6): stress, the water wheel, the fan, millstone, saw,
+drill, press.
+
