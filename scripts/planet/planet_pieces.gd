@@ -111,6 +111,7 @@ var planet: Node3D
 var brick_material: Material
 var pieces: Array[Piece] = []
 var made := 0
+var spin_inherited := 0   ## groups shed with a turning parent's v + w x r (shed)
 var settled_count := 0
 var crumbs: PlanetCrumbs
 ## Counters, for the gates: hard landings, the pieces they broke off, the
@@ -144,13 +145,28 @@ func setup(world: BrickWorld, p: Node3D, material: Material) -> void:
 ## Cut each group of `groups` (block ids of `source`) out into a falling piece,
 ## moving at `linear` (world) -- or into crumbs, when it is small or the cap is
 ## full. Returns how many pieces were made.
+##
+## `angular` and `pivot`: the turning body the groups leave, and its world
+## centre of mass (IslandManager.centre_of_mass). Each group then moves at
+## v + w x r from its own box centre and keeps the turn, as
+## IslandManager.spawn's spin_pivot: the end of a swinging piece that snaps
+## off flies out on the swing instead of at the speed of the piece's middle.
 func shed(source: int, groups: Array, linear := Vector3.ZERO,
-		lines := PackedInt32Array()) -> int:
+		lines := PackedInt32Array(), angular := Vector3.ZERO,
+		pivot := Vector3.INF) -> int:
 	var n := 0
+	var spin := pivot.is_finite() and angular != Vector3.ZERO
+	var base := linear
 	for g in groups:
 		var ids: PackedInt32Array = g
 		if ids.is_empty():
 			continue
+		linear = base
+		if spin:
+			var at := (bricks.get_chunk_transform(source)
+					* bricks.get_blocks_box(source, ids)).get_center()
+			linear = base + angular.cross(at - pivot)
+			spin_inherited += 1
 		if ids.size() <= debris_max or moving() >= MAX_MOVING:
 			if ids.size() <= debris_max:
 				crumbed_small += 1
@@ -184,6 +200,8 @@ func shed(source: int, groups: Array, linear := Vector3.ZERO,
 		body.global_transform = bricks.get_chunk_transform(p.chunk) \
 				* Transform3D(Basis(), p.local_com)
 		body.linear_velocity = linear
+		if spin:
+			body.angular_velocity = angular
 		p.body = body
 		p.prev_speed = linear.length()
 		p.planet_local = planet.global_transform.affine_inverse() * body.global_transform
@@ -425,7 +443,8 @@ func _break_on_landing(p: Piece, lost: float) -> void:
 	var gone := 0
 	for g in off:
 		gone += (g as PackedInt32Array).size()
-	broke_off += shed(p.chunk, off, b.linear_velocity, p.lines)
+	broke_off += shed(p.chunk, off, b.linear_velocity, p.lines,
+			b.angular_velocity, IslandManager.centre_of_mass(b))
 	bricks.mark_chunk_whole(p.chunk)
 	p.bricks = maxi(p.bricks - gone, 1)
 	_reshape(p)
@@ -491,6 +510,8 @@ func damage(p: Piece, point: Vector3, shot: Dictionary) -> int:
 	hits += 1
 	hit_killed += killed.size()
 	var linear := Vector3.ZERO if p.settled else p.body.linear_velocity
+	var angular := Vector3.ZERO if p.settled else p.body.angular_velocity
+	var pivot := IslandManager.centre_of_mass(p.body)
 	if throw_killed:
 		crumbs.throw(bricks, p.chunk, killed, linear, point, radius * IslandManager.BLAST_CORE if blast else 0.0)
 	var gone_box := xf * bricks.get_blocks_box(p.chunk, killed)
@@ -503,7 +524,7 @@ func damage(p: Piece, point: Vector3, shot: Dictionary) -> int:
 			var off := comps.slice(1)
 			for g in off:
 				p.bricks = maxi(p.bricks - (g as PackedInt32Array).size(), 0)
-			broke_off += shed(p.chunk, off, linear, p.lines)
+			broke_off += shed(p.chunk, off, linear, p.lines, angular, pivot)
 			bricks.mark_chunk_whole(p.chunk)
 		_reshape(p)
 		_start_mesh(p)
