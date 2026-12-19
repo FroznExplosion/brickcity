@@ -1,0 +1,317 @@
+extends SceneTree
+
+## Kinetics, stage K1 (Docs/MineKinetics.md 7): the parts' joins and speeds
+## on a ground of the probe's own (solid under plate 0), no terrain.
+##
+##     godot --headless --path . --script res://tools/probes/kinetic_probe.gd
+##
+## What each group is for:
+##   crank      a hand crank's RMB turns a line of shafts and a cog at its
+##              speed, the same way; it winds down after its ticks; shift +
+##              RMB the other way.
+##   cogs       cogs side by side on one axis turn the other way, as fast
+##              (across and up); a cog on another axis is not meshed.
+##   large      a motor under an upright large cog (powered by a lever): the
+##              cog a diagonal away twice as fast, the other way; a cog right
+##              beside it not meshed.
+##   gearbox    a part on a + face turns as the box, on a - face the other
+##              way (a bevel cross): straight through, the turn reverses about
+##              the axis; two gearboxes side by side do not join.
+##   clutch / gearshift   powered: what is after it stops / turns the other
+##              way; unpowered, straight through.
+##   jam        two motors that disagree on one line: the whole line stops,
+##              jammed; one turned round agrees: it runs.
+##   meter      a speedometer's level to the wiring (64 rpm: 4) lights a lamp.
+##   quiet      solved only when something changes: ticks with nothing new
+##              solve nothing.
+##   carry      what stands on an upright large cog moves at w x r and turns
+##              at w; on a level shaft it is moved across the axis at w r.
+##   save       a motor's speed and way round come back; the speeds again.
+##   cost       a line of 2000 shafts solved, the time printed.
+
+var _pass := 0
+var _fail := 0
+var _cells := {}
+
+
+func _ok(what: String, cond: bool, detail := "") -> void:
+	if cond:
+		_pass += 1
+		print("  ok   %s" % what)
+	else:
+		_fail += 1
+		print("  FAIL %s%s" % [what, (" -- " + detail) if detail != "" else ""])
+
+
+func _solid(x: int, y: int, z: int) -> int:
+	var c := Vector3i(x, y, z)
+	if _cells.has(c):
+		return int(_cells[c])
+	return 1 if y < 0 else 0
+
+
+func _wiring() -> MineWiring:
+	_cells.clear()
+	var w := MineWiring.new()
+	w.solid_fn = _solid
+	w.clear_fn = func(lo: Vector3i, hi: Vector3i) -> Dictionary: return {}
+	w.lay_fn = func(lo: Vector3i, hi: Vector3i, _m: int) -> Dictionary: return {}
+	w.mark_fn = func(_lo: Vector3i, _hi: Vector3i, _mat: int) -> int: return 0
+	w.bodies_fn = func() -> Array: return []
+	root.add_child(w)
+	return w
+
+
+func _put(w: MineWiring, c: Vector3i, item: StringName, facing := 0, setting := 0) -> bool:
+	return w.place_device(c, item, false, true, facing, setting)
+
+
+func _ticks(w: MineWiring, n: int) -> void:
+	for i in n:
+		w.tick()
+
+
+func _rpm(w: MineWiring, c: Vector3i) -> float:
+	return Kinetics.rpm_of(w.devices[c]) if w.devices.has(c) else -999.0
+
+
+func _init() -> void:
+	ItemCatalog.load_all(true)
+	_crank()
+	_cogs()
+	_large()
+	_gearbox()
+	_switched()
+	_jam()
+	_meter()
+	_carry()
+	_save()
+	_cost()
+	_items()
+	print("KINETIC-PROBE %s (%d ok, %d fail)" % ["PASS" if _fail == 0 else "FAIL", _pass, _fail])
+	quit(0 if _fail == 0 else 1)
+
+
+func _crank() -> void:
+	print("crank")
+	var w := _wiring()
+	_put(w, Vector3i(0, 0, 0), &"hand_crank", 0)
+	for x in [1, 2]:
+		_put(w, Vector3i(x, 0, 0), &"shaft", 0)
+	_put(w, Vector3i(3, 0, 0), &"cog", 1)   # facing -x: the same axis
+	_ticks(w, 2)
+	_ok("still before it is turned", _rpm(w, Vector3i(3, 0, 0)) == 0.0)
+	w.use_device(Vector3i(0, 0, 0), "use")
+	_ticks(w, 2)
+	var all := [0, 1, 2, 3].all(func(x): return is_equal_approx(_rpm(w, Vector3i(x, 0, 0)), Kinetics.CRANK_RPM))
+	_ok("RMB: the crank, the shafts and the cog at %d rpm, the same way" % int(Kinetics.CRANK_RPM), all,
+			str([0, 1, 2, 3].map(func(x): return _rpm(w, Vector3i(x, 0, 0)))))
+	_ticks(w, Kinetics.CRANK_TICKS + 2)
+	_ok("it winds down after its ticks", _rpm(w, Vector3i(3, 0, 0)) == 0.0)
+	w.use_device(Vector3i(0, 0, 0), "use2")
+	_ticks(w, 2)
+	_ok("shift + RMB: the other way", is_equal_approx(_rpm(w, Vector3i(2, 0, 0)), -Kinetics.CRANK_RPM))
+	w.free()
+
+
+func _cogs() -> void:
+	print("cogs")
+	var w := _wiring()
+	_put(w, Vector3i(0, 0, 0), &"hand_crank", 0)
+	_put(w, Vector3i(1, 0, 0), &"cog", 0)
+	_put(w, Vector3i(1, 0, 1), &"cog", 0)   # beside it across the axis (z)
+	_put(w, Vector3i(1, 3, 0), &"cog", 0)   # a brick over it
+	_put(w, Vector3i(1, 0, -1), &"cog", 2)  # beside it, but on the z axis
+	w.use_device(Vector3i(0, 0, 0), "use")
+	_ticks(w, 2)
+	var r := Kinetics.CRANK_RPM
+	_ok("a cog beside it on its axis: the other way, as fast", is_equal_approx(_rpm(w, Vector3i(1, 0, 1)), -r))
+	_ok("a cog a brick over it: the other way", is_equal_approx(_rpm(w, Vector3i(1, 3, 0)), -r))
+	_ok("a cog on another axis: not meshed", _rpm(w, Vector3i(1, 0, -1)) == 0.0)
+	w.free()
+
+
+func _large() -> void:
+	print("large")
+	var w := _wiring()
+	_put(w, Vector3i(0, 0, 0), &"motor", Kinetics.FACE_UP, 1)   # 32 rpm
+	_put(w, Vector3i(0, 3, 0), &"large_cog", Kinetics.FACE_UP)
+	_put(w, Vector3i(1, 3, 1), &"cog", Kinetics.FACE_UP)    # a diagonal away
+	_put(w, Vector3i(-1, 3, 0), &"cog", Kinetics.FACE_UP)   # right beside it
+	_put(w, Vector3i(1, 0, 0), &"lever")
+	_ticks(w, 2)
+	_ok("unpowered, the motor is still", _rpm(w, Vector3i(0, 3, 0)) == 0.0)
+	w.use_device(Vector3i(1, 0, 0), "use")
+	_ticks(w, 3)
+	_ok("powered: the large cog at 32 rpm", is_equal_approx(_rpm(w, Vector3i(0, 3, 0)), 32.0), str(_rpm(w, Vector3i(0, 3, 0))))
+	_ok("the cog a diagonal away twice as fast, the other way", is_equal_approx(_rpm(w, Vector3i(1, 3, 1)), -64.0),
+			str(_rpm(w, Vector3i(1, 3, 1))))
+	_ok("a cog right beside a large cog: not meshed", _rpm(w, Vector3i(-1, 3, 0)) == 0.0)
+	w.free()
+
+
+func _gearbox() -> void:
+	print("gearbox")
+	var w := _wiring()
+	_put(w, Vector3i(0, 0, 0), &"motor", 0, 0)    # 16 rpm about +x
+	_put(w, Vector3i(-1, 0, 0), &"lever")
+	_put(w, Vector3i(1, 0, 0), &"gearbox")
+	_put(w, Vector3i(2, 0, 0), &"shaft", 0)
+	_put(w, Vector3i(1, 0, 1), &"shaft", 2)
+	_put(w, Vector3i(1, 0, -1), &"shaft", 2)
+	_put(w, Vector3i(1, 3, 0), &"shaft", Kinetics.FACE_UP)
+	_put(w, Vector3i(3, 0, 0), &"gearbox")
+	_put(w, Vector3i(4, 0, 0), &"gearbox")
+	_put(w, Vector3i(5, 0, 0), &"shaft", 0)
+	w.use_device(Vector3i(-1, 0, 0), "use")
+	_ticks(w, 3)
+	_ok("straight through: the turn reverses about the axis (-16)", is_equal_approx(_rpm(w, Vector3i(2, 0, 0)), -16.0),
+			str(_rpm(w, Vector3i(2, 0, 0))))
+	# The gearbox's turn g: the motor on its -x face turns -g (16), so g = -16;
+	# a part on a + face turns g, on a - face -g.
+	_ok("round the corners: +z face -16, -z face +16, up -16", is_equal_approx(_rpm(w, Vector3i(1, 0, 1)), -16.0)
+			and is_equal_approx(_rpm(w, Vector3i(1, 0, -1)), 16.0) and is_equal_approx(_rpm(w, Vector3i(1, 3, 0)), -16.0),
+			"%s %s %s" % [_rpm(w, Vector3i(1, 0, 1)), _rpm(w, Vector3i(1, 0, -1)), _rpm(w, Vector3i(1, 3, 0))])
+	_ok("two gearboxes side by side do not join", _rpm(w, Vector3i(5, 0, 0)) == 0.0)
+	w.free()
+
+
+func _switched() -> void:
+	print("clutch / gearshift")
+	for it in [&"clutch", &"gearshift"]:
+		var w := _wiring()
+		_put(w, Vector3i(0, 0, 0), &"motor", 0, 0)
+		_put(w, Vector3i(0, 0, 1), &"lever")
+		w.use_device(Vector3i(0, 0, 1), "use")
+		_put(w, Vector3i(1, 0, 0), it, 0)
+		_put(w, Vector3i(2, 0, 0), &"shaft", 0)
+		_put(w, Vector3i(1, 0, -1), &"lever")
+		_ticks(w, 3)
+		_ok("%s unpowered: straight through" % it, is_equal_approx(_rpm(w, Vector3i(2, 0, 0)), 16.0))
+		w.use_device(Vector3i(1, 0, -1), "use")
+		_ticks(w, 3)
+		if it == &"clutch":
+			_ok("clutch powered: what is after it stops", _rpm(w, Vector3i(2, 0, 0)) == 0.0, str(_rpm(w, Vector3i(2, 0, 0))))
+		else:
+			_ok("gearshift powered: what is in front turns the other way", is_equal_approx(_rpm(w, Vector3i(2, 0, 0)), -16.0),
+					str(_rpm(w, Vector3i(2, 0, 0))))
+		w.free()
+
+
+func _jam() -> void:
+	print("jam")
+	var w := _wiring()
+	_put(w, Vector3i(0, 0, 0), &"motor", 0, 0)
+	_put(w, Vector3i(0, 0, 1), &"lever")
+	_put(w, Vector3i(1, 0, 0), &"shaft", 0)
+	_put(w, Vector3i(2, 0, 0), &"motor", 0, 0)
+	_put(w, Vector3i(2, 0, 1), &"lever")
+	w.use_device(Vector3i(0, 0, 1), "use")
+	w.use_device(Vector3i(2, 0, 1), "use")
+	w.use_device(Vector3i(2, 0, 0), "use2")   # the other way round
+	_ticks(w, 3)
+	_ok("two motors that disagree: the line stops, jammed", _rpm(w, Vector3i(1, 0, 0)) == 0.0
+			and bool(w.devices[Vector3i(1, 0, 0)].get("jam", false)))
+	w.use_device(Vector3i(2, 0, 0), "use2")
+	_ticks(w, 3)
+	_ok("turned round to agree: it runs", is_equal_approx(_rpm(w, Vector3i(1, 0, 0)), 16.0)
+			and not bool(w.devices[Vector3i(1, 0, 0)].get("jam", false)))
+	w.free()
+
+
+func _meter() -> void:
+	print("meter")
+	var w := _wiring()
+	_put(w, Vector3i(0, 0, 0), &"motor", 0, 2)   # 64 rpm
+	_put(w, Vector3i(0, 0, 1), &"lever")
+	w.use_device(Vector3i(0, 0, 1), "use")
+	_put(w, Vector3i(1, 0, 0), &"speedometer", 0)
+	_put(w, Vector3i(1, 0, -1), &"lamp")
+	_ticks(w, 4)
+	_ok("a speedometer at 64 rpm gives 4", int(w.devices[Vector3i(1, 0, 0)].out) == 4, str(w.devices[Vector3i(1, 0, 0)].out))
+	_ok("  a lamp beside it lights", bool(w.devices[Vector3i(1, 0, -1)].get("lit", false)))
+	var n0 := Kinetics.solves
+	_ticks(w, 20)
+	_ok("quiet: twenty ticks with nothing new solve nothing", Kinetics.solves == n0, "%d solves" % (Kinetics.solves - n0))
+	w.free()
+
+
+func _carry() -> void:
+	print("carry")
+	var w := _wiring()
+	_put(w, Vector3i(0, 0, 0), &"motor", Kinetics.FACE_UP, 1)
+	_put(w, Vector3i(1, 0, 0), &"lever")
+	w.use_device(Vector3i(1, 0, 0), "use")
+	_put(w, Vector3i(0, 3, 0), &"large_cog", Kinetics.FACE_UP)
+	_put(w, Vector3i(5, 0, 0), &"motor", 0, 1)
+	_put(w, Vector3i(5, 0, 1), &"lever")
+	w.use_device(Vector3i(5, 0, 1), "use")
+	_put(w, Vector3i(6, 0, 0), &"shaft", 0)
+	_ticks(w, 3)
+	var mid: Vector3 = w.device_box(Vector3i(0, 3, 0)).get_center()
+	var top: float = w.device_box(Vector3i(0, 3, 0)).end.y
+	var feet := Vector3(mid.x + w._stud * 1.2, top, mid.z)
+	var on = Kinetics.under(w, feet)
+	_ok("feet on the large cog's disc a stud from its middle: it is under them", on == Vector3i(0, 3, 0), str(on))
+	var m := Kinetics.motion_at(w, Vector3i(0, 3, 0), feet)
+	var om := 32.0 * TAU / 60.0
+	_ok("carried at w x r, turned at w", Vector3(m[0]).is_equal_approx(Vector3(0, 0, -om * w._stud * 1.2))
+			and is_equal_approx(float(m[1]), om), str(m))
+	var sb: AABB = w.device_box(Vector3i(6, 0, 0))
+	var m2 := Kinetics.motion_at(w, Vector3i(6, 0, 0), Vector3(sb.get_center().x, sb.end.y, sb.get_center().z))
+	_ok("on a level shaft: moved across its axis at w r, not turned",
+			is_equal_approx(Vector3(m2[0]).z, om * Kinetics.RADIUS.shaft * w._stud) and float(m2[1]) == 0.0, str(m2))
+	w.free()
+
+
+func _save() -> void:
+	print("save")
+	var w := _wiring()
+	_put(w, Vector3i(0, 0, 0), &"motor", 0, 3)
+	_put(w, Vector3i(0, 0, 1), &"lever")
+	w.use_device(Vector3i(0, 0, 1), "use")
+	w.use_device(Vector3i(0, 0, 0), "use2")
+	_put(w, Vector3i(1, 0, 0), &"cog", 0)
+	_ticks(w, 3)
+	var before := _rpm(w, Vector3i(1, 0, 0))
+	var saved: Variant = JSON.parse_string(JSON.stringify(w.to_save()))
+	w.free()
+	var w2 := _wiring()
+	w2.restore(saved)
+	_ticks(w2, 3)
+	_ok("saved and loaded: the motor's speed and way round, the cog again (%.0f)" % before, before == -128.0
+			and is_equal_approx(_rpm(w2, Vector3i(1, 0, 0)), before), str(_rpm(w2, Vector3i(1, 0, 0))))
+	w2.free()
+
+
+func _cost() -> void:
+	print("cost")
+	var w := _wiring()
+	_put(w, Vector3i(0, 0, 0), &"motor", 0, 1)
+	_put(w, Vector3i(0, 0, 1), &"lever")
+	w.use_device(Vector3i(0, 0, 1), "use")
+	for x in range(1, 2001):
+		_put(w, Vector3i(x, 0, 0), &"shaft", 0)
+	var t0 := Time.get_ticks_usec()
+	_ticks(w, 1)
+	var t1 := Time.get_ticks_usec()
+	_ticks(w, 1)
+	var t2 := Time.get_ticks_usec()
+	print("  a line of 2000 shafts: the tick that solved it %.1f ms, the next %.1f ms (this desktop, 2026-12-19)" % [
+			(t1 - t0) / 1000.0, (t2 - t1) / 1000.0])
+	_ok("a line of 2000 shafts all turning", is_equal_approx(_rpm(w, Vector3i(2000, 0, 0)), 32.0))
+	var t3 := Time.get_ticks_usec()
+	Kinetics.evaluate(w)
+	print("  Kinetics.evaluate alone, nothing changed: %.1f ms" % ((Time.get_ticks_usec() - t3) / 1000.0))
+	w.free()
+
+
+func _items() -> void:
+	print("items")
+	var ids := [&"shaft", &"cog", &"large_cog", &"gearbox", &"hand_crank", &"motor", &"clutch", &"gearshift", &"speedometer"]
+	_ok("the parts are items", ids.all(func(i): return ItemCatalog.has(i)))
+	var in_guide := false
+	for g in WiringGuide.GROUPS:
+		if (g[1] as Array).has(&"cog"):
+			in_guide = true
+	_ok("in the wiring guide", in_guide and ids.all(func(i): return WiringGuide.TIPS.has(i)))

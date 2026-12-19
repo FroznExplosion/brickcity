@@ -1350,6 +1350,10 @@ limits/global_shader_variables/buffer_size=262144
 
 [shader_globals]
 
+kinetic_time={
+"type": "float",
+"value": 0.0
+}
 hull_mask_a={
 "type": "sampler3D",
 "value": ""

@@ -104,6 +104,11 @@ var move_mult := 1.0
 ## tile's grip (floor_grip under 1: the feet slide on). 1 elsewhere.
 var floor_speed := 1.0
 var floor_grip := 1.0
+## What turns under the feet (Docs/MineKinetics.md 4, set each tick by the
+## wiring): the floor's own motion where the feet stand, m/s (world), and
+## its turn about up, rad/s. Applied while on the floor; zero elsewhere.
+var floor_move := Vector3.ZERO
+var floor_turn := 0.0
 ## A player's pawn: slowed by ice, never frozen (PlayerController sets it).
 var is_player := false
 
@@ -540,6 +545,9 @@ func step(delta: float) -> void:
 		_ladder_walk()
 	else:
 		_walk(delta, wish, speed)
+	if floor_move != Vector3.ZERO and body.is_on_floor():
+		# Carried by a turning part: moved with it, walls stopping it.
+		body.move_and_collide(floor_move * delta)
 	_track_fall()
 
 

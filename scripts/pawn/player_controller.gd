@@ -117,6 +117,9 @@ func _process(delta: float) -> void:
 	# turns with the ground (Docs/Planets.md 11.7). Never set in the flat game.
 	if Gravity.planet != null and camera is PlayerCamera:
 		(camera as PlayerCamera).set_frame(_to_view().basis * pawn.body.global_transform.basis.orthonormalized())
+	if pawn.floor_turn != 0.0 and camera is PlayerCamera and pawn.body.is_on_floor():
+		# Standing on a turning cog: the view turns with it (Docs/MineKinetics.md 4).
+		(camera as PlayerCamera).add_look(pawn.floor_turn * delta, 0.0)
 	_sync_look()
 	if _active():
 		var basis := Basis(Vector3.UP, it.look_yaw)

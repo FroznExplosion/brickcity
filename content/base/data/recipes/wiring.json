@@ -111,6 +111,15 @@
 		{ "name": "Turntable", "inputs": { "#stone": 12, "iron_ingot": 2, "cable": 2 }, "station": "workbench", "output": "turntable", "category": "items" },
 		{ "name": "Winch", "inputs": { "wood": 6, "iron_ingot": 2, "cable": 2 }, "station": "workbench", "output": "winch", "category": "items" },
 		{ "name": "Placer", "inputs": { "#stone": 12, "wood": 3, "iron_ingot": 1, "cable": 2 }, "station": "workbench", "output": "placer", "category": "items" },
-		{ "name": "Breaker", "inputs": { "#stone": 6, "iron_ingot": 3, "cable": 2 }, "station": "workbench", "output": "breaker", "category": "items" }
+		{ "name": "Breaker", "inputs": { "#stone": 6, "iron_ingot": 3, "cable": 2 }, "station": "workbench", "output": "breaker", "category": "items" },
+		{ "name": "Shaft", "inputs": { "iron_ingot": 1 }, "station": "workbench", "output": "shaft", "category": "items", "count": 4 },
+		{ "name": "Cog", "inputs": { "wood": 2, "iron_ingot": 1 }, "station": "workbench", "output": "cog", "category": "items" },
+		{ "name": "Large cog", "inputs": { "wood": 6, "iron_ingot": 1 }, "station": "workbench", "output": "large_cog", "category": "items" },
+		{ "name": "Gearbox", "inputs": { "#stone": 4, "iron_ingot": 2 }, "station": "workbench", "output": "gearbox", "category": "items" },
+		{ "name": "Hand crank", "inputs": { "wood": 3, "iron_ingot": 1 }, "station": "workbench", "output": "hand_crank", "category": "items" },
+		{ "name": "Motor", "inputs": { "iron_ingot": 4, "cable": 4 }, "station": "workbench", "output": "motor", "category": "items" },
+		{ "name": "Clutch", "inputs": { "iron_ingot": 2, "cable": 2 }, "station": "workbench", "output": "clutch", "category": "items" },
+		{ "name": "Gearshift", "inputs": { "iron_ingot": 2, "cable": 2, "wood": 1 }, "station": "workbench", "output": "gearshift", "category": "items" },
+		{ "name": "Speedometer", "inputs": { "iron_ingot": 2, "cable": 2, "glass": 1 }, "station": "workbench", "output": "speedometer", "category": "items" }
 	]
 }
