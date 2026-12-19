@@ -269,6 +269,28 @@ a tile, and the others read the same pieces.
   has drawn (the probe's 40 cave ceilings, headless) costs as before: 42 ms
   mean, 195 worst.
 
+### 8.5 2026-12-19: a grown survey on several threads
+
+Measured on the new desktop (CLAUDE.md, The machine): `--gate=collapse`'s
+worst survey was 314-366 ms on its worker -- the pillar's foot shot out,
+grown 3 times to 18.5k bricks. Ground came down up to a third of a second
+late (no frame was slow: it is a worker). Of 363 ms: 221 the top course of 11
+tiles the store did not keep (the edit and the grown ring; packed one after
+another), 123 sampling the region's cells (again at every size it grew
+through), ~20 the solve itself. The same survey with those tiles kept: 65 ms.
+
+- `TopCache::prefetch`: before an attempt reads its columns' tops, every tile
+  it covers that the store does not keep is packed on half the cores at once
+  (std::thread, each in the survey's part, `brick::current_part`). The store
+  keeps them as before, so the redraw finds them packed.
+- The region's cells are sampled a row of columns a thread, each with its own
+  Sampler, when the region holds 50,000 cells or more
+  (`SAMPLE_THREADED_CELLS`); smaller ones (almost every shot) stay on the
+  survey's thread.
+- Worst survey 363 -> 112-120 ms (tops 221 -> 50, sample 123 -> 45); the
+  surveys after it 65 -> 36 ms. Ground nobody has drawn is still the cost
+  (a tile's pack is the sample, section 8.4).
+
 ### 8.3 2026-11-21: walking in a cave
 
 `--gate=stop --walk --cave` starts the walk in a cave room 4-28 m under the

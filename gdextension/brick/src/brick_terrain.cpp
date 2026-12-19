@@ -1009,6 +1009,7 @@ static inline int part_bound(const BColumn &c, int part) {
 int brick::bake_part() { return island_pieces() ? t_part : 0; }
 brick::PartScope::PartScope(int part) : was(t_part) { t_part = part; }
 brick::PartScope::~PartScope() { t_part = was; }
+int brick::current_part() { return t_part; }
 
 bool placed_at(int x, int course, int z, int &rx, int &rz, int &rsx, int &rsz) {
     if (g_placed.size() == 0) {
