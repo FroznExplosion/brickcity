@@ -674,6 +674,8 @@ struct PartScope {
     explicit PartScope(int part);
     ~PartScope();
 };
+/// The part this thread reads (PartScope's), to carry into a helper thread.
+int current_part();
 
 /// A tile's top course packed into pieces (pack_tile's output): `owner` is
 /// TILE x TILE, x fastest, the piece owning each column's top course or -1.
