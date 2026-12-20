@@ -21,8 +21,21 @@ extends RefCounted
 ##   drill   bites the brick in front as the breaker does (WiringBore.dig),
 ##           one every DRILL_S at 32 rpm.
 ##   saw     the same, only wood and leaves, every SAW_S.
+##
+## K3 (Docs/MineKinetics.md 9):
+##   belt     drops on it ride along at its top's speed; one reaching a
+##            millstone or press at its end goes into its slots.
+##   windmill a source of WIND_RPM while nothing stands where its sails sweep
+##            (SAIL studs round its axle, level only).
+##   bearing  each quarter turn of its shaft turns the bricks clutched on its
+##            top a quarter (WiringTurns' group and the mover), one move at a
+##            time.
+##   pulley   each half turn winds the brick its rope hooks (WiringWinch's
+##            hook and group) a course up (+rpm) or lets it a course down,
+##            ROPE courses of rope.
+##   pump     WiringPipes' pump, a level of pressure for every PUMP_RPM.
 
-const MACHINES := ["fan", "mill", "press", "drill", "saw"]
+const MACHINES := ["fan", "mill", "press", "drill", "saw", "belt", "bearing", "pulley"]
 const SLOTS := 9
 const TICK := 0.1
 ## The speed a machine's times are given at.
@@ -37,6 +50,15 @@ const PUSH := 2.0
 const PUSH_MAX := 6.0
 const DRILL_S := 1.0
 const SAW_S := 0.5
+const WIND_RPM := 16.0
+## A windmill's sails, studs from its axle.
+const SAIL := 2
+## A rope pulley: courses a turn; its rope's length (courses).
+const PULLEY_COURSES := 2.0
+const ROPE := 16
+const PUMP_RPM := 8.0
+## MineWiring's PUSHES_PER_TICK (kept in step by hand).
+const PUSHES_PER_TICK := 4
 const SIDES: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]
 
 ## Probes: the water's push at a point (terrain frame) instead of BrickFluid.
@@ -148,6 +170,53 @@ static func wheel_rpm(w, c: Vector3i, d: Dictionary) -> float:
 	return clampf(roundf(torque * WHEEL_K), -WHEEL_MAX, WHEEL_MAX)
 
 
+# --- the windmill, the pump ---------------------------------------------------------------
+
+## The cells a windmill's sails sweep, in the stud in front of it (it stands
+## on a tower; its shaft goes out of its back): that stud, SAIL studs across,
+## and as many courses up and down as reach that far.
+static func sweep(w, c: Vector3i, d: Dictionary) -> Array[Vector3i]:
+	var out: Array[Vector3i] = []
+	var ax := Kinetics.axis_of(d)
+	if ax == 1:
+		return out
+	var across := Vector3i(0, 0, 1) if ax == 0 else Vector3i(1, 0, 0)
+	var nb := ceili(float(SAIL) * float(w._stud) / (float(w._plate) * 3.0))
+	for a in range(-SAIL, SAIL + 1):
+		for b in range(-nb, nb + 1):
+			var base: Vector3i = Kinetics.front_of(c, d) + across * a + Vector3i(0, 3 * b, 0)
+			for y in 3:
+				out.append(base + Vector3i(0, y, 0))
+	return out
+
+
+## WIND_RPM while the sweep is clear (no ground, no other part), else 0.
+static func windmill_rpm(w, c: Vector3i, d: Dictionary) -> float:
+	var cells := sweep(w, c, d)
+	if cells.is_empty():
+		d["blocked"] = "lay it on its side: sails turn on a level axle"
+		return 0.0
+	for k in cells:
+		var o = w._device_at(k)
+		if w._solid(k) or (o != null and o != c):
+			d["blocked"] = "the sails are blocked at %s" % str(k)
+			return 0.0
+	d["blocked"] = ""
+	return WIND_RPM
+
+
+## A mechanical pump's pressure while turning: a level a PUMP_RPM, 15 at most.
+static func pump_level(d: Dictionary) -> int:
+	var r := absf(Kinetics.rpm_of(d))
+	if r < Kinetics.EPS or Kinetics.stopped(d):
+		return 0
+	return clampi(ceili(r / PUMP_RPM), 1, 15)
+
+
+static func is_bearing(item: StringName) -> bool:
+	return item == &"mechanical_bearing"
+
+
 # --- the tick --------------------------------------------------------------------------
 
 ## Each turning machine does its work (Kinetics.evaluate, after the solve).
@@ -162,6 +231,7 @@ static func tick(w, cells: Array) -> void:
 		if absf(rpm) < Kinetics.EPS or Kinetics.stopped(d):
 			if k != "fan":
 				_absorb(w, c, d, k)
+			d["acc"] = 0.0
 			continue
 		match k:
 			"fan":
@@ -171,6 +241,13 @@ static func tick(w, cells: Array) -> void:
 				_work(w, c, d, k, rpm)
 			"drill", "saw":
 				_bite(w, c, d, k, rpm)
+			"belt":
+				_belt(w, c, d)
+			"bearing":
+				# Quarters of the shaft's turn (+rpm: anticlockwise from above).
+				d["acc"] = clampf(float(d.get("acc", 0.0)) + rpm * TICK / 60.0 * 4.0, -1.99, 1.99)
+			"pulley":
+				d["acc"] = clampf(float(d.get("acc", 0.0)) + rpm * TICK / 60.0 * PULLEY_COURSES, -1.99, 1.99)
 	_push_pawns(w, pushed)
 
 
@@ -397,7 +474,129 @@ static func act(w, c: Vector3i, d: Dictionary) -> void:
 			d["last"] = WiringBore._break(w, at, d)
 
 
+# The belt
+
+## Drops on a belt ride at its top's speed; one that would ride into a
+## millstone or press it works goes into its slots.
+static func _belt(w, c: Vector3i, d: Dictionary) -> void:
+	if w.drops == null:
+		return
+	var box: AABB = w.device_box(c)
+	var v: Vector3 = Kinetics.motion_at(w, c, box.get_center())[0]
+	if v.length() < 1e-4:
+		return
+	var on := AABB(box.position - Vector3(0.02, 0.02, 0.02), box.size + Vector3(0.04, 0.6, 0.04))
+	var step := Vector3i(signi(roundi(signf(v.x))), 0, signi(roundi(signf(v.z))))
+	var into = w._device_at(c + step)
+	var feed: Dictionary = {}
+	if into != null and w.devices.has(into) and has_slots(Kinetics.kind(w.devices[into].item)):
+		feed = w.devices[into]
+		on_place(w, into, feed)
+	var took := false
+	var i := 0
+	while i < w.drops.drops.size():
+		var dr: Dictionary = w.drops.drops[i]
+		var p: Vector3 = dr.pos
+		if not on.has_point(p):
+			i += 1
+			continue
+		var ahead: Vector3 = p + v * TICK
+		if not feed.is_empty() and (w.device_box(into) as AABB).grow(0.05).has_point(Vector3(ahead.x, (w.device_box(into) as AABB).get_center().y, ahead.z)):
+			var s: ItemStack = dr.stack
+			if not recipe_of(table_of(Kinetics.kind(feed.item)), s.id).is_empty():
+				var left := put(feed.slots, s.id, s.count)
+				if left < s.count:
+					took = true
+					d["fed"] = int(d.get("fed", 0)) + s.count - left
+					if left <= 0:
+						w.drops._remove(i)
+						continue
+					s.count = left
+			i += 1
+			continue
+		if not w._solid(Vector3i(floori(ahead.x / w._stud), floori((ahead.y + 0.02) / w._plate), floori(ahead.z / w._stud))):
+			dr.pos = ahead
+			dr.rest = false
+		i += 1
+	if took and w.host != null and w.host.has_method("world_items_changed"):
+		w.host.world_items_changed()
+
+
+# The bearing and the rope pulley (MineWiring._evaluate, after the winches)
+
+## Each bearing turns its bricks a quarter, and each pulley winds a course,
+## for every whole quarter (course) its shaft has turned; one move at a time,
+## a stall kept and tried again.
+static func movers(w) -> void:
+	for c in w.devices.keys():
+		if not w.devices.has(c):
+			continue
+		var d: Dictionary = w.devices[c]
+		var k := Kinetics.kind(d.item)
+		if k != "bearing" and k != "pulley":
+			continue
+		var acc := float(d.get("acc", 0.0))
+		if absf(acc) < 1.0 or not w._moves.is_empty() or w._pushes >= PUSHES_PER_TICK:
+			continue
+		var sgn := 1 if acc > 0.0 else -1
+		if k == "bearing":
+			var t := -sgn   # + anticlockwise from above is a turn left
+			var g: Dictionary = WiringTurns.group(w, c, t)
+			if g.has("stall"):
+				d["stall"] = str(g.stall)
+				continue
+			d["stall"] = ""
+			if not (g.bricks as Array).is_empty():
+				w._move(g, Vector3i.ZERO, t, WiringTurns.pivot(w, c))
+				d["turns"] = posmod(int(d.get("turns", 0)) + t, 4)
+		else:
+			var g := pulley_group(w, c, sgn)
+			if g.has("stall"):
+				d["stall"] = str(g.stall)
+				continue
+			d["stall"] = ""
+			w._move(g, Vector3i(0, 3 * sgn, 0))
+			d["moved"] = int(d.get("moved", 0)) + sgn
+		if w.devices.has(c):
+			d["acc"] = acc - float(sgn)
+
+
+## What a course of `dir` (+1 up) moves for the pulley at `c`: WiringWinch's
+## group, or {"stall": why}.
+static func pulley_group(w, c: Vector3i, dir: int) -> Dictionary:
+	var h: Dictionary = WiringWinch.hook(w, c)
+	if h.is_empty() or (h.brick as Dictionary).is_empty():
+		return {"stall": "nothing hooked"}
+	if dir < 0 and int(h.brick.course) - 1 < floori(c.y / 3.0) - ROPE:
+		return {"stall": "the rope's end"}
+	var g: Dictionary = WiringWinch.group(w, c, dir)
+	if g.is_empty():
+		return {"stall": "nothing hooked"}
+	return g
+
+
+## What hangs on a rope pulley is held up (the collapse leaves it).
+static func held_cells(w, out: Dictionary) -> void:
+	for c in w.devices:
+		if Kinetics.kind(w.devices[c].item) != "pulley":
+			continue
+		var h: Dictionary = WiringWinch.hook(w, c)
+		if h.is_empty() or (h.brick as Dictionary).is_empty():
+			continue
+		for b in WiringWinch.clutched(w, h.brick):
+			for col: Vector2i in b.cols:
+				out[Vector3i(col.x, int(b.course) * 3, col.y)] = true
+
+
 # --- the readout -----------------------------------------------------------------------
+
+## A kind's item (the look needs the item to know a part's axis).
+static func item_of(k: String) -> StringName:
+	for it in Kinetics.KINDS:
+		if Kinetics.KINDS[it] == k:
+			return it
+	return &""
+
 
 static func readout(_w, _c: Vector3i, d: Dictionary) -> Array[String]:
 	var out: Array[String] = []
@@ -423,6 +622,31 @@ static func readout(_w, _c: Vector3i, d: Dictionary) -> Array[String]:
 			out.append("breaks the brick in front, one a second at 32 rpm")
 		"saw":
 			out.append("cuts wood and leaves in front, two a second at 32 rpm")
+		"belt":
+			out.append("carries what stands or lies on it; feeds a millstone or press at its end")
+			if int(d.get("fed", 0)) > 0:
+				out.append("fed %d" % int(d.fed))
+		"windmill":
+			if str(d.get("blocked", "")) != "":
+				out.append(str(d.blocked))
+			else:
+				out.append("the wind turns it at %d rpm (shift + RMB: the other way)" % int(WIND_RPM))
+		"bearing":
+			out.append("turns the bricks on its top a quarter for each quarter turn")
+			if Kinetics.axis_of(d) == 1 and str(d.get("stall", "")) != "":
+				out.append("stalled: %s" % d.stall)
+		"pulley":
+			var h: Dictionary = WiringWinch.hook(_w, _c)
+			if h.is_empty():
+				out.append("no room for its rope in front")
+			elif (h.brick as Dictionary).is_empty():
+				out.append("its rope rests on the ground: nothing to lift")
+			else:
+				out.append("hooked %d bricks: + winds up, - lets down" % mini(WiringWinch.clutched(_w, h.brick).size(), WiringWinch.WINCH_LIMIT + 1))
+			if str(d.get("stall", "")) != "" and str(d.stall) != "nothing hooked":
+				out.append("stalled: %s" % d.stall)
+		"pump":
+			out.append("a level of pressure a %d rpm turned, 15 at most" % int(PUMP_RPM))
 	if d.has("last") and MACHINES.has(k):
 		out.append(str(d.last))
 	return out
@@ -479,6 +703,65 @@ static func build(w, root: Node3D, k: String, box: AABB, facing: int, axis: Node
 			Kinetics.add_part(parts, iron, Kinetics._cyl_mesh(stud * 0.12, length * 0.6), Transform3D.IDENTITY)
 			Kinetics.add_part(parts, Kinetics.COL_BRASS, Kinetics._cyl_mesh(stud * 0.36, length * 0.18, 8),
 					Transform3D(Basis.IDENTITY, Vector3(0, fs * length * 0.3, 0)))
+			Kinetics._box_shape(body, box.size, Vector3(0, box.size.y * 0.5, 0))
+		"belt":
+			# A dark band (still) and a roller at each end (turning).
+			var run := Vector3(0, 0, 1) if Kinetics.axis_for(item_of(k), facing) == 0 else Vector3(1, 0, 0)
+			var vert := Vector3(1, 0, 0) if run.z != 0.0 else Vector3(0, 0, 1)
+			var plate: float = w._plate
+			w._add_box(still, run * stud * 0.98 + Vector3(0, stud * 0.9, 0) + vert * plate * 0.7, Vector3.ZERO,
+					w._mat(Color(0.2, 0.19, 0.19), 0.9))
+			for e in [-1.0, 1.0]:
+				Kinetics.add_part(parts, iron, Kinetics._cyl_mesh(plate * 0.42, stud * 0.94, 10),
+						Transform3D(Basis.IDENTITY, run * e * stud * 0.38))
+				Kinetics.add_part(parts, Color(0.3, 0.3, 0.32), Kinetics._box_mesh(Vector3(plate * 0.86, stud * 0.1, plate * 0.12) if run.z == 0.0 else Vector3(plate * 0.12, stud * 0.1, plate * 0.86)),
+						Transform3D(Basis.IDENTITY, run * e * stud * 0.38))
+			Kinetics._box_shape(body, box.size, Vector3(0, box.size.y * 0.5, 0))
+		"windmill":
+			w._add_box(root, Vector3(stud * 0.7, box.size.y, stud * 0.7), Vector3(0, box.size.y * 0.5, 0),
+					w._mat(Kinetics.COL_WOOD.darkened(0.25), 0.8))
+			Kinetics.add_part(parts, iron, Kinetics._cyl_mesh(stud * 0.12, length * 2.0),
+					Transform3D(Basis.IDENTITY, Vector3(0, fs * length * 0.5, 0)))
+			Kinetics.add_part(parts, Kinetics.COL_WOOD, Kinetics._cyl_mesh(stud * 0.22, length * 0.3, 10),
+					Transform3D(Basis.IDENTITY, Vector3(0, fs * length, 0)))
+			var reach := stud * float(SAIL) * 0.98
+			for i in 4:
+				var a := TAU * i / 4.0
+				var dir := Vector3(cos(a), 0, sin(a))
+				var rot := Basis(Vector3.UP, -a)
+				Kinetics.add_part(parts, Kinetics.COL_WOOD, Kinetics._box_mesh(Vector3(reach, stud * 0.06, stud * 0.08)),
+						Transform3D(rot, dir * reach * 0.5 + Vector3(0, fs * length, 0)))
+				Kinetics.add_part(parts, Color(0.9, 0.87, 0.78), Kinetics._box_mesh(Vector3(reach * 0.7, stud * 0.03, stud * 0.5)),
+						Transform3D(rot, dir * reach * 0.6 + Vector3(0, fs * length, 0) + rot * Vector3(0, 0, stud * 0.25)))
+			Kinetics._box_shape(body, box.size, Vector3(0, box.size.y * 0.5, 0))
+		"bearing":
+			var plate: float = w._plate
+			w._add_box(root, Vector3(box.size.x * 0.98, plate * 2.2, box.size.z * 0.98), Vector3(0, plate * 1.1, 0),
+					w._mat(Color(0.36, 0.37, 0.4), 0.55))
+			var y_top := plate * 2.6 - box.size.y * 0.5
+			Kinetics.add_part(parts, Color(0.62, 0.64, 0.68), Kinetics._cyl_mesh(stud * 0.95, plate * 0.78, 24),
+					Transform3D(Basis.IDENTITY, Vector3(0, y_top, 0)))
+			Kinetics.add_part(parts, Color(0.85, 0.2, 0.15), Kinetics._box_mesh(Vector3(stud * 0.9, plate * 0.12, stud * 0.14)),
+					Transform3D(Basis.IDENTITY, Vector3(stud * 0.3, y_top + plate * 0.42, 0)))
+			Kinetics._box_shape(body, box.size, Vector3(0, box.size.y * 0.5, 0))
+		"pulley":
+			var plate: float = w._plate
+			var frame = w._mat(Color(0.42, 0.3, 0.18), 0.7)
+			w._add_box(root, Vector3(stud * 0.96, plate * 0.8, stud * 0.96), Vector3(0, plate * 0.4, 0), frame)
+			Kinetics.add_part(parts, iron, Kinetics._cyl_mesh(stud * 0.1, length), Transform3D.IDENTITY)
+			Kinetics.add_part(parts, Color(0.3, 0.31, 0.34), Kinetics._cyl_mesh(plate * 0.8, length * 0.66, 12), Transform3D.IDENTITY)
+			Kinetics.add_part(parts, Color(0.72, 0.62, 0.42), Kinetics._box_mesh(Vector3(plate * 1.7, length * 0.5, stud * 0.06)), Transform3D.IDENTITY)
+			var rope: MeshInstance3D = w._add_box(root, Vector3(stud * 0.06, 1.0, stud * 0.06), Vector3.ZERO,
+					w._mat(Color(0.72, 0.62, 0.42), 0.8))
+			rope.name = "Rope"
+			rope.visible = false
+			Kinetics._box_shape(body, box.size, Vector3(0, box.size.y * 0.5, 0))
+		"pump":
+			w._add_box(still, Vector3(stud * 0.86, length * 0.7, stud * 0.86), Vector3.ZERO, w._mat(Color(0.23, 0.36, 0.5), 0.5))
+			w._add_box(still, Vector3(stud * 0.9, length * 0.1, stud * 0.3), Vector3(0, 0, stud * 0.3), w._mat(Color(0.5, 0.75, 0.95, 1.0), 0.2))
+			Kinetics.add_part(parts, iron, Kinetics._cyl_mesh(stud * 0.12, length), Transform3D.IDENTITY)
+			Kinetics.add_part(parts, Kinetics.COL_BRASS, Kinetics._box_mesh(Vector3(stud * 0.5, length * 0.06, stud * 0.08)),
+					Transform3D(Basis.IDENTITY, Vector3(0, length * 0.44, 0)))
 			Kinetics._box_shape(body, box.size, Vector3(0, box.size.y * 0.5, 0))
 		"drill", "saw":
 			w._add_box(still, Vector3(stud * 0.94, length * 0.5, stud * 0.94), Vector3(0, -fs * length * 0.24, 0),

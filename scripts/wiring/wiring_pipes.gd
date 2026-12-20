@@ -54,7 +54,8 @@ const READ_EVERY := 5
 
 const KINDS := {&"pipe_straight": "pipepiece", &"pipe_elbow": "pipepiece", &"pipe_tee": "pipepiece",
 		&"intake": "intake", &"valve": "valve", &"pressure_sensor": "psensor", &"pump": "pump",
-		&"outlet": "outlet", &"water_jet": "jet", &"hose_reel": "reel"}
+		&"outlet": "outlet", &"water_jet": "jet", &"hose_reel": "reel",
+		&"mechanical_pump": "pump"}
 ## How far down a hose reel's hose goes (courses).
 const REEL_COURSES := 16
 ## What gives pressure: an intake, a pump, a hose reel's end.
@@ -227,9 +228,15 @@ static func evaluate(w) -> void:
 					d.out = p
 					w._show_device(c)
 		if pump:
-			# Powered (the tick before's wires, as a valve) and wet: 15.
+			# Powered (the tick before's wires, as a valve) and wet: 15. A
+			# mechanical pump (MineKinetics.md 9): turning, a level for every
+			# KineticMachines.PUMP_RPM rpm.
 			var on: bool = w.power_in(c) > 0
-			var p := LEVEL if on and bool(d.get("wet", false)) else 0
+			var full := LEVEL
+			if Kinetics.is_kinetic(d.item):
+				full = KineticMachines.pump_level(d)
+				on = full > 0
+			var p := full if on and bool(d.get("wet", false)) else 0
 			if on != bool(d.on) or p != int(d.out):
 				d.on = on
 				d.out = p
@@ -967,7 +974,8 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 				out.append("hose %d courses down" % (floori(c.y / float(COURSE)) - e.y))
 			out.append("pressure %d" % int(d.out))
 		"pump":
-			out.append("powered" if bool(d.on) else "no power")
+			if not Kinetics.is_kinetic(d.item):
+				out.append("powered" if bool(d.on) else "no power")
 			out.append("still water touching it" if bool(d.get("wet", false)) else "no still water touching it")
 			out.append("gives %d" % int(d.out))
 	return out

@@ -45,6 +45,24 @@ extends SceneTree
 ##   press      sand to sandstone.
 ##   drill      at 32 rpm it breaks the brick in front in a second.
 ##   saw        it cuts wood in front, and leaves stone alone.
+##
+## K3 (section 9):
+##   belt       a motor turns a line of three belts (joined end to end) at its
+##              speed; what stands on one is carried the way it runs; a drop
+##              on its far end rides it into a millstone's slots.
+##   windmill   high up, clear round: 16 rpm through a shaft; a brick in its
+##              sails' sweep stops it; shift + RMB the other way.
+##   bearing    a motor under a bearing (16 rpm): after a quarter turn of the
+##              shaft the 2x1 on its top has turned a quarter left (+rpm is
+##              anticlockwise from above), still one placed brick; held up;
+##              the motor off, it turns no more.
+##   pulley     on a ledge, its rope to a brick on the ground: turned + it
+##              winds it up a course in about half a turn, held; turned back
+##              it lets it down; on the ground it stalls.
+##   held       a part stands on ground or on another part, or hangs on a
+##              part on its axle; alone in the air it breaks.
+##   pump       turned at 32 rpm with a puddle touching it: its pipes 4; 64
+##              rpm: 8; stopped: 0.
 
 var _pass := 0
 var _fail := 0
@@ -109,6 +127,12 @@ func _init() -> void:
 	_fan()
 	_mill()
 	_bites()
+	_belt()
+	_windmill()
+	_bearing()
+	_pulley()
+	_pump()
+	_held()
 	_items()
 	print("KINETIC-PROBE %s (%d ok, %d fail)" % ["PASS" if _fail == 0 else "FAIL", _pass, _fail])
 	quit(0 if _fail == 0 else 1)
@@ -486,10 +510,212 @@ func _bites() -> void:
 func _items() -> void:
 	print("items")
 	var ids := [&"shaft", &"cog", &"large_cog", &"gearbox", &"hand_crank", &"motor", &"clutch", &"gearshift", &"speedometer",
-			&"water_wheel", &"fan", &"millstone", &"mechanical_press", &"mechanical_drill", &"mechanical_saw", &"stress_gauge"]
+			&"water_wheel", &"fan", &"millstone", &"mechanical_press", &"mechanical_drill", &"mechanical_saw", &"stress_gauge",
+			&"belt", &"windmill", &"mechanical_bearing", &"rope_pulley", &"mechanical_pump"]
 	_ok("the parts are items", ids.all(func(i): return ItemCatalog.has(i)))
 	var in_guide := false
 	for g in WiringGuide.GROUPS:
 		if (g[1] as Array).has(&"cog"):
 			in_guide = true
 	_ok("in the wiring guide", in_guide and ids.all(func(i): return WiringGuide.TIPS.has(i)))
+
+
+# --- K3 ------------------------------------------------------------------------------
+
+var _placed := {}
+
+
+## A wiring whose edits are real on the probe's own cells (the bricks a
+## bearing or a pulley moves): placed bricks remembered as rectangles.
+func _wiring_b() -> MineWiring:
+	var w := _wiring()
+	_placed.clear()
+	w.rect_fn = func(x: int, course: int, z: int) -> Vector4i: return _placed.get(Vector3i(x, course, z), Vector4i())
+	w.clear_fn = func(lo: Vector3i, hi: Vector3i) -> Dictionary: return _box_edit(lo, hi, 0)
+	w.lay_fn = _box_edit
+	w.mark_fn = _mark
+	return w
+
+
+func _box_edit(lo: Vector3i, hi: Vector3i, mat: int) -> Dictionary:
+	var n := 0
+	for x in range(lo.x, hi.x + 1):
+		for y in range(lo.y, hi.y + 1):
+			for z in range(lo.z, hi.z + 1):
+				_placed.erase(Vector3i(x, floori(y / 3.0), z))
+				_cells[Vector3i(x, y, z)] = mat
+				n += 1
+	return {"tiles": PackedInt32Array(), "changed": n, "box_lo": lo, "box_hi": hi}
+
+
+func _mark(lo: Vector3i, hi: Vector3i, mat: int) -> int:
+	var n := 0
+	for course in range(floori(lo.y / 3.0), floori(hi.y / 3.0) + 1):
+		for x in range(lo.x, hi.x + 1):
+			for z in range(lo.z, hi.z + 1):
+				var all := true
+				for q in 3:
+					all = all and _solid(x, course * 3 + q, z) == mat
+				if all:
+					_placed[Vector3i(x, course, z)] = Vector4i(lo.x, lo.z, hi.x - lo.x + 1, hi.z - lo.z + 1)
+					n += 1
+	return n
+
+
+func _brick(x: int, course: int, z: int, sx := 1, sz := 1) -> void:
+	var lo := Vector3i(x, course * 3, z)
+	var hi := Vector3i(x + sx - 1, course * 3 + 2, z + sz - 1)
+	_box_edit(lo, hi, 5)
+	_mark(lo, hi, 5)
+
+
+func _is_brick(x: int, course: int, z: int, sx := 1, sz := 1) -> bool:
+	for bx in range(x, x + sx):
+		for bz in range(z, z + sz):
+			if _placed.get(Vector3i(bx, course, bz), Vector4i()) != Vector4i(x, z, sx, sz):
+				return false
+			for q in 3:
+				if _solid(bx, course * 3 + q, bz) == 0:
+					return false
+	return true
+
+
+func _belt() -> void:
+	print("belt")
+	var w := _wiring()
+	_put(w, Vector3i(-1, 0, 0), &"lever")
+	_put(w, Vector3i(0, 0, 0), &"motor", 0, 1)   # 32 rpm about +x
+	for z in 3:
+		_put(w, Vector3i(1, 0, z), &"belt", 2)    # running +z: its axis x
+	_put(w, Vector3i(1, 0, 3), &"millstone", Kinetics.FACE_UP)
+	var drops := DroppedItems.new()
+	w.drops = drops
+	w.use_device(Vector3i(-1, 0, 0), "use")
+	_ticks(w, 2)
+	_ok("a motor at its side turns three belts end to end at 32 rpm",
+			[0, 1, 2].all(func(z): return is_equal_approx(_rpm(w, Vector3i(1, 0, z)), 32.0)),
+			str([0, 1, 2].map(func(z): return _rpm(w, Vector3i(1, 0, z)))))
+	var feet := Vector3(1.5 * w._stud, w._plate, 1.5 * w._stud)
+	var under = Kinetics.under(w, feet)
+	var m := Kinetics.motion_at(w, Vector3i(1, 0, 1), feet) if under != null else [Vector3.ZERO, 0.0]
+	_ok("standing on one: carried the way it runs (+z)", under == Vector3i(1, 0, 1) and Vector3(m[0]).z > 0.1
+			and absf(Vector3(m[0]).x) < 1e-4, str(m))
+	drops.drops.append({"stack": ItemStack.make(&"stone", 12), "pos": Vector3(1.5 * w._stud, w._plate + 0.01, 0.4 * w._stud),
+			"vel": Vector3.ZERO, "age": 0.0, "node": null, "rest": true})
+	_ticks(w, 40)
+	_ok("a drop on its far end rides into the millstone at its end", drops.drops.is_empty()
+			and _stack(w, Vector3i(1, 0, 3), &"stone") == 12,
+			"%d drops, %d in the mill" % [drops.drops.size(), _stack(w, Vector3i(1, 0, 3), &"stone")])
+	drops.free()
+	w.free()
+
+
+func _windmill() -> void:
+	print("windmill")
+	var w := _wiring()
+	var c := Vector3i(0, 12, 0)
+	_put(w, c, &"windmill", 1)   # axis x, its sails in the stud at -x
+	_put(w, c + Vector3i(1, 0, 0), &"shaft", 0)
+	_ticks(w, 2)
+	_ok("high up and clear round: 16 rpm through a shaft", is_equal_approx(_rpm(w, c + Vector3i(1, 0, 0)), 16.0),
+			str(_rpm(w, c + Vector3i(1, 0, 0))))
+	_cells[c + Vector3i(-1, 1, 2)] = 1
+	_ticks(w, 2)
+	_ok("a brick in its sails' sweep: it stops (%s)" % w.readout({"device": c}), _rpm(w, c + Vector3i(1, 0, 0)) == 0.0
+			and w.readout({"device": c}).contains("blocked"))
+	_cells.erase(c + Vector3i(-1, 1, 2))
+	w.use_device(c, "use2")
+	_ticks(w, 2)
+	_ok("cleared, shift + RMB: the other way", is_equal_approx(_rpm(w, c + Vector3i(1, 0, 0)), -16.0))
+	_ok("it cannot be stood up", not MineWiring.can_face_up(&"windmill"))
+	_cells[c + Vector3i(0, -1, 0)] = 1   # the tower under it is no blocker
+	_ticks(w, 2)
+	_ok("standing on a tower does not block it", absf(_rpm(w, c + Vector3i(1, 0, 0))) == 16.0)
+	w.free()
+
+
+func _bearing() -> void:
+	print("bearing")
+	var w := _wiring_b()
+	_put(w, Vector3i(-1, 0, 0), &"lever")
+	_put(w, Vector3i(0, 0, 0), &"motor", Kinetics.FACE_UP, 0)   # 16 rpm, upright
+	_put(w, Vector3i(0, 3, 0), &"mechanical_bearing", 0)        # x 0..1, z 0..1
+	_brick(0, 2, 0, 2, 1)
+	w.use_device(Vector3i(-1, 0, 0), "use")
+	_ticks(w, 2)
+	_ok("the motor under its corner turns it (16 rpm)", is_equal_approx(_rpm(w, Vector3i(0, 3, 0)), 16.0),
+			str(_rpm(w, Vector3i(0, 3, 0))))
+	_ok("not yet a quarter: the 2x1 still", _is_brick(0, 2, 0, 2, 1))
+	_ticks(w, 9)
+	_ok("a quarter turn of the shaft: the 2x1 turned a quarter left, the 1x2 at (0, 0)", _is_brick(0, 2, 0, 1, 2)
+			and int(w.devices[Vector3i(0, 3, 0)].get("turns", 0)) == 3, str(_placed))
+	_ok("held up on it: the collapse leaves it", w.holds(PackedInt32Array([0, 6, 0, 1, 2, 5])))
+	w.use_device(Vector3i(-1, 0, 0), "use")
+	_ticks(w, 20)
+	_ok("the motor off: it turns no more", _is_brick(0, 2, 0, 1, 2))
+	w.free()
+
+
+func _pulley() -> void:
+	print("pulley")
+	var w := _wiring_b()
+	for z in 2:
+		for y in 9:
+			_cells[Vector3i(0, y, z)] = 4
+	var p := Vector3i(0, 9, 0)
+	_put(w, p, &"rope_pulley", 0)                       # rope down x = 1; its axis z
+	_put(w, Vector3i(0, 9, 1), &"motor", 2, 1)          # 32 rpm about +z
+	_put(w, Vector3i(-1, 9, 1), &"lever")
+	_brick(1, 0, 0)
+	_ticks(w, 1)
+	_ok("its rope hooks the brick on the ground (%s)" % w.readout({"device": p}), w.readout({"device": p}).contains("hooked 1 bricks"))
+	w.use_device(Vector3i(-1, 9, 1), "use")
+	_ticks(w, 11)
+	_ok("turned +32 rpm: wound up a course in about half a turn", _is_brick(1, 1, 0) and not _is_brick(1, 0, 0), str(_placed))
+	_ok("held on its rope: the collapse leaves it", w.holds(PackedInt32Array([1, 3, 0, 1, 1, 5])))
+	w.use_device(Vector3i(0, 9, 1), "use2")   # the motor the other way
+	_ticks(w, 11)
+	_ok("turned back: let down to the ground", _is_brick(1, 0, 0))
+	_ticks(w, 12)
+	_ok("on the ground it stalls (%s)" % w.readout({"device": p}), _is_brick(1, 0, 0)
+			and str(w.devices[p].get("stall", "")) != "")
+	w.free()
+
+
+func _pump() -> void:
+	print("pump")
+	var w := _wiring()
+	var fl := {Vector3i(0, 0, 0): {"fluid": BrickFluid.WATER, "kind": BrickFluid.STILL, "units": 2, "amount": 1, "capacity": 3}}
+	WiringPipes.fluid_fn = func(cell: Vector3i) -> Dictionary: return fl.get(cell, {})
+	_put(w, Vector3i(-1, 0, -1), &"lever")
+	_put(w, Vector3i(0, 0, -1), &"motor", 2, 1)        # 32 rpm about +z
+	_put(w, Vector3i(0, 0, 0), &"mechanical_pump", 2)
+	for x in range(1, 4):
+		w.place_cable(Vector3i(x, 0, 0), false, true)
+	w.use_device(Vector3i(-1, 0, -1), "use")
+	_ticks(w, WiringPipes.READ_EVERY + 3)
+	_ok("turned at 32 rpm, a puddle touching it: its pipes 4 (%d)" % w.level_at(Vector3i(3, 0, 0)), w.level_at(Vector3i(3, 0, 0)) == 4)
+	w.use_device(Vector3i(0, 0, -1), "use")   # 64 rpm
+	_ticks(w, 3)
+	_ok("64 rpm: 8 (%d)" % w.level_at(Vector3i(3, 0, 0)), w.level_at(Vector3i(3, 0, 0)) == 8)
+	_ok("its readout (%s)" % w.readout({"device": Vector3i(0, 0, 0)}), w.readout({"device": Vector3i(0, 0, 0)}).contains("gives 8"))
+	w.use_device(Vector3i(-1, 0, -1), "use")
+	_ticks(w, 3)
+	_ok("stopped: 0", w.level_at(Vector3i(3, 0, 0)) == 0)
+	WiringPipes.fluid_fn = Callable()
+	w.free()
+
+
+func _held() -> void:
+	print("held")
+	var w := _wiring()
+	_put(w, Vector3i(0, 0, 0), &"motor", Kinetics.FACE_UP)
+	_put(w, Vector3i(0, 3, 0), &"shaft", Kinetics.FACE_UP)    # on the motor
+	_put(w, Vector3i(0, 6, 0), &"cog", 0)                     # on the shaft, level
+	_put(w, Vector3i(1, 6, 0), &"shaft", 0)                   # hangs on the cog's axle
+	_put(w, Vector3i(5, 6, 0), &"shaft", 0)                   # alone in the air
+	w.check()
+	_ok("on ground, on a part, or on a part's axle: held", [Vector3i(0, 3, 0), Vector3i(0, 6, 0), Vector3i(1, 6, 0)].all(
+			func(c): return w.devices.has(c)))
+	_ok("alone in the air: broken", not w.devices.has(Vector3i(5, 6, 0)))
+	w.free()

@@ -33,19 +33,29 @@ extends RefCounted
 ## (a source turned by the water round it), and the machines (KineticMachines:
 ## fan, millstone, press, drill, saw), and the stress gauge (the share of
 ## the network's capacity in use, as a level).
+##
+## K3 (Docs/MineKinetics.md 9): the belt (a plate high, its axis across the
+## way it runs: what stands on it is carried as on a shaft, belts in a line
+## run together, drops ride it into a millstone or press), the windmill (a
+## source while its sails' sweep is clear), the mechanical bearing (a 2 x 2
+## turntable turned a quarter for each quarter turn of the shaft under it),
+## the rope pulley (a winch: a course for each half turn, up or down by the
+## way it turns) and the mechanical pump (WiringPipes' pump, turned).
 
 const KINDS := {&"shaft": "shaft", &"cog": "cog", &"large_cog": "large", &"gearbox": "gearbox",
 		&"hand_crank": "crank", &"motor": "motor", &"clutch": "clutch", &"gearshift": "shift",
 		&"speedometer": "meter", &"water_wheel": "wheel", &"fan": "fan", &"millstone": "mill",
 		&"mechanical_press": "press", &"mechanical_drill": "drill", &"mechanical_saw": "saw",
-		&"stress_gauge": "gauge"}
+		&"stress_gauge": "gauge", &"belt": "belt", &"windmill": "windmill", &"mechanical_bearing": "bearing",
+		&"rope_pulley": "pulley", &"mechanical_pump": "pump"}
 ## Parts that join along their axis (all but the gearbox).
 const AXIAL := ["shaft", "cog", "large", "crank", "motor", "clutch", "shift", "meter", "wheel", "fan",
-		"mill", "press", "drill", "saw", "gauge"]
+		"mill", "press", "drill", "saw", "gauge", "belt", "windmill", "pulley", "pump"]
 ## Stress (K2): what a source can drive, stress units (SU), at any speed...
-const CAPACITY := {"crank": 256.0, "motor": 1024.0, "wheel": 512.0}
+const CAPACITY := {"crank": 256.0, "motor": 1024.0, "wheel": 512.0, "windmill": 512.0}
 ## ... and what a machine takes, SU a rpm (so faster costs more).
-const IMPACT := {"fan": 2.0, "mill": 4.0, "press": 8.0, "drill": 4.0, "saw": 4.0}
+const IMPACT := {"fan": 2.0, "mill": 4.0, "press": 8.0, "drill": 4.0, "saw": 4.0, "belt": 0.5, "bearing": 2.0,
+		"pulley": 4.0, "pump": 4.0}
 const CRANK_RPM := 32.0
 const CRANK_TICKS := 20
 const MOTOR_RPM := [16, 32, 64, 128]
@@ -58,7 +68,12 @@ const STEP := [Vector3i(1, 0, 0), Vector3i(0, 3, 0), Vector3i(0, 0, 1)]
 ## Radius of what turns, studs (what stands on it is carried at w * r).
 const RADIUS := {"shaft": 0.3, "cog": 0.48, "large": 1.45, "crank": 0.3, "motor": 0.3, "clutch": 0.3,
 		"shift": 0.3, "meter": 0.3, "wheel": 0.95, "fan": 0.3, "mill": 0.45, "press": 0.3, "drill": 0.3,
-		"saw": 0.3, "gauge": 0.3}
+		"saw": 0.3, "gauge": 0.3, "belt": 0.3, "windmill": 0.3, "bearing": 0.95, "pulley": 0.3, "pump": 0.3}
+## Parts whose axis lies across their facing (laid facing the way they run,
+## or the way their rope goes).
+const ACROSS := ["belt", "pulley"]
+## Parts nothing standing on is carried by (a case round what turns).
+const NO_FLOOR := ["gearbox", "fan", "windmill", "bearing", "pulley", "pump"]
 const COL_IRON := Color(0.55, 0.56, 0.6)
 const COL_WOOD := Color(0.55, 0.38, 0.22)
 const COL_BRASS := Color(0.8, 0.64, 0.3)
@@ -81,9 +96,15 @@ static func kind(item: StringName) -> String:
 
 ## 0 x, 1 y, 2 z.
 static func axis_of(d: Dictionary) -> int:
-	var f := int(d.facing)
-	if f == FACE_UP:
+	return axis_for(d.item, int(d.facing))
+
+
+static func axis_for(item: StringName, f: int) -> int:
+	var k := kind(item)
+	if f == FACE_UP or k == "bearing":
 		return 1
+	if ACROSS.has(k):
+		return 2 if f <= 1 else 0
 	return 0 if f <= 1 else 2
 
 
@@ -135,6 +156,24 @@ static func joins(w) -> Dictionary:
 					var n: Vector3i = c + p[0] * a + p[1] * b
 					if adj.has(n) and kind(w.devices[n].item) == "cog" and axis_of(w.devices[n]) == ax:
 						_link(adj, c, n, -2.0)
+		if k == "belt":
+			# Belts end to end (along the way they run) run together.
+			var ax := axis_of(d)
+			var n: Vector3i = c + (STEP[2] if ax == 0 else STEP[0])
+			if adj.has(n) and kind(w.devices[n].item) == "belt" and axis_of(w.devices[n]) == ax:
+				_link(adj, c, n, 1.0)
+		if k == "bearing":
+			# Turned by an upright part under any of its four studs.
+			var got := {}
+			for f in w.footprint(c, d.item, int(d.facing)):
+				var o = w._device_at(f - STEP[1])
+				if o == null or got.has(o) or not adj.has(o):
+					continue
+				var e: Dictionary = w.devices[o]
+				var ko := kind(e.item)
+				if (ko == "gearbox" or (AXIAL.has(ko) and axis_of(e) == 1)) and _open(w, o, e):
+					got[o] = true
+					_link(adj, c, o, 1.0)
 	return adj
 
 
@@ -149,7 +188,7 @@ static func _axial(w, c: Vector3i, n: Vector3i, ax: int):
 	var b: Dictionary = w.devices[n]
 	var ka := kind(a.item)
 	var kb := kind(b.item)
-	if ka == "gearbox" and kb == "gearbox":
+	if (ka == "gearbox" and kb == "gearbox") or ka == "bearing" or kb == "bearing":
 		return null
 	if ka == "gearbox":
 		return 1.0 if axis_of(b) == ax and AXIAL.has(kb) and _open(w, n, b) else null   # n on its + face
@@ -187,6 +226,10 @@ static func source_rpm(w, c: Vector3i, d: Dictionary):
 			var r := float(d.get("flow_rpm", 0.0))
 			if absf(r) > EPS:
 				return r
+		"windmill":
+			var r := float(d.get("wind_rpm", 0.0)) * float(d.get("dir", 1))
+			if absf(r) > EPS:
+				return r
 	return null
 
 
@@ -199,7 +242,7 @@ static func signature(w) -> int:
 			continue
 		var k := kind(d.item)
 		var st = null
-		if k == "crank" or k == "motor" or k == "wheel":
+		if CAPACITY.has(k):
 			st = source_rpm(w, c, d)
 		elif k == "clutch" or k == "shift":
 			st = _powered(w, c)
@@ -314,6 +357,8 @@ static func evaluate(w) -> void:
 			d.timer = int(d.timer) - 1
 		elif k == "wheel":
 			d["flow_rpm"] = KineticMachines.wheel_rpm(w, c, d)
+		elif k == "windmill":
+			d["wind_rpm"] = KineticMachines.windmill_rpm(w, c, d)
 		elif KineticMachines.MACHINES.has(k):
 			machines.append(c)
 	if not any:
@@ -332,7 +377,8 @@ static func evaluate(w) -> void:
 ## Is any part turning (the wiring keeps ticking: what stands on it).
 static func live(d: Dictionary) -> bool:
 	# A water wheel looks at the water every tick (a sensor's way).
-	return absf(rpm_of(d)) > EPS or kind(d.item) == "wheel"
+	# A windmill watches its sails' sweep.
+	return absf(rpm_of(d)) > EPS or kind(d.item) == "wheel" or kind(d.item) == "windmill"
 
 
 ## Stopped: jammed or overstressed.
@@ -347,6 +393,11 @@ static func use(w, c: Vector3i, d: Dictionary, how: String) -> bool:
 		"crank":
 			d["dir"] = -1 if how == "use2" else 1
 			d.timer = CRANK_TICKS
+			w._logic_dirty = true
+			return true
+		"windmill":
+			d["dir"] = -int(d.get("dir", 1))
+			w._show_device(c)
 			w._logic_dirty = true
 			return true
 		"motor":
@@ -419,6 +470,28 @@ static func restore_extra(d: Dictionary, e: Dictionary) -> void:
 		d["slots"] = slots
 
 
+## Is a part held where it stands (MineWiring._supported)? Ground or another
+## kinetic part under any stud of it, or a kinetic part on its axle either
+## side (a shaft across a gap hangs on what it joins; a bearing stands on
+## the shaft that turns it).
+static func held(w, c: Vector3i, item: StringName, facing: int) -> bool:
+	for b in w.footprint(c, item, facing):
+		if w._solid(b + Vector3i.DOWN) or _kinetic_at(w, b + Vector3i(0, -1, 0), c):
+			return true
+	var ax := axis_for(item, facing)
+	if kind(item) == "bearing":
+		return false
+	for sg in [-1, 1]:
+		if _kinetic_at(w, c + STEP[ax] * sg, c):
+			return true
+	return false
+
+
+static func _kinetic_at(w, k: Vector3i, other_than: Vector3i) -> bool:
+	var o = w._device_at(k)
+	return o != null and o != other_than and w.devices.has(o) and is_kinetic(w.devices[o].item)
+
+
 ## Placed: a millstone's or press's slots.
 static func on_place(w, c: Vector3i, d: Dictionary) -> void:
 	if is_kinetic(d.item):
@@ -473,9 +546,9 @@ static func build(w, root: Node3D, item: StringName, box: AABB, facing: int) -> 
 	var axis := Node3D.new()
 	axis.name = "Axis"
 	axis.position = Vector3(0, mid_y, 0)
-	axis.basis = _axis_basis(facing)
+	axis.basis = axis_basis(item, facing)
 	root.add_child(axis)
-	var length := stud if facing != FACE_UP else plate * 3.0
+	var length := stud if axis_for(item, facing) != 1 else box.size.y
 	var body := StaticBody3D.new()
 	body.name = "Body"
 	body.collision_layer = Layers.WORLD
@@ -491,7 +564,7 @@ static func build(w, root: Node3D, item: StringName, box: AABB, facing: int) -> 
 			_box_shape(body, box.size, Vector3(0, mid_y, 0))
 			root.set_meta("turning", [])
 			return
-		"wheel", "fan", "mill", "press", "drill", "saw":
+		"wheel", "fan", "mill", "press", "drill", "saw", "belt", "windmill", "bearing", "pulley", "pump":
 			KineticMachines.build(w, root, k, box, facing, axis, body, parts, length)
 		"motor", "crank", "meter", "gauge":
 			var c := COL_CASE if k != "crank" else COL_WOOD.darkened(0.2)
@@ -574,6 +647,16 @@ static func _box_mesh(size: Vector3) -> BoxMesh:
 	return m
 
 
+## The axis node's basis for a part (local +Y its axis).
+static func axis_basis(item: StringName, facing: int) -> Basis:
+	match axis_for(item, facing):
+		1:
+			return Basis.IDENTITY
+		0:
+			return _axis_basis(0)
+	return _axis_basis(2)
+
+
 static func _axis_basis(facing: int) -> Basis:
 	if facing == FACE_UP:
 		return Basis.IDENTITY
@@ -604,10 +687,15 @@ static func _cyl_shape(body: StaticBody3D, r: float, h: float, at: Vector3, basi
 
 ## The look follows the state: each turning mesh's speed, angle and start;
 ## the axis turned to the facing (the wrench turns a part).
-static func show(_w, d: Dictionary, node: Node3D) -> void:
+static func show(w, d: Dictionary, node: Node3D, c = null) -> void:
 	var axis := node.get_node_or_null("Axis") as Node3D
 	if axis != null:
-		axis.basis = _axis_basis(int(d.facing))
+		axis.basis = axis_basis(d.item, int(d.facing))
+	var still := node.get_node_or_null("Still") as Node3D
+	if still != null and axis != null:
+		still.transform = axis.transform
+	if c != null and kind(d.item) == "pulley":
+		WiringWinch.show(w, c, d, node)   # its rope
 	var rpm := 0.0 if stopped(d) else rpm_of(d)
 	for t in node.get_meta("turning", []):
 		if not is_instance_valid(t):
@@ -651,7 +739,7 @@ static func show(_w, d: Dictionary, node: Node3D) -> void:
 static func under(w, feet: Vector3):
 	var k := Vector3i(floori(feet.x / w._stud), floori((feet.y - 0.05) / w._plate), floori(feet.z / w._stud))
 	var o = w._device_at(k)
-	if o != null and w.devices.has(o) and is_kinetic(w.devices[o].item) and not ["gearbox", "fan"].has(kind(w.devices[o].item)):
+	if o != null and w.devices.has(o) and is_kinetic(w.devices[o].item) and not NO_FLOOR.has(kind(w.devices[o].item)):
 		return o
 	for dx in [-1, 0, 1]:
 		for dz in [-1, 0, 1]:

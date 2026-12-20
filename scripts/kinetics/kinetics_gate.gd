@@ -21,6 +21,18 @@ extends RefCounted
 ##   - a mechanical drill facing a stone pillar of the world's ground: the
 ##     brick in front gone.
 ## Pictures: kinetic_wheel.png, kinetic_machines.png.
+##
+## K3 (section 9), in a row on the patch's -z side:
+##   - a windmill on a stone tower, clear round: 16 rpm through the shaft
+##     hanging on its axle;
+##   - a line of belts on a motor (32 rpm): the player on foot on it carried
+##     along +z; a brick of stone dropped on its start ridden into a
+##     millstone at its end;
+##   - a mechanical bearing on a motor, a real placed 2x1 on it: turned a
+##     quarter left, still one placed brick;
+##   - a rope pulley on a ledge turned by a hand crank on its axle: the
+##     placed brick under its rope wound up off the ground, then let down.
+## Picture: kinetic_k3.png.
 
 var w
 var fails: Array = []
@@ -121,6 +133,7 @@ func run(host: Node) -> void:
 			and Vector2(g1.x - g0.x, g1.z - g0.z).length() < 0.03)
 	w.set_on_foot(false)
 	await _k2(wr, x0, y, z0)
+	await _k3(wr, x0, y, z0)
 	print("[kinetic-gate] %s" % ("KINETIC-GATE PASS" if fails.is_empty() else "KINETIC-GATE FAIL: " + "; ".join(fails)))
 	w.get_tree().quit(0 if fails.is_empty() else 1)
 
@@ -147,6 +160,9 @@ func _picture(mid: Vector3, off: Vector3, file: String) -> void:
 	w.walker.pitch = asin(clampf(d.y, -1.0, 1.0))
 	if w._hud_layer != null:
 		w._hud_layer.visible = false
+	# The pawn's gun stays drawn after a ride on foot (keep_view): hidden.
+	if w.view != null and w.view.rig != null:
+		w.view.rig.visible = false
 	await w._frames(40)
 	await w._shot(UserPaths.DEV + file)
 
@@ -244,3 +260,125 @@ func _k2(wr: MineWiring, x0: int, y: int, z0: int) -> void:
 	await _picture(mmid, Vector3(-2.5, 2.0, 3.5), "kinetic_machines.png")
 	if w._hud_layer != null:
 		w._hud_layer.visible = true
+
+
+# --- K3 ------------------------------------------------------------------------------
+
+func _lay_brick(lo: Vector3i, sx: int, sz: int, mat: int) -> void:
+	var res: Dictionary = BrickTerrain.fill_box(lo, lo + Vector3i(sx - 1, 2, sz - 1), mat, false)
+	BrickTerrain.mark_placed(lo, lo + Vector3i(sx - 1, 2, sz - 1), mat)
+	w.terrain_edited(res)
+
+
+func _is_brick(lo: Vector3i, sx: int, sz: int) -> bool:
+	for x in range(lo.x, lo.x + sx):
+		for z in range(lo.z, lo.z + sz):
+			if BrickTerrain.placed_rect(x, floori(lo.y / 3.0), z) != Vector4i(lo.x, lo.z, sx, sz):
+				return false
+			for p in 3:
+				if BrickTerrain.solid_at(x, lo.y + p, z) == 0:
+					return false
+	return true
+
+
+func _k3(wr: MineWiring, x0: int, y: int, z0: int) -> void:
+	var zr := z0 - 10
+	var stone := BrickTerrain.MAT_STONE
+	var dark := BrickTerrain.MAT_DARK_STONE
+	# The windmill on a tower three courses tall.
+	w.terrain_edited(BrickTerrain.fill_box(Vector3i(x0 - 8, y, zr), Vector3i(x0 - 8, y + 8, zr), stone, false))
+	var mill_w := Vector3i(x0 - 8, y + 9, zr)
+	var wshaft := Vector3i(x0 - 7, y + 9, zr)
+	var ok := wr.place_device(mill_w, &"windmill", false, true, 1) and wr.place_device(wshaft, &"shaft", false, true, 0)
+	# Belts on a motor, running +z into a millstone.
+	var bmotor := Vector3i(x0 - 2, y, zr)
+	var blever := Vector3i(x0 - 2, y, zr - 1)
+	ok = ok and wr.place_device(bmotor, &"motor", false, true, 0, 1) and wr.place_device(blever, &"lever", false, true)
+	for i in 4:
+		ok = ok and wr.place_device(Vector3i(x0 - 1, y, zr + i), &"belt", false, true, 2)
+	var bmill := Vector3i(x0 - 1, y, zr + 4)
+	ok = ok and wr.place_device(bmill, &"millstone", false, true, Kinetics.FACE_UP)
+	# A bearing on a motor, a real 2x1 on it.
+	var amotor := Vector3i(x0 + 6, y, zr)
+	var bearing := Vector3i(x0 + 6, y + 3, zr)
+	var alever := Vector3i(x0 + 5, y, zr)
+	ok = ok and wr.place_device(amotor, &"motor", false, true, Kinetics.FACE_UP, 0) \
+			and wr.place_device(bearing, &"mechanical_bearing", false, true, 0) \
+			and wr.place_device(alever, &"lever", false, true)
+	# A rope pulley on a ledge, a hand crank on its axle, a brick under its rope.
+	w.terrain_edited(BrickTerrain.fill_box(Vector3i(x0 + 12, y, zr), Vector3i(x0 + 12, y + 8, zr + 1), stone, false))
+	var pulley := Vector3i(x0 + 12, y + 9, zr)
+	var crank := Vector3i(x0 + 12, y + 9, zr + 1)
+	ok = ok and wr.place_device(pulley, &"rope_pulley", false, true, 0) \
+			and wr.place_device(crank, &"hand_crank", false, true, 2)
+	check("K3: the windmill, belts, bearing and pulley placed", ok)
+	await w._frames(10)
+	_lay_brick(Vector3i(x0 + 6, y + 6, zr), 2, 1, dark)
+	_lay_brick(Vector3i(x0 + 13, y, zr), 1, 1, dark)
+	await w._frames(30)
+	# The windmill.
+	check("a windmill on a tower, clear round: 16 rpm through its shaft (%.0f; %s)" % [Kinetics.rpm_of(wr.devices[wshaft]),
+			wr.readout({"device": mill_w})], is_equal_approx(absf(Kinetics.rpm_of(wr.devices[wshaft])), 16.0))
+	# The belt: the player on foot on it.
+	await _rmb(wr, blever)
+	await w._frames(10)
+	var btop: Vector3 = wr.device_box(Vector3i(x0 - 1, y, zr)).get_center() + Vector3(0, plate * 0.5 + 0.02, 0)
+	w.set_on_foot(true, btop)
+	w.player.drive_uncaptured = true
+	await w._frames(20)
+	var f0: Vector3 = w.player_feet_local()
+	var t0 := Time.get_ticks_msec()
+	await w._frames(45)
+	var f1: Vector3 = w.player_feet_local()
+	var dt := (Time.get_ticks_msec() - t0) / 1000.0
+	var want := 32.0 * TAU / 60.0 * float(Kinetics.RADIUS.belt) * stud * dt
+	print("[kinetic-gate] the belt: carried %.2f m along z, %.2f across in %.2f s (its top %.2f m)" % [f1.z - f0.z, f1.x - f0.x, dt, want])
+	check("on foot on a belt: carried the way it runs (%.2f m of %.2f)" % [f1.z - f0.z, want],
+			f1.z - f0.z > want * 0.6 and absf(f1.x - f0.x) < 0.1)
+	w.set_on_foot(false)
+	# Away from the belt: the player would pick the drop up.
+	w._fly_to(btop + Vector3(0, 6.0, 8.0), Vector3(0, 0, -1))
+	await w._frames(10)
+	w.drops.spawn(ItemStack.make(&"stone", 12), wr.device_box(Vector3i(x0 - 1, y, zr)).get_center() + Vector3(0, 0.3, 0))
+	var fed := 0
+	var t1 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t1 < 8000 and fed == 0:
+		await w._frames(10)
+		for st in wr.devices[bmill].get("slots", []):
+			if st != null and (st as ItemStack).id == &"stone":
+				fed += (st as ItemStack).count
+	print("[kinetic-gate] the belt fed the millstone after %.1f s" % ((Time.get_ticks_msec() - t1) / 1000.0))
+	check("a brick of stone dropped on the belt rides into the millstone at its end (%d)" % fed, fed == 12)
+	# The bearing.
+	check("a real 2x1 stands on the bearing", _is_brick(Vector3i(x0 + 6, y + 6, zr), 2, 1))
+	await _rmb(wr, alever)
+	var t2 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t2 < 4000 and int(wr.devices[bearing].get("turns", 0)) == 0:
+		await w._frames(2)
+	await _rmb(wr, alever)
+	await w._frames(20)
+	var turns := int(wr.devices[bearing].get("turns", 0))
+	var r1 := WiringTurns.turn_rect(Vector4i(x0 + 6, zr, 2, 1), WiringTurns.pivot(wr, bearing), -1)
+	check("the bearing turned it a quarter left, still one placed brick (turns %d, now %s)" % [turns, r1],
+			turns == 3 and _is_brick(Vector3i(r1.x, y + 6, r1.y), r1.z, r1.w))
+	# The pulley.
+	wr.use_device(crank, "use")
+	var t3 := Time.get_ticks_msec()
+	var up := 0
+	while Time.get_ticks_msec() - t3 < 3000:
+		await w._frames(5)
+		for k in range(1, 4):
+			if _is_brick(Vector3i(x0 + 13, y + 3 * k, zr), 1, 1):
+				up = maxi(up, k)
+	await w._frames(30)
+	check("a hand crank on the pulley's axle: the brick wound up off the ground, still placed (%d courses)" % up,
+			up >= 1 and not _is_brick(Vector3i(x0 + 13, y, zr), 1, 1))
+	var pmid: Vector3 = wr.device_box(bearing).get_center()
+	await _picture(Vector3(pmid.x - 5.0 * stud, pmid.y + 0.4, pmid.z), Vector3(0.0, 2.4, 4.6), "kinetic_k3.png")
+	if w._hud_layer != null:
+		w._hud_layer.visible = true
+	wr.use_device(crank, "use2")
+	var t4 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t4 < 4000 and not _is_brick(Vector3i(x0 + 13, y, zr), 1, 1):
+		await w._frames(5)
+	check("shift + RMB on the crank: let back down to the ground", _is_brick(Vector3i(x0 + 13, y, zr), 1, 1))
