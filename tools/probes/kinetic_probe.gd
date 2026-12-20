@@ -28,6 +28,23 @@ extends SceneTree
 ##              at w; on a level shaft it is moved across the axis at w r.
 ##   save       a motor's speed and way round come back; the speeds again.
 ##   cost       a line of 2000 shafts solved, the time printed.
+##
+## K2 (section 8):
+##   stress     a crank (256 SU) drives a millstone at 32 rpm (128 SU): it runs,
+##              a stress gauge reads 8; a press added (256 more): the whole
+##              network stops, OVERSTRESSED, the gauge 15.
+##   wheel      water falling past one side of a wheel (a made-up flow): 16
+##              rpm, the way round the side says, a shaft turned; the other
+##              side the other way; dry, it stops; stood up, never.
+##   fan        at 64 rpm it blows 8 studs the way it turns, a pawn in its
+##              column pushed 4 m/s that way (Pawn.air_push), out of it still;
+##              ground in the way cuts the column short.
+##   mill       two bricks of stone in its slots: after 2 s at 32 rpm one is
+##              gravel; iron ore to two iron dusts; faster at 64 rpm. Saved
+##              and loaded, its slots come back.
+##   press      sand to sandstone.
+##   drill      at 32 rpm it breaks the brick in front in a second.
+##   saw        it cuts wood in front, and leaves stone alone.
 
 var _pass := 0
 var _fail := 0
@@ -87,6 +104,11 @@ func _init() -> void:
 	_carry()
 	_save()
 	_cost()
+	_stress()
+	_wheel()
+	_fan()
+	_mill()
+	_bites()
 	_items()
 	print("KINETIC-PROBE %s (%d ok, %d fail)" % ["PASS" if _fail == 0 else "FAIL", _pass, _fail])
 	quit(0 if _fail == 0 else 1)
@@ -306,9 +328,165 @@ func _cost() -> void:
 	w.free()
 
 
+func _stack(w: MineWiring, c: Vector3i, id: StringName) -> int:
+	var n := 0
+	for s in w.devices[c].get("slots", []):
+		if s != null and (s as ItemStack).id == id:
+			n += (s as ItemStack).count
+	return n
+
+
+func _stress() -> void:
+	print("stress")
+	var w := _wiring()
+	_put(w, Vector3i(0, 0, 0), &"hand_crank", 0)
+	_put(w, Vector3i(1, 0, 0), &"millstone", 0)
+	_put(w, Vector3i(2, 0, 0), &"stress_gauge", 0)
+	w.use_device(Vector3i(0, 0, 0), "use")
+	_ticks(w, 2)
+	_ok("a crank drives a millstone at 32 rpm (128 of 256 SU)", is_equal_approx(_rpm(w, Vector3i(1, 0, 0)), 32.0),
+			str(_rpm(w, Vector3i(1, 0, 0))))
+	_ok("the stress gauge gives 8", int(w.devices[Vector3i(2, 0, 0)].out) == 8, str(w.devices[Vector3i(2, 0, 0)].out))
+	_put(w, Vector3i(3, 0, 0), &"mechanical_press", 0)
+	w.use_device(Vector3i(0, 0, 0), "use")
+	_ticks(w, 2)
+	var d: Dictionary = w.devices[Vector3i(1, 0, 0)]
+	_ok("a press added (384 SU): all of it stops, overstressed", _rpm(w, Vector3i(1, 0, 0)) == 0.0
+			and _rpm(w, Vector3i(0, 0, 0)) == 0.0 and bool(d.get("over", false)) and not bool(d.get("jam", false)))
+	_ok("the gauge gives 15", int(w.devices[Vector3i(2, 0, 0)].out) == 15)
+	_ok("the readout says so", w.readout({"device": Vector3i(1, 0, 0)}).contains("OVERSTRESSED"),
+			w.readout({"device": Vector3i(1, 0, 0)}))
+	w.remove_device(Vector3i(3, 0, 0))
+	_ticks(w, 2)
+	_ok("the press taken: it runs again", is_equal_approx(_rpm(w, Vector3i(1, 0, 0)), 32.0))
+	w.free()
+
+
+func _wheel() -> void:
+	print("wheel")
+	var w := _wiring()
+	_put(w, Vector3i(0, 0, 0), &"water_wheel", 0)   # axis x
+	_put(w, Vector3i(1, 0, 0), &"shaft", 0)
+	var mid: Vector3 = w.device_box(Vector3i(0, 0, 0)).get_center()
+	var side := [1.0]
+	KineticMachines.flow_fn = func(p: Vector3) -> Vector3:
+		return Vector3(0, -2, 0) if side[0] != 0.0 and (p.z - mid.z) * side[0] > 0.1 else Vector3.ZERO
+	_ticks(w, 2)
+	_ok("water falling past its +z side: 16 rpm about +x, a shaft turned", is_equal_approx(_rpm(w, Vector3i(1, 0, 0)), 16.0),
+			str(_rpm(w, Vector3i(1, 0, 0))))
+	side[0] = -1.0
+	_ticks(w, 2)
+	_ok("past the other side: the other way", is_equal_approx(_rpm(w, Vector3i(1, 0, 0)), -16.0))
+	side[0] = 0.0
+	_ticks(w, 2)
+	_ok("dry: it stops", _rpm(w, Vector3i(1, 0, 0)) == 0.0)
+	_ok("a wheel keeps the wiring ticking (it watches the water)", Kinetics.live(w.devices[Vector3i(0, 0, 0)]))
+	_ok("it cannot be stood up", not MineWiring.can_face_up(&"water_wheel"))
+	KineticMachines.flow_fn = Callable()
+	w.free()
+
+
+func _fan() -> void:
+	print("fan")
+	var w := _wiring()
+	_put(w, Vector3i(-1, 0, 0), &"lever")
+	_put(w, Vector3i(0, 0, 0), &"motor", 0, 2)   # 64 rpm about +x
+	_put(w, Vector3i(1, 0, 0), &"fan", 0)
+	var pawn := Pawn.new()
+	var feet := [Vector3((3.5) * w._stud, 0.0, 0.5 * w._stud)]
+	KineticMachines.pawns_fn = func() -> Array: return [[pawn, feet[0]]]
+	w.use_device(Vector3i(-1, 0, 0), "use")
+	_ticks(w, 3)
+	var d: Dictionary = w.devices[Vector3i(1, 0, 0)]
+	_ok("at 64 rpm it blows 8 studs", int(d.get("reach", 0)) == 8, str(d.get("reach")))
+	_ok("a pawn in its column pushed 4 m/s along +x", pawn.air_push.is_equal_approx(Vector3(4, 0, 0)), str(pawn.air_push))
+	feet[0] = Vector3(3.5 * w._stud, 0.0, 3.5 * w._stud)
+	_ticks(w, 1)
+	_ok("out of the column: still", pawn.air_push == Vector3.ZERO, str(pawn.air_push))
+	_cells[Vector3i(5, 1, 0)] = 1
+	_ticks(w, 1)
+	_ok("ground 4 studs on: the column is 3 long", int(d.get("reach", 0)) == 3, str(d.get("reach")))
+	KineticMachines.pawns_fn = Callable()
+	pawn.free()
+	w.free()
+
+
+func _mill() -> void:
+	print("mill")
+	var w := _wiring()
+	_put(w, Vector3i(-1, 0, 0), &"lever")
+	_put(w, Vector3i(0, 0, 0), &"motor", 0, 1)   # 32 rpm
+	_put(w, Vector3i(1, 0, 0), &"millstone", 0)
+	var m := Vector3i(1, 0, 0)
+	w.devices[m].slots[0] = ItemStack.make(&"stone", 24)
+	w.use_device(Vector3i(-1, 0, 0), "use")
+	_ticks(w, 15)
+	_ok("1.5 s: not ground yet", _stack(w, m, &"gravel") == 0)
+	_ticks(w, 8)
+	_ok("2 s at 32 rpm: a brick of stone is gravel", _stack(w, m, &"gravel") == 12 and _stack(w, m, &"stone") == 12,
+			"%d gravel, %d stone" % [_stack(w, m, &"gravel"), _stack(w, m, &"stone")])
+	w.devices[m].slots[0] = null
+	w.devices[m].slots[1] = null
+	w.devices[m].slots[0] = ItemStack.make(&"iron_ore", 12)
+	w.use_device(Vector3i(0, 0, 0), "use")   # 64 rpm
+	_ticks(w, 23)
+	_ok("iron ore to two iron dusts in 2 s at 64 rpm (4 s at 32)", _stack(w, m, &"iron_dust") == 2 and _stack(w, m, &"iron_ore") == 0,
+			"%d dust" % _stack(w, m, &"iron_dust"))
+	_ok("iron dust smelts to an iron ingot", Smelting.recipe_of(&"iron_dust").get("output", &"") == &"iron_ingot")
+	var saved: Variant = JSON.parse_string(JSON.stringify(w.to_save()))
+	w.free()
+	var w2 := _wiring()
+	w2.restore(saved)
+	_ok("saved and loaded: its slots come back", _stack(w2, m, &"iron_dust") == 2)
+	w2.free()
+	print("press")
+	var w3 := _wiring()
+	_put(w3, Vector3i(-1, 0, 0), &"lever")
+	_put(w3, Vector3i(0, 0, 0), &"motor", 0, 1)
+	_put(w3, Vector3i(1, 0, 0), &"mechanical_press", 0)
+	w3.devices[m].slots[0] = ItemStack.make(&"sand", 12)
+	w3.use_device(Vector3i(-1, 0, 0), "use")
+	_ticks(w3, 23)
+	_ok("sand pressed to sandstone", _stack(w3, m, &"sandstone") == 12 and _stack(w3, m, &"sand") == 0)
+	_ok("the tables: 5 milling, 3 pressing", KineticMachines.recipes("milling").size() == 5
+			and KineticMachines.recipes("pressing").size() == 3,
+			"%d, %d" % [KineticMachines.recipes("milling").size(), KineticMachines.recipes("pressing").size()])
+	w3.free()
+
+
+func _bites() -> void:
+	var stone := WiringBore.block_material(&"stone")
+	var wood := WiringBore.block_material(&"wood")
+	var picked: Array = []
+	WiringBore.pick_fn = func(k: Vector3i) -> Dictionary:
+		picked.append(k)
+		_cells.erase(k)
+		return {"removed": 3}
+	for item in [&"mechanical_drill", &"mechanical_saw"]:
+		print("drill" if item == &"mechanical_drill" else "saw")
+		var w := _wiring()
+		_put(w, Vector3i(-1, 0, 0), &"lever")
+		_put(w, Vector3i(0, 0, 0), &"motor", 0, 1)
+		_put(w, Vector3i(1, 0, 0), item, 0)
+		_cells[Vector3i(2, 1, 0)] = stone
+		picked.clear()
+		w.use_device(Vector3i(-1, 0, 0), "use")
+		_ticks(w, 14)
+		if item == &"mechanical_drill":
+			_ok("at 32 rpm it breaks the stone in front in a second", picked.size() == 1, str(picked))
+		else:
+			_ok("a saw leaves stone alone", picked.is_empty(), str(picked))
+			_cells[Vector3i(2, 1, 0)] = wood
+			_ticks(w, 8)
+			_ok("and cuts wood", picked.size() == 1, str(picked))
+		w.free()
+	WiringBore.pick_fn = Callable()
+
+
 func _items() -> void:
 	print("items")
-	var ids := [&"shaft", &"cog", &"large_cog", &"gearbox", &"hand_crank", &"motor", &"clutch", &"gearshift", &"speedometer"]
+	var ids := [&"shaft", &"cog", &"large_cog", &"gearbox", &"hand_crank", &"motor", &"clutch", &"gearshift", &"speedometer",
+			&"water_wheel", &"fan", &"millstone", &"mechanical_press", &"mechanical_drill", &"mechanical_saw", &"stress_gauge"]
 	_ok("the parts are items", ids.all(func(i): return ItemCatalog.has(i)))
 	var in_guide := false
 	for g in WiringGuide.GROUPS:

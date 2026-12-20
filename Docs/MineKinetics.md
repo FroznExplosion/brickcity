@@ -7,7 +7,7 @@ standing on a spinning axle is carried off it -- not by physics, by knowing
 what is under the feet. And: what else would complete it and work with the
 wiring? 2026-12-19: "write up the doc and start on gears and things".
 
-This is the plan (sections 1-6) and what is built (7 on).
+This is the plan (sections 1-6) and what is built (7: K1, 8: K2).
 
 ## 1. The idea in one paragraph
 
@@ -167,6 +167,68 @@ Pictures `kinetic_gears.png` and `kinetic_gears_later.png` (0.4 s apart: the
 teeth moved), `kinetic_ride.png`. The wiring, puzzle, inventory (layout
 too: the guide's group name kept short), content and place probes pass.
 
-Next: K2 (section 6): stress, the water wheel, the fan, millstone, saw,
-drill, press.
+## 8. K2, built (2026-12-20)
+
+Code: `scripts/kinetics/kinetic_machines.gd` (`KineticMachines`: the wheel's
+water, what each machine does a tick, their looks), stress in
+`Kinetics.solve`, `Pawn.air_push` (the fan's wind), the drill's and saw's
+bite through the breaker's (`WiringBore.act`), the recipe table
+`content/base/data/processing/base.json`, dust smelting
+`content/base/data/smelting/kinetics.json`. Seven parts and two items, the
+guide's "Machines" group.
+
+- **Stress.** A source drives up to its capacity in stress units (SU): hand
+  crank 256, motor 1024, water wheel 512, at any speed. A machine takes its
+  impact a rpm: fan 2, millstone 4, drill 4, saw 4, press 8 (so a crank at
+  32 rpm drives one millstone, 128, but not a millstone and a press, 384).
+  The sum is worked out with each solve (one a network, nothing a tick).
+  Over: the whole network stops, a red "OVERSTRESSED", the wrench says so.
+  Shafts, cogs and gearboxes take nothing.
+- **Stress gauge**: a shaft that gives the wiring the share of its network's
+  capacity in use (ceil(use / capacity x 15); over: 15); its label "use /
+  capacity SU".
+- **Water wheel** (level axis only; it cannot be stood up): each wiring tick
+  it reads `BrickFluid.flow_at` on the four cells round it (above, below,
+  the two across its axis) and turns at the torque `r x v` about its axis,
+  8 rpm a m/s, at most 32, rounded to whole rpm (so a ripple is no new
+  solve). Water falling past one side (2 m/s) gives 16; a stream under it
+  (1.2 m/s) 10; both, the right way round, add. It keeps the wiring ticking,
+  as a sensor does (four `flow_at` calls a tick a wheel).
+- **Fan**: blows along its axis the way it turns (+rpm toward +axis; a
+  gearshift turns it round), out to a column of `rpm / 8` studs (2 to 16;
+  ground or a part cuts it short), pushing at `2 m/s x rpm / 32` (at most
+  6). Pawns in the column get `Pawn.air_push`: along the ground it moves
+  them (walls stop them; one walks against a 32 rpm fan); up it lifts them
+  at that speed (a fan lift). Drops in it are thrown that way. Standing on
+  a fan does not carry you round (it is not a floor that turns).
+- **Millstone / mechanical press**: nine slots (RMB: the chest screen, as a
+  dispenser's); drops landing on its top go in if it works them. It works
+  the first slot it has a recipe and enough for, the recipe's time at 32 rpm
+  (twice as fast at 64), and puts what it made back into its slots; full,
+  it waits. Taken, what it held falls out. The table, a pack's
+  `data/processing/*.json` (`milling` and `pressing`, the smelting table's
+  shape): stone to gravel, gravel or sandstone to sand, a brick of iron or
+  gold ore to two dusts (a dust smelts to an ingot: twice the ingots from
+  ore); sand to sandstone, snow to ice, two bricks of leaves to compost.
+- **Mechanical drill / saw** (level only): the breaker's bite
+  (`WiringBore.bite` / `_break`: a placed brick whole, the world's own
+  brick as the pickaxe takes it, never bedrock or a sealed puzzle's), one
+  every second at 32 rpm (the saw two, and only wood and leaves). Queued as
+  the breaker's act (`trap_edits`), so never mid-tick or mid-move.
+
+Not yet: fans blowing smoke, the millstone fed by a dropper or belt (K3's
+belts), the press's head moving (its brass disc turns), a drill facing up
+or down.
+
+Tests: `kinetic_probe` 55 ok (K2: stress, the gauge's 8 and 15, the press
+taken and it runs again; the wheel's 16 rpm either way, dry it stops; the
+fan's reach, its push on a pawn, ground cutting the column; the mill's
+gravel after 2 s and not 1.5, ore to dust faster at 64 rpm, slots saved;
+the press; the drill's bite in a second; the saw leaves stone, cuts wood;
+the tables, items, guide). `--gate=kinetic` adds: a real waterfall turning
+a wheel, a fan lifting the player, a millstone taking a dropped brick of
+stone and grinding it, a drill breaking the world's stone.
+
+Next: K3 (section 6): belts, the windmill, the bearing, the rope pulley,
+a pump for the hydraulics.
 

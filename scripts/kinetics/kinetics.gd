@@ -26,12 +26,26 @@ extends RefCounted
 ##             disagrees, JAMS the network (every part 0, `jam`).
 ##   speedometer  passes the turn on and gives its speed to the wiring as a
 ##             level out of every side (RPM_FULL = 15).
+##
+## K2 (Docs/MineKinetics.md 8): STRESS -- each source can drive so much
+## (CAPACITY, stress units), each machine takes IMPACT x its rpm; a network
+## asking more than its sources give stops, OVERSTRESSED. The water wheel
+## (a source turned by the water round it), and the machines (KineticMachines:
+## fan, millstone, press, drill, saw), and the stress gauge (the share of
+## the network's capacity in use, as a level).
 
 const KINDS := {&"shaft": "shaft", &"cog": "cog", &"large_cog": "large", &"gearbox": "gearbox",
 		&"hand_crank": "crank", &"motor": "motor", &"clutch": "clutch", &"gearshift": "shift",
-		&"speedometer": "meter"}
+		&"speedometer": "meter", &"water_wheel": "wheel", &"fan": "fan", &"millstone": "mill",
+		&"mechanical_press": "press", &"mechanical_drill": "drill", &"mechanical_saw": "saw",
+		&"stress_gauge": "gauge"}
 ## Parts that join along their axis (all but the gearbox).
-const AXIAL := ["shaft", "cog", "large", "crank", "motor", "clutch", "shift", "meter"]
+const AXIAL := ["shaft", "cog", "large", "crank", "motor", "clutch", "shift", "meter", "wheel", "fan",
+		"mill", "press", "drill", "saw", "gauge"]
+## Stress (K2): what a source can drive, stress units (SU), at any speed...
+const CAPACITY := {"crank": 256.0, "motor": 1024.0, "wheel": 512.0}
+## ... and what a machine takes, SU a rpm (so faster costs more).
+const IMPACT := {"fan": 2.0, "mill": 4.0, "press": 8.0, "drill": 4.0, "saw": 4.0}
 const CRANK_RPM := 32.0
 const CRANK_TICKS := 20
 const MOTOR_RPM := [16, 32, 64, 128]
@@ -43,7 +57,8 @@ const SIDES: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(
 const STEP := [Vector3i(1, 0, 0), Vector3i(0, 3, 0), Vector3i(0, 0, 1)]
 ## Radius of what turns, studs (what stands on it is carried at w * r).
 const RADIUS := {"shaft": 0.3, "cog": 0.48, "large": 1.45, "crank": 0.3, "motor": 0.3, "clutch": 0.3,
-		"shift": 0.3, "meter": 0.3}
+		"shift": 0.3, "meter": 0.3, "wheel": 0.95, "fan": 0.3, "mill": 0.45, "press": 0.3, "drill": 0.3,
+		"saw": 0.3, "gauge": 0.3}
 const COL_IRON := Color(0.55, 0.56, 0.6)
 const COL_WOOD := Color(0.55, 0.38, 0.22)
 const COL_BRASS := Color(0.8, 0.64, 0.3)
@@ -168,6 +183,10 @@ static func source_rpm(w, c: Vector3i, d: Dictionary):
 		"motor":
 			if _powered(w, c):
 				return float(MOTOR_RPM[clampi(int(d.setting), 0, MOTOR_RPM.size() - 1)]) * float(d.get("dir", 1))
+		"wheel":
+			var r := float(d.get("flow_rpm", 0.0))
+			if absf(r) > EPS:
+				return r
 	return null
 
 
@@ -180,7 +199,7 @@ static func signature(w) -> int:
 			continue
 		var k := kind(d.item)
 		var st = null
-		if k == "crank" or k == "motor":
+		if k == "crank" or k == "motor" or k == "wheel":
 			st = source_rpm(w, c, d)
 		elif k == "clutch" or k == "shift":
 			st = _powered(w, c)
@@ -232,14 +251,26 @@ static func solve(w) -> void:
 			for c in srcs:
 				if absf(float(speed.get(c, 0.0)) - float(srcs[c])) > EPS:
 					jam = true
+		# Stress: what the machines take at these speeds, against what the
+		# sources give (one sum a network, MineKinetics.md 8).
+		var cap := 0.0
+		var use := 0.0
+		if not jam:
+			for c in srcs:
+				cap += float(CAPACITY.get(kind(w.devices[c].item), 0.0))
+			for c in comp:
+				use += float(IMPACT.get(kind(w.devices[c].item), 0.0)) * absf(float(speed.get(c, 0.0)))
+		var over := not jam and use > cap + EPS
 		for c in comp:
-			_give(w, c, 0.0 if jam else float(speed.get(c, 0.0)), jam and not srcs.is_empty())
+			_give(w, c, 0.0 if jam or over else float(speed.get(c, 0.0)), jam and not srcs.is_empty(), over)
+			if kind(w.devices[c].item) == "gauge":
+				_gauge(w, c, use, cap)
 
 
-static func _give(w, c: Vector3i, rpm: float, jam: bool) -> void:
+static func _give(w, c: Vector3i, rpm: float, jam: bool, over := false) -> void:
 	var d: Dictionary = w.devices[c]
 	var was := rpm_of(d)
-	if absf(was - rpm) < 1e-4 and bool(d.get("jam", false)) == jam:
+	if absf(was - rpm) < 1e-4 and bool(d.get("jam", false)) == jam and bool(d.get("over", false)) == over:
 		return
 	# The angle carried over: never a jump in what is drawn.
 	var t := now()
@@ -248,9 +279,23 @@ static func _give(w, c: Vector3i, rpm: float, jam: bool) -> void:
 	d["t0"] = t
 	d["rpm"] = rpm
 	d["jam"] = jam
+	d["over"] = over
 	if kind(d.item) == "meter":
 		d.out = 0 if absf(rpm) < EPS else clampi(ceili(absf(rpm) / RPM_FULL * 15.0), 1, 15)
 	w._show_device(c)
+
+
+## A stress gauge: the share of its network's capacity in use, 0..15 (a
+## network with no source reads 0; an overstressed one 15).
+static func _gauge(w, c: Vector3i, use: float, cap: float) -> void:
+	var d: Dictionary = w.devices[c]
+	var lvl := 0
+	if cap > EPS and use > EPS:
+		lvl = clampi(ceili(use / cap * 15.0), 1, 15)
+	d["stress"] = [use, cap]
+	if int(d.out) != lvl:
+		d.out = lvl
+		w._show_device(c)
 
 
 ## The wiring's tick (MineWiring._evaluate, before the nets' levels): the
@@ -258,13 +303,19 @@ static func _give(w, c: Vector3i, rpm: float, jam: bool) -> void:
 ## changed, what stands on a turning part carried.
 static func evaluate(w) -> void:
 	var any := false
+	var machines: Array = []
 	for c in w.devices:
 		var d: Dictionary = w.devices[c]
 		if not is_kinetic(d.item):
 			continue
 		any = true
-		if kind(d.item) == "crank" and int(d.timer) > 0:
+		var k := kind(d.item)
+		if k == "crank" and int(d.timer) > 0:
 			d.timer = int(d.timer) - 1
+		elif k == "wheel":
+			d["flow_rpm"] = KineticMachines.wheel_rpm(w, c, d)
+		elif KineticMachines.MACHINES.has(k):
+			machines.append(c)
 	if not any:
 		if w.has_meta("kin_sig"):
 			w.remove_meta("kin_sig")
@@ -274,12 +325,19 @@ static func evaluate(w) -> void:
 	if int(w.get_meta("kin_sig", 0)) != sig or not w.has_meta("kin_sig"):
 		w.set_meta("kin_sig", sig)
 		solve(w)
+	KineticMachines.tick(w, machines)
 	carry(w)
 
 
 ## Is any part turning (the wiring keeps ticking: what stands on it).
 static func live(d: Dictionary) -> bool:
-	return absf(rpm_of(d)) > EPS
+	# A water wheel looks at the water every tick (a sensor's way).
+	return absf(rpm_of(d)) > EPS or kind(d.item) == "wheel"
+
+
+## Stopped: jammed or overstressed.
+static func stopped(d: Dictionary) -> bool:
+	return bool(d.get("jam", false)) or bool(d.get("over", false))
 
 
 # --- RMB, readout, saving ----------------------------------------------------------
@@ -299,6 +357,8 @@ static func use(w, c: Vector3i, d: Dictionary, how: String) -> bool:
 			w._show_device(c)
 			w._logic_dirty = true
 			return true
+		"mill", "press":
+			return KineticMachines.open_slots(w, c, d)
 	return false
 
 
@@ -307,6 +367,8 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 	var axis: String = ["x", "up", "z"][axis_of(d)]
 	if bool(d.get("jam", false)):
 		out.append("JAMMED: two ways round at once (a source disagrees, or a loop of cogs)")
+	elif bool(d.get("over", false)):
+		out.append("OVERSTRESSED: the machines ask more than the sources give (a stress gauge tells)")
 	else:
 		out.append("%.0f rpm about %s%s" % [absf(rpm_of(d)), axis, "" if absf(rpm_of(d)) < EPS else (
 				" (+)" if rpm_of(d) > 0.0 else " (-)")])
@@ -330,17 +392,43 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 			out.append("meshes with cogs beside it on the same axis")
 		"gearbox":
 			out.append("joins the shafts on its faces; opposite faces turn opposite ways")
+		"gauge":
+			var st: Array = d.get("stress", [0.0, 0.0])
+			out.append("stress %d of %d SU: gives the wiring %d" % [roundi(float(st[0])), roundi(float(st[1])), int(d.out)])
+	if CAPACITY.has(kind(d.item)):
+		out.append("drives up to %d SU" % int(CAPACITY[kind(d.item)]))
+	if IMPACT.has(kind(d.item)):
+		out.append("takes %d SU a rpm (%d now)" % [int(IMPACT[kind(d.item)]), roundi(float(IMPACT[kind(d.item)]) * absf(rpm_of(d)))])
+	out.append_array(KineticMachines.readout(w, c, d))
 	return out
 
 
 static func save_extra(d: Dictionary, e: Dictionary) -> void:
 	if is_kinetic(d.item) and d.has("dir"):
 		e["dir"] = int(d.dir)
+	if is_kinetic(d.item) and d.has("slots"):
+		e["slots"] = Inventory._save_array(d.slots)
 
 
 static func restore_extra(d: Dictionary, e: Dictionary) -> void:
 	if is_kinetic(d.item) and e.has("dir"):
 		d["dir"] = int(e.dir)
+	if is_kinetic(d.item) and e.has("slots"):
+		var slots := Inventory._empty(KineticMachines.SLOTS)
+		Inventory._load_array(slots, e.slots)
+		d["slots"] = slots
+
+
+## Placed: a millstone's or press's slots.
+static func on_place(w, c: Vector3i, d: Dictionary) -> void:
+	if is_kinetic(d.item):
+		KineticMachines.on_place(w, c, d)
+
+
+## Taken: what a millstone or press held falls out; its screen shuts.
+static func on_remove(w, c: Vector3i, d: Dictionary) -> void:
+	if is_kinetic(d.item):
+		KineticMachines.on_remove(w, c, d)
 
 
 # --- drawing ----------------------------------------------------------------------
@@ -403,8 +491,12 @@ static func build(w, root: Node3D, item: StringName, box: AABB, facing: int) -> 
 			_box_shape(body, box.size, Vector3(0, mid_y, 0))
 			root.set_meta("turning", [])
 			return
-		"motor", "crank", "meter":
+		"wheel", "fan", "mill", "press", "drill", "saw":
+			KineticMachines.build(w, root, k, box, facing, axis, body, parts, length)
+		"motor", "crank", "meter", "gauge":
 			var c := COL_CASE if k != "crank" else COL_WOOD.darkened(0.2)
+			if k == "gauge":
+				c = Color(0.5, 0.3, 0.28)
 			w._add_box(root, Vector3(stud * 0.9, box.size.y * 0.62, stud * 0.9), Vector3(0, box.size.y * 0.31, 0), w._mat(c, 0.6))
 			_box_shape(body, box.size, Vector3(0, mid_y, 0))
 			_add(parts, COL_IRON, _cyl_mesh(stud * 0.18, length), Transform3D.IDENTITY)
@@ -416,7 +508,7 @@ static func build(w, root: Node3D, item: StringName, box: AABB, facing: int) -> 
 			if k == "motor":
 				_add(parts, COL_BRASS, _box_mesh(Vector3(stud * 0.5, stud * 0.08, stud * 0.08)),
 						Transform3D(Basis.IDENTITY, Vector3(0, length * 0.42, 0)))
-			if k == "meter":
+			if k == "meter" or k == "gauge":
 				var lab := Label3D.new()
 				lab.name = "Rpm"
 				lab.font_size = 36
@@ -454,6 +546,10 @@ static func build(w, root: Node3D, item: StringName, box: AABB, facing: int) -> 
 		axis.add_child(mi)
 		turning.append(mi)
 	root.set_meta("turning", turning)
+
+
+static func add_part(parts: Dictionary, col: Color, m: Mesh, xf: Transform3D) -> void:
+	_add(parts, col, m, xf)
 
 
 static func _add(parts: Dictionary, col: Color, m: Mesh, xf: Transform3D) -> void:
@@ -512,7 +608,7 @@ static func show(_w, d: Dictionary, node: Node3D) -> void:
 	var axis := node.get_node_or_null("Axis") as Node3D
 	if axis != null:
 		axis.basis = _axis_basis(int(d.facing))
-	var rpm := 0.0 if bool(d.get("jam", false)) else rpm_of(d)
+	var rpm := 0.0 if stopped(d) else rpm_of(d)
 	for t in node.get_meta("turning", []):
 		if not is_instance_valid(t):
 			continue
@@ -522,12 +618,21 @@ static func show(_w, d: Dictionary, node: Node3D) -> void:
 		g.set_instance_shader_parameter(&"spin_t0", float(d.get("t0", 0.0)))
 	var lab := node.get_node_or_null("Rpm") as Label3D
 	if lab != null:
-		lab.text = "%d rpm" % roundi(absf(rpm))
-	var mark := node.get_node_or_null("Jam")
-	if bool(d.get("jam", false)) and mark == null:
+		if kind(d.item) == "gauge":
+			var st: Array = d.get("stress", [0.0, 0.0])
+			lab.text = "%d / %d SU" % [roundi(float(st[0])), roundi(float(st[1]))]
+		else:
+			lab.text = "%d rpm" % roundi(absf(rpm))
+	var mark := node.get_node_or_null("Jam") as Label3D
+	var why := "JAMMED" if bool(d.get("jam", false)) else ("OVERSTRESSED" if bool(d.get("over", false)) else "")
+	if mark != null and mark.text != why:
+		mark.queue_free()
+		mark.name = "JamGone"
+		mark = null
+	if why != "" and mark == null:
 		var m := Label3D.new()
 		m.name = "Jam"
-		m.text = "JAMMED"
+		m.text = why
 		m.font_size = 32
 		m.pixel_size = 0.003
 		m.outline_size = 6
@@ -535,7 +640,7 @@ static func show(_w, d: Dictionary, node: Node3D) -> void:
 		m.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		m.position = Vector3(0, 0.75, 0)
 		node.add_child(m)
-	elif not bool(d.get("jam", false)) and mark != null:
+	elif why == "" and mark != null:
 		mark.queue_free()
 
 
@@ -546,7 +651,7 @@ static func show(_w, d: Dictionary, node: Node3D) -> void:
 static func under(w, feet: Vector3):
 	var k := Vector3i(floori(feet.x / w._stud), floori((feet.y - 0.05) / w._plate), floori(feet.z / w._stud))
 	var o = w._device_at(k)
-	if o != null and w.devices.has(o) and is_kinetic(w.devices[o].item) and kind(w.devices[o].item) != "gearbox":
+	if o != null and w.devices.has(o) and is_kinetic(w.devices[o].item) and not ["gearbox", "fan"].has(kind(w.devices[o].item)):
 		return o
 	for dx in [-1, 0, 1]:
 		for dz in [-1, 0, 1]:
@@ -565,7 +670,7 @@ static func under(w, feet: Vector3):
 static func motion_at(w, c: Vector3i, feet: Vector3) -> Array:
 	var d: Dictionary = w.devices[c]
 	var om := rpm_of(d) * TAU / 60.0
-	if absf(om) < 1e-4 or bool(d.get("jam", false)):
+	if absf(om) < 1e-4 or stopped(d):
 		return [Vector3.ZERO, 0.0]
 	var mid: Vector3 = w.device_box(c).get_center()
 	match axis_of(d):

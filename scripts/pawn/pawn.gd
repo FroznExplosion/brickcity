@@ -109,6 +109,10 @@ var floor_grip := 1.0
 ## its turn about up, rad/s. Applied while on the floor; zero elsewhere.
 var floor_move := Vector3.ZERO
 var floor_turn := 0.0
+## A fan's wind (Docs/MineKinetics.md 8, set each tick by the wiring), m/s
+## (world): along the ground it moves the pawn, walls stopping it; up, it
+## lifts the pawn at that speed (a fan lift). Zero out of the wind.
+var air_push := Vector3.ZERO
 ## A player's pawn: slowed by ice, never frozen (PlayerController sets it).
 var is_player := false
 
@@ -548,7 +552,26 @@ func step(delta: float) -> void:
 	if floor_move != Vector3.ZERO and body.is_on_floor():
 		# Carried by a turning part: moved with it, walls stopping it.
 		body.move_and_collide(floor_move * delta)
+	if air_push != Vector3.ZERO:
+		_blown(delta)
 	_track_fall()
+
+
+## A fan's wind: along the ground moved, walls stopping it; up lifted at
+## the wind's speed; down pushed down.
+func _blown(delta: float) -> void:
+	var lift := air_push.dot(up)
+	var side := air_push - up * lift
+	if side != Vector3.ZERO:
+		body.move_and_collide(side * delta)
+	if lift > 0.0:
+		if body.is_on_floor():
+			body.move_and_collide(up * lift * delta)   # off the floor (the walk keeps a standing pawn's feet down)
+		var vu := body.velocity.dot(up)
+		if vu < lift:
+			body.velocity += up * (lift - vu)
+	elif lift < 0.0:
+		body.move_and_collide(up * lift * delta)
 
 
 ## The plain walk: the velocity is the wish, every tick -- no momentum, which is

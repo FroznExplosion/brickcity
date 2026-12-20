@@ -1,0 +1,14 @@
+{
+	"milling": [
+		{ "name": "Gravel", "input": "stone", "take": 12, "output": "gravel", "count": 12, "time": 2 },
+		{ "name": "Sand", "input": "gravel", "take": 12, "output": "sand", "count": 12, "time": 2 },
+		{ "name": "Sand", "input": "sandstone", "take": 12, "output": "sand", "count": 12, "time": 1.5 },
+		{ "name": "Iron dust", "input": "iron_ore", "take": 12, "output": "iron_dust", "count": 2, "time": 4 },
+		{ "name": "Gold dust", "input": "gold_ore", "take": 12, "output": "gold_dust", "count": 2, "time": 4 }
+	],
+	"pressing": [
+		{ "name": "Sandstone", "input": "sand", "take": 12, "output": "sandstone", "count": 12, "time": 2 },
+		{ "name": "Ice", "input": "snow", "take": 12, "output": "ice", "count": 12, "time": 2 },
+		{ "name": "Compost", "input": "leaves", "take": 24, "output": "compost", "count": 1, "time": 3 }
+	]
+}

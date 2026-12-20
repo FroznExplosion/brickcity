@@ -120,6 +120,13 @@
 		{ "name": "Motor", "inputs": { "iron_ingot": 4, "cable": 4 }, "station": "workbench", "output": "motor", "category": "items" },
 		{ "name": "Clutch", "inputs": { "iron_ingot": 2, "cable": 2 }, "station": "workbench", "output": "clutch", "category": "items" },
 		{ "name": "Gearshift", "inputs": { "iron_ingot": 2, "cable": 2, "wood": 1 }, "station": "workbench", "output": "gearshift", "category": "items" },
-		{ "name": "Speedometer", "inputs": { "iron_ingot": 2, "cable": 2, "glass": 1 }, "station": "workbench", "output": "speedometer", "category": "items" }
+		{ "name": "Speedometer", "inputs": { "iron_ingot": 2, "cable": 2, "glass": 1 }, "station": "workbench", "output": "speedometer", "category": "items" },
+		{ "name": "Water wheel", "inputs": { "wood": 12, "iron_ingot": 1 }, "station": "workbench", "output": "water_wheel", "category": "items" },
+		{ "name": "Fan", "inputs": { "iron_ingot": 3, "#stone": 4 }, "station": "workbench", "output": "fan", "category": "items" },
+		{ "name": "Millstone", "inputs": { "#stone": 24, "iron_ingot": 1, "wood": 2 }, "station": "workbench", "output": "millstone", "category": "items" },
+		{ "name": "Mechanical press", "inputs": { "iron_ingot": 5, "#stone": 6 }, "station": "workbench", "output": "mechanical_press", "category": "items" },
+		{ "name": "Mechanical drill", "inputs": { "iron_ingot": 4, "#stone": 6 }, "station": "workbench", "output": "mechanical_drill", "category": "items" },
+		{ "name": "Mechanical saw", "inputs": { "iron_ingot": 3, "wood": 6 }, "station": "workbench", "output": "mechanical_saw", "category": "items" },
+		{ "name": "Stress gauge", "inputs": { "iron_ingot": 2, "cable": 2, "glass": 1 }, "station": "workbench", "output": "stress_gauge", "category": "items" }
 	]
 }
