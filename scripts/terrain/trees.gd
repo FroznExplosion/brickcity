@@ -205,6 +205,7 @@ static func scatter(rect: Rect2i, world_seed: int, max_trees: int = 2000,
 	noise.seed = world_seed ^ 0x7ee5
 	noise.frequency = 0.004
 	var sea_plate := int(floor(BrickWave.get_sea_level() / BrickWorld.get_plate_metres()))
+	var pieces := BrickTerrain.get_island_pieces()
 	var x0 := int(ceil(float(rect.position.x) / SPACING)) * SPACING
 	var z0 := int(ceil(float(rect.position.y) / SPACING)) * SPACING
 	for gz in range(z0, rect.end.y, SPACING):
@@ -246,14 +247,20 @@ static func scatter(rect: Rect2i, world_seed: int, max_trees: int = 2000,
 				variant = int(variant_at.call(x, z, roll))
 				if variant < 0:
 					continue
-			out.append({"cell": Vector3i(x, hi_p + 1, z), "variant": variant})
+			# ON A FLOATING ISLAND: flagged, so a caller that draws islands only
+			# near the eye (TerrainTrees.isle_shown) holds it back until then.
+			var isl: Vector3i = BrickTerrain.sky_island_at(x, z) if pieces else Vector3i.ZERO
+			if isl.x != 0:
+				out.append({"cell": Vector3i(x, hi_p + 1, z), "variant": variant, "isle": true})
+			else:
+				out.append({"cell": Vector3i(x, hi_p + 1, z), "variant": variant})
 			if out.size() >= max_trees:
 				return out
 			# UNDER A FLOATING ISLAND (Docs/TerrainGen2.md 18): the ground
 			# there is a top of its own, so it grows a tree too, at its own
 			# jitter (felling is keyed by x and z: never the island tree's
 			# spot), where the island's underside clears the tallest tree.
-			var under := _under_island(world_seed, gx, gz, x, z, variant, sea_plate)
+			var under := _under_island(world_seed, gx, gz, x, z, variant, sea_plate, isl)
 			if not under.is_empty():
 				out.append(under)
 				if out.size() >= max_trees:
@@ -269,10 +276,9 @@ const UNDER_CLEAR_PLATES := (13 + 6) * 3 + 3
 ## The ground tree under an island over (x, z) -- {} when there is no
 ## island there, or it hangs too low, or the ground is too steep.
 static func _under_island(world_seed: int, gx: int, gz: int, x: int, z: int,
-		variant: int, sea_plate: int) -> Dictionary:
-	if not BrickTerrain.get_island_pieces():
-		return {}   # off: the ground under an island is the tall tile's cut faces
-	var isl := BrickTerrain.sky_island_at(x, z)
+		variant: int, sea_plate: int, isl: Vector3i) -> Dictionary:
+	# Island pieces off: isl is zero (the ground under an island is the tall
+	# tile's cut faces).
 	# One run only: with two, the lower run's bottom is not known here.
 	if isl.x != 1:
 		return {}

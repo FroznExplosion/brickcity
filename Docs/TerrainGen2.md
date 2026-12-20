@@ -990,5 +990,21 @@ coast) are only part of it.
 - **The start threshold** is the real lever, and a choice for the user:
   `river_area_km2` 0.3 makes the spawn's longest river 1.3 km, 0.2 makes it
   1.7 km, but doubles and triples the rivers everywhere (mouths 12 -> 26
-  -> 40 on the spawn's continent; 18 -> 28 -> 44 next door). Left at 0.5.
+  -> 40 on the spawn's continent; 18 -> 28 -> 44 next door). **Now 0.3**
+  (the user, 2026-12-20). The stop walk from the spawn: 0 frames over 33
+  ms, worst 21.6 ms; trees on it 748 -> 962 (the same spawn; not pinned
+  down -- most likely network lakes on the walk moved with the rivers,
+  `_tree_chance_at` grows none in a lake).
+
+### 19.5 Trees on far floating islands
+
+Islands are drawn only near the eye (`TerrainIslands`, 10 tiles, ~112 m),
+trees out to the tree reach (~180 m, streamed to ~220 m), so a far
+island's trees stood in the air. `Trees.scatter` flags a tree standing on
+an island (`"isle"`, from `sky_island_at`, island pieces on); with
+`TerrainTrees.isle_shown` set (the mine world: `TerrainIslands.drawn_at`)
+such a tree is held back and placed only while its island's piece is
+drawn, taken away when it is not (every 10th frame). A felled one is
+forgotten. The stop gate prints the counts: the island walk (`--stop-isle`)
+8 shown, 7 held, 0 shown with no island drawn.
 
