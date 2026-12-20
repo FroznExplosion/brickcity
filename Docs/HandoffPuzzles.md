@@ -72,8 +72,11 @@ Nothing ordered. Worth asking the user about:
 - The wiring area's dungeon world placement (MineWiring 46, D8) waited on
   the user's "where"; temples now have an answer (both). Their chat may
   want to know.
-- Gears and axles (Create-style kinetics): the user asked how; a design
-  sketch was given in chat (2026-12-18), no doc yet.
+- Gears and axles (Create-style kinetics): Docs/MineKinetics.md. K1
+  (shafts, cogs, motor, carry; 2026-12-19) and K2 (stress, water wheel,
+  fan, millstone, press, drill, saw, stress gauge; 2026-12-20) built:
+  `kinetic_probe` 55 ok, `--gate=kinetic` PASS. Next K3 (belts, windmill,
+  bearing, rope pulley, a pump for the hydraulics), then K4 (puzzles).
 
 The open points the room puzzles left (MinePuzzles.md 21.7, 2026-12-16):
 - Fixed: the Sokoban crate's text no longer says it is too tall to climb.

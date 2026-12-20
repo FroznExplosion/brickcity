@@ -224,6 +224,14 @@ const DEVICES := {
 	&"clutch": {"kind": "kinetic", "plates": 3, "facing": true, "up": true},
 	&"gearshift": {"kind": "kinetic", "plates": 3, "facing": true, "up": true},
 	&"speedometer": {"kind": "kinetic", "plates": 3, "facing": true, "up": true, "omni": true},
+	# K2 (Docs/MineKinetics.md 8): the water wheel, the machines, the stress gauge.
+	&"water_wheel": {"kind": "kinetic", "plates": 3, "facing": true},
+	&"fan": {"kind": "kinetic", "plates": 3, "facing": true, "up": true},
+	&"millstone": {"kind": "kinetic", "plates": 3, "facing": true, "up": true},
+	&"mechanical_press": {"kind": "kinetic", "plates": 3, "facing": true, "up": true},
+	&"mechanical_drill": {"kind": "kinetic", "plates": 3, "facing": true},
+	&"mechanical_saw": {"kind": "kinetic", "plates": 3, "facing": true},
+	&"stress_gauge": {"kind": "kinetic", "plates": 3, "facing": true, "up": true, "omni": true},
 	# Section 38: scripts/wiring/wiring_winch.gd. Its rope goes down in front.
 	&"winch": {"kind": "winch", "plates": 3, "facing": true},
 	# Stage 5b (section 39): scripts/wiring/wiring_bore.gd. A placer lays a
@@ -954,6 +962,7 @@ func place_device(c0: Vector3i, item: StringName, on := false, force := false, f
 		_occupied[k] = c
 		leaks.erase(k)
 	WiringTraps.on_place(self, c, devices[c], force)
+	Kinetics.on_place(self, c, devices[c])
 	WiringKeys.on_place(self, c, devices[c])
 	WiringSecret.on_place(self, c, devices[c])
 	WiringSense.on_place(self, c, devices[c])
@@ -1127,6 +1136,7 @@ func remove_device(c: Vector3i, drop := true) -> bool:
 	for k in cells_of(c, d.item, int(d.facing)):
 		_occupied.erase(k)
 	WiringTraps.on_remove(self, c, d)
+	Kinetics.on_remove(self, c, d)
 	WiringKeys.on_remove(self, c, d)
 	WiringLaser.on_remove(self, c, d)
 	WiringDungeon.on_remove(self, c, d)

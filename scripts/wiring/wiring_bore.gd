@@ -93,6 +93,8 @@ static func act(w, c: Vector3i) -> void:
 		place(w, c, d)
 	elif d.item == &"breaker":
 		dig(w, c, d)
+	elif Kinetics.is_kinetic(d.item):
+		KineticMachines.act(w, c, d)     # a mechanical drill or saw (MineKinetics.md 8)
 	d["acts"] = int(d.get("acts", 0)) + 1
 	if w.devices.has(c):
 		w._show_device(c)

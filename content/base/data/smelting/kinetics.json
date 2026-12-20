@@ -1,0 +1,6 @@
+{
+	"smelting": [
+		{ "name": "Iron ingot", "input": "iron_dust", "take": 1, "output": "iron_ingot", "count": 1, "time": 3 },
+		{ "name": "Gold ingot", "input": "gold_dust", "take": 1, "output": "gold_ingot", "count": 1, "time": 3 }
+	]
+}

@@ -10,6 +10,17 @@ extends RefCounted
 ##   - the lever off: it stops, and the player stands still.
 ## Pictures: kinetic_gears.png, kinetic_gears_later.png (the same view
 ## 0.4 s apart: the teeth moved), kinetic_ride.png (the player's eyes).
+##
+## K2 (section 8):
+##   - a water source over one side of a water wheel: the falling water (and
+##     the stream it makes under the wheel) turns it, and the shaft after it;
+##   - a fan stood up on a motor at 128 rpm, the player on foot on it: lifted
+##     (2 m at least in a second and a half); the motor off, down again;
+##   - a millstone turning, a brick of stone dropped on its top: taken in and
+##     ground to gravel;
+##   - a mechanical drill facing a stone pillar of the world's ground: the
+##     brick in front gone.
+## Pictures: kinetic_wheel.png, kinetic_machines.png.
 
 var w
 var fails: Array = []
@@ -109,6 +120,7 @@ func run(host: Node) -> void:
 	check("the lever off: it stops, the player stands still", Kinetics.rpm_of(wr.devices[big]) == 0.0
 			and Vector2(g1.x - g0.x, g1.z - g0.z).length() < 0.03)
 	w.set_on_foot(false)
+	await _k2(wr, x0, y, z0)
 	print("[kinetic-gate] %s" % ("KINETIC-GATE PASS" if fails.is_empty() else "KINETIC-GATE FAIL: " + "; ".join(fails)))
 	w.get_tree().quit(0 if fails.is_empty() else 1)
 
@@ -129,6 +141,9 @@ func _picture(mid: Vector3, off: Vector3, file: String) -> void:
 	var cam_at := mid + off
 	var d := (mid - cam_at).normalized()
 	w._fly_to(cam_at - Vector3(0, 1.6, 0), Vector3(d.x, 0, d.z))
+	# After a ride on foot the pawn's camera follows the flight (keep_view):
+	# the picture is the walker's own.
+	w.walker.camera.current = true
 	w.walker.pitch = asin(clampf(d.y, -1.0, 1.0))
 	if w._hud_layer != null:
 		w._hud_layer.visible = false
@@ -139,5 +154,93 @@ func _picture(mid: Vector3, off: Vector3, file: String) -> void:
 func _shot_again(file: String, seconds: float) -> void:
 	await w.get_tree().create_timer(seconds).timeout
 	await w._shot(UserPaths.DEV + file)
+	if w._hud_layer != null:
+		w._hud_layer.visible = true
+
+
+# --- K2 ------------------------------------------------------------------------------
+
+func _k2(wr: MineWiring, x0: int, y: int, z0: int) -> void:
+	# A water wheel (axis x), a shaft after it; a source two courses over the
+	# cell on its +z side: the water falls past that side.
+	var wheel := Vector3i(x0 + 2, y + 3, z0 + 8)
+	var shaft := Vector3i(x0 + 3, y + 3, z0 + 8)
+	var ok := wr.place_device(wheel, &"water_wheel", false, true, 0) and wr.place_device(shaft, &"shaft", false, true, 0)
+	# An upright fan on a motor (128 rpm), its lever.
+	var fmotor := Vector3i(x0 - 6, y, z0 - 6)
+	var fan := Vector3i(x0 - 6, y + 3, z0 - 6)
+	var flever := Vector3i(x0 - 7, y, z0 - 6)
+	ok = ok and wr.place_device(fmotor, &"motor", false, true, Kinetics.FACE_UP, 3) \
+			and wr.place_device(fan, &"fan", false, true, Kinetics.FACE_UP) \
+			and wr.place_device(flever, &"lever", false, true)
+	# A millstone on a motor (32 rpm), and a drill on one facing a stone pillar.
+	var mmotor := Vector3i(x0 + 4, y, z0 - 6)
+	var mill := Vector3i(x0 + 4, y + 3, z0 - 6)
+	var dmotor := Vector3i(x0 + 11, y, z0 - 6)
+	var drill := Vector3i(x0 + 12, y, z0 - 6)
+	ok = ok and wr.place_device(mmotor, &"motor", false, true, Kinetics.FACE_UP, 1) \
+			and wr.place_device(mill, &"millstone", false, true, Kinetics.FACE_UP) \
+			and wr.place_device(Vector3i(x0 + 5, y, z0 - 6), &"lever", false, true) \
+			and wr.place_device(dmotor, &"motor", false, true, 0, 1) \
+			and wr.place_device(drill, &"mechanical_drill", false, true, 0) \
+			and wr.place_device(Vector3i(x0 + 10, y, z0 - 6), &"lever", false, true)
+	w.terrain_edited(BrickTerrain.fill_box(Vector3i(x0 + 13, y, z0 - 6), Vector3i(x0 + 13, y + 5, z0 - 6), BrickTerrain.MAT_STONE, false))
+	check("K2: the wheel, fan, millstone and drill placed", ok)
+	await w._frames(10)
+	# The water.
+	var course := (y + 3) / 3
+	BrickFluid.place(Vector3i(x0 + 2, course + 2, z0 + 9), 1, BrickFluid.SOURCE, 3)
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 12000 and absf(Kinetics.rpm_of(wr.devices[wheel])) < 1.0:
+		await w._frames(10)
+	var wr_rpm := Kinetics.rpm_of(wr.devices[wheel])
+	print("[kinetic-gate] the wheel: %.0f rpm after %.1f s" % [wr_rpm, (Time.get_ticks_msec() - t0) / 1000.0])
+	check("water falling past a water wheel turns it (%.0f rpm), and the shaft after it" % wr_rpm,
+			wr_rpm > 0.0 and is_equal_approx(Kinetics.rpm_of(wr.devices[shaft]), wr_rpm))
+	await w._frames(180)    # the water's mesh catches up
+	var wmid: Vector3 = wr.device_box(wheel).get_center()
+	await _picture(wmid, Vector3(2.6, 1.6, 2.4), "kinetic_wheel.png")
+	if w._hud_layer != null:
+		w._hud_layer.visible = true
+	# The fan lift.
+	var ftop: Vector3 = wr.device_box(fan).get_center() + Vector3(0, wr.device_box(fan).size.y * 0.5 + 0.02, 0)
+	w.set_on_foot(true, ftop)
+	w.player.drive_uncaptured = true
+	await w._frames(30)
+	var h0: float = w.player_feet_local().y
+	await _rmb(wr, flever)
+	var hi := h0
+	var t1 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t1 < 1500:
+		await w._frames(5)
+		hi = maxf(hi, w.player_feet_local().y)
+	print("[kinetic-gate] the fan lift: up %.2f m in 1.5 s" % (hi - h0))
+	check("an upright fan at 128 rpm lifts the player on it (%.1f m)" % (hi - h0), hi - h0 > 2.0)
+	await _rmb(wr, flever)
+	await w._frames(120)
+	var h2: float = w.player_feet_local().y
+	check("the motor off: the player comes down (%.1f m over the fan)" % (h2 - h0), h2 - h0 < 0.5)
+	w.set_on_foot(false)
+	# The millstone: a brick of stone dropped on its top.
+	await _rmb(wr, Vector3i(x0 + 5, y, z0 - 6))
+	await _rmb(wr, Vector3i(x0 + 10, y, z0 - 6))
+	var mtop: Vector3 = wr.device_box(mill).get_center() + Vector3(0, 0.6, 0)
+	w.drops.spawn(ItemStack.make(&"stone", 12), mtop)
+	var gravel := 0
+	var t2 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t2 < 5000 and gravel == 0:
+		await w._frames(10)
+		for st in wr.devices[mill].get("slots", []):
+			if st != null and (st as ItemStack).id == &"gravel":
+				gravel += (st as ItemStack).count
+	check("a brick of stone dropped on a turning millstone: taken in, ground to gravel (%d)" % gravel, gravel == 12)
+	var bit := Vector3i(x0 + 13, y + 1, z0 - 6)
+	var t3 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t3 < 4000 and BrickTerrain.solid_at(bit.x, bit.y, bit.z) != 0:
+		await w._frames(10)
+	check("a mechanical drill at 32 rpm breaks the world's stone in front (%s)" % str(wr.devices[drill].get("last", "")),
+			BrickTerrain.solid_at(bit.x, bit.y, bit.z) == 0)
+	var mmid: Vector3 = wr.device_box(mill).get_center()
+	await _picture(mmid, Vector3(-2.5, 2.0, 3.5), "kinetic_machines.png")
 	if w._hud_layer != null:
 		w._hud_layer.visible = true
