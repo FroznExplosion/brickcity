@@ -7627,6 +7627,27 @@ int BrickTerrain::river_at(int x, int z) {
 int BrickTerrain::rill_at(int x, int z) {
     return brick::rill_at(brick::gen_params(), g_field.seed, x, z);
 }
+int BrickTerrain::warm_gen(int x, int z, int r) {
+    return brick::warm_gen(brick::gen_params(), g_field.seed, x, z, r);
+}
+Dictionary BrickTerrain::gen_stalls() {
+    int64_t v[8];
+    brick::gen_stalls(v);
+    Dictionary d;
+    d["river_builds"] = v[0];
+    d["river_ms"] = (double)v[1] / 1000.0;
+    d["river_waits"] = v[2];
+    d["river_wait_ms"] = (double)v[3] / 1000.0;
+    d["rill_builds"] = v[4];
+    d["rill_ms"] = (double)v[5] / 1000.0;
+    d["rill_waits"] = v[6];
+    d["rill_wait_ms"] = (double)v[7] / 1000.0;
+    d["where"] = brick::gen_stalls_where();
+    return d;
+}
+void BrickTerrain::gen_stalls_reset() {
+    brick::gen_stalls_reset();
+}
 int BrickTerrain::river_kind(int x, int z) {
     return brick::river_kind(brick::gen_params(), g_field.seed, x, z);
 }
@@ -17106,6 +17127,12 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::river_at);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("rill_at", "x", "z"),
         &BrickTerrain::rill_at);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("warm_gen", "x", "z", "r"),
+        &BrickTerrain::warm_gen);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("gen_stalls"),
+        &BrickTerrain::gen_stalls);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("gen_stalls_reset"),
+        &BrickTerrain::gen_stalls_reset);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("river_kind", "x", "z"),
         &BrickTerrain::river_kind);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("cave_biome_names"),

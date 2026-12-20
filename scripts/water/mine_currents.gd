@@ -123,6 +123,13 @@ func _gather(c: Vector2i, budget := 1) -> void:
 				if budget <= 0:
 					_missing += 1
 					continue
+				# Its ground's rill patches and river networks built on a
+				# worker first (TerrainGen2.md 19); gather_all waits instead.
+				if budget < (1 << 19) and _hash(k, 1) <= CHANCE and not GenWarm.ready(Rect2i(
+						Vector2i((Vector2(k) * REGION_M / BrickWorld.get_stud_metres()).floor()),
+						Vector2i.ONE * ceili(REGION_M / BrickWorld.get_stud_metres()))):
+					_missing += 1
+					continue
 				budget -= 1
 				_regions[k] = _make(k)
 			keep[k] = _regions[k]

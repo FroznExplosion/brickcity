@@ -808,6 +808,9 @@ func generate(s: Dictionary) -> void:
 	_place_player(feet)
 	_trees = TerrainTrees.new()
 	_trees.name = "Trees"
+	# `-- --trees-main`: tree cells scatter on the main thread, as before
+	# TerrainGen2.md 19 (its A/B).
+	_trees.warm = not ("--trees-main" in OS.get_cmdline_user_args())
 	add_child(_trees)
 	_trees.setup(_eye_camera(), _brick_mat)
 	# Real brick trees to 25 m, cards past it: at 45 m the near trees were
@@ -997,6 +1000,14 @@ func _camera_far() -> float:
 func _tile_of(p: Vector3) -> Vector2i:
 	var tile_m := float(BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
 	return Vector2i(floori(p.x / tile_m), floori(p.z / tile_m))
+
+
+## The main thread's river-network and rill-patch builds and waits, for a gate.
+func _gen_stalls_text() -> String:
+	var g: Dictionary = BrickTerrain.gen_stalls()
+	return "river nets built %d (%.0f ms), waited %d (%.0f ms); rill patches built %d (%.0f ms), waited %d (%.0f ms)" % [
+			g.river_builds, g.river_ms, g.river_waits, g.river_wait_ms,
+			g.rill_builds, g.rill_ms, g.rill_waits, g.rill_wait_ms]
 
 
 func _ground_m(x: int, z: int) -> float:
@@ -6678,6 +6689,14 @@ func _run_stop_gate() -> void:
 	# While moving: the streamer's phases counted from here (not the load's
 	# first tiles), the worst frames and what the world spent in them.
 	_streamer.reset_stats()
+	# The generator's first asks the main thread paid for (TerrainGen2.md 19):
+	# river networks and rill patches it built or waited for, the load's
+	# first, then the move's.
+	print("[mine-stop] generator on the main thread, loading: %s" % _gen_stalls_text())
+	var where0: Dictionary = BrickTerrain.gen_stalls()["where"]
+	for k in where0:
+		print("[mine-stop]   %dx %s" % [where0[k], k])
+	BrickTerrain.gen_stalls_reset()
 	TerrainTile.profile_instances = true
 	TerrainTile.instance_ms.clear()
 	TerrainTile.details_made = 0
@@ -6879,6 +6898,11 @@ func _run_stop_gate() -> void:
 			% ["walked" if walk else "flew", secs / 1000.0, speed, fast_hold,
 			mv_gpu[mv_gpu.size() >> 1] if not mv_gpu.is_empty() else 0.0,
 			mv_gpu[int(mv_gpu.size() * 0.9)] if not mv_gpu.is_empty() else 0.0, mv_tris])
+	print("[mine-stop] generator on the main thread, moving: %s; trees %d (%d cells)" % [_gen_stalls_text(),
+			_trees.count if _trees != null else 0, _trees._cells.size() if _trees != null else 0])
+	var where: Dictionary = BrickTerrain.gen_stalls()["where"]
+	for k in where:
+		print("[mine-stop]   %dx %s" % [where[k], k])
 	print("[mine-stop] isles %s" % (_islands.report() if _islands != null else "in the ground tiles (--no-island-pieces)"))
 	# The tiles' underground parts (Docs/TerrainVisibility.md B1): how many
 	# and their triangles, against the skins'.

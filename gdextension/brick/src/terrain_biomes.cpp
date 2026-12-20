@@ -1,4 +1,6 @@
+#include <chrono>
 #include <climits>
+#include <thread>
 #include <condition_variable>
 #include <memory>
 #include <queue>
@@ -9,6 +11,9 @@
 #include "brick_terrain.h"
 
 #include <godot_cpp/variant/array.hpp>
+#include <godot_cpp/classes/engine.hpp>
+#include <godot_cpp/classes/script_backtrace.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -2030,6 +2035,71 @@ static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed
     return net;
 }
 
+// --- First-ask costs on the main thread (TerrainGen2.md 19): a river
+// network (~40 ms) or a rill patch (~14 ms) built, or waited for, by the
+// main thread is a hitch. Counted here; warm_gen builds them on a worker
+// ahead of the eye.
+static std::thread::id g_gen_main_tid;
+static std::atomic<bool> g_gen_main_set{false};
+static std::atomic<int64_t> g_gs[8];   // river builds, us, waits, us; rill builds, us, waits, us
+
+void gen_mark_main_thread() {
+    g_gen_main_tid = std::this_thread::get_id();
+    g_gen_main_set = true;
+}
+
+static inline bool gen_on_main() {
+    return g_gen_main_set && std::this_thread::get_id() == g_gen_main_tid;
+}
+
+static inline int64_t gen_us() {
+    return std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// Where the main thread's builds came from: the script's frames (a
+// tally, main thread only, so no lock).
+// (Made on first use: a global Variant would be built when the DLL loads,
+// before Godot's interface is there, and the load fails.)
+static godot::Dictionary &gen_where() {
+    static godot::Dictionary *d = new godot::Dictionary();
+    return *d;
+}
+
+static void gen_note_where(const char *what) {
+    using namespace godot;
+    TypedArray<Ref<ScriptBacktrace>> bts = Engine::get_singleton()->capture_script_backtraces(false);
+    String key = String(what);
+    for (int i = 0; i < bts.size(); ++i) {
+        Ref<ScriptBacktrace> bt = bts[i];
+        if (bt.is_null()) {
+            continue;
+        }
+        for (int f = 0; f < std::min(bt->get_frame_count(), 4); ++f) {
+            key += String(" < ") + bt->get_frame_file(f).get_file() + ":" + String::num_int64(bt->get_frame_line(f))
+                    + " " + bt->get_frame_function(f);
+        }
+    }
+    gen_where()[key] = (int64_t)gen_where().get(key, 0) + 1;
+}
+
+godot::Dictionary gen_stalls_where() {
+    return gen_where().duplicate();
+}
+
+void gen_stalls(int64_t out[8]) {
+    for (int i = 0; i < 8; ++i) {
+        out[i] = g_gs[i].load();
+    }
+}
+
+void gen_stalls_reset() {
+    for (int i = 0; i < 8; ++i) {
+        g_gs[i] = 0;
+    }
+    gen_where().clear();
+}
+
 /// The network of continent cell (ccx, ccz): kept, or built by this thread
 /// (another asking meanwhile waits for it).
 static std::shared_ptr<const RNet> river_net(const GenParams &p, uint32_t seed, int ccx, int ccz) {
@@ -2061,10 +2131,16 @@ static std::shared_ptr<const RNet> river_net(const GenParams &p, uint32_t seed, 
         if (it == g_rnets.end()) {
             g_rnets[k] = REntry();   // this thread builds it
         } else {
+            const bool mw = !it->second.ready && gen_on_main();
+            const int64_t w0 = mw ? gen_us() : 0;
             g_rcv.wait(lk, [&] {
                 auto jt = g_rnets.find(k);
                 return jt == g_rnets.end() || jt->second.ready;
             });
+            if (mw) {
+                g_gs[2] += 1;
+                g_gs[3] += gen_us() - w0;
+            }
             auto jt = g_rnets.find(k);
             if (jt != g_rnets.end()) {
                 net = jt->second.net;
@@ -2073,7 +2149,14 @@ static std::shared_ptr<const RNet> river_net(const GenParams &p, uint32_t seed, 
         }
     }
     if (!net) {
+        const bool m = gen_on_main();
+        const int64_t b0 = m ? gen_us() : 0;
         net = river_build(p, seed, ccx, ccz);
+        if (m) {
+            gen_note_where("river net");
+            g_gs[0] += 1;
+            g_gs[1] += gen_us() - b0;
+        }
         std::lock_guard<std::mutex> lk(g_rmx);
         if (g_rseed == seed) {
             REntry &e = g_rnets[k];
@@ -2625,10 +2708,16 @@ static std::shared_ptr<const RillPatch> rill_patch(const GenParams &p, uint32_t 
         if (it == g_rills.end()) {
             g_rills[k] = RLEntry();
         } else {
+            const bool mw = !it->second.ready && gen_on_main();
+            const int64_t w0 = mw ? gen_us() : 0;
             g_rlcv.wait(lk, [&] {
                 auto jt = g_rills.find(k);
                 return jt == g_rills.end() || jt->second.ready;
             });
+            if (mw) {
+                g_gs[6] += 1;
+                g_gs[7] += gen_us() - w0;
+            }
             auto jt = g_rills.find(k);
             if (jt != g_rills.end()) {
                 pt = jt->second.pt;
@@ -2637,7 +2726,14 @@ static std::shared_ptr<const RillPatch> rill_patch(const GenParams &p, uint32_t 
         }
     }
     if (!pt) {
+        const bool m = gen_on_main();
+        const int64_t b0 = m ? gen_us() : 0;
         pt = rill_build(p, seed, px, pz);
+        if (m) {
+            gen_note_where("rill patch");
+            g_gs[4] += 1;
+            g_gs[5] += gen_us() - b0;
+        }
         std::lock_guard<std::mutex> lk(g_rlmx);
         if (g_rlseed == seed) {
             RLEntry &e = g_rills[k];
@@ -2668,6 +2764,49 @@ static int rill_info(const GenParams &p, uint32_t seed, int x, int z) {
     const int px = fdiv(x, RILL_P), pz = fdiv(z, RILL_P);
     const std::shared_ptr<const RillPatch> pt = rill_patch(p, seed, px, pz);
     return pt->d[(size_t)(x - px * RILL_P) + (size_t)RILL_P * (size_t)(z - pz * RILL_P)];
+}
+
+int warm_gen(const GenParams &p, uint32_t seed, int x, int z, int r) {
+    int n = 0;
+    // The lakes over the sea: a region's rim is a few hundred columns.
+    if (p.lakes) {
+        for (int rz = fdiv(z - r, LAKE_REGION); rz <= fdiv(z + r, LAKE_REGION); ++rz) {
+            for (int rx = fdiv(x - r, LAKE_REGION); rx <= fdiv(x + r, LAKE_REGION); ++rx) {
+                lake_region(p, seed, rx, rz);
+                ++n;
+            }
+        }
+    }
+    if (!p.rivers || t_no_rivers) {
+        return n;
+    }
+    // The continents round (x, z): every 128 studs over the square (a
+    // continent cell is kilometres; the shore's corner cases are caught).
+    int last_x = INT_MIN, last_z = INT_MIN;
+    for (int dz = -r; dz <= r; dz += 128) {
+        for (int dx = -r; dx <= r; dx += 128) {
+            int ox = 0, oz = 0;
+            if (continent_value(p, seed, (float)(x + dx) * STUD_M, (float)(z + dz) * STUD_M, &ox, &oz) < p.shore_pt) {
+                continue;
+            }
+            if (ox == last_x && oz == last_z) {
+                continue;
+            }
+            last_x = ox;
+            last_z = oz;
+            river_net(p, seed, ox, oz);
+            ++n;
+        }
+    }
+    if (p.rills && !t_no_rills) {
+        for (int pz = fdiv(z - r, RILL_P); pz <= fdiv(z + r, RILL_P); ++pz) {
+            for (int px = fdiv(x - r, RILL_P); px <= fdiv(x + r, RILL_P); ++px) {
+                rill_patch(p, seed, px, pz);
+                ++n;
+            }
+        }
+    }
+    return n;
 }
 
 int rill_at(const GenParams &p, uint32_t seed, int x, int z) {
