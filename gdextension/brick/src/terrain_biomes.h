@@ -430,8 +430,10 @@ private:
 };
 /// Is a river's channel or a network lake within `extra_m` of column
 /// (x, z)? For the far tier, whose cells stand for many columns (a narrow
-/// channel would only show where a cell's middle fell in it).
-bool river_near(const GenParams &p, uint32_t seed, int x, int z, float extra_m);
+/// channel would only show where a cell's middle fell in it). `water`, if
+/// given, takes the water's top course there (TerrainGen2.md 19: a far cell
+/// stands at the water, not at its banks).
+bool river_near(const GenParams &p, uint32_t seed, int x, int z, float extra_m, int *water = nullptr);
 
 /// Lakes above the sea: the water level (a course) of the lake over column
 /// (x, z), INT_MIN when none; `bed`, when given, gets the course of its bowl's

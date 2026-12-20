@@ -443,6 +443,26 @@ func _rivers(c0: Vector2i) -> void:
 	await _rill(c0)
 	# The far tier from high up: rivers as lines of water-coloured cells.
 	await _view(water + Vector3(-60, 150, -60), Vector3(1, -0.55, 1), "river_far", 300)
+	# The far tier from low down (TerrainGen2.md 19): a river 200-400 m off,
+	# past the detailed tiles, from 40 m over the first one -- its cells at
+	# the water, not blue shelves at the banks' height.
+	var eye := Vector2i(floori(water.x / stud), floori(water.z / stud))
+	var far_c := Vector2i(1 << 30, 0)
+	for r in range(600, 1150, 25):
+		var n := maxi(1, int(TAU * r / 25.0))
+		for k in n:
+			var c := eye + Vector2i(int(r * cos(TAU * k / n)), int(r * sin(TAU * k / n)))
+			if BrickTerrain.river_at(c.x, c.y) != none:
+				far_c = c
+				break
+		if far_c.x != 1 << 30:
+			break
+	if far_c.x != 1 << 30:
+		var fl := BrickTerrain.river_at(far_c.x, far_c.y)
+		var fw := Vector3((far_c.x + 0.5) * stud, (fl + 1) * 3 * plate, (far_c.y + 0.5) * stud)
+		var at := water + Vector3(0, 40, 0)
+		print("[tgen] far river at %s, %.0f m off" % [far_c, Vector2(far_c - eye).length() * stud])
+		await _view(at, fw - at, "river_far_low", 300)
 	if lake.x != 1 << 30:
 		var ll := BrickFluid.lake_top(lake.x, lake.y)
 		print("[tgen] network lake at %s, water course %d" % [lake, ll])

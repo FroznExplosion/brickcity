@@ -2345,7 +2345,7 @@ static void river_column(const GenParams &p, uint32_t seed, int x, int z, BColum
     col.low_p = (col.sb - col.amp - fbrick(deepest) - 2) * PLATES_PER_CELL;
 }
 
-bool river_near(const GenParams &p, uint32_t seed, int x, int z, float extra_m) {
+bool river_near(const GenParams &p, uint32_t seed, int x, int z, float extra_m, int *water) {
     if (!p.rivers || t_no_rivers) {
         return false;
     }
@@ -2361,6 +2361,9 @@ bool river_near(const GenParams &p, uint32_t seed, int x, int z, float extra_m) 
             const RLake &L = net->lakes[id];
             const float ux = (fx - L.cx) / (L.rx + extra_m), uz = (fz - L.cz) / (L.rz + extra_m);
             if (ux * ux + uz * uz < 1.0f) {
+                if (water != nullptr) {
+                    *water = L.level;
+                }
                 return true;
             }
         }
@@ -2372,6 +2375,7 @@ bool river_near(const GenParams &p, uint32_t seed, int x, int z, float extra_m) 
     if (it == net->buckets.end()) {
         return false;
     }
+    bool hit = false;
     for (uint32_t id : it->second) {
         const RSeg &s = net->segs[id];
         const float ex = s.bx - s.ax, ez = s.bz - s.az;
@@ -2380,10 +2384,17 @@ bool river_near(const GenParams &p, uint32_t seed, int x, int z, float extra_m) 
         const float dx = wx - (s.ax + ex * t), dz = wz - (s.az + ez * t);
         const float r = s.hw + std::min(extra_m, s.reach - s.hw);
         if (dx * dx + dz * dz < r * r) {
-            return true;
+            if (water == nullptr) {
+                return true;
+            }
+            // The level where the segment passes (a fall's: the lower), the
+            // highest of the segments that reach (a join).
+            const int L = s.fall ? (t < 0.5f ? s.la : s.lb) : (int)std::lround(lerpf((float)s.la, (float)s.lb, t));
+            *water = hit ? std::max(*water, L) : L;
+            hit = true;
         }
     }
-    return false;
+    return hit;
 }
 
 static int rill_info(const GenParams &p, uint32_t seed, int x, int z);
