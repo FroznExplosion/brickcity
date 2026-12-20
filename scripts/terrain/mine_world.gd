@@ -834,6 +834,10 @@ func generate(s: Dictionary) -> void:
 	_trees.stream(int(settings.seed), _tree_chance_at, _tree_variant_at,
 			tree_reach + float(TerrainTrees.STREAM_CELL) * BrickWorld.get_stud_metres() * 0.71)
 	_trees.solid_m = 64.0   # trunks the player and rounds meet
+	# Trees on a floating island only while its piece is drawn (islands
+	# reach ~112 m, trees further): a far island's trees hung in the air.
+	if _islands != null:
+		_trees.isle_shown = _islands.drawn_at
 	# The trees this world's player cut down stay down (Docs/Inventory.md 13).
 	_trees.set_felled(_felled_load)
 	_trees.set_planted(_planted_load)
@@ -6904,6 +6908,9 @@ func _run_stop_gate() -> void:
 	for k in where:
 		print("[mine-stop]   %dx %s" % [where[k], k])
 	print("[mine-stop] isles %s" % (_islands.report() if _islands != null else "in the ground tiles (--no-island-pieces)"))
+	if _trees != null:
+		var ic := _trees.isle_counts()
+		print("[mine-stop] island trees: %d shown, %d held back (island not drawn), %d shown with no island drawn" % [ic.x, ic.y, ic.z])
 	# The tiles' underground parts (Docs/TerrainVisibility.md B1): how many
 	# and their triangles, against the skins'.
 	var parts := [0, 0, 0, 0]

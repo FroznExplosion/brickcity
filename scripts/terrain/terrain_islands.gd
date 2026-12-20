@@ -471,6 +471,13 @@ func clear() -> void:
 	_centre = Vector2i(1 << 30, 0)
 
 
+## Is the island piece over the stud column (x, z) drawn? (TerrainTrees'
+## isle_shown: a far island's trees wait for it.)
+func drawn_at(x: int, z: int) -> bool:
+	var ts := BrickTerrain.get_tile_studs()
+	return _pieces.get(Vector2i(floori(float(x) / ts), floori(float(z) / ts))) != null
+
+
 ## Pieces drawn (tiles with islands) and tiles known.
 func piece_count() -> int:
 	var n := 0

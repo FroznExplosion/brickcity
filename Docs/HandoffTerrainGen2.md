@@ -276,9 +276,8 @@ four points (TerrainGen2.md 19):
 - **Short rivers on the spawn's continent**: its coast is ragged (bays on
   every side). The flats' tie-break (`river_tie`, `river_tilt_m`) helps a
   little and stays on; the real lever is `river_area_km2` (0.3: spawn's
-  longest 0.9 -> 1.3 km but twice the rivers everywhere). **Asked the
-  user; left at 0.5.** `BrickTerrain.river_stats(x, z)` measures it.
-
-**Found, not fixed:** trees on floating islands past the island pieces' 10
-tiles stand in the air (trees go out to 420 m, island pieces to 112 m).
+  longest 0.9 -> 1.3 km but twice the rivers everywhere). **The user
+  chose 0.3 (2026-12-20).** `BrickTerrain.river_stats(x, z)` measures it.
+- **Trees on far floating islands** wait for their island's piece
+  (`TerrainTrees.isle_shown` = `TerrainIslands.drawn_at`; TerrainGen2 19.5).
 

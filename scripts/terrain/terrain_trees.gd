@@ -89,6 +89,15 @@ var _chance_at := Callable()
 var _variant_at := Callable()
 ## Vector2i cell -> the rows placed in it.
 var _cells := {}
+## TREES ON FLOATING ISLANDS (Trees.scatter's "isle"): islands are drawn
+## only near the eye (TerrainIslands, ~112 m) but trees out to keep_m, so a
+## far island's trees hung in the air. With this set ((x, z) studs -> is
+## the island there drawn?), an island tree is placed only while its island
+## is. Unset: placed with the rest.
+var isle_shown := Callable()
+## Vector2i cell -> its island trees: [spot, its row or null], each.
+var _isle := {}
+var _isle_frame := 0
 var _queue: Array[Vector2i] = []
 var _plan_at := Vector3.INF
 
@@ -205,6 +214,7 @@ func clear_all() -> void:
 		for row in _cells[c]:
 			(_sets[row.key] as ImpostorLod).remove(int(row.handle))
 	_cells.clear()
+	_isle.clear()
 	_queue.clear()
 	for c in _scatters:
 		WorkerThreadPool.wait_for_task_completion(int(_scatters[c][0]))
@@ -248,6 +258,7 @@ func _stream_step() -> void:
 				count -= 1
 				_sorted_at.erase(row.key)
 			_cells.erase(c)
+			_isle.erase(c)
 	var t0 := Time.get_ticks_usec()
 	# A cell's scatter runs on a worker (TerrainGen2.md 19): its ground's
 	# first asks (rill patches, river networks, the jagged surface near
@@ -277,6 +288,17 @@ func _stream_step() -> void:
 				_scatters[c] = [id, out]
 			later.append(c)
 			continue
+		if isle_shown.is_valid():
+			var kept := []
+			var isle := []
+			for spot in found:
+				if spot.get("isle", false):
+					isle.append([spot, null])
+				else:
+					kept.append(spot)
+			found = kept
+			if not isle.is_empty():
+				_isle[c] = isle
 		var rows := _place(found + _planted_in(cell_rect))
 		_cells[c] = rows
 		count += rows.size()
@@ -285,8 +307,40 @@ func _stream_step() -> void:
 		_solid_at = Vector3.INF
 	if not later.is_empty():
 		_queue = later + _queue
+	_isle_frame += 1
+	if _isle_frame % UPDATE_EVERY == 0:
+		_isle_step()
 	if solid_m > 0.0:
 		_solid_step(here, cell_m)
+
+
+## Island trees in while their island is drawn, out when it is not.
+func _isle_step() -> void:
+	if not isle_shown.is_valid():
+		return
+	for c in _isle:
+		var rows: Array = _cells.get(c, [])
+		for e in _isle[c]:
+			var spot: Dictionary = e[0]
+			var cell: Vector3i = spot.cell
+			var shown := bool(isle_shown.call(cell.x, cell.z))
+			if shown and e[1] == null:
+				var placed := _place([spot])
+				if placed.is_empty():
+					continue   # felled
+				e[1] = placed[0]
+				rows.append(placed[0])
+				count += 1
+				_sorted_at.erase(placed[0].key)
+				_solid_at = Vector3.INF
+			elif not shown and e[1] != null:
+				var row: Dictionary = e[1]
+				(_sets[row.key] as ImpostorLod).remove(int(row.handle))
+				rows.erase(row)
+				count -= 1
+				_sorted_at.erase(row.key)
+				e[1] = null
+				_solid_at = Vector3.INF
 
 
 ## Near cells' trunks solid, far ones not; looked at again once the camera
@@ -500,6 +554,7 @@ func fell(cell: Vector2i) -> int:
 			lod.remove(int(row.handle))
 			rows.remove_at(i)
 			count -= 1
+			_isle_forget(pair[0], cell)
 			if camera != null:
 				var here := to_local(camera.global_position)
 				lod.update(here, SETS_BUDGET_US)
@@ -510,6 +565,34 @@ func fell(cell: Vector2i) -> int:
 				_solid_at = Vector3.INF
 			return int(row.variant)
 	return -1
+
+
+## Island trees: shown, held back, and shown where isle_shown says no
+## (should be 0; checked at the time of asking).
+func isle_counts() -> Vector3i:
+	var n := Vector3i.ZERO
+	for c in _isle:
+		for e in _isle[c]:
+			if e[1] == null:
+				n.y += 1
+			else:
+				n.x += 1
+				var at: Vector3i = e[0].cell
+				if isle_shown.is_valid() and not bool(isle_shown.call(at.x, at.z)):
+					n.z += 1
+	return n
+
+
+## A felled island tree is no longer the island holder's to place or take.
+func _isle_forget(c, cell: Vector2i) -> void:
+	if c == null or not _isle.has(c):
+		return
+	var keep := []
+	for e in _isle[c]:
+		var at: Vector3i = e[0].cell
+		if at.x != cell.x or at.z != cell.y:
+			keep.append(e)
+	_isle[c] = keep
 
 
 ## The planted trees whose trunks stand in `rect` (studs), as spots.
