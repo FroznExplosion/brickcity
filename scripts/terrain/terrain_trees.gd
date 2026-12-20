@@ -76,6 +76,13 @@ const STREAM_BUDGET_US := 2500
 ## A set's squares refilled at most this a frame; the rest the frames after.
 const SETS_BUDGET_US := 2000
 var streaming := false
+## Cells scatter on a worker (TerrainGen2.md 19); off, on the main thread
+## (a probe with no frames passing).
+var warm := true
+## Scatters on workers at once (the tile bakes share the pool).
+const SCATTER_TASKS := 2
+## Cell -> [task id, its trees (filled by the worker)].
+var _scatters := {}
 var keep_m := 420.0
 var drop_m := 500.0
 var _chance_at := Callable()
@@ -199,6 +206,9 @@ func clear_all() -> void:
 			(_sets[row.key] as ImpostorLod).remove(int(row.handle))
 	_cells.clear()
 	_queue.clear()
+	for c in _scatters:
+		WorkerThreadPool.wait_for_task_completion(int(_scatters[c][0]))
+	_scatters.clear()
 	_plan_at = Vector3.INF
 	_clear_placed(Rect2i())
 	count = 0
@@ -226,6 +236,11 @@ func _stream_step() -> void:
 			var mid := (Vector2(c) + Vector2(0.5, 0.5)) * cell_m
 			if mid.distance_to(Vector2(here.x, here.z)) > drop_m:
 				gone.append(c)
+		for c in _scatters.keys():
+			var smid := (Vector2(c) + Vector2(0.5, 0.5)) * cell_m
+			if smid.distance_to(Vector2(here.x, here.z)) > keep_m and WorkerThreadPool.is_task_completed(int(_scatters[c][0])):
+				WorkerThreadPool.wait_for_task_completion(int(_scatters[c][0]))
+				_scatters.erase(c)
 		for c in gone:
 			_unsolid(c)
 			for row in _cells[c]:
@@ -234,18 +249,42 @@ func _stream_step() -> void:
 				_sorted_at.erase(row.key)
 			_cells.erase(c)
 	var t0 := Time.get_ticks_usec()
+	# A cell's scatter runs on a worker (TerrainGen2.md 19): its ground's
+	# first asks (rill patches, river networks, the jagged surface near
+	# water) took 20-250 ms a cell on the main thread. Cells whose scatter
+	# is not back yet wait their turn.
+	var later: Array[Vector2i] = []
 	while not _queue.is_empty() and Time.get_ticks_usec() - t0 < STREAM_BUDGET_US:
 		var c: Vector2i = _queue.pop_front()
 		if _cells.has(c):
 			continue
 		var cell_rect := Rect2i(c * STREAM_CELL, Vector2i(STREAM_CELL, STREAM_CELL))
-		var rows := _place(Trees.scatter(cell_rect, world_seed, 4000, _chance_at, _variant_at)
-				+ _planted_in(cell_rect))
+		var found: Array = []
+		if not warm:
+			found = Trees.scatter(cell_rect, world_seed, 4000, _chance_at, _variant_at)
+		elif _scatters.has(c) and WorkerThreadPool.is_task_completed(int(_scatters[c][0])):
+			WorkerThreadPool.wait_for_task_completion(int(_scatters[c][0]))
+			found = _scatters[c][1]
+			_scatters.erase(c)
+		else:
+			if not _scatters.has(c) and _scatters.size() < SCATTER_TASKS:
+				var out: Array = []
+				var sd := world_seed
+				var ch := _chance_at
+				var va := _variant_at
+				var id := WorkerThreadPool.add_task(func() -> void:
+					out.append_array(Trees.scatter(cell_rect, sd, 4000, ch, va)), false, "tree scatter")
+				_scatters[c] = [id, out]
+			later.append(c)
+			continue
+		var rows := _place(found + _planted_in(cell_rect))
 		_cells[c] = rows
 		count += rows.size()
 		for row in rows:
 			_sorted_at.erase(row.key)
 		_solid_at = Vector3.INF
+	if not later.is_empty():
+		_queue = later + _queue
 	if solid_m > 0.0:
 		_solid_step(here, cell_m)
 

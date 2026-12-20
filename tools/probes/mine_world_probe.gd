@@ -720,6 +720,7 @@ func _check_solid_trunks() -> void:
 	trees.stream(7, func(_x: int, _z: int) -> float: return 1.0,
 			func(_x: int, _z: int, _r: float) -> int: return 2, 120.0)
 	trees.solid_m = 64.0
+	trees.warm = false   # no frames pass here for the ground's workers
 	for i in 60:
 		trees._stream_step()
 		if trees._queue.is_empty() and i > 2:

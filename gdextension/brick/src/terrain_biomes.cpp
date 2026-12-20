@@ -1,4 +1,6 @@
+#include <chrono>
 #include <climits>
+#include <thread>
 #include <condition_variable>
 #include <memory>
 #include <queue>
@@ -9,6 +11,9 @@
 #include "brick_terrain.h"
 
 #include <godot_cpp/variant/array.hpp>
+#include <godot_cpp/classes/engine.hpp>
+#include <godot_cpp/classes/script_backtrace.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -318,6 +323,8 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     GP_FLOAT("coast_humidity", coast_humidity)
     GP_BOOL("rivers", rivers)
     GP_FLOAT("river_area_km2", river_area_km2)
+    GP_BOOL("river_tie", river_tie)
+    GP_FLOAT("river_tilt_m", river_tilt_m)
     GP_FLOAT("river_width_m", river_width_m)
     GP_FLOAT("river_width_max_m", river_width_max_m)
     GP_FLOAT("river_depth_m", river_depth_m)
@@ -405,6 +412,7 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     p.coast_pt = clampf(p.coast_pt, p.shore_pt + 0.005f, 0.98f);
     p.inland_pt = clampf(p.inland_pt, p.coast_pt + 0.005f, 0.99f);
     p.river_area_km2 = clampf(p.river_area_km2, 0.1f, 200.0f);
+    p.river_tilt_m = clampf(p.river_tilt_m, 0.0f, 20.0f);
     p.river_width_m = clampf(p.river_width_m, 0.5f, 60.0f);
     p.river_width_max_m = clampf(p.river_width_max_m, p.river_width_m, 120.0f);
     p.river_depth_m = clampf(p.river_depth_m, 0.4f, 8.0f);
@@ -568,6 +576,8 @@ Dictionary gen_params_to_dict() {
     d["coast_humidity"] = p.coast_humidity;
     d["rivers"] = p.rivers;
     d["river_area_km2"] = p.river_area_km2;
+    d["river_tie"] = p.river_tie;
+    d["river_tilt_m"] = p.river_tilt_m;
     d["river_width_m"] = p.river_width_m;
     d["river_width_max_m"] = p.river_width_max_m;
     d["river_depth_m"] = p.river_depth_m;
@@ -1202,7 +1212,7 @@ static bool usable(const GenParams &p, int id) {
     return id >= 0 && id < (int)p.biomes.size() && p.biomes[(size_t)id].enabled;
 }
 
-static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z) {
+static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z, float *h_out = nullptr) {
     const float fx = (float)x * STUD_M;
     const float fz = (float)z * STUD_M;
 
@@ -1300,6 +1310,9 @@ static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z) {
 
     BColumn col;
     col.sb = fbrick(p.sea_m + h);
+    if (h_out != nullptr) {
+        *h_out = p.sea_m + h;   // metres, before the course rounds it (river_build)
+    }
     col.basin = h < -0.4f;
     col.temp = temp;
     col.humid = humid;
@@ -1715,6 +1728,10 @@ static BColumn smooth_column(const GenParams &p, uint32_t seed, int x, int z);
 namespace {
 constexpr float RIV_G = 128.0f;      ///< the drainage grid, metres
 constexpr float RIV_BUCKET = 64.0f;  ///< the segments' lookup buckets, metres
+/// A river's flood (a marsh, 15) may reach this far past its segment's
+/// reach, to a wobbling edge (TerrainGen2.md 19): at the reach itself the
+/// flood's outline was the segment's, a straight line across the dip.
+constexpr float RIV_FLOOD_EXTRA = 20.0f;
 
 struct RSeg {
     float ax, az, bx, bz;   ///< metres: upstream cell, downstream cell
@@ -1734,6 +1751,11 @@ struct RLake {
     int level;              ///< water's top course
 };
 struct RNet {
+    // Probes and tuning (TerrainGen2.md 19): the largest basin draining to
+    // the sea (km2), river mouths, river cells, the longest river (cells).
+    float max_basin_km2 = 0.0f;
+    int mouths = 0, river_cells = 0, longest = 0;
+    int land_cells = 0, border_mouths = 0;   ///< mouths onto another continent's land
     std::vector<RSeg> segs;
     std::unordered_map<int64_t, std::vector<uint32_t>> buckets;
     std::vector<RLake> lakes;
@@ -1779,7 +1801,9 @@ static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed
     const int sea_top = fbrick(p.sea_m) - 1;
     const size_t NN = (size_t)N * N;
     std::vector<int> h(NN, sea_top);
+    std::vector<float> hf(NN, 0.0f);   // metres, unrounded: the flats' tie-break
     std::vector<uint8_t> land(NN, 0);
+    std::vector<uint8_t> other(NN, 0);   // another continent's land (stats)
     auto cx_of = [&](int i) { return x0 + ((float)(i % N) + 0.5f) * RIV_G; };
     auto cz_of = [&](int i) { return z0 + ((float)(i / N) + 0.5f) * RIV_G; };
     for (int i = 0; i < (int)NN; ++i) {
@@ -1787,12 +1811,17 @@ static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed
         int ox = 0, oz = 0;
         const float c = continent_value(p, seed, fx, fz, &ox, &oz);
         if (ox != ccx || oz != ccz || c < p.shore_pt) {
+            other[(size_t)i] = c >= p.shore_pt;
             continue;
         }
-        const BColumn b = column_base(p, seed, (int)std::floor(fx / STUD_M), (int)std::floor(fz / STUD_M));
+        float hm = 0.0f;
+        const BColumn b = column_base(p, seed, (int)std::floor(fx / STUD_M), (int)std::floor(fz / STUD_M), &hm);
         if (!b.basin) {
             land[(size_t)i] = 1;
             h[(size_t)i] = b.sb;
+            // A gentle tilt over kilometres, so wide flats drain one way
+            // together rather than each to its nearest coast.
+            hf[(size_t)i] = hm + p.river_tilt_m * pfbm2(fx / 3000.0f, fz / 3000.0f, seed + 2141U, 2);
         }
     }
     // Priority flood from the sea: (level, arrival) ascending, FIFO on flats.
@@ -1802,7 +1831,14 @@ static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed
     using QE = std::pair<int64_t, int>;
     std::priority_queue<QE, std::vector<QE>, std::greater<QE>> q;
     int64_t tick = 0;
-    auto prio = [&](int lvl) { return ((int64_t)(lvl + (1 << 20)) << 32) | (int64_t)(tick++); };
+    // (level, then on a level the ground's unrounded height and tilt, then
+    // arrival). FIFO alone on flats (the course rounds gentle land to wide
+    // flats) split them among the nearest coasts: many small basins, short
+    // rivers (TerrainGen2.md 19). The tie-break never lets a level run uphill.
+    auto prio = [&](int lvl, float tie_m) {
+        const int64_t k = (int64_t)clampf((tie_m - (float)lvl * BRICK_M + 8.0f) * 256.0f, 0.0f, 65535.0f);
+        return ((int64_t)(lvl + (1 << 20)) << 40) | (k << 24) | (int64_t)((tick++) & 0xFFFFFF);
+    };
     for (int i = 0; i < (int)NN; ++i) {
         if (!land[(size_t)i]) {
             seen[(size_t)i] = 1;
@@ -1814,7 +1850,7 @@ static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed
                 shore = nx >= 0 && nz >= 0 && nx < N && nz < N && land[(size_t)(nx + N * nz)];
             }
             if (shore) {
-                q.push(QE(prio(sea_top), i));
+                q.push(QE(prio(sea_top, (float)sea_top * BRICK_M), i));
             }
         }
     }
@@ -1837,7 +1873,7 @@ static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed
             filled[(size_t)n] = std::max(h[(size_t)n], filled[(size_t)i]);
             recv[(size_t)n] = i;
             order.push_back(n);
-            q.push(QE(prio(filled[(size_t)n]), n));
+            q.push(QE(prio(filled[(size_t)n], p.river_tilt_m > 0.0f || p.river_tie ? hf[(size_t)n] : (float)filled[(size_t)n] * BRICK_M), n));
         }
     }
     // Drainage, from the tops down (discovery order reversed: a donor was
@@ -1854,6 +1890,31 @@ static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed
     }
     const float cell_km2 = RIV_G * RIV_G * 1e-6f;
     const float min_cells = std::max(p.river_area_km2 / cell_km2, 2.0f);
+    {
+        // Stats (19): basins at the sea, and each river cell's cells to it.
+        std::vector<int> run(NN, 0);
+        for (int n : order) {
+            const int r = recv[(size_t)n];
+            const bool river = land[(size_t)n] && acc[(size_t)n] >= min_cells;
+            if (land[(size_t)n]) {
+                ++net->land_cells;
+            }
+            if (land[(size_t)n] && (r < 0 || !land[(size_t)r])) {
+                net->max_basin_km2 = std::max(net->max_basin_km2, acc[(size_t)n] * cell_km2);
+                if (river) {
+                    ++net->mouths;
+                    if (r >= 0 && other[(size_t)r]) {
+                        ++net->border_mouths;
+                    }
+                }
+            }
+            if (river) {
+                run[(size_t)n] = (r >= 0 && land[(size_t)r] ? run[(size_t)r] : 0) + 1;
+                net->longest = std::max(net->longest, run[(size_t)n]);
+                ++net->river_cells;
+            }
+        }
+    }
     // A cell centre, jittered so the grid does not show.
     auto ctr = [&](int i, float &ox, float &oz) {
         const uint32_t hh = nhash(i % N + (int)std::floor(x0 / RIV_G), i / N + (int)std::floor(z0 / RIV_G), 911, seed);
@@ -2019,8 +2080,9 @@ static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed
         s.fall = fall[(size_t)c] != 0;
         const uint32_t id = (uint32_t)net->segs.size();
         net->segs.push_back(s);
-        const float lo_x = std::min(s.ax, s.bx) - s.reach, hi_x = std::max(s.ax, s.bx) + s.reach;
-        const float lo_z = std::min(s.az, s.bz) - s.reach, hi_z = std::max(s.az, s.bz) + s.reach;
+        const float rb = s.reach + (s.stream ? 0.0f : RIV_FLOOD_EXTRA);
+        const float lo_x = std::min(s.ax, s.bx) - rb, hi_x = std::max(s.ax, s.bx) + rb;
+        const float lo_z = std::min(s.az, s.bz) - rb, hi_z = std::max(s.az, s.bz) + rb;
         for (int bz = (int)std::floor(lo_z / RIV_BUCKET); bz <= (int)std::floor(hi_z / RIV_BUCKET); ++bz) {
             for (int bx = (int)std::floor(lo_x / RIV_BUCKET); bx <= (int)std::floor(hi_x / RIV_BUCKET); ++bx) {
                 net->buckets[rkey(bx, bz)].push_back(id);
@@ -2028,6 +2090,71 @@ static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed
         }
     }
     return net;
+}
+
+// --- First-ask costs on the main thread (TerrainGen2.md 19): a river
+// network (~40 ms) or a rill patch (~14 ms) built, or waited for, by the
+// main thread is a hitch. Counted here; warm_gen builds them on a worker
+// ahead of the eye.
+static std::thread::id g_gen_main_tid;
+static std::atomic<bool> g_gen_main_set{false};
+static std::atomic<int64_t> g_gs[8];   // river builds, us, waits, us; rill builds, us, waits, us
+
+void gen_mark_main_thread() {
+    g_gen_main_tid = std::this_thread::get_id();
+    g_gen_main_set = true;
+}
+
+static inline bool gen_on_main() {
+    return g_gen_main_set && std::this_thread::get_id() == g_gen_main_tid;
+}
+
+static inline int64_t gen_us() {
+    return std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// Where the main thread's builds came from: the script's frames (a
+// tally, main thread only, so no lock).
+// (Made on first use: a global Variant would be built when the DLL loads,
+// before Godot's interface is there, and the load fails.)
+static godot::Dictionary &gen_where() {
+    static godot::Dictionary *d = new godot::Dictionary();
+    return *d;
+}
+
+static void gen_note_where(const char *what) {
+    using namespace godot;
+    TypedArray<Ref<ScriptBacktrace>> bts = Engine::get_singleton()->capture_script_backtraces(false);
+    String key = String(what);
+    for (int i = 0; i < bts.size(); ++i) {
+        Ref<ScriptBacktrace> bt = bts[i];
+        if (bt.is_null()) {
+            continue;
+        }
+        for (int f = 0; f < std::min(bt->get_frame_count(), 4); ++f) {
+            key += String(" < ") + bt->get_frame_file(f).get_file() + ":" + String::num_int64(bt->get_frame_line(f))
+                    + " " + bt->get_frame_function(f);
+        }
+    }
+    gen_where()[key] = (int64_t)gen_where().get(key, 0) + 1;
+}
+
+godot::Dictionary gen_stalls_where() {
+    return gen_where().duplicate();
+}
+
+void gen_stalls(int64_t out[8]) {
+    for (int i = 0; i < 8; ++i) {
+        out[i] = g_gs[i].load();
+    }
+}
+
+void gen_stalls_reset() {
+    for (int i = 0; i < 8; ++i) {
+        g_gs[i] = 0;
+    }
+    gen_where().clear();
 }
 
 /// The network of continent cell (ccx, ccz): kept, or built by this thread
@@ -2061,10 +2188,16 @@ static std::shared_ptr<const RNet> river_net(const GenParams &p, uint32_t seed, 
         if (it == g_rnets.end()) {
             g_rnets[k] = REntry();   // this thread builds it
         } else {
+            const bool mw = !it->second.ready && gen_on_main();
+            const int64_t w0 = mw ? gen_us() : 0;
             g_rcv.wait(lk, [&] {
                 auto jt = g_rnets.find(k);
                 return jt == g_rnets.end() || jt->second.ready;
             });
+            if (mw) {
+                g_gs[2] += 1;
+                g_gs[3] += gen_us() - w0;
+            }
             auto jt = g_rnets.find(k);
             if (jt != g_rnets.end()) {
                 net = jt->second.net;
@@ -2073,7 +2206,14 @@ static std::shared_ptr<const RNet> river_net(const GenParams &p, uint32_t seed, 
         }
     }
     if (!net) {
+        const bool m = gen_on_main();
+        const int64_t b0 = m ? gen_us() : 0;
         net = river_build(p, seed, ccx, ccz);
+        if (m) {
+            gen_note_where("river net");
+            g_gs[0] += 1;
+            g_gs[1] += gen_us() - b0;
+        }
         std::lock_guard<std::mutex> lk(g_rmx);
         if (g_rseed == seed) {
             REntry &e = g_rnets[k];
@@ -2147,6 +2287,7 @@ static RHit river_hit(const GenParams &p, uint32_t seed, float fx, float fz, int
     }
     int ch_sb = INT_MAX, sb = INT_MAX;
     bool rch = false, sst = false;
+    float fk = -2.0f;   // the flood edge's noise at this column, once asked
     for (uint32_t id : it->second) {
         const RSeg &s = net->segs[id];
         const float ex = s.bx - s.ax, ez = s.bz - s.az;
@@ -2155,11 +2296,15 @@ static RHit river_hit(const GenParams &p, uint32_t seed, float fx, float fz, int
         t = clampf(t, 0.0f, 1.0f);
         const float dx = wx - (s.ax + ex * t), dz = wz - (s.az + ez * t);
         const float d = std::sqrt(dx * dx + dz * dz);
-        if (d >= s.reach) {
+        const float rb = s.reach + (s.stream ? 0.0f : RIV_FLOOD_EXTRA);
+        if (d >= rb) {
             continue;
         }
-        o.any = true;
         const int L = s.fall ? (t < 0.5f ? s.la : s.lb) : (int)std::lround(lerpf((float)s.la, (float)s.lb, t));
+        if (d >= s.reach && g < INT_MAX / 4 && g > L) {
+            continue;   // past the reach only a flood reaches, over ground under it
+        }
+        o.any = true;
         o.near = std::min(o.near, std::max(0.0f, d - s.hw));
         if (s.stream && g < INT_MAX / 4) {
             // A stream's water never stands over its own column's ground:
@@ -2197,11 +2342,26 @@ static RHit river_hit(const GenParams &p, uint32_t seed, float fx, float fz, int
             // Ground under the water beside the channel (a dip it crosses):
             // flooded at the river's level, its own ground kept -- a marsh,
             // not a levee standing over the land like an aqueduct.
-            o.channel = true;
-            o.flood = true;
-            rch = true;
-            o.water = std::max(o.water, L);
-            ch_sb = std::min(ch_sb, std::min(g, L - 1));
+            // Its EDGE (19): a wobbling line between the banks' edge and
+            // RIV_FLOOD_EXTRA past the reach, not the segment's straight
+            // reach. Past it, ground within a course of the water is a dry
+            // shore a course over it; deeper ground stays dry (the water
+            // spills there, as at the reach before, along a wobbly line).
+            if (fk < -1.0f) {
+                fk = clampf(0.5f + 0.9f * pfbm2(fx / 16.0f, fz / 16.0f, seed + 2131U, 2), 0.0f, 1.0f);
+            }
+            const float inner = s.hw + s.bank;
+            if (d < inner + (rb - inner) * (0.3f + 0.65f * fk)) {
+                o.channel = true;
+                o.flood = true;
+                rch = true;
+                o.water = std::max(o.water, L);
+                ch_sb = std::min(ch_sb, std::min(g, L - 1));
+            } else if (g >= L - 1) {
+                sb = std::min(sb, L + 1);   // the shore: dry, a course over the water
+            } else {
+                sb = std::min(sb, g);
+            }
         } else if (d < s.hw + s.bank) {
             o.bank = true;
             rch = true;
@@ -2262,7 +2422,7 @@ static void river_column(const GenParams &p, uint32_t seed, int x, int z, BColum
     col.low_p = (col.sb - col.amp - fbrick(deepest) - 2) * PLATES_PER_CELL;
 }
 
-bool river_near(const GenParams &p, uint32_t seed, int x, int z, float extra_m) {
+bool river_near(const GenParams &p, uint32_t seed, int x, int z, float extra_m, int *water) {
     if (!p.rivers || t_no_rivers) {
         return false;
     }
@@ -2278,6 +2438,9 @@ bool river_near(const GenParams &p, uint32_t seed, int x, int z, float extra_m) 
             const RLake &L = net->lakes[id];
             const float ux = (fx - L.cx) / (L.rx + extra_m), uz = (fz - L.cz) / (L.rz + extra_m);
             if (ux * ux + uz * uz < 1.0f) {
+                if (water != nullptr) {
+                    *water = L.level;
+                }
                 return true;
             }
         }
@@ -2289,6 +2452,7 @@ bool river_near(const GenParams &p, uint32_t seed, int x, int z, float extra_m) 
     if (it == net->buckets.end()) {
         return false;
     }
+    bool hit = false;
     for (uint32_t id : it->second) {
         const RSeg &s = net->segs[id];
         const float ex = s.bx - s.ax, ez = s.bz - s.az;
@@ -2297,10 +2461,17 @@ bool river_near(const GenParams &p, uint32_t seed, int x, int z, float extra_m) 
         const float dx = wx - (s.ax + ex * t), dz = wz - (s.az + ez * t);
         const float r = s.hw + std::min(extra_m, s.reach - s.hw);
         if (dx * dx + dz * dz < r * r) {
-            return true;
+            if (water == nullptr) {
+                return true;
+            }
+            // The level where the segment passes (a fall's: the lower), the
+            // highest of the segments that reach (a join).
+            const int L = s.fall ? (t < 0.5f ? s.la : s.lb) : (int)std::lround(lerpf((float)s.la, (float)s.lb, t));
+            *water = hit ? std::max(*water, L) : L;
+            hit = true;
         }
     }
-    return false;
+    return hit;
 }
 
 static int rill_info(const GenParams &p, uint32_t seed, int x, int z);
@@ -2625,10 +2796,16 @@ static std::shared_ptr<const RillPatch> rill_patch(const GenParams &p, uint32_t 
         if (it == g_rills.end()) {
             g_rills[k] = RLEntry();
         } else {
+            const bool mw = !it->second.ready && gen_on_main();
+            const int64_t w0 = mw ? gen_us() : 0;
             g_rlcv.wait(lk, [&] {
                 auto jt = g_rills.find(k);
                 return jt == g_rills.end() || jt->second.ready;
             });
+            if (mw) {
+                g_gs[6] += 1;
+                g_gs[7] += gen_us() - w0;
+            }
             auto jt = g_rills.find(k);
             if (jt != g_rills.end()) {
                 pt = jt->second.pt;
@@ -2637,7 +2814,14 @@ static std::shared_ptr<const RillPatch> rill_patch(const GenParams &p, uint32_t 
         }
     }
     if (!pt) {
+        const bool m = gen_on_main();
+        const int64_t b0 = m ? gen_us() : 0;
         pt = rill_build(p, seed, px, pz);
+        if (m) {
+            gen_note_where("rill patch");
+            g_gs[4] += 1;
+            g_gs[5] += gen_us() - b0;
+        }
         std::lock_guard<std::mutex> lk(g_rlmx);
         if (g_rlseed == seed) {
             RLEntry &e = g_rills[k];
@@ -2670,13 +2854,83 @@ static int rill_info(const GenParams &p, uint32_t seed, int x, int z) {
     return pt->d[(size_t)(x - px * RILL_P) + (size_t)RILL_P * (size_t)(z - pz * RILL_P)];
 }
 
+godot::Dictionary river_stats(const GenParams &p, uint32_t seed, int x, int z) {
+    godot::Dictionary d;
+    int ox = 0, oz = 0;
+    const float fx = (float)x * STUD_M, fz = (float)z * STUD_M;
+    if (!p.rivers || continent_value(p, seed, fx, fz, &ox, &oz) < p.shore_pt) {
+        return d;
+    }
+    const std::shared_ptr<const RNet> net = river_net(p, seed, ox, oz);
+    d["continent"] = godot::Vector2i(ox, oz);
+    d["max_basin_km2"] = net->max_basin_km2;
+    d["mouths"] = net->mouths;
+    d["river_km"] = (float)net->river_cells * RIV_G / 1000.0f;
+    d["longest_km"] = (float)net->longest * RIV_G / 1000.0f;
+    d["lakes"] = (int)net->lakes.size();
+    d["land_km2"] = (float)net->land_cells * RIV_G * RIV_G * 1e-6f;
+    d["border_mouths"] = net->border_mouths;
+    return d;
+}
+
+int warm_gen(const GenParams &p, uint32_t seed, int x, int z, int r) {
+    int n = 0;
+    // The lakes over the sea: a region's rim is a few hundred columns.
+    if (p.lakes) {
+        for (int rz = fdiv(z - r, LAKE_REGION); rz <= fdiv(z + r, LAKE_REGION); ++rz) {
+            for (int rx = fdiv(x - r, LAKE_REGION); rx <= fdiv(x + r, LAKE_REGION); ++rx) {
+                lake_region(p, seed, rx, rz);
+                ++n;
+            }
+        }
+    }
+    if (!p.rivers || t_no_rivers) {
+        return n;
+    }
+    // The continents round (x, z): every 128 studs over the square (a
+    // continent cell is kilometres; the shore's corner cases are caught).
+    int last_x = INT_MIN, last_z = INT_MIN;
+    for (int dz = -r; dz <= r; dz += 128) {
+        for (int dx = -r; dx <= r; dx += 128) {
+            int ox = 0, oz = 0;
+            if (continent_value(p, seed, (float)(x + dx) * STUD_M, (float)(z + dz) * STUD_M, &ox, &oz) < p.shore_pt) {
+                continue;
+            }
+            if (ox == last_x && oz == last_z) {
+                continue;
+            }
+            last_x = ox;
+            last_z = oz;
+            river_net(p, seed, ox, oz);
+            ++n;
+        }
+    }
+    if (p.rills && !t_no_rills) {
+        for (int pz = fdiv(z - r, RILL_P); pz <= fdiv(z + r, RILL_P); ++pz) {
+            for (int px = fdiv(x - r, RILL_P); px <= fdiv(x + r, RILL_P); ++px) {
+                rill_patch(p, seed, px, pz);
+                ++n;
+            }
+        }
+    }
+    return n;
+}
+
 int rill_at(const GenParams &p, uint32_t seed, int x, int z) {
     return rill_info(p, seed, x, z) & 3;
 }
 
 int river_kind(const GenParams &p, uint32_t seed, int x, int z) {
     const BColumn c = smooth_column(p, seed, x, z);
-    return c.chan ? 1 : c.lake && c.biome == B_RIVER ? 2 : 0;
+    if (c.chan) {
+        // Flooded ground beside a channel (a marsh) answers 3 (gates, probes).
+        const BColumn b = column_base(p, seed, x, z);
+        if (river_hit(p, seed, (float)x * STUD_M, (float)z * STUD_M, c.cont_cx, c.cont_cz, b.sb).flood) {
+            return 3;
+        }
+        return 1;
+    }
+    return c.lake && c.biome == B_RIVER ? 2 : 0;
 }
 
 /// The column's rill (smooth_column, after the rivers): marked, NOT cut --

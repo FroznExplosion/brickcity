@@ -1409,6 +1409,14 @@ public:
     /// A rill's cut at column (x, z) as its patch has it, courses, 0 none
     /// (Docs/TerrainGen2.md 17: the ground takes whole bricks round it).
     static int rill_at(int x, int z);
+    /// Builds the river networks and rill patches over the square of
+    /// half-side r studs round (x, z) (a worker's call; TerrainGen2.md 19).
+    static int warm_gen(int x, int z, int r);
+    /// The main thread's river-network and rill-patch builds and waits.
+    static Dictionary gen_stalls();
+    /// The river network of the continent under (x, z) (TerrainGen2.md 19).
+    static Dictionary river_stats(int x, int z);
+    static void gen_stalls_reset();
     static int river_kind(int x, int z);
     static PackedStringArray cave_biome_names();
     static PackedByteArray gen_preview(int64_t seed, Dictionary params, int cx, int cz, int w, int h,

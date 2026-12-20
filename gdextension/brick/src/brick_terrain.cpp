@@ -3977,12 +3977,19 @@ static int ground_plate(int x, int z) { return surface_scan(x, z, false); }
 /// water's colour, so a channel narrower than the cell still shows as a
 /// line of cells. Rivers wider than a third of a cell show; the rest of
 /// the cell's half-width is searched.
-static Color far_river_tint(int px, int pz, int step, Color col) {
+/// `water_m`, if given, takes the water's top in metres (unchanged where no
+/// river): the cell is drawn there, not at its banks' height -- a light blue
+/// block on the land, before (TerrainGen2.md 19).
+static Color far_river_tint(int px, int pz, int step, Color col, float *water_m = nullptr) {
     if (!biomes_on() || !gen_params().rivers) {
         return col;
     }
-    if (!river_near(gen_params(), g_field.seed, px, pz, (float)step * STUD_M * 0.35f)) {
+    int w = INT_MIN;
+    if (!river_near(gen_params(), g_field.seed, px, pz, (float)step * STUD_M * 0.35f, water_m != nullptr ? &w : nullptr)) {
         return col;
+    }
+    if (water_m != nullptr && w != INT_MIN) {
+        *water_m = (float)(w + 1) * BRICK_M;
     }
     return Color(0.20f, 0.42f, 0.70f, col.a);
 }
@@ -7627,6 +7634,30 @@ int BrickTerrain::river_at(int x, int z) {
 int BrickTerrain::rill_at(int x, int z) {
     return brick::rill_at(brick::gen_params(), g_field.seed, x, z);
 }
+int BrickTerrain::warm_gen(int x, int z, int r) {
+    return brick::warm_gen(brick::gen_params(), g_field.seed, x, z, r);
+}
+Dictionary BrickTerrain::gen_stalls() {
+    int64_t v[8];
+    brick::gen_stalls(v);
+    Dictionary d;
+    d["river_builds"] = v[0];
+    d["river_ms"] = (double)v[1] / 1000.0;
+    d["river_waits"] = v[2];
+    d["river_wait_ms"] = (double)v[3] / 1000.0;
+    d["rill_builds"] = v[4];
+    d["rill_ms"] = (double)v[5] / 1000.0;
+    d["rill_waits"] = v[6];
+    d["rill_wait_ms"] = (double)v[7] / 1000.0;
+    d["where"] = brick::gen_stalls_where();
+    return d;
+}
+Dictionary BrickTerrain::river_stats(int x, int z) {
+    return brick::river_stats(brick::gen_params(), g_field.seed, x, z);
+}
+void BrickTerrain::gen_stalls_reset() {
+    brick::gen_stalls_reset();
+}
 int BrickTerrain::river_kind(int x, int z) {
     return brick::river_kind(brick::gen_params(), g_field.seed, x, z);
 }
@@ -7667,6 +7698,32 @@ static Dictionary build_coarse_smooth(int tx0, int tz0, int span, int step, uint
             hq[(size_t)cx + (size_t)V * cz] = std::round(h / BRICK_M) * BRICK_M;
         }
     }
+    // River and network-lake cells first (TerrainGen2.md 19): their corners
+    // down to the water, so the channel is a valley the neighbours slope
+    // into, not a blue shelf at the banks' height.
+    std::vector<uint8_t> wet((size_t)N * N, 0);
+    std::vector<Color> wet_col((size_t)N * N);
+    for (int cz = 0; cz < N; ++cz) {
+        for (int cx = 0; cx < N; ++cx) {
+            const int px = gx0 + cx * step + step / 2;
+            const int pz = gz0 + cz * step + step / 2;
+            float water_m = INFINITY;
+            const Color probe(-1.0f, 0.0f, 0.0f, 1.0f);
+            const Color c = far_river_tint(px, pz, step, probe, &water_m);
+            if (c.r < 0.0f) {
+                continue;
+            }
+            wet[(size_t)cx + (size_t)N * cz] = 1;
+            wet_col[(size_t)cx + (size_t)N * cz] = c;
+            if (std::isfinite(water_m)) {
+                const float w = std::round(water_m / BRICK_M) * BRICK_M;
+                for (int k = 0; k < 4; ++k) {
+                    float &h = hq[(size_t)(cx + (k & 1)) + (size_t)V * (cz + (k >> 1))];
+                    h = std::min(h, w);
+                }
+            }
+        }
+    }
     auto H = [&](int cx, int cz) { return hq[(size_t)cx + (size_t)V * cz]; };
     const float cs = (float)step * STUD_M;
     MeshBuf m;
@@ -7682,7 +7739,10 @@ static Dictionary build_coarse_smooth(int tx0, int tz0, int span, int step, uint
                     floor_div(ground_plate(px, pz), PLATES_PER_CELL));
             const int painted = layer_colour(px, pz);
             Color col = filament_colour(painted != 0xFF ? painted : material_filament(mat));
-            col = far_river_tint(px, pz, step, col);
+            if (wet[(size_t)cx + (size_t)N * cz]) {
+                const Color w = wet_col[(size_t)cx + (size_t)N * cz];
+                col = Color(w.r, w.g, w.b, col.a);
+            }
             if (!sun_reaches(px, pz)) {
                 col = Color(col.r * SUN_SHADE, col.g * SUN_SHADE, col.b * SUN_SHADE, col.a);
             }
@@ -7820,7 +7880,10 @@ Dictionary BrickTerrain::build_coarse(int tx0, int tz0, int span, int step) {
                     floor_div(ground_plate(px, pz), PLATES_PER_CELL));
             const int painted_c = layer_colour(px, pz);
             Color col = filament_colour(painted_c != 0xFF ? painted_c : material_filament(mat));
-            col = far_river_tint(px, pz, step, col);
+            float water_m = INFINITY;
+            col = far_river_tint(px, pz, step, col, &water_m);
+            float &ch = cell[(size_t)cx + (size_t)N * cz];
+            ch = std::min(ch, water_m);
             if (!sun_reaches(px, pz)) {
                 col = Color(col.r * SUN_SHADE, col.g * SUN_SHADE, col.b * SUN_SHADE, col.a);
             }
@@ -17106,6 +17169,14 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::river_at);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("rill_at", "x", "z"),
         &BrickTerrain::rill_at);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("warm_gen", "x", "z", "r"),
+        &BrickTerrain::warm_gen);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("gen_stalls"),
+        &BrickTerrain::gen_stalls);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("gen_stalls_reset"),
+        &BrickTerrain::gen_stalls_reset);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("river_stats", "x", "z"),
+        &BrickTerrain::river_stats);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("river_kind", "x", "z"),
         &BrickTerrain::river_kind);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("cave_biome_names"),

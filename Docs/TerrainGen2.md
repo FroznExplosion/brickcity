@@ -597,7 +597,9 @@ downhill by construction.
 - Cost: river tiles 33.4 against 29.4 ms (rivers off), plain tiles the
   same (37.8 / 37.8), interleaved, 3 rounds of 12.
 - Open: the spawn's continent drains in small basins (its largest 1.5
-  km²), so rivers are short there; falls only where the ground climbs
+  km²), so rivers are short there (**2026-12-20, 19.4: its coast is ragged,
+  bays on every side; the flats' tie-break helps a little, the rest is the
+  start threshold, left at 0.5 km² for now**); falls only where the ground climbs
   2.5 m more in one 128 m cell than the gradient allows (rare on gentle
   land); no lakes as
   network nodes yet (a river crosses a filled depression on levees), no
@@ -640,7 +642,7 @@ downhill by construction.
   edge, where the reach ends; MineWater runs it off as flowing water).
   Open: far cells tinted for water stand at the bank's height (light blue
   blocks); a flood's outline follows the segments' reach (straight edges
-  in places).
+  in places). **2026-12-20: both fixed (19.2, 19.3).**
 - Left of stage 5: wetlands; rivers on the far tier (a coarse cell hits a
   narrow channel only by luck); closed basins with no river (still the
   old random lakes); underground rivers out of cliff springs.
@@ -890,3 +892,103 @@ frames over 25 ms; the GPU is the same, with islands now in view out to
 on and off alike: not the islands'. The plain walk (`--walk`, no island
 on its route) is the same on and off (GPU 4.4 / 4.6 ms, 9 / 9 frames
 over 25 ms).
+
+## 19. Hitches, far rivers, flood edges, short rivers (2026-12-20, branch tgen-rills)
+
+The four open points of sections 13-16 (HandoffTerrainGen2 8, item 3).
+
+### 19.1 The generator's first asks off the main thread
+
+A river network (~30-80 ms a continent) and a rill patch (~14-21 ms) are
+built by the first thread that asks. Counted now on the main thread
+(`BrickTerrain.gen_stalls()`: builds, waits, their ms and the script frames
+that asked; the stop gate prints them, loading and moving):
+- Loading: 1 network and 51 patches (~1 s) -> 1 network and 4 patches
+  (`_find_spawn`, behind the load).
+- Moving (`--gate=stop`, 8 s at 50 m/s): 32 patches, 724 ms -> none.
+
+They came from the TREES (`Trees.scatter` out to 420 m, past the tiles the
+workers bake) and the sea CURRENTS (a region's start point on land). And the
+trees cost more than the patches: a cell's scatter was 20-250 ms on the main
+thread, most of it `BrickFluid.lake_top` per grid point (its river answer
+asks the jagged surface near water). So:
+- **Tree cells scatter on workers** (`TerrainTrees`, 2 at a time; a cell
+  waits for its scatter, then places on the main thread as before;
+  `-- --trees-main` is the old way, the A/B). Same trees (748 / 750 on the
+  walk, a cell still pending at its end).
+- **Currents**: a region's river networks, rill patches and lake regions
+  are built on a worker first (`GenWarm`, `BrickTerrain.warm_gen`).
+
+| | before | after |
+|---|---|---|
+| walk (`--walk --stop-mobs`): frames over 25 ms | 9 | 0 |
+| walk: worst frame | 152 ms (trees 146) | 21 ms |
+| walk: main thread 99th | 24.6 ms | 6.8 ms |
+| fly (50 m/s): frames over 25 ms | 46 | 19 |
+| fly: main thread mean / 99th | 10.4 / 109.6 ms | 4.0 / 9.1 ms |
+
+(The fly's remaining slow frames are draw and streaming at 50 m/s.)
+
+### 19.2 Far river cells at the water
+
+The far tier's cells near a channel or network lake took water's colour at
+the ground's height: on the banks, light blue blocks over the land.
+`river_near` now gives the water's course too; the blocky builder draws such
+a cell at the water (or its ground, if lower), the smooth one lowers the
+cell's corners to it first, so its neighbours slope down into the channel.
+`--gate=tgen --rivers` has a low far view (`tgen_river_far_low`: a river
+200-400 m off from 40 m up). On the default world most far rivers already
+lay in their valleys: a modest change, the blue shelves on the banks gone.
+
+### 19.3 Flood edges that wobble
+
+A flood (15: ground under a river's level beside its channel) reached the
+segment's reach and stopped there: a straight line across a dip, often a
+long one. Now:
+- A river segment's flood may reach `RIV_FLOOD_EXTRA` (20 m) past its
+  reach (its buckets hold it that much further), to a wobbling line between
+  the banks' edge and there (a 16 m noise, 30-95 % of the way out).
+- Past that line, ground within a course of the water is a dry SHORE a
+  course over it (its own top: grass beside a marsh); deeper ground stays as
+  it was (the water spills there, as at the reach before, along a wobbly
+  line).
+- `BrickTerrain.river_kind` answers 3 for flooded ground; `--gate=tgen
+  --rivers` pictures a marsh from above (`tgen_river_marsh`,
+  `-- --marsh-at=x,z` for one place).
+
+On a marsh by the spawn's southern river (seed 424242, a 180-stud map) the
+long straight edge is gone; flooded columns 9984 -> 10107 (the extra reach
+in, the shore out). mine_world_probe: 7173 channel columns sampled, 39
+spill beside (before: 36 of 5473 -- the same rate).
+
+### 19.4 Rivers on the spawn's continent
+
+Measured (`BrickTerrain.river_stats(x, z)`: the continent's land, largest
+basin, mouths, river km, longest river):
+
+| seed 424242 | land | largest basin | river mouths | rivers | longest |
+|---|---|---|---|---|---|
+| spawn's continent (0, 0) | 45 km² | 1.5 km² | 12 | 6.1 km | 0.9 km |
+| (0, -1) | 58 km² | 5.2 km² | 18 | 18.7 km | 2.6 km |
+| (-1, 0) | 61 km² | 5.2 km² | 18 | 15.1 km | 1.9 km |
+
+The map shows why: the spawn's continent is ragged, bays cut into it on
+every side, so its land drains in short runs to the nearest bay. Two
+causes were ruled out: no river ends on a neighbouring continent's land
+(0 such mouths), and the flats (the course rounds gentle land to wide
+flats, which the flood shared out first come, first served from every
+coast) are only part of it.
+- **The flats' tie-break** (`river_tie`, on): on a level, the priority
+  flood takes the ground's unrounded height, plus a tilt of
+  `river_tilt_m` (2 m) over kilometres, before arrival order. It never
+  lets a level run uphill. Largest basins 1.5 -> 1.8, 5.2 -> 5.7, 5.2 ->
+  4.8 km²; the longest rivers 0.9 -> 1.0, 2.6 -> 2.9, 1.9 -> 2.6 km.
+  Same build time (30-33 ms). mine_world_probe: 7581 channel columns
+  sampled, 75 spill beside (1 %; 39 of 7173 without it -- at joins). On
+  the Rivers tab: "Flats drain by the land's own lie", "Land's tilt over
+  kilometres".
+- **The start threshold** is the real lever, and a choice for the user:
+  `river_area_km2` 0.3 makes the spawn's longest river 1.3 km, 0.2 makes it
+  1.7 km, but doubles and triples the rivers everywhere (mouths 12 -> 26
+  -> 40 on the spawn's continent; 18 -> 28 -> 44 next door). Left at 0.5.
+

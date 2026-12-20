@@ -169,6 +169,11 @@ struct GenParams {
     // --- rivers (Docs/TerrainGen2.md 5)
     bool rivers = true;
     float river_area_km2 = 0.5f;      ///< drainage a river starts at
+    /// The drainage's flats: tie-broken by the ground's unrounded height
+    /// (false: first come, first served from the coasts), plus a tilt of
+    /// this many metres over kilometres (TerrainGen2.md 19: longer rivers).
+    bool river_tie = true;
+    float river_tilt_m = 2.0f;
     float river_width_m = 3.0f;       ///< at its source
     float river_width_max_m = 14.0f;  ///< the widest, near the sea
     float river_depth_m = 1.3f;       ///< water over the bed, at the widest
@@ -401,9 +406,23 @@ int river_level_at(const GenParams &p, uint32_t seed, int x, int z);
 /// ground there is cut by whole bricks, so the column's top may be lower
 /// (probes: BrickTerrain.rill_at).
 int rill_at(const GenParams &p, uint32_t seed, int x, int z);
+/// Builds (or finds kept) the river networks of the continents and the rill
+/// patches over the square of half-side r studs round (x, z): run on a worker
+/// ahead of the eye so the main thread never builds one (TerrainGen2.md 19).
+int warm_gen(const GenParams &p, uint32_t seed, int x, int z, int r);
+/// The main thread's first-ask costs: river builds, their us, river waits,
+/// their us; the same for rill patches.
+void gen_stalls(int64_t out[8]);
+void gen_stalls_reset();
+/// Where the main thread's builds came from (script frames: count).
+godot::Dictionary gen_stalls_where();
+void gen_mark_main_thread();
 /// Probes: 1 a river's channel or bank (whole bricks, 17.2), 2 a stream's
-/// (the noise's tops), 0 neither.
+/// (the noise's tops), 3 ground flooded beside a channel (a marsh), 0 neither.
 int river_kind(const GenParams &p, uint32_t seed, int x, int z);
+/// The river network of the continent under column (x, z): max_basin_km2,
+/// mouths, river_km, longest_km, lakes (probes, tuning; TerrainGen2.md 19).
+godot::Dictionary river_stats(const GenParams &p, uint32_t seed, int x, int z);
 /// No rills on this thread while it lives (Docs/TerrainGen2.md 6b): the far
 /// tier's columns, whose cells cannot show a cut 1-2 bricks wide, and would
 /// build a rill patch (~14 ms) every 90 m out to kilometres.
@@ -419,8 +438,10 @@ private:
 };
 /// Is a river's channel or a network lake within `extra_m` of column
 /// (x, z)? For the far tier, whose cells stand for many columns (a narrow
-/// channel would only show where a cell's middle fell in it).
-bool river_near(const GenParams &p, uint32_t seed, int x, int z, float extra_m);
+/// channel would only show where a cell's middle fell in it). `water`, if
+/// given, takes the water's top course there (TerrainGen2.md 19: a far cell
+/// stands at the water, not at its banks).
+bool river_near(const GenParams &p, uint32_t seed, int x, int z, float extra_m, int *water = nullptr);
 
 /// Lakes above the sea: the water level (a course) of the lake over column
 /// (x, z), INT_MIN when none; `bed`, when given, gets the course of its bowl's

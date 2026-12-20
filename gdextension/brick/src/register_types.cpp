@@ -1,6 +1,7 @@
 #include "register_types.h"
 #include "brick_world.h"
 #include "brick_terrain.h"
+#include "terrain_biomes.h"
 #include "brick_pools.h"
 #include "brick_fluid.h"
 #include "terrain_collapse.h"
@@ -32,6 +33,8 @@ void initialize_brick_module(ModuleInitializationLevel p_level) {
     if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
         return;
     }
+    // The generator's main-thread hitch counters (TerrainGen2.md 19).
+    brick::gen_mark_main_thread();
     ClassDB::register_class<BrickWorld>();
     ClassDB::register_class<BrickTerrain>();
     ClassDB::register_class<BrickWave>();
