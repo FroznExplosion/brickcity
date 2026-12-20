@@ -168,7 +168,7 @@ struct GenParams {
     // --- dry river valleys (until rivers, TerrainGen2.md 5)
     // --- rivers (Docs/TerrainGen2.md 5)
     bool rivers = true;
-    float river_area_km2 = 0.5f;      ///< drainage a river starts at
+    float river_area_km2 = 0.3f;      ///< drainage a river starts at (was 0.5: TerrainGen2.md 19.4)
     /// The drainage's flats: tie-broken by the ground's unrounded height
     /// (false: first come, first served from the coasts), plus a tilt of
     /// this many metres over kilometres (TerrainGen2.md 19: longer rivers).
