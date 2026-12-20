@@ -127,6 +127,11 @@
 		{ "name": "Mechanical press", "inputs": { "iron_ingot": 5, "#stone": 6 }, "station": "workbench", "output": "mechanical_press", "category": "items" },
 		{ "name": "Mechanical drill", "inputs": { "iron_ingot": 4, "#stone": 6 }, "station": "workbench", "output": "mechanical_drill", "category": "items" },
 		{ "name": "Mechanical saw", "inputs": { "iron_ingot": 3, "wood": 6 }, "station": "workbench", "output": "mechanical_saw", "category": "items" },
-		{ "name": "Stress gauge", "inputs": { "iron_ingot": 2, "cable": 2, "glass": 1 }, "station": "workbench", "output": "stress_gauge", "category": "items" }
+		{ "name": "Stress gauge", "inputs": { "iron_ingot": 2, "cable": 2, "glass": 1 }, "station": "workbench", "output": "stress_gauge", "category": "items" },
+		{ "name": "Belt", "inputs": { "wood": 4, "iron_ingot": 1 }, "station": "workbench", "output": "belt", "count": 4, "category": "items" },
+		{ "name": "Windmill", "inputs": { "wood": 20, "iron_ingot": 1 }, "station": "workbench", "output": "windmill", "category": "items" },
+		{ "name": "Mechanical bearing", "inputs": { "iron_ingot": 4, "#stone": 8 }, "station": "workbench", "output": "mechanical_bearing", "category": "items" },
+		{ "name": "Rope pulley", "inputs": { "wood": 6, "iron_ingot": 3 }, "station": "workbench", "output": "rope_pulley", "category": "items" },
+		{ "name": "Mechanical pump", "inputs": { "iron_ingot": 4, "pipe": 2 }, "station": "workbench", "output": "mechanical_pump", "category": "items" }
 	]
 }

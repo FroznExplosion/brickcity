@@ -74,9 +74,11 @@ Nothing ordered. Worth asking the user about:
   want to know.
 - Gears and axles (Create-style kinetics): Docs/MineKinetics.md. K1
   (shafts, cogs, motor, carry; 2026-12-19) and K2 (stress, water wheel,
-  fan, millstone, press, drill, saw, stress gauge; 2026-12-20) built:
-  `kinetic_probe` 55 ok, `--gate=kinetic` PASS. Next K3 (belts, windmill,
-  bearing, rope pulley, a pump for the hydraulics), then K4 (puzzles).
+  fan, millstone, press, drill, saw, stress gauge; 2026-12-20) and K3
+  (belt, windmill, mechanical bearing, rope pulley, mechanical pump; parts
+  now held on parts; 2026-12-20) built: `kinetic_probe` 79 ok,
+  `--gate=kinetic` PASS. Next K4 (puzzles: a gear-ratio lock, a wheel run
+  by a solved aqueduct, temple halls with machines).
 
 The open points the room puzzles left (MinePuzzles.md 21.7, 2026-12-16):
 - Fixed: the Sokoban crate's text no longer says it is too tall to climb.

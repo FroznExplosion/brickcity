@@ -232,6 +232,15 @@ const DEVICES := {
 	&"mechanical_drill": {"kind": "kinetic", "plates": 3, "facing": true},
 	&"mechanical_saw": {"kind": "kinetic", "plates": 3, "facing": true},
 	&"stress_gauge": {"kind": "kinetic", "plates": 3, "facing": true, "up": true, "omni": true},
+	# K3 (Docs/MineKinetics.md 9): a belt a plate high (its axis across its
+	# facing, the way it runs), the windmill, the bearing (2 x 2, a turntable
+	# turned by a shaft), the rope pulley (a winch turned by a shaft), the
+	# mechanical pump (WiringPipes' pump, turned).
+	&"belt": {"kind": "kinetic", "plates": 1, "facing": true},
+	&"windmill": {"kind": "kinetic", "plates": 3, "facing": true},
+	&"mechanical_bearing": {"kind": "kinetic", "plates": 3, "w": 2, "d": 2, "facing": true},
+	&"rope_pulley": {"kind": "kinetic", "plates": 3, "facing": true},
+	&"mechanical_pump": {"kind": "kinetic", "plates": 3, "facing": true, "up": true},
 	# Section 38: scripts/wiring/wiring_winch.gd. Its rope goes down in front.
 	&"winch": {"kind": "winch", "plates": 3, "facing": true},
 	# Stage 5b (section 39): scripts/wiring/wiring_bore.gd. A placer lays a
@@ -826,6 +835,8 @@ func _supported(c: Vector3i, item: StringName, facing: int) -> bool:
 		return devices.has(c) or PuzzleBlocks.supported(self, c, item, facing)
 	if str(DEVICES.get(item, {}).get("kind", "")) == "jug":
 		return PuzzleBlocks.supported(self, c, item, facing)   # ground, or a plate under it
+	if Kinetics.is_kinetic(item):
+		return Kinetics.held(self, c, item, facing)   # ground, or a part under it or on its axle (MineKinetics.md 9)
 	if str(DEVICES.get(item, {}).get("kind", "")) == "trapdoor":
 		for b in fp:
 			if _solid(b + Vector3i.DOWN):
@@ -1768,6 +1779,8 @@ func _evaluate() -> void:
 	# winches: a course up or down of what hangs on them (section 38).
 	WiringTurns.evaluate(self)
 	WiringWinch.evaluate(self)
+	# Bearings and rope pulleys: the turns their shafts made (MineKinetics.md 9).
+	KineticMachines.movers(self)
 	# 3b. Doors and trapdoors: power turning on opens them, turning off shuts
 	# them; RMB in between opens or shuts by hand (Minecraft's iron door is
 	# power only, its wooden one hand only: here both).
@@ -2390,8 +2403,8 @@ func _held_cells() -> Dictionary:
 	var queue: Array = []
 	for c in devices:
 		var d: Dictionary = devices[c]
-		if WiringTurns.is_turntable(d.item):
-			_held_from(WiringTurns.top_cells(self, c), queue)   # section 37
+		if WiringTurns.is_turntable(d.item) or KineticMachines.is_bearing(d.item):
+			_held_from(WiringTurns.top_cells(self, c), queue)   # section 37; a bearing (MineKinetics.md 9)
 			continue
 		if WiringFloat.is_float(d.item):
 			_held_from([c + Vector3i(0, COURSE, 0)] as Array[Vector3i], queue)   # section 42.5
@@ -2405,6 +2418,7 @@ func _held_cells() -> Dictionary:
 	var seen := {}
 	var out := {}
 	WiringWinch.held_cells(self, out)   # what hangs on a winch (section 38)
+	KineticMachines.held_cells(self, out)   # and on a rope pulley (MineKinetics.md 9)
 	while not queue.is_empty() and seen.size() < PISTON_LIMIT * 8:
 		var b: Dictionary = queue.pop_back()
 		if seen.has(b.key):
@@ -3808,7 +3822,7 @@ func _show_device(c: Vector3i) -> void:
 		"turntable":
 			WiringTurns.show(self, c, d, node)
 		"kinetic":
-			Kinetics.show(self, d, node)
+			Kinetics.show(self, d, node, c)
 		"winch":
 			WiringWinch.show(self, c, d, node)
 		"placer", "breaker":

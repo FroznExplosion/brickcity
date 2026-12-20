@@ -7,7 +7,7 @@ standing on a spinning axle is carried off it -- not by physics, by knowing
 what is under the feet. And: what else would complete it and work with the
 wiring? 2026-12-19: "write up the doc and start on gears and things".
 
-This is the plan (sections 1-6) and what is built (7: K1, 8: K2).
+This is the plan (sections 1-6) and what is built (7: K1, 8: K2, 9: K3).
 
 ## 1. The idea in one paragraph
 
@@ -37,7 +37,7 @@ line (x, z, or up: y).
 | **Gearshift** | a shaft that turns what is after it the other way while powered |
 | **Speedometer** | a shaft that gives the wiring its speed as a level (256 rpm = 15), out of every side |
 | Water wheel (K2) | a source turned by the water running past it (`BrickFluid.flow_at`): speed by the flow |
-| Windmill bearing (K3) | a source: sails of placed bricks, faster higher up |
+| Windmill (K3) | a source: drawn sails on a level axle, 16 rpm while nothing stands in their sweep (section 9) |
 
 A network with two sources that disagree (different speeds, or different
 ways round at a meeting) **jams**: every part in it stops and shows it
@@ -230,5 +230,68 @@ a wheel, a fan lifting the player, a millstone taking a dropped brick of
 stone and grinding it, a drill breaking the world's stone.
 
 Next: K3 (section 6): belts, the windmill, the bearing, the rope pulley,
-a pump for the hydraulics.
+a pump for the hydraulics -- built, section 9.
+
+## 9. K3, built (2026-12-20)
+
+Code: `scripts/kinetics/kinetic_machines.gd` (the belt's drops, the
+windmill's sweep, the bearing's and pulley's moves `movers`, `pump_level`,
+their looks), `Kinetics` (the kinds, belts joined end to end, the bearing's
+join, `held`), hooks in `MineWiring` (`_supported` asks `Kinetics.held`;
+`_held_cells` holds a bearing's top and a pulley's rope; `movers` runs after
+the winches) and `WiringPipes` (the mechanical pump is its pump). Five parts,
+the guide's "Moving things" group, workbench recipes.
+
+- **Held** (all parts, a K1 gap found here): a part stood only on ground
+  before, so a cog on an upright shaft, or anything on a motor, broke at the
+  next edit near it. Now a part is held by ground or another kinetic part
+  under any stud of it, or by a kinetic part on its axle either side (a
+  shaft across a gap hangs on what it joins). A bearing needs ground or a
+  part under it.
+- **Belt** (a plate high, laid facing the way it runs: its axis lies across
+  that): a shaft at its side turns it; belts end to end (the same axis) join
+  and run as one; side by side they join along the axis too (a wide belt).
+  What stands on it is carried as on a level shaft (section 4: its top's
+  speed, radius 0.3 stud: 1 stud a second at 32 rpm). Drops on it ride at
+  that speed (moved each tick, stopped by ground); one riding into a
+  millstone or press at its end goes into its slots if it works it. 0.5 SU
+  a rpm.
+- **Windmill** (level axle only): a source of 16 rpm, 512 SU, while nothing
+  -- ground or another part -- stands in its sails' sweep: the stud in
+  front of it, 2 studs across that, as many courses up and down as that
+  reaches (so it stands on a tower, its shaft out of its back); shift +
+  RMB the other way.
+  It watches the sweep every tick, as the wheel watches the water. The
+  sails are drawn, not placed bricks (a turn about a level axle is not a
+  move on the stud grid); not faster higher up yet.
+- **Mechanical bearing** (2 x 2, laid as a turntable): joined to an upright
+  part (or a gearbox) under any of its studs. For each quarter turn of that
+  shaft it turns the bricks clutched on its top a quarter -- the turntable's
+  group, checks and mover (`WiringTurns.group`, `_move` with a turn), so 12
+  bricks at most, ground in the way stalls it; + rpm (anticlockwise from
+  above) turns left. One move at a time; a fast shaft is not caught up
+  (at most two quarters owed). What stands on it is held up. 2 SU a rpm.
+- **Rope pulley** (laid facing over a ledge, its rope down the column in
+  front, the winch's way; its axle across that): each half turn winds the
+  brick its rope hooks, and all clutched to it, a course up (+ rpm) or lets
+  it a course down (- rpm), with `WiringWinch.hook`/`group`; wound in at its
+  own course, 16 courses of rope, stalls on the ground. What hangs on it is
+  held. A gearshift on a lever turns a lift round. 4 SU a rpm.
+- **Mechanical pump**: `WiringPipes`' pump in every way (still water
+  touching it, feeding pipes and outlets), but its pressure comes from its
+  speed, a level every 8 rpm (15 at 120), not from a wire. 4 SU a rpm.
+
+Not yet: belts up or down a slope, a belt feeding a chest or a placer,
+windmill sails of placed bricks (and more speed higher up), a bearing
+turning things on a level axle (a drawbridge: a turn off the stud grid),
+the hose reel turned by a shaft.
+
+Tests: `kinetic_probe` 79 ok (K3: three belts at the motor's speed,
+carried +z, a drop ridden into a millstone; the windmill's 16 rpm (not blocked by its own tower), a brick
+in the sweep stops it, the other way round; a bearing's 2x1 turned a quarter
+left after a quarter turn of its 16 rpm motor, held, still once the motor
+is off; a pulley winding a brick up a course and down, held, stalling on
+the ground; the pump's 4 at 32 rpm and 8 at 64, 0 stopped; parts held on
+parts and on axles, one alone in the air broken). `--gate=kinetic` adds a
+row of the K3 parts in the real world (section 9 of the gate's header).
 
