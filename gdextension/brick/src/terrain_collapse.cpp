@@ -16,6 +16,8 @@
 #include <memory>
 #include <mutex>
 #include <chrono>
+#include <thread>
+#include <atomic>
 #include <unordered_map>
 #include <vector>
 
@@ -46,6 +48,8 @@ constexpr int64_t MAX_CELLS = 1200000;
 /// (what it would have let go is held). The private world's solve is cheap
 /// per brick, but a worker's time and memory are not endless.
 constexpr size_t MAX_SOLVE_BRICKS = 120000;
+/// A region of this many cells or more is sampled on several threads.
+constexpr int64_t SAMPLE_THREADED_CELLS = 50000;
 /// Loose cells over the region a falling sand column may take at most.
 constexpr int MAX_SAND_RUN = 256;
 
@@ -138,6 +142,57 @@ struct TopCache {
         }
         return it->second[(size_t)(x - tx * TILE) + TILE * (size_t)(z - tz * TILE)];
     }
+
+    /// Every tile under columns x0..x0+W-1, z0..z0+D-1 read at once, the
+    /// ones the store does not keep packed on several threads. A survey right
+    /// after an edit (or a grown one) finds the edited tiles and its new ring
+    /// unpacked -- the redraw has not got to them -- and packing them one
+    /// after another was most of its time (--gate=collapse, 2026-12-19: 11
+    /// tiles, 221 of 363 ms). Each is kept by the store as before, so the
+    /// redraw then finds them packed.
+    void prefetch(int x0, int z0, int W, int D) {
+        std::vector<std::pair<int, int>> want;
+        for (int tz = fdiv(z0, TILE); tz <= fdiv(z0 + D - 1, TILE); ++tz) {
+            for (int tx = fdiv(x0, TILE); tx <= fdiv(x0 + W - 1, TILE); ++tx) {
+                const int64_t k = ((int64_t)(tx & 0xFFFFFFF) << 28) | (int64_t)(tz & 0xFFFFFFF);
+                if (tiles.find(k) == tiles.end()) {
+                    want.emplace_back(tx, tz);
+                }
+            }
+        }
+        if (want.size() < 2) {
+            return;   // at() reads one tile as well as a thread would
+        }
+        std::vector<std::vector<TopColumn>> got(want.size());
+        std::vector<uint8_t> was(want.size(), 0);
+        const unsigned hw = std::max(2u, std::thread::hardware_concurrency());
+        // Half the cores: leave the main thread, the render thread and the
+        // drawing room.
+        const size_t n = std::min(want.size(), (size_t)std::max(1u, hw / 2));
+        const int part = brick::current_part();
+        std::atomic<size_t> next{ 0 };
+        auto work = [&]() {
+            const brick::PartScope ps(part);
+            for (size_t i = next++; i < want.size(); i = next++) {
+                bool p = false;
+                top_columns(want[i].first, want[i].second, got[i], &p);
+                was[i] = p ? 1 : 0;
+            }
+        };
+        std::vector<std::thread> pool;
+        for (size_t t = 1; t < n; ++t) {
+            pool.emplace_back(work);
+        }
+        work();
+        for (std::thread &t : pool) {
+            t.join();
+        }
+        for (size_t i = 0; i < want.size(); ++i) {
+            const int64_t k = ((int64_t)(want[i].first & 0xFFFFFFF) << 28) | (int64_t)(want[i].second & 0xFFFFFFF);
+            tiles.emplace(k, std::move(got[i]));
+            packed += was[i];
+        }
+    }
 };
 
 /// Stage D's tall bodies (a fitted tall brick ONE solver body, all its
@@ -201,19 +256,48 @@ Attempt run(Vector3i lo, Vector3i hi, int above, int reach, bool last_up, bool l
     auto idx = [&](int x, int y, int z) -> size_t {
         return (size_t)x + (size_t)W * ((size_t)y + (size_t)H * (size_t)z);
     };
-    Sampler s;
-    s.biomes = biomes_on();
-    s.edits = !edits_empty();
-    s.seed = (uint32_t)BrickTerrain::get_seed();
-    for (int z = 0; z < D; ++z) {
-        for (int x = 0; x < W; ++x) {
-            s.column(x0 + x, z0 + z);
-            for (int y = 0; y < H; ++y) {
-                g[idx(x, y, z)] = (uint8_t)s.cell(y0 + y);
+    // Rows of columns on several threads, each its own Sampler: a grown
+    // region samples every attempt, and its columns off the drawn ground are
+    // worked out from the generator (--gate=collapse, 2026-12-19: 130 of a
+    // 205 ms survey on one thread).
+    const bool biomes = biomes_on();
+    const bool edits = !edits_empty();
+    const uint32_t seed = (uint32_t)BrickTerrain::get_seed();
+    const int part = brick::current_part();
+    std::atomic<int> next_z{ 0 };
+    auto rows = [&]() {
+        const brick::PartScope ps(part);
+        Sampler s;
+        s.biomes = biomes;
+        s.edits = edits;
+        s.seed = seed;
+        for (int z = next_z++; z < D; z = next_z++) {
+            for (int x = 0; x < W; ++x) {
+                s.column(x0 + x, z0 + z);
+                for (int y = 0; y < H; ++y) {
+                    g[idx(x, y, z)] = (uint8_t)s.cell(y0 + y);
+                }
             }
         }
+    };
+    // Small regions (almost every shot) on this thread alone.
+    const unsigned hw = std::max(2u, std::thread::hardware_concurrency());
+    const int threads = (int64_t)W * H * D < SAMPLE_THREADED_CELLS ? 1
+            : std::min(D, (int)std::max(1u, hw / 2));
+    std::vector<std::thread> pool;
+    for (int t = 1; t < threads; ++t) {
+        pool.emplace_back(rows);
+    }
+    rows();
+    for (std::thread &t : pool) {
+        t.join();
     }
     a.sample_ms = ms_since(t0);
+    // This thread's, for a sand stack read on over the region below.
+    Sampler s;
+    s.biomes = biomes;
+    s.edits = edits;
+    s.seed = seed;
 
     // --- sand and gravel: stand only on what is under them ---------------
     const int sx0 = std::max(1, lo.x - 1 - x0), sx1 = std::min(W - 2, hi.x + 1 - x0);
@@ -366,6 +450,7 @@ Attempt run(Vector3i lo, Vector3i hi, int above, int reach, bool last_up, bool l
     vb.reserve(g.size() / 4);
     // Each column's top course (absolute), INT_MAX where nothing is known.
     const auto tt0 = std::chrono::steady_clock::now();
+    tops.prefetch(x0, z0, W, D);
     std::vector<int> topc((size_t)W * D, INT_MAX);
     for (int z = 0; z < D; ++z) {
         for (int x = 0; x < W; ++x) {
