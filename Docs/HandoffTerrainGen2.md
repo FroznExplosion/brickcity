@@ -136,11 +136,8 @@ All merged and pushed (main d4a6a9f0); main's DLL rebuilt. Worktree
    dried or spilt them; widening streams was the other way, declined).
 2. ~~Islands as a separate piece~~ -- done 2026-12-17 (section 10 here,
    TerrainGen2.md 18).
-3. Open from section 13-16: far-tier water cells at bank height (light blue
-   blocks), flood outlines straight where the reach ends, rivers short on
-   the spawn's continent (small basins), river-network build (~40 ms a
-   continent) and rill patches (~14 ms) can run on the main thread the
-   first time it asks.
+3. ~~Open from section 13-16~~ -- done 2026-12-20 (section 11 here,
+   TerrainGen2.md 19), except the rivers' start threshold: the user's call.
 4. Then stage 7 (structures, props, zones, worm caves) and 8 (menu,
    presets); stage 3 leftovers (cave light, fog, sound, creature tags).
 
@@ -260,4 +257,28 @@ about 0.3 ms main thread and a few frames over 25 ms, GPU the same
 island shadows; block light does not cross from an island piece to the
 ground under it (5 m and more apart). Next in order: item 3 of the list in
 section 8.
+
+## 11. Update 2026-12-20 (fifth chat): hitches, far rivers, flood edges, short rivers
+
+Branch `tgen-rills`, worktree `C:\dev\bc-rills`. Section 8's item 3, all
+four points (TerrainGen2.md 19):
+- **Hitches**: tree cells scatter on workers (`TerrainTrees`, the old way
+  `-- --trees-main`); sea currents wait for their ground built on a worker
+  (`GenWarm`, `BrickTerrain.warm_gen`). The main thread's river-network and
+  rill-patch builds are counted (`BrickTerrain.gen_stalls()`, printed by the
+  stop gate with the script frames that asked). Walk: 9 -> 0 frames over 25
+  ms, worst 152 -> 21 ms.
+- **Far river cells** at the water, not the banks (`river_near` gives the
+  level); `--gate=tgen --rivers` has a low far view.
+- **Flood edges**: a flood may reach 20 m past a segment's reach, to a
+  wobbling line; past it shallow ground is a dry shore, a course over the
+  water. `river_kind` 3 = flooded; the gate pictures a marsh.
+- **Short rivers on the spawn's continent**: its coast is ragged (bays on
+  every side). The flats' tie-break (`river_tie`, `river_tilt_m`) helps a
+  little and stays on; the real lever is `river_area_km2` (0.3: spawn's
+  longest 0.9 -> 1.3 km but twice the rivers everywhere). **Asked the
+  user; left at 0.5.** `BrickTerrain.river_stats(x, z)` measures it.
+
+**Found, not fixed:** trees on floating islands past the island pieces' 10
+tiles stand in the air (trees go out to 420 m, island pieces to 112 m).
 

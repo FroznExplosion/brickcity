@@ -350,6 +350,9 @@ func _build_rivers_tab() -> void:
 	p.add_child(_note("Rivers start where enough land drains to one spot and run downhill to the sea. Their water rises gently upstream; where the ground climbs faster, a waterfall. Needs water and lakes on."))
 	_check(p, "Rivers", g, "rivers")
 	_float_slider(p, "Drainage a river starts at (km²)", g, "river_area_km2", 0.2, 30, 0.1)
+	# (TerrainGen2.md 19) Flat land drains one way over kilometres: longer rivers.
+	_check(p, "Flats drain by the land's own lie", g, "river_tie")
+	_float_slider(p, "Land's tilt over kilometres (m)", g, "river_tilt_m", 0, 10, 0.5)
 	_float_slider(p, "Width at the source (m)", g, "river_width_m", 0.5, 20, 0.5)
 	_float_slider(p, "Widest (m)", g, "river_width_max_m", 1, 60, 0.5)
 	_float_slider(p, "Depth at the widest (m)", g, "river_depth_m", 0.4, 6, 0.1)

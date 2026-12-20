@@ -7652,6 +7652,9 @@ Dictionary BrickTerrain::gen_stalls() {
     d["where"] = brick::gen_stalls_where();
     return d;
 }
+Dictionary BrickTerrain::river_stats(int x, int z) {
+    return brick::river_stats(brick::gen_params(), g_field.seed, x, z);
+}
 void BrickTerrain::gen_stalls_reset() {
     brick::gen_stalls_reset();
 }
@@ -17172,6 +17175,8 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::gen_stalls);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("gen_stalls_reset"),
         &BrickTerrain::gen_stalls_reset);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("river_stats", "x", "z"),
+        &BrickTerrain::river_stats);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("river_kind", "x", "z"),
         &BrickTerrain::river_kind);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("cave_biome_names"),

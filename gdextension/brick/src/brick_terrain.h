@@ -1414,6 +1414,8 @@ public:
     static int warm_gen(int x, int z, int r);
     /// The main thread's river-network and rill-patch builds and waits.
     static Dictionary gen_stalls();
+    /// The river network of the continent under (x, z) (TerrainGen2.md 19).
+    static Dictionary river_stats(int x, int z);
     static void gen_stalls_reset();
     static int river_kind(int x, int z);
     static PackedStringArray cave_biome_names();
