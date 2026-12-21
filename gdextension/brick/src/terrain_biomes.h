@@ -206,7 +206,7 @@ struct GenParams {
     // --- rills (Docs/TerrainGen2.md 6b, 17): cuts where water runs down a
     // slope, whole pattern bricks wide (the jagged surface's rule)
     bool rills = true;
-    int rill_cells = 20;              ///< drainage a rill starts at, cells of 4x4 studs
+    int rill_cells = 40;              ///< drainage a rill starts at, cells of 4x4 studs (was 20: TerrainGen2.md 23)
     bool far_lands = false;
     float far_lands_intensity = 0.0f;
     // --- cliffs and overhangs
@@ -296,7 +296,7 @@ struct GenParams {
     float sky_density = 25.0f;        ///< island cells per km² (a biome's amount: the share holding one)
     float sky_height_var = 0.5f;      ///< heights vary this share either way
     float sky_thickness = 1.0f;       ///< the underside's depth, x
-    int sky_underside = 2;            ///< 0 flat, 1 tapered, 2 spiky
+    int sky_underside = 3;            ///< 0 flat, 1 tapered, 2 spiky, 3 terraced (TerrainGen2.md 23)
     int sky_layers = 2;               ///< islands stacked over islands, 1-3
     float sky_layer_gap_m = 24.0f;    ///< each layer this much higher
     float sky_erosion = 0.5f;         ///< ragged rims

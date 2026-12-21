@@ -65,12 +65,45 @@ func _initialize() -> void:
 	var cut_why := {}
 	var one_wide_near := [0, 0]
 	var cut_from := {}
+	var ones_where := {}
 	for t: Vector2i in TILES:
 		var d: Dictionary = BrickTerrain.build_tile(t.x, t.y)
 		tris += int(d.get("triangle_count", 0))
 		studs += int(d.get("stud_count", 0))
 		ms += float(d.get("build_ms", 0.0))
 		var b: PackedFloat32Array = d.get("overlay_bricks", PackedFloat32Array())
+		# WHERE THE 1x1s SIT (TerrainGen2.md 23): each drawn cell's brick size,
+		# then each 1x1's four sides in its course: air, ground in another
+		# drawn 1x1 (a merge across a seam would make a 1x2), other ground.
+		var at := {}
+		for i in range(0, b.size(), 17):
+			var w0 := roundi((b[i + 3] - b[i]) / stud)
+			var d0 := roundi((b[i + 5] - b[i + 2]) / stud)
+			var ct0 := floori((roundi(b[i + 4] / plate) - 1) / 3.0)
+			var cl0 := floori(roundi(b[i + 1] / plate) / 3.0)
+			for cc in range(cl0, ct0 + 1):
+				for zz in range(roundi(b[i + 2] / stud), roundi(b[i + 2] / stud) + d0):
+					for xx in range(roundi(b[i] / stud), roundi(b[i] / stud) + w0):
+						at[Vector3i(xx, cc, zz)] = [w0 * d0, int(b[i + 6]), i]
+		for i in range(0, b.size(), 17):
+			var w1 := roundi((b[i + 3] - b[i]) / stud)
+			var d1 := roundi((b[i + 5] - b[i + 2]) / stud)
+			var nm1: String = names[int(b[i + 6])] if int(b[i + 6]) < names.size() else ""
+			if w1 * d1 != 1 or nm1 in ["sand", "red sand", "gravel"]:
+				continue
+			var x1 := roundi(b[i] / stud)
+			var z1 := roundi(b[i + 2] / stud)
+			var c1 := floori((roundi(b[i + 4] / plate) - 1) / 3.0)
+			var air := 0
+			var mate := false
+			for nb in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var q := Vector3i(x1 + nb.x, c1, z1 + nb.y)
+				if BrickTerrain.solid_at(q.x, c1 * 3 + 1, q.z) == 0:
+					air += 1
+				elif at.has(q) and int(at[q][0]) == 1 and int(at[q][1]) == int(b[i + 6]):
+					mate = true
+			var kk := "air %d sides" % air if air >= 3 else ("next to a 1x1 (merge)" if mate else "air %d sides, no 1x1 beside" % air)
+			ones_where[kk] = int(ones_where.get(kk, 0)) + 1
 		for i in range(0, b.size(), 17):
 			var w := roundi((b[i + 3] - b[i]) / stud)
 			var dd := roundi((b[i + 5] - b[i + 2]) / stud)
@@ -188,6 +221,7 @@ func _initialize() -> void:
 			all_c += whole_cut[k][1]
 	print("drawn bricks cut by the ground: %d%%; cut from (pattern brick): %s" % [roundi(100.0 * all_c / maxi(all_w + all_c, 1)), cut_from])
 	print("  why cut: %s" % cut_why)
+	print("1x1s (not sand/gravel) by their sides in their course: %s" % ones_where)
 	for g in top_cut:
 		print("  %s: %d whole, %d pieces (%d%% pieces)" % [g, top_cut[g][0], top_cut[g][1], roundi(100.0 * top_cut[g][1] / maxi(top_cut[g][0] + top_cut[g][1], 1))])
 	print("one stud wide at the surface: %d%%" % roundi(100.0 * one_wide_near[0] / maxi(one_wide_near[0] + one_wide_near[1], 1)))

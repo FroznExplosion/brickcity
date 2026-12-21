@@ -456,7 +456,7 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     p.sky_density = clampf(p.sky_density, 0.25f, 200.0f);
     p.sky_height_var = clampf(p.sky_height_var, 0.0f, 1.0f);
     p.sky_thickness = clampf(p.sky_thickness, 0.1f, 4.0f);
-    p.sky_underside = std::min(std::max(p.sky_underside, 0), 2);
+    p.sky_underside = std::min(std::max(p.sky_underside, 0), 3);
     p.sky_layers = std::min(std::max(p.sky_layers, 1), 3);
     p.sky_layer_gap_m = clampf(p.sky_layer_gap_m, 4.0f, 200.0f);
     p.sky_erosion = clampf(p.sky_erosion, 0.0f, 1.0f);
@@ -1614,11 +1614,45 @@ static void sky_column(const GenParams &p, uint32_t seed, int x, int z, BColumn 
                 if (d >= 1.0f) {
                     continue;
                 }
+                // The underside's own d, on a 2-stud grid (terraced): the
+                // same warped ellipse, asked at the 2x2's middle, so a step
+                // runs along brick seams (TerrainGen2.md 23).
+                float dg = d;
+                if (p.sky_underside == 3) {
+                    const float gx = ((float)(x & ~1) + 1.0f) * STUD_M, gz = ((float)(z & ~1) + 1.0f) * STUD_M;
+                    const float gdx = gx - s.cx, gdz = gz - s.cz;
+                    const float gwx = gdx + s.r * 0.22f * perlin2(gx / ws, gz / ws, s.salt);
+                    const float gwz = gdz + s.r * 0.22f * perlin2(gx / ws + 3.7f, gz / ws - 1.9f, s.salt + 1U);
+                    const float gu = (gwx * s.ca + gwz * s.sa) / (s.r * s.ax);
+                    const float gv = (gwz * s.ca - gwx * s.sa) / (s.r / s.ax);
+                    dg = std::min(std::sqrt(gu * gu + gv * gv), 0.999f);
+                }
                 const float d2 = d * d;
                 float top = s.base + s.top_h * std::sqrt(std::max(0.0f, 1.0f - d2 * d2))
                         + 0.9f * (1.0f - d) * perlin2(fx / 11.0f, fz / 11.0f, s.salt + 3U);
                 float bot;
-                if (p.sky_underside == 0) {
+                if (p.sky_underside == 3) {
+                    // Terraced: an upside-down stepped bowl. Rings at least
+                    // 4 studs wide (d held to the ring's inner edge), each a
+                    // step of whole courses; a slow lump (17 m) so it is not
+                    // a perfect cone; a few hanging blocks on a 4x4 grid in
+                    // the middle, 2-6 courses -- big bricks fit all of it
+                    // (the spiky drips were 1-2 studs: 54 % one-stud bricks).
+                    const float ring = std::max(4.0f * STUD_M / s.r, 0.08f);
+                    const float dq = std::floor(dg / ring) * ring;
+                    const float lx = ((float)(x & ~1) + 1.0f) * STUD_M, lz = ((float)(z & ~1) + 1.0f) * STUD_M;
+                    const float lump = 0.8f + 0.4f * (0.5f + 0.5f * perlin2(lx / 17.0f, lz / 17.0f, s.salt + 4U));
+                    const float deep = s.depth * std::pow(1.0f - dq, 1.4f) * lump;
+                    // Whole steps: the ring's depth rounded to its share.
+                    const float step = std::max(BRICK_M, s.depth * ring * 1.2f);
+                    bot = s.base - std::max(BRICK_M, std::round(deep / step) * step) - 0.4f;
+                    if (dg < 0.55f) {
+                        const uint32_t h = nhash(x >> 2, z >> 2, 78, s.salt + 5U);
+                        if ((h & 1023U) < 80U) {
+                            bot -= BRICK_M * (float)(2 + ((h >> 10) % 5U));
+                        }
+                    }
+                } else if (p.sky_underside == 0) {
                     // Flat: a slab a few bricks thick, rounded at the rim.
                     bot = s.base - std::min(3.0f, 0.15f * s.depth + 0.8f) * std::sqrt(std::max(0.0f, 1.0f - d2));
                 } else {

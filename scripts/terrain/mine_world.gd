@@ -72,6 +72,9 @@ var _deep: TerrainDeep = null
 ## further out than the ground's detailed tiles. Null with
 ## `-- --no-island-pieces` (the islands then in the ground's tiles, as before).
 var _islands: TerrainIslands = null
+## Islands past the near pieces, and every island's sun shadow
+## (TerrainGen2.md 23). `-- --no-far-islands`: none (A/B).
+var _far_islands: TerrainFarIslands = null
 var _rig: LightRig = null
 
 var walker: PlanetWalker
@@ -820,6 +823,13 @@ func generate(s: Dictionary) -> void:
 		_islands.collide_radius = _streamer.collide_radius
 		add_child(_islands)
 		_islands.setup(_mat)
+		if not ("--no-far-islands" in OS.get_cmdline_user_args()):
+			_far_islands = TerrainFarIslands.new()
+			_far_islands.name = "FarIslands"
+			_far_islands.near = _islands
+			_far_islands.shadows = not ("--no-island-shadows" in OS.get_cmdline_user_args())
+			add_child(_far_islands)
+			_far_islands.setup(_mat)
 
 	_far = _new_far(_tile_of(feet))
 	if "--far-wait" in OS.get_cmdline_user_args():
@@ -976,10 +986,12 @@ func _teardown() -> void:
 	_speed_from = Vector3.INF
 	_wait_breaks()
 	# Removing a tier from the tree waits for its bakes (their _exit_tree).
-	for n in [_trees, _far_next, _far, _streamer, _deep]:
+	for n in [_trees, _far_next, _far, _streamer, _deep, _islands, _far_islands]:
 		if n != null and is_instance_valid(n):
 			remove_child(n)
 			n.queue_free()
+	_islands = null
+	_far_islands = null
 	_deep = null
 	_trees = null
 	_far_next = null
@@ -2661,6 +2673,8 @@ func _process(delta: float) -> void:
 	_deep.follow(eye)
 	if _islands != null:
 		_islands.follow(eye)
+	if _far_islands != null:
+		_far_islands.follow(eye)
 	_sight_step(eye)
 	var p1 := Time.get_ticks_usec()
 	_far.cover(_streamer, false)
@@ -7002,6 +7016,8 @@ func _run_stop_gate() -> void:
 	for k in where:
 		print("[mine-stop]   %dx %s" % [where[k], k])
 	print("[mine-stop] isles %s" % (_islands.report() if _islands != null else "in the ground tiles (--no-island-pieces)"))
+	if _far_islands != null:
+		print("[mine-stop] far isles %s" % _far_islands.report())
 	if "--stop-lakes" in OS.get_cmdline_user_args():
 		_print_tree_ground()
 	if _trees != null:
