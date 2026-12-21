@@ -3920,6 +3920,145 @@ int cave_pool_water(const GenParams &p, uint32_t seed, int x, int yb, int z, boo
 //   ravines   -- with jagged walls.
 // Each test rejects early, so most cells cost a warp and one or two lookups.
 // Still one function of (x, y, z): a surface tile and a deep section agree.
+namespace {
+/// THE CAVE NOISE ON A COARSE GRID (Docs/TerrainGen2.md 20): the smooth
+/// fields -- the warp, the spaghetti's three, the noodles' three, the
+/// cheese's two, the ravines' three, the stone patches' two -- are worked out
+/// at grid nodes CG_XZ studs and CG_Y bricks apart and blended between them
+/// (trilinear); only the pillars (4.5 m) are still asked a cell. They were most of a tile's sample (2026-12-20: ~9 of 13 ms).
+/// The nodes are a function of their place and the generator alone, so every
+/// reader and thread agrees.
+constexpr int CG_XZ = 4;
+constexpr int CG_Y = 3;
+enum CaveField { CF_WX, CF_WY, CF_WZ, CF_SA, CF_SW, CF_SB, CF_NREG, CF_NA, CF_NB, CF_C1, CF_C2, CF_RREG, CF_RLINE, CF_RJAG, CF_P1, CF_P2, CF_N };
+struct CaveNode {
+    int x = INT_MIN, y = 0, z = 0;
+    uint32_t seed = 0, epoch = 0;
+    const GenParams *p = nullptr;
+    float v[CF_N];
+};
+constexpr uint32_t CAVE_NODES = 8192;
+thread_local CaveNode *t_cave_nodes = nullptr;
+
+/// The fields at node (nx, ny, nz): studs nx * CG_XZ, bricks ny * CG_Y.
+const CaveNode &cave_node(const GenParams &p, uint32_t seed, int nx, int ny, int nz) {
+    if (t_cave_nodes == nullptr) {
+        t_cave_nodes = new CaveNode[CAVE_NODES];
+    }
+    const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+    CaveNode &e = t_cave_nodes[((uint32_t)nx * 73856093u ^ (uint32_t)ny * 83492791u ^ (uint32_t)nz * 19349663u)
+            & (CAVE_NODES - 1)];
+    if (e.x == nx && e.y == ny && e.z == nz && e.seed == seed && e.epoch == ep && e.p == &p) {
+        return e;
+    }
+    const float px = (float)(nx * CG_XZ) * STUD_M, py = (float)(ny * CG_Y) * BRICK_M,
+            pz = (float)(nz * CG_XZ) * STUD_M;
+    float *v = e.v;
+    for (int i = 0; i < CF_N; ++i) {
+        v[i] = 0.0f;
+    }
+    const float wm = std::max(p.cave_warp_m, 0.0f);
+    float wx = px, wy = py, wz = pz;
+    if (wm > 0.0f) {
+        const float wf = 1.0f / (wm * 5.0f + 4.0f);
+        v[CF_WX] = wm * value_noise3(px * wf, py * wf, pz * wf, seed + 5601U);
+        v[CF_WY] = 0.6f * wm * value_noise3(px * wf + 11.1f, py * wf - 3.7f, pz * wf + 5.3f, seed + 5602U);
+        v[CF_WZ] = wm * value_noise3(px * wf - 7.9f, py * wf + 2.2f, pz * wf - 13.4f, seed + 5603U);
+        wx += v[CF_WX];
+        wy += v[CF_WY];
+        wz += v[CF_WZ];
+    }
+    if (p.caves) {
+        const float sf = 1.0f / std::max(p.spaghetti_size_m, 2.0f);
+        v[CF_SA] = perlin3(wx * sf, wy * sf * 1.4f, wz * sf, seed + 5501U);
+        v[CF_SW] = perlin3(wx * sf * 0.3f, wy * sf * 0.3f, wz * sf * 0.3f, seed + 5503U);
+        v[CF_SB] = perlin3(wx * sf + 31.7f, wy * sf * 1.4f + 11.3f, wz * sf - 17.9f, seed + 9203U);
+        const float nf = 1.0f / std::max(p.noodle_size_m, 2.0f);
+        v[CF_NREG] = perlin3(wx * nf * 0.2f, wy * nf * 0.2f, wz * nf * 0.2f, seed + 5701U);
+        v[CF_NA] = perlin3(wx * nf, wy * nf * 1.5f, wz * nf, seed + 5711U);
+        v[CF_NB] = perlin3(wx * nf - 9.3f, wy * nf * 1.5f + 4.1f, wz * nf + 21.7f, seed + 5713U);
+        const float cf = 1.0f / std::max(p.cheese_size_m, 4.0f);
+        v[CF_C1] = perlin3(wx * cf, wy * cf * 1.5f, wz * cf, seed + 777U);
+        v[CF_C2] = perlin3(wx * cf * 2.3f, wy * cf * 2.6f, wz * cf * 2.3f, seed + 778U);
+    }
+    if (p.stone_patches > 0.0f) {
+        v[CF_P1] = value_noise3(px * 0.07f, py * 0.09f, pz * 0.07f, seed + 6060U);
+        v[CF_P2] = value_noise3(px * 0.11f, py * 0.13f, pz * 0.11f, seed + 6161U);
+    }
+    if (p.ravines) {
+        v[CF_RREG] = value_noise(px * 0.004f, pz * 0.004f, seed + 4321U);
+        v[CF_RLINE] = pfbm2(px / 120.0f, pz / 120.0f, seed + 4400U, 3);
+        v[CF_RJAG] = perlin3(px * 0.12f, py * 0.18f, pz * 0.12f, seed + 4411U);
+    }
+    e.x = nx;
+    e.y = ny;
+    e.z = nz;
+    e.seed = seed;
+    e.epoch = ep;
+    e.p = &p;
+    return e;
+}
+
+/// The last block's corners (CaveAt), plain so no first-use check.
+struct CaveBlock {
+    int nx, ny, nz;
+    uint32_t seed, epoch;   ///< epoch 0: never filled (the generator's starts at 1)
+    const GenParams *p;
+    float v[8][CF_N];
+};
+thread_local CaveBlock t_cave_block;
+
+/// The fields at cell (x, yb, z), blended from its block's eight nodes: the
+/// weights once, each field only when asked (a cell asks a few of them).
+/// Read it before the thread's next CaveAt: the corners are the thread's.
+struct CaveAt {
+    float w[8];
+    const float (*v)[CF_N];
+    CaveAt(const GenParams &p, uint32_t seed, int x, int yb, int z) {
+        const int nx = fdiv(x, CG_XZ), ny = fdiv(yb, CG_Y), nz = fdiv(z, CG_XZ);
+        // The block's eight corners, kept: a tile reads a column bottom to
+        // top and the next column beside it, so most cells are in the last
+        // block.
+        CaveBlock &bk = t_cave_block;
+        const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+        if (bk.nx != nx || bk.ny != ny || bk.nz != nz || bk.seed != seed || bk.epoch != ep || bk.p != &p) {
+            for (int k = 0; k < 8; ++k) {
+                const CaveNode &n = cave_node(p, seed, nx + (k & 1), ny + ((k >> 1) & 1), nz + ((k >> 2) & 1));
+                for (int i = 0; i < CF_N; ++i) {
+                    bk.v[k][i] = n.v[i];
+                }
+            }
+            bk.nx = nx;
+            bk.ny = ny;
+            bk.nz = nz;
+            bk.seed = seed;
+            bk.epoch = ep;
+            bk.p = &p;
+        }
+        v = bk.v;
+        const float fx = (float)(x - nx * CG_XZ) * (1.0f / CG_XZ);
+        const float fy = (float)(yb - ny * CG_Y) * (1.0f / CG_Y);
+        const float fz = (float)(z - nz * CG_XZ) * (1.0f / CG_XZ);
+        const float gx = 1.0f - fx, gy = 1.0f - fy, gz = 1.0f - fz;
+        w[0] = gx * gy * gz;
+        w[1] = fx * gy * gz;
+        w[2] = gx * fy * gz;
+        w[3] = fx * fy * gz;
+        w[4] = gx * gy * fz;
+        w[5] = fx * gy * fz;
+        w[6] = gx * fy * fz;
+        w[7] = fx * fy * fz;
+    }
+    float operator[](int i) const {
+        float a = 0.0f;
+        for (int k = 0; k < 8; ++k) {
+            a += w[k] * v[k][i];
+        }
+        return a;
+    }
+};
+} // namespace
+
 static bool cave_cell(const GenParams &p, uint32_t seed, int x, int yb, int z, float depth_m, const CaveMods &cm) {
     // The underground biome's share of each family (Docs/TerrainGen2.md 3).
     const float spaghetti = std::min(p.spaghetti * cm.spaghetti, 1.5f);
@@ -3940,27 +4079,23 @@ static bool cave_cell(const GenParams &p, uint32_t seed, int x, int yb, int z, f
         }
         if (shallow_ok) {
             const float deep = clampf(depth_m / std::max(p.cave_max_depth_m, 1.0f), 0.0f, 1.0f);
-            // The warp: cheap value noise is fine here (a smooth, slow push).
-            const float wm = std::max(p.cave_warp_m, 0.0f);
-            float wx = px, wy = py, wz = pz;
-            if (wm > 0.0f) {
-                const float wf = 1.0f / (wm * 5.0f + 4.0f);
-                wx += wm * value_noise3(px * wf, py * wf, pz * wf, seed + 5601U);
-                wy += 0.6f * wm * value_noise3(px * wf + 11.1f, py * wf - 3.7f, pz * wf + 5.3f, seed + 5602U);
-                wz += wm * value_noise3(px * wf - 7.9f, py * wf + 2.2f, pz * wf - 13.4f, seed + 5603U);
-            }
+            // The smooth fields from the coarse grid (CaveAt); the warp
+            // is a smooth, slow push, blended as well.
+            const CaveAt fv(p, seed, x, yb, z);
+            const float wx = px + fv[CF_WX], wy = py + fv[CF_WY], wz = pz + fv[CF_WZ];
             // Spaghetti: two sheets crossing make a tunnel; a slow third noise
             // swells and pinches it along its length.
             if (spaghetti > 0.0f) {
                 const float sf = 1.0f / std::max(p.spaghetti_size_m, 2.0f);
                 const float base = (0.035f + 0.075f * p.spaghetti_width) * (0.35f + 0.65f * spaghetti)
                         * (1.0f + 0.4f * deep);
-                const float a = perlin3(wx * sf, wy * sf * 1.4f, wz * sf, seed + 5501U);
+                (void)sf;
+                const float a = fv[CF_SA];
                 if (std::fabs(a) < base * 1.7f) {
-                    const float sw = perlin3(wx * sf * 0.3f, wy * sf * 0.3f, wz * sf * 0.3f, seed + 5503U);
+                    const float sw = fv[CF_SW];
                     const float w = base * (0.5f + 1.2f * clampf(0.5f + sw * 1.6f, 0.0f, 1.0f));
                     if (std::fabs(a) < w) {
-                        const float b = perlin3(wx * sf + 31.7f, wy * sf * 1.4f + 11.3f, wz * sf - 17.9f, seed + 9203U);
+                        const float b = fv[CF_SB];
                         if (std::fabs(b) < w) {
                             return true;
                         }
@@ -3970,12 +4105,12 @@ static bool cave_cell(const GenParams &p, uint32_t seed, int x, int yb, int z, f
             // Noodles: thin, squiggly, only where their region noise allows.
             if (noodles > 0.0f && depth_m >= p.cave_min_depth_m) {
                 const float nf = 1.0f / std::max(p.noodle_size_m, 2.0f);
-                const float reg = perlin3(wx * nf * 0.2f, wy * nf * 0.2f, wz * nf * 0.2f, seed + 5701U);
+                const float reg = fv[CF_NREG];
                 if (reg > 0.25f - 0.55f * noodles) {
                     const float w = 0.032f + 0.022f * noodles;
-                    const float a = perlin3(wx * nf, wy * nf * 1.5f, wz * nf, seed + 5711U);
+                    const float a = fv[CF_NA];
                     if (std::fabs(a) < w) {
-                        const float b = perlin3(wx * nf - 9.3f, wy * nf * 1.5f + 4.1f, wz * nf + 21.7f, seed + 5713U);
+                        const float b = fv[CF_NB];
                         if (std::fabs(b) < w) {
                             return true;
                         }
@@ -3991,9 +4126,10 @@ static bool cave_cell(const GenParams &p, uint32_t seed, int x, int yb, int z, f
                 const float under = clampf((depth_m - p.cave_max_depth_m) / 10.0f, 0.0f, 1.0f);
                 const float ramp = smoothstep(p.cheese_from_m, p.cheese_from_m + 6.0f, depth_m);
                 const float thr = 0.50f - 0.30f * cheese * ramp + 0.06f * under;
-                const float n1 = perlin3(wx * cf, wy * cf * 1.5f, wz * cf, seed + 777U);
+                (void)cf;
+                const float n1 = fv[CF_C1];
                 if (n1 > thr - 0.25f) {
-                    const float n = n1 + 0.35f * perlin3(wx * cf * 2.3f, wy * cf * 2.6f, wz * cf * 2.3f, seed + 778U);
+                    const float n = n1 + 0.35f * fv[CF_C2];
                     if (n > thr) {
                         if (pillars > 0.0f) {
                             // Columns: fine across, slow along Y.
@@ -4009,11 +4145,12 @@ static bool cave_cell(const GenParams &p, uint32_t seed, int x, int yb, int z, f
         }
     }
     if (p.ravines && depth_m <= p.ravine_depth_m) {
-        const float region = value_noise(px * 0.004f, pz * 0.004f, seed + 4321U);
+        const CaveAt fv(p, seed, x, yb, z);
+        const float region = fv[CF_RREG];
         if (region > 0.22f) {
-            const float line = pspread(pfbm2(px / 120.0f, pz / 120.0f, seed + 4400U, 3));
+            const float line = pspread(fv[CF_RLINE]);
             // Jagged walls: the width shakes with a 3D noise.
-            const float jag = 0.65f + 0.7f * clampf(0.5f + perlin3(px * 0.12f, py * 0.18f, pz * 0.12f, seed + 4411U), 0.0f, 1.0f);
+            const float jag = 0.65f + 0.7f * clampf(0.5f + fv[CF_RJAG], 0.0f, 1.0f);
             const float width = (0.010f + 0.030f * p.ravine_width) * jag
                     * (1.0f - depth_m / std::max(p.ravine_depth_m, 1.0f)) * smoothstep(0.22f, 0.40f, region);
             if (std::fabs(line) < width) {
@@ -4076,16 +4213,18 @@ static int stone_at(const GenParams &p, const BColumn &c, uint32_t seed, int x, 
     if (base != MAT_STONE && base != MAT_DARK_STONE) {
         return cb != nullptr ? ore_or(p, seed, x, yb, z, base, cb->ores) : base;
     }
-    const float px = (float)x * STUD_M, py = (float)yb * BRICK_M, pz = (float)z * STUD_M;
     if (p.stone_patches > 0.0f) {
-        const float n = value_noise3(px * 0.07f, py * 0.09f, pz * 0.07f, seed + 6060U);
+        // The patches' two noises from the caves' coarse grid (CaveAt):
+        // blotches 9-14 m across.
+        const CaveAt fv(p, seed, x, yb, z);
+        const float n = fv[CF_P1];
         const float t = 0.78f - 0.22f * p.stone_patches;
         if (n > t) {
             base = MAT_GRANITE;
         } else if (n < -t) {
             base = MAT_DIORITE;
         } else if (base == MAT_STONE
-                && value_noise3(px * 0.11f, py * 0.13f, pz * 0.11f, seed + 6161U) > 0.70f - 0.15f * p.stone_patches) {
+                && fv[CF_P2] > 0.70f - 0.15f * p.stone_patches) {
             base = MAT_GRAVEL;
         }
     }
@@ -4529,7 +4668,7 @@ int biome_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int y
     if (c.amp > 0 && yb >= c.sb - c.amp && yb <= c.sb + c.amp + BAND_OVER) {
         const CaveBrickFn fs = g_surf.load(std::memory_order_relaxed);
         if (fs != nullptr) {
-            return band_cell(fs, p, c, seed, x, yb, z);
+                    return band_cell(fs, p, c, seed, x, yb, z);
         }
     }
     const CaveBrickFn f = g_cave.load(std::memory_order_relaxed);
