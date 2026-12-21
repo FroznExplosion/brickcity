@@ -657,6 +657,81 @@ func run(host: Node) -> void:
 			q_bl == (q_hid >= 5) and q_fl == (5 >= q_hid) and not bool(s.solved))
 	await _picture(wr.device_box(q_sealed_jug).get_center(), Vector3(-fwd) * 1.8 + Vector3(0, 1.4, 0), "puzzles_compare_scale.png", true)
 
+	# --- the gear lock (MineKinetics.md 10): the pegs set by the builder's RMB,
+	# the REAL kinetics turn the meter at the tablet's speed, held it solves.
+	# Then unsolved by hand (a solved site is solved for good, and the wrench
+	# lays the next kind only on an unsolved one).
+	check("wrench -> gear lock", await _wrench(wr, sb, s, "gear_lock"))
+	await w._frames(20)
+	await _overview(s, "puzzles_gear_lock.png")
+	var g_sol: Array = PuzzleSites.solution(wr, s)
+	_hold(&"stone")
+	var g_rmbs := 0
+	for g_p in g_sol:
+		var gc := PuzzleSites._vi(s.data.cells[int(g_p[0])])
+		for i in 3:
+			if wr.devices[gc].item == g_p[1]:
+				break
+			await _rmb_device(wr, gc)
+			g_rmbs += 1
+	var g_set: bool = PuzzleGears.states_now(wr, s) == s.data.answer
+	check("gear lock: %d pegs set by %d RMBs, as the answer" % [g_sol.size(), g_rmbs], g_set)
+	await w._frames(30)
+	var g_meter := PuzzleGears.meter_of(wr, s)
+	var g_rpm := absf(float(wr.devices[g_meter].get("rpm", 0.0)))
+	check("gear lock: the real meter at %.0f rpm, the tablet asks %d (the motor %d)" % [g_rpm, int(s.data.t), int(s.data.m)],
+			absf(g_rpm - float(s.data.t)) < 0.01)
+	await _picture(_site_mid(s), _over(s) * 0.45, "puzzles_gear_lock_set.png")
+	check("gear lock: held, solved", bool(s.solved))
+	s.solved = false
+	PuzzleSites.reseal(wr)
+
+	# --- the wheel aqueduct (MineKinetics.md 10): dry, the wheel in its basin
+	# stands still; solved by the builder's RMB on the tiles, the REAL water
+	# pours in past it and it turns, and the meter on its axle in the rim.
+	# Unsolved by hand after, as the gear lock.
+	check("wrench -> wheel aqueduct", await _wrench(wr, sb, s, "wheel_aqueduct"))
+	await w._frames(90)
+	var wa := PuzzleAqueduct.wheel_cells(wr, s)
+	var wa_wheel: Vector3i = wa[0]
+	var wa_meter: Vector3i = wa[1]
+	check("wheel aqueduct: the wheel and its meter laid, dry and still",
+			wr.devices.has(wa_wheel) and wr.devices.has(wa_meter) and Kinetics.rpm_of(wr.devices[wa_wheel]) == 0.0)
+	await _overview(s, "puzzles_wheel_aqueduct.png")
+	_hold(&"stone")
+	var wa_before := 0.0   # the most it turned before it was solved
+	for m in PuzzleSites.solution(wr, s):
+		for k in int(m[2]):
+			var o := PuzzleAqueduct._tile_uv(int(m[0]), int(m[1]))
+			var c := PuzzleAqueduct._at(wr, s, o.x, o.y, 1)
+			w.builder.target = {"cell": c, "normal": Vector3i.UP,
+					"position": Vector3((c.x + 0.5) * stud, (c.y + 1) * plate, (c.z + 0.5) * stud)}
+			w.builder.place_target()
+			for q in 4:
+				await w._frames(10)   # the stand-in swings, the walls land, the water runs
+				if not bool(s.solved):
+					wa_before = maxf(wa_before, absf(Kinetics.rpm_of(wr.devices[wa_wheel])))
+	await w._frames(20)
+	check("wheel aqueduct: solved by its turns, the wheel still until then (%.0f rpm), its sluice cut away" % wa_before,
+			bool(s.solved) and wa_before == 0.0 and BrickTerrain.solid_at(PuzzleAqueduct.sluice_box(wr, s)[0].x,
+			PuzzleAqueduct.sluice_box(wr, s)[0].y, PuzzleAqueduct.sluice_box(wr, s)[0].z) == 0)
+	var wa_t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - wa_t0 < 20000 and absf(Kinetics.rpm_of(wr.devices[wa_wheel])) < 1.0:
+		await w._frames(10)
+	var wa_rpm := Kinetics.rpm_of(wr.devices[wa_wheel])
+	print("[puzzles-gate] the wheel aqueduct's wheel: %.0f rpm after %.1f s" % [wa_rpm, (Time.get_ticks_msec() - wa_t0) / 1000.0])
+	check("wheel aqueduct: the real water turns the wheel (%.0f rpm) and the meter on its axle (%d)" % [wa_rpm, int(wr.devices[wa_meter].out)],
+			absf(wa_rpm) >= 1.0 and is_equal_approx(Kinetics.rpm_of(wr.devices[wa_meter]), wa_rpm) and int(wr.devices[wa_meter].out) > 0)
+	# Still turning a while later (the pit full: the water must keep falling).
+	await w._frames(300)
+	var wa_rpm2 := Kinetics.rpm_of(wr.devices[wa_wheel])
+	print("[puzzles-gate] and 5 s on: %.0f rpm" % wa_rpm2)
+	check("wheel aqueduct: still turning once the pit is full (%.0f rpm)" % wa_rpm2, absf(wa_rpm2) >= 1.0)
+	var wa_mid: Vector3 = wr.device_box(wa_wheel).get_center()
+	await _picture(wa_mid, Vector3(0, 2.6, 0) - Vector3(PuzzleSites.SIDES[int(wr.devices[wa_wheel].facing)]) * 2.0, "puzzles_wheel_aqueduct_turning.png")
+	s.solved = false
+	PuzzleSites.reseal(wr)
+
 	# --- Sokoban (21): walls three bricks tall, the entrance open; the answer
 	# but its last push played the player's way -- flown into the cell behind
 	# each crate, RMB on it

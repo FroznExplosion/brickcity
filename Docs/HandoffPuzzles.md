@@ -27,7 +27,8 @@ Everything below is merged into `main` and pushed. Nothing is half done.
   - `PuzzleSites.room_shell` lays the walls, the entrance and a step outside
     it.
   - The wrench's RMB steps the kinds in this order: ..., circuit_fix,
-    timing_pulse, weigh_compare, sokoban, knight_room, crate_jam,
+    timing_pulse, weigh_compare, gear_lock, wheel_aqueduct, sokoban,
+    knight_room, crate_jam,
     water_levels, timing_run, then back to combination.
 - **Sokoban:** levels from `content/base/puzzles/sokoban_levels.json`,
   written by `tools/make/make_sokoban.gd` (about 5 s).
@@ -77,8 +78,10 @@ Nothing ordered. Worth asking the user about:
   fan, millstone, press, drill, saw, stress gauge; 2026-12-20) and K3
   (belt, windmill, mechanical bearing, rope pulley, mechanical pump; parts
   now held on parts; 2026-12-20) built: `kinetic_probe` 79 ok,
-  `--gate=kinetic` PASS. Next K4 (puzzles: a gear-ratio lock, a wheel run
-  by a solved aqueduct, temple halls with machines).
+  `--gate=kinetic` PASS. K4 (2026-12-20, MineKinetics.md 10): the gear
+  lock (`gear_lock`, `puzzle_gears.gd`; temple halls may hold one) and the
+  wheel aqueduct (`wheel_aqueduct`: a water wheel in a basin, turning once
+  solved).
 
 The open points the room puzzles left (MinePuzzles.md 21.7, 2026-12-16):
 - Fixed: the Sokoban crate's text no longer says it is too tall to climb.
@@ -95,7 +98,7 @@ The open points the room puzzles left (MinePuzzles.md 21.7, 2026-12-16):
 ## How to test
 
 - Probe: `--headless --path . --script res://tools/probes/puzzle_probe.gd`.
-  446 ok (21.11). Every group's purpose is in its header.
+  459 ok (K4, MineKinetics.md 10). Every group's purpose is in its header.
 - Gate: `--path . res://scenes/terrain_test.tscn -- --gate=puzzles`.
   - It needs a window. Launch it from Git Bash in a worktree with
     `override.cfg` (CLAUDE.md), and **only when no other chat has a windowed

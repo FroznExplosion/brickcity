@@ -1002,6 +1002,8 @@ func use_device(c: Vector3i, how := "use") -> bool:
 	var d: Dictionary = devices[c]
 	var def: Dictionary = DEVICES[d.item]
 	if d.has("slot") and how != "turn":
+		if Kinetics.is_kinetic(d.item):
+			return PuzzleGears.cycle(self, c, d, how)   # a gear lock's peg (MineKinetics.md 10)
 		return PuzzleCircuits.cycle(self, c, d)   # a circuit puzzle's socket (MinePuzzles.md 20)
 	if how == "turn" and PuzzleSites.device_sealed(self, c) and not PuzzleSites.is_part(d.item):
 		PuzzleSites.say(self, "[it will not move -- its puzzle holds it]")

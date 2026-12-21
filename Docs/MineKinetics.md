@@ -295,3 +295,65 @@ the ground; the pump's 4 at 32 rpm and 8 at 64, 0 stopped; parts held on
 parts and on axles, one alone in the air broken). `--gate=kinetic` adds a
 row of the K3 parts in the real world (section 9 of the gate's header).
 
+
+## 10. K4, built (2026-12-20): puzzles with machines
+
+Two new puzzle kinds, laid with the kinetics' own parts and turned by them
+for real. Code: `scripts/puzzles/puzzle_gears.gd` (`PuzzleGears`) and the
+aqueduct's wheel in `scripts/puzzles/puzzle_aqueduct.gd`; hooks in
+`PuzzleSites` (KINDS, make, tend, check, solution) and one line in
+`MineWiring.use_device` (a kinetic part with `slot` is a gear lock's peg).
+The wrench's order: ..., weigh_compare, **gear_lock, wheel_aqueduct**,
+sokoban, ...
+
+- **Gear lock** (`gear_lock`, a 20-stud site). N upright columns in a
+  zigzag, each a diagonal from the one before (3, 5, 6 by difficulty): the
+  MOTOR under the first (sealed, its speed held, powered by a held lever
+  beside it), a SPEEDOMETER under the last with a number display in front,
+  a shaft under the rest, and over each two PEGS, a lower and an upper
+  layer, all one axle. RMB on a peg turns it shaft -> cog -> large cog
+  (shift + RMB back): `PuzzleSites.relay_item`, the circuits' socket way.
+  Between two columns only a large cog and a cog on the same layer mesh (the
+  cog twice as fast); two layers meshing two ways JAM the train; none
+  leaves the rest still. The tablet asks for the last shaft at T rpm, the
+  motor's times 2^2 (3 columns), 2^2 (5), 2^3 (6, two pegs fixed from an
+  answer), up or down, within 8-256 rpm. Held a second (10 ticks), solved.
+  - A column is driven on one layer and drives on the other, so no more
+    than two doublings run in a row: three columns' worth of doublings in a
+    row has no answer. The sizes are chosen so every target is reachable
+    (`puzzle_probe` counts them: 8, 200 and 56 answers).
+  - The check is the site's model of the pegs (`out_rpm`), never the meter;
+    `puzzle_probe` checks the real kinetics turn the meter at exactly the
+    model's speed for random pegs at every size. The answer kept (for the
+    probes) is the one with the fewest gears.
+  - The large cogs are drawn as in K1: two large cogs side by side on a
+    layer overlap (they do not mesh). Not yet: the way round as part of the
+    goal (an arrow), comparators reading the meter as the clue.
+- **Wheel aqueduct** (`wheel_aqueduct`): the water aqueduct, with a WATER
+  WHEEL standing in the first basin's pit (its first stud), its axle out
+  through the rim to a SPEEDOMETER set in it (`PuzzleAqueduct.wheel_cells`).
+  That basin's notch is shut by a SLUICE (a brick of the tiles' sandstone):
+  the water reaching it before the rest are joined stands against it.
+  Solved, the sluice is cut away (`PuzzleAqueduct.on_solved`, from
+  `PuzzleSites.evaluate`), the water pours into the pit past the wheel's
+  side and it turns for good (16 rpm, 512 SU). The check is the
+  aqueduct's own; the wheel is what solving it is for: once the seal lifts
+  the meter's cell is where a player takes the power on.
+- **Temple halls with machines**: `gear_lock` is one of the kinds a hall
+  may hold (`PuzzleTemple.SMALL`); the wheel aqueduct is not (water, as the
+  other aqueducts).
+
+Tests: `puzzle_probe` 459 ok (gear lock: the search against every setting,
+jams, 15 sites at every difficulty -- an answer, not the motor's speed, the
+REAL meter as the model for random pegs, a fixed peg unchanged, its answer
+solves it only once held; the held motor and lever, shift + RMB, the wrench
+refused, sealed. Wheel aqueduct: in every aqueduct check, and 6 sites with
+the wheel in a basin pit and its meter on its axle, sealed, still while
+dry, 16 rpm with water falling past it; its sluice shut until solved, open
+after). `--gate=puzzles` PASS, twice: a gear lock set by the builder's RMB
+(6 pegs, 9 RMBs), the REAL meter at the tablet's 8 rpm from a 32 rpm motor,
+solved once held; a wheel aqueduct solved by RMB on its tiles, its wheel at
+0 rpm through every turn before the last, then real water through the cut
+sluice turns it at 16 rpm, and the meter with it, still 16 rpm 5 s later
+(the pit full, the water still falling). Laying either: ~20 ms in the RMB.
+Pictures: `puzzles_gear_lock*.png`, `puzzles_wheel_aqueduct*.png`.

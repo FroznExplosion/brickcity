@@ -58,7 +58,7 @@ const ROOM_KINDS := ["knight_room", "crate_jam", "water_levels", "timing_run"]
 ## (`place_kind` set: that one), and the wrench's RMB steps to the next.
 const KINDS := ["combination", "lights_out", "light_once", "order", "simon", "sliding", "hold_down", "sum",
 		"aqueduct", "lava_aqueduct", "shape", "knight", "queens", "point", "mirrors", "weights",
-		"circuit_read", "circuit_fix", "timing_pulse", "weigh_compare", "sokoban", "knight_room", "crate_jam",
+		"circuit_read", "circuit_fix", "timing_pulse", "weigh_compare", "gear_lock", "wheel_aqueduct", "sokoban", "knight_room", "crate_jam",
 		"water_levels", "timing_run"]
 ## Colour + shape + name: a colour is never the only way to tell two apart.
 const SYMBOLS := [
@@ -459,7 +459,7 @@ static func _generate(w, s: Dictionary) -> void:
 			_make_combination(w, s, rng)
 		"sliding":
 			PuzzleSlide.make(w, s, rng)
-		"aqueduct", "lava_aqueduct":
+		"aqueduct", "lava_aqueduct", "wheel_aqueduct":
 			PuzzleAqueduct.make(w, s, rng)
 		"shape":
 			PuzzleShape.make(w, s, rng)
@@ -475,6 +475,8 @@ static func _generate(w, s: Dictionary) -> void:
 			PuzzleTiming.make(w, s, rng)
 		"weigh_compare":
 			PuzzleCompare.make(w, s, rng)
+		"gear_lock":
+			PuzzleGears.make(w, s, rng)
 		"sokoban":
 			PuzzleSokoban.make(w, s, rng)
 		"knight_room":
@@ -802,6 +804,8 @@ static func evaluate(w) -> void:
 			PuzzleTiming.tend(w, s)
 		if not bool(s.solved) and PuzzleCompare.is_kind(str(s.kind)):
 			PuzzleCompare.tend(w, s)
+		if not bool(s.solved) and PuzzleGears.is_kind(str(s.kind)):
+			PuzzleGears.tend(w, s)
 		if not bool(s.solved) and PuzzleKnightRoom.is_kind(str(s.kind)):
 			PuzzleKnightRoom.tend(w, s)
 		if not bool(s.solved) and PuzzleCrateJam.is_kind(str(s.kind)):
@@ -819,6 +823,7 @@ static func evaluate(w) -> void:
 				opened = true
 				if PuzzlePlates.is_kind(str(s.kind)):
 					PuzzlePlates.on_solved(w, s)
+				PuzzleAqueduct.on_solved(w, s)   # a wheel aqueduct's sluice
 				say(w, "[a heavy click -- the seal opens]")
 		if bool(s.solved):
 			chan[int(s.channel)] = 15
@@ -852,7 +857,7 @@ static func check(w, s: Dictionary) -> bool:
 			return _check_combination(w, s)
 		"sliding":
 			return PuzzleSlide.check(w, s)
-		"aqueduct", "lava_aqueduct":
+		"aqueduct", "lava_aqueduct", "wheel_aqueduct":
 			return PuzzleAqueduct.check(w, s)
 		"shape":
 			return PuzzleShape.check(w, s)
@@ -868,6 +873,8 @@ static func check(w, s: Dictionary) -> bool:
 			return PuzzleTiming.check(w, s)
 		"weigh_compare":
 			return PuzzleCompare.check(w, s)
+		"gear_lock":
+			return PuzzleGears.check(w, s)
 		"sokoban":
 			return PuzzleSokoban.check(w, s)
 		"knight_room":
@@ -1235,7 +1242,7 @@ static func solution(_w, s: Dictionary) -> Array:
 			return (s.data.get("code", []) as Array).duplicate()
 		"sliding":
 			return PuzzleSlide.solution(s)
-		"aqueduct", "lava_aqueduct":
+		"aqueduct", "lava_aqueduct", "wheel_aqueduct":
 			return PuzzleAqueduct.solution(s)
 		"shape":
 			return PuzzleShape.solution(s)
@@ -1251,6 +1258,8 @@ static func solution(_w, s: Dictionary) -> Array:
 			return PuzzleTiming.solution(s)
 		"weigh_compare":
 			return PuzzleCompare.solution(s)
+		"gear_lock":
+			return PuzzleGears.solution(s)
 		"sokoban":
 			return PuzzleSokoban.solution(s)
 		"knight_room":

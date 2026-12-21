@@ -245,6 +245,7 @@ func _init() -> void:
 	_circuit_wires()
 	_timing()
 	_compare()
+	_gears()
 	_temple()
 	_sokoban()
 	_knight_room()
@@ -492,7 +493,8 @@ func _new_seed() -> void:
 		var n := (w.sites[id].devs as Array).size()
 		var all := 0
 		for it in [&"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"sokoban_crate", &"knight_tile", &"jam_crate", &"jam_crate_long", &"sluice_wheel", &"water_gauge", &"slide_piece", &"slide_piece_long", &"slide_key", &"reset_lever", &"statue", &"laser", &"mirror", &"laser_receiver", &"weight_plate", &"jug", &"number_display", &"lever", &"lamp", &"and_gate",
-				&"or_gate", &"xor_gate", &"not_gate", &"button", &"timer_brick", &"pulse", &"delay", &"comparator"]:
+				&"or_gate", &"xor_gate", &"not_gate", &"button", &"timer_brick", &"pulse", &"delay", &"comparator",
+				&"motor", &"speedometer", &"shaft", &"cog", &"large_cog", &"water_wheel"]:
 			all += _parts(w, it).size()
 		_ok("  %s: its parts only, none of the old one's" % seen[-1], n > 0 and all == n, "%d vs %d" % [all, n])
 	seen.sort()
@@ -1326,7 +1328,7 @@ func _aqueduct() -> void:
 	var ok_all := true
 	var bad := ""
 	var n := 0
-	for kind in ["aqueduct", "lava_aqueduct"]:
+	for kind in ["aqueduct", "lava_aqueduct", "wheel_aqueduct"]:
 		for diff in [0, 1, 2]:
 			for sd in 6:
 				var ws := _aq_site(kind, sd * 13 + diff, diff)
@@ -1358,12 +1360,56 @@ func _aqueduct() -> void:
 				_ticks(w, 2)
 				if why == "" and not bool(s.solved):
 					why = "not solved by its turns"
+				if why == "" and kind == "wheel_aqueduct":
+					var sl0: Vector3i = PuzzleAqueduct.sluice_box(w, s)[0]
+					if w._solid(sl0):
+						why = "solved, its sluice still shut"
 				if why != "":
 					ok_all = false
 					bad = "%s seed %d diff %d: %s" % [kind, sd * 13 + diff, diff, why]
 				w.free()
 	_ok("aqueducts (%d, water and lava): unsolved, walls as the model, water where joined; RMB by its answer solves it, walls and water following each turn" % n,
 			ok_all, bad)
+	# The wheel aqueduct (MineKinetics.md 10): the wheel in the first basin's
+	# pit, its meter in the rim on its axle, both the site's and sealed; dry,
+	# still; water falling past its side (a probe's flow) turns it and the meter.
+	var why_w := ""
+	for sd in 6:
+		var wws := _aq_site("wheel_aqueduct", sd * 5 + 2, sd % 3)
+		var ww: MineWiring = wws[0]
+		var wsite: Dictionary = wws[1]
+		var wcs := PuzzleAqueduct.wheel_cells(ww, wsite)
+		var wc: Vector3i = wcs[0]
+		var mc: Vector3i = wcs[1]
+		if not ww.devices.has(wc) or ww.devices[wc].item != &"water_wheel" or not ww.devices.has(mc) \
+				or ww.devices[mc].item != &"speedometer":
+			why_w = "seed %d: wheel %s, meter %s" % [sd, ww.devices.has(wc), ww.devices.has(mc)]
+		elif not PuzzleSites.device_sealed(ww, wc) or not PuzzleSites.device_sealed(ww, mc):
+			why_w = "seed %d: not sealed" % sd
+		elif not ww._solid(PuzzleAqueduct.sluice_box(ww, wsite)[0]) or not ww._solid(PuzzleAqueduct.sluice_box(ww, wsite)[1]):
+			why_w = "seed %d: the sluice is open before it is solved" % sd
+		elif Kinetics.axis_of(ww.devices[wc]) == 1 or Kinetics.axis_of(ww.devices[wc]) != Kinetics.axis_of(ww.devices[mc]):
+			why_w = "seed %d: axes %d / %d" % [sd, Kinetics.axis_of(ww.devices[wc]), Kinetics.axis_of(ww.devices[mc])]
+		else:
+			_ticks(ww, 3)
+			var dry := Kinetics.rpm_of(ww.devices[mc])
+			# The pit's other stud: water falling there.
+			var r := PuzzleAqueduct._basin_rect(wsite.data.basins[0])
+			var bc := PuzzleAqueduct._at(ww, wsite, int(r[2]), int(r[3]), -3)
+			var bb := ww.device_box(wc)
+			var ball := Vector3((bc.x + 0.5) * ww._stud, bb.get_center().y, (bc.z + 0.5) * ww._stud)
+			KineticMachines.flow_fn = func(q: Vector3) -> Vector3:
+				return Vector3(0, -2, 0) if q.distance_to(ball) < 0.2 else Vector3.ZERO
+			_ticks(ww, 3)
+			var wet_w := Kinetics.rpm_of(ww.devices[wc])
+			var wet_m := Kinetics.rpm_of(ww.devices[mc])
+			KineticMachines.flow_fn = Callable()
+			if dry != 0.0 or absf(wet_w) != 16.0 or wet_m != wet_w or int(ww.devices[mc].out) < 1:
+				why_w = "seed %d: dry %.0f, wet %.0f / meter %.0f out %d" % [sd, dry, wet_w, wet_m, int(ww.devices[mc].out)]
+		ww.free()
+		if why_w != "":
+			break
+	_ok("wheel aqueducts (6): the wheel in a basin pit behind a shut sluice, its meter on its axle in the rim, sealed; still dry, 16 rpm with water falling past it", why_w == "", why_w)
 	# One closely.
 	var ws := _aq_site("aqueduct", 21, 1)
 	var w: MineWiring = ws[0]
@@ -2731,6 +2777,125 @@ func _compare() -> void:
 			w.free()
 	_ok("weigh and compare, balance (%d): the lamps as the scale says, the sealed jug shut, its answer solves it" % n,
 			ok_all, bad)
+
+
+# --- the gear lock (MineKinetics.md 10) ------------------------------------------------
+
+## RMB on peg k until it is `want` (a state index).
+func _peg_to(w: MineWiring, s: Dictionary, k: int, want: int) -> void:
+	var c := PuzzleSites._vi(s.data.cells[k])
+	for i in 3:
+		if PuzzleGears.STATES.find(w.devices[c].item) == want:
+			return
+		w.use_device(c, "use")
+
+
+func _gears() -> void:
+	print("gears")
+	# The search against every setting, counted the slow way.
+	var brute := 0
+	for code in int(pow(3, 6)):
+		var st: Array = []
+		var x := code
+		for k in 6:
+			st.append(x % 3)
+			x = int(x / 3.0)
+		if absf(absf(PuzzleGears.out_rpm(st, 3, 32.0)) - 128.0) < 0.01:
+			brute += 1
+	_ok("the answers searched as every setting counts them (3 columns, x4)",
+			PuzzleGears.answers(3, 32.0, 128.0).size() == brute and brute > 0, "%d vs %d" % [PuzzleGears.answers(3, 32.0, 128.0).size(), brute])
+	_ok("a jam: two layers meshing two ways turn nothing", PuzzleGears.out_rpm([2, 1, 1, 2], 2, 32.0) == 0.0
+			and absf(PuzzleGears.out_rpm([2, 0, 1, 0], 2, 32.0)) == 64.0 and PuzzleGears.out_rpm([1, 1, 1, 1], 2, 32.0) == 0.0)
+	var reach := ""
+	for sz in PuzzleGears.SIZES:
+		for sg in [1, -1]:
+			var cnt := PuzzleGears.answers(int(sz[0]), 32.0, 32.0 * pow(2.0, int(sz[1]) * sg)).size()
+			reach += "%d cols 2^%d: %d; " % [int(sz[0]), int(sz[1]) * sg, cnt]
+			if cnt == 0:
+				reach = "UNREACHED " + reach
+	_ok("every difficulty's target can be reached", not reach.begins_with("UNREACHED") and not reach.contains("UNREACHED"), reach)
+	print("  answers by size: ", reach)
+	var ok_all := true
+	var bad := ""
+	var n := 0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	for diff in [0, 1, 2]:
+		for sd in 5:
+			var ws := _plate_site("gear_lock", sd * 7 + diff, diff)
+			var w: MineWiring = ws[0]
+			var s: Dictionary = ws[1]
+			n += 1
+			var why := ""
+			var meter := PuzzleGears.meter_of(w, s)
+			if not s.data.has("cells"):
+				why = "not laid"
+			elif int(s.data.answers) < 1:
+				why = "no answer"
+			elif int(s.data.t) == int(s.data.m):
+				why = "the motor's own speed"
+			elif bool(s.solved) or float(w.devices[meter].get("rpm", 0.0)) != 0.0:
+				why = "starts turning or solved"
+			elif (s.data.cells as Array).size() != int(s.data.n) * 2:
+				why = "%d pegs" % (s.data.cells as Array).size()
+			elif diff == 2 and (s.data.fixed as Array).size() != 2:
+				why = "%d fixed" % (s.data.fixed as Array).size()
+			# Random pegs: the REAL meter as the model says.
+			for trial in 8:
+				if why != "":
+					break
+				for k in (s.data.cells as Array).size():
+					if not (s.data.fixed as Array).has(k):
+						_peg_to(w, s, k, rng.randi_range(0, 2))
+				_ticks(w, 3)
+				var st := PuzzleGears.states_now(w, s)
+				var want := absf(PuzzleGears.out_rpm(st, int(s.data.n), float(s.data.m)))
+				var got := absf(float(w.devices[meter].get("rpm", 0.0)))
+				if absf(want - got) > 0.01:
+					why = "pegs %s: the meter %.1f, the model %.1f" % [str(st), got, want]
+			if why == "" and diff == 2:
+				var fc := PuzzleSites._vi(s.data.cells[int(s.data.fixed[0])])
+				var it: StringName = w.devices[fc].item
+				w.use_device(fc, "use")
+				if w.devices[fc].item != it:
+					why = "a fixed peg changed"
+			if why == "":
+				var w2 := _plate_site("gear_lock", sd * 7 + diff, diff)
+				var mw: MineWiring = w2[0]
+				var ms: Dictionary = w2[1]
+				for p in PuzzleSites.solution(mw, ms):
+					_peg_to(mw, ms, int(p[0]), PuzzleGears.STATES.find(p[1]))
+				_ticks(mw, PuzzleGears.HOLD - 3)
+				if bool(ms.solved):
+					why = "solved before it was held"
+				_ticks(mw, 8)
+				var mr := absf(float(mw.devices[PuzzleGears.meter_of(mw, ms)].get("rpm", 0.0)))
+				if why == "" and not bool(ms.solved):
+					why = "its answer did not solve it (meter %.1f, want %d)" % [mr, int(ms.data.t)]
+				elif why == "" and absf(mr - float(ms.data.t)) > 0.01:
+					why = "solved, the meter at %.1f, not %d" % [mr, int(ms.data.t)]
+				mw.free()
+			if why != "":
+				ok_all = false
+				bad = "seed %d diff %d: %s" % [sd * 7 + diff, diff, why]
+			w.free()
+	_ok("gear lock (%d): an answer, not the motor's speed; the REAL meter as the model; its answer solves it held" % n,
+			ok_all, bad)
+	var hw := _plate_site("gear_lock", 3, 1)
+	var hs: Dictionary = hw[1]
+	var mo: Vector3i = _parts(hw[0], &"motor")[0]
+	var lv: Vector3i = _parts(hw[0], &"lever")[0]
+	var set0 := int(hw[0].devices[mo].setting)
+	hw[0].use_device(mo, "use")
+	hw[0].use_device(lv, "use")
+	_ok("the held motor and lever are not changed by RMB", int(hw[0].devices[mo].setting) == set0 and bool(hw[0].devices[lv].on))
+	var pc := PuzzleSites._vi(hs.data.cells[1])
+	_peg_to(hw[0], hs, 1, 2)
+	hw[0].use_device(pc, "use2")
+	_ok("shift + RMB steps a peg back (large cog -> cog)", hw[0].devices[pc].item == &"cog")
+	_ok("a peg is not turned by the wrench", not hw[0].use_device(pc, "turn") and int(hw[0].devices[pc].facing) == Kinetics.FACE_UP)
+	_ok("a peg keeps its place in the site (sealed, its number)", PuzzleSites.device_sealed(hw[0], pc) and int(hw[0].devices[pc].k) == 1)
+	hw[0].free()
 
 
 # --- temples (MinePuzzles.md 21.11) ------------------------------------------------
