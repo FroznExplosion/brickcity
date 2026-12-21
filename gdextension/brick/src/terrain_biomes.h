@@ -516,6 +516,12 @@ inline int biome_cell(const BColumn &c, uint32_t seed, int x, int yb, int z) {
 }
 /// The top block the column shows from above (the coarse tier's colour).
 int biome_top(const BColumn &c);
+/// The far tier's PLAIN ground (Docs/TerrainGen2.md 22): the top of column
+/// (x, z) in metres from its noise alone, unrounded -- no brick-exact top
+/// (the jagged rule, rills, a river's water rule), which moves it a course or
+/// two and was most of a far block's cost -- and its top material in `mat`.
+/// A lake's bowl and a river's channel keep their course.
+float far_plain_top(uint32_t seed, int x, int z, int *mat = nullptr);
 /// The plate of the bedrock floor's top brick (all bedrock at and below it).
 int biome_bedrock_plate();
 

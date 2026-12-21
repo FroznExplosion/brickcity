@@ -1138,3 +1138,49 @@ the mine world's chance and variant callables, and the world was freed
 under them -- TerrainTrees' `_exit_tree` did not wait for them, nor did the
 mine world for GenWarm's warm-ups (the currents'). Faster ground let the gate
 reach its quit while they ran. Both are waited for now: 0 of 48.
+
+## 22. Loading the mine world; plain far ground (2026-12-21, branch load-time)
+
+**Where the load went** (`--gate=load`, this PC, ~11.8 s to running smoothly):
+the engine 0.7 s (a bare project's `_ready`); compiling the game's scripts
+~4.5 s (the autoloads reach 230 scripts through `TestWindow` ->
+`PlayerCamera` -> aim assist -> guns -> space station, the menu host 87
+more, the mine scene 101 more: 416 scripts, 154k lines, most of which the
+mine world uses); generating 4.5-4.8 s, of which the far tier 3.0 s (its
+blocks' bakes waited for on the main thread), settling the near tiles
+0.8, the player 0.2, the water 0.2, the spawn 0.15; then ~1.1 s until
+frames run smoothly. The item icons' "6-7 s" is mostly that wait: their own
+main-thread cost is 0.45 s (the 8,096 models made in `_ready`).
+
+**The far tier's samples were the cost**: each far cell asked the ground's
+exact top -- the brick-jagged rule, a river's water rule, rills -- for
+ground a kilometre off. The user's call: the first ring (LOD 1) stays
+blocky and brick-exact; past it, no tiles and no slopes.
+
+- `BrickTerrain.set_coarse_plain(true)` (the mine world): blocks sampled at
+  the coarse-smooth step or coarser are PLAIN (`build_coarse_plain`): a
+  smooth sheet, heights from `far_plain_top` -- the column's noise height,
+  unrounded, its biome's top material; a lake's bowl or a river's channel
+  keeps its course -- a smooth normal at each corner (sampled a step past
+  the block, so neighbours agree), one colour a cell, rivers as before.
+  CUSTOM0.g = 32: under the shader's far rules, so no flat lighting, ramp
+  shade or course lines; lit as ground.
+- The mine world sets the coarse-smooth step to ring 2's at the current
+  Distant Ground Detail (8 studs at High, 16 Medium, 32 Low) whenever it
+  makes a tier, so LOD 1 stays blocky at every detail. `-- --far-blocky`:
+  blocky at every ring, as before; `-- --far-smooth=N`: the old terraced
+  smooth from step N.
+- **Not waited for**: `generate` makes an empty tier and starts the real one
+  as `_far_next`; `_follow_far` bakes it over the first frames (2 ms of the
+  main thread a frame) and swaps it in, as at a re-anchor. `-- --far-wait`:
+  waited for, as before. `--gate=load` prints when the far ground came in.
+
+| `--gate=load` | before | after |
+|---|---|---|
+| generating | 4.5-4.8 s | 1.5-1.6 s |
+| far ground in, after generating | (in it) | 0.7-0.8 s |
+| far ground waited for (`--far-wait`) | 3.0 s | ~0.3 s |
+| start to running smoothly | ~11.8 s | ~9.0 s |
+
+`--gate=flight`'s far-away picture with both (the far tier 71k -> 83k
+triangles: four corners a plain cell); the flight itself as before.
