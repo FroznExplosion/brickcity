@@ -630,6 +630,16 @@ func generate(s: Dictionary) -> void:
 	# out. `-- --no-island-pieces`: in the ground's tiles as before (A/B).
 	BrickTerrain.set_island_pieces(not ("--no-island-pieces" in OS.get_cmdline_user_args()))
 	BrickTerrain.reset_gen_params()
+	# `-- --gen-set=key=value,key=value`: generator settings over the world's
+	# for one run (A/Bs: river_area_km2=0.5,river_tie=false). A gate's world
+	# is not saved, so they do not stick.
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--gen-set="):
+			for kv in a.trim_prefix("--gen-set=").split(","):
+				var k := kv.get_slice("=", 0)
+				var v := kv.get_slice("=", 1)
+				settings.gen[k] = (v == "true") if v in ["true", "false"] else float(v)
+			print("[mine] gen-set %s" % a.trim_prefix("--gen-set="))
 	BrickTerrain.set_gen_params(settings.gen)
 	# The ground's brick fill (Docs/TerrainRegions.md 11). Stage B: held, not
 	# drawn yet; region_fit_probe reads the same settings.
@@ -1078,6 +1088,42 @@ func _tree_chance_at(x: int, z: int) -> float:
 		return 0.0
 	var b := BrickTerrain.biome_at(x, z)
 	return _tree_chance[b] if b < _tree_chance.size() else 0.0
+
+
+## `-- --stop-lakes` (TerrainGen2.md 19.4): over the trees' cells round the
+## spawn, on the scatter's lattice -- the spots in water (lake_top: lakes and
+## river channels and floods), and the biome's tree chance summed over the
+## dry ones. Why the tree count moved with the rivers.
+func _print_tree_ground() -> void:
+	var sd := int(settings.seed)
+	var ground := 0
+	var dry := 0
+	var biome := 0
+	var full := 0
+	var all := func(_x: int, _z: int) -> float: return 1.0
+	var by_name := {}
+	var not_wet := func(x: int, z: int) -> float:
+		return 0.0 if BrickFluid.lake_top(x, z) != -2147483648 else 1.0
+	var by_b := func(x: int, z: int) -> float:
+		var b := BrickTerrain.biome_at(x, z)
+		return _tree_chance[b] if b < _tree_chance.size() else 0.0
+	for c in _trees._cells:
+		var rect := Rect2i(c * TerrainTrees.STREAM_CELL, Vector2i(TerrainTrees.STREAM_CELL, TerrainTrees.STREAM_CELL))
+		var spots: Array = Trees.scatter(rect, sd, 4000, all)
+		ground += spots.size()
+		for sp in spots:
+			var bb := BrickTerrain.biome_at(sp.cell.x, sp.cell.z)
+			var nm: String = _biome_names[bb] if bb < _biome_names.size() else str(bb)
+			by_name[nm] = int(by_name.get(nm, 0)) + 1
+		dry += Trees.scatter(rect, sd, 4000, not_wet).size()
+		biome += Trees.scatter(rect, sd, 4000, by_b).size()
+		full += Trees.scatter(rect, sd, 4000, _tree_chance_at, _tree_variant_at).size()
+	print("[mine-stop] tree ground over the %d cells held: %d spots the ground takes, %d of them dry, %d by biome chance alone, %d placed (lake test, biome and kind)"
+			% [_trees._cells.size(), ground, dry, biome, full])
+	var chances := {}
+	for i in _biome_names.size():
+		chances[_biome_names[i]] = _tree_chance[i] if i < _tree_chance.size() else 0.0
+	print("[mine-stop] tree ground by biome (spots): %s; tree chance %s" % [by_name, chances])
 
 
 func _tree_variant_at(x: int, z: int, roll: float) -> int:
@@ -6908,6 +6954,8 @@ func _run_stop_gate() -> void:
 	for k in where:
 		print("[mine-stop]   %dx %s" % [where[k], k])
 	print("[mine-stop] isles %s" % (_islands.report() if _islands != null else "in the ground tiles (--no-island-pieces)"))
+	if "--stop-lakes" in OS.get_cmdline_user_args():
+		_print_tree_ground()
 	if _trees != null:
 		var ic := _trees.isle_counts()
 		print("[mine-stop] island trees: %d shown, %d held back (island not drawn), %d shown with no island drawn" % [ic.x, ic.y, ic.z])
