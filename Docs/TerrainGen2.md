@@ -1256,3 +1256,42 @@ section's, not yet looked into. The ground's 1x1s (23.3): a refit across
 seams and a despeckle are the user's pick; the step corners need a choice.
 Block light across from an island piece to the ground; the visibility
 steps (HandoffTerrainGen2 4, item 5).
+
+## 24. The ground's grid and the course offset (2026-12-21, branch tgen-rills)
+
+The user (2026-12-21): step edges on the 2-stud grid as well as the refit
+and despeckle (23.3).
+
+- **`ground_grid` 2** (GenParams; 1, per column, stays the default): a
+  column's base (height, biome, materials: `column_base`) is its 2x2
+  block's, the even corner's; so is the overhang band's noise. Rivers,
+  rills, caves stay per column. Alone it did nothing for the bricks: with
+  the fit on, the brick-jagged surface decides every top by the pattern's
+  bricks (`surf_brick`), and within a 2x2 block 26 % of neighbouring tops
+  still differed (8 % with the fit off, from 30 %).
+- **The cause of the step faces' slivers: the running bond's course offset
+  was 7** -- odd courses' seams on odd studs, even courses' on even studs,
+  so a step's edge along one course's brick cut the next course's one stud
+  from its seam. Tried 6 (`FitParams.offset`).
+
+brick_split_probe (seed 424242, 8 tiles; `--grid=`, `--offset=`):
+
+| | visible bricks | 1x1 (not sand/gravel) | one stud wide | bricks a tile |
+|---|---|---|---|---|
+| grid 1, offset 7 (old) | 10443 | 2705 | 54 % | 1587 |
+| grid 1, offset 6 | 9648 | 2348 | 52 % | 1488 |
+| grid 2, offset 6 | 9387 | 2221 | 50 % | 1471 |
+| grid 2, offset 8 | 9399 | 2231 | 50 % | 1473 |
+
+So -18 % 1x1s, -10 % bricks. The step corners' 1x1s (air on two sides)
+barely moved (1335 -> 1266): not the offset or the grid; not found yet.
+The refit across seams would reach the 1x1s beside a 1x1 (204 now).
+**Not kept (both back to the old defaults: `ground_grid` 1, offset 7),
+the user to decide.** With them the probes broke: offset 6 -- jut_probe
+"surface bricks end whole" (17 of 369 pieces) and "a river's edges end
+whole" (36 of 105), edge_slopes_probe `--fitted`: no shore plates and no
+round plates on the surface at all, 23 pieces off their rule; grid 2 --
+terrain_nav "a field at the spawn has room to walk" (203 nodes), and a
+lake's shore gets no wet tiles. Those rules were built round offset 7 and
+per-column tops. `--gen-set=ground_grid=2` and brick_split_probe's
+`--grid=` / `--offset=` keep the A/B.

@@ -30,10 +30,16 @@ func _initialize() -> void:
 	BrickTerrain.configure(424242)
 	BrickTerrain.set_generator(1)
 	BrickTerrain.reset_gen_params()
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--grid="):   # the ground's grid (TerrainGen2.md 24), 1: per column
+			BrickTerrain.set_gen_params({"ground_grid": int(a.get_slice("=", 1))})
 	BrickTerrain.set_flat_mode("--flat" in OS.get_cmdline_user_args())
 	BrickTerrain.set_smooth_terrain(false)
 	BrickTerrain.set_bond_top(true)
 	var fill: Dictionary = presets.complete_bricks(presets.fit_top_flag())
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--offset="):   # odd courses' shift (TerrainGen2.md 24)
+			fill["offset"] = int(a.get_slice("=", 1))
 	print("bond %s, jagged surface %s" % [fill.bond, fill.jagged_surface])
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--shapes="):
