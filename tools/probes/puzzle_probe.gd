@@ -2790,6 +2790,17 @@ func _peg_to(w: MineWiring, s: Dictionary, k: int, want: int) -> void:
 		w.use_device(c, "use")
 
 
+## A gear lock's solution laid: the motor turned round if it must be (K6),
+## then the pegs. `way_too`: false leaves the motor as it is.
+func _gear_solve(w: MineWiring, s: Dictionary, way_too := true) -> void:
+	for p in PuzzleSites.solution(w, s):
+		if int(p[0]) < 0:
+			if way_too and PuzzleGears.motor_dir(w, s) != int(p[1]):
+				w.use_device(PuzzleGears.motor_of(w, s), "use2")
+			continue
+		_peg_to(w, s, int(p[0]), PuzzleGears.STATES.find(p[1]))
+
+
 func _gears() -> void:
 	print("gears")
 	# The search against every setting, counted the slow way.
@@ -2818,6 +2829,7 @@ func _gears() -> void:
 	var ok_all := true
 	var bad := ""
 	var n := 0
+	var wrong_way := 0
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 11
 	for diff in [0, 1, 2]:
@@ -2849,8 +2861,8 @@ func _gears() -> void:
 						_peg_to(w, s, k, rng.randi_range(0, 2))
 				_ticks(w, 3)
 				var st := PuzzleGears.states_now(w, s)
-				var want := absf(PuzzleGears.out_rpm(st, int(s.data.n), float(s.data.m)))
-				var got := absf(float(w.devices[meter].get("rpm", 0.0)))
+				var want := PuzzleGears.out_rpm(st, int(s.data.n), float(s.data.m) * PuzzleGears.motor_dir(w, s))
+				var got := float(w.devices[meter].get("rpm", 0.0))
 				if absf(want - got) > 0.01:
 					why = "pegs %s: the meter %.1f, the model %.1f" % [str(st), got, want]
 			if why == "" and diff == 2:
@@ -2863,24 +2875,31 @@ func _gears() -> void:
 				var w2 := _plate_site("gear_lock", sd * 7 + diff, diff)
 				var mw: MineWiring = w2[0]
 				var ms: Dictionary = w2[1]
-				for p in PuzzleSites.solution(mw, ms):
-					_peg_to(mw, ms, int(p[0]), PuzzleGears.STATES.find(p[1]))
+				# K6: the pegs right and the motor the wrong way round do not
+				# solve it; turned round, they do.
+				_gear_solve(mw, ms, false)
+				if PuzzleGears.motor_dir(mw, ms) != int(ms.data.need):
+					_ticks(mw, PuzzleGears.HOLD + 3)
+					if bool(ms.solved):
+						why = "solved turning the wrong way"
+					wrong_way += 1
+				_gear_solve(mw, ms)
 				_ticks(mw, PuzzleGears.HOLD - 3)
 				if bool(ms.solved):
 					why = "solved before it was held"
 				_ticks(mw, 8)
-				var mr := absf(float(mw.devices[PuzzleGears.meter_of(mw, ms)].get("rpm", 0.0)))
+				var mr := float(mw.devices[PuzzleGears.meter_of(mw, ms)].get("rpm", 0.0))
 				if why == "" and not bool(ms.solved):
 					why = "its answer did not solve it (meter %.1f, want %d)" % [mr, int(ms.data.t)]
-				elif why == "" and absf(mr - float(ms.data.t)) > 0.01:
-					why = "solved, the meter at %.1f, not %d" % [mr, int(ms.data.t)]
+				elif why == "" and absf(mr - float(ms.data.t) * float(ms.data.way)) > 0.01:
+					why = "solved, the meter at %.1f, not %d %s" % [mr, int(ms.data.t), PuzzleGears.way_name(int(ms.data.way))]
 				mw.free()
 			if why != "":
 				ok_all = false
 				bad = "seed %d diff %d: %s" % [sd * 7 + diff, diff, why]
 			w.free()
-	_ok("gear lock (%d): an answer, not the motor's speed; the REAL meter as the model; its answer solves it held" % n,
-			ok_all, bad)
+	_ok("gear lock (%d): an answer, not the motor's speed; the REAL meter as the model, signed; its answer solves it held, the right way round only (%d started wrong)" % [n, wrong_way],
+			ok_all and wrong_way > 0, bad)
 	var hw := _plate_site("gear_lock", 3, 1)
 	var hs: Dictionary = hw[1]
 	var mo: Vector3i = _parts(hw[0], &"motor")[0]
@@ -2889,6 +2908,11 @@ func _gears() -> void:
 	hw[0].use_device(mo, "use")
 	hw[0].use_device(lv, "use")
 	_ok("the held motor and lever are not changed by RMB", int(hw[0].devices[mo].setting) == set0 and bool(hw[0].devices[lv].on))
+	var dir0 := int(hw[0].devices[mo].get("dir", 1))
+	hw[0].use_device(mo, "use2")
+	_ok("K6: shift + RMB turns the held motor round, its speed kept", int(hw[0].devices[mo].get("dir", 1)) == -dir0
+			and int(hw[0].devices[mo].setting) == set0)
+	_ok("K6: the tablet names the way round", (hs.devs as Array).any(func(c): return hw[0].devices.has(c) and hw[0].devices[c].item == &"clue_tile" and str(hw[0].devices[c].get("text", "")).contains("WISE SEEN FROM ABOVE")))
 	var pc := PuzzleSites._vi(hs.data.cells[1])
 	_peg_to(hw[0], hs, 1, 2)
 	hw[0].use_device(pc, "use2")

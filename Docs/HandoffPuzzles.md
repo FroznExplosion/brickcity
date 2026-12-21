@@ -81,7 +81,11 @@ Nothing ordered. Worth asking the user about:
   lock (`gear_lock`, `puzzle_gears.gd`; temple halls may hold one) and the
   wheel aqueduct (`wheel_aqueduct`: a water wheel in a basin, turning once
   solved). K5 (2026-12-21, section 11): belts feed chests,
-  windmills faster higher up, clean gate pictures. `kinetic_probe` 80 ok.
+  windmills faster higher up, clean gate pictures. K6 (2026-12-21,
+  section 12): sloped belts (`belt_slope`), the hinge bearing (a
+  drawbridge) and windmill sails of placed bricks (both `kinetic_swing.gd`:
+  bricks lifted off the grid while turned), the gear lock's way round (the
+  tablet names it; shift + RMB turns its motor). `kinetic_probe` 101 ok.
 
 The open points the room puzzles left (MinePuzzles.md 21.7, 2026-12-16):
 - Fixed: the Sokoban crate's text no longer says it is too tall to climb.
@@ -98,7 +102,7 @@ The open points the room puzzles left (MinePuzzles.md 21.7, 2026-12-16):
 ## How to test
 
 - Probe: `--headless --path . --script res://tools/probes/puzzle_probe.gd`.
-  459 ok (K4, MineKinetics.md 10). Every group's purpose is in its header.
+  461 ok (K6, MineKinetics.md 12). Every group's purpose is in its header.
 - Gate: `--path . res://scenes/terrain_test.tscn -- --gate=puzzles`.
   - It needs a window. Launch it from Git Bash in a worktree with
     `override.cfg` (CLAUDE.md), and **only when no other chat has a windowed
