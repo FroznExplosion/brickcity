@@ -24,7 +24,14 @@ extends RefCounted
 ##   wrong       each site has a TRAP CHANNEL of its own (`trap`): on for a
 ##               moment when a wrong move is made there (PuzzleSites.wrong).
 ##               A receiver on it with a lamp stands in each hall's far
-##               corner: the place to wire a trap to. Nothing else, for now.
+##               corner, and the hall's TRAPS fire on it (21.12, the user's
+##               "decide on your own", 2026-12-21), harder deeper in:
+##               difficulty 0 two SMOKE VENTS (blinding, harmless), 1 two
+##               ARROW SHOOTERS, 2 four shooters and an ALARM (it calls the
+##               hostile creatures near). Each set in a side wall facing in,
+##               a receiver on the trap channel behind it.
+##   light       LAMPS in the side walls (four a hall, two in the chamber),
+##               each kept lit by a NOT gate behind it in the wall.
 ##
 ## Laid a PIECE A CALL (the shrine and the stair, each hall, the chamber),
 ## never all in one frame, from a queue (`queue`, saved). The world places
@@ -68,6 +75,8 @@ const CHANCE := 0.35
 const NEAR := 200
 ## Most the shrine's ground may climb (plates) and still be built on.
 const SLOPE := 15
+## Arrows a temple's shooter holds.
+const ARROWS := 16
 
 ## Regions whose temple is queued or laid (or found to have none).
 static var done := {}
@@ -198,9 +207,11 @@ static func start(p: Dictionary) -> void:
 
 
 ## Two a hall (its shell, then what is in it), the shrine and its stair,
-## the chamber's shell and its chest: each piece one frame's work.
+## the chamber's shell and its chest, then each hall's traps and lamps
+## (21.12; last, so a queue saved before them keeps its numbers): each
+## piece one frame's work.
 static func pieces(p: Dictionary) -> int:
-	return (p.halls as Array).size() * 2 + 4
+	return (p.halls as Array).size() * 3 + 4
 
 
 ## Lay the next queued piece. True if one was laid.
@@ -232,8 +243,10 @@ static func lay_piece(w, p: Dictionary, i: int) -> void:
 			_lay_hall(w, p, j)
 	elif i == 2 + 2 * n:
 		_chamber_shell(w, p)
-	else:
+	elif i == 3 + 2 * n:
 		_lay_chamber(w, p)
+	else:
+		_fit_out(w, p, i - 4 - 2 * n)
 		laid += 1
 
 
@@ -316,6 +329,76 @@ static func _lay_hall(w, p: Dictionary, j: int) -> void:
 	PuzzleSites.reseal(w)
 
 
+## The wall cells cut for devices, one edit for the lot (`_cut_done`):
+## an edit each made a hall's piece 70 ms dearer (the gate, 2026-12-21).
+static var _cut := {}
+
+
+static func _cut_done(w) -> void:
+	if not _cut.is_empty():
+		w._edited(_cut)
+	_cut = {}
+
+
+## Hall j's traps on its trap channel and its lamps (a piece of its own:
+## a dozen devices, ~70 ms).
+static func _fit_out(w, p: Dictionary, j: int) -> void:
+	var h: Dictionary = p.halls[j]
+	var s: Dictionary = w.sites.get(int(h.get("site", -1)), {})
+	if s.is_empty() or not s.has("trap"):
+		return
+	var cc := hall_c(h)
+	var k0 := hall_k(p, j)
+	var k1 := k0 + hall_len(h) - 1
+	_traps(w, p, j, cc, k0, k1, int(s.trap))
+	@warning_ignore("integer_division")
+	_lamps(w, p, cc, [k0 + hall_len(h) / 4, k1 - hall_len(h) / 4])
+	_cut_done(w)
+	PuzzleSites.reseal(w)
+
+
+## A device set into the wall at temple point (c, k, y): its cells cut out
+## of the stone first (the edit sent by `_cut_done`).
+static func _in_wall(w, p: Dictionary, c: int, k: int, y: int, item: StringName, facing: int, setting := 0) -> Vector3i:
+	var q := cell(p, c, k, y)
+	_cut = w._merge(_cut, w.clear_fn.call(q, q + Vector3i(0, w.plates_of(item) - 1, 0)))
+	if not w.place_device(q, item, false, true, facing, setting):
+		push_warning("PuzzleTemple: no %s at %s" % [item, q])
+	return q
+
+
+## Hall j's traps on its trap channel `trap` (the header's table): in the
+## side walls at a course over the floor, facing in, a receiver behind.
+static func _traps(w, p: Dictionary, j: int, cc: Vector2i, k0: int, k1: int, trap: int) -> void:
+	var dif := int(p.halls[j].difficulty)
+	var item: StringName = &"smoke_vent" if dif == 0 else &"dispenser"
+	@warning_ignore("integer_division")
+	var mid := (k0 + k1) / 2
+	var ks: Array = [mid] if dif < 2 else [k0 + 3, k1 - 3]
+	var in_r := right_f(p)
+	var in_l := SIDES.find(-_right(int(p.f)))
+	for k in ks:
+		for side in [[cc.x - 1, cc.x - 2, in_r], [cc.y + 1, cc.y + 2, in_l]]:
+			var at := _in_wall(w, p, side[0], k, COURSE, item, side[2])
+			_in_wall(w, p, side[1], k, COURSE, &"wire_receiver", side[2], trap)
+			if item == &"dispenser" and w.devices.has(at) and w.devices[at].has("slots"):
+				w.devices[at].slots[0] = ItemStack.make(&"arrow", ARROWS)
+	if dif >= 2:
+		# Behind the corner's trap receiver, in the far wall.
+		_in_wall(w, p, cc.x, k1 + 1, 0, &"alarm", int(p.f))
+
+
+## Lamps in both side walls at each k of `ks`, high up, each lit by a NOT
+## gate behind it (a NOT gate with nothing at its back is always on).
+static func _lamps(w, p: Dictionary, cc: Vector2i, ks: Array) -> void:
+	var in_r := right_f(p)
+	var in_l := SIDES.find(-_right(int(p.f)))
+	for k in ks:
+		for side in [[cc.x - 1, cc.x - 2, in_r], [cc.y + 1, cc.y + 2, in_l]]:
+			_in_wall(w, p, side[0], k, COURSE * 3, &"lamp", side[2])
+			_in_wall(w, p, side[1], k, COURSE * 3, &"not_gate", side[2])
+
+
 ## What site j guards: the next hall's shell, or the chamber's.
 static func _next_box(p: Dictionary, j: int) -> Array:
 	var n := (p.halls as Array).size()
@@ -360,6 +443,8 @@ static func _lay_chamber(w, p: Dictionary) -> void:
 	var recv := lo + Vector3i(-1 if back.x < 0 else (MineChests.STUDS if back.x > 0 else 0), 0,
 			-1 if back.z < 0 else (MineChests.STUDS if back.z > 0 else 0))
 	w.place_device(recv, &"wire_receiver", false, true, int(p.f), ch)
+	_lamps(w, p, Vector2i(-3, 4), [k0 + CHAMBER / 2])
+	_cut_done(w)
 	p["chest"] = ""
 	var chests = w._chests() if w.has_method("_chests") else null
 	if chests != null:
@@ -429,6 +514,8 @@ static func tend_world(w, sd: int, at: Vector2i, sea_plate: int) -> bool:
 				var g := ground_of(int(t.x), int(t.z), int(t.f))
 				if g.y - g.x > SLOPE or g.x <= sea_plate + 2:
 					continue
+				if built_on(int(t.x), int(t.z), int(t.f), g):
+					continue   # never over what a player built (21.12)
 				start(plan(int(t.seed), int(t.x), int(t.z), floor_top(g), int(t.f)))
 	return tend(w)
 
@@ -446,6 +533,23 @@ static func ground_of(x: int, z: int, f: int) -> Vector2i:
 			lo = mini(lo, sp)
 			hi = maxi(hi, sp)
 	return Vector2i(lo, hi)
+
+
+## Has a player (or a town) placed bricks where a temple at stud (x, z)
+## facing f would stand: the shrine, the stair and the halls' line, every
+## other stud, from the ground's lowest course to two over its highest
+## (`g`: ground_of)? Temples are on in new worlds by default (21.12); a
+## world played before has bricks of its player's own.
+static func built_on(x: int, z: int, f: int, g: Vector2i) -> bool:
+	var p := {"at": [x, 0, z], "f": f}
+	var k_end := 4 * (26 + WALL) + CHAMBER
+	for c in range(-12, 13, 2):
+		for k in range(-STAIR - 2 - SHRINE_D - WALL, k_end, 2):
+			var q := cell(p, c, k, 0)
+			for course in range(floori(g.x / float(COURSE)) - 1, floori(g.y / float(COURSE)) + 3):
+				if BrickTerrain.placed_rect(q.x, course, q.z).z > 0:
+					return true
+	return false
 
 
 ## A floor top on a course's line, over plate `top`.

@@ -433,6 +433,7 @@ func _ready() -> void:
 					start = Presets.load_settings(p.path)
 	if plain:
 		start["towns"] = false
+		start["temples"] = false
 		_plain_setup()
 	# How the world is drawn (Docs/MineWorld.md 22): the player's, or the
 	# defaults for a gate; the old world settings seed it the first time.

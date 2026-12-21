@@ -3014,6 +3014,53 @@ func _temple() -> void:
 	_ticks(w, PuzzleSites.WRONG_TICKS + 4)
 	_ok("a wrong move: the hall's trap receiver on, then off again", on_now and w.output_of(trap_rx) == 0,
 			"%s, then %d" % [on_now, w.output_of(trap_rx) if w.devices.has(trap_rx) else -1])
+	# 21.12: the traps by depth, the shooters loaded, the lamps lit.
+	var want := {&"smoke_vent": 0, &"dispenser": 0, &"alarm": 0}
+	for hh in p.halls:
+		match int(hh.difficulty):
+			0:
+				want[&"smoke_vent"] += 2
+			1:
+				want[&"dispenser"] += 2
+			_:
+				want[&"dispenser"] += 4
+				want[&"alarm"] += 1
+	var got := {}
+	for it in want:
+		got[it] = _parts(w, it).size()
+	var loaded := true
+	for c in _parts(w, &"dispenser"):
+		var st0 = w.devices[c].slots[0]
+		loaded = loaded and st0 != null and (st0 as ItemStack).id == &"arrow" and (st0 as ItemStack).count == PuzzleTemple.ARROWS
+	var difs: Array = []
+	for hh in p.halls:
+		difs.append(int(hh.difficulty))
+	_ok("the traps by depth (difficulties %s): %s, the shooters holding %d arrows" % [str(difs), str(got), PuzzleTemple.ARROWS],
+			str(got) == str(want) and loaded, str(want))
+	var lamps := _parts(w, &"lamp")
+	var lit := 0
+	for c in lamps:
+		if bool(w.devices[c].get("lit", false)):
+			lit += 1
+	_ok("the halls and chamber lit: %d of %d lamps lit (4 a hall, 2 in the chamber; the trap lamps dark)" % [lit, lamps.size()],
+			lit == 4 * n + 2 and lamps.size() == 5 * n + 2)
+	var sh_hall: Dictionary = s1 if int(p.halls[1].difficulty) >= 1 else {}
+	if not sh_hall.is_empty():
+		var near: Array = []
+		var slo: Vector3i = sh_hall.lo
+		for c in _parts(w, &"dispenser"):
+			if absi(c.x - slo.x) < 30 and absi(c.z - slo.z) < 30:
+				near.append(c)
+		var before := 0
+		for c in near:
+			before += (w.devices[c].slots[0] as ItemStack).count if w.devices[c].slots[0] != null else 0
+		PuzzleSites.wrong(w, sh_hall)
+		_ticks(w, 3)
+		var after := 0
+		for c in near:
+			after += (w.devices[c].slots[0] as ItemStack).count if w.devices[c].slots[0] != null else 0
+		_ok("a wrong move in a shooters' hall: each fires an arrow (%d -> %d)" % [before, after], near.size() >= 2 and after == before - near.size())
+		_ticks(w, PuzzleSites.WRONG_TICKS + 4)
 	var code: Array = PuzzleSites.solution(w, s0)
 	var i := 0
 	for c in s0.devs:
@@ -3055,8 +3102,8 @@ func _temple() -> void:
 	PuzzleTemple.from_save(mid_q)
 	while PuzzleTemple.tend(w3):
 		calls += 1
-	_ok("the queue lays a piece a call (%d), saved part way and on" % calls, calls == n * 2 + 4 and w3.sites.size() == n
-			and _parts(w3, &"door").size() == n)
+	_ok("the queue lays a piece a call (%d: three a hall, 21.12), saved part way and on" % calls, calls == n * 3 + 4 and w3.sites.size() == n
+			and _parts(w3, &"door").size() == n and _parts(w3, &"not_gate").size() == 4 * n + 2)
 	w3.free()
 	PuzzleSites.reseal(_w)
 

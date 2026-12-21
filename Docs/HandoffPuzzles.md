@@ -54,21 +54,19 @@ Everything below is merged into `main` and pushed. Nothing is half done.
 - **Temples** (`puzzle_temple.gd`): shrine, a stair cut from one stone
   block, 2-4 halls, the chamber's locked chest; each site guards what lies
   past it; laid a piece a call from a saved queue; placed by the world as
-  towns are, when the world setting "Temples" is on (off for a world that
-  does not say).
+  towns are, when the world setting "Temples" is on: ON in every shipped
+  preset since 2026-12-21 (MinePuzzles.md 21.12), never over placed bricks
+  (`built_on`). Lit by lamps in the walls; traps on each hall's trap
+  channel by depth (smoke, arrows, arrows + alarm).
 - **Wrong moves** (`PuzzleSites.wrong`): a site's `trap` channel on for a
   second. Only temple halls have one, a receiver and lamp in the far left
-  corner. No trap is wired to it yet (the user: later).
+  corner, and the hall's traps (21.12).
 
 ## What is next
 
 Nothing ordered. Worth asking the user about:
-- **Traps on the temples' trap channels** (the user: "likely just set a
-  wiring signal that we'll use for traps"): which traps, per kind.
-- **Temples on by default?** The "Temples" world setting is off for a world
-  that does not say, so old worlds are never stamped into. New worlds could
-  have it on.
-- **Light in the halls**: they are dark underground (as the dungeon vault).
+- Decided 2026-12-21 (the user: "decide on your own", temples on by
+  default): traps, light and the default, MinePuzzles.md 21.12.
 - **The meet-the-pulse hall's laying cost** (~150 ms a piece, 21.11).
 - The wiring area's dungeon world placement (MineWiring 46, D8) waited on
   the user's "where"; temples now have an answer (both). Their chat may
@@ -102,7 +100,7 @@ The open points the room puzzles left (MinePuzzles.md 21.7, 2026-12-16):
 ## How to test
 
 - Probe: `--headless --path . --script res://tools/probes/puzzle_probe.gd`.
-  461 ok (K6, MineKinetics.md 12). Every group's purpose is in its header.
+  464 ok (MinePuzzles.md 21.12). Every group's purpose is in its header.
 - Gate: `--path . res://scenes/terrain_test.tscn -- --gate=puzzles`.
   - It needs a window. Launch it from Git Bash in a worktree with
     `override.cfg` (CLAUDE.md), and **only when no other chat has a windowed
