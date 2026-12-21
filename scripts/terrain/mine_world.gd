@@ -910,6 +910,26 @@ func _tend_temples(delta: float, eye: Vector3) -> void:
 		_world_dirty = true
 
 
+## DUNGEONS (Docs/MineWiring.md 46.10): a world with "dungeons" on lays a
+## trap dungeon under the ground in some regions as the player comes near:
+## its mouth at once, its rooms a piece a wiring tick (DungeonWorld.tend_world).
+## Never in a gate.
+var _dungeon_in := 1.0
+
+
+func _tend_dungeons(delta: float, eye: Vector3) -> void:
+	if _gate or wiring == null or not bool(settings.get("dungeons", false)):
+		return
+	_dungeon_in -= delta
+	if _dungeon_in > 0.0:
+		return
+	_dungeon_in = 0.5 if not DungeonWorld.queue.is_empty() else 2.0
+	var stud := BrickWorld.get_stud_metres()
+	var sea := floori(float(settings.gen.get("sea_m", 20.0)) / BrickWorld.get_plate_metres())
+	if DungeonWorld.tend_world(wiring, int(settings.seed), Vector2i(floori(eye.x / stud), floori(eye.z / stud)), sea):
+		_world_dirty = true
+
+
 func _tend_towns(delta: float, eye: Vector3) -> void:
 	if _gate or not bool(settings.get("towns", false)):
 		return
@@ -928,6 +948,7 @@ func _teardown() -> void:
 	MineBuildings.registry.clear()
 	MineBuildings.towns_from_save([])
 	PuzzleTemple.from_save({})
+	DungeonWorld.from_save({})
 	if buildings_far != null:
 		for c in buildings_far.get_children():
 			c.queue_free()
@@ -2639,6 +2660,7 @@ func _process(delta: float) -> void:
 	_day_night(delta, eye)
 	_tend_towns(delta, eye)
 	_tend_temples(delta, eye)
+	_tend_dungeons(delta, eye)
 	if farming != null:
 		farming.step(delta, eye)
 	var m0 := Time.get_ticks_usec()
@@ -3667,6 +3689,7 @@ func _load_inventory() -> void:
 	MineBuildings.from_save(world.get("buildings", []))
 	MineBuildings.towns_from_save(world.get("towns", []))
 	PuzzleTemple.from_save(world.get("temples", {}))
+	DungeonWorld.from_save(world.get("dungeon_world", {}))
 	# The world clock (Docs/MineFarming.md 4); a world from before starts at
 	# the old morning hour.
 	world_time = maxf(float(world.get("time", 0.30 * DAY_SECONDS)), 0.0)
@@ -3792,7 +3815,7 @@ func save_edits(wait := false) -> void:
 			"planted": _trees.planted_list() if _trees != null else _planted_load,
 			"farm_trouble": FarmPlant.trouble,
 			"buildings": MineBuildings.to_save(), "towns": MineBuildings.towns_to_save(),
-			"temples": PuzzleTemple.to_save(),
+			"temples": PuzzleTemple.to_save(), "dungeon_world": DungeonWorld.to_save(),
 			"mobs": mobs_save}
 	_time_saved = world_time
 	var farm_regions: Array = farming.store.take_dirty() if farming != null else []

@@ -22,13 +22,16 @@ extends RefCounted
 ##             _sight_kits.
 ##   dungeon   (D6) shift + RMB: a whole dungeon and its vault: see
 ##             _dungeon_chain.
+##   world     (D8) a dungeon the world places (DungeonWorld) in the real
+##             ground near the player: see _world_dungeon.
 ##   picture   user://dev/wiring_dungeon_spikes.png, wiring_dungeon_arrows.png,
 ##             wiring_dungeon_bridge.png, wiring_dungeon_slide.png,
 ##             wiring_dungeon_collapse.png, wiring_dungeon_crusher.png,
 ##             wiring_dungeon_temple.png, wiring_dungeon_cavein.png,
 ##             wiring_dungeon_laser.png, wiring_dungeon_smoke.png,
 ##             wiring_dungeon_guard.png, wiring_dungeon_vault.png,
-##             wiring_dungeon_chest.png.
+##             wiring_dungeon_chest.png, wiring_dungeon_mouth.png,
+##             wiring_dungeon_stair.png.
 
 var g = null
 var w: Node = null
@@ -181,6 +184,7 @@ func run(gate) -> void:
 	await _heavy_kits(wr, s, y, stud, plate)
 	await _sight_kits(wr, s, y, stud, plate)
 	await _dungeon_chain(wr, s, y, stud, plate)
+	await _world_dungeon(wr, s, stud, plate)
 
 
 ## Stage 8 D3, the floor kits, each laid by RMB on the same trap stone:
@@ -842,3 +846,113 @@ func _dungeon_chain(wr: MineWiring, s: Vector3i, y: int, stud: float, plate: flo
 	var chest_at := feet.call(v, vb, 0, WiringDungeon.VAULT_WALL + 3) as Vector3
 	await g._picture(chest_at + Vector3(0, 0.3, 0), (feet.call(v, vb, 0, WiringDungeon.VAULT_WALL - 4) - chest_at) + Vector3(0, 1.2, 0),
 			"wiring_dungeon_chest.png")
+
+
+## Stage 8 D8, a dungeon placed as the world places one (DungeonWorld), in
+## the real generated ground some way off:
+##   placed   a spot is found (DungeonWorld.place) within a few tries;
+##            begun, the mouth is there at once and the chain is laid a piece
+##            a tick, nothing missed.
+##   cover    every room's roof is under the generated ground with COVER
+##            plates to spare.
+##   stair    each step's air is clear over a solid tread and under a solid
+##            roof, from the hut's landing down to the entry's door.
+##   holds    some seconds on (the terrain's collapse has had its look), the
+##            hut's roof and the stair's treads are still there.
+##   walk     the player set on foot on the landing stands there (not in a
+##            wall, not fallen); set on the stair's middle step, the same.
+##   picture  wiring_dungeon_mouth.png (the hut from outside, its doorway),
+##            wiring_dungeon_stair.png (down the stair from the landing).
+func _world_dungeon(wr: MineWiring, s: Vector3i, stud: float, plate: float) -> void:
+	var sea := floori(float(w.settings.gen.get("sea_m", 20.0)) / BrickWorld.get_plate_metres())
+	var p := {}
+	var tries := 0
+	for t in 16:
+		tries += 1
+		var spot := Vector2i(s.x - 220 - 40 * (t % 4), s.z + 40 * (t >> 2))
+		p = DungeonWorld.place({"x": spot.x, "z": spot.y, "f": 2, "seed": 7 + t}, sea)
+		if not p.is_empty():
+			break
+	g.check("world: a spot for a dungeon in the real ground (%d tries: facing %d, %d courses of stair)"
+			% [tries, int(p.get("f", -1)), int(p.get("depth", -1))], not p.is_empty())
+	if p.is_empty():
+		return
+	var o := DungeonWorld.origin_of(p)
+	var r := {"origin": o, "facing": int(p.f)}
+	var depth := int(p.depth)
+	var top := depth * WiringDungeon.COURSE
+	var k1 := -2 - 2 * depth
+	var at_pos := func(i: int, dy: int, k: int) -> Vector3:
+		var c := WiringDungeon.at(r, i, dy, k)
+		return Vector3((c.x + 0.5) * stud, c.y * plate + 0.05, (c.z + 0.5) * stud)
+	# The ground's streaming there before anything is laid.
+	w._fly_to(at_pos.call(2, top + 30, k1) + Vector3(0, 4, 0), Vector3(0, 0, 1))
+	await w._frames(90)
+	WiringDungeon.misses.clear()
+	var rooms0 := wr.rooms.size()
+	var gid := DungeonWorld.begin(wr, p)
+	var mouth_now := not _solid(WiringDungeon.at(r, 2, top + 2, k1 - 2)) and _solid(WiringDungeon.at(r, 2, top - 1, k1 - 2))
+	for i in 120:
+		await w._frames(2)
+		if not WiringDungeon.laying(wr):
+			break
+	await _settle()
+	var gd: Dictionary = wr.dungeons.get(gid, {})
+	var n := (gd.get("pieces", []) as Array).size()
+	g.check("world: begun, the mouth there at once (%s), the chain laid a piece a tick (%d of %d), nothing missed (%s)"
+			% [mouth_now, wr.rooms.size() - rooms0, n, WiringDungeon.misses],
+			mouth_now and n > 0 and wr.rooms.size() - rooms0 == n and WiringDungeon.misses.is_empty())
+	var low := ""
+	for rid in gd.get("rooms", []):
+		var rr: Dictionary = wr.rooms[rid]
+		var hi: Vector3i = rr.hi
+		var lo: Vector3i = rr.lo
+		var under := 1 << 30
+		for x in range(lo.x, hi.x + 1, 3):
+			for z in range(lo.z, hi.z + 1, 3):
+				under = mini(under, BrickTerrain.ground_surface_plate(x, z))
+		if under - hi.y < DungeonWorld.COVER:
+			low += " %s (%d)" % [rr.kind, under - hi.y]
+	g.check("world: every room's roof under the ground with %d plates to spare%s" % [DungeonWorld.COVER, low], low == "")
+	var steps := func() -> String:
+		var bad := ""
+		for st in depth:
+			var ka := -3 - 2 * st
+			var fl := (st + 1) * WiringDungeon.COURSE
+			if _solid(WiringDungeon.at(r, 2, fl, ka)) or _solid(WiringDungeon.at(r, 3, fl + DungeonWorld.TALL - 1, ka)) \
+					or not _solid(WiringDungeon.at(r, 2, fl - 1, ka)) \
+					or not _solid(WiringDungeon.at(r, 2, fl + DungeonWorld.TALL, ka)):
+				bad += " %d" % st
+		return bad
+	var bad0: String = steps.call()
+	g.check("world: each of the %d steps clear over a solid tread, under a roof, down to the entry's door (bad:%s)" % [depth, bad0], bad0 == "")
+	for i in 6:
+		await w._frames(30)
+	var roof := WiringDungeon.at(r, 2, top + DungeonWorld.TALL + 1, k1 - 2)
+	var bad1: String = steps.call()
+	g.check("world: some seconds on, the hut's roof (%s) and the treads (bad:%s) still there" % [_solid(roof), bad1],
+			_solid(roof) and bad1 == "")
+	var land := at_pos.call(2, top, k1 - 2) as Vector3
+	w.set_on_foot(true, land)
+	await w._frames(60)
+	var f1: Vector3 = w.player_feet_local()
+	var mid_st := depth >> 1
+	var mid := at_pos.call(2, (mid_st + 1) * WiringDungeon.COURSE, -3 - 2 * mid_st) as Vector3
+	w.set_on_foot(false)
+	w.set_on_foot(true, mid)
+	await w._frames(60)
+	var f2: Vector3 = w.player_feet_local()
+	w.set_on_foot(false)
+	g.check("world: the player stands on the landing (%.2f m off) and on the middle step (%.2f m off)"
+			% [f1.distance_to(land), f2.distance_to(mid)], f1.distance_to(land) < 0.5 and f2.distance_to(mid) < 0.5)
+	# Outside, in front of the doorway, looking at the hut.
+	var door := at_pos.call(2, top, k1 - DungeonWorld.LANDING) as Vector3
+	var back := (at_pos.call(2, top, k1 - DungeonWorld.LANDING - 20) as Vector3) - door
+	await g._picture(door + Vector3(0, 1.5, 0), back.normalized() * 6.0 + Vector3(0, 2.5, 0), "wiring_dungeon_mouth.png")
+	# From the landing's far end, down the stair.
+	var foot := at_pos.call(2, 0, 0) as Vector3
+	var from := at_pos.call(2, top, k1 - DungeonWorld.LANDING + 2) as Vector3
+	# The camera at eye height (the hut is 15 plates, about 2.4 m: higher and
+	# it sits in the roof).
+	await g._picture(foot + Vector3(0, 1.0, 0), from - foot + Vector3(0, 0.6, 0), "wiring_dungeon_stair.png")
+

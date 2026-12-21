@@ -94,6 +94,18 @@ extends SceneTree
 ##   stone_dungeon  shift + RMB on the trap stone: its room taken, a dungeon
 ##             laid in front of it; again: another one (a new seed); RMB: the
 ##             dungeon taken (rooms, sites, chests), one room in its place.
+##   world     (D8, DungeonWorld, MineWiring.md 46.10) on a made-up ground:
+##             a region's site the same for the same seed, about CHANCE of
+##             regions with one, none within KEEP of a temple or a town; on
+##             level ground every roof COVER plates under it, the entry's
+##             floor on a course line, the mouth's floor a course over the
+##             ground; a valley in +x: neither the chain under it nor the
+##             mouth down in it (MIN_DEPTH), another facing; over the sea, or
+##             a stair deeper than the cap: none;
+##             the world's tend: the mouth laid at once (each step's air over
+##             a solid tread), the chain a piece a tick from the entry at the
+##             stair's foot, nothing missed; the region done, nothing more
+##             there; saved and loaded, the regions done kept.
 
 var _pass := 0
 var _fail := 0
@@ -231,6 +243,8 @@ func _init() -> void:
 	_vault_kinds()
 	print("stone_dungeon")
 	_stone_dungeon()
+	print("world")
+	_world()
 	WiringFloor.hurt_fn = Callable()
 	WiringTraps.edit_fn = Callable()
 	print("wiring_dungeon_probe: %d ok, %d failed" % [_pass, _fail])
@@ -1112,3 +1126,123 @@ func _stone_dungeon() -> void:
 			and w.sites.is_empty() and w.host.chests.chests.is_empty())
 	w.clear()
 	PuzzleSites.reseal(w)
+
+
+## A made-up ground for DungeonWorld: level at `level`, but `valley` plates
+## past stud x `valley_x` (when set).
+var _gw := {"level": 90, "valley_x": 1 << 30, "valley": 20}
+
+
+func _gw_ground(x: int, z: int) -> int:
+	if x > int(_gw.valley_x):
+		return int(_gw.valley)
+	return int(_gw.level)
+
+
+func _world() -> void:
+	DungeonWorld.ground_fn = _gw_ground
+	DungeonWorld.from_save({})
+	var sd := 4242
+	# --- regions
+	var same := true
+	var with := 0
+	var close := 0
+	var first := Vector2i(1 << 30, 0)
+	for rz in range(10, 30):
+		for rx in range(10, 30):
+			var r := Vector2i(rx, rz)
+			var t := DungeonWorld.site_at(sd, r)
+			same = same and t == DungeonWorld.site_at(sd, r)
+			if t.is_empty():
+				continue
+			with += 1
+			if first.x == 1 << 30:
+				first = r
+			if DungeonWorld.near_other(sd, Vector2i(int(t.x), int(t.z))):
+				close += 1
+	var share := with / 400.0
+	_ok("world: a region's site from the seed, the same each time; %.0f %% of regions (CHANCE %.0f %%, less those near a temple or town); none near one (%d)"
+			% [share * 100.0, DungeonWorld.CHANCE * 100.0, close], same and share > 0.12 and share <= DungeonWorld.CHANCE + 0.05 and close == 0)
+	var t0 := DungeonWorld.site_at(sd, first)
+	# --- level ground
+	var p := DungeonWorld.place(t0, 10)
+	var o := DungeonWorld.origin_of(p) if not p.is_empty() else Vector3i.ZERO
+	var roof := -(1 << 30)
+	for pc: Array in DungeonWorld.pieces(int(t0.seed), o, int(p.get("f", 0))):
+		roof = maxi(roof, (pc[1] as Vector3i).y + WiringDungeon.TALL + WiringDungeon.COURSE - 1
+				+ int(WiringDungeon.RISE.get(str(pc[0]), 0)))
+	_ok("world: on level ground (plate 90) every roof (top %d) is under %d plates of it, the entry's floor (%d) on a course, the mouth's floor (%d) a course over it, %d courses of stair"
+			% [roof, DungeonWorld.COVER, o.y, int(p.get("top", 0)), int(p.get("depth", 0))],
+			not p.is_empty() and roof <= 90 - DungeonWorld.COVER - 1 and roof >= 90 - DungeonWorld.COVER - 1 - 3 and o.y % 3 == 0
+			and int(p.top) == 93 + 3 and int(p.top) - o.y == int(p.depth) * 3 and int(p.depth) <= DungeonWorld.MAX_DEPTH)
+	# --- a valley ahead in +x: another way
+	_gw.valley_x = int(t0.x) + 20
+	var tx := t0.duplicate()
+	tx.f = 0
+	var pv := DungeonWorld.place(tx, 10)
+	_gw.valley_x = 1 << 30
+	_ok("world: a valley 70 plates down in +x: the chain not under it (facing +x), nor its mouth down in it (facing -x): another way (facing %d, %d courses)"
+			% [int(pv.get("f", -1)), int(pv.get("depth", -1))], not pv.is_empty() and int(pv.f) >= 2 and int(pv.depth) == int(p.depth)
+			and int(pv.depth) >= DungeonWorld.MIN_DEPTH)
+	# --- the sea, too deep
+	var none_sea := DungeonWorld.place(t0, 95).is_empty()
+	DungeonWorld.depth_cap = int(p.get("depth", 0)) - 1
+	var none_deep := DungeonWorld.place(t0, 10).is_empty()
+	DungeonWorld.depth_cap = DungeonWorld.MAX_DEPTH
+	_ok("world: none over the sea (%s); none deeper than the cap (%s)" % [none_sea, none_deep], none_sea and none_deep)
+	# --- the world's tend
+	var w := _dungeon_wiring()
+	WiringDungeon.misses.clear()
+	var at := Vector2i(int(t0.x), int(t0.z))
+	var begun := DungeonWorld.tend_world(w, sd, at, 10)
+	var gid := 0
+	for id in w.dungeons:
+		gid = int(id)
+	var g: Dictionary = w.dungeons.get(gid, {})
+	var key := "%d,%d" % [first.x, first.y]
+	_ok("world: the tend near the spot begins its dungeon (%s, region %s), no room laid yet" % [begun, g.get("world", "-")],
+			begun and str(g.get("world", "")) == key and w.rooms.is_empty() and DungeonWorld.done.has(key))
+	var r := {"origin": DungeonWorld.origin_of(p), "facing": int(p.f)}
+	var bad := ""
+	for st in int(p.depth):
+		var ka := -3 - 2 * st
+		var fl := (st + 1) * 3
+		for i in range(DungeonWorld.STAIR_I.x, DungeonWorld.STAIR_I.y + 1):
+			var a := WiringDungeon.at(r, i, fl, ka)
+			var b := WiringDungeon.at(r, i, fl - 1, ka)
+			var c := WiringDungeon.at(r, i, fl + DungeonWorld.TALL - 1, ka)
+			var d := WiringDungeon.at(r, i, fl + DungeonWorld.TALL, ka)
+			if _solid(a.x, a.y, a.z) != 0 or _solid(c.x, c.y, c.z) != 0 or _solid(b.x, b.y, b.z) == 0 \
+					or _solid(d.x, d.y, d.z) == 0:
+				bad += " %d" % st
+				break
+	var top := int(p.depth) * 3
+	var hut := WiringDungeon.at(r, 2, top + 2, -2 - 2 * int(p.depth) - 2)
+	var roof_c := WiringDungeon.at(r, 2, top + DungeonWorld.TALL, -2 - 2 * int(p.depth) - 2)
+	var door := WiringDungeon.at(r, 2, top + 2, -2 - 2 * int(p.depth) - DungeonWorld.LANDING - 1)
+	_ok("world: the mouth laid at once: each step's air over a solid tread (bad:%s), the hut's inside clear under its roof, its doorway open"
+			% bad, bad == "" and _solid(hut.x, hut.y, hut.z) == 0 and _solid(roof_c.x, roof_c.y, roof_c.z) != 0
+			and _solid(door.x, door.y, door.z) == 0)
+	_lay_out(w, gid)
+	var n: int = (g.pieces as Array).size()
+	var entry: Dictionary = w.rooms.get(g.rooms[0], {}) if not (g.rooms as Array).is_empty() else {}
+	var foot := WiringDungeon.at(r, 2, 0, -1)
+	var step0 := WiringDungeon.at(r, 2, 3, -3)
+	_ok("world: then the chain, a piece a tick (%d rooms of %d), nothing missed (%s), the entry at the stair's foot, its door open onto the first step"
+			% [w.rooms.size(), n, WiringDungeon.misses], w.rooms.size() == n and WiringDungeon.misses.is_empty()
+			and entry.get("origin", Vector3i.ZERO) == DungeonWorld.origin_of(p) and _solid(foot.x, foot.y, foot.z) == 0
+			and _solid(step0.x, step0.y, step0.z) == 0)
+	var again := DungeonWorld.tend_world(w, sd, at, 10)
+	_ok("world: the region done, the tend there again begins nothing (%s, %d dungeons)" % [again, w.dungeons.size()],
+			not again and w.dungeons.size() == 1)
+	var data := DungeonWorld.to_save()
+	var json = JSON.parse_string(JSON.stringify(data))
+	DungeonWorld.from_save({})
+	DungeonWorld.from_save(json)
+	_ok("world: saved and loaded, the regions done kept (%d), the count (%d)" % [DungeonWorld.done.size(), DungeonWorld.laid],
+			DungeonWorld.done.has(key) and DungeonWorld.done.size() == (data.done as Array).size() and DungeonWorld.laid == 1
+			and not DungeonWorld.tend_world(w, sd, at, 10))
+	w.clear()
+	PuzzleSites.reseal(w)
+	DungeonWorld.from_save({})
+	DungeonWorld.ground_fn = Callable()

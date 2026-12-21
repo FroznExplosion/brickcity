@@ -2751,9 +2751,10 @@ a cave, under a hill or as a ruin on the surface.
 - **D7** generated mine tracks: track pieces between rooms (rails on a brick
   bed, slopes, a cart at a stop rail, boosters); **the last ride** and **the
   wrong turn** as trap tracks.
-- **D8** world placement -- **waits on the user's "where"**: a seeded chance
-  per region (as `town_at`), laid when the player comes near (as
-  `tend_towns`), the regions done saved. Ask again before starting it.
+- **D8** world placement: a seeded chance per region (as `town_at`), laid
+  when the player comes near (as `tend_towns`), the regions done saved. The
+  user (2026-12-21) left the "where" to be decided from what the world has
+  and what other games do: see 46.10.
 
 Not in this stage: handmade rooms; guns in the vault (LootRoller is the
 weapons area's); the Ponder dioramas (2b, next).
@@ -3090,6 +3091,80 @@ the door opens and the chest unlocks. Pictures `wiring_dungeon_vault.png`
 (the vault from its way in) and `wiring_dungeon_chest.png` (through the open
 door, the chest and its receiver). The chamber has no light of its own: it
 is dark until the player brings one.
+
+### 46.10 D8, built (2026-12-21): dungeons in the world
+
+**Where, and why.** The user asked for the choice to be made from what the
+world already has and what other games do (2026-12-21).
+- What the world has: towns stand on the surface (`MineBuildings.town_at`, a
+  768-stud region, 40 %); puzzle temples are a shrine on the surface over
+  halls underground (`PuzzleTemple`, a 1024-stud region, 35 %); the ground
+  has caves.
+- What other games do: Minecraft's trap structures (jungle temples, trial
+  chambers, its small dungeons) are found and entered, not seen from afar;
+  its dungeons are most often found where a cave runs into one; deeper and
+  further means harder.
+- So: **underground**, entered by a small **mouth** on the surface. The
+  chain runs level through the rock, every room with at least two courses of
+  ground over its roof; a cave crossing a room is a way in of its own.
+
+Code: `scripts/wiring/dungeon_world.gd` (`DungeonWorld`, static); hooks in
+`MineWorld` (`_tend_dungeons` every half second, the save's
+`dungeon_world`, teardown), the world setting `dungeons` (`WorldgenPresets`,
+off for a world from before, as towns and temples; the world menu's
+"Dungeons" box).
+
+- **Regions**: at most one dungeon a 1024-stud region, 30 % of them, its spot
+  near the middle (`site_at`). None within `KEEP` (300 studs) of a temple's
+  spot or a town's middle, whether those are on or not (in the probe's
+  regions that leaves about 18 %). Laid when the player comes within 240
+  studs; the regions done and the queue are saved with the world, the
+  dungeons themselves with the wiring (as the trap stone's).
+- **Depth and facing** (`place`): for each facing, the lowest ground over the
+  whole chain (every room's shell, sampled every 3 studs) puts the entry's
+  floor on the course line that keeps the highest roof `COVER` (6) plates
+  under it. The mouth's floor goes a course over its highest ground, and the
+  stair is as many courses as that is above the entry (found in a few
+  rounds: a longer stair moves the mouth). Of the four facings, the one with
+  the shallowest stair. No facing between `MIN_DEPTH` (8: a mouth down in a
+  valley behind the chain would stand under the entry) and `MAX_DEPTH` (32)
+  courses, or the chain or the mouth over the sea, or the mouth's ground
+  climbing more than 15 plates: no dungeon in that region.
+- **The mouth** (`lay_mouth`, one call): a hut of the dungeons' dark stone,
+  its inside 6 x 6 studs and 15 plates, solid down to the entry's level (a
+  hut on nothing is a bridge, the temple's lesson). A doorway in its back,
+  two steps down from it to the ground. From the hut a **stair** 4 wide (the
+  entry door's columns) goes down a course every 2 studs to the entry's
+  door, each step's slice of a solid sloped block, so where the ground falls
+  away it shows as a ramp of stone. Roofs and treads are two courses thick
+  (`ROOF`): one course alone joins nothing under the terrain's collapse
+  (TerrainCollapse.md 8), and the gate's first run lost the one-course roof
+  over 7 of 18 steps where the stair came out of the ground. Water in the stair and the hut is
+  drained (`BrickFluid.drain_box`, as the temple).
+- **The chain**: `WiringDungeon.make_dungeon` at the stair's foot, laid a
+  piece a wiring tick as the trap stone's is; its record carries `world`
+  (the region). Every room's shell now drains water from its inside too (a
+  room may cut a wet cave).
+- Not done: no light in the mouth or the rooms (as the vault: dark until the
+  player brings one); the mouth is the same hut everywhere.
+
+Tests: `wiring_dungeon_probe` -- 130 ok, D8's 9 (on a made-up ground,
+`DungeonWorld.ground_fn`): a region's site the same for the same seed, about
+CHANCE of regions less those near a temple or town, none near one; on level
+ground every roof COVER under it, the entry on a course line, the mouth a
+course over the ground; a valley in +x: neither the chain under it nor the
+mouth down in it, another facing; none over the sea, none deeper than the cap;
+the world's tend begins the dungeon with no room laid, the mouth at once (each
+step's air over a solid tread, the hut clear under its roof, its doorway
+open), then the chain a piece a tick with nothing missed, its entry at the
+stair's foot; the region done, nothing more there; saved and loaded.
+`--gate=wiring --dungeon` -- 41 ok, D8's 6, in the real generated
+ground some way off: a spot found; the mouth there at once, the chain laid a
+piece a tick with nothing missed; every roof under the ground with COVER to
+spare; each step clear over a solid tread; some seconds on, the hut's roof
+and the treads still there (the terrain's collapse); the player stands on the
+landing and on the middle step. Pictures `wiring_dungeon_mouth.png` (the hut
+from outside) and `wiring_dungeon_stair.png` (down the stair).
 
 ## Sources
 

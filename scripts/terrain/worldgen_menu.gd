@@ -235,6 +235,8 @@ func _build_world_tab() -> void:
 	_check(p, "Towns (city buildings)", s, "towns")
 	# Temples: a shrine and puzzle halls under it (Docs/MinePuzzles.md 21.11).
 	_check(p, "Temples (puzzle halls under a shrine)", s, "temples")
+	# Dungeons: trap rooms and a vault under the ground (Docs/MineWiring.md 46.10).
+	_check(p, "Dungeons (trap rooms and a vault underground)", s, "dungeons")
 	_float_slider(p, "World height scale", s.gen, "height_scale", 0.2, 3.0, 0.05)
 	_section(p, "Game mode")
 	# Not part of the settings being edited: it changes THIS world at once,

@@ -189,6 +189,9 @@ static func complete(d: Dictionary) -> Dictionary:
 		# Puzzle temples in some regions (Docs/MinePuzzles.md 21.11): off for
 		# a world from before, as towns (never stamped over a player's own).
 		"temples": bool(d.get("temples", false)),
+		# Trap dungeons under the ground in some regions (Docs/MineWiring.md
+		# 46.10): off for a world from before, as towns and temples.
+		"dungeons": bool(d.get("dungeons", false)),
 		"spawn": d.get("spawn", null),
 		"bricks": complete_bricks(d.get("bricks", {})),
 	}
