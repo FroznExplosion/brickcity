@@ -1016,3 +1016,48 @@ drawn, taken away when it is not (every 10th frame). A felled one is
 forgotten. The stop gate prints the counts: the island walk (`--stop-isle`)
 8 shown, 7 held, 0 shown with no island drawn.
 
+
+## 20. The cave noise on a coarse grid (2026-12-20, branch coarse-caves)
+
+A tile nobody had drawn cost ~13 ms to sample (`terrain_stream_bench_probe
+-- --stages --sky`, new desktop), most of it the generator cell by cell:
+the caves' noise (warp, spaghetti, noodles, cheese, ravines) asked again for
+every brick. Those fields are smooth (7-120 m across, a cell is 0.35 x 0.42
+m), so they are now worked out at grid nodes 4 studs x 3 bricks apart and
+blended between them (trilinear; `cave_node` / `CaveAt`, terrain_biomes.cpp),
+as the underground biomes' fields already were (`ug_sample`).
+
+- On the grid: the warp's 3, the spaghetti's 3, the noodles' 3 (region and
+  both sheets), the cheese's 2, the ravines' 3 (region, line, jagged width),
+  the stone patches' 2 (granite / diorite / gravel). Still a cell: the cave
+  pillars (4.5 m: the grid would blur them) and the shallow entrances' 2D
+  mask (shallow cells only).
+- Each node is a function of its place and the generator: every reader and
+  thread agrees (the live cells, solid_at, the survey, the drawing).
+- A thread keeps 8192 nodes and the last block's eight corners; a cell blends
+  only the fields it asks.
+- **It changes the world**: caves move by up to a few cells at their edges.
+  Saved mine worlds made before it were deleted (the user, 2026-12-20).
+
+| 98 tiles, `--stages --sky` | before | after |
+|---|---|---|
+| sample, mean | 13.0 ms | 9.6 ms |
+| a tile, mean | 22.5 ms | 19.0 ms |
+
+Shape (`cave_shape_probe`, three places, 48 x 48 studs x 70 bricks): cave air
+by depth 3.59 / 7.42 / 19.84 % before, 3.61 / 7.58 / 19.90 % after; air cells
+touching rock 18.7 % vs 18.9 %. Slices side by side match but for a cell or
+two at the edges.
+
+What is left of a sample: the columns' 2D noise (~3.5 ms, `biome_column`),
+the underground biomes' rules (~1.2), the rock's ores and patches (~1.4).
+Measured by switching each off in turn, not by timers in the cells: timers
+cost as much as what they timed.
+
+Checks (2026-12-21): terrain_audit, terrain_collapse, terrain_bricks,
+terrain_hash, terrain_nav, terrain_vis, mine_world, fluid (90/90),
+cave_sight, cave_biome_cost, mine_buildings, wiring_bore all pass;
+terrain_probe has its two known failures, the same on the code before;
+`--gate=collapse`, `--gate=handover` pass; `--gate`'s flight 15.4 s, detail
+held 883 of 900 frames, as before. (`--gate` then stops after
+mine_night.png and never quits -- the code before does the same.)
