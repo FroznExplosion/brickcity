@@ -3611,6 +3611,21 @@ int biome_top(const BColumn &c) {
     return c.snow ? (int)MAT_SNOW : c.top;
 }
 
+float far_plain_top(uint32_t seed, int x, int z, int *mat) {
+    const GenParams &p = gen_params();
+    float h = 0.0f;
+    const BColumn b = column_base(p, seed, x, z, &h);
+    const BColumn c = smooth_column(p, seed, x, z);
+    if (mat != nullptr) {
+        *mat = biome_top(c);
+    }
+    if (c.sb != b.sb || c.lake || c.chan) {
+        return (float)(c.sb + 1) * BRICK_M;   // a lake's bowl, a river's channel: their course
+    }
+    // A brick top stands over the noise by half a brick on average.
+    return h + 0.5f * BRICK_M;
+}
+
 // --- underground biomes (Docs/TerrainGen2.md 3) --------------------------------------
 //
 // Minecraft's cave biomes on ReTerraForged's knobs. The underground has its own

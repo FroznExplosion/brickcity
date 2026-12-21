@@ -7420,6 +7420,8 @@ static void place_voxel_details(const TileSample &s, int x0, int z0, int x1, int
 } // namespace
 
 static int g_coarse_smooth_step = 8;
+/// The rings past the first plain smooth ground (build_coarse_plain).
+static bool g_coarse_plain = false;
 void BrickTerrain::set_slope_pieces(bool on) { brick::g_slope_pieces = on; }
 void BrickTerrain::set_edge_slopes(bool on) { brick::g_edge_slopes = on; }
 int64_t BrickTerrain::detail_key(int kind, Vector3 world_origin, Vector3 y_axis, Vector3 z_axis) {
@@ -7595,6 +7597,8 @@ static inline float coarse_skirt_m(int step) {
     return std::max(EDGE_SKIRT_M, 2.0f * (float)step * STUD_M);
 }
 void BrickTerrain::set_coarse_smooth_step(int step) { g_coarse_smooth_step = std::max(step, 0); }
+void BrickTerrain::set_coarse_plain(bool on) { g_coarse_plain = on; }
+bool BrickTerrain::get_coarse_plain() { return g_coarse_plain; }
 int BrickTerrain::get_coarse_smooth_step() { return g_coarse_smooth_step; }
 
 void BrickTerrain::set_generator(int mode) {
@@ -7675,6 +7679,142 @@ PackedByteArray BrickTerrain::gen_preview(int64_t seed, Dictionary params, int c
 /// same corners on their shared edge, so they meet exactly; a skirt round the
 /// edge hides the join against a blocky neighbour, whose tops sit at the MAX
 /// of a cell and so can stand above this edge.
+/// PLAIN FAR GROUND (Docs/TerrainGen2.md 22): the rings past the first (a
+/// step of g_coarse_smooth_step or more) when g_coarse_plain is on -- the
+/// mine world's. A smooth sheet: heights from the columns' noise alone
+/// (far_plain_top: no brick-exact top, no course snapping), a smooth normal
+/// at every corner from the heights round it (sampled one step past the
+/// block, so neighbours agree), one colour a cell. CUSTOM0.g = PLAIN_FAR_G:
+/// under the shader's far rules (no flat lighting, no ramp shade, no course
+/// lines), lit as ground.
+constexpr uint8_t PLAIN_FAR_G = 32;
+
+static Dictionary build_coarse_plain(int tx0, int tz0, int span, int step, uint64_t t0) {
+    const NoRills no_rills;
+    const uint32_t seed = g_field.seed;
+    const int W = span * TILE;
+    const int N = std::max(W / step, 1);
+    const int gx0 = tx0 * TILE;
+    const int gz0 = tz0 * TILE;
+    // Corner heights with a ring of one sample round the block (the normals).
+    const int V = N + 3;
+    std::vector<float> hq((size_t)V * V);
+    for (int cz = -1; cz <= N + 1; ++cz) {
+        for (int cx = -1; cx <= N + 1; ++cx) {
+            hq[(size_t)(cx + 1) + (size_t)V * (cz + 1)] = far_plain_top(seed, gx0 + cx * step, gz0 + cz * step);
+        }
+    }
+    auto Hr = [&](int cx, int cz) -> float & { return hq[(size_t)(cx + 1) + (size_t)V * (cz + 1)]; };
+    // Rivers and network lakes (TerrainGen2.md 19): the cell's colour, and its
+    // corners down to the water.
+    std::vector<uint8_t> wet((size_t)N * N, 0);
+    std::vector<Color> wet_col((size_t)N * N);
+    for (int cz = 0; cz < N; ++cz) {
+        for (int cx = 0; cx < N; ++cx) {
+            const int px = gx0 + cx * step + step / 2;
+            const int pz = gz0 + cz * step + step / 2;
+            float water_m = INFINITY;
+            const Color c = far_river_tint(px, pz, step, Color(-1.0f, 0.0f, 0.0f, 1.0f), &water_m);
+            if (c.r < 0.0f) {
+                continue;
+            }
+            wet[(size_t)cx + (size_t)N * cz] = 1;
+            wet_col[(size_t)cx + (size_t)N * cz] = c;
+            if (std::isfinite(water_m)) {
+                for (int k = 0; k < 4; ++k) {
+                    float &h = Hr(cx + (k & 1), cz + (k >> 1));
+                    h = std::min(h, water_m);
+                }
+            }
+        }
+    }
+    const float cs = (float)step * STUD_M;
+    auto normal_at = [&](int cx, int cz) {
+        const float dx = (Hr(cx + 1, cz) - Hr(cx - 1, cz)) / (2.0f * cs);
+        const float dz = (Hr(cx, cz + 1) - Hr(cx, cz - 1)) / (2.0f * cs);
+        return Vector3(-dx, 1.0f, -dz).normalized();
+    };
+    MeshBuf m;
+    const Vector2 no_seam(0.0f, 0.0f);
+    std::vector<Color> ccol((size_t)N * N);
+    std::vector<uint8_t> cmat((size_t)N * N);
+    for (int cz = 0; cz < N; ++cz) {
+        for (int cx = 0; cx < N; ++cx) {
+            const int px = gx0 + cx * step + step / 2;
+            const int pz = gz0 + cz * step + step / 2;
+            int mat = MAT_GRASS;
+            far_plain_top(seed, px, pz, &mat);
+            const int painted = layer_colour(px, pz);
+            Color col = filament_colour(painted != 0xFF ? painted : material_filament(mat));
+            if (wet[(size_t)cx + (size_t)N * cz]) {
+                const Color w = wet_col[(size_t)cx + (size_t)N * cz];
+                col = Color(w.r, w.g, w.b, col.a);
+            }
+            if (!sun_reaches(px, pz)) {
+                col = Color(col.r * SUN_SHADE, col.g * SUN_SHADE, col.b * SUN_SHADE, col.a);
+            }
+            col.a = 0.0f;   // takes no studs
+            ccol[(size_t)cx + (size_t)N * cz] = col;
+            cmat[(size_t)cx + (size_t)N * cz] = (uint8_t)mat;
+            const float x0 = (float)cx * cs, x1 = x0 + cs;
+            const float z0 = (float)cz * cs, z1 = z0 + cs;
+            const int ix[4] = { cx, cx + 1, cx + 1, cx }, iz[4] = { cz, cz, cz + 1, cz + 1 };
+            const float vx[4] = { x0, x1, x1, x0 }, vz[4] = { z0, z0, z1, z1 };
+            const int base = m.verts.size();
+            for (int k = 0; k < 4; ++k) {
+                const Vector3 v(vx[k], Hr(ix[k], iz[k]), vz[k]);
+                m.verts.push_back(v);
+                m.normals.push_back(normal_at(ix[k], iz[k]));
+                m.colours.push_back(col);
+                m.uvs.push_back(Vector2(v.x, v.z));
+                m.uv2s.push_back(no_seam);
+                m.custom0.push_back((uint8_t)mat);
+                m.custom0.push_back(PLAIN_FAR_G);
+                m.custom0.push_back(0);
+                m.custom0.push_back(255);
+            }
+            m.indices.push_back(base); m.indices.push_back(base + 1); m.indices.push_back(base + 2);
+            m.indices.push_back(base); m.indices.push_back(base + 2); m.indices.push_back(base + 3);
+        }
+    }
+    // The skirt round the block's edge, facing out of it (19.17/19.18).
+    const float drop = coarse_skirt_m(step);
+    auto skirt = [&](int ax, int az, int bx, int bz, int ccx, int ccz, const Vector3 &out) {
+        const Vector3 pa((float)ax * cs, Hr(ax, az), (float)az * cs);
+        const Vector3 pb((float)bx * cs, Hr(bx, bz), (float)bz * cs);
+        const size_t c = (size_t)ccx + (size_t)N * ccz;
+        m.material = cmat[c];
+        m.raw_quad(out, ccol[c], no_seam,
+            Vector3(pb.x, pb.y - drop, pb.z), Vector3(pa.x, pa.y - drop, pa.z), pa, pb,
+            Vector2(0, drop), Vector2(cs, drop), Vector2(cs, 0), Vector2(0, 0));
+        const int n = m.custom0.size();
+        for (int k = 0; k < 4; ++k) {
+            m.custom0.set(n - 16 + k * 4 + 1, PLAIN_FAR_G);
+        }
+    };
+    for (int k = 0; k < N; ++k) {
+        skirt(k + 1, 0, k, 0, k, 0, Vector3(0, 0, -1));
+        skirt(k, N, k + 1, N, k, N - 1, Vector3(0, 0, 1));
+        skirt(0, k, 0, k + 1, 0, k, Vector3(-1, 0, 0));
+        skirt(N, k + 1, N, k, N - 1, k, Vector3(1, 0, 0));
+    }
+    Array mesh;
+    mesh.resize(Mesh::ARRAY_MAX);
+    mesh[Mesh::ARRAY_VERTEX] = m.verts;
+    mesh[Mesh::ARRAY_NORMAL] = m.normals;
+    mesh[Mesh::ARRAY_COLOR] = m.colours;
+    mesh[Mesh::ARRAY_TEX_UV] = m.uvs;
+    mesh[Mesh::ARRAY_TEX_UV2] = m.uv2s;
+    mesh[Mesh::ARRAY_INDEX] = m.indices;
+    mesh[Mesh::ARRAY_CUSTOM0] = m.custom0;
+    Dictionary out;
+    out["mesh"] = mesh;
+    out["triangle_count"] = m.indices.size() / 3;
+    out["smooth"] = true;
+    out["build_ms"] = (double)(Time::get_singleton()->get_ticks_usec() - t0) / 1000.0;
+    return out;
+}
+
 static Dictionary build_coarse_smooth(int tx0, int tz0, int span, int step, uint64_t t0) {
     const NoRills no_rills;   // a far cell cannot show a rill (TerrainGen2.md 6b)
     // SMOOTH FAR GROUND THAT READS AS BRICK (Terrain.md 19.20):
@@ -7822,6 +7962,9 @@ Dictionary BrickTerrain::build_coarse(int tx0, int tz0, int span, int step) {
     span = std::max(span, 1);
     step = std::max(step, 1);
     if (g_coarse_smooth_step > 0 && step >= g_coarse_smooth_step) {
+        if (g_coarse_plain && biomes_on()) {
+            return build_coarse_plain(tx0, tz0, span, step, t0);
+        }
         return build_coarse_smooth(tx0, tz0, span, step, t0);
     }
 
@@ -17087,6 +17230,10 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::get_bond_top);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_coarse_smooth_step", "step"),
         &BrickTerrain::set_coarse_smooth_step);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_coarse_plain", "on"),
+        &BrickTerrain::set_coarse_plain);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_coarse_plain"),
+        &BrickTerrain::get_coarse_plain);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_coarse_smooth_step"),
         &BrickTerrain::get_coarse_smooth_step);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("break_brick", "point", "normal"),

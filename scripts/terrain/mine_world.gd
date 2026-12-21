@@ -60,6 +60,8 @@ var _brick_mat: ShaderMaterial = null
 var _streamer: TerrainStreamer = null
 var _far: TerrainCoarse = null
 var _far_next: TerrainCoarse = null
+## -- --far-smooth=N / --far-blocky (N, 0), else -1: the plain far rings.
+var _far_smooth_arg := -1
 var _trees: TerrainTrees = null
 const TREE_NEAR_M := 25.0
 ## The band the tree cards dither in over, before their reach (LOD 1's edge).
@@ -294,14 +296,20 @@ func _ready() -> void:
 	# The top course laid on the ground's bond, so it sits staggered on the
 	# courses under it like real LEGO (Docs/TerrainBond.md).
 	BrickTerrain.set_bond_top(true)
-	# Far blocks blocky at every ring; -- --far-smooth=8 builds those sampled
-	# every 8 studs or coarser smooth, as heightfield_test does (Terrain.md
-	# 19.14; the A/B of 2026-12-07).
-	var far_smooth := 0
+	# Far blocks: the first ring blocky and brick-exact, every ring past it
+	# PLAIN -- a smooth sheet from the columns' noise, no tiles, no course
+	# terraces or ramps (the user, 2026-12-21; Docs/TerrainGen2.md 22). The
+	# threshold follows Distant Ground Detail (_new_far). -- --far-smooth=N:
+	# the old smooth-from-step-N instead (0: blocky at every ring);
+	# -- --far-blocky: blocky at every ring, as before.
+	_far_smooth_arg = -1
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--far-smooth="):
-			far_smooth = maxi(int(arg.get_slice("=", 1)), 0)
-	BrickTerrain.set_coarse_smooth_step(far_smooth)
+			_far_smooth_arg = maxi(int(arg.get_slice("=", 1)), 0)
+		elif arg == "--far-blocky":
+			_far_smooth_arg = 0
+	BrickTerrain.set_coarse_plain(_far_smooth_arg < 0)
+	BrickTerrain.set_coarse_smooth_step(_far_smooth_arg if _far_smooth_arg >= 0 else 0)
 	# The sun moves, so nothing bakes it into the ground (set_sun_direction
 	# zero); the detail tiles cast into the shadow map instead.
 	BrickTerrain.set_sun_direction(Vector3.ZERO)
@@ -575,6 +583,7 @@ func _exit_tree() -> void:
 	BrickTerrain.set_deep_tier(false)
 	BrickTerrain.reset_gen_params()
 	BrickTerrain.set_coarse_smooth_step(8)
+	BrickTerrain.set_coarse_plain(false)
 	BrickTerrain.set_bond_top(false)
 	BrickTerrain.set_sky_light(false)
 	BrickTerrain.set_behind_faces(false)
@@ -813,8 +822,18 @@ func generate(s: Dictionary) -> void:
 		_islands.setup(_mat)
 
 	_far = _new_far(_tile_of(feet))
-	_far.build(_far_tiles(), _mat, Rect2i(), _streamer.align)
-	_far.cover(_streamer)
+	if "--far-wait" in OS.get_cmdline_user_args():
+		_far.build(_far_tiles(), _mat, Rect2i(), _streamer.align)
+		_far.cover(_streamer)
+	else:
+		# NOT WAITED FOR (the user, 2026-12-21; Docs/TerrainGen2.md 22): it
+		# was 3 s of the load. An empty tier now; the real one baked over the
+		# first frames and swapped in as a re-anchor's is (_follow_far).
+		_far_next = _new_far(_tile_of(feet))
+		_far_next.visible = false
+		if not _far_next.build_begin(_far_tiles(), _mat, Rect2i(), _streamer.align):
+			_far_next.queue_free()
+			_far_next = null
 	_far.visible = not ground_off()
 	_apply_shadow_reach()
 
@@ -969,6 +988,9 @@ func _teardown() -> void:
 
 
 func _new_far(tile: Vector2i) -> TerrainCoarse:
+	if _far_smooth_arg < 0:
+		# Plain from the second ring at the detail the tier is built at.
+		BrickTerrain.set_coarse_smooth_step(TerrainCoarse.detail_step(TerrainCoarse.STEP * 2, 1 << 20))
 	var f := TerrainCoarse.new()
 	f.name = "Far"
 	# Snapped to the coarsest block, so the lattice lines up with the old one.
@@ -7470,8 +7492,11 @@ func _run_load_gate() -> void:
 	var slow_ms := 0.0
 	var calm := 0
 	var f0 := Time.get_ticks_usec()
+	var far_in := -1   # ms after generating that the far tier was swapped in
 	for i in 600:
 		await get_tree().process_frame
+		if far_in < 0 and _far_next == null:
+			far_in = Time.get_ticks_msec() - t_gen
 		var ms := float(Time.get_ticks_usec() - f0) / 1000.0
 		f0 = Time.get_ticks_usec()
 		if ms > 100.0 and frames.size() < 16:
@@ -7483,7 +7508,7 @@ func _run_load_gate() -> void:
 			calm = 0
 		else:
 			calm += 1
-		if i >= 30 and calm >= 20:
+		if i >= 30 and calm >= 20 and far_in >= 0:
 			break
 	var first := Time.get_ticks_msec() - t_gen
 	var total := Time.get_ticks_msec()
@@ -7491,6 +7516,8 @@ func _run_load_gate() -> void:
 			% [_ready_at_ms, _gen_ms, water.last_field_ms]
 			+ "running smoothly %d ms later (%.0f ms in frames over 100 ms); %d ms in all"
 			% [first, slow_ms, total])
+	print("[mine-load] far ground in %d ms after generating%s" % [far_in,
+			" (waited for: --far-wait)" if "--far-wait" in OS.get_cmdline_user_args() else ""])
 	for f in frames:
 		print("[mine-load]   slow %s" % f)
 	print("[mine-load] %s" % _streamer.report())

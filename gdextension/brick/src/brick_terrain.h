@@ -1386,6 +1386,10 @@ public:
     /// distance a brick course is under a pixel, so the steps are paid for
     /// and never seen. 0 turns it off.
     static void set_coarse_smooth_step(int step);
+    /// The rings past the first smooth plain ground in the biome world (no
+    /// brick-exact top, no course terraces; Docs/TerrainGen2.md 22).
+    static void set_coarse_plain(bool on);
+    static bool get_coarse_plain();
     static int get_coarse_smooth_step();
 
     /// The generator (Docs/MineWorld.md): 0 classic, 1 biomes. Change it, or
