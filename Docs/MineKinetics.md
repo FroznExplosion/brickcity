@@ -357,3 +357,29 @@ solved once held; a wheel aqueduct solved by RMB on its tiles, its wheel at
 sluice turns it at 16 rpm, and the meter with it, still 16 rpm 5 s later
 (the pit full, the water still falling). Laying either: ~20 ms in the RMB.
 Pictures: `puzzles_gear_lock*.png`, `puzzles_wheel_aqueduct*.png`.
+
+## 11. K5, built (2026-12-21): what K3 and K4 left
+
+- **A belt feeds a chest.** A drop riding a belt into a chest (or a backpack
+  put down) at its end goes into its slots, any item; a locked chest or a
+  furnace takes nothing (a furnace's slots mean fuel and ore). What does not
+  fit stays on the belt. (`KineticMachines._belt`, through
+  `MineWiring._chests`.)
+- **Windmills faster higher up.** 16 rpm at the sea and up to 16 m over it,
+  24 from 16 m, 32 from 32 m (the windmill's middle, over
+  `BrickFluid.get_sea_level`); its readout says the speed where it stands.
+  `wind_rpm_at`.
+- **Clean gate pictures.** `--gate=kinetic` and `--gate=puzzles` hide every
+  HUD layer and the pawn's gun and arms for a picture (the player's view
+  shows the gun again every frame, so it is hidden on `frame_pre_draw`).
+- Left out on purpose: the hose reel turned by a shaft. The reel already
+  drops its hose to the bottom by itself; a shaft would only set how deep,
+  which nobody has asked for.
+
+Still not built: belts up or down a slope, windmill sails of placed bricks,
+a bearing on a level axle (a drawbridge), the gear lock's way round as part
+of its goal.
+
+Tests: `kinetic_probe` 80 ok (a windmill 3, 17, 33 and 80 m over the sea:
+16 / 24 / 32 / 32 rpm); `--gate=kinetic` PASS (7 stone on a belt into a
+chest in 3.0 s; the gate's windmill, on a tower high over the sea, 32 rpm).

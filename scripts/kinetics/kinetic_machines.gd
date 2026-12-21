@@ -25,7 +25,9 @@ extends RefCounted
 ## K3 (Docs/MineKinetics.md 9):
 ##   belt     drops on it ride along at its top's speed; one reaching a
 ##            millstone or press at its end goes into its slots.
-##   windmill a source of WIND_RPM while nothing stands where its sails sweep
+##   windmill a source while nothing stands where its sails sweep: WIND_RPM,
+##            more the higher it stands over the sea (`wind_rpm_at`: +8 rpm
+##            every WIND_STEP_M, 32 at most; K5, MineKinetics.md 11)
 ##            (SAIL studs round its axle, level only).
 ##   bearing  each quarter turn of its shaft turns the bricks clutched on its
 ##            top a quarter (WiringTurns' group and the mover), one move at a
@@ -51,6 +53,8 @@ const PUSH_MAX := 6.0
 const DRILL_S := 1.0
 const SAW_S := 0.5
 const WIND_RPM := 16.0
+const WIND_STEP_M := 16.0
+const WIND_MAX := 32.0
 ## A windmill's sails, studs from its axle.
 const SAIL := 2
 ## A rope pulley: courses a turn; its rope's length (courses).
@@ -202,7 +206,15 @@ static func windmill_rpm(w, c: Vector3i, d: Dictionary) -> float:
 			d["blocked"] = "the sails are blocked at %s" % str(k)
 			return 0.0
 	d["blocked"] = ""
-	return WIND_RPM
+	return wind_rpm_at(w, c)
+
+
+## The wind's speed for a windmill at cell `c`: WIND_RPM at the sea and up to
+## WIND_STEP_M over it, 8 rpm more each WIND_STEP_M higher (its middle's
+## height, metres), WIND_MAX at most.
+static func wind_rpm_at(w, c: Vector3i) -> float:
+	var above: float = (c.y + 1.5) * float(w._plate) - BrickFluid.get_sea_level()
+	return clampf(WIND_RPM + 8.0 * floorf(maxf(above, 0.0) / WIND_STEP_M), WIND_RPM, WIND_MAX)
 
 
 ## A mechanical pump's pressure while turning: a level a PUMP_RPM, 15 at most.
@@ -492,6 +504,9 @@ static func _belt(w, c: Vector3i, d: Dictionary) -> void:
 	if into != null and w.devices.has(into) and has_slots(Kinetics.kind(w.devices[into].item)):
 		feed = w.devices[into]
 		on_place(w, into, feed)
+	# A chest (or a backpack put down) at its end takes anything (K5): not a
+	# locked one, not a furnace (its slots mean fuel and ore).
+	var ch = w._chests() if feed.is_empty() else null
 	var took := false
 	var i := 0
 	while i < w.drops.drops.size():
@@ -514,6 +529,21 @@ static func _belt(w, c: Vector3i, d: Dictionary) -> void:
 					s.count = left
 			i += 1
 			continue
+		if ch != null:
+			var key: String = ch.at_point(ahead)
+			if key != "" and MineChests.is_container(ch.item_of(key)) and not ch.locked(key):
+				var cs: ItemStack = dr.stack
+				var cleft := put(ch.slots_of(key), cs.id, cs.count)
+				if cleft < cs.count:
+					took = true
+					d["fed"] = int(d.get("fed", 0)) + cs.count - cleft
+					ch._changed()
+					if cleft <= 0:
+						w.drops._remove(i)
+						continue
+					cs.count = cleft
+				i += 1
+				continue
 		if not w._solid(Vector3i(floori(ahead.x / w._stud), floori((ahead.y + 0.02) / w._plate), floori(ahead.z / w._stud))):
 			dr.pos = ahead
 			dr.rest = false
@@ -598,7 +628,7 @@ static func item_of(k: String) -> StringName:
 	return &""
 
 
-static func readout(_w, _c: Vector3i, d: Dictionary) -> Array[String]:
+static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 	var out: Array[String] = []
 	var k := Kinetics.kind(d.item)
 	match k:
@@ -630,19 +660,19 @@ static func readout(_w, _c: Vector3i, d: Dictionary) -> Array[String]:
 			if str(d.get("blocked", "")) != "":
 				out.append(str(d.blocked))
 			else:
-				out.append("the wind turns it at %d rpm (shift + RMB: the other way)" % int(WIND_RPM))
+				out.append("the wind turns it at %d rpm here; higher over the sea, faster (shift + RMB: the other way)" % int(wind_rpm_at(w, c)))
 		"bearing":
 			out.append("turns the bricks on its top a quarter for each quarter turn")
 			if Kinetics.axis_of(d) == 1 and str(d.get("stall", "")) != "":
 				out.append("stalled: %s" % d.stall)
 		"pulley":
-			var h: Dictionary = WiringWinch.hook(_w, _c)
+			var h: Dictionary = WiringWinch.hook(w, c)
 			if h.is_empty():
 				out.append("no room for its rope in front")
 			elif (h.brick as Dictionary).is_empty():
 				out.append("its rope rests on the ground: nothing to lift")
 			else:
-				out.append("hooked %d bricks: + winds up, - lets down" % mini(WiringWinch.clutched(_w, h.brick).size(), WiringWinch.WINCH_LIMIT + 1))
+				out.append("hooked %d bricks: + winds up, - lets down" % mini(WiringWinch.clutched(w, h.brick).size(), WiringWinch.WINCH_LIMIT + 1))
 			if str(d.get("stall", "")) != "" and str(d.stall) != "nothing hooked":
 				out.append("stalled: %s" % d.stall)
 		"pump":
