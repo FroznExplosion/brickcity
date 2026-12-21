@@ -992,9 +992,17 @@ coast) are only part of it.
   1.7 km, but doubles and triples the rivers everywhere (mouths 12 -> 26
   -> 40 on the spawn's continent; 18 -> 28 -> 44 next door). **Now 0.3**
   (the user, 2026-12-20). The stop walk from the spawn: 0 frames over 33
-  ms, worst 21.6 ms; trees on it 748 -> 962 (the same spawn; not pinned
-  down -- most likely network lakes on the walk moved with the rivers,
-  `_tree_chance_at` grows none in a lake).
+  ms, worst 21.6 ms; trees on it 748 -> 962 (the same spawn). Pinned down
+  with `-- --gen-set=river_area_km2=0.5,river_tie=false,river_tilt_m=0`
+  (generator settings over the world's for one run) and `--stop-lakes`
+  (the held cells' tree spots split by ground, water and biome): the old
+  settings give 748 again; the threshold alone moves little (986 at 0.5
+  with the tie, 962 at 0.3); **the flats' tie-break** is it. The ground
+  takes the same spots (6678 / 6681); the River biome (bank and flood
+  columns, tree chance 0) under the walk's trees went 1587 -> 740 spots,
+  and the ground it gave back is mostly Taiga (+301) and Birch Forest
+  (+176), chance 0.5 each: the old flats spread one river's flood wide
+  through that forest.
 
 ### 19.5 Trees on far floating islands
 
