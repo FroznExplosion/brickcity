@@ -59,7 +59,7 @@ const CHAMBER := 8
 ## rooms that fit (the knight room's pit is its own).
 const SMALL := ["combination", "lights_out", "light_once", "order", "simon", "sliding", "hold_down", "sum",
 		"shape", "knight", "queens", "point", "mirrors", "circuit_read", "circuit_fix", "sokoban",
-		"timing_pulse", "weigh_compare"]
+		"timing_pulse", "weigh_compare", "gear_lock"]
 const ROOMS := ["knight_room", "crate_jam", "timing_run"]
 ## World placement: studs a side of a region, the share of regions with one,
 ## how near (studs) the player comes before it is laid.

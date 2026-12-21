@@ -26,10 +26,20 @@ extends RefCounted
 ##             (solvable by construction, 2.4). The answer: the turns each
 ##             tile on the paths needs.
 ##
+##   wheel     (`wheel_aqueduct`, Docs/MineKinetics.md 10) the water one with a
+##             WATER WHEEL standing in the first basin's pit, beside the water
+##             that pours in, its axle out through the rim to a SPEEDOMETER
+##             set in it. That basin's notch is shut by a SLUICE (a brick of
+##             the tiles' sandstone) until the aqueduct is solved: the water
+##             reaching it stands against it. Solved, the sluice is cut away
+##             (`on_solved`), the water pours in past the wheel and it turns
+##             for good (16 rpm, 512 SU); once the seal lifts the meter's
+##             cell is where a player takes the power on.
+##
 ## Reaches the world only through `w` (the wiring, untyped: MinePuzzles.md
 ## 11) and the fluid callables (a probe's own, else BrickFluid).
 
-const KINDS := ["aqueduct", "lava_aqueduct"]
+const KINDS := ["aqueduct", "lava_aqueduct", "wheel_aqueduct"]
 const N := 4
 const T := 4      ## studs a tile
 const RIM := 2    ## studs of rim round the grid
@@ -179,6 +189,8 @@ static func make(w, s: Dictionary, rng: RandomNumberGenerator) -> void:
 	for j in N:
 		for i in N:
 			_lay_tile(w, s, i, j)
+	if str(s.kind) == "wheel_aqueduct":
+		_wheel(w, s)
 	s.data.turns = solution(s).reduce(func(a, m): return a + int(m[2]), 0)
 	refresh(w, s)
 
@@ -235,6 +247,44 @@ static func _rim(w, s: Dictionary, mat: int) -> void:
 		w._edited(w.clear_fn.call(cut[0], cut[1]))
 		var under := _box(w, s, r[0], r[1], r[2], r[3], -6, -4)
 		w._edited(w.lay_fn.call(under[0], under[1], mat))
+
+
+## The wheel basin's parts: [wheel cell, meter cell, facing] (the first basin;
+## the wheel in its pit's first stud, its axle out through the rim).
+static func wheel_cells(w, s: Dictionary) -> Array:
+	var b: Array = s.data.basins[0]
+	var r := _basin_rect(b)
+	var out_uv: Vector2i = [Vector2i(0, 1), Vector2i(1, 0), Vector2i(0, -1)][int(b[2])]
+	var wc := _at(w, s, int(r[0]), int(r[1]), -3)
+	var mc := _at(w, s, int(r[0]) + out_uv.x, int(r[1]) + out_uv.y, -3)
+	var f: int = PuzzleSites.SIDES.find(mc - wc)
+	return [wc, mc, f]
+
+
+static func _wheel(w, s: Dictionary) -> void:
+	var wcs := wheel_cells(w, s)
+	var wc: Vector3i = wcs[0]
+	var mc: Vector3i = wcs[1]
+	w._edited(w.clear_fn.call(mc, mc + Vector3i(0, 2, 0)))
+	PuzzleSites._put(w, s, wc, &"water_wheel", int(wcs[2]), 0, {"k": 0})
+	PuzzleSites._put(w, s, mc, &"speedometer", int(wcs[2]), 0, {"k": 1})
+	var sl := sluice_box(w, s)
+	w._edited(w.lay_fn.call(sl[0], sl[1], wall_material()))
+
+
+## The wheel basin's sluice: its notch through the inner rim, the channels'
+## course.
+static func sluice_box(w, s: Dictionary) -> Array:
+	var r := _basin_rect(s.data.basins[0])
+	return _box(w, s, int(r[0]), int(r[1]), int(r[2]), int(r[3]), 0, 2)
+
+
+## Solved: a wheel aqueduct's sluice cut away (PuzzleSites.evaluate).
+static func on_solved(w, s: Dictionary) -> void:
+	if str(s.kind) != "wheel_aqueduct" or not s.data.has("basins"):
+		return
+	var sl := sluice_box(w, s)
+	w._edited(w.clear_fn.call(sl[0], sl[1]))
 
 
 ## A basin's notch: the rim's inner stud at the tile's channel ([u0, v0, u1,
