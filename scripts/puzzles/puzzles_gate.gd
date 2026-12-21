@@ -1102,17 +1102,46 @@ func _closeup(wr: MineWiring, c: Vector3i, file: String, hud := false) -> void:
 	await _picture(b.get_center(), face * 2.4 + Vector3(0, 1.0, 0), file, hud)
 
 
+## A picture of the world only: every HUD layer hidden, and the pawn's gun and
+## arms hidden just before each frame is drawn (the player's view shows them
+## again every frame). `_clean(false)` puts it all back.
+var _hidden: Array = []
+var _hide_gun := Callable()
+
+
+func _clean(on: bool, hud := false) -> void:
+	if on:
+		_clean(false)
+		if not hud:
+			for n in w.get_tree().root.find_children("*", "CanvasLayer", true, false):
+				if (n as CanvasLayer).visible:
+					_hidden.append(n)
+					(n as CanvasLayer).visible = false
+		_hide_gun = func() -> void:
+			if w.view != null:
+				for r in [w.view.rig, w.view.arms]:
+					if r != null and is_instance_valid(r):
+						(r as Node3D).visible = false
+		RenderingServer.frame_pre_draw.connect(_hide_gun)
+		return
+	for n in _hidden:
+		if is_instance_valid(n):
+			(n as CanvasLayer).visible = true
+	_hidden = []
+	if _hide_gun.is_valid() and RenderingServer.frame_pre_draw.is_connected(_hide_gun):
+		RenderingServer.frame_pre_draw.disconnect(_hide_gun)
+	_hide_gun = Callable()
+
+
 func _picture(mid: Vector3, off: Vector3, file: String, hud := false) -> void:
 	var cam_at := mid + off
 	var d := (mid - cam_at).normalized()
 	w._fly_to(cam_at - Vector3(0, 1.6, 0), Vector3(d.x, 0, d.z))
 	w.walker.pitch = asin(clampf(d.y, -1.0, 1.0))
-	if w._hud_layer != null:
-		w._hud_layer.visible = hud
+	_clean(true, hud)
 	await w._frames(40)
 	await w._shot(UserPaths.DEV + file)
-	if w._hud_layer != null:
-		w._hud_layer.visible = true
+	_clean(false)
 
 
 func _first(wr: MineWiring, item: StringName) -> Vector3i:

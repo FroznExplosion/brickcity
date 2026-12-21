@@ -77,11 +77,11 @@ Nothing ordered. Worth asking the user about:
   (shafts, cogs, motor, carry; 2026-12-19) and K2 (stress, water wheel,
   fan, millstone, press, drill, saw, stress gauge; 2026-12-20) and K3
   (belt, windmill, mechanical bearing, rope pulley, mechanical pump; parts
-  now held on parts; 2026-12-20) built: `kinetic_probe` 79 ok,
-  `--gate=kinetic` PASS. K4 (2026-12-20, MineKinetics.md 10): the gear
+  now held on parts; 2026-12-20) built: `--gate=kinetic` PASS. K4 (2026-12-20, MineKinetics.md 10): the gear
   lock (`gear_lock`, `puzzle_gears.gd`; temple halls may hold one) and the
   wheel aqueduct (`wheel_aqueduct`: a water wheel in a basin, turning once
-  solved).
+  solved). K5 (2026-12-21, section 11): belts feed chests,
+  windmills faster higher up, clean gate pictures. `kinetic_probe` 80 ok.
 
 The open points the room puzzles left (MinePuzzles.md 21.7, 2026-12-16):
 - Fixed: the Sokoban crate's text no longer says it is too tall to climb.

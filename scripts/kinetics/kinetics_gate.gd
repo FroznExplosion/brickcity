@@ -150,6 +150,37 @@ func _rmb(wr: MineWiring, c: Vector3i) -> void:
 	await w._frames(10)
 
 
+## A picture of the world only: every HUD layer hidden, and the pawn's gun and
+## arms hidden just before each frame is drawn (the player's view shows them
+## again every frame). `_clean(false)` puts it all back.
+var _hidden: Array = []
+var _hide_gun := Callable()
+
+
+func _clean(on: bool, hud := false) -> void:
+	if on:
+		_clean(false)
+		if not hud:
+			for n in w.get_tree().root.find_children("*", "CanvasLayer", true, false):
+				if (n as CanvasLayer).visible:
+					_hidden.append(n)
+					(n as CanvasLayer).visible = false
+		_hide_gun = func() -> void:
+			if w.view != null:
+				for r in [w.view.rig, w.view.arms]:
+					if r != null and is_instance_valid(r):
+						(r as Node3D).visible = false
+		RenderingServer.frame_pre_draw.connect(_hide_gun)
+		return
+	for n in _hidden:
+		if is_instance_valid(n):
+			(n as CanvasLayer).visible = true
+	_hidden = []
+	if _hide_gun.is_valid() and RenderingServer.frame_pre_draw.is_connected(_hide_gun):
+		RenderingServer.frame_pre_draw.disconnect(_hide_gun)
+	_hide_gun = Callable()
+
+
 func _picture(mid: Vector3, off: Vector3, file: String) -> void:
 	var cam_at := mid + off
 	var d := (mid - cam_at).normalized()
@@ -158,20 +189,18 @@ func _picture(mid: Vector3, off: Vector3, file: String) -> void:
 	# the picture is the walker's own.
 	w.walker.camera.current = true
 	w.walker.pitch = asin(clampf(d.y, -1.0, 1.0))
-	if w._hud_layer != null:
-		w._hud_layer.visible = false
-	# The pawn's gun stays drawn after a ride on foot (keep_view): hidden.
-	if w.view != null and w.view.rig != null:
-		w.view.rig.visible = false
+	_clean(true)
 	await w._frames(40)
 	await w._shot(UserPaths.DEV + file)
+	_clean(false)
 
 
 func _shot_again(file: String, seconds: float) -> void:
 	await w.get_tree().create_timer(seconds).timeout
+	_clean(true)
+	await w._frames(2)
 	await w._shot(UserPaths.DEV + file)
-	if w._hud_layer != null:
-		w._hud_layer.visible = true
+	_clean(false)
 
 
 # --- K2 ------------------------------------------------------------------------------
@@ -298,6 +327,16 @@ func _k3(wr: MineWiring, x0: int, y: int, z0: int) -> void:
 		ok = ok and wr.place_device(Vector3i(x0 - 1, y, zr + i), &"belt", false, true, 2)
 	var bmill := Vector3i(x0 - 1, y, zr + 4)
 	ok = ok and wr.place_device(bmill, &"millstone", false, true, Kinetics.FACE_UP)
+	# K5: belts on their own motor running +z into a chest (2 x 2 studs on its
+	# lattice: the belts reach its near edge).
+	var cblock := Vector3i(floori((x0 - 4) / 2.0), y, ceili((zr + 4) / 2.0))
+	var cz := cblock.z * 2
+	ok = ok and wr.place_device(Vector3i(x0 - 5, y, zr), &"motor", false, true, 0, 1) \
+			and wr.place_device(Vector3i(x0 - 5, y, zr - 1), &"lever", false, true)
+	for z in range(zr, cz):
+		ok = ok and wr.place_device(Vector3i(x0 - 4, y, z), &"belt", false, true, 2)
+	ok = ok and w.chests.place(cblock)
+	var ckey := MineChests.key_of(cblock)
 	# A bearing on a motor, a real 2x1 on it.
 	var amotor := Vector3i(x0 + 6, y, zr)
 	var bearing := Vector3i(x0 + 6, y + 3, zr)
@@ -317,8 +356,10 @@ func _k3(wr: MineWiring, x0: int, y: int, z0: int) -> void:
 	_lay_brick(Vector3i(x0 + 13, y, zr), 1, 1, dark)
 	await w._frames(30)
 	# The windmill.
-	check("a windmill on a tower, clear round: 16 rpm through its shaft (%.0f; %s)" % [Kinetics.rpm_of(wr.devices[wshaft]),
-			wr.readout({"device": mill_w})], is_equal_approx(absf(Kinetics.rpm_of(wr.devices[wshaft])), 16.0))
+	var wind := KineticMachines.wind_rpm_at(wr, mill_w)
+	check("a windmill on a tower, clear round: %.0f rpm for its height through its shaft (%.0f; %s)" % [wind,
+			Kinetics.rpm_of(wr.devices[wshaft]), wr.readout({"device": mill_w})],
+			is_equal_approx(absf(Kinetics.rpm_of(wr.devices[wshaft])), wind) and wind >= 16.0)
 	# The belt: the player on foot on it.
 	await _rmb(wr, blever)
 	await w._frames(10)
@@ -349,6 +390,20 @@ func _k3(wr: MineWiring, x0: int, y: int, z0: int) -> void:
 				fed += (st as ItemStack).count
 	print("[kinetic-gate] the belt fed the millstone after %.1f s" % ((Time.get_ticks_msec() - t1) / 1000.0))
 	check("a brick of stone dropped on the belt rides into the millstone at its end (%d)" % fed, fed == 12)
+	# K5: the chest's belts.
+	await _rmb(wr, Vector3i(x0 - 5, y, zr - 1))
+	await w._frames(10)
+	w.drops.spawn(ItemStack.make(&"stone", 7), wr.device_box(Vector3i(x0 - 4, y, zr)).get_center() + Vector3(0, 0.3, 0))
+	var in_chest := 0
+	var tc := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - tc < 10000 and in_chest == 0:
+		await w._frames(10)
+		for st in w.chests.slots_of(ckey):
+			if st != null and (st as ItemStack).id == &"stone":
+				in_chest += (st as ItemStack).count
+	print("[kinetic-gate] the belt filled the chest after %.1f s" % ((Time.get_ticks_msec() - tc) / 1000.0))
+	check("K5: a drop on a belt rides into the chest at its end (%d of 7)" % in_chest, in_chest == 7)
+	await _rmb(wr, Vector3i(x0 - 5, y, zr - 1))
 	# The bearing.
 	check("a real 2x1 stands on the bearing", _is_brick(Vector3i(x0 + 6, y + 6, zr), 2, 1))
 	await _rmb(wr, alever)

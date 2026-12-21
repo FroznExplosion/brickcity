@@ -617,8 +617,9 @@ func _windmill() -> void:
 	_put(w, c, &"windmill", 1)   # axis x, its sails in the stud at -x
 	_put(w, c + Vector3i(1, 0, 0), &"shaft", 0)
 	_ticks(w, 2)
-	_ok("high up and clear round: 16 rpm through a shaft", is_equal_approx(_rpm(w, c + Vector3i(1, 0, 0)), 16.0),
-			str(_rpm(w, c + Vector3i(1, 0, 0))))
+	var wind := KineticMachines.wind_rpm_at(w, c)
+	_ok("clear round: the wind's speed for its height through a shaft (%.0f)" % wind,
+			is_equal_approx(_rpm(w, c + Vector3i(1, 0, 0)), wind), str(_rpm(w, c + Vector3i(1, 0, 0))))
 	_cells[c + Vector3i(-1, 1, 2)] = 1
 	_ticks(w, 2)
 	_ok("a brick in its sails' sweep: it stops (%s)" % w.readout({"device": c}), _rpm(w, c + Vector3i(1, 0, 0)) == 0.0
@@ -626,12 +627,25 @@ func _windmill() -> void:
 	_cells.erase(c + Vector3i(-1, 1, 2))
 	w.use_device(c, "use2")
 	_ticks(w, 2)
-	_ok("cleared, shift + RMB: the other way", is_equal_approx(_rpm(w, c + Vector3i(1, 0, 0)), -16.0))
+	_ok("cleared, shift + RMB: the other way", is_equal_approx(_rpm(w, c + Vector3i(1, 0, 0)), -wind))
 	_ok("it cannot be stood up", not MineWiring.can_face_up(&"windmill"))
 	_cells[c + Vector3i(0, -1, 0)] = 1   # the tower under it is no blocker
 	_ticks(w, 2)
-	_ok("standing on a tower does not block it", absf(_rpm(w, c + Vector3i(1, 0, 0))) == 16.0)
+	_ok("standing on a tower does not block it", absf(_rpm(w, c + Vector3i(1, 0, 0))) == wind)
 	w.free()
+	# K5: higher over the sea, faster -- 16 at the sea, 24 from 16 m over it,
+	# 32 from 32 m (its middle's height), never more.
+	var got: Array = []
+	for over in [3.0, 17.0, 33.0, 80.0]:
+		var hw := _wiring()
+		var hy := floori((BrickFluid.get_sea_level() + over) / hw._plate)
+		var hc := Vector3i(0, hy, 0)
+		_put(hw, hc, &"windmill", 1)
+		_put(hw, hc + Vector3i(1, 0, 0), &"shaft", 0)
+		_ticks(hw, 2)
+		got.append(absf(_rpm(hw, hc + Vector3i(1, 0, 0))))
+		hw.free()
+	_ok("K5: a windmill 3, 17, 33 and 80 m over the sea: 16 / 24 / 32 / 32 rpm (%s)" % str(got), got == [16.0, 24.0, 32.0, 32.0])
 
 
 func _bearing() -> void:
