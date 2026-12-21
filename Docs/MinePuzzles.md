@@ -1983,6 +1983,7 @@ nothing for now but gives a wiring signal**, for traps later.
   binds only its own (`mine`). Two sites with doors in one world (a temple,
   or a vault beside a placed site) opened each other's doors.
 - The halls are dark: no light comes in (as the dungeon vault's chamber).
+  (Lit since 21.12.)
 - **What the real world taught** (the gate, 2026-12-18):
   - The stair laid as thin walls and a roof a course thick, a bridge where
     the ground dips, lost its walls and roof to the terrain's collapse (its
@@ -2022,3 +2023,48 @@ first hall solved by RMB on its dials opens its door and lifts the seal, the
 chest locked with loot; pictures `puzzles_temple_shrine.png`, `_stair.png`,
 `_hall.png`, `_door.png`. The crate jam's walk out of its exit onto the step
 failed in 2 of 14 runs (a walk on foot; not touched here).
+
+### 21.12 Temples on by default, their traps and light (2026-12-21)
+
+The user, 2026-12-21: "please decide on your own and yes temples are on by
+default". What was decided and built:
+
+- **On by default.** Every shipped world preset (`content/base/worldgen/*.json`)
+  says `"temples": true`. The game makes its world from the Default preset
+  each start, so the player's own world has temples from now on; a preset of
+  the player's own that does not say stays off (`Presets.complete`), and the
+  `plain` probe world has them off. **Never over a player's build**:
+  `PuzzleTemple.built_on` looks for placed bricks (`BrickTerrain.placed_rect`)
+  under the whole temple's line, every other stud, from a course under the
+  ground's lowest to two over its highest; a region whose temple would
+  cover any is passed over for good (`done`). Digging is not seen, only
+  placed bricks.
+- **The traps** (on each hall's trap channel, harder deeper in, the hall's
+  difficulty):
+  | difficulty | trap |
+  |---|---|
+  | 0 | two **smoke vents**, one in each side wall: the hall fills with smoke (blinding, harmless) |
+  | 1 | two **arrow shooters** (16 arrows each), one in each side wall at a course over the floor, across the aisle: an arrow each per wrong move |
+  | 2 | four shooters (two a side, near each end) and an **alarm** in the far wall behind the trap receiver: it calls the hostile creatures near |
+  Each is set into the inner layer of the wall facing in, with a receiver on
+  the trap channel behind it in the outer layer. The corner's receiver and
+  lamp stay (the warning light). The shooters can be dug out once the hall
+  before is solved (its seal lifts): disarming a hall, and taking its
+  arrows, is allowed.
+- **Light.** Four lamps a hall (both side walls, a quarter and three
+  quarters along, three courses up) and two in the chamber, each kept lit
+  by a NOT gate behind it in the wall (nothing at its back: always on). Real
+  lamp lights (the wiring's pool, the nearest lit lamps).
+- **A piece of its own**: a hall's traps and lamps are a dozen devices,
+  ~60 ms; laid as their own queue piece after the chamber (three a hall
+  now, `pieces`), so the slowest piece stays where it was (152 ms, the
+  meet-the-pulse hall's site) and a queue saved before keeps its numbers.
+
+Tests: `puzzle_probe` 464 ok (the traps by depth and the shooters loaded;
+10 of 12 lamps lit -- the two trap lamps dark; a wrong move in a shooters'
+hall fires one arrow from each; the queue three pieces a hall). `--gate=puzzles`
+PASS: a wrong move in the first hall fills it with smoke, its four wall
+lamps lit, a placed brick on a temple's ground makes `built_on` true;
+pictures `puzzles_temple_hall.png` (lit), `puzzles_temple_smoke.png`. The
+knight room's real run-jump fell short once (3.09 m) and passed the next run
+(3.17 m): a walk on foot, as the crate jam's (not touched here).

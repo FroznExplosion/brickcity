@@ -1568,7 +1568,7 @@ func _temple(wr: MineWiring, x0: int, z0: int) -> void:
 	print("[puzzles-gate] temple: %d halls %s, ground %s, %d pieces, the slowest %.1f ms (%s; this desktop, 2026-12-18)" % [n,
 			str((p.halls as Array).map(func(h): return str(h.kind))), str(g), pieces, worst_ms, str(each)])
 	check("temple: laid a piece a call (%d), a site in each of its %d halls" % [pieces, n],
-			pieces == n * 2 + 4 and wr.sites.size() == sites0 + n)
+			pieces == PuzzleTemple.pieces(p) and wr.sites.size() == sites0 + n)
 	await w._frames(120)
 	# Dry: no water on the stair's steps nor on any hall's floor.
 	var wet := []
@@ -1643,6 +1643,27 @@ func _temple(wr: MineWiring, x0: int, z0: int) -> void:
 		await w.get_tree().process_frame
 		lit = lit or (wr.devices.has(lamp) and bool(wr.devices[lamp].get("lit", false)))
 	check("temple: a wrong move lights the hall's trap lamp", lit)
+	# 21.12: the first hall (difficulty 0) puffs smoke from its vents; its
+	# wall lamps are lit.
+	var smoky := false
+	for sm in wr.smokes:
+		var sb: AABB = sm.box
+		smoky = smoky or sb.get_center().distance_to(hall0) < 12.0
+	check("temple: a wrong move in the first hall fills it with smoke (%d clouds)" % wr.smokes.size(), smoky)
+	var hall_lit := 0
+	for c in wr.devices:
+		if wr.devices[c].item == &"lamp" and bool(wr.devices[c].get("lit", false)) and _m(c).distance_to(hall0) < 9.0:
+			hall_lit += 1
+	check("temple: the first hall's wall lamps lit (%d)" % hall_lit, hall_lit >= 4)
+	await _picture(hall0 + fwd * 8.0, -fwd * 8.0 + Vector3(0, 2.2, 0), "puzzles_temple_smoke.png")
+	# 21.12: never laid over a player's bricks (temples are on by default).
+	var free_before := not PuzzleTemple.built_on(tx, tz, 2, g)
+	var mine := PuzzleTemple.cell(p, 2, -PuzzleTemple.STAIR - 4, 0)
+	var mc := floori(g.y / 3.0) + 1
+	w.terrain_edited(BrickTerrain.fill_box(Vector3i(mine.x, mc * 3, mine.z), Vector3i(mine.x, mc * 3 + 2, mine.z), BrickTerrain.MAT_STONE, false))
+	BrickTerrain.mark_placed(Vector3i(mine.x, mc * 3, mine.z), Vector3i(mine.x, mc * 3 + 2, mine.z), BrickTerrain.MAT_STONE)
+	check("temple: its ground free of placed bricks, then one placed brick there: not built on it (%s -> %s)" % [free_before,
+			PuzzleTemple.built_on(tx, tz, 2, g)], free_before and PuzzleTemple.built_on(tx, tz, 2, g))
 	# The first hall solved by RMB on its dials.
 	var dials := (s0.devs as Array).filter(func(c): return wr.devices.has(c) and wr.devices[c].item == &"dial")
 	var code: Array = PuzzleSites.solution(wr, s0)

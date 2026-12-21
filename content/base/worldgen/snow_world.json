@@ -1,2 +1,2 @@
-{"name": "Snow World", "seed": 20261116,
+{"name": "Snow World", "seed": 20261116, "temples": true,
  "gen": {"temp_offset": -0.8, "snow_line_m": 25.0}}
