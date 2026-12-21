@@ -249,7 +249,7 @@ struct FitParams {
     bool jagged = false;        ///< brick-jagged caves (14.9; off until the user decides)
     bool jagged_surface = false; ///< the brick-jagged surface (15; off until the user decides)
     int medium_max = 8;         ///< the biggest footprint (cells) in medium ground
-    int offset = 7;             ///< odd courses' squares shifted by this
+    int offset = 7;             ///< odd courses' squares shifted by this (6 tried: TerrainGen2.md 24)
     bool merge = true;          ///< 1x1s merged into a 1-wide neighbour after a region
     bool pair_merge = true;     ///< like bricks side by side joined where their pair shape is short
     /// The stagger scored across layers too (an odd layer against the even

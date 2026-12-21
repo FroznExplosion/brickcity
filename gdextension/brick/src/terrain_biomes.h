@@ -206,6 +206,11 @@ struct GenParams {
     // --- rills (Docs/TerrainGen2.md 6b, 17): cuts where water runs down a
     // slope, whole pattern bricks wide (the jagged surface's rule)
     bool rills = true;
+    /// The ground's height, biome and materials held over 2x2-stud blocks
+    /// (2) or per column (1): a step's edge then runs along brick seams,
+    /// no one-column bump or one-stud ridge (TerrainGen2.md 24; tried, off:
+    /// lake shores and the spawn's field broke).
+    int ground_grid = 1;
     int rill_cells = 40;              ///< drainage a rill starts at, cells of 4x4 studs (was 20: TerrainGen2.md 23)
     bool far_lands = false;
     float far_lands_intensity = 0.0f;

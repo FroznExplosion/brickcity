@@ -355,6 +355,7 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     GP_FLOAT("stream_valley_m", stream_valley_m)
     GP_BOOL("rills", rills)
     GP_INT("rill_cells", rill_cells)
+    GP_INT("ground_grid", ground_grid)
     GP_BOOL("far_lands", far_lands)
     GP_FLOAT("far_lands_intensity", far_lands_intensity)
     GP_FLOAT("cliff_amount", cliff_amount)
@@ -441,6 +442,7 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     p.stream_width_m = clampf(p.stream_width_m, 0.35f, p.river_width_m);
     p.stream_valley_m = clampf(p.stream_valley_m, 0.0f, 100.0f);
     p.rill_cells = std::min(std::max(p.rill_cells, 2), 2000);
+    p.ground_grid = p.ground_grid >= 2 ? 2 : 1;
     p.biome_scale_m = std::max(p.biome_scale_m, 50.0f);
     p.cliff_step_m = std::max(p.cliff_step_m, 1.0f);
     p.overhang_size_m = clampf(p.overhang_size_m, 0.0f, 30.0f);
@@ -608,6 +610,7 @@ Dictionary gen_params_to_dict() {
     d["stream_valley_m"] = p.stream_valley_m;
     d["rills"] = p.rills;
     d["rill_cells"] = p.rill_cells;
+    d["ground_grid"] = p.ground_grid;
     d["far_lands"] = p.far_lands;
     d["far_lands_intensity"] = p.far_lands_intensity;
     d["cliff_amount"] = p.cliff_amount;
@@ -1438,6 +1441,10 @@ thread_local ColCache *t_cols_biome = nullptr;
 } // namespace
 
 static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z, float *h_out = nullptr) {
+    if (p.ground_grid == 2 && ((x | z) & 1) != 0) {
+        // The 2x2 block's: its even corner (TerrainGen2.md 24).
+        return column_base(p, seed, x & ~1, z & ~1, h_out);
+    }
     // The epoch read first: settings changed while this one is made leave it stale.
     const uint32_t ep = g_gen_epoch.load(std::memory_order_acquire);
     ColEntry &e = col_slot(t_cols_base, x, z);
@@ -4554,9 +4561,11 @@ static int biome_cell_raw(const GenParams &p, const BColumn &c, uint32_t seed, i
         // The overhang band: density falls with height, 3D noise pushes it
         // about, so a cliff face leans out over itself and is undercut.
         const float fh = STUD_M / 6.0f, fv = BRICK_M / 4.0f;
+        // On the ground's grid (TerrainGen2.md 24): the 2x2 block's noise.
+        const int gx = p.ground_grid == 2 ? (x & ~1) : x, gz = p.ground_grid == 2 ? (z & ~1) : z;
         auto dens = [&](int y) {
             return (float)(c.sb - y) / (float)c.amp
-                    + value_noise3((float)x * fh, (float)y * fv, (float)z * fh, seed + 1111U) * 1.6f;
+                    + value_noise3((float)gx * fh, (float)y * fv, (float)gz * fh, seed + 1111U) * 1.6f;
         };
         if (dens(yb) <= 0.0f) {
             return MAT_AIR;
