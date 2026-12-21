@@ -252,6 +252,22 @@ GenParams &gen_params() {
     return g_params;
 }
 
+namespace {
+struct ThreadCacheBin {
+    std::vector<std::pair<void (*)(void *), void *>> v;
+    ~ThreadCacheBin() {
+        for (auto &e : v) {
+            e.first(e.second);
+        }
+    }
+};
+thread_local ThreadCacheBin t_cache_bin;
+} // namespace
+
+void thread_cache_free_at_exit(void (*fn)(void *), void *p) {
+    t_cache_bin.v.emplace_back(fn, p);
+}
+
 void bump_gen_epoch() {
     g_gen_epoch.fetch_add(1);
 }
@@ -1212,7 +1228,7 @@ static bool usable(const GenParams &p, int id) {
     return id >= 0 && id < (int)p.biomes.size() && p.biomes[(size_t)id].enabled;
 }
 
-static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z, float *h_out = nullptr) {
+static BColumn column_base_raw(const GenParams &p, uint32_t seed, int x, int z, float *h_out) {
     const float fx = (float)x * STUD_M;
     const float fz = (float)z * STUD_M;
 
@@ -1386,6 +1402,64 @@ static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z, floa
     return col;
 }
 
+// --- the columns, kept a thread (Docs/TerrainGen2.md 21) -------------------
+//
+// A column is a pure function of the settings, the seed and (x, z) -- and,
+// past column_base, of the pattern library (the epoch) and whether rills are
+// asked (t_no_rills). A tile asks each of its columns several times over
+// (the jagged top's neighbours, the rills' and rivers' water, the sky light
+// after the sample): kept here, 64 x 64 a level, one slot per (x, z) mod 64,
+// so a tile and its margin never push themselves out.
+namespace {
+constexpr uint32_t COLS_SIDE = 64;
+struct ColEntry {
+    int x = INT_MIN, z = 0;
+    uint32_t seed = 0, epoch = 0;
+    const GenParams *p = nullptr;
+    bool no_rills = false;
+    float h = 0.0f;
+    BColumn c;
+};
+struct ColCache {
+    ColEntry e[COLS_SIDE * COLS_SIDE];
+};
+inline ColEntry &col_slot(ColCache *&t, int x, int z) {
+    if (t == nullptr) {
+        t = thread_cache_new<ColCache>();
+    }
+    return t->e[((uint32_t)x & (COLS_SIDE - 1)) | (((uint32_t)z & (COLS_SIDE - 1)) * COLS_SIDE)];
+}
+inline bool col_hit(const ColEntry &e, const GenParams &p, uint32_t seed, uint32_t ep, int x, int z, bool nr) {
+    return e.x == x && e.z == z && e.seed == seed && e.epoch == ep && e.p == &p && e.no_rills == nr;
+}
+thread_local ColCache *t_cols_base = nullptr;
+thread_local ColCache *t_cols_smooth = nullptr;
+thread_local ColCache *t_cols_biome = nullptr;
+} // namespace
+
+static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z, float *h_out = nullptr) {
+    // The epoch read first: settings changed while this one is made leave it stale.
+    const uint32_t ep = g_gen_epoch.load(std::memory_order_acquire);
+    ColEntry &e = col_slot(t_cols_base, x, z);
+    if (!col_hit(e, p, seed, ep, x, z, false)) {
+        // Filled after the call: a column it asks for may share the slot.
+        float h = 0.0f;
+        const BColumn c = column_base_raw(p, seed, x, z, &h);
+        e.c = c;
+        e.h = h;
+        e.x = x;
+        e.z = z;
+        e.seed = seed;
+        e.epoch = ep;
+        e.p = &p;
+        e.no_rills = false;
+    }
+    if (h_out != nullptr) {
+        *h_out = e.h;
+    }
+    return e.c;
+}
+
 // --- floating islands (Docs/TerrainGen2.md 4) ---------------------------------
 //
 // A second band over the column: islands on a jittered grid of cells
@@ -1439,7 +1513,7 @@ inline float sky_grid_m(const GenParams &p) {
 
 const SkyCell &sky_cell(const GenParams &p, uint32_t seed, int layer, int i, int j) {
     if (t_sky == nullptr) {
-        t_sky = new SkyThread();
+        t_sky = thread_cache_new<SkyThread>();
     }
     SkyCell &s = t_sky->c[nhash(i, j, layer, 0x51A7U) & 511U];
     if (s.i == i && s.j == j && s.layer == layer && s.seed == seed && s.sig == p.sky_sig) {
@@ -2981,7 +3055,7 @@ static void rill_cut_plain(const GenParams &p, uint32_t seed, int x, int z, BCol
     col.bound_p = (col.sb + 1) * PLATES_PER_CELL - 1;
 }
 
-static BColumn smooth_column(const GenParams &p, uint32_t seed, int x, int z) {
+static BColumn smooth_column_raw(const GenParams &p, uint32_t seed, int x, int z) {
     BColumn col = column_base(p, seed, x, z);
     if (p.lakes) {
         int bed = 0;
@@ -3006,6 +3080,22 @@ static BColumn smooth_column(const GenParams &p, uint32_t seed, int x, int z) {
         rill_mark(p, seed, x, z, col);
     }
     return col;
+}
+
+static BColumn smooth_column(const GenParams &p, uint32_t seed, int x, int z) {
+    const uint32_t ep = g_gen_epoch.load(std::memory_order_acquire);
+    ColEntry &e = col_slot(t_cols_smooth, x, z);
+    if (!col_hit(e, p, seed, ep, x, z, t_no_rills)) {
+        const BColumn c = smooth_column_raw(p, seed, x, z);
+        e.c = c;
+        e.x = x;
+        e.z = z;
+        e.seed = seed;
+        e.epoch = ep;
+        e.p = &p;
+        e.no_rills = t_no_rills;
+    }
+    return e.c;
 }
 
 static int stone_at(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z,
@@ -3254,7 +3344,7 @@ constexpr int BAND_OVER = 3;
 /// the band's (the top's where the cell over it is air by the rule).
 int band_cell(CaveBrickFn f, const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z) {
     if (t_surf == nullptr) {
-        t_surf = new SurfThread();
+        t_surf = thread_cache_new<SurfThread>();
     }
     SurfThread &t = *t_surf;
     const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
@@ -3315,7 +3405,7 @@ static BColumn ground_core(const GenParams &p, uint32_t seed, int x, int z, bool
         return col;
     }
     if (t_surf == nullptr) {
-        t_surf = new SurfThread();
+        t_surf = thread_cache_new<SurfThread>();
     }
     SurfThread &t = *t_surf;
     const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
@@ -3483,10 +3573,26 @@ static BColumn biome_ground(const GenParams &p, uint32_t seed, int x, int z) {
     return col;
 }
 
-BColumn biome_column(const GenParams &p, uint32_t seed, int x, int z) {
+static BColumn biome_column_raw(const GenParams &p, uint32_t seed, int x, int z) {
     BColumn col = biome_ground(p, seed, x, z);
     sky_column(p, seed, x, z, col);
     return col;
+}
+
+BColumn biome_column(const GenParams &p, uint32_t seed, int x, int z) {
+    const uint32_t ep = g_gen_epoch.load(std::memory_order_acquire);
+    ColEntry &e = col_slot(t_cols_biome, x, z);
+    if (!col_hit(e, p, seed, ep, x, z, t_no_rills)) {
+        const BColumn c = biome_column_raw(p, seed, x, z);
+        e.c = c;
+        e.x = x;
+        e.z = z;
+        e.seed = seed;
+        e.epoch = ep;
+        e.p = &p;
+        e.no_rills = t_no_rills;
+    }
+    return e.c;
 }
 
 int smooth_top(uint32_t seed, int x, int z) {
@@ -3550,7 +3656,7 @@ void ug_corner(const GenParams &p, uint32_t seed, int cx, int cy, int cz, float 
 /// The underground climate at a cell: the coarse cell's corners blended.
 void ug_sample(const GenParams &p, uint32_t seed, int x, int yb, int z, float *out) {
     if (t_ug == nullptr) {
-        t_ug = new UgThread();
+        t_ug = thread_cache_new<UgThread>();
     }
     UgThread &t = *t_ug;
     const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
@@ -3712,7 +3818,7 @@ static int flood_level_r(const GenParams &p, uint32_t seed, int rx, int ry, int 
         return INT_MIN;
     }
     if (t_flood == nullptr) {
-        t_flood = new FloodE[1024];
+        t_flood = thread_cache_new_array<FloodE>(1024);
     }
     const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
     FloodE &e = t_flood[((uint32_t)rx * 73856093u ^ (uint32_t)ry * 83492791u ^ (uint32_t)rz * 19349663u) & 1023u];
@@ -3943,7 +4049,7 @@ thread_local CaveNode *t_cave_nodes = nullptr;
 /// The fields at node (nx, ny, nz): studs nx * CG_XZ, bricks ny * CG_Y.
 const CaveNode &cave_node(const GenParams &p, uint32_t seed, int nx, int ny, int nz) {
     if (t_cave_nodes == nullptr) {
-        t_cave_nodes = new CaveNode[CAVE_NODES];
+        t_cave_nodes = thread_cache_new_array<CaveNode>(CAVE_NODES);
     }
     const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
     CaveNode &e = t_cave_nodes[((uint32_t)nx * 73856093u ^ (uint32_t)ny * 83492791u ^ (uint32_t)nz * 19349663u)
@@ -4270,7 +4376,7 @@ static bool cave_raw(const GenParams &p, const BColumn &c, uint32_t seed, int x,
         return false;
     }
     if (t_cave_memo == nullptr) {
-        t_cave_memo = new CaveMemoE[4096];
+        t_cave_memo = thread_cache_new_array<CaveMemoE>(4096);
     }
     const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
     CaveMemoE &e = t_cave_memo[((uint32_t)x * 73856093u ^ (uint32_t)yb * 83492791u ^ (uint32_t)z * 19349663u) & 4095u];
@@ -4343,7 +4449,7 @@ thread_local FloodCol *t_fcols = nullptr;
 
 static const BColumn &flood_column(const GenParams &p, uint32_t seed, int x, int z) {
     if (t_fcols == nullptr) {
-        t_fcols = new FloodCol[512];
+        t_fcols = thread_cache_new_array<FloodCol>(512);
     }
     const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
     FloodCol &e = t_fcols[((uint32_t)x * 73856093u ^ (uint32_t)z * 19349663u) & 511u];
@@ -4567,7 +4673,7 @@ struct JagThread {
 thread_local JagThread *t_jag = nullptr;
 inline JagThread &jag_thread() {
     if (t_jag == nullptr) {
-        t_jag = new JagThread();
+        t_jag = thread_cache_new<JagThread>();
     }
     return *t_jag;
 }

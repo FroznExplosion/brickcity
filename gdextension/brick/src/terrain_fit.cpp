@@ -2023,9 +2023,11 @@ bool cave_brick(int x, int yb, int z, int &bx, int &bc, int &bz, int &sx, int &s
     if (t_making) return false;
     // Plain thread_locals (a pointer, not a unique_ptr): no first-use check
     // on each of the millions of calls. A thread's view is replaced when the
-    // library is; the last one is left at the thread's end (a few KB).
+    // library is; the last one is freed at the thread's end (its band map
+    // grows, and it holds the library).
     thread_local uint32_t t_serial = 0;
     thread_local brick::PatternView *t_view = nullptr;
+    thread_local bool t_view_freed = false;
     const uint32_t serial = g_lib_serial.load(std::memory_order_acquire);
     if (serial != t_serial || t_view == nullptr || g_world->lib_key.load(std::memory_order_relaxed)
             != g_world->now_key.load(std::memory_order_relaxed)) {
@@ -2036,6 +2038,13 @@ bool cave_brick(int x, int yb, int z, int &bx, int &bc, int &bz, int &sx, int &s
         delete t_view;
         t_view = new brick::PatternView(std::move(lib));
         t_serial = serial;
+        if (!t_view_freed) {
+            t_view_freed = true;
+            brick::thread_cache_free_at_exit([](void *) {
+                delete t_view;
+                t_view = nullptr;
+            }, nullptr);
+        }
     }
     brick::FitBrick b;
     if (!t_view->brick(x, yb, z, b)) return false;

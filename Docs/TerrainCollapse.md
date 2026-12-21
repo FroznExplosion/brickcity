@@ -290,6 +290,9 @@ through), ~20 the solve itself. The same survey with those tiles kept: 65 ms.
 - Worst survey 363 -> 112-120 ms (tops 221 -> 50, sample 123 -> 45); the
   surveys after it 65 -> 36 ms. Ground nobody has drawn is still the cost
   (a tile's pack is the sample, section 8.4).
+- 2026-12-21: those threads left the generator's caches behind them (made
+  on a thread's first use, never freed), ~0.5 MB a survey. They are freed
+  when a thread ends now (Docs/TerrainGen2.md 21).
 
 ### 8.3 2026-11-21: walking in a cave
 

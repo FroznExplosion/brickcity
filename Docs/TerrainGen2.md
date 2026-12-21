@@ -1061,3 +1061,72 @@ terrain_probe has its two known failures, the same on the code before;
 `--gate=collapse`, `--gate=handover` pass; `--gate`'s flight 15.4 s, detail
 held 883 of 900 frames, as before. (`--gate` then stops after
 mine_night.png and never quits -- the code before does the same.)
+
+## 21. Where a new tile's time goes; the columns kept (2026-12-21, branch perf-deep)
+
+**Measured with a sampling profiler** (`tools/sampler`: it starts Godot,
+walks each busy thread's stack about every millisecond, and names functions
+and lines from the library's .pdb; build the library with `pdb=yes`). The
+switch-one-part-off method of 20 is still the way to get a part's ms; this is
+for finding the parts. On the bench's 4 x 81 tiles (`--stages --sky`), of
+`build_tile`:
+
+| part | share |
+|---|---|
+| the sample (`sample_tile`) | 57 % |
+| -- its columns (`column_base` under `smooth_column`) | 24 % |
+| -- caves (`cave_open`, the coarse grid of 20) | 14 % |
+| -- the rock (`stone_at`) | 8 % |
+| the sky light (`sky_light_pass`) | 27 % |
+| faces (`mask_faces`) | 9 % |
+
+**A column was worked out about four times a tile.** Counted: a tile's sample
+needs 36 x 36 = 1.3k columns and asked `biome_column` 1.3k times,
+`smooth_column` 2.4k (the jagged top's cache misses, the rills' and rivers'
+water asking neighbours) and `column_base` 3.1k; after the sample the sky
+light asked 1.9k more, each from scratch.
+
+**Kept now**: each of the three levels a thread, 64 x 64, one slot per
+(x mod 64, z mod 64) -- a tile and its margin never push themselves out.
+Keyed by the settings (their address), the seed, the generator's epoch (read
+before the column is made) and t_no_rills; the epoch is bumped by every
+change of settings, pattern library or hook, as the jagged caches already
+relied on. Built tiles are the same: a hash of 75 tiles' arrays and 4800
+columns' tops matched with the caches on and bypassed, fit off and on.
+
+| 98 tiles, `--stages --sky`, three runs each | before | after |
+|---|---|---|
+| a tile, mean | 20.3 ms | 19.1 ms |
+| sky light, mean | 6.2 ms | 5.3 ms |
+| sample, mean | 10.4 ms | 10.2 ms |
+
+(A pdb build; the sample's own columns are mostly new, so the gain is the
+sky light's.)
+
+**A thread's caches are freed when it ends.** They were plain pointers made
+on first use and never freed (~3 MB a thread if it touched them all: the
+jagged caves' 1.3 MB, the cave nodes' 0.8, the jagged top's 0.6). Threads
+that live for one call -- the collapse survey's prefetch (TerrainCollapse.md
+8.5), the cave sight's section crew -- left theirs: 800 surveys at fresh
+places grew the process from 414 to 796 MB; now 402 to 454. The pattern
+view each thread keeps (terrain_fit) is freed too; it held the library.
+
+**The flight (`--gate=flight`) on this PC**: its slow frames are drawing, not
+the world -- each prints the clock's parts now (FrameClock) and the
+pipelines compiled in it. 6-8 of 900 frames over 33 ms, worst 42-50 ms,
+draw 30-46 ms with the GPU at 0.4-5 ms, no pipelines compiled, the world's
+own parts under 1 ms. The test window holds 60 fps even with
+`--disable-vsync`, so a frame a little over 16.6 ms shows as 33. Frames of
+100-300 ms seen earlier were other chats' runs beside it (and the profiler
+itself, which stops the main thread to read it).
+
+Left, largest first: the columns' own noise (~15 % of a tile -- a coarse
+grid as the caves' would change the surface); the sky light reading a ring
+of columns past the tile that its neighbours read again (~4 %); loading the
+mine world -- generating 5.2-5.9 s, the item icons 7.0-7.8 s.
+
+Checks (2026-12-21): terrain_audit, terrain_collapse, terrain_bricks,
+terrain_hash, terrain_nav, terrain_vis, mine_world, cave_sight,
+mine_buildings, fluid (90/90) pass; cave_biome_cost reports as before;
+`--gate=collapse` passes (worst survey 95.9 ms, was 114), `--gate=handover`
+passes.
