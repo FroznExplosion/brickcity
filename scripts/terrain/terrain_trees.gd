@@ -414,6 +414,12 @@ func solid_counts() -> Vector2i:
 
 
 func _exit_tree() -> void:
+	# The scatters in flight call the world's chance and variant callables:
+	# freed under them at quit, the engine crashed on a worker (2026-12-21,
+	# --gate=load, 7 quits in 24).
+	for c in _scatters:
+		WorkerThreadPool.wait_for_task_completion(int(_scatters[c][0]))
+	_scatters.clear()
 	for c in _solid.keys():
 		_unsolid(c)
 	for v in _trunk_shapes:
