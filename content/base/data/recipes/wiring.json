@@ -130,6 +130,8 @@
 		{ "name": "Stress gauge", "inputs": { "iron_ingot": 2, "cable": 2, "glass": 1 }, "station": "workbench", "output": "stress_gauge", "category": "items" },
 		{ "name": "Belt", "inputs": { "wood": 4, "iron_ingot": 1 }, "station": "workbench", "output": "belt", "count": 4, "category": "items" },
 		{ "name": "Windmill", "inputs": { "wood": 20, "iron_ingot": 1 }, "station": "workbench", "output": "windmill", "category": "items" },
+		{ "name": "Sloped belt", "inputs": { "belt": 2 }, "station": "workbench", "output": "belt_slope", "count": 2, "category": "items" },
+		{ "name": "Hinge bearing", "inputs": { "iron_ingot": 4, "#stone": 4 }, "station": "workbench", "output": "hinge_bearing", "category": "items" },
 		{ "name": "Mechanical bearing", "inputs": { "iron_ingot": 4, "#stone": 8 }, "station": "workbench", "output": "mechanical_bearing", "category": "items" },
 		{ "name": "Rope pulley", "inputs": { "wood": 6, "iron_ingot": 3 }, "station": "workbench", "output": "rope_pulley", "category": "items" },
 		{ "name": "Mechanical pump", "inputs": { "iron_ingot": 4, "pipe": 2 }, "station": "workbench", "output": "mechanical_pump", "category": "items" }

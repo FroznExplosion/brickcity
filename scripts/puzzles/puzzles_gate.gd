@@ -667,7 +667,14 @@ func run(host: Node) -> void:
 	var g_sol: Array = PuzzleSites.solution(wr, s)
 	_hold(&"stone")
 	var g_rmbs := 0
+	# K6 (MineKinetics.md 12): the motor put the WRONG way round first
+	# (shift + RMB, as the player's), so the pegs alone do not solve it.
+	var g_mo := PuzzleGears.motor_of(wr, s)
+	if PuzzleGears.motor_dir(wr, s) == int(s.data.need):
+		wr.use_device(g_mo, "use2")
 	for g_p in g_sol:
+		if int(g_p[0]) < 0:
+			continue
 		var gc := PuzzleSites._vi(s.data.cells[int(g_p[0])])
 		for i in 3:
 			if wr.devices[gc].item == g_p[1]:
@@ -675,12 +682,18 @@ func run(host: Node) -> void:
 			await _rmb_device(wr, gc)
 			g_rmbs += 1
 	var g_set: bool = PuzzleGears.states_now(wr, s) == s.data.answer
-	check("gear lock: %d pegs set by %d RMBs, as the answer" % [g_sol.size(), g_rmbs], g_set)
+	check("gear lock: %d pegs set by %d RMBs, as the answer" % [g_sol.size() - 1, g_rmbs], g_set)
 	await w._frames(30)
 	var g_meter := PuzzleGears.meter_of(wr, s)
-	var g_rpm := absf(float(wr.devices[g_meter].get("rpm", 0.0)))
-	check("gear lock: the real meter at %.0f rpm, the tablet asks %d (the motor %d)" % [g_rpm, int(s.data.t), int(s.data.m)],
-			absf(g_rpm - float(s.data.t)) < 0.01)
+	var g_wrong := float(wr.devices[g_meter].get("rpm", 0.0))
+	check("gear lock: the pegs right, the motor the wrong way round: the meter at %.0f, not solved" % g_wrong,
+			absf(g_wrong + float(s.data.t) * float(s.data.way)) < 0.01 and not bool(s.solved))
+	check("gear lock: the held motor turns round by shift + RMB", wr.use_device(g_mo, "use2")
+			and PuzzleGears.motor_dir(wr, s) == int(s.data.need))
+	await w._frames(30)
+	var g_rpm := float(wr.devices[g_meter].get("rpm", 0.0))
+	check("gear lock: the real meter at %.0f rpm, the tablet asks %d %s (the motor %d)" % [g_rpm, int(s.data.t),
+			PuzzleGears.way_name(int(s.data.way)), int(s.data.m)], absf(g_rpm - float(s.data.t) * float(s.data.way)) < 0.01)
 	await _picture(_site_mid(s), _over(s) * 0.45, "puzzles_gear_lock_set.png")
 	check("gear lock: held, solved", bool(s.solved))
 	s.solved = false

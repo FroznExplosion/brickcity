@@ -41,21 +41,25 @@ extends RefCounted
 ## turntable turned a quarter for each quarter turn of the shaft under it),
 ## the rope pulley (a winch: a course for each half turn, up or down by the
 ## way it turns) and the mechanical pump (WiringPipes' pump, turned).
+##
+## K6 (Docs/MineKinetics.md 12): the sloped belt (`belt_slope`: a plate up a
+## stud, joined where belts' tops meet, `belt_ends`), the hinge bearing and
+## windmill sails of bricks (KineticSwing: bricks turned off the grid).
 
 const KINDS := {&"shaft": "shaft", &"cog": "cog", &"large_cog": "large", &"gearbox": "gearbox",
 		&"hand_crank": "crank", &"motor": "motor", &"clutch": "clutch", &"gearshift": "shift",
 		&"speedometer": "meter", &"water_wheel": "wheel", &"fan": "fan", &"millstone": "mill",
 		&"mechanical_press": "press", &"mechanical_drill": "drill", &"mechanical_saw": "saw",
 		&"stress_gauge": "gauge", &"belt": "belt", &"windmill": "windmill", &"mechanical_bearing": "bearing",
-		&"rope_pulley": "pulley", &"mechanical_pump": "pump"}
+		&"rope_pulley": "pulley", &"mechanical_pump": "pump", &"belt_slope": "belt", &"hinge_bearing": "hinge"}
 ## Parts that join along their axis (all but the gearbox).
 const AXIAL := ["shaft", "cog", "large", "crank", "motor", "clutch", "shift", "meter", "wheel", "fan",
-		"mill", "press", "drill", "saw", "gauge", "belt", "windmill", "pulley", "pump"]
+		"mill", "press", "drill", "saw", "gauge", "belt", "windmill", "pulley", "pump", "hinge"]
 ## Stress (K2): what a source can drive, stress units (SU), at any speed...
 const CAPACITY := {"crank": 256.0, "motor": 1024.0, "wheel": 512.0, "windmill": 512.0}
 ## ... and what a machine takes, SU a rpm (so faster costs more).
 const IMPACT := {"fan": 2.0, "mill": 4.0, "press": 8.0, "drill": 4.0, "saw": 4.0, "belt": 0.5, "bearing": 2.0,
-		"pulley": 4.0, "pump": 4.0}
+		"pulley": 4.0, "pump": 4.0, "hinge": 2.0}
 const CRANK_RPM := 32.0
 const CRANK_TICKS := 20
 const MOTOR_RPM := [16, 32, 64, 128]
@@ -68,12 +72,12 @@ const STEP := [Vector3i(1, 0, 0), Vector3i(0, 3, 0), Vector3i(0, 0, 1)]
 ## Radius of what turns, studs (what stands on it is carried at w * r).
 const RADIUS := {"shaft": 0.3, "cog": 0.48, "large": 1.45, "crank": 0.3, "motor": 0.3, "clutch": 0.3,
 		"shift": 0.3, "meter": 0.3, "wheel": 0.95, "fan": 0.3, "mill": 0.45, "press": 0.3, "drill": 0.3,
-		"saw": 0.3, "gauge": 0.3, "belt": 0.3, "windmill": 0.3, "bearing": 0.95, "pulley": 0.3, "pump": 0.3}
+		"saw": 0.3, "gauge": 0.3, "belt": 0.3, "windmill": 0.3, "bearing": 0.95, "pulley": 0.3, "pump": 0.3, "hinge": 0.3}
 ## Parts whose axis lies across their facing (laid facing the way they run,
 ## or the way their rope goes).
 const ACROSS := ["belt", "pulley"]
 ## Parts nothing standing on is carried by (a case round what turns).
-const NO_FLOOR := ["gearbox", "fan", "windmill", "bearing", "pulley", "pump"]
+const NO_FLOOR := ["gearbox", "fan", "windmill", "bearing", "pulley", "pump", "hinge"]
 const COL_IRON := Color(0.55, 0.56, 0.6)
 const COL_WOOD := Color(0.55, 0.38, 0.22)
 const COL_BRASS := Color(0.8, 0.64, 0.3)
@@ -112,6 +116,26 @@ static func axis_for(item: StringName, f: int) -> int:
 static func front_of(c: Vector3i, d: Dictionary) -> Vector3i:
 	var f := int(d.facing)
 	return c + (Vector3i(0, 3, 0) if f == FACE_UP else SIDES[clampi(f, 0, 3)])
+
+
+## A belt's rise a step along +x or +z, the way it runs (K6): 0 flat; a
+## sloped one rises a plate a stud toward its facing.
+static func belt_rise(item: StringName, facing: int) -> int:
+	if item != &"belt_slope":
+		return 0
+	return 1 if facing == 0 or facing == 2 else -1
+
+
+## A belt's top at its - end and its + end (along the way it runs), plate
+## rows: (x: the - end, y: the + end).
+static func belt_ends(c: Vector3i, item: StringName, facing: int) -> Vector2i:
+	var r := belt_rise(item, facing)
+	return Vector2i(c.y + 1 + (1 if r < 0 else 0), c.y + 1 + (1 if r > 0 else 0))
+
+
+## A sloped belt's tilt: a plate up a stud.
+static func slope_angle() -> float:
+	return atan2(BrickWorld.get_plate_metres(), BrickWorld.get_stud_metres())
 
 
 ## The two steps across axis `ax` (its plane).
@@ -157,11 +181,17 @@ static func joins(w) -> Dictionary:
 					if adj.has(n) and kind(w.devices[n].item) == "cog" and axis_of(w.devices[n]) == ax:
 						_link(adj, c, n, -2.0)
 		if k == "belt":
-			# Belts end to end (along the way they run) run together.
+			# Belts end to end (along the way they run) run together; a
+			# sloped one (K6) meets the next where their tops meet: a plate
+			# up or down.
 			var ax := axis_of(d)
-			var n: Vector3i = c + (STEP[2] if ax == 0 else STEP[0])
-			if adj.has(n) and kind(w.devices[n].item) == "belt" and axis_of(w.devices[n]) == ax:
-				_link(adj, c, n, 1.0)
+			var ends := belt_ends(c, d.item, int(d.facing))
+			for dy in [0, 1, -1]:
+				var n: Vector3i = c + (STEP[2] if ax == 0 else STEP[0]) + Vector3i(0, dy, 0)
+				if adj.has(n) and kind(w.devices[n].item) == "belt" and axis_of(w.devices[n]) == ax \
+						and belt_ends(n, w.devices[n].item, int(w.devices[n].facing)).x == ends.y:
+					_link(adj, c, n, 1.0)
+					break
 		if k == "bearing":
 			# Turned by an upright part under any of its four studs.
 			var got := {}
@@ -196,6 +226,9 @@ static func _axial(w, c: Vector3i, n: Vector3i, ax: int):
 		return -1.0 if axis_of(a) == ax and AXIAL.has(ka) and _open(w, c, a) else null   # c on its - face
 	if axis_of(a) != ax or axis_of(b) != ax or not _open(w, c, a) or not _open(w, n, b):
 		return null
+	if ka == "belt" and kb == "belt" and belt_ends(c, a.item, int(a.facing)) - Vector2i(c.y, c.y) \
+			!= belt_ends(n, b.item, int(b.facing)) - Vector2i(n.y, n.y):
+		return null   # side by side, a wide belt: the same slope (K6)
 	var r := 1.0
 	if ka == "shift" and _powered(w, c) and front_of(c, a) == n:
 		r = -r
@@ -300,7 +333,7 @@ static func solve(w) -> void:
 		var use := 0.0
 		if not jam:
 			for c in srcs:
-				cap += float(CAPACITY.get(kind(w.devices[c].item), 0.0))
+				cap += capacity_of(w.devices[c])
 			for c in comp:
 				use += float(IMPACT.get(kind(w.devices[c].item), 0.0)) * absf(float(speed.get(c, 0.0)))
 		var over := not jam and use > cap + EPS
@@ -347,6 +380,7 @@ static func _gauge(w, c: Vector3i, use: float, cap: float) -> void:
 static func evaluate(w) -> void:
 	var any := false
 	var machines: Array = []
+	var swings: Array = []
 	for c in w.devices:
 		var d: Dictionary = w.devices[c]
 		if not is_kinetic(d.item):
@@ -359,6 +393,9 @@ static func evaluate(w) -> void:
 			d["flow_rpm"] = KineticMachines.wheel_rpm(w, c, d)
 		elif k == "windmill":
 			d["wind_rpm"] = KineticMachines.windmill_rpm(w, c, d)
+			swings.append(c)
+		elif k == "hinge":
+			swings.append(c)
 		elif KineticMachines.MACHINES.has(k):
 			machines.append(c)
 	if not any:
@@ -371,7 +408,17 @@ static func evaluate(w) -> void:
 		w.set_meta("kin_sig", sig)
 		solve(w)
 	KineticMachines.tick(w, machines)
+	KineticSwing.tick(w, swings)
 	carry(w)
+
+
+## What a source drives, SU: its kind's, or a windmill's sails of bricks
+## (K6: more sail, more strength).
+static func capacity_of(d: Dictionary) -> float:
+	var k := kind(d.item)
+	if k == "windmill" and float(d.get("sail_su", 0.0)) > 0.0:
+		return float(d.sail_su)
+	return float(CAPACITY.get(k, 0.0))
 
 
 ## Is any part turning (the wiring keeps ticking: what stands on it).
@@ -447,7 +494,7 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 			var st: Array = d.get("stress", [0.0, 0.0])
 			out.append("stress %d of %d SU: gives the wiring %d" % [roundi(float(st[0])), roundi(float(st[1])), int(d.out)])
 	if CAPACITY.has(kind(d.item)):
-		out.append("drives up to %d SU" % int(CAPACITY[kind(d.item)]))
+		out.append("drives up to %d SU" % int(capacity_of(d)))
 	if IMPACT.has(kind(d.item)):
 		out.append("takes %d SU a rpm (%d now)" % [int(IMPACT[kind(d.item)]), roundi(float(IMPACT[kind(d.item)]) * absf(rpm_of(d)))])
 	out.append_array(KineticMachines.readout(w, c, d))
@@ -459,6 +506,8 @@ static func save_extra(d: Dictionary, e: Dictionary) -> void:
 		e["dir"] = int(d.dir)
 	if is_kinetic(d.item) and d.has("slots"):
 		e["slots"] = Inventory._save_array(d.slots)
+	if is_kinetic(d.item):
+		KineticSwing.save_extra(d, e)
 
 
 static func restore_extra(d: Dictionary, e: Dictionary) -> void:
@@ -468,6 +517,8 @@ static func restore_extra(d: Dictionary, e: Dictionary) -> void:
 		var slots := Inventory._empty(KineticMachines.SLOTS)
 		Inventory._load_array(slots, e.slots)
 		d["slots"] = slots
+	if is_kinetic(d.item):
+		KineticSwing.restore_extra(d, e)
 
 
 ## Is a part held where it stands (MineWiring._supported)? Ground or another
@@ -502,6 +553,7 @@ static func on_place(w, c: Vector3i, d: Dictionary) -> void:
 static func on_remove(w, c: Vector3i, d: Dictionary) -> void:
 	if is_kinetic(d.item):
 		KineticMachines.on_remove(w, c, d)
+		KineticSwing.on_remove(w, c, d)
 
 
 # --- drawing ----------------------------------------------------------------------
@@ -564,7 +616,7 @@ static func build(w, root: Node3D, item: StringName, box: AABB, facing: int) -> 
 			_box_shape(body, box.size, Vector3(0, mid_y, 0))
 			root.set_meta("turning", [])
 			return
-		"wheel", "fan", "mill", "press", "drill", "saw", "belt", "windmill", "bearing", "pulley", "pump":
+		"wheel", "fan", "mill", "press", "drill", "saw", "belt", "windmill", "bearing", "pulley", "pump", "hinge":
 			KineticMachines.build(w, root, k, box, facing, axis, body, parts, length)
 		"motor", "crank", "meter", "gauge":
 			var c := COL_CASE if k != "crank" else COL_WOOD.darkened(0.2)
@@ -608,6 +660,14 @@ static func build(w, root: Node3D, item: StringName, box: AABB, facing: int) -> 
 				w._add_box(root, Vector3(stud * 0.8, plate * 1.6, stud * 0.8), Vector3(0, mid_y, 0),
 						w._mat(Color(0.75, 0.55, 0.2) if k == "clutch" else Color(0.3, 0.45, 0.7), 0.5))
 			_cyl_shape(body, stud * float(RADIUS.get(k, 0.3)), length, axis.position, axis.basis)
+	var turning := commit(parts, axis)
+	turning.append_array(root.get_meta("turning_extra", []))
+	root.set_meta("turning", turning)
+
+
+## The turning pieces merged into one mesh a colour under `parent` (the
+## shader turns each about its own origin, on the axis).
+static func commit(parts: Dictionary, parent: Node3D) -> Array:
 	var turning: Array = []
 	for key in parts:
 		var st := SurfaceTool.new()
@@ -616,9 +676,9 @@ static func build(w, root: Node3D, item: StringName, box: AABB, facing: int) -> 
 		var mi := MeshInstance3D.new()
 		mi.mesh = st.commit()
 		mi.material_override = spin_mat(parts[key][0])
-		axis.add_child(mi)
+		parent.add_child(mi)
 		turning.append(mi)
-	root.set_meta("turning", turning)
+	return turning
 
 
 static func add_part(parts: Dictionary, col: Color, m: Mesh, xf: Transform3D) -> void:
@@ -649,6 +709,10 @@ static func _box_mesh(size: Vector3) -> BoxMesh:
 
 ## The axis node's basis for a part (local +Y its axis).
 static func axis_basis(item: StringName, facing: int) -> Basis:
+	if item == &"belt_slope" and facing >= 0 and facing < 4:
+		# Tilted about its axis (across the way it runs) to rise toward its facing.
+		var up := Vector3(SIDES[facing])
+		return Basis(up.cross(Vector3.UP).normalized(), slope_angle()) * _axis_basis(2 if facing <= 1 else 0)
 	match axis_for(item, facing):
 		1:
 			return Basis.IDENTITY
@@ -696,6 +760,9 @@ static func show(w, d: Dictionary, node: Node3D, c = null) -> void:
 		still.transform = axis.transform
 	if c != null and kind(d.item) == "pulley":
 		WiringWinch.show(w, c, d, node)   # its rope
+	var sails := node.get_node_or_null("Axis/Sails") as Node3D
+	if sails != null:
+		sails.visible = not bool(d.get("brick_sails", false))   # sails of bricks instead (K6)
 	var rpm := 0.0 if stopped(d) else rpm_of(d)
 	for t in node.get_meta("turning", []):
 		if not is_instance_valid(t):
@@ -766,8 +833,17 @@ static func motion_at(w, c: Vector3i, feet: Vector3) -> Array:
 			var r := Vector3(feet.x - mid.x, 0.0, feet.z - mid.z)
 			return [Vector3(om * r.z, 0.0, -om * r.x), om]
 		0:
-			return [Vector3(0.0, 0.0, om * float(RADIUS.get(kind(d.item), 0.3)) * w._stud), 0.0]
-	return [Vector3(-om * float(RADIUS.get(kind(d.item), 0.3)) * w._stud, 0.0, 0.0), 0.0]
+			return [_up_slope(d, Vector3(0.0, 0.0, om * float(RADIUS.get(kind(d.item), 0.3)) * w._stud), w), 0.0]
+	return [_up_slope(d, Vector3(-om * float(RADIUS.get(kind(d.item), 0.3)) * w._stud, 0.0, 0.0), w), 0.0]
+
+
+## A sloped belt's top moves up (or down) its slope as well (K6).
+static func _up_slope(d: Dictionary, v: Vector3, w) -> Vector3:
+	var r := belt_rise(d.item, int(d.facing))
+	if r == 0:
+		return v
+	v.y = (v.x + v.z) * float(r) * float(w._plate) / float(w._stud)
+	return v
 
 
 ## Every pawn on a turning part carried (Pawn.floor_move, floor_turn); those

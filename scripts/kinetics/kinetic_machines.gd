@@ -195,7 +195,14 @@ static func sweep(w, c: Vector3i, d: Dictionary) -> Array[Vector3i]:
 
 
 ## WIND_RPM while the sweep is clear (no ground, no other part), else 0.
+## With bricks on its front (K6) those are its sails: their own sweep.
 static func windmill_rpm(w, c: Vector3i, d: Dictionary) -> float:
+	var bs: Dictionary = KineticSwing.sails(w, c, d)
+	if bs.has("stall") or not (bs.get("cells", []) as Array).is_empty():
+		var why: String = ("its sails of bricks: %s" % bs.stall) if bs.has("stall") \
+				else KineticSwing.sweep_blocked(w, c, d, bs.cells)
+		d["blocked"] = why
+		return 0.0 if why != "" else wind_rpm_at(w, c)
 	var cells := sweep(w, c, d)
 	if cells.is_empty():
 		d["blocked"] = "lay it on its side: sails turn on a level axle"
@@ -498,8 +505,11 @@ static func _belt(w, c: Vector3i, d: Dictionary) -> void:
 	if v.length() < 1e-4:
 		return
 	var on := AABB(box.position - Vector3(0.02, 0.02, 0.02), box.size + Vector3(0.04, 0.6, 0.04))
+	var rise := Kinetics.belt_rise(d.item, int(d.facing))
+	var ends := Kinetics.belt_ends(c, d.item, int(d.facing))
+	var run_x := Kinetics.axis_of(d) == 2   # its axis across the way it runs
 	var step := Vector3i(signi(roundi(signf(v.x))), 0, signi(roundi(signf(v.z))))
-	var into = w._device_at(c + step)
+	var into = w._device_at(c + step + Vector3i(0, maxi(signi(roundi(signf(v.y))), 0), 0))
 	var feed: Dictionary = {}
 	if into != null and w.devices.has(into) and has_slots(Kinetics.kind(w.devices[into].item)):
 		feed = w.devices[into]
@@ -544,9 +554,16 @@ static func _belt(w, c: Vector3i, d: Dictionary) -> void:
 					cs.count = cleft
 				i += 1
 				continue
+		if rise != 0:
+			# Up (or down) a sloped belt (K6): on its top, held there while on
+			# it; off its end it falls (onto the next belt, or the ground).
+			var u: float = ((ahead.x - box.position.x) if run_x else (ahead.z - box.position.z)) / float(w._stud)
+			if u >= 0.0 and u <= 1.0:
+				ahead.y = (float(ends.x) + float(ends.y - ends.x) * u) * float(w._plate)
 		if not w._solid(Vector3i(floori(ahead.x / w._stud), floori((ahead.y + 0.02) / w._plate), floori(ahead.z / w._stud))):
+			var u2: float = ((ahead.x - box.position.x) if run_x else (ahead.z - box.position.z)) / float(w._stud)
 			dr.pos = ahead
-			dr.rest = false
+			dr.rest = rise != 0 and u2 >= 0.0 and u2 <= 1.0
 		i += 1
 	if took and w.host != null and w.host.has_method("world_items_changed"):
 		w.host.world_items_changed()
@@ -661,6 +678,13 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 				out.append(str(d.blocked))
 			else:
 				out.append("the wind turns it at %d rpm here; higher over the sea, faster (shift + RMB: the other way)" % int(wind_rpm_at(w, c)))
+			if float(d.get("sail_su", 0.0)) > 0.0:
+				out.append("sails of bricks: %d studs of sail" % roundi(float(d.sail_su) / KineticSwing.SAIL_SU))
+		"hinge":
+			out.append("turns the bricks on its front with its shaft, a quarter turn at most either way; laid again at 0")
+			out.append("at %d degrees%s" % [roundi(rad_to_deg(float(d.get("ang", 0.0)))), " (off the grid)" if d.has("swing") else ""])
+			if str(d.get("stall", "")) != "":
+				out.append("stalled: %s" % d.stall)
 		"bearing":
 			out.append("turns the bricks on its top a quarter for each quarter turn")
 			if Kinetics.axis_of(d) == 1 and str(d.get("stall", "")) != "":
@@ -739,14 +763,35 @@ static func build(w, root: Node3D, k: String, box: AABB, facing: int, axis: Node
 			var run := Vector3(0, 0, 1) if Kinetics.axis_for(item_of(k), facing) == 0 else Vector3(1, 0, 0)
 			var vert := Vector3(1, 0, 0) if run.z != 0.0 else Vector3(0, 0, 1)
 			var plate: float = w._plate
-			w._add_box(still, run * stud * 0.98 + Vector3(0, stud * 0.9, 0) + vert * plate * 0.7, Vector3.ZERO,
+			# A sloped belt (K6, two plates tall) is the same band tilted
+			# about its axis (Kinetics.axis_basis), a little longer.
+			var slope := box.size.y > plate * 1.5
+			var cosa := cos(Kinetics.slope_angle()) if slope else 1.0
+			w._add_box(still, run * stud * 0.98 / cosa + Vector3(0, stud * 0.9, 0) + vert * plate * 0.7, Vector3.ZERO,
 					w._mat(Color(0.2, 0.19, 0.19), 0.9))
 			for e in [-1.0, 1.0]:
 				Kinetics.add_part(parts, iron, Kinetics._cyl_mesh(plate * 0.42, stud * 0.94, 10),
-						Transform3D(Basis.IDENTITY, run * e * stud * 0.38))
+						Transform3D(Basis.IDENTITY, run * e * stud * 0.38 / cosa))
 				Kinetics.add_part(parts, Color(0.3, 0.3, 0.32), Kinetics._box_mesh(Vector3(plate * 0.86, stud * 0.1, plate * 0.12) if run.z == 0.0 else Vector3(plate * 0.12, stud * 0.1, plate * 0.86)),
-						Transform3D(Basis.IDENTITY, run * e * stud * 0.38))
-			Kinetics._box_shape(body, box.size, Vector3(0, box.size.y * 0.5, 0))
+						Transform3D(Basis.IDENTITY, run * e * stud * 0.38 / cosa))
+			if slope:
+				# A ramp to walk up: a tilted slab whose top runs from a plate up
+				# at its low end to two at its high end.
+				var up := Vector3(Kinetics.SIDES[clampi(facing, 0, 3)])
+				var tilt := Basis(up.cross(Vector3.UP).normalized(), Kinetics.slope_angle())
+				var size := Vector3(stud, plate * 0.6, stud / cosa) if up.x == 0.0 else Vector3(stud / cosa, plate * 0.6, stud)
+				var cs := CollisionShape3D.new()
+				var bs := BoxShape3D.new()
+				bs.size = size
+				cs.shape = bs
+				cs.basis = tilt
+				cs.position = Vector3(0, plate * 1.5 - plate * 0.3 / cosa, 0)
+				body.add_child(cs)
+				# The middle of the band at the middle of the slope.
+				axis.position.y = plate * 1.5 - plate * 0.35 / cosa
+				still.position.y = axis.position.y
+			else:
+				Kinetics._box_shape(body, box.size, Vector3(0, box.size.y * 0.5, 0))
 		"windmill":
 			w._add_box(root, Vector3(stud * 0.7, box.size.y, stud * 0.7), Vector3(0, box.size.y * 0.5, 0),
 					w._mat(Kinetics.COL_WOOD.darkened(0.25), 0.8))
@@ -754,15 +799,33 @@ static func build(w, root: Node3D, k: String, box: AABB, facing: int, axis: Node
 					Transform3D(Basis.IDENTITY, Vector3(0, fs * length * 0.5, 0)))
 			Kinetics.add_part(parts, Kinetics.COL_WOOD, Kinetics._cyl_mesh(stud * 0.22, length * 0.3, 10),
 					Transform3D(Basis.IDENTITY, Vector3(0, fs * length, 0)))
+			# The drawn sails on a node of their own: hidden when bricks on
+			# its front are its sails (K6, KineticSwing).
 			var reach := stud * float(SAIL) * 0.98
+			var sp := {}
 			for i in 4:
 				var a := TAU * i / 4.0
 				var dir := Vector3(cos(a), 0, sin(a))
 				var rot := Basis(Vector3.UP, -a)
-				Kinetics.add_part(parts, Kinetics.COL_WOOD, Kinetics._box_mesh(Vector3(reach, stud * 0.06, stud * 0.08)),
+				Kinetics.add_part(sp, Kinetics.COL_WOOD, Kinetics._box_mesh(Vector3(reach, stud * 0.06, stud * 0.08)),
 						Transform3D(rot, dir * reach * 0.5 + Vector3(0, fs * length, 0)))
-				Kinetics.add_part(parts, Color(0.9, 0.87, 0.78), Kinetics._box_mesh(Vector3(reach * 0.7, stud * 0.03, stud * 0.5)),
+				Kinetics.add_part(sp, Color(0.9, 0.87, 0.78), Kinetics._box_mesh(Vector3(reach * 0.7, stud * 0.03, stud * 0.5)),
 						Transform3D(rot, dir * reach * 0.6 + Vector3(0, fs * length, 0) + rot * Vector3(0, 0, stud * 0.25)))
+			var sails := Node3D.new()
+			sails.name = "Sails"
+			axis.add_child(sails)
+			root.set_meta("turning_extra", Kinetics.commit(sp, sails))
+			Kinetics._box_shape(body, box.size, Vector3(0, box.size.y * 0.5, 0))
+		"hinge":
+			# A squat iron case, its axle out of the front into a plate the
+			# bricks are fixed to (turning).
+			w._add_box(still, Vector3(stud * 0.9, length * 0.6, stud * 0.9), Vector3(0, -fs * length * 0.18, 0),
+					w._mat(Color(0.33, 0.34, 0.38), 0.55))
+			Kinetics.add_part(parts, iron, Kinetics._cyl_mesh(stud * 0.14, length), Transform3D.IDENTITY)
+			Kinetics.add_part(parts, Color(0.62, 0.64, 0.68), Kinetics._cyl_mesh(stud * 0.42, length * 0.14, 16),
+					Transform3D(Basis.IDENTITY, Vector3(0, fs * length * 0.42, 0)))
+			Kinetics.add_part(parts, Color(0.85, 0.2, 0.15), Kinetics._box_mesh(Vector3(stud * 0.5, length * 0.16, stud * 0.08)),
+					Transform3D(Basis.IDENTITY, Vector3(stud * 0.12, fs * length * 0.43, 0)))
 			Kinetics._box_shape(body, box.size, Vector3(0, box.size.y * 0.5, 0))
 		"bearing":
 			var plate: float = w._plate

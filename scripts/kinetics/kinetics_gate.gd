@@ -33,6 +33,21 @@ extends RefCounted
 ##   - a rope pulley on a ledge turned by a hand crank on its axle: the
 ##     placed brick under its rope wound up off the ground, then let down.
 ## Picture: kinetic_k3.png.
+##
+## K6 (section 12), on a stone platform two courses up on the +x, +z side
+## (out of the K2 water's way):
+##   - a flat belt, three sloped belts a course up and a flat one at the
+##     top on a motor: the player on foot on a slope carried up it, a brick
+##     of stone dropped on the bottom ridden up to the top;
+##   - a drawbridge: a deck of three lapped bricks over a pit on a hinge
+##     bearing, a motor and a gearshift behind it, each on a lever: the
+##     gearshift's lever on and the motor's: the deck rises a quarter turn,
+##     off the grid; the gearshift's off: down, laid as the same bricks;
+##   - a windmill on a tower with a cross of bricks on its front: its sails,
+##     lifted and turning at the wind's speed; a brick put in their sweep: it
+##     stops, they turn on to a half turn and are laid there.
+## Pictures: kinetic_slope.png, kinetic_drawbridge.png (raised),
+## kinetic_sails.png, kinetic_sails_later.png.
 
 var w
 var fails: Array = []
@@ -134,6 +149,7 @@ func run(host: Node) -> void:
 	w.set_on_foot(false)
 	await _k2(wr, x0, y, z0)
 	await _k3(wr, x0, y, z0)
+	await _k6(wr, x0, y, z0)
 	print("[kinetic-gate] %s" % ("KINETIC-GATE PASS" if fails.is_empty() else "KINETIC-GATE FAIL: " + "; ".join(fails)))
 	w.get_tree().quit(0 if fails.is_empty() else 1)
 
@@ -437,3 +453,140 @@ func _k3(wr: MineWiring, x0: int, y: int, z0: int) -> void:
 	while Time.get_ticks_msec() - t4 < 4000 and not _is_brick(Vector3i(x0 + 13, y, zr), 1, 1):
 		await w._frames(5)
 	check("shift + RMB on the crank: let back down to the ground", _is_brick(Vector3i(x0 + 13, y, zr), 1, 1))
+
+
+# --- K6 (Docs/MineKinetics.md 12) ----------------------------------------------------------
+
+func _k6(wr: MineWiring, x0: int, y: int, z0: int) -> void:
+	var stone := BrickTerrain.MAT_STONE
+	var dark := BrickTerrain.MAT_DARK_STONE
+	var py := y + 6
+	w.terrain_edited(BrickTerrain.fill_box(Vector3i(x0 + 9, y, z0 + 1), Vector3i(x0 + 20, py - 1, z0 + 12), stone, false))
+	await w._frames(10)
+	# The sloped belts: +z, up three plates, a wall at the top's end.
+	var xs := x0 + 18
+	var zb := z0 + 3
+	var ok := wr.place_device(Vector3i(xs - 1, py, zb), &"motor", false, true, 0, 1) \
+			and wr.place_device(Vector3i(xs - 2, py, zb), &"lever", false, true) \
+			and wr.place_device(Vector3i(xs, py, zb), &"belt", false, true, 2)
+	for i in 3:
+		if i > 0:
+			w.terrain_edited(BrickTerrain.fill_box(Vector3i(xs, py, zb + 1 + i), Vector3i(xs, py + i - 1, zb + 1 + i), stone, false))
+		ok = ok and wr.place_device(Vector3i(xs, py + i, zb + 1 + i), &"belt_slope", false, true, 2)
+	w.terrain_edited(BrickTerrain.fill_box(Vector3i(xs, py, zb + 4), Vector3i(xs, py + 2, zb + 4), stone, false))
+	w.terrain_edited(BrickTerrain.fill_box(Vector3i(xs, py + 3, zb + 5), Vector3i(xs, py + 8, zb + 5), stone, false))
+	ok = ok and wr.place_device(Vector3i(xs, py + 3, zb + 4), &"belt", false, true, 2)
+	# The drawbridge: motor, gearshift, hinge facing +x; the deck out along +z
+	# over a pit, two 2x3 bricks and a 2x4 lapping them.
+	var xh := x0 + 12
+	var zh := z0 + 3
+	var hinge := Vector3i(xh, py, zh)
+	var mlever := Vector3i(xh - 3, py, zh)
+	var slever := Vector3i(xh - 1, py, zh - 1)
+	ok = ok and wr.place_device(Vector3i(xh - 2, py, zh), &"motor", false, true, 0, 0) \
+			and wr.place_device(Vector3i(xh - 1, py, zh), &"gearshift", false, true, 0) \
+			and wr.place_device(hinge, &"hinge_bearing", false, true, 0) \
+			and wr.place_device(mlever, &"lever", false, true) \
+			and wr.place_device(slever, &"lever", false, true)
+	w.terrain_edited(BrickTerrain.fill_box(Vector3i(xh + 1, py - 6, zh + 1), Vector3i(xh + 2, py - 1, zh + 4), 0, false))
+	var deck := [[Vector3i(xh + 1, py, zh), 2, 3], [Vector3i(xh + 1, py, zh + 3), 2, 3], [Vector3i(xh + 1, py + 3, zh + 1), 2, 4]]
+	for b in deck:
+		_lay_brick(b[0], b[1], b[2], dark)
+	# The windmill on a tower, a cross of bricks on its front (x = xw - 1).
+	var xw := x0 + 15
+	var zw := z0 + 9
+	var wy := py + 12
+	w.terrain_edited(BrickTerrain.fill_box(Vector3i(xw, py, zw), Vector3i(xw, wy - 1, zw), stone, false))
+	var mill_w := Vector3i(xw, wy, zw)
+	var wshaft := Vector3i(xw + 1, wy, zw)
+	ok = ok and wr.place_device(mill_w, &"windmill", false, true, 1) and wr.place_device(wshaft, &"shaft", false, true, 0)
+	var sails := [[Vector3i(xw - 1, wy, zw - 3), 1, 7], [Vector3i(xw - 1, wy + 3, zw), 1, 1], [Vector3i(xw - 1, wy + 6, zw), 1, 1],
+			[Vector3i(xw - 1, wy - 3, zw), 1, 1], [Vector3i(xw - 1, wy - 6, zw), 1, 1]]
+	for b in sails:
+		_lay_brick(b[0], b[1], b[2], BrickTerrain.MAT_STONE)
+	check("K6: the sloped belts, the drawbridge and the windmill's sails placed", ok)
+	await w._frames(30)
+
+	# The sloped belts: on foot on the lowest slope.
+	await _rmb(wr, Vector3i(xs - 2, py, zb))
+	await w._frames(10)
+	var sb: AABB = wr.device_box(Vector3i(xs, py, zb + 1))
+	w.set_on_foot(true, Vector3(sb.get_center().x, sb.position.y + plate * 1.5 + 0.05, sb.position.z + stud * 0.4))
+	w.player.drive_uncaptured = true
+	await w._frames(15)
+	var f0: Vector3 = w.player_feet_local()
+	await w._frames(40)
+	var f1: Vector3 = w.player_feet_local()
+	print("[kinetic-gate] the sloped belt: carried %.2f m along z and %.2f m up" % [f1.z - f0.z, f1.y - f0.y])
+	check("K6: on foot on a sloped belt: carried up it (%.2f m along, %.2f m up)" % [f1.z - f0.z, f1.y - f0.y],
+			f1.z - f0.z > 0.15 and f1.y - f0.y > 0.04)
+	w.set_on_foot(false)
+	w._fly_to(sb.get_center() + Vector3(3.0, 3.0, 0.0), Vector3(-1, 0, 0))
+	await w._frames(10)
+	w.drops.spawn(ItemStack.make(&"stone", 3), wr.device_box(Vector3i(xs, py, zb)).get_center() + Vector3(0, 0.2, 0))
+	var top_y := float(py + 4) * plate
+	var got_up := false
+	var tu := Time.get_ticks_msec()
+	var dpos := Vector3.ZERO
+	while Time.get_ticks_msec() - tu < 9000 and not got_up:
+		await w._frames(10)
+		for dr in w.drops.drops:
+			if (dr.stack as ItemStack).id == &"stone" and absf(dr.pos.x - sb.get_center().x) < stud:
+				dpos = dr.pos
+				got_up = got_up or (dr.pos.z > (zb + 4) * stud and dr.pos.y > top_y - plate * 1.5)
+	print("[kinetic-gate] the drop up the slope: at %s after %.1f s (the top belt %.2f m)" % [dpos, (Time.get_ticks_msec() - tu) / 1000.0, top_y])
+	check("K6: a brick of stone dropped on the bottom belt rides up the slope to the top", got_up)
+	await _picture(sb.get_center() + Vector3(0, 0.2, stud * 1.5), Vector3(2.6, 1.4, -0.6), "kinetic_slope.png")
+	await _rmb(wr, Vector3i(xs - 2, py, zb))
+
+	# The drawbridge.
+	check("K6: the deck down is three placed bricks", deck.all(func(b): return _is_brick(b[0], b[1], b[2])))
+	await _rmb(wr, slever)
+	await _rmb(wr, mlever)
+	var hd: Dictionary = wr.devices[hinge]
+	var th := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - th < 4000 and not is_equal_approx(float(hd.get("ang", 0.0)), -PI * 0.5):
+		await w._frames(5)
+	print("[kinetic-gate] the drawbridge: %.0f degrees after %.1f s (%s)" % [rad_to_deg(float(hd.get("ang", 0.0))),
+			(Time.get_ticks_msec() - th) / 1000.0, wr.readout({"device": hinge})])
+	check("K6: the gearshift's lever and the motor's: the deck rises a quarter turn, off the grid",
+			hd.has("swing") and is_equal_approx(float(hd.ang), -PI * 0.5) and not _is_brick(deck[0][0], 2, 3)
+			and BrickTerrain.solid_at(xh + 1, py, zh + 2) == 0)
+	var hm: Vector3 = wr.device_box(hinge).get_center()
+	await _picture(hm + Vector3(stud * 1.5, plate * 7, 0.0), Vector3(0.8, 0.6, -3.0), "kinetic_drawbridge.png")
+	await _rmb(wr, slever)
+	var tdn := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - tdn < 4000 and hd.has("swing"):
+		await w._frames(5)
+	await w._frames(10)
+	check("K6: the gearshift's lever off: down, laid again as the same three bricks",
+			not hd.has("swing") and deck.all(func(b): return _is_brick(b[0], b[1], b[2])))
+	await _rmb(wr, mlever)
+
+	# The windmill's sails of bricks.
+	var md: Dictionary = wr.devices[mill_w]
+	var tw := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - tw < 3000 and not md.has("swing"):
+		await w._frames(5)
+	await w._frames(30)
+	var wind := KineticMachines.wind_rpm_at(wr, mill_w)
+	print("[kinetic-gate] the sails: %s" % wr.readout({"device": mill_w}))
+	check("K6: bricks on the windmill's front are its sails: lifted and turning at %.0f rpm, %d SU" % [wind, int(Kinetics.capacity_of(md))],
+			md.has("swing") and is_equal_approx(absf(Kinetics.rpm_of(wr.devices[wshaft])), wind)
+			and absf(float(md.get("ang", 0.0))) > 0.3 and BrickTerrain.solid_at(xw - 1, wy, zw) == 0)
+	var smid: Vector3 = wr.device_box(Vector3i(xw - 1, wy, zw)).get_center()
+	await _picture(smid, Vector3(-3.6, 0.6, 1.4), "kinetic_sails.png")
+	await _shot_again("kinetic_sails_later.png", 0.5)
+	# A stone column up from the platform into the lower half of their sweep
+	# (a brick alone in the air would fall), not into a cell they lie in.
+	w.terrain_edited(BrickTerrain.fill_box(Vector3i(xw - 1, py, zw + 2), Vector3i(xw - 1, wy - 4, zw + 2), stone, false))
+	var ts := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - ts < 6000 and md.has("swing"):
+		await w._frames(5)
+	await w._frames(10)
+	var home := sails.all(func(b): return _is_brick(b[0], b[1], b[2]))
+	var mir := sails.all(func(b): return _is_brick(Vector3i(b[0].x, 2 * wy - b[0].y, 2 * zw - b[0].z - b[2] + 1), b[1], b[2]))
+	print("[kinetic-gate] the sails stopped after %.1f s: %s (%s)" % [(Time.get_ticks_msec() - ts) / 1000.0,
+			"as built" if home else ("half a turn round" if mir else "neither"), str(md.get("blocked", ""))])
+	check("K6: a brick in their sweep: the windmill stops, its sails laid again at a half turn",
+			not md.has("swing") and (home or mir) and absf(Kinetics.rpm_of(wr.devices[wshaft])) < 0.01)

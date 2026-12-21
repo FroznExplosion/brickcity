@@ -237,6 +237,12 @@ const DEVICES := {
 	# turned by a shaft), the rope pulley (a winch turned by a shaft), the
 	# mechanical pump (WiringPipes' pump, turned).
 	&"belt": {"kind": "kinetic", "plates": 1, "facing": true},
+	# K6 (Docs/MineKinetics.md 12): a belt up a slope, a plate up a stud,
+	# rising the way it faces (two plates tall: its top from 1 to 2).
+	&"belt_slope": {"kind": "kinetic", "plates": 2, "facing": true},
+	# K6: the hinge bearing (a drawbridge): the bricks on its front turned
+	# about its axle, off the grid while turned (KineticSwing).
+	&"hinge_bearing": {"kind": "kinetic", "plates": 3, "facing": true, "up": true},
 	&"windmill": {"kind": "kinetic", "plates": 3, "facing": true},
 	&"mechanical_bearing": {"kind": "kinetic", "plates": 3, "w": 2, "d": 2, "facing": true},
 	&"rope_pulley": {"kind": "kinetic", "plates": 3, "facing": true},
@@ -612,6 +618,8 @@ func _process(delta: float) -> void:
 			_say.visible = false
 	if not _moves.is_empty():
 		_step_moves(delta)
+	if has_meta("kin_swings"):
+		KineticSwing.frame(self, delta)   # bricks a hinge or sails turn (MineKinetics.md 12)
 	if not _light_again.is_empty():
 		for k in range(_light_again.size() - 1, -1, -1):
 			var e: Array = _light_again[k]
@@ -1008,8 +1016,10 @@ func use_device(c: Vector3i, how := "use") -> bool:
 	if how == "turn" and PuzzleSites.device_sealed(self, c) and not PuzzleSites.is_part(d.item):
 		PuzzleSites.say(self, "[it will not move -- its puzzle holds it]")
 		return false   # a sealed puzzle's gate or lever is not turned
-	if d.has("held") and PuzzleSites.device_sealed(self, c):
+	if d.has("held") and PuzzleSites.device_sealed(self, c) \
+			and not (how == "use2" and Kinetics.kind(d.item) == "motor"):
 		# A puzzle's timer, delay or comparator: its setting is the puzzle.
+		# (A gear lock's motor turns round by shift + RMB: MineKinetics.md 12.)
 		PuzzleSites.say(self, "[it will not move -- its puzzle holds it]")
 		return false
 	if PuzzleSites.is_part(d.item):
@@ -2421,6 +2431,7 @@ func _held_cells() -> Dictionary:
 	var out := {}
 	WiringWinch.held_cells(self, out)   # what hangs on a winch (section 38)
 	KineticMachines.held_cells(self, out)   # and on a rope pulley (MineKinetics.md 9)
+	KineticSwing.held_cells(self, out)   # a hinge's deck, a windmill's sails (MineKinetics.md 12)
 	while not queue.is_empty() and seen.size() < PISTON_LIMIT * 8:
 		var b: Dictionary = queue.pop_back()
 		if seen.has(b.key):

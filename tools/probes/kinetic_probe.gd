@@ -63,6 +63,18 @@ extends SceneTree
 ##              part on its axle; alone in the air it breaks.
 ##   pump       turned at 32 rpm with a puddle touching it: its pipes 4; 64
 ##              rpm: 8; stopped: 0.
+##
+## K6 (MineKinetics.md 12):
+##   slope      a flat belt, three sloped ones and a flat one a course up run
+##              as one; carried up a plate a stud; a drop rides up on its top
+##              and back down; a slope whose end misses a belt is not joined.
+##   hinge      a deck held down by it; into the ground it stalls; the other
+##              way lifted off the grid, a quarter turn and it holds; saved and
+##              loaded raised; down into a brick stopped short; cleared, laid
+##              as the same bricks.
+##   sails      bricks on a windmill's front lifted and turned, their SU by
+##              their studs; a half turn maps a brick onto the grid; something
+##              in their sweep stops it, laid at a half turn.
 
 var _pass := 0
 var _fail := 0
@@ -133,6 +145,9 @@ func _init() -> void:
 	_pulley()
 	_pump()
 	_held()
+	_slope()
+	_hinge()
+	_sails()
 	_items()
 	print("KINETIC-PROBE %s (%d ok, %d fail)" % ["PASS" if _fail == 0 else "FAIL", _pass, _fail])
 	quit(0 if _fail == 0 else 1)
@@ -732,4 +747,154 @@ func _held() -> void:
 	_ok("on ground, on a part, or on a part's axle: held", [Vector3i(0, 3, 0), Vector3i(0, 6, 0), Vector3i(1, 6, 0)].all(
 			func(c): return w.devices.has(c)))
 	_ok("alone in the air: broken", not w.devices.has(Vector3i(5, 6, 0)))
+	w.free()
+
+
+# --- K6 (Docs/MineKinetics.md 12) ---------------------------------------------------------
+
+func _slope() -> void:
+	print("sloped belt")
+	var w := _wiring()
+	_put(w, Vector3i(-1, 0, 0), &"lever")
+	_put(w, Vector3i(0, 0, 0), &"motor", 0, 1)   # 32 rpm about +x
+	_put(w, Vector3i(1, 0, 0), &"belt", 2)        # flat, running +z
+	for i in 3:
+		for y in i:
+			_cells[Vector3i(1, y, 1 + i)] = 1     # what each slope stands on
+		_put(w, Vector3i(1, i, 1 + i), &"belt_slope", 2)   # rising toward +z
+	for y in 3:
+		_cells[Vector3i(1, y, 4)] = 1
+	_put(w, Vector3i(1, 3, 4), &"belt", 2)        # flat again, a course up
+	for y in range(3, 7):
+		_cells[Vector3i(1, y, 5)] = 1             # a wall at its end: what rides stops there
+	_put(w, Vector3i(3, 0, 1), &"belt", 2)        # a flat belt by itself
+	_put(w, Vector3i(3, 0, 2), &"belt_slope", 3)  # rising toward -z: its low end not at the flat one's top
+	_ok("its ends: a plate up a stud toward its facing", Kinetics.belt_ends(Vector3i(1, 0, 1), &"belt_slope", 2) == Vector2i(1, 2)
+			and Kinetics.belt_ends(Vector3i(1, 0, 1), &"belt_slope", 3) == Vector2i(2, 1)
+			and Kinetics.belt_ends(Vector3i(1, 0, 1), &"belt", 2) == Vector2i(1, 1))
+	var drops := DroppedItems.new()
+	w.drops = drops
+	w.use_device(Vector3i(-1, 0, 0), "use")
+	_ticks(w, 2)
+	var line := [Vector3i(1, 0, 0), Vector3i(1, 0, 1), Vector3i(1, 1, 2), Vector3i(1, 2, 3), Vector3i(1, 3, 4)]
+	_ok("a flat belt, three sloped ones a course up and a flat one at the top run as one (32 rpm)",
+			line.all(func(c): return is_equal_approx(_rpm(w, c), 32.0)), str(line.map(func(c): return _rpm(w, c))))
+	var feet := Vector3(1.5 * w._stud, 1.5 * w._plate, 1.5 * w._stud)
+	var under = Kinetics.under(w, feet)
+	var m := Kinetics.motion_at(w, Vector3i(1, 0, 1), feet) if under != null else [Vector3.ZERO, 0.0]
+	var v := Vector3(m[0])
+	_ok("standing on a slope: carried up it (+z, and up a plate a stud)", under == Vector3i(1, 0, 1) and v.z > 0.1
+			and is_equal_approx(v.y, v.z * w._plate / w._stud), str(m))
+	drops.drops.append({"stack": ItemStack.make(&"stone", 5), "pos": Vector3(1.5 * w._stud, w._plate + 0.01, 0.3 * w._stud),
+			"vel": Vector3.ZERO, "age": 0.0, "node": null, "rest": true})
+	var mid_y := 0.0
+	for i in 45:
+		_ticks(w, 1)
+		var dp: Vector3 = drops.drops[0].pos
+		if dp.z > 2.5 * w._stud and dp.z < 2.6 * w._stud:
+			mid_y = dp.y
+	var end: Vector3 = drops.drops[0].pos
+	_ok("a drop rides up the slope on its top (%.3f m at its middle, %.3f m at the top)" % [mid_y, end.y],
+			absf(mid_y - 2.5 * w._plate) < 0.03 and end.z > 4.0 * w._stud and absf(end.y - 4.0 * w._plate) < 0.03, str(end))
+	w.use_device(Vector3i(0, 0, 0), "use2")   # the motor the other way
+	_ticks(w, 50)
+	var back: Vector3 = drops.drops[0].pos
+	_ok("turned back: it rides down again (%s)" % str(back), back.z < 1.0 * w._stud and back.y < 1.2 * w._plate + 0.02)
+	_ok("a slope whose end does not meet a belt's top is not joined to it", _rpm(w, Vector3i(3, 0, 2)) == 0.0)
+	drops.free()
+	w.free()
+
+
+## A second wiring over the same cells (a load).
+func _wiring_again() -> MineWiring:
+	var w := MineWiring.new()
+	w.solid_fn = _solid
+	w.rect_fn = func(x: int, course: int, z: int) -> Vector4i: return _placed.get(Vector3i(x, course, z), Vector4i())
+	w.clear_fn = func(lo: Vector3i, hi: Vector3i) -> Dictionary: return _box_edit(lo, hi, 0)
+	w.lay_fn = _box_edit
+	w.mark_fn = _mark
+	w.bodies_fn = func() -> Array: return []
+	root.add_child(w)
+	return w
+
+
+func _hinge() -> void:
+	print("hinge bearing")
+	var w := _wiring_b()
+	var h := Vector3i(0, 0, 0)
+	_put(w, Vector3i(-2, 0, 0), &"lever")
+	_put(w, Vector3i(-1, 0, 0), &"motor", 0, 0)   # 16 rpm about +x
+	_put(w, h, &"hinge_bearing", 0)               # its axle x, its front the stud at x = 1
+	_brick(1, 0, 0, 1, 4)                         # the deck: a 1x4 out along +z
+	_brick(1, 1, 1, 1, 2)                         # and a 1x2 clutched on it
+	_ok("the deck down: held by the hinge (the collapse leaves it)", w.holds(PackedInt32Array([1, 0, 0, 1, 4, 5])))
+	w.use_device(Vector3i(-2, 0, 0), "use")
+	_ticks(w, 4)
+	_ok("turned + (down, into the ground): stalled, the deck where it was (%s)" % str(w.devices[h].get("stall", "")),
+			_is_brick(1, 0, 0, 1, 4) and str(w.devices[h].get("stall", "")).contains("in the way") and not w.devices[h].has("swing"))
+	w.use_device(Vector3i(-1, 0, 0), "use2")      # the motor the other way: up
+	_ticks(w, 3)
+	var d: Dictionary = w.devices[h]
+	_ok("turned the other way: lifted off the grid, rising (%.0f degrees)" % rad_to_deg(float(d.get("ang", 0.0))),
+			d.has("swing") and float(d.ang) < -0.1 and not _is_brick(1, 0, 0, 1, 4) and _solid(1, 0, 0) == 0
+			and is_instance_valid(d.swing.get("node")))
+	_ticks(w, 12)
+	_ok("a quarter turn up and it stops there (%.0f degrees), the shaft still turning" % rad_to_deg(float(d.get("ang", 0.0))),
+			is_equal_approx(float(d.ang), -PI * 0.5) and absf(_rpm(w, h)) > 1.0)
+	_ok("its readout (%s)" % w.readout({"device": h}), w.readout({"device": h}).contains("-90 degrees (off the grid)"))
+	var saved := w.to_save()
+	var w2 := _wiring_again()
+	w2.restore(saved)
+	_ticks(w2, 2)
+	var d2: Dictionary = w2.devices[h]
+	_ok("saved raised, loaded raised: its bricks still off the grid", d2.has("swing") and (d2.swing.bricks as Array).size() == 2
+			and is_equal_approx(float(d2.ang), -PI * 0.5) and _solid(1, 0, 0) == 0)
+	w2.free()
+	_cells[Vector3i(1, 3, 1)] = 1                 # something where the deck comes down through
+	w.use_device(Vector3i(-1, 0, 0), "use2")      # down again
+	_ticks(w, 6)
+	_ok("coming down into a brick: stopped short (%s)" % str(d.get("stall", "")), d.has("swing") and float(d.ang) < -0.2
+			and str(d.get("stall", "")).contains("in the way"))
+	_cells.erase(Vector3i(1, 3, 1))
+	_ticks(w, 14)
+	_ok("cleared: down and laid as bricks again, where they were", not d.has("swing") and _is_brick(1, 0, 0, 1, 4)
+			and _is_brick(1, 1, 1, 1, 2) and float(d.ang) == 0.0, str(_placed))
+	w.free()
+
+
+func _sails() -> void:
+	print("sails of bricks")
+	var w := _wiring_b()
+	var c := Vector3i(0, 12, 0)
+	_put(w, c, &"windmill", 1)                 # its axle x, its sails at x = -1
+	_put(w, c + Vector3i(1, 0, 0), &"shaft", 0)
+	_ticks(w, 2)
+	_ok("no bricks on its front: its drawn sails", not bool(w.devices[c].get("brick_sails", false))
+			and absf(_rpm(w, c)) > 1.0)
+	# A cross of bricks on its front: a 1x7 across, two up, two down, and one
+	# more up (lopsided, to see a half turn mirror it).
+	var cross := [[-1, 4, -3, 1, 7], [-1, 5, 0, 1, 1], [-1, 6, 0, 1, 1], [-1, 3, 0, 1, 1], [-1, 2, 0, 1, 1], [-1, 7, 0, 1, 1]]
+	for b in cross:
+		_brick(b[0], b[1], b[2], b[3], b[4])
+	var d: Dictionary = w.devices[c]
+	_ok("half a turn round maps a brick onto the grid (course 7 -> 1, a 1x2 at z 1 -> z -2)",
+			KineticSwing._half(c, d, {"rect": Vector4i(-1, 1, 1, 2), "course": 7, "cols": [Vector2i(-1, 1), Vector2i(-1, 2)], "mat": 5}).course == 1
+			and KineticSwing._half(c, d, {"rect": Vector4i(-1, 1, 1, 2), "course": 7, "cols": [Vector2i(-1, 1), Vector2i(-1, 2)], "mat": 5}).rect == Vector4i(-1, -2, 1, 2))
+	_ticks(w, 3)
+	_ok("bricks on its front are its sails: lifted and turned (%.0f degrees)" % rad_to_deg(float(d.get("ang", 0.0))),
+			bool(d.get("brick_sails", false)) and d.has("swing") and absf(float(d.ang)) > 0.05 and _solid(-1, 12, 0) == 0
+			and (d.swing.bricks as Array).size() == cross.size())
+	_ok("12 studs of sail: it drives 384 SU (%d)" % int(Kinetics.capacity_of(d)), is_equal_approx(Kinetics.capacity_of(d), 384.0))
+	_cells[Vector3i(-1, 18, 2)] = 1            # into the sails' sweep, not where they lie
+	_ticks(w, 2)
+	_ok("something in their sweep: it stops (%s)" % str(d.get("blocked", "")), absf(_rpm(w, c)) < 0.01
+			and str(d.get("blocked", "")).contains("blocked"))
+	_ticks(w, 40)
+	var home := cross.all(func(b): return _is_brick(b[0], b[1], b[2], b[3], b[4]))
+	var half := cross.all(func(b): return _is_brick(b[0], 8 - int(b[1]), -int(b[2]) - int(b[4]) + 1, b[3], b[4]))
+	_ok("stopped: they turn on to a half turn and are laid there (%s)" % ("as built" if home else ("half a turn round" if half else "neither")),
+			not d.has("swing") and (home or half), str(_placed))
+	_cells.erase(Vector3i(-1, 18, 2))
+	_ticks(w, 3)
+	_ok("cleared: off again", d.has("swing") and absf(_rpm(w, c)) > 1.0)
 	w.free()

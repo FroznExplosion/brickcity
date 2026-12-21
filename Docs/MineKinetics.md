@@ -7,7 +7,8 @@ standing on a spinning axle is carried off it -- not by physics, by knowing
 what is under the feet. And: what else would complete it and work with the
 wiring? 2026-12-19: "write up the doc and start on gears and things".
 
-This is the plan (sections 1-6) and what is built (7: K1, 8: K2, 9: K3).
+This is the plan (sections 1-6) and what is built (7: K1, 8: K2, 9: K3,
+10: K4, 11: K5, 12: K6).
 
 ## 1. The idea in one paragraph
 
@@ -378,8 +379,94 @@ Pictures: `puzzles_gear_lock*.png`, `puzzles_wheel_aqueduct*.png`.
 
 Still not built: belts up or down a slope, windmill sails of placed bricks,
 a bearing on a level axle (a drawbridge), the gear lock's way round as part
-of its goal.
+of its goal -- all four built in K6, section 12.
 
 Tests: `kinetic_probe` 80 ok (a windmill 3, 17, 33 and 80 m over the sea:
 16 / 24 / 32 / 32 rpm); `--gate=kinetic` PASS (7 stone on a belt into a
 chest in 3.0 s; the gate's windmill, on a tower high over the sea, 32 rpm).
+
+## 12. K6, built (2026-12-21): slopes, swings and the way round
+
+The user, 2026-12-21: "please do all these" -- the four K5 left.
+
+- **Sloped belt** (`belt_slope`, two plates tall, kind "belt": every belt
+  rule holds). It rises a plate a stud toward its facing (about 22 degrees;
+  three climb a course), drawn and collided as the flat band tilted about
+  its axis (`Kinetics.axis_basis`; a tilted slab to walk on). Belts join
+  end to end where their tops meet (`Kinetics.belt_ends`: the top at each
+  end, so a flat belt, slopes and a flat belt a course up run as one);
+  side by side only with the same slope. What stands on it is carried up
+  (or down) it (`motion_at`: the climb added to the belt's speed); a drop
+  on it rides on its top (held there while on it, `rest`), off its end it
+  falls onto the next belt. A belt going up feeds a millstone or press a
+  plate up at its end. Its own item (two belts at the workbench), so
+  nothing about the flat belt changed.
+- **Off the grid: `KineticSwing`** (`scripts/kinetics/kinetic_swing.gd`).
+  A turn about a level axle (or an upright one) is not a move on the stud
+  grid, so the bricks are taken OUT of it while turned: the bricks on the
+  part's front and all clutched to them, up or down (32 at most; only
+  bricks: something standing on them, a wire, a chest stalls it; never the
+  world's ground or a sealed puzzle's) are lifted (`MineWiring._lift`, the
+  piston's way), drawn and collided as one stand-in (`_standin`, an
+  AnimatableBody) turned about the axle each frame, and laid again (one
+  brick each, `lay_fn` + `mark_fn`) only where the grid holds them: where
+  they were taken, or -- a level axle through a course's middle -- half a
+  turn round, mirrored. Down (or still) they are held by the part: the
+  collapse leaves them (`_held_cells`). Saved lifted (the bricks and the
+  angle in the part's save) and built again on load; the part taken away,
+  they are laid back where they were (what has no room there is lost).
+- **Hinge bearing** (`hinge_bearing`, a drawbridge). Its axle is its
+  facing's line (laid on its side; stood up it swings a door). It turns
+  its bricks with its shaft, as fast, a quarter turn at most either way,
+  and holds them there while the shaft turns on; turned back to 0 they are
+  laid as bricks again. A turn that would put a brick into the ground or a
+  part stops short ("stalled: in the way at ..."), and so does a return to
+  a place since filled. 2 SU a rpm. The drawbridge: a deck of lapped
+  courses on its front, a motor and a gearshift behind, a lever each --
+  lever on, up; off, down.
+- **Windmill sails of bricks.** Bricks on a windmill's front are its sails:
+  lifted and turned at the wind's speed while it turns (the drawn sails
+  hidden). Their sweep is the disc they reach, in the courses along the
+  axle they fill, kept clear as the drawn sails' is. Strength 32 SU a stud
+  of sail (128 to 2048; a cross of 11 studs drives 352). Stopped (blocked,
+  jammed, overstressed) they turn on to the next half turn at 16 rpm and
+  are laid there (mirrored if half), on to the next if that is taken.
+- **The gear lock's way round** (`PuzzleGears`). The tablet names a way:
+  "CLOCKWISE" or "ANTICLOCKWISE SEEN FROM ABOVE", and the check is the
+  signed speed. Every gap is one mesh and reverses the next column, so the
+  last column turns the motor's way with an odd number of columns and
+  against it with an even one: the player sets the motor (its speed still
+  held; shift + RMB on it turns it round, `MineWiring.use_device` lets that
+  through for a sealed motor) and the half of the time it starts wrong,
+  the right pegs alone do not solve it. `solution` gives `[-1, dir]` first
+  for the motor's way.
+
+Limits: the stand-in collides but does not carry: a player on a rising deck
+is pushed by it, not ridden up. The brick sails' print lines (the brick
+shader's custom data) are where the bricks were taken, so they slide over
+a turning sail.
+
+Tests: `kinetic_probe` 101 ok (K6: the belt ends; a flat belt, three slopes
+and a flat one a course up at 32 rpm as one; carried up a plate a stud; a
+drop rides up on its top and back down when turned round; a slope whose end
+misses a belt's top not joined. The hinge: its deck held down; turned into
+the ground it stalls; the other way lifted, a quarter turn and it stops
+there, the shaft still turning; saved raised and loaded raised; coming down
+into a brick stopped short; cleared, laid as the same bricks. The sails: a
+half turn maps a brick onto the grid; bricks on the front lifted and
+turned, 12 studs = 384 SU; something in the sweep stops it and they are
+laid at a half turn). `puzzle_probe` 461 ok (15 gear locks: the signed
+meter as the model, 8 started the wrong way round and did not solve until
+turned; shift + RMB turns the held motor, its speed kept; the tablet names
+the way). `--gate=kinetic` PASS: on foot on a sloped belt carried 0.23 m
+along and 0.09 m up; a dropped brick of stone rode up three slopes to the
+top in 3.3 s; a real drawbridge (three lapped bricks over a pit) up a
+quarter turn in 0.8 s by its levers, down again as the same three placed
+bricks; a windmill with a cross of 11 studs of brick sails turning at 32
+rpm, 352 SU, stopped by a stone column in its sweep and laid again in 0.7
+s. Pictures `kinetic_slope.png`, `kinetic_drawbridge.png`,
+`kinetic_sails.png`, `kinetic_sails_later.png`. `--gate=puzzles` PASS: the
+gear lock's motor put the wrong way round, the pegs right: the meter at
+-64 and not solved; shift + RMB: +64 anticlockwise, solved. The wiring
+(201), wiring parts (115), wiring turn (38), content packs (46), inventory
+(166) and layout (33) probes pass.
