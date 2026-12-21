@@ -7479,6 +7479,16 @@ func _run_load_gate() -> void:
 	get_tree().quit(1 if fails > 0 else 0)
 
 
+## Pipelines (shader variants) compiled so far, every kind: a slow frame
+## with some was waiting on the driver's compiler.
+func _pipelines() -> int:
+	return int(Performance.get_monitor(Performance.PIPELINE_COMPILATIONS_CANVAS)
+			+ Performance.get_monitor(Performance.PIPELINE_COMPILATIONS_MESH)
+			+ Performance.get_monitor(Performance.PIPELINE_COMPILATIONS_SURFACE)
+			+ Performance.get_monitor(Performance.PIPELINE_COMPILATIONS_DRAW)
+			+ Performance.get_monitor(Performance.PIPELINE_COMPILATIONS_SPECIALIZATION))
+
+
 ## -- --gate=flight: only the fast flight (below), from the spawn.
 func _run_flight_gate() -> void:
 	await _frames(30)
@@ -7505,27 +7515,37 @@ func _gate_flight() -> void:
 	var from := walker.global_position
 	_streamer.reset_stats()
 	var notes: Array[String] = []
+	# Where a slow frame's time went by the clock (scripts, physics step,
+	# process, draw, GPU): the world's own parts are beside it.
+	var clock := FrameClock.new()
+	add_child(clock)
 	for i in 900:
 		walker.global_position = from + Vector3(1.0, 0.0, 0.3) * float(i) * 1.6
 		var f0 := Time.get_ticks_usec()
 		var built0 := _streamer.built_count()
 		var trees0: int = _trees.count
+		var pipes0 := _pipelines()
 		await get_tree().process_frame
 		var ms := float(Time.get_ticks_usec() - f0) / 1000.0
 		worst = maxf(worst, ms)
 		if ms > 33.0:
 			slow += 1
 			if notes.size() < 16:
-				notes.append("f%d %.0f ms: near %.1f far %.1f reanchor %.1f%s trees %.1f (+%d) built +%d" % [i, ms,
+				var cp: Dictionary = clock.last
+				notes.append("f%d %.0f ms: near %.1f far %.1f reanchor %.1f%s trees %.1f (+%d) built +%d | scripts %.1f step %.1f process %.1f draw %.1f sync %.1f gpu %.1f" % [i, ms,
 						_ptimes.get("near", 0.0), _ptimes.get("far", 0.0), _ptimes.get("reanchor", 0.0),
 						" SWAPPED" if _ptimes.get("swapped", false) else "", _trees.last_us / 1000.0,
-						_trees.count - trees0, _streamer.built_count() - built0])
+						_trees.count - trees0, _streamer.built_count() - built0,
+						float(cp.get("scripts", 0.0)), float(cp.get("step", 0.0)), float(cp.get("process", 0.0)),
+						float(cp.get("draw", 0.0)), float(cp.get("sync", 0.0)), float(cp.get("gpu", 0.0))]
+						+ " | pipelines +%d" % (_pipelines() - pipes0))
 		if fast_hold:
 			held += 1
 	print("[mine-gate] flew %.0f m in %.1f s, worst frame %.0f ms, %d over 33 ms, detail held %d of 900 frames%s, re-centred %d times (last %.0f ms), %s"
 			% [900 * 1.6, float(Time.get_ticks_usec() - t0) / 1e6, worst, slow, held,
 			"" if _fast_hold_on else " (--no-fast-hold)", _reanchors, _last_reanchor_ms,
 			_streamer.report()])
+	clock.queue_free()
 	for n in notes:
 		print("[mine-gate]   slow %s" % n)
 	# Slowing down: the detail resumes round the camera.

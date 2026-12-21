@@ -34,6 +34,22 @@
 
 namespace brick {
 
+/// A thread's own cache, freed when the thread ends. The generator's caches
+/// are one a thread, made on its first use (a plain pointer: no guard on the
+/// hot path); threads made for one call -- the collapse survey's prefetch,
+/// the cave sight's -- would otherwise leave theirs (some MB a thread).
+void thread_cache_free_at_exit(void (*fn)(void *), void *p);
+template <class T> T *thread_cache_new() {
+    T *p = new T();
+    thread_cache_free_at_exit([](void *q) { delete static_cast<T *>(q); }, p);
+    return p;
+}
+template <class T> T *thread_cache_new_array(size_t n) {
+    T *p = new T[n];
+    thread_cache_free_at_exit([](void *q) { delete[] static_cast<T *>(q); }, p);
+    return p;
+}
+
 enum BiomeKind {
     BK_LAND = 0,     ///< chosen by climate
     BK_OCEAN,        ///< below the sea line: a dry, sand-floored basin
