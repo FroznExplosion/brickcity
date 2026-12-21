@@ -86,7 +86,7 @@ LMB, facing, wrench) and `mine_world.gd` (setup, check, shot, blast, save,
 5. **8 Generated traps -- PLANNED 2026-12-15, being built** (MineWiring.md
    46; the user's answers in 3a): code kits of trap rooms, re-arming, a
    puzzle-site vault at a dungeon's end, generated mine tracks. Where the
-   world puts them is still the user's to decide (step D8 waits on it).
+   world puts them: underground under a mouth (D8, 46.10).
    **D1 DONE 2026-12-15** (46.4: `WiringDungeon`, the trap stone, spike
    corridor, arrow wall; `wiring_dungeon_probe` 30 ok, `--gate=wiring
    --dungeon` 7 ok). **D2 DONE 2026-12-15** (46.5: re-arming;
@@ -98,8 +98,11 @@ LMB, facing, wrench) and `mine_world.gd` (setup, check, shot, blast, save,
    31 ok). **D6 DONE 2026-12-18** (46.9: the dungeon chain from one seed,
    laid a piece a tick, shift + RMB on the trap stone; the vault: a puzzle
    site, its door, a locked chest of `dungeon_vault.json` loot, the chamber
-   sealed with the site; probe 121 ok, gate part 35 ok). Next: D7, generated
-   mine tracks; D8 (world placement) waits on the user's "where". Worktree `C:\Users\lbaun\bc-dungeon`,
+   sealed with the site; probe 121 ok, gate part 35 ok). **D8 DONE
+   2026-12-21** (46.10: the user left the "where" to Claude: underground,
+   entered by a mouth on the surface (a hut and a stair), a 1024-stud region,
+   30 %, kept from temples and towns; the world setting "dungeons";
+   `DungeonWorld`; probe 130 ok, gate part 41 ok). Next: D7, generated mine tracks. Worktree `C:\Users\lbaun\bc-dungeon`,
    branch `mine-dungeon` (godot-cpp junction linked: remove it first).
 6. **2b Ponder-style dioramas**: a small animated scene per part, played
    from the guide.

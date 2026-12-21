@@ -235,6 +235,10 @@ static func _shell(w, r: Dictionary) -> void:
 	_fill(w, r, -4, wd + 3, -COURSE, TALL + COURSE - 1, -1, lng, wall)
 	_fill(w, r, 0, wd - 1, -COURSE, -1, 0, lng - 1, floor_material())
 	_fill(w, r, 0, wd - 1, 0, TALL - 1, 0, lng - 1, 0)
+	# A cave's water taken from the inside (a room the world lays may cut one).
+	if w.host != null:
+		var bx := box(r, 0, wd - 1, 0, TALL - 1, 0, lng - 1)
+		BrickFluid.drain_box(Vector3i(bx[0].x, floori(bx[0].y / 3.0), bx[0].z), Vector3i(bx[1].x, floori(bx[1].y / 3.0), bx[1].z))
 	@warning_ignore("integer_division")
 	var d0 := wd / 2 - DOOR_WIDE / 2
 	# The vault is a dungeon's end: no way on.
