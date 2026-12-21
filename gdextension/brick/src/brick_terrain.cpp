@@ -7816,6 +7816,120 @@ static Dictionary build_coarse_smooth(int tx0, int tz0, int span, int step, uint
     return out;
 }
 
+Dictionary BrickTerrain::build_far_island(int tx, int tz, int step) {
+    const uint64_t t0 = Time::get_singleton()->get_ticks_usec();
+    Dictionary out;
+    out["mesh"] = Array();
+    step = std::min(std::max(step, 1), TILE);
+    const brick::GenParams &p = brick::gen_params();
+    const uint32_t seed = g_field.seed;
+    const int x0 = tx * TILE, z0 = tz * TILE;
+    if (!island_pieces() || !biomes_on() || !brick::sky_near_rect(p, seed, x0 - step, z0 - step, x0 + TILE + step, z0 + TILE + step)) {
+        out["triangle_count"] = 0;
+        return out;
+    }
+    const brick::NoRills no_rills;
+    // Samples one past the tile each way, so a side knows its neighbour.
+    const int N = TILE / step;
+    const int M = N + 2;
+    std::vector<int> lo((size_t)M * M, INT_MAX), hi((size_t)M * M, INT_MIN);
+    std::vector<uint8_t> top((size_t)M * M, 0), stone((size_t)M * M, 0);
+    bool any = false;
+    for (int j = 0; j < M; ++j) {
+        for (int i = 0; i < M; ++i) {
+            const int x = x0 + (i - 1) * step + step / 2, z = z0 + (j - 1) * step + step / 2;
+            if (!brick::sky_near(p, seed, x, z)) continue;
+            const brick::BColumn c = brick::biome_column(seed, x, z);
+            if (c.sky_n <= 0) continue;
+            const int k = c.sky_n - 1;
+            const size_t a = (size_t)i + (size_t)M * j;
+            lo[a] = c.sky_lo[k];
+            hi[a] = c.sky_hi[k];
+            top[a] = c.sky_top[k];
+            stone[a] = c.sky_stone[k];
+            any = any || (i > 0 && j > 0 && i <= N && j <= N);
+        }
+    }
+    if (!any) {
+        out["triangle_count"] = 0;
+        return out;
+    }
+    MeshBuf m;
+    const float cs = (float)step * STUD_M;
+    const Vector2 face(0.0f, 0.0f);
+    auto col_of = [](int mat) { return filament_colour(material_filament(mat)); };
+    struct Dir { int dx, dz; Vector3 n; };
+    const Dir dirs[4] = {
+        { 0, -1, Vector3(0, 0, -1) }, { 0, 1, Vector3(0, 0, 1) },
+        { -1, 0, Vector3(-1, 0, 0) }, { 1, 0, Vector3(1, 0, 0) },
+    };
+    for (int j = 1; j <= N; ++j) {
+        for (int i = 1; i <= N; ++i) {
+            const size_t a = (size_t)i + (size_t)M * j;
+            if (hi[a] < lo[a]) continue;
+            const float yt = (float)(hi[a] + 1) * BRICK_M, yb = (float)lo[a] * BRICK_M;
+            const float xa = (float)(i - 1) * cs, xb = xa + cs, za = (float)(j - 1) * cs, zb = za + cs;
+            const Color ct = col_of(top[a]), cu = col_of(stone[a]);
+            m.material = top[a];
+            m.raw_quad(Vector3(0, 1, 0), ct, face,
+                Vector3(xa, yt, za), Vector3(xb, yt, za), Vector3(xb, yt, zb), Vector3(xa, yt, zb),
+                Vector2(0, 0), Vector2(cs, 0), Vector2(cs, cs), Vector2(0, cs));
+            m.material = stone[a];
+            m.raw_quad(Vector3(0, -1, 0), cu, face,
+                Vector3(xa, yb, zb), Vector3(xb, yb, zb), Vector3(xb, yb, za), Vector3(xa, yb, za),
+                Vector2(0, 0), Vector2(cs, 0), Vector2(cs, cs), Vector2(0, cs));
+            for (const Dir &d : dirs) {
+                const size_t b = (size_t)(i + d.dx) + (size_t)M * (j + d.dz);
+                // The open spans of this box's side: above and below the
+                // neighbour's box (all of it with no neighbour).
+                float spans[2][2];
+                int ns = 0;
+                if (hi[b] < lo[b]) {
+                    spans[ns][0] = yb; spans[ns][1] = yt; ++ns;
+                } else {
+                    const float nt = (float)(hi[b] + 1) * BRICK_M, nb = (float)lo[b] * BRICK_M;
+                    if (nt < yt) { spans[ns][0] = std::max(nt, yb); spans[ns][1] = yt; ++ns; }
+                    if (nb > yb) { spans[ns][0] = yb; spans[ns][1] = std::min(nb, yt); ++ns; }
+                }
+                Vector3 pa, pb;
+                if (d.dz == -1) { pa = Vector3(xa, 0, za); pb = Vector3(xb, 0, za); }
+                else if (d.dz == 1) { pa = Vector3(xb, 0, zb); pb = Vector3(xa, 0, zb); }
+                else if (d.dx == -1) { pa = Vector3(xa, 0, zb); pb = Vector3(xa, 0, za); }
+                else { pa = Vector3(xb, 0, za); pb = Vector3(xb, 0, zb); }
+                for (int s = 0; s < ns; ++s) {
+                    const float y0 = spans[s][0], y1 = spans[s][1];
+                    if (y1 <= y0 + 1e-4f) continue;
+                    // The top course's side in the top's colour, the rest stone.
+                    const bool rim = y1 >= yt - 1e-4f && y0 >= yt - BRICK_M - 1e-4f;
+                    m.material = rim ? top[a] : stone[a];
+                    m.raw_quad(d.n, rim ? ct : cu, face,
+                        Vector3(pa.x, y0, pa.z), Vector3(pb.x, y0, pb.z),
+                        Vector3(pb.x, y1, pb.z), Vector3(pa.x, y1, pa.z),
+                        Vector2(0, y1 - y0), Vector2(cs, y1 - y0), Vector2(cs, 0), Vector2(0, 0));
+                }
+            }
+        }
+    }
+    for (int k = 1; k < m.custom0.size(); k += 4) {
+        m.custom0.set(k, 128);   // far blocky ground's shading (build_coarse)
+    }
+    Array mesh;
+    if (!m.verts.is_empty()) {
+        mesh.resize(Mesh::ARRAY_MAX);
+        mesh[Mesh::ARRAY_VERTEX] = m.verts;
+        mesh[Mesh::ARRAY_NORMAL] = m.normals;
+        mesh[Mesh::ARRAY_COLOR] = m.colours;
+        mesh[Mesh::ARRAY_TEX_UV] = m.uvs;
+        mesh[Mesh::ARRAY_TEX_UV2] = m.uv2s;
+        mesh[Mesh::ARRAY_INDEX] = m.indices;
+        mesh[Mesh::ARRAY_CUSTOM0] = m.custom0;
+    }
+    out["mesh"] = mesh;
+    out["triangle_count"] = m.indices.size() / 3;
+    out["build_ms"] = (double)(Time::get_singleton()->get_ticks_usec() - t0) / 1000.0;
+    return out;
+}
+
 Dictionary BrickTerrain::build_coarse(int tx0, int tz0, int span, int step) {
     const brick::NoRills no_rills;   // a far cell cannot show a rill (TerrainGen2.md 6b)
     const uint64_t t0 = Time::get_singleton()->get_ticks_usec();
@@ -17046,6 +17160,8 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain",
         D_METHOD("build_coarse", "tx0", "tz0", "span", "step"),
         &BrickTerrain::build_coarse);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("build_far_island", "tx", "tz", "step"),
+        &BrickTerrain::build_far_island);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_slope_pieces", "on"),
         &BrickTerrain::set_slope_pieces);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_slope_pieces"),

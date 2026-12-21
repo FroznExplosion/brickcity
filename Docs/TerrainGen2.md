@@ -1016,3 +1016,76 @@ drawn, taken away when it is not (every 10th frame). A felled one is
 forgotten. The stop gate prints the counts: the island walk (`--stop-isle`)
 8 shown, 7 held, 0 shown with no island drawn.
 
+
+## 20. Island undersides, rills, far islands, the ground's 1x1s (2026-12-21, branch tgen-rills)
+
+The user (2026-12-21): too many 1x1 bricks, on islands "nearly half or more"
+and the underside "nearly all 1x1": smooth it and change its design; draw
+the far islands; cut the rills back by about half.
+
+### 20.1 Island undersides terraced (`sky_underside` 3, the default)
+
+Measured first (`tools/probes/island_split_probe.gd`, seed 20261116, the
+first 8 island tiles round the spawn, the mine world's fill): 27 % of the
+bricks 1x1 and 27 % 1x2 -- one stud wide, 54 %, their ends 1x1 squares from
+below; 40 % of neighbouring underside columns stepped a course or more
+(the spiky drips: 2x2-stud spots, the lumpy cone at 7 m).
+
+Now an upside-down stepped bowl: the underside's d asked at each 2x2's
+middle (a step runs along brick seams), held to rings at least 4 studs wide,
+each ring's depth rounded to a step of whole courses (about 3), a slow lump
+(17 m); in the middle (d < 0.55) a hanging block on 8 % of a 4x4-stud grid,
+2-6 courses. Menu: Islands, "Terraced".
+
+| underside | bricks | underside bricks | 1x1 under | steps 0 / 1 / 2+ courses |
+|---|---|---|---|---|
+| spiky (old) | 3908 | 1855 | 25 % | 457 / 343 / 191 |
+| terraced | 3451 | 983 | 12 % | 687 / 2 / 302 |
+| flat | 2477 | 1013 | 13 % | 840 / 148 / 3 |
+
+The step faces (sides) went 1468 -> 1883 bricks, 22 % 1x1 (cut pieces:
+20.3). Pictures: `--gate=tgen --sky` (`tgen_sky_<k>_under.png`).
+
+### 20.2 Rills halved: `rill_cells` 20 -> 40
+
+jut_probe's tiles: 3046 -> 957 rill columns (2562 -> 857 bricks taken).
+mine_world_probe's rill check: 3546 -> 3497 water columns on its square.
+
+### 20.3 The ground's 1x1s: where they sit
+
+brick_split_probe (seed 424242, 8 tiles): 26 % of visible bricks 1x1 (7 %
+by area), every one a piece of a pattern brick the ground cut (none
+whole). A cut brick is already split into the biggest shapes that fit --
+inside its own footprint (`PatternView::split`). Each 1x1's four sides in
+its course: air on 2 sides (a step's outer corner) 1306 of 2646 (49 %);
+air on 3-4 sides (one-column bumps, one-stud ridges) 282 (11 %); beside
+another 1x1 across a seam 396 (15 %); the rest 662. So a refit across seams
+reaches about 15 %, a despeckle 11 %; the corners (half) come from the
+ground's contours jogging one stud at a time.
+
+### 20.4 Far islands and island shadows
+
+`BrickTerrain.build_far_island(tx, tz, step)`: a tile's islands as boxes, a
+`step`-stud sample (the column's highest run), top, underside and the
+sides a neighbour does not cover, far-ground shading (CUSTOM0.g 128).
+`TerrainFarIslands` streams them on workers round the eye out to 40 tiles
+(~450 m; 4 studs to 24 tiles, 8 past), a node a tile with islands. Drawn
+where no near piece is (`TerrainIslands.drawn_at`); where one is, kept as
+SHADOW ONLY: every island casts the sun's shadow (the near pieces cast none).
+`-- --no-far-islands`, `-- --no-island-shadows` for A/Bs.
+Island walk A/B (`--stop-isle`, one windowed run at a time): main thread
+mean 3.56 ms on, 3.78 off; 85 far island tiles (13 shadow only), bake mean
+0.8 ms. The tile checks (`island_window`) run in the workers' batches: on
+the main thread, 5,445 tiles cost ~0.7 ms a frame. mine_world_probe's
+first tile bake 50 ms on, 38 off (the far bakes share the pool; limit
+120). Pictures: `--gate=tgen --sky` shows islands far off in the sky
+(`tgen_sky_1_far.png`). Not yet seen in a picture: the islands' shadow on
+the ground (the casters are there; the shadow reach is SUN_SHADOW_M or the
+detail's edge).
+
+**Open:** the island walk's first moving frames hold a draw stall of 1.0-1.4
+s (12-20 and today, with far islands on or off; 0.36 s on 12-18): not this
+section's, not yet looked into. The ground's 1x1s (20.3): a refit across
+seams and a despeckle are the user's pick; the step corners need a choice.
+Block light across from an island piece to the ground; the visibility
+steps (HandoffTerrainGen2 4, item 5).

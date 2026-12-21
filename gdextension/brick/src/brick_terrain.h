@@ -1403,6 +1403,11 @@ public:
     /// The floating islands over column (x, z) (Docs/TerrainGen2.md 4):
     /// (runs, the top run's bottom course, its top course); (0, 0, 0) none.
     static Vector3i sky_island_at(int x, int z);
+    /// A tile's floating islands as coarse blocks (TerrainGen2.md 20): one
+    /// box a `step`-stud sample, top, underside and the sides its
+    /// neighbours do not cover; tile-local, far-ground shading. Empty
+    /// "mesh" when the tile holds no island.
+    static Dictionary build_far_island(int tx, int tz, int step);
     /// A river's water top course over column (x, z), -2147483648 none
     /// (Docs/TerrainGen2.md 5).
     static int river_at(int x, int z);
