@@ -472,7 +472,7 @@ func _build_biomes_tab() -> void:
 ## Floating islands (Docs/TerrainGen2.md 4): a setting of every biome. An
 ## island takes the biome under its middle: its amount, size, height and
 ## top blocks.
-const SKY_UNDERSIDES := ["Flat", "Tapered", "Spiky"]
+const SKY_UNDERSIDES := ["Flat", "Tapered", "Spiky", "Terraced"]
 
 
 func _build_sky_tab() -> void:
@@ -488,7 +488,7 @@ func _build_sky_tab() -> void:
 	var uo := OptionButton.new()
 	for i in SKY_UNDERSIDES.size():
 		uo.add_item(SKY_UNDERSIDES[i], i)
-	uo.select(clampi(int(g.get("sky_underside", 2)), 0, SKY_UNDERSIDES.size() - 1))
+	uo.select(clampi(int(g.get("sky_underside", 3)), 0, SKY_UNDERSIDES.size() - 1))
 	uo.item_selected.connect(func(idx: int) -> void: g["sky_underside"] = idx)
 	ur.add_child(uo)
 	_int_slider(p, "Layers (islands over islands)", g, "sky_layers", 1, 3)
