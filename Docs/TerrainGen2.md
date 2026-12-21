@@ -1130,3 +1130,11 @@ terrain_hash, terrain_nav, terrain_vis, mine_world, cave_sight,
 mine_buildings, fluid (90/90) pass; cave_biome_cost reports as before;
 `--gate=collapse` passes (worst survey 95.9 ms, was 114), `--gate=handover`
 passes.
+
+**A crash at quit, after this (found 2026-12-21).** With the columns kept,
+`--gate=load` crashed as it quit in 7 of 24 runs (0 of 36 before): a null
+read inside the engine on a worker. The tree scatters still in flight call
+the mine world's chance and variant callables, and the world was freed
+under them -- TerrainTrees' `_exit_tree` did not wait for them, nor did the
+mine world for GenWarm's warm-ups (the currents'). Faster ground let the gate
+reach its quit while they ran. Both are waited for now: 0 of 48.

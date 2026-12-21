@@ -561,6 +561,8 @@ func _exit_tree() -> void:
 	if _warm_task >= 0:
 		WorkerThreadPool.wait_for_task_completion(_warm_task)
 		_warm_task = -1
+	# The currents' generator warm-ups too, before the params are reset below.
+	GenWarm.finish()
 	save_edits(true)
 	for old in _far_dying:
 		if is_instance_valid(old):
