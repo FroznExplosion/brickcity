@@ -50,6 +50,22 @@ const KEEP_LAID_BRICKS := 200
 const SWAP_MARGIN := 8.0
 ## Laid again at most this many a tend: a walk into a field of them is spread.
 const RELOAD_PER_TEND := 12
+## Pieces falling at once at most (the city's number): what else is loose
+## hangs till there is room, the biggest let go first (Docs/TerrainCollapse.md
+## 8.5). Only a break's pieces were capped before; the ground's were not.
+const MAX_FALLING := PlanetPieces.MAX_MOVING
+## Room is this many under MAX_FALLING: the loose ground is asked again then,
+## not at each piece that settles.
+const FALLING_ROOM := 12
+## A piece still moving this long (ms) after it was made is not counted: one
+## bobbing on water must not hold the ground up.
+const FALLING_MS := 10000
+## A survey whose loose ground was shot at while it ran is asked again at most
+## this often; then what is left of it falls as it is.
+const STALE_RETRIES := 4
+## A piece laid again that has to fall waits this long (ms) for its tile's
+## collider, which goes in a few boxes a frame.
+const REWAKE_MS := 500
 
 ## The mine world (untyped: the two scripts would type each other).
 var world: Node3D = null
@@ -77,6 +93,15 @@ var _holder := [null]
 ## (the old tile draws it till then): {rect, lo, hi, owner, born, kind, ...}.
 ## It holds those tiles (mine_world.hold_ground) so they wait for it too.
 var _waiting: Array = []
+## The survey running: its box, and how often it was asked again.
+var _job_box: Array = []
+## Boxes whose loose ground waits for room (MAX_FALLING).
+var _later: Array = []
+## Edits whose settled pieces are woken once the ground's collider is rebuilt:
+## {lo, hi, rect, born}.
+var _undercut: Array[Dictionary] = []
+## Pieces laid again that fall: [piece, laid ms].
+var _rewake: Array = []
 var _owners := 0
 ## Falling columns: {x, z, y (metres, bottom), v, mats, drop}.
 var _sand: Array = []
@@ -96,6 +121,13 @@ var unloaded := 0
 var reloaded := 0
 var deleted := 0
 var columns_on_pieces := 0
+## Groups shot at while their survey ran (asked again), surveys that left
+## groups for later (MAX_FALLING), pieces that fell out of the world.
+var stale_groups := 0
+var deferred := 0
+var lost := 0
+## Pieces that fell onto ground with no collider, and were laid on it.
+var caught := 0
 ## MAX_LOADED, settable (the gate shrinks it).
 var max_loaded := MAX_LOADED
 var worst_survey_ms := 0.0
@@ -124,6 +156,8 @@ func setup(w: Node3D, brick_material: Material) -> void:
 	# are still deleted when put away (_put_away); over MAX_MOVING they crumb.
 	pieces.debris_max = 0
 	pieces.studs = true
+	pieces.max_speed = IslandManager.MAX_DEBRIS_SPEED
+	pieces.sweep = true
 	# A brick a shot or a pickaxe destroys is deleted, not thrown (the user,
 	# 2026-11-20): only what is left falls, if anything.
 	pieces.throw_killed = false
@@ -170,6 +204,9 @@ func reset() -> void:
 		WorkerThreadPool.wait_for_task_completion(_job)
 		_job = -1
 	_boxes.clear()
+	_later.clear()
+	_undercut.clear()
+	_rewake.clear()
 	_tipping.clear()
 	for w in _waiting:
 		if w.has("owner"):
@@ -196,6 +233,7 @@ func queue(res: Dictionary) -> void:
 		return
 	var lo: Vector3i = res.box_lo
 	var hi: Vector3i = res.box_hi
+	_note_undercut(res)
 	if _boxes.is_empty():
 		_survey_in = SURVEY_EVERY
 	# Too big for one survey (a big piece's cells cleared): in parts.
@@ -207,7 +245,8 @@ func queue(res: Dictionary) -> void:
 						mini(hi.z, z + MAX_BOX.z - 1)))
 
 
-func _add_box(lo: Vector3i, hi: Vector3i) -> void:
+## `tries`: how often this box was asked again (STALE_RETRIES).
+func _add_box(lo: Vector3i, hi: Vector3i, tries := 0) -> void:
 	var g := Vector3i(MERGE_GAP, MERGE_GAP, MERGE_GAP)
 	for b in _boxes:
 		var blo: Vector3i = b[0]
@@ -222,12 +261,14 @@ func _add_box(lo: Vector3i, hi: Vector3i) -> void:
 		if size.x <= MAX_BOX.x and size.y <= MAX_BOX.y and size.z <= MAX_BOX.z:
 			b[0] = mlo
 			b[1] = mhi
+			b[2] = maxi(b[2], tries)
 			return
-	_boxes.append([lo, hi])
+	_boxes.append([lo, hi, tries])
 
 
 func busy() -> bool:
 	return _job >= 0 or not _boxes.is_empty() or not _waiting.is_empty() or not _sand.is_empty() \
+			or not _later.is_empty() or not _undercut.is_empty() or not _rewake.is_empty() \
 			or pieces.moving() > 0
 
 
@@ -246,6 +287,11 @@ func _process_body(delta: float) -> void:
 		return
 	_warm_up()
 	_land_survey()
+	_wake_undercut()
+	if not _later.is_empty() and _falling() <= MAX_FALLING - FALLING_ROOM:
+		for b in _later:
+			_add_box(b[0], b[1])
+		_later.clear()
 	if not _boxes.is_empty() and _job < 0:
 		_survey_in -= delta
 		if _survey_in <= 0.0:
@@ -257,6 +303,100 @@ func _process_body(delta: float) -> void:
 	if _tend_in <= 0.0:
 		_tend_in = TEND_EVERY
 		_tend()
+
+
+## THE GROUND UNDER A SETTLED PIECE. A settled piece is frozen, so the ground
+## dug from under it left it hanging in the air. Each edit's box wakes the
+## pieces it touches, but not before the tiles over it are rebuilt: woken on
+## the old collider a piece lies still and settles again. A put-away piece is
+## marked, to fall when it is laid again.
+func _note_undercut(res: Dictionary) -> void:
+	var lo: Vector3i = res.box_lo
+	var hi: Vector3i = res.box_hi
+	if pieces.settled_count > 0:
+		_undercut.append({"lo": lo, "hi": hi, "rect": _tiles_rect(res), "born": Time.get_ticks_msec()})
+	if _dormant.is_empty():
+		return
+	var box := _edit_box(lo, hi).grow(0.3)
+	var ts := BrickTerrain.get_tile_studs()
+	for tz in range(floori(float(lo.z) / ts) - 1, floori(float(hi.z) / ts) + 2):
+		for tx in range(floori(float(lo.x) / ts) - 1, floori(float(hi.x) / ts) + 2):
+			for d: Dictionary in _dormant.get(Vector2i(tx, tz), []):
+				var dims = (d.record as Dictionary).get("dims")
+				if dims is Vector3i and ((d.at as Transform3D) \
+						* AABB(Vector3.ZERO, Vector3(dims) * BrickWorld.get_cell_size())).intersects(box):
+					d["awake"] = true
+
+
+## A plate box as metres, in the terrain's frame.
+static func _edit_box(lo: Vector3i, hi: Vector3i) -> AABB:
+	var a := BrickWorld.grid_to_world(lo)
+	return AABB(a, BrickWorld.grid_to_world(hi + Vector3i.ONE) - a)
+
+
+func _wake_undercut() -> void:
+	var now := Time.get_ticks_msec()
+	var i := _undercut.size() - 1
+	while i >= 0:
+		var u := _undercut[i]
+		if now - int(u.born) >= WAIT_MAX_MS or world.ground_ready(u.rect, u.lo, u.hi, null):
+			_undercut.remove_at(i)
+			pieces.support_gone(world.global_transform * _edit_box(u.lo, u.hi))
+		i -= 1
+	i = _rewake.size() - 1
+	while i >= 0:
+		var p: PlanetPieces.Piece = _rewake[i][0]
+		if p.fading_since != 0 or not is_instance_valid(p.body) or not pieces.pieces.has(p):
+			_rewake.remove_at(i)
+		elif now - int(_rewake[i][1]) >= REWAKE_MS:
+			_rewake.remove_at(i)
+			if p.settled:
+				pieces._wake(p)
+		i -= 1
+
+
+## Pieces falling now, and those let go and waiting for their tiles.
+func _falling() -> int:
+	var now := Time.get_ticks_msec()
+	var n := 0
+	for p in pieces.pieces:
+		if not p.settled and p.fading_since == 0 and now - p.born_ms < FALLING_MS:
+			n += 1
+	for w in _waiting:
+		if w.kind == "piece":
+			n += 1
+	return n
+
+
+## GROUND WITH NO COLLIDER. The deep tier's sections are built round the eye
+## (Docs/MineWorld.md 16), so a piece that falls into a cave far under the
+## player finds nothing to land on, and fell through the cave's floor to the
+## bedrock and under it. The cells know the floor: a piece falling with its
+## middle a brick deep in rock is laid on top of it, settled.
+const CATCH_SPEED := 5.0
+
+
+func _physics_process(_delta: float) -> void:
+	if world == null:
+		return
+	var plate := BrickWorld.get_plate_metres()
+	var stud := BrickWorld.get_stud_metres()
+	for p in pieces.pieces:
+		if p.settled or p.fading_since != 0 or not is_instance_valid(p.body) \
+				or p.body.linear_velocity.y > -CATCH_SPEED:
+			continue
+		var at: Vector3 = world.to_local(IslandManager.centre_of_mass(p.body))
+		var c := Vector3i(floori(at.x / stud), floori(at.y / plate), floori(at.z / stud))
+		if BrickTerrain.solid_at(c.x, c.y, c.z) == 0 or BrickTerrain.solid_at(c.x, c.y + 3, c.z) == 0:
+			continue
+		var y := c.y + 3
+		while y < c.y + 60 and BrickTerrain.solid_at(c.x, y, c.z) != 0:
+			y += 1
+		if y == c.y + 60:
+			continue   # deep in rock: no floor it can have come through
+		p.body.global_position += world.global_transform.basis.y * ((y + 1.5) * plate - at.y)
+		pieces._settle(p)
+		caught += 1
 
 
 ## Toppled buildings let go in the last TIP_AWAKE_MS: [piece, born ms].
@@ -320,6 +460,7 @@ func _warm_up() -> void:
 
 func _start_survey() -> void:
 	var box: Array = _boxes.pop_front()
+	_job_box = box
 	var lo: Vector3i = box[0]
 	var hi: Vector3i = box[1]
 	var t := BrickStrength.tension() * TERRAIN_TIMES
@@ -357,11 +498,26 @@ func _land_survey() -> void:
 		solves += 1
 	var t0 := Time.get_ticks_usec()
 	_let_sand_go(r.sand, r.sand_mats)
-	for g in r.groups:
+	var groups: Array = r.groups
+	if groups.size() > 1:
+		groups.sort_custom(func(a: PackedInt32Array, b: PackedInt32Array) -> bool: return a.size() > b.size())
+	var room := MAX_FALLING - _falling() if not groups.is_empty() else 0
+	var tries: int = _job_box[2]
+	for g in groups:
 		# Resting on a piston's body or its head: held up (Docs/MineWiring.md 18).
 		if world.wiring != null and world.wiring.holds(g):
 			continue
-		_let_group_go(g)
+		if room <= 0:
+			_later.append(_job_box)
+			deferred += 1
+			break
+		if _let_group_go(g, TERRAIN_TIMES, Vector3.ZERO, false, true, tries >= STALE_RETRIES):
+			room -= 1
+		else:
+			# Shot at while the survey ran: this answer has bricks that are
+			# gone, and what is left may not hang together. Asked again.
+			stale_groups += 1
+			_add_box(_job_box[0], _job_box[1], tries + 1)
 	worst_apply_ms = maxf(worst_apply_ms, (Time.get_ticks_usec() - t0) / 1000.0)
 
 
@@ -394,6 +550,14 @@ func _let_sand_go(cols: PackedInt32Array, mats: PackedByteArray) -> void:
 				"mats": mats.slice(k, k + n), "drop": 0.0,
 				"at": Vector2((cols[i] + 0.5) * stud, (cols[i + 1] + 0.5) * stud)})
 		k += n
+	# A column shot at while the survey ran: the shot's own survey asks of it.
+	var gone := BrickTerrain.runs_gone(runs)
+	for q in range(gone.size() - 1, -1, -1):
+		out.remove_at(gone[q])
+		for e in 4:
+			runs.remove_at(gone[q] * 4)
+	if out.is_empty():
+		return
 	if PuzzleSites.runs_sealed(runs):
 		return   # sand on a sealed puzzle stays (Docs/MinePuzzles.md 2.6)
 	var res: Dictionary = BrickTerrain.clear_runs(runs)
@@ -529,6 +693,16 @@ func _land_on_piece(c: Dictionary, top_y: float) -> void:
 	# mine world's origin shift, Docs/MineWorld.md 15).
 	bricks.set_chunk_transform(chunk, world.global_transform * Transform3D(Basis(),
 			Vector3(int(c.x) * stud, top_y + 0.02, int(c.z) * stud)))
+	if _falling() >= MAX_FALLING:
+		# A big sandfall onto pieces was a body a column: over the cap it is
+		# crumbs, as a break's pieces are (PlanetPieces.shed).
+		holder.free()
+		var all := PackedInt32Array(range(n))
+		if pieces.crumbs != null:
+			pieces.crumbs.throw(bricks, chunk, all, Vector3.DOWN * minf(float(c.v), 6.0))
+		pieces.crumbed_cap += 1
+		bricks.release_chunk(chunk)
+		return
 	var p := pieces.adopt(chunk, holder)
 	pieces.toppled -= 1
 	p.body.linear_velocity = Vector3.DOWN * minf(float(c.v), 6.0)
@@ -594,7 +768,11 @@ static func _colour(m: int) -> Color:
 ## `spin`: its angular velocity once it falls (a toppled building's lean).
 ## `awake`: kept from settling, and what is settled in its way woken, for
 ## TIP_AWAKE_MS (a toppled building: _keep_tipping).
-func _let_group_go(g: PackedInt32Array, times := TERRAIN_TIMES, spin := Vector3.ZERO, awake := false) -> void:
+## `surveyed`: `g` is a survey's answer, which the ground may have moved on
+## from. False when it has, and nothing is done -- unless `force`: then the
+## bricks that are gone are left out and the rest falls.
+func _let_group_go(g: PackedInt32Array, times := TERRAIN_TIMES, spin := Vector3.ZERO, awake := false,
+		surveyed := false, force := false) -> bool:
 	var lo := Vector3i(1 << 30, 1 << 30, 1 << 30)
 	var hi := -lo
 	var runs := PackedInt32Array()
@@ -607,11 +785,18 @@ func _let_group_go(g: PackedInt32Array, times := TERRAIN_TIMES, spin := Vector3.
 		for dz in g[i + 4]:
 			for dx in g[i + 3]:
 				runs.append_array([x + dx, z + dz, y, y + 2])
+	if surveyed:
+		var gone := BrickTerrain.runs_gone(runs)
+		if not gone.is_empty():
+			if not force:
+				return false
+			var left := _without(g, gone)
+			return left.is_empty() or _let_group_go(left, times, spin, awake)
 	if PuzzleSites.runs_sealed(runs):
-		return   # a sealed puzzle holds what it is joined to (Docs/MinePuzzles.md 2.6)
+		return true   # a sealed puzzle holds what it is joined to (Docs/MinePuzzles.md 2.6)
 	var res: Dictionary = BrickTerrain.clear_runs(runs)
 	if int(res.get("removed", 0)) == 0:
-		return
+		return true
 	world.terrain_edited(res)
 	# Grid from zero, placed by its transform, as every piece's is (split_island):
 	# piece_at and the landing rule read the grid in the chunk's own frame.
@@ -638,6 +823,24 @@ func _let_group_go(g: PackedInt32Array, times := TERRAIN_TIMES, spin := Vector3.
 	groups_let_go += 1
 	bricks_let_go += n
 	_wait({"kind": "piece", "chunk": chunk, "job": [], "spin": spin, "awake": awake}, res)
+	return true
+
+
+## Group `g` without the bricks any of whose columns are in `gone` (runs of
+## _let_group_go, a column each, in the bricks' order).
+static func _without(g: PackedInt32Array, gone: PackedInt32Array) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var k := 0
+	var run := 0
+	for i in range(0, g.size(), 6):
+		var n := g[i + 3] * g[i + 4]
+		if k < gone.size() and gone[k] < run + n:
+			while k < gone.size() and gone[k] < run + n:
+				k += 1
+		else:
+			out.append_array(g.slice(i, i + 6))
+		run += n
+	return out
 
 
 ## Wait for the ground: `w` holds the tiles and sections its cells were
@@ -829,7 +1032,9 @@ func _record(p: PlanetPieces.Piece) -> Dictionary:
 		return {}
 	return {"record": r.to_data(bricks),
 			"at": world.global_transform.affine_inverse() * bricks.get_chunk_transform(p.chunk),
-			"mid": world.global_transform.affine_inverse() * pieces.world_box(p).get_center()}
+			"mid": world.global_transform.affine_inverse() * pieces.world_box(p).get_center(),
+			# Not settled: it goes on falling when it is laid again.
+			"awake": not p.settled}
 
 
 ## Settled pieces out of the near-detail tier are put away; past max_loaded
@@ -839,12 +1044,20 @@ func _record(p: PlanetPieces.Piece) -> Dictionary:
 func _tend() -> void:
 	# Global, as the pieces' boxes are (world._eye() is the terrain frame).
 	var eye: Vector3 = world._eye_render()
+	var bottom := (BrickTerrain.get_bedrock_plate() - 30) * BrickWorld.get_plate_metres()
 	var i := pieces.pieces.size() - 1
 	while i >= 0:
 		var p: PlanetPieces.Piece = pieces.pieces[i]
 		i -= 1
-		if not p.settled or p.fading_since != 0 or not is_instance_valid(p.body):
+		if p.fading_since != 0 or not is_instance_valid(p.body):
 			continue
+		if not p.settled and world.to_local(p.body.global_position).y < bottom:
+			# Out of the world: it would fall, and count as moving, forever.
+			if p.job.is_empty():
+				lost += 1
+				_drop_piece(p)
+			continue
+		# A moving one too: its ground's collider goes with the tile.
 		if not world.near_tile(_tile_of(p)):
 			_put_away(p, false)
 	# Over the cap: the farthest settled ones go.
@@ -895,6 +1108,8 @@ func _tend() -> void:
 		if pieces.pieces.size() > before:
 			laid.append(pieces.pieces[-1])
 			reloaded += 1
+			if bool(w[2].get("awake", false)):
+				_rewake.append([pieces.pieces[-1], Time.get_ticks_msec()])
 		n += 1
 
 
@@ -959,7 +1174,7 @@ func dormant_count() -> int:
 
 
 ## Every piece, laid or not: records where each lies. One still falling is
-## kept as it is now, and comes back settled there.
+## kept where it is now, and falls on from there when it is laid again.
 func to_save() -> Array:
 	var out := []
 	for p in pieces.pieces:
@@ -995,9 +1210,9 @@ func restore(saved: Array) -> void:
 
 func readout() -> String:
 	var store: Dictionary = BrickTerrain.get_tile_pack_stats()
-	return "ground: %d surveys (%d solved, last %.1f ms, worst %.1f: %s), %d pieces (%d bricks) let go, %d laid (cap %d), %d put away, %d deleted; sand %d fell, %d landed, %d on pieces, %d falling; tile store %d kept, %d read, %d packed" % [
+	return "ground: %d surveys (%d solved, last %.1f ms, worst %.1f: %s), %d pieces (%d bricks) let go, %d laid (cap %d), %d put away, %d deleted, %d caught, %d lost, %d deferred, %d asked again; sand %d fell, %d landed, %d on pieces, %d falling; tile store %d kept, %d read, %d packed" % [
 			surveys, solves, last_survey_ms, worst_survey_ms, worst_survey_parts, groups_let_go, bricks_let_go,
-			pieces.pieces.size(), max_loaded, dormant_count(), deleted, columns_fell, columns_landed,
+			pieces.pieces.size(), max_loaded, dormant_count(), deleted, caught, lost, deferred, stale_groups, columns_fell, columns_landed,
 			columns_on_pieces, _sand.size(), int(store.kept), int(store.hits), int(store.packs)]
 
 

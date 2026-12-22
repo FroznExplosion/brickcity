@@ -802,6 +802,11 @@ public:
     /// for the main thread: {"tiles", "removed"}.
     static Dictionary find_brick(Vector3 point, Vector3 normal);
     static Dictionary clear_runs(const PackedInt32Array &runs);
+    /// Which of `runs` (clear_runs' form, their indices) have a course -- three
+    /// plates from the run's foot -- with nothing solid left in it. What a
+    /// survey said is loose may have been shot away while it ran: a course is
+    /// solid to the survey if any of its plates is, and the same here.
+    static PackedInt32Array runs_gone(const PackedInt32Array &runs);
     /// Every WHOLE brick plate box [lo, hi] touches, as find_brick takes one:
     /// a surface piece in a column's top course all of it, a brick cell (a stud
     /// by a brick) under it. {runs} for clear_runs. A pickaxe's area: nothing

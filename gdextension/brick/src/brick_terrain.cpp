@@ -5092,6 +5092,24 @@ Dictionary BrickTerrain::find_bricks(Vector3i lo, Vector3i hi) {
     return out;
 }
 
+PackedInt32Array BrickTerrain::runs_gone(const PackedInt32Array &runs) {
+    PackedInt32Array out;
+    for (int64_t i = 0; i + 3 < runs.size(); i += 4) {
+        const int x = runs[i], z = runs[i + 1], hi = runs[i + 3];
+        for (int y = runs[i + 2]; y <= hi; y += PLATES_PER_CELL) {
+            bool any = false;
+            for (int k = y; k < y + PLATES_PER_CELL && k <= hi && !any; ++k) {
+                any = g_field.solid_at(x, k, z) != MAT_AIR;
+            }
+            if (!any) {
+                out.push_back((int32_t)(i / 4));
+                break;
+            }
+        }
+    }
+    return out;
+}
+
 Dictionary BrickTerrain::clear_runs(const PackedInt32Array &runs) {
     LiveBatch live_batch;   // live cells published at the end (step 2)
     Dictionary out;
@@ -17370,6 +17388,8 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::find_brick);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("find_bricks", "lo", "hi"),
         &BrickTerrain::find_bricks);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("runs_gone", "runs"),
+        &BrickTerrain::runs_gone);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("clear_runs", "runs"),
         &BrickTerrain::clear_runs);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_edits"), &BrickTerrain::get_edits);
