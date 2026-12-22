@@ -1109,6 +1109,13 @@ func _check_preview() -> void:
 	img.save_png("user://dev/mine_preview.png")
 	var px2: PackedByteArray = BrickTerrain.gen_preview(BrickTerrain.get_seed(), {"height_scale": 1.5}, 0, 0, 192, 192, 16, 1)
 	Image.create_from_data(192, 192, false, Image.FORMAT_RGB8, px2).save_png("user://dev/mine_preview_biomes.png")
+	# The world menu's own opening map (worldgen_menu.gd: 256 wide, step 24):
+	# it is drawn while the menu opens. Rills made it 15 s (2026-12-22); the
+	# preview leaves them out. A loose ceiling: this machine draws it in ~0.25 s.
+	t0 = Time.get_ticks_usec()
+	BrickTerrain.gen_preview(BrickTerrain.get_seed(), {}, 0, 0, 256, 256, 24, 0)
+	ms = float(Time.get_ticks_usec() - t0) / 1000.0
+	_expect(ms < 3000.0, "world menu's opening map drawn in %.0f ms (under 3 s)" % ms)
 
 
 func _check_build_blocks() -> void:
