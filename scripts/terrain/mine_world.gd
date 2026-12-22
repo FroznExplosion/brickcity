@@ -498,6 +498,10 @@ func _ready() -> void:
 			# A cliff face's picture (Docs/TerrainRegions.md 15.10).
 			_farm_gate = preload("res://tools/shots/cliff_gate.gd").new()
 			_farm_gate.run(self)
+		elif "--gate=held" in OS.get_cmdline_user_args():
+			# What is held in first person (Docs/Inventory.md 17).
+			_farm_gate = preload("res://tools/shots/held_gate.gd").new()
+			_farm_gate.run(self)
 		elif "--gate=bigfall" in OS.get_cmdline_user_args():
 			# Where a big fall's frames go (Docs/HandoffExportPerf.md 3.5).
 			_farm_gate = preload("res://tools/shots/big_fall_gate.gd").new()
@@ -1228,7 +1232,7 @@ func _place_player(feet: Vector3) -> void:
 		walker.camera.far = far
 		walker.place(to_global(feet + Vector3.UP), Vector3.FORWARD)
 		walker.frozen = false
-		var parts := FpsRig.make_player(self, to_global(feet), far, _gate)
+		var parts := FpsRig.make_player(self, to_global(feet), far, _gate, false)
 		cam = parts.cam
 		pawn = parts.pawn
 		player = parts.player
@@ -1285,8 +1289,6 @@ func set_on_foot(on: bool, feet := Vector3.INF) -> void:
 	if not on:
 		walker.collision_layer = 0
 		walker.collision_mask = 0
-	if builder != null:
-		builder.on_mode_changed()
 	if _trees != null:
 		_trees.camera = _eye_camera()
 
@@ -2980,7 +2982,7 @@ func _held_light(k: float, delta: float) -> void:
 			_held_sun.visible = false
 	# The gun's meshes change with the gun: looked for again each time.
 	var mask := HELD_LAYER if on else 1
-	for root: Node in [view.rig, view.arms]:
+	for root: Node in [view.rig, view.arms, hands.off_item_view if hands != null else null]:
 		if root == null:
 			continue
 		for n in root.find_children("*", "VisualInstance3D", true, false):
@@ -3841,8 +3843,10 @@ func _on_inventory_changed() -> void:
 func _build_item_icons() -> void:
 	var t0 := Time.get_ticks_usec()
 	await ItemIcons.build(self)
-	print("[mine] item icons: %s in %.0f ms" % ["%d items x %d frames" % [ItemCatalog.ids().size(),
-			ItemIcons.FRAMES] if ItemIcons.ready else "none (no renderer)", (Time.get_ticks_usec() - t0) / 1000.0])
+	print("[mine] item icons: %s; main thread %.0f ms making them, %.0f reading them back; ready after %.0f ms (%.0f of it a worker's)" % [
+			"%d items x %d frames" % [ItemCatalog.ids().size(), ItemIcons.FRAMES] if ItemIcons.ready
+			else "none (no renderer)", ItemIcons.made_ms, ItemIcons.read_ms,
+			(Time.get_ticks_usec() - t0) / 1000.0, ItemIcons.worker_ms])
 	if builder != null:
 		builder._refresh_bar()
 

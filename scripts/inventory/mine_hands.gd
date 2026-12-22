@@ -26,6 +26,10 @@ extends Node3D
 ## wears the shield by its damage (`data.wear`); worn to its `durability` it
 ## breaks and is gone. Hits from the side or behind land as ever.
 ##
+## ANYTHING ELSE is held too (HeldItem, Docs/Inventory.md 17): the main hand's
+## item by the view's right hand (PlayerView.hold_item), the off-hand's, up, low
+## on the left with the left arm on it (`off_item_view`).
+##
 ## The city and the planets keep the arsenal: nothing here is theirs.
 
 var host: Node = null
@@ -42,6 +46,14 @@ var off_gun: GunController = null
 var off_held: ItemStack = null
 var _off_view: Node3D
 var _off_kick := 0.0
+## The item (not a gun) shown in the main hand, and the off-hand's with its model.
+var item_id: StringName = &""
+var off_item_id: StringName = &""
+var off_item_view: Node3D
+var _off_item: Node3D
+var _off_swing := 1.0
+const OFF_ITEM_POS := Vector3(-0.22, -0.2, -0.42)
+const OFF_SWING_TIME := 0.25
 ## RMB down, from its events (Input's polled state may lag a synthesised one).
 var _rmb_down := false
 ## Whether the last `aim` event came from the pad (no mouse to take).
@@ -108,6 +120,12 @@ func setup(p_host: Node, p_gun: GunController, p_view: PlayerView, p_library: Gu
 	else:
 		add_child(_off_view)
 	_off_view.position = OFF_POS
+	off_item_view = Node3D.new()
+	off_item_view.name = "OffItemView"
+	if view != null and view.camera != null:
+		view.camera.add_child(off_item_view)
+	else:
+		add_child(off_item_view)
 	_shield_view = Node3D.new()
 	_shield_view.name = "ShieldView"
 	_shield_view.visible = false
@@ -152,6 +170,44 @@ func refresh() -> void:
 		_release_off()
 	_refresh_main()
 	_refresh_off()
+	_refresh_item()
+	_refresh_off_item()
+
+
+## What the main hand holds that is no gun, in the view's right hand.
+func _refresh_item() -> void:
+	var h := inv.main_hand()
+	var id: StringName = h.id if h != null and held == null else &""
+	if id == item_id:
+		return
+	item_id = id
+	if view != null:
+		view.hold_item(HeldItem.make(ItemCatalog.get_def(id)) if id != &"" else null)
+
+
+## The off-hand's item, up, that is no gun and no shield (those have their own).
+func _refresh_off_item() -> void:
+	var o := inv.offhand()
+	var id: StringName = o.id if o != null and not ItemCatalog.kind(o.id) in ["gun", "shield"] else &""
+	if id == off_item_id:
+		return
+	off_item_id = id
+	if _off_item != null:
+		if view != null and view.off_held == _off_item:
+			view.off_held = null
+		_off_item.queue_free()
+		_off_item = null
+	if id != &"":
+		_off_item = HeldItem.make(ItemCatalog.get_def(id))
+		off_item_view.add_child(_off_item)
+		if view != null:
+			view.off_held = _off_item
+
+
+## The off-hand's item was used: the left arm swings.
+func off_swing() -> void:
+	if _off_swing >= 0.5:
+		_off_swing = 0.0
 
 
 func _wanted_off() -> ItemStack:
@@ -257,7 +313,8 @@ func _process(delta: float) -> void:
 		return
 	var player: PlayerController = host.get("player")
 	if player != null:
-		player.hold_aim = inv.offhand() != null
+		# No sights without a gun in the hand: RMB lays and uses, with no zoom.
+		player.hold_aim = inv.offhand() != null or held == null
 	var down := false
 	if off_held != null and off_gun.gun != null:
 		var free: bool = host.get("_menu") == null and not host.inventory_open()
@@ -266,6 +323,10 @@ func _process(delta: float) -> void:
 			off_gun.reload()
 	off_gun.set_trigger(down)
 	_step_shield(delta)
+	_off_swing = minf(_off_swing + delta / OFF_SWING_TIME, 1.0)
+	var os := sin(_off_swing * PI)
+	off_item_view.position = OFF_ITEM_POS + Vector3(0.07, 0.03, -0.08) * os
+	off_item_view.rotation = Vector3(-0.8 * os, 0.0, 0.0)
 	# A kick back and up on each round, settling.
 	_off_kick = maxf(_off_kick - delta * 9.0, 0.0)
 	if _off_view != null:
