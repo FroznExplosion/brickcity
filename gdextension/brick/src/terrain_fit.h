@@ -17,6 +17,9 @@ using namespace godot;
 #include <unordered_map>
 
 namespace brick {
+
+/// Plate yp of column (x, z) in a floating island (terrain_biomes.h).
+bool island_cell(int x, int yp, int z);
 /// A fitted brick: its min corner (studs), bottom course, size in studs and
 /// courses, the material of most of its cells (its strength; each cell keeps
 /// its own colour).
@@ -80,13 +83,19 @@ private:
     Slot &slot(int64_t key);
 };
 
+/// Odd courses' shift in a floating island (TerrainGen2.md 26).
+constexpr int ISLAND_OFFSET = 6;
+
 template <typename G>
 bool PatternView::rect(int x, int course, int z, const G &group, BondRect &out) {
     FitBrick b;
     if (!brick(x, course, z, b)) {
         return false;
     }
-    const int64_t k = bond_key(b.x, b.c, b.z);
+    // An island's brick and the ground's are laid apart (their own course
+    // offsets): a brick takes only its own part's cells.
+    const int part = island_cell(x, course * 3, z) ? 1 : 0;
+    const int64_t k = bond_key(b.x, b.c, b.z) ^ ((int64_t)part << 62);
     const Slot *sl = last_;
     if (!sl || sl->key != k) {
         Slot &ns = slot(k);
@@ -95,7 +104,9 @@ bool PatternView::rect(int x, int course, int z, const G &group, BondRect &out) 
             int i = 0;
             for (int cc = b.c; cc < b.c + b.h; ++cc)
                 for (int zz = b.z; zz < b.z + b.sz; ++zz)
-                    for (int xx = b.x; xx < b.x + b.sx; ++xx) g[i++] = (uint8_t)group(xx, cc, zz);
+                    for (int xx = b.x; xx < b.x + b.sx; ++xx) {
+                        g[i++] = (island_cell(xx, cc * 3, zz) ? 1 : 0) == part ? (uint8_t)group(xx, cc, zz) : (uint8_t)0;
+                    }
             const size_t first = pieces_.size();
             const bool whole = split(b, g, pieces_);
             ns.key = k;

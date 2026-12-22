@@ -1685,7 +1685,10 @@ static void sky_column(const GenParams &p, uint32_t seed, int x, int z, BColumn 
     if (p.sky_any <= 0.0f) {
         return;
     }
-    const float fx = (float)x * STUD_M, fz = (float)z * STUD_M;
+    // The whole island on the 2-stud grid (TerrainGen2.md 26): its rim, top
+    // and underside asked at each 2x2's middle, so every edge runs along
+    // brick seams and no one-stud sliver is left.
+    const float fx = ((float)(x & ~1) + 1.0f) * STUD_M, fz = ((float)(z & ~1) + 1.0f) * STUD_M;
     const float g = sky_grid_m(p);
     const int floor_b = std::max(col.sb, col.sb_raw) + col.amp + SKY_CLEAR;
     SkyRun runs[9 * 3];
@@ -3734,6 +3737,21 @@ BColumn biome_column(const GenParams &p, uint32_t seed, int x, int z) {
         e.no_rills = t_no_rills;
     }
     return e.c;
+}
+
+bool island_cell(int x, int yp, int z) {
+    if (!BrickTerrain::get_island_pieces() || !biomes_on()) {
+        return false;
+    }
+    const GenParams &p = gen_params();
+    const uint32_t seed = (uint32_t)BrickTerrain::get_seed();
+    if (!sky_near(p, seed, x, z)) {
+        return false;
+    }
+    const NoRills plain;
+    BColumn c = smooth_column(p, seed, x, z);
+    sky_column(p, seed, x, z, c);
+    return c.sky_n > 0 && yp >= c.sky_lo[0] * PLATES_PER_CELL;
 }
 
 int smooth_top(uint32_t seed, int x, int z) {

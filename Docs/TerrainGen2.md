@@ -1330,3 +1330,32 @@ itself and its neighbour's out of 64 (~2.4 MB a thread that makes tiles).
 out.) Of what the columns' noise still costs, nearly all is the rill
 patches' samples, already a node apart (4 studs): their count, not the
 blend, is the cost.
+## 26. Islands in bricks bigger than 1x1 (2026-12-21, branch tgen-rills)
+
+The user (2026-12-21): mostly bricks bigger than 1x1, "so we can actually
+have everything connect via studs properly"; islands the worst case.
+
+- **The whole island on the 2-stud grid**: `sky_column` asks the rim, top
+  and underside at each 2x2's middle (the underside already was, 23.1).
+- **Island cells laid with an even course offset** (`ISLAND_OFFSET` 6,
+  terrain_fit.h; the ground keeps 7, 24): `PatternView::brick` moves an odd
+  course's library brick by the difference (the library's bricks carry its
+  own offset -- without that, 35 % 1x1s: bricks that did not hold their
+  cell). Which cells are island: `brick::island_cell(x, yp, z)` -- the
+  column before the jagged surface plus its island runs (`part_at` asks the
+  full column, whose jagged surface asks these bricks: a loop that crashed).
+  `PatternView::rect` lets a brick take only its own part's cells and keys
+  its cache by part.
+
+island_split_probe (seed 20261116, 8 island tiles):
+
+| | bricks | 1x1 | 1x2 | 2x2 | 2x4 | 2x6 |
+|---|---|---|---|---|---|---|
+| spiky (old) | 3908 | 27 % | 27 % | 21 % | 23 % | 2 % |
+| terraced (23.1) | 3451 | 20 % | 27 % | 22 % | 28 % | 3 % |
+| + the grid | 3416 | 16 % | 29 % | 24 % | 29 % | 4 % |
+| + the even offset (now) | 2261 | 0 | 0 | 43 % | 51 % | 6 % |
+
+Every island brick two studs wide or more: tops, sides and underside.
+The ground's bricks are unchanged (brick_split_probe: 10443 visible, 1587 a
+tile).
