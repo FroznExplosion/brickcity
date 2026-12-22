@@ -1,14 +1,18 @@
 class_name PadCursor
 extends Control
 ## A controller's cursor for a screen made for the mouse (Docs/Controller.md
-## stage 2), Minecraft Bedrock's console way: the left stick moves a pointer,
-## slower over a slot; the d-pad jumps to the next slot or button that way;
+## stage 2 and 8): the left stick moves a pointer, slower over a slot, and let
+## go it settles on the nearest slot (never while it moves: no fight with the
+## snapping); the d-pad jumps to the next slot or button that way, held it goes
+## on, past a row's end it comes back at the other end;
 ##   A   left click (held: a drag, which spreads a stack)
-##   X   right click (half a stack / one)
-##   Y   shift + left click (to the other side)
+##   X   right click (half a stack / one; held: one in each)
+##   Y   shift + left click (to the other side; held: every slot passed;
+##       twice: all of that item)
+##   LT  `pad_action` throw_one, held throw_stack      RT  `pad_action` section
 ##   right stick   scrolls (wheel) under the pointer
 ## The other buttons go out as `pad_button` for the screen (B back, View
-## close, LB / RB its tabs).
+## close, LB / RB its tabs, the sticks' clicks).
 ##
 ## The clicks and the motion are real mouse events, at the pointer
 ## (Input.parse_input_event), so every rule of the screen -- slots, tabs, the
@@ -21,6 +25,8 @@ extends Control
 ## speeds and the pointer.
 
 signal pad_button(button: int)
+## &"throw_one", &"throw_stack" (LT tapped, held), &"section" (RT).
+signal pad_action(what: StringName)
 
 const PAD_DEVICE := 77
 ## Pointer speed, slots a second at full tilt; over a slot, this much of it.
@@ -30,6 +36,13 @@ const DEADZONE := 0.22
 ## Two A presses this close (seconds) at one place are a double click (gather).
 const DOUBLE := 0.35
 const SCROLL_EVERY := 0.12
+## The d-pad held: the first repeat after, then every.
+const REPEAT_AFTER := 0.35
+const REPEAT_EVERY := 0.1
+## The stick let go this near (slots) a slot's middle: the pointer goes there.
+const SETTLE := 0.8
+const DPAD := {JOY_BUTTON_DPAD_UP: Vector2.UP, JOY_BUTTON_DPAD_DOWN: Vector2.DOWN,
+		JOY_BUTTON_DPAD_LEFT: Vector2.LEFT, JOY_BUTTON_DPAD_RIGHT: Vector2.RIGHT}
 
 var targets: Callable = Callable()
 ## Where the pointer starts when the pad first moves it (the hand's slot), or
@@ -45,6 +58,18 @@ var _last_a := -10.0
 var _last_a_at := Vector2(-1000, -1000)
 var _scroll_wait := 0.0
 var _held := {}
+var _last_y := -10.0
+var _last_y_at := Vector2(-1000, -1000)
+var _repeat := 0.0
+var _stick_on := false
+## Where the pointer is settling, or INF.
+var _glide := Vector2.INF
+## A target being scrolled into view: the pointer goes to it once it is there.
+var _follow: Control = null
+var _follow_frames := 0
+## LT held since (ms; -1 not held, -2 its hold already acted), RT held.
+var _lt_ms := -1
+var _rt := false
 
 
 func _ready() -> void:
@@ -76,8 +101,27 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventJoypadMotion:
 		get_viewport().set_input_as_handled()
-		if absf((event as InputEventJoypadMotion).axis_value) > 0.5:
+		var jm := event as InputEventJoypadMotion
+		if absf(jm.axis_value) > 0.5:
 			_wake()
+		_trigger(jm)
+
+
+## The triggers: pressed past half, let go under a third (one press a pull).
+func _trigger(e: InputEventJoypadMotion) -> void:
+	if e.axis == JOY_AXIS_TRIGGER_RIGHT:
+		if e.axis_value > 0.5 and not _rt:
+			_rt = true
+			pad_action.emit(&"section")
+		elif e.axis_value < 0.35:
+			_rt = false
+	elif e.axis == JOY_AXIS_TRIGGER_LEFT:
+		if e.axis_value > 0.5 and _lt_ms == -1:
+			_lt_ms = Time.get_ticks_msec()
+		elif e.axis_value < 0.35 and _lt_ms != -1:
+			if _lt_ms >= 0:
+				pad_action.emit(&"throw_one")
+			_lt_ms = -1
 
 
 func _wake() -> void:
@@ -117,17 +161,17 @@ func _button(b: int, down: bool) -> void:
 		JOY_BUTTON_X:
 			_click(MOUSE_BUTTON_RIGHT, down, false, false)
 		JOY_BUTTON_Y:
+			var twice := false
 			if down:
-				_click(MOUSE_BUTTON_LEFT, true, true, false)
-				_click(MOUSE_BUTTON_LEFT, false, true, false)
-		JOY_BUTTON_DPAD_UP:
-			if down: jump(Vector2.UP)
-		JOY_BUTTON_DPAD_DOWN:
-			if down: jump(Vector2.DOWN)
-		JOY_BUTTON_DPAD_LEFT:
-			if down: jump(Vector2.LEFT)
-		JOY_BUTTON_DPAD_RIGHT:
-			if down: jump(Vector2.RIGHT)
+				var now := Time.get_ticks_msec() / 1000.0
+				twice = now - _last_y < DOUBLE and pos.distance_to(_last_y_at) < slot_px * 0.3
+				_last_y = now
+				_last_y_at = pos
+			_click(MOUSE_BUTTON_LEFT, down, true, twice)
+		JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT:
+			if down:
+				_repeat = REPEAT_AFTER
+				jump(DPAD[b])
 		_:
 			if down:
 				pad_button.emit(b)
@@ -136,15 +180,33 @@ func _button(b: int, down: bool) -> void:
 func _process(delta: float) -> void:
 	if not is_visible_in_tree():
 		return
+	if _follow_frames > 0:
+		_follow_frames -= 1
+		if _follow_frames == 0:
+			if is_instance_valid(_follow) and _follow.is_visible_in_tree():
+				go_to(_follow.get_global_rect().get_center())
+			_follow = null
+	if _lt_ms >= 0 and Time.get_ticks_msec() - _lt_ms >= Inventory.HOLD_MS:
+		_lt_ms = -2
+		pad_action.emit(&"throw_stack")
+	for b in DPAD:
+		if bool(_held.get(b, false)):
+			_repeat -= delta
+			if _repeat <= 0.0:
+				_repeat = REPEAT_EVERY
+				jump(DPAD[b])
+			break
+	if _glide != Vector2.INF:
+		var to := _glide - pos
+		if to.length() < 1.0:
+			_motion(to)
+			_glide = Vector2.INF
+		else:
+			_motion(to * clampf(18.0 * delta, 0.0, 1.0))
 	var pad := _pad_id()
 	if pad < 0:
 		return
-	var v := Vector2(Input.get_joy_axis(pad, JOY_AXIS_LEFT_X), Input.get_joy_axis(pad, JOY_AXIS_LEFT_Y))
-	if v.length() > DEADZONE:
-		_wake()
-		var k := (v.length() - DEADZONE) / (1.0 - DEADZONE)
-		var speed := SPEED_SLOTS * slot_px * k * k * (OVER_SLOT if _over_target() else 1.0)
-		_motion(v.normalized() * speed * delta)
+	stick(Vector2(Input.get_joy_axis(pad, JOY_AXIS_LEFT_X), Input.get_joy_axis(pad, JOY_AXIS_LEFT_Y)), delta)
 	var sy := Input.get_joy_axis(pad, JOY_AXIS_RIGHT_Y)
 	_scroll_wait = maxf(_scroll_wait - delta, 0.0)
 	if absf(sy) > 0.5 and _scroll_wait <= 0.0:
@@ -155,6 +217,53 @@ func _process(delta: float) -> void:
 		_click(w, false, false, false)
 
 
+## The left stick at `v` for `delta`: the pointer moves; let go, it settles on
+## the slot it is nearly on.
+func stick(v: Vector2, delta: float) -> void:
+	if v.length() > DEADZONE:
+		_wake()
+		_glide = Vector2.INF
+		_stick_on = true
+		var k := (v.length() - DEADZONE) / (1.0 - DEADZONE)
+		var speed := SPEED_SLOTS * slot_px * k * k * (OVER_SLOT if _over_target() else 1.0)
+		_motion(v.normalized() * speed * delta)
+	elif _stick_on:
+		_stick_on = false
+		var best := SETTLE * slot_px
+		for c in _targets():
+			var ctl := c as Control
+			if ctl == null or not ctl.is_visible_in_tree() or _clipped(ctl):
+				continue
+			var at := ctl.get_global_rect().get_center()
+			if at.distance_to(pos) < best:
+				best = at.distance_to(pos)
+				_glide = at
+
+
+## The pointer straight to `p`.
+func go_to(p: Vector2) -> void:
+	_wake()
+	_glide = Vector2.INF
+	_motion(p - pos)
+
+
+## The ScrollContainer `c` is in, or null.
+static func _scroller(c: Control) -> ScrollContainer:
+	var n: Node = c.get_parent()
+	while n is Control:
+		# The page's own (MenuScreen's body) holds everything: not a list.
+		if n is ScrollContainer and n.name != &"Body":
+			return n
+		n = n.get_parent()
+	return null
+
+
+## Scrolled out of its list's window (its middle).
+static func _clipped(c: Control) -> bool:
+	var sc := _scroller(c)
+	return sc != null and not sc.get_global_rect().has_point(c.get_global_rect().get_center())
+
+
 ## The first pad connected, or -1.
 static func _pad_id() -> int:
 	var pads := Input.get_connected_joypads()
@@ -162,35 +271,69 @@ static func _pad_id() -> int:
 
 
 ## The d-pad: to the nearest target whose middle lies that way (within 60
-## degrees of it), nearer along the way counting more than off to the side.
+## degrees of it), nearer along the way counting more than off to the side. A
+## list's own scrolled-out slots count only from inside it (it scrolls there).
+## Sideways the row comes first: what is ahead in it, else round to the other
+## end of its own grid; only then anything off to the side.
 func jump(dir: Vector2) -> void:
 	_wake()
 	_cache_ms = -100000
+	_glide = Vector2.INF
 	var best: Control = null
 	var best_score := INF
+	var far: Control = null
+	var far_along := 0.0
+	var row: Control = null
+	var row_along := INF
+	var here := _target_at(pos)
 	for c in _targets():
 		var ctl := c as Control
 		if ctl == null or not ctl.is_visible_in_tree():
 			continue
+		var clipped := _clipped(ctl)
+		if clipped and not _scroller(ctl).get_global_rect().has_point(pos):
+			continue
 		var to := ctl.get_global_rect().get_center() - pos
 		var along := to.dot(dir)
+		var side := absf(to.cross(dir))
+		if not clipped and side < slot_px * 0.5:
+			if along < far_along and (here == null or ctl.get_parent() == here.get_parent()):
+				far_along = along
+				far = ctl
+			if along > slot_px * 0.4 and along < row_along:
+				row_along = along
+				row = ctl
 		if along < slot_px * 0.4 or along < to.length() * 0.5:
 			continue
-		var side := absf(to.cross(dir))
 		var score := along + side * 2.0
 		if score < best_score:
 			best_score = score
 			best = ctl
-	if best != null:
-		_motion(best.get_global_rect().get_center() - pos)
+	var round_to := far if -far_along > slot_px * 0.4 else null
+	if dir.x != 0.0 and row != null:
+		best = row
+	elif round_to != null and (best == null or dir.x != 0.0):
+		best = round_to
+	if best == null:
+		return
+	if _clipped(best):
+		_scroller(best).ensure_control_visible(best)
+		_follow = best
+		_follow_frames = 2
+		return
+	_motion(best.get_global_rect().get_center() - pos)
 
 
 func _over_target() -> bool:
+	return _target_at(pos) != null
+
+
+func _target_at(p: Vector2) -> Control:
 	for c in _targets():
 		var ctl := c as Control
-		if ctl != null and ctl.is_visible_in_tree() and ctl.get_global_rect().has_point(pos):
-			return true
-	return false
+		if ctl != null and ctl.is_visible_in_tree() and ctl.get_global_rect().has_point(p) and not _clipped(ctl):
+			return ctl
+	return null
 
 
 ## Move by `d` (kept on the screen) and say so with a mouse motion.
@@ -202,7 +345,11 @@ func _motion(d: Vector2) -> void:
 	e.position = to
 	e.global_position = to
 	e.relative = to - pos
-	e.button_mask = MOUSE_BUTTON_MASK_LEFT if bool(_held.get(JOY_BUTTON_A, false)) else 0
+	if bool(_held.get(JOY_BUTTON_A, false)) or bool(_held.get(JOY_BUTTON_Y, false)):
+		e.button_mask = MOUSE_BUTTON_MASK_LEFT
+	elif bool(_held.get(JOY_BUTTON_X, false)):
+		e.button_mask = MOUSE_BUTTON_MASK_RIGHT
+	e.shift_pressed = bool(_held.get(JOY_BUTTON_Y, false))
 	pos = to
 	Input.parse_input_event(e)
 	queue_redraw()

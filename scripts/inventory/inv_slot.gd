@@ -43,6 +43,8 @@ var picked := false
 var unit := 2.0
 ## Drawn faint in an empty slot: what the picked recipe wants there.
 var ghost: StringName = &"" 
+## Drawn faint behind the stack: a McStyle glyph (the bin's).
+var glyph := ""
 var _hot := false
 var _angle := 0.0
 var _grow := 1.0
@@ -122,6 +124,8 @@ func _draw() -> void:
 		draw_rect(r, Color(0.07, 0.075, 0.09, 0.92) if not _hot else Color(0.16, 0.17, 0.2, 0.95))
 		var border := Color(1, 1, 1) if selected else Color(0.32, 0.34, 0.4)
 		draw_rect(r.grow(-1.0), border, false, 3.0 if selected else 1.0)
+	if not glyph.is_empty():
+		McStyle.draw_glyph(self, r.grow(-r.size.x * 0.1), glyph)
 	var s := stack()
 	if s == null and ghost != &"":
 		ItemIcons.draw_icon(self, r.grow(-r.size.x * 0.12), ghost, 0.0, Color(1, 1, 1, 0.35))
@@ -130,8 +134,10 @@ func _draw() -> void:
 		extra = inv.drag_amount_for(addr)
 		if s == null and extra > 0:
 			s = ItemStack.make(inv.cursor.id, 0, inv.cursor.data)
-	var endless := (addr.is_empty() and show_count == 0) or (inv != null and inv.creative and not addr.is_empty())
-	draw_stack(self, r, s, extra, endless, _angle, _grow)
+	# In the screen a creative stack shows its count too: without it a stack
+	# spread or halved looks like nothing happened. The HUD leaves it out.
+	var endless := (addr.is_empty() and show_count == 0) or (inv != null and inv.creative and not mc and not addr.is_empty())
+	draw_stack(self, r if glyph.is_empty() else r.grow(-r.size.x * 0.18), s, extra, endless, _angle, _grow)
 	if not number.is_empty():
 		var font: Font = ThemeDB.fallback_font
 		var fs := int(size.y * 0.24)
@@ -167,6 +173,19 @@ static func draw_stack(ci: CanvasItem, r: Rect2, s: ItemStack, extra := 0, endle
 		var at := r.position + Vector2((r.size.x - gs.x) * 0.5, (r.size.y + fs * 0.7) * 0.5)
 		ci.draw_string_outline(font, at, g, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 3, Color.BLACK)
 		ci.draw_string(font, at, g, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
+	# The word that tells a wiring part from its lookalikes (WiringLooks.TAGS),
+	# top right: the slot's number is on the left, the count under it.
+	var word := WiringLooks.tag(s.id)
+	if not word.is_empty() and s.count + extra > 0:
+		var ts := maxi(int(r.size.y * 0.22), 8)
+		var tw := font.get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, ts).x
+		var room := r.size.x * 0.74   # clear of the number
+		if tw > room:
+			ts = int(ts * room / tw)
+			tw = font.get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, ts).x
+		var tp := r.position + Vector2(r.size.x - tw - 3.0, ts + 1.0)
+		ci.draw_string_outline(font, tp, word, HORIZONTAL_ALIGNMENT_LEFT, -1, ts, 3, Color.BLACK)
+		ci.draw_string(font, tp, word, HORIZONTAL_ALIGNMENT_LEFT, -1, ts, Color(1.0, 0.95, 0.75))
 	var txt := ""
 	var kind := str(d.get("kind", ""))
 	if kind == "bucket":

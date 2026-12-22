@@ -6,7 +6,9 @@ read-backs, and the arsenal left alone.
 
 Status: stages 1-12 built (round three, 2026-11-24: guns as items, materials and shapes, Terraria crafting);
 2026-11-25 Minecraft's menus and Bedrock's recipe book (section 14); round four (2026-11-25: off-hand
-up/down, quick slot, two-handed guns, off-hand pistol) -- see its section in 4.
+up/down, quick slot, two-handed guns, off-hand pistol) -- see its section in 4;
+2026-12-22 the controls, creative and survival views (section 18: where it and an
+older section differ, 18 holds).
 
 **Sections 1 and 2 below are the first round's.** There is no B mode switch any
 more (stage 10): the selected slot is in the hands, a gun or anything else;
@@ -523,6 +525,8 @@ the set, a wood brick laid from the stack.
 
 ## 14. Minecraft's menus (2026-11-25)
 
+(The look and the crafting still hold; the tabs and the clicks are section 18's.)
+
 The user: model the inventory, crafting, furnace and the other item menus on
 Minecraft's, crafting on Bedrock's recipe book; hover an item and its name
 pops up beside it; no armour, no off-hand, no player figure. Templates: the
@@ -836,3 +840,105 @@ it is laid as (`TerrainTile.detail_mesh`), its open underside closed with a thin
 sheet; a fence item is its panel (`MineFences.panel_boxes`). A gate is laid as
 the same panel as a fence, so its item has paler rails than posts to tell them
 apart. Test: `item_shapes_probe` (headless), and the held gate's pictures.
+
+## 18. Minecraft's controls, creative and survival apart (2026-12-22, asked by the user)
+
+The user: a clear split of the creative and the survival inventory as in
+Minecraft; its full set of shortcuts; a stack dropped on the creative list is
+deleted; what is picked up is held by the cursor; better pad support; chests
+and backpacks on the ground in both modes. One inventory still serves both
+modes, as in Minecraft: only the screen differs.
+
+### 18.1 Two views
+
+- **Survival view:** the recipe book, crafting and what is carried. A survival
+  world has only this one.
+- **Creative view** (creative mode only, opened first): the item list on the
+  left; on the right the same inventory, with the bin where crafting was. Two
+  tabs over the right panel switch; the last one used is kept
+  (`InventoryScreen.creative_view`). At a chest the item list stands beside
+  the chest. A station (workbench, furnace) opens on its recipes.
+- The list's tabs are categories, spawn items and all. The guides (farming,
+  wiring) and **"?"**, every control for the device in use, are in both views.
+- A line under the panels says what the buttons do where the pointer is.
+- World set to survival while the screen is open: the list goes, nothing is lost.
+
+### 18.2 Mouse and keys
+
+The rules are `Inventory`'s, the input `InventoryScreen`'s.
+
+| Input | Does |
+|---|---|
+| Click | take, put, merge, swap; the stack is drawn at the pointer, bigger, on a shadow |
+| Right-click | half, or put one; on a backpack with a stack held: into the backpack |
+| Press, move, let go on another slot | put there (drag and drop); under 180 ms it is a click |
+| Drag a held stack | spread evenly; right button one in each; middle (creative) a full stack in each. The held stack shows what would be left; the other button calls it off |
+| Double-click | gather the same item |
+| Shift-click | to the other side (the open chest, or storage and hotbar) |
+| Shift + drag | every slot passed |
+| Shift + double-click | every stack of that item |
+| Wheel | down: one to the other side; up: one back |
+| 1-9 | swap with that slot of the hotbar in use; Shift: the other bar |
+| C or F / B | swap with the off-hand / the quick slot |
+| Q, Ctrl + Q | throw one, the stack |
+| Click outside the panels | throw the held stack; right-click one |
+| R | sort the side under the pointer; T: stack the same into the chest |
+| Ctrl + F | the search box |
+| Esc | a held stack back where it came from, else close |
+
+**Chests, backpacks on the ground.** Buttons in the header: sort, stack the
+same (only items the chest already has; never from the hotbars), put all
+(storage only), take all, and at a backpack put down, wear it. Shift-click out
+of a chest fills the **storage first**, then the hotbars. Minecraft fills the
+hotbar first, and people complain about what lands in their hands. A furnace
+is never sorted.
+
+**Sort** merges, then orders by the book's tabs and the catalog, biggest stacks of
+an item first; sorting twice moves nothing. It never touches the hotbars or the hands.
+
+### 18.3 Deleting (creative)
+
+A held stack put down anywhere on the left panel, on the list or beside it, or
+in the bin is deleted; right-click deletes one of it. Delete deletes the slot
+under the pointer. Shift-click on the bin empties everything but the worn
+backpack. Unlike Minecraft's, **the bin gives the last deletion back**: click
+it with nothing held.
+
+### 18.4 The pad
+
+Docs/Controller.md section 8.
+
+### 18.5 A bug fixed on the way
+
+Right-click, Q or a right-drag on a filled backpack made a new stack of it and
+its contents were gone. A whole stack taken is now the same object
+(`Inventory._take`), with its contents.
+
+### 18.6 What was looked at
+
+Minecraft Java and Bedrock (minecraft.wiki: Inventory, Creative inventory,
+Controls), Mouse Tweaks, Inventory Profiles Next, Controlify, and what players
+ask for on feedback.minecraft.net.
+
+| Complaint or mod | Here |
+|---|---|
+| no sort, no quick stack (the most asked) | R, T and the buttons |
+| moving many stacks is click by click | Shift + drag, wheel (Mouse Tweaks) |
+| deleted by mistake, gone | the bin gives it back |
+| the shortcuts are written nowhere | the line under the panels, the "?" page |
+| Bedrock's pad cursor drifts and fights its snapping | it settles only when the stick is let go |
+| no wrap at a row's end on the pad | it wraps |
+
+Left out, worth asking about: slots locked against sorting and moving; the
+hand refilled from the storage when a stack runs out; quick stack into every
+chest nearby (Terraria's); saved hotbars (creative).
+
+### 18.7 Tests
+
+- `tools/probes/inventory_controls_probe.gd` (headless, 72 checks): real mouse,
+  key and pad events on the screen, both views.
+- `inventory_probe` (the rules), `inventory_layout_probe` (the "?" page too).
+- `--gate=inventory` (a window): both views, the chest in creative, a backpack
+  worn by its button. Its furnace step failed on main, the ground at its one
+  spot refusing a furnace: it now looks for a spot that takes one.
+- No real controller has been tried: pad events are synthetic.

@@ -12,7 +12,7 @@ const HOW := [
 	"3  POWER: a part that gives power (a lever, a button, a sensor...) powers the wires and the parts right beside it. A part that uses power (a lamp, a door, a shooter...) works while a powered wire or part touches it. Parts never join circuits: two runs on either side of a lamp stay two circuits.",
 	"4  LEVELS: power is a level from 0 to 15. Switches give 15; the light and fluid sensors give a level in between. Anything above 0 counts as on.",
 	"5  FACING: some parts face a way (an arrow, a lens, a mouth). They are placed facing AWAY from you, so stand behind where they should point. Gates take their inputs at the back, left and right, and give their output only out of the front.",
-	"6  THE WRENCH: hold it and every wire shows through walls; look at a wire or part to read its level, inputs and output. Right-click a facing part to turn it a quarter; shift + right-click any part to take it back.",
+	"6  THE WRENCH: hold it and every wire shows through walls; look at a wire or part to read its level, inputs and output. Right-click a facing part to turn it a quarter; shift + right-click any part to take it back. With a wire or a part in your hand, the part you look at says its name.",
 	"7  TIME: the wiring works in ticks, ten a second. A gate takes one tick; a delay 1-10; a sequencer runs a program of ticks.",
 	"8  BREAKING: left-click a wire or part to take it. A shot cuts a wire or breaks a part, a grenade clears what is round it, and a part whose ground is dug out breaks -- so every trap can be disarmed by shooting its wire.",
 	"9  WATER PRESSURE: pipes are a second kind of circuit that never joins a wire. An intake under water you gathered gives them pressure (0-15, one a brick of water over it); a valve joins two pipe runs while it is powered; a pressure sensor turns pressure back into a wire level; an outlet lets the gathered water out, a jet blasts with it, and a shot pipe leaks. Still lava works the same, slower.",
@@ -219,6 +219,14 @@ static func part_ids() -> Array[StringName]:
 		for id in g[1]:
 			out.append(id)
 	return out
+
+
+## The group a part is in ("Logic", "Sensors"...), or "": its tooltip says it.
+static func group_of(id: StringName) -> String:
+	for g in GROUPS:
+		if (g[1] as Array).has(id):
+			return str(g[0])
+	return ""
 
 
 ## The whole page: the how-to, then each group with a row per part (its icon
