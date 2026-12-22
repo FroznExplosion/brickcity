@@ -1272,8 +1272,15 @@ func _knight_room(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, _r
 	var off := PuzzleKnightRoom.NONE
 	for d in PuzzleKnightRoom.STEPS:
 		var r: Vector2i = q2 + d
-		if r.x > 0 and r.y > 0 and r.x < 7 and r.y < 7 and PuzzleKnightRoom.index_of(s, r) < 0:
-			off = r
+		# Any tile of the board off the way: an inner one first. Only inner
+		# ones were tried before, and a way that filled every inner square
+		# beside q2 left none (2026-12-22).
+		if r.x >= 0 and r.y >= 0 and r.x < PuzzleKnightRoom.N and r.y < PuzzleKnightRoom.N \
+				and PuzzleKnightRoom.index_of(s, r) < 0 and r != PuzzleKnightRoom._q(s.data.goal):
+			if off == PuzzleKnightRoom.NONE or (r.x > 0 and r.x < PuzzleKnightRoom.N - 1 and r.y > 0):
+				off = r
+	if off == PuzzleKnightRoom.NONE:
+		print("[puzzles-gate] knight room: no tile off the way beside %s" % q2)
 	var dir := Vector3.ZERO
 	if off != PuzzleKnightRoom.NONE:
 		var to_off: Vector3 = _kr_mid(wr, s, off) - w.player_feet_local()
@@ -1325,7 +1332,14 @@ func _knight_room(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, _r
 	for k in path.size():
 		var q := Vector2i(int(path[k][0]), int(path[k][1]))
 		if not await _cj_walk(_kr_mid(wr, s, q), 4000):
-			_kr_where(wr, s, "stuck before step %d" % k)
+			_kr_where(wr, s, "stuck before step %d (to %s, velocity %s)" % [k, q, w.pawn.velocity])
+			# Once more from the middle of the tile it stands on (a player
+			# who snags steps back and goes again); said, so a snag shows.
+			var here := PuzzleKnightRoom._q(s.data.at)
+			if here != PuzzleKnightRoom.NONE and await _cj_walk(_kr_mid(wr, s, here), 2000) \
+					and await _cj_walk(_kr_mid(wr, s, q), 4000):
+				print("[puzzles-gate] knight room: step %d went on the second try" % k)
+				continue
 			walked = false
 			break
 		if k == 1:
