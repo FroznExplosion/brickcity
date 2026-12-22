@@ -3241,6 +3241,36 @@ dungeon's stair check (D8) now lets a step whose roof is open to a cave pass,
 reported: in this run a cave ran over step 4 and took its roof with its
 ceiling (the design's "a cave is a way in").
 
+## 47. Telling the parts apart (2026-12-22)
+
+The user: "better ways to tell different wiring parts apart". 32 machines had
+no icon of their own and showed a lever; 13 gates were one brick in 13
+colours. `scripts/wiring/wiring_looks.gd`:
+
+- **A part's item is the part.** Its icon, and what the hand holds and drops,
+  is the model it is placed as (`part_model`, from `MineWiring._device_node`).
+  The exceptions (`has_part_model`) only take their look once laid: rails, spikes,
+  disguised bricks, the release brick, the display and some puzzle stones.
+- **Signs.** Parts that share a body carry a word (`TAGS`): gates on the back
+  and on the top behind the light, read from where the placer stands; shooter,
+  dropper, turret, the wireless pair, motor, speedometer, stress gauge, clutch
+  and gearshift on their sides. The same word stands in the slot's top right corner,
+  also for the rails, the pistons and what a shaft turns.
+- **The gearbox** shows a shaft's end on each face; it was a plain brick. A
+  pressure tile has a pad to step on; it was a plain tile.
+- **Names.** With a wire or a part in the hand, the part looked at says its
+  name beside the crosshair (`part_name`). Not hidden bricks, puzzle parts, nor
+  a generated trap room's: those are to be found out. The wrench reads all, as before.
+- **Tooltips** say the part's group in the guide ("Wiring: Logic").
+
+A machine's turning pieces were merged with `SurfaceTool.append_from`, which read
+each back from the renderer: ~20 ms a cog, in the world too. `Kinetics.merged` copies
+one kept shape instead: 0.3-0.5 ms, the same vertices and normals. The icons with all
+the real models: ~100-140 ms of the main thread at load.
+
+Test: `wiring_looks_probe` (headless): no two items look alike without
+different words; names shown and kept back.
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,

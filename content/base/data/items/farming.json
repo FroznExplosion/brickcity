@@ -326,7 +326,7 @@
 			"max_stack": 64,
 			"colour": "#5e9e3b",
 			"glyph": "t",
-			"model": "sapling",
+			"model": "sapling", "fruit": "#c8202a",
 			"description": "Right-click the top of grass or dirt (no hoe needed): it grows into a apple tree that fruits again and again. Felling a tree of its kind now and then gives one."
 		},
 		"apple": {
@@ -348,7 +348,7 @@
 			"max_stack": 64,
 			"colour": "#7ab84a",
 			"glyph": "t",
-			"model": "sapling",
+			"model": "sapling", "fruit": "#8e1022",
 			"description": "Right-click the top of grass or dirt (no hoe needed): it grows into a cherry tree that fruits again and again. Felling a tree of its kind now and then gives one."
 		},
 		"cherries": {
@@ -370,7 +370,7 @@
 			"max_stack": 64,
 			"colour": "#7e8a2e",
 			"glyph": "t",
-			"model": "sapling",
+			"model": "sapling", "fruit": "#f08a1c",
 			"description": "Right-click the top of grass or dirt (no hoe needed): it grows into a orange tree that fruits again and again. Felling a tree of its kind now and then gives one."
 		},
 		"orange": {
@@ -392,7 +392,7 @@
 			"max_stack": 64,
 			"colour": "#2f6e34",
 			"glyph": "t",
-			"model": "sapling",
+			"model": "sapling", "fruit": "#f2d43a",
 			"description": "Right-click the top of grass or dirt (no hoe needed): it grows into a lemon tree that fruits again and again. Felling a tree of its kind now and then gives one."
 		},
 		"lemon": {

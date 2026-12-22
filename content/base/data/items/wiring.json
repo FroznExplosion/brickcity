@@ -280,9 +280,9 @@
 			"description": "A winch turned by a shaft: set it on a ledge facing over the edge, its rope hooks the first brick below. Turned one way it winds that brick and all clutched to it up, the other way it lets it down, a course every half turn (16 courses of rope)." },
 		"mechanical_pump": { "name": "Mechanical pump", "kind": "device", "model": "mechanical_pump", "max_stack": 64, "hand": "any", "colour": "#3a5a7a", "glyph": "U",
 			"description": "A pump turned by a shaft instead of powered by a wire: with still water touching it, it gives the pipes beside it pressure, a level for every 8 rpm (15 at 120)." },
-		"iron_dust": { "name": "Iron dust", "kind": "misc", "max_stack": 64, "hand": "any", "colour": "#9a8f88", "glyph": ":",
+		"iron_dust": { "name": "Iron dust", "kind": "misc", "model": "dust", "max_stack": 64, "hand": "any", "colour": "#9a8f88", "glyph": ":",
 			"description": "Ground from iron ore by a millstone, two from a brick of ore. Smelts to an iron ingot." },
-		"gold_dust": { "name": "Gold dust", "kind": "misc", "max_stack": 64, "hand": "any", "colour": "#d8b048", "glyph": ":",
+		"gold_dust": { "name": "Gold dust", "kind": "misc", "model": "dust", "max_stack": 64, "hand": "any", "colour": "#d8b048", "glyph": ":",
 			"description": "Ground from gold ore by a millstone, two from a brick of ore. Smelts to a gold ingot." },
 		"locked_chest": { "name": "Locked chest", "kind": "chest", "locked": true, "hand": "any", "colour": "#5a3a1c", "glyph": "L",
 			"description": "A chest that will not open, and cannot be broken, until a puzzle opens it: a solved solve brick, or a wire receiver on a solved puzzle's channel, touching it. A lever or wire of your own never opens it. Once open it stays open." }

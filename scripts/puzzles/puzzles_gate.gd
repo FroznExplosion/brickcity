@@ -1332,7 +1332,7 @@ func _knight_room(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, _r
 	for k in path.size():
 		var q := Vector2i(int(path[k][0]), int(path[k][1]))
 		if not await _cj_walk(_kr_mid(wr, s, q), 4000):
-			_kr_where(wr, s, "stuck before step %d (to %s, velocity %s)" % [k, q, w.pawn.velocity])
+			_kr_where(wr, s, "stuck before step %d (to %s, velocity %s)" % [k, q, w.pawn.body.velocity])
 			# Once more from the middle of the tile it stands on (a player
 			# who snags steps back and goes again); said, so a snag shows.
 			var here := PuzzleKnightRoom._q(s.data.at)

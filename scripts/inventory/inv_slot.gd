@@ -173,6 +173,19 @@ static func draw_stack(ci: CanvasItem, r: Rect2, s: ItemStack, extra := 0, endle
 		var at := r.position + Vector2((r.size.x - gs.x) * 0.5, (r.size.y + fs * 0.7) * 0.5)
 		ci.draw_string_outline(font, at, g, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 3, Color.BLACK)
 		ci.draw_string(font, at, g, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
+	# The word that tells a wiring part from its lookalikes (WiringLooks.TAGS),
+	# top right: the slot's number is on the left, the count under it.
+	var word := WiringLooks.tag(s.id)
+	if not word.is_empty() and s.count + extra > 0:
+		var ts := maxi(int(r.size.y * 0.22), 8)
+		var tw := font.get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, ts).x
+		var room := r.size.x * 0.74   # clear of the number
+		if tw > room:
+			ts = int(ts * room / tw)
+			tw = font.get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, ts).x
+		var tp := r.position + Vector2(r.size.x - tw - 3.0, ts + 1.0)
+		ci.draw_string_outline(font, tp, word, HORIZONTAL_ALIGNMENT_LEFT, -1, ts, 3, Color.BLACK)
+		ci.draw_string(font, tp, word, HORIZONTAL_ALIGNMENT_LEFT, -1, ts, Color(1.0, 0.95, 0.75))
 	var txt := ""
 	var kind := str(d.get("kind", ""))
 	if kind == "bucket":

@@ -16,7 +16,8 @@ const ITEMS := [&"stone", &"pickaxe", &"mega_pickaxe", &"hoe", &"scythe", &"wren
 	&"carrot", &"watering_can", &"bow", &"arrow", &"key_red", &"iron_ingot", &"shield", &"water_source",
 	&"oak_sapling", &"lever", &"grenade", &"workbench", &"wheat_seeds", &"cable", &"spawn_zombie", &"piece_slope",
 	&"piece_slope_curved", &"piece_slope_tall3", &"piece_corner_in", &"piece_corner_out", &"piece_corner_inv_in", &"piece_corner_inv_out", &"piece_bracket",
-	&"piece_spike", &"fence", &"tall_fence", &"fence_gate"]
+	&"piece_spike", &"fence", &"tall_fence", &"fence_gate",
+	&"and_gate", &"motor", &"cog", &"mechanical_drill", &"raw_pork"]
 
 var _w: Node
 var _fails := 0
