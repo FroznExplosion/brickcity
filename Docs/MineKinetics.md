@@ -8,7 +8,7 @@ what is under the feet. And: what else would complete it and work with the
 wiring? 2026-12-19: "write up the doc and start on gears and things".
 
 This is the plan (sections 1-6) and what is built (7: K1, 8: K2, 9: K3,
-10: K4, 11: K5, 12: K6).
+10: K4, 11: K5, 12: K6, 13: what K6 left).
 
 ## 1. The idea in one paragraph
 
@@ -442,9 +442,10 @@ The user, 2026-12-21: "please do all these" -- the four K5 left.
   for the motor's way.
 
 Limits: the stand-in collides but does not carry: a player on a rising deck
-is pushed by it, not ridden up. The brick sails' print lines (the brick
-shader's custom data) are where the bricks were taken, so they slide over
-a turning sail.
+is pushed by it, not ridden up (carried since 13). (Said here at first: the
+brick sails' print lines slide over a turning sail. Wrong -- the brick
+shader reads them in the stand-in's own frame, `v_local`, so they turn with
+the bricks; 13's close-up pictures show it.)
 
 Tests: `kinetic_probe` 101 ok (K6: the belt ends; a flat belt, three slopes
 and a flat one a course up at 32 rpm as one; carried up a plate a stud; a
@@ -470,3 +471,40 @@ gear lock's motor put the wrong way round, the pegs right: the meter at
 -64 and not solved; shift + RMB: +64 anticlockwise, solved. The wiring
 (201), wiring parts (115), wiring turn (38), content packs (46), inventory
 (166) and layout (33) probes pass.
+
+## 13. What K6 left (2026-12-21)
+
+The user, 2026-12-21: "please do all these".
+
+- **Riding a turning deck.** A player standing on bricks a hinge (or a
+  windmill) turns RIDES them: their feet taken back to where the bricks
+  were taken and found on a brick's top, they are held fast at that point of
+  the bricks while it turns, put exactly where it has moved each physics
+  step, their fall stopped (`KineticSwing._carry`); let go once the bricks
+  stop, or when half a metre off that point. What it took (the gate,
+  measured step by step): the swings are posed in the wiring's
+  `_physics_process` (a drawn frame in the gate is 2-4 physics steps), the
+  wiring's physics runs before the pawns' (`process_physics_priority`), and
+  a lifted swing waits for the ground's tiles to let its bricks go (a
+  piston's move waits so too) before it turns. Carried by the pawn's own
+  moving floor (`floor_move`, the cogs' carry) a pawn on a tilting deck
+  slid down it as fast as it rose; shoved by the turn, likewise. Near
+  upright, the deck is a wall: the rider falls off.
+- **Large cogs side by side.** Large cogs a stud or a diagonal apart, the
+  same axle line, do not mesh; drawn whole they ran into each other. Each
+  that has such a neighbour is drawn thin (0.3) at one of four heights along
+  its axle (by its place: no two neighbours share one), its axle whole
+  (`Kinetics._stagger`; the neighbours drawn again when one is placed or
+  taken). A large cog alone is drawn as before.
+- **The part taken while turned.** The bricks with no room where they came
+  from drop as their blocks (survival; the breaker's way), not lost.
+- **Brick sails' print lines**: no change needed (section 12's note was
+  wrong).
+
+Tests: `kinetic_probe` 104 ok (13: the hinge taken while raised: the deck
+laid back, the brick with no room dropped; two large cogs a diagonal apart
+thin at two heights, their axles whole; one alone whole). `--gate=kinetic`
+PASS: the player standing on the deck is carried 0.87 m up as it rises
+(27 frames ridden); close-ups `kinetic_sails_close.png` and
+`_later.png` (a quarter turn apart: the lines along each arm both times).
+

@@ -67,7 +67,8 @@ Everything below is merged into `main` and pushed. Nothing is half done.
 Nothing ordered. Worth asking the user about:
 - Decided 2026-12-21 (the user: "decide on your own", temples on by
   default): traps, light and the default, MinePuzzles.md 21.12.
-- **The meet-the-pulse hall's laying cost** (~150 ms a piece, 21.11).
+- The temple laying cost: 45 ms at worst now (21.13: shells a slab a call,
+  device lighting spread over frames).
 - The wiring area's dungeon world placement (MineWiring 46, D8) waited on
   the user's "where"; temples now have an answer (both). Their chat may
   want to know.
@@ -83,7 +84,9 @@ Nothing ordered. Worth asking the user about:
   section 12): sloped belts (`belt_slope`), the hinge bearing (a
   drawbridge) and windmill sails of placed bricks (both `kinetic_swing.gd`:
   bricks lifted off the grid while turned), the gear lock's way round (the
-  tablet names it; shift + RMB turns its motor). `kinetic_probe` 101 ok.
+  tablet names it; shift + RMB turns its motor). Section 13 (2026-12-21):
+  a player rides a turning deck, large cogs side by side drawn apart, bricks
+  with no room drop. `kinetic_probe` 104 ok.
 
 The open points the room puzzles left (MinePuzzles.md 21.7, 2026-12-16):
 - Fixed: the Sokoban crate's text no longer says it is too tall to climb.

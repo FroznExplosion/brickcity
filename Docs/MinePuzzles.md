@@ -2068,3 +2068,42 @@ lamps lit, a placed brick on a temple's ground makes `built_on` true;
 pictures `puzzles_temple_hall.png` (lit), `puzzles_temple_smoke.png`. The
 knight room's real run-jump fell short once (3.09 m) and passed the next run
 (3.17 m): a walk on foot, as the crate jam's (not touched here).
+
+### 21.13 Laying cost, the guard, the gate's walks (2026-12-21)
+
+The user, 2026-12-21: "please do all these" (the list 21.12 left).
+
+- **Laying cost**, measured step by step in the gate (`PuzzleTemple.prof`,
+  the gate prints each piece's): the dear pieces were two things.
+  - A device's sky-lit materials (`MineWiring._light_device`): ~3 ms a
+    device in the world (0.1 ms headless), so the timing-pulse hall's 40
+    parts cost 121 of its 156 ms. While a temple lays, `defer_light` is on:
+    the devices are given their materials later, `LIGHT_LATER_US` (4 ms) of
+    them a frame (`_light_some`).
+  - A hall's shell where the ground's tiles were cold: the second hall's
+    `fill_box` took 138 ms for the same boxes the first took 5 in. A shell
+    is now laid a SLAB (5 studs along the line) a call (`lay_piece`'s
+    `part`; the queue puts an unfinished piece back at its front, its part
+    saved), dried after the last.
+  The slowest call went from 156 ms to 45 ms (a slab in cold ground: the
+  cost there is mostly per call); a two-hall temple is 22 calls, half a
+  second apart in the world. The count of temples laid (`laid`) had been
+  counting each hall's fit-out since 21.12: it counts the last piece again.
+- **The guard sees digging** (`built_on`): it reads the world's edits
+  (`BrickTerrain.get_region_edits`: every cell an edit holds, placed or dug)
+  in the temple's whole box, from two courses under its halls' floor to two
+  over the shrine's roof. A cellar or tunnel there passes the region over,
+  as a placed brick does. The gate: the temple's own ground free before it
+  is laid and built on after; a fresh spot free, then a hole a stud wide
+  dug: built on.
+- **The gate's walks.** Five runs, then a sixth: the knight room's run-jump
+  missed twice in six, both times landing ON the right tile (3.30 m along,
+  the tile's middle at 3.13 m, 1.4 m wide) -- the check stopped 1.5 s into
+  the run, before the room's next tick counted the landing. It now waits up
+  to a second after the landing. The crate jam's walk out did not fail in
+  those six runs; when it does, the gate prints where the walk stopped and
+  why (feet, floor, velocity).
+
+Tests: `puzzle_probe` 464 ok (the queue a piece or a slab a call, saved part
+way). `--gate=puzzles` PASS, the slowest temple call 45 ms.
+

@@ -543,10 +543,19 @@ static func _kinetic_at(w, k: Vector3i, other_than: Vector3i) -> bool:
 	return o != null and o != other_than and w.devices.has(o) and is_kinetic(w.devices[o].item)
 
 
+## A large cog placed or taken: its large neighbours drawn again (after it).
+static func _restagger(w, c: Vector3i, d: Dictionary) -> void:
+	if kind(d.item) != "large":
+		return
+	for n in large_neighbours(w, c, axis_of(d)):
+		w.call_deferred("_show_device", n)
+
+
 ## Placed: a millstone's or press's slots.
 static func on_place(w, c: Vector3i, d: Dictionary) -> void:
 	if is_kinetic(d.item):
 		KineticMachines.on_place(w, c, d)
+		_restagger(w, c, d)
 
 
 ## Taken: what a millstone or press held falls out; its screen shuts.
@@ -554,6 +563,7 @@ static func on_remove(w, c: Vector3i, d: Dictionary) -> void:
 	if is_kinetic(d.item):
 		KineticMachines.on_remove(w, c, d)
 		KineticSwing.on_remove(w, c, d)
+		_restagger(w, c, d)
 
 
 # --- drawing ----------------------------------------------------------------------
@@ -676,6 +686,7 @@ static func commit(parts: Dictionary, parent: Node3D) -> Array:
 		var mi := MeshInstance3D.new()
 		mi.mesh = st.commit()
 		mi.material_override = spin_mat(parts[key][0])
+		mi.set_meta("col", parts[key][0])
 		parent.add_child(mi)
 		turning.append(mi)
 	return turning
@@ -749,6 +760,44 @@ static func _cyl_shape(body: StaticBody3D, r: float, h: float, at: Vector3, basi
 	body.add_child(s)
 
 
+## Large cogs a stud or a diagonal apart (the same axis) do not mesh, and
+## drawn whole they run into each other. Each such one is drawn thinner, at
+## one of four heights along its axle by its place (a colour of the 2 x 2
+## pattern: no two neighbours share one), so they pass one over the other
+## (MineKinetics.md 13). Its axle is drawn whole.
+const STAGGER := 0.12
+const STAGGER_THIN := 0.3
+
+
+static func large_neighbours(w, c: Vector3i, ax: int) -> Array:
+	var out: Array = []
+	var p: Array = plane(ax)
+	for a in [-1, 0, 1]:
+		for b in [-1, 0, 1]:
+			if a == 0 and b == 0:
+				continue
+			var n: Vector3i = c + p[0] * a + p[1] * b
+			if w.devices.has(n) and kind(w.devices[n].item) == "large" and axis_of(w.devices[n]) == ax:
+				out.append(n)
+	return out
+
+
+static func _stagger(w, c: Vector3i, d: Dictionary, node: Node3D) -> void:
+	var ax := axis_of(d)
+	var length: float = float(w._stud) if ax != 1 else float(w.device_box(c).size.y)
+	var off := 0.0
+	var thin := 1.0
+	if not large_neighbours(w, c, ax).is_empty():
+		var i0: int = [c.y / 3, c.x, c.x][ax]
+		var i1: int = [c.z, c.z, c.y / 3][ax]
+		off = (float(posmod(i0, 2) + 2 * posmod(i1, 2)) - 1.5) * STAGGER * length
+		thin = STAGGER_THIN
+	for t in node.get_meta("turning", []):
+		if is_instance_valid(t) and (t as Node3D).get_meta("col", COL_IRON) != COL_IRON:
+			(t as Node3D).position = Vector3(0, off, 0)
+			(t as Node3D).scale = Vector3(1, thin, 1)
+
+
 ## The look follows the state: each turning mesh's speed, angle and start;
 ## the axis turned to the facing (the wrench turns a part).
 static func show(w, d: Dictionary, node: Node3D, c = null) -> void:
@@ -763,6 +812,8 @@ static func show(w, d: Dictionary, node: Node3D, c = null) -> void:
 	var sails := node.get_node_or_null("Axis/Sails") as Node3D
 	if sails != null:
 		sails.visible = not bool(d.get("brick_sails", false))   # sails of bricks instead (K6)
+	if c != null and kind(d.item) == "large":
+		_stagger(w, c, d, node)
 	var rpm := 0.0 if stopped(d) else rpm_of(d)
 	for t in node.get_meta("turning", []):
 		if not is_instance_valid(t):

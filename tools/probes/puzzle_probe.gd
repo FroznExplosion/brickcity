@@ -3102,7 +3102,7 @@ func _temple() -> void:
 	PuzzleTemple.from_save(mid_q)
 	while PuzzleTemple.tend(w3):
 		calls += 1
-	_ok("the queue lays a piece a call (%d: three a hall, 21.12), saved part way and on" % calls, calls == n * 3 + 4 and w3.sites.size() == n
+	_ok("the queue lays a piece (or a shell's slab, 21.13) a call (%d calls for %d pieces), saved part way and on" % [calls, n * 3 + 4], calls > n * 3 + 4 and w3.sites.size() == n
 			and _parts(w3, &"door").size() == n and _parts(w3, &"not_gate").size() == 4 * n + 2)
 	w3.free()
 	PuzzleSites.reseal(_w)

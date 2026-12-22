@@ -1278,6 +1278,7 @@ func _knight_room(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, _r
 	var landed := Vector3.INF
 	var reached := false
 	var was_air := false
+	var t_land := 0
 	t0 = Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < 3000:
 		await w.get_tree().physics_frame
@@ -1293,14 +1294,23 @@ func _knight_room(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, _r
 			was_air = true
 		if was_air and w.pawn.is_on_floor() and landed == Vector3.INF:
 			landed = feet
+			t_land = Time.get_ticks_msec()
 			_keys(false, [&"move_forward", &"sprint"])
 		reached = reached or PuzzleKnightRoom._q(s.data.at) == q1
-		if landed != Vector3.INF and Time.get_ticks_msec() - t0 > 1500:
+		# Landed: a second more for the room to count it (it looks at the
+		# feet on the wiring's tick; a landing late in the run was missed).
+		if reached or (landed != Vector3.INF and Time.get_ticks_msec() - t0 > 1500 and Time.get_ticks_msec() - t_land > 1000):
 			break
 	_keys(false, [&"move_forward", &"sprint"])
 	var flat := Vector2(landed.x - took.x, landed.z - took.z).length() if landed != Vector3.INF and took != Vector3.INF else -1.0
 	print("[puzzles-gate] knight room: run-jump %s -> %s, %.2f m from take-off to landing (%.2f m from the start's middle); the gap over the open tile %.2f m"
 			% [q0, q1, flat, (took - a).dot(dir) if took != Vector3.INF else -1.0, _sq_m()])
+	if not reached:
+		print("[puzzles-gate] knight room run-jump MISSED: took off %s (%.2f m along from the start's middle), landed %s (%.2f m along, %.2f across), the knight at %s, want %s; tile %.2f m"
+				% [took, (took - a).dot(dir) if took != Vector3.INF else -1.0, landed,
+				(landed - a).dot(dir) if landed != Vector3.INF else -1.0,
+				(landed - a).cross(dir).y if landed != Vector3.INF else -1.0, PuzzleKnightRoom._q(s.data.at), q1, _sq_m()])
+		print("[puzzles-gate]   the next tile's middle %.2f m along; feet now %s, on floor %s" % [(b - a).dot(dir), w.player_feet_local(), w.pawn.is_on_floor()])
 	check("knight room: a real run-jump lands on the next tile of the answer (%.2f m)" % flat, reached)
 	await w._frames(20)
 	# A fall: off the tile, towards the open tile beside it nearer the
@@ -1490,7 +1500,13 @@ func _crate_jam(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, righ
 	check("crate jam: on the exit square: solved", bool(s.solved))
 	var o := PuzzleSites.at(wr, s, ex.x + 2, PuzzleSites.ROOM_SIZE, 0)
 	var out := Vector3((o.x + 0.5) * stud, top_m, (o.z + 0.5) * stud)
-	check("crate jam: and out of the exit's gap onto the step", await _cj_walk(out, 4000))
+	var cj_from: Vector3 = w.player_feet_local()
+	var cj_out := await _cj_walk(out, 4000)
+	if not cj_out:
+		print("[puzzles-gate] crate jam walk-out MISSED: from %s toward %s, feet now %s (%.2f m short), on floor %s, velocity %s"
+				% [cj_from, out, w.player_feet_local(), Vector2(out.x - w.player_feet_local().x, out.z - w.player_feet_local().z).length(),
+				w.pawn.is_on_floor(), w.pawn.body.velocity])
+	check("crate jam: and out of the exit's gap onto the step", cj_out)
 	print("[puzzles-gate] crate jam: board of %d pushes (%s), the way %s" % [answer.size(), start, str(route)])
 	w.player.drive_uncaptured = false
 	w.set_on_foot(false)
@@ -1552,23 +1568,30 @@ func _temple(wr: MineWiring, x0: int, z0: int) -> void:
 	PuzzleTemple.kinds_override = []
 	var n := (p.halls as Array).size()
 	var sites0 := wr.sites.size()
+	# 21.13: its ground untouched before it is laid (the guard reads the
+	# world's edits: placed and dug).
+	var free_before := not PuzzleTemple.built_on(tx, tz, 2, g)
 	PuzzleTemple.queue.clear()
 	PuzzleTemple.start(p)
 	var pieces := 0
 	var worst_ms := 0.0
 	var each: Array = []
+	PuzzleTemple.prof_on = true
 	while not PuzzleTemple.queue.is_empty():
+		PuzzleTemple.prof = {}
 		var t0 := Time.get_ticks_usec()
 		PuzzleTemple.tend(wr)
 		var ms := (Time.get_ticks_usec() - t0) / 1000.0
 		worst_ms = maxf(worst_ms, ms)
 		each.append(snappedf(ms, 0.1))
+		print("[puzzles-gate] temple piece %d: %.1f ms %s" % [pieces, ms, str(PuzzleTemple.prof)])
 		pieces += 1
 		await w._frames(20)
+	PuzzleTemple.prof_on = false
 	print("[puzzles-gate] temple: %d halls %s, ground %s, %d pieces, the slowest %.1f ms (%s; this desktop, 2026-12-18)" % [n,
 			str((p.halls as Array).map(func(h): return str(h.kind))), str(g), pieces, worst_ms, str(each)])
-	check("temple: laid a piece a call (%d), a site in each of its %d halls" % [pieces, n],
-			pieces == PuzzleTemple.pieces(p) and wr.sites.size() == sites0 + n)
+	check("temple: laid a piece (or a shell's slab) a call (%d calls, %d pieces), a site in each of its %d halls, the slowest %.1f ms" % [pieces, PuzzleTemple.pieces(p), n, worst_ms],
+			pieces >= PuzzleTemple.pieces(p) and wr.sites.size() == sites0 + n)
 	await w._frames(120)
 	# Dry: no water on the stair's steps nor on any hall's floor.
 	var wet := []
@@ -1656,14 +1679,20 @@ func _temple(wr: MineWiring, x0: int, z0: int) -> void:
 			hall_lit += 1
 	check("temple: the first hall's wall lamps lit (%d)" % hall_lit, hall_lit >= 4)
 	await _picture(hall0 + fwd * 8.0, -fwd * 8.0 + Vector3(0, 2.2, 0), "puzzles_temple_smoke.png")
-	# 21.12: never laid over a player's bricks (temples are on by default).
-	var free_before := not PuzzleTemple.built_on(tx, tz, 2, g)
-	var mine := PuzzleTemple.cell(p, 2, -PuzzleTemple.STAIR - 4, 0)
-	var mc := floori(g.y / 3.0) + 1
-	w.terrain_edited(BrickTerrain.fill_box(Vector3i(mine.x, mc * 3, mine.z), Vector3i(mine.x, mc * 3 + 2, mine.z), BrickTerrain.MAT_STONE, false))
-	BrickTerrain.mark_placed(Vector3i(mine.x, mc * 3, mine.z), Vector3i(mine.x, mc * 3 + 2, mine.z), BrickTerrain.MAT_STONE)
-	check("temple: its ground free of placed bricks, then one placed brick there: not built on it (%s -> %s)" % [free_before,
-			PuzzleTemple.built_on(tx, tz, 2, g)], free_before and PuzzleTemple.built_on(tx, tz, 2, g))
+	# 21.12-13: never laid over a player's work (temples are on by default):
+	# laid, its own ground counts as built on; a spot further on, free until
+	# a hole a stud wide is dug two courses down under where its halls go.
+	var t2x := tx + 160
+	var g2 := PuzzleTemple.ground_of(t2x, tz, 2)
+	var p2 := {"at": [t2x, PuzzleTemple.floor_top(g2), tz], "f": 2}
+	var free2 := not PuzzleTemple.built_on(t2x, tz, 2, g2)
+	var dig := PuzzleTemple.cell(p2, 0, 10, 0)
+	var top2 := BrickTerrain.surface_plate(dig.x, dig.z)
+	w.terrain_edited(BrickTerrain.fill_box(Vector3i(dig.x, top2 - 6, dig.z), Vector3i(dig.x, top2, dig.z), 0, false))
+	var dug2 := PuzzleTemple.built_on(t2x, tz, 2, g2)
+	check("temple: its ground free before it was laid, built on after (%s, %s); a fresh spot free (%s), a hole dug there: built on (%s)" % [
+			free_before, PuzzleTemple.built_on(tx, tz, 2, g), free2, dug2],
+			free_before and PuzzleTemple.built_on(tx, tz, 2, g) and free2 and dug2)
 	# The first hall solved by RMB on its dials.
 	var dials := (s0.devs as Array).filter(func(c): return wr.devices.has(c) and wr.devices[c].item == &"dial")
 	var code: Array = PuzzleSites.solution(wr, s0)
