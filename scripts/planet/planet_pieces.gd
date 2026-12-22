@@ -67,6 +67,21 @@ var studs := false
 ## Throw the bricks a hit kills as crumbs (the planet); false: they are
 ## simply gone, and only what is left of the piece moves (the mine world).
 var throw_killed := true
+## No piece moves faster than this (m/s): the mine world sets the city's
+## (IslandManager.MAX_DEBRIS_SPEED). A planet's pieces: no cap.
+var max_speed := INF
+## Fast pieces look a tick ahead and stop AT what they are about to hit
+## (_sweep). The mine world: its ground is boxes, many of them two studs
+## across, and a piece that lands a third of a metre inside one is pushed out
+## of its side, into the next, and on down through the ground (Docs/
+## TerrainCollapse.md 8.5). Deeper boxes do not help, nor does the engine's own
+## continuous collision for a piece of many bricks.
+var sweep := false
+## ...from this far into it a tick (m): under it the solver pushes a piece
+## back out of the top by itself.
+const SWEEP_MIN := 0.1
+## A woken piece that has moved this far (m) wakes what lay on it.
+const RIPPLE_MOVE := 0.1
 ## A piece over the cap shrinks away over this long (never a pop).
 const FADE_MS := 600
 
@@ -91,6 +106,11 @@ class Piece:
 	var impacts := 0
 	## Over the cap: shrinking since (ms), 0 while kept.
 	var fading_since := 0
+	## Woken where it lay (_wake): its box and its body's place then, in the
+	## planet's frame. Once it has moved off, what lay on it is woken too.
+	var ripple := false
+	var ripple_box := AABB()
+	var ripple_at := Vector3.ZERO
 	## Its building's storey lines, in plates of the building's grid (which
 	## split_island keeps): where a landing prefers to snap it (_snap_across).
 	var lines := PackedInt32Array()
@@ -354,7 +374,7 @@ func add_studs(mi: MeshInstance3D, chunk: int) -> void:
 	mi.add_child(mmi)
 
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	var now := Time.get_ticks_msec()
 	var landed: Array = []
 	var i := pieces.size() - 1
@@ -363,6 +383,11 @@ func _physics_process(_delta: float) -> void:
 		if p.fading_since != 0 and _fade(p, now):
 			pieces.remove_at(i)
 		i -= 1
+	var falling: Array[RID] = []
+	if sweep:
+		for p in pieces:
+			if not p.settled and is_instance_valid(p.body):
+				falling.append(p.body.get_rid())
 	for p in pieces:
 		if not p.job.is_empty():
 			_hang_mesh(p)
@@ -373,8 +398,14 @@ func _physics_process(_delta: float) -> void:
 				* GRAVITY_SCALE * b.mass
 		bricks.set_chunk_transform(p.chunk, b.global_transform * Transform3D(Basis(), -p.local_com))
 		p.planet_local = planet.global_transform.affine_inverse() * b.global_transform
+		if p.ripple and p.planet_local.origin.distance_to(p.ripple_at) > RIPPLE_MOVE:
+			p.ripple = false
+			support_gone(planet.global_transform * p.ripple_box, p)
 		# A hard landing: the city's rule.
 		var speed := b.linear_velocity.length()
+		if speed > max_speed:
+			b.linear_velocity *= max_speed / speed
+			speed = max_speed
 		var lost := p.prev_speed - speed
 		var fell := p.fall_ticks
 		p.fall_ticks = p.fall_ticks + 1 if speed > IMPACT_MIN_SPEED else 0
@@ -384,6 +415,8 @@ func _physics_process(_delta: float) -> void:
 			p.fall_ticks = 0
 			landed.append([p, lost])
 		p.prev_speed = speed
+		if sweep and speed * delta > SWEEP_MIN:
+			_sweep(b, delta, falling)
 		if b.linear_velocity.length() < SETTLE_SPEED and b.angular_velocity.length() < SETTLE_SPIN:
 			if p.slow_since == 0:
 				p.slow_since = now
@@ -393,6 +426,33 @@ func _physics_process(_delta: float) -> void:
 			p.slow_since = 0
 	for l in landed:
 		_break_on_landing(l[0], l[1])
+
+
+## `b`'s next tick tried first: about to go into something, it keeps only the
+## speed that brings it there, along what it hits as before -- so a piece
+## sliding down a slope is not held. `falling`: the other pieces in the air,
+## which move too and are the solver's. The landing rule sees the whole speed
+## lost on the next tick (prev_speed), with the contacts made by then.
+func _sweep(b: RigidBody3D, delta: float, falling: Array[RID]) -> void:
+	var v := b.linear_velocity + b.constant_force / b.mass * delta
+	var q := PhysicsTestMotionParameters3D.new()
+	q.from = b.global_transform
+	q.motion = v * delta
+	q.exclude_bodies = falling
+	# A block comes down on several boxes at once, and the first contact named
+	# may be the side of one of them: all of them are asked.
+	q.max_collisions = 8
+	var r := PhysicsTestMotionResult3D.new()
+	if not PhysicsServer3D.body_test_motion(b.get_rid(), q, r):
+		return
+	var rest := 1.0 - r.get_collision_safe_fraction()
+	for i in r.get_collision_count():
+		var n := r.get_collision_normal(i)
+		# v is what is left of the speed into the ones before it.
+		var left := -v.dot(n) * rest
+		if left * delta > SWEEP_MIN:
+			v += n * left
+			b.linear_velocity += n * left
 
 
 ## A hard landing SHEARS the joints where it touched (IslandManager.
@@ -559,6 +619,9 @@ func _wake(p: Piece) -> void:
 	p.prev_speed = 0.0
 	p.fall_ticks = 0
 	settled_count -= 1
+	p.ripple = true
+	p.ripple_box = planet.global_transform.affine_inverse() * world_box(p)
+	p.ripple_at = p.planet_local.origin
 	woken += 1
 	ground_changed.emit(world_box(p))
 
@@ -801,6 +864,13 @@ func _reshape(p: Piece) -> void:
 	PhysicsServer3D.body_clear_shapes(rid)
 	bricks.add_chunk_shapes(rid, p.chunk, p.local_com, true,
 			p.bricks >= IslandManager.MERGE_FALLING_BLOCKS)
+	# Lighter now, by what broke off or was shot away (as IslandManager's
+	# shed): kept, the first weight made what is left hit like the whole.
+	# Its weight with it: this tick's was set for the first mass, and on a
+	# crumb of a big piece it was one kick downward of up to 40 m/s.
+	var was := p.body.mass
+	p.body.mass = maxf(bricks.get_chunk_mass(p.chunk) * IslandManager.MASS_SCALE, 0.5)
+	p.body.constant_force *= p.body.mass / was
 	if space.is_valid():
 		PhysicsServer3D.body_set_space(rid, space)
 
@@ -833,6 +903,7 @@ func _settle(p: Piece) -> void:
 	bricks.set_chunk_transform(p.chunk, b.global_transform * Transform3D(Basis(), -p.local_com))
 	p.planet_local = planet.global_transform.affine_inverse() * b.global_transform
 	p.settled = true
+	p.ripple = false
 	settled_count += 1
 	ground_changed.emit(world_box(p))
 
