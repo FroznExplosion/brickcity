@@ -1311,6 +1311,18 @@ func _gap_lamps(w: MineWiring) -> void:
 	w.place_lamp_lights()
 	_ok("the eye at the other end: the lights there", lamps.slice(8).all(func(c): return w.lamp_light_of.has(c))
 			and w._lamp_pool.size() == 4)
+	# MinePuzzles.md 21.17: a small move where lamps are about as near (a
+	# temple's) trades no light -- picked by distance alone they flickered.
+	eye.p = Vector3(5.5 * 0.35, 0.0, 70.0 * 0.35)
+	w.place_lamp_lights()
+	var held := w.lamp_light_of.duplicate()
+	var steady := true
+	for k in 8:
+		eye.p.x += 0.06 * (1.0 if k % 2 == 0 else -1.0) + 0.02
+		w.place_lamp_lights()
+		for c in held:
+			steady = steady and w.lamp_light_of.get(c) == held[c]
+	_ok("the eye moving a little between lamps as near: no light changes lamp (no flicker)", steady and held.size() == 4)
 	w.use_device(lev)
 	_ticks(w, 3)
 	w.place_lamp_lights()

@@ -2340,26 +2340,38 @@ func _kr_open(w: MineWiring, s: Dictionary) -> Dictionary:
 	return out
 
 
-## Open is exactly "not q and not a knight's move from q".
-func _kr_open_ok(w: MineWiring, s: Dictionary, q: Vector2i) -> bool:
-	var open := _kr_open(w, s)
-	for j in 8:
-		for i in 8:
-			var r := Vector2i(i, j)
-			if open.has(r) != (r != q and not PuzzleKnightRoom.is_jump(q, r)):
-				return false
-	return true
+## The way's tiles whose marks show now.
+func _kr_marked(w: MineWiring, s: Dictionary) -> int:
+	var n := 0
+	for c in s.devs:
+		if w.devices.has(c) and w.devices[c].item == &"knight_tile" and str(w.devices[c].get("piece", "")) == "path" \
+				and bool(w.devices[c].get("lit", false)):
+			n += 1
+	return n
+
+
+func _kr_q(a) -> Vector2i:
+	return Vector2i(int(a[0]), int(a[1]))
+
+
+## A tile beside `q`, on the board, not on the way (or NONE).
+func _kr_off_way(s: Dictionary, q: Vector2i) -> Vector2i:
+	for d in PuzzleKnightRoom.STEPS:
+		var r: Vector2i = q + d
+		if r.x >= 0 and r.y >= 0 and r.x < 8 and r.y < 8 and PuzzleKnightRoom.index_of(s, r) < 0:
+			return r
+	return PuzzleKnightRoom.NONE
 
 
 func _knight_room() -> void:
-	print("knight room")
+	print("remember the way (the knight room, 21.16)")
 	var ws := _plate_site("knight_room", 11, 1)
 	var w: MineWiring = ws[0]
 	var s: Dictionary = ws[1]
 	var mat := PuzzleSites.temple_material()
 	_ok("a room site: 36 studs, 30 plates of air", Vector3i(s.lo).x == 2 and Vector3i(s.hi).x == 37
 			and Vector3i(s.hi).z - Vector3i(s.lo).z == 35 and Vector3i(s.hi).y == 29, "%s..%s" % [s.lo, s.hi])
-	_ok("64 knight tiles, all shut, sealed", _parts(w, &"knight_tile").size() == 64 and _kr_open(w, s).is_empty()
+	_ok("64 floor tiles, all shut, sealed", _parts(w, &"knight_tile").size() == 64 and _kr_open(w, s).is_empty()
 			and _parts(w, &"knight_tile").all(func(c): return PuzzleSites.device_sealed(w, c)))
 	var g := PuzzleKnightRoom.gap(s)
 	var wall := PuzzleSites.at(w, s, 35, 20, 11)
@@ -2377,54 +2389,65 @@ func _knight_room() -> void:
 	_ok("the pit two bricks deep under the board, its floor stone, sealed", _solid(under.x, under.y, under.z) == 0
 			and _solid(pfloor.x, pfloor.y, pfloor.z) == mat and PuzzleSites.cell_sealed(pfloor))
 	var tab := _parts(w, &"clue_tile")
-	_ok("the rule tablet in its niche by the entrance", tab.size() == 1 and str(w.devices[tab[0]].text).begins_with("BE THE KNIGHT"))
-	# The answer, landed by feet: the board opens round each landing.
+	_ok("the rule tablet in its niche by the entrance", tab.size() == 1 and str(w.devices[tab[0]].text).begins_with("REMEMBER THE WAY"))
 	var path: Array = PuzzleSites.solution(w, s)
+	_ok("the way's tiles marked before you step on, numbered (%d), no crosses" % _kr_marked(w, s),
+			_kr_marked(w, s) == path.size() - 2 and _parts(w, &"knight_tile").all(func(c): return ["start", "goal", "path", "plain"].has(str(w.devices[c].piece))))
+	# Walked along the way: the marks fade off the start; back along it is safe.
 	_kr_go(w, s, PuzzleKnightRoom.NONE)
-	var steps_ok := true
-	var detail := ""
-	for i in path.size():
-		var q := Vector2i(int(path[i][0]), int(path[i][1]))
-		_kr_go(w, s, q, 1.0)    # in the air over it: nothing
-		_kr_go(w, s, q)
-		if i < path.size() - 1 and (not _kr_open_ok(w, s, q) or bool(s.solved)):
-			steps_ok = false
-			detail = "landing %d on %s: %d open" % [i, q, _kr_open(w, s).size()]
+	var q0 := _kr_q(path[0])
+	_kr_go(w, s, q0)
+	var shown_on_start := _kr_marked(w, s) == path.size() - 2
+	_kr_go(w, s, _kr_q(path[1]), 1.0)    # in the air over it: nothing
+	_kr_go(w, s, _kr_q(path[1]))
+	_ok("on the start the marks still show; off it onto the next, every mark fades", shown_on_start and _kr_marked(w, s) == 0
+			and PuzzleKnightRoom._q(s.data.at) == _kr_q(path[1]))
+	_kr_go(w, s, _kr_q(path[2]))
+	_kr_go(w, s, _kr_q(path[1]))
+	_ok("back along the way is safe", _kr_open(w, s).is_empty() and PuzzleKnightRoom._q(s.data.at) == _kr_q(path[1]))
+	for k in range(2, path.size()):
+		_kr_go(w, s, _kr_q(path[k]))
+		if k < path.size() - 1 and bool(s.solved):
+			break
 	_ticks(w, 1)
-	_ok("landed along the answer (%d moves): only the knight's moves stay shut each time" % (path.size() - 1), steps_ok, detail)
-	_ok("the gold tile solves it, the board shut for good", bool(s.solved) and _kr_open(w, s).is_empty())
+	_ok("walked to the gold along the way (%d steps): solved, the board shut for good" % (path.size() - 1),
+			bool(s.solved) and _kr_open(w, s).is_empty())
 	w.free()
-	# Over many seeds and difficulties: the answer is knight's moves over safe
-	# tiles, landing it solves the room.
+	# Over many seeds and difficulties: a way of plain steps, never touching
+	# itself, its length the difficulty's; walked, it solves the room.
 	var all_ok := true
+	var detail := ""
 	for sd in 12:
 		ws = _plate_site("knight_room", 100 + sd, sd % 3)
 		w = ws[0]
 		s = ws[1]
 		var pa: Array = PuzzleSites.solution(w, s)
-		var safe := PuzzleKnightRoom._safe(s)
-		var good: bool = pa.size() >= int([4, 5, 7][sd % 3]) - 1 and Vector2i(int(pa[0][0]), int(pa[0][1])) == PuzzleKnightRoom._q(s.data.start)
+		var good: bool = pa.size() == int(PuzzleKnightRoom.LENGTHS[sd % 3]) + 1 and _kr_q(pa[0]) == PuzzleKnightRoom._q(s.data.start)
+		for i in pa.size():
+			var q := _kr_q(pa[i])
+			if i > 0:
+				good = good and PuzzleKnightRoom.STEPS.has(q - _kr_q(pa[i - 1]))
+			for k in range(0, i - 1):
+				good = good and not PuzzleKnightRoom.STEPS.has(q - _kr_q(pa[k]))
 		_kr_go(w, s, PuzzleKnightRoom.NONE)
 		for i in pa.size():
-			var q := Vector2i(int(pa[i][0]), int(pa[i][1]))
-			good = good and safe.has(q) and (i == 0 or PuzzleKnightRoom.is_jump(Vector2i(int(pa[i - 1][0]), int(pa[i - 1][1])), q))
-			_kr_go(w, s, q)
+			_kr_go(w, s, _kr_q(pa[i]))
 		_ticks(w, 1)
 		if not (good and bool(s.solved)):
 			all_ok = false
-			detail = "seed %d" % (100 + sd)
+			detail = "seed %d: %s" % [100 + sd, str(pa)]
 		w.free()
-	_ok("12 seeds, 3 difficulties: each answer is safe knight's moves, landed it solves", all_ok, detail)
-	# Bad landings.
+	_ok("12 seeds, 3 difficulties: each way plain steps, never touching itself, 6 / 9 / 12 long; walked it solves", all_ok, detail)
+	# Wrong tiles, the pit, starting again.
 	ws = _plate_site("knight_room", 23, 2)
 	w = ws[0]
 	s = ws[1]
+	var pb0: Array = PuzzleSites.solution(w, s)
 	var st := PuzzleKnightRoom._q(s.data.start)
-	var safe2 := PuzzleKnightRoom._safe(s)
 	_kr_go(w, s, PuzzleKnightRoom.NONE)
-	var side := st + Vector2i(1 if st.x < 7 else -1, 0)
+	var side := _kr_off_way(s, st)
 	_kr_go(w, s, side)
-	_ok("from the entrance only the start holds: the tile beside it gives way", _kr_open(w, s).has(side)
+	_ok("from the entrance only the start holds: a tile beside it off the way gives way", _kr_open(w, s).has(side)
 			and PuzzleKnightRoom._q(s.data.at) == PuzzleKnightRoom.NONE)
 	_kr_go(w, s, side, -0.8)
 	_ok("fallen in: every tile opens", bool(s.data.fallen) and _kr_open(w, s).size() == 64)
@@ -2434,38 +2457,39 @@ func _knight_room() -> void:
 	_kr_go(w, s, PuzzleKnightRoom.NONE)
 	_ok("out at the entrance: the tiles shut, start again", not bool(s.data.fallen) and _kr_open(w, s).is_empty())
 	_kr_go(w, s, st)
-	var bad := PuzzleKnightRoom.NONE
-	for d in PuzzleKnightRoom.JUMPS:
-		var r: Vector2i = st + d
-		if r.x >= 0 and r.y >= 0 and r.x < 8 and r.y < 8 and not safe2.has(r):
-			bad = r
-	_ok("the start landed: the knight's moves shut, the rest open", _kr_open_ok(w, s, st))
-	if bad != PuzzleKnightRoom.NONE:
-		_kr_go(w, s, bad)
-		_ok("a cross a knight's move away gives way under you", _kr_open(w, s).has(bad) and not bool(s.solved))
-	else:
-		_ok("(no cross a knight's move from the start in this seed)", true)
+	_kr_go(w, s, _kr_q(pb0[1]))
+	_kr_go(w, s, _kr_q(pb0[2]))
+	var wrongs0 := int(s.get("wrongs", 0))
+	var off := _kr_off_way(s, _kr_q(pb0[2]))
+	_kr_go(w, s, off)
+	_ok("marks faded, a tile off the way gives way under you (a wrong move)", _kr_open(w, s).has(off) and not bool(s.solved)
+			and _kr_marked(w, s) == 0 and int(s.get("wrongs", 0)) == wrongs0 + 1)
+	_kr_go(w, s, off, -0.8)
 	_kr_go(w, s, PuzzleKnightRoom.NONE)
-	# Saved part way (on the start), loaded: the same board, and the answer.
+	_ok("fallen and out again: the marks show again", not bool(s.data.fallen) and _kr_marked(w, s) == pb0.size() - 2
+			and bool(s.data.shown))
+	# Saved part way (marks faded), loaded: the same, and the rest solves it.
 	_kr_go(w, s, st)
+	_kr_go(w, s, _kr_q(pb0[1]))
 	var saved: Variant = JSON.parse_string(JSON.stringify(w.to_save()))
 	var wb := _wiring()
 	wb.bodies_fn = func() -> Array: return _bodies
 	wb.restore(saved)
 	var sb: Dictionary = wb.sites.values()[0]
-	_ok("saved and loaded: on the start, the same tiles open", str(sb.kind) == "knight_room"
-			and PuzzleKnightRoom._q(sb.data.at) == st and _kr_open_ok(wb, sb, st))
+	_ok("saved and loaded part way: on the way's second tile, the marks faded", str(sb.kind) == "knight_room"
+			and PuzzleKnightRoom._q(sb.data.at) == _kr_q(pb0[1]) and _kr_marked(wb, sb) == 0 and not bool(sb.data.shown))
 	var pb: Array = PuzzleSites.solution(wb, sb)
-	for i in range(1, pb.size()):
-		_kr_go(wb, sb, Vector2i(int(pb[i][0]), int(pb[i][1])))
+	for i in range(2, pb.size()):
+		_kr_go(wb, sb, _kr_q(pb[i]))
 	_ticks(wb, 1)
-	_ok("  and the rest of the answer solves it", bool(sb.solved))
+	_ok("  and the rest of the way solves it", bool(sb.solved))
 	wb.free()
 	# The reset lever: the board as it started.
 	_kr_go(w, s, st)
 	PuzzleSites.reset(w, int(s.id))
-	_ok("the reset lever: every tile shut, off the board", _kr_open(w, s).is_empty()
-			and PuzzleKnightRoom._q(s.data.at) == PuzzleKnightRoom.NONE and _parts(w, &"knight_tile").size() == 64)
+	_ok("the reset lever: every tile shut, off the board, the marks shown", _kr_open(w, s).is_empty()
+			and PuzzleKnightRoom._q(s.data.at) == PuzzleKnightRoom.NONE and _parts(w, &"knight_tile").size() == 64
+			and _kr_marked(w, s) == (PuzzleSites.solution(w, s) as Array).size() - 2)
 	w.free()
 	# Rooms only by the wrench; the wrench in and out of one.
 	PuzzleSites.place_kind = ""

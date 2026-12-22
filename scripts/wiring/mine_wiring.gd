@@ -462,6 +462,8 @@ var _lamps_dirty := false
 var _lamp_clock := 0.0
 ## How often the nearest are picked again as the eye moves (s).
 const LAMP_PICK := 0.25
+## A lamp that has a light keeps it till another is this much nearer (m).
+const LAMP_KEEP_M := 1.0
 
 
 func setup(p_host: Node, p_drops: DroppedItems) -> void:
@@ -2420,6 +2422,8 @@ func piston_group(seeds: Array, step: Vector3i, line: bool, pusher := Vector3i(W
 ## top, or on its head's top while out? Then the collapse leaves it standing.
 ## `g`: the survey's bricks, 6 ints each (x, bottom plate, z, sx, sz, mat).
 func holds(g: PackedInt32Array) -> bool:
+	if PuzzleTemple.holds(g):
+		return true   # a temple's stone and what it holds up (MinePuzzles.md 21.17)
 	var held := _held_cells()
 	if held.is_empty():
 		return false
@@ -3750,7 +3754,14 @@ func place_lamp_lights() -> void:
 		for c in devices:
 			var d: Dictionary = devices[c]
 			if bool(d.lit) and DEVICES[d.item].kind == "lamp":
-				lit.append([device_box(c).get_center().distance_squared_to(eye), c])
+				# A lamp that has a light keeps it till another is LAMP_KEEP_M
+				# nearer: picked afresh by distance alone, lamps at much the same
+				# distance (a temple hall's) traded the lights back and forth as
+				# the eye moved -- a flicker (MinePuzzles.md 21.17).
+				var dist := device_box(c).get_center().distance_to(eye)
+				if lamp_light_of.has(c):
+					dist -= LAMP_KEEP_M
+				lit.append([dist, c])
 		lit.sort_custom(func(a, b): return a[0] < b[0])
 		lit = lit.slice(0, cap)
 	while _lamp_pool.size() < lit.size():
@@ -3763,16 +3774,36 @@ func place_lamp_lights() -> void:
 		light.visible = false
 		add_child(light)
 		_lamp_pool.append(light)
+	# Lamps kept keep their own light (it does not jump to another lamp);
+	# the lights let go are given to the new ones.
+	var want := {}
+	for e in lit:
+		want[e[1]] = true
+	var kept := {}
+	for c in lamp_light_of.keys():
+		if want.has(c) and is_instance_valid(lamp_light_of[c]):
+			kept[c] = lamp_light_of[c]
+	var used := {}
+	for c in kept:
+		used[kept[c]] = true
+	var free: Array = []
+	for light in _lamp_pool:
+		if not used.has(light):
+			free.append(light)
 	lamp_light_of.clear()
-	for i in _lamp_pool.size():
-		var light := _lamp_pool[i]
-		if i < lit.size():
-			var c: Vector3i = lit[i][1]
-			var box := device_box(c)
-			light.position = Vector3(box.get_center().x, box.position.y + box.size.y * 0.6, box.get_center().z)
-			light.visible = true
-			lamp_light_of[c] = light
-		elif light.visible:
+	for c in kept:
+		lamp_light_of[c] = kept[c]
+	for e in lit:
+		var c: Vector3i = e[1]
+		if lamp_light_of.has(c) or free.is_empty():
+			continue
+		var light: OmniLight3D = free.pop_front()
+		var box := device_box(c)
+		light.position = Vector3(box.get_center().x, box.position.y + box.size.y * 0.6, box.get_center().z)
+		light.visible = true
+		lamp_light_of[c] = light
+	for light in free:
+		if light.visible:
 			light.visible = false
 
 
