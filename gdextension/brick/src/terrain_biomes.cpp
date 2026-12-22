@@ -3287,9 +3287,39 @@ struct SurfBrick {
     /// (a dry cut).
     int w = INT_MIN;
 };
+/// Most of SurfThread::asked kept past a column (~2 MB a thread, and only one
+/// that makes flooded or rill ground).
+constexpr size_t ASKED_MAX = 32768;
+/// A brick asked by another brick (SurfThread::asked).
+struct SurfAsk {
+    int x, c, z;
+    uint32_t dims;
+    bool no_rills;
+    bool operator==(const SurfAsk &o) const {
+        return x == o.x && c == o.c && z == o.z && dims == o.dims && no_rills == o.no_rills;
+    }
+};
+struct SurfAskHash {
+    size_t operator()(const SurfAsk &k) const {
+        uint64_t h = ((uint64_t)(uint32_t)k.x << 32 | (uint32_t)k.z) * 0x9E3779B97F4A7C15ULL;
+        h ^= h >> 32;
+        h = (h ^ ((uint64_t)(uint32_t)k.c << 32 | k.dims)) * 0xD6E8FEB86659FD93ULL;
+        return (size_t)(h ^ (h >> 32));
+    }
+};
 struct SurfThread {
     SurfCol cols[8192];
     SurfBrick bricks[8192];
+    /// The answers (d, w) of the bricks asked by other bricks. `bricks` alone
+    /// lets two that share a slot push each other out, and in a flood's deep
+    /// water, where each brick asks all those over it course by course, every
+    /// lost answer was its whole tree again: one column took 34 s
+    /// (Docs/TerrainGen2.md 27). Kept from column to column (the next one asks
+    /// mostly the same), for one seed and epoch; emptied between two outermost
+    /// surf_bricks when over ASKED_MAX.
+    std::unordered_map<SurfAsk, std::pair<int8_t, int>, SurfAskHash> asked;
+    uint32_t asked_seed = 0, asked_epoch = 0;
+    int depth = 0;   ///< surf_bricks running on this thread
 };
 /// Plain pointer, made on a thread's first jagged column (~260 KB).
 thread_local SurfThread *t_surf = nullptr;
@@ -3347,6 +3377,22 @@ int surf_brick(SurfThread &t, const GenParams &p, uint32_t seed, uint32_t ep, in
         }
         return s.d;
     }
+    const SurfAsk key{ bx, bc, bz, dims, t_no_rills };
+    if (t.depth == 0 && (t.asked_seed != seed || t.asked_epoch != ep || t.asked.size() > ASKED_MAX)) {
+        t.asked.clear();
+        t.asked_seed = seed;
+        t.asked_epoch = ep;
+    }
+    if (!t.asked.empty()) {
+        const auto it = t.asked.find(key);
+        if (it != t.asked.end()) {
+            if (w_out != nullptr) {
+                *w_out = it->second.second;
+            }
+            return it->second.first;
+        }
+    }
+    ++t.depth;
     int n = 0, under = 0;
     bool fixed = false;
     // RILLS (TerrainGen2.md 17): a brick with a cell over a rill column's bed
@@ -3462,6 +3508,9 @@ int surf_brick(SurfThread &t, const GenParams &p, uint32_t seed, uint32_t ep, in
     o.no_rills = t_no_rills;
     o.d = (int8_t)d;
     o.w = rill && !dry ? rim : INT_MIN;
+    if (--t.depth > 0) {
+        t.asked.emplace(key, std::make_pair(o.d, o.w));
+    }
     if (w_out != nullptr) {
         *w_out = o.w;
     }
