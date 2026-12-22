@@ -255,12 +255,47 @@ func _init() -> void:
 	_roll()
 	_hints()
 	_temple_loot()
+	_fixed_channel()
 	_reset()
 	_items()
 	_w.queue_free()
 	PuzzleSites.boxes = []
 	print("PUZZLE-PROBE %s (%d ok, %d fail)" % ["PASS" if _fail == 0 else "FAIL", _pass, _fail])
 	quit(0 if _fail == 0 else 1)
+
+
+## A temple's or dungeon's site keeps its channel (the door's receiver was
+## laid on it): RMB on its solve brick is refused, and one retuned before
+## that rule (the user's temple, 2026-12-22) gets its channel back.
+func _fixed_channel() -> void:
+	print("fixed channel")
+	_cells.clear()
+	var w := _wiring()
+	w.place_device(Vector3i(0, 0, 0), &"solve_brick", false, true, 2, 5)
+	var id := PuzzleSites.make_site(w, Vector3i(0, 0, 0), 2, "combination", 3, 1)
+	var s: Dictionary = w.sites[id]
+	_ticks(w, 2)
+	var door := Vector3i(-20, 0, -20)
+	w.place_device(door, &"wire_receiver", false, true, 0, int(s.channel))
+	s["guard"] = []
+	PuzzleSites.reseal(w)
+	_ok("the door's receiver is bound to the site", int(w.devices[door].get("bound", -1)) == id)
+	var ch := int(s.channel)
+	_ok("RMB on its solve brick is refused", not w.use_device(Vector3i(0, 0, 0), "use")
+			and int(w.devices[Vector3i(0, 0, 0)].setting) == ch)
+	# As the old rule left it: the brick and the site on another channel.
+	w.devices[Vector3i(0, 0, 0)].setting = (ch + 9) % 64
+	s.channel = (ch + 9) % 64
+	s.erase("chan_ok")
+	PuzzleSites.reseal(w)
+	_ticks(w, 2)
+	_ok("a retuned site gets its door's channel back (%d, was %d)" % [int(s.channel), ch], int(s.channel) == ch
+			and int(w.devices[Vector3i(0, 0, 0)].setting) == ch)
+	s.solved = true
+	w._logic_dirty = true
+	_ticks(w, 3)
+	_ok("solved, its door's channel is on", int((w.puzzle_chan as Dictionary).get(ch, 0)) > 0)
+	w.free()
 
 
 func _ticks(w: MineWiring, n: int) -> void:
