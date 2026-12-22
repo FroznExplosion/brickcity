@@ -678,9 +678,11 @@ guide (E > Wiring).
   triangle, yellow square, green diamond, white cross, purple hexagon: a
   shape for every colour, 2.7), started wrong. A **clue tablet** per dial at a
   random spot in the far part of the site: "BLUE TRIANGLE = 7", or, more
-  often the harder the puzzle, "BLUE TRIANGLE = RED CIRCLE + 2" -- always
-  leaning on a dial whose number can already be found, so the clues always
-  solve. Same seed, same puzzle.
+  often the harder the puzzle, "BLUE TRIANGLE is 2 MORE than RED CIRCLE"
+  -- always leaning on a dial whose number can already be found, so the
+  clues always solve. Same seed, same puzzle. (It read "= RED CIRCLE + 2"
+  until 2026-12-22: a player read "= WHITE CROSS - 3" as 3 taken off the
+  cross's own dial and thought the lock could not be solved.)
 - **Dial** (`dial`): RMB +1, shift + RMB -1, 0-9 round; a subtitle "[click]
   RED CIRCLE dial: 4". Gives its number as power (a builder's own lock can
   read it with a comparator).

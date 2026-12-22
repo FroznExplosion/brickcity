@@ -308,14 +308,15 @@ func _solve_texts(texts: Array) -> Dictionary:
 		for t in todo.duplicate():
 			var lines: PackedStringArray = str(t).split("\n")
 			var name := lines[0]
-			var rhs := lines[1].substr(2)   # after "= "
-			if rhs.is_valid_int():
-				known[name] = int(rhs)
+			if lines[1].begins_with("= "):   # "= 6"
+				known[name] = int(lines[1].substr(2))
 				todo.erase(t)
 				continue
-			var p := rhs.rsplit(" ", true, 2)   # NAME, op, n
-			if p.size() == 3 and known.has(p[0]):
-				known[name] = int(known[p[0]]) + (int(p[2]) if p[1] == "+" else -int(p[2]))
+			# "is 3 LESS" / "than WHITE CROSS"
+			var p := lines[1].split(" ")
+			var other := lines[2].trim_prefix("than ") if lines.size() > 2 else ""
+			if p.size() == 3 and known.has(other):
+				known[name] = int(known[other]) + (int(p[1]) if p[2] == "MORE" else -int(p[1]))
 				todo.erase(t)
 	return known
 
@@ -335,7 +336,7 @@ func _clues() -> void:
 			var texts := []
 			for c in _parts(w, &"clue_tile"):
 				texts.append(str(w.devices[c].text))
-				any_relative = any_relative or str(w.devices[c].text).contains("+") or str(w.devices[c].text).contains(" - ")
+				any_relative = any_relative or str(w.devices[c].text).contains(" MORE") or str(w.devices[c].text).contains(" LESS")
 			var known := _solve_texts(texts)
 			var code: Array = PuzzleSites.solution(w, s)
 			var syms: Array = s.data.syms
