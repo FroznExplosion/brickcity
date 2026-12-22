@@ -137,6 +137,11 @@ func run(gate) -> void:
 	for e: Dictionary in r2.stock:
 		if str(e.item) == "dispenser" and wr.devices.has(e.at):
 			shooters.append(e.at)
+	# Nothing of the two rooms' roofs came down: rubble under a string lifts who
+	# crosses it over it (46.12).
+	await w._frames(60)
+	var rubble := _pieces_in(r2, -1, WiringDungeon.WIDE, 0, WiringDungeon.TALL + WiringDungeon.ROOF, -1, 20)
+	g.check("arrows: no brick of a roof fell into the rooms (%d pieces)" % rubble, rubble == 0)
 	var start := WiringDungeon.at(r2, 3, 0, 1)
 	w.set_on_foot(true, Vector3((start.x + 0.5) * stud, y * plate + 0.05, (start.z + 0.5) * stud))
 	await w._frames(20)

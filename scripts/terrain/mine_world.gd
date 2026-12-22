@@ -4478,6 +4478,7 @@ func _run_inventory_gate() -> void:
 	while not ItemIcons.ready and waited < 600:
 		await _frames(1)
 		waited += 1
+	InventoryScreen.catalog_tab = "all"
 	check.call("item icons rendered at load (stage 4)", ItemIcons.ready and ItemIcons.has_icon(&"coal_ore")
 			and ItemIcons.has_icon(&"bucket"))
 	# Stage 10: the kit's guns (MineHands.ensure_guns) -- moved to the end of
@@ -4526,6 +4527,12 @@ func _run_inventory_gate() -> void:
 	scr.show_page("help")
 	await _frames(3)
 	await _shot(UserPaths.DEV + "inv_help.png")
+	for cat_shown in ["blocks", "logic", "kinetics"]:
+		InventoryScreen.catalog_tab = cat_shown
+		scr.show_page("creative")
+		await _frames(3)
+		await _shot(UserPaths.DEV + "inv_tab_%s.png" % cat_shown)
+	InventoryScreen.catalog_tab = "all"
 	scr.show_page(page0)
 	await _frames(3)
 	# The slot under the mouse spins (zylanntest's hover): a moment later it

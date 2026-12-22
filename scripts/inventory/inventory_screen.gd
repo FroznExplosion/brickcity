@@ -11,7 +11,8 @@ extends MenuScreen
 ## only the survival view.
 ##
 ##   left, survival  the recipe book (hidden at a chest or with the book off)
-##     tabs: construction, equipment, items, nature, all; a search box, the
+##     tabs (19): over it blocks, shapes, materials, tools, weapons, stations,
+##     seeds, crops, all; down its side the devices; a search box, the
 ##     "craftable only" switch, a grid of what can be made: grey can be made
 ##     now, red cannot. Click one to pick it. The Editor tab (creative mode).
 ##   left, creative  the same tabs over the item list, and one of spawn items;
@@ -78,27 +79,40 @@ const CATALOG_PAGES := ["creative", "spawn", "editor"]
 const HAND_COL := 1.3
 ## A tab's width, in slots (the tab rows over the panels).
 const TAB_W := 1.05
+## A tab's height on the panel's side, in slots.
+const SIDE_H := 0.9
 const TAB_ICONS := {
-	"construction": [&"stone", &"sandstone", &"soil"],
-	"equipment": [&"pickaxe", &"mega_pickaxe", &"bucket"],
-	"items": [&"chest", &"workbench"],
-	"nature": [&"wheat", &"wheat_seeds", &"leaves"],
+	"blocks": [&"stone", &"soil"], "shapes": [&"piece_slope", &"fence"], "materials": [&"iron_ingot", &"coal_ore"],
+	"tools": [&"pickaxe"], "combat": [&"gun_rifle", &"shield"], "stations": [&"chest", &"workbench"],
+	"plants": [&"oak_sapling", &"wheat_seeds"], "food": [&"apple", &"wheat"],
+	"switches": [&"lever"], "logic": [&"lamp", &"cable"], "machines": [&"piston", &"door"],
+	"kinetics": [&"large_cog", &"cog"], "pipes": [&"valve", &"pipe"], "travel": [&"minecart", &"rail"],
+	"traps": [&"spike_strip"], "puzzles": [&"dial", &"solve_brick"],
 	"farming": [&"hoe", &"wheat_seeds"],
-	"wiring": [&"lever", &"cable"],
+	"wiring": [&"wrench", &"cable"],
 	"spawn": [&"spawn_pig", &"spawn_zombie"],
 }
 const TAB_NAMES := {
-	"construction": "Construction", "equipment": "Equipment", "items": "Items", "nature": "Nature",
-	"all": "Everything (search)", "spawn": "Spawn creatures", "farming": "Farming guide", "wiring": "Wiring guide",
+	"blocks": "Building blocks", "shapes": "Slopes, pieces and fences", "materials": "Ores and materials",
+	"tools": "Tools and backpacks", "combat": "Weapons", "stations": "Chests and stations",
+	"plants": "Seeds and saplings", "food": "Crops and meat",
+	"switches": "Switches, sensors and keys", "logic": "Wires, logic and lamps", "machines": "Doors and machines",
+	"kinetics": "Shafts and gears", "pipes": "Pipes and pumps", "travel": "Rails and portals",
+	"traps": "Traps", "puzzles": "Puzzles",
+	"all": "Everything", "spawn": "Spawn creatures", "farming": "Farming guide", "wiring": "Wiring guide",
 	"help": "Controls",
 	"editor": "Recipe editor (creative): make and change recipes",
 }
+## Down the left panel's side ("" the gap before the guides).
+const SIDE_TABS := RecipeBook.DEVICES + ["spawn", "", "editor", "farming", "wiring", "help"]
 
 ## The recipe book shown (Bedrock's book tab) and its switch, kept between openings.
 static var book_open := true
 static var craftable_only := false
 ## Creative mode: the creative view or the survival one, as last chosen.
 static var creative_view := true
+## The creative list's category, as last chosen ("all": every item).
+static var catalog_tab := "blocks"
 
 var inv: Inventory
 var host: Node
@@ -108,8 +122,17 @@ var page := "recipes"
 ## The crafting station the screen was opened at (&"workbench", &"furnace",
 ## ...), or &"" (the plain inventory: every recipe).
 var station: StringName = &""
-## The recipe book's tab: "all" or one of RecipeBook.CATEGORIES.
-var book_tab := "all"
+## The category shown, "all" or one of RecipeBook.CATEGORIES: the creative
+## list's in its view, else the recipe book's.
+var book_tab: String:
+	get:
+		return catalog_tab if _catalog_on else _recipe_tab
+	set(v):
+		if _catalog_on:
+			catalog_tab = v
+		else:
+			_recipe_tab = v
+var _recipe_tab := "all"
 ## The recipe picked in the book ({} for none).
 var picked: Dictionary = {}
 
@@ -138,6 +161,7 @@ var _row: HBoxContainer
 var _left_col: VBoxContainer
 var _left: McStyle.Box
 var _left_tabs: HBoxContainer
+var _side_tabs: VBoxContainer
 var _tabs := {}
 var _book_title: Label
 var _search_row: HBoxContainer
@@ -280,14 +304,26 @@ func _build_left() -> void:
 	_row.add_child(_left_col)
 	_left_tabs = HBoxContainer.new()
 	_left_col.add_child(_left_tabs)
-	for key in RecipeBook.CATEGORIES + ["spawn", "all", "", "editor", "farming", "wiring", "help"]:
+	# The side tabs stand left of the panel: the row over it starts where it does.
+	var corner := Control.new()
+	corner.name = "Corner"
+	corner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_left_tabs.add_child(corner)
+	var body := HBoxContainer.new()
+	body.add_theme_constant_override("separation", 0)
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_left_col.add_child(body)
+	_side_tabs = VBoxContainer.new()
+	body.add_child(_side_tabs)
+	for key in RecipeBook.GOODS + ["all"] + SIDE_TABS:
 		if key == "":
 			var gap := Control.new()
-			gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 			gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			_left_tabs.add_child(gap)
+			_side_tabs.add_child(gap)
 			continue
 		var t := McStyle.Tab.new()
+		t.side = key in SIDE_TABS
 		t.name = "Tab_" + key
 		t.tip = TAB_NAMES[key]
 		if key == "all":
@@ -299,13 +335,14 @@ func _build_left() -> void:
 		else:
 			t.icon_id = _first_item(TAB_ICONS.get(key, []))
 		t.pressed.connect(_on_left_tab.bind(key))
-		_left_tabs.add_child(t)
+		(_side_tabs if t.side else _left_tabs).add_child(t)
 		_tabs[key] = t
 	_left = McStyle.Box.new()
 	_left.name = "RecipeBook"
 	_left.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_left.gui_input.connect(_on_left_input)
-	_left_col.add_child(_left)
+	body.add_child(_left)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 4)
 	_left.add_child(v)
@@ -333,7 +370,7 @@ func _build_left() -> void:
 	_book_scroll = _scroll(_book_grid)
 	v.add_child(_book_scroll)
 	_creative_grid = _cell_grid(BOOK_COLS)
-	for id in ItemCatalog.ids():
+	for id in RecipeBook.by_category(ItemCatalog.ids()):
 		if str(ItemCatalog.get_def(id).get("kind", "")) != "spawner":
 			_add_slot(_creative_grid, InvSlot.make(inv, {}, id))
 	_creative_scroll = _scroll(_creative_grid)
@@ -746,6 +783,9 @@ func _on_left_tab(key: String) -> void:
 	if key in ["spawn", "farming", "wiring", "editor", "help"]:
 		show_page(key)
 		return
+	# A search looks through everything: picking a category ends it.
+	_search.text = ""
+	_catalog_on = catalog_view()
 	book_tab = key
 	show_page(_home_page())
 
@@ -755,9 +795,25 @@ func _on_left_tab(key: String) -> void:
 func _rebuild_left(force := false) -> void:
 	if _book_grid == null:
 		return
+	var q := _search.text.strip_edges().to_lower()
+	if page == "recipes":
+		# Only the categories this book has recipes in.
+		var has := {"all": true}
+		for r in _smelt_recipes() if _furnace_mode() else RecipeBook.all():
+			if _fits_station(r):
+				has[r.category] = true
+		if not has.has(book_tab):
+			book_tab = "all"
+		for c in RecipeBook.CATEGORIES:
+			(_tabs[c] as Control).visible = has.has(c)
+	elif page == "creative":
+		for c in RecipeBook.CATEGORIES:
+			(_tabs[c] as Control).visible = true
+	# A search looks through every category.
+	var tab := book_tab if q.is_empty() else "all"
 	for key in _tabs:
 		var t: McStyle.Tab = _tabs[key]
-		t.on = (page == key) or ((page == "recipes" or page == "creative") and key == book_tab)
+		t.on = (page == key) or ((page == "recipes" or page == "creative") and key == tab)
 	(_tabs["spawn"] as Control).visible = catalog_view()
 	(_tabs["editor"] as Control).visible = inv.creative and not catalog_view()
 	_book_scroll.visible = page == "recipes"
@@ -771,13 +827,12 @@ func _rebuild_left(force := false) -> void:
 	_toggle.visible = page == "recipes"
 	match page:
 		"creative", "editor":
-			_book_title.text = (TAB_NAMES[book_tab] if book_tab != "all" else "All items") if page == "creative" \
+			_book_title.text = (TAB_NAMES[tab] if tab != "all" else "All items") if page == "creative" \
 					else "Palette: take an item, click a cell"
-			var q := _search.text.strip_edges().to_lower()
 			for s in _creative_grid.get_children():
 				var slot := s as InvSlot
 				slot.visible = (q.is_empty() or str(ItemCatalog.get_def(slot.item_id).get("name", "")).to_lower().contains(q)) \
-						and (page == "editor" or book_tab == "all" or RecipeBook.category_of_item(slot.item_id) == book_tab)
+						and (page == "editor" or tab == "all" or RecipeBook.category_of_item(slot.item_id) == tab)
 			return
 		"help":
 			_book_title.text = "Controls"
@@ -785,10 +840,9 @@ func _rebuild_left(force := false) -> void:
 			return
 		"spawn":
 			_book_title.text = "Spawn creatures"
-			var q2 := _search.text.strip_edges().to_lower()
 			for s in _spawn_grid.get_children():
 				var slot2 := s as InvSlot
-				slot2.visible = q2.is_empty() or str(ItemCatalog.get_def(slot2.item_id).get("name", "")).to_lower().contains(q2)
+				slot2.visible = q.is_empty() or str(ItemCatalog.get_def(slot2.item_id).get("name", "")).to_lower().contains(q)
 			return
 		"farming":
 			_book_title.text = "Farming guide"
@@ -799,7 +853,7 @@ func _rebuild_left(force := false) -> void:
 	if _furnace_mode():
 		_book_title.text = "Smeltable" if craftable_only else "Smelting recipes"
 	else:
-		_book_title.text = "Craftable recipes" if craftable_only else "All recipes"
+		_book_title.text = TAB_NAMES[tab] if tab != "all" else ("Craftable recipes" if craftable_only else "All recipes")
 	var near := _near()
 	var list := _book_recipes(near)
 	var names: Array = []
@@ -843,7 +897,7 @@ func _book_recipes(near: Array) -> Array:
 	for r in (_smelt_recipes() if _furnace_mode() else RecipeBook.all()):
 		if not _fits_station(r):
 			continue
-		if book_tab != "all" and r.category != book_tab:
+		if q.is_empty() and book_tab != "all" and r.category != book_tab:
 			continue
 		if not q.is_empty() and not str(r.name).to_lower().contains(q):
 			continue
@@ -851,7 +905,15 @@ func _book_recipes(near: Array) -> Array:
 		if craftable_only and not ok:
 			continue
 		(can if ok else cannot).append(r)
-	return can + cannot
+	return _grouped(can) + _grouped(cannot)
+
+
+## Recipes with those of one category together, else in their order.
+func _grouped(list: Array) -> Array:
+	var out: Array = []
+	for c in RecipeBook.CATEGORIES:
+		out.append_array(list.filter(func(r): return r.category == c))
+	return out
 
 
 ## The furnace's recipes in the book's shape: one input, its `take`.
@@ -1373,7 +1435,7 @@ func _fill_help() -> void:
 func _size_help() -> void:
 	var cells := _help_grid.get_children()
 	for i in cells.size():
-		(cells[i] as Control).custom_minimum_size.x = roundf(_slot_px * (3.2 if i % 2 == 0 else 6.2))
+		(cells[i] as Control).custom_minimum_size.x = roundf(_slot_px * (3.0 if i % 2 == 0 else 5.9))
 
 
 static func _wrap(text: String, width: int) -> PackedStringArray:
@@ -1890,7 +1952,8 @@ func _on_relayout(vp_size: Vector2) -> void:
 		if t is McStyle.Tab:
 			tabs += 1
 	var right_w := 9.0 + pad_f * 2.0 + 0.2 + 2.0 * HAND_COL
-	var left_w := maxf(BOOK_COLS + 0.5 + pad_f * 2.0 + 0.3, tabs * (TAB_W + 0.08))
+	var panel_w := maxf(BOOK_COLS + 0.5 + pad_f * 2.0 + 0.3, tabs * (TAB_W + 0.08))
+	var left_w := panel_w + TAB_W
 	var w_slots := right_w + left_w
 	# Heights in slots: tabs, padding, the top section (the biggest grid),
 	# titles and notes, the storage rows (a full backpack), the gap, two
@@ -1916,8 +1979,10 @@ func _on_relayout(vp_size: Vector2) -> void:
 	_row.add_theme_constant_override("separation", int(roundf(_slot_px * 0.3)))
 	var tab := Vector2(roundf(_slot_px * TAB_W), roundf(_slot_px * 0.95))
 	for t in _tabs.values() + [_book_btn, _creative_btn, _here_tab, _close]:
-		(t as McStyle.Tab).custom_minimum_size = tab
+		(t as McStyle.Tab).custom_minimum_size = Vector2(tab.x, roundf(_slot_px * SIDE_H)) if (t as McStyle.Tab).side else tab
 		(t as McStyle.Tab).unit = _unit
+	(_left_tabs.get_child(0) as Control).custom_minimum_size.x = maxf(tab.x - int(_unit), 0.0)
+	_side_tabs.add_theme_constant_override("separation", int(_unit))
 	_left_tabs.add_theme_constant_override("separation", int(_unit))
 	_right_tabs.add_theme_constant_override("separation", int(_unit))
 	_toggle.custom_minimum_size = Vector2(roundf(_slot_px * 1.5), roundf(_slot_px * 0.75))
@@ -1929,7 +1994,7 @@ func _on_relayout(vp_size: Vector2) -> void:
 		bar_w = maxf(vb.get_combined_minimum_size().x, 10.0)
 	var book_w := BOOK_COLS * _slot_px + bar_w + 2.0
 	# At least three rows; it stretches to the inventory panel's height.
-	var cols := maxi(BOOK_COLS, floori((roundf(left_w * _slot_px) - 2.0 * pad - bar_w - 2.0) / _slot_px))
+	var cols := maxi(BOOK_COLS, floori((roundf(panel_w * _slot_px) - 2.0 * pad - bar_w - 2.0) / _slot_px))
 	for g in [_book_grid, _creative_grid, _spawn_grid]:
 		(g as GridContainer).columns = cols
 	for b in _icon_btns:

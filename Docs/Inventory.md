@@ -8,7 +8,7 @@ Status: stages 1-12 built (round three, 2026-11-24: guns as items, materials and
 2026-11-25 Minecraft's menus and Bedrock's recipe book (section 14); round four (2026-11-25: off-hand
 up/down, quick slot, two-handed guns, off-hand pistol) -- see its section in 4;
 2026-12-22 the controls, creative and survival views (section 18: where it and an
-older section differ, 18 holds).
+older section differ, 18 holds); the item categories are section 19's.
 
 **Sections 1 and 2 below are the first round's.** There is no B mode switch any
 more (stage 10): the selected slot is in the hands, a gun or anything else;
@@ -942,3 +942,28 @@ chest nearby (Terraria's); saved hotbars (creative).
   worn by its button. Its furnace step failed on main, the ground at its one
   spot refusing a furnace: it now looks for a spot that takes one.
 - No real controller has been tried: pad events are synthetic.
+
+## 19. Sixteen categories (2026-12-22, asked by the user: "way too crowded")
+
+There were four, and "Items" had 151 of the 252 items, 121 of them devices.
+Now none has over 30 and each fits its page without scrolling.
+
+- **Over the left panel**, everyday things: building blocks (fluids too),
+  slopes and fences, ores and materials, tools and backpacks, weapons, chests
+  and stations, seeds and saplings, crops and meat, then everything.
+- **Down its left side**, devices: switches, sensors and keys; wires, logic and
+  lamps; doors and machines; shafts and gears; pipes and pumps; rails and
+  portals; traps; puzzles; spawn creatures. Below a gap: the recipe editor and
+  the guides.
+- The creative list opens on building blocks, then on the category last used.
+  The recipe book has the same tabs, less those with no recipe there (also at
+  a station), and opens on everything, grouped by category.
+- **A search looks through every category**; picking one ends the search.
+- LB / RB step through all of them. Sort (R) uses their order.
+
+**Where an item goes** (`RecipeBook.category_of_item`): its own `category`, else
+the packs' tables `content/<pack>/data/item_tabs/*.json`, else its kind. A new
+device goes in `content/base/data/item_tabs/base.json`; the order there is the
+order shown. `inventory_controls_probe` fails for a device not in it, and for a
+category over 30. An old category name ("items", "equipment") in a recipe
+counts as none given: the output's is used.

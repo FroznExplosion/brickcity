@@ -89,6 +89,10 @@ const PIT := 12
 ## Studs across, inside; plates high, inside (6 courses: 2.5 m).
 const WIDE := 6
 const TALL := 18
+## A roof's thickness, plates: two courses. One course alone joins nothing
+## sideways, so where no ground lay over it (a stone set in the open, a cave
+## crossing over) its middle bricks fell into the room (46.12).
+const ROOF := 2 * COURSE
 ## The door gaps front and back: studs across (in the middle), plates high.
 const DOOR_WIDE := 4
 const DOOR_TALL := 15
@@ -194,7 +198,7 @@ static func make_room(w, origin: Vector3i, facing: int, kind: String, sd: int, s
 ## A room's box (`lo`, `hi`): its shell, and what a climbing room lays over it.
 static func _bounds(r: Dictionary) -> void:
 	var up := int(RISE.get(str(r.kind), 0))
-	var bx := box(r, -4, int(r.wide) + 3, -COURSE, TALL + COURSE - 1 + up, -1, int(r.long))
+	var bx := box(r, -4, int(r.wide) + 3, -COURSE, TALL + ROOF - 1 + up, -1, int(r.long))
 	r["lo"] = bx[0]
 	r["hi"] = bx[1]
 
@@ -249,7 +253,7 @@ static func _shell(w, r: Dictionary) -> void:
 	var lng := int(r.long)
 	var wd := int(r.wide)
 	var wall := wall_material()
-	_fill(w, r, -4, wd + 3, -COURSE, TALL + COURSE - 1, -1, lng, wall)
+	_fill(w, r, -4, wd + 3, -COURSE, TALL + ROOF - 1, -1, lng, wall)
 	_fill(w, r, 0, wd - 1, -COURSE, -1, 0, lng - 1, floor_material())
 	_fill(w, r, 0, wd - 1, 0, TALL - 1, 0, lng - 1, 0)
 	# A cave's water taken from the inside (a room the world lays may cut one).
@@ -563,7 +567,7 @@ static func _make_crusher_hall(w, r: Dictionary, _rng: RandomNumberGenerator) ->
 	var wall := wall_material()
 	var wire := WiringLinks.wire_material()
 	var top := TALL + COURSE    # the pockets' roof
-	_fill(w, r, -1, WIDE, top, top + COURSE - 1, 2, 12, wall)
+	_fill(w, r, -1, WIDE, top, top + ROOF - 1, 2, 12, wall)
 	for s in [[3, -1, -2, "right"], [9, WIDE, WIDE + 1, "left"]]:
 		var k: int = s[0]
 		var niche: int = s[1]
@@ -626,7 +630,7 @@ static func _make_temple_run(w, r: Dictionary, _rng: RandomNumberGenerator) -> v
 	var hi := TALL + up - 1      # the ceiling over the passage
 	var land := lng - 3          # the landing: land .. lng - 1
 	var foot := land - up        # the ramp: foot .. land - 1, a plate a stud
-	_fill(w, r, -4, WIDE + 3, TALL + COURSE, hi + COURSE, -1, lng, wall)
+	_fill(w, r, -4, WIDE + 3, TALL + COURSE, hi + ROOF, -1, lng, wall)
 	_fill(w, r, 0, 0, 0, hi, foot, lng - 1, wall)
 	_fill(w, r, 4, WIDE - 1, 0, hi, foot, lng - 1, wall)
 	_fill(w, r, 1, 3, TALL, hi, foot, lng - 1, 0)
@@ -667,7 +671,7 @@ static func _make_cave_in(w, r: Dictionary, _rng: RandomNumberGenerator) -> void
 	var wire := WiringLinks.wire_material()
 	var t := TALL
 	var hang := t + 2 * COURSE    # the release bricks' course, over the block
-	_fill(w, r, -1, WIDE, t + COURSE, t + 4 * COURSE - 1, 0, 6, wall)
+	_fill(w, r, -1, WIDE, t + COURSE, t + 3 * COURSE + ROOF - 1, 0, 6, wall)
 	_fill(w, r, 0, WIDE - 1, t, t + 3 * COURSE - 1, 1, 5, 0)
 	_fill(w, r, 0, WIDE - 1, hang, hang + COURSE - 1, 1, 1, wire)
 	_fill(w, r, 0, WIDE - 1, hang, hang + COURSE - 1, 5, 5, wire)
@@ -1131,7 +1135,7 @@ static func _guard(w, r: Dictionary) -> void:
 	var sid := int(v.get("site", 0))
 	if not w.sites.has(sid):
 		return
-	var b := box(r, -1, int(r.wide), -COURSE, TALL + COURSE - 1, VAULT_WALL, int(r.long))
+	var b := box(r, -1, int(r.wide), -COURSE, TALL + ROOF - 1, VAULT_WALL, int(r.long))
 	w.sites[sid]["guard"] = [[b[0], b[1]]]
 
 

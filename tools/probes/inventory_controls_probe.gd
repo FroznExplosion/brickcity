@@ -78,6 +78,7 @@ func _open(creative: bool, chest: Array = [], item := &"chest", rules := "") -> 
 	if not chest.is_empty():
 		inv.open_chest("k", chest, "Chest", rules, item)
 	InventoryScreen.creative_view = true
+	InventoryScreen.catalog_tab = "all"
 	scr = InventoryScreen.new()
 	scr.setup(inv, host)
 	root.add_child(scr)
@@ -192,6 +193,7 @@ func _run() -> void:
 	await _frames(2)
 	await _kept()
 	await _views()
+	await _categories()
 	await _delete()
 	await _mouse()
 	await _keys()
@@ -232,7 +234,7 @@ func _views() -> void:
 			and _shown("_book_scroll") and not _shown("_creative_box"))
 	await _click((scr.get("_creative_btn") as Control).get_global_rect().get_center())
 	_ok("... and back", scr.page == "creative" and _shown("_creative_box"))
-	await _click((scr.get("_tabs")["equipment"] as Control).get_global_rect().get_center())
+	await _click((scr.get("_tabs")["tools"] as Control).get_global_rect().get_center())
 	_ok("a category tab narrows the list (a pickaxe, no stone)", _item(&"pickaxe") != null and _item(&"stone") == null)
 	inv.cursor = S(&"stone", 3)
 	inv.creative = false
@@ -244,6 +246,56 @@ func _views() -> void:
 	_ok("survival mode: no creative tab, no list, no spawn or editor tab", not _shown("_creative_btn") and not _shown("_creative_box")
 			and not (scr.get("_tabs")["spawn"] as Control).visible and not (scr.get("_tabs")["editor"] as Control).visible
 			and _shown("_craft_box"))
+
+
+## Docs/Inventory.md 19: small categories, a tab for each; a search looks in all.
+func _categories() -> void:
+	print("categories")
+	var n := {}
+	var loose: Array = []
+	for id in ItemCatalog.ids():
+		var d := ItemCatalog.get_def(id)
+		if str(d.get("kind", "")) == "spawner":
+			continue
+		var c := RecipeBook.category_of_item(id)
+		n[c] = int(n.get(c, 0)) + 1
+		if str(d.get("kind", "")) == "device" and not RecipeBook._tab_of.has(id):
+			loose.append(id)
+	_ok("every category has items, none over 30 (%s)" % str(n), n.size() == RecipeBook.CATEGORIES.size()
+			and n.values().all(func(k): return k <= 30))
+	_ok("every device is named in the item_tabs table (not: %s)" % str(loose), loose.is_empty())
+	var ghosts: Array = RecipeBook._tab_of.keys().filter(func(id): return not ItemCatalog.has(id))
+	_ok("the table names no item that is not there (%s)" % str(ghosts), ghosts.is_empty())
+	await _open(true)
+	var tabs: Dictionary = scr.get("_tabs")
+	var panel := (scr.get("_left") as Control).get_global_rect()
+	for c in RecipeBook.CATEGORIES:
+		var t := tabs[c] as Control
+		await _click(t.get_global_rect().get_center())
+		var shown: Array = (scr.get("_creative_grid") as Node).get_children().filter(func(s): return s.visible)
+		_ok("%s: a click shows its %d items, only those, all in sight" % [c, n[c]], scr.book_tab == c and shown.size() == n[c]
+				and shown.all(func(s): return RecipeBook.category_of_item(s.item_id) == c and panel.encloses(s.get_global_rect()))
+				and (t as McStyle.Tab).on)
+	var search := scr.get("_search") as LineEdit
+	search.text = "pickaxe"
+	search.text_changed.emit("pickaxe")
+	await _frames(2)
+	_ok("a search from the puzzles' tab finds a pickaxe", _item(&"pickaxe") != null and (tabs["all"] as McStyle.Tab).on)
+	await _click((tabs["traps"] as Control).get_global_rect().get_center())
+	_ok("... a tab clicked ends the search", search.text.is_empty() and _item(&"spike_strip") != null and _item(&"pickaxe") == null)
+	scr.queue_free()
+	await _frames(2)
+	scr = InventoryScreen.new()
+	scr.setup(inv, host)
+	root.add_child(scr)
+	await _frames(4)
+	_ok("opened again: the same category", scr.book_tab == "traps")
+	await _click((scr.get("_here_tab") as Control).get_global_rect().get_center())
+	_ok("the recipe book has its own: all; no tab for crops, which no recipe makes", scr.book_tab == "all"
+			and not (scr.get("_tabs")["food"] as Control).visible and (scr.get("_tabs")["logic"] as Control).visible)
+	await _click((scr.get("_tabs")["logic"] as Control).get_global_rect().get_center())
+	_ok("a category in the recipe book: the AND gate's recipe, no lever", scr.recipe_cell("AND gate") != null
+			and scr.recipe_cell("Lever") == null)
 
 
 func _delete() -> void:

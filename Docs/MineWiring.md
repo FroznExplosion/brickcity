@@ -3241,6 +3241,25 @@ dungeon's stair check (D8) now lets a step whose roof is open to a cave pass,
 reported: in this run a cave ran over step 4 and took its roof with its
 ceiling (the design's "a cave is a way in").
 
+### 46.12 Roofs that hold (2026-12-22)
+
+The gate's re-arm check began to fail: back across the arrow wall's string,
+no shooter fired. The trap was sound. The player stood on rubble, over the
+string: bricks of the room's own roof. Every kind's roof was ONE course, and a
+course joins nothing sideways (TerrainCollapse.md 8), so with no ground over it
+(a stone set in the open, a cave crossing over) its middle bricks fell in.
+Always so; how the rubble came to rest changed with TerrainCollapse 8.5, and
+the check with it.
+
+- `WiringDungeon.ROOF`: two courses, as the stair's (46.10); also over the
+  crusher hall's pockets, the temple run's ramp, the cave-in's shaft, and in
+  the vault's seal. The second course stands in COVER: no dungeon moves.
+- Rooms already laid in a saved world keep the roof they have.
+- `room_roof_probe` (headless, ~1 min): each kind in the open in three places,
+  the ground's own survey asked what hangs loose. Before: bricks of all 17
+  kinds' roofs. Now nothing.
+- `--gate=wiring`: no brick of a roof in the first two rooms.
+
 ## 47. Telling the parts apart (2026-12-22)
 
 The user: "better ways to tell different wiring parts apart". 32 machines had
