@@ -21,6 +21,9 @@ extends SceneTree
 ##     islands -- the field may move the shoreline by a sample, not more.
 ##   * the sea under a floating island: the exact top was the island's, so
 ##     the old field cut a hole in the sea under every island over it.
+##   * no flooded column takes seconds: one deep under a flood's water, its
+##     bricks asking those over them (Docs/TerrainGen2.md 27), was 12-34 s; a
+##     tile there never came. Places of the default seed.
 ##   * dug pits stay dry: ground dug below the sea where the world was dry
 ##     is a pool, not sea (the edited columns still scan).
 ##
@@ -32,6 +35,7 @@ const HALF := 3072
 const STEP := 8
 const BUDGET_MS := 2000.0
 const MAX_DIFF := 0.01
+const FLOOD_MS := 3000.0
 
 var failures := 0
 
@@ -90,6 +94,14 @@ func _run() -> void:
 			BrickTerrain.generated_plate(x, z)
 	print("    a column: surface_plate %.1f us, generated_plate %.1f us (warm after the first)" % [
 			sp, float(Time.get_ticks_usec() - t0) / cols])
+
+	# Flooded ground beside a river (TerrainGen2.md 27).
+	for c: Vector2i in [Vector2i(-2256, 1824), Vector2i(-2208, 1968), Vector2i(-2928, 1872)]:
+		t0 = Time.get_ticks_usec()
+		BrickTerrain.surface_plate(c.x, c.y)
+		var flood_ms := float(Time.get_ticks_usec() - t0) / 1000.0
+		_expect(BrickTerrain.river_kind(c.x, c.y) == 3 and flood_ms < FLOOD_MS,
+				"a flooded column %s in %.0f ms (budget %.0f)" % [c, flood_ms, FLOOD_MS])
 
 	# A coast: out from the middle until the ground is well under the sea.
 	var coast := Vector2i.ZERO

@@ -1359,3 +1359,30 @@ island_split_probe (seed 20261116, 8 island tiles):
 Every island brick two studs wide or more: tops, sides and underside.
 The ground's bricks are unchanged (brick_split_probe: 10443 visible, 1587 a
 tile).
+
+## 27. Flooded ground took seconds a column (2026-12-21)
+
+Beside a river, in ground its flood covers, one column could take 12-34 s
+(default seed: (-2256, 1824), (-2208, 1968), (-2928, 1872)); a tile there
+would have held its worker for minutes. Found by `mine_load_probe`, which no
+longer ended.
+
+**Why.** By 17.2 a brick under a river's water asks the bricks standing on it,
+each of those the ones on them, up to the water's top. The answers were kept
+only in `SurfThread::bricks`, 8192 slots: two bricks sharing a slot pushed
+each other out, and each lost answer was its whole tree again.
+
+**Now** an answer one brick gives another is also kept in a map
+(`SurfThread::asked`), which loses nothing within a question. It stays from
+column to column, for one seed and epoch, and is emptied between questions
+past ASKED_MAX (32768) answers. The ground is the same: every row of
+`surface_plate`, `generated_plate` and `river_kind` hashes that the old
+library finished (220 rows, 40 columns a dense row, 128 a sparse one) matched.
+
+| (other runs were on the machine) | before | after |
+|---|---|---|
+| worst column, 6 dense patches and the probe's 48-stud grid | 34 s | 0.15 s |
+| `mine_load_probe` | not done in 170 s | 43 s |
+
+What is left of a lone far lookup is its rill patch (6b: ~12.5k columns, some
+15 ms, then kept for its 256 x 256 studs).
