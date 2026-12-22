@@ -34,6 +34,12 @@ extends Node3D
 ## ...and how far out a built tile is kept before it is dropped. The gap
 ## between this and `near_radius` is the hysteresis.
 @export var keep_radius := 5
+## Each tile bakes an occluder (TerrainOccluder; TerrainVisibility.md 8, B3):
+## hills hide what is behind them, with the viewport's occlusion culling on.
+var occluders := false
+## Occluder bake time, summed (ms), and how many.
+var occ_ms := 0.0
+var occ_n := 0
 ## The authored world, in tiles either side of the origin. Nothing is built
 ## outside it — this world has edges and knows where they are.
 @export var world_half := 50
@@ -1016,10 +1022,15 @@ func _collect(cx: int, cz: int) -> void:
 		# pool's threads, threading/worker_pool/low_priority_thread_ratio); a
 		# drawn tile's refresh (an edit, its light, the faces behind) high.
 		var high := _tiles.has(c) or not low_priority_streaming
+		var occ := occluders
 		_slot_task[slot] = WorkerThreadPool.add_task(
 			func() -> void:
 				var r0 := Time.get_ticks_usec() if stamp else 0
 				var d: Dictionary = TerrainTile.bake(c.x, c.y)
+				if occ:
+					var o0 := Time.get_ticks_usec()
+					d["occ"] = TerrainOccluder.arrays(c.x, c.y)
+					d["occ_ms"] = float(Time.get_ticks_usec() - o0) / 1000.0
 				if stamp:
 					d["_run0"] = r0
 					d["_run1"] = Time.get_ticks_usec()
@@ -1028,6 +1039,18 @@ func _collect(cx: int, cz: int) -> void:
 		_tasks[c] = slot
 		if log_latency and _stamps.has(c) and not _stamps[c].has("bake"):
 			_stamps[c]["bake"] = Time.get_ticks_usec()
+
+
+func _add_occluder(tile: Node3D, occ: Dictionary) -> void:
+	var verts: PackedVector3Array = occ.get("vertices", PackedVector3Array())
+	if verts.is_empty():
+		return
+	var ao := ArrayOccluder3D.new()
+	ao.set_arrays(verts, occ.get("indices", PackedInt32Array()))
+	var oi := OccluderInstance3D.new()
+	oi.name = "Occluder"
+	oi.occluder = ao
+	tile.add_child(oi)
 
 
 ## Turn finished bakes into nodes, for as long as the budget allows.
@@ -1123,6 +1146,10 @@ func _land_slots(slots: Array[int], t0: int) -> bool:
 		tile.phases = true          # surface now, the rest on later frames
 		add_child(tile)
 		tile.build(c.x, c.y, _material, data)
+		if data.has("occ"):
+			_add_occluder(tile, data["occ"])
+			occ_ms += float(data.get("occ_ms", 0.0))
+			occ_n += 1
 		tile.set_scatter(_scatter_at(c))
 		tile.set_detail(_detail_at(c))
 		var near := absi(c.x - _centre.x) <= near_show_radius and absi(c.y - _centre.y) <= near_show_radius
