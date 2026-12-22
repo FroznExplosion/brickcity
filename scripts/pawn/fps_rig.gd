@@ -31,7 +31,11 @@ static func _first_gun() -> GunGenerator.Result:
 	return GunGenerator.generate(GunPlaceholderParts.build_library(), 7, WeaponClass.builtin(&"rifle"), 1)
 
 
-static func make_player(parent: Node3D, feet: Vector3, far: float, scripted: bool) -> Dictionary:
+##
+## `first_gun` false: empty hands. The mine world's, whose guns are hotbar items
+## (MineHands): the first gun was no item, so nothing there ever put it away.
+static func make_player(parent: Node3D, feet: Vector3, far: float, scripted: bool,
+		first_gun := true) -> Dictionary:
 	var cam := PlayerCamera.new()
 	cam.name = "Camera"
 	cam.capture_mouse = false
@@ -56,11 +60,12 @@ static func make_player(parent: Node3D, feet: Vector3, far: float, scripted: boo
 	parent.add_child(view)
 	view.setup(cam, pawn, gun)
 	player.view = view
-	var made: GunGenerator.Result = _gun_ahead if _gun_ahead != null else _first_gun()
-	_gun_ahead = null
-	var gi := GunInstance.from_result(made)
-	gun.equip(gi)
-	view.hold(gi)
+	if first_gun:
+		var made: GunGenerator.Result = _gun_ahead if _gun_ahead != null else _first_gun()
+		_gun_ahead = null
+		var gi := GunInstance.from_result(made)
+		gun.equip(gi)
+		view.hold(gi)
 	pawn.gun = gun
 	gun.exclude = [pawn.body.get_rid()] as Array[RID]
 	return {"cam": cam, "pawn": pawn, "player": player, "gun": gun, "view": view}

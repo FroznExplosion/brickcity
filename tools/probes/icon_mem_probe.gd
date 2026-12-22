@@ -80,14 +80,14 @@ func _run() -> void:
 ## Frame 0 and frame 4 of the first SHOW items, side by side.
 func _strip(img: Image) -> Image:
 	var s := ItemIcons.SIZE
-	var rows := mini(SHOW, img.get_height() / s)
+	var rows := mini(SHOW, img.get_height() / s * ItemIcons.COLUMNS)
 	var out := Image.create(rows * s, 2 * s, false, Image.FORMAT_RGBA8)
 	var conv := img.duplicate() as Image
 	if conv.get_format() != Image.FORMAT_RGBA8:
 		conv.convert(Image.FORMAT_RGBA8)
 	for i in rows:
-		out.blit_rect(conv, Rect2i(0, i * s, s, s), Vector2i(i * s, 0))
-		out.blit_rect(conv, Rect2i(4 * s, i * s, s, s), Vector2i(i * s, s))
+		out.blit_rect(conv, Rect2i(ItemIcons.region(ItemCatalog.ids()[i])), Vector2i(i * s, 0))
+		out.blit_rect(conv, Rect2i(ItemIcons.region(ItemCatalog.ids()[i], 4)), Vector2i(i * s, s))
 	return out
 
 
