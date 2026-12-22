@@ -424,6 +424,7 @@ const ACTION_NAMES := {
 	"shape_next": "Mine: Next Block Shape", "shape_turn": "Mine: Turn the Block",
 	"colour_next": "Mine: Next Colour", "pick_block": "Mine: Pick the Block Looked At",
 	"fly": "Mine: Fly / Walk", "world_menu": "Mine: World Menu", "items": "Mine: Inventory",
+	"waypoints": "Mine: Waypoints On / Off (temples, towns, dungeons)",
 	"roll_left": "Ship: Roll Left", "roll_right": "Ship: Roll Right",
 	"board": "Ship: Board / Leave the Seat / Airlock", "star_map": "Ship: Star Map",
 	"autopilot": "Ship: Autopilot On / Off", "gravity_gen": "Ship: Gravity On / Off",
