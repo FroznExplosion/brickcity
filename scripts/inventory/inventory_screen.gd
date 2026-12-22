@@ -1,52 +1,63 @@
 class_name InventoryScreen
 extends MenuScreen
-## The inventory screen (Docs/Inventory.md 4, redone Minecraft's way in 14),
-## opened with E or Tab, by RMB on a chest or a crafting station. Two
-## Minecraft panels side by side, Bedrock's layout:
+## The inventory screen (Docs/Inventory.md 4, redone Minecraft's way in 14,
+## split into creative and survival in 18), opened with E or Tab, by RMB on a
+## chest or a crafting station. Two Minecraft panels side by side.
 ##
-##   left  (the recipe book; hidden at a chest or with the book tab off)
-##     tabs: construction, equipment, items, nature | creative, spawn, farming | all
-##     "Craftable recipes" / "All recipes", a search box, the "craftable
-##     only" switch, and a grid of what can be made: grey can be made now,
-##     red cannot. Click one to pick it. The Creative tab (creative only)
-##     shows every item instead; the Spawn tab (creative only) one spawn
-##     item per creature (Docs/MineCreatures.md 12); the Farming tab the
-##     farming guide; the Wiring tab the wiring guide (WiringGuide,
-##     Docs/MineWiring.md 29).
+## TWO VIEWS (18.1). Survival: the recipe book, crafting, what you carry.
+## Creative (creative mode only; the first tab over the right panel, the
+## second goes back to survival): every item there is, beside the same
+## inventory, the crafting area giving way to the bin. A survival world has
+## only the survival view.
+##
+##   left, survival  the recipe book (hidden at a chest or with the book off)
+##     tabs: construction, equipment, items, nature, all; a search box, the
+##     "craftable only" switch, a grid of what can be made: grey can be made
+##     now, red cannot. Click one to pick it. The Editor tab (creative mode).
+##   left, creative  the same tabs over the item list, and one of spawn items;
+##     at a chest too. A held stack put down ANYWHERE on this panel is deleted.
+##   left, both      guides: farming, wiring, the controls ("?")
 ##   right
-##     tabs: the recipe book on/off, this screen, close (X)
-##     "Crafting" (the inventory), "Crafting Table", "Furnace" or another
-##       station's name: the backpack slot, then the picked recipe -- its
-##       ingredients in a grid (red where you lack some), an arrow (and the
-##       furnace's flame), the result. Click the result to make one,
-##       Shift-click as many as you can.
-##     -- or at a chest: "Chest" and its slots
-##     -- or at a furnace (Docs/Inventory.md 15): "Furnace" -- the input over
-##       the flame over the fuel, the arrow filling as it smelts, the output;
-##       the book lists what smelts, and a click puts what you carry of it in
-##     "Inventory": the worn backpack's slots, then hotbar 2 and hotbar 1,
-##       the two off-hand slots in a column left of them and the quick slot
-##       right of hotbar 1 -- as the HUD has them (Docs/Inventory.md round
-##       four; the user asked for them in the screen, 2026-11-26).
+##     tabs: creative view, survival view (or the chest, station open), the
+##     recipe book on/off, close (X)
+##     "Crafting" (the inventory), "Crafting Table" or another station's name:
+##       the backpack slot, then the grid, an arrow, the result. Click the
+##       result to make one, Shift-click as many as you can.
+##     -- or in the creative view: the backpack slot and the bin
+##     -- or at a chest (or a backpack put down): its slots, and buttons: sort,
+##       stack the same, take all, put all, wear (the backpack)
+##     -- or at a furnace (Docs/Inventory.md 15): the input over the flame
+##       over the fuel, the arrow filling as it smelts, the output
+##     "Inventory" (with sort): the worn backpack's slots, then hotbar 2 and
+##       hotbar 1, the off-hand slots left of them, the quick slot right.
+##   under both: what the buttons do here, for the device in use
 ##
-## No armour, no off-hand, no player figure (the user, 2026-11-25). Hover
-## over anything that shows an item and its name pops up beside the mouse
-## (McStyle.Tooltip), with what it needs or does in grey and red.
+## No armour, no player figure (the user, 2026-11-25). Hover over anything that
+## shows an item and its name pops up beside the mouse (McStyle.Tooltip).
 ##
-## Mouse, Minecraft's (the rules are Inventory's):
+## Mouse and keys (18.2; the rules are Inventory's; the pad: PadCursor, 18.4):
 ##   left       take / put / merge / swap          right   half / one
-##   shift+left the other side                      double  gather the same
-##   drag       left: spread evenly, right: one each (press with a stack)
-##   1-9 over a slot: swap it with that hotbar slot
-## Creative: a catalog slot gives a full stack (shift: straight into the
-## inventory); clicking one with a stack held throws the stack away (right: one).
+##   shift+left the other side; held and moved: every slot passed;
+##              twice: all of that item             double  gather the same
+##   held stack dragged: left spreads it evenly, right puts one in each,
+##              middle (creative) a full stack in each
+##   press, move, let go on another slot: put there (drag and drop)
+##   right on a backpack with a stack held: into the backpack
+##   wheel      down: one to the other side, up: one back
+##   outside    left throws the held stack out, right one of it
+##   1-9 over a slot: swap it with that hotbar slot (Shift: the other bar)
+##   C or F the off-hand, B the quick slot, Q throws one (Ctrl / Shift: all)
+##   R sorts, T stacks the same into the chest, Delete (creative) deletes
+## Creative: a catalog slot gives a full stack, right one; shift: straight into
+## the inventory or the open chest; 1-9 into that hotbar slot. A held stack
+## put on the list or the bin is deleted (right: one of it); a click on the bin
+## with nothing held takes the last one back, Shift-click empties everything.
 ##
 ## The world keeps running (Minecraft's): the host frees the mouse and holds
 ## the flight; every key goes here while open (the search box takes typing
-## while it has the focus). E, Tab or Escape close it (Escape with a stack
-## held puts the stack back first). The stack still held on close goes back
-## into storage; if there is no room it is thrown in front of the player
-## (DroppedItems). Q over a slot drops one, Shift+Q the stack.
+## while it has the focus, Ctrl+F). E or Tab close it; Escape puts a held stack
+## back where it came from, else closes. A stack still held on close goes back
+## too; with no room it is thrown in front of the player (DroppedItems).
 ##
 ## `setup(inv, host)` before adding it; `open_station(id)` for a crafting
 ## station; the host gets `inventory_closed()`, and is asked
@@ -54,8 +65,15 @@ extends MenuScreen
 
 const MIN_SLOT := 22.0
 const MAX_SLOT := 52.0
-## The recipe book's grid, Bedrock's.
+## The fewest columns the left panel's grid has (it has what fits the panel).
 const BOOK_COLS := 7
+## A press that picked a stack up, held this long and let go on another slot,
+## drops it there. Shorter is a click: Minecraft's click-and-carry.
+const GRAB_MS := 180
+## The hint line under the panels, in slots.
+const HINT_H := 0.6
+## Pages of the left panel that list items to take (the catalog).
+const CATALOG_PAGES := ["creative", "spawn", "editor"]
 ## The off-hand / quick slot column beside the hotbars, with its gap, in slots.
 const HAND_COL := 1.3
 ## A tab's width, in slots (the tab rows over the panels).
@@ -71,17 +89,21 @@ const TAB_ICONS := {
 }
 const TAB_NAMES := {
 	"construction": "Construction", "equipment": "Equipment", "items": "Items", "nature": "Nature",
-	"all": "All recipes (search)", "creative": "Creative: every item", "spawn": "Creative: spawn creatures", "farming": "Farming guide", "wiring": "Wiring guide",
+	"all": "Everything (search)", "spawn": "Spawn creatures", "farming": "Farming guide", "wiring": "Wiring guide",
+	"help": "Controls",
 	"editor": "Recipe editor (creative): make and change recipes",
 }
 
 ## The recipe book shown (Bedrock's book tab) and its switch, kept between openings.
 static var book_open := true
 static var craftable_only := false
+## Creative mode: the creative view or the survival one, as last chosen.
+static var creative_view := true
 
 var inv: Inventory
 var host: Node
-## What the left panel shows: "recipes", "creative", "spawn" or "farming".
+## What the left panel shows: "recipes", "creative", "spawn", "farming",
+## "wiring", "editor" or "help".
 var page := "recipes"
 ## The crafting station the screen was opened at (&"workbench", &"furnace",
 ## ...), or &"" (the plain inventory: every recipe).
@@ -91,6 +113,19 @@ var book_tab := "all"
 ## The recipe picked in the book ({} for none).
 var picked: Dictionary = {}
 
+## The creative view is on (creative mode only: `catalog_view`). A station and
+## a furnace open in the survival view, whatever was last chosen.
+var _catalog_on := false
+## Shift held down and moved: the side it started on ("" none), slots done.
+var _sweep_side := ""
+var _swept := {}
+## The last quick move: {kind, side}, for Shift + double click.
+var _last_quick := {}
+## The press that picked the held stack up: {slot, button, ms}.
+var _grab := {}
+var _wheel := 0.0
+## Section (RT) -> where the pointer was in it, from its corner.
+var _section_at := {}
 var _slots: Array[InvSlot] = []
 var _slot_px := 36.0
 var _unit := 2.0
@@ -117,16 +152,29 @@ var _spawn_scroll: ScrollContainer
 var _spawn_grid: GridContainer
 var _farm_scroll: ScrollContainer
 var _wire_scroll: ScrollContainer
+var _help_scroll: ScrollContainer
+var _help_grid: GridContainer
+var _help_pad := false
+var _hint: HintLine
 
 var _right_col: VBoxContainer
 var _right: McStyle.Box
 var _right_tabs: HBoxContainer
 var _book_btn: McStyle.Tab
+var _creative_btn: McStyle.Tab
 var _here_tab: McStyle.Tab
 var _close: McStyle.Tab
 var _chest_box: VBoxContainer
 var _chest_title: Label
 var _chest_grid: GridContainer
+var _wear_btn: McStyle.IconButton
+var _sort_btn: McStyle.IconButton
+var _icon_btns: Array[McStyle.IconButton] = []
+## The creative view's top: the backpack slot, a line, the bin.
+var _creative_box: VBoxContainer
+var _creative_pack: InvSlot
+var _creative_note: Label
+var _trash: InvSlot
 var _craft_box: VBoxContainer
 ## The recipe editor (Docs/Inventory.md 16.3), on the Editor tab (creative).
 var _editor: RecipeEditorPanel
@@ -174,6 +222,7 @@ func setup(p_inv: Inventory, p_host: Node) -> void:
 func open_station(id: StringName) -> void:
 	station = id
 	page = "recipes"
+	_catalog_on = false
 	book_open = true
 	if not picked.is_empty() and not _fits_station(picked):
 		picked = {}
@@ -190,13 +239,20 @@ func _build_content() -> void:
 	content.add_child(center)
 	_row = HBoxContainer.new()
 	_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	center.add_child(_row)
+	var page_col := VBoxContainer.new()
+	page_col.add_theme_constant_override("separation", 0)
+	center.add_child(page_col)
+	page_col.add_child(_row)
+	_hint = HintLine.new()
+	page_col.add_child(_hint)
 	_build_left()
 	_build_right()
 	_set_grid_size()
 	_tip = McStyle.Tooltip.new()
+	_tip.name = "Tip"
 	add_child(_tip)
 	_cursor = CursorView.new()
+	_cursor.name = "HeldStack"
 	_cursor.inv = inv
 	add_child(_cursor)
 	# A controller's pointer (Docs/Controller.md stage 2): the left stick, the
@@ -208,9 +264,11 @@ func _build_content() -> void:
 		var h := _slot_for(inv.main_addr())
 		return h.get_global_rect().get_center() if h != null else get_viewport_rect().get_center()
 	_pad_cursor.pad_button.connect(_on_pad_button)
+	_pad_cursor.pad_action.connect(_on_pad_action)
 	add_child(_pad_cursor)
 	inv.changed.connect(_refresh)
-	show_page("recipes")
+	_catalog_on = inv.creative and creative_view and not _furnace_mode()
+	show_page(_home_page())
 
 
 # ---------------------------------------------------------------------------
@@ -222,7 +280,7 @@ func _build_left() -> void:
 	_row.add_child(_left_col)
 	_left_tabs = HBoxContainer.new()
 	_left_col.add_child(_left_tabs)
-	for key in RecipeBook.CATEGORIES + ["creative", "spawn", "farming", "wiring", "editor", "", "all"]:
+	for key in RecipeBook.CATEGORIES + ["spawn", "all", "", "editor", "farming", "wiring", "help"]:
 		if key == "":
 			var gap := Control.new()
 			gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -234,8 +292,8 @@ func _build_left() -> void:
 		t.tip = TAB_NAMES[key]
 		if key == "all":
 			t.glyph = "search"
-		elif key == "creative":
-			t.glyph = "grid"
+		elif key == "help":
+			t.glyph = "help"
 		elif key == "editor":
 			t.icon_id = _first_item([&"workshop_table", &"workbench"])
 		else:
@@ -246,6 +304,7 @@ func _build_left() -> void:
 	_left = McStyle.Box.new()
 	_left.name = "RecipeBook"
 	_left.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_left.gui_input.connect(_on_left_input)
 	_left_col.add_child(_left)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 4)
@@ -292,6 +351,11 @@ func _build_left() -> void:
 	wguide.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_wire_scroll = _scroll(wguide)
 	v.add_child(_wire_scroll)
+	_help_grid = GridContainer.new()
+	_help_grid.columns = 2
+	_help_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_help_scroll = _scroll(_help_grid)
+	v.add_child(_help_scroll)
 
 
 func _build_right() -> void:
@@ -301,6 +365,16 @@ func _build_right() -> void:
 	_right_tabs = HBoxContainer.new()
 	_right_tabs.alignment = BoxContainer.ALIGNMENT_END
 	_right_col.add_child(_right_tabs)
+	_creative_btn = McStyle.Tab.new()
+	_creative_btn.name = "CreativeView"
+	_creative_btn.glyph = "grid"
+	_creative_btn.tip = "Creative inventory"
+	_creative_btn.pressed.connect(set_view.bind(true))
+	_right_tabs.add_child(_creative_btn)
+	_here_tab = McStyle.Tab.new()
+	_here_tab.name = "SurvivalView"
+	_here_tab.pressed.connect(set_view.bind(false))
+	_right_tabs.add_child(_here_tab)
 	_book_btn = McStyle.Tab.new()
 	_book_btn.name = "BookTab"
 	_book_btn.glyph = "book"
@@ -310,9 +384,6 @@ func _build_right() -> void:
 		_refresh()
 		_relayout())
 	_right_tabs.add_child(_book_btn)
-	_here_tab = McStyle.Tab.new()
-	_here_tab.on = true
-	_right_tabs.add_child(_here_tab)
 	var gap := Control.new()
 	gap.custom_minimum_size.x = 6
 	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -333,13 +404,57 @@ func _build_right() -> void:
 
 	_chest_box = VBoxContainer.new()
 	_chest_box.add_theme_constant_override("separation", 2)
+	var chead := HBoxContainer.new()
 	_chest_title = Label.new()
-	_chest_box.add_child(_chest_title)
+	_chest_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_chest_title.clip_text = true
+	chead.add_child(_chest_title)
+	_wear_btn = _icon_button(chead, "WearBackpack", "", "Wear this backpack (yours is put down in its place)", _wear)
+	_wear_btn.icon_id = _first_item([&"small_backpack"])
+	_icon_button(chead, "SortChest", "sort", "Sort [R]", func() -> void: inv.sort_area(&"chest"))
+	_icon_button(chead, "StackSame", "stack", "Put in what it already has some of [T] (not from the hotbars)",
+			func() -> void: inv.stack_to_chest())
+	_icon_button(chead, "PutAll", "put", "Put everything in (not from the hotbars)", func() -> void: inv.put_all())
+	_icon_button(chead, "TakeAll", "take", "Take everything", func() -> void: inv.take_all())
+	_chest_box.add_child(chead)
 	_chest_grid = _cell_grid(Inventory.HOTBAR_SIZE)
 	for i in Inventory.CHEST_SIZE:
 		_add_slot(_chest_grid, InvSlot.make(inv, Inventory.addr(&"chest", i)))
-	_chest_box.add_child(_chest_grid)
+	# Over the storage and the hotbars: padded as they are.
+	var crow := HBoxContainer.new()
+	crow.alignment = BoxContainer.ALIGNMENT_CENTER
+	crow.add_theme_constant_override("separation", 0)
+	crow.add_child(_pad())
+	crow.add_child(_chest_grid)
+	crow.add_child(_pad())
+	_chest_box.add_child(crow)
 	v.add_child(_chest_box)
+
+	_creative_box = VBoxContainer.new()
+	_creative_box.name = "Creative"
+	_creative_box.add_theme_constant_override("separation", 4)
+	var ctitle := Label.new()
+	ctitle.text = "Creative Inventory"
+	ctitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_creative_box.add_child(ctitle)
+	var trow := HBoxContainer.new()
+	_creative_pack = InvSlot.make(inv, Inventory.addr(&"backpack"))
+	_creative_pack.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_add_slot(trow, _creative_pack)
+	_creative_note = Label.new()
+	_creative_note.text = "Put a held stack on the item list or in the bin to delete it."
+	_creative_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_creative_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_creative_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_creative_note.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	trow.add_child(_creative_note)
+	_trash = InvSlot.make(inv, Inventory.addr(&"trash"))
+	_trash.name = "Trash"
+	_trash.glyph = "trash"
+	_trash.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_add_slot(trow, _trash)
+	_creative_box.add_child(trow)
+	v.add_child(_creative_box)
 
 	_editor = RecipeEditorPanel.new()
 	_editor.name = "RecipeEditor"
@@ -433,7 +548,12 @@ func _build_right() -> void:
 
 	_inv_title = Label.new()
 	_inv_title.text = "Inventory"
-	v.add_child(_inv_title)
+	_inv_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var ihead := HBoxContainer.new()
+	ihead.add_child(_inv_title)
+	_sort_btn = _icon_button(ihead, "SortStorage", "sort", "Sort the backpack [R]",
+			func() -> void: inv.sort_area(&"main"))
+	v.add_child(ihead)
 	_no_pack = Label.new()
 	_no_pack.text = "No backpack worn: put one in the backpack slot to carry more."
 	_no_pack.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -483,6 +603,18 @@ func _build_right() -> void:
 	_add_slot(qcol, _quick_slot)
 	hands.add_child(qcol)
 	v.add_child(hands)
+
+
+func _icon_button(row: Control, p_name: String, glyph: String, tip: String, act: Callable) -> McStyle.IconButton:
+	var b := McStyle.IconButton.new()
+	b.name = p_name
+	b.glyph = glyph
+	b.tip = tip
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	b.pressed.connect(act)
+	row.add_child(b)
+	_icon_btns.append(b)
+	return b
 
 
 func _gap() -> Control:
@@ -564,21 +696,45 @@ func _first_focus() -> Control:
 # ---------------------------------------------------------------------------
 # Pages
 
+## The creative view: the item list beside the inventory (creative mode only).
+func catalog_view() -> bool:
+	return _catalog_on and inv.creative
+
+
+## The left panel's page when nothing else is asked for.
+func _home_page() -> String:
+	return "creative" if catalog_view() else "recipes"
+
+
+## The two view tabs. At a station the choice is for now only.
+func set_view(creative: bool) -> void:
+	_catalog_on = creative and inv.creative
+	if station == &"" and not _furnace_mode():
+		creative_view = _catalog_on
+	if _catalog_on:
+		# The grid goes out of sight: what is in it goes back.
+		_drop(inv.clear_craft())
+		_ghosts = {}
+	show_page(_home_page())
+
+
 func show_page(p: String) -> void:
 	match p:
-		"creative":
-			page = "creative" if inv.creative else "recipes"
-		"spawn":
-			page = "spawn" if inv.creative else "recipes"
-		"farming":
-			page = "farming"
-		"wiring":
-			page = "wiring"
+		"creative", "spawn":
+			if inv.creative:
+				_catalog_on = true
+				page = p
+			else:
+				page = "recipes"
+		"farming", "wiring", "help":
+			page = p
 		"editor":
 			page = "editor" if inv.creative else "recipes"
+			_catalog_on = false
 		_:
 			# "storage", "craft", "recipes": the recipe book.
 			page = "recipes"
+			_catalog_on = false
 	if p == "craft":
 		book_open = true
 	_rebuild_left(true)
@@ -587,11 +743,11 @@ func show_page(p: String) -> void:
 
 
 func _on_left_tab(key: String) -> void:
-	if key == "creative" or key == "spawn" or key == "farming" or key == "wiring" or key == "editor":
+	if key in ["spawn", "farming", "wiring", "editor", "help"]:
 		show_page(key)
 		return
 	book_tab = key
-	show_page("recipes")
+	show_page(_home_page())
 
 
 ## The left panel's contents for the page: the recipe cells (rebuilt when
@@ -601,25 +757,31 @@ func _rebuild_left(force := false) -> void:
 		return
 	for key in _tabs:
 		var t: McStyle.Tab = _tabs[key]
-		t.on = (page == key) or (page == "recipes" and key == book_tab)
-	(_tabs["creative"] as Control).visible = inv.creative
-	(_tabs["spawn"] as Control).visible = inv.creative
-	(_tabs["editor"] as Control).visible = inv.creative
+		t.on = (page == key) or ((page == "recipes" or page == "creative") and key == book_tab)
+	(_tabs["spawn"] as Control).visible = catalog_view()
+	(_tabs["editor"] as Control).visible = inv.creative and not catalog_view()
 	_book_scroll.visible = page == "recipes"
 	# The editor's palette is the creative catalog.
 	_creative_scroll.visible = page == "creative" or page == "editor"
 	_spawn_scroll.visible = page == "spawn"
 	_farm_scroll.visible = page == "farming"
 	_wire_scroll.visible = page == "wiring"
-	_search_row.visible = page != "farming" and page != "wiring"
+	_help_scroll.visible = page == "help"
+	_search_row.visible = not (page in ["farming", "wiring", "help"])
 	_toggle.visible = page == "recipes"
 	match page:
 		"creative", "editor":
-			_book_title.text = "Creative items" if page == "creative" else "Palette: take an item, click a cell"
+			_book_title.text = (TAB_NAMES[book_tab] if book_tab != "all" else "All items") if page == "creative" \
+					else "Palette: take an item, click a cell"
 			var q := _search.text.strip_edges().to_lower()
 			for s in _creative_grid.get_children():
 				var slot := s as InvSlot
-				slot.visible = q.is_empty() or str(ItemCatalog.get_def(slot.item_id).get("name", "")).to_lower().contains(q)
+				slot.visible = (q.is_empty() or str(ItemCatalog.get_def(slot.item_id).get("name", "")).to_lower().contains(q)) \
+						and (page == "editor" or book_tab == "all" or RecipeBook.category_of_item(slot.item_id) == book_tab)
+			return
+		"help":
+			_book_title.text = "Controls"
+			_fill_help()
 			return
 		"spawn":
 			_book_title.text = "Spawn creatures"
@@ -906,6 +1068,10 @@ func _rebuild_storage() -> void:
 func _refresh() -> void:
 	if _cursor == null:
 		return
+	if _catalog_on and not inv.creative or page in CATALOG_PAGES and not inv.creative:
+		# The world went to survival with the screen open.
+		show_page("recipes")
+		return
 	var n0 := _storage_n
 	_rebuild_storage()
 	var furnace := _furnace_mode()
@@ -915,9 +1081,17 @@ func _refresh() -> void:
 	_furnace_box.visible = furnace
 	_editor.visible = editing
 	_editor_scroll.visible = editing
-	_craft_box.visible = not chest and not furnace and not editing
-	_left_col.visible = book_open and not chest
-	_book_btn.visible = not chest
+	var catalog := catalog_view()
+	_craft_box.visible = not chest and not furnace and not editing and not catalog
+	_creative_box.visible = not chest and not furnace and catalog
+	_left_col.visible = catalog or (book_open and not chest)
+	_book_btn.visible = not chest and not catalog
+	_creative_btn.visible = inv.creative
+	_creative_btn.on = catalog
+	_here_tab.on = not catalog
+	_wear_btn.visible = chest and ItemCatalog.kind(inv.chest_item) == "backpack" and host != null \
+			and host.has_method("take_backpack")
+	_sort_btn.visible = _storage_n > 0
 	_storage_grid.visible = _storage_n > 0
 	_no_pack.visible = _storage_n <= 0
 	_chest_title.text = inv.chest_title
@@ -930,7 +1104,7 @@ func _refresh() -> void:
 		_here_tab.tip = inv.chest_title
 	else:
 		_here_tab.icon_id = _first_item([station, &"workbench"])
-		_here_tab.tip = _craft_title.text
+		_here_tab.tip = _craft_title.text if station != &"" else ("Survival inventory: crafting" if inv.creative else "Inventory")
 	_here_tab.queue_redraw()
 	for s in _slots:
 		if not s.addr.is_empty():
@@ -949,10 +1123,12 @@ func _refresh() -> void:
 				_:
 					s.selected = a.area == inv.hotbar_area() and a.index == inv.active_slot and not inv.quick_out
 		s.queue_redraw()
-	if not chest:
+	if not chest or catalog:
 		_rebuild_left()
-	if not chest and not furnace:
+	if not chest and not furnace and not catalog:
 		_show_picked()
+	if inv.cursor == null:
+		_grab = {}
 	_cursor.visible = inv.cursor != null
 	_cursor.queue_redraw()
 	_update_tip()
@@ -965,6 +1141,9 @@ func _refresh() -> void:
 
 func _process(_delta: float) -> void:
 	_update_tip()
+	_hint.say(_hints())
+	if page == "help" and _help_pad != InputDefaults.pad_last:
+		_fill_help()
 	if _furnace_mode() and host != null and host.has_method("furnace_state"):
 		var pr := Smelting.progress(host.furnace_state(inv.chest_key), inv.chest_slots)
 		if not is_equal_approx(pr.x, _farrow.frac) or not is_equal_approx(pr.y, _fire.frac):
@@ -991,6 +1170,8 @@ func tip_lines(c: Control) -> Array:
 	if c is McStyle.Tab:
 		var tb := c as McStyle.Tab
 		return [] if tb.tip.is_empty() else [[tb.tip, McStyle.TIP_NAME]]
+	if c is McStyle.IconButton:
+		return [[(c as McStyle.IconButton).tip, McStyle.TIP_NAME]]
 	if c is McStyle.Toggle:
 		var tg := c as McStyle.Toggle
 		return [[tg.tip, McStyle.TIP_NAME], ["On" if tg.on else "Off", McStyle.TIP_GREY]]
@@ -1041,8 +1222,15 @@ func tip_lines(c: Control) -> Array:
 		return [[nm, McStyle.TIP_NAME], ["Needs %d  ·  you have %d" % [int(inp.count), have],
 				McStyle.TIP_GREY if have >= int(inp.count) else McStyle.TIP_RED]]
 	var st := s.stack()
+	if s == _trash:
+		if inv.trash.is_empty():
+			return [["Bin", McStyle.TIP_NAME], ["A held stack put here is deleted", McStyle.TIP_GREY],
+					["Shift-click: delete everything you carry", McStyle.TIP_RED]]
+		return [["Bin: " + (ItemCatalog.label(st) if inv.trash.size() == 1 else "%d stacks" % inv.trash.size()),
+				McStyle.TIP_NAME], ["Click: take back what was deleted last", McStyle.TIP_GREY],
+				["Shift-click: delete everything you carry", McStyle.TIP_RED]]
 	if st == null:
-		if s == _backpack_slot:
+		if s == _backpack_slot or s == _creative_pack:
 			return [["Backpack slot", McStyle.TIP_NAME], ["Wear a backpack here to carry more", McStyle.TIP_GREY]]
 		if s in _off_slots:
 			return [["Off-hand %d" % (int(s.addr.index) + 1), McStyle.TIP_NAME],
@@ -1063,9 +1251,126 @@ func tip_lines(c: Control) -> Array:
 	var d := ItemCatalog.get_def(st.id)
 	for line in _wrap(str(d.get("description", "")), 40):
 		out2.append([line, McStyle.TIP_GREY])
-	if s.addr.is_empty() and s.show_count == 0 and inv.creative:
-		out2.append(["Click: take a stack  ·  Shift: into the inventory", Color("8080ff")])
+	# What is in a backpack, without opening it.
+	var inside: Array = st.contents.filter(func(e): return e != null)
+	for i in mini(inside.size(), 5):
+		out2.append(["%s  x%d" % [ItemCatalog.label(inside[i]), int(inside[i].count)], Color("8080ff")])
+	if inside.size() > 5:
+		out2.append(["and %d more" % (inside.size() - 5), Color("8080ff")])
 	return out2
+
+
+# ---------------------------------------------------------------------------
+# What the buttons do: the line under the panels, the "?" page
+
+## What can be done where the pointer is, most useful first (HintLine leaves
+## out what does not fit), for the device in use.
+func _hints() -> PackedStringArray:
+	var pad := InputDefaults.pad_last
+	var at := _pointer()
+	var s := _slot_at(at)
+	var held := inv.cursor != null
+	var out := PackedStringArray()
+	var add := func(on_keys: String, on_pad: String, what: String) -> void:
+		var k := on_pad if pad else on_keys
+		if not k.is_empty():
+			out.append("%s: %s" % [k, what])
+	if held and (_over_catalog(at) or s == _trash):
+		add.call("Click", "A", "delete")
+		add.call("Right-click", "X", "delete one")
+	elif held and not _panels().has_point(at):
+		add.call("Click", "A", "throw out")
+		add.call("Right-click", "X", "throw one")
+	elif held:
+		add.call("Click", "A", "put down")
+		if s != null and Inventory.is_backpack(s.stack()) and not Inventory.is_backpack(inv.cursor):
+			add.call("Right-click", "X", "into the backpack")
+		else:
+			add.call("Right-click", "X", "one")
+		add.call("Drag", "Hold A + move", "spread")
+		add.call("", "LT", "throw one")
+	elif s == _trash and s != null:
+		add.call("Click", "A", "take back")
+		add.call("Shift-click", "Y", "delete everything")
+	elif s != null and s.addr.is_empty():
+		add.call("Click", "A", "take a stack")
+		add.call("Right-click", "X", "one")
+		add.call("Shift-click", "Y", "into the chest" if inv.is_open_box() else "into the inventory")
+		add.call("1-9", "", "hotbar slot")
+	elif s != null and s.stack() != null:
+		add.call("Click", "A", "take")
+		add.call("Right-click", "X", "half")
+		add.call("Shift-click", "Y", "move")
+		add.call("Double-click", "A twice", "gather")
+		add.call("1-9", "", "hotbar slot")
+		add.call("Q", "LT", "throw one")
+	if held:
+		add.call("Esc", "B", "put back")
+	else:
+		if inv.is_open_box():
+			add.call("T", "Left stick click", "stack the same")
+		add.call("R", "Right stick click", "sort")
+		add.call("", "RT", "next part")
+		add.call("E", "B", "close")
+	return out
+
+
+func _fill_help() -> void:
+	_help_pad = InputDefaults.pad_last
+	for c in _help_grid.get_children():
+		_help_grid.remove_child(c)
+		c.queue_free()
+	var rows: Array = [
+		["A", "take or put a stack; twice: gather the same"],
+		["X", "take half, or put one"],
+		["Y", "move to the other side; twice: all of that item"],
+		["Hold A + move", "spread the held stack evenly"],
+		["Hold X + move", "one in each slot"],
+		["Hold Y + move", "move every slot passed"],
+		["B", "put a held stack back, else close"],
+		["LT", "throw one out (hold: the stack)"],
+		["RT", "to the next part of the screen"],
+		["LB / RB", "tabs"],
+		["D-pad", "slot to slot"],
+		["Right stick", "scroll; click it: sort"],
+		["Left stick click", "stack the same into the chest"],
+	] if _help_pad else [
+		["Click", "take or put a stack; double: gather the same"],
+		["Right-click", "take half, or put one"],
+		["Shift-click", "move to the other side; double: all of that item"],
+		["Drag a held stack", "spread it evenly (right button: one in each)"],
+		["Shift + drag", "move every slot passed"],
+		["Wheel", "one to the other side, or back"],
+		["1-9", "swap with that hotbar slot (Shift: the other bar)"],
+		["C / B", "swap with the off-hand / the quick slot"],
+		["Q", "throw one out (Ctrl: the stack)"],
+		["Click outside", "throw the held stack out"],
+		["R", "sort"],
+		["T", "stack the same into the chest"],
+		["Esc", "put a held stack back, else close"],
+		["Ctrl + F", "search"],
+	]
+	rows.append(["X on a backpack" if _help_pad else "Right-click a backpack", "put the held stack in it"])
+	if inv.creative:
+		rows.append(["Creative", "put a held stack on the item list to delete it; the bin gives the last one back"])
+		if not _help_pad:
+			rows.append(["Middle-click", "a full copy; dragged: a full stack in each slot"])
+			rows.append(["Delete", "delete the slot under the mouse"])
+	for r in rows:
+		for i in 2:
+			var l := Label.new()
+			l.text = r[i]
+			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			l.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+			l.size_flags_vertical = Control.SIZE_FILL
+			_help_grid.add_child(l)
+	_size_help()
+
+
+func _size_help() -> void:
+	var cells := _help_grid.get_children()
+	for i in cells.size():
+		(cells[i] as Control).custom_minimum_size.x = roundf(_slot_px * (3.2 if i % 2 == 0 else 6.2))
 
 
 static func _wrap(text: String, width: int) -> PackedStringArray:
@@ -1092,48 +1397,146 @@ func _on_slot_hovered(s: InvSlot) -> void:
 
 func _on_slot_pressed(s: InvSlot, button: int, shift: bool, double: bool) -> void:
 	if s.addr.is_empty():
-		_creative_press(s, button, shift)
+		_creative_press(s, button, shift, double)
 		return
 	var a: Dictionary = s.addr
+	if a.area == &"trash":
+		_trash_press(button, shift)
+		return
 	if button == MOUSE_BUTTON_MIDDLE:
-		if inv.creative and inv.cursor == null and s.stack() != null:
+		if not inv.creative:
+			return
+		if inv.cursor != null:
+			inv.begin_drag(button)
+			inv.drag_touch(a)
+		elif s.stack() != null:
 			var t := s.stack()
 			inv.cursor = ItemStack.make(t.id, ItemCatalog.max_stack(t.id), t.data)
 			inv.changed.emit()
 		return
 	if button == MOUSE_BUTTON_LEFT and shift:
-		inv.shift_click(a)
-	elif button == MOUSE_BUTTON_LEFT and double:
+		if double and not _last_quick.is_empty() and _last_quick.side == inv.side(a):
+			inv.move_all_like(_last_quick.kind, _last_quick.side)
+			return
+		var st := s.stack()
+		_last_quick = {} if st == null else {"kind": ItemStack.make(st.id, 1, st.data), "side": inv.side(a)}
+		_sweep_side = inv.side(a)
+		_swept = {}
+		_sweep(a)
+	elif button == MOUSE_BUTTON_LEFT and double and (inv.cursor == null or s.stack() == null):
 		inv.double_click(a)
 	elif inv.cursor == null or (s.stack() != null and not s.stack().same_kind(inv.cursor)) \
 			or not inv.slot_accepts(a, inv.cursor):
 		# Nothing held, or a different item there: a plain click (pick up,
 		# swap). Only a slot the held stack could go into starts a drag.
+		var empty := inv.cursor == null
 		if button == MOUSE_BUTTON_LEFT:
 			inv.left_click(a)
 		else:
 			inv.right_click(a)
+		if empty and inv.cursor != null:
+			_grab = {"slot": s, "button": button, "ms": Time.get_ticks_msec()}
 	else:
 		inv.begin_drag(button)
 		inv.drag_touch(a)
 
 
-func _creative_press(s: InvSlot, button: int, shift: bool) -> void:
-	if inv.cursor != null:
-		if button == MOUSE_BUTTON_RIGHT:
-			inv.cursor.count -= 1
-			if inv.cursor.count <= 0:
-				inv.cursor = null
-		else:
-			inv.cursor = null
-		inv.changed.emit()
+## Shift held and moved: slot `a` quick-moved, once a sweep, only on the side
+## the sweep began on (or it would send back what it just brought).
+func _sweep(a: Dictionary) -> void:
+	var k := "%s:%d" % [a.area, a.index]
+	if a.area == &"trash" or _swept.has(k) or inv.side(a) != _sweep_side:
 		return
+	_swept[k] = true
+	inv.shift_click(a)
+
+
+## A press on an item of the catalog. With a stack held it is deleted, as
+## anywhere on the panel; right on the same item: one more.
+func _creative_press(s: InvSlot, button: int, shift: bool, double: bool) -> void:
 	var id := s.item_id
+	var cap := ItemCatalog.max_stack(id)
+	if inv.cursor != null:
+		var same := inv.cursor.id == id
+		if double and same or button == MOUSE_BUTTON_MIDDLE:
+			return          # the second press of a double click: the stack stays
+		if button == MOUSE_BUTTON_RIGHT and same and inv.cursor.count < cap:
+			inv.cursor.count += 1
+			inv.changed.emit()
+		else:
+			inv.destroy_cursor(button == MOUSE_BUTTON_RIGHT)
+		return
 	if shift:
-		inv.add_item(ItemStack.make(id, ItemCatalog.max_stack(id)))
-	else:
-		inv.cursor = ItemStack.make(id, 1 if button == MOUSE_BUTTON_RIGHT else ItemCatalog.max_stack(id))
-		inv.changed.emit()
+		inv.give(ItemStack.make(id, cap))
+		return
+	inv.cursor = ItemStack.make(id, 1 if button == MOUSE_BUTTON_RIGHT else cap)
+	inv.changed.emit()
+	_grab = {"slot": s, "button": button, "ms": Time.get_ticks_msec()}
+
+
+func _trash_press(button: int, shift: bool) -> void:
+	if inv.cursor != null:
+		inv.destroy_cursor(button == MOUSE_BUTTON_RIGHT)
+	elif shift:
+		inv.destroy_all()
+	elif button == MOUSE_BUTTON_LEFT:
+		inv.untrash()
+
+
+## The catalog is what the left panel shows, and `at` is on it.
+func _over_catalog(at: Vector2) -> bool:
+	return page in CATALOG_PAGES and _left.is_visible_in_tree() and _left.get_global_rect().has_point(at)
+
+
+## A press on the left panel beside its slots.
+func _on_left_input(event: InputEvent) -> void:
+	var mb := event as InputEventMouseButton
+	if mb != null and mb.pressed and mb.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT] \
+			and page in CATALOG_PAGES and inv.cursor != null:
+		inv.destroy_cursor(mb.button_index == MOUSE_BUTTON_RIGHT)
+
+
+## Both panels and what is between them: a held stack put down past this is
+## thrown into the world.
+func _panels() -> Rect2:
+	var r := _right_col.get_global_rect()
+	return r.merge(_left_col.get_global_rect()) if _left_col.is_visible_in_tree() else r
+
+
+func _gui_input(event: InputEvent) -> void:
+	var mb := event as InputEventMouseButton
+	if mb != null and mb.pressed and mb.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT] \
+			and inv.cursor != null and not _panels().has_point(_mouse_at):
+		_drop([inv.take_from_cursor(mb.button_index == MOUSE_BUTTON_LEFT)])
+
+
+## Drag and drop: the press that picked the stack up let go at `at`. On its own
+## slot, on nothing, on a slot that does not take it: it stays held.
+func _let_go(at: Vector2, from: InvSlot) -> void:
+	var s := _slot_at(at)
+	if s == from and s != null:
+		return
+	if s == _trash and s != null or _over_catalog(at):
+		inv.destroy_cursor()
+	elif s != null and not s.addr.is_empty() and inv.slot_accepts(s.addr, inv.cursor):
+		var held := inv.cursor
+		inv.left_click(s.addr)
+		# What stood there goes to the slot the dragged one left.
+		var home := inv.cursor_from
+		if inv.cursor != null and inv.cursor != held and not home.is_empty() and inv.get_slot(home) == null \
+				and inv.slot_accepts(home, inv.cursor):
+			inv.left_click(home)
+
+
+## The backpack put down that is open: worn (yours stands in its place).
+func _wear() -> void:
+	if host != null and host.has_method("take_backpack"):
+		host.take_backpack(inv.chest_key)
+
+
+## Where the pointer is: the last motion sent here, else the OS's.
+func _pointer() -> Vector2:
+	return _mouse_at if _mouse_at.x >= 0.0 else get_viewport().get_mouse_position()
 
 
 ## What the pad's d-pad jumps between: every slot and recipe cell shown,
@@ -1144,7 +1547,8 @@ func _pad_targets() -> Array:
 		var c := n as Control
 		if c == _pad_cursor or c == _cursor or not c.is_visible_in_tree():
 			continue
-		if c is InvSlot or c is BaseButton or c is McStyle.Tab:
+		if c is InvSlot and (c as InvSlot).mouse_filter != Control.MOUSE_FILTER_IGNORE or c is BaseButton \
+				or c is McStyle.Tab or c is McStyle.IconButton or c is McStyle.Toggle:
 			out.append(c)
 	return out
 
@@ -1158,18 +1562,67 @@ func _slot_for(a: Dictionary) -> InvSlot:
 
 
 ## The pad's own buttons: B back (the held stack home first, Minecraft's),
-## View or Menu close, LB / RB the book's tabs.
+## View or Menu close, LB / RB the left panel's tabs, the right stick's click
+## sorts, the left stick's stacks the same into the chest.
 func _on_pad_button(b: int) -> void:
 	match b:
 		JOY_BUTTON_B:
 			if inv.cursor != null:
-				inv.return_cursor()
+				inv.return_cursor(true)
 			else:
 				close_screen()
+		JOY_BUTTON_RIGHT_STICK:
+			_sort_here()
+		JOY_BUTTON_LEFT_STICK:
+			inv.stack_to_chest()
 		JOY_BUTTON_BACK, JOY_BUTTON_START:
 			close_screen()
 		JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER:
 			_step_tab(-1 if b == JOY_BUTTON_LEFT_SHOULDER else 1)
+
+
+func _on_pad_action(what: StringName) -> void:
+	match what:
+		&"throw_one":
+			_throw(false)
+		&"throw_stack":
+			_throw(true)
+		&"section":
+			_next_section()
+
+
+## RT: the pointer to the screen's next part -- the list on the left, what is
+## open (chest, furnace, crafting, the bin), the storage, the hands -- where it
+## was in that part last.
+func _next_section() -> void:
+	var parts: Array = []
+	for c in [_left, _chest_box, _furnace_box, _creative_box, _craft_box, _storage_grid, _right.find_child("Hands", true, false)]:
+		if (c as Control).is_visible_in_tree():
+			parts.append(c)
+	if parts.is_empty():
+		return
+	var at := _pad_cursor.pos
+	var now := -1
+	for i in parts.size():
+		var r: Rect2 = (parts[i] as Control).get_global_rect()
+		if r.has_point(at):
+			now = i
+			_section_at[parts[i]] = at - r.position
+	var to: Control = parts[(now + 1) % parts.size()]
+	var tr := to.get_global_rect()
+	if _section_at.has(to) and _slot_at(tr.position + _section_at[to]) != null:
+		_pad_cursor.go_to(tr.position + _section_at[to])
+		return
+	var first: InvSlot = null
+	if to.name == &"Hands":
+		first = _slot_for(inv.main_addr())
+	if first == null:
+		for c in to.find_children("*", "InvSlot", true, false):
+			var s := c as InvSlot
+			if s.is_visible_in_tree() and tr.has_point(s.get_global_rect().get_center()) and not PadCursor._clipped(s):
+				first = s
+				break
+	_pad_cursor.go_to(first.get_global_rect().get_center() if first != null else tr.get_center())
 
 
 ## The book's tab before / after the one shown (the visible ones, in order).
@@ -1180,38 +1633,169 @@ func _step_tab(step: int) -> void:
 			keys.append(k)
 	if keys.is_empty():
 		return
-	var now: String = page if page != "recipes" else book_tab
+	var now: String = page if page != "recipes" and page != "creative" else book_tab
 	var i := keys.find(now)
 	_on_left_tab(keys[posmod((i if i >= 0 else 0) + step, keys.size())])
 
 
+## The slot under `pos` (one scrolled out of its list is not there), or null.
 func _slot_at(pos: Vector2) -> InvSlot:
+	var in_list := _left.is_visible_in_tree() and _left.get_global_rect().has_point(pos)
 	for s in _slots:
-		if s.is_visible_in_tree() and s.get_global_rect().has_point(pos):
-			return s
+		if not s.is_visible_in_tree() or not s.get_global_rect().has_point(pos):
+			continue
+		if in_list:
+			var sc := PadCursor._scroller(s)
+			if sc != null and not sc.get_global_rect().has_point(pos):
+				continue
+		return s
 	return null
+
+
+## The slot under the pointer that holds something of the player's or the
+## chest's: not the catalog, not the bin. {} for none.
+func _addr_here() -> Dictionary:
+	var s := _slot_at(_mouse_at)
+	return s.addr if s != null and not s.addr.is_empty() and s.addr.area != &"trash" else {}
+
+
+## The catalog item under the pointer, or &"".
+func _catalog_here() -> StringName:
+	var s := _slot_at(_mouse_at)
+	return s.item_id if s != null and s.addr.is_empty() and inv.creative else &""
+
+
+## Q, LT: one (or the whole stack) of what is held, else of the slot under the
+## pointer, thrown in front of the player.
+func _throw(whole: bool) -> void:
+	if inv.cursor != null:
+		_drop([inv.take_from_cursor(whole)])
+		return
+	var a := _addr_here()
+	if not a.is_empty() and host != null and host.has_method("drop_from_player"):
+		_drop([inv.take_from(a, whole)])
+
+
+## R: what the pointer is over -- the chest, else the storage.
+func _sort_here() -> void:
+	var a := _addr_here()
+	inv.sort_area(&"chest" if not a.is_empty() and a.area == &"chest" else &"main")
+
+
+## 1-9: slot `i` of the hotbar in use (Shift: the other one).
+func _to_hotbar(i: int, other: bool) -> void:
+	var a := _addr_here()
+	var id := _catalog_here()
+	if not a.is_empty():
+		inv.swap_with_hotbar(a, i, other)
+	elif id != &"":
+		inv.give_to(Inventory.addr(inv.hotbar_area(1 - inv.active_hotbar if other else inv.active_hotbar), i),
+				ItemStack.make(id, ItemCatalog.max_stack(id)))
+	elif not other:
+		inv.select_slot(i)
+
+
+## C and B (Docs/Inventory.md round four, Minecraft's F): the slot under the
+## pointer and a hand's change places -- over an empty slot, what the hand held
+## lands there; over the catalog, a full stack into the hand.
+func _to_hand(hand_at: Dictionary) -> void:
+	var a := _addr_here()
+	var id := _catalog_here()
+	if not a.is_empty():
+		inv.swap_slots(a, hand_at)
+	elif id != &"":
+		inv.give_to(hand_at, ItemStack.make(id, ItemCatalog.max_stack(id)))
+
+
+## The held stack under the pointer.
+func _place_cursor() -> void:
+	_cursor.position = _mouse_at - _cursor.size * 0.5
+	_cursor.queue_redraw()
+
+
+## Every slot on the way from `from` to `to`, for a drag or a sweep: a fast
+## mouse skips slots between two motions.
+func _touch_path(from: Vector2, to: Vector2) -> void:
+	var steps := clampi(ceili(from.distance_to(to) / maxf(_slot_px * 0.4, 1.0)), 1, 60)
+	for i in range(1, steps + 1):
+		var s := _slot_at(from.lerp(to, float(i) / steps))
+		if s == null or s.addr.is_empty():
+			continue
+		if inv.is_dragging():
+			inv.drag_touch(s.addr)
+		else:
+			_sweep(s.addr)
+
+
+func _on_mouse_button(mb: InputEventMouseButton) -> void:
+	_mouse_at = mb.position
+	_place_cursor()
+	if mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		_on_wheel(mb)
+		return
+	if mb.pressed:
+		var fo := get_viewport().gui_get_focus_owner()
+		if fo is LineEdit and not (fo as Control).get_global_rect().has_point(mb.position):
+			fo.release_focus()
+		if inv.is_dragging() and mb.button_index != inv.drag_button():
+			# Another button during a drag calls it off (Minecraft's).
+			inv.cancel_drag()
+			inv.changed.emit()
+			get_viewport().set_input_as_handled()
+		return
+	if mb.button_index == MOUSE_BUTTON_LEFT:
+		_sweep_side = ""
+	if inv.is_dragging():
+		if mb.button_index == inv.drag_button():
+			inv.finish_drag()
+		return
+	if not _grab.is_empty() and mb.button_index == int(_grab.button):
+		var g := _grab
+		_grab = {}
+		if inv.cursor != null and Time.get_ticks_msec() - int(g.ms) >= GRAB_MS:
+			_let_go(mb.position, g.slot)
+
+
+## The wheel over a slot moves one item: down to the other side, up back. The
+## pad's right stick always scrolls the list instead, wherever it points.
+func _on_wheel(mb: InputEventMouseButton) -> void:
+	if not mb.pressed:
+		return
+	var down := mb.button_index == MOUSE_BUTTON_WHEEL_DOWN
+	if mb.device == PadCursor.PAD_DEVICE:
+		for sc in [_book_scroll, _creative_scroll, _spawn_scroll, _farm_scroll, _wire_scroll, _help_scroll]:
+			if (sc as Control).is_visible_in_tree():
+				(sc as ScrollContainer).scroll_vertical += int(_slot_px) * (1 if down else -1)
+		get_viewport().set_input_as_handled()
+		return
+	var a := _addr_here()
+	if a.is_empty():
+		return
+	get_viewport().set_input_as_handled()
+	if inv.cursor != null:
+		return
+	# A touch pad sends parts of a notch.
+	_wheel += (mb.factor if mb.factor > 0.0 else 1.0) * (1.0 if down else -1.0)
+	while absf(_wheel) >= 1.0:
+		if _wheel > 0.0:
+			inv.quick_one(a)
+		else:
+			inv.pull_one(a)
+		_wheel -= signf(_wheel)
 
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		# The held stack follows the motion the screen is sent (not the OS
 		# pointer: a test window's events need not match it).
+		var was := _mouse_at
 		_mouse_at = (event as InputEventMouseMotion).position
-		_cursor.position = _mouse_at - _cursor.size * 0.5
-		_cursor.queue_redraw()
-		if inv.is_dragging():
-			var s := _slot_at((event as InputEventMouseMotion).position)
-			if s != null and not s.addr.is_empty():
-				inv.drag_touch(s.addr)
+		_place_cursor()
+		if inv.is_dragging() or _sweep_side != "":
+			_touch_path(was if was.x >= 0.0 else _mouse_at, _mouse_at)
 		return
 	if event is InputEventMouseButton:
-		var mb := event as InputEventMouseButton
-		_mouse_at = mb.position
-		var fo := get_viewport().gui_get_focus_owner()
-		if mb.pressed and fo is LineEdit and not (fo as Control).get_global_rect().has_point(mb.position):
-			fo.release_focus()
-		if not mb.pressed and inv.is_dragging():
-			inv.finish_drag()
+		_on_mouse_button(event as InputEventMouseButton)
 		return
 	if not (event is InputEventKey):
 		return
@@ -1226,40 +1810,38 @@ func _input(event: InputEvent) -> void:
 		return
 	# Every key is the screen's while it is open: none walks, flies or fires.
 	get_viewport().set_input_as_handled()
-	if not k.pressed or k.echo:
+	if not k.pressed or k.echo and k.keycode != KEY_Q:
 		return
 	match k.keycode:
 		KEY_E, KEY_TAB:
 			close_screen()
 		KEY_ESCAPE:
 			if inv.cursor != null:
-				inv.return_cursor()
+				inv.return_cursor(true)
 			else:
 				close_screen()
 		KEY_Q:
-			# Drop one from the slot under the mouse (Shift: the stack) --
-			# zylanntest's Q. The host throws it in front of the player.
-			var s := _slot_at(_mouse_at)
-			if s != null and not s.addr.is_empty() and host != null and host.has_method("drop_from_player"):
-				var out := inv.take_from(s.addr, k.shift_pressed)
-				if out != null:
-					host.drop_from_player(out)
+			_throw(k.ctrl_pressed or k.shift_pressed)
 		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9:
-			var i := k.keycode - KEY_1
-			var s := _slot_at(_mouse_at)
-			if s != null and not s.addr.is_empty():
-				inv.swap_with_hotbar(s.addr, i)
-			else:
-				inv.select_slot(i)
-		KEY_C, KEY_B:
-			# The hands without slots in the screen (Docs/Inventory.md round
-			# four, Minecraft's F): C over a slot swaps it with the active
-			# off-hand slot, B with the quick slot -- over an empty slot, what
-			# the hand held lands there.
-			var s := _slot_at(_mouse_at)
-			if s != null and not s.addr.is_empty():
-				var hand_at := Inventory.addr(&"offhand", inv.active_offhand) if k.keycode == KEY_C else Inventory.addr(&"quick", 0)
-				inv.swap_slots(s.addr, hand_at)
+			_to_hotbar(k.keycode - KEY_1, k.shift_pressed)
+		KEY_F when k.ctrl_pressed:
+			if _search.is_visible_in_tree():
+				_search.grab_focus()
+				_search.select_all()
+		KEY_C, KEY_F:
+			_to_hand(Inventory.addr(&"offhand", inv.active_offhand))
+		KEY_B:
+			_to_hand(Inventory.addr(&"quick", 0))
+		KEY_R:
+			_sort_here()
+		KEY_T:
+			inv.stack_to_chest()
+		KEY_DELETE:
+			if inv.creative:
+				if inv.cursor != null:
+					inv.destroy_cursor()
+				elif not _addr_here().is_empty():
+					inv.destroy_slot(_addr_here())
 
 
 func close_screen() -> void:
@@ -1313,7 +1895,7 @@ func _on_relayout(vp_size: Vector2) -> void:
 	var top := float(RecipeBook.MAX_GRID)
 	var text_rows := 4.0
 	var store_rows := ceilf(float(Inventory.MAIN_SIZE) / 9.0)
-	var h_slots := 0.95 + pad_f * 2.0 + top + text_rows * 0.62 + store_rows + 0.3 + 2.1 + 0.25
+	var h_slots := 0.95 + pad_f * 2.0 + top + text_rows * 0.62 + store_rows + 0.3 + 2.1 + 0.25 + HINT_H
 	var avail_h := vp_size.y - 2.0 * MenuFit.page_padding(vp_size) - 8.0
 	var by_w := (available_width(vp_size) - 4.0) / w_slots
 	var by_h := avail_h / h_slots
@@ -1330,7 +1912,7 @@ func _on_relayout(vp_size: Vector2) -> void:
 		(b as Control).queue_redraw()
 	_row.add_theme_constant_override("separation", int(roundf(_slot_px * 0.3)))
 	var tab := Vector2(roundf(_slot_px * TAB_W), roundf(_slot_px * 0.95))
-	for t in _tabs.values() + [_book_btn, _here_tab, _close]:
+	for t in _tabs.values() + [_book_btn, _creative_btn, _here_tab, _close]:
 		(t as McStyle.Tab).custom_minimum_size = tab
 		(t as McStyle.Tab).unit = _unit
 	_left_tabs.add_theme_constant_override("separation", int(_unit))
@@ -1344,7 +1926,16 @@ func _on_relayout(vp_size: Vector2) -> void:
 		bar_w = maxf(vb.get_combined_minimum_size().x, 10.0)
 	var book_w := BOOK_COLS * _slot_px + bar_w + 2.0
 	# At least three rows; it stretches to the inventory panel's height.
-	for sc in [_book_scroll, _creative_scroll, _spawn_scroll, _farm_scroll, _wire_scroll]:
+	var cols := maxi(BOOK_COLS, floori((roundf(left_w * _slot_px) - 2.0 * pad - bar_w - 2.0) / _slot_px))
+	for g in [_book_grid, _creative_grid, _spawn_grid]:
+		(g as GridContainer).columns = cols
+	for b in _icon_btns:
+		b.custom_minimum_size = Vector2(roundf(_slot_px * 0.7), roundf(_slot_px * 0.6))
+		b.unit = _unit
+	_hint.custom_minimum_size.y = roundf(_slot_px * HINT_H)
+	_hint.font_size = _font
+	_size_help()
+	for sc in [_book_scroll, _creative_scroll, _spawn_scroll, _farm_scroll, _wire_scroll, _help_scroll]:
 		(sc as ScrollContainer).custom_minimum_size = Vector2(book_w, _slot_px * 3.0)
 	_mid.custom_minimum_size = Vector2(roundf(_slot_px * (1.9 if station == &"furnace" else 1.4)), _slot_px)
 	_result.custom_minimum_size = Vector2(roundf(_slot_px * 1.35), roundf(_slot_px * 1.35))
@@ -1373,7 +1964,7 @@ func _on_relayout(vp_size: Vector2) -> void:
 		_pad_cursor.slot_px = _slot_px
 	# The panels' columns at their fixed size (the tabs over them included);
 	# the contents never push them bigger on a normal page.
-	var col_h := roundf((h_slots - 0.25) * _slot_px)
+	var col_h := roundf((h_slots - 0.25 - HINT_H) * _slot_px)
 	_right_col.custom_minimum_size = Vector2(roundf(right_w * _slot_px), col_h)
 	_left_col.custom_minimum_size = Vector2(roundf(left_w * _slot_px), col_h)
 	_right.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1399,7 +1990,36 @@ func _set_slot_size() -> void:
 			(c as InvSlot).unit = _unit
 
 
-## The held stack, drawn under the mouse over everything.
+## The line under the panels: what the buttons do here. As many of the parts
+## as fit the width, the first ones first.
+class HintLine extends Control:
+	var font_size := 14
+	var _parts := PackedStringArray()
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func say(parts: PackedStringArray) -> void:
+		if parts != _parts:
+			_parts = parts
+			queue_redraw()
+
+	func _draw() -> void:
+		var font: Font = ThemeDB.fallback_font
+		var text := ""
+		for p in _parts:
+			var t := p if text.is_empty() else text + "   " + p
+			if font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > size.x - 8.0:
+				break
+			text = t
+		var at := Vector2(0, size.y * 0.5 + font_size * 0.42)
+		draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_CENTER, size.x, font_size, 4, Color.BLACK)
+		draw_string(font, at, text, HORIZONTAL_ALIGNMENT_CENTER, size.x, font_size, Color("e8e8e8"))
+
+
+## The held stack, drawn under the mouse over everything: a little bigger than
+## in a slot, on a soft shadow, so it is plainly in the hand and not in the slot
+## under it. During a drag, what would be left of it.
 class CursorView extends Control:
 	var inv: Inventory
 
@@ -1411,7 +2031,14 @@ class CursorView extends Control:
 
 	func _draw() -> void:
 		if inv != null and inv.cursor != null:
-			InvSlot.draw_stack(self, Rect2(Vector2.ZERO, size), inv.cursor, 0, false)
+			var s := inv.cursor
+			if inv.is_dragging():
+				s = ItemStack.make(s.id, inv.drag_left(), s.data)
+			var r := Rect2(Vector2.ZERO, size).grow(size.x * 0.1)
+			draw_set_transform(Vector2(size.x * 0.5, size.y * 0.88), 0.0, Vector2(1.0, 0.35))
+			draw_circle(Vector2.ZERO, size.x * 0.42, Color(0, 0, 0, 0.35))
+			draw_set_transform(Vector2.ZERO)
+			InvSlot.draw_stack(self, r, s, 0, false)
 
 
 ## Between the ingredients and the result: the arrow, and at a furnace its

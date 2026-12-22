@@ -352,9 +352,9 @@ func _chest() -> void:
 	slots[0] = ItemStack.make(&"coal_ore", 5)
 	inv.open_chest("1,2,3", slots)
 	inv.shift_click(A(&"chest", 0))
-	_ok("shift click out of a chest goes to the player", slots[0] == null
-			and inv.hotbars[0][0] != null and inv.hotbars[0][0].id == &"coal_ore")
-	inv.shift_click(A(&"hotbar_0", 0))
+	_ok("shift click out of a chest goes to the player, the storage first (18.2)", slots[0] == null
+			and inv.main[0] != null and inv.main[0].id == &"coal_ore")
+	inv.shift_click(A(&"main", 0))
 	_ok("shift click from the player goes into the open chest", slots[0] != null and slots[0].count == 5)
 	inv.close_chest()
 	_ok("closed: the chest is no area", inv.area_size(&"chest") == 0 and slots[0] != null)
