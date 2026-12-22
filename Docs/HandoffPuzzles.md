@@ -56,7 +56,8 @@ Everything below is merged into `main` and pushed. Nothing is half done.
   past it; laid a piece a call from a saved queue; placed by the world as
   towns are, when the world setting "Temples" is on: ON in every shipped
   preset since 2026-12-21 (MinePuzzles.md 21.12), never over placed bricks
-  (`built_on`). Lit by lamps in the walls; traps on each hall's trap
+  (`built_on`); one every ~380 m, laid from 112 m, the nearest named in the
+  F3 readout (21.14; `temple_sites_probe` maps them). Lit by lamps in the walls; traps on each hall's trap
   channel by depth (smoke, arrows, arrows + alarm).
 - **Wrong moves** (`PuzzleSites.wrong`): a site's `trap` channel on for a
   second. Only temple halls have one, a receiver and lamp in the far left
