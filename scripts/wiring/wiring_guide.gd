@@ -39,7 +39,7 @@ const GROUPS := [
 	["Wireless", [&"wire_transmitter", &"wire_receiver"]],
 	["Water pressure", [&"pipe", &"pipe_brick", &"intake", &"hose_reel", &"pump", &"valve", &"pressure_sensor", &"hydraulic_piston", &"outlet", &"water_jet", &"float_brick", &"pipe_straight", &"pipe_elbow", &"pipe_tee"]],
 	["Generated traps", [&"trap_stone"]],
-	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long", &"slide_key", &"push_block", &"sokoban_crate", &"knight_tile", &"jam_crate", &"jam_crate_long", &"sluice_wheel", &"water_gauge", &"reset_lever", &"statue", &"jug", &"note_brick", &"locked_chest"]],
+	["Puzzles", [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long", &"slide_key", &"push_block", &"sokoban_crate", &"knight_tile", &"jam_crate", &"jam_crate_long", &"sluice_wheel", &"water_gauge", &"reset_lever", &"hint_stone", &"statue", &"jug", &"note_brick", &"stone_plinth", &"roll_ball", &"locked_chest"]],
 ]
 
 ## A line more for the parts that need one.
@@ -150,7 +150,10 @@ const TIPS := {
 	&"note_brick": "A doorbell on a pressure tile, an alarm on a lever: one note when the power comes, a buzz while it stays.",
 	&"push_block": "Push one onto a plate or a pressure tile and it stays pressed -- with no one standing there.",
 	&"sokoban_crate": "Crate puzzles: push every crate onto a gold square. Only from right behind, never pulled -- think before you push one into a corner (or use the reset lever).",
-	&"knight_tile": "Be the knight: land only a knight's move from where you stood, never on a cross -- every other tile drops open. Fall in and climb out by the entrance to try again. Mind the side walls: a jump along one turns into a wall-run and carries you further (let go of forward, or crouch, to land short).",
+	&"knight_tile": "Remember the way: the marked tiles, 1 to the end, are safe. Step off the start and the marks fade -- every other tile drops open. Fall in and climb out by the entrance: the marks show again.",
+	&"hint_stone": "Stuck? Right-click the hint stone beside the puzzle: first how it works, then a tip, then the next step marked in gold on the puzzle. Later hints wait for time spent at the puzzle or a few wrong moves; in a temple each step costs its chest a stack.",
+	&"stone_plinth": "Stacking stones: move the stones one at a time between the three plinths -- never a bigger one on a smaller -- until all stand on the gold plinth.",
+	&"roll_ball": "Roll the ball: right-click it and it rolls away from you until something stops it. Steer it into the gold hole; the blocks are your brakes.",
 	&"jam_crate": "Crate jam: you are the key. Push a crate a square from behind one of its ends, never pulled, and open a way on foot to the gold square by the far gap -- then walk out.",
 	&"jam_crate_long": "A long jam crate: three squares, pushed a square at a time from behind one of its ends.",
 	&"sluice_wheel": "Water levels: each wheel runs a sluice until the water stops by itself -- you cannot stop it part way. Watch the gauges and the gold marks; the order of the runs is the puzzle.",

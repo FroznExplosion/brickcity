@@ -275,6 +275,13 @@ static func _set_marks(w, s: Dictionary, on: bool) -> void:
 			w._show_device(c)
 
 
+## The marks lit again (a hint, PuzzleHints): they fade as before, once the
+## player steps past the start.
+static func show_marks(w, s: Dictionary) -> void:
+	s.data["shown"] = true
+	_set_marks(w, s, true)
+
+
 ## Every tile opened or shut by `open_of(q)`.
 static func _set_open(w, s: Dictionary, open_of: Callable) -> void:
 	for c in s.devs:

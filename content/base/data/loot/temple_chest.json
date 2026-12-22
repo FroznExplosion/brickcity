@@ -1,0 +1,33 @@
+{
+	"_about": "What a temple's locked chest holds (Docs/MinePuzzles.md 21.20; PuzzleTemple.roll_loot). Richer than a dungeon vault's: every entry of 'always', then 'rolls' draws from 'pool' by weight -- 'base' draws and 'per_hall' more for each hall. An entry with 'min_halls' is only in temples of that many halls or more (the deeper, the better). Each draw is one stack of 'min' to 'max' (cut to the item's stack size). Same temple, same loot. Each hint step taken in the temple (PuzzleHints) takes the chest's last stack. An unknown item is left out. A mod or DLC pack's own file of this name replaces this one (ContentPacks.resolve).",
+	"always": [
+		{ "item": "gold_ingot", "min": 3, "max": 6 },
+		{ "item": "cog", "min": 2, "max": 4 }
+	],
+	"rolls": { "base": 3, "per_hall": 2 },
+	"pool": [
+		{ "item": "gold_ingot", "weight": 6, "min": 3, "max": 6 },
+		{ "item": "iron_ingot", "weight": 6, "min": 4, "max": 10 },
+		{ "item": "gold_dust", "weight": 3, "min": 8, "max": 16 },
+		{ "item": "redstone_ore", "weight": 4, "min": 16, "max": 32 },
+		{ "item": "shaft", "weight": 3, "min": 4, "max": 8 },
+		{ "item": "cog", "weight": 4, "min": 4, "max": 8 },
+		{ "item": "large_cog", "weight": 3, "min": 2, "max": 4 },
+		{ "item": "belt", "weight": 2, "min": 4, "max": 8 },
+		{ "item": "motor", "weight": 2, "min": 1, "max": 1 },
+		{ "item": "bow", "weight": 2, "min": 1, "max": 1 },
+		{ "item": "arrow", "weight": 3, "min": 8, "max": 16 },
+		{ "item": "grow_mix", "weight": 2, "min": 2, "max": 4 },
+		{ "item": "apple_sapling", "weight": 1, "min": 1, "max": 2 },
+		{ "item": "cherry_sapling", "weight": 1, "min": 1, "max": 2 },
+		{ "item": "medium_backpack", "weight": 2, "min": 1, "max": 1 },
+		{ "item": "hinge_bearing", "weight": 1, "min": 1, "max": 1, "min_halls": 3 },
+		{ "item": "windmill", "weight": 1, "min": 1, "max": 1, "min_halls": 3 },
+		{ "item": "mechanical_drill", "weight": 1, "min": 1, "max": 1, "min_halls": 3 },
+		{ "item": "mechanical_saw", "weight": 1, "min": 1, "max": 1, "min_halls": 3 },
+		{ "item": "teleport_pad", "weight": 1, "min": 2, "max": 2, "min_halls": 3 },
+		{ "item": "large_backpack", "weight": 1, "min": 1, "max": 1, "min_halls": 3 },
+		{ "item": "portal", "weight": 1, "min": 2, "max": 2, "min_halls": 4 },
+		{ "item": "mega_pickaxe", "weight": 1, "min": 1, "max": 1, "min_halls": 4 }
+	]
+}

@@ -746,6 +746,14 @@ func run(host: Node) -> void:
 	s.solved = false
 	PuzzleSites.reseal(wr)
 
+	# --- stacking stones (21.19): the answer by the builder's RMB on the
+	# plinths; first the hint stone read three times (21.18), its step marked
+	await _stones(wr, sb, s, fwd, right)
+
+	# --- rolling ball (21.19): the answer rolled by RMB from the side the
+	# player stands on, flown to the square behind the ball each time
+	await _rolling_ball(wr, sb, s, fwd, right)
+
 	# --- Sokoban (21): walls three bricks tall, the entrance open; the answer
 	# but its last push played the player's way -- flown into the cell behind
 	# each crate, RMB on it
@@ -1264,8 +1272,15 @@ func _knight_room(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, _r
 	var off := PuzzleKnightRoom.NONE
 	for d in PuzzleKnightRoom.STEPS:
 		var r: Vector2i = q2 + d
-		if r.x > 0 and r.y > 0 and r.x < 7 and r.y < 7 and PuzzleKnightRoom.index_of(s, r) < 0:
-			off = r
+		# Any tile of the board off the way: an inner one first. Only inner
+		# ones were tried before, and a way that filled every inner square
+		# beside q2 left none (2026-12-22).
+		if r.x >= 0 and r.y >= 0 and r.x < PuzzleKnightRoom.N and r.y < PuzzleKnightRoom.N \
+				and PuzzleKnightRoom.index_of(s, r) < 0 and r != PuzzleKnightRoom._q(s.data.goal):
+			if off == PuzzleKnightRoom.NONE or (r.x > 0 and r.x < PuzzleKnightRoom.N - 1 and r.y > 0):
+				off = r
+	if off == PuzzleKnightRoom.NONE:
+		print("[puzzles-gate] knight room: no tile off the way beside %s" % q2)
 	var dir := Vector3.ZERO
 	if off != PuzzleKnightRoom.NONE:
 		var to_off: Vector3 = _kr_mid(wr, s, off) - w.player_feet_local()
@@ -1317,7 +1332,14 @@ func _knight_room(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, _r
 	for k in path.size():
 		var q := Vector2i(int(path[k][0]), int(path[k][1]))
 		if not await _cj_walk(_kr_mid(wr, s, q), 4000):
-			_kr_where(wr, s, "stuck before step %d" % k)
+			_kr_where(wr, s, "stuck before step %d (to %s, velocity %s)" % [k, q, w.pawn.velocity])
+			# Once more from the middle of the tile it stands on (a player
+			# who snags steps back and goes again); said, so a snag shows.
+			var here := PuzzleKnightRoom._q(s.data.at)
+			if here != PuzzleKnightRoom.NONE and await _cj_walk(_kr_mid(wr, s, here), 2000) \
+					and await _cj_walk(_kr_mid(wr, s, q), 4000):
+				print("[puzzles-gate] knight room: step %d went on the second try" % k)
+				continue
 			walked = false
 			break
 		if k == 1:
@@ -1849,3 +1871,82 @@ func _water_levels(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, r
 	s.solved = false
 	PuzzleSites.reseal(wr)
 	await w._frames(10)
+
+
+func _stones(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, right: Vector3i) -> void:
+	check("wrench -> stacking stones", await _wrench(wr, sb, s, "stones"))
+	await _overview(s, "puzzles_stones.png")
+	var p1 := PuzzleStones.plinth_of(wr, s, 1)
+	if wr.devices.has(p1):
+		await _picture(wr.device_box(p1).get_center(), Vector3(-fwd) * 3.4 + Vector3(0, 1.8, 0), "puzzles_stones_close.png")
+	# The hint stone: rule, tip, then the next step marked (the waits skipped).
+	var hc := PuzzleHints.stone_of(wr, s)
+	check("stacking stones: a hint stone beside the solve brick", wr.devices.has(hc))
+	if wr.devices.has(hc):
+		_hold(&"stone")
+		await _rmb_device(wr, hc)
+		var h1 := PuzzleSites.last_said
+		await _closeup(wr, hc, "puzzles_hint_stone.png", true)
+		s.hint.t = PuzzleHints.WAIT
+		await _rmb_device(wr, hc)
+		var h2 := PuzzleSites.last_said
+		s.hint.t = PuzzleHints.WAIT_MORE
+		await _rmb_device(wr, hc)
+		var h3 := PuzzleSites.last_said
+		print("[puzzles-gate] hints: %s | %s | %s" % [h1, h2, h3])
+		check("hints by RMB: the rule, a tip, the next step with %d marks" % PuzzleHints.marks.size(),
+				h1.contains("HOW IT WORKS") and h2.contains("A TIP") and h3.contains("THE NEXT STEP")
+				and PuzzleHints.marks.size() >= 1)
+		await _picture(_site_mid(s), Vector3(-fwd) * 4.5 + Vector3(0, 3.2, 0), "puzzles_hint_marks.png", true)
+		PuzzleHints.clear_marks()
+	var sol: Array = PuzzleSites.solution(wr, s)
+	var best := sol.size()
+	_hold(&"stone")
+	var played := 0
+	for m in sol:
+		await _rmb_device(wr, PuzzleStones.plinth_of(wr, s, int(m[0])))
+		if played == 0:
+			await _picture(wr.device_box(PuzzleStones.plinth_of(wr, s, int(m[0]))).get_center(),
+					Vector3(-fwd) * 3.0 + Vector3(0, 1.6, 0), "puzzles_stones_lifted.png")
+		await _rmb_device(wr, PuzzleStones.plinth_of(wr, s, int(m[1])))
+		played += 1
+	await w._frames(20)
+	check("stacking stones: %d moves by RMB on the plinths, solved" % best, bool(s.solved))
+	await _overview(s, "puzzles_stones_solved.png")
+	s.solved = false
+	PuzzleSites.reseal(wr)
+
+
+func _rolling_ball(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, right: Vector3i) -> void:
+	check("wrench -> rolling ball", await _wrench(wr, sb, s, "rolling_ball"))
+	await _overview(s, "puzzles_rolling_ball.png")
+	await _picture(_site_mid(s), Vector3(0, PuzzleSites.SIZE * stud * 1.15, 0) - Vector3(fwd) * 0.6, "puzzles_rolling_ball_top.png")
+	var sol: Array = PuzzleSites.solution(wr, s)
+	var n := int(s.data.n)
+	var went := 0
+	for d in sol:
+		var at := PuzzleRoll._q(s.data.ball)
+		var want := PuzzleRoll.roll(n, PuzzleRoll._walls(s), PuzzleRoll._q(s.data.hole), at, int(d))
+		var bx := PuzzleRoll.square_box(wr, s, n, at - PuzzleRoll.DIRS[int(d)] * 2, 0, 0)
+		var lo: Vector3i = bx[0]
+		var hi: Vector3i = bx[1]
+		var way := Vector3(PuzzleSites.SIDES[MineWiring.right_of(int(s.facing))]) * float(PuzzleRoll.DIRS[int(d)].x) \
+				+ Vector3(fwd) * float(PuzzleRoll.DIRS[int(d)].y)
+		w._fly_to(Vector3((lo.x + hi.x + 1) * 0.5 * stud, (hi.y + 4) * plate, (lo.z + hi.z + 1) * 0.5 * stud), way)
+		await w._frames(6)
+		_hold(&"stone")
+		await _rmb_device(wr, PuzzleRoll.ball_of(wr, s))
+		await w._frames(10)
+		if PuzzleRoll._q(s.data.ball) != want:
+			print("[puzzles-gate] rolling ball: from %s way %d wanted %s, at %s, said %s, player %s" % [at, int(d), want,
+					s.data.ball, PuzzleSites.last_said, PuzzleBlocks._player(wr)])
+			break
+		went += 1
+		if went == 1:
+			await _picture(wr.device_box(PuzzleRoll.ball_of(wr, s)).get_center(), Vector3(-fwd) * 3.0 + Vector3(0, 2.0, 0),
+					"puzzles_rolling_ball_rolled.png")
+	await w._frames(20)
+	check("rolling ball: %d of %d rolls by RMB from behind, solved" % [went, sol.size()], went == sol.size() and bool(s.solved))
+	await _overview(s, "puzzles_rolling_ball_solved.png")
+	s.solved = false
+	PuzzleSites.reseal(wr)

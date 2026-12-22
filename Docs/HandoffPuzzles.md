@@ -20,6 +20,9 @@ Everything below is merged into `main` and pushed. Nothing is half done.
 | Timing locks (`timing_run` room, `timing_pulse`) | 21.9 | this merge |
 | Weigh and compare (`weigh_compare`, chain / balance) | 21.10 | this merge |
 | Temples (`PuzzleTemple`), wrong moves (`PuzzleSites.wrong`) | 21.11 | this merge |
+| Hints (`PuzzleHints`, the hint stone) | 21.18 | 2026-12-22 |
+| Stacking stones (`stones`), roll the ball (`rolling_ball`) | 21.19 | 2026-12-22 |
+| Temple loot table, hints' price, waypoint progress | 21.20 | 2026-12-22 |
 
 - **The room kinds** (`PuzzleSites.ROOM_KINDS`) share one size: 36 studs, 30
   plates of air.
@@ -27,8 +30,8 @@ Everything below is merged into `main` and pushed. Nothing is half done.
   - `PuzzleSites.room_shell` lays the walls, the entrance and a step outside
     it.
   - The wrench's RMB steps the kinds in this order: ..., circuit_fix,
-    timing_pulse, weigh_compare, gear_lock, wheel_aqueduct, sokoban,
-    knight_room, crate_jam,
+    timing_pulse, weigh_compare, gear_lock, wheel_aqueduct, stones,
+    rolling_ball, sokoban, knight_room, crate_jam,
     water_levels, timing_run, then back to combination.
 - **Sokoban:** levels from `content/base/puzzles/sokoban_levels.json`,
   written by `tools/make/make_sokoban.gd` (about 5 s).
@@ -59,6 +62,9 @@ Everything below is merged into `main` and pushed. Nothing is half done.
   (`built_on`); one every ~380 m, laid from 112 m, the nearest named in the
   F3 readout (21.14; `temple_sites_probe` maps them). Lit by lamps in the walls; traps on each hall's trap
   channel by depth (smoke, arrows, arrows + alarm).
+- **Hints** (`puzzle_hints.gd`, 21.18): a hint stone beside every solve
+  brick. A NEW KIND needs its lines in `PuzzleHints.rule`, `tip` and
+  `step` (the probe's "hints" section fails a kind without them).
 - **Wrong moves** (`PuzzleSites.wrong`): a site's `trap` channel on for a
   second. Only temple halls have one, a receiver and lamp in the far left
   corner, and the hall's traps (21.12).

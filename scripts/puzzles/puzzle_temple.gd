@@ -16,8 +16,10 @@ extends RefCounted
 ##               a receiver on the site's channel opens (the dungeon vault's
 ##               way, MineWiring.md 46.9). Solved, the door opens.
 ##   chamber     past the last hall: the LOCKED CHEST, a receiver on the last
-##               site's channel touching it; the loot is the dungeon vault's
-##               table (WiringDungeon.roll_loot), more for more halls.
+##               site's channel touching it; the loot is the temple's own
+##               table (`roll_loot`, content data/loot/temple_chest.json,
+##               21.20), more and better for more halls. Each hint step taken
+##               in a hall (PuzzleHints) takes its last stack (`hint_cost`).
 ##   the seal    each site guards what lies past it (`guard`): the next hall's
 ##               shell, or the chamber. Nothing past the first unsolved hall
 ##               can be dug into until it is solved (MinePuzzles.md 2.6).
@@ -66,7 +68,7 @@ const CHAMBER := 8
 ## rooms that fit (the knight room's pit is its own).
 const SMALL := ["combination", "lights_out", "light_once", "order", "simon", "sliding", "hold_down", "sum",
 		"shape", "knight", "queens", "point", "mirrors", "circuit_read", "circuit_fix", "sokoban",
-		"timing_pulse", "weigh_compare", "gear_lock"]
+		"timing_pulse", "weigh_compare", "gear_lock", "stones", "rolling_ball"]
 const ROOMS := ["knight_room", "crate_jam", "timing_run"]
 ## World placement: studs a side of a region, the share of regions with one,
 ## how near (studs) the player comes before it is laid. 21.14 (the user could
@@ -92,6 +94,12 @@ static var laid := 0
 ## the user, 2026-12-21, "the roofs of the temples collapse nearly all the
 ## time" (MinePuzzles.md 21.17).
 static var stone: Array = []
+## Each temple started: id -> {"chest": its chest's key ("" until laid),
+## "halls": n}. Saved. The hints' price (`hint_cost`), the waypoints' hall
+## count (`status`).
+static var records := {}
+const LOOT_FILE := "data/loot/temple_chest.json"
+static var _loot := {}
 ## Probes and gates: ms by step while laying (`prof_on`), MinePuzzles.md 21.13.
 static var prof_on := false
 static var prof := {}
@@ -238,6 +246,8 @@ static func _dry(w, p: Dictionary, c0: int, c1: int, k0: int, k1: int, ya: int, 
 
 ## Queue a temple to be laid a piece a call (`tend`).
 static func start(p: Dictionary) -> void:
+	if not records.has(int(p.id)):
+		records[int(p.id)] = {"chest": "", "halls": (p.halls as Array).size()}
 	for i in pieces(p):
 		queue.append({"plan": p, "piece": i})
 
@@ -502,9 +512,85 @@ static func _lay_chamber(w, p: Dictionary) -> void:
 		var key := MineChests.key_of(block)
 		if chests.chests.has(key):
 			chests.remove(key)
-		if chests.place(block, WiringDungeon.roll_loot(int(p.seed), n + 1), true, &"locked_chest"):
+		if chests.place(block, roll_loot(int(p.seed), n), true, &"locked_chest"):
 			p["chest"] = key
+			records[int(p.id)] = {"chest": key, "halls": n}
 	PuzzleSites.reseal(w)
+
+
+## The chest's slots for a temple of `halls` halls (temple_chest.json; the
+## dungeon vault's table when the file is missing). Same seed, same loot.
+static func roll_loot(sd: int, halls: int) -> Array:
+	if _loot.is_empty():
+		var path := ContentPacks.resolve(LOOT_FILE)
+		if path != "":
+			var d = JSON.parse_string(FileAccess.get_file_as_string(path))
+			if d is Dictionary:
+				_loot = d
+	if _loot.is_empty():
+		return WiringDungeon.roll_loot(sd, halls + 1)
+	var slots := Inventory._empty(Inventory.CHEST_SIZE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(["temple_loot", sd])
+	var got: Array = []
+	for e in _loot.get("always", []):
+		got.append(WiringDungeon._draw(e, rng))
+	var pool: Array = (_loot.get("pool", []) as Array).filter(
+			func(e): return e is Dictionary and int(e.get("min_halls", 0)) <= halls)
+	var sum := 0.0
+	for e in pool:
+		sum += maxf(float(e.get("weight", 1)), 0.0)
+	var roll: Dictionary = _loot.get("rolls", {})
+	var n := int(roll.get("base", 3)) + int(roll.get("per_hall", 2)) * halls
+	for i in n:
+		if sum <= 0.0:
+			break
+		var x := rng.randf() * sum
+		for e in pool:
+			x -= maxf(float(e.get("weight", 1)), 0.0)
+			if x < 0.0:
+				got.append(WiringDungeon._draw(e, rng))
+				break
+	var at := 0
+	for st in got:
+		if st == null or at >= slots.size():
+			continue
+		slots[at] = st
+		at += 1
+	return slots
+
+
+## A hint step taken at site `s` (PuzzleHints): in a temple, its chest's last
+## stack taken away. The words to add to the hint ("" outside a temple).
+static func hint_cost(w, s: Dictionary) -> String:
+	if not s.has("temple"):
+		return ""
+	var r: Dictionary = records.get(int(s.temple), {})
+	var chests = w._chests() if w.has_method("_chests") else null
+	var key := str(r.get("chest", ""))
+	if chests == null or key == "" or not chests.chests.has(key):
+		return "(the temple remembers -- its chest will be lighter)" if key == "" else ""
+	var slots: Array = chests.slots_of(key)
+	for i in range(slots.size() - 1, -1, -1):
+		if slots[i] != null:
+			slots[i] = null
+			if chests.has_method("_changed"):
+				chests._changed()
+			return "(the temple's chest grows lighter)"
+	return "(the temple's chest is empty already)"
+
+
+## A laid temple's halls: [solved, of] (of 0: not laid, or unknown).
+static func status(w, id: int) -> Vector2i:
+	var r: Dictionary = records.get(id, {})
+	if r.is_empty() or w == null:
+		return Vector2i.ZERO
+	var solved := 0
+	for sid in w.sites:
+		var s: Dictionary = w.sites[sid]
+		if int(s.get("temple", -1)) == id and bool(s.solved):
+			solved += 1
+	return Vector2i(solved, int(r.get("halls", 0)))
 
 
 ## A channel no solve brick, transmitter, site (its own or its trap's) uses,
@@ -601,11 +687,11 @@ static func sites_near(sd: int, at: Vector2i, sea_plate: int, rings := 2) -> Arr
 				if ok:
 					var g := ground_of(int(t.x), int(t.z), int(t.f))
 					ok = g.y - g.x <= SLOPE and g.x > sea_plate + 2
-				_sites[sk] = Vector2i(int(t.x), int(t.z)) if ok else null
+				_sites[sk] = Vector3i(int(t.x), int(t.z), int(t.seed)) if ok else null
 			var v = _sites[sk]
 			if v == null:
 				continue
-			out.append({"x": v.x, "z": v.y, "d": Vector2(v - at).length(), "laid": done.has(key)})
+			out.append({"x": v.x, "z": v.y, "id": v.z, "d": Vector2(Vector2i(v.x, v.y) - at).length(), "laid": done.has(key)})
 	return out
 
 
@@ -678,7 +764,10 @@ static func to_save() -> Dictionary:
 	var flat: Array = []
 	for b in stone:
 		flat.append_array([b[0].x, b[0].y, b[0].z, b[1].x, b[1].y, b[1].z])
-	return {"done": done.keys(), "queue": queue.duplicate(true), "laid": laid, "stone": flat}
+	var recs := {}
+	for id in records:
+		recs[str(id)] = records[id].duplicate()
+	return {"done": done.keys(), "queue": queue.duplicate(true), "laid": laid, "stone": flat, "records": recs}
 
 
 ## Does a loose group the collapse found (6 ints a brick: x, bottom plate,
@@ -701,6 +790,7 @@ static func holds(g: PackedInt32Array) -> bool:
 
 
 static func from_save(data) -> void:
+	records.clear()
 	done.clear()
 	queue.clear()
 	stone.clear()
@@ -712,6 +802,11 @@ static func from_save(data) -> void:
 			if q is Dictionary:
 				queue.append(PuzzleSites._ints(q))
 		laid = int(data.get("laid", 0))
+		var recs = data.get("records", {})
+		if recs is Dictionary:
+			for k in recs:
+				if recs[k] is Dictionary:
+					records[int(k)] = {"chest": str(recs[k].get("chest", "")), "halls": int(recs[k].get("halls", 0))}
 		var flat: Array = data.get("stone", [])
 		for i in range(0, flat.size() - 5, 6):
 			stone.append([Vector3i(int(flat[i]), int(flat[i + 1]), int(flat[i + 2])),

@@ -95,13 +95,34 @@ func refresh() -> Array:
 			m = _mark(str(s.kind), int(s.x), int(s.z))
 			_marks[key] = m
 		var lab := m.get_node("Label") as Label3D
-		lab.text = "%s %d m" % [KINDS[s.kind].name, roundi(float(s.d) * stud)]
+		lab.text = "%s %d m%s" % [KINDS[s.kind].name, roundi(float(s.d) * stud), progress(s)]
+		var done := lab.text.ends_with("solved")
+		if bool(m.get_meta("done", false)) != done:
+			m.set_meta("done", done)
+			var col: Color = Color(0.7, 0.7, 0.7) if done else KINDS[s.kind].colour
+			lab.modulate = col
+			var beam := m.get_node("Beam") as MeshInstance3D
+			(beam.material_override as StandardMaterial3D).albedo_color = Color(col.r, col.g, col.b, 0.2 if done else 0.45)
 	for key in _marks.keys():
 		if not keep.has(key):
 			if is_instance_valid(_marks[key]):
 				(_marks[key] as Node).queue_free()
 			_marks.erase(key)
 	return found.slice(0, MAX_SHOWN)
+
+
+## A laid temple's halls after its distance (21.20): " - 1 of 3 halls",
+## " - solved" (greyed); "" for anything else.
+func progress(s: Dictionary) -> String:
+	if str(s.kind) != "temple" or not bool(s.get("laid", false)) or not s.has("id"):
+		return ""
+	var wr = world.get("wiring") if world != null else null
+	var st := PuzzleTemple.status(wr, int(s.id))
+	if st.y <= 0:
+		return ""
+	if st.x >= st.y:
+		return " - solved"
+	return " - %d of %d halls" % [st.x, st.y]
 
 
 ## Every structure within REACH_M of stud `at`: [{kind, x, z, d (studs),

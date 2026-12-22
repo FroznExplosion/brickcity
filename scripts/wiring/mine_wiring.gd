@@ -282,6 +282,11 @@ const DEVICES := {
 	# note brick.
 	&"jug": {"kind": "jug", "plates": 3},
 	&"note_brick": {"kind": "note", "plates": 3, "reads": true},
+	# MinePuzzles.md 21.18-21.19: the hint stone, the stacking stones' plinth,
+	# the rolling ball.
+	&"hint_stone": {"kind": "hint", "plates": 6, "facing": true},
+	&"stone_plinth": {"kind": "plinth", "plates": 3, "w": 3, "d": 3},
+	&"roll_ball": {"kind": "rball", "plates": 5, "w": 2, "d": 2},
 }
 ## The fifth facing: up (a piston laid looking steeply down).
 const FACE_UP := 4
@@ -3465,7 +3470,7 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			WiringRails.build(self, root, box)
 		"trapstone":
 			WiringDungeon.build(self, root, box, facing)
-		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever", "statue", "jug", "note":
+		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever", "statue", "jug", "note", "hint", "plinth", "rball":
 			PuzzleSites.build(self, root, item, box, facing)
 		"ktile":
 			PuzzleKnightRoom.build(self, root, box)
@@ -3930,7 +3935,7 @@ func _show_device(c: Vector3i) -> void:
 			WiringPortal.show(self, d, node)
 		"rail":
 			WiringRails.show(self, c, node)
-		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever", "statue", "jug", "note":
+		"solve", "dial", "clue", "pplate", "slide", "block", "resetlever", "statue", "jug", "note", "hint", "plinth", "rball":
 			PuzzleSites.show(self, d, node)
 		"ktile":
 			PuzzleKnightRoom.show(self, d, node)
