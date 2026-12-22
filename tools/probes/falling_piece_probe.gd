@@ -25,6 +25,7 @@ extends SceneTree
 ##     it is laid again; one left alone stays settled.
 ##   * cap: more loose blocks than MAX_FALLING: never more falling at once, and
 ##     all of them down in the end.
+##   * saved in the air: a piece saved in mid-fall falls on once it is loaded.
 ##   * no collider: a piece falling onto ground whose collider is not built (a
 ##     cave far under the player) lies on it.
 ##   * lost: a piece under the bedrock is taken out, not moving forever.
@@ -87,6 +88,7 @@ func _run() -> void:
 		await _check_mass()
 		await _check_undercut()
 		await _check_cap()
+		await _check_saved_falling()
 		await _check_no_collider()
 		await _check_lost()
 	else:
@@ -221,6 +223,9 @@ func _check_drops() -> void:
 			detail += " %d" % under
 			await _clear_pieces()
 	_expect(through == 0, "pieces dropped 10-60 m land on the ground (%d of %d ended in it or under it:%s)" % [through, n, detail])
+	# ...by the collider, not picked up out of it by the no-collider rule.
+	var caught: int = gc.get("caught") if gc.get("caught") != null else 0
+	_expect(caught == 0, "none of them had to be laid there (%d)" % caught)
 	_expect(fastest <= IslandManager.MAX_DEBRIS_SPEED + 1.0, "no piece faster than the city's debris (%.1f m/s)" % fastest)
 
 
@@ -390,6 +395,29 @@ func _check_cap() -> void:
 	_expect(n == 100 and gc.groups_let_go - go0 == n, "every loose block came down (%d of %d; %d surveys left some for later)" % [gc.groups_let_go - go0, n, int(gc.get("deferred")) if gc.get("deferred") != null else -1])
 	_expect(state.most <= PlanetPieces.MAX_MOVING, "never more than %d falling at once (%d)" % [PlanetPieces.MAX_MOVING, state.most])
 	await _until(func() -> bool: return gc._waiting.is_empty() and gc._job < 0, 5.0)
+	await _clear_pieces()
+
+
+func _check_saved_falling() -> void:
+	BrickTerrain.clear_terrain_edits()
+	_tile_ground()
+	await physics_frame
+	await physics_frame
+	_piece(_spot(6, 15, 6), Vector3i(3, 2, 3))
+	for t in 6:
+		await physics_frame
+	var saved: Array = bytes_to_var(var_to_bytes(gc.to_save()))
+	gc.reset()
+	await physics_frame
+	gc.restore(saved)
+	gc._tend()
+	var ps: Array = gc.pieces.pieces
+	var from: float = ps[0].body.global_position.y - _floor_y() if ps.size() == 1 else INF
+	await _until(func() -> bool: return ps.size() == 1 and ps[0].settled \
+			and ps[0].body.global_position.y - _floor_y() < 2.0, 6.0)
+	var y: float = ps[0].body.global_position.y - _floor_y() if ps.size() >= 1 else INF
+	_expect(from > 10.0 and from < 16.0 and y > 0.0 and y < 2.0,
+			"a piece saved in mid-fall falls on when loaded (from %.1f m to %.2f m)" % [from, y])
 	await _clear_pieces()
 
 
