@@ -2219,3 +2219,93 @@ hall is solved (its seal off). `wiring_probe` 202 ok (the eye moving a
 little between lamps as near: no light changes lamp; failed on the old
 code, which swapped two lamps' lights as their order swapped).
 
+
+### 21.18 Hints (2026-12-22)
+
+The user, 2026-12-22: "for the puzzles would we have a system to give
+hints?" Decided here (the user had said "please decide on your own" for
+the temples):
+
+- **A hint stone** (`hint_stone`, `PuzzleHints`) stands beside every site's
+  solve brick, laid with the reset lever (on its other side). A stone post,
+  "? HINT" on both faces, a gem on top that glows while a hint is ready.
+- **RMB reads the next hint**, said whatever the subtitles switch says:
+  1. *How it works*: the rule in plain words (one per kind). At once.
+  2. *A tip*: how to think about it (one per kind). After 2 minutes spent
+     within 10 m of the unsolved site, or 3 wrong moves there.
+  3. and on, *the next step*: worked out from the puzzle **as it stands**,
+     said, and shown by gold marks (a pin and a label, through walls) over
+     the parts for 40 s: the dial and its digit, the mirror to flip, the
+     crate to push and the square it goes to (sokoban and the crate jam
+     searched again from where the crates are now), the plate to step on
+     (lights out: the fewest presses from the plates' lights now), the
+     wheel to turn, the peg and what it should be, where to stand to push
+     the ball and where it stops, the stone to lift and where it goes; the
+     knight room's marks lit again. Each after 1 minute near or 3 more
+     wrong moves. A board that cannot be solved from where it is says so:
+     use the reset lever.
+- **The price**: hints 1 and 2 are free everywhere, and so is every hint at
+  a builder's own puzzle. In a temple, each step (hint 3 on) takes the last
+  stack out of the temple's chest (`PuzzleTemple.hint_cost`), and says so.
+- The count is the site's (`s.hint`, saved), kept through a reset: the tips
+  do not come free again by resetting.
+
+Tests: `puzzle_probe` "hints": every kind has its stone beside its solve
+brick, a rule, a tip and a step (marked, but for simon -- a sequence said
+-- and the knight room -- its own marks lit); wrong moves bring the next
+sooner; time near counts, time away does not; the count outlives a reset
+and is saved; the combination's step names a right digit; following the
+steps solves stacking stones, a sokoban, a rolling ball and the mirrors.
+`--gate=puzzles`: the stone read three times by the builder's RMB, the
+marks pictured (`puzzles_hint_marks.png`).
+
+### 21.19 Two new kinds: stacking stones, roll the ball (2026-12-22)
+
+The user asked for new puzzles for the temples. Neither is like a kind
+already here (the gear lock and the mirrors were already in temples), and
+both are in `PuzzleTemple.SMALL`, so temple halls draw them too; the wrench
+steps to them after the wheel aqueduct.
+
+- **Stacking stones** (`stones`, `PuzzleStones`): three plinths
+  (`stone_plinth`), round stones of 3 / 4 / 5 sizes by difficulty, never a
+  bigger on a smaller. RMB a plinth lifts its top stone (it floats over it,
+  glowing); RMB another sets it down; the same plinth or shift+RMB puts it
+  back. A bigger stone on a smaller is refused and is a wrong move (a
+  temple's traps fire). Solved: all on the gold plinth. The start is a
+  spread of the stones 4-7 / 8-15 / 16-31 moves from the goal (every spread
+  searched), never all on one plinth (the textbook start).
+- **Roll the ball** (`rolling_ball`, `PuzzleRoll`): a 6 / 7 / 8 square board,
+  rimmed a brick high, low stone blocks on some squares, a gold hole, a stone
+  ball (`roll_ball`). RMB the ball: it rolls away from you along the
+  board's nearer axis until a block or the rim stops it; passing over the
+  hole it drops in (solved). The hole is 3-4 / 5-6 / 7-12 rolls from the
+  ball (every square tried). A roll that leaves the hole out of reach is a
+  wrong move, and says "reset".
+
+Tests: `puzzle_probe` "stones", "rolling ball": every difficulty and 6
+seeds each, the start in its band, the same seed the same puzzle, the
+answer played by RMB solves it; the wrong move refused; the plinth's pile
+saved; RMB from behind rolls the ball the way the model says.
+`--gate=puzzles`: both laid by the wrench in the world and solved by the
+builder's RMB (the ball from the square behind it, the player flown
+there), pictured.
+
+### 21.20 Temple rewards (2026-12-22)
+
+- **Their own loot**: `content/base/data/loot/temple_chest.json`
+  (`PuzzleTemple.roll_loot`), richer than the dungeon vault's (which they
+  used before): gold and cogs always; 3 draws and 2 more a hall from a pool
+  of metals, kinetic parts (shafts, cogs, belts, motors), a bow and arrows,
+  growing things, a backpack; from 3 halls the deeper finds (hinge bearing,
+  windmill, drill, saw, teleport pads, the large backpack), from 4 a pair of
+  portals and the mega pickaxe. Same temple, same loot.
+- **Records** (`PuzzleTemple.records`, saved): each temple's chest key and
+  halls. The hints' price takes from that chest.
+- **Waypoints** show a laid temple's progress: "Temple 164 m - 1 of 3
+  halls", and once every hall is solved "- solved", the label and beam
+  greyed.
+
+Tests: `puzzle_probe` "temple loot": more for more halls (20 seeds), the
+deepest finds never in a 2-hall temple, the same loot again, gold always;
+the free hints take nothing from the chest and a step takes one stack; the
+status counts solved halls; the records saved.

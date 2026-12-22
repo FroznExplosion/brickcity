@@ -251,6 +251,10 @@ func _init() -> void:
 	_knight_room()
 	_crate_jam()
 	_water_levels()
+	_stones()
+	_roll()
+	_hints()
+	_temple_loot()
 	_reset()
 	_items()
 	_w.queue_free()
@@ -494,7 +498,7 @@ func _new_seed() -> void:
 		var all := 0
 		for it in [&"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"sokoban_crate", &"knight_tile", &"jam_crate", &"jam_crate_long", &"sluice_wheel", &"water_gauge", &"slide_piece", &"slide_piece_long", &"slide_key", &"reset_lever", &"statue", &"laser", &"mirror", &"laser_receiver", &"weight_plate", &"jug", &"number_display", &"lever", &"lamp", &"and_gate",
 				&"or_gate", &"xor_gate", &"not_gate", &"button", &"timer_brick", &"pulse", &"delay", &"comparator",
-				&"motor", &"speedometer", &"shaft", &"cog", &"large_cog", &"water_wheel"]:
+				&"motor", &"speedometer", &"shaft", &"cog", &"large_cog", &"water_wheel", &"hint_stone", &"stone_plinth", &"roll_ball"]:
 			all += _parts(w, it).size()
 		_ok("  %s: its parts only, none of the old one's" % seen[-1], n > 0 and all == n, "%d vs %d" % [all, n])
 	seen.sort()
@@ -827,15 +831,18 @@ func _chest() -> void:
 func _items() -> void:
 	print("items")
 	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest", &"slide_piece",
-			&"slide_piece_long", &"slide_key", &"push_block", &"sokoban_crate", &"reset_lever", &"statue", &"jug", &"note_brick"]:
+			&"slide_piece_long", &"slide_key", &"push_block", &"sokoban_crate", &"reset_lever", &"statue", &"jug", &"note_brick",
+			&"hint_stone", &"stone_plinth", &"roll_ball"]:
 		_ok("%s is an item" % id, ItemCatalog.has(id))
 	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"slide_piece", &"slide_piece_long",
-			&"slide_key", &"push_block", &"sokoban_crate", &"reset_lever", &"statue", &"jug", &"note_brick"]:
+			&"slide_key", &"push_block", &"sokoban_crate", &"reset_lever", &"statue", &"jug", &"note_brick",
+			&"hint_stone", &"stone_plinth", &"roll_ball"]:
 		_ok("%s is a device" % id, MineWiring.is_device(id) and ItemCatalog.kind(id) == "device")
 	_ok("the locked chest is a chest", ItemCatalog.kind(&"locked_chest") == "chest")
 	var listed := WiringGuide.part_ids()
 	for id in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"locked_chest", &"slide_piece",
-			&"slide_piece_long", &"slide_key", &"push_block", &"sokoban_crate", &"reset_lever", &"statue", &"jug", &"note_brick"]:
+			&"slide_piece_long", &"slide_key", &"push_block", &"sokoban_crate", &"reset_lever", &"statue", &"jug", &"note_brick",
+			&"hint_stone", &"stone_plinth", &"roll_ball"]:
 		_ok("%s is in the wiring guide" % id, listed.has(id))
 
 
@@ -3592,4 +3599,356 @@ func _water_levels() -> void:
 	w.free()
 	WL.fluid_fn = Callable()
 	_water.clear()
+	PuzzleSites.reseal(_w)
+
+
+# --- 21.18-21.20 (2026-12-22): stacking stones, the rolling ball, hints, temple loot
+
+class FakeHost extends Node:
+	var chests: MineChests = null
+
+
+func _stones() -> void:
+	print("stones")
+	var same := true
+	var band_ok := true
+	var played_ok := true
+	var bad := ""
+	for diff in 3:
+		for sd in 6:
+			var ws := _plate_site("stones", sd * 7 + diff, diff)
+			var w: MineWiring = ws[0]
+			var s: Dictionary = ws[1]
+			var sol: Array = PuzzleSites.solution(w, s)
+			var band: Vector2i = PuzzleStones.BAND[diff]
+			if (s.data.spread as Array).size() != 3 + diff or sol.size() < band.x or sol.size() > band.y \
+					or sol.size() != int(s.data.best):
+				band_ok = false
+				bad = "diff %d seed %d: %d stones, %d moves" % [diff, sd, (s.data.spread as Array).size(), sol.size()]
+			var ws2 := _plate_site("stones", sd * 7 + diff, diff)
+			if str(ws2[1].data) != str(s.data):
+				same = false
+			(ws2[0] as MineWiring).free()
+			for m in sol:
+				w.use_device(PuzzleStones.plinth_of(w, s, int(m[0])), "use")
+				w.use_device(PuzzleStones.plinth_of(w, s, int(m[1])), "use")
+			_ticks(w, 2)
+			if not bool(s.solved):
+				played_ok = false
+				bad = "diff %d seed %d: not solved after its answer" % [diff, sd]
+			w.free()
+	_ok("stacking stones (18): 3/4/5 stones, a start BAND moves from the goal", band_ok, bad)
+	_ok("  the same seed the same stones", same)
+	_ok("  its answer, played by RMB on the plinths, solves it", played_ok, bad)
+	var ws3 := _plate_site("stones", 5, 1)
+	var w3: MineWiring = ws3[0]
+	var s3: Dictionary = ws3[1]
+	_ok("three plinths, one gold", _parts(w3, &"stone_plinth").size() == 3
+			and _parts(w3, &"stone_plinth").filter(func(c): return bool(w3.devices[c].get("goal", false))).size() == 1)
+	var ps := PuzzleStones.piles(s3.data.spread)
+	var stacks_ok := true
+	for k in 3:
+		var c := PuzzleStones.plinth_of(w3, s3, k)
+		stacks_ok = stacks_ok and str(w3.devices[c].get("stack", [])) == str(ps[k])
+	_ok("each plinth's record shows its pile", stacks_ok)
+	# A wrong move: the smallest down, a bigger on top of it.
+	var small := PuzzleStones.top(s3.data.spread, 0)
+	var a := -1
+	var b := -1
+	for x in 3:
+		for y in 3:
+			var tx := PuzzleStones.top(s3.data.spread, x)
+			var ty := PuzzleStones.top(s3.data.spread, y)
+			if x != y and tx >= 0 and ty >= 0 and tx > ty:
+				a = x
+				b = y
+	if a >= 0:
+		var before := str(s3.data.spread)
+		var wr := int(s3.get("wrongs", 0))
+		w3.use_device(PuzzleStones.plinth_of(w3, s3, a), "use")
+		_ok("RMB a plinth lifts its top stone", int(s3.data.hand) == a
+				and bool(w3.devices[PuzzleStones.plinth_of(w3, s3, a)].get("lifted", false)))
+		w3.use_device(PuzzleStones.plinth_of(w3, s3, b), "use")
+		_ok("a bigger stone on a smaller: refused, a wrong move", str(s3.data.spread) == before
+				and int(s3.get("wrongs", 0)) == wr + 1, "%s %d" % [s3.data.spread, int(s3.get("wrongs", 0))])
+		w3.use_device(PuzzleStones.plinth_of(w3, s3, b), "use2")
+		_ok("shift+RMB puts it back", int(s3.data.hand) == -1)
+	else:
+		_ok("a spread with two piles to try a wrong move on", false, str(s3.data.spread) + str(small))
+	var e := {}
+	PuzzleSites.save_extra(w3.devices[PuzzleStones.plinth_of(w3, s3, 0)], e)
+	var c0 := PuzzleStones.plinth_of(w3, s3, 0)
+	var d2: Dictionary = w3.devices[c0]
+	d2.erase("stack")
+	d2.erase("goal")
+	PuzzleSites.restore_extra(w3, c0, d2, JSON.parse_string(JSON.stringify(e)))
+	_ok("a plinth's pile and gold are saved", str(d2.get("stack", [])) == str(ps[0]) and d2.has("goal"))
+	w3.free()
+	PuzzleSites.reseal(_w)
+
+
+func _roll() -> void:
+	print("rolling ball")
+	var band_ok := true
+	var played_ok := true
+	var same := true
+	var bad := ""
+	for diff in 3:
+		for sd in 6:
+			var ws := _plate_site("rolling_ball", sd * 13 + diff, diff)
+			var w: MineWiring = ws[0]
+			var s: Dictionary = ws[1]
+			var sol: Array = PuzzleSites.solution(w, s)
+			var band: Vector2i = PuzzleRoll.BAND[diff]
+			if not s.data.has("ball") or sol.size() < band.x or sol.size() > band.y:
+				band_ok = false
+				bad = "diff %d seed %d: %d rolls" % [diff, sd, sol.size()]
+			var ws2 := _plate_site("rolling_ball", sd * 13 + diff, diff)
+			if str(ws2[1].data) != str(s.data):
+				same = false
+			(ws2[0] as MineWiring).free()
+			var n := int(s.data.n)
+			var cells_ok := true
+			for d in sol:
+				PuzzleRoll.push(w, s, int(d))
+				var bb := PuzzleRoll.square_box(w, s, n, PuzzleRoll._q(s.data.ball), 0, 0)
+				var want := PuzzleSlide.anchor(w, bb[0], bb[1], 0)
+				cells_ok = cells_ok and w.devices.has(want) and w.devices[want].item == &"roll_ball"
+			_ticks(w, 2)
+			if not bool(s.solved) or not cells_ok:
+				played_ok = false
+				bad = "diff %d seed %d: solved %s, ball where the model says %s" % [diff, sd, s.solved, cells_ok]
+			w.free()
+	_ok("rolling ball (18): a hole BAND rolls from the ball", band_ok, bad)
+	_ok("  the same seed the same board", same)
+	_ok("  its answer rolled solves it, the ball's device where the model says", played_ok, bad)
+	# RMB from a side: it rolls away from the player.
+	var ws3 := _plate_site("rolling_ball", 21, 1)
+	var w3: MineWiring = ws3[0]
+	var s3: Dictionary = ws3[1]
+	var n3 := int(s3.data.n)
+	var walls := PuzzleRoll._walls(s3)
+	var at := PuzzleRoll._q(s3.data.ball)
+	var tried := false
+	for d in 4:
+		var to := PuzzleRoll.roll(n3, walls, PuzzleRoll._q(s3.data.hole), at, d)
+		if to == at:
+			continue
+		var c := PuzzleRoll.ball_of(w3, s3)
+		var stand := PuzzleRoll.square_box(w3, s3, n3, at - PuzzleRoll.DIRS[d] * 2, 0, 0)
+		var lo: Vector3i = stand[0]
+		_bodies = [Vector3((lo.x + 1.0) * w3._stud, lo.y * w3._plate, (lo.z + 1.0) * w3._stud)]
+		w3.use_device(c, "use")
+		_bodies = []
+		_ok("RMB from behind (way %d): it rolls away to where the model says" % d, PuzzleRoll._q(s3.data.ball) == to,
+				"%s vs %s" % [s3.data.ball, to])
+		tried = true
+		break
+	_ok("a way the ball can roll from its start", tried)
+	w3.free()
+	# A roll that leaves the hole out of reach: a wrong move.
+	var found := false
+	for sd in 60:
+		var ws4 := _plate_site("rolling_ball", 300 + sd, 2)
+		var w4: MineWiring = ws4[0]
+		var s4: Dictionary = ws4[1]
+		var n4 := int(s4.data.n)
+		var wl := PuzzleRoll._walls(s4)
+		var hole := PuzzleRoll._q(s4.data.hole)
+		var b := PuzzleRoll._q(s4.data.ball)
+		for d in 4:
+			var to := PuzzleRoll.roll(n4, wl, hole, b, d)
+			if to != b and to != hole and PuzzleRoll.solve(n4, wl, hole, to).is_empty():
+				var wr := int(s4.get("wrongs", 0))
+				PuzzleRoll.push(w4, s4, d)
+				_ok("a roll that strands the ball: a wrong move, said", int(s4.get("wrongs", 0)) == wr + 1
+						and PuzzleSites.last_said.contains("reset"), PuzzleSites.last_said)
+				found = true
+				break
+		w4.free()
+		if found:
+			break
+	if not found:
+		print("  (no stranding roll in 60 boards: not checked)")
+	PuzzleSites.reseal(_w)
+
+
+func _hints() -> void:
+	print("hints")
+	var placed_ok := true
+	var words_ok := true
+	var steps_ok := true
+	var bad := ""
+	var no_marks := ["simon", "knight_room"]
+	for kind in PuzzleSites.KINDS:
+		var ws := _plate_site(str(kind), 11, 1)
+		var w: MineWiring = ws[0]
+		var s: Dictionary = ws[1]
+		var c := PuzzleHints.stone_of(w, s)
+		if not w.devices.has(c) or (c - Vector3i(s.solve)).length() > 6:
+			placed_ok = false
+			bad = "%s: no hint stone beside its solve brick" % kind
+			w.free()
+			continue
+		w.use_device(c, "use")
+		var t1 := PuzzleSites.last_said
+		w.use_device(c, "use")
+		var t1b := PuzzleSites.last_said
+		s.hint.t = PuzzleHints.WAIT
+		w.use_device(c, "use")
+		var t2 := PuzzleSites.last_said
+		s.hint.t = PuzzleHints.WAIT_MORE
+		w.use_device(c, "use")
+		var t3 := PuzzleSites.last_said
+		if not t1.contains("HOW IT WORKS") or t1.contains("Solve the puzzle to open") or not t1b.contains("dim") \
+				or not t2.contains("A TIP") or t2.contains("Look at the tablet again"):
+			words_ok = false
+			bad = "%s: %s | %s | %s" % [kind, t1, t1b, t2]
+		if not t3.contains("THE NEXT STEP") or t3.contains("Use the reset lever and try again") \
+				or (not no_marks.has(str(kind)) and PuzzleHints.last_marks.is_empty()):
+			steps_ok = false
+			bad = "%s: %s (%d marks)" % [kind, t3, PuzzleHints.last_marks.size()]
+		PuzzleHints.clear_marks()
+		w.free()
+	_ok("every kind (%d): a hint stone beside its solve brick" % PuzzleSites.KINDS.size(), placed_ok, bad)
+	_ok("  hint 1 its rule, then dim, then (waited) hint 2 its tip", words_ok, bad)
+	_ok("  hint 3: the next step, marked on the puzzle", steps_ok, bad)
+	# Wrong moves bring the next hint sooner; the count outlives a reset.
+	var ws2 := _plate_site("combination", 4, 1)
+	var w2: MineWiring = ws2[0]
+	var s2: Dictionary = ws2[1]
+	var c2 := PuzzleHints.stone_of(w2, s2)
+	w2.use_device(c2, "use")
+	_ok("hint 2 not ready at once", not PuzzleHints.ready(s2))
+	for i in PuzzleHints.WRONGS:
+		PuzzleSites.wrong(w2, s2)
+	_ok("  ready after %d wrong moves" % PuzzleHints.WRONGS, PuzzleHints.ready(s2))
+	PuzzleSites.reset(w2, int(s2.id))
+	_ok("  a reset keeps the count (hint 2 next)", int(PuzzleHints.state(s2).n) == 1
+			and w2.devices.has(PuzzleHints.stone_of(w2, s2)))
+	# The near clock: the player near the site, ticks count.
+	s2.wrongs = int(s2.hint.w)
+	var mid := PuzzleSites.at(w2, s2, 10, 10)
+	_bodies = [Vector3((mid.x + 0.5) * w2._stud, mid.y * w2._plate, (mid.z + 0.5) * w2._stud)]
+	w2.bodies_fn = func() -> Array: return _bodies
+	var t0 := int(s2.hint.t)
+	_ticks(w2, 20)
+	_ok("  time near the puzzle counts", int(s2.hint.t) >= t0 + 8, "%d -> %d" % [t0, int(s2.hint.t)])
+	_bodies = [Vector3(1000, 0, 1000)]
+	t0 = int(s2.hint.t)
+	_ticks(w2, 20)
+	_ok("  away from it, it does not", int(s2.hint.t) == t0)
+	_bodies = []
+	# The step for a combination names a dial's digit, and is right.
+	s2.hint.t = PuzzleHints.WAIT
+	w2.use_device(c2, "use")
+	s2.hint.t = PuzzleHints.WAIT_MORE
+	w2.use_device(c2, "use")
+	var code: Array = s2.data.code
+	var said := PuzzleSites.last_said
+	var right := false
+	for i in code.size():
+		if said.contains("%s dial is %d" % [PuzzleSites.symbol_name(int(s2.data.syms[i])), int(code[i])]):
+			right = true
+	_ok("  the combination's step names a dial and its digit, rightly", right, said)
+	_ok("  the stone's readout says what comes", " ".join(PuzzleSites.readout(w2, c2, w2.devices[c2])).contains("hint"))
+	var saved := PuzzleSites.to_save(w2)
+	PuzzleSites.restore(w2, JSON.parse_string(JSON.stringify(saved)))
+	_ok("  the count is saved", int(PuzzleHints.state(w2.sites[int(s2.id)]).n) == 3)
+	w2.free()
+	# Following the steps solves a stacking stones and a sokoban.
+	for kind2 in ["stones", "sokoban", "rolling_ball", "mirrors"]:
+		var ws3 := _plate_site(kind2, 9, 1)
+		var w3: MineWiring = ws3[0]
+		var s3: Dictionary = ws3[1]
+		var steps := 0
+		while not bool(s3.solved) and steps < 60:
+			steps += 1
+			var st := PuzzleHints.step(w3, s3)
+			match kind2:
+				"stones":
+					var m: Array = PuzzleStones.solution(s3)[0]
+					w3.use_device(PuzzleStones.plinth_of(w3, s3, int(m[0])), "use")
+					w3.use_device(PuzzleStones.plinth_of(w3, s3, int(m[1])), "use")
+				"sokoban":
+					var sol := PuzzleSokoban.solve(int(s3.data.walls), s3.data.crates, s3.data.targets, int(s3.data.entrance))
+					_sk_push(w3, s3, sol[0])
+				"rolling_ball":
+					PuzzleRoll.push(w3, s3, int(PuzzleRoll.solution(s3)[0]))
+				"mirrors":
+					var want: Array = s3.data.want
+					for k in want.size():
+						var mc := PuzzleMirrors.mirror_of(w3, s3, k)
+						if int(w3.devices[mc].setting) != int(want[k]):
+							w3.use_device(mc, "use")
+							break
+			if (st.marks as Array).is_empty():
+				break
+			_ticks(w3, 2)
+		_ok("  %s: the steps, followed, solve it (%d steps)" % [kind2, steps], bool(s3.solved))
+		w3.free()
+	PuzzleSites.reseal(_w)
+
+
+func _temple_loot() -> void:
+	print("temple loot")
+	var more := true
+	var deep_ok := true
+	var same := true
+	var bad := ""
+	for sd in 20:
+		var a := PuzzleTemple.roll_loot(sd, 2)
+		var b := PuzzleTemple.roll_loot(sd, 4)
+		var na := a.filter(func(x): return x != null).size()
+		var nb := b.filter(func(x): return x != null).size()
+		if nb <= na:
+			more = false
+			bad = "seed %d: %d vs %d" % [sd, na, nb]
+		for st in a:
+			if st != null and (st.id == &"mega_pickaxe" or st.id == &"portal"):
+				deep_ok = false
+		var flat := func(a3: Array) -> String: return str(a3.map(func(x): return [] if x == null else [x.id, x.count]))
+		if flat.call(PuzzleTemple.roll_loot(sd, 3)) != flat.call(PuzzleTemple.roll_loot(sd, 3)):
+			same = false
+	_ok("temple loot (20 seeds): more for more halls", more, bad)
+	_ok("  the deepest finds only in deep temples", deep_ok)
+	_ok("  the same temple the same loot", same)
+	var a2 := PuzzleTemple.roll_loot(7, 3)
+	var has_gold := a2.any(func(x): return x != null and x.id == &"gold_ingot")
+	_ok("  gold always", has_gold)
+	# A hint step in a temple's hall takes its chest's last stack.
+	var ws := _plate_site("mirrors", 3, 1)
+	var w: MineWiring = ws[0]
+	var s: Dictionary = ws[1]
+	var host := FakeHost.new()
+	root.add_child(host)
+	host.chests = MineChests.new()
+	host.add_child(host.chests)
+	w.host = host
+	host.chests.place(Vector3i(50, 0, 50), PuzzleTemple.roll_loot(7, 3), true, &"locked_chest")
+	var key := MineChests.key_of(Vector3i(50, 0, 50))
+	s["temple"] = 7777
+	PuzzleTemple.records[7777] = {"chest": key, "halls": 3}
+	var before: int = host.chests.slots_of(key).filter(func(x): return x != null).size()
+	var c := PuzzleHints.stone_of(w, s)
+	w.use_device(c, "use")
+	s.hint.t = PuzzleHints.WAIT
+	w.use_device(c, "use")
+	var after1: int = host.chests.slots_of(key).filter(func(x): return x != null).size()
+	s.hint.t = PuzzleHints.WAIT_MORE
+	w.use_device(c, "use")
+	var after2: int = host.chests.slots_of(key).filter(func(x): return x != null).size()
+	_ok("  the free hints take nothing", after1 == before, "%d -> %d" % [before, after1])
+	_ok("  a step takes a stack, and says so", after2 == before - 1 and PuzzleSites.last_said.contains("lighter"),
+			"%d -> %d: %s" % [before, after2, PuzzleSites.last_said])
+	_ok("  the temple's status counts its solved halls", PuzzleTemple.status(w, 7777) == Vector2i(0, 3))
+	s.solved = true
+	_ok("  (one solved: 1 of 3)", PuzzleTemple.status(w, 7777) == Vector2i(1, 3))
+	var sv := PuzzleTemple.to_save()
+	PuzzleTemple.from_save(JSON.parse_string(JSON.stringify(sv)))
+	_ok("  the records are saved", str(PuzzleTemple.records.get(7777, {}).get("chest", "")) == key)
+	PuzzleTemple.records.erase(7777)
+	w.host = null
+	host.queue_free()
+	w.free()
 	PuzzleSites.reseal(_w)

@@ -58,8 +58,8 @@ const ROOM_KINDS := ["knight_room", "crate_jam", "water_levels", "timing_run"]
 ## (`place_kind` set: that one), and the wrench's RMB steps to the next.
 const KINDS := ["combination", "lights_out", "light_once", "order", "simon", "sliding", "hold_down", "sum",
 		"aqueduct", "lava_aqueduct", "shape", "knight", "queens", "point", "mirrors", "weights",
-		"circuit_read", "circuit_fix", "timing_pulse", "weigh_compare", "gear_lock", "wheel_aqueduct", "sokoban", "knight_room", "crate_jam",
-		"water_levels", "timing_run"]
+		"circuit_read", "circuit_fix", "timing_pulse", "weigh_compare", "gear_lock", "wheel_aqueduct", "stones", "rolling_ball", "sokoban", "knight_room",
+		"crate_jam", "water_levels", "timing_run"]
 ## Colour + shape + name: a colour is never the only way to tell two apart.
 const SYMBOLS := [
 	{"name": "RED CIRCLE", "colour": Color(0.78, 0.14, 0.12), "shape": "circle"},
@@ -133,7 +133,8 @@ static func is_bound(w, c: Vector3i) -> bool:
 
 
 static func is_part(item: StringName) -> bool:
-	return item in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"reset_lever", &"statue", &"jug", &"note_brick", &"sokoban_crate", &"knight_tile"] \
+	return item in [&"solve_brick", &"dial", &"clue_tile", &"puzzle_plate", &"push_block", &"reset_lever", &"statue", &"jug", &"note_brick", &"sokoban_crate", &"knight_tile",
+			PuzzleStones.ITEM, PuzzleRoll.ITEM, PuzzleHints.ITEM] \
 			or PuzzleSlide.is_piece(item) or PuzzleCrateJam.is_crate(item) or PuzzleWaterLevels.is_part(item)
 
 
@@ -485,6 +486,10 @@ static func _generate(w, s: Dictionary) -> void:
 			PuzzleCrateJam.make(w, s, rng)
 		"water_levels":
 			PuzzleWaterLevels.make(w, s, rng)
+		"stones":
+			PuzzleStones.make(w, s, rng)
+		"rolling_ball":
+			PuzzleRoll.make(w, s, rng)
 		_:
 			if PuzzlePlates.is_kind(str(s.kind)):
 				PuzzlePlates.make(w, s, rng)
@@ -509,7 +514,9 @@ static func _reset_lever(w, s: Dictionary) -> void:
 			if w._solid(k) or w._device_at(k) != null:
 				free = false
 		if free and _put(w, s, spot, &"reset_lever", f):
-			return
+			break
+	# The hint stone (PuzzleHints) on the other side, or further out.
+	PuzzleHints.place(w, s, [c + right * 3, c - right * 2, c - right * 4, c + right * 5])
 
 
 ## The site laid again as it started (same kind, same seed): the reset lever,
@@ -791,9 +798,12 @@ static func evaluate(w) -> void:
 	var chan := {}
 	var bodies = null   # asked once, the first time a plate site wants them
 	var player := PuzzleBlocks._player(w) if waiting(w) else Vector3.INF
+	var here := PuzzleBlocks._player(w)   # the hints' clock (PuzzleHints)
 	for id in w.sites.keys():
 		var s: Dictionary = w.sites[id]
 		_tend_reset(w, s, player)
+		if not bool(s.solved):
+			PuzzleHints.tend(w, s, here)
 		if not bool(s.solved) and PuzzleMirrors.is_kind(str(s.kind)):
 			PuzzleMirrors.tend(w, s)
 		if not bool(s.solved) and PuzzleWeights.is_kind(str(s.kind)):
@@ -883,6 +893,10 @@ static func check(w, s: Dictionary) -> bool:
 			return PuzzleCrateJam.check(w, s)
 		"water_levels":
 			return PuzzleWaterLevels.check(w, s)
+		"stones":
+			return PuzzleStones.check(w, s)
+		"rolling_ball":
+			return PuzzleRoll.check(w, s)
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.check(w, s)
 	return false
@@ -935,6 +949,12 @@ static func use(w, c: Vector3i, d: Dictionary, how: String) -> bool:
 			return false
 		&"sluice_wheel":
 			return PuzzleWaterLevels.use(w, c, d, how)
+		&"stone_plinth":
+			return PuzzleStones.use(w, c, d, how)
+		&"roll_ball":
+			return PuzzleRoll.use(w, c, d, how)
+		&"hint_stone":
+			return PuzzleHints.use(w, c, d, how)
 		&"reset_lever":
 			if how == "turn":
 				return false
@@ -987,6 +1007,12 @@ static func build(w, root: Node3D, item: StringName, box: AABB, facing: int) -> 
 	if item == &"puzzle_plate":
 		PuzzlePlates.build(w, root, box)   # walked on: no collider, as a pressure tile
 		return
+	if item == PuzzleStones.ITEM:
+		PuzzleStones.build(w, root, box)   # its collider only as tall as the plinth
+		return
+	if item == PuzzleRoll.ITEM:
+		PuzzleRoll.build(w, root, box)   # a ball's
+		return
 	var stud: float = w._stud
 	var plate: float = w._plate
 	var body := StaticBody3D.new()
@@ -1023,6 +1049,27 @@ static func build(w, root: Node3D, item: StringName, box: AABB, facing: int) -> 
 			PuzzleWeights.build(w, root, item, box)
 		&"note_brick":
 			PuzzleNote.build(w, root, box)
+		&"hint_stone":
+			# A stone post, a gold "?" on both faces, a gem on top lit while a
+			# hint is ready.
+			w._add_box(root, Vector3(stud * 0.7, plate * 5.0, stud * 0.7), Vector3(0, plate * 2.5, 0), w._mat(TEMPLE.darkened(0.1), 0.75))
+			var gem_mat: StandardMaterial3D = w._mat(Color(1.0, 0.85, 0.4), 0.2)
+			gem_mat.emission_enabled = true
+			gem_mat.emission = gem_mat.albedo_color
+			gem_mat.emission_energy_multiplier = 0.0
+			var gem: MeshInstance3D = w._add_box(root, Vector3(stud * 0.4, stud * 0.4, stud * 0.4), Vector3(0, plate * 5.0 + stud * 0.25, 0), gem_mat)
+			gem.rotation = Vector3(PI * 0.25, PI * 0.25, 0)
+			gem.name = "Glow"
+			for side in [1.0, -1.0]:
+				var q := Label3D.new()
+				q.text = "?\nHINT"
+				q.font_size = 44
+				q.pixel_size = 0.003
+				q.outline_size = 6
+				q.modulate = GOLD
+				q.position = Vector3(stud * 0.36 * side, plate * 3.0, 0)
+				q.rotation.y = PI * 0.5 * side
+				turn.add_child(q)
 		&"reset_lever":
 			# A stone post, a red-knobbed handle leaning back, RESET cut in.
 			w._add_box(root, Vector3(stud * 0.6, plate * 2.2, stud * 0.6), Vector3(0, plate * 1.1, 0), w._mat(TEMPLE, 0.75))
@@ -1117,7 +1164,14 @@ static func show(w, d: Dictionary, node: Node3D) -> void:
 	if d.item == &"note_brick":
 		PuzzleNote.show(w, d, node)
 		return
+	if d.item == PuzzleStones.ITEM:
+		PuzzleStones.show(w, d, node)
+		return
 	match d.item:
+		&"hint_stone":
+			var hg := node.get_node_or_null("Glow") as MeshInstance3D
+			if hg != null:
+				w.set_glow(hg, 3.0 if bool(d.get("lit", false)) else 0.0)
 		&"puzzle_plate":
 			PuzzlePlates.show(w, d, node)
 		&"solve_brick":
@@ -1228,6 +1282,19 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 				out.append("resets itself after %d s with no one near" % (AWAY_TICKS / 10))
 		&"slide_piece", &"slide_piece_long", &"slide_key":
 			out.append_array(PuzzleSlide.readout(site_of(w, c), d))
+		&"stone_plinth":
+			out.append_array(PuzzleStones.readout(w, c, d))
+		&"roll_ball":
+			out.append_array(PuzzleRoll.readout(w, c))
+		&"hint_stone":
+			var hs := site_of(w, c)
+			if hs.is_empty() or bool(hs.solved):
+				out.append("quiet: its puzzle is solved")
+			else:
+				out.append("RMB: hint %d -- %s" % [int(PuzzleHints.state(hs).n) + 1,
+						"ready" if PuzzleHints.ready(hs) else "in about %d s near the puzzle" % PuzzleHints.wait_left(hs)])
+				out.append("1 how it works, 2 a tip, then the next step marked%s" % (
+						" (each step costs the temple's chest a stack)" if hs.has("temple") else ""))
 	if is_bound(w, c):
 		out.append("opened by its puzzle only")
 	if device_sealed(w, c):
@@ -1268,6 +1335,10 @@ static func solution(_w, s: Dictionary) -> Array:
 			return PuzzleCrateJam.solution(s)
 		"water_levels":
 			return PuzzleWaterLevels.solution(s)
+		"stones":
+			return PuzzleStones.solution(s)
+		"rolling_ball":
+			return PuzzleRoll.solution(s)
 	if PuzzlePlates.is_kind(str(s.kind)):
 		return PuzzlePlates.solution(s)
 	return []
@@ -1413,6 +1484,8 @@ static func to_save(w) -> Array:
 				out[-1][k] = int(s[k])
 		if s.has("guard"):
 			out[-1]["guard"] = (s.guard as Array).map(func(b): return [_v(b[0]), _v(b[1])])
+		if s.has("hint"):
+			out[-1]["hint"] = {"n": int(s.hint.n), "t": int(s.hint.t), "w": int(s.hint.w)}
 	return out
 
 
@@ -1443,12 +1516,14 @@ static func restore(w, saved) -> void:
 					w.sites[id][k] = int(e[k])
 			if e.get("guard", null) is Array:
 				w.sites[id]["guard"] = (e.guard as Array).map(func(b): return [_vi(b[0]), _vi(b[1])])
+			if e.get("hint", null) is Dictionary:
+				w.sites[id]["hint"] = _ints(e.hint)
 	reseal(w)
 
 
 static func save_extra(d: Dictionary, e: Dictionary) -> void:
 	for k in ["site", "sym", "text", "bound", "gx", "gy", "lit", "piece", "tint", "blk", "num", "shape", "n", "k", "at", "fixed",
-			"decoy", "stuff", "parts", "slot", "crate", "secs", "held", "w"]:
+			"decoy", "stuff", "parts", "slot", "crate", "secs", "held", "w", "stack", "goal", "lifted"]:
 		if d.has(k):
 			e[k] = d[k]
 
@@ -1484,6 +1559,11 @@ static func restore_extra(w, c: Vector3i, d: Dictionary, e: Dictionary) -> void:
 		d["piece"] = str(e.piece) if e.piece is String else int(e.piece)
 	if e.has("lit"):
 		d["lit"] = bool(e.lit)
+	if e.has("stack"):
+		d["stack"] = _ints(e.stack)
+	for k in ["goal", "lifted"]:
+		if e.has(k):
+			d[k] = bool(e[k])
 	if is_part(d.item):
 		w._show_device(c)
 
