@@ -491,6 +491,10 @@ void set_surface_hook(CaveBrickFn f);
 /// The column's top course as the noise has it (no jagged surface): what the
 /// pattern library's depth bands go by, so a brick never depends on itself.
 int smooth_top(uint32_t seed, int x, int z);
+/// Is plate `yp` of column (x, z) in a floating island (island pieces on)?
+/// For the brick fit (TerrainGen2.md 25): from the column before the
+/// jagged surface, which asks the fit's bricks (so no loop).
+bool island_cell(int x, int yp, int z);
 /// The pattern library changed: what the generator keeps of its bricks goes.
 void bump_gen_epoch();
 /// A sampler's columns lent to the jagged caves' rule while it reads its

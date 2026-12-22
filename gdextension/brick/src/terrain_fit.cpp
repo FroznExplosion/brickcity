@@ -1671,7 +1671,13 @@ brick::PatternView::~PatternView() = default;
 bool brick::PatternView::brick(int x, int course, int z, FitBrick &out) {
     if (!lib_) return false;
     const PatternLib &L = *lib_;
-    const int Ly = fdiv(course, 3), k = course - Ly * 3, o = (course & 1) ? L.offset : 0;
+    // ISLANDS (TerrainGen2.md 25): an even course offset, so every course's
+    // seams sit on the even grid the island's shape is on -- a step cuts
+    // whole 2-stud pieces, not one-stud slivers. The ground keeps the odd
+    // one its shores, slopes and edges are built round.
+    const int off = (course & 1) == 0 ? 0
+            : (island_cell(x, course * 3, z) ? ISLAND_OFFSET : L.offset);
+    const int Ly = fdiv(course, 3), k = course - Ly * 3, o = off;
     const int rx = fdiv(x - o, SQ), rz = fdiv(z - o, SQ);
     int band = 0;
     if (L.below_m.size() > 1) {
@@ -1698,6 +1704,11 @@ bool brick::PatternView::brick(int x, int course, int z, FitBrick &out) {
     }
     const PatternLib::Pattern &P = L.pick(band, Ly & 1, bond_hash(rx, rz, Ly * 0x3C6EF + L.seed * 7919));
     out = lib_unpack(P.bricks[P.cell[k][z - o - rz * SQ][x - o - rx * SQ]], rx, rz, Ly);
+    if ((course & 1) != 0 && o != L.offset) {
+        // The library's bricks carry its own offset: an island's moved to its.
+        out.x += o - L.offset;
+        out.z += o - L.offset;
+    }
     return true;
 }
 
