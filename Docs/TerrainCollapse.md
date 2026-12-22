@@ -112,7 +112,9 @@ so it is asked -- and it may come down: it was edited.
   not a tile of the streamer (`TerrainStreamer.has_tile`, the near-detail tier)
   is unloaded: its bricks recorded (`ChunkRecord`) with where it lies, its body
   and chunk freed. When the tile is near-detail again it is laid again, settled.
-  A moving piece is never unloaded.
+  A moving piece whose tile leaves the near tiles is put away too (its
+  ground's collider goes with the tile) and falls on when it is laid again
+  (2026-12-22, section 8.5; before, it was never unloaded and fell forever).
 - **A cap, nearest the player first** (2026-11-19, the user): at most
   `MAX_LOADED` (100) pieces laid. Past it the farthest settled ones are put
   away; a put-away piece nearer than a laid one by `SWAP_MARGIN` (8 m) takes
@@ -293,6 +295,47 @@ through), ~20 the solve itself. The same survey with those tiles kept: 65 ms.
 - 2026-12-21: those threads left the generator's caches behind them (made
   on a thread's first use, never freed), ~0.5 MB a survey. They are freed
   when a thread ends now (Docs/TerrainGen2.md 21).
+
+### 8.5 2026-12-22: falling pieces against the ground
+
+An audit of what falls (`tools/probes/falling_piece_probe.gd`: the real
+GroundCollapse and PlanetPieces on a real tile's colliders). Each of these
+failed on the code before it.
+
+- **Pieces fell into and through the ground.** 145 of 352 pieces dropped from
+  10-60 m ended in it or under it. At 30 ticks a second a piece that fell 20 m
+  moves 0.8 m a tick; the ground is many boxes, some two studs across, and a
+  piece that far inside one is pushed out of its SIDE, into the next, and on
+  down. **Deeper boxes do not help** (tried: five bricks deep, still 122 of
+  320), nor does the engine's continuous collision (single bricks only). Now a
+  fast piece tries its next tick first (`PlanetPieces.sweep`,
+  `body_test_motion`) and keeps only the speed that brings it to what it would
+  hit, along the surface as before: 0 of 352. Cost 0.01-0.04 ms a piece in the
+  air, ~0.2 ms for a 32-brick one on the tick it lands (headless, other
+  runs going). Speed capped at the city's 30 m/s. So landings are hard ones
+  again, and a toppled building breaks more as it lands.
+- **Ground with no collider**: deep sections are built round the eye, so
+  bricks falling into a cave far under the player went through its floor. The
+  cells know the floor: a piece falling with its middle a brick deep in rock is
+  laid on top of it, settled (`caught`). One under the bedrock is taken out
+  (`lost`): it counted as moving forever.
+- **Ground dug from under a settled piece left it in the air.** Each edit's
+  box wakes the pieces it touches once the tiles over it are rebuilt
+  (`_undercut`), and a woken piece that moves off wakes what lay on it
+  (`PlanetPieces.ripple`, the planet's too). A put-away piece dug under, or put
+  away or saved in the air, is marked `awake` and falls when it is laid again.
+- **A block shot at while its survey ran** fell with the bricks shot away in
+  it. `BrickTerrain.runs_gone` asks the cells before a group is let go; a
+  group that has lost some is surveyed again (`STALE_RETRIES` times, then what
+  is left falls).
+- **At most `MAX_FALLING` (48) pieces fall at once**, the biggest first; the
+  rest hang till there is room and are asked again. Only a break's pieces were
+  capped. Over the cap, sand landing on a piece is crumbs, not a body a column.
+- **A broken piece weighs its own bricks** (`_reshape`; it kept the whole
+  one's mass), and its weight's force with it.
+
+Not done: a piece put back (`restore`) does not ask whether ground was built
+where it lay.
 
 ### 8.3 2026-11-21: walking in a cave
 
