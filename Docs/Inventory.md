@@ -799,3 +799,33 @@ Saved as our JSON (16.1): in the editor build into the base pack's
 3. Armour: effect, materials, look in play, the figure's model.
 4. Converting today's recipes: every one gets a pattern (proposed: the
    Minecraft shape of the same thing, cells of 12), or some stay shapeless.
+
+## 17. Items held in the hand (2026-12-22, asked by the user)
+
+"Items actually held in the player's hand like in Minecraft", and the gun that
+was always in view gone.
+
+- **The gun** was `FpsRig.make_player`'s first rifle, made for the planets. In
+  the mine world no slot owned it, so MineHands, which puts away only what it
+  took out, never did. The mine world asks for none now (`first_gun` false).
+- **The held item** is `HeldItem.make`: the icon's own model at a size to hold,
+  its grip at the origin. Tools are held by the handle; anything else stands on
+  the hand. `HANDLED`, `SIZES` and `TURNS` there are the poses.
+- **The main hand's** is the view's (`PlayerView.hold_item`): it changes with
+  the same lower-and-raise as a gun, and has the gun's sway and bob.
+- **The off-hand's**, up, is `MineHands.off_item_view`, low on the left with the
+  left arm on it. Guns and shields there are as they were.
+- **The swing** (`PlayerView.swing`, `MineHands.off_swing`): each LMB and each
+  repeat of a held one; RMB when it did something. An empty hand swings a fist.
+- **RMB with an item no longer zooms**: sights are for a gun in the hand.
+
+Test: `terrain_test.tscn -- --gate=held` (pictures on `user://dev/held_all.png`).
+
+**The icons' cost** (2026-12-22). `ItemIcons.build` froze one frame for 0.75-0.85 s:
+28192 nodes, each part of 255 items copied 32 times. A part's copies are one
+MultiMesh now: 881 nodes, and the frame is ~0.13-0.17 s in a scene of its own
+(in the mine world 56 ms making them and 25 ms reading the sheet back, the draw
+apart). Mean difference from the old pictures 0.8 of 255. The sheet is two
+columns: one was 14280 px tall, and a texture ends at 16384, some 37 items on.
+The "ready after" in the log (2.8-5 s) is mostly the world's first slow frames
+going by, not the icons' work; slots show swatches until then.

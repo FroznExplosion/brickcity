@@ -206,18 +206,14 @@ func set_active(on: bool) -> void:
 	var player: PlayerController = host.player
 	if player != null:
 		player.hold_fire = on
-	var view: PlayerView = host.view
-	if view != null and host.on_foot:
-		view.rig.visible = not on
 	_refresh_bar()
 
 
-## The view changed hands (walk/fly): the gun shows again only on foot and
-## only with the guns in hand.
-func on_mode_changed() -> void:
+## The arm swings (PlayerView.swing): a break, a block laid, a thing used.
+func _swing() -> void:
 	var view: PlayerView = host.view
-	if view != null and host.on_foot:
-		view.rig.visible = not active
+	if view != null:
+		view.swing()
 
 
 # ---------------------------------------------------------------------------
@@ -358,7 +354,8 @@ func _hands_event(event: InputEvent) -> bool:
 		if offhand_builds():
 			with_offhand(func() -> void:
 				update_target()
-				place_target())
+				if place_target() and host.hands != null:
+					host.hands.off_swing())
 			_hold_off = REPEAT * 1.5
 			return true
 		return false
@@ -368,13 +365,16 @@ func _hands_event(event: InputEvent) -> bool:
 		host.throw_grenade()
 		return true
 	if f > 0:
+		_swing()
 		break_target()
 		_hold_break = _break_repeat() * 1.5
 		return true
 	if FARM_DRAG.has(hand_kind()) and host.farming != null:
+		_swing()
 		farm_drag_begin()
 	else:
-		place_target()
+		if place_target():
+			_swing()
 		_hold_place = REPEAT * 1.5
 	return true
 
@@ -431,7 +431,8 @@ func _process(delta: float) -> void:
 		if held(&"aim") and not host.inventory_open():
 			_hold_off -= delta
 			if _hold_off <= 0.0:
-				with_offhand(place_target)
+				if with_offhand(place_target) and host.hands != null:
+					host.hands.off_swing()
 				_hold_off = REPEAT
 	elif not active:
 		_outline.visible = false
@@ -443,12 +444,14 @@ func _process(delta: float) -> void:
 	if held(&"fire"):
 		_hold_break -= delta
 		if _hold_break <= 0.0:
+			_swing()
 			break_target()
 			_hold_break = _break_repeat()
 	if held(&"aim") and farm_from.is_empty() and inv.offhand() == null:
 		_hold_place -= delta
 		if _hold_place <= 0.0:
-			place_target()
+			if place_target():
+				_swing()
 			rmb_repeat = true
 			_hold_place = REPEAT
 	else:

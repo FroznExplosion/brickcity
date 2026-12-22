@@ -5,7 +5,9 @@ extends RefCounted
 ## Rendered ONCE, at load (`build`, the mine world awaits it as it starts):
 ## every catalog item is a small 3D model, laid out FRAMES times in a row --
 ## each copy turned a further 1/FRAMES of a circle about its up -- one row an
-## item, in one SubViewport with an orthographic camera at a 3/4 view. One
+## item, COLUMNS rows side by side (one column was 14280 px tall at 255 items,
+## and a texture ends at 16384), each part's FRAMES copies one MultiMesh (28k
+## nodes before, half of the frame it froze), in one SubViewport with an orthographic camera at a 3/4 view. One
 ## render draws every icon and every spin frame. The picture is then copied
 ## ONCE into an ImageTexture (a read-back at load, which CLAUDE.md allows;
 ## none during play) and the viewport freed: kept alive, its 3D buffers at
@@ -21,6 +23,7 @@ extends RefCounted
 
 const SIZE := 56
 const FRAMES := 32
+const COLUMNS := 2
 ## World size of one cell; the models are fitted to 1.0.
 const CELL := 1.8
 const PITCH := -28.0
@@ -28,6 +31,11 @@ const YAW := 35.0
 
 static var texture: Texture2D = null
 static var ready := false
+## The last build, ms: the models made and the sheet drawn and read back (the
+## main thread's), then the wait for the worker's compression (nobody's).
+static var made_ms := 0.0
+static var read_ms := 0.0
+static var worker_ms := 0.0
 static var _rows := {}
 static var _viewport: SubViewport = null
 
@@ -42,18 +50,20 @@ static func build(host: Node) -> void:
 		return
 	if _viewport != null and is_instance_valid(_viewport):
 		_viewport.queue_free()
+	var t0 := Time.get_ticks_usec()
 	var ids := ItemCatalog.ids()
 	var n := ids.size()
 	var vp := SubViewport.new()
 	vp.name = "ItemIcons"
-	vp.size = Vector2i(FRAMES * SIZE, n * SIZE)
+	var rows := ceili(float(n) / COLUMNS)
+	vp.size = Vector2i(COLUMNS * FRAMES * SIZE, rows * SIZE)
 	vp.own_world_3d = true
 	vp.transparent_bg = true
 	vp.msaa_3d = Viewport.MSAA_4X
 	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	var basis := Basis.from_euler(Vector3(deg_to_rad(PITCH), deg_to_rad(YAW), 0.0))
-	var w := FRAMES * CELL
-	var h := n * CELL
+	var w := COLUMNS * FRAMES * CELL
+	var h := rows * CELL
 	var cam := Camera3D.new()
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	cam.size = h
@@ -78,21 +88,36 @@ static func build(host: Node) -> void:
 	for i in n:
 		_rows[ids[i]] = i
 		var model := _model(ItemCatalog.get_def(ids[i]))
+		var inner := model.get_child(0) as Node3D
+		var spots: Array[Transform3D] = []
 		for f in FRAMES:
-			var copy := model.duplicate() as Node3D
-			var at := basis * Vector3((f + 0.5) * CELL, -(i + 0.5) * CELL, 0.0)
-			copy.transform = Transform3D(Basis(Vector3.UP, TAU * f / FRAMES), at)
-			models.add_child(copy)
+			var at := basis * Vector3((f + (i % COLUMNS) * FRAMES + 0.5) * CELL, -(i / COLUMNS + 0.5) * CELL, 0.0)
+			spots.append(Transform3D(Basis(Vector3.UP, TAU * f / FRAMES), at) * inner.transform)
+		for part: MeshInstance3D in inner.get_children():
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = part.mesh
+			mm.instance_count = FRAMES
+			for f in FRAMES:
+				mm.set_instance_transform(f, spots[f] * part.transform)
+			var mi := MultiMeshInstance3D.new()
+			mi.multimesh = mm
+			mi.material_override = part.material_override
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			models.add_child(mi)
 		model.free()
 	host.add_child(vp)
 	_viewport = vp
+	made_ms = (Time.get_ticks_usec() - t0) / 1000.0
 	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
 	if not is_instance_valid(vp):
 		return
 	models.queue_free()
+	t0 = Time.get_ticks_usec()
 	var img := vp.get_texture().get_image()
+	read_ms = (Time.get_ticks_usec() - t0) / 1000.0
 	vp.queue_free()
 	_viewport = null
 	if img == null or img.is_empty():
@@ -102,6 +127,7 @@ static func build(host: Node) -> void:
 	# again gives none back), pictures the same to the eye (mean error 2.6 of
 	# 255, tools/probes/icon_mem_probe.gd; Docs/TerrainRegions.md 2.4). ~1.3 s
 	# of a worker; the slots draw swatches until then, as before the render.
+	t0 = Time.get_ticks_usec()
 	var task := WorkerThreadPool.add_task(_compress.bind(img), true, "item icons compress")
 	while not WorkerThreadPool.is_task_completed(task):
 		if host == null or not is_instance_valid(host) or not host.is_inside_tree():
@@ -109,6 +135,7 @@ static func build(host: Node) -> void:
 			return
 		await host.get_tree().process_frame
 	WorkerThreadPool.wait_for_task_completion(task)   # done: returns at once
+	worker_ms = (Time.get_ticks_usec() - t0) / 1000.0
 	texture = ImageTexture.create_from_image(img)
 	ready = true
 
@@ -129,8 +156,14 @@ static func draw_icon(ci: CanvasItem, r: Rect2, id: StringName, angle := 0.0,
 	if not has_icon(id):
 		return false
 	var frame := posmod(roundi(angle / TAU * FRAMES), FRAMES)
-	ci.draw_texture_rect_region(texture, r, Rect2(frame * SIZE, int(_rows[id]) * SIZE, SIZE, SIZE), tint)
+	ci.draw_texture_rect_region(texture, r, region(id, frame), tint)
 	return true
+
+
+## Where item `id`'s frame is on the sheet, pixels.
+static func region(id: StringName, frame := 0) -> Rect2:
+	var i := int(_rows[id])
+	return Rect2((frame + (i % COLUMNS) * FRAMES) * SIZE, (i / COLUMNS) * SIZE, SIZE, SIZE)
 
 
 # ---------------------------------------------------------------------------

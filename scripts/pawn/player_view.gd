@@ -28,6 +28,9 @@ extends Node
 ##     out of its C to it, and back in when it lets go;
 ##   * a SWAP lowers the gun out of view, changes it (and any hand) down there, and
 ##     raises the new one;
+##   * an ITEM that is no gun (the mine world's hotbar, HeldItem) in the right hand
+##     (hold_item): changed with the same swap, moved with the gun's sway and bob,
+##     and swung when it is used (swing) -- an empty hand swings as a fist;
 ##   * MOMENTUM: the gun lags a change of speed, floats up in a fall, and a hard
 ##     landing slams it down, muzzle first, by how far the fall was.
 ##
@@ -201,6 +204,18 @@ var _swap := 0.0
 var _lowering := false
 var _outgoing: GunInstance
 var _outgoing_home: Node3D
+## The item in the right hand (hold_item), the one to be shown at the bottom of
+## the swap (`_item_waits`: null there empties the hand), and the swing, 0..1.
+var _item: Node3D
+var _item_next: Node3D
+var _item_waits := false
+var _swing_t := 1.0
+## Where the item's grip is on the rig, and a swing: how long, how far.
+const ITEM_POS := Vector3(0.09, -0.135, -0.12)
+const ITEM_UP := 0.18
+const SWING_TIME := 0.25
+const SWING_POS := Vector3(-0.09, 0.05, -0.1)
+const SWING_ROT := Vector3(-0.95, 0.25, 0.2)
 ## Swaps that reached the bottom (the --arms pass counts them).
 var swaps_done := 0
 ## The left hand off the gun (0 on it, 1 free), and its stride.
@@ -324,6 +339,36 @@ func hold(gi: GunInstance) -> void:
 	_fitted = false
 	gun.bloom_per_shot = float(_feel()[2])
 	gun.bloom = 0.0
+
+
+## Take `node` (HeldItem.make; this owns it) into the right hand in place of any
+## item there, or null for none: down with what is held, up with it.
+func hold_item(node: Node3D) -> void:
+	if rig == null:
+		if node != null:
+			node.queue_free()
+		return
+	if _item_next != null:
+		_item_next.queue_free()
+	_item_next = node
+	_item_waits = true
+	_lowering = true
+	if node != null:
+		node.visible = false
+		node.position = ITEM_POS
+		rig.add_child(node)
+		_swap_up = ITEM_UP
+
+
+## The item in the right hand now, or null (a gate reads it).
+func item_held() -> Node3D:
+	return _item
+
+
+## Swing the item, or the empty hand, once. One under way is let half through.
+func swing() -> void:
+	if _swing_t >= 0.5:
+		_swing_t = 0.0
 
 
 ## A gun swapped out: it goes down with the hands and only then to `home` (the
@@ -540,6 +585,7 @@ func _model(delta: float, on_floor: bool, hv: float, sliding: bool) -> void:
 	_mom = (_mom + _mom_vel * delta).limit_length(MOM_MAX)
 	_step_swap(delta)
 	_step_throw(delta)
+	_swing_t = minf(_swing_t + delta / SWING_TIME, 1.0)
 
 	if not _fitted and gun.gun != null and gun.gun.is_inside_tree():
 		_fitted = true
@@ -553,8 +599,13 @@ func _model(delta: float, on_floor: bool, hv: float, sliding: bool) -> void:
 	var back := float(held.get_meta(&"view_back", 0.0)) if held != null else 0.0
 	var pos := (HIP + Vector3(0.0, 0.0, back)).lerp(ADS, _smooth(_ads))
 	var rot := Vector3.ZERO
-	pos += SPRINT_POS * _smooth(_sprint)
-	rot += SPRINT_ROT * _smooth(_sprint)
+	# An item is carried at a run much as it is walked with.
+	var run_k := _smooth(_sprint) * (0.3 if _item != null else 1.0)
+	pos += SPRINT_POS * run_k
+	rot += SPRINT_ROT * run_k
+	if _item != null:
+		pos += SWING_POS * sin(_swing_t * PI)
+		rot += SWING_ROT * sin(sqrt(_swing_t) * PI)
 	pos += RELOAD_POS * _smooth(_reload)
 	rot += RELOAD_ROT * _smooth(_reload)
 	pos += MANTLE_POS * _mantle
@@ -709,6 +760,14 @@ func _step_swap(delta: float) -> void:
 			_finish_put_away()
 			if gun.gun != null and is_instance_valid(gun.gun) and gun.gun.get_parent() == rig:
 				gun.gun.visible = true
+			if _item_waits:
+				_item_waits = false
+				if _item != null:
+					_item.queue_free()
+				_item = _item_next
+				_item_next = null
+				if _item != null:
+					_item.visible = true
 	else:
 		_swap = move_toward(_swap, 0.0, delta / _swap_up)
 
@@ -734,10 +793,23 @@ func _hands(delta: float, on_floor: bool, hv: float) -> void:
 			bare = off_pose
 			bare_hand = ViewArms.Hand.C
 		var lp := _left_action(delta, bare, bare, bare_hand)
-		arms.set_hand(ViewArms.RIGHT, ViewArms.Hand.OPEN)
+		var right_bare := _swing(ViewArms.RIGHT, stride, moving)
+		var right_hand := ViewArms.Hand.OPEN
+		if _item != null:
+			right_bare = _grip_pose(_item)
+			right_hand = ViewArms.Hand.C
+		else:
+			# Out of view at the bottom of a swap; a swing drives a fist ahead.
+			right_bare.origin.y -= 0.2 * _smooth(_swap)
+			if _swing_t < 1.0:
+				var punch := Transform3D(ViewArms.hand_basis(Vector3.UP, Vector3(-0.2, 0.2, -1.0)),
+						Vector3(0.07, -0.13, -0.42))
+				right_bare = right_bare.interpolate_with(punch, sin(_swing_t * PI))
+				right_hand = ViewArms.Hand.FIST
+		arms.set_hand(ViewArms.RIGHT, right_hand)
 		arms.set_hand(ViewArms.LEFT, int(lp[1]))
 		arms.swivel = [0.0, 0.0]
-		arms.pose(_swing(ViewArms.RIGHT, stride, moving), lp[0], delta)
+		arms.pose(right_bare, lp[0], delta)
 		_rope_to(delta)
 		return
 
@@ -809,8 +881,13 @@ func _off_pose() -> Variant:
 	if off_held == null or not is_instance_valid(off_held) or not off_held.is_visible_in_tree() \
 			or not off_held.has_meta(&"view_holds"):
 		return null
-	var holds: Dictionary = off_held.get_meta(&"view_holds")
-	var g := camera.global_transform.affine_inverse() * off_held.global_transform
+	return _grip_pose(off_held)
+
+
+## A hand round the grip of `node` (its `view_holds`), camera-local.
+func _grip_pose(node: Node3D) -> Transform3D:
+	var holds: Dictionary = node.get_meta(&"view_holds")
+	var g := camera.global_transform.affine_inverse() * node.global_transform
 	var gb := g.basis.orthonormalized()
 	var grip_axis := (-gb.y + gb.z * 0.3).normalized()
 	return Transform3D(ViewArms.hand_basis(grip_axis, -gb.z), g * (holds.grip as Vector3) + grip_axis * 0.02)
