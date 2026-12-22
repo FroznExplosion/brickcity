@@ -1279,6 +1279,7 @@ func _knight_room(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, _r
 	var reached := false
 	var was_air := false
 	var t_land := 0
+	var ticks_land := 0
 	t0 = Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < 3000:
 		await w.get_tree().physics_frame
@@ -1295,6 +1296,7 @@ func _knight_room(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, _r
 		if was_air and w.pawn.is_on_floor() and landed == Vector3.INF:
 			landed = feet
 			t_land = Time.get_ticks_msec()
+			ticks_land = wr.ticks
 			_keys(false, [&"move_forward", &"sprint"])
 		reached = reached or PuzzleKnightRoom._q(s.data.at) == q1
 		# Landed: a second more for the room to count it (it looks at the
@@ -1311,6 +1313,17 @@ func _knight_room(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, _r
 				(landed - a).dot(dir) if landed != Vector3.INF else -1.0,
 				(landed - a).cross(dir).y if landed != Vector3.INF else -1.0, PuzzleKnightRoom._q(s.data.at), q1, _sq_m()])
 		print("[puzzles-gate]   the next tile's middle %.2f m along; feet now %s, on floor %s" % [(b - a).dot(dir), w.player_feet_local(), w.pawn.is_on_floor()])
+		var fl: Vector3 = w.player_feet_local()
+		var fc := Vector3i(floori(fl.x / stud), floori((fl.y - 0.05) / plate), floori(fl.z / stud))
+		var under = wr._device_at(fc)
+		print("[puzzles-gate]   feet %.2f m over the tiles' top; under them: cell %s %s, device %s, the tile there %s"
+				% [fl.y - top_m, fc, "solid %d" % BrickTerrain.solid_at(fc.x, fc.y, fc.z),
+				str(wr.devices[under].item) if under != null and wr.devices.has(under) else "none",
+				str(PuzzleKnightRoom.tile_at_uv(PuzzleKnightRoom.uv_of(wr, s, Vector3i(fc.x, 0, fc.z))))])
+		print("[puzzles-gate]   wiring ticks since the landing %d, the room live %s, the player as the sites see them %s"
+				% [wr.ticks - ticks_land, PuzzleSites.room_live(wr), PuzzleBlocks._player(wr)])
+		PuzzleKnightRoom.step(wr, s, w.player_feet_local())
+		print("[puzzles-gate]   the rules stepped by hand on the feet now: the knight at %s" % str(s.data.at))
 	check("knight room: a real run-jump lands on the next tile of the answer (%.2f m)" % flat, reached)
 	await w._frames(20)
 	# A fall: off the tile, towards the open tile beside it nearer the
@@ -1715,6 +1728,30 @@ func _temple(wr: MineWiring, x0: int, z0: int) -> void:
 	var key := str(p.get("chest", ""))
 	check("temple: the chamber's chest locked, with loot", key != "" and w.chests.locked(key)
 			and w.chests.chests.has(key))
+	# 21.15: N marks the structures near with waypoints (the world's own
+	# temples by the seed; this gate's world has temples on).
+	var wp_line: String = w.toggle_waypoints()
+	await w._frames(10)
+	var wp: WorldWaypoints = w.waypoints
+	var wp_labels: Array = []
+	for k in wp._marks:
+		wp_labels.append((wp._marks[k].get_node("Label") as Label3D).text.replace("\n", " "))
+	print("[puzzles-gate] waypoints: %s -- %s" % [wp_line, str(wp_labels)])
+	check("waypoints: N marks the temples near, each with how far (%d)" % wp_labels.size(), wp.on
+			and not wp_labels.is_empty() and wp_labels.all(func(t): return str(t).begins_with("Temple") and str(t).contains(" m")))
+	# The picture: from over the player, toward the nearest marker.
+	var eye0: Vector3 = w._eye()
+	var near_m := Vector3.INF
+	for k in wp._marks:
+		var mp: Vector3 = (wp._marks[k] as Node3D).position
+		if near_m == Vector3.INF or mp.distance_to(eye0) < near_m.distance_to(eye0):
+			near_m = mp
+	if near_m != Vector3.INF:
+		var toward := Vector3(near_m.x - eye0.x, 0, near_m.z - eye0.z).normalized()
+		await _picture(near_m + Vector3(0, 20.0, 0), -toward * 70.0 + Vector3(0, 25.0, 0), "puzzles_waypoints.png")
+	w.toggle_waypoints()
+	await w._frames(5)
+	check("waypoints: N again takes them away", not wp.on and wp._marks.is_empty())
 
 
 func _wl_read(wr: MineWiring, s: Dictionary) -> Array:

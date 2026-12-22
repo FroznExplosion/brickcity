@@ -49,6 +49,8 @@ static func table() -> Dictionary:
 		# The world menu is in the pause menu too ("World generation..."); the
 		# pad's Menu button is the pause menu, as on any console.
 		&"world_menu": [_key(KEY_M), null],
+		# Waypoints on the structures near (WorldWaypoints, MinePuzzles.md 21.15).
+		&"waypoints": [_key(KEY_N), null],
 		&"pause": [null, _button(JOY_BUTTON_START)],
 		# Menus: A takes, B goes back (the d-pad and left stick already move
 		# the focus in Godot's own ui_ actions).

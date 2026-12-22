@@ -2133,3 +2133,30 @@ The user, 2026-12-21: "couldnt find a temple or other places".
 Tests: `temple_sites_probe` PASS (the map above; the readout at the start
 names the nearest). `puzzle_probe` 464 ok, `--gate=puzzles` PASS.
 
+### 21.15 Waypoints (2026-12-21)
+
+The user, 2026-12-21: "how could we find structures, maybe a button that
+marks with waypoints the structures" (and the world reset to start fresh:
+the old save moved aside to `user://saves/mine_world_backup_2026-12-21`).
+
+- **N** (the `waypoints` action, rebindable: "Mine: Waypoints On / Off" in
+  the controls) turns them on and off; a line says what was found
+  ("Waypoints on: 10 temples").
+- On, the structures within 1.5 km are marked, the nearest ten, built yet
+  or not: a beam of light 90 m tall standing on the spot (a colour a
+  kind), and a label over it seen through the ground, "Temple 164 m".
+  Looked at again every second as the player moves.
+- What it marks, from the seed alone (each kind's own tests): temples
+  (`PuzzleTemple.sites_near`: dry, not too steep), towns (`MineBuildings.
+  town_at`'s middle) and dungeons (`DungeonWorld.site_at` where
+  `DungeonWorld.place` finds room) -- the last two only in a world that has
+  them on (the world menu, M: Towns). A region's answer is kept (with the
+  seed in its key: another world, other spots).
+- `scripts/terrain/world_waypoints.gd` (`WorldWaypoints`, a child of the
+  mine world), `MineWorld.toggle_waypoints`, the action in
+  `InputDefaults` and its name in the controls menu.
+
+Tests: `--gate=puzzles`: N in the gate's world marks the 10 nearest temples
+(164 m to 754 m), each labelled with its distance; N again takes them away.
+Picture `puzzles_waypoints.png` (from over the player toward the nearest).
+

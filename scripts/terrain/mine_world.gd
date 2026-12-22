@@ -608,6 +608,8 @@ func generate(s: Dictionary) -> void:
 	if not settings.is_empty():
 		save_edits(true)
 	settings = s.duplicate(true)
+	if waypoints != null:
+		waypoints._left = 0.0   # the new world's structures at the next look
 	_teardown()
 	if mobs != null:
 		mobs.reset()
@@ -918,6 +920,22 @@ func _material_name(m: int) -> String:
 	if m >= 0 and m < names.size():
 		return names[m]
 	return "%s bricks" % BrickWorld.get_material_colour_name(0, BrickTerrain.material_filament_index(m))
+
+
+## WAYPOINTS (Docs/MinePuzzles.md 21.15): the structures near marked, N on
+## and off (scripts/terrain/world_waypoints.gd). Made the first time.
+var waypoints: WorldWaypoints = null
+
+
+func toggle_waypoints() -> String:
+	if waypoints == null:
+		waypoints = WorldWaypoints.new()
+		waypoints.setup(self)
+		add_child(waypoints)
+	var line := waypoints.toggle()
+	if wiring != null:
+		wiring.say(line)
+	return line
 
 
 ## TEMPLES (Docs/MinePuzzles.md 21.11): a world with "temples" on lays a
@@ -2697,6 +2715,8 @@ func _process(delta: float) -> void:
 	_tend_towns(delta, eye)
 	_tend_temples(delta, eye)
 	_tend_dungeons(delta, eye)
+	if waypoints != null:
+		waypoints.tick(delta)
 	if farming != null:
 		farming.step(delta, eye)
 	var m0 := Time.get_ticks_usec()
@@ -3057,6 +3077,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if InputMap.has_action(&"world_menu") and event.is_action_pressed(&"world_menu"):
 		toggle_menu()
+		get_viewport().set_input_as_handled()
+		return
+	if InputMap.has_action(&"waypoints") and event.is_action_pressed(&"waypoints"):
+		toggle_waypoints()
 		get_viewport().set_input_as_handled()
 		return
 	if not (event is InputEventKey and event.pressed):
@@ -4094,7 +4118,7 @@ func _update_hud() -> void:
 		"blocks placed %d  broken %d   %s" % [builder.placed, builder.broken, _save_status],
 		"water %s" % water.report(),
 		collapse.readout(),
-		"%s   F fly/walk  1-9 hand  E items  M world generation  F3 readout  F4 metrics  T +1 hour" % ("ON FOOT" if on_foot
+		"%s   F fly/walk  1-9 hand  E items  M world generation  N waypoints  F3 readout  F4 metrics  T +1 hour" % ("ON FOOT" if on_foot
 				else "FLYING %.0f m/s (wheel), moving %.0f m/s%s" % [walker.fly_speed, _speed,
 				"  DETAIL HELD" if fast_hold else ""]),
 	])

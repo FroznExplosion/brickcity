@@ -570,26 +570,35 @@ static var _sites := {}
 
 
 static func nearest(sd: int, at: Vector2i, sea_plate: int, rings := 2) -> Dictionary:
-	var r0 := Vector2i(floori(float(at.x) / REGION), floori(float(at.y) / REGION))
 	var best := {}
+	for t in sites_near(sd, at, sea_plate, rings):
+		if best.is_empty() or float(t.d) < float(best.d):
+			best = t
+	return best
+
+
+## Every temple the world would lay within `rings` regions of stud `at`:
+## [{"x", "z", "d", "laid"}, ...] (the waypoints, WorldWaypoints).
+static func sites_near(sd: int, at: Vector2i, sea_plate: int, rings := 2) -> Array:
+	var r0 := Vector2i(floori(float(at.x) / REGION), floori(float(at.y) / REGION))
+	var out: Array = []
 	for dz in range(-rings, rings + 1):
 		for dx in range(-rings, rings + 1):
 			var r := r0 + Vector2i(dx, dz)
 			var key := "%d,%d" % [r.x, r.y]
-			if not _sites.has(key):
+			var sk := "%d:%s" % [sd, key]   # the seed too: another world, other spots
+			if not _sites.has(sk):
 				var t := site_at(sd, r)
 				var ok := not t.is_empty()
 				if ok:
 					var g := ground_of(int(t.x), int(t.z), int(t.f))
 					ok = g.y - g.x <= SLOPE and g.x > sea_plate + 2
-				_sites[key] = Vector2i(int(t.x), int(t.z)) if ok else null
-			var v = _sites[key]
+				_sites[sk] = Vector2i(int(t.x), int(t.z)) if ok else null
+			var v = _sites[sk]
 			if v == null:
 				continue
-			var d := Vector2(v - at).length()
-			if best.is_empty() or d < float(best.d):
-				best = {"x": v.x, "z": v.y, "d": d, "laid": done.has(key)}
-	return best
+			out.append({"x": v.x, "z": v.y, "d": Vector2(v - at).length(), "laid": done.has(key)})
+	return out
 
 
 ## The readout's line (MineWorld's F3): the nearest temple, metres, which way.
