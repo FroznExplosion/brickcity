@@ -2160,3 +2160,62 @@ Tests: `--gate=puzzles`: N in the gate's world marks the 10 nearest temples
 (164 m to 754 m), each labelled with its distance; N again takes them away.
 Picture `puzzles_waypoints.png` (from over the player toward the nearest).
 
+### 21.16 The knight room becomes "remember the way" (2026-12-21)
+
+The user, 2026-12-21: "the knights either i dont understand or its bugged
+... eventually your asked to do a impossable jump or touch a x mark and
+fail. maybe needs better marking so the jumps are plauseable or more of a
+memnory game where the path is set and can be memorized then once the
+player jumps to next square all turn grey instead of x marks."
+
+Why it failed: every landing opened all but the knight's moves, so each move
+was a sprint-jump of 3.1 m over open tiles from a single 1.4 m tile -- at the
+edge of what the pawn can do -- and decoy safe tiles could lead to a tile
+with no makeable move. The kind keeps its id (`knight_room`: saves, the
+wrench, temple halls); its rules are new (`PuzzleKnightRoom`):
+
+- **The way**: a random walk of plain steps (ahead, back, to a side; never a
+  corner) from the start (front row, ringed in gold) to the goal (gold), 6 /
+  9 / 12 steps by difficulty, never beside itself (one way to read it).
+- **Shown, then faded**: before you step off the start the way's tiles are
+  pale gold, each with its number over it; stepping onto the first tile of
+  the way fades every mark -- the floor all grey but the goal.
+- **Landings**: the start from the entrance, then any tile of the way (back
+  along it too); any other tile gives way under you (a wrong move: the
+  hall's trap channel), into the pit. Out by the entrance: the board shuts
+  and the marks show again. No tile opens on a right step: it is walked.
+- The tablet: "REMEMBER THE WAY. THE MARKED TILES ARE SAFE, 1 TO n. STEP
+  OFF THE START: THE MARKS FADE. ANY OTHER TILE GIVES WAY."
+
+Tests: `puzzle_probe` 466 ok (the room's 21: marked before, faded off the
+start, back along the way safe, walked it solves; 12 seeds x 3 difficulties:
+plain steps never touching, 6 / 9 / 12 long; off the way gives way, the pit,
+out again marked; saved part way). `--gate=puzzles` PASS: on foot, walked
+onto the start (marks shown), onto the first tile (faded), a step off the
+way into the pit, climbed out (shut, marked again), the whole way walked:
+solved. Pictures `puzzles_knight_room.png` (marked), `_faded.png`, `_pit.png`.
+
+### 21.17 Temple roofs, the lamps' flicker (2026-12-21)
+
+The user, 2026-12-21: "the roofs of the temples collapse nearly all the
+time and theres a light flicking in the temples thats buggy".
+
+- **Roofs**: the terrain's collapse let go every unsupported mass no puzzle
+  seal held -- the first hall's roof (never sealed) and every hall's once
+  the hall before was solved (its seal lifted). Each temple now keeps the
+  stone it lays (`PuzzleTemple.stone`, plate boxes, saved), and the collapse
+  leaves standing any loose group touching it (`PuzzleTemple.holds`, asked
+  by `MineWiring.holds`, the pistons' way): the roof and the ground over it.
+  Temples laid before this keep no stone list (the user's world was reset).
+- **Flicker**: lamps get real lights only the nearest few (8), picked again
+  every 0.25 s by distance alone and handed out in that order: in a temple
+  hall's ring of lamps at much the same distance, the lights jumped between
+  lamps as the player moved. A lamp that has a light now keeps it until
+  another is 1 m nearer (`LAMP_KEEP_M`), and a kept lamp keeps its own
+  light (`place_lamp_lights`).
+
+Tests: `--gate=puzzles`: every hall's roof still up 3 s after the first
+hall is solved (its seal off). `wiring_probe` 202 ok (the eye moving a
+little between lamps as near: no light changes lamp; failed on the old
+code, which swapped two lamps' lights as their order swapped).
+

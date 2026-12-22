@@ -104,7 +104,7 @@ The open points the room puzzles left (MinePuzzles.md 21.7, 2026-12-16):
 ## How to test
 
 - Probe: `--headless --path . --script res://tools/probes/puzzle_probe.gd`.
-  464 ok (MinePuzzles.md 21.12). Every group's purpose is in its header.
+  466 ok (MinePuzzles.md 21.16). Every group's purpose is in its header.
 - Gate: `--path . res://scenes/terrain_test.tscn -- --gate=puzzles`.
   - It needs a window. Launch it from Git Bash in a worktree with
     `override.cfg` (CLAUDE.md), and **only when no other chat has a windowed

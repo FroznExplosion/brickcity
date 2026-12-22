@@ -1,42 +1,48 @@
 class_name PuzzleKnightRoom
 extends RefCounted
-## BE THE KNIGHT (Docs/MinePuzzles.md 4.16, 21.4): a room puzzle where the
-## player is the knight. An 8 x 8 board of KNIGHT TILES (4 x 4 studs, a
-## plate thick) over a pit two bricks deep, inside the room's walls.
+## REMEMBER THE WAY (Docs/MinePuzzles.md 21.16; was "be the knight", 21.4 --
+## the kind keeps its name, `knight_room`, for saves and the wrench). An 8 x 8
+## board of floor TILES (4 x 4 studs, a plate thick) over a pit two bricks
+## deep, inside the room's walls. The user, 2026-12-21: the knight's jumps
+## were not plausible (a 3.1 m sprint-jump from one tile over open ones, and
+## decoys that led nowhere); "more of a memory game where the path is set
+## and can be memorized then once the player jumps to next square all turn
+## grey".
 ##
-##   the tiles   stone: safe; dark with a red cross: they give way; gold: the
-##               goal; the start (by the entrance) ringed in gold.
-##   a landing   standing on a closed tile you were not on. Legal: the start
-##               from the entrance, or a SAFE tile a knight's move from the
-##               last one. Then every tile but your own and the knight's moves
-##               from it opens (two leaves swing down): the only way on is a
-##               run-jump over the open tile (about 1.4 m) onto the next.
-##               Not legal: that tile opens under you.
-##   the pit     fallen in, the whole board stays open until you are out of
-##               it, back at floor level off the board (the entrance); then
-##               every tile shuts and you start again.
-##   solved      a legal landing on the gold tile. The board shuts for good.
+##   the way     a path of plain steps (to the tile ahead, behind or to a
+##               side, never a corner) from the START (by the entrance,
+##               ringed in gold) to the GOAL (gold), 6 / 9 / 12 steps by
+##               difficulty, never touching itself (one way to read it).
+##   shown       before you step off the start, the way's tiles are marked:
+##               pale gold, each with its number. Step onto the second tile
+##               and every mark fades: the floor is all grey but the goal.
+##   a landing   standing on a shut tile you were not on. The start from the
+##               entrance, or any tile of the way: safe (back along it too).
+##               Any other tile gives way under you (its leaves swing down).
+##   the pit     fallen in, out again by the entrance: the board shuts and
+##               the marks show again; start over.
+##   solved      the goal reached. The board shuts for good.
 ##
-## Generated as the statue knight's path (17) at 8 x 8 from a start on the
-## front row (column 1 or 6): a random knight's walk of 3 / 5 / 7 moves made safe, decoys
-## added, laid again if they give a short cut. Reaches the world only
-## through `w` (MinePuzzles.md 11).
+## Generated as a random walk from a start on the front row (column 1 or
+## 6). Reaches the world only through `w` (MinePuzzles.md 11).
 
 const KINDS := ["knight_room"]
 const ITEM := &"knight_tile"
-## Tiles a side, studs a tile, the wall's studs.
+## The board: N x N tiles of SQ studs, a WALL each side.
 const N := 8
 const SQ := 4
 const WALL := 2
-## The pit's plates under the floor top, and its floor's.
+## The pit's depth under the tiles' top (plates) and its floor's.
 const PIT := 6
 const DEEP := 9
-## The wall's plates over the floor.
+## The room's air over the board (plates).
 const TALL := 12
 const JUMPS := PuzzleStatues.KNIGHT_JUMPS
+const STEPS := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+## The way's length (steps) by difficulty.
+const LENGTHS := [6, 9, 12]
 const STONE := Color(0.8, 0.78, 0.72)
-const DARK := Color(0.24, 0.23, 0.23)
-const CROSS := Color(0.78, 0.14, 0.12)
+const MARKED := Color(0.93, 0.8, 0.45)
 ## A landing: the feet within this of the tiles' top (m); below it by FALLEN: in the pit.
 const LAND_M := 0.12
 const FALLEN_M := 0.3
@@ -98,52 +104,54 @@ static func gap(s: Dictionary) -> Vector2i:
 # --- making ----------------------------------------------------------------------
 
 static func make(w, s: Dictionary, rng: RandomNumberGenerator) -> void:
-	var dif := int(s.difficulty)
-	var want: int = [3, 5, 7][clampi(dif, 0, 2)]
-	for attempt in 200:
+	var want: int = LENGTHS[clampi(int(s.difficulty), 0, 2)]
+	for attempt in 400:
 		# The start on the front row, off the middle: the entrance is clear
 		# of the solve brick and its reset lever.
 		var start := Vector2i(1 if rng.randi() % 2 == 0 else 6, 0)
 		var walk: Array = [start]
 		var seen := {start: true}
 		for k in want:
+			var here: Vector2i = walk[-1]
 			var nexts: Array = []
-			for d in JUMPS:
-				var q: Vector2i = walk[-1] + d
-				if q.x >= 0 and q.y >= 0 and q.x < N and q.y < N and not seen.has(q):
-					nexts.append(q)
+			for d in STEPS:
+				var q: Vector2i = here + d
+				if q.x < 0 or q.y < 0 or q.x >= N or q.y >= N or seen.has(q):
+					continue
+				# Never beside an earlier tile of the way: one way to read it.
+				var touches := false
+				for d2 in STEPS:
+					var r: Vector2i = q + d2
+					if r != here and seen.has(r):
+						touches = true
+				if touches:
+					continue
+				nexts.append(q)
+				if d == Vector2i(0, 1):
+					nexts.append(q)   # on into the room, more often
 			if nexts.is_empty():
 				break
 			var q2: Vector2i = nexts[rng.randi_range(0, nexts.size() - 1)]
 			walk.append(q2)
 			seen[q2] = true
-		if walk.size() < want + 1:
+		if walk.size() < want + 1 or Vector2i(walk[-1]).y < 3:
 			continue
-		var safe := seen.duplicate()
-		var extra := N * N / 4
-		for k in extra * 3:
-			if safe.size() >= walk.size() + extra:
-				break
-			safe[Vector2i(rng.randi_range(0, N - 1), rng.randi_range(0, N - 1))] = true
-		var path := PuzzleStatues.knight_path(N, safe, start, walk[-1])
-		if path.size() - 1 < want - 1:
-			continue   # a short cut through the decoys: lay another
 		var goal: Vector2i = walk[-1]
 		s.data = {"n": N, "start": [start.x, start.y], "goal": [goal.x, goal.y],
-				"safe": safe.keys().map(func(q): return [q.x, q.y]),
-				"path": path.map(func(q): return [q.x, q.y]),
-				"at": [NONE.x, NONE.y], "fallen": false, "reached": false}
+				"path": walk.map(func(q): return [q.x, q.y]),
+				"at": [NONE.x, NONE.y], "fallen": false, "reached": false, "shown": true}
 		_lay(w, s)
 		for j in N:
 			for i in N:
 				var q := Vector2i(i, j)
-				var role := "goal" if q == goal else ("start" if q == start else ("safe" if safe.has(q) else "bad"))
+				var idx := walk.find(q)
+				var role := "goal" if q == goal else ("start" if q == start else ("path" if idx >= 0 else "plain"))
 				var bx := tile_box(w, s, q)
 				var c := PuzzleSlide.anchor(w, bx[0], bx[1], int(s.facing))
-				PuzzleSites._put(w, s, c, ITEM, int(s.facing), 0, {"piece": role, "at": [i, j]})
+				PuzzleSites._put(w, s, c, ITEM, int(s.facing), 0, {"piece": role, "at": [i, j], "num": idx + 1, "lit": true})
 		_tablet(w, s)
 		return
-	push_warning("PuzzleKnightRoom: no knight's walk in 200 tries")
+	push_warning("PuzzleKnightRoom: no way in 400 tries")
 
 
 ## The ground: the pit under the board (its floor stone), the room's walls
@@ -177,7 +185,7 @@ static func _tablet(w, s: Dictionary) -> void:
 	var n1: Vector3i = PuzzleSites.at(w, s, g.x - 1, 0, 0)
 	var c := PuzzleSlide.anchor(w, PuzzleSites._min(n0, n1), PuzzleSites._max(n0, n1), back)
 	PuzzleSites._put(w, s, c, &"clue_tile", back, 0,
-			{"text": "BE THE KNIGHT.\nLAND ONLY A KNIGHT'S MOVE AWAY,\nNEVER ON A CROSS. REACH THE GOLD."})
+			{"text": "REMEMBER THE WAY.\nTHE MARKED TILES ARE SAFE, 1 TO %d.\nSTEP OFF THE START: THE MARKS FADE.\nANY OTHER TILE GIVES WAY." % ((s.data.path as Array).size() - 1)})
 
 
 # --- the tick ------------------------------------------------------------------
@@ -201,18 +209,12 @@ static func step(w, s: Dictionary, p: Vector3) -> void:
 	var at := _q(s.data.at)
 	if bool(s.data.fallen):
 		if q == NONE and p.y >= top - FALLEN_M:
-			s.data.fallen = false
-			s.data.at = [NONE.x, NONE.y]
-			_set_open(w, s, func(_q2): return false)
-			PuzzleSites.say(w, "[stone grinds -- the tiles close]")
+			_start_again(w, s)
 		return
 	if q == NONE:
 		if at != NONE and p.y >= top - FALLEN_M:
-			# Off the board at floor level (back at the entrance, on the wall):
-			# the board shuts, start again.
-			s.data.at = [NONE.x, NONE.y]
-			_set_open(w, s, func(_q2): return false)
-			PuzzleSites.say(w, "[stone grinds -- the tiles close]")
+			# Off the board at floor level (back at the entrance, on the wall).
+			_start_again(w, s)
 		return
 	if p.y < top - FALLEN_M:
 		s.data.fallen = true
@@ -225,31 +227,52 @@ static func step(w, s: Dictionary, p: Vector3) -> void:
 	var c := tile_dev(w, s, q)
 	if not w.devices.has(c) or bool(w.devices[c].on):
 		return   # an open tile: falling through it
-	var safe := _safe(s)
-	var start := _q(s.data.start)
-	var legal := (at == NONE and q == start) or (at != NONE and is_jump(at, q) and safe.has(q))
+	var idx := index_of(s, q)
+	var legal := (at == NONE and idx == 0) or (at != NONE and idx >= 0)
 	s.moved = true
 	if not legal:
 		w.devices[c].on = true
 		w._show_device(c)
-		PuzzleSites.say(w, "[crack -- the tile gives way]" if not safe.has(q) else "[crack -- not a knight's move]")
+		PuzzleSites.say(w, "[crack -- the tile gives way]")
 		PuzzleSites.wrong(w, s)
 		return
 	s.data.at = [q.x, q.y]
+	if idx >= 1 and bool(s.data.get("shown", true)):
+		s.data.shown = false
+		_set_marks(w, s, false)
+		PuzzleSites.say(w, "[the marks fade -- remember the way]")
 	if q == _q(s.data.goal):
 		s.data.reached = true
 		s.dirty = true
 		_set_open(w, s, func(_q2): return false)
-		return
-	_set_open(w, s, func(q2): return q2 != q and not is_jump(q, q2))
-	PuzzleSites.say(w, "[thud -- the tiles around you drop open]")
 
 
-static func _safe(s: Dictionary) -> Dictionary:
-	var out := {}
-	for a in s.data.get("safe", []):
-		out[_q(a)] = true
-	return out
+## Back to the start: the board shut, off it, the marks shown again.
+static func _start_again(w, s: Dictionary) -> void:
+	s.data.fallen = false
+	s.data.at = [NONE.x, NONE.y]
+	_set_open(w, s, func(_q2): return false)
+	if not bool(s.data.get("shown", true)):
+		s.data.shown = true
+		_set_marks(w, s, true)
+	PuzzleSites.say(w, "[stone grinds -- the tiles close, the marks come back]")
+
+
+## Tile q's place on the way (0 the start), or -1.
+static func index_of(s: Dictionary, q: Vector2i) -> int:
+	var path: Array = s.data.get("path", [])
+	for i in path.size():
+		if _q(path[i]) == q:
+			return i
+	return -1
+
+
+## The way's marks shown or faded on every tile (a tile's `lit`).
+static func _set_marks(w, s: Dictionary, on: bool) -> void:
+	for c in s.devs:
+		if w.devices.has(c) and w.devices[c].item == ITEM and bool(w.devices[c].get("lit", false)) != on:
+			w.devices[c].lit = on
+			w._show_device(c)
 
 
 ## Every tile opened or shut by `open_of(q)`.
@@ -277,8 +300,9 @@ static func solution(s: Dictionary) -> Array:
 static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 	var out: Array[String] = []
 	var role := str(d.get("piece", ""))
-	out.append({"safe": "a safe tile", "bad": "a tile that gives way", "goal": "the goal",
-			"start": "the start"}.get(role, "a knight tile"))
+	var marked := role == "path" and bool(d.get("lit", false))
+	out.append({"goal": "the goal", "start": "the start"}.get(role, ("a marked tile, step %d" % int(d.get("num", 0)))
+			if marked else "a floor tile"))
 	out.append("open" if bool(d.on) else "shut")
 	var s := PuzzleSites.site_of(w, c)
 	if not s.is_empty() and s.data.has("at") and _q(s.data.at) != NONE:
@@ -306,20 +330,26 @@ static func build(w, root: Node3D, box: AABB) -> void:
 
 
 ## Two leaves hinged at the tile's left and right edges (they swing down into
-## the pit), the role's mark on top: a red cross, a gold ring, gold studs.
-static func _leaves(w, root: Node3D, role: String) -> void:
+## the pit), the role's mark on top: a gold ring (the start), gold studs (the
+## goal); a tile of the way while the marks show is pale gold, its number
+## over it.
+static func _leaves(w, root: Node3D, role: String, marked: bool, num: int) -> void:
 	for k in 2:
 		var old := root.get_node_or_null("Leaf%d" % k)
 		if old != null:
 			root.remove_child(old)
 			old.queue_free()
+	var old_n := root.get_node_or_null("Num")
+	if old_n != null:
+		root.remove_child(old_n)
+		old_n.queue_free()
 	var stud: float = w._stud
 	var plate: float = w._plate
 	var side := float(root.get_meta("side", stud * SQ))
 	var half := side * 0.5
-	var colour: Color = {"bad": DARK, "goal": PuzzleSites.GOLD}.get(role, STONE)
+	var colour: Color = PuzzleSites.GOLD if role == "goal" else (MARKED if marked and role == "path" else STONE)
 	var mat = w._mat(colour, 0.85)
-	var mark = w._mat(CROSS if role == "bad" else PuzzleSites.GOLD, 0.5)
+	var mark = w._mat(PuzzleSites.GOLD, 0.5)
 	for k in 2:
 		var sg := -1.0 if k == 0 else 1.0
 		var hinge := Node3D.new()
@@ -328,14 +358,6 @@ static func _leaves(w, root: Node3D, role: String) -> void:
 		root.add_child(hinge)
 		w._add_box(hinge, Vector3(half * 0.985, plate * 0.96, side * 0.985), Vector3(-sg * half * 0.5, 0, 0), mat)
 		match role:
-			"bad":
-				# A cross, each leaf its half: in the root's frame bars from the
-				# middle to (sg a, +-a); the leaf's frame is less the hinge.
-				var a := half * 0.62
-				for zs in [-1.0, 1.0]:
-					var bar: MeshInstance3D = w._add_box(hinge, Vector3(a * 1.414, plate * 0.2, stud * 0.24),
-							Vector3(sg * a * 0.5 - sg * half, plate * 0.55, zs * a * 0.5), mark)
-					bar.rotation.y = atan2(-zs, sg)
 			"start":
 				var r := half * 0.9
 				w._add_box(hinge, Vector3(stud * 0.2, plate * 0.2, r * 2.0), Vector3(sg * r - sg * half, plate * 0.55, 0), mark)
@@ -352,14 +374,31 @@ static func _leaves(w, root: Node3D, role: String) -> void:
 					mi.material_override = mat
 					mi.position = Vector3(-sg * half * 0.5, plate * 0.7, zs * stud)
 					hinge.add_child(mi)
-	root.set_meta("role", role)
+	if marked and role == "path":
+		var lab := Label3D.new()
+		lab.name = "Num"
+		lab.text = str(num - 1)
+		lab.font_size = 96
+		lab.pixel_size = 0.006
+		lab.outline_size = 10
+		lab.modulate = Color(0.35, 0.22, 0.05)
+		lab.outline_modulate = Color(1.0, 0.95, 0.8)
+		lab.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lab.position = Vector3(0, plate + 0.18, 0)
+		root.add_child(lab)
+	root.set_meta("look", "%s|%s|%d" % [role, marked, num])
 
 
 static func show(w, d: Dictionary, node: Node3D) -> void:
-	var role := str(d.get("piece", "safe"))
-	if str(node.get_meta("role", "")) != role:
-		_leaves(w, node, role)
+	var role := str(d.get("piece", "plain"))
+	var marked := bool(d.get("lit", false))
+	var num := int(d.get("num", 0))
+	if str(node.get_meta("look", "")) != "%s|%s|%d" % [role, marked, num]:
+		_leaves(w, node, role, marked, num)
 	var open := bool(d.on)
+	var lab := node.get_node_or_null("Num") as Label3D
+	if lab != null:
+		lab.visible = not open
 	for k in 2:
 		var leaf := node.get_node_or_null("Leaf%d" % k) as Node3D
 		if leaf != null:

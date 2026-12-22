@@ -86,6 +86,12 @@ static var done := {}
 ## Pieces to lay: {"plan": plan, "piece": i}; and the temples laid so far.
 static var queue: Array = []
 static var laid := 0
+## The stone every temple laid (plate boxes, [lo, hi]): the collapse leaves
+## standing what touches it (`holds`; MineWiring.holds). Saved. Without it a
+## hall's roof fell in once its seal lifted (the first hall's never had one):
+## the user, 2026-12-21, "the roofs of the temples collapse nearly all the
+## time" (MinePuzzles.md 21.17).
+static var stone: Array = []
 ## Probes and gates: ms by step while laying (`prof_on`), MinePuzzles.md 21.13.
 static var prof_on := false
 static var prof := {}
@@ -184,6 +190,8 @@ static func box(p: Dictionary, c0: int, c1: int, k0: int, k1: int, ya: int, yb: 
 
 static func _fill(w, p: Dictionary, c0: int, c1: int, k0: int, k1: int, ya: int, yb: int, mat: int) -> void:
 	var b := box(p, c0, c1, k0, k1, ya, yb)
+	if mat != 0:
+		stone.append([b[0], b[1]])
 	var t0 := Time.get_ticks_usec()
 	var res: Dictionary = w.clear_fn.call(b[0], b[1]) if mat == 0 else w.lay_fn.call(b[0], b[1], mat)
 	_prof("fill: the grid", t0)
@@ -667,12 +675,35 @@ static func floor_top(g: Vector2i) -> int:
 
 
 static func to_save() -> Dictionary:
-	return {"done": done.keys(), "queue": queue.duplicate(true), "laid": laid}
+	var flat: Array = []
+	for b in stone:
+		flat.append_array([b[0].x, b[0].y, b[0].z, b[1].x, b[1].y, b[1].z])
+	return {"done": done.keys(), "queue": queue.duplicate(true), "laid": laid, "stone": flat}
+
+
+## Does a loose group the collapse found (6 ints a brick: x, bottom plate,
+## z, sx, sz, mat) touch a temple's stone? Then it stays (a roof, the ground
+## over it).
+static func holds(g: PackedInt32Array) -> bool:
+	if stone.is_empty():
+		return false
+	for i in range(0, g.size() - 5, 6):
+		var lo := Vector3i(g[i], g[i + 1], g[i + 2])
+		var hi := lo + Vector3i(g[i + 3] - 1, COURSE - 1, g[i + 4] - 1)
+		for b in stone:
+			var blo: Vector3i = b[0]
+			var bhi: Vector3i = b[1]
+			# Touching: overlapping, or one cell beside it.
+			if lo.x <= bhi.x + 1 and hi.x >= blo.x - 1 and lo.y <= bhi.y + 1 and hi.y >= blo.y - 1 \
+					and lo.z <= bhi.z + 1 and hi.z >= blo.z - 1:
+				return true
+	return false
 
 
 static func from_save(data) -> void:
 	done.clear()
 	queue.clear()
+	stone.clear()
 	laid = 0
 	if data is Dictionary:
 		for k in data.get("done", []):
@@ -681,3 +712,7 @@ static func from_save(data) -> void:
 			if q is Dictionary:
 				queue.append(PuzzleSites._ints(q))
 		laid = int(data.get("laid", 0))
+		var flat: Array = data.get("stone", [])
+		for i in range(0, flat.size() - 5, 6):
+			stone.append([Vector3i(int(flat[i]), int(flat[i + 1]), int(flat[i + 2])),
+					Vector3i(int(flat[i + 3]), int(flat[i + 4]), int(flat[i + 5]))])
