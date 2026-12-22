@@ -5356,6 +5356,9 @@ func _gate_drag(pts: Array[Vector2]) -> void:
 ## -- --gate=look: the same close view of the ground four ways -- FXAA on and
 ## off, the printed lines on and off -- at render scale 1 and MSAA 2x (the
 ## user's saved video settings), to see what makes the bricks look soft.
+## `--look=above`: grass and stone near the spawn from above, 4 and 9 m up
+## (user://dev/mine_look_above_*.png), for which way the
+## bond's bricks run (TerrainGen2 29); `--bond-turn=X` for an A/B.
 ## -- --gate=pbrwood (Docs/PbrWood.md 8): the ground's wood and leaves in
 ## the PBR sets. The tree nearest the spawn felled; beside its site a wall of
 ## every wood and leaf colour, a column of three 2x2 bricks each, laid as the
@@ -5536,6 +5539,48 @@ func _run_look_gate() -> void:
 	_fly_to(Vector3(e.x, _ground_m(c.x, c.y) + 1.6, e.z), Vector3(1, 0, -1).normalized())
 	walker.pitch = -0.5
 	await _frames(60)
+	if "--look=above" in OS.get_cmdline_user_args():
+		# The ground's bricks from above, near and higher (TerrainGen2 29:
+		# which way the bond's bricks run); `--bond-turn=X` for an A/B.
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+		var tag := "turn_%s" % str(TerrainFit.get_configured().get("bond_turn", 0.0))
+		view.rig.visible = false
+		if view.arms != null:
+			view.arms.visible = false
+		_hud.visible = false
+		# The nearest grass and stone columns (sand and gravel are always 1x1:
+		# no bond to see), each with a step or two round it.
+		var names := Array(BrickTerrain.material_names())
+		for want in ["grass", "stone"]:
+			var m: int = names.find(want)
+			var at := c
+			for r in range(8, 400, 8):
+				var hit := false
+				for k in 16:
+					var q := c + Vector2i(roundi(r * cos(k * TAU / 16.0)), roundi(r * sin(k * TAU / 16.0)))
+					var pl := BrickTerrain.surface_plate(q.x, q.y)
+					if BrickTerrain.solid_at(q.x, pl, q.y) != m:
+						continue
+					var steps := 0
+					for d in [Vector2i(6, 0), Vector2i(-6, 0), Vector2i(0, 6), Vector2i(0, -6)]:
+						var dp := absi(BrickTerrain.surface_plate(q.x + d.x, q.y + d.y) - pl)
+						if dp >= 3 and dp <= 9:
+							steps += 1
+					if steps >= 2:
+						at = q
+						hit = true
+						break
+				if hit:
+					break
+			print("[mine-look] %s from above at %s" % [want, at])
+			for h in [4.0, 9.0]:
+				_fly_to(Vector3((at.x + 0.5) * stud, _ground_m(at.x, at.y) + h, (at.y + 0.5) * stud),
+						Vector3(1, 0, -1).normalized())
+				walker.pitch = -1.25
+				await _frames(90)
+				await _shot(UserPaths.DEV + "mine_look_above_%s_%s_%dm.png" % [want, tag, int(h)])
+		get_tree().quit()
+		return
 	if "--look=parts" in OS.get_cmdline_user_args():
 		# Which painted effect is the grain: each off in turn, FXAA off.
 		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED

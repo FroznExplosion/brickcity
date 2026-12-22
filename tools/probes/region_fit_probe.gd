@@ -89,7 +89,8 @@ func _initialize() -> void:
 		_with(chosen, {"name": "mixed, aim 0"}).merged({"aim": 0.0}, true),
 		_with(chosen, {"name": "CHOSEN: mixed, aim +30%"}),
 		_with(chosen, {"name": "PATTERNS: library (the game's)", "mode": "patterns"}),
-		_with(chosen, {"name": "RUNNING BOND (TerrainRegions 15)", "mode": "patterns", "bond": "running"}),
+		_with(chosen, {"name": "RUNNING BOND, rows (turn 0)", "mode": "patterns", "bond": "running", "bond_turn": 0.0}),
+		_with(chosen, {"name": "RUNNING BOND, both ways (TG2 29)", "mode": "patterns", "bond": "running", "bond_turn": 0.5}),
 		_with(chosen, {"name": "patterns, not calibrated", "mode": "patterns", "calibrate": false}),
 		_with(chosen, {"name": "patterns, library tries 1", "mode": "patterns", "library_tries": 1}),
 		_with(chosen, {"name": "patterns + deep band from 3 m", "mode": "patterns",
@@ -106,6 +107,9 @@ func _initialize() -> void:
 		_with(chosen, {"name": "chosen, stagger across layers", "stagger_layers": true}),
 		_with(chosen, {"name": "chosen, no stagger", "stagger": -1.0, "cave_stagger": -2.0}),
 	]
+	# -- --bond: the two running bonds only (rows, both ways; TerrainGen2 29).
+	if "--bond" in OS.get_cmdline_user_args():
+		variants = variants.filter(func(v: Dictionary) -> bool: return str(v.name).begins_with("RUNNING BOND"))
 	var t0 := Time.get_ticks_msec()
 	var res: Array = TerrainFit.run(areas, variants)
 	print("[fit] %d variants over %d areas in %.1f s (stagger: the tolerance over the best outline's share on seams; 0 = always the best)" % [res.size(), areas.size(), (Time.get_ticks_msec() - t0) / 1000.0])
@@ -143,6 +147,9 @@ func _initialize() -> void:
 			for k in v.shapes:
 				ll += "  %s %.0f" % [k, 100.0 * float((r.library_share as Dictionary).get(k, 0.0))]
 			print(ll + "   (the patterns themselves, solid ground)")
+		if int(r.get("library_mixed", 0)) > 0:
+			print("[fit] library %-29s  %d courses both ways, %d long bricks turned" % [str(r.name).left(29),
+					int(r.library_mixed), int(r.library_turned)])
 	_check_lookup(areas)
 	DirAccess.make_dir_recursive_absolute(UserPaths.DEV + "region_fit")
 	for i in res.size():
