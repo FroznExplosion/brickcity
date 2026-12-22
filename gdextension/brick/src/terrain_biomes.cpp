@@ -3794,13 +3794,34 @@ bool island_cell(int x, int yp, int z) {
     }
     const GenParams &p = gen_params();
     const uint32_t seed = (uint32_t)BrickTerrain::get_seed();
-    if (!sky_near(p, seed, x, z)) {
-        return false;
+    // The column's lowest island plate, kept a thread: every pattern brick
+    // the fit, the jagged surface and the jagged caves look up asks, and
+    // asked fresh it was ~10 % of a bake (nine island cells a call;
+    // TerrainGen2.md 28.2).
+    struct IsleMemo { int x = INT_MIN, z = 0; uint32_t seed = 0, epoch = 0; int lo = 0; };
+    thread_local IsleMemo *memo = nullptr;
+    if (memo == nullptr) {
+        memo = thread_cache_new_array<IsleMemo>(4096);
     }
-    const NoRills plain;
-    BColumn c = smooth_column(p, seed, x, z);
-    sky_column(p, seed, x, z, c);
-    return c.sky_n > 0 && yp >= c.sky_lo[0] * PLATES_PER_CELL;
+    const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+    IsleMemo &m = memo[((uint32_t)x * 73856093u ^ (uint32_t)z * 19349663u) & 4095u];
+    if (m.x != x || m.z != z || m.seed != seed || m.epoch != ep) {
+        int lo = INT_MAX;
+        if (sky_near(p, seed, x, z)) {
+            const NoRills plain;
+            BColumn c = smooth_column(p, seed, x, z);
+            sky_column(p, seed, x, z, c);
+            if (c.sky_n > 0) {
+                lo = c.sky_lo[0] * PLATES_PER_CELL;
+            }
+        }
+        m.x = x;
+        m.z = z;
+        m.seed = seed;
+        m.epoch = ep;
+        m.lo = lo;
+    }
+    return yp >= m.lo;
 }
 
 int smooth_top(uint32_t seed, int x, int z) {

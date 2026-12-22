@@ -1386,3 +1386,73 @@ library finished (220 rows, 40 columns a dense row, 128 a sparse one) matched.
 
 What is left of a lone far lookup is its rill patch (6b: ~12.5k columns, some
 15 ms, then kept for its 256 x 256 studs).
+
+## 28. The ground's 1x1s are cave walls; the island walk's stall (2026-12-22, branch tgen-rills)
+
+The user (2026-12-22): look at the ground's many 1x1s, and the island walk's
+draw stall (23.4, open).
+
+### 28.1 Where the ground's 1x1s are
+
+brick_split_probe (seed 424242, 8 tiles) now splits the corner 1x1s (air on
+two sides in their course, 23.3) by the air beside them: **1253 of 1346 are
+cave walls** (the air under ground), 88 open step or cliff faces, 5 both.
+Three in four drawn bricks of a surface tile are under its top (cave walls),
+and the caves are cut cell by cell from the noise: the brick-jagged caves
+(TerrainRegions.md 14.9) that keep or cut a cave edge's pattern bricks
+whole have been off since 2026-12-03 (+44 % a new tile, the old machine).
+
+| brick_split_probe | jagged caves off | on (`--jagged`) |
+|---|---|---|
+| visible bricks (8 tiles) | 10513 | 7349 (-30 %) |
+| 1x1 (not sand/gravel) | 26 % (2729) | 9 % (659) |
+| one stud wide | 55 % | 19 % |
+| under the top: pieces | 75 % | 7 % |
+| a tile: bricks / triangles | 1590 / 6838 | 1210 / 5730 |
+| 2x4 by count / area | 23 / 48 % | 52 / 63 % |
+
+The surface is the same either way (surface pieces 58 %, one stud wide
+45-46 %): the step corners left there are the odd course offset's (24).
+
+**Cost** (`terrain_stream_bench_probe -- --fitted --stages --sky --sections`,
+this PC, three alternated rounds each, one light gate run of another chat
+going):
+
+| | off | on |
+|---|---|---|
+| a new tile, mean | 21.6-22.3 ms | 24.9-25.0 ms (+15 %) |
+| median | 18.1-18.8 ms | 20.9-21.7 ms |
+| its sample | 9.2-9.6 ms | 13.1-13.3 ms |
+| a deep section, mean | 12.5-12.9 ms | 16.0-16.1 ms (+27 %) |
+
+**Checks with it on**: mine_world, terrain_collapse, terrain_bricks,
+terrain_audit, jut, terrain_nav pass; edge_slopes `--fitted` fails one:
+"caves' two- and three-course steps get tall slopes" (0; 1280 off). With
+the caves on the bricks, a cave's step is a pattern brick's edge, and the
+running bond's odd offset (7) puts the seam between two columns on every
+other course only: a step is one course, never two or three, so the tall
+slopes have none to stand on (the one-course slopes go 8937 -> 11023).
+**Not switched on: the user to decide** (`bricks.jagged_caves`,
+worldgen_presets.gd; it changes the caves, so saved mine worlds' caves would
+differ at their edges). On, that check is to go with it (it asks for steps
+the bond no longer makes).
+
+### 28.2 `island_cell` kept a column
+
+Island cells take their own course offset (26); `brick::island_cell` asked
+nine island cells (sky_near) and the column's runs on EVERY pattern-brick
+lookup -- the fit, the jagged surface and the jagged caves: ~10 % of the
+bench (the sampler, 21). Now each thread keeps a column's lowest island
+plate (4096 columns, keyed by seed and the generator's epoch). Same bricks:
+brick_split_probe 10513 visible, island_split_probe 2261, no 1x1. Bench, a
+new tile 23.5 -> 21.6-22.3 ms (fit on, jagged caves off).
+
+### 28.3 The island walk's stall: the old far ground, gone
+
+The walk's 1.1-1.4 s draw frame (`--walk --stop-isle`, frame ~500, no
+pipeline compiled, far islands on or off) does not come any more (two
+walks: worst frame 61 and 64 ms). With `-- --far-blocky --far-wait` (the far
+ground as before 22) it is back: 350 ms at frame 506, draw 336. So it was
+the old blocky far rings, which the plain far ground past LOD 1 (22,
+branch load-time, merged 2026-12-21 16:08 -- just after the last walk that
+stalled) took away.

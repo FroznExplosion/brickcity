@@ -18,8 +18,9 @@ extends SceneTree
 ##             [--running] [--jagged-surface]
 ##
 ## `--shapes=` overrides shares of DEFAULT_BRICKS.shapes for an A/B;
-## `--running` the running bond, `--jagged-surface` the brick-jagged surface
-## (Docs/TerrainRegions.md 15; WorldgenPresets.fit_top_flag).
+## `--running` the running bond, `--jagged-surface` the brick-jagged surface,
+## `--jagged` / `--no-jagged` the brick-jagged caves (Docs/TerrainRegions.md
+## 15, 14.9; WorldgenPresets.fit_top_flag).
 
 const TILES := [Vector2i(0, 0), Vector2i(3, -2), Vector2i(-5, 4), Vector2i(8, 8), Vector2i(-12, -7),
 		Vector2i(20, 3), Vector2i(-30, 15), Vector2i(41, -22)]
@@ -72,6 +73,7 @@ func _initialize() -> void:
 	var one_wide_near := [0, 0]
 	var cut_from := {}
 	var ones_where := {}
+	var corner_where := {}
 	for t: Vector2i in TILES:
 		var d: Dictionary = BrickTerrain.build_tile(t.x, t.y)
 		tris += int(d.get("triangle_count", 0))
@@ -110,6 +112,16 @@ func _initialize() -> void:
 					mate = true
 			var kk := "air %d sides" % air if air >= 3 else ("next to a 1x1 (merge)" if mate else "air %d sides, no 1x1 beside" % air)
 			ones_where[kk] = int(ones_where.get(kk, 0)) + 1
+			if air == 2 and not mate:
+				# A CORNER (TerrainGen2.md 28): the air beside it open to the
+				# sky (a step or cliff face) or under ground (a cave wall).
+				var under_ground := 0
+				for nb in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					if BrickTerrain.solid_at(x1 + nb.x, c1 * 3 + 1, z1 + nb.y) == 0 \
+							and floori(BrickTerrain.surface_plate(x1 + nb.x, z1 + nb.y) / 3.0) > c1:
+						under_ground += 1
+				var ck := "cave wall" if under_ground == 2 else ("open face" if under_ground == 0 else "both")
+				corner_where[ck] = int(corner_where.get(ck, 0)) + 1
 		for i in range(0, b.size(), 17):
 			var w := roundi((b[i + 3] - b[i]) / stud)
 			var dd := roundi((b[i + 5] - b[i + 2]) / stud)
@@ -228,6 +240,7 @@ func _initialize() -> void:
 	print("drawn bricks cut by the ground: %d%%; cut from (pattern brick): %s" % [roundi(100.0 * all_c / maxi(all_w + all_c, 1)), cut_from])
 	print("  why cut: %s" % cut_why)
 	print("1x1s (not sand/gravel) by their sides in their course: %s" % ones_where)
+	print("  the corners (air on 2 sides): %s" % corner_where)
 	for g in top_cut:
 		print("  %s: %d whole, %d pieces (%d%% pieces)" % [g, top_cut[g][0], top_cut[g][1], roundi(100.0 * top_cut[g][1] / maxi(top_cut[g][0] + top_cut[g][1], 1))])
 	print("one stud wide at the surface: %d%%" % roundi(100.0 * one_wide_near[0] / maxi(one_wide_near[0] + one_wide_near[1], 1)))
