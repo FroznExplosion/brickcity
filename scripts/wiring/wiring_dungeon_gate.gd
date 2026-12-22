@@ -40,19 +40,13 @@ var g = null
 var w: Node = null
 
 
-var _whole := 0.0   # the player's health when whole
-
-
-## The player is shot, crushed and spiked all through this gate: whole again
-## before it dies. Dead, it was back at the spawn some seconds later, in the
-## middle of a later check, far from the rooms (their ground not loaded).
+## The player is shot, crushed and dropped all through this gate, and nothing
+## here measures what it takes: no harm lands. Dead, it was back at the spawn
+## some seconds later, in the middle of a later check, far from the rooms
+## (their ground not loaded). Each frame: another pawn may be put in.
 func _keep_alive() -> void:
-	var h = w.pawn.health if w != null and w.pawn != null else null
-	if h == null or h.is_dead():
-		return
-	_whole = maxf(_whole, h.total_current())
-	if h.total_current() < _whole * 0.7:
-		h.reset()
+	if w != null and w.pawn != null and w.pawn.health != null:
+		w.pawn.health.invulnerable = true
 
 
 func run(gate) -> void:

@@ -1243,8 +1243,16 @@ func _knight_room(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, _r
 		return
 	# The start in column 1 (the left; a walk in from the right failed there
 	# once, 2026-12-16): the same kind laid again until it is.
-	for tries in 24:
-		if int(s.data.start[0]) == 1:
+	# And a tile off the way beside its third that no wall is beside: by a
+	# wall the hands catch its top, and a push on climbs it (puzzle_probe has
+	# the hang).
+	for tries in 200:
+		var inner := false
+		for d in PuzzleKnightRoom.STEPS:
+			var r3: Vector2i = PuzzleKnightRoom._q(s.data.path[2]) + d
+			inner = inner or (r3.x > 0 and r3.x < PuzzleKnightRoom.N - 1 and r3.y > 0 and r3.y < PuzzleKnightRoom.N - 1
+					and PuzzleKnightRoom.index_of(s, r3) < 0)
+		if int(s.data.start[0]) == 1 and inner:
 			break
 		PuzzleSites.reroll(wr, int(s.id), randi() % 100000, false)
 		await w._frames(8)
@@ -1291,7 +1299,7 @@ func _knight_room(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, _r
 		# beside q2 left none (2026-12-22).
 		if r.x >= 0 and r.y >= 0 and r.x < PuzzleKnightRoom.N and r.y < PuzzleKnightRoom.N \
 				and PuzzleKnightRoom.index_of(s, r) < 0 and r != PuzzleKnightRoom._q(s.data.goal):
-			if off == PuzzleKnightRoom.NONE or (r.x > 0 and r.x < PuzzleKnightRoom.N - 1 and r.y > 0):
+			if off == PuzzleKnightRoom.NONE or (r.x > 0 and r.x < PuzzleKnightRoom.N - 1 and r.y > 0 and r.y < PuzzleKnightRoom.N - 1):
 				off = r
 	if off == PuzzleKnightRoom.NONE:
 		print("[puzzles-gate] knight room: no tile off the way beside %s" % q2)

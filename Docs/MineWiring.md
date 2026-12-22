@@ -3264,7 +3264,7 @@ the check with it.
   wall. In the ground's own bond two bricks a stud wide could lie one on the
   other, held by nothing else (2 of 24 stairs; the probe lays 24).
 - "The hut's roof" missing, once: TerrainCollapse 8.6.
-- The gate keeps its player alive. Shot dead by the guard post's turret when the
+- No harm lands on the gate's player. Shot dead by the guard post's turret when the
   PC was busy, it came back at the spawn in the middle of the vault's check.
 
 ## 47. Telling the parts apart (2026-12-22)
