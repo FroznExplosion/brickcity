@@ -2107,3 +2107,29 @@ The user, 2026-12-21: "please do all these" (the list 21.12 left).
 Tests: `puzzle_probe` 464 ok (the queue a piece or a slab a call, saved part
 way). `--gate=puzzles` PASS, the slowest temple call 45 ms.
 
+### 21.14 Finding a temple (2026-12-21)
+
+The user, 2026-12-21: "couldnt find a temple or other places".
+
+- **Why**: `tools/probes/temple_sites_probe.gd` (headless, the Default
+  world's own terrain) mapped them. At 1024-stud regions, 35 % with one,
+  laid only within 200 studs: the nearest to the Default world's start was
+  210 m off and the next 619 m, each laid (seen) only from 70 m, with
+  nothing pointing to it.
+- **Now**: regions of 768 studs, half with a temple, laid from 320 studs
+  (112 m: the shrine stands on the horizon as you come). The Default world:
+  78 laid in the 13 x 13 regions round the start, the nearest 157, 183 and
+  203 m from it (one every ~380 m).
+- **The F3 readout** has a line for it: "temple  157 m north-east (-z
+  north), at X 121 Z -100 m" (+ "laid" once laid; `PuzzleTemple.readout`,
+  the nearest within two regions, each region's ground looked at once and
+  kept, `_sites`). "temple  off in this world" when the world's setting is.
+- A world that laid temples under the old regions keeps them; its `done`
+  regions were the old grid's, so a new temple may come near an old one --
+  never over it (`built_on`: its edits).
+- **The other places** (not this area's): towns and trap dungeons are OFF
+  in every shipped preset; the world menu (M, Towns) turns them on.
+
+Tests: `temple_sites_probe` PASS (the map above; the readout at the start
+names the nearest). `puzzle_probe` 464 ok, `--gate=puzzles` PASS.
+

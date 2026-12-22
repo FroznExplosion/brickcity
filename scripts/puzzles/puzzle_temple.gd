@@ -69,10 +69,13 @@ const SMALL := ["combination", "lights_out", "light_once", "order", "simon", "sl
 		"timing_pulse", "weigh_compare", "gear_lock"]
 const ROOMS := ["knight_room", "crate_jam", "timing_run"]
 ## World placement: studs a side of a region, the share of regions with one,
-## how near (studs) the player comes before it is laid.
-const REGION := 1024
-const CHANCE := 0.35
-const NEAR := 200
+## how near (studs) the player comes before it is laid. 21.14 (the user could
+## not find one): was 1024 / 0.35 / 200 -- one every ~600 m, the nearest to
+## the Default world's start 210 m off, seen only from 70 m; now one every
+## ~380 m, laid from 112 m (the shrine on the horizon).
+const REGION := 768
+const CHANCE := 0.5
+const NEAR := 320
 ## Most the shrine's ground may climb (plates) and still be built on.
 const SLOPE := 15
 ## Arrows a temple's shooter holds.
@@ -558,6 +561,47 @@ static func tend_world(w, sd: int, at: Vector2i, sea_plate: int) -> bool:
 					continue   # never over what a player built (21.12)
 				start(plan(int(t.seed), int(t.x), int(t.z), floor_top(g), int(t.f)))
 	return tend(w)
+
+
+## The temple the world would lay nearest stud `at` (regions RINGS out):
+## {"x", "z" (studs), "d" (studs away), "laid" (its region done)} or {}. A
+## region's answer is kept (`_sites`): the ground is looked at once.
+static var _sites := {}
+
+
+static func nearest(sd: int, at: Vector2i, sea_plate: int, rings := 2) -> Dictionary:
+	var r0 := Vector2i(floori(float(at.x) / REGION), floori(float(at.y) / REGION))
+	var best := {}
+	for dz in range(-rings, rings + 1):
+		for dx in range(-rings, rings + 1):
+			var r := r0 + Vector2i(dx, dz)
+			var key := "%d,%d" % [r.x, r.y]
+			if not _sites.has(key):
+				var t := site_at(sd, r)
+				var ok := not t.is_empty()
+				if ok:
+					var g := ground_of(int(t.x), int(t.z), int(t.f))
+					ok = g.y - g.x <= SLOPE and g.x > sea_plate + 2
+				_sites[key] = Vector2i(int(t.x), int(t.z)) if ok else null
+			var v = _sites[key]
+			if v == null:
+				continue
+			var d := Vector2(v - at).length()
+			if best.is_empty() or d < float(best.d):
+				best = {"x": v.x, "z": v.y, "d": d, "laid": done.has(key)}
+	return best
+
+
+## The readout's line (MineWorld's F3): the nearest temple, metres, which way.
+static func readout(sd: int, at: Vector2i, sea_plate: int, stud: float) -> String:
+	var t := nearest(sd, at, sea_plate)
+	if t.is_empty():
+		return "temple  none within %d m" % roundi(REGION * 2.5 * stud)
+	var v := Vector2(int(t.x) - at.x, int(t.z) - at.y)
+	var names := ["east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east"]
+	var way: String = names[posmod(roundi(v.angle() / (PI / 4.0)), 8)]
+	return "temple  %.0f m %s (-z north), at X %.0f Z %.0f m%s" % [float(t.d) * stud, way, int(t.x) * stud, int(t.z) * stud,
+			"  laid" if bool(t.laid) else ""]
 
 
 ## The lowest and highest ground top (plates) under a shrine at stud (x, z)

@@ -4079,6 +4079,9 @@ func _update_hud() -> void:
 		"XYZ  %.1f / %.1f / %.1f m   (%.1f m above the sea line)" % [eye.x, eye.y, eye.z, eye.y - sea],
 		"biome  %s   ground %s" % [_biome_names[b] if b < _biome_names.size() else "?",
 				_material_name(BrickTerrain.material_at(c.x, c.y))],
+		# The nearest puzzle temple (Docs/MinePuzzles.md 21.14).
+		PuzzleTemple.readout(int(settings.seed), c, floori(sea / BrickWorld.get_plate_metres()), stud)
+				if bool(settings.get("temples", false)) else "temple  off in this world (M: Towns)",
 		"near  %s" % _streamer.report(),
 		"deep  %s" % _deep.report(),
 		"isles %s" % (_islands.report() if _islands != null else "in the ground tiles (--no-island-pieces)"),
