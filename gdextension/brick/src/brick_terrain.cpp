@@ -7696,6 +7696,15 @@ int BrickTerrain::river_kind(int x, int z) {
     return brick::river_kind(brick::gen_params(), g_field.seed, x, z);
 }
 Vector3i BrickTerrain::sky_island_at(int x, int z) {
+    // No island reaches here: said without making the column, whose rills
+    // are a 256-stud patch (~42 ms the first time, 2026-12-22) -- asked over
+    // a wide area it took minutes. At the 2x2's middle, the point sky_column
+    // measures from, so the answer is the column's own. Where one may reach,
+    // the column is asked whole: its rills can move the bottom of an island
+    // hanging low over them.
+    if (!brick::sky_near(brick::gen_params(), g_field.seed, (x & ~1) + 1, (z & ~1) + 1)) {
+        return Vector3i();
+    }
     const brick::BColumn c = brick::biome_column(g_field.seed, x, z);
     return c.sky_n > 0 ? Vector3i(c.sky_n, c.sky_lo[c.sky_n - 1], c.sky_hi[c.sky_n - 1]) : Vector3i();
 }
