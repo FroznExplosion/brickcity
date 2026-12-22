@@ -16,21 +16,26 @@ extends RefCounted
 ## `inputs` (shapeless): an item id or `#tag` and how many, in any cells.
 ## `station`: the station item that must stand within reach ("": by hand).
 ## `keep_contents`: the output (a backpack) keeps the input backpack's contents.
-## `category`: the recipe book's tab (Docs/Inventory.md 14), else the output's.
+## `category`: one of CATEGORIES, else (or an unknown one) the output's.
 ##
 ## A recipe is a Dictionary: {name, inputs: [{id, tag, count}] (totals, the
 ## shape's too), station, output, count, keep_contents, category, grid (the
 ## smallest grid it fits: 2, 3 or 4), shape: {} or {w, h, cells: [cell or
 ## null], signature}} -- a cell is {id, tag, count}.
 
-## The recipe book's tabs, Bedrock's.
-const CATEGORIES := ["construction", "equipment", "items", "nature"]
+## The categories of items and recipes (Docs/Inventory.md 19), in the order of
+## their tabs: everyday things over the left panel, devices down its side.
+const GOODS := ["blocks", "shapes", "materials", "tools", "combat", "stations", "plants", "food"]
+const DEVICES := ["switches", "logic", "machines", "kinetics", "pipes", "travel", "traps", "puzzles"]
+const CATEGORIES := GOODS + DEVICES
 ## Crafting grids: by hand 2x2, a station's `grid` (a crafting table 3x3).
 const MAX_GRID := 4
 const LETTERS := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 static var _recipes: Array = []
 static var _loaded := false
+## Item id -> category, from the packs' tables (`_load_tabs`).
+static var _tab_of := {}
 
 
 static func load_all(force := false) -> void:
@@ -38,6 +43,7 @@ static func load_all(force := false) -> void:
 		return
 	_loaded = true
 	_recipes.clear()
+	_load_tabs()
 	ItemCatalog.load_all()
 	for path in ContentPacks.files("data/recipes"):
 		var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
@@ -106,7 +112,8 @@ static func parse(raw) -> Dictionary:
 	return {"name": str(raw.get("name", ItemCatalog.get_def(out).get("name", out))), "inputs": inputs,
 			"station": station, "output": out, "count": maxi(int(raw.get("count", 1)), 1),
 			"keep_contents": bool(raw.get("keep_contents", false)),
-			"category": str(raw.get("category", category_of_item(out))), "grid": grid, "shape": shape}
+			"category": str(raw.category) if CATEGORIES.has(str(raw.get("category", ""))) else category_of_item(out),
+			"grid": grid, "shape": shape}
 
 
 ## "wood" / "#stone" and a count as a cell {id, tag, count}, or {} if unknown.
@@ -286,23 +293,77 @@ static func match_grid(grid: Array, n: int, prefer: Dictionary = {}) -> Dictiona
 	return {}
 
 
-## The recipe book tab an item's recipes go under: the item's `category`, or
-## by its kind -- blocks are construction; tools, weapons, buckets and
-## backpacks equipment; seeds, crops and fluids nature; the rest items.
+## The packs' tables of which item is in which category,
+## `content/<pack>/data/item_tabs/*.json`: {"tabs": {category: [item ids]}}.
+## Only what its kind does not already say (`category_of_item`).
+static func _load_tabs() -> void:
+	_tab_of.clear()
+	for path in ContentPacks.files("data/item_tabs"):
+		var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if not (parsed is Dictionary) or not (parsed.get("tabs") is Dictionary):
+			push_warning("[recipes] %s: no \"tabs\"" % path)
+			continue
+		for c in parsed.tabs:
+			if not CATEGORIES.has(c):
+				push_warning("[recipes] %s: no category \"%s\"" % [path, c])
+				continue
+			for id in parsed.tabs[c]:
+				_tab_of[StringName(str(id))] = str(c)
+
+
+## An item's category, one of CATEGORIES: its own `category` (in its table),
+## else the packs' item_tabs, else by its kind.
 static func category_of_item(id: StringName) -> String:
+	if _tab_of.is_empty():
+		_load_tabs()
 	var d := ItemCatalog.get_def(id)
 	if CATEGORIES.has(str(d.get("category", ""))):
 		return str(d.category)
+	if _tab_of.has(id):
+		return _tab_of[id]
 	match str(d.get("kind", "")):
-		"block":
-			return "construction"
-		"tool", "hoe", "scythe", "can", "bucket", "source_bucket", "grenade", "gun", "backpack":
-			return "equipment"
-		"seed", "fluid":
-			return "nature"
+		"block", "fluid":
+			return "blocks"
+		"piece", "fence":
+			return "shapes"
+		"gun", "grenade", "bow", "arrow", "shield":
+			return "combat"
+		"tool", "hoe", "scythe", "can", "bucket", "source_bucket", "backpack", "wrench":
+			return "tools"
+		"chest", "station":
+			return "stations"
+		"seed", "fertiliser":
+			return "plants"
+		"key":
+			return "switches"
+		"wire":
+			return "logic"
+		"cart":
+			return "travel"
+		"device":
+			return "machines"
 		"misc":
-			return "nature" if str(d.get("model", "")) == "produce" else "items"
-	return "items"
+			return "food" if str(d.get("model", "")) == "produce" else "materials"
+	return "materials"
+
+
+## Item ids in the order of the categories, each category in its table's order
+## (what the table does not name after it, in the catalog's).
+static func by_category(ids: Array) -> Array:
+	ItemCatalog.load_all()
+	category_of_item(&"")   # the tables read
+	var at := {}
+	for id in _tab_of:
+		at[id] = at.size()
+	var keyed: Array = []
+	for i in ids.size():
+		keyed.append([CATEGORIES.find(category_of_item(ids[i])), int(at.get(ids[i], 1 << 20)), i, ids[i]])
+	keyed.sort_custom(func(p, q) -> bool:
+		for k in 3:
+			if p[k] != q[k]:
+				return p[k] < q[k]
+		return false)
+	return keyed.map(func(k): return k[3])
 
 
 ## An input in words: "48 Stone", "12 any ore".
