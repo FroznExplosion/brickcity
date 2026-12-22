@@ -2499,6 +2499,18 @@ func _knight_room() -> void:
 	_ok("the pit keeps the board open (feet at the tiles' height over an open tile)", _kr_open(w, s).size() == 64)
 	_kr_go(w, s, PuzzleKnightRoom.NONE)
 	_ok("out at the entrance: the tiles shut, start again", not bool(s.data.fallen) and _kr_open(w, s).is_empty())
+	# Off the way, but caught by the hands on the wall's top: the feet hang at
+	# the tiles' height and never go down. It counts as the fall.
+	_kr_go(w, s, st)
+	var hung := _kr_off_way(s, st)
+	_kr_go(w, s, hung)
+	_kr_go(w, s, hung, -0.1)
+	_ok("hanging over the open tile: a moment to step back first", not bool(s.data.fallen))
+	for i in PuzzleKnightRoom.CATCH_TICKS:
+		_kr_go(w, s, hung, -0.1)
+	_ok("hanging on over it: fallen, every tile opens", bool(s.data.fallen) and _kr_open(w, s).size() == 64)
+	_kr_go(w, s, PuzzleKnightRoom.NONE)
+	_ok("and out by the entrance it starts again", not bool(s.data.fallen) and _kr_open(w, s).is_empty())
 	_kr_go(w, s, st)
 	_kr_go(w, s, _kr_q(pb0[1]))
 	_kr_go(w, s, _kr_q(pb0[2]))

@@ -8,6 +8,7 @@ extends SceneTree
 ##   godot --headless --path . --script res://tools/probes/room_roof_probe.gd
 
 const MASS := 0.1   # BrickPalette.MASS_PER_CELL
+const MOUTHS := 24
 const PLACES := [[0, 0, 2], [37, 1, 0], [74, 3, 1]]   # x, z, facing
 
 var _fail := 0
@@ -82,7 +83,51 @@ func _initialize() -> void:
 			root.remove_child(w)
 			w.free()
 		_ok("%s: nothing of it hangs loose (%d bricks%s)" % [kind, loose, said.left(160)], loose == 0)
+	_mouths(tension, times)
 	WiringTraps.edit_fn = Callable()
 	BrickTerrain.clear_terrain_edits()
 	print("room_roof_probe: %s (%d failed)" % ["passed" if _fail == 0 else "FAILED", _fail])
 	quit(1 if _fail > 0 else 0)
+
+
+## The dungeons' stairs and huts (DungeonWorld.lay_mouth), as the world places
+## them in the generated ground: nothing of a hut or a stair hangs loose.
+func _mouths(tension: float, times: float) -> void:
+	var done := 0
+	var bad := ""
+	var n := 0
+	for t in 400:
+		if done >= MOUTHS:
+			break
+		var p := DungeonWorld.place({"x": (t % 20) * 167 - 1600, "z": floori(t / 20.0) * 211 - 1600, "f": t % 4, "seed": 7 + t}, 100)
+		if p.is_empty():
+			continue
+		done += 1
+		BrickTerrain.clear_terrain_edits()
+		var w := MineWiring.new()
+		w.animate = false
+		root.add_child(w)
+		DungeonWorld.lay_mouth(w, p)
+		var r := {"origin": DungeonWorld.origin_of(p), "facing": int(p.f)}
+		var top := int(p.depth) * DungeonWorld.COURSE
+		var bx: Array = WiringDungeon.box(r, -3, 8, -3, top + 24, -2 - 2 * int(p.depth) - DungeonWorld.LANDING - 8, -1)
+		var res: Dictionary = TerrainCollapse.survey(bx[0], bx[1], tension, MASS, times)
+		for g: PackedInt32Array in res.groups:
+			@warning_ignore("integer_division")
+			var many := g.size() / 6
+			var own := 0
+			for i in range(0, g.size(), 6):
+				# Its own: the walls' stone, within its walls (rock may be dark too).
+				var ax: Array = WiringDungeon.box(r, -DungeonWorld.WALL, 5 + DungeonWorld.WALL, -3, top + 24,
+						-2 - 2 * int(p.depth) - DungeonWorld.LANDING - DungeonWorld.WALL, -3)
+				own += int(BrickTerrain.solid_at(g[i], g[i + 1], g[i + 2]) == WiringDungeon.wall_material()
+						and WiringDungeon._inside(Vector3i(g[i], g[i + 1], g[i + 2]), ax[0], ax[1]))
+			print("    mouth #%d: loose x%d, %d of them its own stone" % [t, many, own])
+			if own == 0:
+				continue   # a cave's rock the stair cut through: that may fall
+			n += many
+			bad += " #%d depth %d: %s x%d" % [t, int(p.depth), Vector3i(g[0], g[1], g[2]) - (r.origin as Vector3i) - Vector3i(0, top, 0), many]
+		root.remove_child(w)
+		w.free()
+	_ok("%d stairs and huts in the generated ground: nothing hangs loose (%d bricks%s)" % [done, n, bad.left(700)],
+			done == MOUTHS and n == 0)
