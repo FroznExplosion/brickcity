@@ -102,7 +102,10 @@ LMB, facing, wrench) and `mine_world.gd` (setup, check, shot, blast, save,
    2026-12-21** (46.10: the user left the "where" to Claude: underground,
    entered by a mouth on the surface (a hut and a stair), a 1024-stud region,
    30 %, kept from temples and towns; the world setting "dungeons";
-   `DungeonWorld`; probe 130 ok, gate part 41 ok). Next: D7, generated mine tracks. Worktree `C:\Users\lbaun\bc-dungeon`,
+   `DungeonWorld`; probe 130 ok, gate part 41 ok). **D7 DONE 2026-12-21**
+   (46.11: mine tracks between some trap rooms, the last ride, the wrong
+   turn; a deck that drops, carts that re-arm; probe 140 ok, gate part
+   47 ok). Stage 8 is complete. Worktree `C:\Users\lbaun\bc-dungeon`,
    branch `mine-dungeon` (godot-cpp junction linked: remove it first).
 6. **2b Ponder-style dioramas**: a small animated scene per part, played
    from the guide.

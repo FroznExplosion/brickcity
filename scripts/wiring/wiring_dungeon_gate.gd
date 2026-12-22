@@ -22,6 +22,8 @@ extends RefCounted
 ##             _sight_kits.
 ##   dungeon   (D6) shift + RMB: a whole dungeon and its vault: see
 ##             _dungeon_chain.
+##   tracks    (D7) the last ride, the wrong turn, the mine track, each laid
+##             by RMB on the trap stone: see _track_kits.
 ##   world     (D8) a dungeon the world places (DungeonWorld) in the real
 ##             ground near the player: see _world_dungeon.
 ##   picture   user://dev/wiring_dungeon_spikes.png, wiring_dungeon_arrows.png,
@@ -31,7 +33,8 @@ extends RefCounted
 ##             wiring_dungeon_laser.png, wiring_dungeon_smoke.png,
 ##             wiring_dungeon_guard.png, wiring_dungeon_vault.png,
 ##             wiring_dungeon_chest.png, wiring_dungeon_mouth.png,
-##             wiring_dungeon_stair.png.
+##             wiring_dungeon_stair.png, wiring_dungeon_lastride.png,
+##             wiring_dungeon_fork.png, wiring_dungeon_track.png.
 
 var g = null
 var w: Node = null
@@ -66,6 +69,11 @@ func run(gate) -> void:
 	g.check("lay: a trap stone facing +z lays a spike corridor (room %d)" % id,
 			ok and id > 0 and wr.rooms[id].kind == "spike_corridor")
 	if id == 0:
+		return
+	# `-- --gate=wiring --dungeon --tracks`: the track kits alone (D7).
+	if OS.get_cmdline_user_args().has("--tracks"):
+		wr.devices[s].setting = WiringDungeon.KINDS.find("guard_post")
+		await _track_kits(wr, s, stud, plate)
 		return
 	var r: Dictionary = wr.rooms[id]
 	g.check("lay: no part or wire missed (%s)" % [WiringDungeon.misses], WiringDungeon.misses.is_empty())
@@ -184,6 +192,7 @@ func run(gate) -> void:
 	await _heavy_kits(wr, s, y, stud, plate)
 	await _sight_kits(wr, s, y, stud, plate)
 	await _dungeon_chain(wr, s, y, stud, plate)
+	await _track_kits(wr, s, stud, plate)
 	await _world_dungeon(wr, s, stud, plate)
 
 
@@ -339,8 +348,9 @@ func _fresh_ground(wr: MineWiring, s: Vector3i) -> void:
 			wr.remove_device(e.at, false)
 	WiringTraps.flush(wr)
 	var t := WiringDungeon.TALL + WiringDungeon.COURSE
-	var under: Array = WiringDungeon.box(r, -5, WiringDungeon.WIDE + 4, -6 * WiringDungeon.COURSE, -WiringDungeon.COURSE - 1, -2, 22)
-	var over: Array = WiringDungeon.box(r, -5, WiringDungeon.WIDE + 4, t, t + 16 * WiringDungeon.COURSE, -2, 22)
+	# As far along as the longest kind (the mine track, 30).
+	var under: Array = WiringDungeon.box(r, -5, WiringDungeon.WIDE + 4, -6 * WiringDungeon.COURSE, -WiringDungeon.COURSE - 1, -2, 34)
+	var over: Array = WiringDungeon.box(r, -5, WiringDungeon.WIDE + 4, t, t + 16 * WiringDungeon.COURSE, -2, 34)
 	w.terrain_edited(BrickTerrain.fill_box(under[0], under[1], BrickTerrain.MAT_STONE, false))
 	w.terrain_edited(BrickTerrain.fill_box(over[0], over[1], 0, false))
 	await w._frames(30)
@@ -856,7 +866,9 @@ func _dungeon_chain(wr: MineWiring, s: Vector3i, y: int, stud: float, plate: flo
 ##   cover    every room's roof is under the generated ground with COVER
 ##            plates to spare.
 ##   stair    each step's air is clear over a solid tread and under a solid
-##            roof, from the hut's landing down to the entry's door.
+##            roof, from the hut's landing down to the entry's door. A roof
+##            open with air over it too is a cave running over the stair
+##            (it took the roof with its ceiling): reported, not a fault.
 ##   holds    some seconds on (the terrain's collapse has had its look), the
 ##            hut's roof and the stair's treads are still there.
 ##   walk     the player set on foot on the landing stands there (not in a
@@ -914,18 +926,34 @@ func _world_dungeon(wr: MineWiring, s: Vector3i, stud: float, plate: float) -> v
 		if under - hi.y < DungeonWorld.COVER:
 			low += " %s (%d)" % [rr.kind, under - hi.y]
 	g.check("world: every room's roof under the ground with %d plates to spare%s" % [DungeonWorld.COVER, low], low == "")
+	var caves: Array = []
 	var steps := func() -> String:
+		caves.clear()
 		var bad := ""
 		for st in depth:
 			var ka := -3 - 2 * st
 			var fl := (st + 1) * WiringDungeon.COURSE
-			if _solid(WiringDungeon.at(r, 2, fl, ka)) or _solid(WiringDungeon.at(r, 3, fl + DungeonWorld.TALL - 1, ka)) \
-					or not _solid(WiringDungeon.at(r, 2, fl - 1, ka)) \
-					or not _solid(WiringDungeon.at(r, 2, fl + DungeonWorld.TALL, ka)):
-				bad += " %d" % st
+			var why := ""
+			if _solid(WiringDungeon.at(r, 2, fl, ka)):
+				why += "air"
+			if _solid(WiringDungeon.at(r, 3, fl + DungeonWorld.TALL - 1, ka)):
+				why += "head"
+			if not _solid(WiringDungeon.at(r, 2, fl - 1, ka)):
+				why += "tread"
+			if not _solid(WiringDungeon.at(r, 2, fl + DungeonWorld.TALL, ka)):
+				# Open over the roof too: a cave runs over the stair here and
+				# took the roof with its ceiling -- a way in, as the design
+				# allows (46.10). Missing under solid ground: a fault.
+				if not _solid(WiringDungeon.at(r, 2, fl + DungeonWorld.TALL + DungeonWorld.ROOF, ka)):
+					caves.append(st)
+				else:
+					why += "roof"
+			if why != "":
+				bad += " %d:%s" % [st, why]
 		return bad
 	var bad0: String = steps.call()
-	g.check("world: each of the %d steps clear over a solid tread, under a roof, down to the entry's door (bad:%s)" % [depth, bad0], bad0 == "")
+	g.check("world: each of the %d steps clear over a solid tread, under a roof (or open to a cave: %s), down to the entry's door (bad:%s)"
+			% [depth, caves, bad0], bad0 == "")
 	for i in 6:
 		await w._frames(30)
 	var roof := WiringDungeon.at(r, 2, top + DungeonWorld.TALL + 1, k1 - 2)
@@ -955,4 +983,139 @@ func _world_dungeon(wr: MineWiring, s: Vector3i, stud: float, plate: float) -> v
 	# The camera at eye height (the hut is 15 plates, about 2.4 m: higher and
 	# it sits in the roof).
 	await g._picture(foot + Vector3(0, 1.0, 0), from - foot + Vector3(0, 0.6, 0), "wiring_dungeon_stair.png")
+
+
+## The room's cart (the first on its rails), or null.
+func _room_cart(wr: MineWiring, r: Dictionary):
+	for k in wr.carts:
+		if is_instance_valid(k) and WiringDungeon._inside(k.cell, r.lo, r.hi):
+			return k
+	return null
+
+
+## Stage 8 D7, the track kits, each laid by RMB on the trap stone:
+##   last     the last ride: the player gets in its cart and pushes it on (W
+##            for a second and a half): the deck drops under it in the real
+##            ground (the terrain's collapse), the cart gone, the player down
+##            in the pit.
+##   wrong    the wrong turn: three carts let go from its stop rail by its
+##            button in turn: two held at the far station, the third takes
+##            the turn and drops with its deck.
+##   track    the mine track: the player gets in, presses the button from the
+##            seat: carried over the hump to the far station, held there, the
+##            player still in it.
+##   picture  wiring_dungeon_lastride.png (down the rails from behind the
+##            cart), wiring_dungeon_fork.png (the fork from the start),
+##            wiring_dungeon_track.png (the hump and the station).
+func _track_kits(wr: MineWiring, s: Vector3i, stud: float, plate: float) -> void:
+	var feet := func(r: Dictionary, i: int, dy: int, k: int) -> Vector3:
+		var c := WiringDungeon.at(r, i, dy, k)
+		return Vector3((c.x + 0.5) * stud, c.y * plate + 0.05, (c.z + 0.5) * stud)
+	# --- the last ride
+	var r := await _next_kind(wr, s, "last_ride", "the last ride")
+	if r.is_empty():
+		return
+	var cart = _room_cart(wr, r)
+	await g._picture(feet.call(r, 2, 0, 12) + Vector3(0, 0.3, 0), (feet.call(r, 2, 0, -1) - feet.call(r, 2, 0, 12)) + Vector3(0, 1.6, 0),
+			"wiring_dungeon_lastride.png")
+	w.set_on_foot(true, feet.call(r, 3, 0, 1))
+	await w._frames(20)
+	if cart != null:
+		w.enter_cart(cart)
+	var rode: bool = cart != null and w.riding_cart == cart
+	var push := [true]
+	WiringCart.ride_fn = func() -> int: return 1 if push[0] else 0
+	var deck := WiringDungeon.at(r, 2, -2, 12)
+	var floor_y: float = r.origin.y * plate
+	var low := INF
+	var t0 := Time.get_ticks_msec()
+	for i in 300:
+		await w._frames(2)
+		if Time.get_ticks_msec() - t0 > 1500:
+			push[0] = false
+		var f: Vector3 = w.player_feet_local()
+		low = minf(low, f.y)
+		if not _solid(deck) and f.y < floor_y - 1.0 and _room_cart(wr, r) == null:
+			break
+	WiringCart.ride_fn = Callable()
+	g.check("last: in the cart (%s), pushed on: the deck drops under it (%s), the cart gone (%s), the player down in the pit (%.2f m under the floor)"
+			% [rode, not _solid(deck), _room_cart(wr, r) == null, floor_y - low],
+			rode and not _solid(deck) and _room_cart(wr, r) == null and low < floor_y - 1.0)
+	w.set_on_foot(false)
+	# --- the wrong turn
+	r = await _next_kind(wr, s, "wrong_turn", "the wrong turn")
+	if r.is_empty():
+		return
+	await g._picture(feet.call(r, 2, 0, 9) + Vector3(0, 0.3, 0), (feet.call(r, 1, 0, 0) - feet.call(r, 2, 0, 9)) + Vector3(0, 1.8, 0),
+			"wiring_dungeon_fork.png")
+	var lng := int(r.long)
+	var stn := WiringDungeon.at(r, 1, 0, lng - 3)
+	var wdeck := WiringDungeon.at(r, WiringDungeon.TURN_I, -2, 14)
+	var ends := []
+	for n in 3:
+		if n > 0:
+			for k in wr.carts.duplicate():
+				if WiringDungeon._inside(k.cell, r.lo, r.hi):
+					wr.remove_cart(k, false)
+			wr.place_cart(WiringDungeon.at(r, 1, 0, 2), WiringDungeon.SIDES[int(r.facing)])
+		await w._frames(6)
+		cart = _room_cart(wr, r)
+		wr.use_device(WiringDungeon.at(r, 0, 0, 2))
+		var end := "-"
+		var turned := false
+		var right: Vector3i = WiringDungeon.SIDES[WiringDungeon.face(r, "right")]
+		for i in 200:
+			await w._frames(2)
+			if not is_instance_valid(cart) or not wr.carts.has(cart):
+				end = "gone"
+				break
+			if cart.cell == stn and cart.held:
+				end = "station"
+				break
+			# On the turn's line: its i (studs right of the left wall) is TURN_I.
+			var rel: Vector3i = cart.cell - (r.origin as Vector3i)
+			turned = turned or rel.x * right.x + rel.z * right.z == WiringDungeon.TURN_I
+		if end == "-" and is_instance_valid(cart):
+			end = "at %s, %.1f m/s%s" % [cart.cell, cart.speed, ", turned" if turned else ""]
+		ends.append(end)
+	g.check("wrong: three carts let go in turn: %s; the turn's deck dropped (%s; release bricks %s)" % [ends, not _solid(wdeck),
+			_releases(wr, r)],
+			ends == ["station", "station", "gone"] and not _solid(wdeck))
+	# --- the mine track
+	r = await _next_kind(wr, s, "mine_track", "a mine track")
+	if r.is_empty():
+		return
+	lng = int(r.long)
+	cart = _room_cart(wr, r)
+	w.set_on_foot(true, feet.call(r, 3, 0, 4))
+	await w._frames(20)
+	if cart != null:
+		w.enter_cart(cart)
+	await w._frames(10)
+	var before := "cart at start %s, held %s, ridden %s, stop powered %s" % [cart != null and cart.cell == WiringDungeon.at(r, 2, 0, 2),
+			cart.held if cart != null else false, w.riding_cart == cart, WiringRails.powered(wr, WiringDungeon.at(r, 2, 0, 2))]
+	var btn_ok := wr.use_device(WiringDungeon.at(r, 3, 0, 2))
+	var lit := false
+	for i in 6:
+		await w._frames(2)
+		lit = lit or WiringRails.powered(wr, WiringDungeon.at(r, 2, 0, 2))
+	var station := WiringDungeon.at(r, 2, 0, lng - 3)
+	var top := 0
+	for i in 300:
+		await w._frames(2)
+		if cart != null and is_instance_valid(cart):
+			top = maxi(top, cart.cell.y - int(r.origin.y))
+			if cart.cell == station and cart.held:
+				break
+	var fp: Vector3 = w.player_feet_local()
+	var at_stn := feet.call(r, 2, 0, lng - 3) as Vector3
+	g.check("track: in the cart, the button from the seat: over the hump (%d plates up), held at the far station (%s), the player with it (%.2f m off) [%s; button %s, stop lit %s]"
+			% [top, cart.cell if cart != null else "-", Vector2(fp.x - at_stn.x, fp.z - at_stn.z).length(), before, btn_ok, lit],
+			cart != null and cart.cell == station and cart.held and top == 2 * WiringDungeon.COURSE
+			and w.riding_cart == cart and Vector2(fp.x - at_stn.x, fp.z - at_stn.z).length() < 0.6)
+	w._leave_cart()
+	w.set_on_foot(false)
+	# From near the way in, along the rails to the hump.
+	var hump := feet.call(r, 2, 2 * WiringDungeon.COURSE, 14) as Vector3
+	await g._picture(hump, (feet.call(r, 4, 0, 1) as Vector3) - hump + Vector3(0, 1.6, 0), "wiring_dungeon_track.png")
 

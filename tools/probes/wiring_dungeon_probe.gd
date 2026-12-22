@@ -106,6 +106,17 @@ extends SceneTree
 ##             a solid tread), the chain a piece a tick from the entry at the
 ##             stair's foot, nothing missed; the region done, nothing more
 ##             there; saved and loaded, the regions done kept.
+##   tracks    (D7, MineWiring.md 46.11) a dungeon's plan puts mine tracks
+##             between some trap rooms (never after the entry or before the
+##             vault, never two together, at most two). The MINE TRACK: its
+##             cart held at the stop rail until the button, then the
+##             boosters take it over the hump to the far station and it is
+##             held there. THE LAST RIDE: someone on the deck: it holds; a cart
+##             pushed in: the deck drops after the delay, the cart, its rails
+##             and the deck gone -- spent, not broken; re-armed: deck, rails and
+##             cart back. THE WRONG TURN: two carts go straight on to the far
+##             station, the third takes the turn and drops with the deck.
+##             Saved: a room's carts; taken: its carts gone.
 
 var _pass := 0
 var _fail := 0
@@ -245,6 +256,8 @@ func _init() -> void:
 	_stone_dungeon()
 	print("world")
 	_world()
+	print("tracks")
+	_tracks()
 	WiringFloor.hurt_fn = Callable()
 	WiringTraps.edit_fn = Callable()
 	print("wiring_dungeon_probe: %d ok, %d failed" % [_pass, _fail])
@@ -931,7 +944,8 @@ func _plan() -> void:
 	for sd in range(1, 80):
 		var p := WiringDungeon.plan(sd)
 		same = same and str(p) == str(WiringDungeon.plan(sd))
-		var kinds: Array = p.kinds
+		# The trap rooms: the mine tracks between them (D7) left out.
+		var kinds: Array = (p.kinds as Array).filter(func(k): return k != "mine_track")
 		counts[int(p.traps)] = true
 		ends_ok = ends_ok and kinds[0] == "entry" and kinds[-1] == "vault" and kinds.size() == int(p.traps) + 2 \
 				and int(p.traps) >= 2 and int(p.traps) <= 5 and WiringDungeon.VAULT_PUZZLES.has(str(p.puzzle))
@@ -1246,3 +1260,153 @@ func _world() -> void:
 	PuzzleSites.reseal(w)
 	DungeonWorld.from_save({})
 	DungeonWorld.ground_fn = Callable()
+
+
+## Carts and the wiring together for `seconds`: carts every 0.05 s, the tick
+## every 0.1 s (as the world runs them).
+var _steps := 0
+
+
+func _drive(seconds: float) -> void:
+	var n := maxi(int(round(seconds / 0.05)), 1)
+	for i in n:
+		_w.step_carts(0.05)
+		_steps += 1
+		if _steps % 2 == 0:
+			_w.tick()
+
+
+func _cart_in(r: Dictionary):
+	for k in _w.carts:
+		if is_instance_valid(k) and WiringDungeon._inside(k.cell, r.lo, r.hi):
+			return k
+	return null
+
+
+func _tracks() -> void:
+	# --- the plan
+	var with := 0
+	var bad := ""
+	for sd in 200:
+		var kinds: Array = WiringDungeon.plan(sd).kinds
+		var t := kinds.count("mine_track")
+		with += 1 if t > 0 else 0
+		if t > WiringDungeon.MAX_TRACKS or kinds[1] == "mine_track" or kinds[kinds.size() - 2] == "mine_track":
+			bad += " %d" % sd
+		for j in range(1, kinds.size()):
+			if kinds[j] == "mine_track" and kinds[j - 1] == "mine_track":
+				bad += " %d" % sd
+	_ok("tracks: mine tracks between trap rooms in %d of 200 dungeons, never after the entry, before the vault, two together, more than %d (bad:%s)"
+			% [with, WiringDungeon.MAX_TRACKS, bad], with > 30 and bad == "")
+	_w.clear()
+	# --- the mine track
+	var r := _laid("mine_track", Vector3i(4000, 0, 0), 5)
+	if r.is_empty():
+		return
+	var cart = _cart_in(r)
+	var start := WiringDungeon.at(r, 2, 0, 2)
+	var station := WiringDungeon.at(r, 2, 0, int(r.long) - 3)
+	_drive(1.0)
+	var held: bool = cart != null and cart.cell == start and cart.held
+	_w.use_device(WiringDungeon.at(r, 3, 0, 2))
+	var top := -100
+	var fast := 0.0
+	for i in 160:
+		_drive(0.05)
+		if cart != null and is_instance_valid(cart):
+			top = maxi(top, cart.cell.y)
+			fast = maxf(fast, cart.speed)
+	_ok("tracks: the mine track's cart held at its stop rail (%s); the button: the boosters take it (%.1f m/s), over the hump (%d plates up), held at the far station (%s)"
+			% [held, fast, top, cart.cell if cart != null else "-"],
+			held and fast > 4.5 and top == 2 * WiringDungeon.COURSE and cart.cell == station and cart.held)
+	_w.clear()
+	# --- the last ride
+	r = _laid("last_ride", Vector3i(4100, 0, 0), 5)
+	if r.is_empty():
+		return
+	var id := int(r.id)
+	var deck := WiringDungeon.at(r, 3, -1, 12)
+	var end := WiringDungeon.at(r, 2, 0, 13)
+	_bodies = [_feet_on(r, 3, 0, 12)]
+	_drive(3.0)
+	_bodies = []
+	var walked := _w._solid(deck)
+	cart = _cart_in(r)
+	if cart != null:
+		cart.speed = 2.5
+	var reached := false
+	var dropped_with := false
+	for i in 100:
+		_drive(0.05)
+		if cart != null and is_instance_valid(cart) and cart.cell == end:
+			reached = true
+		var rel := [WiringDungeon.at(r, 2, -6, 8), WiringDungeon.at(r, 3, -6, 8)]
+		if _all_on(rel) and not dropped_with:
+			# The terrain's collapse takes the deck off its released bricks.
+			dropped_with = cart != null and is_instance_valid(cart)
+			_drop_relay(r)
+		if dropped_with and _cart_in(r) == null:
+			break
+	_drive(0.2)
+	var deck_rails := 0
+	for e: Dictionary in r.stock:
+		if str(e.item).ends_with("rail") and r.spent.has(e.at):
+			deck_rails += 1
+	_ok("tracks: the last ride: walked over, the deck holds (%s); a cart pushed in rolls to the rails' end (%s), the deck drops under it, the cart gone (%s), its %d deck rails spent, none broken (%d), the cart the room's (%s)"
+			% [walked, reached, _cart_in(r) == null, deck_rails, r.broken.size(), r.cart_spent],
+			walked and reached and dropped_with and _cart_in(r) == null and deck_rails >= 6 and r.broken.is_empty() and r.cart_spent)
+	_drive(3.0)
+	_away_rearm(r)
+	cart = _cart_in(r)
+	var back := 0
+	for e: Dictionary in r.stock:
+		if _w.devices.has(e.at) and String(_w.devices[e.at].item) == str(e.item):
+			back += 1
+	_ok("tracks: re-armed: the deck (%s), every part (%d of %d) and the cart at the start (%s)"
+			% [_w._solid(deck), back, r.stock.size(), cart.cell if cart != null else "-"],
+			_w._solid(deck) and back == r.stock.size() and cart != null and cart.cell == WiringDungeon.at(r, 2, 0, 1)
+			and not WiringDungeon.needs(_w, r))
+	var saved := WiringDungeon.to_save(_w)
+	var json = JSON.parse_string(JSON.stringify(saved))
+	WiringDungeon.restore(_w, json)
+	var r2: Dictionary = _w.rooms.get(id, {})
+	_ok("tracks: saved and restored, the room's cart (%s)" % [r2.get("carts", [])],
+			(r2.get("carts", []) as Array).size() == 1 and r2.carts[0].at == WiringDungeon.at(r, 2, 0, 1))
+	_w.clear()
+	# --- the wrong turn
+	r = _laid("wrong_turn", Vector3i(4200, 0, 0), 5)
+	if r.is_empty():
+		return
+	var lng := int(r.long)
+	var stn := WiringDungeon.at(r, 1, 0, lng - 3)
+	var wrong_end := WiringDungeon.at(r, WiringDungeon.TURN_I, 0, 16)
+	var stops := []
+	for n in 3:
+		cart = _cart_in(r)
+		if n > 0:
+			for k in _w.carts.duplicate():
+				_w.remove_cart(k, false)
+			cart = _w.place_cart(WiringDungeon.at(r, 1, 0, 2), WiringDungeon.SIDES[int(r.facing)])
+		_drive(0.5)
+		_w.use_device(WiringDungeon.at(r, 0, 0, 2))
+		var went_wrong := false
+		var dropped := false
+		for i in 120:
+			_drive(0.05)
+			# The turn's line: the column of the rails' i = TURN_I (world z here).
+			if cart != null and is_instance_valid(cart) and cart.cell.z == wrong_end.z:
+				went_wrong = true
+			var rel := [WiringDungeon.at(r, WiringDungeon.TURN_I, -6, 11), WiringDungeon.at(r, WiringDungeon.TURN_I + 1, -6, 11)]
+			if _all_on(rel) and not dropped:
+				dropped = true
+				_drop_relay(r)
+		_drive(0.3)
+		stops.append("gone" if not is_instance_valid(cart) or not _w.carts.has(cart) else ("station" if cart.cell == stn else str(cart.cell)))
+		if went_wrong:
+			stops[n] += " (turned)"
+	_ok("tracks: the wrong turn: two carts to the far station, the third takes the turn and drops (%s)" % [stops],
+			stops[0] == "station" and stops[1] == "station" and str(stops[2]).begins_with("gone") and str(stops[2]).ends_with("(turned)"))
+	WiringDungeon.take_room(_w, int(r.id))
+	_ok("tracks: the room taken, its carts with it (%d left)" % _w.carts.size(), _w.carts.is_empty())
+	_w.clear()
+
