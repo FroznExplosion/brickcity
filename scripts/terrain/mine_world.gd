@@ -737,6 +737,11 @@ func generate(s: Dictionary) -> void:
 	_streamer.name = "Streamer"
 	_streamer.near_radius = near
 	_streamer.keep_radius = near + 2
+	# Hills hide what is behind them (TerrainVisibility.md 8, B3):
+	# `-- --occlusion` (A/B while measured).
+	if "--occlusion" in OS.get_cmdline_user_args():
+		_streamer.occluders = true
+		get_viewport().use_occlusion_culling = true
 	_streamer.world_half = 1 << 20
 	# The ground never casts into the sun's shadow map. It did (the sun moves,
 	# so it cannot be baked as the heightfield test bakes it), and a brick top
@@ -7021,6 +7026,8 @@ func _run_stop_gate() -> void:
 	print("[mine-stop] isles %s" % (_islands.report() if _islands != null else "in the ground tiles (--no-island-pieces)"))
 	if _far_islands != null:
 		print("[mine-stop] far isles %s" % _far_islands.report())
+	if _streamer.occluders:
+		print("[mine-stop] occluders: %d tiles, bake mean %.1f ms" % [_streamer.occ_n, _streamer.occ_ms / maxf(1.0, float(_streamer.occ_n))])
 	if "--stop-lakes" in OS.get_cmdline_user_args():
 		_print_tree_ground()
 	if _trees != null:

@@ -597,3 +597,34 @@ four held back 6-12 s by heat, so trust the counts over the times):
 No gain; the mine world now starts with it off (`under` 0). The code stays:
 `-- --under=1.26` turns it on, for B2 if that is ever built.
 
+
+## 8. Step 6, B3: hills hiding what is behind them -- measured, left off (2026-12-21)
+
+**The estimate** (`tools/probes/occlusion_estimate_probe.gd`, headless): 6
+spots of the default world, every surface tile within 8 tiles baked and 25
+points on its top tested against the ground's heights from the eye. On
+foot (1.6 m up) 61 % of the tiles and 62 % of their triangles have no point
+seen; from 30 m up, 6 %. An upper bound: it counts every tile round the
+eye, those behind it and off the screen included (frustum culling already
+skips them), and a tile with a seen slope but no seen sample point.
+
+**Built** (off): `TerrainOccluder.arrays` -- a tile's ground as 4-stud
+cells at their columns' lowest top, a top only where every column is solid
+at that height (no top over an overhang's air or under an island), walls
+between cells only where the higher cell's edge is solid all the way down
+(no cave mouth walled over); baked with the tile on its worker (mean 3.5
+ms a tile), an `OccluderInstance3D` a tile; `-- --occlusion` bakes them and
+turns the viewport's occlusion culling on.
+
+**Measured** (`--gate=stop --walk --stop-mobs`, off/on, on/off, nothing else
+windowed): triangles 0.91 / 0.92 M off, 0.89 / 0.89 M on (-2 to 3 %); main
+thread 2.84 / 2.82 ms off, 2.74 / 2.70 ms on; GPU median too noisy here to
+read (1.0 and 3.3 ms for the same "off"). What is left on screen after
+frustum culling is mostly in sight, and a tile half behind a hill is drawn
+whole. **Not turned on**: a few % of triangles for a GPU that already
+spends a few ms. The code stays for a weaker machine or a city.
+
+**Left of the plan** (section 4): A2 (load underground by search) and A3
+(sealed pockets as rock) save bake time, not draws; B2 for surface tiles'
+underground parts was measured as B1 (no gain, above). None is worth
+building on today's numbers without a frame budget that is short.
