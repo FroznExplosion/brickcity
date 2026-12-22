@@ -1432,10 +1432,11 @@ the caves on the bricks, a cave's step is a pattern brick's edge, and the
 running bond's odd offset (7) puts the seam between two columns on every
 other course only: a step is one course, never two or three, so the tall
 slopes have none to stand on (the one-course slopes go 8937 -> 11023).
-**Not switched on: the user to decide** (`bricks.jagged_caves`,
-worldgen_presets.gd; it changes the caves, so saved mine worlds' caves would
-differ at their edges). On, that check is to go with it (it asks for steps
-the bond no longer makes).
+**Switched on, 2026-12-22, the user's call** (`bricks.jagged_caves`,
+worldgen_presets.gd; `--no-jagged` for the old caves). Saved mine worlds'
+caves differ at their edges. The edge_slopes check now asks for tall cave
+slopes only with the rule off (on, it prints the count and says none are
+expected: it asked for steps the bond no longer makes).
 
 ### 28.2 `island_cell` kept a column
 
