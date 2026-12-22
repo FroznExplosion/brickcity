@@ -31,6 +31,9 @@ const TURN := 35.0
 const TURNS := {"can": 75.0, "key": 60.0}
 ## A corner piece's: its slopes toward the eye, not its square backs.
 const CORNER_TURN := -60.0
+## A placed part's: its front and a side toward the eye; a gate's sign.
+const PART_TURN := -50.0
+const GATE_TURN := -20.0
 
 
 static func make(d: Dictionary) -> Node3D:
@@ -52,6 +55,8 @@ static func make(d: Dictionary) -> Node3D:
 		var turn := float(TURNS.get(kind, TURN))
 		if str(d.get("detail", "")).begins_with("SlopeCorners"):
 			turn = CORNER_TURN
+		elif kind == "device" and WiringLooks.has_part_model(d.id):
+			turn = GATE_TURN if WiringLooks.is_gate(d.id) else PART_TURN
 		b = Basis(Vector3.UP, deg_to_rad(turn)).scaled(Vector3.ONE * float(SIZES.get(kind, SIZE)))
 		var low := INF
 		for c in inner.get_children():

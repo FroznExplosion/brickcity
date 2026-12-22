@@ -456,9 +456,11 @@ func _process(delta: float) -> void:
 			_hold_place = REPEAT
 	else:
 		rmb_repeat = false
-	# The wrench (Docs/MineWiring.md 14): cables through walls, the readout.
+	# The wrench (Docs/MineWiring.md 14): cables through walls, the readout; a
+	# wire or a part in the hand: the name of the part looked at (47).
 	if host.wiring != null:
-		host.wiring.show_wrench(hand_kind() == "wrench", target)
+		var hk := hand_kind()
+		host.wiring.show_wrench(hk == "wrench", target, hk == "wire" or hk == "device")
 
 
 # ---------------------------------------------------------------------------

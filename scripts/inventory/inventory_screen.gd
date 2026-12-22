@@ -1061,6 +1061,9 @@ func tip_lines(c: Control) -> Array:
 		return []
 	var out2: Array = [[ItemCatalog.label(st), McStyle.TIP_NAME]]
 	var d := ItemCatalog.get_def(st.id)
+	var group := WiringGuide.group_of(st.id)
+	if group != "":
+		out2.append(["Wiring: %s" % group, McStyle.TIP_GROUP])
 	for line in _wrap(str(d.get("description", "")), 40):
 		out2.append([line, McStyle.TIP_GREY])
 	if s.addr.is_empty() and s.show_count == 0 and inv.creative:

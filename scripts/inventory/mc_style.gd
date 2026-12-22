@@ -27,6 +27,7 @@ const TIP_EDGE_TOP := Color(0.314, 0.0, 1.0, 0.45)
 const TIP_EDGE_BOTTOM := Color(0.157, 0.0, 0.5, 0.45)
 const TIP_NAME := Color("ffffff")
 const TIP_GREY := Color("aaaaaa")
+const TIP_GROUP := Color("ffb05a")
 const TIP_RED := Color("ff5555")
 const TIP_GREEN := Color("55ff55")
 

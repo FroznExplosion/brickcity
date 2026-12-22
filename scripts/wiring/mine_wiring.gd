@@ -3271,13 +3271,15 @@ func readout(target: Dictionary) -> String:
 
 
 ## The builder tells the wiring each frame whether the wrench is in the hand
-## and what is looked at: the x-ray cables and the readout follow.
-func show_wrench(on: bool, target: Dictionary) -> void:
+## and what is looked at: the x-ray cables and the readout follow. `part`: a
+## wire or a part is in the hand instead, and only the name of the part looked
+## at shows (WiringLooks.part_name).
+func show_wrench(on: bool, target: Dictionary, part := false) -> void:
 	if _xray_tiles != null:
 		_xray_tiles.visible = on
 		_xray_cable.visible = on
 	if _readout != null:
-		var t := readout(target) if on else ""
+		var t := readout(target) if on else (WiringLooks.part_name(self, target) if part else "")
 		_readout.text = t
 		_readout.visible = t != ""
 
@@ -3497,6 +3499,9 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			var plate := _add_box(root, Vector3(_stud * 0.9, _plate * 0.7, _stud * 0.9), Vector3(0, _plate * 0.35, 0),
 					_mat(Color(0.62, 0.6, 0.55), 0.55))
 			plate.name = "Plate"
+			# The pad to step on: what tells it from any other tile.
+			_add_box(plate, Vector3(_stud * 0.6, _plate * 0.12, _stud * 0.6), Vector3(0, _plate * 0.38, 0),
+					_mat(Color(0.5, 0.48, 0.44), 0.55))
 		"trip":
 			_add_box(root, Vector3(_stud * 0.5, _plate * 0.5, _stud * 0.5), Vector3(0, _plate * 0.25, 0), stone)
 			_add_box(root, Vector3(_stud * 0.14, _plate * 2.4, _stud * 0.14), Vector3(0, _plate * 1.5, 0),
@@ -3682,7 +3687,8 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			rod.visible = false
 		"gate":
 			# A slab, a coloured brick on it, an arrow at the front (+x before
-			# the turn), a light on top that glows while the output is on.
+			# the turn), a light on top at the front that glows while the
+			# output is on, its name behind that and on its back (WiringLooks).
 			var col: Color = def.get("colour", Color.GRAY)
 			var turn := Node3D.new()
 			turn.name = "Turn"
@@ -3695,12 +3701,13 @@ func _device_node(c: Vector3i, item: StringName, facing := 0) -> Node3D:
 			glow.emission_enabled = true
 			glow.emission = col.lightened(0.3)
 			glow.emission_energy_multiplier = 0.0
-			var lamp := _add_box(turn, Vector3(_stud * 0.3, _plate * 0.4, _stud * 0.3), Vector3(0, _plate * 2.8, 0), glow)
+			var lamp := _add_box(turn, Vector3(_stud * 0.16, _plate * 0.4, _stud * 0.5), Vector3(_stud * 0.27, _plate * 2.8, 0), glow)
 			lamp.name = "Glow"
 			if str(def.get("op", "")) == "compare":
 				WiringTraps.add_threshold_label(root, _plate)
 			if str(def.get("op", "")) == "dice" or str(def.get("op", "")) == "timer":
 				WiringLogic.add_label(root, _plate)
+	WiringLooks.sign_part(self, root, item, facing)
 	return root
 
 
