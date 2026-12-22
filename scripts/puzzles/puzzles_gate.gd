@@ -1831,8 +1831,16 @@ func _water_levels(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, r
 		while not (s.data.run as Dictionary).is_empty() and Time.get_ticks_msec() - t0 < 20000:
 			await w.get_tree().process_frame
 		var run_s := (Time.get_ticks_msec() - t0) / 1000.0
+		# The real water settles after the run ends: with more of the world's
+		# water awake it can take a second or two (2026-12-22: read at 20
+		# frames it was still running, [-1, -1, 0, 4]; 2 s later as the model).
 		await w._frames(20)
 		var r := _wl_read(wr, s)
+		var settle := 0
+		while (r[0] != s.data.depth or int(r[1]) != units0) and settle < 30:
+			await w._frames(10)
+			r = _wl_read(wr, s)
+			settle += 1
 		print("[puzzles-gate] water levels: move %d (wheel %d): %d tiles in %.1f s; real %s, model %s, units %d" % [i, k, tiles, run_s,
 				str(r[0]), str(s.data.depth), int(r[1])])
 		if tiles == 0 or r[0] != s.data.depth or int(r[1]) != units0:
