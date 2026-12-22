@@ -4167,7 +4167,19 @@ void BrickTerrain::set_light_centre(Vector2i tile) {
     g_light_cx.store(tile.x, std::memory_order_relaxed);
 }
 
-void BrickTerrain::set_flat_mode(bool on) { g_flat_mode = on; }
+/// A setting the PACKER reads: when it changes, the kept tiles (packed_tile)
+/// were laid under the old one, so none may be handed out again. Without it
+/// curves switched on or off kept the old pieces: holes where a curve was,
+/// two tops where one came (terrain_probe, "curved ground").
+template <typename T>
+static void set_packer_setting(T &setting, T value) {
+    if (setting != value) {
+        setting = value;
+        brick::bump_field_version();
+    }
+}
+
+void BrickTerrain::set_flat_mode(bool on) { set_packer_setting(g_flat_mode, on); }
 
 void BrickTerrain::set_behind_faces(bool on) {
     g_behind_faces.store(on, std::memory_order_relaxed);
@@ -4244,22 +4256,22 @@ bool BrickTerrain::behind_wanted(int tx, int sy, int tz) {
     return hi > cy - BEHIND_PLATES && lo < cy + BEHIND_PLATES;
 }
 
-void BrickTerrain::set_plate_steps(bool on) { g_plate_steps = on; }
+void BrickTerrain::set_plate_steps(bool on) { set_packer_setting(g_plate_steps, on); }
 bool BrickTerrain::get_plate_steps() { return g_plate_steps; }
 
-void BrickTerrain::set_smooth_terrain(bool on) { g_smooth_terrain = on; }
+void BrickTerrain::set_smooth_terrain(bool on) { set_packer_setting(g_smooth_terrain, on); }
 bool BrickTerrain::get_smooth_terrain() { return g_smooth_terrain; }
 void BrickTerrain::set_shelves(double bricks, double share) {
-    g_shelf_bricks = (float)std::max(0.0, bricks);
-    g_shelf_share = (float)std::clamp(share, 0.0, 0.9);
+    set_packer_setting(g_shelf_bricks, (float)std::max(0.0, bricks));
+    set_packer_setting(g_shelf_share, (float)std::clamp(share, 0.0, 0.9));
 }
 Vector2 BrickTerrain::get_shelves() { return Vector2(g_shelf_bricks, g_shelf_share); }
 void BrickTerrain::set_curve_step(int studs) { g_curve_step = std::max(1, studs); }
 int BrickTerrain::get_curve_step() { return g_curve_step; }
-void BrickTerrain::set_smooth_slopes(bool on) { g_smooth_slopes = on; }
+void BrickTerrain::set_smooth_slopes(bool on) { set_packer_setting(g_smooth_slopes, on); }
 bool BrickTerrain::get_smooth_slopes() { return g_smooth_slopes; }
 void BrickTerrain::set_curve_slope(double plates_per_stud) {
-    g_curve_slope = (float)std::max(0.0, plates_per_stud);
+    set_packer_setting(g_curve_slope, (float)std::max(0.0, plates_per_stud));
 }
 double BrickTerrain::get_curve_slope() { return (double)g_curve_slope; }
 
@@ -7422,7 +7434,7 @@ static void place_voxel_details(const TileSample &s, int x0, int z0, int x1, int
 static int g_coarse_smooth_step = 8;
 /// The rings past the first plain smooth ground (build_coarse_plain).
 static bool g_coarse_plain = false;
-void BrickTerrain::set_slope_pieces(bool on) { brick::g_slope_pieces = on; }
+void BrickTerrain::set_slope_pieces(bool on) { set_packer_setting(brick::g_slope_pieces, on); }
 void BrickTerrain::set_edge_slopes(bool on) { brick::g_edge_slopes = on; }
 int64_t BrickTerrain::detail_key(int kind, Vector3 world_origin, Vector3 y_axis, Vector3 z_axis) {
     return ::detail_key(kind, world_origin, y_axis, z_axis);
