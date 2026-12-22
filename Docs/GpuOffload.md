@@ -191,7 +191,7 @@ Owner: weapons and effects.
 | Building brick meshes (bands, chamfered near meshes, studs) | Godot 4.6 offers no simple, supported way to draw a mesh straight from a compute shader's buffer (it would be copied back through the CPU); the cost found was the UPLOAD, and that is on workers already (PerfCaps.md 4) |
 | Physics, joints, the brick attachment rule | Branchy, sequential, and the answer is needed on the CPU this tick |
 | AI: sight lines, choices, navigation | The same: small queries whose answer the CPU needs at once; a GPU round trip is slower than the query |
-| Occlusion culling | Godot 4.6's is a CPU raster of occluders; GPU-driven culling is not in the engine |
+| Occlusion culling | Godot 4.6's is a CPU raster of occluders; GPU-driven culling is not in the engine (4.8 lets a compute shader write a MultiMesh's draw count: RenderPlan.md 8.2) |
 | Wind, layer lines, the PBR sets, weather on surfaces | Already on the GPU (shaders) |
 
 ## 4. Texture streaming (Godot 4.8)
@@ -216,10 +216,11 @@ So for dedicated cards it is not a speed-up today; it is what lets the sets GROW
 more sets per material, leaves by colour -- without a 4 GB card running out. On integrated
 graphics it gives RAM back now.
 
-Open before relying on it: 4.8 is in beta (4.8-beta2, 2026-10-29; stable planned for late
-2026), and whether its streaming reaches texture ARRAYS bound as global shader uniforms and
-sampled with `textureGrad` -- all of ours -- is untested. Until then the lever is a slice's
-size: 1K instead of 2K quarters its memory (Docs/PbrWood.md 1.2).
+Answered 2026-12-22 (4.8 stable): **it does not reach our textures.** It works on one new
+type, `StreamedTexture2D`, a plain 2D texture; there is no streamed ARRAY type, and all of ours
+are arrays (Docs/RenderPlan.md 7 has what to do instead). The lever stays a slice's size: 1K
+instead of 2K quarters its memory (Docs/PbrWood.md 1.2; the sets have been 1K since 2026-12-01,
+42 MB, so the ~165-175 MB above is the 2K figure).
 
 ## 5. Order, if this is taken up
 

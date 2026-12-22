@@ -275,6 +275,10 @@ struct FitParams {
     bool running = false;
     /// The bond's shares by count of 2x2, 2x4, 2x6 ("bond_shapes").
     double run_share[3] = { 0.15, 0.70, 0.15 };
+    /// The share of the bond's long bricks turned across the layer's way
+    /// ("bond_turn"; TerrainGen2 29): 0 rows all one way (each layer's rows
+    /// along x or z), 0.5 bricks both ways alike in every course.
+    double run_turn = 0.0;
 };
 
 struct Brick {
@@ -1266,6 +1270,7 @@ FitParams parse(const Dictionary &d) {
         p.run_share[2] = (double)bs.get("2x6", 0.0);
         if (p.run_share[0] + p.run_share[1] + p.run_share[2] <= 0.0) p.run_share[1] = 1.0;
     }
+    p.run_turn = std::clamp((double)d.get("bond_turn", 0.0), 0.0, 1.0);
     const double aim = (double)d.get("aim", 0.0);
     // Every band's mix; the shapes are the union, 1x1 always among them.
     struct Raw {
@@ -1361,6 +1366,8 @@ struct brick::PatternLib {
     double ms = 0.0;                    ///< to build
     std::unordered_map<std::string, int64_t> count;   ///< band 0's bricks by footprint ("1x2"), whole
     int64_t bricks0 = 0;
+    int mixed = 0;                      ///< courses tiled both ways (bond_turn)
+    int64_t turned = 0;                 ///< their long bricks turned across the layer's way
 
     const Pattern &pick(int band, int parity, uint32_t h) const {
         return pats[((size_t)band * 2 + (size_t)parity) * (size_t)n + h % (uint32_t)n];
@@ -1440,6 +1447,94 @@ struct RunRow {
     }
 };
 
+/// One course of a mixed bond (build_running with `bond_turn`; TerrainGen2
+/// 29): the course's square tiled on its 2-stud grid (MG x MG cells) by
+/// 2x2, 2x4 and 2x6 bricks, each 2x4 / 2x6 along the layer's way or turned
+/// across it (`turn`), drawn by `share`. No four bricks meet at one corner
+/// (no cross joint: the running rule of rows, for bricks both ways), so
+/// every seam in the course stops at a brick's side. Filled first empty cell
+/// first, depth first over the draws, at most `budget` placements; false if
+/// that runs out (the caller lays rows instead).
+struct MixCourse {
+    static constexpr int MG = SQ / 2;
+    const double *share = nullptr;
+    double turn = 0.5;
+    bool along_x = true;
+    uint32_t rng = 1;
+    int budget = 20000;
+    int g[MG][MG];
+    struct Piece { int r, c, len; bool across; };
+    std::vector<Piece> pieces;
+    uint32_t next() {
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        return rng;
+    }
+    /// No cross joint at the grid points round cells r0..r1, c0..c1.
+    bool no_cross(int r0, int c0, int r1, int c1) const {
+        for (int i = std::max(1, r0); i <= std::min(MG - 1, r1 + 1); ++i)
+            for (int j = std::max(1, c0); j <= std::min(MG - 1, c1 + 1); ++j) {
+                const int a = g[i - 1][j - 1], b = g[i - 1][j], c = g[i][j - 1], d = g[i][j];
+                if (a < 0 || b < 0 || c < 0 || d < 0) continue;
+                if (a != b && c != d && a != c && b != d) return false;
+            }
+        return true;
+    }
+    bool fill(int from) {
+        if (--budget < 0) return false;
+        int at = from;
+        while (at < MG * MG && g[at / MG][at % MG] >= 0) ++at;
+        if (at == MG * MG) return true;
+        const int r = at / MG, c = at % MG;
+        // The five pieces (2x2; 2x4 and 2x6 each way) in a weighted random order.
+        struct Opt { int len; bool across; double w; };
+        Opt o[5] = { { 1, false, share[0] },
+                     { 2, false, share[1] * (1.0 - turn) }, { 2, true, share[1] * turn },
+                     { 3, false, share[2] * (1.0 - turn) }, { 3, true, share[2] * turn } };
+        for (int k = 0; k < 5; ++k) {
+            double tot = 0.0;
+            for (int j = k; j < 5; ++j) tot += o[j].w;
+            double x = (double)(next() & 0xFFFFFF) / (double)0x1000000 * tot;
+            int pick = k;
+            for (int j = k; j < 5; ++j) {
+                x -= o[j].w;
+                if (x < 0.0) { pick = j; break; }
+            }
+            std::swap(o[k], o[pick]);
+        }
+        for (int k = 0; k < 5; ++k) {
+            if (o[k].w <= 0.0) continue;
+            // Grid rows r are z (v), columns c are x (u).
+            const bool along_u = along_x != o[k].across;
+            const int L = o[k].len;
+            const int r1 = along_u ? r : r + L - 1, c1 = along_u ? c + L - 1 : c;
+            if (r1 >= MG || c1 >= MG) continue;
+            bool free = true;
+            for (int i = r; i <= r1 && free; ++i)
+                for (int j = c; j <= c1; ++j)
+                    if (g[i][j] >= 0) { free = false; break; }
+            if (!free) continue;
+            const int id = (int)pieces.size();
+            for (int i = r; i <= r1; ++i)
+                for (int j = c; j <= c1; ++j) g[i][j] = id;
+            pieces.push_back(Piece{ r, c, L, L > 1 && o[k].across });
+            if (no_cross(r, c, r1, c1) && fill(at + 1)) return true;
+            pieces.pop_back();
+            for (int i = r; i <= r1; ++i)
+                for (int j = c; j <= c1; ++j) g[i][j] = -1;
+            if (budget < 0) return false;
+        }
+        return false;
+    }
+    bool run() {
+        for (auto &row : g)
+            for (int &v : row) v = -1;
+        pieces.clear();
+        return fill(0);
+    }
+};
+
 /// THE RUNNING BOND (Docs/TerrainRegions.md 15, the user's plan of
 /// 2026-12-03): the library laid, not fitted. Each course of a pattern is
 /// rows of 2-stud-deep bricks -- 2x4 mostly, the odd 2x2 and 2x6 by
@@ -1467,6 +1562,32 @@ std::shared_ptr<const brick::PatternLib> build_running(const FitParams &p) {
             brick::PatternLib::Pattern &P = lib->pats[(size_t)par * (size_t)lib->n + (size_t)i];
             for (int k = 0; k < 3; ++k) {
                 const int c = par * 3 + k, o = course_off(c, p.offset);
+                // Bricks both ways (bond_turn): the course tiled whole; rows
+                // below only if the tiling found none in its budget.
+                if (p.run_turn > 0.0) {
+                    MixCourse mc;
+                    mc.share = p.run_share;
+                    mc.turn = p.run_turn;
+                    mc.along_x = along_x;
+                    mc.rng = brick::bond_hash(p.seed * 31 + par, i, k * 64 + 0x4D) | 1U;
+                    if (mc.run()) {
+                        for (const MixCourse::Piece &pc : mc.pieces) {
+                            const bool along_u = along_x != pc.across;
+                            const int u0 = pc.c * 2, v0 = pc.r * 2;
+                            const int sx = along_u ? pc.len * 2 : 2, sz = along_u ? 2 : pc.len * 2;
+                            Brick b{ o + u0, o + v0, c, sx, sz, 1, 0, par, 0, false };
+                            const uint16_t li = (uint16_t)P.bricks.size();
+                            P.bricks.push_back(lib_pack(b, 0, 0, par));
+                            ++lib->count[fkey(sx, sz)];
+                            ++lib->bricks0;
+                            if (pc.across) ++lib->turned;
+                            for (int v = v0; v < v0 + sz; ++v)
+                                for (int u = u0; u < u0 + sx; ++u) P.cell[k][v][u] = li;
+                        }
+                        ++lib->mixed;
+                        continue;
+                    }
+                }
                 uint32_t prev = 0;
                 for (int row = 0; row < SQ / 2; ++row) {
                     RunRow rr;
@@ -2348,6 +2469,8 @@ Array TerrainFit::run(const Array &areas, const Array &variants) {
             Dictionary ls;
             for (const auto &e : lib->count) ls[String(e.first.c_str())] = (double)e.second / (double)std::max<int64_t>(1, lib->bricks0);
             r["library_share"] = ls;
+            r["library_mixed"] = lib->mixed;
+            r["library_turned"] = (double)lib->turned;
         }
         r["bricks"] = s.bricks;
         r["visible"] = s.vis;

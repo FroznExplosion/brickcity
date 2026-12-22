@@ -77,6 +77,11 @@ const DEFAULT_BRICKS := {
 	## same cost a tile; every terrain probe passes with it.
 	"bond": "running",
 	"bond_shapes": {"2x4": 0.70, "2x2": 0.15, "2x6": 0.15},
+	## The share of the bond's 2x4s and 2x6s turned across their layer's way
+	## (TerrainGen2 29): 0 every course's rows one way; 0.5 bricks both ways
+	## in every course, no four meeting at a corner. 0.5 since 2026-12-22
+	## (the user: "bricks going in different directions").
+	"bond_turn": 0.5,
 	## The brick-jagged surface (TerrainRegions.md 15): where the ground's top
 	## crosses a pattern brick, the brick stands whole (mostly under it) or is
 	## left out whole (mostly over it), so the surface's bricks are whole and
@@ -234,6 +239,10 @@ static func fit_top_flag() -> Dictionary:
 		out["bond"] = "running"
 	elif "--quota" in args:
 		out["bond"] = "quota"
+	# -- --bond-turn=X: the share of the bond's bricks turned (TerrainGen2 29).
+	for a in args:
+		if a.begins_with("--bond-turn="):
+			out["bond_turn"] = clampf(float(a.get_slice("=", 1)), 0.0, 1.0)
 	if "--jagged-surface" in args:
 		out["jagged_surface"] = true
 	elif "--no-jagged-surface" in args:
