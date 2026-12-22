@@ -829,3 +829,10 @@ apart). Mean difference from the old pictures 0.8 of 255. The sheet is two
 columns: one was 14280 px tall, and a texture ends at 16384, some 37 items on.
 The "ready after" in the log (2.8-5 s) is mostly the world's first slow frames
 going by, not the icons' work; slots show swatches until then.
+
+**Pieces and fences in their own shapes** (2026-12-22). They had no model of their
+own and were drawn as a plain box, in slots, hands and dropped. A piece item is now the mesh
+it is laid as (`TerrainTile.detail_mesh`), its open underside closed with a thin
+sheet; a fence item is its panel (`MineFences.panel_boxes`). A gate is laid as
+the same panel as a fence, so its item has paler rails than posts to tell them
+apart. Test: `item_shapes_probe` (headless), and the held gate's pictures.

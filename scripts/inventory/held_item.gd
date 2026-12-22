@@ -26,9 +26,11 @@ const LEAN := 0.35
 ## What stands on the hand: its size by kind, and its turn.
 const SIZE := 0.14
 const SIZES := {"grenade": 0.11, "seed": 0.1, "fertiliser": 0.1, "key": 0.13, "misc": 0.13,
-	"bucket": 0.15, "source_bucket": 0.15, "can": 0.2, "spawner": 0.18}
+	"bucket": 0.15, "source_bucket": 0.15, "can": 0.2, "spawner": 0.18, "fence": 0.22}
 const TURN := 35.0
 const TURNS := {"can": 75.0, "key": 60.0}
+## A corner piece's: its slopes toward the eye, not its square backs.
+const CORNER_TURN := -60.0
 
 
 static func make(d: Dictionary) -> Node3D:
@@ -47,12 +49,19 @@ static func make(d: Dictionary) -> Node3D:
 		b = b.scaled(Vector3.ONE * float(h[0]))
 		grip = inner.transform * (tilt * (h[1] as Vector3))
 	else:
-		b = Basis(Vector3.UP, deg_to_rad(float(TURNS.get(kind, TURN)))).scaled(Vector3.ONE * float(SIZES.get(kind, SIZE)))
+		var turn := float(TURNS.get(kind, TURN))
+		if str(d.get("detail", "")).begins_with("SlopeCorners"):
+			turn = CORNER_TURN
+		b = Basis(Vector3.UP, deg_to_rad(turn)).scaled(Vector3.ONE * float(SIZES.get(kind, SIZE)))
 		var low := INF
 		for c in inner.get_children():
 			var mi := c as MeshInstance3D
 			low = minf(low, (inner.transform * mi.transform * mi.mesh.get_aabb()).position.y)
 		grip = Vector3(0, low, 0)
+		if str(d.get("detail", "")).begins_with("SlopeCornersInv"):
+			# Upside down it ends in a point at its own origin, not under its
+			# middle: held by that, a little up it.
+			grip = Vector3(inner.transform.origin.x, low + 0.15, inner.transform.origin.z)
 	model.transform = Transform3D(b, -(b * grip))
 	for c in inner.get_children():
 		# In the view only: no shadow on the world.
