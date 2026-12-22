@@ -452,7 +452,13 @@ func _check_caves(tiles: Array[Vector2i]) -> void:
 	print("    caves: %d slopes on floors, %d under roofs (%d of them tall), %d spikes; %d of %d in the dark" % [
 			up, down, tall, spikes, dark, all])
 	_expect(up > 0 and down > 0 and spikes > 0, "caves get floor slopes, roof slopes and spikes")
-	_expect(tall > 0, "caves' two- and three-course steps get tall slopes (%d)" % tall)
+	# With the brick-jagged caves a cave's edge follows the pattern bricks,
+	# and the odd course offset never lines a seam up two courses running:
+	# every cave step is one course, so no tall slopes (TerrainGen2 28.1).
+	if bool(TerrainFit.get_configured().get("jagged_caves", false)) and TerrainFit.get_enabled():
+		print("    caves: brick-jagged, every step one course; no tall slopes expected (%d)" % tall)
+	else:
+		_expect(tall > 0, "caves' two- and three-course steps get tall slopes (%d)" % tall)
 	_expect(dark > 0, "cave pieces carry the cave's darkness")
 	print("    caves: inverted corners %s, %d in the dark" % [inv, inv_dark])
 	_expect(int(inv.get("slope_corners_inv_in", 0)) > 0 and int(inv.get("slope_corners_inv_out", 0)) > 0,

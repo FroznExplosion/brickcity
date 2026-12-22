@@ -65,8 +65,10 @@ const DEFAULT_BRICKS := {
 	## Brick-jagged caves (Docs/TerrainRegions.md 14.9): the caves' edges
 	## follow the pattern bricks -- a brick mostly in the wall stands whole
 	## and sticks out, one mostly in the air is cut out whole. Part of the
-	## generated ground. Off until the user decides.
-	"jagged_caves": false,
+	## generated ground. On since 2026-12-22 (TerrainGen2 28.1): the 1x1s
+	## 26 % -> 9 % of the visible bricks, bricks -30 %, for a new tile +15 %
+	## (21.9 -> 25.0 ms) and a deep section +27 %.
+	"jagged_caves": true,
 	## The ground's bond (Docs/TerrainRegions.md 15): "quota" the pattern
 	## library fitted to `shapes` (13); "running" a regular running bond of
 	## 2x4s with the odd 2x2 and 2x6 (`bond_shapes`), on even studs, no seam
