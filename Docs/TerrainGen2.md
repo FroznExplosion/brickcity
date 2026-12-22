@@ -1457,3 +1457,43 @@ ground as before 22) it is back: 350 ms at frame 506, draw 336. So it was
 the old blocky far rings, which the plain far ground past LOD 1 (22,
 branch load-time, merged 2026-12-21 16:08 -- just after the last walk that
 stalled) took away.
+
+## 29. The bond's bricks both ways (2026-12-22)
+
+The user: "make sure the pattern has bricks going in different directions
+not all just lined up perfectly". The running bond (TerrainRegions 15.1)
+laid every course of a 3-course layer as rows of 2-deep bricks one way --
+even layers along x, odd along z -- so a flat course was parallel rows and
+a cliff face three courses of long sides, then three of ends.
+
+- **`bricks.bond_turn`** (worldgen_presets.gd, 0.5; `-- --bond-turn=X`):
+  `build_running` tiles each course's 16 x 16 square on its 2-stud grid
+  (`MixCourse`, terrain_fit.cpp) with 2x2, 2x4 and 2x6, each long brick
+  along the layer's way or turned across it, `bond_turn` of them turned.
+  **No four bricks meet at one corner** (no cross joint -- the rows' rule
+  that rows side by side never share a seam, for bricks both ways), first
+  empty cell first, depth first, a 20000-placement budget (all 384 courses
+  tile well inside it; rows if one ever does not). 0 gives the old rows.
+- **No seam over a seam is kept by construction:** every brick still sits
+  on even studs of its course's square and odd courses are still shifted 7,
+  so each course's seams lie on the other parity to the courses over and
+  under it, whichever way a brick runs.
+- **Measured** (region_fit_probe `-- --bond`, three 5 x 5 areas): the
+  library 2x4 65 / 2x2 16 / 2x6 19 % (rows 61 / 22 / 17), 5068 long
+  bricks turned (~44 %); bricks a tile 9387 -> 9156; seams over seams
+  9.0 -> 9.3 a 1000 joints (cut pieces); the lookup 0 wrong.
+  brick_split_probe (seed 424242, 8 tiles): visible 7349 -> 7223, 1x1 9 %
+  either way. island_split_probe: 2248 bricks, no 1x1.
+- **Cost:** the library 1.1-1.4 -> 27-32 ms once at world set-up (debug);
+  a new tile the same or less in alternated rounds (busy machine, debug:
+  70.7 / 42.8 rows against 44.6 / 38.6 both ways).
+- **Checks:** edge_slopes `--fitted`, mine_world, terrain_collapse,
+  terrain_bricks, terrain_audit, jut, terrain_nav, fluid all pass. jut
+  first failed one brick of 60 "across a step": a 2x4 with gravel in two
+  covered cells of its course, which the game rightly breaks as 1x1s
+  (loose is always 1x1); the probe now leaves out bricks with loose cells
+  in their course, not only on top (passes 60 of 60 both ways).
+- **Pictures:** region_fit_probe's wall (user://dev/region_fit/1.png: long
+  sides and ends mixed in every course); `--gate=look --look=above` (grass
+  and stone from above, user://dev/mine_look_above_*.png).
+- Saved mine worlds' bricks change their layout (not their ground).

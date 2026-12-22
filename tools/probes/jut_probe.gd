@@ -286,15 +286,21 @@ func _surface() -> void:
 				# Outside the overhang band, its top cells one material.
 				var no_band := true
 				var top_mats := {}
+				var body_mats := {}
 				for zz in range(int(b.z), int(b.z) + int(b.sz)):
 					for xx in range(int(b.x), int(b.x) + int(b.sx)):
 						var q: Vector3i = tops[Vector2i(xx, zz)]
 						no_band = no_band and q.z == 0
 						if q.y == int(b.c):
 							top_mats[BrickTerrain.solid_at(xx, q.y * 3 + 2, zz)] = true
-				# Loose tops (sand, red sand, gravel -- a rill's bed, 17) are
-				# 1x1 whatever the bond says: they break as 1x1s.
-				var loose := top_mats.has(3) or top_mats.has(8) or top_mats.has(10)
+						else:
+							body_mats[BrickTerrain.solid_at(xx, int(b.c) * 3 + 1, zz)] = true
+				# Loose cells (sand, red sand, gravel -- a rill's bed, 17), on
+				# top or covered in the brick's course, are 1x1 whatever the bond
+				# says: they break as 1x1s.
+				var loose := false
+				for m in [3, 8, 10]:
+					loose = loose or top_mats.has(m) or body_mats.has(m)
 				if no_band and top_mats.size() == 1 and not loose:
 					steps.append(b)
 			# Crossed by the noise's line, every column known, none in the
