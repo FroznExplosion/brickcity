@@ -60,9 +60,13 @@ const FALLING_ROOM := 12
 ## A piece still moving this long (ms) after it was made is not counted: one
 ## bobbing on water must not hold the ground up.
 const FALLING_MS := 10000
-## A survey whose loose ground was shot at while it ran is asked again at most
-## this often; then what is left of it falls as it is.
-const STALE_RETRIES := 4
+## A survey whose ground was edited while it ran is asked again at most this
+## often (about two seconds of edits without a pause: a dungeon being laid);
+## then what is left of its loose ground falls as it is.
+const STALE_RETRIES := 20
+## An edit this near a running survey's box makes its answer old: what holds
+## the box's ground may stand outside it.
+const STALE_NEAR := Vector3i(16, 48, 16)
 ## A piece laid again that has to fall waits this long (ms) for its tile's
 ## collider, which goes in a few boxes a frame.
 const REWAKE_MS := 500
@@ -95,6 +99,10 @@ var _holder := [null]
 var _waiting: Array = []
 ## The survey running: its box, and how often it was asked again.
 var _job_box: Array = []
+## The ground at the running survey's box was edited since it began: its answer
+## is of the ground as it was, or half of each (it reads as the edits go in).
+## What it found loose may be held now: a hut half laid lost its roof.
+var _job_old := false
 ## Boxes whose loose ground waits for room (MAX_FALLING).
 var _later: Array = []
 ## Edits whose settled pieces are woken once the ground's collider is rebuilt:
@@ -234,6 +242,9 @@ func queue(res: Dictionary) -> void:
 	var lo: Vector3i = res.box_lo
 	var hi: Vector3i = res.box_hi
 	_note_undercut(res)
+	if _job >= 0 and AABB(lo, hi - lo + Vector3i.ONE).intersects(AABB(_job_box[0] - STALE_NEAR,
+			_job_box[1] - _job_box[0] + Vector3i.ONE + STALE_NEAR * 2)):
+		_job_old = true
 	if _boxes.is_empty():
 		_survey_in = SURVEY_EVERY
 	# Too big for one survey (a big piece's cells cleared): in parts.
@@ -461,6 +472,7 @@ func _warm_up() -> void:
 func _start_survey() -> void:
 	var box: Array = _boxes.pop_front()
 	_job_box = box
+	_job_old = false
 	var lo: Vector3i = box[0]
 	var hi: Vector3i = box[1]
 	var t := BrickStrength.tension() * TERRAIN_TIMES
@@ -497,8 +509,12 @@ func _land_survey() -> void:
 	if bool(r.get("solved", false)):
 		solves += 1
 	var t0 := Time.get_ticks_usec()
-	_let_sand_go(r.sand, r.sand_mats)
 	var groups: Array = r.groups
+	if _job_old and not (groups.is_empty() and (r.sand as PackedInt32Array).is_empty()) and int(_job_box[2]) < STALE_RETRIES:
+		stale_groups += groups.size()
+		_add_box(_job_box[0], _job_box[1], int(_job_box[2]) + 1)
+		return
+	_let_sand_go(r.sand, r.sand_mats)
 	if groups.size() > 1:
 		groups.sort_custom(func(a: PackedInt32Array, b: PackedInt32Array) -> bool: return a.size() > b.size())
 	var room := MAX_FALLING - _falling() if not groups.is_empty() else 0

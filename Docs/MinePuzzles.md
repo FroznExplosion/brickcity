@@ -2197,6 +2197,15 @@ onto the start (marks shown), onto the first tile (faded), a step off the
 way into the pit, climbed out (shut, marked again), the whole way walked:
 solved. Pictures `puzzles_knight_room.png` (marked), `_faded.png`, `_pit.png`.
 
+**2026-12-22: caught by the hands.** Beside a wall the pawn's ledge grab caught
+the wall's top (4 bricks, in reach) as the tile gave way: hanging over the pit,
+never fallen, the board half open. Over a tile that gave way for `CATCH_TICKS`
+(0.8 s) now counts as the fall; stepping back onto a shut tile before that saves
+you, as it did. The gate waits by time, not frames (30 frames are 0.1 s at 300
+fps: it read the fall half way down, and the water rooms' water still sloshing).
+`--gate=puzzles --walks=N`: the knight room, crate jam and water levels alone, N
+boards each.
+
 ### 21.17 Temple roofs, the lamps' flicker (2026-12-21)
 
 The user, 2026-12-21: "the roofs of the temples collapse nearly all the

@@ -3260,6 +3260,13 @@ the check with it.
   kinds' roofs. Now nothing.
 - `--gate=wiring`: no brick of a roof in the first two rooms.
 
+- The stair to a dungeon: each step's ceiling is one placed brick from wall to
+  wall. In the ground's own bond two bricks a stud wide could lie one on the
+  other, held by nothing else (2 of 24 stairs; the probe lays 24).
+- "The hut's roof" missing, once: TerrainCollapse 8.6.
+- The gate keeps its player alive. Shot dead by the guard post's turret when the
+  PC was busy, it came back at the spawn in the middle of the vault's check.
+
 ## 47. Telling the parts apart (2026-12-22)
 
 The user: "better ways to tell different wiring parts apart". 32 machines had
