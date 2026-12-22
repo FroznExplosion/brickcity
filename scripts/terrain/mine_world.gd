@@ -4142,7 +4142,13 @@ func _update_hud() -> void:
 ## turn the camera or reach the game.
 func _run_menu_gate() -> void:
 	await _frames(20)
+	var t_open := Time.get_ticks_usec()
 	toggle_menu()
+	print("[mine-menu] M: menu built in %.0f ms" % (float(Time.get_ticks_usec() - t_open) / 1000.0))
+	await _menu_map_drawn()
+	print("[mine-menu] map drawn %.0f ms after M: drawing %s, status '%s'" % [
+			float(Time.get_ticks_usec() - t_open) / 1000.0, _menu.call(&"map_drawing"),
+			(_menu.get("_status") as Label).text])
 	await _frames(10)
 	var zoom: Button = null
 	for b in _menu.find_children("*", "Button", true, false):
@@ -4184,13 +4190,23 @@ func _run_menu_gate() -> void:
 	print("[mine-menu] Escape: pause menu open %s, tree paused %s, entry found %s" % [paused_open,
 			get_tree().paused, entry != null])
 	if entry != null:
+		t_open = Time.get_ticks_usec()
 		await _click(entry.get_global_rect().get_center())
-		print("[mine-menu] clicked 'World generation...': pause menu open %s, generation menu open %s, tree paused %s"
-				% [bool(mm.call("is_open")), _menu != null, get_tree().paused])
+		print("[mine-menu] clicked 'World generation...': pause menu open %s, generation menu open %s, tree paused %s (%.0f ms to open)"
+				% [bool(mm.call("is_open")), _menu != null, get_tree().paused,
+				float(Time.get_ticks_usec() - t_open) / 1000.0])
 		if _menu != null:
 			toggle_menu()
 	await _menu_small_window_check()
 	get_tree().quit()
+
+
+## The world menu's map is drawn on a worker: wait for it (at most ~10 s).
+func _menu_map_drawn() -> void:
+	for i in 600:
+		if _menu == null or not bool(_menu.call(&"map_drawing")):
+			return
+		await get_tree().process_frame
 
 
 ## The menu on a small window: Generate world inside the viewport, nothing
@@ -5658,6 +5674,7 @@ func _run_gate() -> void:
 	await _frames(10)
 	print("[mine-gate] menu open: world stopped %s, mouse visible %s" % [not can_process(),
 			Input.mouse_mode == Input.MOUSE_MODE_VISIBLE])
+	await _menu_map_drawn()
 	await _shot(dev + "mine_menu.png")
 	var s := settings.duplicate(true)
 	s["seed"] = int(s.seed) + 1
@@ -11958,6 +11975,7 @@ func _run_view_gate() -> void:
 	var file_time := FileAccess.get_modified_time(WorldView.PATH) if had_file else 0
 	toggle_menu()
 	await _frames(10)
+	_menu.call(&"build_all_tabs")   # tabs are built when first shown
 	var labels := []
 	for l: Label in _menu.find_children("*", "Label", true, false):
 		labels.append(l.text)
