@@ -1277,6 +1277,10 @@ func place_cart(c: Vector3i, dir := Vector3i.ZERO, kind := "cart") -> WiringCart
 			return null
 	var d := dir if dir != Vector3i.ZERO else WiringRails.shape(self, c)[0]
 	var cart := WiringCart.make(self, c, d, kind)
+	# Set on a stop rail that is not powered: held there, as one that rolled
+	# up to it (a dungeon's cart waits at its stop, Docs/MineWiring.md 46.11).
+	if WiringRails.kind_at(self, c) == &"stop_rail" and not WiringRails.powered(self, c):
+		cart.held = true
 	carts.append(cart)
 	_changed()
 	return cart
@@ -1324,7 +1328,9 @@ func step_carts(dt: float, feet := Vector3.INF, vel := Vector3.ZERO) -> void:
 			carts.erase(k)
 			continue
 		if not WiringRails.rail_at(self, k.cell):
-			remove_cart(k)
+			# A trap room's cart its trap took comes back with the room
+			# (Docs/MineWiring.md 46.11): no item for it.
+			remove_cart(k, not WiringDungeon.cart_gone(self, k))
 			continue
 		var push := Vector3.ZERO
 		if feet != Vector3.INF and not k.rider and Vector2(feet.x - k.position.x, feet.z - k.position.z).length() < WiringCart.PUSH_REACH \

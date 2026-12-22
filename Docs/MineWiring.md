@@ -2750,7 +2750,7 @@ a cave, under a hill or as a ruin on the surface.
   loot from `content/base/data/loot/dungeon_vault.json`).
 - **D7** generated mine tracks: track pieces between rooms (rails on a brick
   bed, slopes, a cart at a stop rail, boosters); **the last ride** and **the
-  wrong turn** as trap tracks.
+  wrong turn** as trap tracks. Built: 46.11.
 - **D8** world placement: a seeded chance per region (as `town_at`), laid
   when the player comes near (as `tend_towns`), the regions done saved. The
   user (2026-12-21) left the "where" to be decided from what the world has
@@ -3165,6 +3165,81 @@ spare; each step clear over a solid tread; some seconds on, the hut's roof
 and the treads still there (the terrain's collapse); the player stands on the
 landing and on the middle step. Pictures `wiring_dungeon_mouth.png` (the hut
 from outside) and `wiring_dungeon_stair.png` (down the stair).
+
+### 46.11 D7, built (2026-12-21): generated mine tracks
+
+Code: `scripts/wiring/wiring_dungeon.gd` (the kits `mine_track`,
+`last_ride`, `wrong_turn`; `_drop_deck`, `_cart`, `cart_gone`), one line in
+`MineWiring.step_carts`, and `MineWiring.place_cart`.
+
+- **In a dungeon**: the plan puts a **mine track** between two trap rooms in
+  35 % of the gaps, at most two a dungeon, never right after the entry or
+  before the vault (drawn after the rest of the plan; in 200 seeds, 128
+  dungeons have one). It is not a trap room (`traps` counts only those). The
+  two trap tracks are in the tiers: **the last ride** with the middle ones,
+  **the wrong turn** with the hardest. The trap stone's RMB steps through all
+  three after the guard post.
+- **Mine track** (30 long): rails along the room, over a HUMP in their bed (a
+  course up, two, a course, down: the M2 slopes); a cart waits on a stop rail
+  with a button beside it (reached from the seat: the rider presses it), five
+  boosters after it kept powered (a NOT gate with nothing at its back), and a
+  stop rail at the far end, a station. About 5 m/s off the boosters.
+- **A deck that drops** (`_drop_deck`, the collapsing bridge's way): one
+  placed brick over a spike pit, resting at its ends on release bricks; a
+  detector rail lets them go `DECK_DELAY` (15 ticks) after a cart crosses it,
+  for `DECK_HOLD` (40 ticks) whatever the cart's speed: wire tiles to the
+  wall, a lane behind it with a pulse and a delay, down to a strip of wire
+  brick in the pit's side at the release bricks' course, rows under each end.
+  Shooting the strip disarms it. Walking over it is safe: a detector feels
+  carts only.
+- **Surveyed whole** (`WiringDungeon.dropping`, called by a release brick
+  letting go): a room's relay boxes (what its trap drops) go to the terrain's
+  collapse with the release brick's own edit. The gate found the wrong turn's
+  deck never fell: its ends are 11 studs apart, more than the collapse's
+  merge gap (6), so each end was surveyed alone and each survey held what
+  reached past it. The collapsing bridge's and cave-in's drops go the same
+  way now.
+- **The last ride** (24 long): rails down the hall onto the deck, ending
+  halfway across the pit. A cart pushed in (or ridden, W) rolls to the end
+  and stops; the deck drops: deck, rails, cart and rider into the spikes.
+  Steps up out of the pit's far end.
+- **The wrong turn** (26 long): a cart at a stop rail (a button, a booster), a
+  detector, a switch rail at a fork. Straight on, the line crosses the pit on
+  a deck that holds (one placed brick on the rims) to a station; the turn
+  goes onto a deck that drops (its line at `TURN_I` = 4, on an even stud as
+  the last ride's). The detector counts the carts (a counter of 3, a pulse of
+  20, the switch): two go straight on, the third turns. Walk over on the left
+  deck.
+- **Re-arming carts**: a part resting on what its trap drops (a rail on a
+  deck) that goes is `spent`, not broken (`_on_relay`); a cart whose rail
+  went that way is the room's (`cart_gone`: no minecart item dropped) and
+  comes back on its rail when the room re-arms (the room's `carts`, saved).
+  A cart the player takes stays gone. Re-arming lays the dropped deck before
+  putting back what rests on it.
+- **Fixed on the way**: a cart set on an unpowered stop rail was not held
+  (only one that rolled up to it was): a button beside it did nothing. Now
+  `place_cart` holds it, and any cart standing still on an unpowered stop
+  rail is held (`WiringCart.step`; in the gate a laid cart lost its hold).
+
+Tests: `wiring_dungeon_probe` -- 140 ok, D7's 10: mine tracks in the plan
+(never after the entry or before the vault, never two together, at most
+two); the three kits laid with nothing missed; the mine track's cart held,
+the button, the boosters (4.8 m/s), over the hump, held at the station; the
+last ride walked over holds, a cart pushed in drops with the deck, its deck
+rails spent and none broken, the cart the room's; re-armed: deck, every part
+and the cart back; the room's cart saved; the wrong turn: two carts to the
+station, the third turns and drops; a room taken takes its carts. The D6
+plan checks now leave mine tracks out of the trap rooms.
+`--gate=wiring --dungeon` -- 47 ok, D7's 6 (`_track_kits`), in the real
+ground: the three kits laid by the trap stone with nothing missed; the
+player rides the last ride and the deck drops under them into the pit; the
+wrong turn's three carts: station, station, the third turns and drops with
+its deck; the player rides the mine track from the button over the hump to
+the station. Pictures `wiring_dungeon_lastride.png`, `wiring_dungeon_fork.png`,
+`wiring_dungeon_track.png`. `-- --tracks` runs this part alone. The world
+dungeon's stair check (D8) now lets a step whose roof is open to a cave pass,
+reported: in this run a cave ran over step 4 and took its roof with its
+ceiling (the design's "a cave is a way in").
 
 ## Sources
 

@@ -41,6 +41,14 @@ extends RefCounted
 ##               that channel opens, and past it a locked chest (opened by a
 ##               second receiver) of loot from dungeon_vault.json. The
 ##               chamber is sealed with the site (its `guard`) until solved.
+##   tracks      (46.11, step D7) rails and carts: a MINE TRACK between some
+##               rooms of a dungeon (a cart at a stop rail, a button, boosters,
+##               a hump in its bed, a station at the far end), and two trap
+##               tracks, THE LAST RIDE and THE WRONG TURN, whose rails end on
+##               a deck that drops (release bricks) into a spike pit. A
+##               room's carts are in its `carts`; a cart the trap took (its
+##               rail fell with the deck) comes back when the room re-arms, one
+##               the player took does not.
 ##
 ## Coordinates inside a room are (i, y, k): i studs to the right of its
 ## facing from its left inside wall, y plates over its floor, k studs along
@@ -51,16 +59,19 @@ const SIDES: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(
 const COURSE := 3
 ## The kinds, in the order the trap stone steps them.
 const KINDS := ["spike_corridor", "arrow_wall", "crumbling_bridge", "third_step", "slide",
-		"collapsing_bridge", "crusher_hall", "temple_run", "cave_in", "laser_hall", "smoke_and_spikes", "guard_post"]
+		"collapsing_bridge", "crusher_hall", "temple_run", "cave_in", "laser_hall", "smoke_and_spikes", "guard_post",
+		"last_ride", "wrong_turn", "mine_track"]
 const NAMES := {"spike_corridor": "Spike corridor", "arrow_wall": "Arrow wall",
 		"crumbling_bridge": "Crumbling bridge", "third_step": "The third step", "slide": "The slide",
 		"collapsing_bridge": "Collapsing bridge", "crusher_hall": "Crusher hall", "temple_run": "The temple run",
 		"cave_in": "Cave-in", "laser_hall": "Laser hall", "smoke_and_spikes": "Smoke and spikes",
-		"guard_post": "Guard post", "entry": "Dungeon entry", "vault": "The vault"}
+		"guard_post": "Guard post", "entry": "Dungeon entry", "vault": "The vault",
+		"last_ride": "The last ride", "wrong_turn": "The wrong turn", "mine_track": "Mine track"}
 ## Studs along the facing, inside.
 const LONG := {"spike_corridor": 19, "arrow_wall": 14, "crumbling_bridge": 16, "third_step": 14, "slide": 20,
 		"collapsing_bridge": 18, "crusher_hall": 18, "temple_run": 20, "cave_in": 14,
-		"laser_hall": 15, "smoke_and_spikes": 16, "guard_post": 14, "entry": 8, "vault": 31}
+		"laser_hall": 15, "smoke_and_spikes": 16, "guard_post": 14, "entry": 8, "vault": 31,
+		"last_ride": 24, "wrong_turn": 26, "mine_track": 30}
 ## How far a room's way out stands over its way in, plates (a dungeon's chain
 ## lays the next room there): the temple run climbs.
 const RISE := {"temple_run": 9}
@@ -171,7 +182,7 @@ static func make_room(w, origin: Vector3i, facing: int, kind: String, sd: int, s
 		id += 1
 	var r := {"id": id, "kind": kind, "seed": sd, "facing": clampi(facing, 0, 3), "origin": origin,
 			"long": int(LONG[kind]), "stock": [], "cables": [], "made": [], "relay": [], "spent": {}, "broken": {},
-			"sprung": false, "away": 0, "stone": stone, "wide": wide_of(kind)}
+			"sprung": false, "away": 0, "stone": stone, "wide": wide_of(kind), "carts": [], "cart_spent": false}
 	r.merge(extra, true)
 	_bounds(r)
 	w.rooms[id] = r
@@ -222,6 +233,12 @@ static func _lay_room(w, r: Dictionary) -> void:
 			_make_entry(w, r, rng)
 		"vault":
 			_make_vault(w, r, rng)
+		"mine_track":
+			_make_mine_track(w, r, rng)
+		"last_ride":
+			_make_last_ride(w, r, rng)
+		"wrong_turn":
+			_make_wrong_turn(w, r, rng)
 	w._logic_dirty = true
 	w._changed()
 
@@ -837,6 +854,205 @@ static func _make_guard_post(w, r: Dictionary, _rng: RandomNumberGenerator) -> v
 # ---------------------------------------------------------------------------
 # Taking a room away (the trap stone laying another kind)
 
+# ---------------------------------------------------------------------------
+# Tracks (step D7)
+
+## A deck that drops lets go this many ticks after a cart crosses its detector
+## (about a second and a half: a cart pushed in has rolled onto it, most often
+## to its rails' end).
+const DECK_DELAY := 15
+## How long (ticks) the release bricks are let go, whatever the cart's speed:
+## a cart crossing the detector fast gave a tick or two, the bricks came back
+## two seconds later, and the terrain's collapse (which may wait up to 2 s to
+## let a piece go) never dropped the deck (the gate, 2026-12-21).
+const DECK_HOLD := 40
+## The wrong turn's line (and its deck's first column): on an even stud, as
+## the last ride's (2): a deck at 3..4 never fell in the real ground.
+const TURN_I := 4
+
+
+## A cart on the room's rail at (i, y, k), going `way`; kept in its `carts`.
+static func _cart(w, r: Dictionary, i: int, y: int, k: int, way := "fwd") -> void:
+	var c := at(r, i, y, k)
+	var d: Vector3i = SIDES[face(r, way)]
+	if w.place_cart(c, d) == null:
+		misses.append([int(r.id), "cart", c])
+		return
+	r.carts.append({"at": c, "dir": d})
+
+
+## Rails (parts of the stock) from (i, y, k0) to (i, y, k1).
+static func _rails(w, r: Dictionary, i: int, y: int, k0: int, k1: int, item := &"rail") -> void:
+	for k in range(k0, k1 + 1):
+		_put(w, r, i, y, k, item)
+
+
+## Steps up out of a pit's far end (k1): a course a stud, the top one only
+## at the columns `tops` (under a deck it would hold the deck up).
+static func _pit_steps(w, r: Dictionary, k1: int, tops: Array) -> void:
+	var bottom := -PIT
+	_fill(w, r, 0, WIDE - 1, bottom, bottom + COURSE - 1, k1 - 2, k1, floor_material())
+	_fill(w, r, 0, WIDE - 1, bottom + COURSE, bottom + 2 * COURSE - 1, k1 - 1, k1, floor_material())
+	for i in tops:
+		_fill(w, r, int(i), int(i), bottom + 2 * COURSE, bottom + 3 * COURSE - 1, k1, k1, floor_material())
+
+
+## Spike strips on a pit's floor, always up (a NOT gate with nothing at its
+## back, as the crumbling bridge's): rows at k a + 1 and a + 3.
+static func _pit_spikes(w, r: Dictionary, a: int) -> void:
+	var bottom := -PIT
+	_put(w, r, 0, bottom, a, &"not_gate", "fwd")
+	_wire(w, r, 0, bottom, a + 1)
+	for i in WIDE:
+		_wire(w, r, i, bottom, a + 2)
+		_put(w, r, i, bottom, a + 3, &"spike_strip")
+	for i in range(1, WIDE):
+		_put(w, r, i, bottom, a + 1, &"spike_strip")
+
+
+## A DECK THAT DROPS (the collapsing bridge's way): ONE placed brick
+## (i0..i1, the floor's course, k0 - 1..k1 + 1) over the pit k0..k1, resting
+## at its ends on release bricks under the floor's course. A detector rail at
+## (det_i, 0, kd) lets them go DECK_DELAY ticks after a cart crosses it, for
+## DECK_HOLD ticks: wire tiles from it to the wall `wall_i`, a wire brick
+## through the wall, in the lane `lane_i` behind it a pulse, a delay and wire
+## tiles to the far end, down a wire
+## brick column there to a strip of wire brick in the wall at the release
+## bricks' course along the pit's side, and rows across under each end
+## against the release bricks. Shoot the strip in the pit's side to disarm it.
+static func _drop_deck(w, r: Dictionary, i0: int, i1: int, k0: int, k1: int, wall_i: int, lane_i: int, kd: int,
+		det_i: int) -> void:
+	var wire := WiringLinks.wire_material()
+	var seat := -2 * COURSE
+	var lo_i := mini(i0, wall_i)
+	var hi_i := maxi(i1, wall_i)
+	# The release bricks' seats (the floor's course over them too).
+	_fill(w, r, i0, i1, seat, -1, k0 - 1, k0 - 1, 0)
+	_fill(w, r, i0, i1, seat, -1, k1 + 1, k1 + 1, 0)
+	for k in [k0 - 2, k1 + 2]:
+		_fill(w, r, lo_i, hi_i, seat, seat + COURSE - 1, k, k, wire)
+	_fill(w, r, wall_i, wall_i, seat, seat + COURSE - 1, k0 - 2, k1 + 2, wire)
+	_fill(w, r, wall_i, wall_i, seat, COURSE - 1, k1 + 2, k1 + 2, wire)
+	# From the detector to the lane, the lane to the far end.
+	var step := 1 if wall_i > det_i else -1
+	var i := det_i + step
+	while i != wall_i:
+		_wire(w, r, i, 0, kd)
+		i += step
+	_fill(w, r, wall_i, wall_i, 0, COURSE - 1, kd, kd, wire)
+	_fill(w, r, lane_i, lane_i, 0, COURSE - 1, kd, k1 + 2, 0)
+	_wire(w, r, lane_i, 0, kd)
+	_put(w, r, lane_i, 0, kd + 1, &"pulse", "fwd", DECK_HOLD)
+	_put(w, r, lane_i, 0, kd + 2, &"delay", "fwd", DECK_DELAY)
+	_fill(w, r, lane_i, lane_i, 0, COURSE - 1, kd + 3, kd + 3, wire)
+	for k in range(kd + 4, k1 + 3):
+		_wire(w, r, lane_i, 0, k)
+	for c in range(i0, i1 + 1):
+		_put(w, r, c, seat, k0 - 1, &"release_brick")
+		_put(w, r, c, seat, k1 + 1, &"release_brick")
+	# Laid now (not at the tick's end), so the deck has them to rest on.
+	WiringTraps.flush(w)
+	_relay(w, r, i0, i1, -COURSE, -1, k0 - 1, k1 + 1, floor_material(), true)
+
+
+## MINE TRACK (not a trap: a dungeon's way between two trap rooms). Rails
+## along the room on its floor and over a HUMP in their bed (a course up, two,
+## then down again: slopes); a cart waits at a STOP rail by the way in, a
+## BUTTON beside it (reached from the seat), five BOOSTERS after it kept
+## powered (a NOT gate with nothing at its back), and a stop rail at the far
+## end, a station. Get in, press the button: out at 1.5 m/s, the boosters
+## take it to 6, over the hump, held at the far end.
+static func _make_mine_track(w, r: Dictionary, _rng: RandomNumberGenerator) -> void:
+	var lng := int(r.long)
+	var bed := floor_material()
+	_fill(w, r, 2, 2, 0, COURSE - 1, 9, 20, bed)
+	_fill(w, r, 2, 2, COURSE, 2 * COURSE - 1, 10, 19, bed)
+	_put(w, r, 1, 0, 2, &"not_gate", "fwd")
+	for k in range(3, 8):
+		_wire(w, r, 1, 0, k)
+	_put(w, r, 2, 0, 1, &"rail")
+	_put(w, r, 2, 0, 2, &"stop_rail")
+	_rails(w, r, 2, 0, 3, 7, &"booster_rail")
+	_put(w, r, 2, 0, 8, &"rail")
+	_put(w, r, 2, COURSE, 9, &"rail")
+	_rails(w, r, 2, 2 * COURSE, 10, 19)
+	_put(w, r, 2, COURSE, 20, &"rail")
+	_rails(w, r, 2, 0, 21, lng - 4)
+	_put(w, r, 2, 0, lng - 3, &"stop_rail")
+	_put(w, r, 2, 0, lng - 2, &"rail")
+	_put(w, r, 3, 0, 2, &"button")
+	_cart(w, r, 2, 0, 2)
+
+
+## THE LAST RIDE: rails along a dark hall onto a deck over a pit, ending
+## halfway across it. A cart pushed in (or ridden, W) rolls on to the rails'
+## end and stops there, over the spikes -- and a detector rail it crossed
+## lets the deck go (_drop_deck): deck, rails, cart and rider into the pit.
+## Walking, the deck is safe (a detector feels carts only); steps up out of
+## the pit's far end.
+static func _make_last_ride(w, r: Dictionary, _rng: RandomNumberGenerator) -> void:
+	var lng := int(r.long)
+	var k0 := 9
+	var k1 := lng - 5
+	var kd := k0 - 4
+	var stop := k0 + 4
+	_pit(w, r, 0, WIDE - 1, k0, k1, PIT)
+	_pit_steps(w, r, k1, [0, 1, 4, 5])
+	_pit_spikes(w, r, stop - 3)
+	_drop_deck(w, r, 2, 3, k0, k1, -1, -2, kd, 2)
+	_rails(w, r, 2, 0, 1, kd - 1)
+	_put(w, r, 2, 0, kd, &"detector_rail")
+	_rails(w, r, 2, 0, kd + 1, stop)
+	_cart(w, r, 2, 0, 1)
+
+
+## THE WRONG TURN: a cart at a stop rail (a button beside it, a booster
+## after), a DETECTOR rail, then a SWITCH rail at a fork. Straight on, the
+## line crosses a pit on a deck that holds (one placed brick on the rims) to a
+## station at the far end; the turn goes over to the right and onto a deck
+## that drops (_drop_deck, its own detector), its line at i = TURN_I. The first detector counts the
+## carts (a counter of 3 -> a pulse of 20 -> the switch): two go straight on,
+## the third takes the turn. Walk over on the left deck.
+static func _make_wrong_turn(w, r: Dictionary, _rng: RandomNumberGenerator) -> void:
+	var lng := int(r.long)
+	var k0 := 12
+	var k1 := lng - 5
+	var sw := 9
+	var stop := k0 + 4
+	_pit(w, r, 0, WIDE - 1, k0, k1, PIT)
+	_pit_steps(w, r, k1, [2, 3])
+	_pit_spikes(w, r, k0 + 1)
+	# The deck that holds: one placed brick resting on the pit's rims.
+	_relay(w, r, 0, 1, -COURSE, -1, k0 - 1, k1 + 1, floor_material(), true)
+	_drop_deck(w, r, TURN_I, TURN_I + 1, k0, k1, WIDE, WIDE + 1, sw + 1, TURN_I)
+	# The start: a booster kept powered, the button.
+	_put(w, r, 2, 0, 2, &"not_gate", "fwd")
+	_wire(w, r, 2, 0, 3)
+	# The count: detector -> counter 3 -> pulse 20 -> the switch's side.
+	_wire(w, r, 0, 0, 5)
+	_put(w, r, 0, 0, 6, &"counter", "fwd", 3)
+	_wire(w, r, 0, 0, 7)
+	_put(w, r, 0, 0, 8, &"pulse", "fwd", 20)
+	_wire(w, r, 0, 0, sw)
+	_put(w, r, 1, 0, 1, &"rail")
+	_put(w, r, 1, 0, 2, &"stop_rail")
+	_put(w, r, 1, 0, 3, &"booster_rail")
+	_put(w, r, 1, 0, 4, &"rail")
+	_put(w, r, 1, 0, 5, &"detector_rail")
+	_rails(w, r, 1, 0, 6, sw - 1)
+	_put(w, r, 1, 0, sw, &"switch_rail")
+	_rails(w, r, 1, 0, sw + 1, lng - 4)
+	_put(w, r, 1, 0, lng - 3, &"stop_rail")
+	_put(w, r, 1, 0, lng - 2, &"rail")
+	# The turn: across to the right, on along it onto the dropping deck.
+	for i in range(2, TURN_I + 1):
+		_rails(w, r, i, 0, sw, sw)
+	_put(w, r, TURN_I, 0, sw + 1, &"detector_rail")
+	_rails(w, r, TURN_I, 0, sw + 2, stop)
+	_put(w, r, 0, 0, 2, &"button")
+	_cart(w, r, 1, 0, 2)
+
+
 ## THE ENTRY: a plain hall, the dungeon's way in (its trap stone in front).
 ## Two pillars either side of the way through, a course short of the roof.
 static func _make_entry(w, r: Dictionary, _rng: RandomNumberGenerator) -> void:
@@ -1008,8 +1224,12 @@ static func loot_table() -> Dictionary:
 ## The trap kinds by how hard they are: a dungeon draws its rooms from these,
 ## harder deeper in.
 const TIERS := [["spike_corridor", "arrow_wall", "third_step", "guard_post"],
-		["crumbling_bridge", "slide", "laser_hall", "smoke_and_spikes", "cave_in"],
-		["collapsing_bridge", "crusher_hall", "temple_run"]]
+		["crumbling_bridge", "slide", "laser_hall", "smoke_and_spikes", "cave_in", "last_ride"],
+		["collapsing_bridge", "crusher_hall", "temple_run", "wrong_turn"]]
+## A mine track between two trap rooms: this share of the gaps, at most
+## MAX_TRACKS a dungeon (step D7).
+const TRACK_CHANCE := 0.35
+const MAX_TRACKS := 2
 const MIN_TRAPS := 2
 const MAX_TRAPS := 5
 ## Dungeons laid, and pieces laid (the probe, the gate).
@@ -1035,7 +1255,18 @@ static func plan(sd: int) -> Dictionary:
 		kinds.append(str(pool[rng.randi_range(0, pool.size() - 1)]))
 	kinds.append("vault")
 	var puzzle := str(VAULT_PUZZLES[rng.randi_range(0, VAULT_PUZZLES.size() - 1)])
-	return {"kinds": kinds, "traps": n, "puzzle": puzzle, "difficulty": 0 if n <= 2 else (1 if n <= 4 else 2)}
+	# Mine tracks between some trap rooms (step D7), drawn last: trap room m
+	# is kinds[m + 1], so one before it goes in at m + 1 (from the deepest
+	# gap back, the earlier indices unmoved).
+	var tracks := 0
+	var m := n - 1
+	while m >= 1:
+		if tracks < MAX_TRACKS and rng.randf() < TRACK_CHANCE:
+			kinds.insert(m + 1, "mine_track")
+			tracks += 1
+		m -= 1
+	return {"kinds": kinds, "traps": n, "tracks": tracks, "puzzle": puzzle,
+			"difficulty": 0 if n <= 2 else (1 if n <= 4 else 2)}
 
 
 ## Where the room after a `prev` room (at `o`, facing `f`) starts for a
@@ -1133,6 +1364,10 @@ static func take_room(w, id: int) -> void:
 	var chests = w._chests() if w.has_method("_chests") else null
 	if chests != null and str(v.get("chest", "")) != "":
 		chests.remove(str(v.chest))
+	# Its carts, wherever on its rails they stand (nothing dropped).
+	for k in w.carts.duplicate():
+		if is_instance_valid(k) and (w.room_parts.get(k.cell, 0) == id or _inside(k.cell, r.lo, r.hi)):
+			w.remove_cart(k, false)
 	_taking = true
 	for e: Dictionary in r.stock:
 		if w.devices.has(e.at) and String(w.devices[e.at].item) == str(e.item):
@@ -1147,6 +1382,10 @@ static func take_room(w, id: int) -> void:
 
 # ---------------------------------------------------------------------------
 # Re-arming (Docs/MineWiring.md 46.2, step D2)
+
+static func _inside(c: Vector3i, lo: Vector3i, hi: Vector3i) -> bool:
+	return c.x >= lo.x and c.x <= hi.x and c.y >= lo.y and c.y <= hi.y and c.z >= lo.z and c.z <= hi.z
+
 
 ## The room a part at `c` belongs to (as laid), or 0.
 static func room_at(w, c: Vector3i) -> int:
@@ -1173,13 +1412,62 @@ static func on_remove(w, c: Vector3i, _d: Dictionary) -> void:
 	if id == 0 or not w.rooms.has(id):
 		return
 	var r: Dictionary = w.rooms[id]
-	if not r.spent.has(c):
+	if r.spent.has(c):
+		return
+	# A part resting on what the trap drops (a rail on a deck) fell with it:
+	# the trap's doing, it comes back.
+	if _on_relay(r, c):
+		r.spent[c] = true
+	else:
 		r.broken[c] = true
+
+
+## Does plate cell `c` stand on one of room `r`'s relay boxes (what its trap
+## drops and lays again)?
+static func _on_relay(r: Dictionary, c: Vector3i) -> bool:
+	var d := c + Vector3i.DOWN
+	for e: Array in r.get("relay", []):
+		var lo: Vector3i = e[0]
+		var hi: Vector3i = e[1]
+		if d.x >= lo.x and d.x <= hi.x and d.y >= lo.y and d.y <= hi.y and d.z >= lo.z and d.z <= hi.z:
+			return true
+	return false
+
+
+## A room's release brick at `c` lets go: what its trap drops (its relay
+## boxes: a deck, a roof's block) is handed to the terrain's collapse whole,
+## with the release brick's own edit. Left to the edits alone, a deck's two
+## ends were surveyed apart (more than the collapse's merge gap between them)
+## and each survey held what reached past it: the wrong turn's deck never
+## fell (the gate, 2026-12-21).
+static func dropping(w, c: Vector3i) -> void:
+	var id := room_at(w, c)
+	if id == 0 or not w.rooms.has(id) or w.host == null:
+		return
+	var col = w.host.get("collapse")
+	if col == null or not col.has_method("queue"):
+		return
+	for e: Array in w.rooms[id].get("relay", []):
+		col.queue({"box_lo": e[0], "box_hi": e[1]})
+
+
+## A cart whose rail is gone is being taken off (MineWiring.step_carts): if
+## its rail was a room's and the trap took it (spent: it fell with a deck),
+## the room has it back when it re-arms. True then (no item is dropped).
+static func cart_gone(w, cart) -> bool:
+	var id := room_at(w, cart.cell)
+	if id == 0 or not w.rooms.has(id):
+		return false
+	var r: Dictionary = w.rooms[id]
+	if not r.spent.has(cart.cell) or (r.get("carts", []) as Array).is_empty():
+		return false
+	r["cart_spent"] = true
+	return true
 
 
 ## Does room `r` want re-arming: a part spent, a stocked shooter short?
 static func needs(w, r: Dictionary) -> bool:
-	if not (r.spent as Dictionary).is_empty():
+	if not (r.spent as Dictionary).is_empty() or bool(r.get("cart_spent", false)):
 		return true
 	if not _gone(w, r).is_empty():
 		return true
@@ -1290,8 +1578,48 @@ static func rearm(w, id: int) -> void:
 	var r: Dictionary = w.rooms.get(id, {})
 	if r.is_empty():
 		return
-	# Passes until nothing more comes back: a crumble walkway is held tile by
-	# tile, from whichever end still stands.
+	_place_spent(w, r, id)
+	# What the trap dropped, laid again where it is air -- once its release
+	# bricks hold again.
+	var gone := _gone(w, r)
+	if not gone.is_empty() and not _released(w, r):
+		var res := {}
+		for g: Array in gone:
+			var hi: Vector3i = g[2] if g.size() > 2 else g[0]
+			res = w._merge(res, w.lay_fn.call(g[0], hi, int(g[1])))
+			if g.size() > 2:
+				w.mark_fn.call(g[0], hi, int(g[1]))
+		w._edited(res)
+		# What rests on it (a deck's rails), now that it is there.
+		_place_spent(w, r, id)
+	# Its carts the trap took, back on their rails (D7).
+	if bool(r.get("cart_spent", false)):
+		var all := true
+		for e: Dictionary in r.carts:
+			var here := false
+			for k in w.carts:
+				if is_instance_valid(k) and k.cell == e.at:
+					here = true
+			if not here and w.place_cart(e.at, e.dir) == null:
+				all = false
+		if all:
+			r.cart_spent = false
+	for e: Dictionary in r.stock:
+		var c: Vector3i = e.at
+		if e.has("slots") and w.devices.has(c) and String(w.devices[c].item) == str(e.item) and not r.broken.has(c):
+			var want: Array = e.slots[0]
+			w.devices[c].slots[0] = ItemStack.make(StringName(str(want[0])), int(want[1]))
+	r.away = 0
+	r.sprung = false
+	rearmed += 1
+	w._logic_dirty = true
+	w._changed()
+
+
+## The room's spent parts placed again where nothing stands in their way (a
+## part that cannot go stays spent). Passes until nothing more comes back: a
+## crumble walkway is held tile by tile, from whichever end still stands.
+static func _place_spent(w, r: Dictionary, id: int) -> void:
 	var placed := true
 	while placed:
 		placed = false
@@ -1313,27 +1641,6 @@ static func rearm(w, id: int) -> void:
 					placed = true
 			elif r.spent.has(c) and w.devices.has(c) and String(w.devices[c].item) == str(e.item):
 				r.spent.erase(c)
-	# What the trap dropped, laid again where it is air -- once its release
-	# bricks hold again.
-	var gone := _gone(w, r)
-	if not gone.is_empty() and not _released(w, r):
-		var res := {}
-		for g: Array in gone:
-			var hi: Vector3i = g[2] if g.size() > 2 else g[0]
-			res = w._merge(res, w.lay_fn.call(g[0], hi, int(g[1])))
-			if g.size() > 2:
-				w.mark_fn.call(g[0], hi, int(g[1]))
-		w._edited(res)
-	for e: Dictionary in r.stock:
-		var c: Vector3i = e.at
-		if e.has("slots") and w.devices.has(c) and String(w.devices[c].item) == str(e.item) and not r.broken.has(c):
-			var want: Array = e.slots[0]
-			w.devices[c].slots[0] = ItemStack.make(StringName(str(want[0])), int(want[1]))
-	r.away = 0
-	r.sprung = false
-	rearmed += 1
-	w._logic_dirty = true
-	w._changed()
 
 
 ## The room laid from the trap stone at `c` (its record's `stone`), or 0.
@@ -1466,7 +1773,9 @@ static func to_save(w) -> Array:
 				"origin": [o.x, o.y, o.z], "stone": [st.x, st.y, st.z], "stock": stock, "cables": cables,
 				"sprung": bool(r.sprung), "spent": _flat(r.spent), "broken": _flat(r.broken),
 				"relay": _relay_save(r.get("relay", [])), "dungeon": int(r.get("dungeon", 0)),
-				"vault": (r.get("vault", {}) as Dictionary).duplicate(true)})
+				"vault": (r.get("vault", {}) as Dictionary).duplicate(true),
+				"carts": (r.get("carts", []) as Array).map(func(c): return [c.at.x, c.at.y, c.at.z, c.dir.x, c.dir.y, c.dir.z]),
+				"cart_spent": bool(r.get("cart_spent", false))})
 	return out
 
 
@@ -1548,7 +1857,11 @@ static func restore(w, data) -> void:
 				"facing": clampi(int(e.get("facing", 0)), 0, 3), "origin": Vector3i(int(o[0]), int(o[1]), int(o[2])),
 				"long": int(LONG[str(e.kind)]), "stock": [], "cables": [], "made": [], "relay": [], "spent": {}, "broken": {},
 				"sprung": bool(e.get("sprung", false)), "away": 0, "stone": Vector3i(int(st[0]), int(st[1]), int(st[2])),
-				"wide": wide_of(str(e.kind)), "dungeon": int(e.get("dungeon", 0))}
+				"wide": wide_of(str(e.kind)), "dungeon": int(e.get("dungeon", 0)), "carts": [],
+				"cart_spent": bool(e.get("cart_spent", false))}
+		for c in e.get("carts", []):
+			if c is Array and c.size() >= 6:
+				r.carts.append({"at": Vector3i(int(c[0]), int(c[1]), int(c[2])), "dir": Vector3i(int(c[3]), int(c[4]), int(c[5]))})
 		if e.get("vault") is Dictionary:
 			var v: Dictionary = (e.vault as Dictionary).duplicate(true)
 			for key in ["site", "difficulty", "rooms"]:

@@ -104,6 +104,10 @@ func step(dt: float, push := Vector3.ZERO) -> void:
 			else:
 				speed = maxf(speed - WiringRails.BOOST_BRAKE * dt, 0.0)
 		&"stop_rail":
+			# Standing still on it unpowered: held, however it came to be
+			# there (set on it, or stopped on it).
+			if not held and speed <= 0.0 and t <= 0.0 and not WiringRails.powered(w, cell):
+				held = true
 			if held:
 				if WiringRails.powered(w, cell):
 					held = false

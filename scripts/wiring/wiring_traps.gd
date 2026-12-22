@@ -331,6 +331,7 @@ static func evaluate(w) -> void:
 						d.on = true
 						d["released"] = int(d.get("released", 0)) + 1
 						w.trap_edits.append([c, c + Vector3i(0, 2, 0), 0, null])
+						WiringDungeon.dropping(w, c)   # a trap room's deck surveyed whole (MineWiring.md 46.11)
 						w._show_device(c)
 				elif bool(d.on):
 					d.timer = maxi(int(d.timer) - 1, 0)
