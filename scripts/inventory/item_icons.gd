@@ -18,7 +18,8 @@ extends RefCounted
 ## zylanntest's SlotHoverFx spins only the hovered slot and eases it home
 ## when the mouse leaves; InvSlot does that, and the HUD spins the hand's
 ## slot. The models: a 2x2 brick of the block's colour; a translucent block
-## for a fluid; a bucket; a pickaxe; a chest; a box for anything else.
+## for a fluid; a bucket; a pickaxe; a chest; a piece's and a fence's own
+## shape; a box for anything else.
 ## Headless (no renderer) there are no icons and slots draw swatches.
 
 const SIZE := 56
@@ -243,6 +244,65 @@ static func _shield_parts(n: Node3D, col: Color) -> void:
 	_part(n, _box(Vector3(0.08, 1.04, 0.14)), rim, Vector3(-0.38, 0, 0))
 	_part(n, _cyl(0.12, 0.16, 0.08), rim, Vector3(0, 0, -0.08), Basis(Vector3.RIGHT, PI / 2))
 	_part(n, _box(Vector3(0.06, 0.3, 0.06)), rim, SHIELD_GRIP)
+
+
+## A PIECE item (a slope, a corner, a bracket...): the very mesh it is laid as
+## (TerrainTile.detail_mesh), its high back away from the icon's eye, turned as
+## it is laid -- a bracket hung by its plate, an inverted corner upside down.
+## The meshes have no face where they stand (or lean: an inside corner); here
+## those sides are seen (spinning, in the hand, dropped, upside down), so thin
+## sheets close them.
+static func _piece_parts(n: Node3D, detail: String, m: Material) -> void:
+	var id: String = TerrainTile.DETAIL_KINDS[detail][1]
+	var mesh := TerrainTile.detail_mesh(id)
+	var turn := Basis()
+	if detail == "Brackets":
+		turn = Basis(Vector3.LEFT, Vector3.BACK, Vector3.UP)
+	elif detail == "SlopeCornersInvIn" or detail == "SlopeCornersInvOut":
+		turn = Basis(Vector3.BACK, Vector3.DOWN, Vector3.RIGHT)
+	_part(n, mesh, m, Vector3.ZERO, turn)
+	if id == "shore_plate":
+		return   # closed already: it stands out over the water
+	var b := mesh.get_aabb()
+	var thin := b.size.y * 0.01
+	var at := Vector3(b.get_center().x, thin * 0.5, b.get_center().z)
+	var sheet: Mesh
+	if id == "spike" or id == "side_stud" or id == "round_plate":
+		sheet = _cyl(b.size.x * 0.49, b.size.x * 0.49, thin, 8 if id != "side_stud" else 20)
+	else:
+		var deep := b.size.z
+		if id == "bracket":
+			# Its plate only: the studs on the shelf stand over it.
+			deep = BrickWorld.get_plate_metres() * 3.0 - b.position.z
+			at.z = b.position.z + deep * 0.5
+		sheet = _box(Vector3(b.size.x, thin, deep))
+	_part(n, sheet, m, turn * at, turn)
+	if id == "corner_in":
+		# Its two high backs stand against the steps: no faces there either.
+		var mid := b.get_center()
+		_part(n, _box(Vector3(thin, b.size.y, b.size.z)), m,
+				turn * Vector3(b.position.x + thin * 0.5, mid.y, mid.z), turn)
+		_part(n, _box(Vector3(b.size.x, b.size.y, thin)), m,
+				turn * Vector3(mid.x, mid.y, b.position.z + thin * 0.5), turn)
+
+
+## A FENCE item: the panel it lays (MineFences.panel_boxes), studs on its
+## tops. A gate is laid as the same panel, so its rails are drawn paler than
+## its posts to tell the two apart.
+static func _fence_parts(n: Node3D, plates: int, gate: bool, col: Color) -> void:
+	var stud := BrickWorld.get_stud_metres()
+	var plate := BrickWorld.get_plate_metres()
+	var post := _mat(col.darkened(0.35) if gate else col, 0.7)
+	var rail := _mat(col.lightened(0.15), 0.7) if gate else post
+	var boxes := MineFences.panel_boxes(Vector3i.ZERO, true, plates)
+	for i in boxes.size():
+		var lo: Vector3i = boxes[i][0]
+		var size := Vector3(boxes[i][1] - lo + Vector3i.ONE) * Vector3(stud, plate, stud)
+		var m := post if i < 2 else rail
+		_part(n, _box(size), m, Vector3(lo) * Vector3(stud, plate, stud) + size * 0.5)
+		if int(boxes[i][1].y) == plates - 1:
+			for x in range(lo.x, int(boxes[i][1].x) + 1):
+				_part(n, PieceMeshes.stud(), m, Vector3((x + 0.5) * stud, plates * plate, 0.5 * stud))
 
 
 static func _model(d: Dictionary) -> Node3D:
@@ -695,6 +755,10 @@ static func _model(d: Dictionary) -> Node3D:
 				var lean := Basis(Vector3.BACK, deg_to_rad(-30.0))
 				_part(inner, _box(Vector3(0.12, 0.7, 0.12)), _mat(Color(0.45, 0.3, 0.16), 0.7), Vector3(0.15, 0.55, 0), lean)
 				_part(inner, _box(Vector3(0.22, 0.22, 0.22)), _mat(Color(0.75, 0.1, 0.08), 0.4), Vector3(0.33, 0.86, 0))
+		"piece" when TerrainTile.DETAIL_KINDS.has(str(d.get("detail", ""))):
+			_piece_parts(inner, str(d.detail), _mat(col, 0.5))
+		"fence":
+			_fence_parts(inner, int(d.get("plates", 6)), bool(d.get("gate", false)), col)
 		"spawner":
 			# The creature itself, its block-out (Docs/MineCreatures.md 12),
 			# turned a little to show its side; flattened into plain meshes.
