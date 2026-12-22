@@ -91,6 +91,13 @@ func _run() -> void:
 	sea_top = tops[tops.size() / 4]
 	BrickFluid.reset((sea_top + 1) * 3 * BrickWorld.get_plate_metres() - 0.01, true)
 	sea_top = BrickFluid.get_sea_course() - 1
+	# And tiles ON that shore: the eleven had 3 shore cells between them on
+	# 2026-12-22, too few for a kind 1 cell in 6 takes (the round plates).
+	# Only for the pieces' own checks: the later ones keep the eleven.
+	var inland := tiles.duplicate()
+	for t in _shore_tiles(4):
+		if t not in tiles:
+			tiles.append(t)
 
 	BrickTerrain.set_edge_slopes(false)
 	var off := {}
@@ -150,7 +157,7 @@ func _run() -> void:
 			for i in range(0, b.size(), 16):
 				if taken.has(Vector2i(floori(b[i + 3] / stud), floori(b[i + 11] / stud))):
 					under += 1
-	print("    surface pieces in %d tiles (8 + 3 steep): %s" % [tiles.size(), n])
+	print("    surface pieces in %d tiles (8 + 3 steep, the rest on the shore): %s" % [tiles.size(), n])
 	_expect(int(n.get("slopes", 0)) + int(n.get("slopes_long", 0)) > 0, "on: tiles have slopes")
 	for key in KEYS:
 		if not key in CAVE_KEYS:
@@ -169,6 +176,7 @@ func _run() -> void:
 	_expect(lowest > PieceMeshes.STUD_H, "a slope hides the studs under it (%.3f m over them at the least, a stud %.3f)" % [
 			lowest, PieceMeshes.STUD_H])
 
+	tiles = inland
 	_check_break(tiles)
 	_check_place(tiles[0])
 	_check_pit(tiles[3])
@@ -452,7 +460,13 @@ func _check_caves(tiles: Array[Vector2i]) -> void:
 	print("    caves: %d slopes on floors, %d under roofs (%d of them tall), %d spikes; %d of %d in the dark" % [
 			up, down, tall, spikes, dark, all])
 	_expect(up > 0 and down > 0 and spikes > 0, "caves get floor slopes, roof slopes and spikes")
-	_expect(tall > 0, "caves' two- and three-course steps get tall slopes (%d)" % tall)
+	# With the brick-jagged caves a cave's edge follows the pattern bricks,
+	# and the odd course offset never lines a seam up two courses running:
+	# every cave step is one course, so no tall slopes (TerrainGen2 28.1).
+	if bool(TerrainFit.get_configured().get("jagged_caves", false)) and TerrainFit.get_enabled():
+		print("    caves: brick-jagged, every step one course; no tall slopes expected (%d)" % tall)
+	else:
+		_expect(tall > 0, "caves' two- and three-course steps get tall slopes (%d)" % tall)
 	_expect(dark > 0, "cave pieces carry the cave's darkness")
 	print("    caves: inverted corners %s, %d in the dark" % [inv, inv_dark])
 	_expect(int(inv.get("slope_corners_inv_in", 0)) > 0 and int(inv.get("slope_corners_inv_out", 0)) > 0,
@@ -561,54 +575,84 @@ func _steep_tiles(want: int) -> Array[Vector2i]:
 	return out
 
 
-## A generated lake's shore: lakes on (as the mine world's presets), the
-## first lake of a coarse search, its tile and the ring round it: shore tiles
-## occur, each on land at the lake's level beside lake water.
+## The `want` tiles with the most land at the sea's top course beside lower
+## ground (the shore rule's cells), of the same coarse search.
+func _shore_tiles(want: int) -> Array[Vector2i]:
+	var scored: Array = []
+	for tz in range(-50, 55, 5):
+		for tx in range(-50, 55, 5):
+			var n := 0
+			for z in range(0, 32, 4):
+				for x in range(0, 32, 4):
+					var gx := tx * TILE + x
+					var gz := tz * TILE + z
+					if floori(BrickTerrain.surface_plate(gx, gz) / 3.0) == sea_top \
+							and (floori(BrickTerrain.surface_plate(gx + 1, gz) / 3.0) < sea_top \
+							or floori(BrickTerrain.surface_plate(gx, gz + 1) / 3.0) < sea_top):
+						n += 1
+			scored.append([n, Vector2i(tx, tz)])
+	scored.sort_custom(func(a, b): return a[0] > b[0])
+	var out: Array[Vector2i] = []
+	for k in want:
+		out.append(scored[k][1])
+	print("    shore tiles: %s" % [scored.slice(0, want)])
+	return out
+
+
+## Generated lakes' shores: lakes on (as the mine world's presets), the first
+## LAKES lakes of a coarse search, each one's tile and the ring round it: shore
+## pieces occur, each on land at the lake's level beside lake water. Several
+## lakes, not one: where a lake lies in steep ground nearly every shore cell
+## has a slope on it, and the first found had 4 shore cells and no piece
+## (2026-12-22), the rule being right.
+const LAKES := 8
+const LAKE_PIECES := 10   ## all of them together; 41 plain, 46 fitted on 2026-12-22
+
 func _check_lake() -> void:
 	BrickTerrain.set_gen_params({"lakes": true})
 	BrickFluid.reset(-50.0, true)
-	var found := Vector2i(1 << 30, 0)
+	var found: Array[Vector2i] = []
 	for tz in range(-40, 41, 2):
 		for tx in range(-40, 41, 2):
 			# A generated lake's (lake_level_at): lake_top also answers a
 			# river's or a stream's water (TerrainGen2.md 5, 6), whose banks
 			# take no shore pieces.
-			if BrickFluid.lake_top(tx * TILE + 16, tz * TILE + 16) != -2147483648 \
+			if found.size() < LAKES and BrickFluid.lake_top(tx * TILE + 16, tz * TILE + 16) != -2147483648 \
 					and BrickTerrain.river_at(tx * TILE + 16, tz * TILE + 16) == -2147483648:
-				found = Vector2i(tx, tz)
-				break
-		if found.x != 1 << 30:
-			break
-	if found.x == 1 << 30:
-		_expect(false, "found a generated lake")
-		return
+				found.append(Vector2i(tx, tz))
+	_expect(found.size() == LAKES, "found %d generated lakes (%d)" % [LAKES, found.size()])
+	# Tiles as a set: two finds may be one lake, or neighbours.
+	var around := {}
+	for l in found:
+		for dz in range(-1, 2):
+			for dx in range(-1, 2):
+				around[l + Vector2i(dx, dz)] = true
 	var shores := 0
 	var bad := 0
-	for dz in range(-1, 2):
-		for dx in range(-1, 2):
-			var t := found + Vector2i(dx, dz)
-			var d: Dictionary = BrickTerrain.build_tile(t.x, t.y)
-			var ss := int(d.get("stud_stride", 16))
-			for key in ["shore_tiles", "round_plates", "shore_plates"]:
-				var buf: PackedFloat32Array = d.get(key, PackedFloat32Array())
-				for i in range(0, buf.size(), ss):
-					# Its shore cell: a tile's and a round plate's origin is its
-					# corner, a shore plate's its land edge (Z toward the water).
-					var at := Vector3(buf[i + 3], 0.0, buf[i + 11])
-					if key == "shore_plates":
-						at += Vector3(buf[i + 2], 0.0, buf[i + 10]).normalized() * stud * 0.5
-					else:
-						at += Vector3(0.5, 0.0, 0.5) * stud
-					var c := Vector2i(t.x * TILE + floori(at.x / stud), t.y * TILE + floori(at.z / stud))
-					var tc := floori(BrickTerrain.surface_plate(c.x, c.y) / 3.0)
-					var wet := false
-					for nd in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-						var l := BrickFluid.lake_top(c.x + nd.x, c.y + nd.y)
-						wet = wet or (l == tc and floori(BrickTerrain.surface_plate(c.x + nd.x, c.y + nd.y) / 3.0) < tc)
-					shores += 1
-					if not wet:
-						bad += 1
-	_expect(shores > 0 and bad == 0, "a lake's shore gets wet tiles and plates at its level (%d, %d not beside the lake)" % [shores, bad])
+	for t: Vector2i in around:
+		var d: Dictionary = BrickTerrain.build_tile(t.x, t.y)
+		var ss := int(d.get("stud_stride", 16))
+		for key in ["shore_tiles", "round_plates", "shore_plates"]:
+			var buf: PackedFloat32Array = d.get(key, PackedFloat32Array())
+			for i in range(0, buf.size(), ss):
+				# Its shore cell: a tile's and a round plate's origin is its
+				# corner, a shore plate's its land edge (Z toward the water).
+				var at := Vector3(buf[i + 3], 0.0, buf[i + 11])
+				if key == "shore_plates":
+					at += Vector3(buf[i + 2], 0.0, buf[i + 10]).normalized() * stud * 0.5
+				else:
+					at += Vector3(0.5, 0.0, 0.5) * stud
+				var c := Vector2i(t.x * TILE + floori(at.x / stud), t.y * TILE + floori(at.z / stud))
+				var tc := floori(BrickTerrain.surface_plate(c.x, c.y) / 3.0)
+				var wet := false
+				for nd in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					var l := BrickFluid.lake_top(c.x + nd.x, c.y + nd.y)
+					wet = wet or (l == tc and floori(BrickTerrain.surface_plate(c.x + nd.x, c.y + nd.y) / 3.0) < tc)
+				shores += 1
+				if not wet:
+					bad += 1
+	_expect(shores >= LAKE_PIECES and bad == 0, "lakes' shores get wet tiles and plates at their level (%d, want %d; %d not beside the lake)" % [
+			shores, LAKE_PIECES, bad])
 	BrickTerrain.reset_gen_params()
 
 
