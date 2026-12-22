@@ -309,6 +309,12 @@ func set_cull_fade(metres: float) -> void:
 	_dress_cull()
 
 
+## Another range for a set already drawing (the next update sorts by it).
+func set_cull_range(metres: float) -> void:
+	cull_range = metres
+	_dress_cull()
+
+
 func _dress_cull() -> void:
 	if _card_mat == null:
 		return

@@ -1404,10 +1404,12 @@ Apply leaves the world as it was, **Defaults** fills the defaults in.
 
 | Setting | Key | Default | Applied in play |
 |---|---|---|---|
-| Full detail radius (tiles) | `detail_tiles` | 4 | streamer `near_radius`/`keep_radius`, the water's sim radius |
+| **View distance** (Far, Low, Custom) | sets `detail_tiles`, `far_tiles`, `far_detail`, `tree_tiles` together (`WorldView.DISTANCES`) | Far (2026-12-22; Low is the defaults before it: 4, 64, Medium, 16, for weaker PCs) | as each of the four below |
+| Full detail radius (tiles) | `detail_tiles` | 8 (4 until 2026-12-22) | streamer `near_radius`/`keep_radius`, the water's sim radius. Loading waits for the nearest 4 only (`SETTLE_TILES`), the rest fill in during play |
 | Cave view distance (tiles) | `cave_tiles` | 4 | the deep tier's radius, up, down |
-| Far view distance (tiles) | `far_tiles` | 64 | the far tier laid out again on the workers and swapped in; the cameras' far plane |
-| Distant ground detail | `far_detail` | Medium (High until 2026-11-28: Medium halves the far tier's GPU cost, 1.13 -> 0.67 ms on foot, 2.27 -> 1.09 from 25 m up, terrain_plain 1080p) | `TerrainCoarse.detail` (21, item 6): the tier laid out again. **Off** (3, 2026-11-28, for weaker PCs): the far tier hidden, the camera's far plane at the full-detail edge, a sky-coloured distance fog (`MineWorld.ground_off`, `_view_fog`); 25 m up 12.3 -> 5.6 ms GPU, on foot no change. `-- --ground-off` for a run |
+| Tree view distance (tiles) | `tree_tiles` | 64, ~717 m (~180 m, not a setting, until 2026-12-22) | `TerrainTrees.set_reach`: the cards' range and the cells streamed |
+| Far view distance (tiles) | `far_tiles` | 192, ~2.15 km (64 until 2026-12-22) | the far tier laid out again on the workers and swapped in; the cameras' far plane |
+| Distant ground detail | `far_detail` | High (Medium 2026-11-28 to 2026-12-22, for the old PC: Medium halves the far tier's GPU cost, 1.13 -> 0.67 ms on foot, 2.27 -> 1.09 from 25 m up, terrain_plain 1080p) | `TerrainCoarse.detail` (21, item 6): the tier laid out again. **Off** (3, 2026-11-28, for weaker PCs): the far tier hidden, the camera's far plane at the full-detail edge, a sky-coloured distance fog (`MineWorld.ground_off`, `_view_fog`); 25 m up 12.3 -> 5.6 ms GPU, on foot no change. `-- --ground-off` for a run |
 | Real brick edges near you | `chamfer` | on | the brick overlay and its behind faces on or off |
 | Darkest cave light | `cave_light` | 0.015 | `sky_light_floor` on the ground and its studs, and the exposure's floor |
 | Fade caves to black at the view's end | `cave_fade` | on | `_cave_fog` |

@@ -205,6 +205,23 @@ func stream(p_seed: int, chance_at: Callable, variant_at: Callable, keep := 420.
 	drop_m = keep + 80.0
 
 
+## How far trees are drawn and streamed, changed in play (World view's Apply).
+## Nearer: the cells past it go at the next step; further: they fill in.
+func set_reach(cull: float, keep: float) -> void:
+	cull_m = cull
+	keep_m = keep
+	drop_m = keep + 80.0
+	for key in _sets:
+		(_sets[key] as ImpostorLod).set_cull_range(cull)
+	_sorted_at.clear()      # every set sorted again to the new range
+	_plan_at = Vector3.INF  # and the cells planned again
+
+
+## Cells the view still waits for (streaming).
+func waiting() -> int:
+	return _queue.size()
+
+
 ## Every tree gone (a new world is about to be generated).
 func clear_all() -> void:
 	for c in _solid.keys():
