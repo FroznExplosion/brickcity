@@ -159,6 +159,13 @@ Z1 APU's and are gone with it. On this one:
 - Before a long or windowed run, check free RAM (`Get-CimInstance
   Win32_OperatingSystem`, FreePhysicalMemory); do not start one under ~1.5 GB
   free (the game needs ~3 GB).
+- **Up to three windowed correctness runs** (gates, scene passes, windowed
+  probes) may run at once across all chats (the user, 2026-12-21). Count only
+  test runs (`C:\Tools\Godot` without `--headless`), not the user's own editor
+  or game. The "one windowed run at a time" rule that many Docs/Handoff*.md
+  files repeat, with their 80 C heat checks, was the Legion Go's (it
+  throttled constantly): this line overrides them. Timing runs still run
+  alone (see "Performance measurements need the editor closed").
 
 ### Test windows stay out of the user's way
 
