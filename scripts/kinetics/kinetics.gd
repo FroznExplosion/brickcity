@@ -623,6 +623,16 @@ static func build(w, root: Node3D, item: StringName, box: AABB, facing: int) -> 
 	match k:
 		"gearbox":
 			w._add_box(root, Vector3(stud * 0.94, box.size.y * 0.94, stud * 0.94), Vector3(0, mid_y, 0), w._mat(COL_CASE, 0.6))
+			# A shaft's end on each face: what it joins, and what tells it from a
+			# plain brick.
+			for n: Vector3 in [Vector3.RIGHT, Vector3.UP, Vector3.BACK]:
+				var rod := MeshInstance3D.new()
+				rod.mesh = _cyl_mesh(minf(stud, box.size.y) * 0.3, (box.size.y if n == Vector3.UP else stud) * 0.99, 16)
+				rod.material_override = w._mat(COL_IRON, 0.45)
+				rod.position = Vector3(0, mid_y, 0)
+				if n != Vector3.UP:
+					rod.basis = Basis(n.cross(Vector3.UP), PI * 0.5)
+				root.add_child(rod)
 			_box_shape(body, box.size, Vector3(0, mid_y, 0))
 			root.set_meta("turning", [])
 			return
@@ -675,16 +685,72 @@ static func build(w, root: Node3D, item: StringName, box: AABB, facing: int) -> 
 	root.set_meta("turning", turning)
 
 
+static var _shapes := {}
+
+
+## A box's or a cylinder's arrays at size 1 and the scale to its own size:
+## [arrays, scale]. That scale leaves their normals as they are; a tapered
+## cylinder's it would not, so each of those is kept at its own size.
+static func _shape(m: Mesh) -> Array:
+	var key := ""
+	var size := Vector3.ONE
+	var unit: PrimitiveMesh = null
+	if m is BoxMesh:
+		key = "box"
+		size = (m as BoxMesh).size
+		if not _shapes.has(key):
+			unit = _box_mesh(Vector3.ONE)
+	else:
+		var cy := m as CylinderMesh
+		if is_equal_approx(cy.top_radius, cy.bottom_radius):
+			key = "cyl%d" % cy.radial_segments
+			size = Vector3(cy.top_radius, cy.height, cy.top_radius)
+			if not _shapes.has(key):
+				unit = _cyl_mesh(1.0, 1.0, cy.radial_segments)
+		else:
+			key = "cone%d %.5f %.5f %.5f" % [cy.radial_segments, cy.top_radius, cy.bottom_radius, cy.height]
+			unit = cy
+	if not _shapes.has(key):
+		_shapes[key] = unit.get_mesh_arrays()
+	return [_shapes[key], size]
+
+
+## [primitive mesh, transform] pieces as one mesh: positions and normals, all
+## the spin shader reads. SurfaceTool.append_from read every piece back from
+## the renderer, a stall each (a cog ~20 ms); here a shape is read once
+## (`_shape`) and the pieces are copies of it.
+static func merged(pieces: Array) -> ArrayMesh:
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var index := PackedInt32Array()
+	for e in pieces:
+		var shape := _shape(e[0])
+		var arrays: Array = shape[0]
+		var xf: Transform3D = e[1]
+		var base := verts.size()
+		verts.append_array((xf * Transform3D(Basis.from_scale(shape[1]), Vector3.ZERO))
+				* (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array))
+		normals.append_array(Transform3D(xf.basis.inverse().transposed(), Vector3.ZERO)
+				* (arrays[Mesh.ARRAY_NORMAL] as PackedVector3Array))
+		for i: int in arrays[Mesh.ARRAY_INDEX]:
+			index.append(base + i)
+	var out := []
+	out.resize(Mesh.ARRAY_MAX)
+	out[Mesh.ARRAY_VERTEX] = verts
+	out[Mesh.ARRAY_NORMAL] = normals
+	out[Mesh.ARRAY_INDEX] = index
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, out)
+	return m
+
+
 ## The turning pieces merged into one mesh a colour under `parent` (the
 ## shader turns each about its own origin, on the axis).
 static func commit(parts: Dictionary, parent: Node3D) -> Array:
 	var turning: Array = []
 	for key in parts:
-		var st := SurfaceTool.new()
-		for e in parts[key][1]:
-			st.append_from(e[0], 0, e[1])
 		var mi := MeshInstance3D.new()
-		mi.mesh = st.commit()
+		mi.mesh = merged(parts[key][1])
 		mi.material_override = spin_mat(parts[key][0])
 		mi.set_meta("col", parts[key][0])
 		parent.add_child(mi)

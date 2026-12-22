@@ -218,10 +218,11 @@ static func _complete(e: Dictionary) -> Dictionary:
 	# A fence's height in plates (MineFences, Docs/MineCreatures.md 5.3).
 	# A shield's damage it takes before it breaks (`durability`, round four).
 	# A locked chest (`locked`, Docs/MinePuzzles.md 3).
+	# A fruit tree's sapling: its fruit's colour, on its icon (`fruit`).
 	# A piece's detail layer (`detail`: TerrainTile.DETAIL_KINDS' node name,
 	# Docs/TerrainRegions.md 14.6).
 	for k in ["break_area", "break_repeat", "model", "crop", "fertility", "boost_days", "mulch", "smelter", "plates",
-			"grid", "counts_as", "durability", "gate", "creature", "locked", "detail", "cart"]:
+			"grid", "counts_as", "durability", "gate", "creature", "locked", "detail", "cart", "fruit"]:
 		if e.has(k):
 			out[k] = e[k]
 	return out

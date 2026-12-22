@@ -122,6 +122,14 @@ static func down(action: StringName) -> bool:
 	return false
 
 
+## "The other use" held (Shift + RMB in the mine world: wear a backpack put
+## down, take a device back, a puzzle tile the other way): Shift, or on the pad
+## the crouch button (the right stick's click), Minecraft's sneak + use.
+static func alt_use() -> bool:
+	return Input.is_key_pressed(KEY_SHIFT) or (pad_last and InputMap.has_action(&"crouch")
+			and Input.is_action_pressed(&"crouch"))
+
+
 ## Watch one event for the device in use.
 static func note_event(e: InputEvent) -> void:
 	if e is InputEventJoypadButton:

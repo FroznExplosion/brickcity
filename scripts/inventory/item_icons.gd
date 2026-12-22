@@ -18,8 +18,8 @@ extends RefCounted
 ## zylanntest's SlotHoverFx spins only the hovered slot and eases it home
 ## when the mouse leaves; InvSlot does that, and the HUD spins the hand's
 ## slot. The models: a 2x2 brick of the block's colour; a translucent block
-## for a fluid; a bucket; a pickaxe; a chest; a piece's and a fence's own
-## shape; a box for anything else.
+## for a fluid; a bucket; a pickaxe; a chest; a piece's, a fence's and a
+## placed wiring part's own shape; a box for anything else.
 ## Headless (no renderer) there are no icons and slots draw swatches.
 
 const SIZE := 56
@@ -318,7 +318,35 @@ static func _model(d: Dictionary) -> Node3D:
 		kind = "collector"
 	elif str(d.get("model", "")) == "ingot":
 		kind = "ingot"
+	elif str(d.get("model", "")) in ["meat", "hide", "dust"]:
+		kind = str(d.model)
 	match kind:
+		"device" when WiringLooks.has_part_model(d.id):
+			WiringLooks.part_model(inner, d.id)
+		"meat":
+			# A cut of meat: a thick slab, a strip of fat along it, a bone's end.
+			_part(inner, _box(Vector3(0.8, 0.26, 0.56)), _mat(col, 0.45), Vector3(0, 0.13, 0))
+			_part(inner, _box(Vector3(0.82, 0.18, 0.1)), _mat(Color(0.95, 0.88, 0.8), 0.6), Vector3(0, 0.15, -0.27))
+			_part(inner, _box(Vector3(0.44, 0.04, 0.08)), _mat(Color(0.95, 0.88, 0.8), 0.6), Vector3(-0.08, 0.27, 0.05))
+			_part(inner, _cyl(0.08, 0.08, 0.3, 10), _mat(Color(0.93, 0.9, 0.82), 0.6), Vector3(0.5, 0.14, 0.05),
+					Basis(Vector3.BACK, PI * 0.5))
+		"hide":
+			# A skin laid flat: a body, four legs, a neck.
+			var fur := _mat(col, 0.9)
+			_part(inner, _box(Vector3(0.62, 0.07, 0.56)), fur, Vector3(0, 0.035, 0))
+			_part(inner, _box(Vector3(0.36, 0.09, 0.2)), _mat(col.darkened(0.3), 0.9), Vector3(0, 0.045, 0))
+			_part(inner, _box(Vector3(0.2, 0.07, 0.24)), fur, Vector3(0.4, 0.035, 0))
+			for x in [-0.24, 0.24]:
+				for z in [-0.36, 0.36]:
+					_part(inner, _box(Vector3(0.16, 0.07, 0.2)), fur, Vector3(x, 0.035, z))
+		"dust":
+			# A heap, grains round it.
+			var grain := _mat(col, 0.8)
+			_part(inner, _cyl(0.06, 0.42, 0.34, 14), grain, Vector3(0, 0.17, 0))
+			for i in 6:
+				var a := TAU * i / 6.0 + 0.3
+				_part(inner, _box(Vector3.ONE * 0.09), _mat(col.lightened(0.2 if i % 2 == 0 else 0.0), 0.7),
+						Vector3(cos(a) * 0.46, 0.045, sin(a) * 0.46), Basis(Vector3.UP, a))
 		"shield":
 			_shield_parts(inner, col)
 		"ingot":
@@ -352,7 +380,15 @@ static func _model(d: Dictionary) -> Node3D:
 			var wood := _mat(Color(0.45, 0.3, 0.16), 0.7)
 			var tilt := Basis(Vector3.BACK, deg_to_rad(-35.0))
 			_part(inner, _box(Vector3(0.1, 1.2, 0.1)), wood, Vector3.ZERO, tilt)
-			_part(inner, _box(Vector3(0.85, 0.15, 0.17)), _mat(col, 0.25), tilt * Vector3(0, 0.55, 0), tilt)
+			# A pickaxe's head: a block on the handle, an arm each side bent
+			# down to a point.
+			var steel := _mat(col, 0.25)
+			_part(inner, _box(Vector3(0.24, 0.17, 0.18)), steel, tilt * Vector3(0, 0.55, 0), tilt)
+			for side in [-1.0, 1.0]:
+				var inn := tilt * Basis(Vector3.BACK, -side * 0.3)
+				_part(inner, _box(Vector3(0.28, 0.14, 0.15)), steel, tilt * Vector3(side * 0.23, 0.525, 0), inn)
+				var out := tilt * Basis(Vector3.BACK, -side * 0.75)
+				_part(inner, _box(Vector3(0.26, 0.1, 0.11)), steel, tilt * Vector3(side * 0.43, 0.41, 0), out)
 		"gun":
 			# A body, a barrel, a grip, a magazine.
 			var m := _mat(col, 0.35)
@@ -471,6 +507,12 @@ static func _model(d: Dictionary) -> Node3D:
 			_part(inner, _cyl(0.1, 0.12, 0.6), _mat(Color(0.45, 0.3, 0.16), 0.7), Vector3(0, 0.3, 0))
 			_part(inner, _box(Vector3(0.6, 0.45, 0.6)), _mat(col, 0.6), Vector3(0, 0.75, 0))
 			_part(inner, _box(Vector3(0.36, 0.2, 0.36)), _mat(col.lightened(0.1), 0.6), Vector3(0, 1.05, 0))
+			if d.has("fruit"):
+				# A fruit tree's: its fruit on the leaves (its leaves are a wood tree's).
+				var ripe := _mat(Color.html(str(d.fruit)), 0.35)
+				for at: Vector3 in [Vector3(0.3, 0.82, 0.12), Vector3(-0.12, 0.66, 0.3), Vector3(0.14, 0.92, 0.3),
+						Vector3(-0.3, 0.8, -0.1), Vector3(0.1, 0.7, -0.3)]:
+					_part(inner, _box(Vector3.ONE * 0.15), ripe, at)
 		"seed", "fertiliser":
 			# A little heap of seeds (or compost).
 			var m := _mat(col, 0.5)

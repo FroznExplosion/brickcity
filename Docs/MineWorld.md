@@ -105,6 +105,20 @@ It edits a copy; nothing changes until **Generate world**, which tears every
 tier down (waiting for bakes), sets the new params, and rebuilds round the
 spawn. M or Escape closes it.
 
+**Opening it does no world work (2026-12-22).** It took 9-15 s to open
+from the pause menu; now ~0.1 s, the map ~0.25 s after (`--gate=menu`
+prints both):
+- A tab is built the first time it is shown (`_pending`; the World tab at
+  once). All eleven were ~4500 controls and 132 material dropdowns.
+  `build_all_tabs()` for a gate that reads the whole menu.
+- The map is drawn on a worker (`_refresh_map` / `_process`); a change while
+  it draws draws again. `map_drawing()` for gates.
+- `gen_preview` leaves out the rills (a 256-stud patch each, ~576 for the
+  opening map: 15 s) and the running world's brick surface hook (`t_no_surf`:
+  each lone map column worked the jagged surface and channel flooding out
+  afresh, 14 s near spawn). Neither shows at a map pixel's size.
+  `mine_world_probe` fails if the opening map takes over 3 s.
+
 **Not F9.** It was F9, and in the editor's embedded game view F9 is the
 editor's own "Suspend/Resume Embedded Project" shortcut: the menu opened and
 the editor suspended the game in the same keypress. A suspended tree makes

@@ -96,6 +96,16 @@ enum BiomeId {
 static std::atomic<uint32_t> g_gen_epoch{ 1 };
 static std::atomic<CaveBrickFn> g_cave{ nullptr };
 static std::atomic<CaveBrickFn> g_surf{ nullptr };
+/// This thread ignores the surface hook (the map preview, gen_preview): its
+/// columns are the noise's, as with no world running. A map pixel is a lone
+/// column 24 studs from the next, so each one worked the jagged surface and
+/// the channels' flooding out afresh (14 s a map in a running world,
+/// 2026-12-22). Its columns never reach a world's caches: those are keyed by
+/// the params' address, and the preview has its own copy.
+static thread_local bool t_no_surf = false;
+static inline CaveBrickFn surf_fn() {
+    return t_no_surf ? nullptr : g_surf.load(std::memory_order_relaxed);
+}
 
 void reset_gen_params() {
     ++g_params_gen;
@@ -2716,7 +2726,7 @@ int river_level_at(const GenParams &p, uint32_t seed, int x, int z) {
     }
     // Then the column's own answer (a lake's bowl or a basin takes none).
     const BColumn c = smooth_column(p, seed, x, z);
-    if (c.chan && g_surf.load(std::memory_order_relaxed) != nullptr) {
+    if (c.chan && surf_fn() != nullptr) {
         // Whole bricks moved its top (17.2): a bed filled to the water's top
         // is dry, a bank whose brick the water took is wet.
         return biome_column(p, seed, x, z).river;
@@ -3439,7 +3449,7 @@ int surf_brick(SurfThread &t, const GenParams &p, uint32_t seed, uint32_t ep, in
         // over the cut on the columns that dropped, a piece of it kept. Down
         // at most CAVE_DEPTH courses under each column's noise top: a pure
         // function of the brick, whatever asks first.
-        const CaveBrickFn f = g_surf.load(std::memory_order_relaxed);
+        const CaveBrickFn f = surf_fn();
         for (int iz = bz; iz < bz + sz && f != nullptr; ++iz) {
             for (int ix = bx; ix < bx + sx; ++ix) {
                 const int below = bc - 1;
@@ -3480,7 +3490,7 @@ int surf_brick(SurfThread &t, const GenParams &p, uint32_t seed, uint32_t ep, in
             if (hold) {
                 d = 1;
             } else {
-                const CaveBrickFn f = g_surf.load(std::memory_order_relaxed);
+                const CaveBrickFn f = surf_fn();
                 for (int iz = bz; iz < bz + sz && f != nullptr && d < 0; ++iz) {
                     for (int ix = bx; ix < bx + sx && d < 0; ++ix) {
                         if (!col_rl[std::min((size_t)63, (size_t)(ix - bx) + (size_t)sx * (size_t)(iz - bz))]) {
@@ -3581,7 +3591,7 @@ static BColumn ground_core(const GenParams &p, uint32_t seed, int x, int z, bool
     cut = false;
     w = INT_MIN;
     BColumn col = smooth_column(p, seed, x, z);
-    const CaveBrickFn f = g_surf.load(std::memory_order_relaxed);
+    const CaveBrickFn f = surf_fn();
     if (col.lake && !col.chan) {
         return col;
     }
@@ -3755,11 +3765,11 @@ static BColumn biome_ground(const GenParams &p, uint32_t seed, int x, int z) {
     bool cut = false;
     int w = INT_MIN;
     BColumn col = ground_core(p, seed, x, z, cut, w);
-    if (col.chan && col.river != INT_MIN && g_surf.load(std::memory_order_relaxed) != nullptr) {
+    if (col.chan && col.river != INT_MIN && surf_fn() != nullptr) {
         col.river = chan_water(p, seed, x, z, col.sb, col.river, CHAN_ASK);
         return col;
     }
-    if (!cut || w == INT_MIN || g_surf.load(std::memory_order_relaxed) == nullptr) {
+    if (!cut || w == INT_MIN || surf_fn() == nullptr) {
         return col;
     }
     col.river = rill_water(p, seed, x, z, col.sb, w, 1);
@@ -5018,7 +5028,7 @@ int biome_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int y
     // cell by cell, as the caves'. Outside it the column's top (biome_column)
     // already is the rule's.
     if (c.amp > 0 && yb >= c.sb - c.amp && yb <= c.sb + c.amp + BAND_OVER) {
-        const CaveBrickFn fs = g_surf.load(std::memory_order_relaxed);
+        const CaveBrickFn fs = surf_fn();
         if (fs != nullptr) {
                     return band_cell(fs, p, c, seed, x, yb, z);
         }
@@ -5097,6 +5107,15 @@ PackedByteArray gen_preview(uint32_t seed, const Dictionary &params, int cx, int
     if (step <= 32) {
         t_no_rivers = no_rivers.was;   // zoomed in: a few continents' networks
     }
+    // Never rills: a patch is 256 studs and ~25 ms, and a 256-wide map at
+    // step 24 touches ~576 of them (15 s on opening the world menu,
+    // 2026-12-22); a rill's cut is a stud or two, too fine for any map pixel.
+    const NoRills no_rills;
+    struct NoSurf {
+        bool was;
+        NoSurf() : was(t_no_surf) { t_no_surf = true; }
+        ~NoSurf() { t_no_surf = was; }
+    } no_surf;
     const int sea_b = fbrick(p.sea_m);
     std::vector<int> prev((size_t)w, 0);
     for (int j = 0; j < h; ++j) {

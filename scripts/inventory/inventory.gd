@@ -14,6 +14,9 @@ extends RefCounted
 ##   main                 the worn backpack's own slots (its `contents`): no
 ##                        backpack, no storage -- zylanntest's rule
 ##   chest                the open chest's slots (borrowed array, see open_chest)
+##   craft                the crafting grid (Docs/Inventory.md 16)
+##   trash                1, creative: the last stack thrown away (18.3); the
+##                        screen acts on it by its own calls (destroy_*, untrash)
 ## Crafting (Docs/Inventory.md 12) is Terraria's: a recipe takes what you
 ## carry (can_craft / craft), no grid.
 ## All the rules go through get_slot / set_slot / slot_accepts, so the UI only
@@ -66,7 +69,17 @@ var active_hotbar := 0
 var active_slot := 0
 var active_offhand := 0
 ## What the mouse carries in the inventory screen.
-var cursor: ItemStack = null
+var cursor: ItemStack = null:
+	set(v):
+		cursor = v
+		if v == null:
+			cursor_from = {}
+## The slot the held stack was picked up from ({}: the catalog, a recipe):
+## where it goes back to (return_cursor), so nothing is rearranged by itself.
+var cursor_from := {}
+## Creative: what was thrown away last, [[address or {}, stack], ...], so it can
+## be taken back (Docs/Inventory.md 18.3). Never saved.
+var trash: Array = []
 ## Creative (the default): placing does not use a stack up, breaking gives
 ## nothing, the creative tab hands out stacks.
 var creative := true
@@ -80,6 +93,8 @@ var chest_title := "Chest"
 ## Whose rules its slots follow: "" (any item anywhere) or "furnace"
 ## (Smelting: input, fuel only fuels, output taken from, never put into).
 var chest_rules := ""
+## The item the open container is (a chest, a backpack put down), or &"".
+var chest_item: StringName = &""
 
 var _drag_active := false
 var _drag_button := -1
@@ -162,6 +177,8 @@ func seed_default() -> void:
 func get_slot(a: Dictionary) -> ItemStack:
 	if a.area == &"backpack":
 		return backpack
+	if a.area == &"trash":
+		return trash[-1][1] if not trash.is_empty() else null
 	var arr := _array(a.area)
 	var i: int = a.index
 	return arr[i] if i >= 0 and i < arr.size() else null
@@ -172,6 +189,8 @@ func set_slot(a: Dictionary, s: ItemStack) -> void:
 		backpack = null if s == null or s.is_empty() else s
 		if backpack != null:
 			_fit_backpack(backpack)
+		return
+	if a.area == &"trash":
 		return
 	var arr := _array(a.area)
 	var i: int = a.index
@@ -192,7 +211,7 @@ func _array(area: StringName) -> Array:
 
 
 func area_size(area: StringName) -> int:
-	if area == &"backpack":
+	if area == &"backpack" or area == &"trash":
 		return 1
 	if area == &"craft":
 		return craft_n * craft_n
@@ -216,6 +235,8 @@ func slot_accepts(a: Dictionary, s: ItemStack) -> bool:
 		return true
 	var d := ItemCatalog.get_def(s.id)
 	if d.is_empty():
+		return false
+	if a.area == &"trash":
 		return false
 	if a.area == &"backpack":
 		return d.kind == "backpack"
@@ -249,6 +270,31 @@ func _merge_into(dst: ItemStack, src: ItemStack) -> ItemStack:
 	return src if src.count > 0 else null
 
 
+## `n` taken off slot `a`: all of it is the stack ITSELF, so what is in it (a
+## backpack's contents, the gun the hands hold) goes along, never a bare copy.
+func _take(a: Dictionary, n: int) -> ItemStack:
+	var s := get_slot(a)
+	if s == null:
+		return null
+	if n >= s.count:
+		set_slot(a, null)
+		return s
+	s.count -= n
+	return ItemStack.make(s.id, n, s.data)
+
+
+## `n` taken off the held stack, as _take.
+func _cursor_take(n: int) -> ItemStack:
+	var s := cursor
+	if s == null:
+		return null
+	if n >= s.count:
+		cursor = null
+		return s
+	s.count -= n
+	return ItemStack.make(s.id, n, s.data)
+
+
 # ---------------------------------------------------------------------------
 # Clicks (the inventory screen)
 
@@ -259,6 +305,7 @@ func left_click(a: Dictionary) -> void:
 		return
 	if cursor == null:
 		cursor = s
+		cursor_from = a
 		set_slot(a, null)
 	elif s == null:
 		if not slot_accepts(a, cursor):
@@ -284,69 +331,331 @@ func left_click(a: Dictionary) -> void:
 	changed.emit()
 
 
-## Cursor full: put one down. Cursor empty: pick up half (rounded up).
+## Cursor full: put one down (a backpack there: the stack goes into it; another
+## item: swap, Minecraft's). Cursor empty: pick up half (rounded up).
 func right_click(a: Dictionary) -> void:
 	var s := get_slot(a)
 	if cursor != null:
-		if s == null:
+		if is_backpack(s) and not is_backpack(cursor):
+			cursor = _stow(s, cursor)
+		elif s == null:
 			if not slot_accepts(a, cursor):
 				return
-			set_slot(a, ItemStack.make(cursor.id, 1, cursor.data))
-		elif s.same_kind(cursor) and s.count < ItemCatalog.max_stack(s.id) and slot_accepts(a, cursor):
+			set_slot(a, _cursor_take(1))
+		elif not s.same_kind(cursor):
+			left_click(a)
+			return
+		elif s.count < ItemCatalog.max_stack(s.id) and slot_accepts(a, cursor):
 			s.count += 1
+			_cursor_take(1)
 		else:
 			return
-		cursor.count -= 1
-		if cursor.count <= 0:
-			cursor = null
 		changed.emit()
 		return
 	if s == null:
 		return
-	var half := ceili(s.count / 2.0)
-	cursor = ItemStack.make(s.id, half, s.data)
-	s.count -= half
-	if s.count <= 0:
-		set_slot(a, null)
+	cursor = _take(a, ceili(s.count / 2.0))
+	cursor_from = a
 	changed.emit()
 
 
-## To the other side: a chest <-> the player; else main -> hotbars, off-hand;
-## the hands -> main. Same items first, then the first empty slot.
-func shift_click(a: Dictionary) -> void:
-	var s := get_slot(a)
-	if s == null:
-		return
-	# A backpack: on, if none is worn (zylanntest's); the one worn: off, into
-	# a hotbar (never into the storage it is).
-	if is_backpack(s) and a.area != &"backpack" and backpack == null:
-		set_slot(a, null)
-		set_slot(addr(&"backpack"), s)
-		changed.emit()
-		return
-	var targets: Array = []
+## `s` into the backpack `bag` (worn or not): onto its own kind, then the first
+## empty slot. What did not fit, or null.
+static func _stow(bag: ItemStack, s: ItemStack) -> ItemStack:
+	_fit_backpack(bag)
+	for t in bag.contents:
+		if t != null and (t as ItemStack).same_kind(s):
+			var n := mini(ItemCatalog.max_stack(s.id) - t.count, s.count)
+			t.count += maxi(n, 0)
+			s.count -= maxi(n, 0)
+			if s.count <= 0:
+				return null
+	for i in bag.contents.size():
+		if bag.contents[i] == null:
+			bag.contents[i] = s
+			return null
+	return s
+
+
+## Which side of a quick move slot `a` is on: "chest" / "player" with a
+## container open, else "main" (the storage), "craft" or "hands".
+func side(a: Dictionary) -> String:
+	if not chest_key.is_empty():
+		return "chest" if a.area == &"chest" else "player"
+	if a.area == &"main" or a.area == &"craft":
+		return String(a.area)
+	return "hands"
+
+
+## Where a quick move from slot `a` goes, in order. Out of a chest: the storage
+## before the hotbars (Minecraft fills the hotbar; Docs/Inventory.md 18.2).
+func _other_side(a: Dictionary) -> Array:
+	var bars := [hotbar_area(), hotbar_area(1 - active_hotbar)]
+	var open := not chest_key.is_empty()
 	if a.area == &"backpack":
-		targets = [hotbar_area(), hotbar_area(1 - active_hotbar)] + ([&"chest"] if not chest_key.is_empty() else [])
-	elif not chest_key.is_empty() and a.area == &"chest":
-		targets = [hotbar_area(), hotbar_area(1 - active_hotbar), &"main"]
-	elif not chest_key.is_empty() and chest_rules == "furnace":
+		return bars + ([&"chest"] if open else [])
+	if open:
+		return [&"main"] + bars if a.area == &"chest" else [&"chest"]
+	if a.area == &"main":
+		return bars
+	if a.area == &"craft":
+		return [&"main"] + bars
+	if area_size(&"main") == 0 and bars.has(a.area):
+		# No backpack worn: the other hotbar is the only other side there is.
+		return [bars[1] if a.area == bars[0] else bars[0]]
+	return [&"main"]
+
+
+## `s` (from slot `a`) sent to the other side. What did not fit, or null.
+func _send(a: Dictionary, s: ItemStack) -> ItemStack:
+	if not chest_key.is_empty() and chest_rules == "furnace" and a.area != &"chest" and a.area != &"backpack":
 		# Into a furnace: what smelts on top, what burns below (fuel first
 		# for what only burns).
 		var order := [addr(&"chest", Smelting.INPUT), addr(&"chest", Smelting.FUEL)]
 		if not Smelting.smelts(s.id):
 			order.reverse()
-		set_slot(a, _insert_addrs(s, order))
+		return _insert_addrs(s, order)
+	return _insert(s, _other_side(a))
+
+
+## To the other side: a chest <-> the player; else main -> hotbars;
+## the hands -> main. Same items first, then the first empty slot.
+func shift_click(a: Dictionary) -> void:
+	if _quick_move(a):
 		changed.emit()
-		return
-	elif not chest_key.is_empty():
-		targets = [&"chest"]
-	elif a.area == &"main":
-		targets = [hotbar_area(), hotbar_area(1 - active_hotbar)]
-	else:
-		targets = [&"main"]
-	var left := _insert(s, targets)
+
+
+func _quick_move(a: Dictionary) -> bool:
+	var s := get_slot(a)
+	if s == null:
+		return false
+	# A backpack: on, if none is worn (zylanntest's); the one worn: off, into
+	# a hotbar (never into the storage it is).
+	if is_backpack(s) and a.area != &"backpack" and backpack == null:
+		set_slot(a, null)
+		set_slot(addr(&"backpack"), s)
+		return true
+	var n := s.count
+	var left := _send(a, s)
 	set_slot(a, left)
+	return left == null or left.count < n
+
+
+## Every stack like `kind` on side `from` to the other side (Shift + double
+## click). How many stacks moved.
+func move_all_like(kind: ItemStack, from: String) -> int:
+	var n := 0
+	for a in all_addrs():
+		var s := get_slot(a)
+		if s != null and side(a) == from and s.same_kind(kind) and _quick_move(a):
+			n += 1
+	if n > 0:
+		changed.emit()
+	return n
+
+
+## One item of slot `a` to the other side (the wheel turned down over it).
+func quick_one(a: Dictionary) -> bool:
+	var s := get_slot(a)
+	if s == null:
+		return false
+	if s.count <= 1:
+		var ok := _quick_move(a)
+		if ok:
+			changed.emit()
+		return ok
+	if _send(a, ItemStack.make(s.id, 1, s.data)) != null:
+		return false
+	s.count -= 1
 	changed.emit()
+	return true
+
+
+## One more of slot `a`'s item from the other side onto it (the wheel turned up).
+func pull_one(a: Dictionary) -> bool:
+	var s := get_slot(a)
+	if s == null or s.count >= ItemCatalog.max_stack(s.id) or not slot_accepts(a, s):
+		return false
+	var from := _other_side(a)
+	from.reverse()
+	for area in from:
+		for i in range(area_size(area) - 1, -1, -1):
+			var b := addr(area, i)
+			var t := get_slot(b)
+			if t != null and t.same_kind(s):
+				_take(b, 1)
+				s.count += 1
+				changed.emit()
+				return true
+	return false
+
+
+# ---------------------------------------------------------------------------
+# Whole areas (Docs/Inventory.md 18.2): sort, stack into a chest, take / put all
+
+## Can `area` be sorted: the storage, or an open chest (not a furnace).
+func can_sort(area: StringName) -> bool:
+	return area == &"main" and area_size(area) > 0 or area == &"chest" and is_open_box()
+
+
+## A chest (or a backpack put down, a dispenser) is open: free slots, no rules.
+func is_open_box() -> bool:
+	return not chest_key.is_empty() and chest_rules.is_empty()
+
+
+## Part stacks merged, then by kind (the book's tabs), catalog order, biggest
+## first. The hotbars are never touched. Sorting twice changes nothing.
+func sort_area(area: StringName) -> void:
+	if not can_sort(area):
+		return
+	var all: Array = []
+	for i in area_size(area):
+		var s := get_slot(addr(area, i))
+		if s == null:
+			continue
+		for t in all:
+			if s != null and (t as ItemStack).same_kind(s):
+				s = _merge_into(t, s)
+		if s != null:
+			all.append(s)
+	var order := {}
+	var ids := ItemCatalog.ids()
+	for i in ids.size():
+		order[ids[i]] = RecipeBook.CATEGORIES.find(RecipeBook.category_of_item(ids[i])) * 100000 + i
+	var keyed: Array = []
+	for i in all.size():
+		keyed.append([int(order.get(all[i].id, 1 << 30)), -int(all[i].count), i, all[i]])
+	keyed.sort_custom(func(p, q) -> bool:
+		for k in 3:
+			if p[k] != q[k]:
+				return p[k] < q[k]
+		return false)
+	for i in area_size(area):
+		set_slot(addr(area, i), keyed[i][3] if i < keyed.size() else null)
+	changed.emit()
+
+
+## Terraria's quick stack: what is in the storage and in the open chest already
+## goes into the chest. The hotbars stay. How many stacks moved (or part of).
+func stack_to_chest() -> int:
+	if not is_open_box():
+		return 0
+	var kinds: Array = chest_slots.filter(func(s): return s != null)
+	return _move_area(&"main", func(s: ItemStack) -> bool:
+		return kinds.any(func(k): return (k as ItemStack).id == s.id))
+
+
+func take_all() -> int:
+	return _move_area(&"chest", func(_s: ItemStack) -> bool: return true) if is_open_box() else 0
+
+
+## The storage into the open chest (the hotbars stay).
+func put_all() -> int:
+	return _move_area(&"main", func(_s: ItemStack) -> bool: return true) if is_open_box() else 0
+
+
+func _move_area(area: StringName, which: Callable) -> int:
+	var n := 0
+	for i in area_size(area):
+		var a := addr(area, i)
+		var s := get_slot(a)
+		if s == null or not which.call(s):
+			continue
+		var had := s.count
+		var left := _send(a, s)
+		set_slot(a, left)
+		if left == null or left.count < had:
+			n += 1
+	if n > 0:
+		changed.emit()
+	return n
+
+
+# ---------------------------------------------------------------------------
+# Creative: giving and throwing away (Docs/Inventory.md 18.3)
+
+## A catalog stack (Shift + click): into the open chest, else what is carried.
+func give(s: ItemStack) -> void:
+	if is_open_box():
+		_insert(s, [&"chest"])
+		changed.emit()
+	else:
+		add_item(s)
+
+
+## A catalog stack straight into slot `a` (a number key over the catalog); what
+## was there goes to the storage, with no room into the bin.
+func give_to(a: Dictionary, s: ItemStack) -> void:
+	if not slot_accepts(a, s):
+		return
+	var old := get_slot(a)
+	set_slot(a, s)
+	if old != null and not old.same_kind(s):
+		old = _insert(old, [&"main"])
+		if old != null:
+			trash = [[{}, old]]
+	changed.emit()
+
+
+## The held stack (or `one` of it) thrown away; untrash takes it back.
+func destroy_cursor(one := false) -> void:
+	if cursor == null:
+		return
+	var s := _cursor_take(1 if one else cursor.count)
+	if one and trash.size() == 1 and (trash[0][1] as ItemStack).same_kind(s):
+		trash[0][1].count += 1
+	else:
+		trash = [[{}, s]]
+	changed.emit()
+
+
+func destroy_slot(a: Dictionary) -> void:
+	var s := get_slot(a)
+	if s == null or a.area == &"trash" or a.area == &"backpack":
+		return
+	set_slot(a, null)
+	trash = [[a, s]]
+	changed.emit()
+
+
+## Everything carried thrown away (Shift + click on the bin, Minecraft's); the
+## worn backpack stays, emptied. An open chest is not touched.
+func destroy_all() -> void:
+	var out: Array = []
+	for a in all_addrs():
+		if a.area == &"chest" or a.area == &"backpack":
+			continue
+		var s := get_slot(a)
+		if s != null:
+			out.append([a, s])
+			set_slot(a, null)
+	if not out.is_empty():
+		trash = out
+		changed.emit()
+
+
+## What was thrown away last, back: one held stack onto the mouse, the rest to
+## the slots they came from (taken by now: anywhere free; no room: still binned).
+func untrash() -> bool:
+	if trash.is_empty() or cursor != null:
+		return false
+	if trash.size() == 1:
+		cursor = trash[0][1]
+		trash = []
+	else:
+		var still: Array = []
+		for e in trash:
+			var left: ItemStack = e[1]
+			if get_slot(e[0]) == null and slot_accepts(e[0], left) and int(e[0].index) < area_size(e[0].area):
+				set_slot(e[0], left)
+				left = null
+			else:
+				left = _insert(left, [&"main", hotbar_area(), hotbar_area(1 - active_hotbar)])
+			if left != null:
+				still.append([e[0], left])
+		trash = still
+	changed.emit()
+	return true
 
 
 ## Gather every stack like the cursor's into it, smallest first, to a full stack.
@@ -356,6 +665,7 @@ func double_click(a: Dictionary) -> void:
 		if s == null:
 			return
 		cursor = s
+		cursor_from = a
 		set_slot(a, null)
 	var cap := ItemCatalog.max_stack(cursor.id)
 	var found: Array = []
@@ -414,7 +724,8 @@ func all_addrs() -> Array:
 
 
 # ---------------------------------------------------------------------------
-# Dragging the cursor across slots: left spreads it evenly, right puts one in each.
+# Dragging the cursor across slots: left spreads it evenly, right puts one in
+# each, middle (creative) a full stack in each, the held one not used up.
 
 func begin_drag(button: int) -> void:
 	if cursor == null:
@@ -426,6 +737,10 @@ func begin_drag(button: int) -> void:
 
 func is_dragging() -> bool:
 	return _drag_active
+
+
+func drag_button() -> int:
+	return _drag_button
 
 
 func drag_touch(a: Dictionary) -> void:
@@ -447,20 +762,21 @@ func finish_drag() -> void:
 	var touched := _drag_touched
 	var button := _drag_button
 	if cursor != null:
-		if (button == MOUSE_BUTTON_LEFT and touched.size() > 1) or button == MOUSE_BUTTON_RIGHT:
+		if button == MOUSE_BUTTON_MIDDLE:
+			for t in touched:
+				set_slot(t, ItemStack.make(cursor.id, ItemCatalog.max_stack(cursor.id), cursor.data))
+		elif (button == MOUSE_BUTTON_LEFT and touched.size() > 1) or button == MOUSE_BUTTON_RIGHT:
 			var amounts := _amounts()
 			for t in touched:
 				var n: int = amounts.get(_key(t), 0)
 				if n <= 0:
 					continue
 				var s := get_slot(t)
+				var part := _cursor_take(n)
 				if s != null:
 					s.count += n
 				else:
-					set_slot(t, ItemStack.make(cursor.id, n, cursor.data))
-				cursor.count -= n
-			if cursor.count <= 0:
-				cursor = null
+					set_slot(t, part)
 		elif touched.size() == 1:
 			_drag_active = false
 			if button == MOUSE_BUTTON_LEFT:
@@ -484,6 +800,17 @@ func drag_amount_for(a: Dictionary) -> int:
 	return _amounts().get(_key(a), 0) if _drag_active else 0
 
 
+## How many the mouse would still hold if the drag ended now.
+func drag_left() -> int:
+	if cursor == null:
+		return 0
+	var n := cursor.count
+	if _drag_active and _drag_button != MOUSE_BUTTON_MIDDLE:
+		for v in _amounts().values():
+			n -= int(v)
+	return n
+
+
 static func _key(a: Dictionary) -> String:
 	return "%s:%d" % [a.area, a.index]
 
@@ -495,6 +822,11 @@ func _amounts() -> Dictionary:
 	var cap := ItemCatalog.max_stack(cursor.id)
 	var left := cursor.count
 	var per := 1
+	if _drag_button == MOUSE_BUTTON_MIDDLE:
+		for t in _drag_touched:
+			var s := get_slot(t)
+			out[_key(t)] = cap - (s.count if s != null else 0)
+		return out
 	if _drag_button == MOUSE_BUTTON_LEFT:
 		if _drag_touched.size() < 2:
 			return out
@@ -610,15 +942,16 @@ func take_from(a: Dictionary, whole: bool) -> ItemStack:
 	var s := get_slot(a)
 	if s == null:
 		return null
-	var out: ItemStack
-	if whole:
-		out = s
-		set_slot(a, null)
-	else:
-		out = ItemStack.make(s.id, 1, s.data)
-		s.count -= 1
-		if s.count <= 0:
-			set_slot(a, null)
+	var out := _take(a, s.count if whole else 1)
+	changed.emit()
+	return out
+
+
+## The same from the held stack.
+func take_from_cursor(whole: bool) -> ItemStack:
+	if cursor == null:
+		return null
+	var out := _cursor_take(cursor.count if whole else 1)
 	changed.emit()
 	return out
 
@@ -721,9 +1054,10 @@ func swap_hand_offhand() -> void:
 
 
 ## 1-9 over a slot in the screen: that slot and slot `i` of the active hotbar
-## change places (if each may hold the other's item).
-func swap_with_hotbar(a: Dictionary, i: int) -> void:
-	var h := addr(hotbar_area(), clampi(i, 0, HOTBAR_SIZE - 1))
+## change places (if each may hold the other's item). `other`: the bar that is
+## not in use (Shift + 1-9).
+func swap_with_hotbar(a: Dictionary, i: int, other := false) -> void:
+	var h := addr(hotbar_area(1 - active_hotbar if other else active_hotbar), clampi(i, 0, HOTBAR_SIZE - 1))
 	if a.area == h.area and a.index == h.index:
 		return
 	var s := get_slot(a)
@@ -753,12 +1087,24 @@ func swap_slots(a: Dictionary, b: Dictionary) -> bool:
 	return true
 
 
-## The cursor stack back into storage (the screen closing). False if some did
-## not fit (it is kept on the cursor).
-func return_cursor() -> bool:
+## The held stack back: to the slot it came from if that is free (or holds the
+## same), else into storage. A stack out of an open chest goes back there only
+## on `cancel` (Escape); the screen closing takes it along, Minecraft's. False
+## if some did not fit (it is kept on the cursor).
+func return_cursor(cancel := false) -> bool:
 	if cursor == null:
 		return true
-	cursor = _insert(cursor, [&"main", hotbar_area(), hotbar_area(1 - active_hotbar)])
+	var home := cursor_from
+	if not home.is_empty() and (cancel or home.area != &"chest") and int(home.index) < area_size(home.area) \
+			and slot_accepts(home, cursor):
+		var t := get_slot(home)
+		if t == null:
+			set_slot(home, cursor)
+			cursor = null
+		else:
+			cursor = _merge_into(t, cursor)
+	if cursor != null:
+		cursor = _insert(cursor, [&"main", hotbar_area(), hotbar_area(1 - active_hotbar)])
 	changed.emit()
 	return cursor == null
 
@@ -1197,7 +1543,8 @@ func fill_grid(r: Dictionary) -> Dictionary:
 
 ## Borrow `slots` (kept by the chest's owner) under `key`, so the clicks change
 ## it in place.
-func open_chest(key: String, slots: Array, title := "Chest", rules := "") -> void:
+func open_chest(key: String, slots: Array, title := "Chest", rules := "", item := &"") -> void:
+	chest_item = item
 	chest_key = key
 	chest_slots = slots
 	chest_title = title
@@ -1207,6 +1554,7 @@ func open_chest(key: String, slots: Array, title := "Chest", rules := "") -> voi
 
 func close_chest() -> void:
 	chest_key = ""
+	chest_item = &""
 	chest_slots = []
 	chest_rules = ""
 	changed.emit()
