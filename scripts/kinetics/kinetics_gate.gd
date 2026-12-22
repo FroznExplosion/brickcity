@@ -542,11 +542,35 @@ func _k6(wr: MineWiring, x0: int, y: int, z0: int) -> void:
 	# The drawbridge.
 	check("K6: the deck down is three placed bricks", deck.all(func(b): return _is_brick(b[0], b[1], b[2])))
 	await _rmb(wr, slever)
+	# 13: on foot on the deck, three studs out from the hinge, as it rises.
+	var on_deck := Vector3((xh + 2) * stud, (py + 6) * plate + 0.05, (zh + 3.5) * stud)
+	var f_deck := Vector3.INF
+	for attempt in 3:
+		w.set_on_foot(true, on_deck)
+		w.player.drive_uncaptured = true
+		await w._frames(30)
+		f_deck = w.player_feet_local()
+		if absf(f_deck.y - on_deck.y) < 0.2:
+			break
+		print("[kinetic-gate] put on the deck, landed at %s: again" % f_deck)
+		w.set_on_foot(false)
+		await w._frames(5)
+	print("[kinetic-gate] on the deck: feet %s (the deck's middle %s)" % [f_deck, on_deck])
+	check("13: the player stands on the deck before it rises", absf(f_deck.x - on_deck.x) < stud and absf(f_deck.z - on_deck.z) < stud * 1.5
+			and absf(f_deck.y - on_deck.y) < 0.2)
+	var rise0: float = f_deck.y
+	var carried0 := KineticSwing.carried
+	var rise_max := rise0
 	await _rmb(wr, mlever)
 	var hd: Dictionary = wr.devices[hinge]
 	var th := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - th < 4000 and not is_equal_approx(float(hd.get("ang", 0.0)), -PI * 0.5):
-		await w._frames(5)
+		await w.get_tree().process_frame
+		rise_max = maxf(rise_max, w.player_feet_local().y)
+	print("[kinetic-gate] on the rising deck: the feet up %.2f m at most, carried %d frames" % [rise_max - rise0, KineticSwing.carried - carried0])
+	check("13: standing on the deck as it rises: carried up with it (%.2f m)" % (rise_max - rise0),
+			rise_max - rise0 > 0.3 and KineticSwing.carried - carried0 > 5)
+	w.set_on_foot(false)
 	print("[kinetic-gate] the drawbridge: %.0f degrees after %.1f s (%s)" % [rad_to_deg(float(hd.get("ang", 0.0))),
 			(Time.get_ticks_msec() - th) / 1000.0, wr.readout({"device": hinge})])
 	check("K6: the gearshift's lever and the motor's: the deck rises a quarter turn, off the grid",
@@ -577,6 +601,9 @@ func _k6(wr: MineWiring, x0: int, y: int, z0: int) -> void:
 	var smid: Vector3 = wr.device_box(Vector3i(xw - 1, wy, zw)).get_center()
 	await _picture(smid, Vector3(-3.6, 0.6, 1.4), "kinetic_sails.png")
 	await _shot_again("kinetic_sails_later.png", 0.5)
+	# 13: close up, a quarter turn apart: the print lines turn with the bricks.
+	await _picture(smid, Vector3(-1.4, 0.1, 0.25), "kinetic_sails_close.png")
+	await _shot_again("kinetic_sails_close_later.png", 0.45)
 	# A stone column up from the platform into the lower half of their sweep
 	# (a brick alone in the air would fall), not into a cell they lie in.
 	w.terrain_edited(BrickTerrain.fill_box(Vector3i(xw - 1, py, zw + 2), Vector3i(xw - 1, wy - 4, zw + 2), stone, false))

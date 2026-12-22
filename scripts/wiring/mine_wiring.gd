@@ -433,6 +433,13 @@ var _sky: MineSkyLit = null
 ## asking budget at a time, MineSkyLit's).
 var cell_light := {}
 var _light_todo: Array[Vector3i] = []
+## Devices placed while `defer_light` is on are given their sky-lit
+## materials later, a few a frame (LIGHT_LATER_US): ~3 ms a device in the
+## world, so a temple hall's forty cost 120 ms in one frame
+## (MinePuzzles.md 21.13). PuzzleTemple turns it on while it lays.
+var defer_light := false
+var _light_later: Array = []
+const LIGHT_LATER_US := 4000
 var _light_queued := {}
 var _light_dirty := false
 var lights_asked := 0
@@ -601,6 +608,14 @@ func say(text: String) -> void:
 	_say_left = SAY_TIME
 
 
+## Bricks a hinge or sails turn (MineKinetics.md 12, 13): posed in the
+## physics step, so a player standing on them is carried step by step (in
+## a drawn frame several physics steps may pass).
+func _physics_process(delta: float) -> void:
+	if has_meta("kin_swings"):
+		KineticSwing.frame(self, delta)
+
+
 func _process(delta: float) -> void:
 	if not _carts_saved.is_empty() and not devices.is_empty():
 		for e in _carts_saved:
@@ -618,8 +633,6 @@ func _process(delta: float) -> void:
 			_say.visible = false
 	if not _moves.is_empty():
 		_step_moves(delta)
-	if has_meta("kin_swings"):
-		KineticSwing.frame(self, delta)   # bricks a hinge or sails turn (MineKinetics.md 12)
 	if not _light_again.is_empty():
 		for k in range(_light_again.size() - 1, -1, -1):
 			var e: Array = _light_again[k]
@@ -631,6 +644,8 @@ func _process(delta: float) -> void:
 					_sky.dirty_box(e[1], e[2])   # the devices (and chests) too
 	if not _light_todo.is_empty():
 		ask_lights()
+	if not _light_later.is_empty():
+		_light_some()
 	if _light_dirty:
 		_light_dirty = false
 		_draw_dirty = true
@@ -974,7 +989,10 @@ func place_device(c0: Vector3i, item: StringName, on := false, force := false, f
 	var f := clampi(facing, 0, FACE_UP if can_face_up(item) else 3)
 	var node := _device_node(c, item, f)
 	add_child(node)
-	_light_device(node)
+	if defer_light and _sky != null:
+		_light_later.append(node)
+	else:
+		_light_device(node)
 	devices[c] = {"item": item, "on": on, "facing": f, "setting": st, "timer": 0,
 			"out": 0, "lit": false, "prev": 0, "queue": [], "step": 0, "node": node}
 	for k in cells_of(c, item, f):
@@ -1531,6 +1549,7 @@ func clear() -> void:
 	if not lamp_light_of.is_empty():
 		_lamps_dirty = true
 	_light_todo.clear()
+	_light_later.clear()
 	_light_queued.clear()
 	wires.clear()
 	net_of.clear()
@@ -3749,6 +3768,18 @@ func place_lamp_lights() -> void:
 			lamp_light_of[c] = light
 		elif light.visible:
 			light.visible = false
+
+
+## The devices waiting for their sky-lit materials, until LIGHT_LATER_US
+## of this frame is spent (one at least).
+func _light_some() -> void:
+	var t0 := Time.get_ticks_usec()
+	while not _light_later.is_empty():
+		var n = _light_later.pop_front()
+		if is_instance_valid(n) and (n as Node).is_inside_tree():
+			_light_device(n)
+		if Time.get_ticks_usec() - t0 > LIGHT_LATER_US:
+			break
 
 
 ## A device's meshes drawn with MineSkyLit's sky-lit copies and tracked by

@@ -148,6 +148,7 @@ func _init() -> void:
 	_slope()
 	_hinge()
 	_sails()
+	_stagger()
 	_items()
 	print("KINETIC-PROBE %s (%d ok, %d fail)" % ["PASS" if _fail == 0 else "FAIL", _pass, _fail])
 	quit(0 if _fail == 0 else 1)
@@ -859,6 +860,15 @@ func _hinge() -> void:
 	_ticks(w, 14)
 	_ok("cleared: down and laid as bricks again, where they were", not d.has("swing") and _is_brick(1, 0, 0, 1, 4)
 			and _is_brick(1, 1, 1, 1, 2) and float(d.ang) == 0.0, str(_placed))
+	# 13: raised again, the 1x2's place filled, the hinge taken away: the deck
+	# laid back, the 1x2 with no room dropped (as items, in survival).
+	w.use_device(Vector3i(-1, 0, 0), "use2")
+	_ticks(w, 15)
+	var dropped0 := KineticSwing.dropped
+	_cells[Vector3i(1, 4, 1)] = 1
+	w.remove_device(h, false)
+	_ok("13: the hinge taken while raised: the deck laid back, the brick with no room dropped (%d)" % (KineticSwing.dropped - dropped0),
+			_is_brick(1, 0, 0, 1, 4) and KineticSwing.dropped - dropped0 == 1)
 	w.free()
 
 
@@ -897,4 +907,29 @@ func _sails() -> void:
 	_cells.erase(Vector3i(-1, 18, 2))
 	_ticks(w, 3)
 	_ok("cleared: off again", d.has("swing") and absf(_rpm(w, c)) > 1.0)
+	w.free()
+
+
+func _stagger() -> void:
+	print("large cogs side by side")
+	var w := _wiring()
+	_put(w, Vector3i(0, 0, 0), &"large_cog", Kinetics.FACE_UP)
+	_put(w, Vector3i(1, 0, 1), &"large_cog", Kinetics.FACE_UP)   # a diagonal away
+	_put(w, Vector3i(5, 0, 0), &"large_cog", Kinetics.FACE_UP)   # alone
+	for c in [Vector3i(0, 0, 0), Vector3i(1, 0, 1), Vector3i(5, 0, 0)]:
+		w._show_device(c)
+	var look := func(c: Vector3i) -> Array:
+		var out: Array = []
+		for t in w.devices[c].node.get_meta("turning", []):
+			out.append([(t as Node3D).get_meta("col") == Kinetics.COL_IRON, snappedf((t as Node3D).position.y, 0.001), snappedf((t as Node3D).scale.y, 0.01)])
+		return out
+	var a: Array = look.call(Vector3i(0, 0, 0))
+	var b: Array = look.call(Vector3i(1, 0, 1))
+	var lone: Array = look.call(Vector3i(5, 0, 0))
+	var wood_a: Array = a.filter(func(e): return not e[0])
+	var wood_b: Array = b.filter(func(e): return not e[0])
+	_ok("13: two large cogs a diagonal apart drawn thin at two heights, their axles whole (%s / %s)" % [str(a), str(b)],
+			not wood_a.is_empty() and wood_a[0][2] < 0.5 and wood_b[0][2] < 0.5 and wood_a[0][1] != wood_b[0][1]
+			and a.filter(func(e): return e[0]).all(func(e): return e[1] == 0.0 and e[2] == 1.0))
+	_ok("13: a large cog alone drawn whole (%s)" % str(lone), lone.all(func(e): return e[1] == 0.0 and e[2] == 1.0))
 	w.free()

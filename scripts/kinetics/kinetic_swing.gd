@@ -43,6 +43,10 @@ const SAIL_SU_MAX := 2048.0
 const COURSE := 3
 const TICK := 0.1
 
+## Frames a player was carried by turned bricks (probes, gates).
+static var carried := 0
+
+
 
 static func is_swinger(k: String) -> bool:
 	return k == "hinge" or k == "windmill"
@@ -181,10 +185,25 @@ static func _half(c: Vector3i, d: Dictionary, b: Dictionary) -> Dictionary:
 ## Take the group out of the ground and draw it as one stand-in.
 static func lift(w, c: Vector3i, d: Dictionary, bricks: Array) -> void:
 	var res: Dictionary = w._lift(bricks)
-	d["swing"] = {"bricks": bricks, "a0": 0.0, "a1": 0.0, "t": 0.0}
+	# It turns once the ground's tiles no longer have the bricks (a piston's
+	# move waits so too): till then whoever stands on them stands on the old
+	# tiles, and the turning stand-in would push them, not carry them.
+	d["swing"] = {"bricks": bricks, "a0": 0.0, "a1": 0.0, "t": 0.0, "wait": 0.0, "rect": w._tile_rect(res)}
 	d["ang"] = 0.0
 	_draw(w, c, d)
 	w._edited(res)
+
+
+## Still waiting for the tiles to let the lifted bricks go? (A tick's worth
+## each call, MineWiring.MOVE_WAIT at most.)
+static func _waiting(w, sw: Dictionary) -> bool:
+	if not sw.has("rect"):
+		return false
+	sw.wait = float(sw.wait) + TICK
+	if w._fresh(sw.rect) or float(sw.wait) > w.MOVE_WAIT:
+		sw.erase("rect")
+		return false
+	return true
 
 
 static func _draw(w, c: Vector3i, d: Dictionary) -> void:
@@ -193,6 +212,9 @@ static func _draw(w, c: Vector3i, d: Dictionary) -> void:
 		(sw.node as Node).queue_free()
 	var node: Node3D = w._standin(sw.bricks)
 	node.name = "Swing"
+	# Posed before the pawns' step (MineWiring._physics_process): a pawn on
+	# it then meets it where it is this step, not the step before.
+	w.process_physics_priority = mini(w.process_physics_priority, -100)
 	w.add_child(node)
 	sw["node"] = node
 	var on: Dictionary = w.get_meta("kin_swings", {})
@@ -222,7 +244,10 @@ static func land(w, c: Vector3i, d: Dictionary, half := false, force := false) -
 		for k in w.brick_cells(b):
 			free = free and not w._solid(k)
 		if not free:
-			continue   # forced (the part taken away): what has no room is lost
+			# Forced (the part taken away): what has no room there drops as
+			# its blocks where it was (survival), as a breaker's bite does.
+			_drop_brick(w, b)
+			continue
 		for bx in w._boxes_of(b, Vector3i.ZERO):
 			out = w._merge(out, w.lay_fn.call(bx[0], bx[1], int(b.mat)))
 		var r: Vector4i = b.rect
@@ -237,6 +262,22 @@ static func land(w, c: Vector3i, d: Dictionary, half := false, force := false) -
 	if not out.is_empty():
 		w._edited(out)
 	return true
+
+
+static func _drop_brick(w, b: Dictionary) -> void:
+	dropped += 1
+	if w.drops == null or not WiringBore._survival(w):
+		return
+	var id := ItemCatalog.block_item(int(b.mat))
+	if id == &"":
+		return
+	var col: Vector2i = b.cols[0]
+	var where := Vector3((col.x + 0.5) * w._stud, (int(b.course) * COURSE + 4) * w._plate, (col.y + 0.5) * w._stud)
+	w.drops.spawn(ItemStack.make(id, (b.cols as Array).size() * COURSE), where, Vector3(0, 1.0, 0))
+
+
+## Bricks with no room to be laid back (probes).
+static var dropped := 0
 
 
 ## The stand-in gone and the swing's state with it.
@@ -295,6 +336,8 @@ static func _hinge(w, c: Vector3i, d: Dictionary, rpm: float) -> void:
 		d["stall"] = ""
 		lift(w, c, d, g.bricks)
 	var sw: Dictionary = d.swing
+	if _waiting(w, sw):
+		return
 	if ang != 0.0 and signf(to) != signf(ang):
 		to = 0.0   # back down: it stops where it was taken, and is laid
 	var hit2 = blocked_at(w, c, d, cells_of(w, sw.bricks), to)
@@ -318,6 +361,8 @@ static func _windmill(w, c: Vector3i, d: Dictionary, rpm: float) -> void:
 		if g.has("stall") or (g.bricks as Array).is_empty():
 			return
 		lift(w, c, d, g.bricks)
+	if _waiting(w, d.swing):
+		return
 	var ang := float(d.get("ang", 0.0))
 	if absf(rpm) >= Kinetics.EPS:
 		d["coast"] = signf(rpm)
@@ -363,8 +408,68 @@ static func frame(w, delta: float) -> void:
 			continue
 		var d: Dictionary = w.devices[c]
 		var sw: Dictionary = d.swing
+		var was := _shown(sw)
 		sw.t = float(sw.t) + delta
-		_pose(w, c, d, _shown(sw))
+		var now := _shown(sw)
+		if now != was:
+			_carry(w, c, d, was, now, delta)
+		else:
+			_ride_end(sw, was, now)
+		_pose(w, c, d, now)
+
+
+## The player standing on the turned bricks is carried with them
+## (MineKinetics.md 13). Found on a brick's top (their feet taken back to
+## where the bricks were taken, the angle `was` undone), they RIDE: held
+## fast at that point of the bricks while the bricks turn, put exactly where
+## it has moved each physics step (MineWiring._physics_process, before the
+## pawns), their fall stopped. Left to their own legs again once the bricks
+## stop, or when they are half a metre off it (they jumped or were knocked
+## off). Pushed by the pawn's own moving floor instead, a pawn on a tilting
+## deck slid down it as fast as it rose (the gate, 2026-12-21).
+static func _carry(w, c: Vector3i, d: Dictionary, was: float, now: float, _delta: float) -> void:
+	var host = w.host
+	if host == null or not host.has_method("player_feet_local") or not host.has_method("shove_player_local") \
+			or not bool(host.get("on_foot")):
+		return
+	var pw = host.get("pawn")
+	if pw == null or not is_instance_valid(pw):
+		return
+	var feet: Vector3 = host.player_feet_local()
+	if feet == Vector3.INF:
+		return
+	var sw: Dictionary = d.swing
+	var ax: Array = axle(w, c, d)
+	var p: Vector3 = ax[0]
+	if not sw.has("ride"):
+		if not sw.has("cellset"):
+			var cs := {}
+			for k in cells_of(w, sw.bricks):
+				cs[k] = true
+			sw["cellset"] = cs
+		var q: Vector3 = p + Basis(ax[1], -was) * (feet - p)
+		var on := false
+		for dy in [0.02, 0.07, 0.13]:
+			if (sw.cellset as Dictionary).has(_cell_at(w, q - Vector3(0, dy, 0))):
+				on = true
+				break
+		if not on or (sw.cellset as Dictionary).has(_cell_at(w, q + Vector3(0, 0.3, 0))):
+			return
+		sw["ride"] = q
+	var at: Vector3 = p + Basis(ax[1], was) * (Vector3(sw.ride) - p)
+	if feet.distance_to(at) > 0.5:
+		sw.erase("ride")   # off it: jumped, or knocked off
+		return
+	var to: Vector3 = p + Basis(ax[1], now) * (Vector3(sw.ride) - p)
+	host.shove_player_local(to - feet)
+	pw.body.velocity = Vector3.ZERO
+	carried += 1
+
+
+## A rider let go once the bricks stop turning.
+static func _ride_end(sw: Dictionary, was: float, now: float) -> void:
+	if sw.has("ride") and is_equal_approx(was, now):
+		sw.erase("ride")
 
 
 static func _pose(w, c: Vector3i, d: Dictionary, ang: float) -> void:

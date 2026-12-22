@@ -83,6 +83,14 @@ static var done := {}
 ## Pieces to lay: {"plan": plan, "piece": i}; and the temples laid so far.
 static var queue: Array = []
 static var laid := 0
+## Probes and gates: ms by step while laying (`prof_on`), MinePuzzles.md 21.13.
+static var prof_on := false
+static var prof := {}
+
+
+static func _prof(what: String, t0: int) -> void:
+	if prof_on:
+		prof[what] = snappedf(float(prof.get(what, 0.0)) + (Time.get_ticks_usec() - t0) / 1000.0, 0.1)
 ## A probe's or gate's kinds instead of the plan's (each hall in turn).
 static var kinds_override: Array = []
 
@@ -173,20 +181,35 @@ static func box(p: Dictionary, c0: int, c1: int, k0: int, k1: int, ya: int, yb: 
 
 static func _fill(w, p: Dictionary, c0: int, c1: int, k0: int, k1: int, ya: int, yb: int, mat: int) -> void:
 	var b := box(p, c0, c1, k0, k1, ya, yb)
-	if mat == 0:
-		w._edited(w.clear_fn.call(b[0], b[1]))
-	else:
-		w._edited(w.lay_fn.call(b[0], b[1], mat))
+	var t0 := Time.get_ticks_usec()
+	var res: Dictionary = w.clear_fn.call(b[0], b[1]) if mat == 0 else w.lay_fn.call(b[0], b[1], mat)
+	_prof("fill: the grid", t0)
+	t0 = Time.get_ticks_usec()
+	w._edited(res)
+	_prof("fill: terrain_edited", t0)
 
 
 ## A shell: stone from c0 - WALL .. c1 + WALL, k0 - WALL .. k1 + WALL, a
 ## course under the floor to a course over `tall`; the inside cleared (and
 ## dried, a cave's water). Its walls' doorways are cut by the caller.
-static func _shell(w, p: Dictionary, c0: int, c1: int, k0: int, k1: int, tall: int) -> void:
+## Laid a SLAB of SLAB studs along the line a call (`part`): a whole shell
+## in one frame cost up to 140 ms where the ground's tiles were cold (the
+## gate, 2026-12-21; MinePuzzles.md 21.13). True when the last is laid
+## (then dried).
+const SLAB := 5
+
+
+static func _shell(w, p: Dictionary, c0: int, c1: int, k0: int, k1: int, tall: int, part := 0) -> bool:
 	var mat := PuzzleSites.temple_material()
-	_fill(w, p, c0 - WALL, c1 + WALL, k0 - WALL, k1 + WALL, -COURSE, tall + COURSE - 1, mat)
-	_fill(w, p, c0, c1, k0, k1, 0, tall - 1, 0)
+	var ka := k0 - WALL + part * SLAB
+	var kb := mini(ka + SLAB - 1, k1 + WALL)
+	_fill(w, p, c0 - WALL, c1 + WALL, ka, kb, -COURSE, tall + COURSE - 1, mat)
+	if maxi(ka, k0) <= mini(kb, k1):
+		_fill(w, p, c0, c1, maxi(ka, k0), mini(kb, k1), 0, tall - 1, 0)
+	if kb < k1 + WALL:
+		return false
 	_dry(w, p, c0, c1, k0, k1, 0, tall - 1)
+	return true
 
 
 ## The water in a cleared box taken (a cave's, a spring's): one command
@@ -195,7 +218,9 @@ static func _dry(w, p: Dictionary, c0: int, c1: int, k0: int, k1: int, ya: int, 
 	if w.host == null:
 		return
 	var b := box(p, c0, c1, k0, k1, ya, yb)
+	var t0 := Time.get_ticks_usec()
 	BrickFluid.drain_box(Vector3i(b[0].x, floori(b[0].y / 3.0), b[0].z), Vector3i(b[1].x, floori(b[1].y / 3.0), b[1].z))
+	_prof("dry", t0)
 
 
 # --- laying ------------------------------------------------------------------------
@@ -219,18 +244,28 @@ static func tend(w) -> bool:
 	if queue.is_empty():
 		return false
 	var q: Dictionary = queue.pop_front()
-	lay_piece(w, q.plan, int(q.piece))
+	if not lay_piece(w, q.plan, int(q.piece), int(q.get("part", 0))):
+		q["part"] = int(q.get("part", 0)) + 1
+		queue.push_front(q)   # the next slab next call
 	return true
 
 
 ## Lay a whole temple now (probes; the gate uses the queue).
 static func lay(w, p: Dictionary) -> void:
 	for i in pieces(p):
-		lay_piece(w, p, i)
+		var part := 0
+		while not lay_piece(w, p, i, part):
+			part += 1
 
 
-static func lay_piece(w, p: Dictionary, i: int) -> void:
+## Lay piece i (or its `part`: a shell is laid a slab a call). True when
+## the piece is done.
+static func lay_piece(w, p: Dictionary, i: int, part := 0) -> bool:
 	var n := (p.halls as Array).size()
+	var done := true
+	# Parts laid now are lit over the next frames (MineWiring.defer_light).
+	var was_defer: bool = w.defer_light
+	w.defer_light = true
 	if i == 0:
 		_lay_shrine(w, p)
 	elif i == 1:
@@ -238,16 +273,19 @@ static func lay_piece(w, p: Dictionary, i: int) -> void:
 	elif i < 2 + 2 * n:
 		var j := (i - 2) >> 1
 		if (i - 2) % 2 == 0:
-			_hall_shell(w, p, j)
+			done = _hall_shell(w, p, j, part)
 		else:
 			_lay_hall(w, p, j)
 	elif i == 2 + 2 * n:
-		_chamber_shell(w, p)
+		done = _chamber_shell(w, p, part)
 	elif i == 3 + 2 * n:
 		_lay_chamber(w, p)
 	else:
 		_fit_out(w, p, i - 4 - 2 * n)
+	w.defer_light = was_defer
+	if done and i == pieces(p) - 1:
 		laid += 1
+	return done
 
 
 static func _lay_shrine(w, p: Dictionary) -> void:
@@ -292,12 +330,11 @@ static func _lay_stair(w, p: Dictionary) -> void:
 		_dry(w, p, -1, 2, k0, k0 + 1, fl, fl + SHRINE_TALL - 1)
 
 
-static func _hall_shell(w, p: Dictionary, j: int) -> void:
+static func _hall_shell(w, p: Dictionary, j: int, part := 0) -> bool:
 	var h: Dictionary = p.halls[j]
 	var cc := hall_c(h)
 	var k0 := hall_k(p, j)
-	_shell(w, p, cc.x, cc.y, k0, k0 + hall_len(h) - 1, hall_tall(h))
-	_fill(w, p, cc.x, cc.y, k0, k0 + hall_len(h) - 1, -COURSE, -1, PuzzleSites.temple_material())
+	return _shell(w, p, cc.x, cc.y, k0, k0 + hall_len(h) - 1, hall_tall(h), part)
 
 
 static func _lay_hall(w, p: Dictionary, j: int) -> void:
@@ -316,7 +353,9 @@ static func _lay_hall(w, p: Dictionary, j: int) -> void:
 	if not w.place_device(sb, &"solve_brick", false, true, f, ch):
 		push_warning("PuzzleTemple: no solve brick at %s" % sb)
 		return
+	var t0 := Time.get_ticks_usec()
 	var sid: int = PuzzleSites.make_site(w, sb, f, str(h.kind), int(h.seed), int(h.difficulty))
+	_prof("site: make_site", t0)
 	var s: Dictionary = w.sites[sid]
 	s["temple"] = int(p.id)
 	s["hall"] = j
@@ -326,7 +365,9 @@ static func _lay_hall(w, p: Dictionary, j: int) -> void:
 	w.place_device(cell(p, cc.x, k1, 0), &"wire_receiver", false, true, f, int(s.trap))
 	w.place_device(cell(p, cc.x + 1, k1, 0), &"lamp", false, true, f, 0)
 	s["guard"] = [_next_box(p, j)]
+	t0 = Time.get_ticks_usec()
 	PuzzleSites.reseal(w)
+	_prof("site: reseal", t0)
 
 
 ## The wall cells cut for devices, one edit for the lot (`_cut_done`):
@@ -422,10 +463,9 @@ static func _door(w, p: Dictionary, k0: int, ch: int) -> void:
 	w.place_device(cell(p, -1, k0 - WALL, 0), &"wire_receiver", false, true, int(p.f), ch)
 
 
-static func _chamber_shell(w, p: Dictionary) -> void:
+static func _chamber_shell(w, p: Dictionary, part := 0) -> bool:
 	var k0 := hall_k(p, (p.halls as Array).size())
-	_shell(w, p, -3, 4, k0, k0 + CHAMBER - 1, TALL)
-	_fill(w, p, -3, 4, k0, k0 + CHAMBER - 1, -COURSE, -1, PuzzleSites.temple_material())
+	return _shell(w, p, -3, 4, k0, k0 + CHAMBER - 1, TALL, part)
 
 
 static func _lay_chamber(w, p: Dictionary) -> void:
@@ -535,19 +575,28 @@ static func ground_of(x: int, z: int, f: int) -> Vector2i:
 	return Vector2i(lo, hi)
 
 
-## Has a player (or a town) placed bricks where a temple at stud (x, z)
-## facing f would stand: the shrine, the stair and the halls' line, every
-## other stud, from the ground's lowest course to two over its highest
-## (`g`: ground_of)? Temples are on in new worlds by default (21.12); a
-## world played before has bricks of its player's own.
+## Has a player (or a town) changed the ground where a temple at stud (x,
+## z) facing f would stand: a brick placed, or a cellar or tunnel dug? Any
+## edit (BrickTerrain.get_region_edits: every cell the world's edits hold,
+## placed or dug) inside the temple's whole box, from under its halls' floor
+## to over the shrine's roof (`g`: ground_of). Temples are on in new worlds
+## by default (21.12); a world played before has its player's own work.
 static func built_on(x: int, z: int, f: int, g: Vector2i) -> bool:
-	var p := {"at": [x, 0, z], "f": f}
-	var k_end := 4 * (26 + WALL) + CHAMBER
-	for c in range(-12, 13, 2):
-		for k in range(-STAIR - 2 - SHRINE_D - WALL, k_end, 2):
-			var q := cell(p, c, k, 0)
-			for course in range(floori(g.x / float(COURSE)) - 1, floori(g.y / float(COURSE)) + 3):
-				if BrickTerrain.placed_rect(q.x, course, q.z).z > 0:
+	var p := {"at": [x, floor_top(g), z], "f": f}
+	var k_end := 4 * (26 + WALL) + CHAMBER + WALL
+	var a := cell(p, -14, -STAIR - 4 - SHRINE_D - WALL, 0)
+	var b := cell(p, 14, k_end, 0)
+	var lo := Vector3i(mini(a.x, b.x), y0_of(p) - 2 * COURSE, mini(a.z, b.z))
+	var hi := Vector3i(maxi(a.x, b.x), int(p.at[1]) + SHRINE_TALL + 2 * COURSE, maxi(a.z, b.z))
+	var r := BrickTerrain.get_region_studs()
+	for rx in range(floori(float(lo.x) / r), floori(float(hi.x) / r) + 1):
+		for rz in range(floori(float(lo.z) / r), floori(float(hi.z) / r) + 1):
+			var e: PackedByteArray = BrickTerrain.get_region_edits(rx, rz)
+			for i in range(0, e.size() - 12, 13):
+				var ex := e.decode_s32(i)
+				var ey := e.decode_s32(i + 4)
+				var ez := e.decode_s32(i + 8)
+				if ex >= lo.x and ex <= hi.x and ez >= lo.z and ez <= hi.z and ey >= lo.y and ey <= hi.y:
 					return true
 	return false
 
