@@ -1228,12 +1228,38 @@ static bool usable(const GenParams &p, int id) {
     return id >= 0 && id < (int)p.biomes.size() && p.biomes[(size_t)id].enabled;
 }
 
-static BColumn column_base_raw(const GenParams &p, uint32_t seed, int x, int z, float *h_out) {
-    const float fx = (float)x * STUD_M;
-    const float fz = (float)z * STUD_M;
+// --- the column's smooth part on a coarse grid (Docs/TerrainGen2.md 23) ------
+//
+// Everything in a column that is a function of noise far wider than a stud --
+// the continent, the landforms and their mix, the climate, the cliff mask,
+// the biome patch noise, the ravines' -- is made at the nodes of a grid
+// COL_G studs apart and blended between the four round a column; what is
+// sharp (the terraces, the course, the biome's pick, the top's small patches,
+// the overhang band) is still worked out per column from the blend. A node
+// is a function of its place: every reader and thread agrees.
+namespace {
+constexpr int COL_G = 4;
+enum ColField {
+    COLF_H,        ///< metres over the sea line, landforms and all, height-scaled
+    COLF_HMT,      ///< the same before the far lands and height scale (the peaks' test)
+    COLF_LAND, COLF_C, COLF_TEMP, COLF_HUMID, COLF_WEIRD,
+    COLF_LMT, COLF_LHILLS, COLF_LBAD, COLF_LCLIFFS,
+    COLF_CM, COLF_PATCH, COLF_RREG, COLF_RLINE,
+    COLF_N
+};
+struct ColNodeE {
+    int nx = INT_MIN, nz = 0;
+    uint32_t seed = 0, epoch = 0;
+    const GenParams *p = nullptr;
+    int ccx = 0, ccz = 0;
+    float v[COLF_N];
+};
+thread_local ColNodeE *t_col_nodes = nullptr;
+} // namespace
+
+static void column_fields(const GenParams &p, uint32_t seed, float fx, float fz, float *v, int &ccx, int &ccz) {
 
     // --- the continent (TerrainGen2.md 1): sea floor, shelf, shore, coast, inland
-    int ccx = 0, ccz = 0;
     const float c = continent_value(p, seed, fx, fz, &ccx, &ccz);
     const float deep_floor = std::max(p.deep_ocean_m, p.ocean_depth_m);
     float h;
@@ -1291,17 +1317,86 @@ static BColumn column_base_raw(const GenParams &p, uint32_t seed, int x, int z, 
         h += land * p.detail_height_m * climate_hilliness(p, temp, humid, weird)
                 * pfbm2(fx / 70.0f, fz / 70.0f, seed + 414U, 3);
     }
-    float mt = clampf(lf.mountain * smoothstep(12.0f, 35.0f, h), 0.0f, 1.0f);
-
+    v[COLF_HMT] = h;
     if (p.far_lands && p.far_lands_intensity > 0.0f) {
         const float r2 = 1.0f - std::fabs(spread(fbm(fx / 45.0f, fz / 45.0f, seed + 1212U, 3, 2.0f, 0.5f)));
         h += p.far_lands_intensity * 45.0f * r2 * r2 * r2;
     }
     h *= p.height_scale;
-
-    // --- cliffs: terraces on raised ground where the mask says so
     const float cm_raw = clampf((pspread(pfbm2(fx / 260.0f, fz / 260.0f, seed + 909U, 2))
             + (p.cliff_amount * 2.0f - 1.0f)) * 2.0f, 0.0f, 1.0f);
+    v[COLF_H] = h;
+    v[COLF_LAND] = land;
+    v[COLF_C] = c;
+    v[COLF_TEMP] = temp;
+    v[COLF_HUMID] = humid;
+    v[COLF_WEIRD] = weird;
+    v[COLF_LMT] = lf.mountain;
+    v[COLF_LHILLS] = lf.hills;
+    v[COLF_LBAD] = lf.badlands;
+    v[COLF_LCLIFFS] = lf.cliffs;
+    v[COLF_CM] = cm_raw;
+    v[COLF_PATCH] = pfbm2(fx / 180.0f, fz / 180.0f, seed + 1111U, 2);
+    v[COLF_RREG] = 0.0f;
+    v[COLF_RLINE] = 0.0f;
+    if (p.ravines) {
+        v[COLF_RREG] = value_noise(fx * 0.004f, fz * 0.004f, seed + 4321U);
+        v[COLF_RLINE] = pspread(pfbm2(fx / 120.0f, fz / 120.0f, seed + 4400U, 3));
+    }
+}
+
+static const ColNodeE &col_node(const GenParams &p, uint32_t seed, int nx, int nz) {
+    if (t_col_nodes == nullptr) {
+        t_col_nodes = thread_cache_new_array<ColNodeE>(4096);
+    }
+    const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+    ColNodeE &e = t_col_nodes[((uint32_t)nx & 63u) | (((uint32_t)nz & 63u) << 6)];
+    if (e.nx != nx || e.nz != nz || e.seed != seed || e.epoch != ep || e.p != &p) {
+        column_fields(p, seed, (float)(nx * COL_G) * STUD_M, (float)(nz * COL_G) * STUD_M, e.v, e.ccx, e.ccz);
+        e.nx = nx;
+        e.nz = nz;
+        e.seed = seed;
+        e.epoch = ep;
+        e.p = &p;
+    }
+    return e;
+}
+
+static BColumn column_base_raw(const GenParams &p, uint32_t seed, int x, int z, float *h_out) {
+    const float fx = (float)x * STUD_M;
+    const float fz = (float)z * STUD_M;
+    // The four nodes round the column, blended.
+    const int nx0 = fdiv(x, COL_G), nz0 = fdiv(z, COL_G);
+    const float tx = (float)(x - nx0 * COL_G) / (float)COL_G;
+    const float tz = (float)(z - nz0 * COL_G) / (float)COL_G;
+    const float w[4] = { (1.0f - tx) * (1.0f - tz), tx * (1.0f - tz), (1.0f - tx) * tz, tx * tz };
+    float v[COLF_N] = {};
+    int ccx = 0, ccz = 0;
+    float wbest = -1.0f;
+    for (int k = 0; k < 4; ++k) {
+        if (w[k] <= 0.0f) {
+            continue;
+        }
+        const ColNodeE &e = col_node(p, seed, nx0 + (k & 1), nz0 + (k >> 1));
+        for (int f = 0; f < COLF_N; ++f) {
+            v[f] += w[k] * e.v[f];
+        }
+        if (w[k] > wbest) {   // the continent's cell: the nearest node's
+            wbest = w[k];
+            ccx = e.ccx;
+            ccz = e.ccz;
+        }
+    }
+    const float c = v[COLF_C];
+    const float temp = v[COLF_TEMP], humid = v[COLF_HUMID], weird = v[COLF_WEIRD];
+    LandformMix lf;
+    lf.mountain = v[COLF_LMT];
+    lf.hills = v[COLF_LHILLS];
+    lf.badlands = v[COLF_LBAD];
+    lf.cliffs = v[COLF_LCLIFFS];
+    float mt = clampf(lf.mountain * smoothstep(12.0f, 35.0f, v[COLF_HMT]), 0.0f, 1.0f);
+    float h = v[COLF_H];
+    const float cm_raw = v[COLF_CM];
     // Everywhere (TerrainRegions.md 15.11): from cliff_floor_m over the sea
     // line (fully 3 m higher), by the biome's cliffs (blended by climate, the
     // peaks' on mountains) times the landform's; the mask's patches only
@@ -1337,7 +1432,7 @@ static BColumn column_base_raw(const GenParams &p, uint32_t seed, int x, int z, 
 
     // --- biome
     int id = -1;
-    const float patch = pfbm2(fx / 180.0f, fz / 180.0f, seed + 1111U, 2);
+    const float patch = v[COLF_PATCH];
     if (col.basin) {
         id = B_OCEAN;
     } else if (h < p.beach_width_m * p.height_scale && c < p.coast_pt + 0.04f) {
@@ -1392,9 +1487,9 @@ static BColumn column_base_raw(const GenParams &p, uint32_t seed, int x, int z, 
     if (p.ravines) {
         // cave_cell's ravine test at its widest (the top, jag 1.35): a
         // column it can never pass is no ravine at any depth.
-        const float region = value_noise(fx * 0.004f, fz * 0.004f, seed + 4321U);
+        const float region = v[COLF_RREG];
         if (region > 0.22f) {
-            const float line = pspread(pfbm2(fx / 120.0f, fz / 120.0f, seed + 4400U, 3));
+            const float line = v[COLF_RLINE];
             const float widest = (0.010f + 0.030f * p.ravine_width) * 1.36f * smoothstep(0.22f, 0.40f, region);
             col.ravine = std::fabs(line) < widest;
         }
@@ -1408,10 +1503,12 @@ static BColumn column_base_raw(const GenParams &p, uint32_t seed, int x, int z, 
 // past column_base, of the pattern library (the epoch) and whether rills are
 // asked (t_no_rills). A tile asks each of its columns several times over
 // (the jagged top's neighbours, the rills' and rivers' water, the sky light
-// after the sample): kept here, 64 x 64 a level, one slot per (x, z) mod 64,
-// so a tile and its margin never push themselves out.
+// after the sample): kept here, one slot per (x, z) mod the cache's side, so
+// a tile and its margin never push themselves out -- 64 a side for the
+// noise's and the smooth columns; 128 for the finished ones, which the sky
+// light reads SKY_PAD (17) past the tile all round: its 66 x 66 and its
+// neighbour's (Docs/TerrainGen2.md 23).
 namespace {
-constexpr uint32_t COLS_SIDE = 64;
 struct ColEntry {
     int x = INT_MIN, z = 0;
     uint32_t seed = 0, epoch = 0;
@@ -1420,21 +1517,21 @@ struct ColEntry {
     float h = 0.0f;
     BColumn c;
 };
-struct ColCache {
-    ColEntry e[COLS_SIDE * COLS_SIDE];
+template <uint32_t SIDE> struct ColCache {
+    ColEntry e[SIDE * SIDE];
 };
-inline ColEntry &col_slot(ColCache *&t, int x, int z) {
+template <uint32_t SIDE> inline ColEntry &col_slot(ColCache<SIDE> *&t, int x, int z) {
     if (t == nullptr) {
-        t = thread_cache_new<ColCache>();
+        t = thread_cache_new<ColCache<SIDE>>();
     }
-    return t->e[((uint32_t)x & (COLS_SIDE - 1)) | (((uint32_t)z & (COLS_SIDE - 1)) * COLS_SIDE)];
+    return t->e[((uint32_t)x & (SIDE - 1)) | (((uint32_t)z & (SIDE - 1)) * SIDE)];
 }
 inline bool col_hit(const ColEntry &e, const GenParams &p, uint32_t seed, uint32_t ep, int x, int z, bool nr) {
     return e.x == x && e.z == z && e.seed == seed && e.epoch == ep && e.p == &p && e.no_rills == nr;
 }
-thread_local ColCache *t_cols_base = nullptr;
-thread_local ColCache *t_cols_smooth = nullptr;
-thread_local ColCache *t_cols_biome = nullptr;
+thread_local ColCache<64> *t_cols_base = nullptr;
+thread_local ColCache<64> *t_cols_smooth = nullptr;
+thread_local ColCache<128> *t_cols_biome = nullptr;
 } // namespace
 
 static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z, float *h_out = nullptr) {
@@ -1889,7 +1986,10 @@ static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed
             continue;
         }
         float hm = 0.0f;
-        const BColumn b = column_base(p, seed, (int)std::floor(fx / STUD_M), (int)std::floor(fz / STUD_M), &hm);
+        // On the columns' grid (23): one node, not four, a sample.
+        const int sx = fdiv((int)std::floor(fx / STUD_M) + COL_G / 2, COL_G) * COL_G;
+        const int sz = fdiv((int)std::floor(fz / STUD_M) + COL_G / 2, COL_G) * COL_G;
+        const BColumn b = column_base(p, seed, sx, sz, &hm);
         if (!b.basin) {
             land[(size_t)i] = 1;
             h[(size_t)i] = b.sb;

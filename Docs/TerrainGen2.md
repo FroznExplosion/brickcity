@@ -1184,3 +1184,38 @@ blocky and brick-exact; past it, no tiles and no slopes.
 
 `--gate=flight`'s far-away picture with both (the far tier 71k -> 83k
 triangles: four corners a plain cell); the flight itself as before.
+
+## 23. The columns' noise on a coarse grid; the finished columns kept wider (2026-12-21, branch coarse-columns)
+
+**The grid.** What a column takes from noise far wider than a stud -- the
+continent, the landforms and their mix, the climate, the cliff mask, the
+biome patch noise, the ravines' region and line -- is made at the nodes of
+a 4-stud grid (`COL_G`, `column_fields`) and blended between the four round
+the column; the continent's cell is the nearest node's. What is sharp is
+still worked out per column from the blend: the terraces, the course, the
+biome's pick, the hills' and taiga's small top patches (value noise at 8-11
+m), the overhang band. A thread keeps 64 x 64 nodes. The river network
+samples on the nodes (its 128 m grid, moved under 2 studs), so a sample is
+one node, not four.
+
+**It changes the world, a little** (6 places 192 x 192 studs, every stud;
+and every 16 studs over 6 x 6 km): the top course of 2.6 % of columns moved
+(0.9 % of the survey's), by 0.09 bricks on average; 97.4 % by none, 1.3 %
+by one; 0.2 % by six or more -- a cliff's riser a stud to one side. The
+biome changed in 0.02-0.04 %.
+
+**The finished columns are kept 128 x 128 a thread** (was 64): the sky light
+reads SKY_PAD (17) past the tile all round, 66 x 66 columns, which pushed
+itself and its neighbour's out of 64 (~2.4 MB a thread that makes tiles).
+
+| 98 tiles, `--stages --sky`, alternated with main | main | after |
+|---|---|---|
+| a tile, mean | 19.8-20.1 ms | 18.2-18.5 ms |
+| median | 17.2-17.3 ms | 14.8-15.7 ms |
+| sky light | 5.3-5.4 ms | 4.3 ms |
+| sample | 10.6-10.7 ms | 10.0-10.3 ms |
+
+(Other chats' runs were on the machine; the two rounds they spoiled are left
+out.) Of what the columns' noise still costs, nearly all is the rill
+patches' samples, already a node apart (4 studs): their count, not the
+blend, is the cost.
