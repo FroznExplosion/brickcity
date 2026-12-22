@@ -249,7 +249,7 @@ static func _dev(w, s: Dictionary, item: StringName, key: String, val) -> Vector
 static func rule(kind: String) -> String:
 	match kind:
 		"combination":
-			return "Each dial has a symbol. The tablets round the room say what each symbol's dial must show -- some only as another dial's number plus or minus a few. Set every dial (RMB up, shift+RMB down)."
+			return "Each dial has a symbol. The tablets round the room say what each symbol's dial must show -- some only as a few MORE or LESS than another dial's number (that dial keeps its own number). Set every dial (RMB up, shift+RMB down)."
 		"lights_out":
 			return "Stepping on a plate flips it and the plates beside it (not corners). Light every plate at once."
 		"light_once":
@@ -309,7 +309,7 @@ static func rule(kind: String) -> String:
 static func tip(kind: String) -> String:
 	match kind:
 		"combination":
-			return "Start with the tablets that give a plain number, then the ones that lean on a dial you know."
+			return "Start with the tablets that give a plain number, then the ones that lean on a dial you know: if the cross is 6, a dial 3 LESS than the cross is 3."
 		"lights_out":
 			return "Work row by row: light the first row any way, then for each dark plate step on the plate just past it. What is left on the last row tells you how to start the first."
 		"light_once":

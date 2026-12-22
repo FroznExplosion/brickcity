@@ -1391,7 +1391,10 @@ static func _make_combination(w, s: Dictionary, rng: RandomNumberGenerator) -> v
 			var j: int = order[rng.randi_range(0, k - 1)]
 			var diff := int(code[i]) - int(code[j])
 			if diff != 0:
-				texts[i] = "%s\n= %s %s %d" % [name, symbol_name(int(syms[j])), "+" if diff > 0 else "-", absi(diff)]
+				# Said in words: "= WHITE CROSS - 3" was read as 3 taken
+				# off the cross's own dial (the user, 2026-12-22).
+				texts[i] = "%s\nis %d %s\nthan %s" % [name, absi(diff), "MORE" if diff > 0 else "LESS",
+						symbol_name(int(syms[j]))]
 				continue
 		texts[i] = "%s\n= %d" % [name, int(code[i])]
 	# Their places: on a grid of spots in the far part of the site, shuffled.
