@@ -1357,6 +1357,10 @@ public:
     /// ("slopes", "slopes_long" in build_tile's data; TerrainRegions.md 14).
     static void set_edge_slopes(bool on);
     static bool get_edge_slopes();
+    /// Calm ground (Docs/TerrainGen2.md 31): slopes, tiles, rocks and tufts
+    /// by the place, not a roll a piece. On by default.
+    static void set_calm_ground(bool on);
+    static bool get_calm_ground();
     /// A detail piece's name (Docs/TerrainRegions.md 14.4): its kind (the
     /// DetailKind / TerrainTile.DETAIL_KINDS order), world origin, Y and Z.
     static int64_t detail_key(int kind, Vector3 world_origin, Vector3 y_axis, Vector3 z_axis);

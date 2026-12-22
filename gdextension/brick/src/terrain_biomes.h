@@ -255,8 +255,16 @@ struct GenParams {
     float cave_warp_m = 6.0f;         ///< how far the caves wander off their noise
     float cave_entrances = 0.35f;     ///< tunnels that reach the surface
     float spaghetti = 0.6f;           ///< winding tunnels
-    float spaghetti_size_m = 14.0f;   ///< their bends
+    /// Their bends; also their size (a tunnel's width and height grow with
+    /// it, fewer of them). 14 until 2026-12-22: half the tunnels' air too
+    /// small for the walker (TerrainGen2 30).
+    float spaghetti_size_m = 26.0f;
     float spaghetti_width = 0.5f;
+    /// The tunnels' noise this much quicker up than across (TerrainGen2 30):
+    /// over 1 squashes them (wider than tall), under 1 stretches them.
+    float spaghetti_squash = 1.0f;   ///< 1.4 until 2026-12-22
+    /// The narrowest a tunnel pinches, of its base width (TerrainGen2 30).
+    float spaghetti_pinch = 1.2f;    ///< 0.5 until 2026-12-22
     float noodles = 0.25f;            ///< thin squiggly passages
     float noodle_size_m = 7.0f;
     float cheese = 0.65f;             ///< caverns
