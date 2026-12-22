@@ -44,6 +44,16 @@ var _seed_box: SpinBox
 var _main: BoxContainer
 var _bar: HFlowContainer
 var _generate_button: Button
+## Tabs not built yet: title -> its builder. A tab is built the first time it
+## is shown (all eleven at once were ~4500 controls and 132 material
+## dropdowns: seconds to lay out in a window, 2026-12-22).
+var _pending := {}
+## The map is drawn on a worker (BrickTerrain.gen_preview, ~0.2 s): the menu
+## opens at once and the map follows; a change while it draws draws again.
+var _map_task := -1
+var _map_out: Array = []
+var _map_t0 := 0
+var _map_again := false
 
 
 func _init() -> void:
@@ -100,17 +110,17 @@ func _build() -> void:
 	_tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_main.add_child(_tabs)
+	_tabs.tab_changed.connect(_on_tab_changed)
+	_pending = {}
 	_build_world_tab()
-	_build_shape_tab()
-	_build_sea_tab()
-	_build_rivers_tab()
-	_build_caves_tab()
-	_build_ores_tab()
-	_build_biomes_tab()
-	_build_sky_tab()
-	_build_underground_tab()
-	_build_cave_biomes_tab()
-	_build_bricks_tab()
+	for e in [["Continents", _build_shape_tab], ["Landforms", _build_landforms_tab],
+			["Sea & Water", _build_sea_tab], ["Rivers", _build_rivers_tab],
+			["Caves", _build_caves_tab], ["Ores", _build_ores_tab],
+			["Biomes", _build_biomes_tab], ["Floating Islands", _build_sky_tab],
+			["Underground", _build_underground_tab],
+			["Underground Biomes", _build_cave_biomes_tab], ["Bricks", _build_bricks_tab]]:
+		_scroll(str(e[0]))
+		_pending[str(e[0])] = e[1]
 
 	# --- the map, beside the tabs (under them on a narrow window)
 	var side := VBoxContainer.new()
@@ -190,11 +200,43 @@ func _on_back() -> bool:
 # ---------------------------------------------------------------------------
 # Tabs
 
-func _page(title: String) -> VBoxContainer:
+## A tab's scroll, empty until the tab is built.
+func _scroll(title: String) -> ScrollContainer:
 	var scroll := ScrollContainer.new()
 	scroll.name = title
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_tabs.add_child(scroll)
+	return scroll
+
+
+func _on_tab_changed(i: int) -> void:
+	var c := _tabs.get_tab_control(i)
+	if c != null:
+		_build_tab(str(c.name))
+
+
+func _build_tab(title: String) -> void:
+	if not _pending.has(title):
+		return
+	var f: Callable = _pending[title]
+	_pending.erase(title)
+	f.call()
+	_relayout()
+
+
+## Every tab built now (the gates read the whole menu).
+func build_all_tabs() -> void:
+	for title in _pending.keys():
+		_build_tab(str(title))
+
+
+func _page(title: String) -> VBoxContainer:
+	var scroll: ScrollContainer = null
+	for c in _tabs.get_children():
+		if str(c.name) == title:
+			scroll = c
+	if scroll == null:
+		scroll = _scroll(title)
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 4)
@@ -302,7 +344,6 @@ func _build_shape_tab() -> void:
 	_section(p, "Far Lands (alien distortion)")
 	_check(p, "Far lands", g, "far_lands")
 	_float_slider(p, "Far lands intensity", g, "far_lands_intensity", 0, 1, 0.01)
-	_build_landforms_tab()
 
 
 func _build_landforms_tab() -> void:
@@ -763,14 +804,64 @@ func _material_pick(d: Dictionary, key: String) -> OptionButton:
 func _refresh_map() -> void:
 	if _map == null:
 		return
-	var t0 := Time.get_ticks_usec()
-	var px: PackedByteArray = BrickTerrain.gen_preview(int(s.seed), s.gen, _map_centre.x,
-			_map_centre.y, MAP_SIZE, MAP_SIZE, _map_step, _map_mode)
+	if _map_task != -1:
+		_map_again = true
+		return
+	_map_again = false
+	_map_t0 = Time.get_ticks_usec()
+	# The worker gets its own copies and a holder of its own: it never
+	# touches the menu, which may be closed before it is done.
+	var out: Array = [PackedByteArray()]
+	_map_out = out
+	var sd := int(s.seed)
+	var gen: Dictionary = (s.gen as Dictionary).duplicate(true)
+	var c := _map_centre
+	var step := _map_step
+	var mode := _map_mode
+	_map_task = WorkerThreadPool.add_task(func() -> void:
+		out[0] = BrickTerrain.gen_preview(sd, gen, c.x, c.y, MAP_SIZE, MAP_SIZE, step, mode),
+		true, "world menu map")   # high priority: not behind the streaming queue
+	_set_status("Drawing the map ...")
+
+
+func _process(_delta: float) -> void:
+	if _map_task == -1 or not WorkerThreadPool.is_task_completed(_map_task):
+		return
+	WorkerThreadPool.wait_for_task_completion(_map_task)   # done: only releases it
+	_map_task = -1
+	if _map_again:
+		_refresh_map()   # settings changed while it drew: this one is stale
+		return
+	if _map == null:
+		return
+	var px: PackedByteArray = _map_out[0]
 	var img := Image.create_from_data(MAP_SIZE, MAP_SIZE, false, Image.FORMAT_RGB8, px)
 	_mark_spawn(img)
 	_map.texture = ImageTexture.create_from_image(img)
 	var km := float(MAP_SIZE * _map_step) * BrickWorld.get_stud_metres() / 1000.0
-	_set_status("Map: %.1f km across, drawn in %.0f ms" % [km, float(Time.get_ticks_usec() - t0) / 1000.0])
+	_set_status("Map: %.1f km across, drawn in %.0f ms" % [km, float(Time.get_ticks_usec() - _map_t0) / 1000.0])
+
+
+## True while the map is being drawn (the gates wait for it).
+func map_drawing() -> bool:
+	return _map_task != -1
+
+
+func _exit_tree() -> void:
+	super()
+	if _map_task == -1:
+		return
+	# Closed while the map draws: release the task when it is done, from the
+	# tree's frame (never a wait on an unfinished worker; CLAUDE.md).
+	var id := _map_task
+	_map_task = -1
+	var tree := get_tree()
+	var h: Array = []
+	h.append(func() -> void:
+		if WorkerThreadPool.is_task_completed(id):
+			WorkerThreadPool.wait_for_task_completion(id)
+			tree.process_frame.disconnect(h[0]))
+	tree.process_frame.connect(h[0])
 
 
 func _mark_spawn(img: Image) -> void:

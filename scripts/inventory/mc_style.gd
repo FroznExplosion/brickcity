@@ -134,6 +134,38 @@ static func draw_glyph(ci: CanvasItem, r: Rect2, glyph: String) -> void:
 				@warning_ignore("integer_division")
 				var o := Vector2((k % 2) * (q + s * 0.04), (k / 2) * (q + s * 0.04))
 				ci.draw_rect(Rect2(c - Vector2(q + s * 0.02, q + s * 0.02) + o, Vector2(q, q)), cols[k])
+		"trash":
+			var bw := s * 0.42
+			var top := c.y - s * 0.16
+			ci.draw_rect(Rect2(c.x - bw * 0.5, top, bw, s * 0.46), Color("a03a34"))
+			ci.draw_rect(Rect2(c.x - bw * 0.62, top - s * 0.1, bw * 1.24, s * 0.07), Color("7a2a26"))
+			ci.draw_rect(Rect2(c.x - bw * 0.18, top - s * 0.16, bw * 0.36, s * 0.06), Color("7a2a26"))
+			for k in 3:
+				var x := c.x + (k - 1) * bw * 0.28
+				ci.draw_line(Vector2(x, top + s * 0.08), Vector2(x, top + s * 0.38), Color("7a2a26"), maxf(1.0, s * 0.05))
+		"help":
+			var font: Font = ThemeDB.fallback_font
+			var fs := int(s * 0.8)
+			var w := font.get_string_size("?", HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+			ci.draw_string_outline(font, c + Vector2(-w * 0.5, fs * 0.36), "?", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, EDGE)
+			ci.draw_string(font, c + Vector2(-w * 0.5, fs * 0.36), "?", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color("ffe14a"))
+		"sort":
+			for k in 3:
+				ci.draw_rect(Rect2(c.x - s * 0.32, c.y - s * 0.28 + k * s * 0.22, s * (0.64 - 0.2 * k), s * 0.12), LIGHT)
+		"stack", "take", "put":
+			# An arrow into (put, stack) or out of (take) a box; "stack" has the
+			# same thing in it already.
+			var box := Rect2(c.x - s * 0.34, c.y + s * 0.06, s * 0.68, s * 0.28)
+			ci.draw_rect(box, LIGHT, false, maxf(1.0, s * 0.08))
+			if glyph == "stack":
+				ci.draw_rect(Rect2(c.x - s * 0.14, c.y + s * 0.12, s * 0.28, s * 0.16), Color("ffe14a"))
+			var up := glyph == "take"
+			var tip_y := c.y - s * 0.4 if up else c.y + s * 0.02
+			var back := s * 0.2 if up else -s * 0.2
+			var col := Color("7fe07f") if up else Color("ffe14a")
+			ci.draw_colored_polygon(PackedVector2Array([Vector2(c.x, tip_y), Vector2(c.x - s * 0.2, tip_y + back),
+					Vector2(c.x + s * 0.2, tip_y + back)]), col)
+			ci.draw_rect(Rect2(c.x - s * 0.06, minf(tip_y + back, tip_y + back * 2.0), s * 0.12, absf(back)), col)
 		"close":
 			var d := s * 0.22
 			ci.draw_line(c - Vector2(d, d), c + Vector2(d, d), LIGHT, maxf(2.0, s * 0.1))
@@ -279,6 +311,45 @@ class Tab extends Control:
 			McStyle.draw_glyph(self, ir, glyph)
 
 
+## A small button in a title row (sort, take all ...): a glyph or an item's
+## icon on a raised grey square, its name and key on hover (`tip`).
+class IconButton extends Control:
+	signal pressed
+	var glyph := ""
+	var icon_id: StringName = &""
+	var tip := ""
+	var unit := 2.0
+	var _hot := false
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		focus_mode = Control.FOCUS_NONE
+		mouse_entered.connect(func() -> void:
+			_hot = true
+			queue_redraw())
+		mouse_exited.connect(func() -> void:
+			_hot = false
+			queue_redraw())
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.pressed \
+				and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			pressed.emit()
+			accept_event()
+
+	func _draw() -> void:
+		var u := maxf(1.0, roundf(unit * 0.5))
+		var r := Rect2(Vector2.ZERO, size)
+		draw_rect(r, McStyle.EDGE)
+		draw_rect(r.grow(-u), Color("7e8bb4") if _hot else Color("6f6f6f"))
+		draw_rect(Rect2(Vector2(u, u), Vector2(size.x - 2 * u, u)), McStyle.SLOT_HOVER)
+		draw_rect(Rect2(Vector2(u, u), Vector2(u, size.y - 2 * u)), McStyle.SLOT_HOVER)
+		var s := minf(size.x, size.y)
+		var ir := Rect2(size * 0.5 - Vector2(s, s) * 0.5, Vector2(s, s)).grow(-s * 0.08)
+		if icon_id == &"" or not ItemIcons.draw_icon(self, ir, icon_id):
+			McStyle.draw_glyph(self, ir, glyph)
+
+
 ## Bedrock's "craftable only" switch: a dark track, a bevelled knob that
 ## slides right (green track) when on.
 class Toggle extends Control:
@@ -345,7 +416,9 @@ class Tooltip extends Control:
 		if p.x + size.x > screen.end.x:
 			p.x = at.x - size.x - font_size * 0.6
 		p.y = clampf(p.y, screen.position.y, maxf(screen.position.y, screen.end.y - size.y))
-		p.x = maxf(p.x, screen.position.x)
+		# Inside the window on both sides (a window made smaller leaves the
+		# pointer's last place outside it).
+		p.x = clampf(p.x, screen.position.x, maxf(screen.position.x, screen.end.x - size.x))
 		position = p.round()
 		visible = true
 		queue_redraw()
