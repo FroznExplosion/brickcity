@@ -999,7 +999,7 @@ func place_target() -> bool:
 	if target.has("chest"):
 		# Shift + RMB on a backpack put down: picked up and worn (swapped for
 		# the one worn); else RMB opens it, whatever is in the hand.
-		if Input.is_key_pressed(KEY_SHIFT) and ItemCatalog.kind(host.chests.item_of(target.chest)) == "backpack":
+		if InputDefaults.alt_use() and ItemCatalog.kind(host.chests.item_of(target.chest)) == "backpack":
 			host.take_backpack(target.chest)
 		else:
 			host.open_chest(target.chest)
@@ -1020,7 +1020,7 @@ func place_target() -> bool:
 			host.open_sequencer(dev)
 			target = {}
 			return true
-		if hand_kind() == "wrench" and Input.is_key_pressed(KEY_SHIFT):
+		if hand_kind() == "wrench" and InputDefaults.alt_use():
 			var it: StringName = host.wiring.devices[dev].item
 			if it == &"solve_brick" and inv.creative:
 				# A builder taking back an unsolved puzzle's brick takes the
@@ -1032,7 +1032,7 @@ func place_target() -> bool:
 			if used and not inv.creative:
 				inv.add_item(ItemStack.make(it, 1))
 				inv.changed.emit()
-		elif hand_kind() != "wrench" and not Input.is_key_pressed(KEY_SHIFT) \
+		elif hand_kind() != "wrench" and not InputDefaults.alt_use() \
 				and WiringKeys.takes_hand(host.wiring.devices[dev].item):
 			# A keyhole takes the key in hand or gives its key back; an item
 			# detector is set to the item in hand (Docs/MineWiring.md 41.2).
@@ -1048,7 +1048,7 @@ func place_target() -> bool:
 					"tiles": int(hh.data.get("tiles", 0))}
 			PuzzleSites.hand_result = {}
 			used = host.wiring.use_device(dev, "turn" if hand_kind() == "wrench"
-					else ("use2" if Input.is_key_pressed(KEY_SHIFT) else "use"))
+					else ("use2" if InputDefaults.alt_use() else "use"))
 			PuzzleSites.use_at = Vector3.INF
 			if used and hh != null and PuzzleSites.hand_result.has("tiles"):
 				_set_data(hh, "tiles", int(PuzzleSites.hand_result.tiles))
@@ -1062,7 +1062,7 @@ func place_target() -> bool:
 		return used
 	# A puzzle's own ground (Docs/MinePuzzles.md 15): an aqueduct's tile turns.
 	if target.has("cell") and not rmb_repeat and hand_kind() != "wrench" and not sites_empty() \
-			and PuzzleSites.use_cell(host.wiring, target.cell, "use2" if Input.is_key_pressed(KEY_SHIFT) else "use"):
+			and PuzzleSites.use_cell(host.wiring, target.cell, "use2" if InputDefaults.alt_use() else "use"):
 		log_blocks.append("turn puzzle tile %s" % target.cell)
 		target = {}
 		return true

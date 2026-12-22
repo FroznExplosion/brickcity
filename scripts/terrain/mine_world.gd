@@ -3318,7 +3318,7 @@ func open_chest(key: String) -> void:
 		# A furnace: its input, fuel and output in the screen (Docs/Inventory.md 15).
 		chests.settle_furnaces()
 		builder.inv.open_chest(key, chests.slots_of(key),
-				str(ItemCatalog.get_def(chests.item_of(key)).get("name", "Furnace")), "furnace")
+				str(ItemCatalog.get_def(chests.item_of(key)).get("name", "Furnace")), "furnace", chests.item_of(key))
 		toggle_inventory()
 		return
 	if not MineChests.is_container(chests.item_of(key)):
@@ -3329,7 +3329,7 @@ func open_chest(key: String) -> void:
 			_inv_screen.open_station(chests.item_of(key))
 		return
 	builder.inv.open_chest(key, chests.slots_of(key),
-			str(ItemCatalog.get_def(chests.item_of(key)).get("name", "Chest")))
+			str(ItemCatalog.get_def(chests.item_of(key)).get("name", "Chest")), "", chests.item_of(key))
 	toggle_inventory()
 
 
@@ -4508,9 +4508,12 @@ func _run_inventory_gate() -> void:
 	check.call("E: the inventory screen opens", inventory_open())
 	await _frames(5)
 	var scr := _inv_screen
-	var tab: Control = scr.get("_tabs")["creative"]
-	await _click(tab.get_global_rect().get_center())
-	check.call("the Creative tab shows the catalog", scr.page == "creative")
+	# Creative and survival are two views (Docs/Inventory.md 18): the two tabs
+	# over the right panel.
+	check.call("a creative world opens on the item list and the bin", scr.page == "creative"
+			and (scr.get("_trash") as Control).is_visible_in_tree())
+	var tab: Control = scr.get("_creative_btn")
+	var tab_s: Control = scr.get("_here_tab")
 	await _click(_inv_slot(scr, {}, &"coal_ore").get_global_rect().get_center())
 	check.call("a catalog item comes onto the cursor, a full stack",
 			inv.cursor != null and inv.cursor.id == &"coal_ore" and inv.cursor.count == 999)
@@ -4519,6 +4522,12 @@ func _run_inventory_gate() -> void:
 			inv.hotbars[1][2] != null and inv.hotbars[1][2].id == &"coal_ore"
 			and inv.cursor != null and inv.cursor.id == &"water_source")
 	await _shot(UserPaths.DEV + "inv_creative.png")
+	var page0: String = scr.page
+	scr.show_page("help")
+	await _frames(3)
+	await _shot(UserPaths.DEV + "inv_help.png")
+	scr.show_page(page0)
+	await _frames(3)
 	# The slot under the mouse spins (zylanntest's hover): a moment later it
 	# shows another frame.
 	var spun: InvSlot = _inv_slot(scr, Inventory.addr(&"hotbar_1", 2))
@@ -4532,11 +4541,15 @@ func _run_inventory_gate() -> void:
 	# A left drag spreads a stack: chests (64 to a stack) over the first three storage slots
 	# (storage starts empty; the hotbars are the kit's).
 	await _click(_inv_slot(scr, {}, &"chest").get_global_rect().get_center())
+	var hold := InputEventMouseMotion.new()
+	hold.position = _inv_slot(scr, Inventory.addr(&"main", 2)).get_global_rect().get_center() + Vector2(14, 10)
+	hold.global_position = hold.position
+	Input.parse_input_event(hold)
+	await _frames(3)
 	await _shot(UserPaths.DEV + "inv_held.png")
-	# The inventory is always on the right; the left goes back to the recipe book.
-	var tab_s: Control = scr.get("_tabs")["all"]
+	# The inventory is always on the right; the survival view has the recipe book.
 	await _click(tab_s.get_global_rect().get_center())
-	check.call("the recipe book's All tab, the stack still held", scr.page == "recipes" and inv.cursor != null)
+	check.call("the survival view: the recipe book, the stack still held", scr.page == "recipes" and inv.cursor != null)
 	var pts: Array[Vector2] = []
 	for i in [0, 1, 2]:
 		pts.append(_inv_slot(scr, Inventory.addr(&"main", i)).get_global_rect().get_center())
@@ -4574,7 +4587,7 @@ func _run_inventory_gate() -> void:
 	# Stage 8: backpacks, real clicks. Off: no storage; parked in a hotbar; a
 	# Small one from the catalog on: 9 slots; the Large one back: 27, its
 	# contents still in it.
-	await _click(_inv_slot(scr, Inventory.addr(&"backpack")).get_global_rect().get_center())
+	await _click(_inv_slot(scr, Inventory.addr(&"backpack"), &"", true).get_global_rect().get_center())
 	await _frames(3)
 	check.call("the backpack taken off: on the cursor, no storage (%d slots)" % int(scr.get("_storage_n")),
 			inv.cursor != null and inv.cursor.id == &"large_backpack" and int(scr.get("_storage_n")) == 0)
@@ -4582,14 +4595,14 @@ func _run_inventory_gate() -> void:
 	check.call("... put in hotbar 2 slot 9", inv.hotbars[1][8] != null and inv.hotbars[1][8].id == &"large_backpack")
 	await _click(tab.get_global_rect().get_center())
 	await _click(_inv_slot(scr, {}, &"small_backpack").get_global_rect().get_center())
-	await _click(_inv_slot(scr, Inventory.addr(&"backpack")).get_global_rect().get_center())
+	await _click(_inv_slot(scr, Inventory.addr(&"backpack"), &"", true).get_global_rect().get_center())
 	await _click(tab_s.get_global_rect().get_center())
 	await _frames(3)
 	check.call("a Small backpack from the catalog put on: 9 storage slots",
 			inv.backpack != null and inv.backpack.id == &"small_backpack" and int(scr.get("_storage_n")) == 9)
 	await _shot(UserPaths.DEV + "inv_backpack.png")
 	await _click(_inv_slot(scr, Inventory.addr(&"hotbar_1", 8)).get_global_rect().get_center())
-	await _click(_inv_slot(scr, Inventory.addr(&"backpack")).get_global_rect().get_center())
+	await _click(_inv_slot(scr, Inventory.addr(&"backpack"), &"", true).get_global_rect().get_center())
 	await _click(_inv_slot(scr, Inventory.addr(&"hotbar_1", 8)).get_global_rect().get_center())
 	await _frames(3)
 	check.call("the Large one swapped back on: 27 slots, its obsidian still in slot 6, the Small one in the hotbar",
@@ -4599,8 +4612,7 @@ func _run_inventory_gate() -> void:
 	# Crafting, Bedrock's recipe book (Docs/Inventory.md 12, 14): gravel
 	# picked in the book and made by a real click on the result; sandstone
 	# red until a workbench is near.
-	var tab_c: Control = scr.get("_tabs")["all"]
-	await _click(tab_c.get_global_rect().get_center())
+	await _click(tab_s.get_global_rect().get_center())
 	await _frames(3)
 	check.call("the recipe book shows (All tab)", scr.page == "recipes" and scr.book_tab == "all"
 			and (scr.get("_left_col") as Control).is_visible_in_tree())
@@ -4820,6 +4832,9 @@ func _run_inventory_gate() -> void:
 		check.call("soil clicked from hotbar 1 into the chest", cs.size() > 0 and cs[0] != null
 				and (cs[0] as ItemStack).id == &"soil")
 		await _shot(UserPaths.DEV + "inv_chest.png")
+		scr.set_view(true)
+		await _frames(4)
+		await _shot(UserPaths.DEV + "inv_chest_creative.png")
 		win.size = Vector2i(640, 400)
 		await _frames(10)
 		var vp2 := get_viewport().get_visible_rect()
@@ -5081,11 +5096,12 @@ func _run_inventory_gate() -> void:
 	check.call("RMB on it opens it: 9 slots, 'Small Backpack', its coal", inventory_open() and inv.area_size(&"chest") == 9
 			and inv.chest_title == "Small Backpack" and inv.chest_slots[0] != null and inv.chest_slots[0].count == 7)
 	await _shot(UserPaths.DEV + "inv_bag_open.png")
-	await _key(KEY_E)
 	var worn0 := inv.backpack
 	if bkey != "":
 		var bblock: Vector3i = chests.chests[bkey].block
-		take_backpack(bkey)
+		if inventory_open():
+			await _click((_inv_screen.get("_wear_btn") as Control).get_global_rect().get_center())
+		check.call("its Wear button: worn, the screen shut", not inventory_open() and inv.chest_key == "")
 		await _frames(3)
 		var lkey := MineChests.key_of(bblock)
 		check.call("picked up: the small one worn (its coal is the storage), the large one stands there with its things",
@@ -5243,17 +5259,28 @@ func _gate_furnace(check: Callable) -> void:
 	inv.hotbars[inv.active_hotbar][inv.active_slot] = inv.main[fu_at]
 	inv.main[fu_at] = null
 	inv.changed.emit()
-	_fly_to(_eye() - Vector3(0, 1.6, 0) + Vector3(1.6, 0, 0), Vector3(0, 0, -1))
-	walker.pitch = -1.45
-	await _frames(10)
+	# Beside the workbench, over a spot it can stand on: the ground steps by
+	# plates, and a step under its 2x2 studs refuses it.
+	var from := _eye() - Vector3(0, 1.6, 0)
+	for off in [Vector2(1.6, 0), Vector2(-1.6, 0), Vector2(0, 1.6), Vector2(0, -1.6), Vector2(2.4, 0),
+			Vector2(-2.4, 0), Vector2(0, 2.4), Vector2(0, -2.4), Vector2(2.4, 2.4), Vector2(-2.4, -2.4),
+			Vector2(3.2, 0), Vector2(-3.2, 0), Vector2(0, 3.2), Vector2(0, -3.2)]:
+		_fly_to(from + Vector3(off.x, 0, off.y), Vector3(0, 0, -1))
+		walker.pitch = -1.45
+		await _frames(10)
+		builder.update_target()
+		if builder.target.has("cell") and not builder.target.has("chest") and chests.can_place(
+				MineChests.block_of(Vector3i(builder.target.cell) + Vector3i(builder.target.normal))):
+			break
 	var n0 := chests.count()
-	builder.update_target()
 	builder.place_target()
 	await _frames(5)
 	var fkey := ""
 	for key in chests.chests:
 		if chests.item_of(key) == &"furnace":
 			fkey = key
+	if fkey == "":
+		print("[inv-gate] no furnace down: hand %s, target %s" % [inv.hand().id if inv.hand() != null else "none", builder.target])
 	check.call("RMB with a furnace puts one down, three slots", chests.count() == n0 + 1 and fkey != ""
 			and chests.slots_of(fkey).size() == Smelting.SLOTS)
 	builder.update_target()

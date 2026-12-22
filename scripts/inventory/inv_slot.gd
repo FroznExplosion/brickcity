@@ -43,6 +43,8 @@ var picked := false
 var unit := 2.0
 ## Drawn faint in an empty slot: what the picked recipe wants there.
 var ghost: StringName = &"" 
+## Drawn faint behind the stack: a McStyle glyph (the bin's).
+var glyph := ""
 var _hot := false
 var _angle := 0.0
 var _grow := 1.0
@@ -122,6 +124,8 @@ func _draw() -> void:
 		draw_rect(r, Color(0.07, 0.075, 0.09, 0.92) if not _hot else Color(0.16, 0.17, 0.2, 0.95))
 		var border := Color(1, 1, 1) if selected else Color(0.32, 0.34, 0.4)
 		draw_rect(r.grow(-1.0), border, false, 3.0 if selected else 1.0)
+	if not glyph.is_empty():
+		McStyle.draw_glyph(self, r.grow(-r.size.x * 0.1), glyph)
 	var s := stack()
 	if s == null and ghost != &"":
 		ItemIcons.draw_icon(self, r.grow(-r.size.x * 0.12), ghost, 0.0, Color(1, 1, 1, 0.35))
@@ -130,8 +134,10 @@ func _draw() -> void:
 		extra = inv.drag_amount_for(addr)
 		if s == null and extra > 0:
 			s = ItemStack.make(inv.cursor.id, 0, inv.cursor.data)
-	var endless := (addr.is_empty() and show_count == 0) or (inv != null and inv.creative and not addr.is_empty())
-	draw_stack(self, r, s, extra, endless, _angle, _grow)
+	# In the screen a creative stack shows its count too: without it a stack
+	# spread or halved looks like nothing happened. The HUD leaves it out.
+	var endless := (addr.is_empty() and show_count == 0) or (inv != null and inv.creative and not mc and not addr.is_empty())
+	draw_stack(self, r if glyph.is_empty() else r.grow(-r.size.x * 0.18), s, extra, endless, _angle, _grow)
 	if not number.is_empty():
 		var font: Font = ThemeDB.fallback_font
 		var fs := int(size.y * 0.24)
