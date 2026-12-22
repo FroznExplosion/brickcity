@@ -69,7 +69,8 @@ so they can be rebound apart.
      Sensitivity" setting; invert Y and the deadzone apply.
    - KeybindRow shows Xbox names (A, LB, RT, Left Stick Up, D-pad Left ...).
    - The off-hand rule (section 4).
-2. **Menus with the pad** -- BUILT 2026-11-28 (controller_probe 26).
+2. **Menus with the pad** -- BUILT 2026-11-28 (controller_probe 26). The
+   inventory's buttons are section 8's now.
    - The inventory screen has a pad pointer (`PadCursor`,
      scripts/inventory/pad_cursor.gd): the left stick moves it (slower over
      a slot), the d-pad jumps to the nearest slot / tab / button that way,
@@ -183,3 +184,33 @@ universe). The gravity generator (G) has no pad button (rebindable).
 - Not yet: the city's and the planets' HUD hints still name keys; the
   developer keys have no pad buttons (by design).
 
+## 8. The inventory with the pad (2026-12-22)
+
+Replaces the stage 2 list for the inventory screen (`PadCursor`; the rules in
+Docs/Inventory.md 18). A, X and Y act as the mouse's left, right and Shift +
+left, so every rule of the screen is the same.
+
+| Pad | In the inventory |
+|---|---|
+| Left stick | the pointer; let go, it settles on the nearest slot |
+| D-pad | slot to slot, along the row first; past a row's end to its other end; held it repeats; a list scrolls with it |
+| A / twice / held and moved | take or put / gather the same / spread evenly |
+| X / held and moved | half or one / one in each |
+| Y / twice / held and moved | quick move / all of that item / every slot passed |
+| LT / held | throw one / the stack |
+| RT | the next part of the screen: hands, list, crafting or chest, storage; each remembers its slot |
+| LB / RB | the left panel's tabs |
+| Right stick / click | scroll / sort |
+| Left stick click | stack the same into the chest |
+| B | a held stack back, else close |
+
+Better than Minecraft's on a pad: the triggers do something in the screen, the
+pointer never pulls while the stick is moving, rows wrap, and quick move, sort
+and quick stack have buttons of their own.
+
+In the world, `InputDefaults.alt_use()` is Shift or the crouch button (right
+stick click): with it, "use" on a backpack put down wears it, and the wrench
+takes a device back. Those needed a keyboard before.
+
+Tests: `inventory_controls_probe`, `controller_probe` (synthetic events; no real
+pad has been tried).
