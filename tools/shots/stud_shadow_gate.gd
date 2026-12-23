@@ -107,7 +107,7 @@ func _run() -> void:
 	var mid := Vector3((o.x + 7.5) * stud, (b + 9) * plate, (o.y + 0.5) * stud)
 	w._fly_to(Vector3(mid.x, b * plate + 0.05, mid.z), Vector3(0, 0, -1))
 	await w._frames(30)
-	w.collapse.process_mode = Node.PROCESS_MODE_DISABLED
+	await w._freeze_collapse()
 	w.terrain_edited(BrickTerrain.fill_box(Vector3i(o.x, b + 18, o.y - 9), Vector3i(o.x + 14, b + 20, o.y + 9), 4, true))
 	w._flush_edits()
 	w._streamer.settle(Vector2(mid.x, mid.z))
