@@ -161,6 +161,11 @@ func _run() -> void:
 	if "--deep" in args:
 		_deep_run(centre, args)
 		return
+	if "--built" in args:
+		_built(centre)
+		print("[bench] %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
+		quit(1 if failures > 0 else 0)
+		return
 	_behind_at(centre + Vector2i(4, 0))
 	_warm(centre + Vector2i(4, 0))
 	_light_reach(centre + Vector2i(4, 0))
@@ -239,6 +244,91 @@ func _run() -> void:
 	BrickTerrain.set_mesh_region(0)
 	print("[bench] %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
 	quit(1 if failures > 0 else 0)
+
+
+## -- --built --mesh-region=16 --sec-region=16 [--check] [--seed=N]: a BUILDING
+## (a tower's placed bricks, stamped as MineBuildings does) over four tiles'
+## corner, edited at random: its bricks shot, bricks laid placed and not,
+## bricks laid out anew with no cell changed, ground dug beside it. Each edit's tiles baked from their kept regions;
+## with --check each against a fresh bake, every key. Prints the regions
+## baked an edit: a shot's few, not all 13 (Docs/HandoffEditCells.md 5e).
+func _built(t: Vector2i) -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--seed="):
+			_rng.seed = int(a.get_slice("=", 1))
+	_behind_at(t)
+	var corner := Vector2i(t.x * tile - 10, t.y * tile - 10)
+	var base := -(1 << 30)
+	for z in 20:
+		for x in 20:
+			base = maxi(base, BrickTerrain.surface_plate(corner.x + x, corner.y + z) + 1)
+	base = ceili(base / 3.0) * 3
+	var o := Vector3i(corner.x, base, corner.y)
+	var tower: Array = MineBuildings.tower_cells({"x": 20, "z": 20, "courses": 2 * TowerRecipe.COURSES_PER_FLOOR,
+			"rooms": true, "windows": true, "stairs": true})
+	BrickTerrain.fill_box(Vector3i(o.x, base - 30, o.z), Vector3i(o.x + 19, base - 1, o.z + 19), 4, true)
+	for b: Array in tower:
+		BrickTerrain.fill_box(o + b[0], o + b[1], int(b[2]), false)
+		if b[3]:
+			BrickTerrain.mark_placed(o + b[0], o + b[1], int(b[2]))
+	_warm(t)
+	var near: Array[Vector2i] = [t, t + Vector2i(-1, 0), t + Vector2i(0, -1), t + Vector2i(-1, -1)]
+	for c in near:
+		BrickTerrain.build_tile(c.x, c.y)
+	var stats := {}   # what -> [edits, tiles, regions baked, regions]
+	var ms := {}
+	for i in 60 if quick else 160:
+		var what: String = ["shot", "shot", "laid", "built", "dug", "marked"][_rng.randi() % 6]
+		var at := o + Vector3i(_rng.randi_range(-8, 27), _rng.randi_range(-6, 40), _rng.randi_range(-8, 27))
+		var res := {}
+		match what:
+			"shot":
+				var b: Array = tower[_rng.randi() % tower.size()]
+				var found: Dictionary = BrickTerrain.find_brick_cell(o + (b[0] as Vector3i))
+				if not found.has("runs"):
+					continue
+				res = BrickTerrain.clear_runs(found.runs)
+			"laid", "built":
+				var lo := Vector3i(at.x, floori(at.y / 3.0) * 3, at.z)
+				var hi := lo + Vector3i(_rng.randi_range(0, 5), 2, _rng.randi_range(0, 3))
+				res = BrickTerrain.fill_box(lo, hi, 4 + _rng.randi() % 3, false)
+				if what == "laid":
+					BrickTerrain.mark_placed(lo, hi, BrickTerrain.solid_at(lo.x, lo.y, lo.z))
+			"marked":
+				# Bricks laid out anew, no cell changed: only the key's brick
+				# serials can tell (the check without them must fail).
+				var mc := o + (tower[_rng.randi() % tower.size()][0] as Vector3i)
+				mc.y = floori(mc.y / 3.0) * 3
+				var mm := BrickTerrain.solid_at(mc.x, mc.y, mc.z)
+				var mh := mc + Vector3i(_rng.randi_range(0, 3), 2, _rng.randi_range(0, 3))
+				if mm == 0 or BrickTerrain.mark_placed(mc, mh, mm) == 0:
+					continue
+				res = {"tiles": PackedInt32Array([near[0].x, near[0].y, near[1].x, near[1].y,
+						near[2].x, near[2].y, near[3].x, near[3].y])}
+			"dug":
+				res = BrickTerrain.fill_box(at, at + Vector3i(_rng.randi_range(0, 3), 2, _rng.randi_range(0, 3)), 0, false)
+		var tiles: PackedInt32Array = res.get("tiles", PackedInt32Array())
+		var st: Array = stats.get_or_add(what, [0, 0, 0, 0])
+		st[0] += 1
+		for k in range(0, tiles.size(), 2):
+			var c := Vector2i(tiles[k], tiles[k + 1])
+			if not near.has(c):
+				continue
+			var t0 := Time.get_ticks_usec()
+			var d: Dictionary = BrickTerrain.build_tile(c.x, c.y)
+			_add(ms, what, _ms(t0))
+			st[1] += 1
+			st[2] += int(d.get("regions_baked", 0))
+			st[3] += int(d.get("mesh_regions", 0))
+			if check:
+				_region_check(c, d)
+	for k in stats:
+		var st: Array = stats[k]
+		print("[bench] built, %s: %d edits, %d tile bakes, %.1f of %.0f regions baked each, mean %.1f ms" % [k, st[0], st[1],
+				float(st[2]) / maxi(1, st[1]), float(st[3]) / maxi(1, st[1]), float(ms[k][0]) / maxi(1, st[1]) if ms.has(k) else 0.0])
+	if check:
+		_expect(region_checks > 0 and region_differ == 0, "built: every bake from kept regions equals a fresh one, every key (%d of %d differ) %s"
+				% [region_differ, region_checks, region_examples])
 
 
 ## Behind faces round tile `t`, as MineWorld._behind_follow keeps them round

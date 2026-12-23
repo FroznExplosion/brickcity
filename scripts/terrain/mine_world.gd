@@ -11075,9 +11075,20 @@ func _run_skylit_gate() -> void:
 	await _frames(60)
 	await _collapse_quiet(400)
 	await _frames(30)
+	# The block's own piece (it may come down as two bricks: the nearest to
+	# where it hung). Not just the last piece made: the room is dug into real
+	# ground, and what its edits cut loose from the caves and slopes under it
+	# falls too, metres below and out of view.
 	var piece: PlanetPieces.Piece = null
+	var hung := Vector2((o.x + 3) * stud, (o.y - 4) * stud)
+	var best := 2.0 * stud
 	for p in collapse.pieces.pieces:
-		if is_instance_valid(p.body):
+		if not is_instance_valid(p.body):
+			continue
+		var pp := to_local(p.body.global_position)
+		var off := Vector2(pp.x, pp.z).distance_to(hung)
+		if pp.y > b * plate and pp.y < (b + 18) * plate and off < best:
+			best = off
 			piece = p
 	var chest: Node3D = null
 	for k in chests.chests:
@@ -11831,8 +11842,8 @@ func _run_bricks_gate() -> void:
 			str(_tile_of(_eye())), str(fw), _gen_chain(fw, f_shot), int(fst.get("light_fallbacks", 0)),
 			int(fst.get("light_made", 0)), int(fst.get("region_why_global", 0)), int(fst.get("region_why_cells", 0)),
 			int(fst.get("region_why_behind", 0)), int(fst.get("region_why_pieces", 0)), int(fst.get("region_why_edges", 0))])
-	print("[mine-bricks] far shot: global changed by field %d, flags %d, fills %d, placed %d (tile bakes)" % [int(fst.get("region_global_field", 0)),
-			int(fst.get("region_global_flags", 0)), int(fst.get("region_global_fills", 0)), int(fst.get("region_global_placed", 0))])
+	print("[mine-bricks] far shot: global changed by field %d, flags %d (tile bakes)" % [int(fst.get("region_global_field", 0)),
+			int(fst.get("region_global_flags", 0))])
 	_streamer.log_latency = false
 	# The first shot there pays once for what changed round it since its
 	# tiles were last baked (the room built next door: their kept regions'
@@ -12039,6 +12050,11 @@ var _warm_out := [0]
 var _warmed_secs := {}
 var _warm_key := Vector3i.ZERO
 var _warm_sec := false
+## The task out makes a tile's live cells (_warm_cells_step), and when each
+## tile was last tried: an edit meanwhile keeps none, tried again after a while.
+var _warm_cells := false
+var _cells_tried := {}
+const CELLS_AGAIN_MS := 1000
 var warm_secs := 0
 var warm_made := 0
 var warm_tiles := 0
@@ -12066,7 +12082,7 @@ func _warm_light_step(eye: Vector3) -> void:
 		_warm_task = -1
 		# Warm once a pass has nothing left to make (a chunk refused because
 		# an edit ran meanwhile is made on the next visit).
-		if int(_warm_out[0]) == 0:
+		if int(_warm_out[0]) == 0 and not _warm_cells:
 			if _warm_sec:
 				_warmed_secs[_warm_key] = true
 				warm_secs += 1
@@ -12074,10 +12090,13 @@ func _warm_light_step(eye: Vector3) -> void:
 				_warmed[_warm_tile] = true
 				warm_tiles += 1
 		warm_made += int(_warm_out[0])
+		_warm_cells = false
 	if not warm_light_on or not BrickTerrain.get_kept_light():
 		return
 	var span := BrickTerrain.get_tile_studs() * BrickWorld.get_stud_metres()
 	var c := Vector2i(floori(eye.x / span), floori(eye.z / span))
+	if _warm_cells_step(c):
+		return
 	var best := Vector2i.ZERO
 	var best_d := 1 << 30
 	for dz in range(-WARM_RING, WARM_RING + 1):
@@ -12103,6 +12122,36 @@ func _warm_light_step(eye: Vector3) -> void:
 	_warm_out = out
 	_warm_task = WorkerThreadPool.add_task(func() -> void:
 		out[0] = BrickTerrain.warm_light(best.x, best.y), false, "warm light")
+
+
+## The tiles round the eye whose live cells are not kept (walked to, or out of
+## the store while the eye was away): made on a worker, nearest first, so the
+## next shot there finds its brick in under a ms (it made them itself, a
+## 10-50 ms frame). Those kept stay while the eye is near (live_keep).
+## True: a task is out.
+func _warm_cells_step(c: Vector2i) -> bool:
+	var best := Vector2i.ZERO
+	var best_d := 1 << 30
+	var now := Time.get_ticks_msec()
+	for dz in range(-2, 3):
+		for dx in range(-2, 3):
+			var t := c + Vector2i(dx, dz)
+			var d := dx * dx + dz * dz
+			if d >= best_d or not _streamer.has_tile(t) or BrickTerrain.cells_kept(t.x, t.y) \
+					or now - int(_cells_tried.get(t, -CELLS_AGAIN_MS)) < CELLS_AGAIN_MS:
+				continue
+			best_d = d
+			best = t
+	if best_d == 1 << 30:
+		return false
+	if _cells_tried.size() > 100:
+		_cells_tried.clear()
+	_cells_tried[best] = now
+	_warm_cells = true
+	_warm_out = [0]
+	_warm_task = WorkerThreadPool.add_task(func() -> void:
+		BrickTerrain.warm_cells(best.x, best.y), false, "warm cells")
+	return true
 
 
 ## The ring's tiles warm: the deep tier's sections in it, from the eye's
