@@ -238,6 +238,13 @@ hidden face's corner from the drawn faces at that same box corner
 room's surface, hidden faces too (its old check looked only at faces whose
 middle was in the room).
 
+**The corner bricks' slits, 2026-12-23** (HandoffEditCells.md 5h): a brick
+running on through the wall still lit its bevel, and a strip of its underside,
+from its far end's daylight. A bevel now takes the first DRAWN face it lies
+between (the pick sends the drawn faces in COLOR.b), a hidden face the darker
+of the drawn lights at a corner, and the gate compares the room's brightest
+pixel with and without the bricks.
+
 ## 7. View only, out to 12 m (2026-12-08)
 
 The user: real bricks out to 12 m again, but only what the eye looks at;
