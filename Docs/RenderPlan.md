@@ -69,6 +69,28 @@ Read these with care:
 - The "cave" view ended up **under water**, so its picture says nothing about cave lighting.
 - The card's clock was not logged for this run. In the runs of 2.2 it was, and was near full.
 
+### 2.1b The picture options at 1360x768 (step 1, 2026-12-22)
+
+`--gate=looks` (`tools/shots/looks_gate.gd`): six views under each option, and `--looks-time` for the
+cost. At 1360x768, the player's screen; two runs, editor closed, agreeing within 0.3 ms (other test
+runs started during the second). Total GPU ms:
+
+| Option | Land | Hut | Wood, 40 cm |
+|---|---|---|---|
+| Default now: scale 0.75 (FSR 1), FXAA | 1.6 | 1.6 | 1.7 |
+| Scale 1, FXAA | 1.7 | 1.7 | 1.7 |
+| Scale 1, FXAA, SSAO + SSIL | 2.1 | 2.1 | 2.3 |
+| Scale 1, MSAA 4x, no FXAA, SSAO + SSIL | 2.4 | 2.4 | 2.4 |
+| Scale 1.4, FXAA, SSAO + SSIL | 2.8 | 2.8 | 3.1 |
+| **Scale 1.4, MSAA 2x, no FXAA, SSAO + SSIL** | 3.1 | 2.9 | 3.1 |
+| the same with the 2K brick textures | 3.0 | 2.9 | 3.1 |
+
+- 0.75 with FSR 1's sharpening is the worst looking: halos and broken lines along brick edges.
+- FXAA softens the bricks' edges and print lines. MSAA 4x alone leaves the trunks and leaves speckled.
+- 2K textures cost no time (~120 MB of video memory) but are hard to see even at 40 cm.
+- 3D Resolution Cap (1080 lines) holds 1.4 down on a bigger screen.
+- Not covered: caves, a fight, shimmer in motion.
+
 ### 2.2 What a longer view costs
 
 Same size and render scale, standing still, 8-20 s after loading. Alone on the
