@@ -12402,16 +12402,16 @@ static inline int face_corner(int f, int v) {
 }
 
 /// A laid brick's faces no list drew: each corner takes the light the drawn
-/// faces have at that same corner of the box (the brightest of them), else
-/// the brick's brightest drawn face's. The bevel's facets draw a hidden
-/// face's light (the vertex shader takes a facet's face by its normal, y
-/// first): a wall brick through a one-brick wall has a dark face in the
-/// room and a lit one outside, and its hidden top took the outside's 15 all
-/// over -- its top and left facets drew bright lines in a dark room (the
-/// bricks gate's room_wall, BrickOverlay.md 6). Its top's front corners now
-/// take the room face's light and its back corners the outside's. A brick
-/// with no face drawn in any list (a surface piece's side, drawn whole) is
-/// left as it is.
+/// faces have at that same corner of the box, else the brick's brightest
+/// drawn face's. A wall brick through a one-brick wall has a dark face in the
+/// room and a lit one outside; one light all over its hidden faces drew bright
+/// lines in a dark room (the bricks gate's room_wall, BrickOverlay.md 6). A
+/// brick with no face drawn in any list (a surface piece's side, drawn whole)
+/// is left as it is.
+/// Where drawn faces of different light meet, the DARKER: a hidden face shows
+/// only as a strip deep in a groove (a bevel reads its own drawn face, the box
+/// shader), and a corner brick's end in the daylight past the wall lit the
+/// strip of its underside in the room (a bright slit, HandoffEditCells.md 5h).
 static void overlay_fill_undrawn(int sky[4], int &blk, int drawn) {
     if (drawn == 0) {
         return;
@@ -12441,7 +12441,7 @@ static void overlay_fill_undrawn(int sky[4], int &blk, int drawn) {
                 }
                 const int gc = face_corner(g, v);
                 if (gc >= 0) {
-                    best = std::max(best, lv(g, gc));
+                    best = best < 0 ? lv(g, gc) : std::min(best, lv(g, gc));
                 }
             }
             const int l = best >= 0 ? best : top;
@@ -12453,6 +12453,17 @@ static void overlay_fill_undrawn(int sky[4], int &blk, int drawn) {
     for (int q = 0; q < 4; ++q) {
         sky[q] = out[q];
     }
+}
+
+/// The faces of `drawn` (4 bits a face) that are drawn, a bit each, for the box
+/// shader: a bevel takes the light of a drawn face (terrain.gdshader
+/// TERRAIN_BOX). None counted (a surface piece's side, drawn whole): all.
+static float overlay_drawn_mask(int drawn) {
+    int m = 0;
+    for (int f = 0; f < 6; ++f) {
+        m |= ((drawn >> (4 * f)) & 15) != 0 ? 1 << f : 0;
+    }
+    return (float)(m != 0 ? m : 63);
 }
 
 /// The overlay's ranking, shared by overlay_pick and overlay_pick_fast (their
@@ -12683,7 +12694,7 @@ Dictionary BrickTerrain::overlay_pick(const Array &lists, Vector3 eye, Vector3 f
             sx, 0.0f, 0.0f, (b[0] + b[3]) * 0.5f,
             0.0f, sy, 0.0f, (b[1] + b[4]) * 0.5f,
             0.0f, 0.0f, sz, (b[2] + b[5]) * 0.5f,
-            pack_rgb(b[7], b[8], b[9]), (float)cd.blk, 0.0f, b[6] * 2.0f + (b[10] > 0.5f ? 1.0f : 0.0f),
+            pack_rgb(b[7], b[8], b[9]), (float)cd.blk, overlay_drawn_mask(cd.drawn), b[6] * 2.0f + (b[10] > 0.5f ? 1.0f : 0.0f),
             (float)cd.sky[0], (float)cd.sky[1], (float)cd.sky[2], (float)cd.sky[3],
         };
         std::memcpy(w + i * OUT, o, sizeof(o));
@@ -12887,7 +12898,7 @@ Dictionary BrickTerrain::overlay_pick_fast(const Array &lists, Vector3 eye, Vect
             sx, 0.0f, 0.0f, (b[0] + b[3]) * 0.5f,
             0.0f, sy, 0.0f, (b[1] + b[4]) * 0.5f,
             0.0f, 0.0f, sz, (b[2] + b[5]) * 0.5f,
-            pack_rgb(b[7], b[8], b[9]), (float)cd.blk, 0.0f, b[6] * 2.0f + (b[10] > 0.5f ? 1.0f : 0.0f),
+            pack_rgb(b[7], b[8], b[9]), (float)cd.blk, overlay_drawn_mask(cd.drawn), b[6] * 2.0f + (b[10] > 0.5f ? 1.0f : 0.0f),
             (float)cd.sky[0], (float)cd.sky[1], (float)cd.sky[2], (float)cd.sky[3],
         };
         std::memcpy(w + i * OUT, o, sizeof(o));

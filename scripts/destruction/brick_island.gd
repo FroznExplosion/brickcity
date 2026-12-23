@@ -159,6 +159,14 @@ var unsupported_tries := 0
 ## before then, however slow it is: slow in the wind is not at rest.
 ## IslandManager.hold_awake.
 var hold_until_ms := 0
+## Where the last IslandManager.tick left it and how it was moving, and which
+## tick that was: what a launch is put back to (IslandManager._undo_launch).
+var left_at := Transform3D.IDENTITY
+var left_linear := Vector3.ZERO
+var left_angular := Vector3.ZERO
+var left_tick := -1
+## The tick something last pushed it on purpose (IslandManager.push_near).
+var pushed_tick := -1
 ## Ticks in a row it has been going faster than IMPACT_MIN_SPEED, up to the
 ## last one: what makes a speed drop a landing rather than a jolt.
 var fall_ticks := 0

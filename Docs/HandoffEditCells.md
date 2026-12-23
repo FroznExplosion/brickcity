@@ -1377,8 +1377,48 @@ frame. That found **falling sand missing for the frame it was let go** (its
 MultiMesh was culled by the last frame's box): `_fall_sand` sets the box.
 
 **Seen, not fixed:** bricks' "no sky light at the dark room's brick corners"
-fails about half its runs (19 bricks at 15), before these changes too.
-multibreak's `hand_block` makes no edit, with the old ways as well.
+fails about half its runs (19 bricks at 15), before these changes too (fixed
+in 5h). multibreak's `hand_block` makes no edit, with the old ways as well.
+
+### 5h -- daylight on the bricks of a sealed dark room (2026-12-23)
+
+Two things, one the gate's and one the game's.
+
+**The gate: 19 bricks at 15, about half the runs.** The room was not roofed ON
+SCREEN. Building it cuts some ground loose; what falls holds its tiles till
+they can swap with it (`GroundCollapse._wait`), and the gate disabled the
+collapse node 60 frames later, before it laid the roof. With a piece still
+waiting, nobody let the tiles go: their bakes landed and were never drawn
+(landed 22, drawn 7, still so 90 frames on), and the bricks laid were, rightly,
+an open room's. `MineWorld._freeze_collapse` waits till the collapse is idle
+(4.6-5.4 s here), then disables it; bricks, skylit, seams and studshadow use it.
+Nothing in play disables the collapse. A gate that disables it after an edit
+must go through that function.
+
+**The game: bright slits at the room's corners**, in the runs that passed (63
+and 82 of 255 where the walls are 13). A brick at an inside corner runs on
+through the wall, its far end in the daylight. Its hidden faces took the
+BRIGHTEST drawn light at each corner of the box, so along the room side they
+faded from the outside's 15 to 0, and they show there in two places:
+- the bevel, which took the light of its top face, hidden or not. The pick now
+  sends which faces are drawn (COLOR.b, unused before) and a bevel takes the
+  first DRAWN face it lies between (terrain.gdshader, TERRAIN_BOX);
+- the strip of the next brick's underside in the groove, seen from below:
+  `overlay_fill_undrawn` takes the darker where drawn faces meet.
+
+The bricks gate now also reads the room off the screen: its brightest pixel
+with the bricks laid is no more than 10 over the same view without them. It
+failed with the slits, and with only the first half of the fix.
+
+**Seen, not fixed (the shot timing is another chat's, branch open-gates):**
+with the collapse waited out, the bricks gate's near shot bakes tile (-1, -1)
+in 27-38 ms against 14-21 before (4 runs each, alternated, on a PC busy with
+other chats' runs), nearly all of it `sample` (sample+pack 19-26 ms, 4-5
+before), though `warm_done` had said the ring was warm after 0 frames.
+`cells_kept` asks only whether the tile has live cells, not whether their
+plates reach what the next sample needs (a sample needing more builds them
+anew): the likely cause, not proved. Both gates' shots still take 1-3 frames,
+with this change and without.
 
 ### Step 8 -- the final numbers
 

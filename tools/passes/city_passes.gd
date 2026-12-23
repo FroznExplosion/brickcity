@@ -116,9 +116,14 @@ const PIECE_FRAMES := 180
 ## bodies apart looks like, which is the price of letting falling pieces pass
 ## through each other if it is done wrong (IslandManager.MAX_RISE_SPEED). It
 ## was counted as a jump in one tick; the push builds over three or four, and
-## 1 -> 6 -> 10 -> 11 m/s was never one jump.
+## 1 -> 6 -> 10 -> 11 m/s was never one jump. By how far it is moved a tick, not
+## by the speed the solver left it with: a step can end with a speed the pieces'
+## own tick takes back before anything is drawn (IslandManager._undo_launch).
+## And FLUNG is one moved faster than JAM_FLUNG in ANY direction: half of those
+## fired out of a falling section went sideways, which asking only "up" missed.
 const JAM_SLOW := 0.8
 const JAM_THROWN := 6.0
+const JAM_FLUNG := 45.0   ## MAX_DEBRIS_SPEED is 30
 
 ## The --checkpoint gate's expectations, carried across the reload the same way.
 const CHECKPOINT_GATE_META := &"city_checkpoint_gate"
@@ -2786,6 +2791,13 @@ func _run_drawn_pass() -> void:
 	var before := _drawn_stale(b)
 	_gate_ok("whole, it draws nothing but bricks", float(before[1]) <= float(before[0]) * DRAWN_SLACK,
 			"%d of %d triangles with no brick behind them: %s" % [before[1], before[0], before[2]])
+	# That it would see one: bricks taken out of the grid and nobody told.
+	var taken := city.world.apply_hit(b.chunk, face + Vector3(0.0, -1.0, 0.0), 2.0)
+	var unseen := _drawn_stale(b)
+	city.world.revive_blocks(b.chunk, taken)
+	_gate_ok("a brick gone and still drawn is found", not taken.is_empty()
+			and int(unseen[1]) - int(before[1]) >= taken.size() * 6,
+			"%d bricks taken out; %s" % [taken.size(), unseen])
 	for shot in 3:
 		city._blast(face + Vector3(0.0, float(shot) * 2.5 - 2.0, 0.0) + out * 0.5, 5.8)
 		await _frames(20)
@@ -5467,8 +5479,11 @@ func _drawn_stale(b: BuildingRegistry.Building) -> Array:
 	var cs := BrickWorld.get_cell_size()
 	var origin: Vector3i = city.world.get_chunk_origin(b.chunk)
 	var meshes: Array = [node]
+	# Not its painted windows (CityDrawing.tend_brick_panes): a pane lies over
+	# an opening, where there is rightly no brick.
+	var panes = city.drawing._brick_panes.get(b.id)
 	for k in node.get_children():
-		if k is MeshInstance3D:
+		if k is MeshInstance3D and k != panes:
 			meshes.append(k)
 	var tris := 0
 	var stale := 0
@@ -5494,14 +5509,47 @@ func _drawn_stale(b: BuildingRegistry.Building) -> Array:
 				var inside: Vector3 = centre - (xf.basis * nrm[a]).normalized() * 0.02
 				var cell := origin + Vector3i(floori(inside.x / cs.x), floori(inside.y / cs.y),
 						floori(inside.z / cs.z))
-				if city.world.is_solid(b.chunk, cell):
+				if city.world.is_solid(b.chunk, cell) or _by_shaped_part(b.chunk, cell):
 					continue
 				stale += 1
 				var bid := city.world.block_at(b.chunk, cell)
 				var what := "no block" if bid < 0 else \
 						city.world.get_archetype_name(city.world.get_block_archetype(b.chunk, bid)).get_slice("#", 0)
 				kinds[what] = int(kinds.get(what, 0)) + 1
+	# And the bricks drawn as boxes (BrickBoxes, how a band draws all but its
+	# shaped parts since 2026-11-12): a box with no live brick at its middle.
+	# Asked of the meshes alone, this looked at the stairs and nothing else.
+	for m in meshes:
+		var boxes := BrickBoxes.of(m)
+		if boxes == null or boxes.multimesh == null:
+			continue
+		var bx: Transform3D = inv * boxes.global_transform
+		var shown := boxes.multimesh.visible_instance_count
+		for i in boxes.multimesh.instance_count if shown < 0 else shown:
+			var one := boxes.multimesh.get_instance_transform(i)
+			if absf(one.basis.determinant()) < 1e-9:
+				continue   # taken out of the drawing
+			tris += 12
+			var mid: Vector3 = bx * one.origin
+			if not city.world.is_solid(b.chunk, origin + Vector3i(floori(mid.x / cs.x),
+					floori(mid.y / cs.y), floori(mid.z / cs.z))):
+				stale += 12
+				kinds["box"] = int(kinds.get("box", 0)) + 12
 	return [tris, stale, kinds]
+
+## Is a live part that is not a box -- a spiral's step, a wedge -- in one of the
+## cells beside `cell`? Its curve reaches a sliver into cells it does not own.
+func _by_shaped_part(chunk: int, cell: Vector3i) -> bool:
+	for d in [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1),
+			Vector3i(0, 1, 0), Vector3i(0, -1, 0)]:
+		if not city.world.is_solid(chunk, cell + d):
+			continue
+		var part: String = city.world.get_archetype_name(
+				city.world.get_block_archetype(chunk, city.world.block_at(chunk, cell + d)))
+		if not (part.begins_with("brick_") or part.begins_with("plate_") or part.begins_with("tile_")):
+			return true
+	return false
+
 
 func _run_jam_pass() -> void:
 	print("[jam] a collapse comes down, and nothing hangs in mid-air")
@@ -5544,6 +5592,9 @@ func _run_jam_pass() -> void:
 	var b0: BuildingRegistry.Building = picks[0]
 	_jam_look(b0, 35.0, 20.0)
 	var prev_vy := {}
+	var was_at := {}
+	var flung := 0
+	var fastest := 0.0
 	for t in 600:
 		await city.get_tree().physics_frame
 		var by_body := {}
@@ -5555,7 +5606,29 @@ func _run_jam_pass() -> void:
 			if not isl.is_valid() or isl.settled:
 				continue
 			moving += 1
-			var v: Vector3 = isl.body.linear_velocity
+			# Its middle as it is now, there and here: the body's origin is where
+			# it was before the piece shed what it has, and swings round it.
+			var at: Transform3D = city.world.get_chunk_transform(isl.chunk)
+			var mid: Vector3 = isl.local_com + PhysicsServer3D.body_get_direct_state(
+					isl.body.get_rid()).center_of_mass_local
+			# [tick, there, there a tick before]: only of a piece that was
+			# moving those ticks too, and with the bricks it has now.
+			var was: Array = was_at.get(isl, [])
+			var n_br: int = city.world.get_alive_block_count(isl.chunk)
+			if was.is_empty() or int(was[0]) != t - 1 or int(was[3]) != n_br:
+				was = [t, at, at, n_br]
+			var tps := float(Engine.physics_ticks_per_second)
+			var v: Vector3 = (at * mid - (was[1] as Transform3D) * mid) * tps
+			# Up: over two ticks, so that one which fell fast enough to sink into
+			# the ground and is back on top of it a tick later has not risen.
+			v.y = minf(v.y, (at * mid - (was[2] as Transform3D) * mid).y * tps * 0.5) if v.y > 0.0 else v.y
+			was_at[isl] = [t, at, was[1], n_br]
+			fastest = maxf(fastest, v.length())
+			if v.length() > JAM_FLUNG:
+				flung += 1
+				print("[jam]   flung %.0f m/s: %d bricks, %s, age %d ms%s" % [v.length(),
+						city.world.get_alive_block_count(isl.chunk), "landed" if isl.landed else "in the air",
+						Time.get_ticks_msec() - isl.born_ms, _jam_others(isl, by_body)])
 			if v.y > JAM_THROWN and float(prev_vy.get(isl, 0.0)) <= JAM_THROWN:
 				thrown += 1
 			if v.y > 5.0 and v.y > worst_up:
@@ -5586,10 +5659,11 @@ func _run_jam_pass() -> void:
 		if moving == 0 and t_quiet < 0 and t > 60:
 			t_quiet = Engine.get_physics_frames() - blasted_at
 	var r := city.islands.report()
-	print("[jam]   %d blasts; %d pieces came loose; stuck %d, by what they touch %s; thrown %d (fastest up %.1f m/s); all still after %s tick(s); settled by rule %d (jittering %d), by age %d; landed %d; perched and tipped %d" % [
+	print("[jam]   %d blasts; %d pieces came loose; stuck %d, by what they touch %s; thrown %d (fastest up %.1f m/s); all still after %s tick(s); settled by rule %d (jittering %d), by age %d; landed %d; perched and tipped %d; launches undone %d" % [
 			blasts, city.islands.islands.size() - spawned0, reported.size(), on, thrown, worst_up,
 			str(t_quiet) if t_quiet >= 0 else "never", int(r.settled_by_rule),
-			int(r.get("settled_jittering", 0)), int(r.settled_by_age), int(r.get("landings_noted", 0)), city.islands.perched_tipped])
+			int(r.get("settled_jittering", 0)), int(r.settled_by_age), int(r.get("landings_noted", 0)), city.islands.perched_tipped,
+			int(r.get("launches_undone", 0))])
 	print("[jam]   crumbs: %d piece(s), %d brick(s) drawn, %d not (CRUMBS_MAX); worst crumb tick %.2f ms, worst crumble %.2f ms; small bodies %d; rises capped %d" % [
 			int(r.crumbled), int(r.crumb_bricks), int(r.crumbs_over), float(r.crumb_worst_ms),
 			float(r.crumble_worst_ms), int(city.islands.spawn_census.small[0]), int(r.rises_capped)])
@@ -5600,6 +5674,9 @@ func _run_jam_pass() -> void:
 	_gate_ok("and hardly any hang at all", reported.size() <= 3, "%d stuck" % reported.size())
 	_gate_ok("and none is thrown out of another", thrown == 0,
 			"%d thrown, fastest up %.1f m/s" % [thrown, worst_up])
+	_gate_ok("nor flung any way at all", flung == 0,
+			"%d flung, the fastest %.0f m/s" % [flung, fastest])
+	print("[jam]   fastest any piece was moved: %.1f m/s" % fastest)
 	print("[jam] %d ok, %d FAIL" % [city._gate_pass, city._gate_fail])
 	city.get_tree().quit(1 if city._gate_fail > 0 else 0)
 

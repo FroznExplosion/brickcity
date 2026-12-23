@@ -344,7 +344,8 @@ func _collapse(f: Dictionary) -> void:
 	var c := {"id": id, "dir": dir, "box": box,
 			"at": phase_t if phase == Phase.ACTIVE else active_s + phase_t,
 			"deeper": lateral, "toppled": lateral, "toppled_at": 0.0, "piece": null, "tilt": 0.0,
-			"done": false, "survived": false, "blasts": 0, "lateral": lateral}
+			"done": false, "survived": false, "blasts": 0, "lateral": lateral,
+			"cut0": ctx.cut_of(id)}
 	collapses.append(c)
 	if not lateral:
 		c.blasts = _undermine(box, dir, 0.0, UNDERMINE_DEPTH)
@@ -398,9 +399,8 @@ func _follow() -> void:
 		if c.done:
 			continue
 		var age := now - float(c.at)
-		var b = ctx.registry.get_building(int(c.id))
 		if not c.toppled:
-			if b != null and b.toppled:
+			if ctx.came_down(int(c.id), int(c.cut0)):
 				c.toppled = true
 				c.toppled_at = age
 			elif age > UNDERMINE_WAIT and not c.deeper:
@@ -410,6 +410,21 @@ func _follow() -> void:
 				c.survived = true
 				c.done = true
 		else:
+			# One shell piece first, where the storeys over the cut were never
+			# bricks; the bricks that makes of itself when it lands after.
+			var sp := ctx.shell_piece_of(int(c.id))
+			if sp != null:
+				var lean := rad_to_deg(sp.global_basis.y.angle_to(Vector3.UP))
+				c.tilt = maxf(float(c.tilt), lean)
+				if lean < TIP_ANGLE and age - float(c.toppled_at) < PUSH_S:
+					tip_body(sp, c.dir, c.box, intensity)
+				elif sp.sleeping and age - float(c.toppled_at) > 2.0:
+					c.done = true
+				if age > COLLAPSE_MAX_S:
+					c.done = true
+				if c.done:
+					ctx.clear_hazard(HAZARD_BASE + i)
+				continue
 			if c.piece == null:
 				c.piece = _find_piece(c)
 			var isl: BrickIsland = c.piece
@@ -440,7 +455,10 @@ func _follow() -> void:
 ## building goes over. (About its centre it cannot turn at all while it rests
 ## flat.) Only ever helps: one already going over faster is left alone.
 static func tip(isl: BrickIsland, dir: Vector3, box: AABB, strength := 1.0) -> void:
-	var body := isl.body
+	tip_body(isl.body, dir, box, strength)
+
+
+static func tip_body(body: RigidBody3D, dir: Vector3, box: AABB, strength := 1.0) -> void:
 	var half := (box.size.x if absf(dir.x) > 0.5 else box.size.z) * 0.5
 	var pivot := Vector3(box.get_center().x, box.position.y, box.get_center().z) + dir * half
 	var w := Vector3.UP.cross(dir) * TIP_SPIN * sqrt(maxf(strength, 0.1))

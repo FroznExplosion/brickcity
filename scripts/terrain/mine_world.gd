@@ -11235,7 +11235,7 @@ func _run_skylit_gate() -> void:
 		get_tree().quit()
 		return
 	# The roof: the collapse stopped first (it would bring the slab down).
-	collapse.process_mode = Node.PROCESS_MODE_DISABLED
+	await _freeze_collapse()
 	terrain_edited(BrickTerrain.fill_box(Vector3i(o.x, b + 18, o.y - 9), Vector3i(o.x + 14, b + 20, o.y + 9), 4, true))
 	_flush_edits()
 	# The shell must be whole: every cell of its walls, floor and roof solid.
@@ -11362,6 +11362,20 @@ func _build_gate_room() -> Array:
 	terrain_edited(BrickTerrain.fill_box(Vector3i(o.x + 34, b, o.y), Vector3i(o.x + 34, b + 5, o.y), 0, false))
 	return [o, b, t_min]
 
+
+## The ground's collapse stopped for the rest of a gate, once what already
+## falls has landed. Stopped with a piece still waiting for its tiles
+## (GroundCollapse._wait holds them), nobody ever let those tiles go: every
+## later bake of them landed and none was drawn. The bricks gate's roof was
+## in the ground and not on screen, and its open room read as daylight in a
+## sealed one, about half the runs (Docs/HandoffEditCells.md 5h).
+func _freeze_collapse() -> void:
+	var t0 := Time.get_ticks_msec()
+	while collapse.busy() and Time.get_ticks_msec() - t0 < 20000:
+		await get_tree().process_frame
+	if collapse.busy():
+		print("[mine] the collapse was still busy after 20 s: %s" % collapse.readout())
+	collapse.process_mode = Node.PROCESS_MODE_DISABLED
 
 ## -- --gate=buildings (Docs/TerrainBuildings.md, stage 1): a city tower
 ## written INTO the ground (MineBuildings.stamp), then looked at near, from
@@ -11715,7 +11729,7 @@ func _run_bricks_gate() -> void:
 	var mid := Vector3((o.x + 7.5) * stud, (b + 9) * plate, (o.y + 0.5) * stud)
 	_fly_to(Vector3(mid.x, b * plate + 0.05, mid.z), Vector3(0, 0, -1))
 	await _frames(60)
-	collapse.process_mode = Node.PROCESS_MODE_DISABLED
+	await _freeze_collapse()
 	terrain_edited(BrickTerrain.fill_box(Vector3i(o.x, b + 18, o.y - 9), Vector3i(o.x + 14, b + 20, o.y + 9), 4, true))
 	_flush_edits()
 	_streamer.settle(Vector2(mid.x, mid.z))
@@ -11798,6 +11812,7 @@ func _run_bricks_gate() -> void:
 				if n_lit <= 6:
 					print("[mine-bricks]   %s: lit in the room: box %s..%s faces' corners %s" % [tag, blo, bhi, lv])
 		return [n_lit, n_in]
+	var bright: Array[int] = []   # a room view's brightest: on, off, on, off ...
 	var room_count := 0
 	var out_count := 0
 	var past_laid := 0      # bricks laid in views whose middle looked past the reach
@@ -11812,7 +11827,14 @@ func _run_bricks_gate() -> void:
 			bricks.set_enabled(on)
 			await _frames(6)
 			await RenderingServer.frame_post_draw
-			get_viewport().get_texture().get_image().save_png(dev + "mine_bricks_%s_%s.png" % [v[0], "on" if on else "off"])
+			var img := get_viewport().get_texture().get_image()
+			img.save_png(dev + "mine_bricks_%s_%s.png" % [v[0], "on" if on else "off"])
+			if str(v[0]).begins_with("room"):
+				# Its brightest pixel but twenty, with and without the bricks.
+				img.convert(Image.FORMAT_L8)
+				var grey := img.get_data()
+				grey.sort()
+				bright.append(grey[grey.size() - 21])
 		bricks.set_enabled(true)
 		await _frames(3)
 		print("[mine-bricks] %-11s %s" % [v[0], bricks.readout()])
@@ -11843,6 +11865,15 @@ func _run_bricks_gate() -> void:
 	fails += 0 if ok else 1
 	ok = lit == 0
 	check.call(ok, "no sky light at the dark room's brick corners, hidden faces too (%d bricks lit)" % lit)
+	fails += 0 if ok else 1
+	# ...and seen: the bricks laid light up nothing the flat walls do not. The
+	# corners above are not the whole of it: a corner brick runs on through the
+	# wall, and its far end's daylight showed along its bevel in the room as a
+	# bright slit (63 and 82 of 255 where the walls are 13; HandoffEditCells 5h).
+	ok = not bright.is_empty()
+	for i in range(0, bright.size() - 1, 2):
+		ok = ok and bright[i] <= bright[i + 1] + 10
+	check.call(ok, "no bright slit on the dark room's bricks (brightest of 255, laid then not: %s)" % [bright])
 	fails += 0 if ok else 1
 	ok = intrude == 0
 	check.call(ok, "no brick's box in the room's air (%d)" % intrude)
@@ -12110,7 +12141,7 @@ func _run_seams_gate() -> void:
 	var mid := Vector3((o.x + 7.5) * stud, (b + 9) * plate, (o.y + 0.5) * stud)
 	_fly_to(Vector3(mid.x, b * plate + 0.05, mid.z), Vector3(0, 0, -1))
 	await _frames(60)
-	collapse.process_mode = Node.PROCESS_MODE_DISABLED
+	await _freeze_collapse()
 	terrain_edited(BrickTerrain.fill_box(Vector3i(o.x, b + 18, o.y - 9), Vector3i(o.x + 14, b + 20, o.y + 9), 4, true))
 	_flush_edits()
 	# The magenta box, half a stud outside the shell all round.

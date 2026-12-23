@@ -492,6 +492,17 @@ const MAX_DEBRIS_SPIN := 14.0
 ## flying. Not one the wind holds (hold_awake): a tornado lifts on purpose.
 const MAX_RISE_SPEED := 4.0
 var rises_capped := 0
+## **A piece caught inside another is not fired out of it.** Pieces in the air
+## pass through each other (Layers.AIRBORNE_MASK), so one of a dozen bricks can
+## be deep in a falling section a thousand times its mass when it touches down
+## and starts to collide with it: boxes on every side of it, and the solver
+## threw it out at 100-460 m/s, ten metres in the one step before the caps here
+## saw it (--jam --big, half its runs, 2026-12-23). Nothing leaves a contact
+## faster than what it met there, or than it came: one that does by more than
+## this is put back where it was, going as it was, and the two pass through
+## each other from then on, as they did in the air (_undo_launch).
+const LAUNCH_SLACK := 6.0
+var launches_undone := 0
 ## Pieces that left a turning body and took its swing with them (spawn).
 var spin_inherited := 0
 
@@ -3793,6 +3804,7 @@ func push_near(point: Vector3, radius: float) -> int:
 		away = away.normalized() if away.length() > 0.01 else Vector3.UP
 		var dir := (away + Vector3.UP * PUSH_LIFT).normalized()
 		isl.body.apply_impulse(dir * dv * isl.body.mass, near - com)
+		isl.pushed_tick = Engine.get_physics_frames()
 		push_census[0] += 1
 		moved += 1
 	return moved
@@ -5103,6 +5115,37 @@ func _slow_window(isl: BrickIsland) -> int:
 	return SETTLE_SLOW_MS
 
 
+## The step just done threw this piece out of another it was inside of
+## (LAUNCH_SLACK): put back, and the two never collide again. True if it was.
+func _undo_launch(isl: BrickIsland) -> bool:
+	var now := Engine.get_physics_frames()
+	if isl.left_tick != now - 1 or isl.pushed_tick >= now - 1:
+		return false
+	var speed := isl.body.linear_velocity.length()
+	if speed <= isl.left_linear.length() + LAUNCH_SLACK or isl.body.get_contact_count() == 0 \
+			or (isl.hold_until_ms > 0 and Time.get_ticks_msec() < isl.hold_until_ms):
+		return false
+	var st := PhysicsServer3D.body_get_direct_state(isl.body.get_rid())
+	if st == null:
+		return false
+	var met := 0.0
+	var pieces := {}
+	for i in st.get_contact_count():
+		met = maxf(met, st.get_contact_collider_velocity_at_position(i).length())
+		var other := st.get_contact_collider_object(i) as RigidBody3D
+		if other != null and not other.freeze and other.collision_layer & Layers.FALLING:
+			pieces[other] = true
+	if pieces.is_empty() or speed <= met + LAUNCH_SLACK:
+		return false
+	for other in pieces:
+		isl.body.add_collision_exception_with(other)
+	isl.body.global_transform = isl.left_at
+	isl.body.linear_velocity = isl.left_linear
+	isl.body.angular_velocity = isl.left_angular
+	launches_undone += 1
+	return true
+
+
 func tick() -> void:
 	flush_meshes()
 	var _t_loop := Time.get_ticks_usec()
@@ -5131,6 +5174,7 @@ func tick() -> void:
 		# moved since; doing it for all of them made this loop O(every island)
 		# every tick, which at 367 islands is most of a frame.
 		if not isl.settled:
+			_undo_launch(isl)
 			world.set_chunk_transform(isl.chunk, isl.chunk_transform())
 
 		# An island that has shed every block it had is an empty grid and a body
@@ -5184,6 +5228,17 @@ func tick() -> void:
 		if isl.body.linear_velocity.y > MAX_RISE_SPEED \
 				and not (isl.hold_until_ms > 0 and now < isl.hold_until_ms):
 			var risen := isl.body.linear_velocity
+			# And the way it has already gone, or it is a jump and then a cap.
+			# By its middle, not the body's origin: that is where the middle was
+			# before it shed what it has, and swings round it as it turns.
+			var st := PhysicsServer3D.body_get_direct_state(isl.body.get_rid())
+			if isl.left_tick == Engine.get_physics_frames() - 1 and st != null:
+				var step := MAX_RISE_SPEED / float(Engine.physics_ticks_per_second)
+				var com := st.center_of_mass_local
+				var over := (isl.body.global_transform * com).y - (isl.left_at * com).y - step
+				if over > 0.0:
+					isl.body.global_position.y -= over
+					world.set_chunk_transform(isl.chunk, isl.chunk_transform())
 			risen.y = MAX_RISE_SPEED
 			isl.body.linear_velocity = risen
 			speed = risen.length()
@@ -5193,6 +5248,10 @@ func tick() -> void:
 		var spin := isl.body.angular_velocity.length()
 		if spin > MAX_DEBRIS_SPIN:
 			isl.body.angular_velocity = isl.body.angular_velocity.normalized() * MAX_DEBRIS_SPIN
+		isl.left_at = isl.body.global_transform
+		isl.left_linear = isl.body.linear_velocity
+		isl.left_angular = isl.body.angular_velocity
+		isl.left_tick = Engine.get_physics_frames()
 		var lost := isl.prev_speed - speed
 		isl.peak_speed = maxf(isl.peak_speed, isl.prev_speed)
 		isl.max_speed_lost = maxf(isl.max_speed_lost, lost)
@@ -6368,6 +6427,7 @@ func report() -> Dictionary:
 		"floor_breaks": floor_breaks,
 		"seam_breaks": seam_breaks,
 		"rises_capped": rises_capped,
+		"launches_undone": launches_undone,
 		"crumb_bricks": crumb_bricks,
 		"crumbs": crumb_count,
 		"crumbs_over": crumbs_over,

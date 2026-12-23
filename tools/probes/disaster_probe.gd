@@ -32,6 +32,9 @@ extends SceneTree
 ## failures; at Extreme with 1 at once / 3 in all, never more than that, the
 ## failures undermine and topple buildings; with 0 at once nothing falls.
 ##
+## The whole of it is a quarter of an hour (2026-12-23); each section by itself,
+## a few side by side, is two minutes at the most:
+##
 ##     ... -- --only=meteor,lightning,fire,pawn,soldiers,tornado,real,intensity,quake,acid,char,coop,hurricane,snow,multi,hail,giant
 
 var _pass := 0
@@ -79,6 +82,7 @@ func _run() -> void:
 	if only == "" or "fire" in only:
 		_check_fire_alone()
 		await _check_fire(city, dir)
+		await _check_fire_climbs(city, dir)
 	if only == "" or "lightning" in only:
 		await _check_lightning(city, dir)
 		await _until_out(dir)
@@ -265,6 +269,50 @@ func _check_fire_alone() -> void:
 	var wet := _fire_world(99, true)
 	_ok("rain slows it", wet.caught < dry.caught,
 			"%d caught in rain, %d dry" % [wet.caught, dry.caught])
+
+
+## A building is laid a storey at a time (Docs/Space.md 5.3a), and fire heats
+## only bricks. A tower with none, lit low down: only the storeys the flame was
+## put to are laid, and the next as the fire gets there (CityScene.fire_chunks).
+func _check_fire_climbs(city: Node3D, dir: DisasterDirector) -> void:
+	print("fire climbs into storeys that are still shell")
+	await _until_out(dir)
+	await _ticks(30 * 4)   # put out (douse), nothing catches for three seconds
+	var b = null
+	for c in city.registry.buildings:
+		if not c.toppled and not c.is_build() and not c.is_materialised() \
+				and city.registry.storey_count(c.id) >= 5:
+			b = c
+			break
+	if b == null:
+		_ok("a tower of five storeys with none in bricks", false)
+		return
+	var box := CityPlacer.box_of(b)
+	var lit := false
+	for along in [0.5, 0.35, 0.65, 0.2, 0.8]:
+		lit = lit or dir.ctx.ignite(Vector3(box.position.x + 0.8, box.position.y + 1.3,
+				lerpf(box.position.z, box.end.z, along)), 0.6)
+	var laid0: PackedInt32Array = b.storeys_laid.duplicate()
+	var climbed := {}
+	var n := 0
+	while n < 30 * 60 and climbed.is_empty() and (n < 150 or dir.fire.is_burning()) and not b.toppled:
+		await physics_frame
+		n += 1
+		var pts: Array = (dir.fire as BrickFire)._points.get(b.chunk, [])
+		if n % 10 == 0 and not pts.is_empty():
+			for p in (pts[0] as PackedVector3Array):
+				for s in city.registry.storeys_in(b.id, p, 0.01):
+					if not laid0.has(s):
+						climbed[s] = true
+	_ok("lit low, it lays only the storeys round the flame", lit and laid0.size() < 4,
+			"%s of %d" % [laid0, city.registry.storey_count(b.id)])
+	# 8 s; 29 when an ember that came down in a storey still shell was wasted
+	# (2026-12-23): it waited for something else to lay the storey.
+	_ok("and is burning in the next, which was not bricks, inside 15 s",
+			not climbed.is_empty() and n < 30 * 15,
+			"storey %s after %.0f s; %d brick(s) burning at the most" % [climbed.keys(), n / 30.0,
+			(dir.fire as BrickFire).peak_bricks])
+	await _until_out(dir)
 
 
 func _check_fire(city: Node3D, dir: DisasterDirector) -> void:
@@ -823,11 +871,14 @@ func _check_quake(city: Node3D, dir: DisasterDirector) -> void:
 		if e.kind == DamageLog.Kind.SEVER and e.flags & DamageLog.FLAG_SEAM:
 			seams += 1
 	var undermined := int(stats.collapses) - int(stats.lateral)
+	# Whole, or everything over the storey that went: a building laid a storey
+	# at a time (Docs/Space.md 5.3a) gives way, and is not toppled.
+	var fell := int(kinds.get(DamageLog.Kind.TOPPLE, 0)) + int(kinds.get(DamageLog.Kind.GIVE_WAY, 0))
 	_ok("the failures go through the authority: a SEVER seam per cut, blasts and topples per undermining",
 			seams == int(stats.lateral) and (undermined == 0
-			or (int(kinds.get(DamageLog.Kind.BLAST, 0)) > 0 and int(kinds.get(DamageLog.Kind.TOPPLE, 0)) > 0)),
-			"%d seam(s), %d BLAST, %d TOPPLE" % [seams, kinds.get(DamageLog.Kind.BLAST, 0),
-			kinds.get(DamageLog.Kind.TOPPLE, 0)])
+			or (int(kinds.get(DamageLog.Kind.BLAST, 0)) > 0 and fell > 0)),
+			"%d seam(s), %d BLAST, %d TOPPLE, %d GIVE_WAY" % [seams, kinds.get(DamageLog.Kind.BLAST, 0),
+			kinds.get(DamageLog.Kind.TOPPLE, 0), kinds.get(DamageLog.Kind.GIVE_WAY, 0)])
 	_ok("no hazard left behind", dir.ctx.hazards.is_empty())
 	print("  --   physics tick during the quake: mean %.2f ms, worst %.1f ms" % [
 			total / maxf(ticks, 1), worst])

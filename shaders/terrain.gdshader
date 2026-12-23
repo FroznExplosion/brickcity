@@ -294,13 +294,18 @@ varying float l_rim;
 // the flat mesh's vertices carry comes from the instance instead:
 //   transform     the brick's box (scale its size, origin its middle)
 //   COLOR         whole numbers: r its colour (8 bits a channel, red at bit
-//                 0), g its faces' block light (face f at bit 4 f), a
+//                 0), g its faces' block light (face f at bit 4 f), b its
+//                 drawn faces (face f at bit f), a
 //                 material * 2 + 1 if its top has studs
 //   CUSTOM        its faces' sky light, 4 bits a face's corner: face f's
 //                 corner c is level 4 f + c, six to a word
 // Faces: +x 0, -x 1, +y 2, -y 3, +z 4, -z 5; a face's corner: bit 0 its u
 // max, bit 1 its v max (x faces u z, v y; y faces u x, v z; z faces u x, v
-// y). A bevel's facet takes the light of the face its normal leans to most.
+// y). A bevel's facet takes the light of the first face it lies between that
+// is DRAWN (y, x, z): a hidden face's corners stand for whatever is round
+// them, and a corner brick running on through a wall has its far end in the
+// daylight -- its hidden top lit the bevel over its room side, a bright slit
+// in a sealed dark room (Docs/BrickOverlay.md 6).
 // UV and UV2 are the box face's (brick_box_uv): one brick a face, so the seam
 // and the print are the brick's own.
 // The words are whole numbers, exact in a float: read as they are (`+ 0.5`
@@ -367,17 +372,29 @@ void vertex() {
     }
     // Its face (by the mesh's own normal, a facet's to y first) and its
     // corner in that face.
-    vec3 box_n = abs(UV.y > 0.5 ? NORMAL * box_safe : NORMAL);
-    int box_face;
+    vec3 box_s = UV.y > 0.5 ? NORMAL * box_safe : NORMAL;
+    vec3 box_n = abs(box_s);
+    int box_faces = int(COLOR.b + 0.5);
+    bool on_y = box_n.y > 1e-3;
+    bool on_x = box_n.x > 1e-3;
+    bool on_z = box_n.z > 1e-3;
+    int face_y = box_s.y > 0.0 ? 2 : 3;
+    int face_x = box_s.x > 0.0 ? 0 : 1;
+    int face_z = box_s.z > 0.0 ? 4 : 5;
+    int box_face = on_y ? face_y : (on_x ? face_x : face_z);
+    if (((box_faces >> box_face) & 1) == 0) {
+        if (on_x && ((box_faces >> face_x) & 1) != 0) {
+            box_face = face_x;
+        } else if (on_z && ((box_faces >> face_z) & 1) != 0) {
+            box_face = face_z;
+        }
+    }
     int box_c;
-    if (box_n.y >= box_n.x - 1e-4 && box_n.y >= box_n.z - 1e-4) {
-        box_face = (UV.y > 0.5 ? (NORMAL * box_safe).y : NORMAL.y) > 0.0 ? 2 : 3;
+    if (box_face == 2 || box_face == 3) {
         box_c = (VERTEX.x > 0.0 ? 1 : 0) | (VERTEX.z > 0.0 ? 2 : 0);
-    } else if (box_n.x >= box_n.z) {
-        box_face = (UV.y > 0.5 ? (NORMAL * box_safe).x : NORMAL.x) > 0.0 ? 0 : 1;
+    } else if (box_face < 2) {
         box_c = (VERTEX.z > 0.0 ? 1 : 0) | (VERTEX.y > 0.0 ? 2 : 0);
     } else {
-        box_face = (UV.y > 0.5 ? (NORMAL * box_safe).z : NORMAL.z) > 0.0 ? 4 : 5;
         box_c = (VERTEX.x > 0.0 ? 1 : 0) | (VERTEX.y > 0.0 ? 2 : 0);
     }
     VERTEX = box_at / box_safe;
