@@ -65,6 +65,7 @@ const STAGES := ["sample", "pack", "tops", "caves_pieces", "faces", "faces_a", "
 		"studs_scatter", "light", "light_overlay", "light_points_k", "light_overlay_k", "arrays_overlay"]
 
 var failures := 0
+var tile_band := 12        # as the library's own
 var check := false
 var quick := false
 var stud := 0.0
@@ -122,6 +123,9 @@ func _run() -> void:
 			# A tile's regions baked side by side (default 4) or, 1, one
 			# after another (Docs/HandoffEditCells.md 5d).
 			BrickTerrain.set_bake_threads(int(a.get_slice("=", 1)))
+		elif a.begins_with("--tile-band="):
+			tile_band = int(a.get_slice("=", 1))
+			BrickTerrain.set_tile_band(tile_band)
 		elif a.begins_with("--sec-band="):
 			BrickTerrain.set_section_band(int(a.get_slice("=", 1)))
 		elif a.begins_with("--bake-threads="):
@@ -456,8 +460,50 @@ func _built(t: Vector2i) -> void:
 			parts.append("%s %.2f" % [k2, float(a[0]) / maxi(1, int(a[2]))])
 		print("[bench] built, %s, a bake's ms: %s" % [k, ", ".join(parts)])
 	if check:
+		_bands_check(near)
 		_expect(region_checks > 0 and region_differ == 0, "built: every bake from kept regions equals a fresh one, every key (%d of %d differ) %s"
 				% [region_differ, region_checks, region_examples])
+
+
+## A TALL TILE CUT BY HEIGHT (5h, set_tile_band) draws what it did uncut: the
+## same triangles, studs and details with the same light, in another order.
+func _bands_check(tiles: Array[Vector2i]) -> void:
+	var cut := 0
+	var bad: Array[String] = []
+	for c in tiles:
+		BrickTerrain.set_tile_band(0)
+		var a: Dictionary = BrickTerrain.build_tile_uncached(c.x, c.y)
+		BrickTerrain.set_tile_band(tile_band)
+		var b: Dictionary = BrickTerrain.build_tile_uncached(c.x, c.y)
+		cut += 1 if int(b.mesh_regions) > int(a.mesh_regions) else 0
+		for k in a:
+			if str(k).ends_with("_ms") or DIAG.has(k) or k in ["clear_epoch", "geo_hash"]:
+				continue
+			if _unordered(k, a[k]) != _unordered(k, b.get(k)):
+				bad.append("%s %s" % [c, k])
+	_expect(cut > 0 and bad.is_empty(), "built: %d of %d tiles cut by height, each draws what it did uncut %s" % [
+			cut, tiles.size(), bad.slice(0, 8)])
+
+
+## A bake's value as something equal for the same things in any order.
+func _unordered(k: String, v: Variant) -> Variant:
+	var out: Array = []
+	if v is Array and (v as Array).size() == Mesh.ARRAY_MAX:
+		var ix: PackedInt32Array = v[Mesh.ARRAY_INDEX]
+		var vs: Array[int] = []
+		for i in (v[Mesh.ARRAY_VERTEX] as PackedVector3Array).size():
+			vs.append(hash([v[Mesh.ARRAY_VERTEX][i], v[Mesh.ARRAY_NORMAL][i], v[Mesh.ARRAY_COLOR][i],
+					v[Mesh.ARRAY_TEX_UV][i], v[Mesh.ARRAY_TEX_UV2][i],
+					(v[Mesh.ARRAY_CUSTOM0] as PackedByteArray).decode_u32(i * 4)]))
+		for t in range(0, ix.size(), 3):
+			out.append(hash([vs[ix[t]], vs[ix[t + 1]], vs[ix[t + 2]]]))
+	elif v is PackedFloat32Array and k != "boxes" and k != "overlay_bricks" and (v as PackedFloat32Array).size() % 20 == 0:
+		for i in range(0, (v as PackedFloat32Array).size(), 20):
+			out.append(hash((v as PackedFloat32Array).slice(i, i + 20)))
+	else:
+		return v
+	out.sort()
+	return out
 
 
 ## What a bake hands out, in one number (timings and counts left out).
