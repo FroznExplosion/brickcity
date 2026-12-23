@@ -173,12 +173,14 @@ func aim_ray(from: Vector3, dir: Vector3) -> void:
 		ground = from + dir * (-from.y / dir.y)
 	if ground != Vector3.INF:
 		limit = from.distance_to(ground)
-	# Rooms of generated buildings: their floors, or a piece already in them.
+	# Rooms of generated buildings: their floors, or a piece already in them. In
+	# a player build the author's own bricks may stand on that floor, and what is
+	# aimed at is then their top (_build_or_outdoor), not the floor under it.
 	var best_t := INF
 	for b in registry.buildings:
-		if b.is_build() or BuildingRegistry.ray_hit(b, from, dir) > minf(limit, REACH):
+		if not b.has_rooms() or BuildingRegistry.ray_hit(b, from, dir) > minf(limit, REACH):
 			continue
-		var hit := _room_hit(b, from, dir, minf(limit + 0.5, best_t))
+		var hit := _room_hit(b, from, dir, minf(limit + (0.1 if b.is_build() else 0.5), best_t))
 		if not hit.is_empty():
 			best_t = float(hit.t)
 			target = hit
@@ -283,6 +285,12 @@ func _fits(at: Vector3i, size: Vector3i) -> bool:
 			for i in room.items.size():
 				if not room.gone.has(i) and mine.intersects(RoomManifest.item_box(room.items[i])):
 					return false
+			# The author's own bricks in a player build's room: in no list of the
+			# room's, only in the bricks.
+			if target.b.is_build() and target.b.is_materialised():
+				for c: Vector3i in AssetPlacements.cells_of(held, turn, at):
+					if registry.world.is_solid(target.b.chunk, c):
+						return false
 			return true
 		"build":
 			# Inside the build's own box: its chunk is no bigger.

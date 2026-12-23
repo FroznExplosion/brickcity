@@ -229,11 +229,25 @@ Next, in order:
    scene) rotates buildings through `PROGRAMS` — office block, apartments,
    shops, labs. Off by default, so the city and every measurement of it are
    unchanged. `--rooms --programs` passes 39.
-2. **Rooms for placed builds.** A generated building inside a player build is
-   furnished at placement as bricks; the city's room streaming (drawn/real
-   rungs, detail on demand) only knows generated towers. Registering a build's
-   towers' rooms with `BuildingRegistry.rooms_of`, offset by the tower's cell,
-   plus `rooms_near` for builds, would give them the rungs.
+2. ✅ **Rooms for placed builds** (2026-12-22). A generated building inside a
+   placed build has the city's streamed rooms, not furniture laid as bricks.
+   - `TowerBlockout.flatten(r, true)` leaves the furniture out and records each
+     building in the flat recipe (`BuildRecipe.laid_towers`: cell, params,
+     `kept`), so placing, saving and loading carry the rooms with no more code.
+     The rooms use the building's own seed: item for item what the workshop
+     showed.
+   - `kept` items stay bricks: what the author's own bricks, fixtures or another
+     generated building touch, and what did not fit where it was to stand.
+   - `BuildingRegistry.room_parts(b)` gives a `RoomPart` per generated building;
+     storey groups, room streaming and painted windows all work per part.
+   - Painted windows see the author's bricks: one bricked up has no pane.
+   - Not covered: a build of more than one frame keeps its furniture as bricks,
+     and so does one saved in a checkpoint before this. A build's far shell has
+     no painted windows, nor has a piece that fell off one. A wide generated
+     building (30x30 and 40x40 seen) is laid whole, not by storey:
+     `StructureSpaces.floors_of_build` finds one floor in it.
+   - Gates: `placed_rooms_probe`; the city's `--placedrooms` (windowed: from the
+     street, inside, shot, saved and loaded).
 3. ✅ **Window drawings for the new room kinds.** Each kind has its own
    (bed and nightstand; sofa and low table; tub, basin and tiles; lab benches
    and cabinet; stocked shelving and a counter). The pane packs the style as

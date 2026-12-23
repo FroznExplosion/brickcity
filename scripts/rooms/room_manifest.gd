@@ -747,8 +747,11 @@ static func _item_span_of(type: String) -> Vector3i:
 ## room through is at least one brick wide, and sampling every cell of four wall
 ## planes for every room of every damaged building is the kind of loop this
 ## project measures and then regrets.
+##
+## `corner` is where the generated building stands in the chunk's cells: zero for
+## one that is the whole chunk, and not for one inside a player build.
 static func openings_for(world: BrickWorld, chunk: int, room: Room,
-		footprint_x: int, footprint_z: int) -> Array[AABB]:
+		footprint_x: int, footprint_z: int, corner := Vector3i.ZERO) -> Array[AABB]:
 	var out: Array[AABB] = []
 	if chunk < 0 or not world.is_chunk_alive(chunk):
 		return out
@@ -762,15 +765,19 @@ static func openings_for(world: BrickWorld, chunk: int, room: Room,
 	# wall at all -- and a room in the middle of a floor that reports the
 	# windows of the room two doors down is a room the streaming pass opens
 	# every time the player looks at the building from outside.
+	var x0 := corner.x + inner
+	var x1 := corner.x + footprint_x - inner
+	var z0 := corner.z + inner
+	var z1 := corner.z + footprint_z - inner
 	var sides := [
-		{"axis": "z", "at": inner - 1, "from": room.lo.x, "to": room.lo.x + room.size.x,
-			"touch": room.lo.z - m <= inner},
-		{"axis": "z", "at": footprint_z - inner, "from": room.lo.x, "to": room.lo.x + room.size.x,
-			"touch": room.lo.z + room.size.z + m >= footprint_z - inner},
-		{"axis": "x", "at": inner - 1, "from": room.lo.z, "to": room.lo.z + room.size.z,
-			"touch": room.lo.x - m <= inner},
-		{"axis": "x", "at": footprint_x - inner, "from": room.lo.z, "to": room.lo.z + room.size.z,
-			"touch": room.lo.x + room.size.x + m >= footprint_x - inner},
+		{"axis": "z", "at": z0 - 1, "from": room.lo.x, "to": room.lo.x + room.size.x,
+			"touch": room.lo.z - m <= z0},
+		{"axis": "z", "at": z1, "from": room.lo.x, "to": room.lo.x + room.size.x,
+			"touch": room.lo.z + room.size.z + m >= z1},
+		{"axis": "x", "at": x0 - 1, "from": room.lo.z, "to": room.lo.z + room.size.z,
+			"touch": room.lo.x - m <= x0},
+		{"axis": "x", "at": x1, "from": room.lo.z, "to": room.lo.z + room.size.z,
+			"touch": room.lo.x + room.size.x + m >= x1},
 	]
 	for side in sides:
 		if not bool(side.touch):

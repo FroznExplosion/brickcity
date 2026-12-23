@@ -1267,7 +1267,7 @@ func tend_brick_panes() -> void:
 	var best_d := INF
 	for id in city._brick_nodes:
 		var cand := h_registry.get_building(id)
-		if cand == null or cand.is_build() or cand.toppled or h_toppling.has(id):
+		if cand == null or not cand.has_rooms() or cand.toppled or h_toppling.has(id):
 			continue
 		var have = _brick_panes.get(id)
 		if have != null and not is_instance_valid(have):
@@ -1296,23 +1296,16 @@ func tend_brick_panes() -> void:
 	# of a big building were 6-15 ms in one tick, half of it handing the mesh to
 	# the renderer while some other upload held it (PerfCaps.md 4). The old
 	# panes stay up until the new ones are hung.
-	var fx: int = b.recipe.footprint_x
-	var fz: int = b.recipe.footprint_z
-	var courses: int = b.recipe.courses
-	var room_seed := h_registry.room_seed_of(best)
+	#
+	# A player build has those of each generated building in it, one mesh.
 	var t_pp := Time.get_ticks_usec()
-	var layout := TowerRecipe.layout(courses)
-	var lattice := RoomManifest.lattice_for(fx, fz, courses)
-	var program: Dictionary = (b.recipe.get("program", {}) as Dictionary).duplicate(true)
-	t_pp = city._part("pn_prep", t_pp)
-	var standing := BuildingShell.standing_copy(city.world, b.chunk,
-			BuildingShell.window_rows(courses, layout, lattice))
+	var made_of := BuildingShell.brick_window_jobs(h_registry, b)
 	city._part("pn_copy", t_pp)
+	var gaps := b.is_build()
 	var holder := [null]
 	var on_worker := City.worker_meshes
 	var task := WorkerThreadPool.add_task(func() -> void:
-		var arrays := BuildingShell.window_arrays(fx, fz, courses, room_seed, layout, lattice,
-				{}, program, standing)
+		var arrays := BuildingShell.brick_window_arrays(made_of, gaps)
 		if not arrays.is_empty():
 			holder[0] = BuildingShell.window_mesh_of(arrays) if on_worker else (arrays as Variant)
 			UploadLedger.note("panes", UploadLedger.verts_of(arrays)),

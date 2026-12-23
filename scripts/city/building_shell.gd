@@ -460,7 +460,7 @@ static func window_mesh_of(arrays: Array) -> ArrayMesh:
 static func window_arrays(footprint_x: int, footprint_z: int, courses: int,
 		building_seed: int, layout: Array, lattice: Dictionary,
 		damage: Dictionary = {}, program: Dictionary = {},
-		standing: Callable = Callable()) -> Array:
+		standing: Callable = Callable(), gaps := false) -> Array:
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var tangents := PackedFloat32Array()
@@ -517,7 +517,7 @@ static func window_arrays(footprint_x: int, footprint_z: int, courses: int,
 			var mid := float((g as Vector2i).x + (g as Vector2i).y) * 0.5
 			var m := int(mid)
 			if _pane_stands(standing, Vector3i(m, sill_y, 0), Vector3i(m, lintel_y, 0),
-					Vector3i(m, floor_y, inner)):
+					Vector3i(m, floor_y, inner), gaps):
 				_pane(verts, normals, tangents, colours, uvs, uv2s, indices,
 						Vector3(a, y0, -GLASS_PROUD), Vector3(b, y0, -GLASS_PROUD),
 						Vector3(a, y1, -GLASS_PROUD), Vector3(b, y1, -GLASS_PROUD),
@@ -526,7 +526,7 @@ static func window_arrays(footprint_x: int, footprint_z: int, courses: int,
 				_pane_room(room_ids, lattice, storey, Vector2(mid, reach))
 			var zb := footprint_z - 1
 			if _pane_stands(standing, Vector3i(m, sill_y, zb), Vector3i(m, lintel_y, zb),
-					Vector3i(m, floor_y, zb - inner)):
+					Vector3i(m, floor_y, zb - inner), gaps):
 				_pane(verts, normals, tangents, colours, uvs, uv2s, indices,
 						Vector3(b, y0, d + GLASS_PROUD), Vector3(a, y0, d + GLASS_PROUD),
 						Vector3(b, y1, d + GLASS_PROUD), Vector3(a, y1, d + GLASS_PROUD),
@@ -539,7 +539,7 @@ static func window_arrays(footprint_x: int, footprint_z: int, courses: int,
 			var mid := float((g as Vector2i).x + (g as Vector2i).y) * 0.5
 			var m := int(mid)
 			if _pane_stands(standing, Vector3i(0, sill_y, m), Vector3i(0, lintel_y, m),
-					Vector3i(inner, floor_y, m)):
+					Vector3i(inner, floor_y, m), gaps):
 				_pane(verts, normals, tangents, colours, uvs, uv2s, indices,
 						Vector3(-GLASS_PROUD, y0, b), Vector3(-GLASS_PROUD, y0, a),
 						Vector3(-GLASS_PROUD, y1, b), Vector3(-GLASS_PROUD, y1, a),
@@ -548,7 +548,7 @@ static func window_arrays(footprint_x: int, footprint_z: int, courses: int,
 				_pane_room(room_ids, lattice, storey, Vector2(reach, mid))
 			var xb := footprint_x - 1
 			if _pane_stands(standing, Vector3i(xb, sill_y, m), Vector3i(xb, lintel_y, m),
-					Vector3i(xb - inner, floor_y, m)):
+					Vector3i(xb - inner, floor_y, m), gaps):
 				_pane(verts, normals, tangents, colours, uvs, uv2s, indices,
 						Vector3(w + GLASS_PROUD, y0, a), Vector3(w + GLASS_PROUD, y0, b),
 						Vector3(w + GLASS_PROUD, y1, a), Vector3(w + GLASS_PROUD, y1, b),
@@ -584,7 +584,10 @@ static func _pane_rows(band, storeys: Array, storey: int) -> Vector3i:
 const PANE_REACH := TowerRecipe.WALL_THICK + 3
 
 
-static func window_rows(courses: int, layout: Array, lattice: Dictionary) -> PackedInt32Array:
+## `gaps`: the lowest row of each window's opening too, for a player build, whose
+## author may have bricked a window up (_pane_stands).
+static func window_rows(courses: int, layout: Array, lattice: Dictionary,
+		gaps := false) -> PackedInt32Array:
 	var out := PackedInt32Array()
 	var storeys: Array = lattice.storeys
 	var first := TowerRecipe.COURSES_PER_FLOOR - 1 - TowerRecipe.WINDOW_COURSES
@@ -605,6 +608,8 @@ static func window_rows(courses: int, layout: Array, lattice: Dictionary) -> Pac
 		for y in [rows.x, rows.y, rows.z]:
 			if not out.has(y):
 				out.push_back(y)
+		if gaps and not out.has(rows.x + 1):
+			out.push_back(rows.x + 1)
 	return out
 
 
@@ -620,14 +625,17 @@ static func window_rows(courses: int, layout: Array, lattice: Dictionary) -> Pac
 ## (BrickWorld.split_island), so a piece's windows are asked in the building's
 ## cells all the same (PiecePanes). A building's wall is at the face of any
 ## piece that has some of it, so PANE_REACH still finds it.
+##
+## `ring`: how far in from the chunk's faces the walls asked about reach, for a
+## generated building standing inside a bigger player build.
 static func standing_copy(world: BrickWorld, chunk: int, rows: PackedInt32Array,
-		origin := Vector3i.ZERO) -> Callable:
+		origin := Vector3i.ZERO, ring := PANE_REACH) -> Callable:
 	var local_rows := rows
 	if origin.y != 0:
 		local_rows = PackedInt32Array()
 		for y in rows:
 			local_rows.push_back(y - origin.y)
-	var solid: PackedByteArray = world.get_solid_cells_at(chunk, local_rows, PANE_REACH)
+	var solid: PackedByteArray = world.get_solid_cells_at(chunk, local_rows, ring)
 	var dims: Vector3i = world.get_chunk_dims(chunk)
 	var row_of := PackedInt32Array()
 	row_of.resize(maxi(dims.y, 0))
@@ -648,12 +656,75 @@ static func standing_copy(world: BrickWorld, chunk: int, rows: PackedInt32Array,
 
 
 ## Whether a pane is drawn: always, with no `standing` to ask; otherwise only
-## if its sill, lintel and floor cells are all there.
+## if its sill, lintel and floor cells are all there, and nothing is in its
+## opening -- asked only with `gaps`, of a player build (window_rows).
 static func _pane_stands(standing: Callable, sill: Vector3i, lintel: Vector3i,
-		floor_cell: Vector3i) -> bool:
+		floor_cell: Vector3i, gaps := false) -> bool:
 	if not standing.is_valid():
 		return true
-	return standing.call(sill) and standing.call(lintel) and standing.call(floor_cell)
+	return standing.call(sill) and standing.call(lintel) and standing.call(floor_cell) \
+			and not (gaps and standing.call(sill + Vector3i.UP))
+
+
+## What the panes of a building in bricks are made from, copied on the main
+## thread: [part, layout, lattice, standing] for each generated building its
+## rooms come from -- itself, or those in a player build.
+static func brick_window_jobs(registry: BuildingRegistry, b: BuildingRegistry.Building) -> Array:
+	var out: Array = []
+	var dims: Vector3i = registry.world.get_chunk_dims(b.chunk)
+	for part in registry.room_parts(b):
+		if not part.windows:
+			continue
+		var layout := TowerRecipe.layout(part.courses)
+		var lattice := RoomManifest.lattice_for(part.footprint_x, part.footprint_z, part.courses)
+		var rows := window_rows(part.courses, layout, lattice, b.is_build())
+		# Its walls are as far in from the chunk's faces as it stands in the build.
+		var inset := 0
+		if b.is_build():
+			inset = maxi(maxi(part.at.x, dims.x - part.at.x - part.footprint_x),
+					maxi(part.at.z, dims.z - part.at.z - part.footprint_z))
+		out.append([part, layout, lattice, standing_copy(registry.world, b.chunk, rows, -part.at,
+				PANE_REACH + maxi(inset, 0))])
+	return out
+
+
+## The panes of brick_window_jobs, all in one: safe on a worker. `gaps`: a
+## player build's, whose windows may be bricked up (_pane_stands).
+static func brick_window_arrays(jobs: Array, gaps: bool) -> Array:
+	var out: Array = []
+	for j: Array in jobs:
+		var part: BuildingRegistry.RoomPart = j[0]
+		out = join_windows(out, window_arrays(part.footprint_x, part.footprint_z, part.courses,
+				part.room_seed, j[1], j[2], {}, part.program, j[3], gaps), part.corner(), part.first)
+	return out
+
+
+## Add one generated building's panes (window_arrays) to those of others in the
+## same player build: moved to `corner` in the build's own space, its rooms
+## numbered from `first` (BuildingRegistry.RoomPart). `all` may be empty.
+static func join_windows(all: Array, more: Array, corner: Vector3, first: int) -> Array:
+	if more.is_empty():
+		return all
+	var verts: PackedVector3Array = more[Mesh.ARRAY_VERTEX]
+	var rooms: PackedFloat32Array = more[Mesh.ARRAY_CUSTOM0]
+	for i in verts.size():
+		verts[i] += corner
+	for i in rooms.size():
+		if rooms[i] >= 0.0:
+			rooms[i] += float(first)
+	more[Mesh.ARRAY_VERTEX] = verts
+	more[Mesh.ARRAY_CUSTOM0] = rooms
+	if all.is_empty():
+		return more
+	var base: int = (all[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+	var indices: PackedInt32Array = more[Mesh.ARRAY_INDEX]
+	for i in indices.size():
+		indices[i] += base
+	more[Mesh.ARRAY_INDEX] = indices
+	for k in Mesh.ARRAY_MAX:
+		if all[k] != null and more[k] != null:
+			all[k] = all[k] + more[k]
+	return all
 
 
 ## The material the panes are drawn with, its room sized from the recipe: the

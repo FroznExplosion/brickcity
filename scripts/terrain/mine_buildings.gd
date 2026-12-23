@@ -124,7 +124,7 @@ static func tower_cells(p: Dictionary) -> Array:
 		var q := p.duplicate()
 		q["seed"] = int(p.get("seed", 1))
 		q["program"] = p.get("program", {})
-		TowerBlockout._furnish(world, c, palette, q, keep)
+		TowerBlockout._furnish(world, c, palette, q)
 	var ymap := course_map(int(p.courses))
 	var out := _read_chunk(world, c, ymap)
 	if bool(p.get("windows", true)):
