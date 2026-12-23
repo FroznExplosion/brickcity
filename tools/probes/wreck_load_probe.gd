@@ -82,6 +82,16 @@ func _init() -> void:
 			and cw.get_external_load(cc, client.floor) == 0.0
 			and cw.get_load_owners(cc) == hw.get_load_owners(hc),
 			"%s" % [cw.get_load_owners(cc)])
+
+	# Taken off a building that has given its bricks back: nothing to do, and
+	# above all nothing to lay -- `resolve` lays a whole tower to answer.
+	var asked := [0]
+	var gone := StructureReplayer.new(cw, func(_id: int, _frame: int) -> int:
+		asked[0] += 1
+		return cc)
+	gone.is_laid = func(_id: int) -> bool: return false
+	_ok("weight off a building given back lays none of it",
+			gone.apply(_unload(0, 8)) and int(asked[0]) == 0 and gone.missed == 0)
 	print("\n%d passed, %d failed" % [_pass, _fail])
 	quit(1 if _fail > 0 else 0)
 

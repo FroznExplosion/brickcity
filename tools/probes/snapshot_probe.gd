@@ -205,9 +205,16 @@ func _next() -> void:
 func _collapse() -> void:
 	print("\na host city comes down")
 	var ids: Array = _host.ids
+	# All four walls and under the middle: with the front and back alone gone it
+	# stands, and shed nothing. The DETACH asked for below came from the other
+	# tower's landing instead, which only just broke it (2.99 m/s lost against
+	# IMPACT_DELTA's 2.5) until the roof cornice went on 2026-11-16 (2.26).
 	for x in 5:
-		_blast(_host, ids[0], Vector3(0.6 + x * 1.4, 1.6, 0.2), 1.3)
-		_blast(_host, ids[0], Vector3(0.6 + x * 1.4, 1.6, FOOT_Z * STUD - 0.2), 1.3)
+		for z in [0.2, FOOT_Z * STUD * 0.5, FOOT_Z * STUD - 0.2]:
+			_blast(_host, ids[0], Vector3(0.6 + x * 1.4, 1.6, z), 1.3)
+	for z in 4:
+		for x in [0.2, FOOT_X * STUD - 0.2]:
+			_blast(_host, ids[0], Vector3(x, 1.6, 0.6 + z * 1.4), 1.3)
 	# The base out from under 70% of the second tower's footprint: its centre of
 	# mass is then over nothing, and it has to go over rather than shed.
 	for x in 5:
@@ -262,7 +269,7 @@ func _after_rest() -> void:
 			orphan += 1
 	_ok("every piece command names a piece an earlier command created", orphan == 0,
 			"%d orphan(s)" % orphan)
-	_ok("pieces were detached and toppled, and broke on landing",
+	_ok("a section was detached and a tower toppled",
 			kinds.has("DETACH") and kinds.has("TOPPLE"), str(kinds))
 
 	var fresh := _make_city(false)
@@ -319,6 +326,7 @@ func _after_rest() -> void:
 		if isl.is_valid() and isl.piece_id >= 0 and (big == null
 				or w.get_alive_block_count(isl.chunk) > w.get_alive_block_count(big.chunk)):
 			big = isl
+	var pieces_before: int = _expectations(_host).pieces.size()
 	var changed_before: int = _events.changed
 	var n_before := authority.commands.size()
 	islands.damage(big, _aim(w, big), 1.5)
@@ -337,8 +345,9 @@ func _after_rest() -> void:
 	# below.)
 	_expect_shot = _expectations(_host)
 	_snap_shot = AreaSnapshot.capture(authority.commands, islands).to_bytes()
-	_ok("the shot piece is still one piece", big.is_valid() and _expect_shot.pieces.size() == 1,
-			"%d piece(s) in the save" % _expect_shot.pieces.size())
+	_ok("the shot piece is still one piece", big.is_valid()
+			and _expect_shot.pieces.size() == pieces_before,
+			"%d piece(s) before it, %d in the save" % [pieces_before, _expect_shot.pieces.size()])
 
 	# Sleep it: slept + removed(slept), and a record left behind.
 	var index := islands.islands.find(big)

@@ -875,6 +875,10 @@ public:
     /// Kill every block within radius_m of a world point. Returns the ids
     /// killed, in ascending order.
     PackedInt32Array apply_hit(int chunk_id, Vector3 world_point, float radius_m);
+    /// Blocks the last apply_hit left alive with less hp (a material tougher
+    /// than PLA). That hp is state, so a hit that killed nothing but hurt
+    /// something still has to be logged.
+    int get_last_hit_hurt() const { return last_hit_hurt; }
 
     /// Wear bricks down rather than destroy them: every block with a cell
     /// centre within radius_m of a world point -- and always the block whose
@@ -1575,6 +1579,7 @@ private:
         std::vector<std::vector<int32_t>> buckets;
         std::vector<int32_t> height;   // each block's height along up, this walk
     };
+    int last_hit_hurt = 0;   // get_last_hit_hurt
     static constexpr int SOLVE_SLOTS = 8;
     SolveScratch scratch_slots[SOLVE_SLOTS];
     static thread_local int scratch_slot;

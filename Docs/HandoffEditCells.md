@@ -1257,6 +1257,34 @@ round the edit.
 
 **Design for the behind cells kept (read 2026-12-02, not built).** `exposed_brick_cells` marks every cell of every brick that has a cell beside open air. What one cell's mark reads: its brick's rect (`BondView::rect`: placed blocks, built cells' old-lattice brick, or the pattern brick cut to its own cells -- never past the pattern library's 16-stud square, up to 3 courses tall) and `s.open` beside every cell of that brick. `open` is a flood fill: breaking into a sealed pocket changes it over the whole pocket, so the change set must be a diff of `vox` AND `open` against the kept sample, not the cell log. Exact rule: D = cells whose vox or open differ; a mark can change only for a brick with a cell in D or beside it, so recompute the marks in B' = bbox(D) grown 17 studs / 10 plates from seeds in B'' = B' grown again by the same, and keep the old marks outside B'. With 16-stud squares B'' is the whole sample across (36 studs): the gain is in height only, ~98 -> ~45 plates for a small edit, so ~1 ms of the 1.8-2.4. Memory: vox + open + marks kept per kept section, ~380 KB x 27 = ~10 MB (40 MB with the regions: under the ~50 MB ask). Check: the bench's `--deep --check` (every key of a bake == uncached; the region hashes read the behind cells, so a wrong mark shows). Worth doing only with step 8's numbers in hand: the section bake is ~12 ms, the light pass (2.8-3.5) and the regions (5) are bigger.
 
+### 5e -- a building's wall (2026-12-22)
+
+`--gate=buildings`: a shot wall's hole 9-12 frames late, natural ground 2-5 on
+the same PC. Two causes, both fixed:
+
+- **All 13 regions baked again for one brick.** The region key held a fill
+  serial a tile and ONE placed serial for the world, and a building is all
+  placed bricks. Now a serial a stud column (`brick_serial`), counted after the
+  change is written, read before the sample (`BrickSerials`) over the region's
+  own pattern square and 5 studs round it (HALO 2 + the old pattern's 3).
+  Bench, alone: 13 -> 6.1 regions a shot, 34.0 -> 23.9 ms (one thread 58.0 ->
+  32.5). `terrain_edit_bench_probe.gd -- --built --check --mesh-region=16
+  --sec-region=16`: 0 of 620 bakes differ from fresh ones (two seeds); with the
+  serials left out of the key 54 of 287 do, so the check sees a wrong reuse.
+- **The first shot found its brick in 36-56 ms, on the main thread.** Its tile's
+  live cells were out of the store (64 kept, ~240 tiles drawn, the nearest
+  streamed in first and so out first) and were made again from the noise. The
+  5 x 5 tiles round the eye now stay (`live_keep`), and any not kept are made on
+  a worker (`_warm_cells_step`, `warm_cells`): 0.2 ms.
+
+First shot 190-230 -> 107-139 ms, later ones on one tile 55-75 ms as before, with
+the PC 54-92 % busy with other programs: bakes took ~4x step 8's times, so
+**retake on a quiet PC**. The gate's "by the next frame" check still FAILS
+(6-8 frames). Left, in a 45-58 ms bake: light ~12, sample + pack ~7, behind
+cells 4-8 ms. And bricks let go over the hole (`ground_collapse`, 50-100 ms on)
+hold its tiles and join its batch: the shot's own finished bake then waits for
+theirs, ~3 frames.
+
 ### Step 8 -- the final numbers
 
 The bench and breaklag against step 0, and the targets:

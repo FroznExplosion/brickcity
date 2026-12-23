@@ -1277,6 +1277,11 @@ func _run_soldier_pass() -> void:
 
 func _run_storeys_pass() -> void:
 	var units := city.registry.storey_units
+	# What it tests, not what the scene is set to: scenes/city.tscn has carried
+	# the user's respawn_buildings = false since 2026-11-22, and with it off the
+	# brick budget (checked below) gives nothing back.
+	city.respawn_buildings = true
+	city.brick_budget = 150000
 	print("[storeys] storey units %s" % ("on" if units else "OFF (--whole)"))
 	var b: BuildingRegistry.Building = null
 	for c in city.registry.buildings:
@@ -1391,8 +1396,18 @@ func _run_storeys_pass() -> void:
 	_gate_ok("the part above leaves as one shell piece", piece != null and city.shell_pieces_made == made0 + 1,
 			"%d made" % (city.shell_pieces_made - made0))
 	if piece != null:
-		_gate_ok("it is every storey over the one that went", piece.hi == n and piece.lo <= mid + 3,
-				"storeys %d-%d" % [piece.lo, piece.hi - 1])
+		# It starts where the building was cut, and every storey between the
+		# blown out one and there is laid: none is missing. How many those are
+		# is chance -- crumbs of the blast hit the ceiling and break into the
+		# storey over it, two or three times over -- and the check below bounds
+		# it (it was "within three", and failed one run in three).
+		var between := true
+		for s in range(mid, piece.lo):
+			between = between and (rep2.laid as PackedInt32Array).has(s)
+		_gate_ok("it is every storey over the one that went", piece.hi == n
+				and piece.lo == int(rep2.get("cut", -1)) and between,
+				"storeys %d-%d, the building cut at %d with %s laid" % [piece.lo, piece.hi - 1,
+				int(rep2.get("cut", -1)), str(rep2.get("laid", []))])
 	# The storey blown out, the ones its blasts reached and the ones its wreckage
 	# landed on (_shear_building) -- a few storeys, not the tower.
 	@warning_ignore("integer_division")
@@ -6890,9 +6905,11 @@ func _check_log_replays() -> void:
 		b_ok, b_n, p_ok, p_n, p_missing, rest_ok, rest_n])
 	for m in rep.miss_log:
 		print("[city]   missed: %s target %d seq %d -- %s" % m)
-	print("[city] %s" % ("ok    the log replays into the same structure"
-			if b_ok == b_n and p_ok == p_n and rep.missed == 0 and rest_ok == rest_n
-			else "FAIL  the log does not replay into the same structure"))
+	# Counted by the pass it runs in: only printed, it failed in the storeys gate
+	# for a month under "13 ok, 0 FAIL".
+	_gate_ok("the log replays into the same structure",
+			b_ok == b_n and p_ok == p_n and rep.missed == 0 and rest_ok == rest_n,
+			"buildings %d of %d, pieces %d of %d, %d missed" % [b_ok, b_n, p_ok, p_n, rep.missed])
 
 	# Give the twins' bricks back: nothing after this should find them.
 	for id in rep.pieces:
