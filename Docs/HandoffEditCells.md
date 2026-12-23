@@ -1285,6 +1285,47 @@ cells 4-8 ms. And bricks let go over the hole (`ground_collapse`, 50-100 ms on)
 hold its tiles and join its batch: the shot's own finished bake then waits for
 theirs, ~3 frames.
 
+### 5f -- bricks cut over a tile edge; the crystals' light (2026-12-23)
+
+Two of the bench's `--check`s failed on main; both were the game.
+
+- **"Kept light equals a fresh fill"** (21-279 cells): `SkyGrid::opaque_raw`'s
+  generator path took every generated cell but air as opaque. Written before
+  the generator laid glass (the Crystal Caves' crystals, TerrainGen2 stage 3,
+  2026-12-09): a crystal passed light where its live cells were kept and
+  stopped it where they were not. It asks `material_is_glass` now.
+- **"Every tile and section an edit changes is one it names"** (1 tile stale):
+  an edit named the tiles within MARGIN (2 studs), whose samples hold it. But
+  a pattern brick is up to 6 studs long, and a tile reads every brick in it
+  and in the 2 studs round it. Cutting one from up to 7 studs away left the
+  next tile drawing it whole, until something else baked that tile.
+  `name_cut_bricks` (brick_terrain.cpp; carve, fill_box, clear_runs) names
+  those tiles too: `cut_tiles` (in `tiles` as well), and `cut_boxes` for the
+  deep sections and islands, which are found by box. Who joins several edits'
+  results into one must join `cut_boxes` (the collapse's columns, lava rock,
+  the wiring's `_merge` do).
+- **Light is read 4 studs past an edge, not 3**: a behind vertex walks through
+  the sample's margin (2) and reads the two cells past it (`light_name_cell`,
+  `TerrainDeep.LIGHT_READ`).
+- **The hole does not wait for a cut tile**: no cell of it changed, so it is
+  refreshed in a batch of its own (`MineWorld._pending_cut`; the sections in
+  `TerrainDeep.refresh_box`).
+- **Check**: `terrain_edit_bench_probe.gd -- --edges --warm --check
+  --mesh-region=16 --sec-region=16 [--seed=N] [--quick]` (25-50 s): small
+  edits 2-7 studs from a tile edge, on the surface and in caves; every tile and
+  section over the edge that was not named must bake as it was. Before: 7
+  stale in ~220 edits; after: 0 in ~1600 (4 seeds). `--seed=N` now works for
+  every load of the bench, and a stale tile prints its edit and what differs.
+- **Cost** (bench `--quick`): tiles named a shot 1.58 -> 2.00, sections 0.21 ->
+  0.42; tile bakes under sustained fire 710 -> 827 (+16 %); clear_runs 0.07 ->
+  0.10 ms. Most cut tiles bake the same as before (60 of 341 changed); naming
+  only bricks beside open air was tried: 8 % fewer, behind faces stale again.
+- **Holes** (breaklag `--burst --burst-every=6`, 4 runs each, alternated, other
+  programs running): mean 72 ms before, 70 after, median 41 both. At
+  `--burst-every=1` the runs were too noisy to tell (117-256 ms before).
+- **Still failing, before and after alike**: `--gate=buildings` (6 frames) and
+  `--gate=bricks` (near shot 4-5 frames, far 1-2).
+
 ### Step 8 -- the final numbers
 
 The bench and breaklag against step 0, and the targets:

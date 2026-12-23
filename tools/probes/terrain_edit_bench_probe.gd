@@ -154,6 +154,10 @@ func _run() -> void:
 	# another (the old way) instead of on the bake crew.
 	BrickTerrain.set_section_crew(not ("--no-sec-crew" in args))
 	_setup()
+	# `--seed=N`: other shots (the world is the same).
+	for a in args:
+		if a.begins_with("--seed="):
+			_rng.seed = int(a.get_slice("=", 1))
 	space = root.get_world_3d().space
 	var centre := _pick_area()
 	print("[bench] stud %.3f m, plate %.3f m, tile %d studs, section %d plates; area tile %s; collider regions %d studs"
@@ -163,6 +167,11 @@ func _run() -> void:
 		return
 	if "--built" in args:
 		_built(centre)
+		print("[bench] %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
+		quit(1 if failures > 0 else 0)
+		return
+	if "--edges" in args:
+		_edges(centre)
 		print("[bench] %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
 		quit(1 if failures > 0 else 0)
 		return
@@ -246,6 +255,116 @@ func _run() -> void:
 	quit(1 if failures > 0 else 0)
 
 
+## -- --edges --mesh-region=16 --sec-region=16 [--seed=N] [--quick]: small edits
+## 2 to 8 studs inside a tile edge, on the surface and in the caves under it.
+## A pattern brick reaches 5 studs over an edge, and a tile reads the bricks in
+## the 2 studs round it, so an edit there can cut a brick the NEIGHBOUR reads: every tile and section over the edge that the
+## edit did not name is built again and must be as it was (found by one shot
+## in 24 of the single load, 2026-12-23: a 2x6 across the edge stayed whole in
+## the next tile). And each named one from its kept regions == a fresh bake.
+func _edges(centre: Vector2i) -> void:
+	_behind_at(centre)
+	_warm(centre)
+	var kept := {}
+	var what_n := {}      # kind -> [edits, named over the edge, stale]
+	var examples: Array[String] = []
+	var by := {}          # what named a tile over the edge -> [times, unchanged]
+	for i in 120 if quick else 400:
+		# 2-7 whole studs between it and one of the area's tile edges, along x or z.
+		var side := _rng.randi() % 4
+		var deep_in := _rng.randi_range(2, 7)
+		var t := centre + Vector2i(_rng.randi_range(-1, 1), _rng.randi_range(-1, 1))
+		var along := _rng.randi_range(0, tile - 1)
+		var u: int = [deep_in, tile - 1 - deep_in, along, along][side]
+		var v: int = [along, along, deep_in, tile - 1 - deep_in][side]
+		var over: Vector2i = t + [Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1)][side]
+		var x := t.x * tile + u
+		var z := t.y * tile + v
+		var top := BrickTerrain.surface_plate(x, z)
+		var kind: String = ["dug", "cliff", "laid", "shot", "cave", "cave laid"][i % 6]
+		var c := floori(top / 3.0)
+		if kind == "cliff":
+			c -= _rng.randi_range(1, 4)
+		elif kind == "laid":
+			c += 1
+		elif kind.begins_with("cave"):
+			# The first cave wall under the ground here (its floor's top cell).
+			var y := top - _rng.randi_range(12, 90)
+			var lowest := y - 240
+			while y > lowest and BrickTerrain.solid_at(x, y, z) != 0:
+				y -= 3
+			while y > lowest and BrickTerrain.solid_at(x, y, z) == 0:
+				y -= 1
+			if y <= lowest:
+				continue
+			c = floori(y / 3.0) + (1 if kind == "cave laid" else 0)
+		var lo := Vector3i(x, c * 3, z)
+		# What is drawn over the edge, before.
+		var keys: Array = [over]
+		for k in _sections_under(over, lo.y - 20, lo.y + 20):
+			keys.append(k)
+		for k in keys:
+			if not kept.has(k):
+				kept[k] = _parts(BrickTerrain.build_tile(k.x, k.y) if k is Vector2i else BrickTerrain.build_section(k.x, k.y, k.z))
+		var res := {}
+		match kind:
+			"laid", "cave laid":
+				res = BrickTerrain.fill_box(lo, lo + Vector3i(0, 2, 0), 4, true)
+			"shot":
+				res = BrickTerrain.clear_runs(BrickTerrain.find_brick_cell(Vector3i(x, top, z)).get("runs", PackedInt32Array()))
+			_:
+				res = BrickTerrain.fill_box(lo, lo + Vector3i(0, 2, 0), 0, false)
+		if int(res.get("changed", res.get("removed", 0))) == 0:
+			continue
+		var w: Array = what_n.get_or_add(kind, [0, 0, 0])
+		w[0] += 1
+		var named := _named(res)
+		var secs := _edit_sections(res)
+		for k in keys:
+			var is_named: bool = named.has(k) if k is Vector2i else secs.has(k)
+			var d: Dictionary = BrickTerrain.build_tile(k.x, k.y) if k is Vector2i else BrickTerrain.build_section(k.x, k.y, k.z)
+			if k is Vector2i and mesh_region > 0:
+				_region_check(k, d)
+			var b := _parts(d)
+			if is_named:
+				w[1] += 1
+				if k is Vector2i:
+					# Its cells (the margin), a brick cut, or its light alone.
+					var why := "cells"
+					var cut: PackedInt32Array = res.get("cut_boxes", PackedInt32Array())
+					for q in range(0, cut.size() - 5, 6):
+						if Vector2i(floori(cut[q] / float(tile)), floori(cut[q + 2] / float(tile))) == k:
+							why = "brick"
+					var lt: PackedInt32Array = res.get("light_tiles", PackedInt32Array())
+					for q in range(0, lt.size() - 1, 2):
+						if Vector2i(lt[q], lt[q + 1]) == k:
+							why = "light"
+					var n: Array = by.get_or_add(why, [0, 0])
+					n[0] += 1
+					n[1] += 1 if b == kept[k] else 0
+			elif b != kept[k]:
+				w[2] += 1
+				if examples.size() < 8:
+					examples.append("%s at %s, over the edge in %s: %s" % [kind, lo, k, ", ".join(_parts_differ(kept[k], b))])
+			kept[k] = b
+		# The rest of what it named, for the next edits near.
+		for k in kept.keys():
+			if not keys.has(k) and (named.has(k) if k is Vector2i else secs.has(k)):
+				kept.erase(k)
+	var stale := 0
+	for k in what_n:
+		stale += int(what_n[k][2])
+		print("[bench] edges: %-9s %3d edits, %3d named over the edge, %d stale" % [k, what_n[k][0], what_n[k][1], what_n[k][2]])
+	for e in examples:
+		print("  stale, not named: %s" % e)
+	for k in by:
+		print("[bench] edges: %d tiles over the edge named by %s, %d of them unchanged" % [by[k][0], k, by[k][1]])
+	_expect(stale == 0, "edges: an edit names every tile and section over the edge whose bricks it cuts (%d stale)" % stale)
+	if mesh_region > 0:
+		_expect(region_checks > 0 and region_differ == 0, "edges: every rebuild from kept regions equals a fresh one (%d of %d differ) %s"
+				% [region_differ, region_checks, region_examples])
+
+
 ## -- --built --mesh-region=16 --sec-region=16 [--check] [--seed=N]: a BUILDING
 ## (a tower's placed bricks, stamped as MineBuildings does) over four tiles'
 ## corner, edited at random: its bricks shot, bricks laid placed and not,
@@ -253,9 +372,6 @@ func _run() -> void:
 ## with --check each against a fresh bake, every key. Prints the regions
 ## baked an edit: a shot's few, not all 13 (Docs/HandoffEditCells.md 5e).
 func _built(t: Vector2i) -> void:
-	for a in OS.get_cmdline_user_args():
-		if a.begins_with("--seed="):
-			_rng.seed = int(a.get_slice("=", 1))
 	_behind_at(t)
 	var corner := Vector2i(t.x * tile - 10, t.y * tile - 10)
 	var base := -(1 << 30)
@@ -817,10 +933,10 @@ func _single(centre: Vector2i) -> float:
 			var slab: Dictionary = BrickTerrain.fill_box(Vector3i(x - 2, top + 7, z - 2), Vector3i(x + 2, top + 9, z + 2), 2, true)
 			for c in _named(slab):
 				_collide(c, _bake(c, sums), sums)
-				kept[c] = _bytes(BrickTerrain.build_tile(c.x, c.y))
+				kept[c] = _parts(BrickTerrain.build_tile(c.x, c.y))
 			if slab.has("light_lo"):
 				for k in _box_sections(slab.light_lo, slab.light_hi, TerrainDeep.LIGHT_READ, TerrainDeep.LIGHT_PLATES):
-					kept[k] = _bytes(BrickTerrain.build_section(k.x, k.y, k.z))
+					kept[k] = _parts(BrickTerrain.build_section(k.x, k.y, k.z))
 		if int(res.get("removed", 0)) == 0:
 			continue
 		hits += 1
@@ -839,7 +955,7 @@ func _single(centre: Vector2i) -> float:
 			w += _ms(t0)
 			_collide(c, d, sums)
 			if check:
-				kept[c] = _bytes(d)
+				kept[c] = _parts(d)
 		var secs := _edit_sections(res)
 		secs_n += secs.size()
 		for k in secs:
@@ -847,7 +963,7 @@ func _single(centre: Vector2i) -> float:
 			var d := _bake_section(k, sums)
 			w += _ms(t0)
 			if check:
-				kept[k] = _bytes(d)
+				kept[k] = _parts(d)
 		var t1 := Time.get_ticks_usec()
 		_survey(res, sums)
 		w += _ms(t1)
@@ -857,6 +973,9 @@ func _single(centre: Vector2i) -> float:
 			stale_tiles += st[0]
 			stale_light += st[1]
 			stale_secs += st[2]
+			for e in st[3]:
+				print("  stale, not named: shot %d in %s, box %s..%s, light plates %s..%s, named %s: %s" % [i, t,
+						res.get("box_lo"), res.get("box_hi"), res.get("light_lo"), res.get("light_hi"), named, e])
 	var per := float(cells) / maxf(1.0, hits)
 	print("\n[bench] SINGLE: %d shots, %d bricks broken, %.1f plate cells a brick, %.2f tiles and %.2f deep sections named an edit"
 			% [shots, hits, per, float(named_n) / maxf(1.0, hits), float(secs_n) / maxf(1.0, hits)])
@@ -1074,19 +1193,20 @@ func _warm_ring(t: Vector2i, kept: Dictionary) -> void:
 		for dx in range(-1, 2):
 			var c := t + Vector2i(dx, dz)
 			if not kept.has(c):
-				kept[c] = _bytes(BrickTerrain.build_tile(c.x, c.y))
+				kept[c] = _parts(BrickTerrain.build_tile(c.x, c.y))
 			var top := BrickTerrain.surface_plate(c.x * tile + 16, c.y * tile + 16)
 			for k in _sections_under(c, top - 2 * sec_plates, top + 20):
 				if not kept.has(k):
-					kept[k] = _bytes(BrickTerrain.build_section(k.x, k.y, k.z))
+					kept[k] = _parts(BrickTerrain.build_section(k.x, k.y, k.z))
 
 
 ## Every kept tile and section round `t` that the edit did not name, built
-## again: [tiles changed, of them light only, sections changed].
+## again: [tiles changed, of them light only, sections changed, what differs].
 func _stale_ring(t: Vector2i, named: Array[Vector2i], secs: Array[Vector3i], kept: Dictionary) -> Array:
 	var n_t := 0
 	var n_l := 0
 	var n_s := 0
+	var ex: Array[String] = []
 	for k in kept.keys():
 		if k is Vector2i:
 			if named.has(k) or absi(k.x - t.x) > 1 or absi(k.y - t.y) > 1:
@@ -1096,18 +1216,47 @@ func _stale_ring(t: Vector2i, named: Array[Vector2i], secs: Array[Vector3i], kep
 			# region's reads into the next tile), must be a fresh bake's too.
 			if mesh_region > 0:
 				_region_check(k, d)
-			var b := _bytes(d)
+			var b := _parts(d)
 			if b != kept[k]:
 				n_t += 1
+				var what := _parts_differ(kept[k], b)
+				n_l += 1 if what == ["light"] else 0
+				ex.append("tile %s: %s" % [k, ", ".join(what)])
 				kept[k] = b
 		else:
 			if secs.has(k) or absi(k.x - t.x) > 1 or absi(k.z - t.y) > 1:
 				continue
-			var b := _bytes(BrickTerrain.build_section(k.x, k.y, k.z))
+			var b := _parts(BrickTerrain.build_section(k.x, k.y, k.z))
 			if b != kept[k]:
 				n_s += 1
+				ex.append("section %s: %s" % [k, ", ".join(_parts_differ(kept[k], b))])
 				kept[k] = b
-	return [n_t, n_l, n_s]
+	return [n_t, n_l, n_s, ex]
+
+
+## A bake's parts, each as bytes: what _bytes compares, told apart (the light
+## is the mesh's and the behind mesh's CUSTOM0).
+func _parts(d: Dictionary) -> Dictionary:
+	var light := PackedByteArray()
+	var out := {}
+	for part in ["mesh", "behind_mesh"]:
+		var m: Array = (d.get(part, []) as Array).duplicate()
+		if m.size() > Mesh.ARRAY_CUSTOM0:
+			light.append_array(var_to_bytes(m[Mesh.ARRAY_CUSTOM0]))
+			m[Mesh.ARRAY_CUSTOM0] = null
+		out[part] = var_to_bytes(m)
+	out["light"] = light
+	for part in ["boxes", "overlay_bricks", "studs"]:
+		out[part] = var_to_bytes(d.get(part, PackedFloat32Array()))
+	return out
+
+
+func _parts_differ(a: Dictionary, b: Dictionary) -> Array[String]:
+	var out: Array[String] = []
+	for k: String in a:
+		if a[k] != b[k]:
+			out.append(k)
+	return out
 
 
 func _bytes(d: Dictionary) -> PackedByteArray:
@@ -1375,6 +1524,12 @@ func _edit_sections(res: Dictionary) -> Array[Vector3i]:
 	var out: Array[Vector3i] = []
 	if res.has("box_lo"):
 		out = _box_sections(res.box_lo, res.box_hi)
+	# As TerrainDeep.refresh_box: where bricks it cut lie over a tile edge.
+	var cut: PackedInt32Array = res.get("cut_boxes", PackedInt32Array())
+	for i in range(0, cut.size() - 5, 6):
+		for k in _box_sections(Vector3i(cut[i], cut[i + 1], cut[i + 2]), Vector3i(cut[i + 3], cut[i + 4], cut[i + 5]), 0):
+			if not out.has(k):
+				out.append(k)
 	if res.has("light_lo"):
 		for k in _box_sections(res.light_lo, res.light_hi, TerrainDeep.LIGHT_READ, TerrainDeep.LIGHT_PLATES):
 			if not out.has(k):

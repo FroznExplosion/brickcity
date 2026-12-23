@@ -4354,6 +4354,156 @@ void BrickTerrain::set_overlay_look(double deg) {
 double BrickTerrain::get_overlay_look() { return g_overlay_look.load(std::memory_order_relaxed) * 180.0 / Math_PI; }
 bool BrickTerrain::get_flat_mode() { return g_flat_mode; }
 
+namespace {
+/// A column an edit changed: its lowest and highest changed plate.
+struct EditCol { int x, z, lo, hi; };
+
+/// THE BRICKS AN EDIT CUTS OVER A TILE EDGE. The tiles within MARGIN of a
+/// changed cell are named because their samples hold it; but a pattern brick
+/// is up to 6 studs long, and a tile reads every brick that lies in it or in
+/// the MARGIN round it (its faces' edges, its behind faces), so a cell changed
+/// up to 7 studs past a tile's edge can cut (or make whole) a brick that tile
+/// reads. After an edit: each changed column 3 to 7 studs from an edge, the
+/// bricks its change can have cut that reach the tile's margin --
+///  * those of the changed courses, and of the column's new top course or the
+///    one just covered (a top course is the packer's, not the bond's);
+///  * bricks across a step (step_brick) under them: whole only while every
+///    column of theirs is as generated up to the course over its top;
+///  * the old pattern's, of cells built by edits (bond_rect's 4 x 4 block).
+/// Their tiles go into `touched`, and into `out` ("cut_boxes": lo and hi, 6
+/// ints a tile) for the deep sections and islands, named by box, and
+/// "cut_tiles" (they are in `tiles` too): baked, but the edit's hole need not
+/// wait for them -- no cell of theirs changed. (Found by
+/// terrain_edit_bench_probe, --edges: a 2x6 stayed whole in the next tile.)
+void name_cut_bricks(const std::vector<EditCol> &cols, std::set<std::pair<int, int>> &touched, Dictionary &out) {
+    constexpr int BRICK = 5;                  // a brick's other end from a cell of it
+    constexpr int REACH = BRICK + MARGIN;     // ...and to a tile that reads it
+    if (cols.empty() || !biomes_on()) {
+        return;
+    }
+    brick::PatternView pat;
+    if (!pat.on()) {
+        return;
+    }
+    const std::set<std::pair<int, int>> near = touched;
+    std::map<std::pair<int, int>, std::array<int, 6>> cut;
+    auto add = [&](int x0, int z0, int x1, int z1, int c0, int c1, bool built) {
+        for (int tz = floor_div(z0 - MARGIN, TILE); tz <= floor_div(z1 + MARGIN, TILE); ++tz) {
+            for (int tx = floor_div(x0 - MARGIN, TILE); tx <= floor_div(x1 + MARGIN, TILE); ++tx) {
+                if (near.count({ tx, tz }) > 0) {
+                    continue;
+                }
+                const int ax = std::max(x0, tx * TILE - MARGIN), bx = std::min(x1, tx * TILE + TILE - 1 + MARGIN);
+                const int az = std::max(z0, tz * TILE - MARGIN), bz = std::min(z1, tz * TILE + TILE - 1 + MARGIN);
+                // Only if there is some of the brick there to read. (Only
+                // bricks beside open air there, 2026-12-23: behind faces went
+                // stale, and it named only 8 % fewer.)
+                bool any = false;
+                for (int c = c0; c <= c1 && !any; ++c) {
+                    for (int z = az; z <= bz && !any; ++z) {
+                        for (int x = ax; x <= bx && !any; ++x) {
+                            any = built ? built_cell(x, c, z)
+                                        : g_field.solid_at(x, c * PLATES_PER_CELL, z) != MAT_AIR;
+                        }
+                    }
+                }
+                if (!any) {
+                    continue;
+                }
+                // The box as that tile's own (its nearest studs): sections
+                // and islands are told by it with no margin added.
+                const int qx0 = std::clamp(ax, tx * TILE, tx * TILE + TILE - 1), qx1 = std::clamp(bx, tx * TILE, tx * TILE + TILE - 1);
+                const int qz0 = std::clamp(az, tz * TILE, tz * TILE + TILE - 1), qz1 = std::clamp(bz, tz * TILE, tz * TILE + TILE - 1);
+                const int p0 = c0 * PLATES_PER_CELL, p1 = c1 * PLATES_PER_CELL + PLATES_PER_CELL - 1;
+                auto it = cut.find({ tx, tz });
+                if (it == cut.end()) {
+                    cut[{ tx, tz }] = { qx0, p0, qz0, qx1, p1, qz1 };
+                } else {
+                    auto &b = it->second;
+                    b = { std::min(b[0], qx0), std::min(b[1], p0), std::min(b[2], qz0),
+                        std::max(b[3], qx1), std::max(b[4], p1), std::max(b[5], qz1) };
+                }
+            }
+        }
+    };
+    for (const EditCol &e : cols) {
+        bool far_edge = false;
+        for (int dz = -1; dz <= 1 && !far_edge; ++dz) {
+            for (int dx = -1; dx <= 1 && !far_edge; ++dx) {
+                far_edge = near.count({ floor_div(e.x + dx * REACH, TILE), floor_div(e.z + dz * REACH, TILE) }) == 0;
+            }
+        }
+        if (!far_edge) {
+            continue;
+        }
+        const int lo = floor_div(e.lo, PLATES_PER_CELL), hi = floor_div(e.hi, PLATES_PER_CELL);
+        auto at = [&](int c) {
+            brick::FitBrick b;
+            if (pat.brick(e.x, c, e.z, b)) {
+                add(b.x, b.z, b.x + b.sx - 1, b.z + b.sz - 1, b.c, b.c + b.h - 1, false);
+            }
+            // bond_rect's block of this cell.
+            const int p = c & 1, row = bond_fdiv(e.z - p, 4), bz = row * 4 + p;
+            const int ox = p + 2 * (int)(bond_hash(row, c, 0x51) & 1U), bx = bond_fdiv(e.x - ox, 4) * 4 + ox;
+            add(bx, bz, bx + 3, bz + 3, c, c, true);
+        };
+        for (int c = lo; c <= hi; ++c) {
+            at(c);
+        }
+        const int top = floor_div(BrickTerrain::surface_plate(e.x, e.z), PLATES_PER_CELL);
+        if (top < lo) {
+            at(top);
+        } else if (top <= hi) {
+            at(lo - 1);
+        }
+        // Bricks across a step under the change.
+        int gp = 0;
+        if (!brick::generated_top_kept(e.x, e.z, gp) || lo > floor_div(gp, PLATES_PER_CELL) + 1) {
+            continue;
+        }
+        int lowest = INT_MAX;
+        for (int dz = -BRICK; dz <= BRICK; ++dz) {
+            for (int dx = -BRICK; dx <= BRICK; ++dx) {
+                int p = 0;
+                if (brick::generated_top_kept(e.x + dx, e.z + dz, p)) {
+                    lowest = std::min(lowest, floor_div(p, PLATES_PER_CELL));
+                }
+            }
+        }
+        for (int c = lo - 1; c >= lowest; --c) {
+            brick::FitBrick b;
+            if (!pat.brick(e.x, c, e.z, b)) {
+                break;
+            }
+            bool step = false;
+            for (int z = b.z; z < b.z + b.sz && !step; ++z) {
+                for (int x = b.x; x < b.x + b.sx && !step; ++x) {
+                    int p = 0;
+                    step = brick::generated_top_kept(x, z, p) && floor_div(p, PLATES_PER_CELL) == c;
+                }
+            }
+            if (step) {
+                add(b.x, b.z, b.x + b.sx - 1, b.z + b.sz - 1, b.c, b.c + b.h - 1, false);
+            }
+        }
+    }
+    if (cut.empty()) {
+        return;
+    }
+    PackedInt32Array boxes, tiles;
+    for (const auto &kv : cut) {
+        touched.insert(kv.first);
+        tiles.push_back(kv.first.first);
+        tiles.push_back(kv.first.second);
+        for (int v : kv.second) {
+            boxes.push_back(v);
+        }
+    }
+    out["cut_boxes"] = boxes;
+    out["cut_tiles"] = tiles;
+}
+} // namespace
+
 Dictionary BrickTerrain::carve(Vector3 world_point, double radius_m) {
     LiveBatch live_batch;   // live cells published at the end (step 2)
     Dictionary out;
@@ -4370,8 +4520,19 @@ Dictionary BrickTerrain::carve(Vector3 world_point, double radius_m) {
 
     // A sphere in METRES, not in cells -- the grid is anisotropic (0.35 by
     // 0.14) and testing in cells would carve a lens.
+    std::vector<EditCol> cols;
     for (int z = cz - rx; z <= cz + rx; ++z) {
         for (int x = cx - rx; x <= cx + rx; ++x) {
+            EditCol col{ x, z, INT_MAX, INT_MIN };
+            struct Keep {
+                std::vector<EditCol> &v;
+                EditCol &c;
+                ~Keep() {
+                    if (c.lo <= c.hi) {
+                        v.push_back(c);
+                    }
+                }
+            } keep{ cols, col };
             for (int y = cy - ry; y <= cy + ry; ++y) {
                 const double wx = ((double)x + 0.5) * STUD_M - world_point.x;
                 const double wy = ((double)y + 0.5) * PLATE_M - world_point.y;
@@ -4386,6 +4547,8 @@ Dictionary BrickTerrain::carve(Vector3 world_point, double radius_m) {
                 }
                 set_edit(x, y, z, MAT_AIR);
                 ++removed;
+                col.lo = std::min(col.lo, y);
+                col.hi = std::max(col.hi, y);
 
                 // Every cell within one stud of the tile edge dirties the
                 // neighbour too: its mask reads across the boundary, so its
@@ -4420,6 +4583,7 @@ Dictionary BrickTerrain::carve(Vector3 world_point, double radius_m) {
 
     // The kept light updated; the tiles whose light changed named too
     // (Docs/HandoffEditCells.md step 4).
+    name_cut_bricks(cols, touched, out);
     light_flush_into(touched, out, cy + ry);
     PackedInt32Array tiles;
     for (const auto &t : touched) {
@@ -4600,8 +4764,10 @@ Dictionary BrickTerrain::fill_box(Vector3i lo, Vector3i hi, int material, bool o
         out["changed"] = 0;
         return out;
     }
+    std::vector<EditCol> cols;
     for (int z = lo.z; z <= hi.z; ++z) {
         for (int x = lo.x; x <= hi.x; ++x) {
+            int y0 = INT_MAX, y1 = INT_MIN;
             for (int y = lo.y; y <= hi.y; ++y) {
                 const int was = g_field.solid_at(x, y, z);
                 if (was == mat || was == MAT_BEDROCK) {
@@ -4612,6 +4778,8 @@ Dictionary BrickTerrain::fill_box(Vector3i lo, Vector3i hi, int material, bool o
                 }
                 set_edit(x, y, z, mat);
                 ++changed;
+                y0 = std::min(y0, y);
+                y1 = std::max(y1, y);
                 for (int ddz = -1; ddz <= 1; ++ddz) {
                     for (int ddx = -1; ddx <= 1; ++ddx) {
                         touched.insert({ floor_div(x + ddx * MARGIN, TILE),
@@ -4619,10 +4787,14 @@ Dictionary BrickTerrain::fill_box(Vector3i lo, Vector3i hi, int material, bool o
                     }
                 }
             }
+            if (y0 <= y1) {
+                cols.push_back(EditCol{ x, z, y0, y1 });
+            }
         }
     }
     // The kept light updated; the tiles whose light changed named too
     // (Docs/HandoffEditCells.md step 4).
+    name_cut_bricks(cols, touched, out);
     light_flush_into(touched, out, hi.y);
     PackedInt32Array tiles;
     for (const auto &t : touched) {
@@ -5156,8 +5328,10 @@ Dictionary BrickTerrain::clear_runs(const PackedInt32Array &runs) {
     std::set<std::pair<int, int>> touched;
     int removed = 0;
     Vector3i box_lo(INT_MAX, INT_MAX, INT_MAX), box_hi(INT_MIN, INT_MIN, INT_MIN);
+    std::vector<EditCol> cols;
     for (int64_t i = 0; i + 3 < runs.size(); i += 4) {
         const int x = runs[i], z = runs[i + 1], lo = runs[i + 2], hi = runs[i + 3];
+        cols.push_back(EditCol{ x, z, lo, hi });
         box_lo = Vector3i(std::min(box_lo.x, x), std::min(box_lo.y, lo), std::min(box_lo.z, z));
         box_hi = Vector3i(std::max(box_hi.x, x), std::max(box_hi.y, hi), std::max(box_hi.z, z));
         for (int y = lo; y <= hi; ++y) {
@@ -5176,6 +5350,9 @@ Dictionary BrickTerrain::clear_runs(const PackedInt32Array &runs) {
     }
     // The kept light updated; the tiles whose light changed named too
     // (Docs/HandoffEditCells.md step 4).
+    if (removed > 0) {
+        name_cut_bricks(cols, touched, out);
+    }
     light_flush_into(touched, out, box_hi.y);
     PackedInt32Array tiles;
     if (removed > 0) {
@@ -9479,7 +9656,11 @@ struct SkyGrid {
                     }
                 }
                 if (base < 0) {
-                    base = biome_cell(column(x, z), g_field.seed, x, c, z) != MAT_AIR ? 1 : 0;
+                    // Glass lets light through here too: the generator lays it
+                    // (Crystal Caves), and read as rock a crystal was dark or
+                    // clear by whether its live cells were kept.
+                    const int m = biome_cell(column(x, z), g_field.seed, x, c, z);
+                    base = m != MAT_AIR && !material_is_glass(m) ? 1 : 0;
                 }
                 if (base == 0) {
                     return false;
@@ -9975,10 +10156,12 @@ thread_local bool t_light_box = false;
 
 void light_name_cell(int x, int c, int z) {
     // A tile's bake reads the 8 cells round a point half a cell out of each
-    // vertex: a cell past its edge (two at the far side), three for behind
-    // faces (their point walks into the sample's margin). Overlay bricks'
-    // faces are read only where the tile drew them.
-    constexpr int READ = 3;
+    // vertex: a cell past its edge (two at the far side), four for behind
+    // faces (their point walks through the sample's margin, 2 studs, and the
+    // cells round it are the two past that: 3 left one stale in
+    // terrain_edit_bench_probe --edges, 2026-12-23). Overlay bricks' faces
+    // are read only where the tile drew them.
+    constexpr int READ = 4;
     for (int tz = floor_div(z - READ, TILE); tz <= floor_div(z + READ, TILE); ++tz) {
         for (int tx = floor_div(x - READ, TILE); tx <= floor_div(x + READ, TILE); ++tx) {
             t_light_tiles.insert({ tx, tz });

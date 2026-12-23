@@ -2874,6 +2874,11 @@ static func _merge(a: Dictionary, b: Dictionary) -> Dictionary:
 	var t := PackedInt32Array(a.get("tiles", PackedInt32Array()))
 	t.append_array(PackedInt32Array(b.get("tiles", PackedInt32Array())))
 	out["tiles"] = t
+	var cut := PackedInt32Array(a.get("cut_boxes", PackedInt32Array()))
+	cut.append_array(PackedInt32Array(b.get("cut_boxes", PackedInt32Array())))
+	out["cut_boxes"] = cut
+	# A tile one edit only cut a brick of may be the other's own ground.
+	out.erase("cut_tiles")
 	out["changed"] = int(a.get("changed", 0)) + int(b.get("changed", 0))
 	if a.has("box_lo") and b.has("box_lo"):
 		var al: Vector3i = a.box_lo
