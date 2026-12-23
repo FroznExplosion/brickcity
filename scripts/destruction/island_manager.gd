@@ -3914,6 +3914,7 @@ func _shed(isl: BrickIsland, groups: Array) -> int:
 	_upart("shed: per block", _tu)
 	var shed := 0
 	var bodies := 0
+	var biggest := 0   ## bricks in the biggest group that left
 	var more := false
 	_shed_left = false
 	for g in groups:
@@ -3945,6 +3946,7 @@ func _shed(isl: BrickIsland, groups: Array) -> int:
 		_shedding = false
 		if came != null and is_blind(came):
 			isl.waiting_children.append(came)
+		biggest = maxi(biggest, n)
 		if came != null:
 			bodies += 1
 		if came == null:
@@ -4005,7 +4007,13 @@ func _shed(isl: BrickIsland, groups: Array) -> int:
 	# and settles again if it is still held. What rested on it wakes when it
 	# moves (wake sets its ripple), and what rested on a group that was deleted
 	# was woken above (support_gone) -- not everything within six metres.
-	wake(isl)
+	#
+	# Crumbs are not half of it: a brick or two a hit left joined to nothing
+	# drops off, and a heap that loses a brick does not start to move (damage).
+	# They woke it all the same, and most hits that found wreckage at rest did
+	# just that. Stood on, support_gone wakes it as it would for bricks killed.
+	if bodies > 0 or biggest > DEBRIS_MAX_BLOCKS:
+		wake(isl)
 	return shed
 
 

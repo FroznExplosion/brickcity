@@ -330,13 +330,37 @@ func _run() -> void:
 	var bricks0 := _w.get_alive_block_count(piece.chunk)
 	var thrown0: int = _m.blast_census[2]
 	var core0: int = _m.blast_census[1]
+	var dropped0: int = _m.spawn_census.crumbled[1]
 	_m.damage(piece, at, RADIUS)
 	var took := bricks0 - (_w.get_alive_block_count(piece.chunk) if piece.is_valid() else 0)
+	# And one the blast did not kill but left joined to nothing, a 2x2 between
+	# a dead floor plate and a dead brick, which drops off: a crumb too.
+	var thrown: int = _m.blast_census[2] - thrown0
+	var core: int = _m.blast_census[1] - core0
+	var dropped: int = _m.spawn_census.crumbled[1] - dropped0
 	_ok("it loses bricks, and the ones round the middle are thrown",
-			took > 0 and _m.blast_census[2] > thrown0 and _m.crumb_count == _m.blast_census[2] - thrown0,
-			"%d gone from it, %d of them thrown, %d in the core" % [
-				took, _m.blast_census[2] - thrown0, _m.blast_census[1] - core0])
+			thrown > 0 and took == thrown + core + dropped and _m.crumb_count == thrown + dropped,
+			"%d gone from it, %d of them thrown, %d in the core, %d dropped off; %d crumb(s)" % [
+				took, thrown, core, dropped, _m.crumb_count])
+	_ok("one was left joined to nothing, and dropped off", dropped > 0, "%d" % dropped)
 	_ok("and it stays where it lies, as wreckage at rest does", piece.is_valid() and piece.settled)
+	# The plates it lost are within RIPPLE_MARGIN of its underside, so it is
+	# woken to see (support_gone) -- and, still held, lies where it lay.
+	var lay := piece.chunk_transform()
+	for k in 120:
+		await _ticks(1)
+		if k > 10 and piece.is_valid() and piece.settled:
+			break
+	_ok("and it is still there after: it did not stand on what went", piece.is_valid() and piece.settled
+			and piece.chunk_transform().origin.distance_to(lay.origin) < 0.02,
+			"%.3f m" % (piece.chunk_transform().origin.distance_to(lay.origin) if piece.is_valid() else -1.0))
+	# What it does stand on, taken: every brick of its lowest course but one side.
+	for x in [0.3, 1.1, 1.9, 2.7]:
+		for z in [0.3, 1.1, 1.9, 2.7]:
+			if piece.is_valid():
+				_m.damage(piece, Vector3(box.position.x + x, box.position.y + 0.1, box.position.z + z), 0.6)
+	await _ticks(3)
+	_ok("its bottom shot out from under it, it wakes", not piece.is_valid() or not piece.settled)
 
 	print("\n%d passed, %d failed" % [_pass, _fail])
 	quit(1 if _fail > 0 else 0)
