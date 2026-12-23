@@ -681,7 +681,10 @@ rigid. What does not, most worth doing first -- each is also less work for the m
    in the air at once. A rocket a second is twenty crumbs.
    *Tests:* `tools/probes/blast_ring_probe.gd` 19 (the grid is unchanged by the throw; ring and core
    by count; where they start and which way they go; fallen and gone; a blast in the air; far,
-   unseen, wind, a big charge; a gun's last round; a piece in the street, which stays at rest),
+   unseen, wind, a big charge; a gun's last round; a piece in the street, which stays at rest --
+   22 since 2026-12-23, when a brick the blast left joined to nothing, dropping off as a crumb,
+   stopped waking the whole piece: `_shed` wakes it for a body or a group over
+   `DEBRIS_MAX_BLOCKS`; `barrage_probe`'s hits at rest left it at rest 14 of 15, 3 of 9 before),
    `barrage_probe` 6 (the count above adds up; what throwing them costs), and
    `city.tscn -- --ring` (4), which writes `shots/city_ring_0.png` and `_1.png` -- a tenth and
    half a second after one rocket.
