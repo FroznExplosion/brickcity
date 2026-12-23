@@ -503,6 +503,10 @@ func _ready() -> void:
 			# A cliff face's picture (Docs/TerrainRegions.md 15.10).
 			_farm_gate = preload("res://tools/shots/cliff_gate.gd").new()
 			_farm_gate.run(self)
+		elif "--gate=looks" in OS.get_cmdline_user_args():
+			# The picture options side by side (Docs/RenderPlan.md 9).
+			_farm_gate = preload("res://tools/shots/looks_gate.gd").new()
+			_farm_gate.run(self)
 		elif "--gate=held" in OS.get_cmdline_user_args():
 			# What is held in first person (Docs/Inventory.md 17).
 			_farm_gate = preload("res://tools/shots/held_gate.gd").new()

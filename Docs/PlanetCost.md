@@ -181,7 +181,7 @@ All six done 2026-11-19: section 7.
    slices or earlier (while the player is still far), so reaching the town does not stall.
 4. **Planet buildings as boxes, then no bake** (4.3 items 1-2).
 5. Occlusion boxes per building; `BRICK_DRAW_M` to ~60 m.
-6. Options defaults stay: SSAO/SSIL off, render scale 0.75, FSR. Tell players the editor's game
+6. Options defaults stay (until 2026-12-23: PerfCaps.md 9): SSAO/SSIL off, render scale 0.75, FSR. Tell players the editor's game
    view is not representative.
 
 ## 6. Re-running

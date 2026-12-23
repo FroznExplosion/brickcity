@@ -449,7 +449,7 @@ Mix chosen: sun + moon/planet light (shadowed) -> grid skylight and lamp
 light on all bricks, ships included -> optional SSAO/SSIL -> SDFGI experiment.
 
 **As built (2026-11-03):** Options > Video, **Global Illumination**: Off
-(default), Screen-Space (SSAO radius 0.8 intensity 1.6, SSIL radius 3
+(default until 2026-12-23; Screen-Space since), Screen-Space (SSAO radius 0.8 intensity 1.6, SSIL radius 3
 intensity 0.8), SDFGI (Ultra: that and SDFGI, 4 cascades from 0.2 m cells,
 occlusion on, bounce 0.4). `LightRig.set_gi` puts it on every rig up and
 every one built after (all scenes use the rig). The windowed light gate
