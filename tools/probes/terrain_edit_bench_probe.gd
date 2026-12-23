@@ -393,6 +393,8 @@ func _built(t: Vector2i) -> void:
 		BrickTerrain.build_tile(c.x, c.y)
 	var stats := {}   # what -> [edits, tiles, regions baked, regions]
 	var ms := {}
+	var digest := 0
+	var stages := {}   # what -> stage -> [total, worst, n]
 	for i in 60 if quick else 160:
 		var what: String = ["shot", "shot", "laid", "built", "dug", "marked"][_rng.randi() % 6]
 		var at := o + Vector3i(_rng.randi_range(-8, 27), _rng.randi_range(-6, 40), _rng.randi_range(-8, 27))
@@ -433,6 +435,10 @@ func _built(t: Vector2i) -> void:
 			var t0 := Time.get_ticks_usec()
 			var d: Dictionary = BrickTerrain.build_tile(c.x, c.y)
 			_add(ms, what, _ms(t0))
+			digest = hash([digest, _digest(d)])
+			var bst: Dictionary = d.get("stage_ms", {})
+			for k2 in bst:
+				_add(stages.get_or_add(what, {}), k2, float(bst[k2]))
 			st[1] += 1
 			st[2] += int(d.get("regions_baked", 0))
 			st[3] += int(d.get("mesh_regions", 0))
@@ -442,9 +448,27 @@ func _built(t: Vector2i) -> void:
 		var st: Array = stats[k]
 		print("[bench] built, %s: %d edits, %d tile bakes, %.1f of %.0f regions baked each, mean %.1f ms" % [k, st[0], st[1],
 				float(st[2]) / maxi(1, st[1]), float(st[3]) / maxi(1, st[1]), float(ms[k][0]) / maxi(1, st[1]) if ms.has(k) else 0.0])
+	print("[bench] built, digest of every bake (two builds that draw the same ground print the same): %d" % digest)
+	for k in ["shot"]:
+		var parts: Array[String] = []
+		for k2 in stages.get(k, {}):
+			var a: Array = stages[k][k2]
+			parts.append("%s %.2f" % [k2, float(a[0]) / maxi(1, int(a[2]))])
+		print("[bench] built, %s, a bake's ms: %s" % [k, ", ".join(parts)])
 	if check:
 		_expect(region_checks > 0 and region_differ == 0, "built: every bake from kept regions equals a fresh one, every key (%d of %d differ) %s"
 				% [region_differ, region_checks, region_examples])
+
+
+## What a bake hands out, in one number (timings and counts left out).
+func _digest(d: Dictionary) -> int:
+	var keys: Array = d.keys()
+	keys.sort()
+	var parts: Array[int] = []
+	for k in keys:
+		if not (str(k).ends_with("_ms") or DIAG.has(k) or k == "clear_epoch"):
+			parts.append(hash([str(k), hash(var_to_bytes(d[k]))]))
+	return hash(parts)
 
 
 ## Behind faces round tile `t`, as MineWorld._behind_follow keeps them round
