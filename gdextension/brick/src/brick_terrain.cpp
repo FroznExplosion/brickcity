@@ -1116,13 +1116,13 @@ static inline void bump_tiles_near(int x, int z) {
 /// HandoffEditCells.md 5a): a pattern brick of an odd course's square cut by
 /// the tile edge reaches up to 9 studs into the next tile. A serial for each
 /// 4 x 4-stud block of the world (hashed slots), bumped when a cell in it
-/// changes; cells FILLED by an edit (the old pattern's bricks, any reach) and
-/// placed bricks have serials of their own.
+/// changes. Cells FILLED by an edit (bricks of the old pattern, which cross
+/// mesh regions) and placed bricks: a serial a stud column (brick_serial).
 static constexpr int BLOCK_SERIAL_STUDS = 4;
 static constexpr int BLOCK_SERIAL_SLOTS = 1 << 16;
 static std::atomic<uint32_t> g_block_serial[BLOCK_SERIAL_SLOTS];
-static std::atomic<uint32_t> g_fill_serial[TILE_SERIAL_SLOTS];
-static std::atomic<uint32_t> g_placed_serial{ 0 };
+static constexpr int BRICK_SERIAL_SLOTS = 1 << 16;
+static std::atomic<uint32_t> g_brick_serial[BRICK_SERIAL_SLOTS];
 
 static inline size_t block_serial_slot(int bx, int bz) {
     uint32_t h = (uint32_t)bx * 0x8DA6B343U ^ (uint32_t)bz * 0xD8163841U;
@@ -1139,12 +1139,23 @@ uint32_t block_serial(int bx, int bz) {
     return g_block_serial[block_serial_slot(bx, bz)].load(std::memory_order_acquire);
 }
 
-uint32_t fill_serial(int tx, int tz) {
-    return g_fill_serial[tile_serial_slot(tx, tz)].load(std::memory_order_acquire);
+/// Counted up when a built or placed cell of the stud column changes, AFTER
+/// the change is written: who reads the count first and the cells after never
+/// keeps old cells under the new count. A count a tile (fills) and one for the
+/// world (placed) baked all 13 regions of a tile again for one brick of a
+/// building, 4 of them changed (Docs/HandoffEditCells.md 5e).
+static inline size_t brick_serial_slot(int x, int z) {
+    uint32_t h = (uint32_t)x * 0x8DA6B343U ^ (uint32_t)z * 0xD8163841U;
+    h ^= h >> 16;
+    return (size_t)(h & (BRICK_SERIAL_SLOTS - 1));
 }
 
-uint32_t placed_serial() {
-    return g_placed_serial.load(std::memory_order_acquire);
+static inline void bump_brick_serial(int x, int z) {
+    g_brick_serial[brick_serial_slot(x, z)].fetch_add(1, std::memory_order_release);
+}
+
+uint32_t brick_serial(int x, int z) {
+    return g_brick_serial[brick_serial_slot(x, z)].load(std::memory_order_acquire);
 }
 
 uint64_t tile_version(int tx, int tz) {
@@ -1232,14 +1243,12 @@ void set_edit(int x, int yp, int z, int material) {
     light_note(x, yp, z);
     bump_tiles_near(x, z);
     bump_block_serial(x, z);
-    {
-        // Built cells (built_cell: an edit filled them) are bricks of the
-        // old pattern, which crosses mesh regions: their serial (5a).
-        int32_t old = 0;
-        if (material != MAT_AIR || (g_edits.find((uint64_t)pack_cell(x, yp, z), old) && old > 0)) {
-            g_fill_serial[tile_serial_slot(floor_div(x, TILE), floor_div(z, TILE))].fetch_add(1, std::memory_order_relaxed);
-        }
-    }
+    // Built cells (built_cell: an edit filled them) are bricks of the old
+    // pattern, which crosses mesh regions, and placed ones their own shape:
+    // the column's serial, counted once all is written (below).
+    int32_t old_edit = 0;
+    bool brick_changed = material != MAT_AIR
+            || (g_edits.find((uint64_t)pack_cell(x, yp, z), old_edit) && old_edit > 0);
     // Any other edit to a placed brick's cell makes it ground again (a
     // placement marks it after its fill_box: BrickTerrain::mark_placed).
     if (g_placed.size() > 0) {
@@ -1247,7 +1256,7 @@ void set_edit(int x, int yp, int z, int material) {
         int32_t pv;
         if (g_placed.find(pk, pv) && pv != 0) {
             g_placed.put(pk, 0);
-            g_placed_serial.fetch_add(1, std::memory_order_relaxed);
+            brick_changed = true;
         }
     }
     const uint64_t tk = (uint64_t)tile_key(floor_div(x, TILE), floor_div(z, TILE));
@@ -1273,6 +1282,9 @@ void set_edit(int x, int yp, int z, int material) {
     bump_tiles_near(x, z);
     // The kept live cells of every tile and section that holds it.
     live_write(x, yp, z, material);
+    if (brick_changed) {
+        bump_brick_serial(x, z);
+    }
 }
 
 int highest_edit_near(int tx, int tz) {
@@ -1315,7 +1327,6 @@ void clear_edits() {
     g_tile_floor.clear();
     g_tile_ceiling.clear();
     g_placed.clear();
-    g_placed_serial.fetch_add(1, std::memory_order_relaxed);
     g_regions.clear();
 }
 
@@ -1741,16 +1752,24 @@ void live_keep(LiveStore &st, uint64_t k, uint32_t field, uint64_t ver0, LiveCel
         return;
     }
     if (st.tiles.size() >= LIVE_MAX && st.tiles.find(k) == st.tiles.end()) {
+        // The surface tiles round the eye stay: streamed in first, they were
+        // the least recently used, out as the rest of the near square came,
+        // and the next shot there built its tile's cells again on the main
+        // thread (10-50 ms, Docs/HandoffEditCells.md 5e).
+        const bool ring = &st == &g_live && g_light_cx.load(std::memory_order_relaxed) != INT_MIN;
+        const auto stays = [&](const LiveStore::Entry &e) { return ring && light_ring(e.cells.tx, e.cells.tz); };
         std::vector<uint64_t> used;
         used.reserve(st.tiles.size());
         for (const auto &e : st.tiles) {
-            used.push_back(e.second.used);
+            if (!stays(e.second)) {
+                used.push_back(e.second.used);
+            }
         }
         const size_t q = used.size() / 4;
         std::nth_element(used.begin(), used.begin() + q, used.end());
         const uint64_t cut = used[q];
         for (auto it = st.tiles.begin(); it != st.tiles.end();) {
-            it = it->second.used <= cut ? st.tiles.erase(it) : std::next(it);
+            it = it->second.used <= cut && !stays(it->second) ? st.tiles.erase(it) : std::next(it);
         }
     }
     ++st.made;
@@ -4483,7 +4502,7 @@ int BrickTerrain::mark_placed(Vector3i lo, Vector3i hi, int material) {
                 }
                 g_placed.put((uint64_t)pack_cell(x, cc, z), placed_code(x - x0, z - z0, sx, sz));
                 bump_tiles_near(x, z);
-                g_placed_serial.fetch_add(1, std::memory_order_relaxed);
+                bump_brick_serial(x, z);
                 ++n;
             }
         }
@@ -4563,6 +4582,7 @@ int BrickTerrain::set_placed(const PackedInt32Array &cells) {
     int n = 0;
     for (int64_t i = 0; i + 3 < cells.size(); i += 4) {
         g_placed.put((uint64_t)pack_cell(cells[i], cells[i + 1], cells[i + 2]), cells[i + 3]);
+        bump_brick_serial(cells[i], cells[i + 2]);
         ++n;
     }
     return n;
@@ -12638,8 +12658,46 @@ struct H64 {
     }
 };
 
-/// What every region of a tile reads alike: the field, the switches, the
-/// fills and placed bricks near.
+/// The brick serials (brick_serial) of every column a tile's regions may read
+/// a built or placed brick of, taken BEFORE its sample.
+struct BrickSerials {
+    /// A region's cells and HALO (2) round them ask their bricks; the old
+    /// pattern's (bond_rect) reads 3 studs from the cell asked.
+    static constexpr int REACH = 5;
+    static constexpr int PAD = 15 + REACH;   ///< an odd square cut by the tile edge
+    static constexpr int SIDE = TILE + 2 * PAD;
+    int tx, tz;
+    std::vector<uint32_t> v;
+    BrickSerials(int p_tx, int p_tz) : tx(p_tx), tz(p_tz), v((size_t)SIDE * SIDE) {
+        for (int z = 0; z < SIDE; ++z) {
+            for (int x = 0; x < SIDE; ++x) {
+                v[(size_t)x + (size_t)SIDE * z] = brick_serial(tx * TILE + x - PAD, tz * TILE + z - PAD);
+            }
+        }
+    }
+    /// Region R's: its whole pattern square(s) -- a brick cut by a built cell
+    /// is cut whole -- and REACH round them.
+    void hash(H64 &h, const RegionRect &R) const {
+        int x0 = R.x0, z0 = R.z0, x1 = R.x1, z1 = R.z1;
+        if (R.parity == 1) {
+            const int off = brick::fit_square_offset();
+            const int gx = tx * TILE, gz = tz * TILE;
+            x0 = off + 16 * floor_div(gx + R.x0 - off, 16) - gx;
+            z0 = off + 16 * floor_div(gz + R.z0 - off, 16) - gz;
+            x1 = off + 16 * (floor_div(gx + R.x1 - 1 - off, 16) + 1) - gx;
+            z1 = off + 16 * (floor_div(gz + R.z1 - 1 - off, 16) + 1) - gz;
+        }
+        x0 = std::max(x0 - REACH + PAD, 0);
+        z0 = std::max(z0 - REACH + PAD, 0);
+        x1 = std::min(x1 + REACH + PAD, SIDE);
+        z1 = std::min(z1 + REACH + PAD, SIDE);
+        for (int z = z0; z < z1; ++z) {
+            h.bytes(&v[(size_t)x0 + (size_t)SIDE * z], (size_t)(x1 - x0) * sizeof(uint32_t));
+        }
+    }
+};
+
+/// What every region of a tile reads alike: the field, the switches.
 static uint64_t region_global_hash(int tx, int tz, bool behind_baked, bool tops, uint8_t mat0) {
     H64 h;
     h.u64(field_serial());
@@ -12650,12 +12708,6 @@ static uint64_t region_global_hash(int tx, int tz, bool behind_baked, bool tops,
             | ((uint64_t)(g_edge_slopes ? 1u : 0u) << 24) | ((uint64_t)(g_calm_ground ? 1u : 0u) << 25));
     h.u64(g_edge_slopes && BrickFluid::get_sea_on() ? (uint64_t)(uint32_t)BrickFluid::get_sea_course() : ~0ULL);
     h.u64(detail_rm_serial(tx, tz));
-    for (int dz = -1; dz <= 1; ++dz) {
-        for (int dx = -1; dx <= 1; ++dx) {
-            h.u64(fill_serial(tx + dx, tz + dz));
-        }
-    }
-    h.u64(placed_serial());
     return h.h;
 }
 
@@ -12710,7 +12762,8 @@ static bool region_edge_hit(const RegionOut &r) {
 /// the sample it reads the next tiles' cells: their edge serials.
 static uint64_t region_geo_hash(uint64_t *parts, const TileSample &s, const RegionRect &R, const std::vector<Piece> &pieces,
         const std::vector<int32_t> &owner, const std::vector<uint8_t> *behind, const ColBands &cols,
-        uint64_t global, int tx, int tz, const std::vector<int16_t> *blo, const std::vector<int16_t> *bhi) {
+        uint64_t global, int tx, int tz, const std::vector<int16_t> *blo, const std::vector<int16_t> *bhi,
+        const BrickSerials &bricks) {
     // Cells beside a face, and the cell beside that (the edge probes); a
     // face's brick is in its region's square (pattern bricks never cross one).
     constexpr int HALO = 2;
@@ -12752,6 +12805,7 @@ static uint64_t region_geo_hash(uint64_t *parts, const TileSample &s, const Regi
             }
         }
     }
+    bricks.hash(hc, R);
     const int ytop = s.y0 + s.ysize;
     hc.u64((uint64_t)(uint32_t)lo | ((uint64_t)(uint32_t)hi << 32));
     hc.u64(lo < s.y0 ? (uint64_t)(uint32_t)s.y0 : 0);
@@ -12941,10 +12995,10 @@ struct RegionCache {
     /// Why kept regions were baked again: global, cells, behind, pieces, edges.
     std::atomic<int64_t> why[5] = { 0, 0, 0, 0, 0 };
     /// Which part of the global hash changed for a tile since its last bake
-    /// (field, flags -- sky, behind, tops, mat0 --, fills, placed): 5d.
-    std::atomic<int64_t> why_global[4] = { 0, 0, 0, 0 };
+    /// (field, flags -- sky, behind, tops, mat0): 5d.
+    std::atomic<int64_t> why_global[2] = { 0, 0 };
     std::mutex glock;
-    std::unordered_map<uint64_t, std::array<uint64_t, 4>> gparts;
+    std::unordered_map<uint64_t, std::array<uint64_t, 2>> gparts;
     /// Why kept regions were lit again: not kept light (or lava), the log, a walk.
     std::atomic<int64_t> why_light[3] = { 0, 0, 0 };
 };
@@ -13026,9 +13080,8 @@ static void region_cache_stats(Dictionary &d, bool reset) {
             g_rcache->why_light[k] = 0;
         }
     }
-    static const char *WHYG[4] = { "region_global_field", "region_global_flags", "region_global_fills",
-        "region_global_placed" };
-    for (int k = 0; k < 4; ++k) {
+    static const char *WHYG[2] = { "region_global_field", "region_global_flags" };
+    for (int k = 0; k < 2; ++k) {
         d[WHYG[k]] = g_rcache->why_global[k].load();
         if (reset) {
             g_rcache->why_global[k] = 0;
@@ -13259,6 +13312,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     const uint64_t t0 = Time::get_singleton()->get_ticks_usec();
 
     const uint64_t cell_seq0 = cell_log_seq();   // before the sample (5c)
+    const BrickSerials bricks0(tx, tz);   // and these
     TileSample s;
     const std::shared_ptr<const brick::TilePack> packed = brick::packed_tile(tx, tz, s);
     const std::vector<Piece> &pieces = packed->pieces;
@@ -14958,20 +15012,13 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     const uint64_t global = region_global_hash(tx, tz, behind_baked, tops_view, mat0);
     {
         // Which part of it moved since this tile's last bake (a count, 5d).
-        uint64_t fills = 0;
-        for (int dz = -1; dz <= 1; ++dz) {
-            for (int dx = -1; dx <= 1; ++dx) {
-                fills = fills * 1000003ULL + fill_serial(tx + dx, tz + dz);
-            }
-        }
-        const std::array<uint64_t, 4> now = { (uint64_t)field_serial(),
+        const std::array<uint64_t, 2> now = { (uint64_t)field_serial(),
             (behind_baked ? 2u : 0u) | (tops_view ? 4u : 0u) | ((uint64_t)mat0 << 8)
-                    | (g_sky_light.load(std::memory_order_relaxed) ? 1u : 0u),
-            fills, (uint64_t)placed_serial() };
+                    | (g_sky_light.load(std::memory_order_relaxed) ? 1u : 0u) };
         std::lock_guard<std::mutex> lk(g_rcache->glock);
         auto it = g_rcache->gparts.find(piece_key(tx, tz));
         if (it != g_rcache->gparts.end()) {
-            for (int k = 0; k < 4; ++k) {
+            for (int k = 0; k < 2; ++k) {
                 if (it->second[k] != now[k]) {
                     g_rcache->why_global[k].fetch_add(1);
                 }
@@ -14987,7 +15034,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         uint64_t parts[5] = { 0, 0, 0, 0, 0 };
         const uint64_t geo = regioned ? region_geo_hash(parts, s, regs[i], pieces, owner,
                 behind_baked ? &behind : nullptr, cols, global, tx, tz,
-                behind_baked ? &bcol_lo : nullptr, behind_baked ? &bcol_hi : nullptr) : 0;
+                behind_baked ? &bcol_lo : nullptr, behind_baked ? &bcol_hi : nullptr, bricks0) : 0;
         const bool edge_hit = keep && i < kept_r.size() && kept_r[i] && region_edge_hit(*kept_r[i]);
         if (keep && i < kept_r.size() && kept_r[i] && kept_r[i]->geo == geo && kept_r[i]->geo_ok && !edge_hit) {
             use[i] = kept_r[i];
@@ -15601,6 +15648,7 @@ static Dictionary build_section_impl(int tx, int sy, int tz, bool use_cache) {
     } overlay_reset;
     const uint64_t t0 = Time::get_singleton()->get_ticks_usec();
     const uint64_t cell_seq0 = cell_log_seq();   // before the sample (5c)
+    const BrickSerials bricks0(tx, tz);   // and these
     Dictionary stage_ms;
     uint64_t ts = t0;
     auto stage = [&](const char *k) {
@@ -15757,7 +15805,7 @@ static Dictionary build_section_impl(int tx, int sy, int tz, bool use_cache) {
             uint64_t parts[5] = { 0, 0, 0, 0, 0 };
             const uint64_t geo = regioned ? region_geo_hash(parts, s, regs[i], pieces, owner,
                     behind_baked ? &behind : nullptr, cols, global, tx, tz,
-                    behind_baked ? &bcol_lo : nullptr, behind_baked ? &bcol_hi : nullptr) : 0;
+                    behind_baked ? &bcol_lo : nullptr, behind_baked ? &bcol_hi : nullptr, bricks0) : 0;
             const bool edge_hit = keep && i < kept_r.size() && kept_r[i] && region_edge_hit(*kept_r[i]);
             if (keep && i < kept_r.size() && kept_r[i] && kept_r[i]->geo == geo && kept_r[i]->geo_ok && !edge_hit) {
                 use[i] = kept_r[i];
@@ -16429,6 +16477,7 @@ Dictionary BrickTerrain::relight_tile(int tx, int tz, const PackedInt32Array &la
     if (near) {
         const uint64_t ts = Time::get_singleton()->get_ticks_usec();
         new_geo_seq = cell_log_seq();
+        const BrickSerials bricks0(tx, tz);
         const std::shared_ptr<const brick::TilePack> packed = brick::packed_tile(tx, tz, s);
         const std::vector<Piece> &pieces = packed->pieces;
         ColBands cols;
@@ -16467,7 +16516,7 @@ Dictionary BrickTerrain::relight_tile(int tx, int tz, const PackedInt32Array &la
             uint64_t parts[5] = { 0, 0, 0, 0, 0 };
             const uint64_t geo = region_geo_hash(parts, s, regs[i], pieces, packed->owner,
                     behind_baked ? &behind : nullptr, cols, global, tx, tz,
-                    behind_baked ? &bcol_lo : nullptr, behind_baked ? &bcol_hi : nullptr);
+                    behind_baked ? &bcol_lo : nullptr, behind_baked ? &bcol_hi : nullptr, bricks0);
             if (geo == use[i]->geo && region_edge_hit(*use[i])) {
                 geo_why = "edge reads";
                 break;
@@ -17122,6 +17171,23 @@ Dictionary BrickTerrain::section_sample_stats(int tx, int sy, int tz) {
     return sample_report(s, Time::get_singleton()->get_ticks_usec() - t0);
 }
 
+bool BrickTerrain::cells_kept(int tx, int tz) {
+    if (!g_live_on.load(std::memory_order_relaxed) || !biomes_on()) {
+        return true;   // none are kept: nothing to warm
+    }
+    std::lock_guard<std::mutex> lk(g_live.lock);
+    auto it = g_live.tiles.find((uint64_t)tile_key(tx, tz));
+    return it != g_live.tiles.end() && it->second.field == field_serial();
+}
+
+void BrickTerrain::warm_cells(int tx, int tz) {
+    const brick::PartScope part(0);
+    TileSample s;
+    t_sample_lite = true;
+    sample_tile(g_field, tx, tz, s);
+    t_sample_lite = false;
+}
+
 int BrickTerrain::warm_light(int tx, int tz) {
     return warm_light_tile(tx, tz);
 }
@@ -17479,6 +17545,8 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_kept_light"), &BrickTerrain::get_kept_light);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_light_centre", "tile"), &BrickTerrain::set_light_centre);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("warm_light", "tx", "tz"), &BrickTerrain::warm_light);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("cells_kept", "tx", "tz"), &BrickTerrain::cells_kept);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("warm_cells", "tx", "tz"), &BrickTerrain::warm_cells);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("warm_light_section", "tx", "sy", "tz"), &BrickTerrain::warm_light_section);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_below_floor_unnamed", "on"),
         &BrickTerrain::set_below_floor_unnamed);

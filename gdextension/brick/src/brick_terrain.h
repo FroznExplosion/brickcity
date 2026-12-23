@@ -1054,6 +1054,10 @@ public:
     /// first edit there updates them in place instead of falling back to
     /// naming its whole reach. Returns the chunks made (kept ones are free).
     static int warm_light(int tx, int tz);
+    /// Are the tile's live cells kept (a find on it is then a copy, not the
+    /// noise again)? warm_cells makes them: on a worker (mine_world's warming).
+    static bool cells_kept(int tx, int tz);
+    static void warm_cells(int tx, int tz);
     /// The same for deep section (tx, sy, tz): its chunk layer and one each way.
     static int warm_light_section(int tx, int sy, int tz);
     /// An edit wholly under a surface tile's floor (a cave in the deep tier)
