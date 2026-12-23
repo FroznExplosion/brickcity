@@ -91,6 +91,10 @@ func _run() -> void:
 	if _only("stairs"):
 		_check_stairs()
 	city = load("res://scenes/city.tscn").instantiate()
+	# As this was written, whatever the scene is set to play with
+	# (scenes/city.tscn: the user's respawn_buildings = false, 2026-11-22).
+	city.respawn_buildings = true
+	city.brick_budget = 150000
 	root.add_child(city)
 	await _ticks(30)
 	if _only("shell"):

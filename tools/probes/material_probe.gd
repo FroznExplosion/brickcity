@@ -96,6 +96,9 @@ func _damage() -> void:
 	w.apply_hit(c, Vector3(3.5 * 0.35, 4.5 * 0.14, 3.5 * 0.35), 0.3)
 	var hp := w.get_block_hp(c, bid)
 	_ok("a metal brick that survives is left with less", hp > 0 and hp < 255, "hp %d" % hp)
+	# What a loose piece's blast asks before it says nothing happened
+	# (IslandManager.damage): a hurt nobody logged is a brick a replay keeps.
+	_ok("and the hit says it hurt one", w.get_last_hit_hurt() == 1, "%d" % w.get_last_hit_hurt())
 	# Bullets wear (chip_hit) rather than blast: metal wears four times slower.
 	var pistol := StructuralDamage.chip_hp(WeaponClass.builtin(&"pistol"))
 	var chips := {}
@@ -111,9 +114,14 @@ func _damage() -> void:
 				break
 	_ok("a pistol breaks PLA in three, as StructuralDamage says", int(chips.get(0, -1)) == 3,
 			"%d" % int(chips.get(0, -1)))
-	# 85 hp a hit on PLA is 21 on metal: thirteen hits, a little over four times.
-	_ok("and metal in thirteen", int(chips.get(_mat("Metal"), -1)) == 13,
-			"%d" % int(chips.get(_mat("Metal"), -1)))
+	# Four times as tough, four times the hits, from what the pistol wears now
+	# (91 hp a hit since the time-to-kill rebalance of 2026-10-12: twelve; it was
+	# 85, and thirteen). One over at most: the wear is a whole number of hp.
+	var metal_hits := int(chips.get(_mat("Metal"), -1))
+	var metal_due := ceili(StructuralDamage.BRICK_HP
+			* BrickWorld.get_material_toughness(_mat("Metal")) / pistol)
+	_ok("and metal in four times the wear", metal_hits == metal_due or metal_hits == metal_due + 1,
+			"%d hits, %d due at %d hp a hit" % [metal_hits, metal_due, pistol])
 	# The same hits, replayed, land the same.
 	_ok("and the same hits decide the same thing again",
 			_hits_to_kill(_mat("Metal"), true) == metal_rim)

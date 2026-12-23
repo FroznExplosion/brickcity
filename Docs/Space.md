@@ -321,7 +321,12 @@ twins of `_check_log_replays`, and a checkpoint load (`AreaSnapshot.restore`'s h
 Gate: `city.tscn -- --storeys --big` (new): the biggest tower shot at mid-height, first-hit time,
 bricks laid and chunk memory, `--whole` against storey units; the part above falls as one shell
 piece; the building given back and laid again replays its record (`storey_unit_probe` headless checks
-ids and the record round trip).
+ids and the record round trip). Since 2026-12-22 the gate sets `respawn_buildings` and the brick
+budget itself (`city.tscn` carries the user's own: off, 5000), and the log replay at its end counts
+as a check. Counted, it showed two commands wrong: a blast that only weakened bricks of a loose
+piece was not logged (`IslandManager.damage`, `BrickWorld.get_last_hit_hurt`), and an UNLOAD was
+logged for a building already given back, which had the replay lay all of it
+(`StructureReplayer.is_laid`).
 
 ### 5.3b What was built, and what it measured (2026-10-21)
 
