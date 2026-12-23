@@ -43,7 +43,61 @@ func _init() -> void:
 		root.add_child(kerb)
 		kerb.position = Vector3(i * APART, 0.15, 4.0)
 		_pawns.append(Pawn.spawn(root, Vector3(i * APART, 1.0, 0.0), 1))
+	_build_steps()
 	physics_frame.connect(_tick_script)
+
+
+## One brick course to go over (Pawn.STEP_HEIGHT), two that nobody does: a lane
+## each, walked, run, and run by a player's moves (PawnMoves), from STARTS
+## places so that the body meets it at every part of a stride. The kerb above is
+## 0.3 m, and a run was stopped dead by a brick, 0.42, for three months.
+const STARTS := 8
+const STEP_X := -85.0
+var _steppers: Array = []   # [pawn, how, courses, z past the wall]
+
+
+func _build_steps() -> void:
+	for courses: int in [1, 2]:
+		var lane := 0
+		var z := -40.0 * (courses - 1)
+		for how in ["walk", "run", "player"]:
+			for k in STARTS:
+				var x := STEP_X + lane * 3.0
+				lane += 1
+				var wall := StaticBody3D.new()
+				wall.collision_layer = Layers.WORLD
+				var ws := CollisionShape3D.new()
+				var wb := BoxShape3D.new()
+				wb.size = Vector3(2.4, Pawn.BRICK_M * courses, 0.35)
+				ws.shape = wb
+				wall.add_child(ws)
+				root.add_child(wall)
+				wall.position = Vector3(x, wb.size.y * 0.5, z + 4.0)
+				var p := Pawn.spawn(root, Vector3(x, 0.02, z - 0.024 * k), 1)
+				if how == "player":
+					p.moves = PawnMoves.new(p)
+				_steppers.append([p, how, courses, z + 5.0])
+
+
+func _drive_steps(t: int) -> void:
+	for e in _steppers:
+		var it: PawnIntents = (e[0] as Pawn).intents
+		it.move = Vector3(0.0, 0.0, 1.0) if t > 10 and t < 120 else Vector3.ZERO
+		it.run = e[1] != "walk"
+
+
+func _check_steps() -> void:
+	for how in ["walk", "run", "player"]:
+		var over := 0
+		var high := 0
+		for e in _steppers:
+			if e[1] == how and (e[0] as Pawn).feet().z > float(e[3]):
+				if e[2] == 1:
+					over += 1
+				else:
+					high += 1
+		_ok("a course of brick is gone over: %s" % how, over == STARTS, "%d of %d" % [over, STARTS])
+		_ok("and two are not", high == 0, "%d went over" % high)
 
 
 ## The "brain": walk forward over the kerb, run, crouch, strafe, jump.
@@ -69,6 +123,7 @@ func _tick_script() -> void:
 	for i in 2:
 		_drive(_pawns[i], _tick)
 		_path[i].append(_pawns[i].feet() - Vector3(i * APART, 0.0, 0.0))
+	_drive_steps(_tick)
 	if _tick == 95:
 		_ok("a crouch request crouches", _pawns[0].is_crouched())
 	if _tick == SCRIPT_TICKS:
@@ -94,6 +149,7 @@ func _finish() -> void:
 			"worst %.5f m over %d ticks" % [worst, _path[0].size()])
 	_ok("with health, found where a bullet looks for it",
 			a.health != null and a.body.get_node_or_null(^"HealthPool") == a.health)
+	_check_steps()
 	print("\n%d passed, %d failed" % [_pass, _fail])
 	quit(1 if _fail > 0 else 0)
 

@@ -3,6 +3,9 @@ extends SceneTree
 ## Acceptance probe for a squad in the open (Docs/AIPlan.md P6), in an arena.
 ##
 ##     godot --headless --path . --script tools/probes/squad_advance_probe.gd
+##     ... --fixed-fps 30 (before --path) the same in 13 s, not 80: the AI's
+##     clock is the physics tick. Path and cover searches are given so much
+##     time a tick, so no two runs are the same one: judge a change by fifty.
 ##
 ## A squad of four and a player 45 m off behind a low wall, watching them. Rows of
 ## low walls between. On the physics tick:
@@ -32,7 +35,7 @@ var _log := {}
 var _reasons := {}
 var _max_firing := 0
 var _max_tokens := 0
-var _reload_held := 0
+var _asked := 0
 var _order_adv := 0
 
 
@@ -113,8 +116,11 @@ func _advance(now: float) -> void:
 			_reasons[m.mask_state] = int(_reasons.get(m.mask_state, 0)) + 1
 	_max_firing = maxi(_max_firing, firing)
 	_max_tokens = maxi(_max_tokens, a.s.tokens_on(player))
-	# Midway, every suppressor reloads at once.
-	if not _log.has("reload_at") and int(q.events.get("bounds", 0)) >= 3:
+	# Midway, every suppressor reloads at once -- with a mover out in the open,
+	# on its way, and nothing but their fire masking it. (Asked at the third
+	# bound whoever was where, half the time both were behind a wall, or there,
+	# and had nothing to hold for.)
+	if not _log.has("reload_at") and int(q.events.get("bounds", 0)) >= 2 and _exposed():
 		var n := 0
 		for m in members:
 			if m.suppress_point != Vector3.INF:
@@ -127,6 +133,12 @@ func _advance(now: float) -> void:
 			_log["held0"] = _held()
 	if _log.has("reload_at") and not _log.has("held1") and now - float(_log.reload_at) > 2.5:
 		_log["held1"] = _held()
+		# It made a wall in the second its cover's last rounds still masked it:
+		# asked again of the next one.
+		if int(_log.held1) == int(_log.held0) and _asked < 5:
+			_asked += 1
+			for k in ["reload_at", "held0", "held1"]:
+				_log.erase(k)
 	for r in q.reports:
 		if r.order_id == _order_adv and r.kind != SquadMsg.ReportKind.ACCEPTED and not _log.has("adv_report"):
 			_log["adv_report"] = r
@@ -143,6 +155,16 @@ func _advance(now: float) -> void:
 		_log["lkp"] = P0
 		_stage = "search"
 		_t = now
+
+
+## A mover on its way in the player's plain sight, masked by fire alone.
+func _exposed() -> bool:
+	for m in members:
+		if m.masked_move and m.mask_state == Masking.SUPPRESSED and m.assignment != null \
+				and m.pawn.feet().distance_to(m.assignment.point) > 4.0 \
+				and a.s.ai_world.bricks_between(player.eye.global_position, m.pawn.chest()) == 0:
+			return true
+	return false
 
 
 func _held() -> int:
@@ -205,13 +227,18 @@ func _morale(now: float) -> void:
 		_log["from"] = _nearest(player.feet())
 	if _log.has("dropped") and q.play == "fall back" and not _log.has("fell_at"):
 		_log["fell_at"] = now - float(_log.dropped)
-	if _log.has("dropped") and now - float(_log.dropped) > 12.0:
-		_log["to"] = _nearest(player.feet())
+	# How many hold, and where, while it is broken: out of the player's sight
+	# from the first it has rallied 11.7 s on (Squad.RALLY) and is off again,
+	# and asked once at twelve that was a squad not holding.
+	if _log.has("dropped") and q.broken:
 		var holding := 0
 		for m in q.alive():
 			if m.assignment != null and m.assignment.task == SquadMsg.Task.HOLD:
 				holding += 1
-		_log["holding"] = holding
+		if holding >= int(_log.get("holding", 0)):
+			_log["holding"] = holding
+			_log["to"] = _nearest(player.feet())
+	if _log.has("dropped") and now - float(_log.dropped) > 12.0:
 		_log["broken"] = q.broken
 		_stage = "done"
 
