@@ -628,6 +628,7 @@ func generate(s: Dictionary) -> void:
 		mobs.reset()
 	_pending_tiles = Rect2i()
 	_pending_light.clear()
+	_pending_cut.clear()
 	_reanchors = 0
 	_last_reanchor_ms = 0.0
 	collapse.reset()
@@ -2129,9 +2130,13 @@ func terrain_edited(res: Dictionary) -> void:
 		sky_lit.dirty_box(res.light_lo, res.light_hi)
 	tick.call("sky_lit")
 	if _deep != null and res.has("box_lo"):
-		_deep.refresh_box(res.box_lo, res.box_hi)
+		_deep.refresh_box(res.box_lo, res.box_hi, res.get("cut_boxes", PackedInt32Array()))
 	if _islands != null and res.has("box_lo"):
 		_islands.refresh_box(res.box_lo, res.box_hi)
+		# ...and the island pieces drawing a brick it cut over a tile edge.
+		var cut: PackedInt32Array = res.get("cut_boxes", PackedInt32Array())
+		for i in range(0, cut.size() - 5, 6):
+			_islands.refresh_box(Vector3i(cut[i], cut[i + 1], cut[i + 2]), Vector3i(cut[i + 3], cut[i + 4], cut[i + 5]))
 	if _islands != null and res.has("light_lo"):
 		_islands.refresh_box(res.light_lo, res.light_hi)
 	# ...and the deep sections whose cells' light it changed.
@@ -2219,9 +2224,13 @@ func _edit_now(res: Dictionary) -> void:
 	if edit_log_on:
 		parts["water"] = (Time.get_ticks_usec() - t0) / 1000.0
 	if _deep != null and res.has("box_lo"):
-		_deep.refresh_box(res.box_lo, res.box_hi)
+		_deep.refresh_box(res.box_lo, res.box_hi, res.get("cut_boxes", PackedInt32Array()))
 	if _islands != null and res.has("box_lo"):
 		_islands.refresh_box(res.box_lo, res.box_hi)
+		# ...and the island pieces drawing a brick it cut over a tile edge.
+		var cut: PackedInt32Array = res.get("cut_boxes", PackedInt32Array())
+		for i in range(0, cut.size() - 5, 6):
+			_islands.refresh_box(Vector3i(cut[i], cut[i + 1], cut[i + 2]), Vector3i(cut[i + 3], cut[i + 4], cut[i + 5]))
 	if _islands != null and res.has("light_lo"):
 		_islands.refresh_box(res.light_lo, res.light_hi)
 	if _deep != null and res.has("light_lo"):
@@ -2458,13 +2467,14 @@ func _flush_edits() -> void:
 	if edit_batch:
 		_flush_tiles()
 		return
-	if not _pending_tiles.has_area() and _pending_light.is_empty():
+	if not _pending_tiles.has_area() and _pending_light.is_empty() and _pending_cut.is_empty():
 		return
 	var rect := _pending_tiles
 	var far := _light_rect(rect)
 	_pending_tiles = Rect2i()
 	_refresh_in = REFRESH_EVERY
 	_streamer.refresh(rect, _take_light())
+	_refresh_cut(rect)
 	if _sync_far:
 		_far.field_changed(far)
 	else:
@@ -2473,18 +2483,24 @@ func _flush_edits() -> void:
 
 ## edit_batch: the tiles to the streamer now; the far tier's at the batch.
 func _flush_tiles() -> void:
-	if not _pending_tiles.has_area() and _pending_light.is_empty():
+	if not _pending_tiles.has_area() and _pending_light.is_empty() and _pending_cut.is_empty():
 		return
 	var rect := _pending_tiles
 	_pending_tiles = Rect2i()
 	_refresh_in = REFRESH_EVERY
 	_streamer.refresh(rect, _take_light())
+	_refresh_cut(rect)
 
 
 ## LIGHT-ONLY TILES (Docs/HandoffEditCells.md 5c): an edit's `light_tiles`
 ## (named by its light alone) wait here for the streamer's relight, not in
 ## `_pending_tiles`' rectangle (whose tiles are baked whole). Vector2i -> true.
 var _pending_light := {}
+## An edit's `cut_tiles` (BrickTerrain name_cut_bricks: no cell of theirs
+## changed, but a brick across their edge was cut) wait here, not in the
+## rectangle: each is baked in a batch of its own, so the edit's hole is not
+## held back for them. Vector2i -> true.
+var _pending_cut := {}
 
 
 ## An edit's tiles: its light-only ones noted (streamer.light_only), the
@@ -2496,6 +2512,10 @@ func _note_tiles(res: Dictionary) -> Rect2i:
 		var lt: PackedInt32Array = res.get("light_tiles", PackedInt32Array())
 		for i in range(0, lt.size() - 1, 2):
 			light[Vector2i(lt[i], lt[i + 1])] = true
+	var cut := {}
+	var ct: PackedInt32Array = res.get("cut_tiles", PackedInt32Array())
+	for i in range(0, ct.size() - 1, 2):
+		cut[Vector2i(ct[i], ct[i + 1])] = true
 	var lo := Vector2i(1 << 30, 1 << 30)
 	var hi := -lo
 	for i in range(0, tiles.size() - 1, 2):
@@ -2503,11 +2523,22 @@ func _note_tiles(res: Dictionary) -> Rect2i:
 		if light.has(c):
 			_pending_light[c] = true
 			continue
+		if cut.has(c):
+			_pending_cut[c] = true
+			continue
 		lo = Vector2i(mini(lo.x, c.x), mini(lo.y, c.y))
 		hi = Vector2i(maxi(hi.x, c.x), maxi(hi.y, c.y))
 	if lo.x > hi.x:
 		return Rect2i()
 	return Rect2i(lo, hi - lo + Vector2i.ONE)
+
+
+## The cut tiles waiting, refreshed one by one (those in `rect` just were).
+func _refresh_cut(rect: Rect2i) -> void:
+	for c: Vector2i in _pending_cut:
+		if not rect.has_point(c):
+			_streamer.refresh(Rect2i(c, Vector2i.ONE))
+	_pending_cut.clear()
 
 
 ## The light-only tiles waiting, as refresh takes them; cleared.

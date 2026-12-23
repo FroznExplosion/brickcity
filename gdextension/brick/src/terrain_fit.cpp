@@ -2342,6 +2342,17 @@ bool brick::generated_top(int x, int z, int &plate, int &mat) {
     return true;
 }
 
+bool brick::generated_top_kept(int x, int z, int &plate) {
+    const int tx = fdiv(x, TILE), tz = fdiv(z, TILE);
+    const int64_t k = (((int64_t)tx << 32) ^ (int64_t)(uint32_t)tz) ^ ((int64_t)brick::bake_part() << 62);
+    TopCache &tc = top_cache();
+    std::lock_guard<std::mutex> lk(tc.lock);
+    auto it = tc.tiles.find(k);
+    if (it == tc.tiles.end() || it->second.field != brick::field_serial()) return false;
+    plate = it->second.t->plate[(x - tx * TILE) + TILE * (z - tz * TILE)];
+    return true;
+}
+
 int brick::PatternView::medium_max() const {
     return lib_ ? lib_->medium_max : 8;
 }

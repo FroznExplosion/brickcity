@@ -609,17 +609,25 @@ func _drop() -> void:
 
 ## An edit's plate box (fill_box, clear_runs, carve: box_lo / box_hi, cells):
 ## the sections it touches are baked again, behind the drawn ones.
-func refresh_box(lo: Vector3i, hi: Vector3i) -> void:
+## `cut` (its `cut_boxes`, lo and hi, 6 ints each): where bricks it cut lie
+## over a tile edge, past the margin -- the sections there draw them too, in a
+## batch of their own (the edit's hole does not wait for them).
+func refresh_box(lo: Vector3i, hi: Vector3i, cut := PackedInt32Array()) -> void:
 	var keys := _box_keys(lo, hi)
 	for k in keys:
 		_cells_dirty[k] = true
 	_refresh_keys(keys)
+	var over := cut_keys(cut).filter(func(k: Vector3i) -> bool: return not keys.has(k))
+	if not over.is_empty():
+		for k in over:
+			_cells_dirty[k] = true
+		_refresh_keys(over)
 
 
 ## The plates whose light an edit changed (its `light_lo` / `light_hi`): the
 ## sections whose vertices read them. A vertex reads the light cells round a
 ## point half a cell out, and a behind vertex walks into its sample's margin
-## first: 3 studs past a section's edge (light_name_cell's READ, as tiles are
+## first: 4 studs past a section's edge (light_name_cell's READ, as tiles are
 ## named) and 2 courses over and under it (Docs/HandoffEditCells.md 7: a cave
 ## shot 2 studs past a tile edge left the next section's light stale).
 func refresh_light_box(lo: Vector3i, hi: Vector3i) -> void:
@@ -673,7 +681,7 @@ func _refresh_keys(keys: Array) -> void:
 ## edge and a guard plate over and under it -- the studs clear_runs names
 ## tiles by. `m` / `my`: studs and plates out.
 const EDIT_MARGIN := 2
-const LIGHT_READ := 3
+const LIGHT_READ := 4
 const LIGHT_PLATES := 6
 func _box_keys(lo: Vector3i, hi: Vector3i, m := EDIT_MARGIN, my := 1) -> Array[Vector3i]:
 	var tile := BrickTerrain.get_tile_studs()
@@ -685,6 +693,16 @@ func _box_keys(lo: Vector3i, hi: Vector3i, m := EDIT_MARGIN, my := 1) -> Array[V
 		for y in range(a.y, b.y + 1):
 			for x in range(a.x, b.x + 1):
 				out.append(Vector3i(x, y, z))
+	return out
+
+
+## The sections holding an edit's `cut_boxes`.
+func cut_keys(cut: PackedInt32Array) -> Array[Vector3i]:
+	var out: Array[Vector3i] = []
+	for i in range(0, cut.size() - 5, 6):
+		for k in _box_keys(Vector3i(cut[i], cut[i + 1], cut[i + 2]), Vector3i(cut[i + 3], cut[i + 4], cut[i + 5]), 0):
+			if not out.has(k):
+				out.append(k)
 	return out
 
 

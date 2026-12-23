@@ -747,6 +747,7 @@ func _land_column(c: Dictionary) -> void:
 	var lo := Vector3i(1 << 30, 1 << 30, 1 << 30)
 	var hi := -lo
 	var tiles := {}
+	var cut := PackedInt32Array()
 	for j in mats.size():
 		var y0 := bottom + j * 3
 		var r: Dictionary = BrickTerrain.fill_box(Vector3i(int(c.x), y0, int(c.z)),
@@ -755,6 +756,7 @@ func _land_column(c: Dictionary) -> void:
 			continue
 		lo = Vector3i(mini(lo.x, r.box_lo.x), mini(lo.y, r.box_lo.y), mini(lo.z, r.box_lo.z))
 		hi = Vector3i(maxi(hi.x, r.box_hi.x), maxi(hi.y, r.box_hi.y), maxi(hi.z, r.box_hi.z))
+		cut.append_array(r.get("cut_boxes", PackedInt32Array()))
 		var t: PackedInt32Array = r.tiles
 		for q in range(0, t.size(), 2):
 			tiles[Vector2i(t[q], t[q + 1])] = true
@@ -764,7 +766,7 @@ func _land_column(c: Dictionary) -> void:
 	var flat := PackedInt32Array()
 	for t in tiles:
 		flat.append_array([t.x, t.y])
-	world.terrain_edited({"tiles": flat, "box_lo": lo, "box_hi": hi, "changed": 1})
+	world.terrain_edited({"tiles": flat, "box_lo": lo, "box_hi": hi, "changed": 1, "cut_boxes": cut})
 
 
 static var _colours := {}

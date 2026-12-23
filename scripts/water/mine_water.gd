@@ -397,6 +397,7 @@ func apply(res: Dictionary) -> void:
 	var blo := Vector3i(1 << 30, 1 << 30, 1 << 30)
 	var bhi := -blo
 	var any := 0
+	var cut := PackedInt32Array()
 	for i in range(0, terr.size(), 5):
 		var lo := Vector3i(terr[i], terr[i + 2], terr[i + 1])
 		var hi := Vector3i(terr[i], terr[i + 3], terr[i + 1])
@@ -405,6 +406,7 @@ func apply(res: Dictionary) -> void:
 			continue
 		any += 1
 		rock_laid += 1
+		cut.append_array(r.get("cut_boxes", PackedInt32Array()))
 		var tl: PackedInt32Array = r["tiles"]
 		for k in range(0, tl.size(), 2):
 			tiles[Vector2i(tl[k], tl[k + 1])] = true
@@ -419,7 +421,7 @@ func apply(res: Dictionary) -> void:
 		# stays where it formed, over water too, so it dams the lava (it fell
 		# as loose bricks and the lava ran on, for ever -- the user,
 		# 2026-11-23). Adding ground takes no one's support: no survey.
-		host.terrain_edited({"tiles": flat, "box_lo": blo, "box_hi": bhi, "changed": any, "anchored": true})
+		host.terrain_edited({"tiles": flat, "box_lo": blo, "box_hi": bhi, "changed": any, "anchored": true, "cut_boxes": cut})
 
 
 ## An edit's result (fill_box, carve, clear_runs): its plate box. Ground

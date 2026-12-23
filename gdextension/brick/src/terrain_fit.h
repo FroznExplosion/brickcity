@@ -163,6 +163,9 @@ bool fit_top(TopFitMemo &memo, int x, int course, int z, uint64_t cls,
 /// Column (x, z)'s GENERATED top plate and the material there (edits
 /// ignored), kept by tile. False without the biome generator.
 bool generated_top(int x, int z, int &plate, int &mat);
+/// ...its plate only if the tile's tops are kept (nothing generated): false
+/// when no bake has asked them.
+bool generated_top_kept(int x, int z, int &plate);
 /// A group let go of at least this many cells floats (the world's
 /// "float_cells"; 0 never). Docs/TerrainRegions.md 11.
 int fit_float_cells();
