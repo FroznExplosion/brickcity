@@ -59,6 +59,8 @@ func _run() -> void:
 	root.add_child(city)
 	city.islands.snap_by_tree = by_tree
 	await _ticks(30)
+	_ok("the crumbs' shader is built at load, not in the first blast",
+			city.islands.crumbler.is_warm())
 	city.world.set_components_check(true)
 	city.world.set_index_check(true)
 	var rng := RandomNumberGenerator.new()
@@ -122,13 +124,15 @@ func _run() -> void:
 			int(bc[0]) > 500 and int(bc[1]) + int(bc[2]) + undrawn == int(bc[0])
 			and int(bc[2]) * 2 > int(bc[0]),
 			"%d killed: %d in a core, %d thrown, %d not drawn" % [bc[0], bc[1], bc[2], undrawn])
-	# About 0.02 ms a brick and 1.5 ms the worst blast (48 bricks, or the first
-	# of a size, which makes its mesh), 2026-10-13; the lines are well clear of
-	# both, for a machine with other work on.
+	# About 0.02 ms a brick (2026-12-23), the line well clear of it for a machine
+	# with other work on. How many blasts are slow, not how slow the worst one
+	# is: on a busy machine a blast of one brick is stopped for 5-60 ms by
+	# whatever else runs, anywhere in it, a few times in a run.
+	var thrown: Array = isl.blast_throw_ms
 	_ok("and throwing them is a small part of a blast",
-			isl.blast_throw_ms[1] < 5.0 and isl.blast_throw_ms[0] < float(bc[2]) * 0.08,
-			"%.1f ms for %d bricks, %.2f ms the worst blast" % [
-				isl.blast_throw_ms[0], int(bc[2]), isl.blast_throw_ms[1]])
+			float(thrown[0]) < float(bc[2]) * 0.08 and int(thrown[3]) * 50 <= int(thrown[2]),
+			"%.1f ms for %d bricks; %d of %d blasts over %.0f ms, %.2f ms the worst" % [thrown[0],
+				int(bc[2]), thrown[3], thrown[2], IslandManager.BLAST_THROW_SLOW_MS, thrown[1]])
 	# And when the firing stops, nothing is left moving or hanging: everything
 	# settles (the watchdog and support_gone are what say so, not this probe).
 	var moving := 0

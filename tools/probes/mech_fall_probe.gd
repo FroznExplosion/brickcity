@@ -4,12 +4,14 @@ extends SceneTree
 ##
 ##     godot --headless --path . --script tools/probes/mech_fall_probe.gd
 ##
-## Three towers of five storeys -- walls six courses high, floors of 10x10 plates
+## Four towers of five storeys -- walls six courses high, floors of 10x10 plates
 ## on the walls and on four posts -- and a mech dropped onto each roof:
 ##
 ##   from 5 bricks     it lands: nothing breaks
 ##   from 6 bricks     it breaks the roof and stops on the next floor down
 ##   from 12 bricks    it breaks three floors and stops on the fourth down
+##   from two of the   the same three (A12's "two storeys, about three"): what a
+##   city's storeys    floor costs has to follow how high a storey is
 ##
 ## Every break is a command (SHEAR, whole) in a log; a client building the same
 ## towers and applying the log has the same blocks let go.
@@ -26,7 +28,8 @@ var _pass := 0
 var _fail := 0
 var a: Arena
 var log := DamageLog.new()
-var drops := [5.0, 6.0, 12.0]
+var drops := [5.0, 6.0, 12.0,
+		2.0 * TowerRecipe.STOREY_PLATES / TowerRecipe.PLATES_PER_COURSE]
 var towers: Array[int] = []
 var mechs: Array[Mech] = []
 var _settled := {}
@@ -167,12 +170,12 @@ func _floor_of(y: float) -> int:
 
 func _finish() -> void:
 	physics_frame.disconnect(_on_tick)
-	var want := [0, 1, 3]
+	var want := [0, 1, 3, 3]
 	for i in mechs.size():
 		var m := mechs[i]
 		var on := _floor_of(m.feet().y)
 		var judged := m.fall.landings.map(func(l): return "%.1f%s" % [float(l[1]), "!" if l[2] else ""])
-		_ok("dropped from %d bricks it breaks %d floor(s) and stops on floor %d" % [int(drops[i]),
+		_ok("dropped from %.1f bricks it breaks %d floor(s) and stops on floor %d" % [float(drops[i]),
 				want[i], STOREYS - want[i]],
 				m.fall.breaks == want[i] and on == STOREYS - want[i],
 				"%d broken, on floor %d; landings in bricks of energy %s" % [m.fall.breaks, on, judged])
