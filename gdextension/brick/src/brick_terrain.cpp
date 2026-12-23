@@ -13349,14 +13349,6 @@ static uint64_t region_geo_hash(uint64_t *parts, const TileSample &s, const Regi
     }
     lo -= 3 * PLATES_PER_CELL + 1;   // a tall brick's courses under its exposed one
     hi += 1;
-    if (R.y0 != INT_MIN || R.y1 != INT_MAX) {
-        // A height band (step 7) reads its own plates and a few courses
-        // round them (a face's neighbour, a tall brick under it, a detail
-        // piece's step 4 courses off): only those.
-        h.u64(((uint64_t)(uint32_t)R.y0 << 32) | (uint32_t)R.y1);
-        lo = std::max(lo, R.y0 - BAND_HALO);
-        hi = std::min(hi, R.y1 - 1 + BAND_HALO);
-    }
     // The behind cells here, wherever the air that exposed their bricks is.
     if (blo != nullptr) {
         for (int z = wz0; z < wz1; ++z) {
@@ -13367,6 +13359,22 @@ static uint64_t region_geo_hash(uint64_t *parts, const TileSample &s, const Regi
                     hi = std::max(hi, (int)(*bhi)[(size_t)i] + 2);
                 }
             }
+        }
+    }
+    if (R.y0 != INT_MIN || R.y1 != INT_MAX) {
+        // A height band (step 7) reads its own plates and a few courses
+        // round them (a face's neighbour, a tall brick under it, a detail
+        // piece's step 4 courses off): only those. After the behind cells
+        // above: they widened a band to its whole column again, and a shot
+        // at a wall baked every band of it (5h).
+        h.u64(((uint64_t)(uint32_t)R.y0 << 32) | (uint32_t)R.y1);
+        // (The end bands have no edge: INT_MIN - 13 wraps round to no plates
+        // at all, and they were used again whatever changed in them.)
+        if (R.y0 != INT_MIN) {
+            lo = std::max(lo, R.y0 - BAND_HALO);
+        }
+        if (R.y1 != INT_MAX) {
+            hi = std::min(hi, R.y1 - 1 + BAND_HALO);
         }
     }
     bricks.hash(hc, R);
