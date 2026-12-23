@@ -1121,8 +1121,6 @@ static inline void bump_tiles_near(int x, int z) {
 static constexpr int BLOCK_SERIAL_STUDS = 4;
 static constexpr int BLOCK_SERIAL_SLOTS = 1 << 16;
 static std::atomic<uint32_t> g_block_serial[BLOCK_SERIAL_SLOTS];
-static constexpr int BRICK_SERIAL_SLOTS = 1 << 16;
-static std::atomic<uint32_t> g_brick_serial[BRICK_SERIAL_SLOTS];
 
 static inline size_t block_serial_slot(int bx, int bz) {
     uint32_t h = (uint32_t)bx * 0x8DA6B343U ^ (uint32_t)bz * 0xD8163841U;
@@ -1144,18 +1142,54 @@ uint32_t block_serial(int bx, int bz) {
 /// keeps old cells under the new count. A count a tile (fills) and one for the
 /// world (placed) baked all 13 regions of a tile again for one brick of a
 /// building, 4 of them changed (Docs/HandoffEditCells.md 5e).
-static inline size_t brick_serial_slot(int x, int z) {
-    uint32_t h = (uint32_t)x * 0x8DA6B343U ^ (uint32_t)z * 0xD8163841U;
-    h ^= h >> 16;
-    return (size_t)(h & (BRICK_SERIAL_SLOTS - 1));
+///
+/// A page a tile, made at its first count and never freed (a pointer to one
+/// stays good): no two columns share a count. Hashed into 65,536 slots, a room
+/// built anywhere counted up ~1 % of all columns, a region reads ~700 of them,
+/// and the first shot on ground beside a building baked all 13 regions
+/// (Docs/HandoffEditCells.md 5g).
+struct BrickSerialPages {
+    typedef std::array<std::atomic<uint32_t>, (size_t)TILE * TILE> Page;
+    std::shared_mutex lock;
+    std::unordered_map<int64_t, std::unique_ptr<Page>> pages;
+};
+static BrickSerialPages *g_brick_serials = new BrickSerialPages();
+
+/// Tile (tx, tz)'s page; null: nothing counted there yet (every count 0).
+static BrickSerialPages::Page *brick_serial_page(int tx, int tz, bool make) {
+    const int64_t k = piece_key(tx, tz);
+    {
+        std::shared_lock<std::shared_mutex> lk(g_brick_serials->lock);
+        auto it = g_brick_serials->pages.find(k);
+        if (it != g_brick_serials->pages.end()) {
+            return it->second.get();
+        }
+    }
+    if (!make) {
+        return nullptr;
+    }
+    std::unique_lock<std::shared_mutex> lk(g_brick_serials->lock);
+    std::unique_ptr<BrickSerialPages::Page> &p = g_brick_serials->pages[k];
+    if (!p) {
+        p = std::make_unique<BrickSerialPages::Page>();
+        for (std::atomic<uint32_t> &v : *p) {
+            v.store(0, std::memory_order_relaxed);
+        }
+    }
+    return p.get();
 }
 
 static inline void bump_brick_serial(int x, int z) {
-    g_brick_serial[brick_serial_slot(x, z)].fetch_add(1, std::memory_order_release);
-}
-
-uint32_t brick_serial(int x, int z) {
-    return g_brick_serial[brick_serial_slot(x, z)].load(std::memory_order_acquire);
+    const int tx = floor_div(x, TILE), tz = floor_div(z, TILE);
+    // A writer counts column by column: its last page, not the lock again.
+    thread_local BrickSerialPages::Page *page = nullptr;
+    thread_local int px = 0, pz = 0;
+    if (page == nullptr || px != tx || pz != tz) {
+        page = brick_serial_page(tx, tz, true);
+        px = tx;
+        pz = tz;
+    }
+    (*page)[(size_t)(x - tx * TILE) + (size_t)TILE * (z - tz * TILE)].fetch_add(1, std::memory_order_release);
 }
 
 uint64_t tile_version(int tx, int tz) {
@@ -1195,6 +1229,14 @@ struct CellLog {
 static CellLog g_cell_log;
 static thread_local Vector3i t_edit_lo, t_edit_hi;
 static thread_local bool t_edit_any = false;
+
+/// THE CLEARS OF WHAT FALLS, numbered (Docs/HandoffEditCells.md 5g): the
+/// collapse takes the next number just before it clears a piece's cells, and a
+/// bake says the last one taken when its sample was done (`clear_epoch`). A
+/// lower one than the piece's: the sample still has the piece, whole.
+static std::atomic<int64_t> g_clear_epoch{ 0 };
+int64_t next_clear_epoch() { return g_clear_epoch.fetch_add(1) + 1; }
+int64_t clear_epoch_now() { return g_clear_epoch.load(); }
 
 static uint64_t cell_log_seq() {
     std::lock_guard<std::mutex> lk(g_cell_log.lock);
@@ -10819,14 +10861,11 @@ static std::atomic<int> g_bake_threads{ 4 };   ///< threads a bake uses, the cal
 static std::atomic<bool> g_sec_crew{ true };
 class BakeCrew {
 public:
-    void run(int n, const std::function<void(int)> &fn) {
-        const int helpers = std::min(g_bake_threads.load(std::memory_order_relaxed) - 1, n - 1);
+    /// False: another bake has this crew (nothing done).
+    bool run(int n, int helpers, const std::function<void(int)> &fn) {
         std::unique_lock<std::mutex> run_lk(run_mx_, std::defer_lock);
-        if (helpers <= 0 || !run_lk.try_lock()) {
-            for (int i = 0; i < n; ++i) {
-                fn(i);
-            }
-            return;
+        if (!run_lk.try_lock()) {
+            return false;
         }
         Job job;
         job.fn = &fn;
@@ -10845,6 +10884,7 @@ public:
         std::unique_lock<std::mutex> lk(mx_);
         done_cv_.wait(lk, [&]() { return job.done.load() == n && active_ == 0; });
         job_ = nullptr;
+        return true;
     }
     void stop() {
         {
@@ -10900,7 +10940,7 @@ private:
             done_cv_.notify_all();
         }
     }
-    std::mutex run_mx_;   ///< one bake at a time has the crew
+    std::mutex run_mx_;   ///< one bake at a time has it
     std::mutex mx_;
     std::condition_variable cv_, done_cv_;
     std::vector<std::thread> threads_;
@@ -10909,7 +10949,33 @@ private:
     int active_ = 0;
     bool stop_ = false;
 };
-static BakeCrew *g_bake_crew = new BakeCrew();
+/// Two: a shot by a tile edge bakes two tiles at once, and its hole shows when
+/// both have landed; with one crew the second ran one region after another
+/// (Docs/HandoffEditCells.md 5g). A crew's threads start at its first job.
+struct BakeCrews {
+    static constexpr int N = 2;
+    BakeCrew c[N];
+    std::atomic<int> use{ N };   ///< set_bake_crews, the A/B
+    void run(int n, const std::function<void(int)> &fn) {
+        const int helpers = std::min(g_bake_threads.load(std::memory_order_relaxed) - 1, n - 1);
+        const int crews = helpers > 0 ? use.load(std::memory_order_relaxed) : 0;
+        for (int k = 0; k < crews; ++k) {
+            if (c[k].run(n, helpers, fn)) {
+                return;
+            }
+        }
+        for (int i = 0; i < n; ++i) {
+            fn(i);
+        }
+    }
+    void stop() {
+        for (BakeCrew &b : c) {
+            b.stop();
+        }
+    }
+};
+static BakeCrews *g_bake_crew = new BakeCrews();
+void BrickTerrain::set_bake_crews(int n) { g_bake_crew->use.store(std::clamp(n, 0, BakeCrews::N)); }
 static std::atomic<uint64_t> g_bake_seq{ 0 };   ///< each tile bake's id (a helper's view is that bake's)
 
 /// One bake's helper threads' own bond views: a helper keeps the same one
@@ -12854,9 +12920,21 @@ struct BrickSerials {
     int tx, tz;
     std::vector<uint32_t> v;
     BrickSerials(int p_tx, int p_tz) : tx(p_tx), tz(p_tz), v((size_t)SIDE * SIDE) {
-        for (int z = 0; z < SIDE; ++z) {
-            for (int x = 0; x < SIDE; ++x) {
-                v[(size_t)x + (size_t)SIDE * z] = brick_serial(tx * TILE + x - PAD, tz * TILE + z - PAD);
+        static_assert(PAD <= TILE, "the tiles next to it hold its reach");
+        for (int dz = -1; dz <= 1; ++dz) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                const BrickSerialPages::Page *p = brick_serial_page(tx + dx, tz + dz, false);
+                if (p == nullptr) {
+                    continue;   // nothing counted there: 0
+                }
+                const int x0 = std::max(dx * TILE, -PAD), x1 = std::min((dx + 1) * TILE, TILE + PAD);
+                const int z0 = std::max(dz * TILE, -PAD), z1 = std::min((dz + 1) * TILE, TILE + PAD);
+                for (int z = z0; z < z1; ++z) {
+                    for (int x = x0; x < x1; ++x) {
+                        v[(size_t)(x + PAD) + (size_t)SIDE * (z + PAD)] =
+                                (*p)[(size_t)(x - dx * TILE) + (size_t)TILE * (z - dz * TILE)].load(std::memory_order_acquire);
+                    }
+                }
             }
         }
     }
@@ -13401,6 +13479,7 @@ static bool lava_near_regions(int tx, int tz, const std::vector<std::shared_ptr<
 void BrickTerrain::set_bake_threads(int n) {
     g_bake_threads.store(std::clamp(n, 1, 8), std::memory_order_relaxed);
 }
+int64_t BrickTerrain::next_clear_epoch() { return brick::next_clear_epoch(); }
 int BrickTerrain::get_bake_threads() { return g_bake_threads.load(std::memory_order_relaxed); }
 
 static Dictionary build_tile_impl(int tx, int tz, bool use_cache);
@@ -13500,6 +13579,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     const BrickSerials bricks0(tx, tz);   // and these
     TileSample s;
     const std::shared_ptr<const brick::TilePack> packed = brick::packed_tile(tx, tz, s);
+    const int64_t clear_epoch = brick::clear_epoch_now();   // after the sample
     const std::vector<Piece> &pieces = packed->pieces;
     const std::vector<int32_t> &owner = packed->owner;
     ColBands cols;
@@ -15514,6 +15594,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     out["owned_cells"] = owned_cells;
     out["entrance"] = s.entrance;
     out["mask_floor"] = s.lo_owned();
+    out["clear_epoch"] = clear_epoch;
     out["stud_count"] = stud_count;
     out["scatter_count"] = scatter_count;
     g_rcache->builds.fetch_add(1);
@@ -15853,6 +15934,7 @@ static Dictionary build_section_impl(int tx, int sy, int tz, bool use_cache) {
     int baked = 0, reused = 0, relit_n = 0;
     bool dark = false;
     const bool have = sample_section(tx, sy, tz, s);
+    out["clear_epoch"] = brick::clear_epoch_now();   // after the sample
     if (have) {
         stage("sample");
         cols.make(s);
@@ -17360,9 +17442,15 @@ bool BrickTerrain::cells_kept(int tx, int tz) {
     if (!g_live_on.load(std::memory_order_relaxed) || !biomes_on()) {
         return true;   // none are kept: nothing to warm
     }
-    std::lock_guard<std::mutex> lk(g_live.lock);
-    auto it = g_live.tiles.find((uint64_t)tile_key(tx, tz));
-    return it != g_live.tiles.end() && it->second.field == field_serial();
+    {
+        std::lock_guard<std::mutex> lk(g_live.lock);
+        auto it = g_live.tiles.find((uint64_t)tile_key(tx, tz));
+        if (it == g_live.tiles.end() || it->second.field != field_serial()) {
+            return false;
+        }
+    }
+    int plate = 0;
+    return !brick::fit_top_enabled() || brick::generated_top_kept(tx * TILE, tz * TILE, plate);
 }
 
 void BrickTerrain::warm_cells(int tx, int tz) {
@@ -17371,6 +17459,12 @@ void BrickTerrain::warm_cells(int tx, int tz) {
     t_sample_lite = true;
     sample_tile(g_field, tx, tz, s);
     t_sample_lite = false;
+    // And its tops as generated, which its bricks are fitted to (pack_tile):
+    // a first shot's bake made them itself, 7-10 ms (HandoffEditCells 5g).
+    if (brick::fit_top_enabled()) {
+        int plate = 0, mat = 0;
+        brick::generated_top(tx * TILE, tz * TILE, plate, mat);
+    }
 }
 
 int BrickTerrain::warm_light(int tx, int tz) {
@@ -17707,6 +17801,8 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_behind_faces", "on"), &BrickTerrain::set_behind_faces);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_mesh_region", "studs"), &BrickTerrain::set_mesh_region);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_mesh_region"), &BrickTerrain::get_mesh_region);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("next_clear_epoch"), &BrickTerrain::next_clear_epoch);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_bake_crews", "n"), &BrickTerrain::set_bake_crews);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_bake_threads", "n"), &BrickTerrain::set_bake_threads);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_bake_threads"), &BrickTerrain::get_bake_threads);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("clear_region_cache"), &BrickTerrain::clear_region_cache);

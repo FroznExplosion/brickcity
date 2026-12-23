@@ -1326,6 +1326,60 @@ Two of the bench's `--check`s failed on main; both were the game.
 - **Still failing, before and after alike**: `--gate=buildings` (6 frames) and
   `--gate=bricks` (near shot 4-5 frames, far 1-2).
 
+### 5g -- the late holes that were left (2026-12-23)
+
+`--gate=buildings` 6 frames, `--gate=bricks` near shot 3-5. Four causes:
+
+- **A room built anywhere made the ground beside it look changed.** 5e's brick
+  serials were hashed into 65,536 slots: a build counts up hundreds, a region
+  reads ~700, so most regions met one, and the first shot there baked all 13
+  (the near shot: 25 of 26 regions, 2-4 of a tile really changed; now 7). A
+  page a tile now (`BrickSerialPages`), no two columns share a count.
+- **A shot's finished bake waited for what fell after it.** Bricks let go over
+  the hole hold its tiles, and `_swap_batch` stopped at any hold. A bake whose
+  sample is older than the clear still draws those bricks, so it swaps now
+  (`_before_holds`, sections too). Older is by number, not by generation: the
+  collapse takes `BrickTerrain.next_clear_epoch()` just before it clears, a
+  bake returns `clear_epoch` as read after its sample. `-- --hold-older`: the
+  old way.
+- **Two tiles, one crew.** The second bake ran its regions one after another.
+  Two crews now (`-- --bake-crews=1`: one). More threads a crew: no gain (a
+  wall shot bakes ~3 regions; bench `--built` 17.7 ms at 6 and 8, 18.4 at 4).
+- **The tops as generated were not warmed**: a first shot's bake made them,
+  7-10 ms. `warm_cells` makes them with the cells, `cells_kept` asks for both.
+
+Wall shots (`--gate=buildings --shots=16`, 3 runs each, alternated, no other
+Godot running, an Android emulator was; the last cause not fixed yet):
+
+| | first shot | the 8 later ones that hit, frames |
+|---|---|---|
+| all on | 4, 4, 4 | mean 2.6, worst 4 |
+| `--bake-crews=1` | 4, 4, 5 | mean 3.0, worst 8 |
+| `--hold-older` | 6, 6, 6 | mean 4.0, worst 12 |
+
+With all four: the wall's first shot 2-3 frames (5 runs), the near shot 1 (2
+runs) and 32 of 32 later near shots by the next frame (11 of 16 before, on a
+busier PC). multibreak: the same with and without (grenades 170-350 ms).
+
+**Still failing:** buildings (2-3 frames). A wall tile's bake is ~18 ms alone,
+~30-40 in the game with two at once; the next frame needs under ~19. It is
+spread out: light 6-9 ms, regions 11-14, behind cells ~4, sample + pack 5.
+bricks' far shot is 1 or 2 frames by chance (bake ~16-20 ms).
+
+**The gates.** The near and the wall shot wait for the warm ring first, as the
+far shot did (the gate jumps, a player walks); `warm_done` asks for the cells
+too. `--shots=N` fires N more and prints each one's frames: a report, and it
+damages the tower, so do not judge that run's later checks. `[shot]` lines say
+where each bake's ms went. handover: "swapped" is now a bake that knew the
+clear (one from before it still draws what falls); each case also runs with the
+block standing first; and a spot on the block is read off the screen every
+frame. That found **falling sand missing for the frame it was let go** (its
+MultiMesh was culled by the last frame's box): `_fall_sand` sets the box.
+
+**Seen, not fixed:** bricks' "no sky light at the dark room's brick corners"
+fails about half its runs (19 bricks at 15), before these changes too.
+multibreak's `hand_block` makes no edit, with the old ways as well.
+
 ### Step 8 -- the final numbers
 
 The bench and breaklag against step 0, and the targets:

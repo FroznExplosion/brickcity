@@ -39,7 +39,7 @@ class World extends Node3D:
 	var gc: Node = null
 	var near := true
 	func terrain_edited(res: Dictionary) -> void: gc.queue(res)
-	func hold_ground(_r, _lo, _hi, _who) -> void: pass
+	func hold_ground(_r, _lo, _hi, _who, _epoch := 0) -> void: pass
 	func unhold_ground(_r, _who) -> void: pass
 	func ground_ready(_r, _lo, _hi, _who) -> bool: return true
 	func swap_ground(_r, _lo, _hi) -> void: pass

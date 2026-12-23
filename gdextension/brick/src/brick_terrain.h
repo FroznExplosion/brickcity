@@ -1219,6 +1219,11 @@ public:
     /// Threads a tile bake uses for its regions, its own included (1: one
     /// after another; Docs/HandoffEditCells.md 5d).
     static void set_bake_threads(int n);
+    /// Crews of helper threads (0-2): how many bakes at once get helpers.
+    static void set_bake_crews(int n);
+    /// The number for the next clear of falling cells, taken just before it
+    /// (a bake's `clear_epoch`; Docs/HandoffEditCells.md 5g).
+    static int64_t next_clear_epoch();
     static int get_bake_threads();
     static void clear_region_cache();
     /// Frees what the module keeps in Godot types (its uninitialize).

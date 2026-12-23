@@ -576,12 +576,13 @@ func _let_sand_go(cols: PackedInt32Array, mats: PackedByteArray) -> void:
 		return
 	if PuzzleSites.runs_sealed(runs):
 		return   # sand on a sealed puzzle stays (Docs/MinePuzzles.md 2.6)
+	var epoch := BrickTerrain.next_clear_epoch()   # just before the clear (_wait)
 	var res: Dictionary = BrickTerrain.clear_runs(runs)
 	if int(res.get("removed", 0)) == 0:
 		return
 	columns_fell += out.size()
 	world.terrain_edited(res)
-	_wait({"kind": "sand", "cols": out}, res)
+	_wait({"kind": "sand", "cols": out}, res, epoch)
 
 
 func _fall_sand(delta: float) -> void:
@@ -638,11 +639,18 @@ func _fall_sand(delta: float) -> void:
 		# Grown, never shrunk every frame: a buffer swapped while drawn.
 		mm.instance_count = maxi(n, maxi(mm.instance_count * 2, 64))
 	mm.visible_instance_count = n
+	# Its box said here: the renderer's own is the last frame's, so sand let go
+	# where none was falling was culled for its first frame (a blink).
+	var stud := BrickWorld.get_stud_metres()
+	var box := AABB()
 	var k := 0
 	for c in _sand:
 		var at: Vector2 = c.at
 		var mats: PackedByteArray = c.mats
 		var lv := _sand_light(c, brick)
+		var col := AABB(Vector3(at.x - stud, float(c.y), at.y - stud),
+				Vector3(stud * 2.0, mats.size() * brick, stud * 2.0))
+		box = col if k == 0 else box.merge(col)
 		for j in mats.size():
 			var p := Vector3(at.x, float(c.y) + (j + 0.5) * brick, at.y)
 			mm.set_instance_transform(k, Transform3D(Basis(), p))
@@ -650,6 +658,8 @@ func _fall_sand(delta: float) -> void:
 			if sky != null:
 				mm.set_instance_custom_data(k, lv)
 			k += 1
+	if k > 0:
+		_sand_mm.custom_aabb = box
 
 
 ## A falling column's light (INSTANCE_CUSTOM: r sky, g block, as 0..1), its
@@ -812,6 +822,7 @@ func _let_group_go(g: PackedInt32Array, times := TERRAIN_TIMES, spin := Vector3.
 			return left.is_empty() or _let_group_go(left, times, spin, awake)
 	if PuzzleSites.runs_sealed(runs):
 		return true   # a sealed puzzle holds what it is joined to (Docs/MinePuzzles.md 2.6)
+	var epoch := BrickTerrain.next_clear_epoch()   # just before the clear (_wait)
 	var res: Dictionary = BrickTerrain.clear_runs(runs)
 	if int(res.get("removed", 0)) == 0:
 		return true
@@ -840,7 +851,7 @@ func _let_group_go(g: PackedInt32Array, times := TERRAIN_TIMES, spin := Vector3.
 	bricks.bake_chunk_async(chunk)
 	groups_let_go += 1
 	bricks_let_go += n
-	_wait({"kind": "piece", "chunk": chunk, "job": [], "spin": spin, "awake": awake}, res)
+	_wait({"kind": "piece", "chunk": chunk, "job": [], "spin": spin, "awake": awake}, res, epoch)
 	return true
 
 
@@ -863,15 +874,17 @@ static func _without(g: PackedInt32Array, gone: PackedInt32Array) -> PackedInt32
 
 ## Wait for the ground: `w` holds the tiles and sections its cells were
 ## cleared from (`res`, clear_runs') until it can be drawn in the same frame
-## they stop drawing it (_release; Docs/MineWorld.md 20).
-func _wait(w: Dictionary, res: Dictionary) -> void:
+## they stop drawing it (_release; Docs/MineWorld.md 20). `epoch`: the clear's
+## number: a bake that sampled before it still draws the piece, and is not held.
+func _wait(w: Dictionary, res: Dictionary, epoch: int) -> void:
 	_owners += 1
 	w["owner"] = "fall%d" % _owners
 	w["rect"] = _tiles_rect(res)
 	w["lo"] = res.get("box_lo")
 	w["hi"] = res.get("box_hi")
 	w["born"] = Time.get_ticks_msec()
-	world.hold_ground(w.rect, w.lo, w.hi, w.owner)
+	w["epoch"] = epoch
+	world.hold_ground(w.rect, w.lo, w.hi, w.owner, epoch)
 	_waiting.append(w)
 
 
