@@ -342,7 +342,13 @@ the pixel part grows and the rest does not: one building ~2.1 + 2.9 x 4.4 = **~1
 does less. That is where the defaults start to matter: at 2560x1600 the close view alone is near
 the 16.6 ms frame.
 
-**The defaults since 2026-11-14** (the user: performance first). They were MSAA 2x, scale 1.0
+**The defaults since 2026-12-23** (the user, from side-by-side pictures; RenderPlan.md 2.1b):
+render scale 1.4 under the 1080-line cap (so ~1.4 of a 768-line screen, 1.0 of 1080, 0.75 of 1440),
+MSAA 2x, FXAA off, SSAO + SSIL on; shadows Low and two cascades stay. ~3.1 ms of GPU on the RTX 3070
+Ti at 1360x768, against 1.6 for the ones below, which were chosen on the Legion Go. A slower card:
+Render Scale first, then Global Illumination.
+
+**The defaults 2026-11-14 to 2026-12-23** (the user: performance first). They were MSAA 2x, scale 1.0
 bilinear, shadows Medium, four cascades; the table above was measured against those. Every test
 window and scripted pass runs on the defaults (TestWindow.use_default_settings), so the gates'
 pictures and numbers moved with them; `--gpucost` now measures each old value put back, and the

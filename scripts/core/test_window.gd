@@ -90,7 +90,7 @@ var _defaulted := false
 ## fading shell -- read 6.1 % one day and 4.7 % the next with nothing in the
 ## far city changed (2026-10-07), under a floor of 5. It is the anti-aliasing:
 ## 8.8 % with MSAA and FXAA off, 6.4 % with FXAA alone, 5.1 % with MSAA alone,
-## 4.7 % with both, which is the menu's default. Brightness, anti-aliasing,
+## 4.7 % with both, the menu's default then. Brightness, anti-aliasing,
 ## shadow quality, render scale, the colour filter, the bindings: a gate's
 ## answer must not depend on what somebody chose in a menu.
 ##
@@ -107,6 +107,14 @@ func use_default_settings() -> void:
 	for def in settings.all_defs():
 		var id: StringName = (def as Dictionary)["id"]
 		settings.set_value(id, settings.default_of(id), false)
+	# -- --set=render_scale:0.75,msaa:0  other values for this run (an A/B of
+	# the defaults), in memory only, as the rest.
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--set="):
+			for pair in arg.trim_prefix("--set=").split(",", false):
+				var kv := pair.split(":")
+				settings.set_value(StringName(kv[0]), str_to_var(kv[1]), false)
+				print("[test window] %s = %s" % [kv[0], settings.get_value(StringName(kv[0]))])
 	# And the keys the project ships with, once MenuSettings has applied the
 	# user's rebinding (a deferred call of its own, queued before this one) --
 	# with the game's own defaults made in code after them (InputDefaults: the

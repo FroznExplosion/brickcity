@@ -97,7 +97,7 @@ Measured on the walk (`--gate=stop --walk --stop-user-settings`, frames over
   (needs a run on a hot chip, same start temperature, the setting on vs off).
 
 - **What**: move `get_viewport().scaling_3d_scale` between about 0.6 and the
-  player's Render Scale (`menu/core/MenuSettings.gd`, `render_scale`, default 0.75)
+  player's Render Scale (`menu/core/MenuSettings.gd`, `render_scale`, default 0.75, 1.4 since 2026-12-23)
   from the GPU frame time, with hysteresis (e.g. drop a step after 30 frames over
   budget, raise one after 120 under). A setting "Dynamic resolution" (on/off, target
   fps).
