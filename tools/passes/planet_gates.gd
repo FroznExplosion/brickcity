@@ -1147,17 +1147,31 @@ func _run_light_gate() -> void:
 			# What the picture shows: the box and the eye, each against without.
 			host.light.hold_exposure = true
 			var with_all := await _screen_mean()
+			# What the grid takes is SKY, so its two pictures are without the
+			# room's lamps (2026-11-04, a day after the check's first numbers):
+			# they light the same with the grid's sky or not, and under them
+			# it read 0.524 against 0.563.
+			var lamps := BrickGridLight.near_max
+			var glow: Variant = pb.brick_material.get_shader_parameter("grid_lamp_energy")
+			BrickGridLight.near_max = 0
+			pb.brick_material.set_shader_parameter("grid_lamp_energy", 0.0)
+			await host._frames(30)
+			var with_grid := await _screen_mean()
+			await _shot("light_gate_inside_no_lamps")
 			pb.brick_material.set_shader_parameter("grid_sky_floor", 1.0)
 			await host._frames(3)
 			var no_box := await _screen_mean()
 			pb.brick_material.set_shader_parameter("grid_sky_floor", BrickGridLight.SKY_FLOOR)
+			BrickGridLight.near_max = lamps
+			pb.brick_material.set_shader_parameter("grid_lamp_energy", glow)
+			await host._frames(30)
 			host.light.attributes.exposure_multiplier = 1.0
 			await host._frames(3)
 			var no_eye := await _screen_mean()
 			host.light.attributes.exposure_multiplier = host.light.exposure
 			host.light.hold_exposure = false
-			print("[light] inside, mean of the picture: %.3f; the grid off %.3f; the eye shut %.3f" % [with_all, no_box, no_eye])
-			_check("the grid darkens the inside", with_all < no_box * 0.9, "%.3f against %.3f" % [with_all, no_box])
+			print("[light] inside, mean of the picture: %.3f; the eye shut %.3f; without lamps %.3f, the grid off too %.3f" % [with_all, no_eye, with_grid, no_box])
+			_check("the grid darkens the inside", with_grid < no_box * 0.9, "%.3f against %.3f" % [with_grid, no_box])
 			_check("the eye brightens it again (AgX squeezes it)", with_all > no_eye * 1.1, "%.3f against %.3f" % [with_all, no_eye])
 		var from: Vector3 = outside + (outside - inside).normalized() * 12.0 + up * 4.0
 		c.look_at_from_position(from, inside, up)

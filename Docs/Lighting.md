@@ -515,7 +515,8 @@ Grid numbers (2026-11-03): the gate's darkest air at eye height in a town
 tower 0.12 sky; a hole knocked in a solid wall takes the air behind it from
 0.69 (the windows nearby) to 0.81 (three steps from the open); a Glow floor
 brick puts 0.72 lamp at eye height over it; the inside picture's mean 0.435
-with the grid, 0.563 without.
+with the grid, 0.563 without. Since rooms have lamps (2026-11-04) the gate takes
+those two without them: 0.432 and 0.487 (2026-12-23); with them, 0.524.
 
 Known limits: the fill at home's
 midnight is often none (its moon under the horizon).

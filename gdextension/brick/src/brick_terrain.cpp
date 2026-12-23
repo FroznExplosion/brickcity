@@ -7112,13 +7112,15 @@ void mask_faces(MeshBuf &m, const TileSample &s, const std::vector<int32_t> &own
                         }
                         // Every face here is a listed brick's (note_brick).
                         m.facet = t_behind != nullptr ? BEHIND_FACE : BOXED_FACE;
-                        // GLASS says so in its material byte (terrain.gdshader
-                        // TERRAIN_GLASS draws it see-through). Only glass: the
-                        // rest of these faces keep the byte as it was.
+                        // Its own material byte: terrain.gdshader draws glass
+                        // see-through by it, and wood and leaves from their
+                        // PBR sets. Until 2026-12-23 only glass was written
+                        // and the rest kept the last piece's: every wood or
+                        // leaf brick with one on top was drawn as printed
+                        // plastic, and a tile whose last piece was wood gave
+                        // its rock the grain (Docs/PbrWood.md 8).
                         const uint8_t mat_was = m.material;
-                        if (material_is_glass(mat)) {
-                            m.material = (uint8_t)MAT_GLASS;
-                        }
+                        m.material = (uint8_t)mat;
                         if (dy < 0) {
                             // Wound a0 -> b0 along Z here: UV.x stays along X.
                             m.quad(Vector3((float)dx, (float)dy, (float)dz), col, bf,
