@@ -36,6 +36,9 @@ var on_lay := Callable()
 var on_unlay := Callable()
 var on_give_way := Callable()
 var on_shell_bricks := Callable()
+## (building id) -> bool: is it in bricks now? `resolve` makes it bricks to
+## answer, which an UNLOAD must not do (apply).
+var is_laid := Callable()
 
 ## piece id -> chunk
 var pieces := {}
@@ -86,6 +89,11 @@ func piece_chunk(id: int) -> int:
 
 ## Apply one committed command. Returns false if its target was not here.
 func apply(e: DamageLog.Entry) -> bool:
+	# Weight taken off a building that has given its bricks back: it went with
+	# them. Logs from before 2026-12-22 say so all the same.
+	if e.kind == DamageLog.Kind.UNLOAD and is_laid.is_valid() and not bool(is_laid.call(e.target)):
+		applied += 1
+		return true
 	match e.kind:
 		DamageLog.Kind.BLAST, DamageLog.Kind.SHEAR, DamageLog.Kind.SEVER, \
 				DamageLog.Kind.SOLVE, DamageLog.Kind.CHIP, DamageLog.Kind.LOAD, DamageLog.Kind.UNLOAD, \

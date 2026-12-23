@@ -8351,6 +8351,7 @@ Dictionary BrickWorld::stability_of_grounding(int chunk_id) {
 // --- damage ----------------------------------------------------------------
 
 PackedInt32Array BrickWorld::apply_hit(int chunk_id, Vector3 world_point, float radius_m) {
+    last_hit_hurt = 0;
     if (solves_live.load(std::memory_order_relaxed) > 0) {
         structural_write(chunk_id);
     }
@@ -8415,6 +8416,7 @@ PackedInt32Array BrickWorld::apply_hit(int chunk_id, Vector3 world_point, float 
             // back a sliver each hit, and a hit that should have finished a
             // brick left it two points of life.
             b.hp = (uint8_t)std::clamp((int)std::floor(left / toughness), 1, 255);
+            ++last_hit_hurt;
             continue;
         }
         c.set_alive(nearest[i].first, false);
@@ -12572,6 +12574,7 @@ void BrickWorld::_bind_methods() {
             &BrickWorld::set_worn_blocks);
     ClassDB::bind_method(D_METHOD("apply_hit", "chunk_id", "world_point", "radius_m"),
             &BrickWorld::apply_hit);
+    ClassDB::bind_method(D_METHOD("get_last_hit_hurt"), &BrickWorld::get_last_hit_hurt);
     ClassDB::bind_method(D_METHOD("separate_near", "chunk_id", "world_point", "radius_m",
                     "max_blocks", "peel"),
             &BrickWorld::separate_near, DEFVAL(0), DEFVAL(false));

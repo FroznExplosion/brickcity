@@ -998,7 +998,10 @@ func _ready() -> void:
 	_windows_mode = "--windows" in args
 	_light_mode = "--light" in args
 	# The scene's settings first, the command line over the top of them.
-	_big = big_shapes or "--big" in args
+	# The interiors gate needs the big towers (Docs/Interiors.md): in the small
+	# city no room is its tower's to take by view at 14 m, and none is free to
+	# shoot at. It asked for `--big` beside it, and failed two checks without.
+	_big = big_shapes or "--big" in args or "--groups" in args or "--rooms" in args
 	_wide = _big and not "--no-wide" in args and not combat_arena and not firefight
 	_city_size = maxi(building_count, 1)
 	_chamfer_mode = "--chamfer" in args
@@ -3179,6 +3182,9 @@ func _storey_hooks(rep: StructureReplayer, reg: BuildingRegistry, map: Callable,
 		reg.materialise(t, storeys)
 		if laid.is_valid():
 			laid.call(t)
+	rep.is_laid = func(id: int) -> bool:
+		var lb := reg.get_building(int(map.call(id)))
+		return lb != null and lb.is_materialised()
 	rep.on_unlay = func(id: int, storeys: PackedInt32Array) -> void:
 		var t: int = map.call(id)
 		if t < 0:
@@ -5579,8 +5585,12 @@ func _wreck_unload_one(piece_id: int, id: int) -> void:
 	var b := registry.get_building(id)
 	if b == null or not authority.may_decide():
 		return
-	if b.is_materialised():
-		world.clear_load(b.chunk, piece_id)
+	# Given back since: the weight went with its bricks, and there is nothing
+	# to tell anybody. Said all the same, it had a replay lay the whole tower
+	# again to take the weight off it.
+	if not b.is_materialised():
+		return
+	world.clear_load(b.chunk, piece_id)
 	var e := DamageLog.Entry.new()
 	e.tick = Engine.get_physics_frames()
 	e.kind = DamageLog.Kind.UNLOAD

@@ -3662,8 +3662,12 @@ func damage(isl: BrickIsland, world_point: Vector3, radius: float, chip := 0) ->
 	e.limit = chip
 	var killed := DamageLog.apply_entry(world, isl.chunk, e)
 	tq = _dms(0, tq)
-	# A chip that killed nothing still took hp, and hp is state.
-	if chip > 0:
+	# A hit that killed nothing still took hp, and hp is state: a chip always,
+	# a blast on anything tougher than PLA. Unlogged, a replay, a load or a
+	# client had bricks standing that the next blast took from the host's (a
+	# piece of the watchtower, the --storeys gate; a building's blasts are
+	# always logged, CityScene._apply_blast).
+	if chip > 0 or (killed.is_empty() and world.get_last_hit_hurt() > 0):
 		_record(e)
 	if killed.is_empty():
 		return
