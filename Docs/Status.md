@@ -1642,6 +1642,13 @@ still after 308 / 551 ticks. The stuck ones were in the heap at the bottom, jitt
 * **Nothing is thrown up.** Two pieces that passed through each other in the air were pushed apart
   at 11 m/s when one landed. A piece rises no faster than `MAX_RISE_SPEED` (4 m/s) unless the wind
   holds it.
+* **Nor fired out sideways** (2026-12-23). That cap acts after the step, and a dozen bricks deep in a
+  section a thousand times their mass were thrown out of it at 100-460 m/s the tick they landed:
+  ten metres gone before the cap saw it, half of them sideways, which `--jam` did not ask about.
+  Nothing leaves a contact faster than what it met there: one that does is put back where it was, and
+  the two pass through each other from then on, as they did in the air (`IslandManager._undo_launch`).
+  The rise cap takes back the way gone as well. `--jam --big`: 7 of 12 runs flung or threw a piece,
+  then 0 of 12; `launch_probe` 6.
 
 After: 0 stuck in five runs; still after 134-236 ticks in the city, 325-435 in the big city.
 
