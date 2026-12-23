@@ -8150,7 +8150,18 @@ func _run_chamfer_pass() -> void:
 	# index buffers draw is read back and set against the bricks left alive.
 	var before: Dictionary = city.brick_near.audit()
 	city._blast(wall + Vector3(0.6, 0.3, 0.2), 1.1)
-	await _frames(20)
+	# Until the hit is through: it is queued, and what it loosens goes over the
+	# next ticks. 20 frames flat was a guess at that, and on this PC they are
+	# over before it (2026-12-23: 0 to 504 triangles of dead bricks still drawn).
+	# The bands must match the bricks once nothing is left to do.
+	var hit_ms := Time.get_ticks_msec()
+	var still := 0
+	while still < 15 and Time.get_ticks_msec() - hit_ms < 10000:
+		await _frames(1)
+		still = still + 1 if city._damage_queue.is_empty() and city._dirty.is_empty() \
+				and city._remesh_queue.is_empty() else 0
+	print("[chamfer] the hit was through after %d ms" % (Time.get_ticks_msec() - hit_ms))
+	_gate_ok("the hit is through within ten seconds", still >= 15)
 	city.brick_near.settle(city.camera.global_position)
 	await _frames(4)
 	var after: Dictionary = city.brick_near.audit()

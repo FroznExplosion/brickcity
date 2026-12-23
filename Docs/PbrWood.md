@@ -294,6 +294,7 @@ read as one stuff:
 | Fades | `pbr_range` / `pbr_far_range` / `pbr_bump`, brick.gdshader's defaults (14 / 60 m): past 60 m the flat colour, as a brick |
 | Printed lines | none on those materials (wood and leaves are not printed, as `MAT_PRINTED` says for bricks) |
 | Near, far, overlay | one shader: the near tiles (`CUSTOM0.r`), the coarse tiers (the same byte) and the brick overlay (`TERRAIN_BOX`, material in `COLOR.a`) all read the material |
+| Every face its own byte | since 2026-12-23. Before, the faces under a tile's top (`mask_faces`) kept the last piece's: a wood or leaf brick with one on top drew as printed plastic, and rock could take a wood floor's grain. `mine_buildings_probe` checks every brick face of a tile |
 | Studs | `printed.gdshader` instances: `push_stud` writes the brick material in the alpha (Wood or Leaf for those terrain materials, PLA otherwise), so a stud on a wood block is wood (`printed_core` already draws PBR from alpha) |
 
 Checks: inventory_probe compares the shader's `TERRAIN_WOOD` / `TERRAIN_LEAVES` with
