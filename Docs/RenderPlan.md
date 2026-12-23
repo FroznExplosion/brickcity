@@ -190,6 +190,13 @@ generated buildings have a far drawing.
 
 Each is its own merge, measured with the pass in section 2 and with `--gate=stop --walk` (hitches).
 
+**F1: done, 2026-12-22** (World view's View distance: Far, the new default, or
+Low, the old one; MineWorld.md 22). Two clean runs of Low, one of Far (the other Far loads ran beside
+other work): generating 1.4-1.6 s Low, 1.7 s Far, as loading waits for the nearest 4 tiles only; the
+rest fills in during play, ground by 5.6 s and trees by 14 s. Fast flight, two runs each: worst frame
+132-164 ms Low, 172-186 Far, 4 and 5-6 frames over 33 ms of 900. Water still runs to 67 m only
+(MineWater.md 6). The original step:
+
 **F1. Raise the limits (small).** Use what is there. Suggested for this PC, by 2.2: trees to 717 m,
 the far ground to 2.15 km at High, 8 detail tiles; about 1 ms each of GPU and main thread. If one
 has to go, the 8 detail tiles: they are the dearest. Check loading time and fast flight first. Keep a "Low" that is today's

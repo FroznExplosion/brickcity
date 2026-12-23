@@ -33,12 +33,15 @@ func _build_content() -> void:
 	content.add_child(p)
 
 	_section(p, "Distance")
+	_distance(p)
 	_int(p, "Full detail radius (tiles)", "detail_tiles",
 			"Ground drawn brick by brick round you. Further costs bakes and memory.")
 	_int(p, "Cave view distance (tiles)", "cave_tiles",
 			"How far caves are drawn underground, past which they fade to black.")
 	_int(p, "Far view distance (tiles of far rings)", "far_tiles",
 			"How far the distant ground reaches. Laid out again on Apply, in the background.")
+	_int(p, "Tree view distance (tiles)", "tree_tiles",
+			"How far trees are drawn. Past the first 25 m they are flat pictures, so far ones cost little.")
 	_pick(p, "Distant ground detail", "far_detail", ["High", "Medium", "Low", "Off"],
 			"How finely the ground past the nearby bricks is shaped. Medium and Low draw a "
 			+ "quarter and a sixteenth of its triangles (Medium about half High's GPU). "
@@ -109,6 +112,25 @@ func _on_back() -> bool:
 
 
 # --- rows --------------------------------------------------------------------
+
+## The distance settings below it, all at once (WorldView.DISTANCES).
+func _distance(p: Control) -> void:
+	var r := _row(p, "View distance",
+			"Sets the distances and the distant ground's detail below together. Low is for weaker PCs.")
+	var o := OptionButton.new()
+	o.name = "ViewDistance"
+	var names: Array = WorldView.DISTANCES.keys()
+	for n in names:
+		o.add_item(n)
+	o.add_item("Custom")
+	o.set_item_disabled(names.size(), true)   # shown, never picked: it is what the rows below make
+	var at := names.find(WorldView.distance_of(v))
+	o.select(at if at >= 0 else names.size())
+	o.item_selected.connect(func(i: int) -> void:
+		v.merge(WorldView.DISTANCES[names[i]], true)
+		_rebuild())
+	r.add_child(o)
+
 
 func _label(t: String) -> Label:
 	var l := Label.new()

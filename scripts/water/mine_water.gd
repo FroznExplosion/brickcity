@@ -58,8 +58,13 @@ var host: Node = null
 ## every run.
 var manual := false
 var sim_radius_m := 90.0
-## The sim radius the world was set up with (detail tiles + 2); `sim_radius_m`
-## is this, or less when water drops at LOD 1.
+## The most detail tiles the sim ring follows. The ground's full detail reaches
+## further since 2026-12-22 (WorldView's Far: 8 tiles) but water that far off
+## is drawn frozen: at 8 the ring held 2.8 x the area, ~3400 cells running for
+## ~85 at 4 in the water gate, and ticks up to 1.6 s (Docs/MineWater.md 6).
+const SIM_TILES := 4
+## The sim radius the world was set up with (detail tiles, SIM_TILES at most,
+## + 2); `sim_radius_m` is this, or less when water drops at LOD 1.
 var _base_sim_m := 90.0
 var _near_tiles := 4
 ## WATER DROPS AT A TERRAIN LOD (Options > Video > Water Drops At; the user,
@@ -191,10 +196,10 @@ func setup(p_host: Node) -> void:
 ## A new world: everything the last one had goes. Returns the sea level the
 ## water uses (snapped to a brick course, 7.2).
 ## The detail radius changed in play (World view's Apply): the water
-## simulates and draws as far as the ground does.
+## is drawn as far as the ground is, and runs out to SIM_TILES of it at most.
 func set_near_tiles(near_tiles: int) -> void:
 	_near_tiles = near_tiles
-	_base_sim_m = float(near_tiles + 2) * TILE_STUDS * BrickWorld.get_stud_metres()
+	_base_sim_m = float(mini(near_tiles, SIM_TILES) + 2) * TILE_STUDS * BrickWorld.get_stud_metres()
 	sim_radius_m = _base_sim_m
 
 
@@ -206,7 +211,7 @@ func reset_world(sea_m: float, near_tiles: int, p_sea_on: bool, p_wave_scale := 
 	wave_scale = p_wave_scale
 	BrickWave.set_sea_level(level if sea_on else sea_m)
 	_near_tiles = near_tiles
-	_base_sim_m = float(near_tiles + 2) * TILE_STUDS * BrickWorld.get_stud_metres()
+	_base_sim_m = float(mini(near_tiles, SIM_TILES) + 2) * TILE_STUDS * BrickWorld.get_stud_metres()
 	sim_radius_m = _base_sim_m
 	for t in _tiles.keys():
 		_release(t)

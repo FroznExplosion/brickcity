@@ -15,11 +15,12 @@ extends RefCounted
 const PATH := UserPaths.PROFILE + "world_view.cfg"
 
 const DEFAULTS := {
-	"detail_tiles": 4,      ## tiles round the eye drawn in full detail
+	"detail_tiles": 8,      ## tiles round the eye drawn in full detail (4 until 2026-12-22)
 	"cave_tiles": 4,        ## how far caves (the deep tier) are drawn
-	"far_tiles": 64,        ## how far the far rings reach (tiles)
+	"far_tiles": 192,       ## how far the far rings reach (tiles; 64 until 2026-12-22)
+	"tree_tiles": 64,       ## how far trees are drawn (tiles, ~717 m; ~180 m until 2026-12-22)
 	"chamfer": true,        ## real bevelled bricks near the eye (the overlay)
-	"far_detail": 1,        ## Distant Ground Detail: 0 High, 1 Medium (default: half the far GPU cost of High, 2026-11-28), 2 Low
+	"far_detail": 0,        ## Distant Ground Detail: 0 High, 1 Medium (the default until 2026-12-22), 2 Low, 3 Off
 	"cave_light": 0.015,    ## the least light a closed cave gets (0 = black)
 	"cave_fade": true,      ## caves fade to black where their drawing ends
 	"sun_shadows": 0,       ## 0 Near (LOD 0, 2 cascades), 1 Near cheaper (1), 2 Far (120 m)
@@ -27,11 +28,20 @@ const DEFAULTS := {
 	"portal_prewarm": true, ## near a portal, load its far side's ground ahead (Docs/MineWiring.md 44.3)
 }
 
+## The menu's View distance choices: the distance settings, set together.
+## Far is the defaults (Docs/RenderPlan.md 2.2 has its cost); Low is what the
+## defaults were before 2026-12-22, for weaker PCs.
+const DISTANCES := {
+	"Far": {"detail_tiles": 8, "far_tiles": 192, "far_detail": 0, "tree_tiles": 64},
+	"Low": {"detail_tiles": 4, "far_tiles": 64, "far_detail": 1, "tree_tiles": 16},
+}
+
 ## The limits the menu and the world both clamp to.
 const RANGES := {
 	"detail_tiles": [2, 8],
 	"cave_tiles": [2, 8],
 	"far_tiles": [16, 192],
+	"tree_tiles": [8, 192],
 	"far_detail": [0, 3],
 	"sun_shadows": [0, 2],   # 3: Off (MineWorld.ground_off)
 	"ground_detail": [0, 3],
@@ -81,6 +91,17 @@ static func save() -> void:
 	for k in values:
 		cf.set_value("view", k, values[k])
 	cf.save(PATH)
+
+
+## The name in DISTANCES these values are, or "" (the player's own mix).
+static func distance_of(v: Dictionary) -> String:
+	for n in DISTANCES:
+		var same := true
+		for k in DISTANCES[n]:
+			same = same and int(v.get(k, -1)) == int(DISTANCES[n][k])
+		if same:
+			return n
+	return ""
 
 
 static func get_value(key: String) -> Variant:

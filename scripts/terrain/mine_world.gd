@@ -64,7 +64,9 @@ var _far_next: TerrainCoarse = null
 var _far_smooth_arg := -1
 var _trees: TerrainTrees = null
 const TREE_NEAR_M := 25.0
-## The band the tree cards dither in over, before their reach (LOD 1's edge).
+## The full-detail tiles round the spawn that loading waits for.
+const SETTLE_TILES := 4
+## The band the tree cards dither in over, before their reach.
 const TREE_FADE_M := 30.0
 ## The underground under the surface tiles (Docs/MineWorld.md 16).
 var _deep: TerrainDeep = null
@@ -750,7 +752,11 @@ func generate(s: Dictionary) -> void:
 	bricks.set_enabled(_overlay_on)
 	_streamer = TerrainStreamer.new()
 	_streamer.name = "Streamer"
-	_streamer.near_radius = near
+	# Loading waits for the nearest SETTLE_TILES only; the rest of the
+	# full-detail ground fills in as the game runs (8 tiles waited for was
+	# 5.4 s of loading instead of 1.6, 2026-12-22). The far ground shows there
+	# until then.
+	_streamer.near_radius = mini(near, SETTLE_TILES)
 	_streamer.keep_radius = near + 2
 	# Hills hide what is behind them (TerrainVisibility.md 8, B3):
 	# `-- --occlusion` (A/B while measured).
@@ -802,6 +808,7 @@ func generate(s: Dictionary) -> void:
 	add_child(_streamer)
 	_streamer.setup(_mat)
 	_streamer.settle(spawn_xz)
+	_streamer.near_radius = near
 
 	_deep = TerrainDeep.new()
 	_deep.name = "Deep"
@@ -881,20 +888,14 @@ func generate(s: Dictionary) -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--tree-near="):
 			_trees.near_m = float(arg.split("=")[1])
-	# Trees only over the ground's LOD 0-1 (the detail and the far tier's
-	# first ring, TerrainCoarse.FIRST tiles, ~180 m), dithered in over the
-	# last TREE_FADE_M like the scatter, and streamed only that far (the
-	# user, 2026-11-28; was cards to 3 km, streamed to 420 m).
-	# -- --tree-reach=M for another reach.
-	var tree_reach := float(TerrainCoarse.FIRST * BrickTerrain.get_tile_studs()) * BrickWorld.get_stud_metres()
-	for arg in OS.get_cmdline_user_args():
-		if arg.begins_with("--tree-reach="):
-			tree_reach = float(arg.split("=")[1])
+	# Trees to World view's Tree view distance (~717 m; ~180 m, the far
+	# tier's first ring, from 2026-11-28 to 2026-12-22), dithered in over the
+	# last TREE_FADE_M like the scatter, and streamed only that far.
+	var tree_reach := _tree_reach()
 	_trees.cull_m = tree_reach
 	_trees.cull_fade_m = TREE_FADE_M
 	# A cell is kept by its middle: half its diagonal past the reach.
-	_trees.stream(int(settings.seed), _tree_chance_at, _tree_variant_at,
-			tree_reach + float(TerrainTrees.STREAM_CELL) * BrickWorld.get_stud_metres() * 0.71)
+	_trees.stream(int(settings.seed), _tree_chance_at, _tree_variant_at, _tree_keep(tree_reach))
 	_trees.solid_m = 64.0   # trunks the player and rounds meet
 	# Trees on a floating island only while its piece is drawn (islands
 	# reach ~112 m, trees further): a far island's trees hung in the air.
@@ -1062,6 +1063,20 @@ func _far_tiles() -> int:
 ## colour closing the view there (`_cave_fog`).
 static func ground_off() -> bool:
 	return int(WorldView.get_value("far_detail")) >= 3
+
+
+## How far trees are drawn, metres. -- --tree-reach=M for another.
+func _tree_reach() -> float:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--tree-reach="):
+			return float(arg.split("=")[1])
+	return float(int(WorldView.get_value("tree_tiles")) * BrickTerrain.get_tile_studs()) \
+			* BrickWorld.get_stud_metres()
+
+
+## ...and how far their cells are kept: half a cell's diagonal past that.
+func _tree_keep(reach: float) -> float:
+	return reach + float(TerrainTrees.STREAM_CELL) * BrickWorld.get_stud_metres() * 0.71
 
 
 ## Where the full-detail ground surely reaches from the eye: its square's
@@ -3179,6 +3194,8 @@ func apply_view() -> void:
 		_deep.radius = int(WorldView.get_value("cave_tiles"))
 		_deep.up = clampi(ceili(_deep.radius / 2.0), 1, 4)
 		_deep.down = _deep.up
+	if _trees != null and not is_equal_approx(_trees.cull_m, _tree_reach()):
+		_trees.set_reach(_tree_reach(), _tree_keep(_tree_reach()))
 	var on := bool(WorldView.get_value("chamfer"))
 	if on != _overlay_on:
 		_overlay_on = on
@@ -5195,14 +5212,20 @@ func _gate_fell_tree(check: Callable) -> Vector2i:
 		if s != null and (s.id == &"wood" or s.id == &"leaves"):
 			inv.set_slot(a, null)
 	inv.select_item(&"pickaxe")
-	var trees_before: int = _trees.count
+	# The trees standing round it, not the world's count: far ones are still
+	# streaming in.
+	var round_it := func() -> Array:
+		return _trees._rows_near(aim).map(func(row: Dictionary) -> Vector2i: return Vector2i(row.x, row.z))
+	var before: Array = round_it.call()
 	var want: Dictionary = Trees.yield_cells(variant)
 	var felled: bool = builder.break_target()
 	await _frames(5)
 	var wood := inv.count_of({"id": &"wood", "tag": "", "count": 1})
 	var leaves := inv.count_of({"id": &"leaves", "tag": "", "count": 1})
-	check.call("LMB fells it: %d trees -> %d, %s in the felled set" % [trees_before, _trees.count, cell],
-			felled and _trees.count == trees_before - 1 and _trees.felled.has(cell))
+	var after: Array = round_it.call()
+	var lost: Array = before.filter(func(c: Vector2i) -> bool: return not after.has(c))
+	check.call("LMB fells it and no other: of %d trees round it %s went, %s in the felled set" % [before.size(), lost, cell],
+			felled and lost == [cell] and _trees.felled.has(cell))
 	check.call("survival: its trunk as %d wood, its canopy as %d leaves (want %s)" % [wood, leaves, want],
 			wood == int(want.wood) and leaves == int(want.leaves) and wood > 0)
 	builder.update_target()
@@ -7773,6 +7796,27 @@ func _run_load_gate() -> void:
 	for f in frames:
 		print("[mine-load]   slow %s" % f)
 	print("[mine-load] %s" % _streamer.report())
+	# The rest of the view fills in while the player is already playing: how
+	# long, and the frames of it.
+	var fill_worst := 0.0
+	var fill_slow := 0
+	var tiles_in := -1
+	var trees_in := -1
+	var here := Vector2(walker.global_position.x, walker.global_position.z)
+	for i in 6000:
+		f0 = Time.get_ticks_usec()
+		await get_tree().process_frame
+		var ms := float(Time.get_ticks_usec() - f0) / 1000.0
+		fill_worst = maxf(fill_worst, ms)
+		fill_slow += int(ms > 33.0)
+		if tiles_in < 0 and _streamer._wanted_missing(here) == 0:
+			tiles_in = Time.get_ticks_msec() - t_gen
+		if trees_in < 0 and _trees.waiting() == 0:
+			trees_in = Time.get_ticks_msec() - t_gen
+		if tiles_in >= 0 and trees_in >= 0:
+			break
+	print("[mine-load] the view filled in: ground %d ms, trees %d ms after generating (%d tiles, %d trees); worst frame meanwhile %.0f ms, %d over 33 ms"
+			% [tiles_in, trees_in, _streamer.built_count(), _trees.count, fill_worst, fill_slow])
 	var fails := 0
 	if water.last_field_ms > LOAD_FIELD_MS:
 		print("[mine-load] FAIL the shore field took %.0f ms (budget %.0f)" % [water.last_field_ms, LOAD_FIELD_MS])
@@ -9632,7 +9676,13 @@ func _run_water_gate() -> void:
 	# Water drops at the chosen terrain LOD (Options > Video > Water Drops
 	# At): 160 m off, the platform's ground is coarse (LOD 1): at the default
 	# (drop at LOD 2) its water still shows; set to drop at LOD 1, it goes.
+	# Full detail 4 tiles for it: at 8 (WorldView's Far) with the block kept
+	# past it, 160 m off is still detailed ground and LOD 1 has no room.
 	var W := Water
+	var near0: int = _streamer.near_radius
+	var keep0: int = _streamer.keep_radius
+	_streamer.near_radius = 4
+	_streamer.keep_radius = 6
 	_fly_to(home + Vector3(160, 0, 0), Vector3(1, 0, 0))
 	var lw := 0
 	while lw < 900 and _streamer.has_tile(pt):
@@ -9649,6 +9699,8 @@ func _run_water_gate() -> void:
 	print("[water-gate] water LOD: 160 m off (ground LOD %d), platform water drawn at drop LOD 2 %s (want true), at LOD 1 %s (want false), back %s; past the drop LOD %d (want 0)" % [
 			Water.tile_lod(pt, Vector2i(floori(_eye().x / (32.0 * stud)), floori(_eye().z / (32.0 * stud))), _streamer),
 			shown_lod2, shown_lod1, water.has_tile_drawn(pt), bare2])
+	_streamer.near_radius = near0
+	_streamer.keep_radius = keep0
 	_fly_to(home + Vector3(400, 0, 0), Vector3(1, 0, 0))
 	var waited := 0
 	while waited < 900 and (_streamer.has_tile(pt) or water.has_tile_drawn(pt)):
@@ -12139,14 +12191,28 @@ func _behind_follow(eye: Vector3) -> void:
 			sec.drop_behind()
 
 
+## Until every tile and tree the view asks for is in and every one past it
+## gone (40 s at most).
+func _view_filled() -> void:
+	await _frames(20)
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 40000 and (_trees.waiting() > 0 or _streamer._drops_pending > 0
+			or _streamer._wanted_missing(Vector2(walker.global_position.x, walker.global_position.z)) > 0):
+		await get_tree().process_frame
+
+
 ## -- --gate=view (Docs/MineWorld.md 22): the World view menu. Opened from the
 ## world menu's button (whose World tab no longer has the view settings),
+## View distance set to Low (ground and trees draw in), then
 ## every value changed, Apply clicked: the world takes each at once -- the
 ## detail and cave radii, the overlay off, the cave light, the far ground's
 ## detail (its tier laid out again and swapped in) -- and a gate writes no
 ## player file.
 func _run_view_gate() -> void:
 	await _frames(90)
+	# The whole view in first (it fills in during play), so Low has something
+	# to take away.
+	await _view_filled()
 	var fails := [0]
 	var check := func(passed: bool, what: String) -> void:
 		print("[mine-view] %s  %s" % ["ok  " if passed else "FAIL", what])
@@ -12178,7 +12244,49 @@ func _run_view_gate() -> void:
 		return
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(UserPaths.DEV + "mine_view_menu.png")
+	# The View distance choice: Low sets all four distances, and on Apply the
+	# ground and the trees draw in to it.
+	var trees_far := _trees.count
+	var tiles_far: int = _streamer._tiles.size()
+	var sim_far: float = water.sim_radius_m
+	var pick := vm.find_child("ViewDistance", true, false) as OptionButton
+	check.call(pick != null and pick.get_item_text(pick.selected) == "Far", "View distance shows Far, the default")
+	if pick != null:
+		pick.select(1)
+		pick.item_selected.emit(1)
+	await _frames(5)
+	check.call(WorldView.distance_of(vm.v) == "Low", "picking Low sets the distances to Low's")
+	for b: Button in vm.find_children("*", "Button", true, false):
+		if b.text == "Apply":
+			await _click(b.get_global_rect().get_center())
+			break
+	# The world stands still while the menus are open. Then 40 tiles on: where
+	# the eye stands, the block kept round the edge covers all that Far had.
+	vm.call("_close")
+	_menu.call("_close")
+	set_on_foot(false)
+	walker.place(walker.global_position + Vector3(450.0, 40.0, 0.0), Vector3.RIGHT)
+	await _view_filled()
+	check.call(_streamer.near_radius == 4 and _streamer._tiles.size() < tiles_far,
+			"Apply Low: full detail 4 tiles (radius %d, %d -> %d tiles)" % [_streamer.near_radius, tiles_far, _streamer._tiles.size()])
+	check.call(is_equal_approx(sim_far, water.sim_radius_m),
+			"water runs as far at Far as at Low (%.0f m, %.0f m)" % [sim_far, water.sim_radius_m])
+	# No cell of trees kept past the new reach (a count would say how wooded
+	# the place is; a cell's quarter: the plan is made again only that often).
+	var cell_m := float(TerrainTrees.STREAM_CELL) * BrickWorld.get_stud_metres()
+	var furthest := 0.0
+	for c: Vector2i in _trees._cells:
+		var mid := (Vector2(c) + Vector2(0.5, 0.5)) * cell_m
+		furthest = maxf(furthest, mid.distance_to(Vector2(walker.global_position.x, walker.global_position.z)))
+	check.call(is_equal_approx(_trees.cull_m, _tree_reach()) and _tree_reach() < 200.0
+			and furthest <= _trees.drop_m + cell_m * 0.25
+			and (_trees._sets.values() as Array).all(func(t: ImpostorLod) -> bool: return is_equal_approx(t.cull_range, _tree_reach())),
+			"Apply Low: trees to %.0f m, the furthest cell kept %.0f m off (%d -> %d trees)" % [
+			_trees.cull_m, furthest, trees_far, _trees.count])
 	var before_tiles: int = _streamer._tiles.size()
+	open_view_menu()
+	await _frames(10)
+	vm = find_child("WorldViewMenu", true, false)
 	vm.v["detail_tiles"] = 6
 	vm.v["cave_tiles"] = 6
 	vm.v["far_detail"] = 2
@@ -12200,7 +12308,6 @@ func _run_view_gate() -> void:
 	check.call(TerrainCoarse.detail == 2 and not bool(WorldView.get_value("cave_fade")),
 			"Apply: distant ground Low, cave fade off")
 	vm.call("_close")
-	_menu.call("_close")
 	await _frames(5)
 	for w in 900:
 		if _far.built_detail == 2 and _far_next == null:
@@ -12208,7 +12315,7 @@ func _run_view_gate() -> void:
 		await get_tree().process_frame
 	check.call(_far.built_detail == 2 and _far.triangle_count() < 100000,
 			"the far ground laid out again at Low and swapped in (%d tris)" % _far.triangle_count())
-	await _frames(240)
+	await _view_filled()
 	check.call(_streamer._tiles.size() > before_tiles,
 			"more detail tiles round the eye after a radius of 6 (%d -> %d)" % [before_tiles, _streamer._tiles.size()])
 	var now_time := FileAccess.get_modified_time(WorldView.PATH) if FileAccess.file_exists(WorldView.PATH) else 0
