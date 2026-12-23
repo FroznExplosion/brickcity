@@ -1,0 +1,27 @@
+{
+	"tabs": {
+		"materials": ["coal_ore", "copper_ore", "iron_ore", "gold_ore", "diamond_ore", "lapis_ore", "redstone_ore",
+			"iron_dust", "gold_dust", "iron_ingot", "gold_ingot", "hide"],
+		"food": ["rabbit_meat", "raw_pork", "venison"],
+		"switches": ["lever", "button", "hidden_button", "pressure_tile", "weight_plate", "trip_hook",
+			"motion_sensor", "light_sensor", "sound_sensor", "fluid_sensor", "item_detector", "observer",
+			"laser", "mirror", "laser_receiver", "keyhole"],
+		"logic": ["cable", "wire_brick", "wire_transmitter", "wire_receiver", "and_gate", "or_gate", "xor_gate", "not_gate",
+			"latch", "toggle", "delay", "pulse", "counter", "timer_brick", "sequencer", "comparator", "dice_brick",
+			"lamp", "number_display", "note_brick", "alarm"],
+		"machines": ["door", "trapdoor", "gate_tile", "release_brick", "piston", "sticky_piston", "turntable", "winch",
+			"dispenser", "dropper", "placer", "breaker", "float_brick"],
+		"kinetics": ["shaft", "cog", "large_cog", "gearbox", "clutch", "gearshift", "hand_crank", "motor", "water_wheel",
+			"windmill", "speedometer", "stress_gauge", "belt", "belt_slope", "fan", "millstone", "mechanical_press",
+			"mechanical_drill", "mechanical_saw", "mechanical_pump", "hinge_bearing", "mechanical_bearing", "rope_pulley"],
+		"pipes": ["pipe", "pipe_brick", "pipe_straight", "pipe_elbow", "pipe_tee", "intake", "pump", "valve",
+			"pressure_sensor", "outlet", "water_jet", "hose_reel", "hydraulic_piston"],
+		"travel": ["rail", "booster_rail", "switch_rail", "detector_rail", "stop_rail", "minecart", "chest_minecart",
+			"portal", "teleport_pad"],
+		"traps": ["spike_strip", "crumble_tile", "spring_tile", "glue_tile", "ice_tile", "false_wall", "blade", "turret",
+			"boulder", "smoke_vent", "charge_brick", "trap_stone"],
+		"puzzles": ["solve_brick", "reset_lever", "hint_stone", "clue_tile", "dial", "puzzle_plate", "slide_piece",
+			"slide_piece_long", "slide_key", "statue", "jug", "push_block", "sokoban_crate", "stone_plinth", "roll_ball",
+			"knight_tile", "jam_crate", "jam_crate_long", "sluice_wheel", "water_gauge"]
+	}
+}

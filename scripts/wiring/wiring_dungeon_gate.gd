@@ -40,9 +40,19 @@ var g = null
 var w: Node = null
 
 
+## The player is shot, crushed and dropped all through this gate, and nothing
+## here measures what it takes: no harm lands. Dead, it was back at the spawn
+## some seconds later, in the middle of a later check, far from the rooms
+## (their ground not loaded). Each frame: another pawn may be put in.
+func _keep_alive() -> void:
+	if w != null and w.pawn != null and w.pawn.health != null:
+		w.pawn.health.invulnerable = true
+
+
 func run(gate) -> void:
 	g = gate
 	w = gate.w
+	w.get_tree().physics_frame.connect(_keep_alive)
 	var wr: MineWiring = w.wiring
 	var stud := BrickWorld.get_stud_metres()
 	var plate := BrickWorld.get_plate_metres()
@@ -137,6 +147,11 @@ func run(gate) -> void:
 	for e: Dictionary in r2.stock:
 		if str(e.item) == "dispenser" and wr.devices.has(e.at):
 			shooters.append(e.at)
+	# Nothing of the two rooms' roofs came down: rubble under a string lifts who
+	# crosses it over it (46.12).
+	await w._frames(60)
+	var rubble := _pieces_in(r2, -1, WiringDungeon.WIDE, 0, WiringDungeon.TALL + WiringDungeon.ROOF, -1, 20)
+	g.check("arrows: no brick of a roof fell into the rooms (%d pieces)" % rubble, rubble == 0)
 	var start := WiringDungeon.at(r2, 3, 0, 1)
 	w.set_on_foot(true, Vector3((start.x + 0.5) * stud, y * plate + 0.05, (start.z + 0.5) * stud))
 	await w._frames(20)
@@ -822,7 +837,18 @@ func _dungeon_chain(wr: MineWiring, s: Vector3i, y: int, stud: float, plate: flo
 	var door := WiringDungeon.at(v, vb, 0, WiringDungeon.VAULT_WALL)
 	var key := str(vd.get("chest", ""))
 	var wallc := WiringDungeon.at(v, 3, 3, WiringDungeon.VAULT_WALL)
-	w.set_on_foot(true, feet.call(v, vb - 4, 0, 0))
+	# The dungeon was laid far from the eye: its floor's collider goes in as
+	# its tile is built, and a player put there before it falls through.
+	var spot := feet.call(v, vb - 4, 0, 0) as Vector3
+	w._fly_to(spot + Vector3(0, 0.5, 0), Vector3(0, 0, 1))
+	var t_floor := Time.get_ticks_msec()
+	var on := {}
+	while on.is_empty() and Time.get_ticks_msec() - t_floor < 10000:
+		await w.get_tree().physics_frame
+		on = w.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(
+				w.to_global(spot + Vector3(0, 0.3, 0)), w.to_global(spot - Vector3(0, 0.3, 0)), Layers.WORLD))
+	print("[wiring-gate] vault: its floor's collider there after %d ms" % (Time.get_ticks_msec() - t_floor))
+	w.set_on_foot(true, spot)
 	await w._frames(60)
 	var f: Vector3 = w.player_feet_local() if w.has_method("player_feet_local") else Vector3.INF
 	var stand := feet.call(v, vb - 4, 0, 0) as Vector3

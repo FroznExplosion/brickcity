@@ -1457,3 +1457,128 @@ ground as before 22) it is back: 350 ms at frame 506, draw 336. So it was
 the old blocky far rings, which the plain far ground past LOD 1 (22,
 branch load-time, merged 2026-12-21 16:08 -- just after the last walk that
 stalled) took away.
+
+## 29. The bond's bricks both ways (2026-12-22)
+
+The user: "make sure the pattern has bricks going in different directions
+not all just lined up perfectly". The running bond (TerrainRegions 15.1)
+laid every course of a 3-course layer as rows of 2-deep bricks one way --
+even layers along x, odd along z -- so a flat course was parallel rows and
+a cliff face three courses of long sides, then three of ends.
+
+- **`bricks.bond_turn`** (worldgen_presets.gd, 0.5; `-- --bond-turn=X`):
+  `build_running` tiles each course's 16 x 16 square on its 2-stud grid
+  (`MixCourse`, terrain_fit.cpp) with 2x2, 2x4 and 2x6, each long brick
+  along the layer's way or turned across it, `bond_turn` of them turned.
+  **No four bricks meet at one corner** (no cross joint -- the rows' rule
+  that rows side by side never share a seam, for bricks both ways), first
+  empty cell first, depth first, a 20000-placement budget (all 384 courses
+  tile well inside it; rows if one ever does not). 0 gives the old rows.
+- **No seam over a seam is kept by construction:** every brick still sits
+  on even studs of its course's square and odd courses are still shifted 7,
+  so each course's seams lie on the other parity to the courses over and
+  under it, whichever way a brick runs.
+- **Measured** (region_fit_probe `-- --bond`, three 5 x 5 areas): the
+  library 2x4 65 / 2x2 16 / 2x6 19 % (rows 61 / 22 / 17), 5068 long
+  bricks turned (~44 %); bricks a tile 9387 -> 9156; seams over seams
+  9.0 -> 9.3 a 1000 joints (cut pieces); the lookup 0 wrong.
+  brick_split_probe (seed 424242, 8 tiles): visible 7349 -> 7223, 1x1 9 %
+  either way. island_split_probe: 2248 bricks, no 1x1.
+- **Cost:** the library 1.1-1.4 -> 27-32 ms once at world set-up (debug);
+  a new tile the same or less in alternated rounds (busy machine, debug:
+  70.7 / 42.8 rows against 44.6 / 38.6 both ways).
+- **Checks:** edge_slopes `--fitted`, mine_world, terrain_collapse,
+  terrain_bricks, terrain_audit, jut, terrain_nav, fluid all pass. jut
+  first failed one brick of 60 "across a step": a 2x4 with gravel in two
+  covered cells of its course, which the game rightly breaks as 1x1s
+  (loose is always 1x1); the probe now leaves out bricks with loose cells
+  in their course, not only on top (passes 60 of 60 both ways).
+- **Pictures:** region_fit_probe's wall (user://dev/region_fit/1.png: long
+  sides and ends mixed in every course); `--gate=look --look=above` (grass
+  and stone from above, user://dev/mine_look_above_*.png).
+- Saved mine worlds' bricks change their layout (not their ground).
+
+## 30. Caves the walker fits in (2026-12-22)
+
+The user: "the caves are nearly all too small for the player to actually
+walk through". The walker is 4 bricks tall (1.68 m) and 0.7 m (2 studs)
+wide (planet_walker.gd).
+
+**`cave_walk_probe`** (new; `-- --set=key:value` for a generator
+parameter, `--no-fit` for the noise caves): three places, 80 x 80 studs
+from 3 to 64 bricks under the top, the game's bricks (jagged caves). Of the
+cave air, the share some standing spot (2 x 2 studs x 4 bricks of air over
+ground) covers ("fits"), and 3 x 3 x 5 ("roomy"); standing spots joined a
+stud over within a brick up or down into walks, by floor area.
+
+**What was small: the tunnels (spaghetti).** The caverns (cheese) were
+walkable (92 % of their air fits) but start 9 m down; near the surface the
+tunnels are all there is, and only half their air fitted the walker (a
+third roomy; the shallow place 22 %, no walk over 9 m^2). Two causes in the
+noise: the tunnels were SQUASHED (their noise 1.4 x quicker up than across:
+wider than tall, where the walker is taller than wide), and they PINCHED to
+half their base width along their length. Wider tunnels alone (width 0.5 ->
+2.0) fit 81 % but carve 5.6 x the air.
+
+**Changed** (GenParams defaults, terrain_biomes.h; new `spaghetti_squash`,
+`spaghetti_pinch`): `spaghetti_size_m` 14 -> 26 (every tunnel wider and
+taller, fewer of them: the size scales a tunnel and its spacing alike),
+squash 1.4 -> 1.0, pinch 0.5 -> 1.2. Tried (tunnels alone, fits / roomy /
+air): squash 1.0 or 0.8 alone 59-61 / 46-49 / 4.0-4.4 %; pinch 1.0 alone
+48 / 29 / 5.7 %; size 20 or 26 alone 64-71 / 48-59 / 3.7-4.1 %; size 30,
+squash 1, pinch 1 86 / 80 / 6.2 % (the shallow place's walks smaller);
+**size 26, squash 1, pinch 1.2: 84 / 74 / 7.3 %, walks over 10 m^2 91 %,
+pockets 4 %.**
+
+All families (the default world):
+
+| | before | after |
+|---|---|---|
+| cave air of the rock | 8.8 % | 12.7 % |
+| fits / roomy | 78 / 71 % | 88 / 81 % |
+| standing spots in walks over 10 m^2 | 74 % | 89 % |
+| the shallow place: fits, biggest walk | 21 %, 9 m^2 | 82 %, 227 m^2 |
+
+The noodles (thin passages, 0.6 % of the rock, deep only) are unchanged.
+`--gate=cave` lands STANDING 8 m down. **Saved worlds keep their caves:**
+a world's settings carry every generator parameter, so one made before
+this has `spaghetti_size_m` 14 and no squash or pinch; the mine world gives
+it the old 1.4 and 0.5 (mine_world.gd, before set_gen_params), so its digs
+and builds still meet the caves they were made in. New worlds get the
+walkable tunnels.
+
+## 31. Calm ground (2026-12-22)
+
+The user: "the slopes and angles, tiles, rocks, grass, etc ... all just
+seem way too random and probably too much". Each was a roll a piece: a
+step's slope in runs of 4 studs (40 % none, else steep, gentle or curved
+by a hash), one top brick in five smooth (TILE_CHANCE), a detail tile on
+one cell in 28, rocks and tufts on one eligible cell in 22, each rock's
+colour of three.
+
+**`BrickTerrain.set_calm_ground`** (`g_calm_ground`, brick_terrain.cpp; on
+by default; the mine world's `-- --busy-ground` and edge_slopes_probe's
+for the old rolls; part of the region cache's key). The choices follow
+slow fields over the ground (`calm01`, one octave of value noise):
+
+- **Slopes:** a stretch of ground (28-stud field) takes ONE style, in runs
+  of 8 studs: about half the ground bare (1 run in 20), the rest its style
+  in 7 runs of 10 -- steep, gentle, or (the top 12 %) curved. Corners and
+  tall slopes follow the runs (step_choice). The caves' pieces use the same
+  choice.
+- **Smooth tiles:** whole bricks in patches (18-stud field over 0.73),
+  about one in nine; no extra detail tiles.
+- **Rocks and tufts:** clusters (22-stud field: none under 0.5, up to one
+  cell in 9 at the peaks); a cluster's rocks one colour (30-stud field).
+
+edge_slopes_probe `--fitted`, 15 tiles, busy -> calm: slopes 2257 -> 1487,
+gentle 186 -> 68, curved 134 -> 16, corners 702 + 551 -> 412 + 320, tall
+461 -> 298, detail tiles 77 -> 0, cave pieces 5448 -> 3547. Pictures:
+`--gate=look --look=eye [--busy-ground]` (user://dev/mine_look_eye_*.png).
+
+**Cost of 30 and 31 together** (terrain_stream_bench `--fitted --stages
+--sky --sections --edge-slopes`, against `--old-tunnels --busy-ground`,
+two alternated rounds, quiet machine): a new tile 25.8 / 25.8 ms old,
+26.3 / 25.7 new; a deep section 16.5 / 16.4 old, 16.2 / 15.8 new. None.
+Probes: edge_slopes `--fitted`, mine_world, terrain_collapse,
+terrain_bricks, terrain_audit, jut, terrain_nav, fluid, cave_sight pass.

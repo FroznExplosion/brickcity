@@ -852,12 +852,53 @@ static func evaluate(w) -> void:
 			d.out = out
 			w._show_device(c)
 			w._logic_dirty = true
-		if not s2.is_empty() and int(s2.channel) != int(d.setting):
+		if not s2.is_empty() and fixed_channel(s2):
+			# A temple's or dungeon's: its channel is the door's, never the
+			# brick's setting. One retuned before that was so (RMB on the
+			# solve brick: the door never opened, the user 2026-12-22) gets
+			# its channel back from the receiver it was bound to.
+			if not s2.has("chan_ok"):
+				s2["chan_ok"] = true
+				if _mend_channel(w, s2):
+					opened = true
+			if int(d.setting) != int(s2.channel):
+				d.setting = int(s2.channel)
+				w._show_device(c)
+		elif not s2.is_empty() and int(s2.channel) != int(d.setting):
 			s2.channel = int(d.setting)
 			opened = true   # the receivers sealed with it change
 	if opened:
 		reseal(w)
 		w._changed()
+
+
+## A site the world laid (a temple's hall, a dungeon's vault): what it opens
+## was laid on its channel, so the channel is fixed.
+static func fixed_channel(s: Dictionary) -> bool:
+	return s.has("temple") or s.has("guard")
+
+
+## A fixed site whose channel was changed (before fixed_channel): back to the
+## channel of the receiver first bound to it. True if it changed.
+static func _mend_channel(w, s: Dictionary) -> bool:
+	var id := int(s.id)
+	var now := int(s.channel)
+	var was := -1
+	for c in w.devices:
+		var d: Dictionary = w.devices[c]
+		if d.item == &"wire_receiver" and int(d.get("bound", -1)) == id \
+				and int(d.setting) != now and int(d.setting) != int(s.get("trap", -1)):
+			was = int(d.setting)
+			break
+	if was < 0:
+		return false
+	# Receivers bound only because they were on the wrong channel go free.
+	for c in w.devices:
+		var d: Dictionary = w.devices[c]
+		if int(d.get("bound", -1)) == id and d.item == &"wire_receiver" and int(d.setting) == now:
+			d.erase("bound")
+	s.channel = was
+	return true
 
 
 ## Is the site solved now?
@@ -989,6 +1030,9 @@ static func use(w, c: Vector3i, d: Dictionary, how: String) -> bool:
 			if how == "turn":
 				# The wrench: the next kind of puzzle here, new (a builder's tool).
 				return reroll(w, int(d.get("site", -1)), -1, true)
+			if fixed_channel(site_of(w, c)):
+				say(w, "[it will not turn -- its channel is the door's; solve the puzzle and it opens]")
+				return false
 			@warning_ignore("integer_division")
 			var a := int(d.setting) / 8
 			var b := posmod(int(d.setting), 8)

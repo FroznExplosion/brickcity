@@ -291,6 +291,13 @@ func _run() -> void:
 	await _ticks(30)
 	_ok("crouch lets go of it", not mv.is_hanging() and pawn.is_on_floor(),
 			"state %s" % PawnMoves.State.keys()[mv.state])
+	# Put elsewhere while hanging (a respawn, a checkpoint): it stands there.
+	hung = await _grab_at(lx)
+	pawn.intents.clear()
+	pawn.place(lx + Vector3(0.0, 0.3, 2.5))
+	await _ticks(30)
+	_ok("put elsewhere while hanging, it lands there and does not hang on in the air", hung and not mv.is_hanging()
+			and pawn.is_on_floor(), "state %s, feet %v" % [PawnMoves.State.keys()[mv.state], pawn.feet()])
 	ledge_wall.queue_free()
 
 	# A lip with no room on it, and a higher one behind: forward steps up to that.

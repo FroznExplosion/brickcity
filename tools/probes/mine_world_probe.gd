@@ -816,6 +816,9 @@ func _check_determinism() -> void:
 
 
 func _check_biomes_and_relief() -> void:
+	# Rills off, as in _check_rivers: they are a course or two in a few columns,
+	# and 8 km of their patches took 4 minutes (2026-12-22). _check_rills has them.
+	BrickTerrain.set_gen_params({"rills": false})
 	var names := BrickTerrain.biome_names()
 	var counts := {}
 	var sea: float = float(BrickTerrain.get_gen_params()["sea_m"])
@@ -847,9 +850,11 @@ func _check_biomes_and_relief() -> void:
 	_expect(heights[total - 1] > 40.0, "mountains reach 40 m above the sea line")
 	var flat_share := float(counts.get(names.find("Plains"), 0)) / total
 	_expect(flat_share > 0.05, "plains are common (%.0f%%)" % (flat_share * 100.0))
+	_reset_gen()
 
 
 func _check_overhangs() -> void:
+	BrickTerrain.set_gen_params({"rills": false})   # as the survey above
 	var found := 0
 	var columns := 0
 	for z in range(-6000, 6000, 23):
@@ -868,6 +873,7 @@ func _check_overhangs() -> void:
 			columns += 1
 	print("[mine] overhang/cave columns: %d of %d sampled" % [found, columns])
 	_expect(found > 20, "overhangs or cave roofs exist near the surface")
+	_reset_gen()
 
 
 func _check_rivers() -> void:
@@ -1000,11 +1006,16 @@ func _check_sky_islands() -> void:
 		_expect(top_mat != 0, "an island's top course is ground")
 	BrickTerrain.set_gen_params({"sky_islands": false})
 	var off := 0
+	# Asked where no island reaches, sky_island_at makes no column: no rill
+	# patch is built for it (it was one every 256 studs, minutes of them).
+	BrickTerrain.gen_stalls_reset()
 	for z in range(-9000, 9000, 47):
 		for x in range(-9000, 9000, 53):
 			if BrickTerrain.sky_island_at(x, z).x > 0:
 				off += 1
 	_expect(off == 0, "islands off: none (%d)" % off)
+	var patches := int(BrickTerrain.gen_stalls()["rill_builds"])
+	_expect(patches == 0, "asking for islands where there are none builds no rills (%d patches)" % patches)
 	_reset_gen()
 
 
@@ -1056,6 +1067,8 @@ func _check_bake_cost() -> void:
 	var best_h := -1e9
 	var low := Vector2i.ZERO
 	var low_h := 1e9
+	# The search with rills off: each of its 2025 points is in a patch of its own.
+	BrickTerrain.set_gen_params({"rills": false})
 	for tz in range(-200, 200, 9):
 		for tx in range(-200, 200, 9):
 			var h := BrickTerrain.surface_plate(tx * 32, tz * 32)
@@ -1065,7 +1078,11 @@ func _check_bake_cost() -> void:
 			if h < low_h:
 				low_h = h
 				low = Vector2i(tx, tz)
+	_reset_gen()
 	for spot in [best, low]:
+		# The ground's rivers and rills made first (warm_gen, as the game does
+		# before it streams): the bake is what is timed.
+		BrickTerrain.warm_gen(spot.x * 32 + 32, spot.y * 32 + 32, 64)
 		var t0 := Time.get_ticks_usec()
 		var tris := 0
 		for dz in 2:

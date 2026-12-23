@@ -259,6 +259,8 @@ class Box extends PanelContainer:
 ## joined to the panel when `on`. `tip` is its tooltip.
 class Tab extends Control:
 	signal pressed
+	## On the panel's left edge instead of over it: open to the right when on.
+	var side := false
 	var icon_id: StringName = &""
 	var glyph := ""
 	var tip := ""
@@ -287,6 +289,9 @@ class Tab extends Control:
 
 	func _draw() -> void:
 		var u := maxf(1.0, roundf(unit))
+		if side:
+			_draw_side(u)
+			return
 		var r := Rect2(Vector2.ZERO, size)
 		if not on:
 			r = Rect2(Vector2(0, u * 2), size - Vector2(0, u * 2))
@@ -303,8 +308,25 @@ class Tab extends Control:
 					Vector2(2 * u, inner.size.y - 2 * u)), McStyle.SHADE)
 			draw_rect(Rect2(inner.position + Vector2(2 * u, inner.size.y - 2 * u),
 					Vector2(inner.size.x - 2 * u, 2 * u)), McStyle.SHADE)
-		var ir := inner.grow(-inner.size.y * 0.16)
-		ir = Rect2(ir.get_center() - Vector2(ir.size.y, ir.size.y) * 0.5, Vector2(ir.size.y, ir.size.y))
+		_draw_face(inner)
+
+	func _draw_side(u: float) -> void:
+		var r := Rect2(Vector2.ZERO, size)
+		if not on:
+			r = Rect2(Vector2(u * 2, 0), size - Vector2(u * 2, 0))
+		draw_rect(Rect2(r.position + Vector2(0, u), Vector2(r.size.x, r.size.y - 2 * u)), McStyle.EDGE)
+		draw_rect(Rect2(r.position + Vector2(u, 0), Vector2(r.size.x - u, r.size.y)), McStyle.EDGE)
+		var inner := Rect2(r.position + Vector2(u, u), r.size - Vector2(u if on else 2 * u, 2 * u))
+		draw_rect(inner, McStyle.PANEL if on else (McStyle.SLOT_HOVER if _hot else McStyle.TAB_OFF))
+		draw_rect(Rect2(inner.position, Vector2(inner.size.x, 2 * u)), McStyle.LIGHT)
+		draw_rect(Rect2(inner.position, Vector2(2 * u, inner.size.y)), McStyle.LIGHT)
+		draw_rect(Rect2(inner.position + Vector2(2 * u, inner.size.y - 2 * u),
+				Vector2(inner.size.x - 2 * u, 2 * u)), McStyle.SHADE)
+		_draw_face(inner)
+
+	func _draw_face(inner: Rect2) -> void:
+		var side_px := minf(inner.size.x, inner.size.y) * 0.84
+		var ir := Rect2(inner.get_center() - Vector2(side_px, side_px) * 0.5, Vector2(side_px, side_px))
 		if icon_id != &"" and ItemIcons.draw_icon(self, ir, icon_id):
 			return
 		if not glyph.is_empty():

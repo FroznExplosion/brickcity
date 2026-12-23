@@ -208,7 +208,8 @@ rebuilding main's godot-cpp through theirs at the same time).
     noise (smooth_column): the rill cave-in looks DOWN, the river support
     looks UP; they never meet because river columns are never in a rill's
     ring. Keep it so, or the recursion can loop.
-  - Fitted mine_world_probe takes ~5 min: run it in the background. Its
+  - mine_world_probe takes ~70 s, ~90 s fitted (2026-12-22; its surveys
+    built the rills of kilometres of ground before, 10 min and more). Its
     sky-light share check fails on this PC on main too (timing).
   - To test a water rule fast: count `river_at` columns and spill on a
     grid with `jagged_surface` off vs on (the 17.2 numbers came that way;

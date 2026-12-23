@@ -297,6 +297,9 @@ func _ready() -> void:
 	# Slope pieces in front of one-course steps, their own faded layer
 	# (Docs/TerrainRegions.md 14); -- --no-edge-slopes for an A/B.
 	BrickTerrain.set_edge_slopes(not "--no-edge-slopes" in OS.get_cmdline_user_args())
+	# Calm ground (Docs/TerrainGen2.md 31): slopes, tiles, rocks and tufts by
+	# the place; -- --busy-ground for the old rolls a piece.
+	BrickTerrain.set_calm_ground(not "--busy-ground" in OS.get_cmdline_user_args())
 	TerrainTile.ramps_enabled = not "--no-ramps" in OS.get_cmdline_user_args()
 	# The top course laid on the ground's bond, so it sits staggered on the
 	# courses under it like real LEGO (Docs/TerrainBond.md).
@@ -663,6 +666,12 @@ func generate(s: Dictionary) -> void:
 				var v := kv.get_slice("=", 1)
 				settings.gen[k] = (v == "true") if v in ["true", "false"] else float(v)
 			print("[mine] gen-set %s" % a.trim_prefix("--gen-set="))
+	# A world made before the walkable tunnels (Docs/TerrainGen2.md 30) saved
+	# its tunnels' size but not their squash and pinch: its caves as made
+	# (the old 1.4 and 0.5), so its digs and builds still meet them.
+	if settings.gen.has("spaghetti_size_m") and not settings.gen.has("spaghetti_squash"):
+		settings.gen["spaghetti_squash"] = 1.4
+		settings.gen["spaghetti_pinch"] = 0.5
 	BrickTerrain.set_gen_params(settings.gen)
 	# The ground's brick fill (Docs/TerrainRegions.md 11). Stage B: held, not
 	# drawn yet; region_fit_probe reads the same settings.
@@ -4495,6 +4504,7 @@ func _run_inventory_gate() -> void:
 	while not ItemIcons.ready and waited < 600:
 		await _frames(1)
 		waited += 1
+	InventoryScreen.catalog_tab = "all"
 	check.call("item icons rendered at load (stage 4)", ItemIcons.ready and ItemIcons.has_icon(&"coal_ore")
 			and ItemIcons.has_icon(&"bucket"))
 	# Stage 10: the kit's guns (MineHands.ensure_guns) -- moved to the end of
@@ -4543,6 +4553,12 @@ func _run_inventory_gate() -> void:
 	scr.show_page("help")
 	await _frames(3)
 	await _shot(UserPaths.DEV + "inv_help.png")
+	for cat_shown in ["blocks", "logic", "kinetics"]:
+		InventoryScreen.catalog_tab = cat_shown
+		scr.show_page("creative")
+		await _frames(3)
+		await _shot(UserPaths.DEV + "inv_tab_%s.png" % cat_shown)
+	InventoryScreen.catalog_tab = "all"
 	scr.show_page(page0)
 	await _frames(3)
 	# The slot under the mouse spins (zylanntest's hover): a moment later it
@@ -5422,6 +5438,10 @@ func _gate_drag(pts: Array[Vector2]) -> void:
 ## -- --gate=look: the same close view of the ground four ways -- FXAA on and
 ## off, the printed lines on and off -- at render scale 1 and MSAA 2x (the
 ## user's saved video settings), to see what makes the bricks look soft.
+## `--look=above`: grass and stone near the spawn from above, 4 and 9 m up
+## (user://dev/mine_look_above_*.png; `--look=eye`: the same at eye height,
+## mine_look_eye_*.png), for which way the
+## bond's bricks run (TerrainGen2 29); `--bond-turn=X` for an A/B.
 ## -- --gate=pbrwood (Docs/PbrWood.md 8): the ground's wood and leaves in
 ## the PBR sets. The tree nearest the spawn felled; beside its site a wall of
 ## every wood and leaf colour, a column of three 2x2 bricks each, laid as the
@@ -5602,6 +5622,49 @@ func _run_look_gate() -> void:
 	_fly_to(Vector3(e.x, _ground_m(c.x, c.y) + 1.6, e.z), Vector3(1, 0, -1).normalized())
 	walker.pitch = -0.5
 	await _frames(60)
+	var eye_level := "--look=eye" in OS.get_cmdline_user_args()
+	if "--look=above" in OS.get_cmdline_user_args() or eye_level:
+		# The ground's bricks from above, near and higher (TerrainGen2 29:
+		# which way the bond's bricks run); `--bond-turn=X` for an A/B.
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+		var tag := "turn_%s" % str(TerrainFit.get_configured().get("bond_turn", 0.0))
+		view.rig.visible = false
+		if view.arms != null:
+			view.arms.visible = false
+		_hud.visible = false
+		# The nearest grass and stone columns (sand and gravel are always 1x1:
+		# no bond to see), each with a step or two round it.
+		var names := Array(BrickTerrain.material_names())
+		for want in ["grass", "stone"]:
+			var m: int = names.find(want)
+			var at := c
+			for r in range(8, 400, 8):
+				var hit := false
+				for k in 16:
+					var q := c + Vector2i(roundi(r * cos(k * TAU / 16.0)), roundi(r * sin(k * TAU / 16.0)))
+					var pl := BrickTerrain.surface_plate(q.x, q.y)
+					if BrickTerrain.solid_at(q.x, pl, q.y) != m:
+						continue
+					var steps := 0
+					for d in [Vector2i(6, 0), Vector2i(-6, 0), Vector2i(0, 6), Vector2i(0, -6)]:
+						var dp := absi(BrickTerrain.surface_plate(q.x + d.x, q.y + d.y) - pl)
+						if dp >= 3 and dp <= 9:
+							steps += 1
+					if steps >= 2:
+						at = q
+						hit = true
+						break
+				if hit:
+					break
+			print("[mine-look] %s from above at %s" % [want, at])
+			for h in ([1.6] if eye_level else [4.0, 9.0]):
+				_fly_to(Vector3((at.x + 0.5) * stud, _ground_m(at.x, at.y) + h, (at.y + 0.5) * stud),
+						Vector3(1, 0, -1).normalized())
+				walker.pitch = -0.3 if eye_level else -1.25
+				await _frames(90)
+				await _shot(UserPaths.DEV + "mine_look_%s_%s_%s_%dm.png" % ["eye" if eye_level else "above", want, tag, int(h)])
+		get_tree().quit()
+		return
 	if "--look=parts" in OS.get_cmdline_user_args():
 		# Which painted effect is the grain: each off in turn, FXAA off.
 		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED

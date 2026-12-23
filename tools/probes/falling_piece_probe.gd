@@ -19,6 +19,8 @@ extends SceneTree
 ##   * slope: a piece sliding fast along a wall is not held by the look ahead.
 ##   * stale survey: a block shot at while its survey runs falls without the
 ##     bricks shot away, in as many pieces as it is then in.
+##   * propped meanwhile: a block given a pillar while its survey runs stays:
+##     the answer is of the ground as it was. (A hut half laid was let go.)
 ##   * mass: a piece weighs what its bricks do after a hit took some.
 ##   * undercut: ground dug from under a settled piece lets it fall, and the
 ##     piece lying on that one after it; a put-away piece dug under falls when
@@ -85,6 +87,7 @@ func _run() -> void:
 		await _check_drops()
 		await _check_slope()
 		await _check_stale()
+		await _check_propped()
 		await _check_mass()
 		await _check_undercut()
 		await _check_cap()
@@ -301,6 +304,34 @@ func _check_stale() -> void:
 	_expect(int(res.removed) > 0 and roundi(plates) == left and _solid_in(lo, hi) == 0,
 			"a block shot at during its survey falls as what is left (%d plates left, %d fell)" % [left, roundi(plates)])
 	_expect(parts > 0 and whole == parts, "each piece of it hangs together (%d of %d)" % [whole, parts])
+	gc.set_process(true)
+	await _until(func() -> bool: return gc._waiting.is_empty(), 5.0)
+	await _clear_pieces()
+
+
+func _check_propped() -> void:
+	gc.set_process(false)
+	var y := (floori(at.y / 3.0) + 6) * 3
+	var lo := Vector3i(at.x + 4, y, at.z + 4)
+	var hi := lo + Vector3i(3, 5, 3)
+	gc.queue(BrickTerrain.fill_box(lo, hi, 2, true))
+	gc._start_survey()
+	while not WorkerThreadPool.is_task_completed(gc._job):
+		await process_frame
+	gc.queue(BrickTerrain.fill_box(Vector3i(lo.x, at.y + 1, lo.z), Vector3i(hi.x, y - 1, hi.z), 2, true))
+	var whole := _solid_in(lo, hi)
+	for t in 200:
+		if gc._job < 0 and gc._boxes.is_empty():
+			break
+		if gc._job < 0:
+			gc._start_survey()
+		await process_frame
+		OS.delay_msec(5)
+		gc._land_survey()
+	_expect(whole == 96 and _solid_in(lo, hi) == whole and gc._waiting.is_empty(),
+			"a block propped up while its survey ran stays (%d of %d plates)" % [_solid_in(lo, hi), whole])
+	BrickTerrain.fill_box(Vector3i(lo.x, at.y + 1, lo.z), hi, 0, false)
+	gc._boxes.clear()
 	gc.set_process(true)
 	await _until(func() -> bool: return gc._waiting.is_empty(), 5.0)
 	await _clear_pieces()

@@ -385,3 +385,13 @@ Not done / known:
   counts as held.
 - Settled pieces draw one mesh each; unloaded past LOD 0. The long-term cost
   of keeping them is the user's "change later".
+
+### 8.6 2026-12-22: ground edited while its survey runs
+
+A survey runs on a worker and its answer was used whatever had been laid since
+(8.5 asks only whether its bricks are gone). Ground given a support meanwhile,
+or a building read half laid, was let go although it was held: likely how a
+dungeon's hut once lost its roof in the gate (seen once, not caught in the act).
+An edit within `STALE_NEAR` of the running survey's box now makes its answer
+old: asked again, at most `STALE_RETRIES` (20) times. `falling_piece_probe`:
+"propped meanwhile" (failed before: the whole block fell).

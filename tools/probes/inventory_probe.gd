@@ -629,7 +629,7 @@ func _grid_crafting() -> void:
 		DirAccess.remove_absolute(path)
 	RecipeBook.custom_path_override = path
 	var mine := {"name": "Probe torch", "inputs": [], "station": &"", "output": &"coal_ore", "count": 4,
-			"category": "items", "keep_contents": false,
+			"category": "materials", "keep_contents": false,
 			"shape": RecipeBook.trim_shape(2, 2, [{"id": &"coal_ore", "tag": "", "count": 1}, null,
 					{"id": &"wood", "tag": "", "count": 2}, null])}
 	_ok("the editor saves a new shape (2 wood in one cell under 1 coal)", RecipeBook.save_custom(mine).is_empty())

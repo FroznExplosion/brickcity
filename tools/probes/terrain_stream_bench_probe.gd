@@ -41,6 +41,13 @@ func _initialize() -> void:
 	BrickTerrain.set_generator(1)
 	BrickTerrain.set_deep_tier(true)
 	BrickTerrain.reset_gen_params()
+	# -- --old-tunnels: the tunnels before TerrainGen2 30 (14 m, squashed,
+	# pinched); -- --busy-ground: calm ground off (31). For A/Bs.
+	if "--old-tunnels" in OS.get_cmdline_user_args():
+		s.gen["spaghetti_size_m"] = 14.0
+		s.gen["spaghetti_squash"] = 1.4
+		s.gen["spaghetti_pinch"] = 0.5
+	BrickTerrain.set_calm_ground(not "--busy-ground" in OS.get_cmdline_user_args())
 	BrickTerrain.set_gen_params(s.gen)
 	var fitted := "--fitted" in OS.get_cmdline_user_args()
 	var t_set := Time.get_ticks_usec()

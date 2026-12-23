@@ -45,6 +45,9 @@ const STONE := Color(0.8, 0.78, 0.72)
 const MARKED := Color(0.93, 0.8, 0.45)
 ## A landing: the feet within this of the tiles' top (m); below it by FALLEN: in the pit.
 const LAND_M := 0.12
+## Over a tile that gave way this many ticks (0.8 s) and not down: caught by the
+## hands on the wall (a ledge grab). It counts as the fall.
+const CATCH_TICKS := 8
 const FALLEN_M := 0.3
 const NONE := Vector2i(-1, -1)
 
@@ -217,16 +220,21 @@ static func step(w, s: Dictionary, p: Vector3) -> void:
 			_start_again(w, s)
 		return
 	if p.y < top - FALLEN_M:
-		s.data.fallen = true
-		s.data.at = [NONE.x, NONE.y]
-		_set_open(w, s, func(_q2): return true)
-		PuzzleSites.say(w, "[you fall -- climb out by the entrance to try again]")
+		_fall(w, s)
 		return
+	var under := tile_dev(w, s, q)
+	if w.devices.has(under) and bool(w.devices[under].on):
+		# Over a tile that gave way: falling, or hanging on the wall beside it.
+		s.data["caught"] = int(s.data.get("caught", 0)) + 1
+		if int(s.data.caught) >= CATCH_TICKS:
+			_fall(w, s)
+		return
+	s.data["caught"] = 0
 	if absf(p.y - top) > LAND_M or q == at:
 		return
-	var c := tile_dev(w, s, q)
-	if not w.devices.has(c) or bool(w.devices[c].on):
-		return   # an open tile: falling through it
+	var c := under
+	if not w.devices.has(c):
+		return
 	var idx := index_of(s, q)
 	var legal := (at == NONE and idx == 0) or (at != NONE and idx >= 0)
 	s.moved = true
@@ -245,6 +253,15 @@ static func step(w, s: Dictionary, p: Vector3) -> void:
 		s.data.reached = true
 		s.dirty = true
 		_set_open(w, s, func(_q2): return false)
+
+
+## Fallen (or hanging over the pit): every tile opens till you are out again.
+static func _fall(w, s: Dictionary) -> void:
+	s.data.fallen = true
+	s.data["caught"] = 0
+	s.data.at = [NONE.x, NONE.y]
+	_set_open(w, s, func(_q2): return true)
+	PuzzleSites.say(w, "[you fall -- climb out by the entrance to try again]")
 
 
 ## Back to the start: the board shut, off it, the marks shown again.

@@ -276,6 +276,18 @@ func low_height() -> float:
 	return 0.0
 
 
+## The body was put somewhere (Pawn.place): what it held on to is not there. A
+## hang or a wall held on to went on in the thin air of the new place, and a
+## climb pulled the body back to the old one.
+func placed() -> void:
+	if state == State.GRAPPLE:
+		_release_grapple()
+	elif state == State.LADDER:
+		_leave_ladder()
+	state = State.WALK
+	_buffer = 0.0
+
+
 func is_hanging() -> bool:
 	return state == State.HANG
 

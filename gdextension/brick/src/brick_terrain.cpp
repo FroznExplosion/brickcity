@@ -67,6 +67,12 @@ float value_noise(float x, float y, uint32_t seed) {
     return a + (b - a) * ty;
 }
 
+/// A slow 0..1 field over the ground for the calm ground's choices
+/// (TerrainGen2 31): `scale` studs a cell, `salt` a field of its own.
+static inline float calm01(uint32_t seed, int x, int z, float scale, uint32_t salt) {
+    return 0.5f + 0.5f * value_noise((float)x / scale, (float)z / scale, seed ^ salt);
+}
+
 float fbm(float x, float y, uint32_t seed, int octaves, float lacunarity, float gain) {
     float sum = 0.0f;
     float amp = 1.0f;
@@ -1332,6 +1338,16 @@ bool g_slope_pieces = false;
 // step), drawn as their own instanced layer that fades out with distance
 // like the tufts and pebbles. Off: the plain step (the mine world turns it on).
 bool g_edge_slopes = false;
+
+// CALM GROUND (Docs/TerrainGen2.md 31; the user, 2026-12-22: "slopes and
+// angles, tiles, rocks, grass ... all just seem way too random and probably
+// too much"). On: the surface's choices follow the place, not a roll a
+// piece -- a stretch of ground takes one slope style in runs of 8 studs
+// (some stretches none), smooth tiles come in patches (fewer, and no extra
+// detail tiles), rocks and tufts gather in clusters with bare ground
+// between, a cluster's rocks one colour. Off: the old rolls (`--busy-ground`).
+bool g_calm_ground = true;
+
 
 /// THE GROUND'S DETAIL LAYER (Docs/TerrainRegions.md 14): pieces placed by
 /// the ground's shape, drawn as instanced layers that fade with distance.
@@ -2655,9 +2671,13 @@ void pack_tile(const Field &f, const TileSample &s, std::vector<Piece> &out,
         // By the BRICK's corner: both tiles' parts of a brick agree. Never a
         // brick something stands on (`held`): it holds that by its studs.
         pc.held = held ? 1 : 0;
+        // Calm ground: in patches (a slow field at the brick's corner), about
+        // one brick in nine, instead of one in five anywhere.
         if (pc.studded && !held
-                && hashf(gx0 + pc.brick_x(), gz0 + pc.brick_z(), (int32_t)(seed ^ 0x7113U))
-                < TILE_CHANCE) {
+                && (g_calm_ground
+                        ? calm01(seed, gx0 + pc.brick_x(), gz0 + pc.brick_z(), 18.0f, 0x7113U) > 0.73f
+                        : hashf(gx0 + pc.brick_x(), gz0 + pc.brick_z(), (int32_t)(seed ^ 0x7113U))
+                                < TILE_CHANCE)) {
             pc.kind = (uint8_t)PIECE_TILE;
             pc.studded = 0;
         }
@@ -7260,6 +7280,24 @@ static bool scatter_ground_ok(const TileSample &s, int gx, int gz, int lx, int l
 /// none, 1 steep, 2 gentle, 3 curved. Steps are found from either side by
 /// the same (direction, line, run), so a step takes its pieces in stretches.
 static int step_choice(int r, int line, int along) {
+    if (g_calm_ground) {
+        // One style a stretch of ground (a slow field over the step's place),
+        // runs of 8 studs: about half the ground bare but for 1 run in 20,
+        // the rest its style in 7 runs of 10 -- steep, gentle, or (rarely)
+        // curved.
+        const int run = floor_div(along, 8);
+        const bool across_x = (r & 3) < 2;   // DX != 0: `line` is x
+        const int wx = across_x ? line : along, wz = across_x ? along : line;
+        const float zone = calm01(g_field.seed, wx, wz, 28.0f, 0x5107U + (uint32_t)(r >> 2) * 0x101U);
+        const int key = (r * 7919) ^ line;
+        if (zone < 0.5f) {
+            return hashf(run, key, 0x51A7) < 0.05f ? 1 : 0;
+        }
+        if (hashf(run, key, 0x51A7) >= 0.70f) {
+            return 0;
+        }
+        return zone < 0.74f ? 1 : (zone < 0.88f ? 2 : 3);
+    }
     const int run = floor_div(along, 4);
     const int key = (r * 7919) ^ line;
     if (hashf(run, key, 0x51A7) >= 0.6f) {
@@ -7454,6 +7492,8 @@ static int g_coarse_smooth_step = 8;
 static bool g_coarse_plain = false;
 void BrickTerrain::set_slope_pieces(bool on) { set_packer_setting(brick::g_slope_pieces, on); }
 void BrickTerrain::set_edge_slopes(bool on) { brick::g_edge_slopes = on; }
+void BrickTerrain::set_calm_ground(bool on) { brick::g_calm_ground = on; }
+bool BrickTerrain::get_calm_ground() { return brick::g_calm_ground; }
 int64_t BrickTerrain::detail_key(int kind, Vector3 world_origin, Vector3 y_axis, Vector3 z_axis) {
     return ::detail_key(kind, world_origin, y_axis, z_axis);
 }
@@ -7696,6 +7736,15 @@ int BrickTerrain::river_kind(int x, int z) {
     return brick::river_kind(brick::gen_params(), g_field.seed, x, z);
 }
 Vector3i BrickTerrain::sky_island_at(int x, int z) {
+    // No island reaches here: said without making the column, whose rills
+    // are a 256-stud patch (~42 ms the first time, 2026-12-22) -- asked over
+    // a wide area it took minutes. At the 2x2's middle, the point sky_column
+    // measures from, so the answer is the column's own. Where one may reach,
+    // the column is asked whole: its rills can move the bottom of an island
+    // hanging low over them.
+    if (!brick::sky_near(brick::gen_params(), g_field.seed, (x & ~1) + 1, (z & ~1) + 1)) {
+        return Vector3i();
+    }
     const brick::BColumn c = brick::biome_column(g_field.seed, x, z);
     return c.sky_n > 0 ? Vector3i(c.sky_n, c.sky_lo[c.sky_n - 1], c.sky_hi[c.sky_n - 1]) : Vector3i();
 }
@@ -12598,7 +12647,7 @@ static uint64_t region_global_hash(int tx, int tz, bool behind_baked, bool tops,
     h.u64((g_sky_light.load(std::memory_order_relaxed) ? 1u : 0u) | (behind_baked ? 2u : 0u)
             | (tops ? 4u : 0u) | (g_bond_top ? 8u : 0u) | ((uint64_t)mat0 << 8)
             | ((uint64_t)stud_stride() << 16) | ((uint64_t)(uint32_t)brick::fit_square_offset() << 32)
-            | ((uint64_t)(g_edge_slopes ? 1u : 0u) << 24));
+            | ((uint64_t)(g_edge_slopes ? 1u : 0u) << 24) | ((uint64_t)(g_calm_ground ? 1u : 0u) << 25));
     h.u64(g_edge_slopes && BrickFluid::get_sea_on() ? (uint64_t)(uint32_t)BrickFluid::get_sea_course() : ~0ULL);
     h.u64(detail_rm_serial(tx, tz));
     for (int dz = -1; dz <= 1; ++dz) {
@@ -14456,8 +14505,8 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         for (int lz = R.z0; lz < R.z1; ++lz) {
             for (int lx = R.x0; lx < R.x1; ++lx) {
                 const int gx = gx0 + lx, gz = gz0 + lz;
-                if (hashf(gx, gz, 0x711E) >= 1.0f / 28.0f) {
-                    continue;
+                if (g_calm_ground || hashf(gx, gz, 0x711E) >= 1.0f / 28.0f) {
+                    continue;   // calm ground: none (the patches are the tiles)
                 }
                 const float hs = hashf(gx, gz, 0x711F);
                 int w = hs < 0.4f ? 1 : 2, dd = (hs < 0.25f || (hs >= 0.4f && hs < 0.6f)) ? 1 : 2;
@@ -14737,7 +14786,12 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
             const int gz = gz0 + lz;
             // One in 22 eligible cells. Lower than the old one in 16 because
             // the pieces are bigger now and cover more ground each.
-            if (hashf(gx, gz, 0x5CA7) >= 1.0f / 22.0f) {
+            // Calm ground: clusters -- a slow field, nothing under 0.5, up to
+            // one cell in 9 at its peaks (about one in 34 all told).
+            const float want = g_calm_ground
+                    ? std::clamp((calm01(g_field.seed, gx, gz, 22.0f, 0x5CA8U) - 0.5f) / 0.3f, 0.0f, 1.0f) * (1.0f / 9.0f)
+                    : 1.0f / 22.0f;
+            if (hashf(gx, gz, 0x5CA7) >= want) {
                 continue;
             }
             const float sr = hashf(gx, gz, 0x512E);
@@ -14776,7 +14830,8 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                 // else, so a boulder and a brick printed in the same colour
                 // ARE the same colour. A hand-mixed grey read as chalk-white
                 // next to ground that was using the palette properly.
-                const float pick = hashf(gx, gz, 0x80C5);
+                // Calm ground: a cluster's rocks one colour (a slow field).
+                const float pick = g_calm_ground ? calm01(g_field.seed, gx, gz, 30.0f, 0x80C6U) : hashf(gx, gz, 0x80C5);
                 const int fil = pick < 0.45f ? FIL_DARK_GREY
                         : (pick < 0.80f ? FIL_GREY : FIL_BROWN);
                 Color rc = filament_colour(fil);
@@ -17343,6 +17398,10 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::set_edge_slopes);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_edge_slopes"),
         &BrickTerrain::get_edge_slopes);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_calm_ground", "on"),
+        &BrickTerrain::set_calm_ground);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_calm_ground"),
+        &BrickTerrain::get_calm_ground);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("detail_key", "kind", "world_origin", "y_axis", "z_axis"),
         &BrickTerrain::detail_key);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("remove_detail", "key", "tx", "tz"),

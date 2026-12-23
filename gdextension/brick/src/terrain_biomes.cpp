@@ -391,6 +391,8 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     GP_FLOAT("spaghetti", spaghetti)
     GP_FLOAT("spaghetti_size_m", spaghetti_size_m)
     GP_FLOAT("spaghetti_width", spaghetti_width)
+    GP_FLOAT("spaghetti_squash", spaghetti_squash)
+    GP_FLOAT("spaghetti_pinch", spaghetti_pinch)
     GP_FLOAT("noodles", noodles)
     GP_FLOAT("noodle_size_m", noodle_size_m)
     GP_FLOAT("cheese", cheese)
@@ -646,6 +648,8 @@ Dictionary gen_params_to_dict() {
     d["spaghetti"] = p.spaghetti;
     d["spaghetti_size_m"] = p.spaghetti_size_m;
     d["spaghetti_width"] = p.spaghetti_width;
+    d["spaghetti_squash"] = p.spaghetti_squash;
+    d["spaghetti_pinch"] = p.spaghetti_pinch;
     d["noodles"] = p.noodles;
     d["noodle_size_m"] = p.noodle_size_m;
     d["cheese"] = p.cheese;
@@ -4330,9 +4334,10 @@ const CaveNode &cave_node(const GenParams &p, uint32_t seed, int nx, int ny, int
     }
     if (p.caves) {
         const float sf = 1.0f / std::max(p.spaghetti_size_m, 2.0f);
-        v[CF_SA] = perlin3(wx * sf, wy * sf * 1.4f, wz * sf, seed + 5501U);
+        const float sq = std::max(p.spaghetti_squash, 0.2f);
+        v[CF_SA] = perlin3(wx * sf, wy * sf * sq, wz * sf, seed + 5501U);
         v[CF_SW] = perlin3(wx * sf * 0.3f, wy * sf * 0.3f, wz * sf * 0.3f, seed + 5503U);
-        v[CF_SB] = perlin3(wx * sf + 31.7f, wy * sf * 1.4f + 11.3f, wz * sf - 17.9f, seed + 9203U);
+        v[CF_SB] = perlin3(wx * sf + 31.7f, wy * sf * sq + 11.3f, wz * sf - 17.9f, seed + 9203U);
         const float nf = 1.0f / std::max(p.noodle_size_m, 2.0f);
         v[CF_NREG] = perlin3(wx * nf * 0.2f, wy * nf * 0.2f, wz * nf * 0.2f, seed + 5701U);
         v[CF_NA] = perlin3(wx * nf, wy * nf * 1.5f, wz * nf, seed + 5711U);
@@ -4453,7 +4458,8 @@ static bool cave_cell(const GenParams &p, uint32_t seed, int x, int yb, int z, f
                 const float a = fv[CF_SA];
                 if (std::fabs(a) < base * 1.7f) {
                     const float sw = fv[CF_SW];
-                    const float w = base * (0.5f + 1.2f * clampf(0.5f + sw * 1.6f, 0.0f, 1.0f));
+                    const float pin = clampf(p.spaghetti_pinch, 0.0f, 1.7f);
+                    const float w = base * (pin + (1.7f - pin) * clampf(0.5f + sw * 1.6f, 0.0f, 1.0f));
                     if (std::fabs(a) < w) {
                         const float b = fv[CF_SB];
                         if (std::fabs(b) < w) {
