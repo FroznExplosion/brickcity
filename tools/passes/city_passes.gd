@@ -6684,6 +6684,19 @@ func _run_placed_rooms_pass() -> void:
 			and city.world.get_block_count(b.chunk) > alive,
 			"laid %s, gone %s" % [room.laid.keys(), room.gone.keys()])
 	_gate_ok("and the others are still drawn", _placed_rooms_drawn(id) > 0)
+	# A piece laid as bricks looks as its drawing did; hit again, it breaks.
+	var blocks: PackedInt32Array = (room.items[0].get("blocks", PackedInt32Array()) as PackedInt32Array).duplicate()
+	city._blast(b.xform * Vector3(mid.x, box.end.y, mid.z), 0.7)
+	for t in 60:
+		await city.get_tree().physics_frame
+		if city._damage_queue.is_empty() and t > 4:
+			break
+	var left := 0
+	for q in blocks:
+		var cell := StructureReplayer.block_cell(city.world, b.chunk, q)
+		left += 1 if cell != StructureReplayer.NO_CELL and city.world.is_solid(b.chunk, cell) else 0
+	_gate_ok("hit again, its bricks break", not blocks.is_empty() and left < blocks.size(),
+			"%d of %d left" % [left, blocks.size()])
 	for t in 90:
 		await city.get_tree().physics_frame
 	await _save("placed_rooms_shot")
