@@ -1639,6 +1639,7 @@ void gen_keep(GenStore &st, uint64_t k, uint32_t field, std::shared_ptr<const Ge
 // every top) builds the cells again from the generated ones and the edit
 // table and keeps those.
 struct LiveCells {
+    bool islands = false;   ///< a column has an island over it (its plates are the island piece's)
     int tx = 0, tz = 0;
     int lo = 0, hi = 0, deep = 0;   ///< sample_tile's bounds (a section: hi = its top)
     int deep_rav = 1000000;         ///< `deep` over its ravine columns (the skin)
@@ -2077,6 +2078,8 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
     // cave test and the edit lookup remain per cell.
     const bool no_edits = edits_empty() || g_flat_mode;
     out.gtp.assign(SPAN * SPAN, (int16_t)(out.y0 - 1));
+    const bool live_short = have_live && !live.islands && live.gy0 <= out.y0 && live.gy0 + live.gys > out.y0
+            && live.gy0 + live.gys < out.y0 + out.ysize;
     // Live cells holding every plate of this sample: a copy, and done.
     if (have_live && live.gy0 <= out.y0 && live.gy0 + live.gys >= out.y0 + out.ysize) {
         const std::vector<uint8_t> &lv = *live.vox;
@@ -2088,6 +2091,41 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
         const std::vector<int16_t> &lt = *live.top;
         for (int i = 0; i < SPAN * SPAN; ++i) {
             out.gtp[i] = lt[i] >= out.y0 ? lt[i] : (int16_t)(out.y0 - 1);
+        }
+        gen = nullptr;
+        bcols.clear();
+    } else if (live_short) {
+        // KEPT BUT FOR PLATES ON TOP (Docs/HandoffEditCells.md 5i): a block
+        // laid over them raised the sample. Nothing is generated up there
+        // (they were made to a plate over every column's bound), and the
+        // writers skip plates a tile does not keep: air, and the edits read
+        // here. The whole tile was made from the noise again for one plate
+        // of air: ~20 ms in the bake of the next shot there.
+        const std::vector<uint8_t> &lv = *live.vox;
+        const int n = live.gy0 + live.gys - out.y0;
+        for (int lz = 0; lz < SPAN; ++lz) {
+            std::memcpy(&out.vox[(size_t)SPAN * (size_t)out.ysize * lz],
+                    &lv[(size_t)SPAN * ((out.y0 - live.gy0) + (size_t)live.gys * lz)], (size_t)SPAN * n);
+        }
+        for (int lz = -MARGIN; lz < TILE + MARGIN; ++lz) {
+            for (int yp = out.y0 + n; yp < out.y0 + out.ysize; ++yp) {
+                for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
+                    const int e = edit_at(pack_cell(gx0 + lx, yp, gz0 + lz));
+                    if (e >= 0) {
+                        out.vox[out.vidx(lx, yp, lz)] = (uint8_t)e;
+                    }
+                }
+            }
+        }
+        const std::vector<int16_t> &lt = *live.top;
+        for (int i = 0; i < SPAN * SPAN; ++i) {
+            out.gtp[i] = lt[i] >= out.y0 ? lt[i] : (int16_t)(out.y0 - 1);
+        }
+        if (live.gy0 == out.y0) {
+            LiveCells made = live;
+            made.gys = out.ysize;
+            made.vox = std::make_shared<std::vector<uint8_t>>(out.vox);
+            live_keep(g_live, gkey, field, ver0, std::move(made));
         }
         gen = nullptr;
         bcols.clear();
@@ -2104,7 +2142,8 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
             }
         }
     }
-    const bool from_live = have_live && live.gy0 <= out.y0 && live.gy0 + live.gys >= out.y0 + out.ysize;
+    const bool from_live = live_short
+            || (have_live && live.gy0 <= out.y0 && live.gy0 + live.gys >= out.y0 + out.ysize);
     // The kept cells reach as deep as this sample's, or they are made again
     // (a pit dug past them, the deep tier off).
     if (gen && out.y0 < gen->gy0) {
@@ -2234,6 +2273,7 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
         made.gys = out.ysize;
         made.vox = std::make_shared<std::vector<uint8_t>>(out.vox);
         made.top = std::make_shared<const std::vector<int16_t>>(out.gtp);
+        made.islands = split && !caps.empty();
         live_keep(g_live, gkey, field, ver0, std::move(made));
     }
     for (int lz = -MARGIN; lz < TILE + MARGIN && !biomes; ++lz) {
