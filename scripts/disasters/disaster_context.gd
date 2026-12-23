@@ -100,6 +100,8 @@ var hazards := {}
 var screen: ShaderMaterial
 ## Smoke ids this context set on the AI world last push, to take back.
 var _smoke_ids: Array[int] = []
+## The danger boxes push_hazards set last time: its to take down again.
+var _danger_ids: Array[int] = []
 ## Danger and smoke ids are the AI world's, shared with falling pieces (chunk
 ## ids, 0 and up): disasters take negative ones.
 const HAZARD_BASE := -1000
@@ -205,6 +207,35 @@ func sever(id: int, point: Vector3) -> bool:
 	city.authority.commit_entry(e)
 	city._mark_dirty(id)
 	return true
+
+
+## Has building `id` come down, where `cut0` was its cut_storey before? As one
+## piece (toppled); or, laid a storey at a time, with everything over a storey
+## that gave way leaving as a shell piece (CityScene._give_way) or as bricks --
+## and that building is never "toppled".
+func came_down(id: int, cut0: int) -> bool:
+	var b = registry.get_building(id)
+	if b == null or b.toppled:
+		return true
+	if b.cut_storey >= 0 and b.cut_storey != cut0:
+		return true
+	return b.is_materialised() and city.world.get_alive_block_count(b.chunk) * 10 < b.blocks
+
+
+func cut_of(id: int) -> int:
+	var b = registry.get_building(id)
+	return b.cut_storey if b != null else -1
+
+
+## The shell piece building `id` left as, while it is one, or null.
+func shell_piece_of(id: int) -> ShellPiece:
+	var pieces = city.get("_shell_pieces")
+	if pieces == null:
+		return null   # a host whose buildings are not laid by storeys
+	for p in pieces:
+		if is_instance_valid(p) and p.building == id:
+			return p
+	return null
 
 
 ## How many storeys a building has, by its box.
@@ -729,16 +760,23 @@ func forget(src: Object) -> void:
 
 ## The city calls this every AI tick, right after its own danger boxes are
 ## rebuilt: every hazard a disaster has set, every burning cell, and the fire's
-## smoke (which blocks sight, not bullets).
+## smoke (which blocks sight, not bullets). What it set last time is taken down
+## first: nobody else does (Danger.update clears only its own since
+## 2026-10-10), and every ring and burnt-out fire was danger for good.
 func push_hazards(ai_world: AIWorld) -> void:
+	for id in _danger_ids:
+		ai_world.remove_danger(id)
+	_danger_ids.clear()
 	for id in hazards:
 		ai_world.set_danger(id, hazards[id])
+		_danger_ids.append(id)
 	if fire == null:
 		return
 	var i := 0
 	for c in fire.cells:
 		var lo := Vector3(c.key) * FireSpread.CELL
 		ai_world.set_danger(FIRE_HAZARD_BASE - i, AABB(lo, FireSpread.CELL).grow(0.8))
+		_danger_ids.append(FIRE_HAZARD_BASE - i)
 		i += 1
 	for id in _smoke_ids:
 		ai_world.remove_smoke(id)
