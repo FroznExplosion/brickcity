@@ -10584,6 +10584,32 @@ func _light_only_line() -> String:
 			_streamer.light_apply_sum_ms / maxf(1.0, _streamer.light_rewrites), _streamer.light_apply_worst_ms]
 
 
+## The nearest column to `c` (within 12 studs) with level ground round it: a
+## gate that flies there and looks down has something in reach. On a cliff's
+## edge the look went past the ledge and the hand broke nothing (2026-12-23).
+func _level_spot(c: Vector2i) -> Vector2i:
+	var best := c
+	var best_rough := INF
+	for ring in 13:
+		for dx in range(-ring, ring + 1):
+			for dz in range(-ring, ring + 1):
+				if maxi(absi(dx), absi(dz)) != ring:
+					continue
+				var lo := INF
+				var hi := -INF
+				for ox in range(-3, 4):
+					for oz in range(-4, 4):
+						var g := _ground_m(c.x + dx + ox, c.y + dz + oz)
+						lo = minf(lo, g)
+						hi = maxf(hi, g)
+				if hi - lo < best_rough - 0.001:
+					best_rough = hi - lo
+					best = c + Vector2i(dx, dz)
+		if best_rough <= BrickWorld.get_plate_metres() * 3.01:
+			break
+	return best
+
+
 func _run_multibreak_gate() -> void:
 	await _frames(60)
 	set_on_foot(false)
@@ -10603,7 +10629,7 @@ func _run_multibreak_gate() -> void:
 		k += 1
 		# Fresh ground, a tile and a half on each time (mid tile: one tile's edit).
 		@warning_ignore("integer_division")
-		var c := c0 + Vector2i(k * tile + tile / 2, tile / 2)
+		var c := _level_spot(c0 + Vector2i(k * tile + tile / 2, tile / 2))
 		var g := _ground_m(c.x, c.y)
 		_fly_to(Vector3((c.x + 0.5) * stud, g + 2.0, (c.y + 0.5) * stud), Vector3(0, 0, -1))
 		walker.pitch = -1.45
@@ -10715,6 +10741,8 @@ func _run_multibreak_gate() -> void:
 				way, ok, edit_log.size(), cells, tiles_n, deep_n, landed, seen, frames, worst, slow,
 				", ".join(pp) if not pp.is_empty() else "-"]
 		print("[multibreak] " + line)
+		if edit_log.is_empty():
+			print("[multibreak] FAIL  %s broke nothing: it says nothing about the time" % way)
 		if slow > 0:
 			print("[multibreak]    slowest: %s" % _slow_last)
 		for ed: Dictionary in edit_log:
