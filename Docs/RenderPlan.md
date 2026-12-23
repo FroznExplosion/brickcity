@@ -77,12 +77,12 @@ runs started during the second). Total GPU ms:
 
 | Option | Land | Hut | Wood, 40 cm |
 |---|---|---|---|
-| Default now: scale 0.75 (FSR 1), FXAA | 1.6 | 1.6 | 1.7 |
+| Default until 2026-12-23: scale 0.75 (FSR 1), FXAA | 1.6 | 1.6 | 1.7 |
 | Scale 1, FXAA | 1.7 | 1.7 | 1.7 |
 | Scale 1, FXAA, SSAO + SSIL | 2.1 | 2.1 | 2.3 |
 | Scale 1, MSAA 4x, no FXAA, SSAO + SSIL | 2.4 | 2.4 | 2.4 |
 | Scale 1.4, FXAA, SSAO + SSIL | 2.8 | 2.8 | 3.1 |
-| **Scale 1.4, MSAA 2x, no FXAA, SSAO + SSIL** | 3.1 | 2.9 | 3.1 |
+| **Scale 1.4, MSAA 2x, no FXAA, SSAO + SSIL: the default since** | 3.1 | 2.9 | 3.1 |
 | the same with the 2K brick textures | 3.0 | 2.9 | 3.1 |
 
 - 0.75 with FSR 1's sharpening is the worst looking: halos and broken lines along brick edges.
@@ -419,7 +419,7 @@ cards cut to the picture's outline, for less overdraw in forests.
 
 | # | Step | Size | Needs |
 |---|---|---|---|
-| 1 | F1 raise the limits; T1 2K textures; SSAO + SSIL and render scale 1 as defaults | small | the user picks from pictures |
+| 1 | F1 raise the limits; render scale 1.4, MSAA 2x and SSAO + SSIL as defaults: **done 2026-12-23** (2.1b). T1 2K textures: not taken, too little to see | small | |
 | 2 | H1 SDFGI in the mine world | small | |
 | 3 | F2 detail by pixels | medium | |
 | 4 | G1, G2 the cell grid and sun shadows from it | large | |

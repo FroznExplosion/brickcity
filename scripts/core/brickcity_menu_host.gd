@@ -349,7 +349,7 @@ func _setting_defs() -> Array:
 			"hint": "How many slices the sun's shadow is drawn in. Two is faster; shadows past "
 			+ "about ten metres are softer."},
 		{"id": &"gi_level", "tab": "video", "type": MENU_SETTINGS.T_ENUM,
-			"label": "Global Illumination", "default": 0,
+			"label": "Global Illumination", "default": 1,
 			# SDFGI (LightRig.GI_SDFGI) is not offered: tried 2026-11-03, rooms
 			# went dark orange and windows black, for ~7 ms (Lighting.md 7).
 			"choices": ["Off", "Screen-Space (SSAO + SSIL)"],

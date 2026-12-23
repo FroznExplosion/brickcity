@@ -8477,20 +8477,21 @@ func _run_gpucost() -> void:
 			city.drawing._far_coarse.size(), city.brick_near.report()])
 	var base := await _gpucost_measure()
 	print("[gpucost] %-34s %s" % ["defaults", _gpucost_line(base, base)])
-	# Against the defaults since 2026-11-14 (PerfCaps.md 9: scale 0.75 FSR 1.0,
-	# no MSAA, FXAA, shadows Low, two cascades): each one put back as it was
-	# before, the lot of them, and the cheaper steps past them.
+	# Against the defaults since 2026-12-23 (PerfCaps.md 9: scale 1.4 under the
+	# 1080-line cap, MSAA 2x, no FXAA, SSAO + SSIL, shadows Low, two cascades):
+	# each one put back as it was before, the lot of them, and other steps.
 	var rows := [
-		["MSAA 2x (was the default)", {&"msaa": 1}],
-		["FXAA off", {&"fxaa": false}],
-		["shadow quality 2 (Medium, was)", {&"shadow_quality": 2}],
+		["MSAA off (was the default)", {&"msaa": 0}],
+		["FXAA on (was)", {&"fxaa": true}],
+		["SSAO + SSIL off (was)", {&"gi_level": 0}],
+		["shadow quality 2 (Medium)", {&"shadow_quality": 2}],
 		["shadow quality 0 (Off, 512)", {&"shadow_quality": 0}],
-		["sun cascades 4 (was)", {&"sun_cascades": 0}],
-		["render scale 1.0 (was)", {&"render_scale": 1.0}],
-		["render scale 0.75, bilinear", {&"scaling_mode": 0}],
+		["sun cascades 4", {&"sun_cascades": 0}],
+		["render scale 1.0", {&"render_scale": 1.0}],
+		["render scale 0.75, FSR 1.0 (was)", {&"render_scale": 0.75}],
 		["render scale 0.5, FSR 1.0", {&"render_scale": 0.5}],
-		["the defaults before 2026-11-14", {&"msaa": 1, &"shadow_quality": 2,
-				&"sun_cascades": 0, &"render_scale": 1.0, &"scaling_mode": 0}],
+		["the defaults before 2026-12-23", {&"msaa": 0, &"fxaa": true, &"gi_level": 0,
+				&"render_scale": 0.75}],
 	]
 	var by := {}
 	for r in rows:
