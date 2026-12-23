@@ -87,6 +87,11 @@ const LINGER_MS := 600
 var _swaps := {}
 var _batch_of := {}
 var _holds := {}
+## Holders' clears and waiting bakes' `clear_epoch`, by number
+## (TerrainStreamer._before_holds).
+var _hold_epoch := {}
+var hold_older := "--hold-older" in OS.get_cmdline_user_args()
+var _swap_epoch := {}
 const BATCH_WAIT_MS := 300
 ## AN EDIT'S BAKE INTO THE SECTION DRAWN (Docs/HandoffEditCells.md 7, the
 ## tiles' 5b): a refresh of a drawn section is prepared on that section's
@@ -462,6 +467,7 @@ func _land(t0: int) -> void:
 				_inplace[k] = true
 				_light_swap[k] = data
 				_swap_gen[k] = gen
+				_swap_epoch.erase(k)
 				_swap_batch(k)
 				continue
 			if data.has("full"):
@@ -514,6 +520,7 @@ func _land(t0: int) -> void:
 			_swaps[k] = drawn
 			_inplace[k] = true
 			_swap_gen[k] = gen
+			_swap_epoch[k] = int(data.get("clear_epoch", 1 << 62))
 			_swap_batch(k)
 			continue
 		var tile: TerrainTile = null
@@ -550,6 +557,7 @@ func _land(t0: int) -> void:
 					tile.add_collision()
 			_swaps[k] = tile
 			_swap_gen[k] = gen
+			_swap_epoch[k] = int(data.get("clear_epoch", 1 << 62))
 			_swap_batch(k)
 			continue
 		_secs[k] = tile
@@ -707,7 +715,8 @@ func cut_keys(cut: PackedInt32Array) -> Array[Vector3i]:
 
 
 ## Hold the sections over an edit's box for `owner` (TerrainStreamer.hold_tiles).
-func hold_box(lo: Vector3i, hi: Vector3i, who) -> void:
+func hold_box(lo: Vector3i, hi: Vector3i, who, epoch := 0) -> void:
+	_hold_epoch[who] = epoch
 	for k in _box_keys(lo, hi):
 		if _secs.has(k):
 			if not _holds.has(k):
@@ -717,6 +726,7 @@ func hold_box(lo: Vector3i, hi: Vector3i, who) -> void:
 
 
 func unhold(who) -> void:
+	_hold_epoch.erase(who)
 	for k in _holds.keys():
 		(_holds[k] as Dictionary).erase(who)
 		if (_holds[k] as Dictionary).is_empty():
@@ -781,14 +791,23 @@ func _sec_ready(k: Vector3i, who = null) -> bool:
 	return not _tasks.has(k) and not _dirty.has(k) and not _stale.has(k)
 
 
+## A held section whose waiting bake still has what it is held for.
+func _before_holds(k: Vector3i) -> bool:
+	return not hold_older and _swaps.has(k) \
+			and TerrainStreamer.sampled_before(_holds.get(k), _hold_epoch, int(_swap_epoch.get(k, 1 << 62)))
+
+
 func _swap_batch(k: Vector3i, force := false) -> void:
 	var b = _batch_of.get(k)
 	var keys: Array = b.keys.keys() if b != null else [k]
 	var all := true
+	var older := {}
 	for t in keys:
 		if _held(t):
-			return
-		if not _sec_ready(t):
+			if not _before_holds(t):
+				return
+			older[t] = true
+		elif not _sec_ready(t):
 			all = false
 	# `force` (a falling piece let go, its own ground ready): what is ready
 	# swaps now, the rest when it is.
@@ -801,17 +820,18 @@ func _swap_batch(k: Vector3i, force := false) -> void:
 		if now - int(b.since) < BATCH_WAIT_MS:
 			return
 	for t in keys:
-		if _swaps.has(t) and _sec_ready(t):
+		if _swaps.has(t) and (older.has(t) or _sec_ready(t)):
 			_swap_now(t)
-			if b != null and _batch_of.get(t) == b:
+			if b != null and _batch_of.get(t) == b and older.is_empty():
 				_batch_of.erase(t)
-	if all and b != null:
+	if all and b != null and older.is_empty():
 		for t in keys:
 			if _batch_of.get(t) == b:
 				_batch_of.erase(t)
 
 
 func _swap_now(k: Vector3i) -> void:
+	_swap_epoch.erase(k)
 	var tile = _swaps[k]
 	if _light_swap.has(k):
 		# Its light only (light_only): the geometry drawn is the same.

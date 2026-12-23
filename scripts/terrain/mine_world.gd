@@ -329,6 +329,9 @@ func _ready() -> void:
 	# step 1). `-- --collider-region=N`: 8, 16, or 32 (one body a tile, A/B).
 	var coll_r := 16
 	for arg in OS.get_cmdline_user_args():
+		# Crews of bake helpers (5g): 2, or 1 as before (A/B).
+		if arg.begins_with("--bake-crews="):
+			BrickTerrain.set_bake_crews(int(arg.get_slice("=", 1)))
 		if arg.begins_with("--collider-region="):
 			coll_r = int(arg.get_slice("=", 1))
 	BrickTerrain.set_collider_region(coll_r)
@@ -2375,12 +2378,14 @@ func tiles_fresh(rect: Rect2i) -> bool:
 ## can be drawn too (ground_ready, then swap_ground and its release, in one
 ## call). Released the moment the tiles stopped drawing it, it showed a frame
 ## or more of nothing while its mesh was made, or drew twice.
-func hold_ground(rect: Rect2i, lo, hi, who) -> void:
+## `epoch`: its clear's number (BrickTerrain.next_clear_epoch, taken just
+## before it): a bake sampled earlier still draws the piece and is not held.
+func hold_ground(rect: Rect2i, lo, hi, who, epoch := 0) -> void:
 	if _streamer != null:
 		# Edits not flushed yet: those tiles' clear is the next generation.
-		_streamer.hold_tiles(rect, who, _pending_tiles)
+		_streamer.hold_tiles(rect, who, _pending_tiles, epoch)
 	if _deep != null and lo != null:
-		_deep.hold_box(lo, hi, who)
+		_deep.hold_box(lo, hi, who, epoch)
 	if _islands != null and lo != null:
 		_islands.hold_box(lo, hi, who)
 
@@ -8523,16 +8528,31 @@ func _run_handover_gate() -> void:
 	var aim2 := Vector3(edge_x * stud, b * plate, (tz + 8.5) * stud)
 	await _aim_eye(aim2 + Vector3(0.4, 0.6, -3.2), aim2 + Vector3(0, -0.6, 0))
 	await _frames(60)
-	for kind in ["piece", "sand"]:
+	# Each twice: let fall as it is placed, then standing and drawn first (the
+	# collapse held off), as ground dug under is.
+	for kase in ["piece", "sand", "piece, standing", "sand, standing"]:
+		var kind: String = kase.get_slice(",", 0)
 		var p0: int = collapse.pieces.pieces.size()
 		var mat := 2 if kind == "piece" else 3
 		var lo := Vector3i(edge_x - 1, b, tz + 8)
 		var hi := lo + (Vector3i(1, 2, 1) if kind == "piece" else Vector3i(1, 8, 0))
+		# ON SCREEN: a spot on its near face, as it was with nothing there. Once
+		# it is drawn, no frame till it has been out for two may show that again
+		# (the sand blinked out in the frame it was let go, the counts all right).
+		var px := Vector2i(_eye_camera().unproject_position(to_global(Vector3((lo.x + 0.5) * stud,
+				(lo.y + hi.y + 1) * 0.5 * plate, lo.z * stud))))
+		await RenderingServer.frame_post_draw
+		var bare := _pixels(px)
+		var seen := ""
+		var out_for := 0
+		if "standing" in kase:
+			collapse.process_mode = Node.PROCESS_MODE_DISABLED
 		terrain_edited(BrickTerrain.fill_box(lo, hi, mat, true))
+		if "standing" in kase:
+			await _frames(40)
+			collapse.process_mode = Node.PROCESS_MODE_INHERIT
 		var entry: Dictionary = {}
 		var rect_tiles := {}
-		var olds := {}
-		var old_gens := {}
 		var gap := 0
 		var twice := 0
 		var seen_out := false
@@ -8541,6 +8561,10 @@ func _run_handover_gate() -> void:
 		var prev := ""
 		for f in 400:
 			await RenderingServer.frame_post_draw
+			if out_for < 2:
+				var now := _pixels(px)
+				var off := maxf(absf(now.r - bare.r), maxf(absf(now.g - bare.g), absf(now.b - bare.b)))
+				seen += "#" if off > 0.06 else "."
 			if entry.is_empty():
 				for w in collapse._waiting:
 					if w.kind == kind:
@@ -8551,11 +8575,11 @@ func _run_handover_gate() -> void:
 				for c in _streamer._tiles:
 					if r.has_point(c):
 						rect_tiles[c] = true
-						olds[c] = _streamer._tiles[c]
-						old_gens[c] = int(_streamer.drawn_gen.get(c, -1))
+			# Swapped: drawn from a bake that knew the clear. One from before it
+			# (the placing's own) still draws what falls, and is no swap.
 			var n := 0
 			for c in rect_tiles:
-				if _streamer._tiles.get(c) != olds[c] 						or int(_streamer.drawn_gen.get(c, -1)) != int(old_gens[c]):
+				if int(_streamer.drawn_epoch.get(c, -1)) >= int(entry.epoch):
 					n += 1
 			var out: bool = (collapse.pieces.pieces.size() > p0) if kind == "piece" \
 					else not collapse._sand.is_empty()
@@ -8564,6 +8588,7 @@ func _run_handover_gate() -> void:
 			if not out and n > 0 and not seen_out:
 				gap += 1
 			seen_out = seen_out or out
+			out_for += 1 if seen_out else 0
 			if out and not all:
 				twice += 1
 			var st := "%d/%d%s" % [n, rect_tiles.size(), "+out" if out else ""]
@@ -8571,13 +8596,17 @@ func _run_handover_gate() -> void:
 				trace.append("f%d %s" % [f, st])
 				prev = st
 			if shots2 < 16:
-				_shot(dev + "%s_f%03d_%s.png" % [kind, f, st.replace("/", "of").replace("+", "_")])
+				_shot(dev + "%s_f%03d_%s.png" % [kase.replace(", ", "_"), f, st.replace("/", "of").replace("+", "_")])
 				shots2 += 1
 			if out and all and shots2 >= 16:
 				break
 		ok = not entry.is_empty() and gap == 0 and twice == 0
 		print("[handover] %s  falling %s: %d gap frame(s) (ground swapped, nothing out), %d drawn twice; %s" % [
-				"ok  " if ok else "FAIL", kind, gap, twice, ", ".join(trace)])
+				"ok  " if ok else "FAIL", kase, gap, twice, ", ".join(trace)])
+		fails += 0 if ok else 1
+		ok = "#" in seen and not "." in seen.substr(seen.find("#"))
+		print("[handover] %s  falling %s: once drawn, on screen every frame till it falls (%s; # drawn)" % [
+				"ok  " if ok else "FAIL", kase, seen])
 		fails += 0 if ok else 1
 		await _collapse_quiet(300)
 		await _frames(30)
@@ -11515,10 +11544,15 @@ func _run_buildings_gate() -> void:
 			to_global(Vector3(lo.x * stud, base * plate + 3.0, centre.z)))
 	_streamer.settle(Vector2(centre.x - 12.0, centre.z))
 	await _frames(20)
+	await _warm_wait("wall shot")   # the gate jumped here, from 500 m off
 	var gens0: Dictionary = _streamer._gen.duplicate()
 	var wall_at := Vector3(lo.x * stud - 0.01, base * plate + 3.0, centre.z)
+	var f_shot := _shot_log_start()
 	_mine(to_global(wall_at), Vector3(1, 0, 0), null)
 	var late: int = await _edit_drawn_after(gens0)
+	await _shot_log_print("wall shot", gens0, f_shot)
+	await _more_shots("wall", func(i: int) -> void:
+		_mine(to_global(wall_at + Vector3(0, (i % 3) * 3 * plate, ((i * 5) % 17 - 8) * stud)), Vector3(1, 0, 0), null))
 	ok = late >= 0 and late <= 1
 	check.call(ok, "a shot at its wall: its hole drawn by the next frame (%d frames)" % late)
 	fails += 0 if ok else 1
@@ -11832,10 +11866,19 @@ func _run_bricks_gate() -> void:
 	var aim := to_local(shot_cam.global_position) + (-shot_cam.global_transform.basis.z) * 2.5
 	var sc := Vector2i(floori(aim.x / stud), floori(aim.z / stud))
 	var shot_at := Vector3((sc.x + 0.5) * stud, _ground_m(sc.x, sc.y) - 0.02, (sc.y + 0.5) * stud)
+	# The gate jumped here: as at the far shot, the cold second after is not
+	# what this checks (a walker's ring is warm before they shoot).
+	await _warm_wait("near shot")
 	var gens0: Dictionary = _streamer._gen.duplicate()
+	var n_shot := _shot_log_start()
 	_mine(to_global(shot_at), Vector3.DOWN, null)
 	# 5d: no instant hole -- the rebuilt tile, drawn the frame after the shot.
 	var late: int = await _edit_drawn_after(gens0)
+	await _shot_log_print("near shot", gens0, n_shot)
+	await _more_shots("near", func(i: int) -> void:
+		var x := sc.x + (i * 5) % 11 - 5
+		var z := sc.y + (i * 3) % 7 - 3
+		_mine(to_global(Vector3((x + 0.5) * stud, _ground_m(x, z) - 0.02, (z + 0.5) * stud)), Vector3.DOWN, null))
 	ok = late >= 0 and late <= 1
 	check.call(ok, "a shot brick's hole is drawn by the next frame (%d frames)" % late)
 	fails += 0 if ok else 1
@@ -11852,12 +11895,7 @@ func _run_bricks_gate() -> void:
 	var far_shot := Vector3((fc.x + 0.5) * stud, _ground_m(fc.x, fc.y) - 0.02, (fc.y + 0.5) * stud)
 	# The light ring warmed round where the camera now is (it moved: a
 	# teleport's first second is the cold case, Docs/HandoffEditCells.md 5d).
-	var ww := 0
-	while not warm_done() and ww < 600:
-		await get_tree().process_frame
-		ww += 1
-	print("[mine-bricks] far shot: light ring warm after %d frames" % ww)
-	await get_tree().process_frame   # a shot comes before the frame's process
+	await _warm_wait("far shot")
 	gens0 = _streamer._gen.duplicate()
 	_streamer.log_latency = true
 	_streamer.latency_log.clear()
@@ -11908,6 +11946,84 @@ func _run_bricks_gate() -> void:
 	fails += 0 if ok else 1
 	print("[mine-bricks] %s; %s" % ["PASS" if fails == 0 else "%d FAILED" % fails, bricks.readout()])
 	get_tree().quit()
+
+
+## What follows the eye (kept light, live cells) made round where it is now: a
+## gate jumps, a player walks (Docs/HandoffEditCells.md 5d, the cold case).
+func _warm_wait(tag: String) -> void:
+	var n := 0
+	while not warm_done() and n < 600:
+		await get_tree().process_frame
+		n += 1
+	print("[shot] %s: light ring warm after %d frames" % [tag, n])
+	await get_tree().process_frame   # a shot comes before the frame's process
+
+
+## A gate's shot, where its frames went: the streamer's clock on (start) and
+## each tile it marked printed with its bakes' frames and ms (print).
+func _shot_log_start() -> int:
+	print("[shot] eye tile %s, light ring warm %s" % [str(_tile_of(_eye())), str(warm_done())])
+	_streamer.log_latency = true
+	_streamer.latency_log.clear()
+	_streamer.gen_log.clear()
+	BrickTerrain.get_tile_pack_stats(true)
+	return Engine.get_process_frames()
+
+
+func _shot_log_print(tag: String, gens0: Dictionary, f0: int) -> void:
+	await _frames(4)
+	var want := {}
+	for c in _streamer._gen:
+		if int(_streamer._gen[c]) > int(gens0.get(c, 0)):
+			want[c] = int(_streamer._gen[c])
+	print("[shot] %s: frame %.1f ms; tiles %s" % [tag, Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
+			_gen_chain(want, f0)])
+	var t0 := -1
+	for r in _streamer.latency_log:
+		t0 = int(r.dirty) if t0 < 0 else mini(t0, int(r.dirty))
+	for r in _streamer.latency_log:
+		var at: Array[String] = []
+		for k in ["dirty", "bake", "run0", "run1", "land", "swap"]:
+			if r.has(k):
+				at.append("%s %.1f" % [k, (int(r[k]) - t0) / 1000.0])
+		print("[shot]   %s: %s" % [str(r.c), ", ".join(at)])
+	_print_bake_split(tag)
+	var st: Dictionary = BrickTerrain.get_tile_pack_stats(false)
+	var why := {}
+	for k in st:
+		if (str(k).begins_with("region_") or str(k).begins_with("light_")) and str(st[k]) != "0":
+			why[k] = st[k]
+	print("[shot] %s: %s" % [tag, str(why)])
+	_streamer.log_latency = false
+
+
+## `--shots=N`: N more shots after a gate's own, half a second apart, and how
+## many frames each hole took: a report (one shot a run is too noisy to
+## compare two builds by).
+func _more_shots(tag: String, shoot: Callable) -> void:
+	var n := 0
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--shots="):
+			n = int(a.get_slice("=", 1))
+	if n <= 0:
+		return
+	var took: Array[int] = []
+	_streamer.log_latency = true
+	_streamer.latency_log.clear()
+	BrickTerrain.get_tile_pack_stats(true)
+	for i in n:
+		await _frames(30)
+		await get_tree().process_frame
+		var g0: Dictionary = _streamer._gen.duplicate()
+		shoot.call(i)
+		took.append(await _edit_drawn_after(g0))
+	await _frames(4)
+	_print_bake_split(tag + " shots")
+	_streamer.log_latency = false
+	var by := {}
+	for t in took:
+		by[t] = int(by.get(t, 0)) + 1
+	print("[shot] %s, %d more: frames %s = %s" % [tag, n, str(took), str(by)])
 
 
 ## Frames after the edit just made until every tile it marked (its `_gen`
@@ -12095,7 +12211,8 @@ var warm_made := 0
 var warm_tiles := 0
 
 
-## Every tile of the light ring round the eye warmed (and no task out).
+## Every tile of the light ring round the eye warmed, the near ones' cells and
+## generated tops kept (and no task out).
 func warm_done() -> bool:
 	if not warm_light_on or _warm_task >= 0:
 		return not warm_light_on
@@ -12104,7 +12221,11 @@ func warm_done() -> bool:
 	var c := Vector2i(floori(e.x / span), floori(e.z / span))
 	for dz in range(-WARM_RING, WARM_RING + 1):
 		for dx in range(-WARM_RING, WARM_RING + 1):
-			if not _warmed.has(c + Vector2i(dx, dz)):
+			var t := c + Vector2i(dx, dz)
+			if not _warmed.has(t):
+				return false
+			# And the near tiles' cells (_warm_cells_step).
+			if absi(dx) <= 2 and absi(dz) <= 2 and _streamer.has_tile(t) and not BrickTerrain.cells_kept(t.x, t.y):
 				return false
 	return true
 
@@ -12676,6 +12797,17 @@ func _mean_luma() -> float:
 		for x in 64:
 			s += img.get_pixel(x, y).get_luminance()
 	return s / (64.0 * 36.0)
+
+
+## The mean colour of the 5 x 5 pixels round `at`, of the frame just drawn.
+func _pixels(at: Vector2i) -> Color:
+	var img := get_viewport().get_texture().get_image()
+	var sum := Vector3.ZERO
+	for y in range(-2, 3):
+		for x in range(-2, 3):
+			var c := img.get_pixel(clampi(at.x + x, 0, img.get_width() - 1), clampi(at.y + y, 0, img.get_height() - 1))
+			sum += Vector3(c.r, c.g, c.b)
+	return Color(sum.x / 25.0, sum.y / 25.0, sum.z / 25.0)
 
 
 func _shot(path: String) -> void:

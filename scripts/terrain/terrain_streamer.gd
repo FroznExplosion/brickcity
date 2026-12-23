@@ -211,6 +211,11 @@ var batch_coupled := false
 ## is made, then swaps them and lets it go in one call (swap_ready), so the
 ## piece and the ground never both draw it, nor neither.
 var _holds := {}
+## Each holder's clear, by number (hold_tiles' `epoch`): owner -> epoch.
+var _hold_epoch := {}
+## `-- --hold-older`: a held tile's older bake waits too (the old way, the A/B
+## for _before_holds).
+var hold_older := "--hold-older" in OS.get_cmdline_user_args()
 ## THE EDIT'S CLOCK (--gate=breaklag): with `log_latency`, each refreshed tile
 ## is stamped (usec) as it is marked, its bake starts, lands and swaps, and the
 ## finished record goes to `latency_log` ({c, dirty, bake, land, swap}).
@@ -221,6 +226,9 @@ var gen_log: Array = []
 ## The generation (`_gen`) each drawn tile was baked at: an edit counted up
 ## to `g` is on screen once drawn_gen[c] >= g (the breaklag gate's --burst).
 var drawn_gen := {}
+## ... and the last clear of falling cells it knew (its `clear_epoch`): lower
+## than a piece's own, the tile drawn still has the piece (--gate=handover).
+var drawn_epoch := {}
 var _stamps := {}
 ## Worst single phase seen, split three ways — which one hurts is the whole
 ## question when a hitch has to be chased.
@@ -532,7 +540,8 @@ func _land_light() -> void:
 			var g := int(_gen[c])
 			_landed_gen[c] = g
 			tile.prepare(d.full)
-			_swaps[c] = {"tile": tile, "step": 1, "gen": g, "inplace": true}
+			_swaps[c] = {"tile": tile, "step": 1, "gen": g, "inplace": true,
+					"epoch": int((d.full as Dictionary).get("clear_epoch", 1 << 62))}
 			continue
 		if not why.is_empty():
 			_light_to_full(c, why)
@@ -565,7 +574,9 @@ func fresh(rect: Rect2i) -> bool:
 ## the current one, such a tile counted as drawn once the refresh came, and
 ## the piece was let go before the hole was on screen (seen with 5b's swap
 ## timing: --gate=handover, 2 tiles late).
-func hold_tiles(rect: Rect2i, who, pending := Rect2i()) -> void:
+## `epoch`: the clear's number (BrickTerrain.next_clear_epoch; _before_holds).
+func hold_tiles(rect: Rect2i, who, pending := Rect2i(), epoch := 0) -> void:
+	_hold_epoch[who] = epoch
 	for c in _tiles:
 		if rect.has_point(c):
 			if not _holds.has(c):
@@ -575,6 +586,7 @@ func hold_tiles(rect: Rect2i, who, pending := Rect2i()) -> void:
 
 
 func unhold(rect: Rect2i, who) -> void:
+	_hold_epoch.erase(who)
 	for c in _holds.keys():
 		if rect.has_point(c):
 			(_holds[c] as Dictionary).erase(who)
@@ -612,6 +624,25 @@ func _held(c: Vector2i, who = null) -> bool:
 		if not _owns(o, who):
 			return true
 	return false
+
+
+## A held tile whose waiting bake SAMPLED BEFORE every clear it is held for
+## (Docs/HandoffEditCells.md 5g): it draws those bricks still, so it swaps now.
+## A shot's hole waited for the bake of what fell from over it, ~3 frames.
+func _before_holds(c: Vector2i) -> bool:
+	if hold_older or not _swaps.has(c) or int(_swaps[c].step) != SWAP_READY:
+		return false
+	return sampled_before(_holds.get(c), _hold_epoch, int(_swaps[c].get("epoch", 1 << 62)))
+
+
+## Was a bake of `epoch` (its `clear_epoch`) sampled before every clear held?
+static func sampled_before(h, epochs: Dictionary, epoch: int) -> bool:
+	if h == null:
+		return false
+	for o in h:
+		if epoch >= int(epochs.get(o, 0)):
+			return false
+	return true
 
 
 ## `who`: one owner, or a Dictionary of owners (several falling things let go
@@ -677,18 +708,26 @@ func _swap_batch(c: Vector2i, force := false) -> void:
 	var b = _batch_of.get(c)
 	var keys: Array = b.tiles.keys() if b != null else [c]
 	var all := true
+	var stopped := false   # a tile held, and its waiting bake without what falls
+	var older := {}        # tiles held whose waiting bake still has it: they may go
 	for t in keys:
 		if _held(t):
-			return
-		if not _tile_ready(t):
+			if _before_holds(t):
+				older[t] = true
+			else:
+				stopped = true
+		elif not _tile_ready(t):
 			all = false
 	# A tile's waiting bake from before it joined the batch: none of the
 	# batch's edits are in it, so it goes now, alone (refresh's "join").
-	if not all and b != null and b.has("join") and not batch_coupled:
+	if (not all or stopped) and b != null and b.has("join") and not batch_coupled:
 		for t in keys:
 			if _swaps.has(t) and int(_swaps[t].step) == SWAP_READY \
-					and int(_swaps[t].get("gen", 0)) < int(b.join.get(t, 0)):
+					and int(_swaps[t].get("gen", 0)) < int(b.join.get(t, 0)) \
+					and (older.has(t) or not _held(t)):
 				_swap_now(t)
+	if stopped:
+		return
 	# `force` (a falling piece let go, its own ground ready): what is ready
 	# swaps now, the rest when it is.
 	if not all and not force:
@@ -702,11 +741,12 @@ func _swap_batch(c: Vector2i, force := false) -> void:
 	for t in keys:
 		if _swaps.has(t) and int(_swaps[t].step) == SWAP_READY:
 			_swap_now(t)
-			if b != null and _batch_of.get(t) == b:
+			if b != null and _batch_of.get(t) == b and older.is_empty():
 				_batch_of.erase(t)
 	# Whole: the batch is done. Waited too long: the tiles still coming stay
-	# in it and swap alone when they are ready (its wait is over).
-	if all and b != null:
+	# in it and swap alone when they are ready (its wait is over). Held tiles'
+	# older bakes gone out: the bakes held for still swap as one.
+	if all and b != null and older.is_empty():
 		for t in keys:
 			if _batch_of.get(t) == b:
 				_batch_of.erase(t)
@@ -742,6 +782,7 @@ func _swap_now(c: Vector2i) -> void:
 		old.set_detail(_detail_at(c))
 		tiles_version += 1
 		drawn_gen[c] = int(job.get("gen", 0))
+		drawn_epoch[c] = int(job.get("epoch", 1 << 62))
 		if log_latency:
 			gen_log.append([c, drawn_gen[c], "swap", Engine.get_process_frames()])
 		_built += 1
@@ -763,6 +804,7 @@ func _swap_now(c: Vector2i) -> void:
 	_tiles[c] = tile
 	tiles_version += 1
 	drawn_gen[c] = int(job.get("gen", 0))
+	drawn_epoch[c] = int(job.get("epoch", 1 << 62))
 	_built += 1
 	if log_latency and _stamps.has(c):
 		var st: Dictionary = _stamps[c]
@@ -1126,7 +1168,8 @@ func _land_slots(slots: Array[int], t0: int) -> bool:
 					was.recycle()
 					was.queue_free()
 			old.prepare(data)
-			_swaps[c] = {"tile": old, "step": 1, "gen": gen, "inplace": true}
+			_swaps[c] = {"tile": old, "step": 1, "gen": gen, "inplace": true,
+					"epoch": int(data.get("clear_epoch", 1 << 62))}
 			if log_latency and _stamps.has(c):
 				_stamps[c]["land"] = Time.get_ticks_usec()
 				_stamps[c]["run0"] = int(data.get("_run0", 0))
@@ -1169,7 +1212,7 @@ func _land_slots(slots: Array[int], t0: int) -> bool:
 					stale.recycle()
 					stale.queue_free()
 			# The next frame takes the collider and swaps.
-			_swaps[c] = {"tile": tile, "step": 1, "gen": gen}
+			_swaps[c] = {"tile": tile, "step": 1, "gen": gen, "epoch": int(data.get("clear_epoch", 1 << 62))}
 			if log_latency and _stamps.has(c):
 				_stamps[c]["land"] = Time.get_ticks_usec()
 			var sms0 := float(Time.get_ticks_usec() - t1) / 1000.0
@@ -1185,6 +1228,7 @@ func _land_slots(slots: Array[int], t0: int) -> bool:
 		_tiles[c] = tile
 		tiles_version += 1
 		drawn_gen[c] = gen
+		drawn_epoch[c] = int(data.get("clear_epoch", 1 << 62))
 		_built += 1
 		_finish_pending = true
 		# The budget can only stop the NEXT piece of work, so ONE piece is
