@@ -77,6 +77,9 @@ class Group:
 	var last_storey := 0          ## one past
 	var first_room := 0
 	var last_room := 0            ## one past; rooms are storey-major (RoomManifest.rooms_for)
+	## Which of the building's generated buildings it is in, and so whose storeys
+	## those are (BuildingRegistry.room_parts): 0 but in a player build with several.
+	var part := 0
 	## The storeys it covers, in the building's own space, in metres.
 	var box := AABB()
 	## Its drawing is on screen (and may be behind: see `dirty`).
@@ -237,28 +240,30 @@ func layout(b: BuildingRegistry.Building) -> Array:
 		return have
 	var out: Array = []
 	_layouts[b.id] = out
-	if b.is_build():
-		return out   # a player build's furniture is bricks in its own chunk
-	var fx: int = b.recipe.footprint_x
-	var fz: int = b.recipe.footprint_z
-	var lat := RoomManifest.lattice_for(fx, fz, b.recipe.courses)
-	var per: int = (lat.rects as Array).size()
-	var storeys: Array = lat.storeys
-	if per == 0:
-		return out
 	var cs := BrickWorld.get_cell_size()
-	for pair in cut(storeys.size(), storeys_per_group(per)):
-		var g := Group.new()
-		g.index = out.size()
-		g.first_storey = pair[0]
-		g.last_storey = pair[1]
-		g.first_room = g.first_storey * per
-		g.last_room = g.last_storey * per
-		var y0 := float(int(storeys[g.first_storey].floor_y)) * cs.y
-		var top: Dictionary = storeys[g.last_storey - 1]
-		var y1 := float(int(top.floor_y) + int(top.height)) * cs.y
-		g.box = AABB(Vector3(0.0, y0, 0.0), Vector3(fx * cs.x, y1 - y0, fz * cs.z))
-		out.append(g)
+	# None for a player build with no generated building in it: its furniture is
+	# bricks in its own chunk.
+	var parts := registry.room_parts(b)
+	for pi in parts.size():
+		var part: BuildingRegistry.RoomPart = parts[pi]
+		if part.per == 0:
+			continue
+		var storeys: Array = RoomManifest.lattice_for(
+				part.footprint_x, part.footprint_z, part.courses).storeys
+		for pair in cut(storeys.size(), storeys_per_group(part.per)):
+			var g := Group.new()
+			g.index = out.size()
+			g.part = pi
+			g.first_storey = pair[0]
+			g.last_storey = pair[1]
+			g.first_room = part.first + g.first_storey * part.per
+			g.last_room = part.first + g.last_storey * part.per
+			var y0 := float(int(storeys[g.first_storey].floor_y)) * cs.y
+			var top: Dictionary = storeys[g.last_storey - 1]
+			var y1 := float(int(top.floor_y) + int(top.height)) * cs.y
+			g.box = AABB(part.corner() + Vector3(0.0, y0, 0.0),
+					Vector3(part.footprint_x * cs.x, y1 - y0, part.footprint_z * cs.z))
+			out.append(g)
 	return out
 
 
@@ -320,7 +325,6 @@ func work(b: BuildingRegistry.Building, g: Group, until_usec: int) -> bool:
 			g.items.append(PackedFloat32Array())
 			g.boxes.append([])
 			g.piece_rows.append(PackedInt32Array())
-	var offset: Vector3i = registry._rebase_of(b)
 	var worked := 0
 	var done := true
 	for k in n:
@@ -346,7 +350,7 @@ func work(b: BuildingRegistry.Building, g: Group, until_usec: int) -> bool:
 		worked += 1
 		if room.items.is_empty():
 			room.items = RoomManifest.items_for(room)
-		var d := RoomManifest.draw_items(world, b.chunk, registry.palette, room, offset)
+		var d := RoomManifest.draw_items(world, b.chunk, registry.palette, room)
 		g.pieces[k] = d.buffer
 		g.items[k] = d.details
 		g.boxes[k] = d.boxes
@@ -489,7 +493,6 @@ func check_floors(b: BuildingRegistry.Building, y_lo: float, y_hi: float) -> Arr
 		return out
 	var t0 := Time.get_ticks_usec()
 	var rooms := registry.rooms_of(b.id)
-	var offset: Vector3i = registry._rebase_of(b)
 	for g in (have as Array):
 		if not g.shown or g.piece_rows.is_empty():
 			continue
@@ -507,8 +510,7 @@ func check_floors(b: BuildingRegistry.Building, y_lo: float, y_hi: float) -> Arr
 				if room.gone.has(i) or room.laid.has(i) or (mine[j + 2] == 0 and mine[j + 4] == 0):
 					continue   # gone, bricks now, or taken out by an earlier asking
 				var item: Dictionary = room.items[i]
-				if RoomManifest.item_floor_share(world, b.chunk, str(item.type),
-						(item.cell as Vector3i) - offset) > 0.5:
+				if RoomManifest.item_floor_share(world, b.chunk, str(item.type), item.cell) > 0.5:
 					continue
 				var box := AABB()
 				if mine[j + 5] >= 0:

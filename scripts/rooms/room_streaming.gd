@@ -77,9 +77,10 @@ var _recs := {}                 ## key_of(building, room) -> Rec
 var _slots := {}                ## building id -> PackedInt64Array(ROOM_SLOTS): room key or -1
 var _written := {}              ## building id -> [pane node instance id, Array of 6 Vector4]
 var _boxes := {}                ## building id -> Array of AABB, a room's local box
-var _extent := {}               ## building id -> AABB over its rooms (the plan's outer faces)
+## building id -> an AABB for each generated building its rooms come from
+## (BuildingRegistry.room_parts), over that one's rooms: its plan's outer faces.
+var _extents := {}
 var _empty := {}                ## room key -> true: its manifest draws nothing
-var _per := {}                  ## building id -> rooms a storey
 var _lists := {}                ## building id -> _lists_of
 
 var passes := 0
@@ -248,26 +249,36 @@ func _candidates(b: BuildingRegistry.Building, here: Vector3, forward: Vector3,
 	var fwd: Vector3 = (inv.basis * forward).normalized()
 	var rooms := registry.rooms_of(b.id)
 	var boxes := _boxes_of(b, rooms)
-	var ext: AABB = _extent[b.id]
-	var inside := local.x > ext.position.x - 1.0 and local.x < ext.end.x + 1.0 \
-			and local.z > ext.position.z - 1.0 and local.z < ext.end.z + 1.0 \
-			and local.y > ext.position.y - 1.0 and local.y < ext.end.y
 	var layout := groups.layout(b)
 	var lists := _lists_of(b, rooms, layout)
-	var faces_out: Array = []   # the per-group lists of the faces the camera is outside of
-	if local.x < ext.position.x:
-		faces_out.append(lists.nx)
-	if local.x > ext.end.x:
-		faces_out.append(lists.px)
-	if local.z < ext.position.z:
-		faces_out.append(lists.nz)
-	if local.z > ext.end.z:
-		faces_out.append(lists.pz)
-	var st := _storey_at(b, local.y) if inside else -1
-	var per: int = maxi(int(_per.get(b.id, 1)), 1)
+	# Each generated building in it apart: one for a tower, any number for a
+	# player build, and the camera is in, or outside a face of, each by itself.
+	var parts := registry.room_parts(b)
+	var faces_of: Array = []    # a part: the per-group lists of the faces the camera is outside of
+	var storey_in := PackedInt32Array()   # a part: the storey the camera is on in it, or -1
+	for pi in parts.size():
+		var e: AABB = _extents[b.id][pi]
+		var inside := local.x > e.position.x - 1.0 and local.x < e.end.x + 1.0 \
+				and local.z > e.position.z - 1.0 and local.z < e.end.z + 1.0 \
+				and local.y > e.position.y - 1.0 and local.y < e.end.y
+		var out_of: Array = []
+		if local.x < e.position.x:
+			out_of.append(lists.nx)
+		if local.x > e.end.x:
+			out_of.append(lists.px)
+		if local.z < e.position.z:
+			out_of.append(lists.nz)
+		if local.z > e.end.z:
+			out_of.append(lists.pz)
+		faces_of.append(out_of)
+		storey_in.append(_storey_at(parts[pi], boxes, local.y) if inside else -1)
 	var damaged := b.is_damaged()
 	for gi in layout.size():
 		var g: InteriorGroups.Group = layout[gi]
+		var part: BuildingRegistry.RoomPart = parts[g.part]
+		var ext: AABB = _extents[b.id][g.part]
+		var faces_out: Array = faces_of[g.part]
+		var st := storey_in[g.part]
 		var gd := box_distance(g.box, local)
 		if gd > InteriorGroups.INTERIOR_RANGE:
 			continue
@@ -277,7 +288,7 @@ func _candidates(b: BuildingRegistry.Building, here: Vector3, forward: Vector3,
 			for index in (list[gi] as PackedInt32Array):
 				_consider(b, g, index, boxes[index], local, fwd, half_fov, true, false, near_c, view_c)
 		if st >= 0 and st >= g.first_storey and st < g.last_storey:
-			for index in range(st * per, mini((st + 1) * per, rooms.size())):
+			for index in range(part.first + st * part.per, part.first + (st + 1) * part.per):
 				var room: Room = rooms[index]
 				_consider(b, g, index, boxes[index], local, fwd, half_fov,
 						faces(room, boxes[index], local, ext), true, near_c, view_c)
@@ -329,18 +340,18 @@ static func _keep_best(list: Array, entry: Array, cap: int) -> void:
 
 
 ## A building's rooms sorted for the scan, made once (rooms do not move): on
-## each outer face of the plan (nx, px, nz, pz), group by group -- an array a
+## each outer face of its plan (nx, px, nz, pz), group by group -- an array a
 ## group, of the indices of its rooms on that face.
 func _lists_of(b: BuildingRegistry.Building, rooms: Array, layout: Array) -> Dictionary:
 	var have = _lists.get(b.id)
 	if have != null and (have as Dictionary).n == rooms.size() and (have as Dictionary).groups == layout.size():
 		return have
 	var boxes := _boxes_of(b, rooms)
-	var ext: AABB = _extent[b.id]
 	const E := 0.05
 	var out := {"n": rooms.size(), "groups": layout.size(), "nx": [], "px": [], "nz": [], "pz": []}
 	for gi in layout.size():
 		var g: InteriorGroups.Group = layout[gi]
+		var ext: AABB = _extents[b.id][g.part]
 		var nx := PackedInt32Array()
 		var px := PackedInt32Array()
 		var nz := PackedInt32Array()
@@ -359,20 +370,17 @@ func _lists_of(b: BuildingRegistry.Building, rooms: Array, layout: Array) -> Dic
 		(out.px as Array).append(px)
 		(out.nz as Array).append(nz)
 		(out.pz as Array).append(pz)
-	_storey_of(b, 0)   # fills _per
 	_lists[b.id] = out
 	return out
 
 
-## The storey (lattice) holding height `y` of the building's own space, or -1.
-func _storey_at(b: BuildingRegistry.Building, y: float) -> int:
-	var rooms := registry.rooms_of(b.id)
-	var boxes := _boxes_of(b, rooms)
-	var per: int = maxi(int(_per.get(b.id, 1)), 1)
+## The storey (lattice) of one generated building holding height `y` of the
+## building's own space, or -1. `boxes`: _boxes_of the building.
+func _storey_at(part: BuildingRegistry.RoomPart, boxes: Array, y: float) -> int:
 	@warning_ignore("integer_division")
-	var n: int = rooms.size() / per
+	var n: int = part.count / maxi(part.per, 1)
 	for st in n:
-		var lb: AABB = boxes[st * per]
+		var lb: AABB = boxes[part.first + st * part.per]
 		if y >= lb.position.y - 0.5 and y < lb.end.y:
 			return st
 	return -1
@@ -416,7 +424,7 @@ func _pick(cands: Array, n: int, near: bool, chosen: Dictionary, unsure: Callabl
 					continue
 			# A storey not laid yet has no floor to stand furniture on: the
 			# room would be worked out empty. Asked again once it is laid.
-			if registry.is_partial(b) and not b.storeys_laid.has(_storey_of(b, index)):
+			if registry.is_partial(b) and not _floor_laid(b, index):
 				continue
 		if r == null:
 			made += 1
@@ -453,15 +461,16 @@ func _mark_pawns(buildings: Array, pawns: PackedVector3Array) -> void:
 				break
 
 
-## The storey a room is on (rooms are storey-major, RoomManifest.rooms_for).
-func _storey_of(b: BuildingRegistry.Building, index: int) -> int:
-	var per: int = int(_per.get(b.id, 0))
-	if per <= 0:
-		per = maxi((RoomManifest.lattice_for(b.recipe.footprint_x, b.recipe.footprint_z,
-				b.recipe.courses).rects as Array).size(), 1)
-		_per[b.id] = per
-	@warning_ignore("integer_division")
-	return index / per
+## Whether the storey a room's floor is in has been laid, in a building laid a
+## storey at a time. By height, not by the room's place in its lattice: a
+## player build's storeys are the floors found in the whole of it.
+func _floor_laid(b: BuildingRegistry.Building, index: int) -> bool:
+	var floor_y := registry.get_room(b.id, index).lo.y - 1
+	var lines := registry.storey_lines(b)
+	for s in lines.size() - 1:
+		if floor_y >= lines[s] and floor_y < lines[s + 1]:
+			return b.storeys_laid.has(s)
+	return true
 
 
 ## Whether nothing stands between the camera and room `index` of `b`: a ray to
@@ -634,7 +643,7 @@ func forget_building(id: int) -> void:
 	_slots.erase(id)
 	_written.erase(id)
 	_boxes.erase(id)
-	_extent.erase(id)
+	_extents.erase(id)
 	_lists.erase(id)
 
 
@@ -691,15 +700,16 @@ func report() -> Dictionary:
 			"choose_ms": choose_ms, "worst_choose_ms": worst_choose_ms}
 
 
-## A room's box in its building's own space, and the box over all its rooms
-## (whose faces are the plan's outer walls). For the gates.
+## A room's box in its building's own space, and the box over all the rooms of
+## the generated building it is in (whose faces are the plan's outer walls). For
+## the gates.
 func room_box(b: BuildingRegistry.Building, index: int) -> AABB:
 	return _boxes_of(b, registry.rooms_of(b.id))[index]
 
 
-func extent_of(b: BuildingRegistry.Building) -> AABB:
+func extent_of(b: BuildingRegistry.Building, index := 0) -> AABB:
 	_boxes_of(b, registry.rooms_of(b.id))
-	return _extent[b.id]
+	return _extents[b.id][registry.room_parts(b).find(registry.part_of_room(b, index))]
 
 
 ## A room would draw something if chosen (not empty). For the gates.
@@ -712,13 +722,16 @@ func _boxes_of(b: BuildingRegistry.Building, rooms: Array) -> Array:
 	if have != null and (have as Array).size() == rooms.size():
 		return have
 	var out: Array = []
-	var ext := AABB()
-	for i in rooms.size():
-		var lb: AABB = (rooms[i] as Room).local_box()
-		out.append(lb)
-		ext = lb if i == 0 else ext.merge(lb)
+	for room in rooms:
+		out.append((room as Room).local_box())
+	var extents: Array = []
+	for part in registry.room_parts(b):
+		var ext := AABB()
+		for i in range(part.first, part.first + part.count):
+			ext = out[i] if i == part.first else ext.merge(out[i])
+		extents.append(ext)
 	_boxes[b.id] = out
-	_extent[b.id] = ext
+	_extents[b.id] = extents
 	return out
 
 

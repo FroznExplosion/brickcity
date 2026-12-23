@@ -709,6 +709,7 @@ var _light_mode := false
 var _measuring := false
 var _chamfer_mode := false
 var _checkpoint_mode := false
+var _placed_rooms_mode := false
 var _gun_mode := false
 ## The player's gun (Docs/AIPlan.md P1): a generated BoomerBorder gun held by a
 ## GunController. LMB fires it once 1 is pressed; 2 goes back to the debug blast.
@@ -1002,6 +1003,7 @@ func _ready() -> void:
 	_city_size = maxi(building_count, 1)
 	_chamfer_mode = "--chamfer" in args
 	_checkpoint_mode = "--checkpoint" in args
+	_placed_rooms_mode = "--placedrooms" in args
 	# A/B of 2026-11-16's holds for storeys laid alone (Docs/Space.md 5.3c).
 	if "--no-storey-holds" in args:
 		BrickWorld.set_storey_holds(false)
@@ -1082,6 +1084,10 @@ func _ready() -> void:
 	_build_scenery()
 	palette = TowerRecipe.bake_palette(world)
 	registry = BuildingRegistry.new(world, palette)
+	# Now, not at the first pass: a building's groups are cut from its rooms,
+	# which are the registry's, and anything may ask for them (layout).
+	interior_groups.world = world
+	interior_groups.registry = registry
 	# Storey units (Docs/Space.md 5.3a); --whole lays every building whole, as
 	# it always was -- the storeys gate's "today".
 	registry.storey_units = not _whole_mode
@@ -1286,6 +1292,8 @@ func _ready() -> void:
 		_pass_runner()._run_chamfer_pass()
 	elif _checkpoint_mode:
 		_pass_runner()._run_checkpoint_pass()
+	elif _placed_rooms_mode:
+		_pass_runner()._run_placed_rooms_pass()
 	elif _gun_mode:
 		_pass_runner()._run_gun_pass()
 	elif _play_mode:
@@ -2320,9 +2328,6 @@ static func _box_distance(box: AABB, point: Vector3) -> float:
 ## have one box per interior piece on the building's furniture body.
 func _stream_groups(here: Vector3) -> void:
 	var groups := interior_groups
-	if groups.world == null:
-		groups.world = world
-		groups.registry = registry
 	if room_streaming.groups == null:
 		room_streaming.groups = groups
 		room_streaming.registry = registry
@@ -2334,7 +2339,7 @@ func _stream_groups(here: Vector3) -> void:
 	var live: Array = []
 	for id in _near_buildings(here, reach):
 		var b := registry.get_building(id)
-		if b == null or not b.is_materialised() or b.is_build() or b.toppled:
+		if b == null or not b.is_materialised() or not b.has_rooms() or b.toppled:
 			continue
 		if not _brick_nodes.has(id):
 			continue   # demeshed: nothing to hang a drawing from
@@ -2455,7 +2460,7 @@ func _stream_pieces(here: Vector3) -> void:
 		if d > (reach if have != null else InteriorGroups.INTERIOR_RANGE):
 			continue   # dropped below, with every other drawing not kept
 		var b := registry.get_building(isl.owner)
-		if b == null or b.is_build():
+		if b == null or not b.has_rooms():
 			continue
 		if have == null and world.get_alive_block_count(isl.chunk) < PIECE_INTERIOR_BLOCKS:
 			continue
@@ -4708,7 +4713,6 @@ func _crush_drawn(source: BrickIsland) -> void:
 			continue
 		var chunk_xf := world.get_chunk_transform(b.chunk)
 		var origin: Vector3i = world.get_chunk_origin(b.chunk)
-		var offset: Vector3i = registry._rebase_of(b)
 		var redraw := []
 		var crushed := {}   ## room index -> {item: true}
 		for index in indices:
@@ -4724,9 +4728,9 @@ func _crush_drawn(source: BrickIsland) -> void:
 				# (it was writing off furniture lying on a piece in the street,
 				# ten boxes at a time).
 				if RoomManifest.item_floor_share(world, b.chunk,
-						str((room.items[i] as Dictionary).type), cell - offset) <= 0.5:
+						str((room.items[i] as Dictionary).type), cell) <= 0.5:
 					continue
-				var base := chunk_xf * (Vector3(cell - offset - origin) * cs)
+				var base := chunk_xf * (Vector3(cell - origin) * cs)
 				# Its foot and a little above it: a piece through a table is in
 				# the table's space, one resting on the floor beside it is not.
 				for up in [0.5, 1.5, 2.5]:
@@ -4770,7 +4774,7 @@ func _break_items(b: BuildingRegistry.Building, chunk: int, room: Room, items: D
 		return 0
 	# Its rows, worked out as they are drawn -- before it is written off, after
 	# which it is drawn no more.
-	var d := RoomManifest.draw_items(world, chunk, registry.palette, room, registry._rebase_of(b))
+	var d := RoomManifest.draw_items(world, chunk, registry.palette, room)
 	var buffer: PackedFloat32Array = d.buffer
 	var details: PackedFloat32Array = d.details
 	var pieces: PackedInt32Array = d.pieces
@@ -6278,7 +6282,7 @@ func _fire(radius: float) -> void:
 ## promote, stream, bands), and only the worst tick used to say its parts.
 const _SPIKE_PARTS := {"damage": ["dmg_promote", "dmg_rooms", "dmg_hit", "dmg_pieces",
 				"dmg_shell_pieces", "dmg_near", "dmg_support", "dmg_disable"],
-		"stream": ["st_trim", "st_merge", "st_rooms", "st_detail", "sd_panes", "sd_coarse", "pn_prep",
+		"stream": ["st_trim", "st_merge", "st_rooms", "st_detail", "sd_panes", "sd_coarse",
 				"pn_copy",
 				"st_residency", "st_shells", "ss_shells", "ss_glass", "ss_proxies",
 				"ss_shadows", "sp_make", "sp_near", "ss_inst", "sh_profile", "sh_mesh", "sh_body"],
@@ -6987,7 +6991,7 @@ func _stream_residency() -> void:
 	var found: Array = []
 	for id in _near_buildings(here, PROMOTE_RANGE):
 		var b := registry.get_building(id)
-		if b == null or b.toppled or b.is_build():
+		if b == null or b.toppled or not b.has_rooms():
 			continue
 		if _promote_queue.has(id):
 			continue
@@ -8147,7 +8151,8 @@ func _place_build(path: String) -> void:
 		push_warning("[city] no build at %s -- save one from the workshop with F5" % path)
 		return
 	var recipe := BuildRecipe.load_from(path)
-	if recipe.is_empty():
+	# A generated building alone is a build with no bricks of its own.
+	if not recipe.has_content():
 		push_warning("[city] %s holds no bricks" % path)
 		return
 	# Clear of the block of towers, between them and where the camera starts.
@@ -8170,7 +8175,7 @@ func _place_build(path: String) -> void:
 		@warning_ignore("integer_division")
 		tris = mesh.get_faces().size() / 3
 	print("[city] placed '%s': %d bricks in the recipe, %d frame(s), %d fixture(s); shell %d triangles at %v" % [
-			recipe.name, recipe.size(), recipe.frame_count(), b.fixtures.size(),
+			recipe.name, b.build.size(), recipe.frame_count(), b.fixtures.size(),
 			tris, at.origin])
 
 

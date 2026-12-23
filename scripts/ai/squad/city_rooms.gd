@@ -22,7 +22,7 @@ static func at(city: Node, point: Vector3) -> Dictionary:
 	var reg: BuildingRegistry = city.registry
 	for id in city._near_buildings(point, 1.0):
 		var b: BuildingRegistry.Building = reg.get_building(id)
-		if b == null or b.toppled or b.is_build() or not b.is_materialised():
+		if b == null or b.toppled or not b.has_rooms() or not b.is_materialised():
 			continue
 		var local: Vector3 = b.xform.affine_inverse() * point
 		for i in reg.rooms_in_range(id, point, 0.5):

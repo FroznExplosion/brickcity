@@ -6578,6 +6578,148 @@ func _run_checkpoint_pass() -> void:
 	root.set_meta(CHECKPOINT_GATE_META, want)
 	city.load_checkpoint()
 
+## Rooms for placed builds (Docs/Workshop.md): a player build with two generated
+## buildings in it, put into the city as a placement does, and looked at from the
+## street, walked into, shot, saved and loaded.
+##     --path . res://scenes/city.tscn -- --placedrooms
+const PLACED_ROOMS_META := &"city_placed_rooms_gate"
+
+func _run_placed_rooms_pass() -> void:
+	var root := city.get_tree().root
+	var loaded := root.has_meta(PLACED_ROOMS_META)
+	var id := -1
+	city.stats_label.visible = false
+	if city._reticle != null:
+		city._reticle.visible = false
+	if loaded:
+		var want: Dictionary = root.get_meta(PLACED_ROOMS_META)
+		root.remove_meta(PLACED_ROOMS_META)
+		city._gate_pass = int(want.ok)
+		city._gate_fail = int(want.failed)
+		print("[placed rooms] after the load")
+		_gate_ok("one placed build came back", city._placed.size() == 1, "%d" % city._placed.size())
+		if city._placed.is_empty():
+			_placed_rooms_done()
+			return
+		id = int(city._placed[0]["id"])
+		var back := city.registry.get_building(id)
+		_gate_ok("brick for brick", back.is_materialised() and _structure_of(back.chunk) == want.structure)
+		_gate_ok("with as many rooms", city.registry.rooms_of(id).size() == int(want.rooms),
+				"%d of %d" % [city.registry.rooms_of(id).size(), int(want.rooms)])
+	else:
+		print("[placed rooms] a build with two generated buildings in it")
+		var r := BuildRecipe.new()
+		r.name = "placed rooms"
+		r.add("brick_2x4", Vector3i(-2, 0, 4), 4)
+		r.add_tower(Vector3i(2, 0, 3), {"x": 30, "z": 30, "courses": 12, "seed": 3, "program": {"office": 1}})
+		r.add_tower(Vector3i(38, 0, 3), {"x": 30, "z": 30, "courses": 6, "seed": 5, "program": {"living": 1}})
+		# With the P tool, on the first ground clear of the city.
+		city._placer.hold(r)
+		city._placer._cell = Vector3i(-120, 0, -97)
+		while not city._placer.fits(city._placer._cell):
+			city._placer._cell.x -= 20
+		city._placer._cell.x -= 40
+		city._placer._update()
+		id = city._placer.place()
+		city._placer.stop()
+		_gate_ok("P places it", id >= 0 and city._placed.size() == 1, "building %d" % id)
+	var b := city.registry.get_building(id)
+	var parts := city.registry.room_parts(b)
+	_gate_ok("it has the rooms of both", parts.size() == 2 and city.registry.rooms_of(id).size() > 0)
+
+	# From the street, twelve metres off the front of the second one: it is made
+	# bricks for being near, its rooms come up and their painted windows go.
+	var cs := BrickWorld.get_cell_size()
+	var rs: RoomStreaming = city.room_streaming
+	for pi in parts.size():
+		var part: BuildingRegistry.RoomPart = parts[pi]
+		var face := part.corner() + Vector3(part.footprint_x * cs.x * 0.5, 1.6, 0.0)
+		city.camera.global_position = b.xform * (face + Vector3(0.0, 0.6, -9.0))
+		city.camera.look_at(b.xform * face)
+		await _placed_rooms_settle(b)
+		_gate_ok("walked up to generated building %d: it is bricks" % (pi + 1), b.is_materialised())
+		var mine := 0
+		var faded := 0
+		for h in rs.held_rooms():
+			if int(h[0]) == id and int(h[1]) >= part.first and int(h[1]) < part.first + part.count:
+				mine += 1
+				faded += 1 if float(h[3]) >= 1.0 else 0
+		_gate_ok("its rooms are up, their painted windows faded out", mine > 0 and faded == mine,
+				"%d up, %d faded" % [mine, faded])
+		_gate_ok("their furniture is drawn", _placed_rooms_drawn(id) > 0, "%d boxes" % _placed_rooms_drawn(id))
+		var panes = city.drawing._brick_panes.get(id)
+		_gate_ok("the rest of its windows are painted", panes != null and is_instance_valid(panes)
+				and (panes as MeshInstance3D).visible)
+		await _save("placed_rooms_%s%d" % ["loaded_" if loaded else "", pi + 1])
+	if loaded:
+		_placed_rooms_done()
+		return
+
+	# Inside, on the ground storey of the first: a piece of furniture shot.
+	var room: Room = null
+	for i in parts[0].per:
+		var one := city.registry.get_room(id, parts[0].first + i)
+		one.items = RoomManifest.items_for(one)
+		if one.items.size() - one.gone.size() > 1 and not one.gone.has(0):
+			room = one
+			break
+	var box := RoomManifest.item_box(room.items[0])
+	# From the corner of the room farthest from it, at head height.
+	var rb := room.local_box()
+	var mid := box.get_center()
+	var eye := Vector3(rb.position.x + 0.3 if mid.x > rb.get_center().x else rb.end.x - 0.3,
+			rb.position.y + 1.8, rb.position.z + 0.3 if mid.z > rb.get_center().z else rb.end.z - 0.3)
+	city.camera.global_position = b.xform * eye
+	city.camera.look_at(b.xform * box.get_center())
+	await _placed_rooms_settle(b)
+	_gate_ok("standing in a room: it is up", rs.is_held(id, room.id))
+	await _save("placed_rooms_inside")
+	var alive := city.world.get_block_count(b.chunk)
+	city._blast(b.xform * box.get_center(), 0.3)
+	for t in 60:
+		await city.get_tree().physics_frame
+		if city._damage_queue.is_empty() and t > 4:
+			break
+	_gate_ok("shot, a piece is bricks", (room.laid.has(0) or room.gone.has(0))
+			and city.world.get_block_count(b.chunk) > alive,
+			"laid %s, gone %s" % [room.laid.keys(), room.gone.keys()])
+	_gate_ok("and the others are still drawn", _placed_rooms_drawn(id) > 0)
+	for t in 90:
+		await city.get_tree().physics_frame
+	await _save("placed_rooms_shot")
+	root.set_meta(PLACED_ROOMS_META, {"structure": _structure_of(b.chunk),
+			"rooms": city.registry.rooms_of(id).size(),
+			"ok": city._gate_pass, "failed": city._gate_fail})
+	if not city.save_checkpoint():
+		city.get_tree().quit(1)
+		return
+	city.load_checkpoint()
+
+
+## Boxes of furniture building `id`'s storey groups have on screen.
+func _placed_rooms_drawn(id: int) -> int:
+	var n := 0
+	for g in city.interior_groups.known(id):
+		if g.shown:
+			n += g.piece_count
+	return n
+
+
+## Until its bricks and windows are up and the choice of rooms has settled.
+func _placed_rooms_settle(b: BuildingRegistry.Building) -> void:
+	for t in 900:
+		await city.get_tree().physics_frame
+		if t > 20 and b.is_materialised() and city._brick_nodes.has(b.id) \
+				and not city.drawing.bands_building(b.id) and city.drawing._brick_panes.has(b.id):
+			break
+	await _groups_settle(b)
+
+
+func _placed_rooms_done() -> void:
+	print("[placed rooms] %d ok, %d FAIL" % [city._gate_pass, city._gate_fail])
+	city.get_tree().quit(1 if city._gate_fail > 0 else 0)
+
+
 func _check_checkpoint(want: Dictionary) -> void:
 	print("[city] checkpoint gate: the loaded area against the saved one")
 	_gate_ok("every command came back", city.authority.commands.size() == int(want.commands),

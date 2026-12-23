@@ -72,6 +72,12 @@ func hand_over(isl: BrickIsland, node: MeshInstance3D, owed: bool) -> void:
 	if isl == null or not isl.is_valid() or isl.mesh == null or not is_instance_valid(isl.mesh):
 		node.queue_free()
 		return
+	# A player build's are not made again as its piece breaks (_wants): they
+	# would hang where its walls had been.
+	var b := registry.get_building(isl.owner)
+	if b != null and b.is_build():
+		node.queue_free()
+		return
 	isl.mesh.add_child(node)
 	node.transform = Transform3D.IDENTITY
 	node.visible = not owed
@@ -123,7 +129,8 @@ func tend(here: Vector3) -> void:
 		_submit(best)
 
 
-## A piece of a recipe building, drawn by a mesh of its own, big enough to hold
+## A piece of a generated building (not of a player build: a piece of one has its
+## furniture, and no painted windows), drawn by a mesh of its own, big enough to hold
 ## a window, and not shrinking away.
 func _wants(isl: BrickIsland) -> bool:
 	if not isl.is_valid() or isl.mesh == null or not is_instance_valid(isl.mesh):
