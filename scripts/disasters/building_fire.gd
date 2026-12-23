@@ -52,7 +52,15 @@ func _light() -> void:
 	var side := rng.randi_range(0, 3)
 	if near.is_empty():
 		return
-	var box := near[mini(int(u * near.size()), near.size() - 1)]
+	# The one rolled, or the next that will burn: a stone cottage does not, and
+	# a fire that lights nothing is a disaster in which nothing happens.
+	var first := mini(int(u * near.size()), near.size() - 1)
+	for k in near.size():
+		if _light_one(near[(first + k) % near.size()], v, w, side):
+			return
+
+
+func _light_one(box: AABB, v: float, w: float, side: int) -> bool:
 	# An upper storey, just inside one outer wall: where a fire would be seen.
 	var storeys := maxi(1, int(box.size.y / FireSpread.CELL.y))
 	var storey := clampi(int(lerpf(storeys * 0.3, storeys - 1, v)), 0, storeys - 1)
@@ -76,7 +84,7 @@ func _light() -> void:
 			p = (hit.position as Vector3) - out * 0.8
 		storey -= 1
 	if p == Vector3.INF:
-		return
+		return false
 	var step := FireSpread.CELL.x * (Vector3(0, 0, 1) if side < 2 else Vector3(1, 0, 0))
 	var any := false
 	# Intensity: more of the storey caught at once, and a fire that spreads
@@ -88,3 +96,4 @@ func _light() -> void:
 		any = ctx.ignite(p + step * (i - floori(sparks / 2.0)), 0.6) or any
 	if any:
 		lit = {"building": ctx.building_at(p), "point": p, "out": out}
+	return any

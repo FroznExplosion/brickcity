@@ -1146,3 +1146,20 @@ gale from one to the other, the first lit at its foot — its bricks go as BURN 
 client copy replaying them loses the same bricks, the canopy drops burning, the trunk burns through
 at the foot and comes down, and embers light the second tree. The disaster probe's building fire
 caught 518 bricks and committed 63 BURNs and 92 SCORCHes.
+
+## Buildings laid a storey at a time (2026-12-23)
+
+Since buildings became bricks a storey at a time (Docs/Space.md 5.3a), four things here were wrong:
+
+- **Danger never went.** `Danger.update` stopped clearing the AI's whole danger map (2026-10-10), and
+  the hazards and burning cells `push_hazards` set stayed: soldiers kept off every meteor's ring and
+  burnt-out fire for good. It takes down its own now.
+- **A fire that lit nothing.** "A building catches" put its flame to a storey still shell, with no
+  brick in it: about one fire in ten, always the building the player stood by.
+  `CityScene.fire_chunks` lays the storey, and `BuildingFire` tries the next building if one will not
+  burn.
+- **A fire held up at a storey line.** Embers that came down in a storey still shell were wasted, for
+  the same reason: the next storey burnt after 29 s, 8 now.
+- **An earthquake that did not see its buildings fall.** One undermined leaves as a shell piece over
+  the storey that gave way and is never `toppled`: it was blasted a second time and counted as having
+  survived. `DisasterContext.came_down`; the shell piece is tipped as a brick one is.

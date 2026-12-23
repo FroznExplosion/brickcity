@@ -2791,6 +2791,13 @@ func _run_drawn_pass() -> void:
 	var before := _drawn_stale(b)
 	_gate_ok("whole, it draws nothing but bricks", float(before[1]) <= float(before[0]) * DRAWN_SLACK,
 			"%d of %d triangles with no brick behind them: %s" % [before[1], before[0], before[2]])
+	# That it would see one: bricks taken out of the grid and nobody told.
+	var taken := city.world.apply_hit(b.chunk, face + Vector3(0.0, -1.0, 0.0), 2.0)
+	var unseen := _drawn_stale(b)
+	city.world.revive_blocks(b.chunk, taken)
+	_gate_ok("a brick gone and still drawn is found", not taken.is_empty()
+			and int(unseen[1]) - int(before[1]) >= taken.size() * 6,
+			"%d bricks taken out; %s" % [taken.size(), unseen])
 	for shot in 3:
 		city._blast(face + Vector3(0.0, float(shot) * 2.5 - 2.0, 0.0) + out * 0.5, 5.8)
 		await _frames(20)
@@ -5472,8 +5479,11 @@ func _drawn_stale(b: BuildingRegistry.Building) -> Array:
 	var cs := BrickWorld.get_cell_size()
 	var origin: Vector3i = city.world.get_chunk_origin(b.chunk)
 	var meshes: Array = [node]
+	# Not its painted windows (CityDrawing.tend_brick_panes): a pane lies over
+	# an opening, where there is rightly no brick.
+	var panes = city.drawing._brick_panes.get(b.id)
 	for k in node.get_children():
-		if k is MeshInstance3D:
+		if k is MeshInstance3D and k != panes:
 			meshes.append(k)
 	var tris := 0
 	var stale := 0
@@ -5499,14 +5509,47 @@ func _drawn_stale(b: BuildingRegistry.Building) -> Array:
 				var inside: Vector3 = centre - (xf.basis * nrm[a]).normalized() * 0.02
 				var cell := origin + Vector3i(floori(inside.x / cs.x), floori(inside.y / cs.y),
 						floori(inside.z / cs.z))
-				if city.world.is_solid(b.chunk, cell):
+				if city.world.is_solid(b.chunk, cell) or _by_shaped_part(b.chunk, cell):
 					continue
 				stale += 1
 				var bid := city.world.block_at(b.chunk, cell)
 				var what := "no block" if bid < 0 else \
 						city.world.get_archetype_name(city.world.get_block_archetype(b.chunk, bid)).get_slice("#", 0)
 				kinds[what] = int(kinds.get(what, 0)) + 1
+	# And the bricks drawn as boxes (BrickBoxes, how a band draws all but its
+	# shaped parts since 2026-11-12): a box with no live brick at its middle.
+	# Asked of the meshes alone, this looked at the stairs and nothing else.
+	for m in meshes:
+		var boxes := BrickBoxes.of(m)
+		if boxes == null or boxes.multimesh == null:
+			continue
+		var bx: Transform3D = inv * boxes.global_transform
+		var shown := boxes.multimesh.visible_instance_count
+		for i in boxes.multimesh.instance_count if shown < 0 else shown:
+			var one := boxes.multimesh.get_instance_transform(i)
+			if absf(one.basis.determinant()) < 1e-9:
+				continue   # taken out of the drawing
+			tris += 12
+			var mid: Vector3 = bx * one.origin
+			if not city.world.is_solid(b.chunk, origin + Vector3i(floori(mid.x / cs.x),
+					floori(mid.y / cs.y), floori(mid.z / cs.z))):
+				stale += 12
+				kinds["box"] = int(kinds.get("box", 0)) + 12
 	return [tris, stale, kinds]
+
+## Is a live part that is not a box -- a spiral's step, a wedge -- in one of the
+## cells beside `cell`? Its curve reaches a sliver into cells it does not own.
+func _by_shaped_part(chunk: int, cell: Vector3i) -> bool:
+	for d in [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1),
+			Vector3i(0, 1, 0), Vector3i(0, -1, 0)]:
+		if not city.world.is_solid(chunk, cell + d):
+			continue
+		var part: String = city.world.get_archetype_name(
+				city.world.get_block_archetype(chunk, city.world.block_at(chunk, cell + d)))
+		if not (part.begins_with("brick_") or part.begins_with("plate_") or part.begins_with("tile_")):
+			return true
+	return false
+
 
 func _run_jam_pass() -> void:
 	print("[jam] a collapse comes down, and nothing hangs in mid-air")

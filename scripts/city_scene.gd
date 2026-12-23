@@ -4910,6 +4910,13 @@ func fire_chunks(point: Vector3, radius: float, promote := false) -> Array:
 		if not b.is_materialised():
 			if not promote or _promote(b.id, true, _storeys_for(b.id, point, radius)) < 0:
 				continue
+		elif promote:
+			# Bricks in part (Docs/Space.md 5.3a): the storey a flame is put to,
+			# or an ember comes down in, may be shell still, with nothing in it
+			# to catch. A fire climbs by this: its embers go up a storey too.
+			var want := _storeys_for(b.id, point, radius)
+			if _wants_bricks(b, want):
+				_promote(b.id, true, want)
 		var cs := b.chunks()
 		for fi in cs.size():
 			out.append([b.id, fi, cs[fi]])
