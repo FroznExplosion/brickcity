@@ -1001,6 +1001,14 @@ func _shown(c: Vector2i, keep: Rect2i) -> bool:
 	return keep.has_point(c) or not pinned.has_point(c)
 
 
+## Bakes started for the edits made so far (Docs/HandoffEditCells.md 5i), not at
+## the next `follow`: the world's own step comes first in a frame, ~2 ms by a
+## building, and a hole has a frame to be drawn in.
+func start_edits() -> void:
+	if not hold and not _dirty.is_empty() and is_inside_tree():
+		_collect(_centre.x, _centre.y)
+
+
 ## Start bakes for the nearest tiles that are missing, up to the in-flight cap.
 func _collect(cx: int, cz: int) -> void:
 	if _free_slots.is_empty():
