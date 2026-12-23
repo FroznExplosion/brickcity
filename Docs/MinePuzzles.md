@@ -2026,6 +2026,16 @@ chest locked with loot; pictures `puzzles_temple_shrine.png`, `_stair.png`,
 `_hall.png`, `_door.png`. The crate jam's walk out of its exit onto the step
 failed in 2 of 14 runs (a walk on foot; not touched here).
 
+**The solve brick's channel is fixed in a temple or dungeon (2026-12-22).**
+RMB on a solve brick steps its channel (a builder's own puzzle), and the
+site followed it. In a temple hall the next door's receiver was laid on the
+first channel, so a hall whose brick was clicked opened nothing when solved
+(the user: every dial right, the door shut). `PuzzleSites.fixed_channel`
+(a site with `temple` or `guard`): RMB is refused with a subtitle, and the
+brick is held on the site's channel. A site retuned before this gets its
+channel back from the receiver first bound to it (`_mend_channel`, once per
+site after a load). puzzle_probe "fixed channel".
+
 ### 21.12 Temples on by default, their traps and light (2026-12-21)
 
 The user, 2026-12-21: "please decide on your own and yes temples are on by
@@ -2196,6 +2206,15 @@ out again marked; saved part way). `--gate=puzzles` PASS: on foot, walked
 onto the start (marks shown), onto the first tile (faded), a step off the
 way into the pit, climbed out (shut, marked again), the whole way walked:
 solved. Pictures `puzzles_knight_room.png` (marked), `_faded.png`, `_pit.png`.
+
+**2026-12-22: caught by the hands.** Beside a wall the pawn's ledge grab caught
+the wall's top (4 bricks, in reach) as the tile gave way: hanging over the pit,
+never fallen, the board half open. Over a tile that gave way for `CATCH_TICKS`
+(0.8 s) now counts as the fall; stepping back onto a shut tile before that saves
+you, as it did. The gate waits by time, not frames (30 frames are 0.1 s at 300
+fps: it read the fall half way down, and the water rooms' water still sloshing).
+`--gate=puzzles --walks=N`: the knight room, crate jam and water levels alone, N
+boards each.
 
 ### 21.17 Temple roofs, the lamps' flicker (2026-12-21)
 

@@ -295,6 +295,9 @@ func _ready() -> void:
 	# Slope pieces in front of one-course steps, their own faded layer
 	# (Docs/TerrainRegions.md 14); -- --no-edge-slopes for an A/B.
 	BrickTerrain.set_edge_slopes(not "--no-edge-slopes" in OS.get_cmdline_user_args())
+	# Calm ground (Docs/TerrainGen2.md 31): slopes, tiles, rocks and tufts by
+	# the place; -- --busy-ground for the old rolls a piece.
+	BrickTerrain.set_calm_ground(not "--busy-ground" in OS.get_cmdline_user_args())
 	TerrainTile.ramps_enabled = not "--no-ramps" in OS.get_cmdline_user_args()
 	# The top course laid on the ground's bond, so it sits staggered on the
 	# courses under it like real LEGO (Docs/TerrainBond.md).
@@ -661,6 +664,12 @@ func generate(s: Dictionary) -> void:
 				var v := kv.get_slice("=", 1)
 				settings.gen[k] = (v == "true") if v in ["true", "false"] else float(v)
 			print("[mine] gen-set %s" % a.trim_prefix("--gen-set="))
+	# A world made before the walkable tunnels (Docs/TerrainGen2.md 30) saved
+	# its tunnels' size but not their squash and pinch: its caves as made
+	# (the old 1.4 and 0.5), so its digs and builds still meet them.
+	if settings.gen.has("spaghetti_size_m") and not settings.gen.has("spaghetti_squash"):
+		settings.gen["spaghetti_squash"] = 1.4
+		settings.gen["spaghetti_pinch"] = 0.5
 	BrickTerrain.set_gen_params(settings.gen)
 	# The ground's brick fill (Docs/TerrainRegions.md 11). Stage B: held, not
 	# drawn yet; region_fit_probe reads the same settings.
@@ -5407,7 +5416,8 @@ func _gate_drag(pts: Array[Vector2]) -> void:
 ## off, the printed lines on and off -- at render scale 1 and MSAA 2x (the
 ## user's saved video settings), to see what makes the bricks look soft.
 ## `--look=above`: grass and stone near the spawn from above, 4 and 9 m up
-## (user://dev/mine_look_above_*.png), for which way the
+## (user://dev/mine_look_above_*.png; `--look=eye`: the same at eye height,
+## mine_look_eye_*.png), for which way the
 ## bond's bricks run (TerrainGen2 29); `--bond-turn=X` for an A/B.
 ## -- --gate=pbrwood (Docs/PbrWood.md 8): the ground's wood and leaves in
 ## the PBR sets. The tree nearest the spawn felled; beside its site a wall of
@@ -5589,7 +5599,8 @@ func _run_look_gate() -> void:
 	_fly_to(Vector3(e.x, _ground_m(c.x, c.y) + 1.6, e.z), Vector3(1, 0, -1).normalized())
 	walker.pitch = -0.5
 	await _frames(60)
-	if "--look=above" in OS.get_cmdline_user_args():
+	var eye_level := "--look=eye" in OS.get_cmdline_user_args()
+	if "--look=above" in OS.get_cmdline_user_args() or eye_level:
 		# The ground's bricks from above, near and higher (TerrainGen2 29:
 		# which way the bond's bricks run); `--bond-turn=X` for an A/B.
 		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
@@ -5623,12 +5634,12 @@ func _run_look_gate() -> void:
 				if hit:
 					break
 			print("[mine-look] %s from above at %s" % [want, at])
-			for h in [4.0, 9.0]:
+			for h in ([1.6] if eye_level else [4.0, 9.0]):
 				_fly_to(Vector3((at.x + 0.5) * stud, _ground_m(at.x, at.y) + h, (at.y + 0.5) * stud),
 						Vector3(1, 0, -1).normalized())
-				walker.pitch = -1.25
+				walker.pitch = -0.3 if eye_level else -1.25
 				await _frames(90)
-				await _shot(UserPaths.DEV + "mine_look_above_%s_%s_%dm.png" % [want, tag, int(h)])
+				await _shot(UserPaths.DEV + "mine_look_%s_%s_%s_%dm.png" % ["eye" if eye_level else "above", want, tag, int(h)])
 		get_tree().quit()
 		return
 	if "--look=parts" in OS.get_cmdline_user_args():

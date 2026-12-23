@@ -278,6 +278,13 @@ static func lay_mouth(w, p: Dictionary) -> void:
 		var fl := (s + 1) * COURSE
 		_fill(w, r, STAIR_I.x, STAIR_I.y, ka, ka + 1, fl, fl + TALL - 1, 0)
 		_dry(w, r, STAIR_I.x, STAIR_I.y, ka, ka + 1, fl, fl + TALL - 1)
+	# Each step's ceiling one placed brick from wall to wall: in the ground's own
+	# bond two bricks a stud wide may lie one on the other, held by nothing else.
+	for s in depth:
+		var ka := -3 - 2 * s
+		var y0 := (s + 1) * COURSE + TALL
+		var b := WiringDungeon.box(r, STAIR_I.x - 1, STAIR_I.y + 1, y0, y0 + COURSE - 1, ka, ka + 1)
+		w.mark_fn.call(b[0], b[1], mat)
 	# The hut's inside, the way down out of it, its doorway at the back.
 	_fill(w, r, 0, 5, k0, k1, top, top + TALL - 1, 0)
 	_dry(w, r, 0, 5, k0, k1, top, top + TALL - 1)

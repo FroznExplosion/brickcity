@@ -64,6 +64,8 @@ func _initialize() -> void:
 
 func _run() -> void:
 	preload("res://scripts/terrain/worldgen_presets.gd").apply_fitted_flag()
+	# -- --busy-ground: the old rolls a piece (calm ground off, TerrainGen2 31).
+	BrickTerrain.set_calm_ground(not "--busy-ground" in OS.get_cmdline_user_args())
 	BrickTerrain.configure(424242)
 	BrickTerrain.set_generator(1)
 	BrickTerrain.reset_gen_params()
@@ -160,7 +162,11 @@ func _run() -> void:
 	print("    surface pieces in %d tiles (8 + 3 steep, the rest on the shore): %s" % [tiles.size(), n])
 	_expect(int(n.get("slopes", 0)) + int(n.get("slopes_long", 0)) > 0, "on: tiles have slopes")
 	for key in KEYS:
-		if not key in CAVE_KEYS:
+		if key == "detail_tiles" and BrickTerrain.get_calm_ground():
+			# Calm ground lays its tiles as whole bricks in patches, no extra
+			# detail tiles (TerrainGen2 31).
+			_expect(int(n.get(key, 0)) == 0, "calm ground: no detail tiles (%d)" % int(n.get(key, 0)))
+		elif not key in CAVE_KEYS:
 			_expect(int(n.get(key, 0)) > 0, "%s occur on the surface (%d)" % [key, int(n.get(key, 0))])
 	_expect(bad == 0, "every piece where its rule puts it (%d off; %s)" % [bad, first_bad])
 	_expect(same_mesh == tiles.size(), "a layer only: surface mesh and colliders the same (%d of %d tiles)" % [same_mesh, tiles.size()])

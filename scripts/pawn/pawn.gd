@@ -288,6 +288,8 @@ func place(at_feet: Vector3) -> void:
 	else:
 		body.position = at_feet + up * _height * 0.5
 	body.velocity = Vector3.ZERO
+	if moves != null:
+		moves.placed()
 	body.reset_physics_interpolation()
 
 
