@@ -89,7 +89,11 @@ runs started during the second). Total GPU ms:
 - FXAA softens the bricks' edges and print lines. MSAA 4x alone leaves the trunks and leaves speckled.
 - 2K textures cost no time (~120 MB of video memory) but are hard to see even at 40 cm.
 - 3D Resolution Cap (1080 lines) holds 1.4 down on a bigger screen.
-- Not covered: caves, a fight, shimmer in motion.
+- New defaults against the old, 2026-12-23 (one run each; test runs of other chats started during some):
+  a cave room 5.5 ms of GPU against 2.6. `big_city --stress --buildings=150` at 720p, two runs each:
+  60 fps on average either way, GPU in the worst frames 5-8 ms against 2-7; its slow frames (18 and 47
+  over 33 ms, against 17 and 32) are the CPU's, mostly the city's own work.
+- Not covered: shimmer in motion.
 
 ### 2.2 What a longer view costs
 
