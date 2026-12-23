@@ -2285,19 +2285,47 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
     // on the rebuild, the chamber becomes reachable, and its walls appear.
     out.open.assign((size_t)SPAN * out.ysize * SPAN, 0);
     if (!t_sample_lite) {
-        std::vector<int> stack;
+        // A ROW OF COLUMNS AT A TIME (Docs/HandoffEditCells.md 5h): a plate's
+        // row is one word, a bit a cell, spread along itself in a few shifts
+        // and handed to the four rows beside it. Cell by cell it was ~1.5 ms
+        // of every sample. What is reached does not depend on the order.
+        static_assert(SPAN <= 64 && MAT_AIR == 0, "a row's cells are bits of one word");
+        const size_t rows = (size_t)out.ysize * SPAN;   // (yp - y0) + ysize * (lz + MARGIN), as vidx
+        std::vector<uint64_t> air(rows, 0), reached(rows, 0);
+        constexpr uint64_t LSB = 0x0101010101010101ULL;
+        for (size_t r = 0; r < rows; ++r) {
+            const uint8_t *c = &out.vox[r * SPAN];
+            uint64_t bits = 0;
+            for (int k = 0; k < SPAN; k += 8) {
+                uint64_t w = 0;
+                std::memcpy(&w, c + k, (size_t)std::min(8, SPAN - k));
+                w |= w >> 4;
+                w |= w >> 2;
+                w |= w >> 1;
+                bits |= (((w & LSB) * 0x0102040810204080ULL) >> 56) << k;   // solid cells
+            }
+            air[r] = ~bits & ((1ULL << SPAN) - 1);
+        }
+        std::vector<std::pair<int32_t, uint64_t>> stack;   // a row, and its cells just reached
         stack.reserve(4096);
+        auto push_row = [&](size_t r, uint64_t from) {
+            uint64_t a = air[r], g = from & a & ~reached[r];
+            if (g == 0) {
+                return;
+            }
+            uint64_t l = g, pl = a, h = g, ph = a;
+            for (int k = 1; k < 64; k <<= 1) {
+                l |= pl & (l << k);
+                pl &= pl << k;
+                h |= ph & (h >> k);
+                ph &= ph >> k;
+            }
+            g = (l | h) & ~reached[r];
+            reached[r] |= g;
+            stack.emplace_back((int32_t)r, g);
+        };
         auto push = [&](int lx, int yp, int lz) {
-            if (lx < -MARGIN || lz < -MARGIN || lx >= TILE + MARGIN
-                    || lz >= TILE + MARGIN || yp < out.y0 || yp >= out.y0 + out.ysize) {
-                return;
-            }
-            const int i = out.vidx(lx, yp, lz);
-            if (out.vox[i] != MAT_AIR || out.open[i]) {
-                return;
-            }
-            out.open[i] = 1;
-            stack.push_back(i);
+            push_row((size_t)(yp - out.y0) + (size_t)out.ysize * (lz + MARGIN), 1ULL << (lx + MARGIN));
         };
         // The tile's lowest generated top: air from the sky under it is a
         // way down (an overhang's shade, a jagged edge's notch are over it).
@@ -2309,25 +2337,29 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
         }
         const int entrance_under = low_top - 2 * PLATES_PER_CELL;
         auto drain = [&](bool sky_pass) {
+            constexpr uint64_t OWN = ((1ULL << TILE) - 1) << MARGIN;   // the tile's own columns
             while (!stack.empty()) {
-                const int i = stack.back();
+                const size_t r = (size_t)stack.back().first;
+                const uint64_t g = stack.back().second;
                 stack.pop_back();
-                // Unpack vidx: i = (lx+M) + SPAN * ((yp-y0) + ysize * (lz+M))
-                const int a = i % SPAN;
-                const int rest = i / SPAN;
-                const int b = rest % out.ysize;
-                const int c = rest / out.ysize;
-                const int lx = a - MARGIN, yp = b + out.y0, lz = c - MARGIN;
-                if (sky_pass && part == 0 && !out.entrance && lx >= 0 && lz >= 0 && lx < TILE && lz < TILE
+                const int b = (int)(r % (size_t)out.ysize), c = (int)(r / (size_t)out.ysize);
+                const int yp = b + out.y0, lz = c - MARGIN;
+                if (sky_pass && part == 0 && !out.entrance && (g & OWN) != 0 && lz >= 0 && lz < TILE
                         && (yp < entrance_under || yp < out.y0 + PLATES_PER_CELL)) {
                     out.entrance = true;
                 }
-                push(lx - 1, yp, lz);
-                push(lx + 1, yp, lz);
-                push(lx, yp - 1, lz);
-                push(lx, yp + 1, lz);
-                push(lx, yp, lz - 1);
-                push(lx, yp, lz + 1);
+                if (b > 0) {
+                    push_row(r - 1, g);
+                }
+                if (b + 1 < out.ysize) {
+                    push_row(r + 1, g);
+                }
+                if (c > 0) {
+                    push_row(r - (size_t)out.ysize, g);
+                }
+                if (c + 1 < SPAN) {
+                    push_row(r + (size_t)out.ysize, g);
+                }
             }
         };
         // Seed: the top layer is sky, and the four sides of the sampled span
@@ -2377,6 +2409,15 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
             }
         }
         drain(false);
+        for (size_t r = 0; r < rows; ++r) {
+            if (reached[r] == 0) {
+                continue;
+            }
+            uint8_t *c = &out.open[r * SPAN];
+            for (int k = 0; k < SPAN; ++k) {
+                c[k] = (uint8_t)((reached[r] >> k) & 1);
+            }
+        }
     }
 
     // --- derive the surface -------------------------------------------------
@@ -2389,12 +2430,22 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
     out.smooth.assign(SPAN * SPAN, 0);
 
     for (int lz = -MARGIN; lz < TILE + MARGIN; ++lz) {
+        // Each column's highest solid plate, a plate's row at a time.
+        int16_t tops[SPAN];
+        std::fill(tops, tops + SPAN, (int16_t)(out.y0 - 1));
+        int left = SPAN;
+        for (int yp = out.y0 + out.ysize - 1; yp >= out.y0 && left > 0; --yp) {
+            const uint8_t *row = &out.vox[out.vidx(-MARGIN, yp, lz)];
+            for (int k = 0; k < SPAN; ++k) {
+                if (row[k] != MAT_AIR && tops[k] < out.y0) {
+                    tops[k] = (int16_t)yp;
+                    --left;
+                }
+            }
+        }
         for (int lx = -MARGIN; lx < TILE + MARGIN; ++lx) {
             const int i = TileSample::idx(lx, lz);
-            int yp = out.y0 + out.ysize - 1;
-            while (yp >= out.y0 && out.vox[out.vidx(lx, yp, lz)] == MAT_AIR) {
-                --yp;
-            }
+            const int yp = tops[lx + MARGIN];
             // A column carved through entirely reads as the mask floor; the
             // surface tier draws nothing there and the face mesher draws the
             // hole. floor_div, because a broken brick leaves a partial one.
