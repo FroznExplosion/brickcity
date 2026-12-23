@@ -1150,7 +1150,7 @@ uint32_t block_serial(int bx, int bz) {
 /// and the first shot on ground beside a building baked all 13 regions
 /// (Docs/HandoffEditCells.md 5g).
 ///
-/// ...and a page a LAYER of 8 courses (5h): a tall tile's regions are cut by
+/// ...and a page a LAYER of 8 courses (5i): a tall tile's regions are cut by
 /// height, and a count for the whole column baked every one of a wall's again.
 constexpr int BRICK_LAYER = 8 * PLATES_PER_CELL;
 struct BrickSerialPages {
@@ -2280,7 +2280,7 @@ void sample_tile(const Field &f, int tx, int tz, TileSample &out) {
     // on the rebuild, the chamber becomes reachable, and its walls appear.
     out.open.assign((size_t)SPAN * out.ysize * SPAN, 0);
     if (!t_sample_lite) {
-        // A ROW OF COLUMNS AT A TIME (Docs/HandoffEditCells.md 5h): a plate's
+        // A ROW OF COLUMNS AT A TIME (Docs/HandoffEditCells.md 5i): a plate's
         // row is one word, a bit a cell, spread along itself in a few shifts
         // and handed to the four rows beside it. Cell by cell it was ~1.5 ms
         // of every sample. What is reached does not depend on the order.
@@ -5613,7 +5613,7 @@ static inline int axis_of(const Vector3 &v) {
 /// A mesh stream while it is being made: a plain C++ array, a Godot one only
 /// when it is handed out (`packed`, or put in a Variant). Godot's own
 /// push_back is a call into the engine for every value -- ~40 a face, most of
-/// a region's bake (Docs/HandoffEditCells.md 5h).
+/// a region's bake (Docs/HandoffEditCells.md 5i).
 template <typename T, typename P>
 struct Stream {
     std::vector<T> a;
@@ -5894,7 +5894,7 @@ struct OutBrick {
 };
 /// A bake's bricks by key: found by hash while they are noted (a tall tile
 /// notes thousands of faces; a std::map's walk was ~2 ms of its bake), read
-/// in the key's order, as the map gave them (Docs/HandoffEditCells.md 5h).
+/// in the key's order, as the map gave them (Docs/HandoffEditCells.md 5i).
 struct BrickMap {
     typedef std::array<int, 3> Key;
     typedef std::pair<Key, OutBrick> Item;
@@ -6576,7 +6576,7 @@ struct RegionRect {
     /// Step 7's height bands (deep sections): only cells of plates [y0, y1)
     /// (whole courses). Every plate by default.
     int y0 = INT_MIN, y1 = INT_MAX;
-    /// A tall tile's (5h): its surface things alone, or its faces alone (a
+    /// A tall tile's (5i): its surface things alone, or its faces alone (a
     /// band of them). ALL: both, a tile that is not cut by height.
     enum : uint8_t { ALL = 0, SURFACE = 1, FACES = 2 };
     uint8_t what = ALL;
@@ -7617,7 +7617,7 @@ static void light_details(const MeshBuf &m, DetailBufs &d) {
         return;
     }
     // The cells asked for, in a box over them all (a tile's, so small: an
-    // array, not a hash of cells -- 2 ms of every bake, 5h): 0 not asked,
+    // array, not a hash of cells -- 2 ms of every bake, 5i): 0 not asked,
     // else 1 + its list; the lists one after another, vertices in order.
     const Vector3i dim = hi - lo + Vector3i(1, 1, 1);
     std::vector<int32_t> slot((size_t)dim.x * dim.y * dim.z, 0);
@@ -11200,7 +11200,7 @@ struct CrewViews {
     const uint64_t id = g_bake_seq.fetch_add(1) + 1;
     std::atomic<int> next{ 0 };
     /// A bake's jobs may go to different crews (whichever is free), so it can
-    /// meet every helper of each: 8 was enough for two crews of 3 (5h).
+    /// meet every helper of each: 8 was enough for two crews of 3 (5i).
     std::vector<CrewView> v = std::vector<CrewView>((size_t)BakeCrews::N * 8);   // g_bake_threads <= 8
     /// The calling helper's, its view made for `s` the first time it asks.
     CrewView &mine(const TileSample &s, bool tops) {
@@ -11224,7 +11224,7 @@ struct CrewViews {
 /// cells with its crew view, ORed after. The same cells: what is marked is
 /// the union of every exposed cell's brick. One thread (set_bake_threads(1))
 /// or a busy crew: the caller does every row, as before. `beside`: work that
-/// needs none of this, done as one more item (the tile's packing, 5h).
+/// needs none of this, done as one more item (the tile's packing, 5i).
 static void exposed_brick_cells_crew(const TileSample &s, bool tops, CrewViews &crew,
         std::vector<uint8_t> &out, int &ylo_out, int &yhi_out, const std::function<void()> *beside = nullptr) {
     if (g_bake_threads.load(std::memory_order_relaxed) <= 1) {
@@ -11446,7 +11446,7 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
     };
     const Vector3 UP(0.0f, 1.0f, 0.0f);
     // The kept light and no lava: every point's light is a read of the kept
-    // chunks, so all of it can be shared out (regions 5d, the bricks 5h).
+    // chunks, so all of it can be shared out (regions 5d, the bricks 5i).
     const bool side_by_side = kept && !lava_near && g_bake_threads.load(std::memory_order_relaxed) > 1;
     const bool split = segs != nullptr && side_by_side && (segs->vseg.size() > 2 || notes != nullptr);
     if (notes != nullptr && !split) {
@@ -13180,7 +13180,7 @@ static bool tile_regions(std::vector<RegionRect> &out) {
     return true;
 }
 
-/// HEIGHT BANDS FOR TALL TILES (Docs/HandoffEditCells.md 5h; set_tile_band,
+/// HEIGHT BANDS FOR TALL TILES (Docs/HandoffEditCells.md 5i; set_tile_band,
 /// courses; 0: none). A building's tile is ~50 courses of walls: every shot
 /// baked and lit whole regions of it, roof to ground, for one brick. A region
 /// whose columns have faces over more than two bands is cut at every band
@@ -13439,7 +13439,7 @@ static uint64_t region_geo_hash(uint64_t *parts, const TileSample &s, const Regi
         // round them (a face's neighbour, a tall brick under it, a detail
         // piece's step 4 courses off): only those. After the behind cells
         // above: they widened a band to its whole column again, and a shot
-        // at a wall baked every band of it (5h).
+        // at a wall baked every band of it (5i).
         h.u64(((uint64_t)(uint32_t)R.y0 << 32) | (uint32_t)R.y1);
         // (The end bands have no edge: INT_MIN - 13 wraps round to no plates
         // at all, and they were used again whatever changed in them.)
@@ -13972,7 +13972,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     cols.make(s);
     t_cols = &cols;
     struct ColsReset { ~ColsReset() { t_cols = nullptr; } } cols_reset;
-    // THE PACKING BESIDE THE BEHIND CELLS (Docs/HandoffEditCells.md 5h): both
+    // THE PACKING BESIDE THE BEHIND CELLS (Docs/HandoffEditCells.md 5i): both
     // read the sample only, so the pack is one item of the crew's rows. The
     // behind cells ask whether the tile has pieces at all (`tops_view`):
     // taken as yes, and done again in the case it has none.
@@ -14284,7 +14284,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         const float floor_y = (float)(lowest_p + 1) * PLATE_M;
         return std::max(t - floor_y, BRICK_M);
     };
-    // Each collider region's boxes, made side by side, joined after (5h).
+    // Each collider region's boxes, made side by side, joined after (5i).
     static thread_local PackedFloat32Array *t_boxes = nullptr;
     auto emit_box = [&](int x0, int z0, int w, int d, float t, int cap) {
         PackedFloat32Array &boxes = *t_boxes;
@@ -14502,7 +14502,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         double curves_pieces = 0.0, faces = 0.0, behind = 0.0, studs = 0.0;
         double faces_a = 0.0, faces_b = 0.0, behind_a = 0.0, behind_b = 0.0, behind_mask = 0.0;
     };
-    // A REGION IN THREE PARTS (Docs/HandoffEditCells.md 5h), each on any
+    // A REGION IN THREE PARTS (Docs/HandoffEditCells.md 5i), each on any
     // thread: its surface pieces and faces; its behind faces; its things
     // (studs, scatter, the detail layer). One big region was most of a wall
     // shot's bake, the other threads waiting for it. Each part writes its
@@ -15779,7 +15779,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     std::vector<std::shared_ptr<const RegionOut>> use(regs.size());
     int baked = 0, reused = 0;
     // The regions side by side (Docs/HandoffEditCells.md 5d): each works out
-    // whether its kept one still holds and bakes it if not (5h: the hashes
+    // whether its kept one still holds and bakes it if not (5i: the hashes
     // were worked out one after another first, ~1 ms). Each writes only its
     // own RegionOut; what a bake shares is read-only but for the bond view
     // and its rect memo (caches with no lock), so a helper thread bakes with
@@ -15916,7 +15916,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     ts = Time::get_singleton()->get_ticks_usec();
 
     // The overlay's notes, every region's in order, into the tile's list:
-    // beside the regions' light, which does not read them (5h). `use` holds
+    // beside the regions' light, which does not read them (5i). `use` holds
     // new copies of relit regions only after the light.
     bool noted = false;
     const std::function<void()> notes = [&]() {
@@ -16078,7 +16078,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         dark = dark || r->dark;
     }
     {
-        // Each mesh's join on its own (5h).
+        // Each mesh's join on its own (5i).
         const std::function<void(int)> join = [&](int k) {
             MeshBuf &to = k == 0 ? jm : (k == 1 ? jb : jg);
             int nv = 0, ni = 0;
@@ -16106,7 +16106,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
     }
     // The detail layer's pieces take the light of the whole joined mesh,
     // before the underground part leaves it.
-    // Beside it, what does not wait for it (5h): the overlay's bricks and
+    // Beside it, what does not wait for it (5i): the overlay's bricks and
     // the behind and glass meshes handed out.
     Array out_glass, out_behind;
     PackedFloat32Array out_bricks;

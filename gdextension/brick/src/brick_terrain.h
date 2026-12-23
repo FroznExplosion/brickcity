@@ -1222,7 +1222,7 @@ public:
     /// Crews of helper threads (0-2): how many bakes at once get helpers.
     static void set_bake_crews(int n);
     /// Tall tiles' regions cut by height, bands of this many courses (0: not;
-    /// Docs/HandoffEditCells.md 5h).
+    /// Docs/HandoffEditCells.md 5i).
     static void set_tile_band(int courses);
     /// The number for the next clear of falling cells, taken just before it
     /// (a bake's `clear_epoch`; Docs/HandoffEditCells.md 5g).

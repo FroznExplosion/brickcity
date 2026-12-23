@@ -465,7 +465,7 @@ func _built(t: Vector2i) -> void:
 				% [region_differ, region_checks, region_examples])
 
 
-## A TALL TILE CUT BY HEIGHT (5h, set_tile_band) draws what it did uncut: the
+## A TALL TILE CUT BY HEIGHT (5i, set_tile_band) draws what it did uncut: the
 ## same triangles, studs and details with the same light, in another order.
 func _bands_check(tiles: Array[Vector2i]) -> void:
 	var cut := 0
