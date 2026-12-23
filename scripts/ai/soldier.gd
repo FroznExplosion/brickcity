@@ -37,6 +37,8 @@ const WAYPOINT_REACHED := 0.35
 ## How far above or below a waypoint still counts as at it: more than a step
 ## up (0.42 m), less than any drop that matters.
 const WAYPOINT_LEVEL := 1.0
+## Further than this between two looks and it was not walked: placed, or shoved.
+const WAYPOINT_STRIDE := 1.5
 ## A ladder looked for when the nav has no way to another level (Docs/RoomModules.md
 ## 7.13): this far off at most, m; its foot or top this near level with where the
 ## soldier stands and where it goes, m.
@@ -276,6 +278,8 @@ var _path_id := -1
 var _path := PackedVector3Array()
 var _wp := 0
 var _repath := false
+## Where it was the last time it looked for its next waypoint (_move_to).
+var _walked_from := Vector3.INF
 var _stuck_from := Vector3.ZERO
 var _stuck_at := 0.0
 var _burst_from := 0.0
@@ -615,6 +619,11 @@ func _friend_in_line(eye: Vector3, at: Vector3) -> bool:
 			friendly_holds += 1
 			return true
 	return false
+
+
+## Would a round from `eye` reach `at`: no bricks in the way, and no friend.
+func clear_shot(eye: Vector3, at: Vector3) -> bool:
+	return services.ai_world.bricks_between(eye, at) == 0 and not _friend_in_line(eye, at)
 
 
 func _burst(now: float) -> bool:
@@ -1061,10 +1070,18 @@ func _move_to(goal: Vector3, run := false) -> int:
 		# Level with it too: the far side of a drop is a step away across and a
 		# storey down, and counting it reached from the top sent a soldier on
 		# to "arrive" a floor above its goal (Docs/Collapse.md 4.3).
-		if Gravity.flat(w - feet, pawn.up).length() > WAYPOINT_REACHED \
+		# Reached, or passed: at a run it goes 0.75 m between one look and the
+		# next, and a point it had run through was behind it, so it turned back,
+		# ran through it again, and so on -- ten seconds on the spot in front of
+		# whoever it was running from, and never "stuck" (2026-12-23).
+		var near := feet
+		if _walked_from != Vector3.INF and _walked_from.distance_to(feet) < WAYPOINT_STRIDE:
+			near = Geometry3D.get_closest_point_to_segment(w, _walked_from, feet)
+		if Gravity.flat(w - near, pawn.up).length() > WAYPOINT_REACHED \
 				or absf(Gravity.height_of(w) - Gravity.height_of(feet)) > WAYPOINT_LEVEL:
 			break
 		_wp += 1
+	_walked_from = feet
 	if _wp >= _path.size() and _path.size() > 0 \
 			and Gravity.flat(_path[_path.size() - 1] - feet, pawn.up).length() > 1.0:
 		# The path is walked but the body is not there: it was put somewhere

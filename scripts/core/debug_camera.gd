@@ -405,7 +405,8 @@ func _step_over(motion: Vector3) -> bool:
 		return false
 	_body.global_transform = lifted.translated(motion)
 	_body.move_and_collide(Vector3.DOWN * (STEP_HEIGHT + 0.02))
-	if _body.global_position.y > start.origin.y + STEP_HEIGHT * 0.9:
+	# Not come down at all (Pawn._step_over: nine tenths of it refused a brick).
+	if _body.global_position.y > start.origin.y + STEP_HEIGHT - 0.01:
 		_body.global_transform = start
 		return false
 	return true

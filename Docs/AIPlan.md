@@ -617,6 +617,16 @@ after on ai-p6b.
   9** — the six cases of AI.md 6.5, the subtitles on screen, the rate limits. **City `-- --squad`
   4** — in a sealed tower a squad blows its own door (a BLAST in the log), stacks, flashes, goes in,
   drops the defender, reports DONE, and the log still replays.
+- **What made it flaky was the squad** (2026-12-23; 18 of 48 runs failed a check, 1 of 200 after):
+  - *Cover fire that never fired.* A coverer fired "from where it stands", which after its own bound
+    is behind a wall, or behind a squadmate. Nobody suppressed, the movers stood in the open until
+    the bound timed out (12 s), and an advance took 50 s, or lost the player. With no shot for 0.4 s
+    it steps out to the nearest spot with one (`BTDoAssignment._step_out`): 25 s.
+  - *Running at a brick.* `Pawn._step_over` took nothing over nine tenths of `STEP_HEIGHT`, 0.405 m,
+    and a course is 0.42: a walk got over one, a run -- soldier or player -- mostly not.
+  - *Running on the spot.* At a run it goes 0.75 m between thinks and a waypoint counted as reached
+    within 0.35: run through, turned back to, run through again. Passed counts now
+    (`Soldier._move_to`).
 - **Found, not fixed:** sight and aim test the chest only, so a player standing behind a wall that
   hides the chest but not the head is not seen; the advance probe's walls are sized round it. A
   head test (the chest, then the head) was tried in the ai-p6 worktree (commit 95461fa) and left

@@ -8,7 +8,8 @@ extends BTAction
 ##   MOVE     go there (only while masked, if told), reply REACHED, then hold,
 ##            down if told, facing the given way
 ##   HOLD     stay there, facing the given way
-##   SUPPRESS fire at the given point from where it stands
+##   SUPPRESS fire at the given point from where it stands -- or, with no shot
+##            from there, from the nearest spot that has one
 ##   SWEEP    through `via` if given, to the corner, reply REACHED; sweep the
 ##            sector for SWEEP_TIME, reply DONE, and keep watching it
 ##   FLASH    face the point, throw, reply DONE (the squad times the bang)
@@ -34,6 +35,20 @@ const FOLLOW_JOIN := 2.5
 var _crumb := -1
 var _off_trail := false
 
+## A coverer with no line to what it is to suppress -- its last bound ended
+## behind a wall, or a squadmate stands in the way -- steps out to where it has
+## one, after this long without. It stood where it was and never fired, and the
+## movers its fire was to mask stood in the open until the bound timed out
+## (squad_advance_probe, 2026-12-23: 12 s a time, whole advances lost).
+const NO_SHOT := 0.4
+const LOOK_AGAIN := 0.7
+const STEP_OUT := [0.7, 1.4, 2.1, 2.8]
+const ELBOW_ROOM := 0.9
+
+var _no_shot_since := -1.0
+var _shot_spot := Vector3.INF
+var _look_at := -INF
+
 var _id := -1
 var _arrived_at := -1.0
 var _via_done := true
@@ -53,6 +68,9 @@ func _tick(_delta: float) -> Status:
 		_arrived_at = -1.0
 		_via_done = a.via == Vector3.INF
 		_started = now
+		_no_shot_since = -1.0
+		_shot_spot = Vector3.INF
+		_look_at = -INF
 	var c := so.contact()
 	var seen := so.sees(c)
 	so.fire_ok = seen
@@ -73,12 +91,12 @@ func _tick(_delta: float) -> Status:
 				_hold(so, a, seen)
 				so.state = a.role if a.role else "hold"
 		SquadMsg.Task.SUPPRESS:
-			so.stop()
 			it.crouch = false
 			so.suppress_point = a.point
 			so.fire_ok = true
 			so.look_at_point(a.point)
 			so.state = "suppress"
+			_step_out(so, a.point, now)
 		SquadMsg.Task.SWEEP:
 			if not _via_done:
 				so.state = "enter"
@@ -119,6 +137,59 @@ func _tick(_delta: float) -> Status:
 				if now - _arrived_at >= PLACE:
 					so.report(SquadMsg.StatusKind.DONE)
 	return RUNNING
+
+
+## Stand, with a shot at `at`; without one, to where there is one.
+func _step_out(so: Soldier, at: Vector3, now: float) -> void:
+	if so.clear_shot(so.eye_pos(), at):
+		_no_shot_since = -1.0
+		_shot_spot = Vector3.INF
+		so.stop()
+		return
+	if _no_shot_since < 0.0:
+		_no_shot_since = now
+	if now - _no_shot_since < NO_SHOT:
+		so.stop()
+		return
+	if _shot_spot == Vector3.INF and now >= _look_at:
+		_look_at = now + LOOK_AGAIN
+		_shot_spot = _find_shot(so, at)
+	if _shot_spot == Vector3.INF:
+		so.stop()
+		return
+	so.state = "step out"
+	var r := so.move_to(_shot_spot)
+	if r != 0:
+		_shot_spot = Vector3.INF   # there and still none, or no way: look again
+
+
+## The nearest place to stand with a shot at `at`, or INF.
+func _find_shot(so: Soldier, at: Vector3) -> Vector3:
+	var s := so.services
+	var feet := so.pawn.feet()
+	var up := Gravity.up_at(feet)
+	var ahead := Gravity.flat(at - feet, up).normalized()
+	if ahead == Vector3.ZERO:
+		return Vector3.INF
+	for r: float in STEP_OUT:
+		for k in 8:
+			# Out to either side first, then ahead, then back.
+			var turn: float = [0.5, -0.5, 0.25, -0.25, 0.0, 0.75, -0.75, 1.0][k] * PI
+			var p := s.ai_nav.snap(feet + ahead.rotated(up, turn) * r)
+			if absf(Gravity.vert(p - feet, up)) > 0.6 or p.distance_to(feet) > r + 0.5 \
+					or not s.ai_nav.can_stand(p) or s.ai_world.in_danger(p + up * 0.9):
+				continue
+			if so.clear_shot(p + up * CoverSearch.STAND_EYE, at) and not _taken(so, p):
+				return p
+	return Vector3.INF
+
+
+func _taken(so: Soldier, p: Vector3) -> bool:
+	for o in so.services.pawns:
+		if o != so.pawn and is_instance_valid(o) and not o.health.is_dead() \
+				and o.feet().distance_to(p) < ELBOW_ROOM:
+			return true
+	return false
 
 
 ## Along the leader's trail, crumb by crumb, to this member's place in the file

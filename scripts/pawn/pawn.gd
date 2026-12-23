@@ -749,7 +749,11 @@ func _step_over(motion: Vector3) -> bool:
 		return false
 	body.global_transform = lifted.translated(motion)
 	body.move_and_collide(-up * (STEP_HEIGHT + 0.02))
-	if Gravity.height_of(body.global_position) > Gravity.height_of(start.origin) + STEP_HEIGHT * 0.9:
+	# Not come down at all, that is: up to a step's height is a step. It was nine
+	# tenths of one, 0.405 m, and a brick is 0.42 -- a walk caught its edge and
+	# came down lower, a run came down on top of it and was put back, and ran
+	# against it until it was moved past (2026-12-23).
+	if Gravity.height_of(body.global_position) > Gravity.height_of(start.origin) + STEP_HEIGHT - 0.01:
 		body.global_transform = start
 		return false
 	return true
