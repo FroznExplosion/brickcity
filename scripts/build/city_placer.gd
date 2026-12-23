@@ -141,11 +141,14 @@ func start(path: String) -> bool:
 ## Take a recipe in hand. Split from `start` so a probe can hand one over.
 func hold(r: BuildRecipe, label: String = "build") -> bool:
 	# A generated building in it is parameters until now (Docs/Workshop.md),
-	# and so is its furniture from the catalogue (AssetPlacements).
-	r = AssetPlacements.expand(r)
-	_recipe = TowerBlockout.flatten(r)
+	# and so is its furniture from the catalogue (AssetPlacements). A generated
+	# building's own furniture is its rooms', streamed once it stands: not in
+	# the bricks, so not in the ghost either. Flattened here once, and handed on
+	# as it is: every copy placed is laid from one template.
+	_recipe = TowerBlockout.flatten(AssetPlacements.expand(r), true)
 	_name = label
-	_dims = r.chunk_dims()
+	# Of the bricks, generated ones and all: what the registry will measure.
+	_dims = _recipe.chunk_dims()
 	_turn = 0
 	_lock = {}
 	_make_ghost()

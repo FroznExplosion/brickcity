@@ -29,6 +29,28 @@ extends RefCounted
 signal handed_over(id: int)
 
 
+## A generated building whose rooms a building has: itself, or one of the
+## generated buildings inside a player build (BuildRecipe.laid_towers). What
+## anything that works from the room lattice asks for (`room_parts`).
+class RoomPart:
+	var at := Vector3i.ZERO     ## its min corner, in the building's chunk cells
+	var footprint_x := 0
+	var footprint_z := 0
+	var courses := 0
+	var per := 0                ## rooms a storey
+	var first := 0              ## where its rooms start in Building.rooms
+	var count := 0
+	## What its rooms are drawn from (RoomManifest.kind_index), and whether it
+	## has windows to paint them behind.
+	var room_seed := 0
+	var program := {}
+	var windows := true
+
+	## The corner in metres, in the building's own space.
+	func corner() -> Vector3:
+		return Vector3(at) * BrickWorld.get_cell_size()
+
+
 class Building:
 	var id := -1
 	var recipe := {}              ## parameters, not geometry
@@ -105,6 +127,8 @@ class Building:
 	## A player build rather than a generated tower. Mutually exclusive with the
 	## parametric `recipe` fields; `kind` says which.
 	var build: BuildRecipe = null
+	## BuildingRegistry.room_parts, worked out once.
+	var parts: Array[RoomPart] = []
 	## Laid a storey at a time (Docs/Space.md 5.3a): `chunk` is a band chunk of
 	## the template `band_template`, and only `storeys_laid` (ascending) are
 	## bricks -- the rest are the rest shell. False for a building laid whole.
@@ -128,6 +152,12 @@ class Building:
 
 	func is_build() -> bool:
 		return build != null
+
+	## Has rooms to furnish and stream: every generated tower, and a player
+	## build with a furnished generated building in it (Docs/Workshop.md, "Rooms
+	## for placed builds").
+	func has_rooms() -> bool:
+		return build == null or not build.laid_towers.is_empty()
 
 	func is_materialised() -> bool:
 		return chunk >= 0
@@ -340,8 +370,10 @@ func register(footprint_x: int, footprint_z: int, courses: int, xform: Transform
 func register_build(recipe: BuildRecipe, xform: Transform3D) -> int:
 	# A generated building inside a player build is parameters until it is
 	# placed (Docs/Workshop.md, Stage C), and so is furniture placed from the
-	# catalogue (AssetPlacements). Everything below wants bricks.
-	recipe = TowerBlockout.flatten(AssetPlacements.expand(recipe))
+	# catalogue (AssetPlacements). Everything below wants bricks -- but not a
+	# generated building's furniture: that is its rooms', and they stream. One
+	# flattened already (CityPlacer, a checkpoint) comes back as itself.
+	recipe = TowerBlockout.flatten(AssetPlacements.expand(recipe), true)
 	var b := Building.new()
 	b.id = buildings.size()
 	b.build = recipe
@@ -373,7 +405,11 @@ func register_build(recipe: BuildRecipe, xform: Transform3D) -> int:
 ## Interiors section 2: rooms come from the recipe rather than from authoring,
 ## so a city of five thousand buildings holds no rooms at all until something
 ## looks inside one. A player creation has no layout to cut into rooms -- its
-## recipe is a pile of bricks somebody chose -- so it has none.
+## recipe is a pile of bricks somebody chose -- so it has none but those of the
+## generated buildings in it.
+##
+## Rooms are in the cells of the building's CHUNK, a build's too, so an item is
+## laid and drawn where its cell says.
 func rooms_of(building_id: int) -> Array[Room]:
 	var b := get_building(building_id)
 	if b == null:
@@ -403,7 +439,71 @@ func rooms_of(building_id: int) -> Array[Room]:
 						if (k as Rect2i).intersects(plan):
 							mine.append(k)
 					room.posts = mine
+		elif b.has_rooms():
+			b.rooms = _rooms_of_build(b)
 	return b.rooms
+
+
+## A player build's rooms: those of each generated building in it, as the
+## workshop furnished them (TowerBlockout.rooms_in), moved to where it stands in
+## the build's chunk and numbered straight through (`room_parts`).
+func _rooms_of_build(b: Building) -> Array[Room]:
+	var out: Array[Room] = []
+	for t: Dictionary in b.build.laid_towers:
+		var at := BuildRecipe.cell_from(t.cell) - _rebase_of(b)
+		var first := out.size()
+		for room in TowerBlockout.rooms_in(TowerBlockout.normalised(t.params)):
+			for i in room.posts.size():
+				room.posts[i].position += Vector2i(at.x, at.z)
+			room.lo += at
+			room.id = out.size()
+			out.append(room)
+		# Bricks of the build already, or never fitted: not the room's to draw or lay.
+		for k: Array in t.get("kept", []):
+			out[first + int(k[0])].gone[int(k[1])] = true
+	return out
+
+
+## The generated buildings this building's rooms come from: itself for a
+## generated tower, those inside it for a player build, none for a build with
+## no rooms. Lattice arithmetic: no room is made by asking.
+func room_parts(b: Building) -> Array[RoomPart]:
+	if not b.parts.is_empty() or not b.has_rooms():
+		return b.parts
+	var records := []   # [corner, x, z, courses, seed, program, windows]
+	if b.is_build():
+		for t: Dictionary in b.build.laid_towers:
+			var p := TowerBlockout.normalised(t.params)
+			records.append([BuildRecipe.cell_from(t.cell) - _rebase_of(b), p.x, p.z, p.courses,
+					p.seed, p.program, p.windows])
+	else:
+		records.append([Vector3i.ZERO, b.recipe.footprint_x, b.recipe.footprint_z, b.recipe.courses,
+				room_seed_of(b.id), b.recipe.get("program", {}), true])
+	var first := 0
+	for r: Array in records:
+		var part := RoomPart.new()
+		part.at = r[0]
+		part.footprint_x = int(r[1])
+		part.footprint_z = int(r[2])
+		part.courses = int(r[3])
+		part.room_seed = int(r[4])
+		part.program = (r[5] as Dictionary).duplicate(true)
+		part.windows = bool(r[6])
+		var lat := RoomManifest.lattice_for(part.footprint_x, part.footprint_z, part.courses)
+		part.per = (lat.rects as Array).size()
+		part.first = first
+		part.count = part.per * (lat.storeys as Array).size()
+		first += part.count
+		b.parts.append(part)
+	return b.parts
+
+
+## The part a room is in, by its index.
+func part_of_room(b: Building, index: int) -> RoomPart:
+	for part in room_parts(b):
+		if index >= part.first and index < part.first + part.count:
+			return part
+	return null
 
 
 ## A save from before 2026-11-16 (AreaSnapshot 3) names a generated tower's
@@ -462,7 +562,7 @@ func get_room(building_id: int, index: int) -> Room:
 func openings_of(building_id: int, index: int, may_scan: bool = true) -> Array[AABB]:
 	var b := get_building(building_id)
 	var room := get_room(building_id, index)
-	if b == null or room == null or not b.is_materialised() or b.is_build():
+	if b == null or room == null or not b.is_materialised() or not b.has_rooms():
 		return []
 	# The COUNT, not the list, and memoised for the frame. "Have the holes
 	# moved since I last looked" is a comparison, and answering it walks every
@@ -484,8 +584,9 @@ func openings_of(building_id: int, index: int, may_scan: bool = true) -> Array[A
 		# is a hole next tick too.
 		return room.openings
 	room.openings_at = dead
+	var part := part_of_room(b, index)
 	room.openings = RoomManifest.openings_for(
-			world, b.chunk, room, b.recipe.footprint_x, b.recipe.footprint_z)
+			world, b.chunk, room, part.footprint_x, part.footprint_z, part.at)
 	return room.openings
 
 
@@ -541,12 +642,10 @@ func lay_item(building_id: int, index: int, i: int) -> int:
 	if i < 0 or i >= room.items.size() or room.gone.has(i) or room.laid.has(i):
 		return 0
 	var item: Dictionary = room.items[i]
-	var offset := _rebase_of(b)
-	if RoomManifest.item_floor_share(world, b.chunk, str(item.type),
-			(item.cell as Vector3i) - offset) <= 0.5:
+	if RoomManifest.item_floor_share(world, b.chunk, str(item.type), item.cell) <= 0.5:
 		return 0
 	var blocks := RoomManifest.build_item(world, b.chunk, palette,
-			{"type": item.type, "cell": item.cell, "yaw": item.yaw}, 4 + int(i % 8), offset)
+			{"type": item.type, "cell": item.cell, "yaw": item.yaw}, 4 + int(i % 8))
 	if blocks.is_empty():
 		# Something is already where it stands -- rubble, a fallen beam. It
 		# cannot be both: it is gone, as an item a room could not place is.
@@ -584,12 +683,10 @@ func lay_item_into(building_id: int, index: int, i: int, chunk: int) -> int:
 	if i < 0 or i >= room.items.size() or room.gone.has(i) or room.laid.has(i):
 		return 0
 	var item: Dictionary = room.items[i]
-	var offset := _rebase_of(b)
-	if RoomManifest.item_floor_share(world, chunk, str(item.type),
-			(item.cell as Vector3i) - offset) <= 0.5:
+	if RoomManifest.item_floor_share(world, chunk, str(item.type), item.cell) <= 0.5:
 		return 0
 	var blocks := RoomManifest.build_item(world, chunk, palette,
-			{"type": item.type, "cell": item.cell, "yaw": item.yaw}, 4 + int(i % 8), offset)
+			{"type": item.type, "cell": item.cell, "yaw": item.yaw}, 4 + int(i % 8))
 	if blocks.is_empty():
 		# Wreckage where it stood: it cannot be both, as in lay_item.
 		room.gone[i] = true
@@ -616,10 +713,9 @@ func compromise_items(building_id: int, world_point: Vector3, radius: float,
 		build: bool = true) -> Dictionary:
 	var out := {"laid": [], "gone": 0}
 	var b := get_building(building_id)
-	if b == null or b.is_build() or not b.is_materialised() or b.toppled:
+	if b == null or not b.has_rooms() or not b.is_materialised() or b.toppled:
 		return out
 	var local := b.xform.affine_inverse() * world_point
-	var offset := _rebase_of(b)
 	for room in rooms_of(building_id):
 		if not room.local_box().grow(radius).has_point(local):
 			continue
@@ -633,8 +729,7 @@ func compromise_items(building_id: int, world_point: Vector3, radius: float,
 			var nearest := local.clamp(box.position, box.end)
 			if nearest.distance_to(local) > radius:
 				continue
-			if RoomManifest.item_floor_share(world, b.chunk, str(item.type),
-					(item.cell as Vector3i) - offset) <= 0.5:
+			if RoomManifest.item_floor_share(world, b.chunk, str(item.type), item.cell) <= 0.5:
 				continue   # not standing here: on a piece somewhere
 			if build:
 				var t_lay := Time.get_ticks_usec()
@@ -676,11 +771,15 @@ func _unlay_all(b: Building, dead: Dictionary) -> void:
 func rooms_in_range(building_id: int, world_point: Vector3, radius: float,
 		storey_span: int = -1) -> PackedInt32Array:
 	var b := get_building(building_id)
-	if b == null or b.is_build() or b.recipe == null:
-		return PackedInt32Array()
+	var out := PackedInt32Array()
+	if b == null:
+		return out
 	var local: Vector3 = b.xform.affine_inverse() * world_point
-	return RoomManifest.rooms_near(b.recipe.footprint_x, b.recipe.footprint_z,
-			b.recipe.courses, local, radius, storey_span)
+	for part in room_parts(b):
+		for i in RoomManifest.rooms_near(part.footprint_x, part.footprint_z, part.courses,
+				local - part.corner(), radius, storey_span):
+			out.push_back(part.first + i)
+	return out
 
 
 ## How many rooms there are, how many have a diff to their name, and how many
@@ -1438,7 +1537,7 @@ func cut_storeys(id: int, s: int) -> void:
 	# Their rooms went with them: written off, as a fallen building's are, so
 	# nothing draws them where the storeys stood -- now or after it is given
 	# back. (The pieces on laid storeys that left as bricks ride those.)
-	if not b.is_build():
+	if b.has_rooms():
 		var y_cut: int = storey_lines(b)[b.cut_storey]
 		for room in rooms_of(id):
 			if room.lo.y < y_cut:

@@ -72,6 +72,19 @@ var groups := []
 ##   {"cell": [x, y, z], "params": {"x", "z", "courses", "rooms", "stairs", "windows"}}
 var towers := []
 
+## Generated buildings of this build that are bricks ALREADY, and whose rooms
+## the city furnishes and streams (TowerBlockout.flatten with `stream`): the
+## record their rooms are cut from. Only ever in what the city places, never in
+## a file the workshop saves; a checkpoint of a placed build carries it, and is
+## not flattened again.
+##
+##   {"cell", "params" as in `towers`, "kept": [[room, item], ...]}
+##
+## `kept` are the items that are not the rooms' to draw: those that stayed bricks
+## of the build, because the author's own bricks stand on or in them, and those
+## that did not fit when they were laid.
+var laid_towers := []
+
 ## Furniture and items placed in this build from the catalogue: WHERE, not the
 ## bricks (AssetPlacements; Docs/AssetWorkshop.md, "Furniture and items").
 ## Laid from the asset's own file when the build goes into the city.
@@ -261,6 +274,10 @@ func append(other: BuildRecipe, offset: Vector3i, frame_offsets: Dictionary = {}
 	for t in other.towers:
 		towers.append({"cell": _plain_cell(cell_from(t.cell) + offset),
 				"params": (t.params as Dictionary).duplicate(true)})
+	for t in other.laid_towers:
+		var copy: Dictionary = (t as Dictionary).duplicate(true)
+		copy.cell = _plain_cell(cell_from(t.cell) + offset)
+		laid_towers.append(copy)
 	for p in other.placements:
 		placements.append(AssetPlacements.make(str(p.asset), cell_from(p.cell) + offset,
 				int(p.get("turn", 0))))
@@ -880,7 +897,7 @@ func build_into(asm: Assembly, palette: Dictionary, dims: Vector3i = Vector3i.ZE
 ## arrays here means the in-memory dictionary and the file are the same thing,
 ## so whatever round-trips through one round-trips through the other.
 func to_dict() -> Dictionary:
-	return {
+	var out := {
 		"version": VERSION,
 		"name": name,
 		"kind": kind,
@@ -900,6 +917,9 @@ func to_dict() -> Dictionary:
 		"welds": _plain(_welds),
 		"fixtures": _fixtures.duplicate(true),
 	}
+	if not laid_towers.is_empty():
+		out["laid_towers"] = laid_towers.duplicate(true)
+	return out
 
 
 static func from_dict(d: Dictionary) -> BuildRecipe:
@@ -922,6 +942,9 @@ static func from_dict(d: Dictionary) -> BuildRecipe:
 	for raw in (d.get("towers", []) as Array):
 		if typeof(raw) == TYPE_DICTIONARY and (raw as Dictionary).has("cell"):
 			r.towers.append(_json_ints(raw))
+	for raw in (d.get("laid_towers", []) as Array):
+		if typeof(raw) == TYPE_DICTIONARY and (raw as Dictionary).has("cell"):
+			r.laid_towers.append(_json_ints(raw))
 	for raw in (d.get("placements", []) as Array):
 		if typeof(raw) == TYPE_DICTIONARY and (raw as Dictionary).has("asset"):
 			r.placements.append(_json_ints(raw))

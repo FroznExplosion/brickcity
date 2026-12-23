@@ -163,8 +163,12 @@ func _flatten_checks() -> void:
 	var alive := 0
 	for c in reg.get_building(id).chunks():
 		alive += cw.get_alive_block_count(c)
-	_ok("the city builds it from the record", alive >= flat.size() - 5,
-			"%d of %d" % [alive, flat.size()])
+	# Without its furniture: that is its rooms' in the city, and they stream
+	# (placed_rooms_probe).
+	var bare_flat := TowerBlockout.flatten(r, true)
+	_ok("the city builds it from the record, its furniture left to its rooms",
+			alive >= bare_flat.size() - 5 and alive <= bare_flat.size() and bare_flat.size() < flat.size(),
+			"%d of %d, %d furnished" % [alive, bare_flat.size(), flat.size()])
 
 
 ## Authored rooms and items as the generator reads them, the detail rule, and a
