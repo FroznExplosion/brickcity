@@ -2480,10 +2480,28 @@ func _flush_edits() -> void:
 	_refresh_in = REFRESH_EVERY
 	_streamer.refresh(rect, _take_light())
 	_refresh_cut(rect)
+	_start_edits_soon()
 	if _sync_far:
 		_far.field_changed(far)
 	else:
 		_far.field_changed_soon(far)
+
+
+## The edits' bakes start once this step's edits are all in: deferred, so after
+## the physics step or the signal that made them, and once for all of them.
+## `-- --start-at-follow`: at the next follow, the old way.
+var _start_queued := false
+var _start_early := not ("--start-at-follow" in OS.get_cmdline_user_args())
+func _start_edits_soon() -> void:
+	if _start_early and not _start_queued:
+		_start_queued = true
+		_start_edits.call_deferred()
+
+
+func _start_edits() -> void:
+	_start_queued = false
+	if _streamer != null:
+		_streamer.start_edits()
 
 
 ## edit_batch: the tiles to the streamer now; the far tier's at the batch.
@@ -2495,6 +2513,7 @@ func _flush_tiles() -> void:
 	_refresh_in = REFRESH_EVERY
 	_streamer.refresh(rect, _take_light())
 	_refresh_cut(rect)
+	_start_edits_soon()
 
 
 ## LIGHT-ONLY TILES (Docs/HandoffEditCells.md 5c): an edit's `light_tiles`

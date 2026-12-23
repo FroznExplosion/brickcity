@@ -1420,6 +1420,55 @@ plates reach what the next sample needs (a sample needing more builds them
 anew): the likely cause, not proved. Both gates' shots still take 1-3 frames,
 with this change and without.
 
+### 5i -- a wall's hole by the next frame (2026-12-23)
+
+`--gate=buildings` (2-3 frames) and `--gate=bricks` (1-2) pass: a wall tile's
+bake was ~18 ms alone and 34-41 in the game, two at once; now ~9 and 15-17.
+What it was:
+
+- **One thread did half of it.** Now shared over the crew: the tile's packing
+  (beside the behind cells), the region hashes, the notes, the overlay bricks'
+  light, the collider regions, the joins. A region bakes in three parts (faces,
+  behind faces, things): one big region was most of a bake, the other threads
+  waiting for it. `g_bake_threads` 6 (was 4). A bake can meet both crews'
+  helpers, so `CrewViews` has room for all of them: 8 slots crashed at 6 threads.
+- **Whole columns for one brick.** A tall tile's regions are cut by height
+  (`band_regions`, 12 courses; `set_tile_band(0)`: not): a shot bakes ~6 of 46,
+  not 3-6 of 13 roof to ground. The brick counts are by height too
+  (`BRICK_LAYER`). Two old faults hid here: `region_geo_hash` widened a band to
+  its column again by the behind cells, and the END bands overflowed (INT_MIN -
+  13) and hashed nothing, so were used again whatever changed. The sections'
+  `--sec-band` had both; it is exact now, still off, its gain not measured again.
+- **The reachable air** is filled a row of cells at a time (bits): 1.9 -> 0.4 ms.
+- **Mesh streams are plain arrays** while made (`Stream`), Godot's when handed
+  out; the noted bricks are hashed (`BrickMap`), not a std::map.
+- **One plate of air cost a tile's cells.** A roof raises the sample; the kept
+  cells were a plate short, so all were made from the noise again (~20 ms, the
+  slow near tile of 5h). Kept now, the plates above read from the edits.
+- **Bakes start once the step's edits are in** (`_start_edits_soon`), not at the
+  next follow, ~2 ms later by a building. `-- --start-at-follow`: the old way.
+
+In the game (an Android emulator and other chats' runs going; the old library
+alternated for all but the last changes):
+
+| | before | now |
+|---|---|---|
+| wall, first shot | 3 frames | 1 (3 of 3 runs, PC 59-91 % busy) |
+| wall, later shots that hit | 1 of 8 the next frame | 23 of 24 |
+| near shot, and 16 more | 2 frames; 16 of 16 | 1; 16 of 16 |
+| far shot's bake | 16-20 ms | 9-10 (the first there 14-16) |
+| 30 bricks in 30 frames: tiles drawn, a bake | 7-10, 55 ms | 20-22, 18 ms |
+| flying 50 m/s, mean frame | 18.3 ms | 18.4 |
+
+The same ground: `terrain_edit_bench --built` prints a digest of every bake (the
+same before and after each change that keeps the order), and `--built --check`
+that a tile cut by height draws the triangles, studs, details and light it does
+uncut. Compare two builds of the mesher by that digest.
+
+**multibreak's `hand_block`** broke nothing because its spot was a cliff's edge:
+the look went past the ledge. The gate stands on level ground now
+(`_level_spot`) and prints FAIL for a way that broke nothing.
+
 ### Step 8 -- the final numbers
 
 The bench and breaklag against step 0, and the targets:
