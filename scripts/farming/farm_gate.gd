@@ -214,8 +214,8 @@ func run(host: Node) -> void:
 	check("RMB on ripe wheat harvests it and replants (crop %s, stage %d)" % [p0.crop, p0.stage],
 			picked and f.harvested >= 1 and p0.crop == &"wheat" and int(p0.stage) == 0)
 	check("the wheat is in the inventory", _count(inv, &"wheat") > had)
-	w.builder.target = {"cell": Vector3i(dry_wheat.x * 2, top, dry_wheat.z * 2), "normal": Vector3i.UP}
-	check("LMB on growing wheat pulls it", w.builder.break_target() and f.store.get_plot(dry_wheat).crop == &"")
+	var pulled: bool = await _lmb(dry_wheat)
+	check("LMB on growing wheat pulls it", pulled and f.store.get_plot(dry_wheat).crop == &"")
 
 	# --- stage 3: whole rectangles by RMB drag, the can, the scythe
 	var a3 := Vector3i(bx0 * 2, top, (bz0 + 3) * 2)
@@ -317,8 +317,7 @@ func run(host: Node) -> void:
 	var newc := [&"corn", &"cabbage_seeds", &"melon_seeds"]
 	for i in 3:
 		var nb: Vector3i = rect[i * 2 + 1]
-		w.builder.target = {"cell": Vector3i(nb.x * 2, top, nb.z * 2), "normal": Vector3i.UP}
-		w.builder.break_target()
+		await _lmb(nb)
 		f.plant({"cell": Vector3i(nb.x * 2, top, nb.z * 2)}, newc[i])
 	check("corn, cabbage and melon planted", f.store.get_plot(rect[1]).crop == &"corn"
 			and f.store.get_plot(rect[3]).crop == &"cabbage" and f.store.get_plot(rect[5]).crop == &"melon")
@@ -391,8 +390,7 @@ func run(host: Node) -> void:
 	f.store.get_plot(wb).weeds = true
 	var crop_before: StringName = f.store.get_plot(wb).crop
 	_hold(&"hoe")
-	w.builder.target = {"cell": Vector3i(wb.x * 2, top, wb.z * 2), "normal": Vector3i.UP}
-	w.builder.break_target()
+	await _lmb(wb)
 	check("LMB pulls the weeds and leaves the crop", not bool(f.store.get_plot(wb).weeds)
 			and f.store.get_plot(wb).crop == crop_before and crop_before != &"")
 	_hold(&"mulch")
@@ -922,6 +920,32 @@ func _hold(id: StringName) -> void:
 	if not inv.select_item(id):
 		inv.pick(id)
 	check("%s in the hand" % id, inv.hand() != null and inv.hand().id == id)
+
+
+## LMB on plot `b` the player's way: the eye over it looking down, the builder's
+## own target, then the eye back where it was. A click takes a ground detail
+## (a slope, a rock) nearer along the EYE's ray than the target, so a target
+## set by hand with the eye turned elsewhere broke whatever slope was in view
+## and never reached the plot.
+func _lmb(b: Vector3i) -> bool:
+	var was: Transform3D = w.walker.global_transform
+	var was_pitch: float = w.walker.pitch
+	var stud := BrickWorld.get_stud_metres()
+	var over := Vector3((b.x * 2 + 1) * stud, (b.y + 1) * BrickWorld.get_plate_metres() + 1.2, (b.z * 2 + 1) * stud)
+	w._fly_to(over - Vector3(0, 1.6, 0), Vector3.FORWARD)
+	w.walker.pitch = -PI * 0.5 + 0.02
+	await w._frames(10)
+	w.builder.update_target()
+	var c: Vector3i = w.builder.target.get("cell", Vector3i.MAX)
+	var seen := Vector3i(floori(c.x / 2.0), b.y, floori(c.z / 2.0)) == b
+	if not seen:
+		print("[farm-gate] LMB on plot %s looks at %s" % [b, w.builder.target])
+	var did: bool = seen and w.builder.break_target()
+	w.walker.global_transform = was
+	w.walker.pitch = was_pitch
+	w.walker.reset_physics_interpolation()
+	await w._frames(2)
+	return did
 
 
 ## A farm tool's RMB drag from cell a to cell b, the builder's own way.

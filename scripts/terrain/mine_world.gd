@@ -11075,9 +11075,20 @@ func _run_skylit_gate() -> void:
 	await _frames(60)
 	await _collapse_quiet(400)
 	await _frames(30)
+	# The block's own piece (it may come down as two bricks: the nearest to
+	# where it hung). Not just the last piece made: the room is dug into real
+	# ground, and what its edits cut loose from the caves and slopes under it
+	# falls too, metres below and out of view.
 	var piece: PlanetPieces.Piece = null
+	var hung := Vector2((o.x + 3) * stud, (o.y - 4) * stud)
+	var best := 2.0 * stud
 	for p in collapse.pieces.pieces:
-		if is_instance_valid(p.body):
+		if not is_instance_valid(p.body):
+			continue
+		var pp := to_local(p.body.global_position)
+		var off := Vector2(pp.x, pp.z).distance_to(hung)
+		if pp.y > b * plate and pp.y < (b + 18) * plate and off < best:
+			best = off
 			piece = p
 	var chest: Node3D = null
 	for k in chests.chests:
