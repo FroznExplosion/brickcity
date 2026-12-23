@@ -9676,7 +9676,13 @@ func _run_water_gate() -> void:
 	# Water drops at the chosen terrain LOD (Options > Video > Water Drops
 	# At): 160 m off, the platform's ground is coarse (LOD 1): at the default
 	# (drop at LOD 2) its water still shows; set to drop at LOD 1, it goes.
+	# Full detail 4 tiles for it: at 8 (WorldView's Far) with the block kept
+	# past it, 160 m off is still detailed ground and LOD 1 has no room.
 	var W := Water
+	var near0: int = _streamer.near_radius
+	var keep0: int = _streamer.keep_radius
+	_streamer.near_radius = 4
+	_streamer.keep_radius = 6
 	_fly_to(home + Vector3(160, 0, 0), Vector3(1, 0, 0))
 	var lw := 0
 	while lw < 900 and _streamer.has_tile(pt):
@@ -9693,6 +9699,8 @@ func _run_water_gate() -> void:
 	print("[water-gate] water LOD: 160 m off (ground LOD %d), platform water drawn at drop LOD 2 %s (want true), at LOD 1 %s (want false), back %s; past the drop LOD %d (want 0)" % [
 			Water.tile_lod(pt, Vector2i(floori(_eye().x / (32.0 * stud)), floori(_eye().z / (32.0 * stud))), _streamer),
 			shown_lod2, shown_lod1, water.has_tile_drawn(pt), bare2])
+	_streamer.near_radius = near0
+	_streamer.keep_radius = keep0
 	_fly_to(home + Vector3(400, 0, 0), Vector3(1, 0, 0))
 	var waited := 0
 	while waited < 900 and (_streamer.has_tile(pt) or water.has_tile_drawn(pt)):
@@ -12240,6 +12248,7 @@ func _run_view_gate() -> void:
 	# ground and the trees draw in to it.
 	var trees_far := _trees.count
 	var tiles_far: int = _streamer._tiles.size()
+	var sim_far: float = water.sim_radius_m
 	var pick := vm.find_child("ViewDistance", true, false) as OptionButton
 	check.call(pick != null and pick.get_item_text(pick.selected) == "Far", "View distance shows Far, the default")
 	if pick != null:
@@ -12260,6 +12269,8 @@ func _run_view_gate() -> void:
 	await _view_filled()
 	check.call(_streamer.near_radius == 4 and _streamer._tiles.size() < tiles_far,
 			"Apply Low: full detail 4 tiles (radius %d, %d -> %d tiles)" % [_streamer.near_radius, tiles_far, _streamer._tiles.size()])
+	check.call(is_equal_approx(sim_far, water.sim_radius_m),
+			"water runs as far at Far as at Low (%.0f m, %.0f m)" % [sim_far, water.sim_radius_m])
 	# No cell of trees kept past the new reach (a count would say how wooded
 	# the place is; a cell's quarter: the plan is made again only that often).
 	var cell_m := float(TerrainTrees.STREAM_CELL) * BrickWorld.get_stud_metres()

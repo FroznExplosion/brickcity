@@ -246,7 +246,9 @@ the seed when asked; nothing stores them. A world nobody has disturbed stores no
   the apply step holds it.
 * **Budget:** at most 64k cell updates a tick, nearest the player first; past that the far
   ones wait a tick. A huge flood is slower water far away, never a slow frame.
-* **Rings:** water ticks within the **sim ring** (the terrain's detail tiles plus two, ~90 m).
+* **Rings:** water ticks within the **sim ring** (the terrain's detail tiles, 4 at
+  most, plus two: 67 m; `SIM_TILES` in mine_water.gd, so the longer view of 2026-12-22 runs no
+  more water).
   Past it a section is **frozen**: its pending wakes are kept with it and run when someone comes
   back (Minecraft, STA, Enshrouded). A river frozen mid-flow resumes.
 
