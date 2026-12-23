@@ -5,12 +5,14 @@ extends Node
 ## A landing is energy, not weight, and the rule is stated in BRICKS OF FALL so it
 ## does not care how heavy a mech turns out to be. A floor breaks if the mech
 ## arrives with the energy of a fall of at least T bricks; breaking it costs A
-## bricks of that energy, and falling the next storey adds the storey back:
+## bricks of that energy, and falling the next storey adds the storey back. A is
+## a storey and NET, so each floor costs NET whatever a storey's height is:
 ##
-##   falls from        floors it breaks
-##   under 6 bricks    none -- it lands
-##   6 (one storey)    1: 6 -> breaks -> 6 - 8.5 + 6 = 3.5, stops on the next floor
-##   12 (two storeys)  3: 12 -> 9.5 -> 7 -> 4.5, stops
+##   falls from          floors it breaks
+##   under 6 bricks      none -- it lands
+##   6.67 (one storey)   1: 6.67 -> breaks -> 4.17, stops on the next floor
+##   12                  3: 12 -> 9.5 -> 7 -> 4.5, stops
+##   13.33 (two storeys) 3: 13.33 -> 10.83 -> 8.33 -> 5.83, stops
 ##
 ## The energy is height: the fall from the highest point of the jump, or off the
 ## edge, to the floor -- a dash off a roof counts the same as a drop. After a
@@ -25,7 +27,12 @@ extends Node
 ## owner's to suppress. Only where the owner decides (the host) is anything broken.
 
 const T := 6.0
-const A := 8.5
+## What each floor takes off the fall for good.
+const NET := 2.5
+## 8.5 when a storey was six bricks. It is 6.67 since floors are two plates thick
+## (2026-10-18), and at 8.5 a two-storey fall went through five floors, not the
+## three that were asked for (Docs/AI.md A12).
+const A := float(TowerRecipe.STOREY_PLATES) / TowerRecipe.PLATES_PER_COURSE + NET
 ## A brick course, metres: the unit of the rule.
 const BRICK := 0.42
 ## What a mech's feet break: the floor under its whole footprint -- a hole it

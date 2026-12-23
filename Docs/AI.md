@@ -618,21 +618,25 @@ yet is **baked per recipe**; the first solve overwrites it.
 ### 3.11 Mechs falling through floors (A12)
 
 A landing is energy, not weight, and the rule can be stated in **bricks of fall** so it does not
-depend on how heavy a mech turns out to be. With `COURSES_PER_FLOOR = 6`, one storey is 6 bricks:
+depend on how heavy a mech turns out to be. One storey is six courses and a floor two plates
+thick, 6.67 bricks (it was 6 when this was written, the floor not counted):
 
 - A floor **breaks** if the mech arrives with the energy of a fall of at least **T = 6 bricks**.
-- Breaking a floor **costs A = 8.5 bricks** of that energy; falling the next storey **adds 6
-  back**. So each floor it goes through costs a net 2.5 bricks.
+- Breaking a floor **costs A = a storey + 2.5 bricks** of that energy (9.17); falling the next
+  storey **adds the storey back**. So each floor it goes through costs a net 2.5 bricks, however
+  high a storey is (`FallRule.A`, from `TowerRecipe`, since 2026-12-23; at the fixed 8.5 two
+  storeys' fall went through five floors).
 
 | Falls from | Floors it breaks |
 |---|---|
 | under 6 bricks | none — it lands |
-| 6 bricks (one storey) | **1**: arrives with 6, breaks, 6 − 8.5 + 6 = 3.5 left, stops on the next floor |
-| 12 bricks (two storeys) | **3**: 12 → 9.5 → 7 → 4.5, stops |
+| 6.67 bricks (one storey) | **1**: arrives with 6.67, breaks, 4.17 left, stops on the next floor |
+| 12 bricks | **3**: 12 → 9.5 → 7 → 4.5, stops |
+| 13.33 bricks (two storeys) | **3**: 13.33 → 10.83 → 8.33 → 5.83, stops |
 | 18 bricks | 5 |
 
-A must be more than one storey (6) or a mech that breaks one floor never stops; 8.5 is what makes
-A12's numbers come out. The arriving energy comes from the mech's actual vertical speed, as the fall
+A must be more than one storey or a mech that breaks one floor never stops; the 2.5 over it is what
+makes A12's numbers come out. The arriving energy comes from the mech's actual vertical speed, as the fall
 height it is worth — `v² / (2 g)` using the mech's own gravity scale — so a dash off a roof counts
 the same as a drop.
 

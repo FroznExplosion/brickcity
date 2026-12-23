@@ -1719,8 +1719,10 @@ const BLAST_CRUMBS_MAX := 48
 ## those thrown as crumbs; and those not drawn -- too far, out of view, in a
 ## wind, no room (CRUMBS_MAX, BLAST_CRUMBS_MAX).
 var blast_census := [0, 0, 0, 0, 0, 0, 0]
-## What throwing them cost: ms all told, and the worst blast.
-var blast_throw_ms := [0.0, 0.0]
+## What throwing them cost: ms all told, the worst blast, how many blasts threw
+## any, and how many of those took over BLAST_THROW_SLOW_MS.
+var blast_throw_ms := [0.0, 0.0, 0, 0]
+const BLAST_THROW_SLOW_MS := 5.0
 
 ## A size of crumb: its MultiMesh, and per crumb what it was thrown with.
 ## Drawn by shaders/crumb.gdshader, which works out where each is from these
@@ -1853,6 +1855,9 @@ func throw_killed(source: int, killed: PackedInt32Array, at: Vector3, radius: fl
 	var ms := float(Time.get_ticks_usec() - t0) / 1000.0
 	blast_throw_ms[0] += ms
 	blast_throw_ms[1] = maxf(blast_throw_ms[1], ms)
+	blast_throw_ms[2] += 1
+	if ms > BLAST_THROW_SLOW_MS:
+		blast_throw_ms[3] += 1
 
 
 func _throw_killed(source: int, killed: PackedInt32Array, at: Vector3, radius: float,

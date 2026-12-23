@@ -654,7 +654,7 @@ break.
   and every mech are bearers in the city.
 - **The fall rule** (`scripts/mech/fall_rule.gd`, AI.md 3.11, A12): energy in bricks of fall —
   the height from the top of the fall, so a dash off a roof counts as a drop — against T = 6 (3 on
-  a floor with finite headroom); a break costs A = 8.5 and the rest is CARRIED, possibly negative,
+  a floor with finite headroom); a break costs A = a storey + 2.5 and the rest is CARRIED, possibly negative,
   to the next floor, judged on it plus the height fallen since. The break is a `SHEAR` with the
   new `FLAG_WHOLE` (every block in the ball lets go on its own, not a peeled clump), over the
   mech's whole footprint plus half a metre — a hole it does not fit through is a hole it lands on

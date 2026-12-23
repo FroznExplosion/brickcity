@@ -225,14 +225,15 @@ func _run_gun_pass() -> void:
 		if bool(info.get("structure", false)):
 			structural[0] += 1)
 	await _shoot(1)
-	var chips := 0
+	# The CHIPs, whatever else is in the log: a building near the line of fire
+	# is laid while the round is in the air (LAY), before its CHIP or after.
+	var chips := []
 	for i in range(n0, city.authority.commands.size()):
 		if city.authority.commands.entries[i].kind == DamageLog.Kind.CHIP:
-			chips += 1
+			chips.append(city.authority.commands.entries[i].target)
 	print("[city] gun gate")
-	_gate_ok("one round is one CHIP, on the building it hit",
-			chips == 1 and city.authority.commands.entries[-1].target == 0,
-			"%d command(s)" % (city.authority.commands.size() - n0))
+	_gate_ok("one round is one CHIP, on the building it hit", chips == [0],
+			"%d round(s), CHIPs on building(s) %s" % [shots[0], chips])
 	_gate_ok("and it breaks nothing", city.world.get_dead_blocks(chunk).size() == dead0)
 	await _shoot(StructuralDamage.hits_per_brick(WeaponClass.builtin(&"pistol")) - 1)
 	_gate_ok("the round StructuralDamage names breaks the brick",

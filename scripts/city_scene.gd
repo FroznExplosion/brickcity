@@ -2877,8 +2877,8 @@ func _cell_standing(cell: Vector3i, chunk: int, origin: Vector3i) -> bool:
 ## The shaders the first fight would otherwise have built in the middle of it,
 ## built at load instead, as InteriorGroups.warm does its own: a speck far under
 ## the world with each, for a second. The loose bricks' and the furniture's are
-## one StandardMaterial3D shader with vertex colour (FurnitureMesh.material, the
-## crumbs, the heap, single loose bricks), and whichever of them came first
+## one StandardMaterial3D shader with vertex colour (FurnitureMesh.material,
+## single loose bricks), and whichever of them came first
 ## built it -- 14 ms, in the tick of the first blast that laid a room's
 ## furniture (2026-10-15). A collapse's dust is another.
 func _warm_shaders() -> void:
@@ -2918,6 +2918,8 @@ func _warm_shaders() -> void:
 		warm.extra_cull_margin = 16384.0
 		add_child(warm)
 		get_tree().create_timer(1.0).timeout.connect(warm.queue_free)
+	# The crumbs' is their own since the shader does their falling.
+	islands.crumbler.warm()
 	# A collapse's dust is GPU particles, whose process shader is its own.
 	CollapseDust.puff(self, Vector3(0.0, -2000.0, 0.0), 1.0)
 

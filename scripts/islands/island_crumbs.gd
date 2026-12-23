@@ -649,6 +649,30 @@ func crumb_states() -> Array:
 	return out
 
 
+## Their shader and its pipeline, built at load (CityScene._warm_shaders): a
+## speck far under the world for a second, drawn as a crumb is -- through a
+## MultiMesh with colours and custom data. Left to the first blast it was
+## 6-10 ms of that tick, against 0.5 ms with this (2026-12-23).
+func warm() -> void:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.use_custom_data = true
+	mm.mesh = PieceMeshes.chamfered_box(Vector3.ONE * 0.01)
+	mm.instance_count = 1
+	mm.set_instance_transform(0, Transform3D(Basis(), Vector3(0.0, -2000.0, 0.0)))
+	mm.custom_aabb = AABB(Vector3(-1e5, -1e5, -1e5), Vector3(2e5, 2e5, 2e5))
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = _crumb_material()
+	host.add_child(mmi)
+	host.get_tree().create_timer(1.0).timeout.connect(mmi.queue_free)
+
+
+func is_warm() -> bool:
+	return _crumb_mat != null
+
+
 func _crumb_material() -> ShaderMaterial:
 	if _crumb_mat == null:
 		_crumb_mat = ShaderMaterial.new()
