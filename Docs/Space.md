@@ -328,6 +328,13 @@ piece was not logged (`IslandManager.damage`, `BrickWorld.get_last_hit_hurt`), a
 logged for a building already given back, which had the replay lay all of it
 (`StructureReplayer.is_laid`).
 
+**"In bricks" is two questions now** (2026-12-23): `is_materialised()` -- has it a chunk -- and
+`BuildingRegistry.is_partial` -- are storeys of it still shell, with no floor or stair in them. What
+asked only the first and meant the second: `Encounter` left a building the player had glanced at
+half shell, so nobody could path up it (`--nav`, two runs in five); a fire put to a shell storey
+lit nothing. And bricks alive over `b.blocks` is not how much of it stands: count what is laid
+(`get_block_count - get_absent_count`), as `DisasterContext.came_down` and `SpawnSurvey.integrity` do.
+
 ### 5.3b What was built, and what it measured (2026-10-21)
 
 Branch `claude/great-rhodes-077356`. All of §5.3a for generated towers; not builds, not rooms as
