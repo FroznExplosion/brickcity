@@ -364,7 +364,7 @@ What House gave the hub (2026-12-06, EstateHouse.md 9.11), all used by
    terrain editor, no dev keys, its free camera never current; terrain,
    water and trees follow the node given to `level.set_view` (the player's
    camera). The player stands at `level.spawn_point()`.
-1. **The hub's build** (`rooms/hub.json`, build `house/hub`, a stand-in made
+1. **The hub's build** (`layouts/hub.json`, build `house/hub`, a stand-in made
    by `tools/make/estate_hub_build.gd` until the real one is built): the
    layout's panel ids, `panels.room(id)`, `level.panels_with(id)`, and named
    points `level.point(id)`: `relic_brickwell`, `fuse_foyer`, `fuse_east`,

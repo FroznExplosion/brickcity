@@ -32,7 +32,7 @@ replaces the parts of 1-8 it names. Nothing built yet.**
   owner of `BrickBench` like `workshop.gd`) adds the save path and a preview
   of the bake. The house is saved as one build per wing in
   `content/estate/builds/house/`, plus a layout listing the wings, in
-  `content/estate/rooms/`.
+  `content/estate/layouts/`.
 - **Not used**: LightmapGI, VoxelGI, the coarse mesh up close, the city's
   boxed bands (section 4.4 says why).
 
@@ -295,7 +295,7 @@ signal panel_changed(id, state)
 
 ```
 content/estate/builds/house/foyer.json, east_wing.json, ...     builds (rooms, panels, furniture)
-content/estate/rooms/manor.json:
+content/estate/layouts/manor.json:
   {"wings": [{"build": "house/foyer", "at": [x, y, z], "turn": 0}, ...]}
 ```
 
@@ -659,7 +659,7 @@ editor (Terrain.md 20), not generated.
 - **Starter world** `content/estate/worlds/estate_grounds.json`: the
   heightfield seed with one pad (radius 40 studs, 18.9 m) under the house,
   no sites. Everything else is the user's to shape.
-- **House**: a layout, `content/estate/rooms/manor.json`
+- **House**: a layout, `content/estate/layouts/manor.json`
   (`{"world", "spawn" [x, y, z] m above the ground, "wings": [{"build":
   "house/<name>", "at": [stud x, stud z], "turn"}]}`). Each wing is an
   `EstateShell` + `EstateShellNear` + `EstatePanels` (one `DefenseBricks` for
@@ -717,7 +717,7 @@ any Node3D (the player's pawn, as the hub asked, or a camera); the trees
 then draw round the viewport's camera.
 
 - **The hub's build** `content/estate/builds/house/hub.json` and layout
-  `content/estate/rooms/hub.json` (`estate_level.tscn -- --layout=hub`),
+  `content/estate/layouts/hub.json` (`estate_level.tscn -- --layout=hub`),
   written by `tools/make/estate_hub_build.gd` (a stand-in until the real
   hub is built in the builder). 735 bricks; 700 in the shell, 4 tiles,
   3,326 triangles. A foyer (tiled, 4 tiles missing) and the east wing
@@ -865,13 +865,13 @@ Look (`user://dev/estate_outside_far50.png` against `estate_outside.png`):
 the world ends at 135 m in every direction; at the horizon the edge shows
 as sea, and the far trees and hills are gone. A fenced estate (a hedge, a
 wall, a wood) would hide it. Whether to cap it is the user's call: once
-decided, `"far_tiles": 12` in `rooms/hub.json` and `manor.json` does it.
+decided, `"far_tiles": 12` in `layouts/hub.json` and `manor.json` does it.
 Its GPU saving is to be timed on a quiet machine.
 
 ### 9.16 Built: the far ground capped, furniture state, rooms from the rooms tool (2026-12-06)
 
-- **Far ground capped** (user: yes): `"far_tiles": 12` in `rooms/hub.json`
-  (its generator) and `rooms/manor.json`: the coarse ground ends at ~135 m.
+- **Far ground capped** (user: yes): `"far_tiles": 12` in `layouts/hub.json`
+  (its generator) and `layouts/manor.json`: the coarse ground ends at ~135 m.
   `estate_house_level_probe` checks the layout's value reaches the grounds.
 - **Furniture state**, as panels (EstatePanels) have it: `intact` /
   `broken`, kept by the committer (`furniture/<id>`), not by House. A laid
@@ -947,7 +947,7 @@ real house is built. To replace them:
    - **F2**: the bake preview beside the build, with its counts.
 3. Name the build and press **F12**: it is saved to
    `content/estate/builds/house/<name>.json` and becomes wing 0 of
-   `rooms/manor.json`, where the stand-in stood. Shift+F12 adds another wing
+   `layouts/manor.json`, where the stand-in stood. Shift+F12 adds another wing
    beside the last. (`layout_name` on the builder for another layout, e.g.
    "hub": the hub's ids then have to match its layout file, EstateHub.md.)
 4. `godot --path . res://scenes/estate/estate_level.tscn` (or `-- --layout=hub`):

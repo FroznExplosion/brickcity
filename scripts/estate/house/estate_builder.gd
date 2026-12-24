@@ -26,7 +26,7 @@ extends Node3D
 ##              removes it. Rooms are what furniture and lamps stream by.
 ##   F12        USE IN THE LEVEL: save the build (into the house folder, under
 ##              its name) and make it wing 0 of the layout (`layout_name`,
-##              content/estate/rooms/<layout>.json), where the stand-in was:
+##              content/estate/layouts/<layout>.json), where the stand-in was:
 ##              its place and turn kept. Shift+F12 adds it as a new wing beside
 ##              the last. Then estate_level.tscn -- --layout=<layout> shows it.
 ##   F11        the controls panel (top right, on from the start) hidden / shown.
@@ -335,8 +335,8 @@ func _only_tool(which: String) -> void:
 ## Where layout `name` is written: the pack's file if there is one (in the
 ## editor), else the estate pack's own path.
 static func layout_path(layout_id: String) -> String:
-	var found := ContentPacks.resolve("rooms/%s.json" % layout_id)
-	return found if found != "" else "res://content/estate/rooms/%s.json" % layout_id
+	var found := ContentPacks.resolve("layouts/%s.json" % layout_id)
+	return found if found != "" else "res://content/estate/layouts/%s.json" % layout_id
 
 
 ## Put build `build` (e.g. "house/east_wing") into the layout at `path`: as

@@ -6,7 +6,7 @@ extends SceneTree
 ##     godot --headless --path . --script res://tools/make/estate_hub_build.gd
 ##
 ##   content/estate/builds/house/hub.json   the build
-##   content/estate/rooms/hub.json          the layout (EstateLevel -- --layout=hub)
+##   content/estate/layouts/hub.json        the layout (EstateLevel -- --layout=hub)
 ##
 ## Plan (studs, outside 34 x 36, z grows south):
 ##
@@ -143,7 +143,7 @@ func _initialize() -> void:
 	# is a fenced level; -35% triangles and draw calls, EstateHouse.md 9.15).
 	var layout := {"world": "estate_grounds", "spawn": [0, 2, 24], "far_tiles": 12,
 			"wings": [{"build": "house/hub", "at": [-17, -18], "turn": 0}]}
-	var lf := FileAccess.open("res://content/estate/rooms/hub.json", FileAccess.WRITE)
+	var lf := FileAccess.open("res://content/estate/layouts/hub.json", FileAccess.WRITE)
 	lf.store_string(JSON.stringify(layout, "\t"))
 	lf.close()
 	print("estate_hub_build: %d bricks, %d panels, %d lamps -> %s (%s)" % [

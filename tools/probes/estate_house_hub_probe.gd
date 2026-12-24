@@ -4,7 +4,7 @@ extends SceneTree
 ##
 ##     godot --headless --path . --script res://tools/probes/estate_house_hub_probe.gd
 ##
-## The level with the hub's layout (rooms/hub.json, the build house/hub):
+## The level with the hub's layout (layouts/hub.json, the build house/hub):
 ##   - every panel of the hub's layout (content/estate/data/estate_hub.json) is
 ##     in the build, of the same kind, starting as the layout says;
 ##   - the bars on the wing door: no hit opens them, a request does;
