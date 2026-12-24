@@ -14,6 +14,7 @@ extends RefCounted
 ##     <pack>/guns/         guns             <pack>/data/      tables (tags, AI ...)
 ##     <pack>/mechs/        mechs            <pack>/audio/ textures/ planets/
 ##     <pack>/figures/      characters           characters/   (reserved)
+##     <pack>/layouts/      houses laid from builds (EstateLevel); not builds themselves
 ##
 ## Three kinds, read in this order:
 ##
@@ -46,7 +47,7 @@ const FORMAT := 1
 ## later game may know it), only unread.
 const FOLDERS := ["builds", "rooms", "items", "guns", "mechs", "figures", "parts",
 		"bricks", "worlds", "worldgen", "planets", "characters", "audio", "textures", "data",
-		"defense"]
+		"defense", "layouts"]
 
 ## A probe's mods folder instead of the player's. Kept on Engine, not in a
 ## static: loading a scene reloads scripts and resets their statics (Godot 4.6).

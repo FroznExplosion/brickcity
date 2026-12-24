@@ -60,6 +60,15 @@ func _check_base() -> void:
 	_ok("its kind is base", ContentPacks.pack("base").get("kind", "") == "base")
 	var lib := BuildRecipe.library("building")
 	_ok("the shipped buildings are found in it", lib.has("res://content/base/builds/cottage.json"), "%s" % [lib])
+	# Every library loads whatever is in its folders: a file of another sort in
+	# one is refused with a warning each time a building is furnished (the
+	# estate's house layouts were, in its rooms/).
+	var strays := []
+	for kind: String in BuildRecipe.LIBRARY_DIRS:
+		for path in BuildRecipe.library(kind):
+			if path.begins_with("res://") and BuildRecipe.load_from(path).is_empty():
+				strays.append(path)
+	_ok("every shipped file in a build folder is a build", strays.is_empty(), "%s" % [strays])
 	_ok("a shipped path names its pack", ContentPacks.pack_of("res://content/base/builds/cottage.json") == "base"
 			and ContentPacks.is_official("res://content/base/builds/cottage.json"))
 	_ok("the player's own work is in no pack", ContentPacks.pack_of("user://library/builds/mine.json") == "")

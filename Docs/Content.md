@@ -41,6 +41,7 @@ Read in that order. `user://` is
   worlds/          terrain worlds, *.json
   worldgen/        world generation presets, *.json (Docs/MineWorld.md 6)
   defense/         tower-defense levels: <slug>/level.json (scripts/td/README.md)
+  layouts/         houses laid from builds, *.json (Docs/EstateHouse.md): not builds, so never in rooms/
   data/            tables: asset_tags.json, ai/roster.json, ai/tactics_book.json,
                    items/*.json (inventory items, Docs/Inventory.md 3.1)
   planets/ characters/ audio/ textures/      reserved (section 6)

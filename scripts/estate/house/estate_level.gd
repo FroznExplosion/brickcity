@@ -19,7 +19,7 @@ extends Node3D
 ## raise / lower / flatten / smooth brushes; Ctrl+S saves the world). So the
 ## terrain is shaped by hand with the house standing in it.
 ##
-## The HOUSE is a layout (content/estate/rooms/<layout>.json):
+## The HOUSE is a layout (content/estate/layouts/<layout>.json):
 ##     {"world": "estate_grounds", "spawn": [x, y, z] metres, "far_tiles": n,
 ##      "wings": [{"build": "house/<name>", "at": [stud x, stud z], "turn": 0-3}]}
 ## Each wing is an EstateShell (closed tiles, studs, merged collision) with its
@@ -103,9 +103,9 @@ func set_view(node: Node3D) -> void:
 
 ## The layout `name` from the content packs, or {} (with a warning).
 static func load_layout(layout_id: String) -> Dictionary:
-	var path := ContentPacks.resolve("rooms/%s.json" % layout_id)
+	var path := ContentPacks.resolve("layouts/%s.json" % layout_id)
 	if path == "":
-		push_warning("EstateLevel: no layout rooms/%s.json" % layout_id)
+		push_warning("EstateLevel: no layouts/%s.json" % layout_id)
 		return {}
 	var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
 	return parsed if parsed is Dictionary else {}
