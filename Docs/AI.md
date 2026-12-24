@@ -284,8 +284,11 @@ blast through the structure hit every 1.2 s, the fist's own rate, so co-op agree
 first brick in the way at its knees, waist and head across its width, with its launcher too if
 it has one, until its own plain map says a mech goes through there; then on. Forty seconds and
 still shut, it goes the plain map's way for half a minute. `can_breach` off keeps a mech from
-it. A 6.7 m wall across its way, 120 m long: through in 19 s with five punches, a 37 m walk
-instead of 150 m round (`mech_breach_probe`). The hierarchy's entrances count a breacher's
+it. A 6.7 m wall across its way, 120 m long: through in 16 s with eight punches, a 33 m walk
+instead of 150 m round (`mech_breach_probe`). Through is the way its PATH goes there, square to the
+wall, with half a metre to spare either side and the mech lined up on it; taken from its feet to
+the breach point, which is where it stands, it was as often along the wall, and it called a wall
+open after one punch or hit thin air for forty seconds (3 ways of 10, 2026-12-23). The hierarchy's entrances count a breacher's
 body already in the bricks, or a wide body would never cross a wall on a cluster border.
 **Soldiers breach their way (built):** the casebook's "Make their own way in" walks the
 breaching soldier map (`AIServices.foot_breach_nav`, 4 m a column) and plants a charge where the

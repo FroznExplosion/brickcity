@@ -245,8 +245,23 @@ func _buying() -> void:
 	c.budget = 30.0
 	_ok("but never over its cap: one tank at a time", c.buy_support(&"tank") == &"")
 	up[&"tank"] = 0
+	# Three points is no tank, and air only if it is a cheap one: the roster has
+	# had a gnat at half a point and a drone at one since this was written.
 	c.budget = 3.0
-	_ok("nor with points it does not have", c.buy_support(&"tank") == &"" and c.buy_support(&"air") == &"")
+	var overdrawn := c.buy_support(&"tank") != &""
+	var cheapest := INF
+	for rid in r.ids():
+		if str(r.recipe(rid).get("body", "")) in ["flyer", "hover"] and bool(r.recipe(rid).get("built", false)) and r.fit(rid):
+			cheapest = minf(cheapest, UnitCatalog.points(StringName(rid)))
+	for i in 40:
+		c.budget = 3.0
+		up[&"air"] = 0
+		if c.buy_support(&"air") == &"air":
+			overdrawn = overdrawn or c.budget < 0.0 or UnitCatalog.points(StringName(bought.back()[1])) > 3.0
+	c.budget = cheapest * 0.5
+	up[&"air"] = 0
+	_ok("nor with points it does not have", not overdrawn and c.buy_support(&"air") == &"",
+			"the cheapest air is %.2f" % cheapest)
 	c.budget = 30.0
 	got = c.buy_support(&"air")
 	_ok("air is one of the roster's flyers or hover craft",

@@ -79,6 +79,14 @@ const BREACH_GIVE_UP := 40.0
 const BREACH_NO_AGAIN := 30.0
 ## How often it asks its own map whether a mech goes through the hole yet.
 const GAP_EVERY := 1.0
+## Clear either side of its body before a hole is a way through, metres: the map
+## calls one exactly its own width open, and it does not steer to the hand.
+const GAP_ROOM := 0.5
+## How far off the line through the hole it may stand while it opens it.
+const LINE_UP := 0.4
+## What it slows by when it lets go, m/s2, near enough: it lines up by where it
+## will have stopped. By where it was, it swayed seven metres across the hole.
+const LINE_UP_BRAKE := 14.0
 ## How far off the arm may point and still fire.
 const FIRE_CONE_DEG := 4.0
 
@@ -717,18 +725,20 @@ func _breach_step(feet: Vector3, now: float) -> bool:
 	if Vector2(b.x - feet.x, b.z - feet.z).length() > BREACH_STAND:
 		path_breach = Vector3.INF
 		return false
+	var dir := _way_through(b)
 	# Open when its own map -- which knows a mech's size -- has a short way
 	# through there now; asked once a second, not every think.
 	if now - _gap_checked >= GAP_EVERY:
 		_gap_checked = now
-		_gap_open = _gap_through(feet, b)
+		_gap_open = _wall_at(feet, b, dir) == Vector3.INF and _gap_through(feet, b, dir)
 	var wall := Vector3.INF
 	if not _gap_open:
-		wall = _wall_at(feet, b)
+		wall = _wall_at(feet, b, dir)
 		if wall == Vector3.INF:
 			# Nothing in the lines it looks along, but not a mech's way yet:
-			# the middle of the hole, to widen it.
-			wall = Vector3(b.x, feet.y + Mech.HEIGHT * 0.5, b.z)
+			# the middle of the hole, to widen it. Its body meets the bricks
+			# with `b` its middle, so they are its own radius on from there.
+			wall = Vector3(b.x, feet.y + Mech.HEIGHT * 0.5, b.z) + dir * (Mech.RADIUS + Mech.STUD * 0.5)
 	if _gap_open:
 		# Open: on through it.
 		if path_breach != Vector3.INF:
@@ -752,11 +762,19 @@ func _breach_step(feet: Vector3, now: float) -> bool:
 	path_breach = wall
 	mech.intents.sprint = false
 	# Up to the wall, then fists.
+	# Square to it, a stride back: it goes through the way it is standing.
+	var stand := Vector3(b.x, feet.y, b.z) - dir * 1.0
 	var to_wall := Vector3(wall.x - feet.x, 0.0, wall.z - feet.z)
+	var to_stand := Vector3(stand.x - feet.x, 0.0, stand.z - feet.z)
+	_want_dir = Vector3.ZERO
 	if to_wall.length() > Mech.MELEE_REACH - 0.6:
 		_want_dir = to_wall.normalized()
 	else:
-		_want_dir = Vector3.ZERO
+		var side := Vector3(-dir.z, 0.0, dir.x)
+		var drift := mech.body.velocity.dot(side)
+		var off := to_stand.dot(side) - drift * absf(drift) / (2.0 * LINE_UP_BRAKE)
+		if absf(off) > LINE_UP:
+			_want_dir = side * signf(off)
 		mech.punch_wall(wall, mech.gun.on_structure_hit)
 	# Opening a wall is not being stuck.
 	_stuck_from = feet
@@ -764,13 +782,30 @@ func _breach_step(feet: Vector3, now: float) -> bool:
 	return true
 
 
+## The way its path goes at breach point `b`: through the wall. Not from its
+## feet to `b`, which is where the mech stands when its front is at the bricks:
+## from there that is any way at all, along the wall as soon as not, and a wall
+## with one punch in it was "open" down its own length (2026-12-23).
+func _way_through(b: Vector3) -> Vector3:
+	var at := 0
+	var best := INF
+	for i in _path.size():
+		var d := Vector2(_path[i].x - b.x, _path[i].z - b.z).length()
+		if d < best:
+			best = d
+			at = i
+	for i in range(at + 1, _path.size()):
+		var on := Vector3(_path[i].x - b.x, 0.0, _path[i].z - b.z)
+		if on.length() > Mech.RADIUS * 0.5:
+			return on.normalized()
+	var to := Vector3(b.x - mech.feet().x, 0.0, b.z - mech.feet().z)
+	return to.normalized() if to.length() > 0.1 else -mech.motor.torso_basis().z
+
+
 ## Does the plain mech map have a way from here to just past breach point `b`,
 ## not much longer than straight through?
-func _gap_through(feet: Vector3, b: Vector3) -> bool:
-	var dir := Vector3(b.x - feet.x, 0.0, b.z - feet.z)
-	if dir.length() < 0.1:
-		return false
-	var past := Vector3(b.x, feet.y, b.z) + dir.normalized() * (Mech.RADIUS * 2.0 + 1.0)
+func _gap_through(feet: Vector3, b: Vector3, dir: Vector3) -> bool:
+	var past := Vector3(b.x, feet.y, b.z) + dir * (Mech.RADIUS * 2.0 + 1.0)
 	var p: PackedVector3Array = nav.find_path(nav.snap(feet), nav.snap(past), 4000)
 	if p.is_empty():
 		return false
@@ -780,21 +815,18 @@ func _gap_through(feet: Vector3, b: Vector3) -> bool:
 	return walk < feet.distance_to(past) * 1.6 + 2.0
 
 
-## The first brick between the mech and just past breach point `b`, at its
-## knees, waist and head, either side of its middle and in it; INF when a mech
-## goes through there now.
-func _wall_at(feet: Vector3, b: Vector3) -> Vector3:
-	var dir := Vector3(b.x - feet.x, 0.0, b.z - feet.z)
-	if dir.length() < 0.1:
-		return Vector3.INF
-	dir = dir.normalized()
+## The first brick in the way of a mech going `dir` through breach point `b`, at
+## its knees, waist and head, in its middle and out to GAP_ROOM past either side;
+## INF when a mech goes through there now.
+func _wall_at(feet: Vector3, b: Vector3, dir: Vector3) -> Vector3:
 	var side := Vector3(-dir.z, 0.0, dir.x)
+	var line := Vector3(b.x, feet.y, b.z)
 	var best := Vector3.INF
 	var best_d := INF
 	for h: float in [1.0, Mech.HEIGHT * 0.4, Mech.HEIGHT * 0.7, Mech.HEIGHT - 0.3]:
-		for s: float in [-Mech.RADIUS - 0.2, -Mech.RADIUS * 0.5, 0.0, Mech.RADIUS * 0.5, Mech.RADIUS + 0.2]:
-			var from := feet + Vector3.UP * h + side * s
-			var to := Vector3(b.x, feet.y, b.z) + dir * 2.5 + Vector3.UP * h + side * s
+		for s: float in [-Mech.RADIUS - GAP_ROOM, -Mech.RADIUS * 0.5, 0.0, Mech.RADIUS * 0.5, Mech.RADIUS + GAP_ROOM]:
+			var from := line - dir * 0.5 + Vector3.UP * h + side * s
+			var to := line + dir * (Mech.RADIUS + 1.0) + Vector3.UP * h + side * s
 			var hit: Dictionary = services.ai_world.trace(from, to)
 			if bool(hit.get("hit", false)):
 				var p: Vector3 = hit.point
