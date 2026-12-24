@@ -42,7 +42,11 @@ func setup(registry: BuildingRegistry, p_zone: AABB, world_box: Callable) -> voi
 		var box: AABB = world_box.call(b.id)
 		if box.intersects(zone):
 			buildings.append(b.id)
-			if not b.is_materialised():
+			# Bricks in part too: a building is laid a storey at a time
+			# (Docs/Space.md 5.3a), and one the player had glanced at on the way
+			# was left as it was -- the storeys looked at, over a shell with no
+			# floors and no stairs in it.
+			if not b.is_materialised() or registry.is_partial(b):
 				_queue.append(b.id)
 
 

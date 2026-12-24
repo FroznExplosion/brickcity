@@ -883,6 +883,21 @@ func _check_quake(city: Node3D, dir: DisasterDirector) -> void:
 	print("  --   physics tick during the quake: mean %.2f ms, worst %.1f ms" % [
 			total / maxf(ticks, 1), worst])
 
+	# What tells it a building has come down (DisasterContext.came_down): not one
+	# with a storey of it in bricks and the rest still shell.
+	var part = null
+	for b in city.registry.buildings:
+		if not b.toppled and not b.is_build() and not b.is_materialised() and b.cut_storey < 0 \
+				and city.registry.storey_count(b.id) >= 10:
+			part = b
+			break
+	if part != null:
+		city._promote(part.id, true, PackedInt32Array([1]))
+	_ok("a tower with one storey in bricks has not come down", part != null
+			and city.registry.is_partial(part) and not dir.ctx.came_down(part.id, -1),
+			"%s laid of %d" % [part.storeys_laid, city.registry.storey_count(part.id)] if part != null
+			else "no such tower left")
+
 	# Zero at once: it shakes, and nothing falls.
 	var n1: int = city.authority.commands.size()
 	dir.start("earthquake", 2.5, {"max_collapse_at_once": 0, "max_collapse_total": 5})

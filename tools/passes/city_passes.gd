@@ -839,6 +839,11 @@ func _run_nav_pass() -> void:
 	city.camera.look_at(b.xform * Vector3(fx * 0.5, 4.0, fz * 0.5), Vector3.UP)
 	await _frames(4)
 
+	# Looked at first, as a player walking up to a fight has: the storeys round
+	# where it was looked at are bricks and the rest is shell (_aim_promote).
+	# It was that or not by how long the frames above took, and with it the
+	# ground floor had no stairs: no path up, two runs in five (2026-12-23).
+	city._promote(b.id, true, PackedInt32Array([2, 3]))
 	# The encounter: the tower and whatever else its zone touches.
 	var zone := city._world_box(b).grow(6.0)
 	var enc := city.start_encounter(zone)
@@ -849,10 +854,11 @@ func _run_nav_pass() -> void:
 	await _frames(30)
 	var all_in := true
 	for id in enc.buildings:
-		if not city.registry.get_building(id).is_materialised():
+		var held := city.registry.get_building(id)
+		if not held.is_materialised() or city.registry.is_partial(held):
 			all_in = false
-	_gate_ok("an encounter brings its buildings in", all_in and enc.buildings.size() >= 1,
-			"%d building(s) in %d tick(s)" % [enc.buildings.size(), guard])
+	_gate_ok("an encounter brings its buildings in, every storey", all_in and enc.buildings.size() >= 1,
+			"%d building(s) in %d tick(s); the tower has %s laid" % [enc.buildings.size(), guard, b.storeys_laid])
 
 	# From the street in front of the tower to a room two storeys up. On
 	# terrain the tower stands on its pad and the street is wherever the

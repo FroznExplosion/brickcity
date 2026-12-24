@@ -101,6 +101,10 @@ func integrity(id: int) -> float:
 	if not b.is_materialised() or b.blocks <= 0:
 		return 1.0
 	var alive: int = _city.world.get_alive_block_count(b.chunk)
+	# Storeys still shell are whole (Docs/Space.md 5.3a), not lost -- but for
+	# those over a cut, which left.
+	if b.cut_storey < 0:
+		alive += _city.world.get_absent_count(b.chunk)
 	return clampf(float(alive) / float(b.blocks), 0.0, 1.0)
 
 

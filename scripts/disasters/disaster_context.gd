@@ -219,7 +219,11 @@ func came_down(id: int, cut0: int) -> bool:
 		return true
 	if b.cut_storey >= 0 and b.cut_storey != cut0:
 		return true
-	return b.is_materialised() and city.world.get_alive_block_count(b.chunk) * 10 < b.blocks
+	# Of what was laid: a tower with one storey of thirteen in bricks has a
+	# twelfth of its bricks and is standing.
+	var laid: int = city.world.get_block_count(b.chunk) - city.world.get_absent_count(b.chunk) \
+			if b.is_materialised() else 0
+	return laid > 0 and city.world.get_alive_block_count(b.chunk) * 10 < laid
 
 
 func cut_of(id: int) -> int:
