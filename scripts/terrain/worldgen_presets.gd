@@ -147,8 +147,8 @@ static func load_settings(path: String) -> Dictionary:
 
 ## Defaults filled in under whatever `d` says.
 static func complete(d: Dictionary) -> Dictionary:
-	BrickTerrain.reset_gen_params()
-	var gen: Dictionary = BrickTerrain.get_gen_params()
+	# (Not reset_gen_params: a preset is read while a world runs.)
+	var gen: Dictionary = BrickTerrain.default_gen_params()
 	var over: Dictionary = d.get("gen", {})
 	for k in over:
 		if k == "biomes" or k == "ores" or k == "bands" or k == "landforms" or k == "cave_biomes":
@@ -269,6 +269,10 @@ static func save(settings: Dictionary) -> String:
 		return ""
 	var out := settings.duplicate(true)
 	out["name"] = n
+	# A preset is settings alone: a design and a world's id are that world's
+	# (Docs/WorldDesigner.md; its .world file).
+	out.erase("design")
+	out.erase("world_id")
 	f.store_string(JSON.stringify(out, "\t"))
 	return path
 

@@ -1,0 +1,666 @@
+#include "world_preview.h"
+#include "brick_terrain.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <queue>
+
+#include <godot_cpp/core/class_db.hpp>
+
+using namespace godot;
+using namespace brick;
+
+namespace {
+constexpr float STUD = 0.35f;
+constexpr float BRICK = 0.42f;
+inline int brick_of(float m) { return (int)std::floor(m / BRICK); }
+inline int floor_to(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+}
+
+WorldPreview::WorldPreview() {
+    design_ = std::make_shared<Design>();
+    auto w = std::make_shared<World>();
+    w->p = default_gen_params();
+    w->mark = new_preview_mark();
+    world_ = w;
+}
+
+std::shared_ptr<const WorldPreview::World> WorldPreview::get() const {
+    std::lock_guard<std::mutex> lk(mx_);
+    return world_;
+}
+
+void WorldPreview::publish(std::shared_ptr<const Design> d) {
+    auto w = std::make_shared<World>(*get());
+    w->p.design = d->empty() ? nullptr : d;
+    gen_params_renew(w->p);
+    w->mark = new_preview_mark();
+    std::lock_guard<std::mutex> lk(mx_);
+    design_ = d;
+    world_ = w;
+}
+
+void WorldPreview::set_seed(int64_t seed, Dictionary params) {
+    auto w = std::make_shared<World>();
+    w->p = default_gen_params();
+    if (!params.is_empty()) {
+        apply_gen_dict(w->p, params);
+    }
+    w->seed = (uint32_t)(seed & 0xffffffff);
+    w->p.design = design_->empty() ? nullptr : design_;
+    gen_params_renew(w->p);
+    w->mark = new_preview_mark();
+    std::lock_guard<std::mutex> lk(mx_);
+    world_ = w;
+}
+
+void WorldPreview::set_world(int64_t seed, Dictionary params, Dictionary design) {
+    std::shared_ptr<const Design> d = design_from_dict(design);
+    if (d == nullptr) {
+        d = std::make_shared<Design>();
+    }
+    design_ = d;
+    marks_.clear();
+    set_seed(seed, params);
+}
+
+void WorldPreview::set_lists(Dictionary design) {
+    Dictionary lists = design.duplicate();
+    lists.erase("tiles");
+    std::shared_ptr<Design> d = design_from_dict(lists);
+    if (d == nullptr) {
+        d = std::make_shared<Design>();
+    }
+    d->tiles = design_->tiles;
+    publish(d);
+}
+
+Dictionary WorldPreview::get_tiles() const { return design_tiles_to_dict(*design_); }
+int WorldPreview::tile_count() const { return (int)design_->tiles.size(); }
+
+int WorldPreview::keep_tiles() {
+    marks_.push_back(design_);
+    return (int)marks_.size() - 1;
+}
+
+int WorldPreview::keep_no_tiles() {
+    marks_.push_back(std::make_shared<Design>());
+    return (int)marks_.size() - 1;
+}
+
+void WorldPreview::restore_tiles(int id) {
+    if (id < 0 || id >= (int)marks_.size()) {
+        return;
+    }
+    auto d = std::make_shared<Design>(*design_);
+    d->tiles = marks_[(size_t)id]->tiles;
+    publish(d);
+}
+
+Rect2i WorldPreview::brush(int op, int x, int z, double r_m, double soft, double amount, int biome) {
+    const float r = std::min(std::max((float)r_m, 1.0f), 400.0f);
+    const float sf = std::min(std::max((float)soft, 0.0f), 1.0f);
+    const int rn = (int)std::ceil(r / (STUD * DESIGN_G)) + 1;
+    const int cx = floor_to(x + DESIGN_G / 2, DESIGN_G), cz = floor_to(z + DESIGN_G / 2, DESIGN_G);
+    const std::shared_ptr<const World> w = get();
+    const GenScope scope(w->mark, true);
+    // The ground as it is, with a margin for the smoothing's reach.
+    const int blur = op == SMOOTH ? std::max(1, rn / 5) : 0;
+    const int m = rn + blur, side = 2 * m + 1;
+    std::vector<float> h;
+    if (op == SMOOTH || op == FLATTEN) {
+        h.resize((size_t)side * side);
+        for (int j = -m; j <= m; ++j) {
+            for (int i = -m; i <= m; ++i) {
+                h[(size_t)(j + m) * side + (i + m)] =
+                        base_ground_m(w->p, w->seed, (cx + i) * DESIGN_G, (cz + j) * DESIGN_G) - w->p.sea_m;
+            }
+        }
+    }
+    std::vector<float> soft_h;
+    if (op == SMOOTH) {
+        // A box each way, twice: near enough a bell.
+        soft_h = h;
+        std::vector<float> t(soft_h.size());
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int dir = 0; dir < 2; ++dir) {
+                for (int j = 0; j < side; ++j) {
+                    for (int i = 0; i < side; ++i) {
+                        float a = 0.0f;
+                        int n = 0;
+                        for (int k = -blur; k <= blur; ++k) {
+                            const int ii = dir == 0 ? i + k : i, jj = dir == 0 ? j : j + k;
+                            if (ii >= 0 && jj >= 0 && ii < side && jj < side) {
+                                a += soft_h[(size_t)jj * side + ii];
+                                ++n;
+                            }
+                        }
+                        t[(size_t)j * side + i] = a / (float)n;
+                    }
+                }
+                soft_h.swap(t);
+            }
+        }
+    }
+    auto d = std::make_shared<Design>(*design_);
+    std::unordered_map<int64_t, std::shared_ptr<DesignTile>> touched;
+    for (int j = -rn; j <= rn; ++j) {
+        for (int i = -rn; i <= rn; ++i) {
+            const float nx = (float)((cx + i) * DESIGN_G - x) * STUD, nz = (float)((cz + j) * DESIGN_G - z) * STUD;
+            const float q = std::sqrt(nx * nx + nz * nz) / r;
+            if (q >= 1.0f) {
+                continue;
+            }
+            float k = sf <= 0.001f ? 1.0f : std::min(1.0f, (1.0f - q) / sf);
+            k = k * k * (3.0f - 2.0f * k);
+            const int gx = cx + i, gz = cz + j;
+            const int tx = floor_to(gx, DESIGN_T), tz = floor_to(gz, DESIGN_T);
+            const int64_t key = Design::key(tx, tz);
+            std::shared_ptr<DesignTile> &t = touched[key];
+            if (t == nullptr) {
+                auto it = d->tiles.find(key);
+                t = it != d->tiles.end() ? std::make_shared<DesignTile>(*it->second) : std::make_shared<DesignTile>();
+            }
+            const int o = (gz - tz * DESIGN_T) * DESIGN_T + (gx - tx * DESIGN_T);
+            const float here = h.empty() ? 0.0f : h[(size_t)(j + m) * side + (i + m)];
+            switch (op) {
+                case RAISE:
+                    t->h[o] = std::min(std::max(t->h[o] + (float)amount * k, -400.0f), 400.0f);
+                    break;
+                case SMOOTH:
+                    t->h[o] += (soft_h[(size_t)(j + m) * side + (i + m)] - here) * k * std::min((float)amount, 1.0f);
+                    break;
+                case FLATTEN:
+                    t->h[o] += ((float)amount - here) * k;
+                    break;
+                case BIOME:
+                    if (k > 0.5f) {
+                        t->biome[o] = (uint8_t)std::min(std::max(biome + 1, 0), 255);
+                    }
+                    break;
+                case CAVES:
+                    t->amount[o] = [&] {
+                        const float was = t->amount[o] == 0 ? 1.0f : (float)(t->amount[o] - 1) / 32.0f;
+                        const float now = was + ((float)amount - was) * k;
+                        const int b = 1 + (int)std::lround(std::min(std::max(now, 0.0f), 4.0f) * 32.0f);
+                        return (uint8_t)(b == 33 ? 0 : b);   // x1: as generated
+                    }();
+                    break;
+                case CAVE_BIOME:
+                    if (k > 0.5f) {
+                        t->cave[o] = (uint8_t)std::min(std::max(biome + 1, 0), 255);
+                    }
+                    break;
+                case ERASE:
+                    t->h[o] *= 1.0f - k * std::min((float)amount, 1.0f);
+                    if (std::fabs(t->h[o]) < 0.05f) {
+                        t->h[o] = 0.0f;
+                    }
+                    if (k > 0.5f) {
+                        t->biome[o] = t->cave[o] = t->amount[o] = 0;
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+    static const DesignTile BLANK;
+    for (auto &e : touched) {
+        // A tile back to nothing is no tile.
+        if (std::memcmp(e.second.get(), &BLANK, sizeof(DesignTile)) == 0) {
+            d->tiles.erase(e.first);
+        } else {
+            d->tiles[e.first] = e.second;
+        }
+    }
+    publish(d);
+    return Rect2i((cx - rn) * DESIGN_G, (cz - rn) * DESIGN_G, (2 * rn + 1) * DESIGN_G, (2 * rn + 1) * DESIGN_G);
+}
+
+PackedByteArray WorldPreview::map(int cx, int cz, int w, int h, int step, int mode, double depth_m) const {
+    PackedByteArray out;
+    w = std::min(std::max(w, 1), 2048);
+    h = std::min(std::max(h, 1), 2048);
+    step = std::max(step, 1);
+    out.resize((int64_t)w * h * 3);
+    const std::shared_ptr<const World> wd = get();
+    const GenScope scope(wd->mark, step > 32);
+    preview_map(wd->p, wd->seed, cx, cz, w, h, step, mode, (float)depth_m, out.ptrw());
+    return out;
+}
+
+PackedInt32Array WorldPreview::tops(int x0, int z0, int step, int nx, int nz) const {
+    PackedInt32Array out;
+    out.resize((int64_t)nx * nz);
+    int32_t *o = out.ptrw();
+    const std::shared_ptr<const World> w = get();
+    const GenScope scope(w->mark);
+    for (int j = 0; j < nz; ++j) {
+        for (int i = 0; i < nx; ++i) {
+            o[(size_t)j * nx + i] = plain_column(w->p, w->seed, x0 + i * step, z0 + j * step).sb;
+        }
+    }
+    return out;
+}
+
+bool WorldPreview::wet(int x0, int z0, int step, int nx, int nz) const {
+    const std::shared_ptr<const World> w = get();
+    const GenScope scope(w->mark);
+    for (int j = 0; j < nz; ++j) {
+        for (int i = 0; i < nx; ++i) {
+            if (standing_water(w->p, w->seed, x0 + i * step, z0 + j * step)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+PackedByteArray WorldPreview::block(int x0, int z0, int step, int nx, int top_b, int step_b, int ny, int row0,
+        int row1) const {
+    PackedByteArray out;
+    const int rows = std::max(row1 - row0, 0);
+    out.resize((int64_t)rows * ny * nx * 4);
+    out.fill(0);
+    uint8_t *o = out.ptrw();
+    const std::shared_ptr<const World> w = get();
+    const GenScope scope(w->mark);
+    for (int j = 0; j < rows; ++j) {
+        for (int i = 0; i < nx; ++i) {
+            const int x = x0 + i * step, z = z0 + (row0 + j) * step;
+            const BColumn c = biome_column(w->p, w->seed, x, z);
+            for (int k = 0; k < ny; ++k) {
+                uint8_t *q = o + (((size_t)j * ny + k) * nx + i) * 4;
+                // The cell's courses are (yb - step_b, yb]: its top one, except
+                // where the ground's own top is inside it -- the grass shows.
+                int yb = top_b - k * step_b;
+                if (yb > c.sb && yb - step_b < c.sb && !(c.river != INT_MIN && yb - step_b < c.river)) {
+                    yb = c.sb;
+                }
+                q[3] = (uint8_t)preview_cell(w->p, c, w->seed, x, yb, z, q);
+            }
+        }
+    }
+    return out;
+}
+
+Dictionary WorldPreview::column(int x, int z) const {
+    const std::shared_ptr<const World> w = get();
+    const GenScope scope(w->mark);
+    const BColumn c = biome_column(w->p, w->seed, x, z);
+    Dictionary d;
+    const float sea = w->p.sea_m;
+    d["top_b"] = c.sb;
+    d["height_m"] = (float)(c.sb + 1) * BRICK - sea;
+    d["biome"] = c.biome;
+    d["basin"] = c.basin;
+    d["river"] = c.river != INT_MIN;
+    d["trail"] = c.trail;
+    d["caves"] = c.dcaves;
+    Array ids;
+    for (int depth = 5; depth <= 120; depth += 5) {
+        const int id = cave_biome_at(w->p, c, w->seed, x, c.sb - brick_of((float)depth), z);
+        if (id >= 0 && !ids.has(id)) {
+            ids.push_back(id);
+        }
+    }
+    d["cave_biomes"] = ids;
+    return d;
+}
+
+PackedColorArray WorldPreview::cave_colours() const {
+    PackedColorArray out;
+    const std::shared_ptr<const World> w = get();
+    for (int i = -1; i < (int)w->p.cave_biomes.size(); ++i) {
+        out.push_back(cave_biome_colour(w->p, i));
+    }
+    return out;
+}
+
+// --- trails ---------------------------------------------------------------------------
+
+namespace {
+/// A column as a trail sees it.
+enum Way : uint8_t { W_UNKNOWN = 0, W_OPEN, W_FORD, W_SHUT };
+struct Step {
+    float h = 0.0f;
+    uint8_t way = W_UNKNOWN;
+};
+Step look(const GenParams &p, uint32_t seed, int x, int z) {
+    const BColumn c = plain_column(p, seed, x, z);
+    Step s;
+    s.h = ((float)c.sb + 0.5f) * BRICK;
+    s.way = W_OPEN;
+    if (c.basin && c.sb < brick_of(p.sea_m) - 1) {
+        s.way = W_SHUT;   // the sea
+    } else if (c.pond) {
+        s.way = W_SHUT;   // a lake: round it, not through its shallows
+        s.h = ((float)c.river + 0.5f) * BRICK;
+    } else if (c.river != INT_MIN) {
+        s.way = c.river - c.sb <= 3 ? W_FORD : W_SHUT;
+        s.h = ((float)c.river - 0.5f) * BRICK;
+    } else if (c.lake && !c.chan && lake_level_at(p, seed, x, z) != INT_MIN) {
+        s.way = W_SHUT;
+    }
+    return s;
+}
+}
+
+Dictionary WorldPreview::route(Vector2i from, int from_r, Vector2i to, int to_r, Array blocked) const {
+    Dictionary out;
+    const std::shared_ptr<const World> w = get();
+    const GenScope scope(w->mark);
+    // A trail already designed there is ground like any other: it is joined.
+    const float dist = Vector2(from).distance_to(Vector2(to));
+    const int pad = 200 + (int)(dist * 0.45f) + std::max(from_r, to_r);
+    const int lo_x = std::min(from.x, to.x) - pad, hi_x = std::max(from.x, to.x) + pad;
+    const int lo_z = std::min(from.y, to.y) - pad, hi_z = std::max(from.y, to.y) + pad;
+    int g = 8;
+    while (((int64_t)(hi_x - lo_x) / g) * ((hi_z - lo_z) / g) > 700000) {
+        g *= 2;
+    }
+    const int x0 = floor_to(lo_x, g), z0 = floor_to(lo_z, g);
+    const int nx = floor_to(hi_x, g) - x0 + 1, nz = floor_to(hi_z, g) - z0 + 1;
+    const size_t n = (size_t)nx * nz;
+    std::vector<Step> cell(n);
+    std::vector<float> cost(n, 1e30f);
+    std::vector<int32_t> came(n, -1);
+    std::vector<Rect2i> shut;
+    for (int i = 0; i < blocked.size(); ++i) {
+        shut.push_back(Rect2i(blocked[i]).grow(g / 2 + 2));
+    }
+    auto at = [&](int i) -> Step & {
+        Step &s = cell[(size_t)i];
+        if (s.way == W_UNKNOWN) {
+            const int x = (x0 + i % nx) * g, z = (z0 + i / nx) * g;
+            s = look(w->p, w->seed, x, z);
+            for (const Rect2i &r : shut) {
+                if (r.has_point(Vector2i(x, z))) {
+                    s.way = W_SHUT;
+                    break;
+                }
+            }
+        }
+        return s;
+    };
+    const float gm = (float)g * STUD;
+    auto left = [&](int i) {
+        const float dx = (float)((x0 + i % nx) * g - to.x), dz = (float)((z0 + i / nx) * g - to.y);
+        return std::max(0.0f, std::sqrt(dx * dx + dz * dz) - (float)to_r) * STUD;
+    };
+    using QE = std::pair<float, int>;
+    std::priority_queue<QE, std::vector<QE>, std::greater<QE>> q;
+    const int fr = std::max(from_r / g, 0) + 1;
+    const int fx = floor_to(from.x, g) - x0, fz = floor_to(from.y, g) - z0;
+    for (int j = -fr; j <= fr; ++j) {
+        for (int i = -fr; i <= fr; ++i) {
+            const int cx = fx + i, cz = fz + j;
+            if (cx < 0 || cz < 0 || cx >= nx || cz >= nz || i * i + j * j > fr * fr + 1) {
+                continue;
+            }
+            const int id = cz * nx + cx;
+            if (at(id).way != W_SHUT) {
+                cost[(size_t)id] = std::sqrt((float)(i * i + j * j)) * gm * 0.5f;
+                q.push(QE(cost[(size_t)id] + left(id), id));
+            }
+        }
+    }
+    int best = -1, goal = -1;
+    float best_left = 1e30f;
+    while (!q.empty()) {
+        const int c = q.top().second;
+        const float f = q.top().first;
+        q.pop();
+        const float l = left(c);
+        if (f > cost[(size_t)c] + l + 1e-3f) {
+            continue;
+        }
+        if (l < best_left) {
+            best_left = l;
+            best = c;
+        }
+        if (l <= gm * 0.75f) {
+            goal = c;
+            break;
+        }
+        const int cx = c % nx, cz = c / nx;
+        const Step a = at(c);
+        for (int k = 0; k < 8; ++k) {
+            static const int DX[8] = { 1, -1, 0, 0, 1, 1, -1, -1 }, DZ[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+            const int ex = cx + DX[k], ez = cz + DZ[k];
+            if (ex < 0 || ez < 0 || ex >= nx || ez >= nz) {
+                continue;
+            }
+            const int e = ez * nx + ex;
+            const Step b = at(e);
+            if (b.way == W_SHUT) {
+                continue;
+            }
+            const float d = gm * (k < 4 ? 1.0f : 1.41421f);
+            const float grade = std::fabs(b.h - a.h) / d;
+            float t = d * (1.0f + std::max(0.0f, grade - 0.10f) * 10.0f + std::max(0.0f, grade - 0.45f) * 60.0f);
+            if (b.way == W_FORD) {
+                t += d * 6.0f;
+            }
+            const float nc = cost[(size_t)c] + t;
+            if (nc < cost[(size_t)e]) {
+                cost[(size_t)e] = nc;
+                came[(size_t)e] = c;
+                q.push(QE(nc + left(e), e));
+            }
+        }
+    }
+    const int end = goal >= 0 ? goal : best;
+    out["ok"] = goal >= 0;
+    PackedInt32Array pts;
+    if (end < 0) {
+        out["why"] = "its start is in water or a building";
+        out["pts"] = pts;
+        return out;
+    }
+    if (goal < 0) {
+        out["why"] = "water in the way: no dry way round within reach";
+    }
+    std::vector<int> way;
+    for (int c = end; c >= 0; c = came[(size_t)c]) {
+        way.push_back(c);
+    }
+    std::reverse(way.begin(), way.end());
+    std::vector<Vector2> v;
+    for (int c : way) {
+        v.push_back(Vector2((float)((x0 + c % nx) * g), (float)((z0 + c / nx) * g)));
+    }
+    // The grid's corners rounded off, never into what the way went round.
+    for (int pass = 0; pass < 4; ++pass) {
+        std::vector<Vector2> s = v;
+        for (size_t i = 1; i + 1 < v.size(); ++i) {
+            const Vector2 m = (v[i - 1] + v[i] * 2.0f + v[i + 1]) * 0.25f;
+            const int cx = floor_to((int)std::lround(m.x) + g / 2, g) - x0, cz = floor_to((int)std::lround(m.y) + g / 2, g) - z0;
+            if (cx >= 0 && cz >= 0 && cx < nx && cz < nz && at(cz * nx + cx).way != W_SHUT) {
+                s[i] = m;
+            }
+        }
+        v.swap(s);
+    }
+    for (const Vector2 &m : v) {
+        pts.push_back((int)std::lround(m.x));
+        pts.push_back((int)std::lround(m.y));
+    }
+    out["pts"] = pts;
+    out["grid"] = g;
+    return out;
+}
+
+Dictionary WorldPreview::trail_profile(PackedInt32Array pts) const {
+    Dictionary out;
+    const std::shared_ptr<const World> held = get();
+    // Over the ground WITHOUT the trails: a trail's height never comes from
+    // its own bed.
+    World w = *held;
+    if (w.p.design != nullptr && !w.p.design->trails.empty()) {
+        auto d = std::make_shared<Design>(*w.p.design);
+        d->trails.clear();
+        d->index();
+        w.p.design = d->empty() ? nullptr : d;
+        gen_params_renew(w.p);
+        w.mark = new_preview_mark();
+    }
+    const GenScope scope(w.mark);
+    const int n = (int)pts.size() / 2;
+    std::vector<float> h((size_t)n), len((size_t)n, 0.0f);
+    std::vector<Step> s((size_t)n);
+    float total = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        s[(size_t)i] = look(w.p, w.seed, pts[i * 2], pts[i * 2 + 1]);
+        h[(size_t)i] = s[(size_t)i].h;
+        if (i > 0) {
+            const float dx = (float)(pts[i * 2] - pts[i * 2 - 2]), dz = (float)(pts[i * 2 + 1] - pts[i * 2 - 1]);
+            len[(size_t)i] = std::max(std::sqrt(dx * dx + dz * dz) * STUD, 0.1f);
+            total += len[(size_t)i];
+        }
+    }
+    for (int pass = 0; pass < 6; ++pass) {
+        std::vector<float> t = h;
+        for (int i = 1; i + 1 < n; ++i) {
+            if (s[(size_t)i].way != W_FORD) {
+                t[(size_t)i] = (h[(size_t)i - 1] + 2.0f * h[(size_t)i] + h[(size_t)i + 1]) * 0.25f;
+            }
+        }
+        h.swap(t);
+    }
+    // No steeper than a course every 1.2 m: half taken by cutting the high
+    // side, half by banking the low one.
+    constexpr float MAX_GRADE = 0.35f;
+    std::vector<float> lo = h, hi = h;
+    for (int i = 1; i < n; ++i) {
+        lo[(size_t)i] = std::min(lo[(size_t)i], lo[(size_t)i - 1] + MAX_GRADE * len[(size_t)i]);
+        hi[(size_t)i] = std::max(hi[(size_t)i], hi[(size_t)i - 1] - MAX_GRADE * len[(size_t)i]);
+    }
+    for (int i = n - 2; i >= 0; --i) {
+        lo[(size_t)i] = std::min(lo[(size_t)i], lo[(size_t)i + 1] + MAX_GRADE * len[(size_t)i + 1]);
+        hi[(size_t)i] = std::max(hi[(size_t)i], hi[(size_t)i + 1] - MAX_GRADE * len[(size_t)i + 1]);
+    }
+    PackedFloat32Array ho, cut;
+    Array bad;
+    float grade = 0.0f;
+    int fords = 0;
+    float prev = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        const Step &a = s[(size_t)i];
+        const float v = (lo[(size_t)i] + hi[(size_t)i]) * 0.5f;
+        ho.push_back(v);
+        cut.push_back(v - a.h);
+        if (i > 0) {
+            grade = std::max(grade, std::fabs(v - prev) / len[(size_t)i]);
+        }
+        prev = v;
+        const char *why = nullptr;
+        if (a.way == W_SHUT) {
+            why = "deep water";
+        } else if (std::fabs(v - a.h) > 8.0f) {
+            why = "cliff";
+        }
+        if (a.way == W_FORD && (i == 0 || s[(size_t)i - 1].way != W_FORD)) {
+            ++fords;
+        }
+        if (why != nullptr) {
+            Array e;
+            e.push_back(i);
+            e.push_back(String(why));
+            bad.push_back(e);
+        }
+    }
+    out["h"] = ho;
+    out["cut"] = cut;
+    out["bad"] = bad;
+    out["grade"] = grade;
+    out["length_m"] = total;
+    out["fords"] = fords;
+    return out;
+}
+
+Array WorldPreview::moved_squares(const Ref<WorldPreview> &was, PackedByteArray records, int size) const {
+    Array out;
+    if (was.is_null() || size < 12) {
+        return out;
+    }
+    constexpr int Q = 16;
+    std::unordered_map<int64_t, Vector2i> held;
+    const uint8_t *s = records.ptr();
+    for (int64_t i = 0; i < records.size() / size; ++i) {
+        int32_t v[3];
+        std::memcpy(v, s + i * size, 12);
+        const Vector2i q(floor_to(v[0], Q), floor_to(v[2], Q));
+        held.emplace(Design::key(q.x, q.y), q);
+    }
+    for (const auto &e : held) {
+        const int x = e.second.x * Q, z = e.second.y * Q;
+        if (tops(x, z, 4, 5, 5) != was->tops(x, z, 4, 5, 5)) {
+            out.push_back(Rect2i(x, z, Q, Q));
+        }
+    }
+    return out;
+}
+
+PackedByteArray WorldPreview::drop_columns(PackedByteArray records, int size, Array rects) {
+    PackedByteArray out;
+    if (size < 12) {
+        return records;
+    }
+    std::vector<Rect2i> rs;
+    for (int i = 0; i < rects.size(); ++i) {
+        rs.push_back(rects[i]);
+    }
+    const int64_t n = records.size() / size;
+    out.resize(n * size);
+    const uint8_t *s = records.ptr();
+    uint8_t *o = out.ptrw();
+    int64_t kept = 0;
+    for (int64_t i = 0; i < n; ++i) {
+        int32_t v[3];
+        std::memcpy(v, s + i * size, 12);
+        bool drop = false;
+        for (const Rect2i &r : rs) {
+            drop = drop || r.has_point(Vector2i(v[0], v[2]));
+        }
+        if (!drop) {
+            std::memcpy(o + kept * size, s + i * size, (size_t)size);
+            ++kept;
+        }
+    }
+    out.resize(kept * size);
+    return out;
+}
+
+void WorldPreview::_bind_methods() {
+    ClassDB::bind_static_method("WorldPreview", D_METHOD("drop_columns", "records", "size", "rects"),
+            &WorldPreview::drop_columns);
+    ClassDB::bind_method(D_METHOD("set_world", "seed", "params", "design"), &WorldPreview::set_world);
+    ClassDB::bind_method(D_METHOD("set_seed", "seed", "params"), &WorldPreview::set_seed);
+    ClassDB::bind_method(D_METHOD("set_lists", "design"), &WorldPreview::set_lists);
+    ClassDB::bind_method(D_METHOD("get_tiles"), &WorldPreview::get_tiles);
+    ClassDB::bind_method(D_METHOD("tile_count"), &WorldPreview::tile_count);
+    ClassDB::bind_method(D_METHOD("keep_tiles"), &WorldPreview::keep_tiles);
+    ClassDB::bind_method(D_METHOD("keep_no_tiles"), &WorldPreview::keep_no_tiles);
+    ClassDB::bind_method(D_METHOD("restore_tiles", "id"), &WorldPreview::restore_tiles);
+    ClassDB::bind_method(D_METHOD("brush", "op", "x", "z", "r_m", "soft", "amount", "biome"), &WorldPreview::brush);
+    ClassDB::bind_method(D_METHOD("map", "cx", "cz", "w", "h", "step", "mode", "depth_m"), &WorldPreview::map);
+    ClassDB::bind_method(D_METHOD("tops", "x0", "z0", "step", "nx", "nz"), &WorldPreview::tops);
+    ClassDB::bind_method(D_METHOD("wet", "x0", "z0", "step", "nx", "nz"), &WorldPreview::wet);
+    ClassDB::bind_method(D_METHOD("block", "x0", "z0", "step", "nx", "top_b", "step_b", "ny", "row0", "row1"),
+            &WorldPreview::block);
+    ClassDB::bind_method(D_METHOD("column", "x", "z"), &WorldPreview::column);
+    ClassDB::bind_method(D_METHOD("cave_colours"), &WorldPreview::cave_colours);
+    ClassDB::bind_method(D_METHOD("route", "from", "from_r", "to", "to_r", "blocked"), &WorldPreview::route);
+    ClassDB::bind_method(D_METHOD("moved_squares", "was", "records", "size"), &WorldPreview::moved_squares);
+    ClassDB::bind_method(D_METHOD("trail_profile", "pts"), &WorldPreview::trail_profile);
+    BIND_ENUM_CONSTANT(RAISE);
+    BIND_ENUM_CONSTANT(SMOOTH);
+    BIND_ENUM_CONSTANT(FLATTEN);
+    BIND_ENUM_CONSTANT(BIOME);
+    BIND_ENUM_CONSTANT(CAVES);
+    BIND_ENUM_CONSTANT(CAVE_BIOME);
+    BIND_ENUM_CONSTANT(ERASE);
+}

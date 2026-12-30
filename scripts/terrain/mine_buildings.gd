@@ -767,15 +767,66 @@ static var _queue: Array = []
 ## all from the seed. Up to 3 x 3 plots round a spot near the region's
 ## middle, each a tower of 2..10 floors (taller nearer the middle),
 ## footprints 16..24 studs.
-static func town_at(sd: int, r: Vector2i) -> Dictionary:
+##
+## Less the ones a world's design took away (`town_off`, Docs/WorldDesigner.md);
+## the towns it added are towns_near's.
+static func town_at(sd: int, r: Vector2i, off: Dictionary = town_off) -> Dictionary:
 	var s := sd & 0x3FFFFFFF
-	if BrickTerrain.hashf(r.x, r.y, s ^ 0x70E1) >= TOWN_CHANCE:
+	if BrickTerrain.hashf(r.x, r.y, s ^ 0x70E1) >= TOWN_CHANCE or off.has("%d,%d" % [r.x, r.y]):
 		return {}
 	var half := TOWN_REGION >> 1
 	var mid := r * TOWN_REGION + Vector2i(half, half) \
 			+ Vector2i(int((BrickTerrain.hashf(r.x, r.y, s ^ 0x51) - 0.5) * half),
 					int((BrickTerrain.hashf(r.x, r.y, s ^ 0x52) - 0.5) * half))
 	var n := 1 + int(BrickTerrain.hashf(r.x, r.y, s ^ 0x53) * 3.0)   # 1..3 a side
+	return {"plots": _town_plots(s, r, mid, n, 0), "mid": mid, "n": n}
+
+
+## A town a design added: {"id", "mid" [x, z], "n" plots a side, "seed",
+## "floors" (0: as the generator's, else the most)}.
+static func town_extra_plan(e: Dictionary) -> Dictionary:
+	var sd := int(e.get("seed", 1))
+	var mid := Vector2i(int(e.mid[0]), int(e.mid[1]))
+	var n := clampi(int(e.get("n", 2)), 1, 5)
+	return {"plots": _town_plots(sd & 0x3FFFFFFF, Vector2i(sd % 9973, sd % 7919), mid, n, int(e.get("floors", 0))),
+			"mid": mid, "n": n}
+
+
+## The design's say on the towns (Docs/WorldDesigner.md): regions whose own
+## town is off, and the towns added.
+static var town_off := {}
+static var town_extra: Array = []
+
+
+static func set_design(towns) -> void:
+	town_off = (towns.get("off", {}) as Dictionary).duplicate() if towns is Dictionary else {}
+	town_extra = (towns.get("extra", []) as Array).duplicate(true) if towns is Dictionary else []
+
+
+## Every town of the 2 rings + 1 regions square round stud `at`: [{"key" (as
+## towns_done has it), "mid", "n", "plots"}]. `off` and `extra`: another
+## design's than the world's (the designer's map).
+static func towns_near(sd: int, at: Vector2i, rings: int, off: Dictionary = town_off,
+		extra: Array = town_extra) -> Array:
+	var out: Array = []
+	var r0 := Vector2i(floori(float(at.x) / TOWN_REGION), floori(float(at.y) / TOWN_REGION))
+	for dz in range(-rings, rings + 1):
+		for dx in range(-rings, rings + 1):
+			var r := r0 + Vector2i(dx, dz)
+			var t := town_at(sd, r, off)
+			if not t.is_empty():
+				t["key"] = "%d,%d" % [r.x, r.y]
+				out.append(t)
+	var box := Rect2i((r0 - Vector2i(rings, rings)) * TOWN_REGION, Vector2i.ONE * (2 * rings + 1) * TOWN_REGION)
+	for e: Dictionary in extra:
+		if box.has_point(Vector2i(int(e.mid[0]), int(e.mid[1]))):
+			var t := town_extra_plan(e)
+			t["key"] = "x%s" % str(e.id)
+			out.append(t)
+	return out
+
+
+static func _town_plots(s: int, r: Vector2i, mid: Vector2i, n: int, most: int) -> Array:
 	var plots := []
 	for j in n:
 		for i in n:
@@ -788,11 +839,13 @@ static func town_at(sd: int, r: Vector2i) -> Dictionary:
 			var centre := 1.0 - (absf(off.x) + absf(off.y)) / float(n)
 			var floors := clampi(2 + int(BrickTerrain.hashf(r.x + i, r.y + j, k ^ 0x57) * 5.0 * (0.5 + centre))
 					+ int(centre * 3.0), 2, 10)
+			if most > 0:
+				floors = clampi(roundi(floors * most / 8.0), 1, clampi(most, 1, 10))
 			var corner := mid + Vector2i(int(off.x * PLOT) - (fx >> 1), int(off.y * PLOT) - (fz >> 1))
 			plots.append([corner, {"x": fx, "z": fz, "courses": floors * TowerRecipe.COURSES_PER_FLOOR,
 					"rooms": true, "windows": true, "stairs": true, "furnish": true,
 					"seed": int(BrickTerrain.hashf(r.x + i, r.y + j, k) * 100000.0)}])
-	return {"plots": plots, "mid": mid}
+	return plots
 
 
 ## Lay the towns near stud `at` that are not laid yet: their towers queued,
@@ -801,22 +854,14 @@ static func town_at(sd: int, r: Vector2i) -> Dictionary:
 ## Returns how many it stamped.
 static func tend_towns(host: Node, sd: int, at: Vector2i, sea_plate: int) -> int:
 	if _queue.is_empty():
-		var r0 := Vector2i(floori(float(at.x) / TOWN_REGION), floori(float(at.y) / TOWN_REGION))
-		for dz in range(-1, 2):
-			for dx in range(-1, 2):
-				var r := r0 + Vector2i(dx, dz)
-				var key := "%d,%d" % [r.x, r.y]
-				if towns_done.has(key):
-					continue
-				var t := town_at(sd, r)
-				if t.is_empty():
-					towns_done[key] = true
-					continue
-				if Vector2(t.mid).distance_to(Vector2(at)) > TOWN_NEAR:
-					continue
-				towns_done[key] = true
-				for pl: Array in t.plots:
-					_queue.append(pl)
+		# (A region with no town is not written down: a design may yet give it
+		# one back.)
+		for t: Dictionary in towns_near(sd, at, 1):
+			if towns_done.has(t.key) or Vector2(t.mid).distance_to(Vector2(at)) > TOWN_NEAR:
+				continue
+			towns_done[t.key] = true
+			for pl: Array in t.plots:
+				_queue.append(pl)
 	if _queue.is_empty():
 		return 0
 	var pl: Array = _queue.pop_front()
@@ -824,12 +869,15 @@ static func tend_towns(host: Node, sd: int, at: Vector2i, sea_plate: int) -> int
 	var p: Dictionary = pl[1]
 	var t_min := 1 << 30
 	var t_max := -(1 << 30)
+	var wet := false
 	for z in range(corner.y, corner.y + int(p.z), 2):
 		for x in range(corner.x, corner.x + int(p.x), 2):
 			var sp := BrickTerrain.surface_plate(x, z)
 			t_min = mini(t_min, sp)
 			t_max = maxi(t_max, sp)
-	if t_max - t_min > PLOT_SLOPE or t_min <= sea_plate + 2:
+			# (A lake's or river's bed is ground too: no house on it.)
+			wet = wet or ((x | z) & 3 == 0 and BrickTerrain.standing_water(x, z))
+	if t_max - t_min > PLOT_SLOPE or t_min <= sea_plate + 2 or wet:
 		return 0
 	stamp(host, corner, p)
 	return 1

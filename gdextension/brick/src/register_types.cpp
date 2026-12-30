@@ -6,6 +6,7 @@
 #include "brick_fluid.h"
 #include "terrain_collapse.h"
 #include "terrain_fit.h"
+#include "world_preview.h"
 #include "impostor_set.h"
 #include "mesh_merge.h"
 #include "shell_mesher.h"
@@ -43,6 +44,8 @@ void initialize_brick_module(ModuleInitializationLevel p_level) {
     ClassDB::register_class<BrickFluid>();
     ClassDB::register_class<TerrainFit>();
     ClassDB::register_class<TerrainCollapse>();
+    // The world menu's 3D view and the designer (Docs/WorldDesigner.md).
+    ClassDB::register_class<WorldPreview>();
     // ImpostorLod's tiering and packing (scripts/render/impostor_lod.gd).
     ClassDB::register_class<ImpostorSet>();
     // RecipeMesh's merge (scripts/build/recipe_mesh.gd).
