@@ -1449,6 +1449,13 @@ public:
     static void gen_stalls_reset();
     static int river_kind(int x, int z);
     static PackedStringArray cave_biome_names();
+    /// The world's design (Docs/WorldDesigner.md), as the params: only while
+    /// nothing bakes. {} takes it away.
+    static void set_design(Dictionary design);
+    /// The generator's default settings, the live ones untouched.
+    static Dictionary default_gen_params();
+    /// Is (x, z) a designed trail's bed?
+    static bool trail_at(int x, int z);
     static PackedByteArray gen_preview(int64_t seed, Dictionary params, int cx, int cz, int w, int h,
             int step, int mode);
 };

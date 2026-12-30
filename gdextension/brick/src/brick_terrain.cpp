@@ -4,6 +4,7 @@
 #include "brick_fluid.h"
 #include "brick_cave_sight.h"
 #include "terrain_biomes.h"
+#include "world_design.h"
 #include "terrain_bond.h"
 #include "terrain_fit.h"
 
@@ -8182,6 +8183,14 @@ int BrickTerrain::cave_biome_at(int x, int yb, int z) {
     return brick::cave_biome_at(p, c, g_field.seed, x, yb, z);
 }
 PackedStringArray BrickTerrain::cave_biome_names() { return brick::cave_biome_names(); }
+void BrickTerrain::set_design(Dictionary design) {
+    brick::set_gen_design(brick::design_from_dict(design));
+    brick::fit_world_changed();
+    brick::bump_field_version();
+    brick::cave_sight_world_changed();
+}
+Dictionary BrickTerrain::default_gen_params() { return brick::gen_params_to_dict(brick::default_gen_params()); }
+bool BrickTerrain::trail_at(int x, int z) { return brick::biome_column(g_field.seed, x, z).trail; }
 int BrickTerrain::river_at(int x, int z) {
     return brick::river_level_at(brick::gen_params(), g_field.seed, x, z);
 }
@@ -18483,6 +18492,9 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::set_gen_params);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_gen_params"),
         &BrickTerrain::get_gen_params);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_design", "design"), &BrickTerrain::set_design);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("default_gen_params"), &BrickTerrain::default_gen_params);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("trail_at", "x", "z"), &BrickTerrain::trail_at);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("reset_gen_params"),
         &BrickTerrain::reset_gen_params);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("biome_at", "x", "z"),
