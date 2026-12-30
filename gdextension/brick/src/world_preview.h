@@ -16,6 +16,7 @@
 #include <mutex>
 #include <vector>
 
+#include <godot_cpp/classes/ref.hpp>
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
@@ -59,6 +60,7 @@ public:
     int tile_count() const;
     /// The brush tiles as they are now, to come back to (undo).
     int keep_tiles();
+    int keep_no_tiles();
     void restore_tiles(int id);
 
     /// One dab at stud (x, z), `r_m` metres across its half (at most 400).
@@ -71,6 +73,8 @@ public:
     godot::PackedByteArray map(int cx, int cz, int w, int h, int step, int mode, double depth_m) const;
     /// Top courses of nx x nz columns from (x0, z0).
     godot::PackedInt32Array tops(int x0, int z0, int step, int nx, int nz) const;
+    /// Is any of nx x nz columns from (x0, z0) under a lake or a river?
+    bool wet(int x0, int z0, int step, int nx, int nz) const;
     /// Rows [row0, row1) of the 3D view's block, RGBA8: x fastest, then DOWN
     /// from course `top_b` (`step_b` courses a cell), then z. A is the kind.
     godot::PackedByteArray block(int x0, int z0, int step, int nx, int top_b, int step_b, int ny, int row0, int row1) const;
@@ -87,6 +91,14 @@ public:
     /// it: {"h", "cut" (metres dug or banked a point), "bad": [[i, why], ...],
     /// "grade" (the steepest), "length_m", "fords"}.
     godot::Dictionary trail_profile(godot::PackedInt32Array pts) const;
+
+    /// Saved cells (records of `size` bytes that begin with x, y, z as int32)
+    /// without those over the Rect2is' columns (WorldDesign.clear_saved).
+    /// The 16-stud squares (Rect2i, studs) that hold a saved cell of `records`
+    /// and whose ground stands otherwise here than in `was`: the player's edits
+    /// there would float or be buried.
+    godot::Array moved_squares(const godot::Ref<WorldPreview> &was, godot::PackedByteArray records, int size) const;
+    static godot::PackedByteArray drop_columns(godot::PackedByteArray records, int size, godot::Array rects);
 };
 
 VARIANT_ENUM_CAST(WorldPreview::Brush);

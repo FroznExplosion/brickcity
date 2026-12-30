@@ -84,6 +84,11 @@ int WorldPreview::keep_tiles() {
     return (int)marks_.size() - 1;
 }
 
+int WorldPreview::keep_no_tiles() {
+    marks_.push_back(std::make_shared<Design>());
+    return (int)marks_.size() - 1;
+}
+
 void WorldPreview::restore_tiles(int id) {
     if (id < 0 || id >= (int)marks_.size()) {
         return;
@@ -240,6 +245,19 @@ PackedInt32Array WorldPreview::tops(int x0, int z0, int step, int nx, int nz) co
     return out;
 }
 
+bool WorldPreview::wet(int x0, int z0, int step, int nx, int nz) const {
+    const std::shared_ptr<const World> w = get();
+    const GenScope scope(w->mark);
+    for (int j = 0; j < nz; ++j) {
+        for (int i = 0; i < nx; ++i) {
+            if (standing_water(w->p, w->seed, x0 + i * step, z0 + j * step)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 PackedByteArray WorldPreview::block(int x0, int z0, int step, int nx, int top_b, int step_b, int ny, int row0,
         int row1) const {
     PackedByteArray out;
@@ -317,6 +335,9 @@ Step look(const GenParams &p, uint32_t seed, int x, int z) {
     s.way = W_OPEN;
     if (c.basin && c.sb < brick_of(p.sea_m) - 1) {
         s.way = W_SHUT;   // the sea
+    } else if (c.pond) {
+        s.way = W_SHUT;   // a lake: round it, not through its shallows
+        s.h = ((float)c.river + 0.5f) * BRICK;
     } else if (c.river != INT_MIN) {
         s.way = c.river - c.sb <= 3 ? W_FORD : W_SHUT;
         s.h = ((float)c.river - 0.5f) * BRICK;
@@ -560,22 +581,80 @@ Dictionary WorldPreview::trail_profile(PackedInt32Array pts) const {
     return out;
 }
 
+Array WorldPreview::moved_squares(const Ref<WorldPreview> &was, PackedByteArray records, int size) const {
+    Array out;
+    if (was.is_null() || size < 12) {
+        return out;
+    }
+    constexpr int Q = 16;
+    std::unordered_map<int64_t, Vector2i> held;
+    const uint8_t *s = records.ptr();
+    for (int64_t i = 0; i < records.size() / size; ++i) {
+        int32_t v[3];
+        std::memcpy(v, s + i * size, 12);
+        const Vector2i q(floor_to(v[0], Q), floor_to(v[2], Q));
+        held.emplace(Design::key(q.x, q.y), q);
+    }
+    for (const auto &e : held) {
+        const int x = e.second.x * Q, z = e.second.y * Q;
+        if (tops(x, z, 4, 5, 5) != was->tops(x, z, 4, 5, 5)) {
+            out.push_back(Rect2i(x, z, Q, Q));
+        }
+    }
+    return out;
+}
+
+PackedByteArray WorldPreview::drop_columns(PackedByteArray records, int size, Array rects) {
+    PackedByteArray out;
+    if (size < 12) {
+        return records;
+    }
+    std::vector<Rect2i> rs;
+    for (int i = 0; i < rects.size(); ++i) {
+        rs.push_back(rects[i]);
+    }
+    const int64_t n = records.size() / size;
+    out.resize(n * size);
+    const uint8_t *s = records.ptr();
+    uint8_t *o = out.ptrw();
+    int64_t kept = 0;
+    for (int64_t i = 0; i < n; ++i) {
+        int32_t v[3];
+        std::memcpy(v, s + i * size, 12);
+        bool drop = false;
+        for (const Rect2i &r : rs) {
+            drop = drop || r.has_point(Vector2i(v[0], v[2]));
+        }
+        if (!drop) {
+            std::memcpy(o + kept * size, s + i * size, (size_t)size);
+            ++kept;
+        }
+    }
+    out.resize(kept * size);
+    return out;
+}
+
 void WorldPreview::_bind_methods() {
+    ClassDB::bind_static_method("WorldPreview", D_METHOD("drop_columns", "records", "size", "rects"),
+            &WorldPreview::drop_columns);
     ClassDB::bind_method(D_METHOD("set_world", "seed", "params", "design"), &WorldPreview::set_world);
     ClassDB::bind_method(D_METHOD("set_seed", "seed", "params"), &WorldPreview::set_seed);
     ClassDB::bind_method(D_METHOD("set_lists", "design"), &WorldPreview::set_lists);
     ClassDB::bind_method(D_METHOD("get_tiles"), &WorldPreview::get_tiles);
     ClassDB::bind_method(D_METHOD("tile_count"), &WorldPreview::tile_count);
     ClassDB::bind_method(D_METHOD("keep_tiles"), &WorldPreview::keep_tiles);
+    ClassDB::bind_method(D_METHOD("keep_no_tiles"), &WorldPreview::keep_no_tiles);
     ClassDB::bind_method(D_METHOD("restore_tiles", "id"), &WorldPreview::restore_tiles);
     ClassDB::bind_method(D_METHOD("brush", "op", "x", "z", "r_m", "soft", "amount", "biome"), &WorldPreview::brush);
     ClassDB::bind_method(D_METHOD("map", "cx", "cz", "w", "h", "step", "mode", "depth_m"), &WorldPreview::map);
     ClassDB::bind_method(D_METHOD("tops", "x0", "z0", "step", "nx", "nz"), &WorldPreview::tops);
+    ClassDB::bind_method(D_METHOD("wet", "x0", "z0", "step", "nx", "nz"), &WorldPreview::wet);
     ClassDB::bind_method(D_METHOD("block", "x0", "z0", "step", "nx", "top_b", "step_b", "ny", "row0", "row1"),
             &WorldPreview::block);
     ClassDB::bind_method(D_METHOD("column", "x", "z"), &WorldPreview::column);
     ClassDB::bind_method(D_METHOD("cave_colours"), &WorldPreview::cave_colours);
     ClassDB::bind_method(D_METHOD("route", "from", "from_r", "to", "to_r", "blocked"), &WorldPreview::route);
+    ClassDB::bind_method(D_METHOD("moved_squares", "was", "records", "size"), &WorldPreview::moved_squares);
     ClassDB::bind_method(D_METHOD("trail_profile", "pts"), &WorldPreview::trail_profile);
     BIND_ENUM_CONSTANT(RAISE);
     BIND_ENUM_CONSTANT(SMOOTH);

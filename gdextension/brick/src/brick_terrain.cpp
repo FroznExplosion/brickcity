@@ -8190,6 +8190,9 @@ void BrickTerrain::set_design(Dictionary design) {
     brick::cave_sight_world_changed();
 }
 Dictionary BrickTerrain::default_gen_params() { return brick::gen_params_to_dict(brick::default_gen_params()); }
+bool BrickTerrain::standing_water(int x, int z) {
+    return brick::standing_water(brick::gen_params(), g_field.seed, x, z);
+}
 bool BrickTerrain::trail_at(int x, int z) { return brick::biome_column(g_field.seed, x, z).trail; }
 int BrickTerrain::river_at(int x, int z) {
     return brick::river_level_at(brick::gen_params(), g_field.seed, x, z);
@@ -18494,6 +18497,7 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::get_gen_params);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_design", "design"), &BrickTerrain::set_design);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("default_gen_params"), &BrickTerrain::default_gen_params);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("standing_water", "x", "z"), &BrickTerrain::standing_water);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("trail_at", "x", "z"), &BrickTerrain::trail_at);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("reset_gen_params"),
         &BrickTerrain::reset_gen_params);

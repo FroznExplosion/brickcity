@@ -108,12 +108,9 @@ static func near_other(sd: int, spot: Vector2i) -> bool:
 			var t := PuzzleTemple.site_at(sd, rt + Vector2i(dx, dz))
 			if not t.is_empty() and Vector2(int(t.x), int(t.z)).distance_to(Vector2(spot)) < KEEP:
 				return true
-	var rn := Vector2i(floori(float(spot.x) / MineBuildings.TOWN_REGION), floori(float(spot.y) / MineBuildings.TOWN_REGION))
-	for dz in range(-1, 2):
-		for dx in range(-1, 2):
-			var t := MineBuildings.town_at(sd, rn + Vector2i(dx, dz))
-			if not t.is_empty() and Vector2(t.mid).distance_to(Vector2(spot)) < KEEP:
-				return true
+	for t: Dictionary in MineBuildings.towns_near(sd, spot, 1):
+		if Vector2(t.mid).distance_to(Vector2(spot)) < KEEP:
+			return true
 	return false
 
 

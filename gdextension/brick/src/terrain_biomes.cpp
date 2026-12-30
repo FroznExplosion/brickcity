@@ -2820,6 +2820,7 @@ static void river_column(const GenParams &p, uint32_t seed, int x, int z, BColum
         col.amp = 0;   // no overhang band leaning over a river
     }
     const int own_top = col.top;
+    col.pond = r.lake;
     if (r.bank) {
         // The channel and its banks: whole bricks held to the water by the
         // jagged surface (surf_brick, TerrainGen2.md 17.2).
@@ -3418,7 +3419,7 @@ static void rill_cut_plain(const GenParams &p, uint32_t seed, int x, int z, BCol
 static void trail_column(const GenParams &p, int x, int z, BColumn &col) {
     const int gx = p.ground_grid == 2 ? (x & ~1) : x, gz = p.ground_grid == 2 ? (z & ~1) : z;
     const TrailAt t = p.design->trail(gx, gz);
-    if (t.w <= 0.0f || col.basin || (col.lake && col.biome != B_RIVER)) {
+    if (t.w <= 0.0f || col.basin || col.pond || (col.lake && col.biome != B_RIVER)) {
         return;
     }
     if (col.river != INT_MIN) {
@@ -3430,7 +3431,9 @@ static void trail_column(const GenParams &p, int x, int z, BColumn &col) {
     } else {
         int sb = (int)std::lround(lerpf((float)col.sb, (float)fbrick(t.h), t.w));
         if (col.chan && col.chan_w != INT_MIN) {
-            sb = std::max(sb, col.chan_w + 1);   // a bank still holds its water
+            // A bank still holds its water; on the trail at its very level, a
+            // step from the ford's bed (a course higher is two: no walker's).
+            sb = std::max(sb, col.chan_w + (t.on ? 0 : 1));
         }
         col.sb = std::max(sb, fbrick(p.sea_m));
         if (t.on) {
@@ -5399,6 +5402,12 @@ float base_ground_m(const GenParams &p, uint32_t seed, int x, int z) {
 }
 
 BColumn plain_column(const GenParams &p, uint32_t seed, int x, int z) { return smooth_column(p, seed, x, z); }
+
+bool standing_water(const GenParams &p, uint32_t seed, int x, int z) {
+    const NoRills plain;
+    const BColumn c = smooth_column(p, seed, x, z);
+    return c.pond || (c.chan && c.river != INT_MIN) || (c.lake && !c.chan && c.river == INT_MIN && c.biome != B_RIVER);
+}
 
 static inline void put_colour(uint8_t *rgb, const Color &c) {
     rgb[0] = (uint8_t)clampf(c.r * 255.0f, 0.0f, 255.0f);

@@ -392,6 +392,7 @@ struct BColumn {
     int8_t dcave = -1;
     bool dtunnel = false;
     bool trail = false;
+    bool pond = false;   ///< a network lake's bowl (its water is `river`)
 };
 
 /// The top plate of the ground under any floating island: where a scan for
@@ -440,6 +441,9 @@ private:
 float base_ground_m(const GenParams &p, uint32_t seed, int x, int z);
 /// The column with lakes, rivers and trails, no bricks to follow.
 BColumn plain_column(const GenParams &p, uint32_t seed, int x, int z);
+/// A lake's or a river's water over the column (not a stream's or a rill's):
+/// no house stands here.
+bool standing_water(const GenParams &p, uint32_t seed, int x, int z);
 /// What a cell is in the 3D view (its colour in `rgb`).
 enum PreviewKind {
     PV_SKY = 0, PV_ROCK, PV_SOIL, PV_ORE, PV_WATER, PV_CAVE_WATER, PV_ISLAND, PV_TRAIL, PV_BUILDING, PV_BEDROCK,

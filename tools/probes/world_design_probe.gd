@@ -298,8 +298,30 @@ func _trails(pv: WorldPreview, gen: Dictionary, at: Vector2i) -> void:
 			print("[design]   blocked between %s and %s" % [a, b])
 	check("the trail is laid (%d of %d spots)" % [on, hops], on >= hops - 1)
 	check("a walker gets along it on the real blocks (%d of %d hops blocked)" % [bad, hops], bad == 0)
-	# the profile must not come from the trail's own bed
+	# round a lake, not through it
+	pv.set_lists({})
+	var lake := Vector2i(1 << 30, 0)
+	for r2 in range(0, 9000, 150):
+		for a2 in 24:
+			var q := Vector2i(int(r2 * cos(a2 * TAU / 24)), int(r2 * sin(a2 * TAU / 24)))
+			if lake.x == 1 << 30 and pv.wet(q.x, q.y, 1, 1, 1) and pv.wet(q.x - 80, q.y, 80, 3, 1) and pv.wet(q.x, q.y - 80, 1, 1, 1) \
+					and pv.wet(q.x, q.y + 80, 1, 1, 1) and pv.wet(q.x - 80, q.y, 1, 1, 1) and pv.wet(q.x + 80, q.y, 1, 1, 1):
+				lake = q
+	if lake.x != 1 << 30:
+		var e1 := lake
+		var e2 := lake
+		while pv.wet(e1.x, e1.y, 1, 1, 1):
+			e1.x -= 20
+		while pv.wet(e2.x, e2.y, 1, 1, 1):
+			e2.x += 20
+		var way: Dictionary = pv.route(e1 - Vector2i(60, 0), 20, e2 + Vector2i(60, 0), 20, [])
+		var deep := 0
+		for i in range(0, way.pts.size(), 2):
+			deep += int(pv.wet(way.pts[i], way.pts[i + 1], 1, 1, 1))
+		check("a way across the lake at %s goes round it (%d of %d points in water; %s)" % [lake, deep, way.pts.size() / 2,
+				"arrives" if way.ok else str(way.why)], deep <= 6)
 	pv.set_lists({"trails": [trail]})
+	# the profile must not come from the trail's own bed
 	var again := pv.trail_profile(pts)
 	check("a laid trail measures the same again", again.h == prof.h)
 	_world(gen, {})
