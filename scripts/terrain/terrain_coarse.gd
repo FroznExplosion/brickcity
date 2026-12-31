@@ -465,6 +465,16 @@ func _exit_tree() -> void:
 	_refine_job = {}
 
 
+## No bake of this tier's still on the workers: it can leave the tree without
+## waiting. Never blocks.
+func idle() -> bool:
+	for job: Dictionary in [_relod_job, _refine_job, _build_job, _edit_job]:
+		for j: Dictionary in [job, job.get("ring_job", {})]:
+			if not j.is_empty() and not _job_done(j):
+				return false
+	return true
+
+
 ## Finish whatever is in flight now, blocking: before something that changes
 ## the blocks under it.
 func _wait_jobs() -> void:

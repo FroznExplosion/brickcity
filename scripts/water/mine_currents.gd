@@ -41,11 +41,24 @@ func setup(p_host: Node) -> void:
 
 
 func reset_world() -> void:
+	_drop_asked()
 	_regions.clear()
 	_near.clear()
 	_at = Vector2i(1 << 30, 0)
 	_seed = int(BrickTerrain.get_seed())
 	_sea_level = BrickFluid.get_sea_level()
+
+
+## An answer still being worked out is the old world's: waited for (loads
+## only) and dropped.
+func _drop_asked() -> void:
+	if _asked != null:
+		GenWarm.drop(_key(_asked))
+	_asked = null
+
+
+func _exit_tree() -> void:
+	_drop_asked()
 
 
 ## The current's flow at a point (m/s, terrain frame); zero off every path.
@@ -95,24 +108,46 @@ func frame(eye: Vector3) -> void:
 	if not BrickFluid.get_sea_level() == _sea_level or _seed != int(BrickTerrain.get_seed()):
 		reset_world()
 	var r := Vector2i(floori(eye.x / REGION_M), floori(eye.z / REGION_M))
-	if r != _at or _missing > 0:
+	var more := _asked != null and _take_asked()
+	if r != _at or more or (_missing > 0 and _asked == null):
 		_at = r
 		_gather(r)
 	_place_streaks(eye)
 
 
-## Regions of the ring still to work out (one a frame: each is a few
-## hundred ground queries).
+## Regions of the ring still to work out (one at a time, each on a worker: a
+## few hundred ground queries, 50-85 ms where the ground was asked about for
+## the first time or its river network had been let go, Docs/FrameHunt.md).
 var _missing := 0
+## The region being worked out, or null.
+var _asked: Variant = null
+
+
+func _key(k: Vector2i) -> String:
+	return "current %d %d" % [k.x, k.y]
+
+
+## The asked region's currents, if they are in. True when they were.
+func _take_asked() -> bool:
+	var k: Vector2i = _asked
+	if not GenWarm.asking(_key(k)):
+		_asked = null      # dropped with its world (GenWarm.finish): asked again
+		return false
+	var got: Variant = GenWarm.take(_key(k))
+	if got == null:
+		return false
+	_asked = null
+	_regions[k] = got
+	return true
 
 
 ## Works out every region of the ring at once (gates; a new world).
 func gather_all(eye: Vector3) -> void:
 	_at = Vector2i(floori(eye.x / REGION_M), floori(eye.z / REGION_M))
-	_gather(_at, 1 << 20)
+	_gather(_at, true)
 
 
-func _gather(c: Vector2i, budget := 1) -> void:
+func _gather(c: Vector2i, now := false) -> void:
 	_near.clear()
 	var keep := {}
 	_missing = 0
@@ -120,17 +155,14 @@ func _gather(c: Vector2i, budget := 1) -> void:
 		for dx in range(-NEAR_REGIONS, NEAR_REGIONS + 1):
 			var k := c + Vector2i(dx, dz)
 			if not _regions.has(k):
-				if budget <= 0:
+				# On a worker, but for a region that has none; `now` (gather_all)
+				# works it out here.
+				if not now and _hash(k, 1) <= CHANCE:
 					_missing += 1
+					if _asked == null:
+						_asked = k
+						GenWarm.ask(_key(k), _make.bind(k))
 					continue
-				# Its ground's rill patches and river networks built on a
-				# worker first (TerrainGen2.md 19); gather_all waits instead.
-				if budget < (1 << 19) and _hash(k, 1) <= CHANCE and not GenWarm.ready(Rect2i(
-						Vector2i((Vector2(k) * REGION_M / BrickWorld.get_stud_metres()).floor()),
-						Vector2i.ONE * ceili(REGION_M / BrickWorld.get_stud_metres()))):
-					_missing += 1
-					continue
-				budget -= 1
 				_regions[k] = _make(k)
 			keep[k] = _regions[k]
 			for path in _regions[k]:

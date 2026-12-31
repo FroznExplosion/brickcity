@@ -1065,7 +1065,7 @@ func _teardown() -> void:
 	_speed_from = Vector3.INF
 	_wait_breaks()
 	# Removing a tier from the tree waits for its bakes (their _exit_tree).
-	for n in [_trees, _far_next, _far, _streamer, _deep, _islands, _far_islands]:
+	for n in [_trees, _far_next, _far, _streamer, _deep, _islands, _far_islands] + _far_retired:
 		if n != null and is_instance_valid(n):
 			remove_child(n)
 			n.queue_free()
@@ -1075,6 +1075,7 @@ func _teardown() -> void:
 	_trees = null
 	_far_next = null
 	_far = null
+	_far_retired.clear()
 	_streamer = null
 
 
@@ -2978,9 +2979,17 @@ var far_hitch_log: Array[String] = []
 ## Old far tiers, out of the tree, freed FAR_FREE_PER_FRAME nodes a frame.
 var _far_dying: Array[Node] = []
 const FAR_FREE_PER_FRAME := 12
+## Old far tiers hidden, a split or relod of theirs still on the workers: out
+## of the tree once it is done (TerrainCoarse._exit_tree waits: 85-180 ms).
+var _far_retired: Array[TerrainCoarse] = []
 
 
 func _free_old_far() -> void:
+	for f: TerrainCoarse in _far_retired.duplicate():
+		if f.idle():
+			_far_retired.erase(f)
+			remove_child(f)
+			_far_dying.append(f)
 	TerrainCoarse.free_some()
 	var n := FAR_FREE_PER_FRAME
 	while n > 0 and not _far_dying.is_empty():
@@ -3034,12 +3043,12 @@ func _follow_far(eye: Vector3) -> void:
 	var t1 := Time.get_ticks_usec()
 	_far_next.visible = not ground_off()
 	var t2 := Time.get_ticks_usec()
-	remove_child(_far)
+	_far.visible = false
 	var t3 := Time.get_ticks_usec()
 	var fr0 := Time.get_ticks_usec()
 	# Freed a few blocks a frame (_free_old_far): all at once it was 2-3 ms,
 	# and queue_free put it, and more, at the end of the swap's frame.
-	_far_dying.append(_far)
+	_far_retired.append(_far)
 	var fr1 := Time.get_ticks_usec()
 	_far = _far_next
 	_far.hold = fast_hold

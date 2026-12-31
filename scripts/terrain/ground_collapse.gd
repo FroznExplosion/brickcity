@@ -212,6 +212,7 @@ func reset() -> void:
 		WorkerThreadPool.wait_for_task_completion(_job)
 		_job = -1
 	_boxes.clear()
+	_landing = {}
 	_later.clear()
 	_undercut.clear()
 	_rewake.clear()
@@ -279,7 +280,7 @@ func _add_box(lo: Vector3i, hi: Vector3i, tries := 0) -> void:
 
 func busy() -> bool:
 	return _job >= 0 or not _boxes.is_empty() or not _waiting.is_empty() or not _sand.is_empty() \
-			or not _later.is_empty() or not _undercut.is_empty() or not _rewake.is_empty() \
+			or not _landing.is_empty() or not _later.is_empty() or not _undercut.is_empty() or not _rewake.is_empty() \
 			or pieces.moving() > 0
 
 
@@ -297,13 +298,14 @@ func _process_body(delta: float) -> void:
 	if world == null:
 		return
 	_warm_up()
+	_land_groups()
 	_land_survey()
 	_wake_undercut()
 	if not _later.is_empty() and _falling() <= MAX_FALLING - FALLING_ROOM:
 		for b in _later:
 			_add_box(b[0], b[1])
 		_later.clear()
-	if not _boxes.is_empty() and _job < 0:
+	if not _boxes.is_empty() and _job < 0 and _landing.is_empty():
 		_survey_in -= delta
 		if _survey_in <= 0.0:
 			_start_survey()
@@ -517,24 +519,47 @@ func _land_survey() -> void:
 	_let_sand_go(r.sand, r.sand_mats)
 	if groups.size() > 1:
 		groups.sort_custom(func(a: PackedInt32Array, b: PackedInt32Array) -> bool: return a.size() > b.size())
-	var room := MAX_FALLING - _falling() if not groups.is_empty() else 0
-	var tries: int = _job_box[2]
-	for g in groups:
+	if not groups.is_empty():
+		_landing = {"groups": groups, "next": 0, "box": _job_box}
+		_land_groups()
+	worst_apply_ms = maxf(worst_apply_ms, (Time.get_ticks_usec() - t0) / 1000.0)
+
+
+## The survey's groups let go, LAND_MS of them a frame (one is the smallest
+## piece): all in the frame it landed was 20-45 ms where a temple's laying had
+## loosened the ground (Docs/FrameHunt.md). The next survey waits for the last.
+const LAND_MS := 4.0
+var _landing := {}
+
+
+func _land_groups() -> void:
+	if _landing.is_empty():
+		return
+	var t0 := Time.get_ticks_usec()
+	var groups: Array = _landing.groups
+	var box: Array = _landing.box
+	var tries: int = box[2]
+	var room := MAX_FALLING - _falling()
+	while int(_landing.next) < groups.size():
+		var g: PackedInt32Array = groups[_landing.next]
+		_landing.next += 1
 		# Resting on a piston's body or its head: held up (Docs/MineWiring.md 18).
 		if world.wiring != null and world.wiring.holds(g):
 			continue
 		if room <= 0:
-			_later.append(_job_box)
+			_later.append(box)
 			deferred += 1
 			break
 		if _let_group_go(g, TERRAIN_TIMES, Vector3.ZERO, false, true, tries >= STALE_RETRIES):
 			room -= 1
 		else:
-			# Shot at while the survey ran: this answer has bricks that are
+			# Shot at since the survey began: this answer has bricks that are
 			# gone, and what is left may not hang together. Asked again.
 			stale_groups += 1
-			_add_box(_job_box[0], _job_box[1], tries + 1)
-	worst_apply_ms = maxf(worst_apply_ms, (Time.get_ticks_usec() - t0) / 1000.0)
+			_add_box(box[0], box[1], tries + 1)
+		if (Time.get_ticks_usec() - t0) / 1000.0 >= LAND_MS and int(_landing.next) < groups.size():
+			return   # the rest next frame
+	_landing = {}
 
 
 func _tiles_rect(res: Dictionary) -> Rect2i:
