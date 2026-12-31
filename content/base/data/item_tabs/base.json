@@ -16,7 +16,7 @@
 			"mechanical_drill", "mechanical_saw", "mechanical_pump", "hinge_bearing", "mechanical_bearing", "rope_pulley"],
 		"pipes": ["pipe", "pipe_brick", "pipe_straight", "pipe_elbow", "pipe_tee", "intake", "pump", "valve",
 			"pressure_sensor", "outlet", "water_jet", "hose_reel", "hydraulic_piston"],
-		"travel": ["rail", "booster_rail", "switch_rail", "detector_rail", "stop_rail", "minecart", "chest_minecart",
+		"travel": ["rail", "booster_rail", "switch_rail", "detector_rail", "stop_rail", "minecart", "chest_minecart", "boat",
 			"portal", "teleport_pad"],
 		"traps": ["spike_strip", "crumble_tile", "spring_tile", "glue_tile", "ice_tile", "false_wall", "blade", "turret",
 			"boulder", "smoke_vent", "charge_brick", "trap_stone"],

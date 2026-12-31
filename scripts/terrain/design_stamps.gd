@@ -64,7 +64,7 @@ static func points(kind: String, e: Dictionary) -> Array:
 
 
 ## The piece round `at` (studs), `r` metres. `towns`: those near (towns_near's).
-static func take(pv: WorldPreview, gen: Dictionary, d: Dictionary, at: Vector2i, r: float, towns: Array, name: String) -> Dictionary:
+static func take(pv: WorldPreview, gen: Dictionary, d: Dictionary, at: Vector2i, r: float, towns: Array, name: String, sites := [], looks := {}) -> Dictionary:
 	var land: Dictionary = pv.grab(at.x, at.y, r)
 	var c := Vector2(int(land.x), int(land.z))
 	var lists := {}
@@ -87,6 +87,11 @@ static func take(pv: WorldPreview, gen: Dictionary, d: Dictionary, at: Vector2i,
 					own = e
 			lists.towns.append({"mid": [int(t.mid.x), int(t.mid.y)], "n": int(t.n), "floors": int(own.get("floors", 0)),
 					"seed": int(own.get("seed", absi(str(t.key).hash()) % 100000000))})
+	lists["temples"] = []
+	lists["dungeons"] = []
+	for t: Dictionary in sites:
+		if Vector2(t.x, t.z).distance_to(c) * 0.35 <= r:
+			lists[t.kind].append({"x": int(t.x), "z": int(t.z), "seed": int(t.seed), "f": int(looks.get("%s|%s" % [t.kind, t.key], t).f)})
 	for t: Dictionary in lists.trails:   # its ends are other towns' now
 		t.erase("from")
 		t.erase("to")

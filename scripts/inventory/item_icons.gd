@@ -547,6 +547,14 @@ static func _model(d: Dictionary) -> Node3D:
 				_part(inner, _box(Vector3(0.06, 0.5, 0.8)), iron, Vector3(x, 0.45, 0))
 				for z in [-0.3, 0.3]:
 					_part(inner, _cyl(0.12, 0.12, 0.06), _mat(Color(0.12, 0.12, 0.13), 0.7), Vector3(x * 0.6, 0.1, z), Basis(Vector3.RIGHT, PI * 0.5))
+		"boat":
+			# A hull with a pointed bow, its deck and a bulwark.
+			var hull := _mat(col, 0.6)
+			_part(inner, _box(Vector3(0.9, 0.26, 0.5)), hull, Vector3(-0.1, 0.13, 0))
+			_part(inner, _box(Vector3(0.36, 0.26, 0.36)), hull, Vector3(0.35, 0.13, 0), Basis(Vector3.UP, PI * 0.25))
+			_part(inner, _box(Vector3(0.84, 0.05, 0.42)), _mat(Color(0.8, 0.68, 0.45), 0.7), Vector3(-0.1, 0.28, 0))
+			for z in [-0.23, 0.23]:
+				_part(inner, _box(Vector3(0.9, 0.12, 0.05)), _mat(Color(0.92, 0.9, 0.85), 0.6), Vector3(-0.1, 0.32, z))
 		"bow":
 			# A bent stave and its string.
 			var wood := _mat(col, 0.7)

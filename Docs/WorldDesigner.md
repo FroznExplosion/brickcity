@@ -123,11 +123,10 @@ keeps the river networks (`Design::same_ground`), so it does not wait for them.
 
 ## 8. Not done
 
-- Temples and dungeons are shown but cannot be moved.
 - No roads through towns, no signposts; a town's houses come from its seed.
 - Raising free-standing ground in 3D: Raise, a bridge or a hill does it.
 - A cave's opening shows on the full-detail ground (~90 m) and not on the far tier.
-- What was shot out of a boat comes back when the world is opened again.
+- A boat is only for the sea (and sea caves), not lakes or rivers.
 - Edits do not move up or down with the ground.
 
 ## 9. Big shapes (2026-12-31, the user: a cave to drive a boat into, "like some pirate movies have")
@@ -162,6 +161,24 @@ deck **H** takes the helm: W S engine, A D rudder, H or jump lets go; 9 m/s. Its
 three boxes asked of the world's physics each tick: it stops at rock. Under a roof the
 water is calm. Where it was left is kept (`<world>.boats`).
 
+2026-12-31, second round (the user: "please work on the limits"):
+
+- **Its bow is its node's -Z.** The first round drove it along +X, its beam: it
+  sailed sideways and felt for rock on the wrong axis. `MineBoats.facing(heading)`
+  and `bow(basis)` are the only places that know; the gate checks the way it goes
+  against its pointed end.
+- **Staying aboard.** `ghost_holds` ended 8 cm over a standing body's middle; a
+  swell put the player off and on again, thrown along at the boat's speed.
+  `Boat.HEADROOM` (the city's boat too).
+- **Damage is kept.** `<world>.boats`: `{key: {at [x, z, turn], gone (base64 of
+  brick ids), own, seed}}`; the old `[x, z, turn]` is read. `Boat.launch(..., lost)`.
+- **The boat item** (`boat`: 240 wood and 4 iron at a workbench, Travel tab): used at
+  the sea in ANY world it puts a boat of the player's own there (`put_down`,
+  `has_room`), used on it takes it up again when it is whole. Wood in the hand,
+  used on a hull, lays its bricks back (`mend`, 4 wood a brick).
+- **Sunk** 5 m under for 12 s with nobody aboard: the design's lies whole at its
+  berth when the player has been 190 m away; the player's own is lost.
+
 ## 11. Walk here
 
 Applies the design, stands the player there (in a cave too, once its ground is built) and
@@ -179,3 +196,34 @@ Trails that stop or are too steep; towns not joined or not built; dug places wit
 in on foot (a walker's flood fill); thin roofs; bridges with an end in the air, too steep
 or with ground over the deck; boats with no room or no way to the open sea. *Show* goes
 there; *Fix* re-routes, joins, digs a ramp, thickens, seats or bends.
+
+Put down only when there is a floor to stand on: `portal_loaded` also asks the
+physics (`_floor_in`), as a tile's collision goes in after it is drawn. Before,
+Walk here (and a portal) could drop the player through the ground.
+
+## 14. Roofs that hold
+
+`TerrainCollapse` knows studs only, and no stud model holds a wide roof: holes shot
+in an 80 m hall under 1 m of rock let go pieces of 3,540 cells. Rock arches. So a
+loose group of `ARCH_MIN` (240) cells or more by a designed ROOM stays where it has a
+face on standing ground for every `ARCH_CELLS` (90) of it (179 cells the biggest
+then). Smaller ones fall as ever; so does a piece cut free all round. Only rooms of a
+design (`hold`, on unless the Big cave's tick is off); natural caves are as they were.
+Find problems speaks of a thin roof only when `hold` is off.
+
+## 15. Temples and dungeons (`design_sites.gd`)
+
+As towns: the design has `temples` and `dungeons`, each `{off {region key}, extra
+[{id, x, z, f, seed, fixed}]}`; `PuzzleTemple.spots_near` and `DungeonWorld.spots_near`
+give the generator's less `off`, and `extra`, to the laying, the waypoints and the map.
+
+- The **Temple, dungeon** tool (and Move): click, drag, R, Delete, re-roll. The map
+  and the 3D view outline the shrine or mouth and every room under the ground, worked
+  out on a worker by the world's own rules over the designed ground (`Sites.look`).
+  Grey: it would not be built, and why. A dungeon turns itself to its shallowest
+  stair unless R was used (`fixed`).
+- Moving one gives it a new id. One already built: the player is asked, and only its
+  own boxes are given back to the ground (`WorldPreview.drop_boxes`), with its puzzles,
+  traps, cables, stone and shut chests. An opened chest stays.
+- Find problems: one that will not be built (Fix flattens the ground), one in a
+  house's place, two running into each other. Stamps take them along.

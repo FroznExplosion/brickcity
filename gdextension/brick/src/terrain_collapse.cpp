@@ -5,6 +5,7 @@
 #include "terrain_biomes.h"
 #include "terrain_bond.h"
 #include "terrain_fit.h"
+#include "world_design.h"
 
 #include <godot_cpp/classes/ref.hpp>
 #include <godot_cpp/core/class_db.hpp>
@@ -42,6 +43,14 @@ constexpr int GROW_TIMES = 2;
 /// GROW_SIDE_TIMES times; past that what reaches the side is held there.
 constexpr int GROW_SIDE = 16;
 constexpr int GROW_SIDE_TIMES = 3;
+/// A designed cavern's roof (Docs/WorldDesigner.md 14). The solve knows studs
+/// only, and no stud model holds a wide roof: a hole shot in one let all of it
+/// go. Real rock arches: ground still joined to standing ground at its sides
+/// pushes against it. So a loose group of ARCH_MIN cells or more over (or beside)
+/// such a cavern stays where it has a face on standing ground for every
+/// ARCH_CELLS of it. Smaller ones fall as ever, and so does one cut free all round.
+constexpr int64_t ARCH_MIN = 240;
+constexpr int64_t ARCH_CELLS = 90;
 /// Cells a region may hold at most (memory, and the worker's time).
 constexpr int64_t MAX_CELLS = 1200000;
 /// Virtual bricks a solve may hold at most; a region with more is not solved
@@ -221,6 +230,7 @@ struct Attempt {
     Array groups;
     bool solved = false;
     int floated = 0;   ///< groups let go but big enough to float (stage D)
+    int arched = 0;    ///< groups a designed cavern's roof kept (ARCH_MIN)
     int unplaced = 0;  ///< bricks the solver's world refused (should be none)
     bool top_touch = false;
     bool side_touch = false;
@@ -767,6 +777,7 @@ Attempt run(Vector3i lo, Vector3i hi, int above, int reach, bool last_up, bool l
     const int ex0 = lo.x - 2 - x0, ex1 = hi.x + 2 - x0;
     const int ez0 = lo.z - 2 - z0, ez1 = hi.z + 2 - z0;
     const int ey0 = lob - 1 - y0, ey1 = hib + 1 - y0;
+    std::vector<int> falling;
     for (int64_t k = 0; k < gs.size(); ++k) {
         const PackedInt32Array grp = gs[k];
         bool held = false, top = false, near = false;
@@ -813,6 +824,99 @@ Attempt run(Vector3i lo, Vector3i hi, int above, int reach, bool last_up, bool l
         if (top) {
             continue;   // reaches past the tallest region: held up there
         }
+        falling.push_back((int)k);
+    }
+    // --- the roofs that arch ----------------------------------------------
+    const std::shared_ptr<const Design> design = gen_params().design;
+    if (!falling.empty() && design != nullptr && !design->tunnels.empty()) {
+        std::vector<int32_t> loose(vb.size(), -1);   // a brick's falling group, -1 it stands
+        std::vector<int64_t> size(falling.size(), 0);
+        std::vector<uint8_t> arch(falling.size(), 0);
+        for (size_t f = 0; f < falling.size(); ++f) {
+            const PackedInt32Array grp = gs[falling[f]];
+            int bx0 = 1 << 30, by0 = 1 << 30, bz0 = 1 << 30, bx1 = -bx0, by1 = -bx0, bz1 = -bx0;
+            bool building = false;
+            for (int64_t j = 0; j < grp.size(); ++j) {
+                const int id = grp[j];
+                if (id < 0 || id >= (int)of_id.size() || of_id[(size_t)id] < 0) {
+                    continue;
+                }
+                const VBrick &b = vb[(size_t)of_id[(size_t)id]];
+                loose[(size_t)of_id[(size_t)id]] = (int32_t)f;
+                size[f] += (int64_t)b.sx * b.sz * b.h;
+                building = building || is_building_material(b.m);
+                bx0 = std::min(bx0, b.x);
+                by0 = std::min(by0, b.y);
+                bz0 = std::min(bz0, b.z);
+                bx1 = std::max(bx1, b.x + b.sx);
+                by1 = std::max(by1, b.y + b.h);
+                bz1 = std::max(bz1, b.z + b.sz);
+            }
+            arch[f] = size[f] >= ARCH_MIN && !building
+                    && design->roof_holds((x0 + bx0) * 0.35f, (y0 + by0) * 0.42f, (z0 + bz0) * 0.35f,
+                            (x0 + bx1) * 0.35f, (y0 + by1) * 0.42f, (z0 + bz1) * 0.35f);
+        }
+        // One held holds the next: asked till nothing changes.
+        bool again = std::find(arch.begin(), arch.end(), 1) != arch.end();
+        while (again) {
+            again = false;
+            for (size_t f = 0; f < falling.size(); ++f) {
+                if (!arch[f] || size[f] == 0) {
+                    continue;
+                }
+                int64_t faces = 0;
+                const PackedInt32Array grp = gs[falling[f]];
+                auto face = [&](int x, int y, int z) {
+                    if (x < 0 || y < 0 || z < 0 || x >= W || y >= H || z >= D) {
+                        return;
+                    }
+                    const size_t i = idx(x, y, z);
+                    if (g[i] == MAT_AIR || g[i] == MAT_PILLAR) {
+                        return;
+                    }
+                    const int32_t o = owner[i];
+                    faces += o < 0 || loose[(size_t)o] < 0;
+                };
+                for (int64_t j = 0; j < grp.size(); ++j) {
+                    const int id = grp[j];
+                    if (id < 0 || id >= (int)of_id.size() || of_id[(size_t)id] < 0) {
+                        continue;
+                    }
+                    const VBrick &b = vb[(size_t)of_id[(size_t)id]];
+                    for (int yy = b.y; yy < b.y + b.h; ++yy) {
+                        for (int dx = 0; dx < b.sx; ++dx) {
+                            face(b.x + dx, yy, b.z - 1);
+                            face(b.x + dx, yy, b.z + b.sz);
+                        }
+                        for (int dz = 0; dz < b.sz; ++dz) {
+                            face(b.x - 1, yy, b.z + dz);
+                            face(b.x + b.sx, yy, b.z + dz);
+                        }
+                    }
+                }
+                if (faces * ARCH_CELLS >= size[f]) {
+                    ++a.arched;
+                    size[f] = 0;   // it stands: ground like the rest
+                    for (int64_t j = 0; j < grp.size(); ++j) {
+                        const int id = grp[j];
+                        if (id >= 0 && id < (int)of_id.size() && of_id[(size_t)id] >= 0) {
+                            loose[(size_t)of_id[(size_t)id]] = -1;
+                        }
+                    }
+                    again = true;
+                }
+            }
+        }
+        std::vector<int> still;
+        for (size_t f = 0; f < falling.size(); ++f) {
+            if (size[f] > 0) {
+                still.push_back(falling[f]);
+            }
+        }
+        falling.swap(still);
+    }
+    for (const int k : falling) {
+        const PackedInt32Array grp = gs[k];
         PackedInt32Array out;
         out.resize(grp.size() * 6);
         int64_t n = 0;
@@ -905,6 +1009,7 @@ Dictionary TerrainCollapse::survey(Vector3i lo, Vector3i hi, double tension, dou
     out["solved"] = a.solved;
     out["bricks"] = a.bricks;
     out["floated"] = a.floated;
+    out["arched"] = a.arched;
     out["unplaced"] = a.unplaced;
     out["grown"] = grown;
     out["sample_ms"] = sample_ms;

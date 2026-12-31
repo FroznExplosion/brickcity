@@ -34,7 +34,7 @@ var on := false
 var _left := 0.0
 ## Shown markers: "kind:x,z" -> Node3D.
 var _marks := {}
-## Dungeon regions looked at: key -> Vector2i spot or null.
+## Dungeon spots looked at: key -> whether one goes there. Emptied by a new world.
 var _dungeons := {}
 static var _beam_mesh: CylinderMesh = null
 
@@ -148,21 +148,14 @@ func sites(at: Vector2i) -> Array:
 					"laid": MineBuildings.towns_done.has(t.key)})
 	if bool(st.get("dungeons", false)):
 		var rd := ceili(reach / DungeonWorld.REGION)
-		var r0 := Vector2i(floori(float(at.x) / DungeonWorld.REGION), floori(float(at.y) / DungeonWorld.REGION))
-		for dz in range(-rd, rd + 1):
-			for dx in range(-rd, rd + 1):
-				var r := r0 + Vector2i(dx, dz)
-				var key := "%d,%d" % [r.x, r.y]
-				var sk := "%d:%s" % [sd, key]
-				if not _dungeons.has(sk):
-					var t := DungeonWorld.site_at(sd, r)
-					@warning_ignore("incompatible_ternary")
-					_dungeons[sk] = Vector2i(int(t.x), int(t.z)) if not t.is_empty() \
-							and not DungeonWorld.place(t, sea).is_empty() else null
-				var v = _dungeons[sk]
-				if v != null:
-					out.append({"kind": "dungeon", "x": v.x, "z": v.y, "d": Vector2(v - at).length(),
-							"laid": DungeonWorld.done.has(key)})
+		for t: Dictionary in DungeonWorld.spots_near(sd, at, rd):
+			var sk := "%d:%s" % [sd, t.key]
+			if not _dungeons.has(sk):
+				_dungeons[sk] = not DungeonWorld.place(t, sea).is_empty()
+			if bool(_dungeons[sk]):
+				var v := Vector2i(int(t.x), int(t.z))
+				out.append({"kind": "dungeon", "x": v.x, "z": v.y, "d": Vector2(v - at).length(),
+						"laid": DungeonWorld.done.has(t.key)})
 	out = out.filter(func(s): return float(s.d) <= reach)
 	out.sort_custom(func(a, b): return float(a.d) < float(b.d))
 	return out

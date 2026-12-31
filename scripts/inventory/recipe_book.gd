@@ -338,7 +338,7 @@ static func category_of_item(id: StringName) -> String:
 			return "switches"
 		"wire":
 			return "logic"
-		"cart":
+		"cart", "boat":
 			return "travel"
 		"device":
 			return "machines"

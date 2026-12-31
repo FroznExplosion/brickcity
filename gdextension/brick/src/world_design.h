@@ -84,6 +84,7 @@ struct DesignTunnel {
     float r2 = 0.0f, h = 0.0f, h2 = 0.0f, rough = 0.0f;   ///< DIG_ROOM's
     bool sea = false;
     int floor = 0;                  ///< the material of its floor, 0 the rock's
+    bool hold = true;               ///< its roof arches: it does not come down whole (TerrainCollapse)
     /// Metres from its line past which nothing of it reaches.
     float reach() const { return (op == DIG_ROOM ? (r > r2 ? r : r2) * 1.3f + (sea ? 6.0f : 1.0f) : r * 1.3f + 1.0f); }
 };
@@ -162,6 +163,8 @@ public:
     int dug_floor(float fx, float fy, float fz) const;
     /// Is an open cell there, under the sea line, a sea cave's water?
     bool sea_wet(float fx, float fy, float fz) const;
+    /// Is a cavern whose roof holds under any of this box (metres)?
+    bool roof_holds(float x0, float y0, float z0, float x1, float y1, float z1) const;
     /// The bridges over a column: their runs, at most `most`; how many.
     int span_runs(int x, int z, SpanRun *out, int most) const;
     bool span_near(int x, int z) const;

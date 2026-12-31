@@ -372,6 +372,22 @@ int Design::dug(float fx, float fy, float fz) const {
     return else_is;
 }
 
+bool Design::roof_holds(float x0, float y0, float z0, float x1, float y1, float z1) const {
+    for (const DesignTunnel &t : tunnels) {
+        if (t.op != DIG_ROOM || !t.hold) {
+            continue;
+        }
+        const float w = std::max(t.r, t.r2) * 1.2f + 1.0f;
+        if (x1 < std::min(t.ax, t.bx) - w || x0 > std::max(t.ax, t.bx) + w
+                || z1 < std::min(t.az, t.bz) - w || z0 > std::max(t.az, t.bz) + w
+                || y1 < std::min(t.ay, t.by) || y0 > std::max(t.ay, t.by) + std::max(t.h, t.h2) * 1.3f + 40.0f) {
+            continue;
+        }
+        return true;
+    }
+    return false;
+}
+
 int Design::dug_floor(float fx, float fy, float fz) const {
     auto it = ub_.find(key((int)std::floor(fx / LB), (int)std::floor(fz / LB)));
     if (it == ub_.end()) {
@@ -735,6 +751,7 @@ std::shared_ptr<Design> design_from_dict(const Dictionary &d) {
                 dig.h2 = at(hs, n / 3, e.get("h", 5.0));
                 dig.rough = clamp01((float)(double)e.get("rough", 0.7));
                 dig.sea = (bool)e.get("sea", false);
+                dig.hold = (bool)e.get("hold", true);
                 dig.floor = std::min(std::max((int)e.get("floor", 0), 0), (int)MATERIAL_COUNT - 1);
             }
             out->tunnels.push_back(dig);

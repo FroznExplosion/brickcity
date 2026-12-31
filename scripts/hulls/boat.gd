@@ -76,8 +76,9 @@ var late_ticks := 0
 var work_us := 0.0
 
 
-## A boat of seed `sd` at `at`, its ghost in `ghost_hulls` (a GhostHulls).
-static func launch(parent: Node, sd: int, at: Transform3D, ghost_hulls) -> Boat:
+## A boat of seed `sd` at `at`, its ghost in `ghost_hulls` (a GhostHulls);
+## `lost`: the bricks it has no more (SpaceStation.gone, as it was put away).
+static func launch(parent: Node, sd: int, at: Transform3D, ghost_hulls, lost := PackedInt32Array()) -> Boat:
 	var d := OrbitalData.new()
 	d.kind = "boat"
 	d.layout = "generated"
@@ -96,6 +97,7 @@ static func launch(parent: Node, sd: int, at: Transform3D, ghost_hulls) -> Boat:
 	b.setup(d)
 	b.global_transform = at
 	b.prepare()
+	b.restore_gone(lost)
 	b.activate()
 	b.sea = BrickWave.get_sea_level()
 	# Its holes flood from its sea (Docs/Hulls.md 5).
@@ -174,6 +176,20 @@ func ghost_up() -> Vector3:
 
 func ghost_pulls() -> bool:
 	return true
+
+
+## Whoever is on its deck stays its crew this far over it, metres: a hop, or the
+## deck dropping away under them on a swell. SpaceStation's 0.5 over the bulwark
+## left 8 cm over a standing body's middle, and a bigger wave put them off and on
+## again, thrown along at the boat's own speed (2026-12-31).
+const HEADROOM := 2.6
+
+
+func ghost_holds(g: Vector3) -> bool:
+	var l := (ghost_slot * frame).affine_inverse() * g
+	var stud := BrickWorld.get_stud_metres()
+	return l.x > -0.5 and l.z > -0.5 and l.y > -0.5 and l.x < data.fx * stud + 0.5 \
+			and l.z < data.fz * stud + 0.5 and l.y < height + HEADROOM
 
 
 func _physics_process(delta: float) -> void:
