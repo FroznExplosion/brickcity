@@ -114,6 +114,7 @@ func run(gate) -> void:
 		await w._frames(2)
 		if sc == null or (sc.cell.y == y + 3 and is_zero_approx(sc.speed)):
 			break
+	@warning_ignore("incompatible_ternary")
 	g.check("slope: a cart at 6 m/s climbs to the top (cell %s)" % [sc.cell if sc != null else "none"],
 			sc != null and sc.cell.y == y + 3)
 	# --- wired rails: booster, detector, stop
@@ -142,6 +143,7 @@ func run(gate) -> void:
 			fired = true
 		if wc != null and wc.held:
 			break
+	@warning_ignore("incompatible_ternary")
 	g.check("wired: the booster launched the cart, the detector fired as it passed, the stop holds it (cell %s, fired %s)"
 			% [wc.cell if wc != null else "none", fired], wc != null and fired and wc.held and wc.cell == Vector3i(x0 + 11, y, wz))
 	wr.use_device(slev)
@@ -149,6 +151,7 @@ func run(gate) -> void:
 		await w._frames(2)
 		if wc != null and wc.cell.x >= x0 + 17:
 			break
+	@warning_ignore("incompatible_ternary")
 	g.check("wired: the stop's lever lets it go on (cell %s)" % [wc.cell if wc != null else "none"],
 			wc != null and not wc.held and wc.cell.x > x0 + 11)
 	# --- chest cart: set, opened, bumped

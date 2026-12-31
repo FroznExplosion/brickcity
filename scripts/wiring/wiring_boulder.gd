@@ -153,7 +153,7 @@ static func build(w, root: Node3D, box: AABB) -> void:
 	root.add_child(mi)
 
 
-static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
+static func readout(w, _c: Vector3i, d: Dictionary) -> Array[String]:
 	var out: Array[String] = []
 	if not is_boulder(d.item):
 		return out

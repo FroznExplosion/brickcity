@@ -106,7 +106,6 @@ func _view(at: Vector3, facing: Vector3, name: String, frames: int) -> void:
 ## A cave room in each underground biome, from the spawn outward (a spiral
 ## of columns 20 studs apart, out to 2000 studs), pictured.
 func _caves(c0: Vector2i) -> void:
-	var w := _w
 	var stud := BrickWorld.get_stud_metres()
 	var plate := BrickWorld.get_plate_metres()
 	var names: PackedStringArray = BrickTerrain.cave_biome_names()
@@ -120,6 +119,7 @@ func _caves(c0: Vector2i) -> void:
 			var a := TAU * k / n
 			var x := c0.x + int(r * cos(a))
 			var z := c0.y + int(r * sin(a))
+			@warning_ignore("integer_division")
 			var top := BrickTerrain.surface_plate(x, z) / 3
 			for d in range(6, 300, 3):
 				var yb := top - d
@@ -160,6 +160,7 @@ func _caves(c0: Vector2i) -> void:
 ## cavern open to the sky (the first pictures of Lush and Ice were).
 func _roofed(x: int, z: int, yb: int) -> bool:
 	for o in [Vector2i(0, 0), Vector2i(8, 0), Vector2i(-8, 0), Vector2i(0, 8), Vector2i(0, -8)]:
+		@warning_ignore("integer_division")
 		var top := BrickTerrain.surface_plate(x + o.x, z + o.y) / 3
 		var y := yb
 		while y < top - 4 and BrickTerrain.solid_at(x + o.x, y * 3 + 1, z + o.y) == 0:
@@ -240,6 +241,7 @@ func _sky(c0: Vector2i) -> void:
 				hi.x += 4
 			while c.x - lo.x < 2000 and BrickTerrain.sky_island_at(lo.x - 4, c.y).x > 0:
 				lo.x -= 4
+			@warning_ignore("integer_division")
 			var mx := (lo.x + hi.x) / 2
 			lo.y = c.y
 			hi.y = c.y
@@ -247,6 +249,7 @@ func _sky(c0: Vector2i) -> void:
 				hi.y += 4
 			while c.y - lo.y < 2000 and BrickTerrain.sky_island_at(mx, lo.y - 4).x > 0:
 				lo.y -= 4
+			@warning_ignore("integer_division")
 			var mid := Vector2i(mx, (lo.y + hi.y) / 2)
 			var dup := false
 			for f in found:
@@ -299,7 +302,6 @@ func _sky(c0: Vector2i) -> void:
 ## over 20 studs, from beside and above:
 ## user://dev/tgen_river_rill_side.png, _above.png. Its cut is whole bricks.
 func _rill(c0: Vector2i) -> void:
-	var w := _w
 	var stud := BrickWorld.get_stud_metres()
 	var plate := BrickWorld.get_plate_metres()
 	var none := -2147483648
@@ -364,7 +366,6 @@ func _near_channel(c: Vector2i, river_b: int) -> bool:
 
 ## A river channel and a waterfall near the spawn, each from its bank.
 func _rivers(c0: Vector2i) -> void:
-	var w := _w
 	var stud := BrickWorld.get_stud_metres()
 	var plate := BrickWorld.get_plate_metres()
 	var none := -2147483648

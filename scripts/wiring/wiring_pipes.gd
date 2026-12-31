@@ -480,7 +480,7 @@ static func load_of_others(w, c: Vector3i) -> int:
 ## every piston on it is marked `over` (its power reads 0, so it comes in).
 ## `w.pipe_load`: budget -> [load, pressure], for the readouts.
 static func budget(w) -> void:
-	var load := {}
+	var loads := {}
 	var cap := {}
 	var rams: Array = []
 	for k in w.devices:
@@ -492,14 +492,14 @@ static func budget(w) -> void:
 			continue
 		cap[b[0]] = int(b[1])
 		if bool(w.devices[k].on):
-			load[b[0]] = int(load.get(b[0], 0)) + int(w.devices[k].get("load", 1))
+			loads[b[0]] = int(loads.get(b[0], 0)) + int(w.devices[k].get("load", 1))
 	var out := {}
 	for key in cap:
-		out[key] = [int(load.get(key, 0)), int(cap[key])]
+		out[key] = [int(loads.get(key, 0)), int(cap[key])]
 	w.pipe_load = out
 	for r in rams:
 		var d: Dictionary = w.devices[r[0]]
-		var over: bool = r[1] != "" and int(load.get(r[1], 0)) > int(cap.get(r[1], 0))
+		var over: bool = r[1] != "" and int(loads.get(r[1], 0)) > int(cap.get(r[1], 0))
 		if over != bool(d.get("over", false)):
 			d["over"] = over
 			w._logic_dirty = true

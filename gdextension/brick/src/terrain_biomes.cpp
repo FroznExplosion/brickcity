@@ -7,6 +7,7 @@
 #include <mutex>
 #include <unordered_map>
 #include "terrain_biomes.h"
+#include "world_design.h"
 
 #include "brick_terrain.h"
 
@@ -94,6 +95,14 @@ enum BiomeId {
 
 /// Bumped whenever the generator's settings change (the jagged caves' caches).
 static std::atomic<uint32_t> g_gen_epoch{ 1 };
+/// A preview's own mark (GenScope), 0 for the live world: every kept column,
+/// cave cell and brick is keyed by gen_ep(), so a thread that drew a preview
+/// never hands its cells to the world, nor one preview's to the next (the
+/// caches go by the params' ADDRESS, which a freed copy's successor can have).
+static thread_local uint32_t t_ep_salt = 0;
+static inline uint32_t gen_ep() {
+    return g_gen_epoch.load(std::memory_order_acquire) ^ t_ep_salt;
+}
 static std::atomic<CaveBrickFn> g_cave{ nullptr };
 static std::atomic<CaveBrickFn> g_surf{ nullptr };
 /// This thread ignores the surface hook (the map preview, gen_preview): its
@@ -107,8 +116,7 @@ static inline CaveBrickFn surf_fn() {
     return t_no_surf ? nullptr : g_surf.load(std::memory_order_relaxed);
 }
 
-void reset_gen_params() {
-    ++g_params_gen;
+GenParams default_gen_params() {
     GenParams p;
     // DEEP WORLDS (Docs/MineWorld.md 16): bedrock 300 bricks (126 m) under
     // the sea line, and everything that was laid out for a 48 m world
@@ -250,10 +258,25 @@ void reset_gen_params() {
                 0.7f, 0, 0.0f, 4, 1.5f, 0.6f, 0.3f, 1.8f, CF_DRY, 0.7f, 12),
     };
     sky_derive(p);
-    g_params = p;
+    return p;
+}
+
+void reset_gen_params() {
+    ++g_params_gen;
+    g_params = default_gen_params();
     g_params_ready = true;
     g_gen_epoch.fetch_add(1);
 }
+
+void set_gen_design(std::shared_ptr<const Design> d) {
+    GenParams &p = gen_params();
+    p.design = std::move(d);
+    sky_derive(p);      // the river networks', rills' and lakes' key
+    ++g_params_gen;
+    g_gen_epoch.fetch_add(1);
+}
+
+void gen_params_renew(GenParams &p) { sky_derive(p); }
 
 GenParams &gen_params() {
     if (!g_params_ready) {
@@ -566,8 +589,9 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     sky_derive(p);
 }
 
-Dictionary gen_params_to_dict() {
-    const GenParams &p = gen_params();
+Dictionary gen_params_to_dict() { return gen_params_to_dict(gen_params()); }
+
+Dictionary gen_params_to_dict(const GenParams &p) {
     Dictionary d;
     d["height_scale"] = p.height_scale;
     d["sea_m"] = p.sea_m;
@@ -1366,7 +1390,7 @@ static const ColNodeE &col_node(const GenParams &p, uint32_t seed, int nx, int n
     if (t_col_nodes == nullptr) {
         t_col_nodes = thread_cache_new_array<ColNodeE>(4096);
     }
-    const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+    const uint32_t ep = gen_ep();
     ColNodeE &e = t_col_nodes[((uint32_t)nx & 63u) | (((uint32_t)nz & 63u) << 6)];
     if (e.nx != nx || e.nz != nz || e.seed != seed || e.epoch != ep || e.p != &p) {
         column_fields(p, seed, (float)(nx * COL_G) * STUD_M, (float)(nz * COL_G) * STUD_M, e.v, e.ccx, e.ccz);
@@ -1379,7 +1403,7 @@ static const ColNodeE &col_node(const GenParams &p, uint32_t seed, int nx, int n
     return e;
 }
 
-static BColumn column_base_raw(const GenParams &p, uint32_t seed, int x, int z, float *h_out) {
+static BColumn column_base_raw(const GenParams &p, uint32_t seed, int x, int z, float *h_out, bool bare) {
     const float fx = (float)x * STUD_M;
     const float fz = (float)z * STUD_M;
     // The four nodes round the column, blended.
@@ -1436,7 +1460,22 @@ static BColumn column_base_raw(const GenParams &p, uint32_t seed, int x, int z, 
         cliff_edge = cm * std::max(smoothstep(riser - 0.06f, riser, f), 1.0f - smoothstep(0.0f, 0.1f, f));
     }
 
+    // THE DESIGN (Docs/WorldDesigner.md): the player's hills over the noise's,
+    // after the terraces so a brush's slope stays the slope it drew.
+    DesignAt da;
+    const bool designed = p.design != nullptr && !bare;
+    if (designed) {
+        h = p.design->height(h, x, z);
+        da = p.design->at(x, z);
+        mt = std::max(mt, da.ridge);
+    }
+
     BColumn col;
+    if (designed) {
+        col.dcaves = da.caves;
+        col.dcave = (int8_t)da.cave_biome;
+        col.dtunnel = da.tunnel;
+    }
     col.sb = fbrick(p.sea_m + h);
     if (h_out != nullptr) {
         *h_out = p.sea_m + h;   // metres, before the course rounds it (river_build)
@@ -1466,6 +1505,10 @@ static BColumn column_base_raw(const GenParams &p, uint32_t seed, int x, int z, 
     }
     if (id < 0) {
         id = B_PLAINS;
+    }
+    // A painted biome: any but the sea's own floor (water needs its sand).
+    if (da.biome >= 0 && da.biome < (int)p.biomes.size() && !col.basin) {
+        id = da.biome;
     }
     col.biome = id;
     const BiomeDef &b = p.biomes[(size_t)id];
@@ -1551,18 +1594,20 @@ thread_local ColCache<64> *t_cols_smooth = nullptr;
 thread_local ColCache<128> *t_cols_biome = nullptr;
 } // namespace
 
-static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z, float *h_out = nullptr) {
+/// `bare`: the ground without the player's design (the rivers' courses keep to
+/// it unless the design re-routes them).
+static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z, float *h_out = nullptr, bool bare = false) {
     if (p.ground_grid == 2 && ((x | z) & 1) != 0) {
         // The 2x2 block's: its even corner (TerrainGen2.md 24).
-        return column_base(p, seed, x & ~1, z & ~1, h_out);
+        return column_base(p, seed, x & ~1, z & ~1, h_out, bare);
     }
     // The epoch read first: settings changed while this one is made leave it stale.
-    const uint32_t ep = g_gen_epoch.load(std::memory_order_acquire);
+    const uint32_t ep = gen_ep();
     ColEntry &e = col_slot(t_cols_base, x, z);
-    if (!col_hit(e, p, seed, ep, x, z, false)) {
+    if (!col_hit(e, p, seed, ep, x, z, bare)) {   // (its `no_rills` is `bare` here)
         // Filled after the call: a column it asks for may share the slot.
         float h = 0.0f;
-        const BColumn c = column_base_raw(p, seed, x, z, &h);
+        const BColumn c = column_base_raw(p, seed, x, z, &h, bare);
         e.c = c;
         e.h = h;
         e.x = x;
@@ -1570,7 +1615,7 @@ static BColumn column_base(const GenParams &p, uint32_t seed, int x, int z, floa
         e.seed = seed;
         e.epoch = ep;
         e.p = &p;
-        e.no_rills = false;
+        e.no_rills = bare;
     }
     if (h_out != nullptr) {
         *h_out = e.h;
@@ -2015,8 +2060,141 @@ inline int64_t bkey(float fx, float fz) {
 }
 } // namespace
 
-static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed, int ccx, int ccz) {
+/// Rivers here: the generator's, or the player's own drawn ones.
+static inline bool rivers_on(const GenParams &p) {
+    return p.rivers || (p.design != nullptr && !p.design->rivers.empty());
+}
+
+/// Where the meanders push a point (river_hit): a segment lies in the pushed
+/// space, so a drawn river's points go through it too.
+static inline void river_warp(const GenParams &p, uint32_t seed, float fx, float fz, float &wx, float &wz) {
+    const float ms = RIV_G * 1.6f, ma = p.river_meander * RIV_G * 0.35f;
+    wx = fx + ma * pfbm2(fx / ms, fz / ms, seed + 2101U, 2);
+    wz = fz + ma * pfbm2(fx / ms + 7.3f, fz / ms - 3.1f, seed + 2111U, 2);
+}
+
+static void river_put(RNet &net, const RSeg &s) {
+    const uint32_t id = (uint32_t)net.segs.size();
+    net.segs.push_back(s);
+    const float rb = s.reach + (s.stream ? 0.0f : RIV_FLOOD_EXTRA);
+    const float lo_x = std::min(s.ax, s.bx) - rb, hi_x = std::max(s.ax, s.bx) + rb;
+    const float lo_z = std::min(s.az, s.bz) - rb, hi_z = std::max(s.az, s.bz) + rb;
+    for (int bz = (int)std::floor(lo_z / RIV_BUCKET); bz <= (int)std::floor(hi_z / RIV_BUCKET); ++bz) {
+        for (int bx = (int)std::floor(lo_x / RIV_BUCKET); bx <= (int)std::floor(hi_x / RIV_BUCKET); ++bx) {
+            net.buckets[rkey(bx, bz)].push_back(id);
+        }
+    }
+}
+
+/// THE PLAYER'S RIVERS (Docs/WorldDesigner.md): drawn from source to mouth,
+/// put in the network of every continent they come near. The mouth's level is
+/// the sea's, or the river's it runs into, or a course under its own ground
+/// (it ends there). Levels go up from it by the generator's own rule: a gentle
+/// climb, a waterfall where the ground steps up, a cut where it keeps climbing.
+static void river_drawn(const GenParams &p, uint32_t seed, int ccx, int ccz, RNet &net) {
+    float p0x, p0z, px, pz;
+    cell_point(0, 0, seed + 101U, p.continent_jitter, p0x, p0z);
+    cell_point(ccx, ccz, seed + 101U, p.continent_jitter, px, pz);
+    const float cell = p.continent_size_m, half = cell * 1.25f;
+    const float mx = (px - p0x) * cell, mz = (pz - p0z) * cell;
+    const int sea_top = fbrick(p.sea_m) - 1;
+    const float fall_b = p.river_fall_m / BRICK_M;
+    for (const DesignLine &l : p.design->rivers) {
+        // Points at most 48 m apart, so a long stroke follows the ground.
+        std::vector<float> q;
+        bool near = false;
+        for (int i = 0; i < l.count(); ++i) {
+            const float x1 = l.p[(size_t)i * 3], z1 = l.p[(size_t)i * 3 + 1];
+            near = near || (std::fabs(x1 - mx) < half && std::fabs(z1 - mz) < half);
+            if (i > 0) {
+                const float x0 = l.p[(size_t)i * 3 - 3], z0 = l.p[(size_t)i * 3 - 2];
+                const int n = (int)(std::sqrt((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0)) / 48.0f);
+                for (int k = 1; k <= n; ++k) {
+                    const float t = (float)k / (float)(n + 1);
+                    q.push_back(x0 + (x1 - x0) * t);
+                    q.push_back(z0 + (z1 - z0) * t);
+                }
+            }
+            q.push_back(x1);
+            q.push_back(z1);
+        }
+        const int n = (int)q.size() / 2;
+        if (!near || n < 2) {
+            continue;
+        }
+        auto ground = [&](int i) {
+            return column_base(p, seed, (int)std::floor(q[(size_t)i * 2] / STUD_M), (int)std::floor(q[(size_t)i * 2 + 1] / STUD_M));
+        };
+        std::vector<float> w((size_t)n * 2);
+        for (int i = 0; i < n; ++i) {
+            river_warp(p, seed, q[(size_t)i * 2], q[(size_t)i * 2 + 1], w[(size_t)i * 2], w[(size_t)i * 2 + 1]);
+        }
+        const BColumn end = ground(n - 1);
+        int base = end.basin ? sea_top : std::max(end.sb - 1, sea_top);
+        if (!end.basin) {
+            const float ex = w[(size_t)n * 2 - 2], ez = w[(size_t)n * 2 - 1];
+            auto it = net.buckets.find(bkey(ex, ez));
+            float best = 1e9f;
+            if (it != net.buckets.end()) {
+                for (uint32_t id : it->second) {
+                    const RSeg &s = net.segs[id];
+                    const float vx = s.bx - s.ax, vz = s.bz - s.az;
+                    const float len2 = vx * vx + vz * vz;
+                    const float t = len2 > 1e-6f ? clampf(((ex - s.ax) * vx + (ez - s.az) * vz) / len2, 0.0f, 1.0f) : 0.0f;
+                    const float dx = ex - (s.ax + vx * t), dz = ez - (s.az + vz * t);
+                    const float d = std::sqrt(dx * dx + dz * dz) - s.hw;
+                    if (!s.stream && d < 24.0f && d < best) {
+                        best = d;
+                        base = s.fall ? (t < 0.5f ? s.la : s.lb) : (int)std::lround(lerpf((float)s.la, (float)s.lb, t));
+                    }
+                }
+            }
+        }
+        float climb = 0.0f;
+        for (int i = n - 2; i >= 0; --i) {
+            RSeg s;
+            s.ax = w[(size_t)i * 2];
+            s.az = w[(size_t)i * 2 + 1];
+            s.bx = w[(size_t)i * 2 + 2];
+            s.bz = w[(size_t)i * 2 + 3];
+            const float len = std::sqrt((s.bx - s.ax) * (s.bx - s.ax) + (s.bz - s.az) * (s.bz - s.az));
+            climb += p.river_gradient * len / BRICK_M;
+            const BColumn g = ground(i);
+            const int target = g.basin ? sea_top : g.sb - 1;
+            int lv = base;
+            s.fall = false;
+            if (target > base) {
+                if ((float)(target - base) > climb + fall_b) {
+                    lv = target;
+                    s.fall = true;
+                    climb = 0.0f;
+                } else {
+                    const int up = std::min(target - base, (int)std::floor(climb));
+                    lv = base + up;
+                    climb -= (float)up;
+                }
+            }
+            s.la = lv;
+            s.lb = base;
+            s.stream = false;
+            s.hw = l.width * 0.5f;
+            s.depth = std::max(1, (int)std::lround(p.river_depth_m * std::sqrt(l.width / std::max(p.river_width_max_m, 1.0f)) / BRICK_M));
+            s.bank = p.river_bank_m;
+            s.valley = p.river_valley_m;
+            s.reach = s.hw + s.bank + s.valley;
+            river_put(net, s);
+            base = lv;
+        }
+    }
+}
+
+static std::shared_ptr<RNet> river_build_own(const GenParams &p, uint32_t seed, int ccx, int ccz) {
     auto net = std::make_shared<RNet>();
+    if (!p.rivers) {
+        return net;   // only the player's
+    }
+    // The courses keep to the ground without the design, unless it re-routes.
+    const bool bare = p.design != nullptr && !p.design->reroute;
     if ((ccx != 0 || ccz != 0) && nhash01(ccx, ccz, seed + 131U) < p.continent_skip) {
         return net;   // a skipped cell: open ocean
     }
@@ -2047,7 +2225,7 @@ static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed
         // On the columns' grid (25): one node, not four, a sample.
         const int sx = fdiv((int)std::floor(fx / STUD_M) + COL_G / 2, COL_G) * COL_G;
         const int sz = fdiv((int)std::floor(fz / STUD_M) + COL_G / 2, COL_G) * COL_G;
-        const BColumn b = column_base(p, seed, sx, sz, &hm);
+        const BColumn b = column_base(p, seed, sx, sz, &hm, bare);
         if (!b.basin) {
             land[(size_t)i] = 1;
             h[(size_t)i] = b.sb;
@@ -2234,6 +2412,9 @@ static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed
             if (L.level <= sea_top) {
                 continue;   // its rim is at the sea: no lake over it
             }
+            if (p.design != nullptr && p.design->dry(L.cx, L.cz)) {
+                continue;   // the player wants no water here
+            }
             const int id = (int)net->lakes.size();
             net->lakes.push_back(L);
             for (int c : cells) {
@@ -2310,16 +2491,29 @@ static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed
         }
         s.reach = s.hw + s.bank + s.valley;
         s.fall = fall[(size_t)c] != 0;
-        const uint32_t id = (uint32_t)net->segs.size();
-        net->segs.push_back(s);
-        const float rb = s.reach + (s.stream ? 0.0f : RIV_FLOOD_EXTRA);
-        const float lo_x = std::min(s.ax, s.bx) - rb, hi_x = std::max(s.ax, s.bx) + rb;
-        const float lo_z = std::min(s.az, s.bz) - rb, hi_z = std::max(s.az, s.bz) + rb;
-        for (int bz = (int)std::floor(lo_z / RIV_BUCKET); bz <= (int)std::floor(hi_z / RIV_BUCKET); ++bz) {
-            for (int bx = (int)std::floor(lo_x / RIV_BUCKET); bx <= (int)std::floor(hi_x / RIV_BUCKET); ++bx) {
-                net->buckets[rkey(bx, bz)].push_back(id);
+        if (p.design != nullptr) {
+            // Back through the meanders, to ask the place it shows at.
+            const float wx = (s.ax + s.bx) * 0.5f, wz = (s.az + s.bz) * 0.5f;
+            float qx = wx, qz = wz;
+            for (int k = 0; k < 3; ++k) {
+                float ux, uz;
+                river_warp(p, seed, qx, qz, ux, uz);
+                qx += wx - ux;
+                qz += wz - uz;
+            }
+            if (p.design->dry(qx, qz)) {
+                continue;
             }
         }
+        river_put(*net, s);
+    }
+    return net;
+}
+
+static std::shared_ptr<const RNet> river_build(const GenParams &p, uint32_t seed, int ccx, int ccz) {
+    std::shared_ptr<RNet> net = river_build_own(p, seed, ccx, ccz);
+    if (p.design != nullptr && !p.design->rivers.empty()) {
+        river_drawn(p, seed, ccx, ccz, *net);
     }
     return net;
 }
@@ -2482,7 +2676,7 @@ struct RHit {
 
 static RHit river_hit(const GenParams &p, uint32_t seed, float fx, float fz, int ccx, int ccz, int g) {
     RHit o;
-    if (!p.rivers || t_no_rivers) {
+    if (!rivers_on(p) || t_no_rivers) {
         return o;
     }
     const std::shared_ptr<const RNet> net = river_net(p, seed, ccx, ccz);
@@ -2626,6 +2820,7 @@ static void river_column(const GenParams &p, uint32_t seed, int x, int z, BColum
         col.amp = 0;   // no overhang band leaning over a river
     }
     const int own_top = col.top;
+    col.pond = r.lake;
     if (r.bank) {
         // The channel and its banks: whole bricks held to the water by the
         // jagged surface (surf_brick, TerrainGen2.md 17.2).
@@ -2655,7 +2850,7 @@ static void river_column(const GenParams &p, uint32_t seed, int x, int z, BColum
 }
 
 bool river_near(const GenParams &p, uint32_t seed, int x, int z, float extra_m, int *water) {
-    if (!p.rivers || t_no_rivers) {
+    if (!rivers_on(p) || t_no_rivers) {
         return false;
     }
     const float fx = (float)x * STUD_M, fz = (float)z * STUD_M;
@@ -2716,7 +2911,7 @@ int river_level_at(const GenParams &p, uint32_t seed, int x, int z) {
     if (p.rills && (rill_info(p, seed, x, z) & RILL_NEAR) != 0) {
         return biome_column(p, seed, x, z).river;
     }
-    if (!p.rivers) {
+    if (!rivers_on(p)) {
         return INT_MIN;
     }
     // Cheap first: no channel near, no river (the water asks every column).
@@ -2770,10 +2965,13 @@ inline uint32_t lmix(uint32_t h) {
 }
 
 LakeR lake_region(const GenParams &p, uint32_t seed, int rx, int rz) {
-    const int64_t key = ((int64_t)(rx & 0xFFFFFFF) << 28) | (int64_t)(rz & 0xFFFFFFF);
+    // By the params' mark too: the map preview's lakes were kept as the live
+    // world's (same seed, other settings).
+    const int64_t key = (((int64_t)(rx & 0xFFFFFFF) << 28) | (int64_t)(rz & 0xFFFFFFF))
+            ^ ((int64_t)p.sky_sig * 0x9E3779B97F4A7C15LL);
     {
         std::lock_guard<std::mutex> lk(g_lake_mx);
-        if (g_lake_seed != seed || g_lake_gen != g_params_gen) {
+        if (g_lake_seed != seed || g_lake_gen != g_params_gen || g_lakes.size() > 60000) {
             g_lakes.clear();
             g_lake_seed = seed;
             g_lake_gen = g_params_gen;
@@ -2802,7 +3000,8 @@ LakeR lake_region(const GenParams &p, uint32_t seed, int rx, int rz) {
             }
         }
         L.level = rim - 1;
-        L.on = rim != INT_MAX && L.level > fbrick(p.sea_m) + 1;
+        L.on = rim != INT_MAX && L.level > fbrick(p.sea_m) + 1
+                && !(p.design != nullptr && p.design->dry((float)L.cx * STUD_M, (float)L.cz * STUD_M));
     }
     std::lock_guard<std::mutex> lk(g_lake_mx);
     g_lakes[key] = L;
@@ -3090,7 +3289,7 @@ godot::Dictionary river_stats(const GenParams &p, uint32_t seed, int x, int z) {
     godot::Dictionary d;
     int ox = 0, oz = 0;
     const float fx = (float)x * STUD_M, fz = (float)z * STUD_M;
-    if (!p.rivers || continent_value(p, seed, fx, fz, &ox, &oz) < p.shore_pt) {
+    if (!rivers_on(p) || continent_value(p, seed, fx, fz, &ox, &oz) < p.shore_pt) {
         return d;
     }
     const std::shared_ptr<const RNet> net = river_net(p, seed, ox, oz);
@@ -3116,7 +3315,7 @@ int warm_gen(const GenParams &p, uint32_t seed, int x, int z, int r) {
             }
         }
     }
-    if (!p.rivers || t_no_rivers) {
+    if (!rivers_on(p) || t_no_rivers) {
         return n;
     }
     // The continents round (x, z): every 128 studs over the square (a
@@ -3213,6 +3412,46 @@ static void rill_cut_plain(const GenParams &p, uint32_t seed, int x, int z, BCol
     col.bound_p = (col.sb + 1) * PLATES_PER_CELL - 1;
 }
 
+/// THE PLAYER'S TRAILS (Docs/WorldDesigner.md): the ground brought to the
+/// trail's height on it and eased back over its shoulder, after the rivers. A
+/// river it meets is a ford: a course of water over gravel. The sea and a
+/// small lake's bowl are left alone (the router keeps out of them).
+static void trail_column(const GenParams &p, int x, int z, BColumn &col) {
+    const int gx = p.ground_grid == 2 ? (x & ~1) : x, gz = p.ground_grid == 2 ? (z & ~1) : z;
+    const TrailAt t = p.design->trail(gx, gz);
+    if (t.w <= 0.0f || col.basin || col.pond || (col.lake && col.biome != B_RIVER)) {
+        return;
+    }
+    if (col.river != INT_MIN) {
+        if (!t.on) {
+            return;
+        }
+        col.sb = std::max(col.sb, col.river - 1);
+        col.top = MAT_GRAVEL;
+    } else {
+        int sb = (int)std::lround(lerpf((float)col.sb, (float)fbrick(t.h), t.w));
+        if (col.chan && col.chan_w != INT_MIN) {
+            // A bank still holds its water; on the trail at its very level, a
+            // step from the ford's bed (a course higher is two: no walker's).
+            sb = std::max(sb, col.chan_w + (t.on ? 0 : 1));
+        }
+        col.sb = std::max(sb, fbrick(p.sea_m));
+        if (t.on) {
+            col.top = t.material > 0 ? t.material : MAT_GRAVEL;
+            col.snow = false;
+        }
+    }
+    col.sb_raw = col.sb;
+    col.trail = t.on;
+    if (t.on) {
+        col.rill_d = 0;
+    }
+    col.amp = 0;
+    col.bound_p = (col.sb + 1) * PLATES_PER_CELL - 1;
+    const float deepest = std::max(p.caves ? p.cave_max_depth_m : 0.0f, p.ravines ? p.ravine_depth_m : 0.0f);
+    col.low_p = (col.sb - fbrick(deepest) - 2) * PLATES_PER_CELL;
+}
+
 static BColumn smooth_column_raw(const GenParams &p, uint32_t seed, int x, int z) {
     BColumn col = column_base(p, seed, x, z);
     if (p.lakes) {
@@ -3231,17 +3470,20 @@ static BColumn smooth_column_raw(const GenParams &p, uint32_t seed, int x, int z
             col.low_p = (col.sb - fbrick(deepest) - 2) * PLATES_PER_CELL;
         }
     }
-    if (p.rivers) {
+    if (rivers_on(p)) {
         river_column(p, seed, x, z, col);
     }
     if (p.rills) {
         rill_mark(p, seed, x, z, col);
     }
+    if (p.design != nullptr && !p.design->trails.empty()) {
+        trail_column(p, x, z, col);
+    }
     return col;
 }
 
 static BColumn smooth_column(const GenParams &p, uint32_t seed, int x, int z) {
-    const uint32_t ep = g_gen_epoch.load(std::memory_order_acquire);
+    const uint32_t ep = gen_ep();
     ColEntry &e = col_slot(t_cols_smooth, x, z);
     if (!col_hit(e, p, seed, ep, x, z, t_no_rills)) {
         const BColumn c = smooth_column_raw(p, seed, x, z);
@@ -3554,7 +3796,7 @@ int band_cell(CaveBrickFn f, const GenParams &p, const BColumn &c, uint32_t seed
         t_surf = thread_cache_new<SurfThread>();
     }
     SurfThread &t = *t_surf;
-    const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+    const uint32_t ep = gen_ep();
     auto ground = [&](int y) -> bool {
         if (y > c.sb_raw + c.amp + BAND_OVER) {
             return false;
@@ -3615,7 +3857,7 @@ static BColumn ground_core(const GenParams &p, uint32_t seed, int x, int z, bool
         t_surf = thread_cache_new<SurfThread>();
     }
     SurfThread &t = *t_surf;
-    const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+    const uint32_t ep = gen_ep();
     const int h0 = col.sb;
     // Up: a brick over the noise's top that is mostly ground (two courses
     // with none end it). Else down: the first course whose brick stands.
@@ -3787,7 +4029,7 @@ static BColumn biome_column_raw(const GenParams &p, uint32_t seed, int x, int z)
 }
 
 BColumn biome_column(const GenParams &p, uint32_t seed, int x, int z) {
-    const uint32_t ep = g_gen_epoch.load(std::memory_order_acquire);
+    const uint32_t ep = gen_ep();
     ColEntry &e = col_slot(t_cols_biome, x, z);
     if (!col_hit(e, p, seed, ep, x, z, t_no_rills)) {
         const BColumn c = biome_column_raw(p, seed, x, z);
@@ -3817,7 +4059,7 @@ bool island_cell(int x, int yp, int z) {
     if (memo == nullptr) {
         memo = thread_cache_new_array<IsleMemo>(4096);
     }
-    const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+    const uint32_t ep = gen_ep();
     IsleMemo &m = memo[((uint32_t)x * 73856093u ^ (uint32_t)z * 19349663u) & 4095u];
     if (m.x != x || m.z != z || m.seed != seed || m.epoch != ep) {
         int lo = INT_MAX;
@@ -3917,7 +4159,7 @@ void ug_sample(const GenParams &p, uint32_t seed, int x, int yb, int z, float *o
         t_ug = thread_cache_new<UgThread>();
     }
     UgThread &t = *t_ug;
-    const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+    const uint32_t ep = gen_ep();
     const int cx = fdiv(x, UG_XZ), cy = fdiv(yb, UG_Y), cz = fdiv(z, UG_XZ);
     if (t.cx != cx || t.cy != cy || t.cz != cz || t.seed != seed || t.epoch != ep || t.p != &p) {
         for (int k = 0; k < 8; ++k) {
@@ -3962,7 +4204,7 @@ struct CaveMods {
     float cheese = 1.0f, spaghetti = 1.0f, noodles = 1.0f, pillars = 1.0f;
 };
 
-static CaveMods cave_mods(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z) {
+static CaveMods cave_mods_own(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z) {
     CaveMods m;
     if (!p.underground_biomes || p.cave_biomes.empty() || p.cave_biome_coverage <= 0.0f) {
         return m;
@@ -4023,6 +4265,43 @@ static CaveMods cave_mods(const GenParams &p, const BColumn &c, uint32_t seed, i
     return m;
 }
 
+/// The generator's, then the design's: a painted underground biome wherever
+/// its own depths allow it, and more or fewer caves.
+static CaveMods cave_mods(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z) {
+    CaveMods m;
+    const CaveBiomeDef *own = nullptr;
+    int own_id = c.dcave;
+    if (c.dtunnel && p.design != nullptr) {
+        // Painted in 3D: here whatever the depth.
+        const int id = p.design->dug_biome(((float)x + 0.5f) * STUD_M, ((float)yb + 0.5f) * BRICK_M, ((float)z + 0.5f) * STUD_M);
+        if (id >= 0 && id < (int)p.cave_biomes.size()) {
+            own = &p.cave_biomes[(size_t)id];
+            own_id = id;
+        }
+    }
+    if (own == nullptr && c.dcave >= 0 && c.dcave < (int)p.cave_biomes.size()) {
+        const CaveBiomeDef &b = p.cave_biomes[(size_t)c.dcave];
+        const float depth_m = (float)(c.sb_raw - yb) * BRICK_M + (hashf(x * 3 + 7, yb, z * 3 - 5) - 0.5f) * 3.0f;
+        own = depth_m >= b.min_depth_m && depth_m <= b.max_depth_m ? &b : nullptr;
+    }
+    if (own != nullptr) {
+        m.id = own_id;
+        m.def = own;
+        m.cheese = own->cheese;
+        m.spaghetti = own->spaghetti;
+        m.noodles = own->noodles;
+        m.pillars = own->pillars;
+    } else {
+        m = cave_mods_own(p, c, seed, x, yb, z);
+    }
+    if (c.dcaves != 1.0f) {
+        m.cheese *= c.dcaves;
+        m.spaghetti *= c.dcaves;
+        m.noodles *= c.dcaves;
+    }
+    return m;
+}
+
 int cave_biome_at(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z) {
     return cave_mods(p, c, seed, x, yb, z).id;
 }
@@ -4078,7 +4357,7 @@ static int flood_level_r(const GenParams &p, uint32_t seed, int rx, int ry, int 
     if (t_flood == nullptr) {
         t_flood = thread_cache_new_array<FloodE>(1024);
     }
-    const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+    const uint32_t ep = gen_ep();
     FloodE &e = t_flood[((uint32_t)rx * 73856093u ^ (uint32_t)ry * 83492791u ^ (uint32_t)rz * 19349663u) & 1023u];
     if (e.rx == rx && e.ry == ry && e.rz == rz && e.seed == seed && e.epoch == ep && e.p == &p) {
         return e.level;
@@ -4309,7 +4588,7 @@ const CaveNode &cave_node(const GenParams &p, uint32_t seed, int nx, int ny, int
     if (t_cave_nodes == nullptr) {
         t_cave_nodes = thread_cache_new_array<CaveNode>(CAVE_NODES);
     }
-    const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+    const uint32_t ep = gen_ep();
     CaveNode &e = t_cave_nodes[((uint32_t)nx * 73856093u ^ (uint32_t)ny * 83492791u ^ (uint32_t)nz * 19349663u)
             & (CAVE_NODES - 1)];
     if (e.x == nx && e.y == ny && e.z == nz && e.seed == seed && e.epoch == ep && e.p == &p) {
@@ -4385,7 +4664,7 @@ struct CaveAt {
         // top and the next column beside it, so most cells are in the last
         // block.
         CaveBlock &bk = t_cave_block;
-        const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+        const uint32_t ep = gen_ep();
         if (bk.nx != nx || bk.ny != ny || bk.nz != nz || bk.seed != seed || bk.epoch != ep || bk.p != &p) {
             for (int k = 0; k < 8; ++k) {
                 const CaveNode &n = cave_node(p, seed, nx + (k & 1), ny + ((k >> 1) & 1), nz + ((k >> 2) & 1));
@@ -4619,11 +4898,30 @@ struct CaveMemoE {
 thread_local CaveMemoE *t_cave_memo = nullptr;
 } // namespace
 
+/// Kept shut whatever is dug: against the sea, under a trail's bed, a river's
+/// or a lake's, and a rill's bricks.
+static bool cave_sealed(const GenParams &p, const BColumn &c, int yb) {
+    const int cdepth = c.sb_raw - yb;
+    return sea_sealed(p, c, yb) || (c.trail && cdepth <= 6) || (c.lake && cdepth <= 4) || (c.rill_near && yb > c.sb - 4);
+}
+
+/// What the player dug at a cell: 1 out, -1 filled, 0 nothing (or sealed).
+static inline int design_dug(const GenParams &p, const BColumn &c, int x, int yb, int z) {
+    if (!c.dtunnel || p.design == nullptr || cave_sealed(p, c, yb)) {
+        return 0;
+    }
+    return p.design->dug(((float)x + 0.5f) * STUD_M, ((float)yb + 0.5f) * BRICK_M, ((float)z + 0.5f) * STUD_M);
+}
+
 static bool cave_raw(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z,
         const CaveMods *known) {
     const int cdepth = c.sb_raw - yb;
-    if (cdepth <= 0 || sea_sealed(p, c, yb)) {
+    // (A dug tunnel may take the top course: that is its mouth.)
+    if (cdepth < (c.dtunnel ? 0 : 1) || sea_sealed(p, c, yb)) {
         return false;
+    }
+    if (c.trail && cdepth <= 6) {
+        return false;   // a trail's bed: no cave or ravine breaks it
     }
     // Sealed under a river's channel and banks, and a lake's bowl: water
     // over a cave roof would pour in (TerrainGen2.md 5).
@@ -4635,10 +4933,17 @@ static bool cave_raw(const GenParams &p, const BColumn &c, uint32_t seed, int x,
     if (c.rill_near && yb > c.sb - 4) {
         return false;
     }
+    const int dug = design_dug(p, c, x, yb, z);
+    if (dug != 0) {
+        return dug > 0;
+    }
+    if (c.dcaves <= 0.0f || cdepth <= 0) {
+        return false;
+    }
     if (t_cave_memo == nullptr) {
         t_cave_memo = thread_cache_new_array<CaveMemoE>(4096);
     }
-    const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+    const uint32_t ep = gen_ep();
     CaveMemoE &e = t_cave_memo[((uint32_t)x * 73856093u ^ (uint32_t)yb * 83492791u ^ (uint32_t)z * 19349663u) & 4095u];
     if (e.x == x && e.y == yb && e.z == z && e.seed == seed && e.epoch == ep && e.p == &p) {
         return e.v;
@@ -4711,7 +5016,7 @@ static const BColumn &flood_column(const GenParams &p, uint32_t seed, int x, int
     if (t_fcols == nullptr) {
         t_fcols = thread_cache_new_array<FloodCol>(512);
     }
-    const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+    const uint32_t ep = gen_ep();
     FloodCol &e = t_fcols[((uint32_t)x * 73856093u ^ (uint32_t)z * 19349663u) & 511u];
     if (e.x != x || e.z != z || e.seed != seed || e.epoch != ep || e.p != &p) {
         e.c = biome_column(p, seed, x, z);
@@ -4762,6 +5067,12 @@ static int biome_cell_raw(const GenParams &p, const BColumn &c, uint32_t seed, i
         return MAT_BEDROCK;
     }
     if (c.amp > 0 && yb >= c.sb - c.amp) {
+        if (design_dug(p, c, x, yb, z) > 0) {
+            if (cave_air != nullptr) {
+                *cave_air = true;
+            }
+            return MAT_AIR;
+        }
         // The overhang band: density falls with height, 3D noise pushes it
         // about, so a cliff face leans out over itself and is undercut.
         const float fh = STUD_M / 6.0f, fv = BRICK_M / 4.0f;
@@ -4790,7 +5101,7 @@ static int biome_cell_raw(const GenParams &p, const BColumn &c, uint32_t seed, i
         cm = cave_mods(p, c, seed, x, yb, z);
     }
     const CaveBiomeDef *cb = cm.def;
-    if (!skip_cave && cdepth > 0 && cave_open(p, c, seed, x, yb, z, &cm)) {
+    if (!skip_cave && cdepth >= (c.dtunnel ? 0 : 1) && cave_open(p, c, seed, x, yb, z, &cm)) {
         if (cb != nullptr && cb->spike > 0 && cb->spikes > 0.0f && spike_at(p, c, seed, x, yb, z, *cb)) {
             return cb->spike;
         }
@@ -4856,7 +5167,7 @@ struct JagColumns {
                 && (unsigned)(z - l.z0) < (unsigned)l.span) {
             return l.cols[(size_t)(z - l.z0) * l.span + (x - l.x0)];
         }
-        const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+        const uint32_t ep = gen_ep();
         E &s = e[((uint32_t)x * 73856093u ^ (uint32_t)z * 19349663u) & 4095u];
         if (s.x != x || s.z != z || s.seed != seed || s.epoch != ep) {
             s.c = biome_column(p, seed, x, z);
@@ -4942,7 +5253,7 @@ inline JagThread &jag_thread() {
 
 const JagBrick &jag_brick(JagThread &t, const GenParams &p, const JagLines &L, uint32_t seed, int bx, int bc,
         int bz, int sx, int sh, int sz) {
-    const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+    const uint32_t ep = gen_ep();
     const uint32_t dims = (uint32_t)sx | ((uint32_t)sz << 8) | ((uint32_t)sh << 16);
     JagBrick &s = t.bricks[((uint32_t)bx * 73856093u ^ (uint32_t)bz * 19349663u
             ^ (uint32_t)bc * 83492791u) & 8191u];
@@ -5036,7 +5347,7 @@ int biome_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int y
     if (c.amp > 0 && yb >= c.sb - c.amp && yb <= c.sb + c.amp + BAND_OVER) {
         const CaveBrickFn fs = surf_fn();
         if (fs != nullptr) {
-                    return band_cell(fs, p, c, seed, x, yb, z);
+                    return design_dug(p, c, x, yb, z) > 0 ? MAT_AIR : band_cell(fs, p, c, seed, x, yb, z);
         }
     }
     const CaveBrickFn f = g_cave.load(std::memory_order_relaxed);
@@ -5053,7 +5364,7 @@ int biome_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int y
         return biome_cell_raw(p, c, seed, x, yb, z, false, nullptr);
     }
     JagThread &t = jag_thread();
-    const uint32_t ep = g_gen_epoch.load(std::memory_order_relaxed);
+    const uint32_t ep = gen_ep();
     JagMemo &mm = t.memo[yb & 127];
     const JagBrick *e = mm.e;
     if (e != nullptr && mm.epoch == ep && mm.seed == seed && x >= mm.bx && x < mm.bx + mm.sx && z >= mm.bz
@@ -5089,39 +5400,102 @@ int biome_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int y
     return b.d < 0 && k == J_WALL ? MAT_AIR : m;
 }
 
-// --- the map preview ----------------------------------------------------------------
+// --- the previews: the map and the 3D view (Docs/WorldDesigner.md) ------------------
 
-PackedByteArray gen_preview(uint32_t seed, const Dictionary &params, int cx, int cz, int w, int h,
-        int step, int mode) {
-    PackedByteArray out;
-    w = std::max(w, 1);
-    h = std::max(h, 1);
-    step = std::max(step, 1);
-    out.resize((int64_t)w * h * 3);
-    uint8_t *px = out.ptrw();
-    GenParams p = gen_params();
-    if (!params.is_empty()) {
-        apply_gen_dict(p, params);
-    }
-    // No river networks for the map (a whole continent's each, ~0.1 s; a
-    // zoomed-out map spans a dozen): its river lines are stage 5b's.
-    struct NoRivers {
-        bool was;
-        NoRivers() : was(t_no_rivers) { t_no_rivers = true; }
-        ~NoRivers() { t_no_rivers = was; }
-    } no_rivers;
-    if (step <= 32) {
-        t_no_rivers = no_rivers.was;   // zoomed in: a few continents' networks
-    }
+uint32_t new_preview_mark() {
+    static std::atomic<uint32_t> n{ 1 };
+    return 0x80000000U | (n.fetch_add(1) & 0x7FFFFFFFU);
+}
+
+GenScope::GenScope(uint32_t mark, bool no_rivers)
+        : salt_(t_ep_salt), surf_(t_no_surf), rills_(t_no_rills), rivers_(t_no_rivers) {
+    t_ep_salt = mark;
+    t_no_surf = true;
     // Never rills: a patch is 256 studs and ~25 ms, and a 256-wide map at
     // step 24 touches ~576 of them (15 s on opening the world menu,
     // 2026-12-22); a rill's cut is a stud or two, too fine for any map pixel.
-    const NoRills no_rills;
-    struct NoSurf {
-        bool was;
-        NoSurf() : was(t_no_surf) { t_no_surf = true; }
-        ~NoSurf() { t_no_surf = was; }
-    } no_surf;
+    t_no_rills = true;
+    t_no_rivers = no_rivers;
+}
+
+GenScope::~GenScope() {
+    t_ep_salt = salt_;
+    t_no_surf = surf_;
+    t_no_rills = rills_;
+    t_no_rivers = rivers_;
+}
+
+float base_ground_m(const GenParams &p, uint32_t seed, int x, int z) {
+    float h = 0.0f;
+    column_base(p, seed, x, z, &h);
+    return h;
+}
+
+BColumn plain_column(const GenParams &p, uint32_t seed, int x, int z) { return smooth_column(p, seed, x, z); }
+
+bool standing_water(const GenParams &p, uint32_t seed, int x, int z) {
+    const NoRills plain;
+    const BColumn c = smooth_column(p, seed, x, z);
+    return c.pond || (c.chan && c.river != INT_MIN) || (c.lake && !c.chan && c.river == INT_MIN && c.biome != B_RIVER);
+}
+
+static inline void put_colour(uint8_t *rgb, const Color &c) {
+    rgb[0] = (uint8_t)clampf(c.r * 255.0f, 0.0f, 255.0f);
+    rgb[1] = (uint8_t)clampf(c.g * 255.0f, 0.0f, 255.0f);
+    rgb[2] = (uint8_t)clampf(c.b * 255.0f, 0.0f, 255.0f);
+}
+
+int preview_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z, uint8_t *rgb) {
+    static const Color WATER(0.18f, 0.45f, 0.85f), DEEP(0.10f, 0.30f, 0.70f);
+    for (int k = 0; k < c.sky_n; ++k) {
+        if (yb >= c.sky_lo[k] && yb <= c.sky_hi[k]) {
+            put_colour(rgb, filament_colour(material_filament(sky_cell_mat(c, yb))));
+            return PV_ISLAND;
+        }
+    }
+    if (yb > c.sb + c.amp) {
+        const bool sea = p.water && c.basin && yb < fbrick(p.sea_m);
+        if (sea || (c.river != INT_MIN && yb <= c.river) || (c.lake && c.river == INT_MIN && !c.chan
+                && yb <= lake_level_at(p, seed, x, z))) {
+            put_colour(rgb, WATER);
+            return PV_WATER;
+        }
+        return PV_SKY;
+    }
+    bool cave = false;
+    const int m = biome_cell_raw(p, c, seed, x, yb, z, false, &cave);
+    if (m == MAT_AIR) {
+        if (!cave) {
+            return PV_SKY;   // under an overhang
+        }
+        const int flood = flood_level_at(p, seed, x, yb, z);
+        if (flood != INT_MIN && yb <= flood) {
+            put_colour(rgb, DEEP);
+            return PV_CAVE_WATER;
+        }
+        const int id = cave_biome_at(p, c, seed, x, yb, z);
+        return PV_CAVE + 1 + id;   // its colour is the view's own, by biome
+    }
+    put_colour(rgb, filament_colour(material_filament(m)));
+    if (m == MAT_BEDROCK) {
+        return PV_BEDROCK;
+    }
+    if (c.trail && yb == c.sb) {
+        return PV_TRAIL;
+    }
+    if (c.sb - yb <= c.under_d) {
+        return PV_SOIL;
+    }
+    for (const OreDef &o : p.ores) {
+        if (o.material == m) {
+            return PV_ORE;
+        }
+    }
+    return PV_ROCK;
+}
+
+void preview_map(const GenParams &p, uint32_t seed, int cx, int cz, int w, int h, int step, int mode, float depth_m,
+        uint8_t *px) {
     const int sea_b = fbrick(p.sea_m);
     std::vector<int> prev((size_t)w, 0);
     for (int j = 0; j < h; ++j) {
@@ -5130,8 +5504,27 @@ PackedByteArray gen_preview(uint32_t seed, const Dictionary &params, int cx, int
             const int x = cx + (i - w / 2) * step;
             const int z = cz + (j - h / 2) * step;
             const BColumn c = biome_column(p, seed, x, z);
-            const bool isle = c.sky_n > 0;
+            const bool isle = c.sky_n > 0 && mode != 2;
             const int top_b = isle ? c.sky_hi[c.sky_n - 1] : c.sb;
+            const size_t k = ((size_t)j * w + i) * 3;
+            if (mode == 2) {
+                uint8_t rgb[3] = { 0, 0, 0 };
+                const int kind = preview_cell(p, c, seed, x, c.sb - std::max(1, fbrick(depth_m)), z, rgb);
+                Color col;
+                if (kind == PV_CAVE) {
+                    col = Color(0.78f, 0.78f, 0.80f);
+                } else if (kind > PV_CAVE) {
+                    col = cave_biome_colour(p, kind - PV_CAVE - 1);
+                } else if (kind == PV_CAVE_WATER || kind == PV_WATER) {
+                    col = Color(0.15f, 0.40f, 0.90f);
+                } else {
+                    // Rock: dark, tinted by the biome its caves would be.
+                    const int id = cave_biome_at(p, c, seed, x, c.sb - std::max(1, fbrick(depth_m)), z);
+                    col = id < 0 ? Color(0.12f, 0.12f, 0.13f) : Color(0.12f, 0.12f, 0.13f).lerp(cave_biome_colour(p, id), 0.28f);
+                }
+                put_colour(px + k, col);
+                continue;
+            }
             Color col;
             if (mode == 1) {
                 col = filament_colour(p.biomes[(size_t)c.biome].map_colour);
@@ -5155,12 +5548,46 @@ PackedByteArray gen_preview(uint32_t seed, const Dictionary &params, int cx, int
             }
             left = top_b;
             prev[(size_t)i] = top_b;
-            const size_t k = ((size_t)j * w + i) * 3;
-            px[k] = (uint8_t)clampf(col.r * shade * 255.0f, 0.0f, 255.0f);
-            px[k + 1] = (uint8_t)clampf(col.g * shade * 255.0f, 0.0f, 255.0f);
-            px[k + 2] = (uint8_t)clampf(col.b * shade * 255.0f, 0.0f, 255.0f);
+            put_colour(px + k, Color(col.r * shade, col.g * shade, col.b * shade));
         }
     }
+}
+
+/// The underground biomes' colours in the previews: bright and far apart,
+/// not their rocks' (WorldPreview hands the same to the 3D view).
+Color cave_biome_colour(const GenParams &p, int id) {
+    static const struct { const char *name; float r, g, b; } OWN[] = {
+        { "Lush Caves", 0.31f, 0.75f, 0.27f }, { "Dripstone Caves", 0.80f, 0.59f, 0.37f },
+        { "Crystal Caves", 0.75f, 0.47f, 0.92f }, { "Fungal Caves", 0.84f, 0.27f, 0.27f },
+        { "Ice Caves", 0.59f, 0.86f, 0.98f }, { "Flooded Caves", 0.16f, 0.43f, 0.86f },
+        { "Magma Depths", 1.0f, 0.47f, 0.08f }, { "Deep Dark", 0.10f, 0.42f, 0.46f },
+    };
+    if (id < 0 || id >= (int)p.cave_biomes.size()) {
+        return Color(0.62f, 0.62f, 0.65f);
+    }
+    for (const auto &o : OWN) {
+        if (p.cave_biomes[(size_t)id].name == o.name) {
+            return Color(o.r, o.g, o.b);
+        }
+    }
+    return filament_colour(p.cave_biomes[(size_t)id].map_colour);
+}
+
+PackedByteArray gen_preview(uint32_t seed, const Dictionary &params, int cx, int cz, int w, int h,
+        int step, int mode) {
+    PackedByteArray out;
+    w = std::max(w, 1);
+    h = std::max(h, 1);
+    step = std::max(step, 1);
+    out.resize((int64_t)w * h * 3);
+    GenParams p = gen_params();
+    if (!params.is_empty()) {
+        apply_gen_dict(p, params);
+    }
+    // No river networks for a zoomed-out map (a whole continent's each, ~0.1 s,
+    // and it spans a dozen); zoomed in, a few continents'.
+    const GenScope scope(new_preview_mark(), step > 32);
+    preview_map(p, seed, cx, cz, w, h, step, mode, 0.0f, out.ptrw());
     return out;
 }
 

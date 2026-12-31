@@ -25,8 +25,11 @@
 #include <algorithm>
 #include <climits>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
+
+#include <godot_cpp/variant/color.hpp>
 
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
@@ -144,7 +147,12 @@ struct DeepBand {
     bool enabled = true;
 };
 
+class Design;   // world_design.h: what the player drew over the generator
+
 struct GenParams {
+    /// The world's design (Docs/WorldDesigner.md), null for none. Not in the
+    /// params' Dictionary: set_gen_design.
+    std::shared_ptr<const Design> design;
     // --- world
     float height_scale = 1.0f;
     float sea_m = 20.0f;              ///< absolute Y of the (dry) sea line
@@ -377,6 +385,14 @@ struct BColumn {
     /// With runs: `bound_p` before they raised it -- the highest plate the
     /// ground can reach (TerrainGen2.md 18: the ground tile stops there).
     int ground_p = 0;
+    /// THE DESIGN's word on the column (Docs/WorldDesigner.md): caves x this,
+    /// an underground biome painted (-1 the generator's), a dug tunnel near,
+    /// a trail's bed.
+    float dcaves = 1.0f;
+    int8_t dcave = -1;
+    bool dtunnel = false;
+    bool trail = false;
+    bool pond = false;   ///< a network lake's bowl (its water is `river`)
 };
 
 /// The top plate of the ground under any floating island: where a scan for
@@ -397,6 +413,48 @@ void gen_params_from_dict(const godot::Dictionary &d);
 /// preview draws from while the live world keeps baking).
 void apply_gen_dict(GenParams &p, const godot::Dictionary &d);
 godot::Dictionary gen_params_to_dict();
+godot::Dictionary gen_params_to_dict(const GenParams &p);
+/// The defaults, the live params untouched.
+GenParams default_gen_params();
+/// The live world's design (null: none). As the params: only while nothing bakes.
+void set_gen_design(std::shared_ptr<const Design> d);
+/// A params copy changed by hand (its design): a new mark for the kept
+/// networks, lakes and islands.
+void gen_params_renew(GenParams &p);
+
+/// PREVIEWS (world_preview.cpp). While it lives this thread's columns are a
+/// params copy's own: kept apart from the live world's by `mark` (one a copy),
+/// without the brick-jagged surface and the rills.
+uint32_t new_preview_mark();
+class GenScope {
+public:
+    explicit GenScope(uint32_t mark, bool no_rivers = false);
+    ~GenScope();
+    GenScope(const GenScope &) = delete;
+    GenScope &operator=(const GenScope &) = delete;
+
+private:
+    uint32_t salt_;
+    bool surf_, rills_, rivers_;
+};
+/// The column's ground in metres (absolute, unrounded), before rivers and trails.
+float base_ground_m(const GenParams &p, uint32_t seed, int x, int z);
+/// The column with lakes, rivers and trails, no bricks to follow.
+BColumn plain_column(const GenParams &p, uint32_t seed, int x, int z);
+/// A lake's or a river's water over the column (not a stream's or a rill's):
+/// no house stands here.
+bool standing_water(const GenParams &p, uint32_t seed, int x, int z);
+/// What a cell is in the 3D view (its colour in `rgb`).
+enum PreviewKind {
+    PV_SKY = 0, PV_ROCK, PV_SOIL, PV_ORE, PV_WATER, PV_CAVE_WATER, PV_ISLAND, PV_TRAIL, PV_BUILDING, PV_BEDROCK,
+    PV_CAVE = 16   ///< + the underground biome + 1 (16: a plain cave)
+};
+godot::Color cave_biome_colour(const GenParams &p, int id);
+int preview_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z, uint8_t *rgb);
+/// gen_preview over a params block made ready (inside a GenScope). mode 2: a
+/// level cut `depth_m` under the surface, its caves by underground biome.
+void preview_map(const GenParams &p, uint32_t seed, int cx, int cz, int w, int h, int step, int mode, float depth_m,
+        uint8_t *px);
 
 BColumn biome_column(const GenParams &p, uint32_t seed, int x, int z);
 

@@ -152,7 +152,7 @@ static func show(d: Dictionary, node: Node3D) -> void:
 			lab.text = "" if int(d.get("rolls", 0)) == 0 else str(r)
 
 
-static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
+static func readout(_w, _c: Vector3i, d: Dictionary) -> Array[String]:
 	var out: Array[String] = []
 	match d.item:
 		&"toggle":

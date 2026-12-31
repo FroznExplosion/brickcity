@@ -98,8 +98,8 @@ static func run(d: Array, sl: Array, floors: Array = FLOOR, cap: Array = CAP) ->
 	var moved := 0
 	while int(out[g]) > 0 and int(floors[g]) + int(out[g]) > sill and int(out[r]) < int(cap[r]):
 		var tg := int(floors[g]) + int(out[g])
-		var tr := int(floors[r]) + int(out[r])
-		if tr >= sill and tg - tr < 2:
+		var to_level := int(floors[r]) + int(out[r])
+		if to_level >= sill and tg - to_level < 2:
 			break
 		out[g] = int(out[g]) - 1
 		out[r] = int(out[r]) + 1
@@ -521,7 +521,7 @@ static func _gauge_text(s: Dictionary, v: int) -> String:
 
 ## A wheel: a stone post, a spoked iron wheel on its front, a plate with its
 ## name. A gauge: a stone tablet whose numbers are set by `show`.
-static func build(w, root: Node3D, turn: Node3D, item: StringName, box: AABB) -> void:
+static func build(w, root: Node3D, turner: Node3D, item: StringName, box: AABB) -> void:
 	var stud: float = w._stud
 	var stone = w._mat(PuzzleSites.TEMPLE.darkened(0.1), 0.8)
 	if item == &"sluice_wheel":
@@ -530,7 +530,7 @@ static func build(w, root: Node3D, turn: Node3D, item: StringName, box: AABB) ->
 		var hub := Node3D.new()
 		hub.name = "Wheel"
 		hub.position = Vector3(stud * 0.55, box.size.y * 0.65, 0)
-		turn.add_child(hub)
+		turner.add_child(hub)
 		var rim := TorusMesh.new()
 		rim.inner_radius = stud * 0.62
 		rim.outer_radius = stud * 0.75
@@ -543,7 +543,7 @@ static func build(w, root: Node3D, turn: Node3D, item: StringName, box: AABB) ->
 			var spoke: MeshInstance3D = w._add_box(hub, Vector3(stud * 0.1, stud * 1.3, stud * 0.1), Vector3.ZERO, iron)
 			spoke.rotation.x = PI * a / 3.0
 	else:
-		w._add_box(turn, Vector3(stud * 0.5, box.size.y * 0.97, stud * 1.9), Vector3(-stud * 0.2, box.size.y * 0.485, 0), stone)
+		w._add_box(turner, Vector3(stud * 0.5, box.size.y * 0.97, stud * 1.9), Vector3(-stud * 0.2, box.size.y * 0.485, 0), stone)
 	var lab := Label3D.new()
 	lab.name = "Text"
 	lab.font_size = 40 if item == &"sluice_wheel" else 48
@@ -552,7 +552,7 @@ static func build(w, root: Node3D, turn: Node3D, item: StringName, box: AABB) ->
 	lab.modulate = Color(0.96, 0.93, 0.82)
 	lab.position = Vector3(stud * 0.07 if item == &"water_gauge" else stud * 0.52, box.size.y * (0.6 if item == &"water_gauge" else 0.25), 0)
 	lab.rotation.y = PI * 0.5
-	turn.add_child(lab)
+	turner.add_child(lab)
 
 
 static func show(w, d: Dictionary, node: Node3D) -> void:

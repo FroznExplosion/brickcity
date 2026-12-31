@@ -107,6 +107,7 @@ func _start() -> void:
 				var k: Vector2i = batch[n]
 				# Most tiles hold no island: answered at once (no noise there).
 				var w := BrickTerrain.island_window(k.x, k.y)
+				@warning_ignore("incompatible_ternary")
 				holder[k] = null if w.y < w.x else BrickTerrain.build_far_island(k.x, k.y, steps[n]), false, "far islands")
 		_tasks[id] = [batch, holder]
 

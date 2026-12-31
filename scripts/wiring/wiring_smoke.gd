@@ -34,7 +34,9 @@ static func blocks(w, from: Vector3, to: Vector3) -> bool:
 static func cloud_box(w, c: Vector3i, d: Dictionary) -> AABB:
 	var f: Vector3i = SIDES[clampi(int(d.facing), 0, 3)]
 	var side := Vector3i(absi(f.z), 0, absi(f.x))
+	@warning_ignore("integer_division")
 	var a: Vector3i = c + f - side * (SMOKE_WIDE / 2)
+	@warning_ignore("integer_division")
 	var b: Vector3i = c + f * SMOKE_OUT + side * (SMOKE_WIDE / 2)
 	var lo := Vector3i(mini(a.x, b.x), c.y, mini(a.z, b.z))
 	var hi := Vector3i(maxi(a.x, b.x), c.y + SMOKE_UP - 1, maxi(a.z, b.z))
@@ -149,6 +151,7 @@ static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
 	if not is_vent(d.item):
 		return out
 	out.append("smoking" if bool(d.on) else "idle")
+	@warning_ignore("integer_division")
 	out.append("lingers %d s (RMB)" % (int(LINGER[clampi(int(d.setting), 0, 2)]) / 10))
 	for s in w.smokes:
 		if s.src == c:

@@ -166,6 +166,10 @@ Mountains, Flat Plains, Islands, Snow World, Desert, Far Lands), any pack's
 only lists what it changes (`Presets.complete` fills in the rest; biomes and
 ores by name).
 
+**The world designer** (2026-12-30): hills, biomes, rivers, caves, towns and
+trails drawn over the generated world, a 3D view of the underground, worlds
+with an id of their own: [WorldDesigner.md](WorldDesigner.md).
+
 ## 7. Not yet
 
 Flowers and tall grass, clouds, villages and structures, animals, enemies (planned: Docs/MineCreatures.md). (Falling sand: Docs/TerrainCollapse.md; water: Docs/MineWater.md; chests and the inventory: Docs/Inventory.md; cable tiles, levers, lamps: Docs/MineWiring.md.)

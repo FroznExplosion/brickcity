@@ -50,6 +50,7 @@ func _sheet() -> void:
 	const ACROSS := 5
 	var out := Image.create(400 * ACROSS, 225 * ceili(float(_all.size()) / ACROSS), false, Image.FORMAT_RGB8)
 	for i in _all.size():
+		@warning_ignore("integer_division")
 		out.blit_rect(_all[i], Rect2i(0, 0, 400, 225), Vector2i(i % ACROSS * 400, i / ACROSS * 225))
 	out.save_png(UserPaths.DEV + "held_all.png")
 	print("[held] pictures: %s" % ProjectSettings.globalize_path(UserPaths.DEV + "held_all.png"))

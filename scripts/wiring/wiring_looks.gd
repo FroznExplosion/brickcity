@@ -107,6 +107,7 @@ static func _word(on: Node3D, text: String, at: Vector3, n: Vector3, up: Vector3
 		tm.pixel_size = 0.01
 		tm.depth = 0.0
 		tm.curve_step = 2.0
+		@warning_ignore("confusable_local_declaration")
 		var box := tm.get_aabb()
 		_words[text] = [tm, box]
 	var mesh: TextMesh = _words[text][0]

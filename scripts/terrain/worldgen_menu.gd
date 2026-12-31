@@ -23,6 +23,10 @@ extends MenuScreen
 ## so it alone takes input.
 
 const Presets := preload("res://scripts/terrain/worldgen_presets.gd")
+const Design := preload("res://scripts/terrain/world_design.gd")
+const Checks := preload("res://scripts/terrain/design_checks.gd")
+const View3D := preload("res://scripts/terrain/gen_view_3d.gd")
+const Designer := preload("res://scripts/terrain/world_designer.gd")
 
 const MAP_SIZE := 256
 
@@ -54,6 +58,14 @@ var _map_task := -1
 var _map_out: Array = []
 var _map_t0 := 0
 var _map_again := false
+## What the map, the 3D view and the designer look at (Docs/WorldDesigner.md):
+## these settings and their design, apart from the live world.
+var pv := WorldPreview.new()
+var _view: View3D
+var _designer: Designer
+var _ask: Control
+var _check_task := -1
+var _check_out: Array = []
 
 
 func _init() -> void:
@@ -65,6 +77,9 @@ func _init() -> void:
 func setup(p_host: Node) -> void:
 	host = p_host
 	s = (host.settings as Dictionary).duplicate(true)
+	s["design"] = Design.complete(s.get("design", {}))
+	pv.set_world(int(s.seed), s.gen, s.design)
+	s.design.erase("tiles")   # the preview's, until the world is made (_whole)
 	_materials = BrickTerrain.material_names()
 	var stud := BrickWorld.get_stud_metres()
 	_map_centre = Vector2i(int(host.spawn_xz.x / stud), int(host.spawn_xz.y / stud))
@@ -136,11 +151,24 @@ func _build() -> void:
 	_map.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_map.gui_input.connect(_on_map_input)
 	side.add_child(_map)
+	_view = View3D.new()
+	_view.pv = pv
+	_view.visible = false
+	_view.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_view.picked.connect(func(at: Vector2i, y_m: float, kind: int) -> void:
+		var c := pv.column(at.x, at.y)
+		var what: String = BrickTerrain.biome_names()[int(c.biome)] if kind < 16 else (
+				"plain cave" if kind == 16 else String(BrickTerrain.cave_biome_names()[kind - 17]))
+		_set_status("%s, %.0f m under the ground" % [what, maxf(0.0, float(c.height_m) + float(s.gen.sea_m) - y_m)]))
+	_view.drawn.connect(func(ms: float) -> void: _set_status("3D: %d m across, sampled in %.0f ms" % [roundi(128 * _view.step * 0.35), ms]))
+	side.add_child(_view)
 	var mrow := HFlowContainer.new()
 	side.add_child(mrow)
 	var mode := OptionButton.new()
 	mode.add_item("Ground", 0)
 	mode.add_item("Biomes", 1)
+	mode.add_item("3D underground", 2)
+	mode.add_item("3D caves only", 3)
 	mode.select(_map_mode)
 	mode.item_selected.connect(func(i: int) -> void:
 		_map_mode = i
@@ -148,13 +176,16 @@ func _build() -> void:
 	mrow.add_child(mode)
 	_button(mrow, "Zoom in", func() -> void:
 		_map_step = maxi(4, int(_map_step / 2.0))
+		_view.step = maxi(2, int(_view.step / 2.0))
 		_refresh_map())
 	_button(mrow, "Zoom out", func() -> void:
 		_map_step = mini(256, _map_step * 2)
+		_view.step = mini(32, _view.step * 2)
 		_refresh_map())
 	_button(mrow, "Redraw", _refresh_map)
 	_spawn_label = MenuFit.fit_label(_label(""), true)
 	side.add_child(_spawn_label)
+	_button(side, "Design this world...", open_designer)
 	_button(side, "Random spawn", func() -> void:
 		s["spawn"] = null
 		_update_spawn_label())
@@ -165,6 +196,7 @@ func _build() -> void:
 	_status.custom_minimum_size = Vector2(120, 0)
 	footer.add_child(_status)
 	_button(footer, "Close", _close)
+	_button(footer, "Apply to this world", apply).tooltip_text = "This world, changed: what you dug, built and own stays with it."
 	_generate_button = _button(footer, "Generate world", _on_generate)
 
 
@@ -184,6 +216,7 @@ func _on_relayout(vp_size: Vector2) -> void:
 		side_px = minf(side_px, room_h - 110.0)
 	side_px = maxf(side_px, 128.0)
 	_map.custom_minimum_size = Vector2(side_px, side_px)
+	_view.custom_minimum_size = Vector2(side_px, side_px)
 	# Under the map the tabs need a height of their own (their pages scroll).
 	_tabs.custom_minimum_size = Vector2(0, maxf(room_h, 200.0) if narrow else 0.0)
 	var label_w := clampf(avail_w * (0.3 if narrow else 0.18), 110.0, 300.0)
@@ -280,6 +313,23 @@ func _build_world_tab() -> void:
 	# Dungeons: trap rooms and a vault under the ground (Docs/MineWiring.md 46.10).
 	_check(p, "Dungeons (trap rooms and a vault underground)", s, "dungeons")
 	_float_slider(p, "World height scale", s.gen, "height_scale", 0.2, 3.0, 0.05)
+	# The worlds with a design or changed settings of their own.
+	var mine: Array = host.designed_worlds()
+	if not mine.is_empty():
+		_section(p, "My worlds")
+		var wr := _row(p, "World")
+		var pick := OptionButton.new()
+		pick.fit_to_longest_item = false
+		pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		for w: Dictionary in mine:
+			pick.add_item("%s (seed %d)%s" % [w.name, w.seed, "  - this one" if str(w.id) == host.world_id() else ""])
+		wr.add_child(pick)
+		_button(wr, "Open", func() -> void:
+			var w: Dictionary = mine[pick.selected]
+			var full := Presets.complete(Design.load_world(w.path))
+			full["design"] = Design.load_world(w.path).get("design", {})
+			full["world_id"] = w.id
+			_make(full))
 	_section(p, "Game mode")
 	# Not part of the settings being edited: it changes THIS world at once,
 	# no Generate (Docs/Inventory.md 7), and is saved with the world's changes.
@@ -299,7 +349,7 @@ func _build_world_tab() -> void:
 	p.add_child(trouble)
 	p.add_child(_note("Farm trouble: animals get into fields that are not closed in, birds peck ripe grain and beans, weeds come up, and one-crop fields can get blight. Off: crops only grow. For this world only, at once."))
 	_section(p, "Your changes")
-	p.add_child(_note("Blocks you break and place are saved for each seed and settings, every 30 s and when you leave or generate. Change a setting and it is a different world with its own changes."))
+	p.add_child(_note("Blocks you break and place are saved every 30 s and when you leave or generate. \"Generate world\" with other settings makes a different world with its own changes; \"Apply to this world\" changes this one and keeps yours."))
 	_button(p, "Forget changes to this world", func() -> void:
 		_close()
 		host.forget_edits())
@@ -804,6 +854,17 @@ func _material_pick(d: Dictionary, key: String) -> OptionButton:
 func _refresh_map() -> void:
 	if _map == null:
 		return
+	pv.set_seed(int(s.seed), s.gen)
+	_map.visible = _map_mode < 2
+	_view.visible = _map_mode >= 2
+	if _map_mode >= 2:
+		_view.set_look(_map_mode == 3)
+		_view.centre = _map_centre
+		if s.get("spawn") is Array:
+			_view.centre = Vector2i(int(s.spawn[0]), int(s.spawn[1]))
+		_view.refresh()
+		_set_status("Sampling the ground ...")
+		return
 	if _map_task != -1:
 		_map_again = true
 		return
@@ -813,18 +874,18 @@ func _refresh_map() -> void:
 	# touches the menu, which may be closed before it is done.
 	var out: Array = [PackedByteArray()]
 	_map_out = out
-	var sd := int(s.seed)
-	var gen: Dictionary = (s.gen as Dictionary).duplicate(true)
+	var world := pv
 	var c := _map_centre
 	var step := _map_step
 	var mode := _map_mode
 	_map_task = WorkerThreadPool.add_task(func() -> void:
-		out[0] = BrickTerrain.gen_preview(sd, gen, c.x, c.y, MAP_SIZE, MAP_SIZE, step, mode),
+		out[0] = world.map(c.x, c.y, MAP_SIZE, MAP_SIZE, step, mode, 0.0),
 		true, "world menu map")   # high priority: not behind the streaming queue
 	_set_status("Drawing the map ...")
 
 
 func _process(_delta: float) -> void:
+	_check_done()
 	if _map_task == -1 or not WorkerThreadPool.is_task_completed(_map_task):
 		return
 	WorkerThreadPool.wait_for_task_completion(_map_task)   # done: only releases it
@@ -844,11 +905,21 @@ func _process(_delta: float) -> void:
 
 ## True while the map is being drawn (the gates wait for it).
 func map_drawing() -> bool:
-	return _map_task != -1
+	return _map_task != -1 or (_view != null and _view.busy())
 
 
 func _exit_tree() -> void:
 	super()
+	if _check_task != -1:
+		var ck := _check_task
+		_check_task = -1
+		var tree_of := get_tree()
+		var g: Array = []
+		g.append(func() -> void:
+			if WorkerThreadPool.is_task_completed(ck):
+				WorkerThreadPool.wait_for_task_completion(ck)
+				tree_of.process_frame.disconnect(g[0]))
+		tree_of.process_frame.connect(g[0])
 	if _map_task == -1:
 		return
 	# Closed while the map draws: release the task when it is done, from the
@@ -923,7 +994,7 @@ func _on_load() -> void:
 	var p := _picked()
 	if p.is_empty():
 		return
-	s = Presets.load_settings(p.path)
+	_take(Presets.load_settings(p.path))
 	_rebuild_tabs()
 	_set_status("Loaded '%s' -- press Generate world to build it" % p.name)
 
@@ -952,7 +1023,7 @@ func _on_delete() -> void:
 
 func _on_reset() -> void:
 	var p := _picked()
-	s = Presets.load_settings(p.path) if not p.is_empty() else Presets.complete({})
+	_take(Presets.load_settings(p.path) if not p.is_empty() else Presets.complete({}))
 	_rebuild_tabs()
 	_set_status("Reset to '%s'" % s.name)
 
@@ -969,11 +1040,162 @@ func _rebuild_tabs() -> void:
 	_refresh_map()
 
 
+## Other settings under the same design (a preset has none of its own).
+func _take(now: Dictionary) -> void:
+	now["design"] = s.design
+	if s.has("world_id"):
+		now["world_id"] = s.world_id
+	s = now
+
+
+## The settings with the whole design, its brush tiles too: what a world is
+## made of and kept as.
+func _whole() -> Dictionary:
+	var out := s.duplicate(true)
+	out["design"] = Design.complete(s.design)
+	out.design["tiles"] = pv.get_tiles()
+	return out
+
+
+## Is anything here not in the world that is built?
+func unapplied() -> bool:
+	var a := _whole()
+	var b: Dictionary = host.settings
+	return var_to_str([a.seed, a.gen, a.design, a.get("towns")]) != var_to_str([b.get("seed"), b.get("gen"),
+			Design.complete(b.get("design", {})), b.get("towns")])
+
+
+## GENERATE: the world of these settings. The same as the one built: that one
+## again. With a design: a new world of its own. Else the plain world of this
+## seed and settings, with what was changed in it before.
 func _on_generate() -> void:
+	if not unapplied():
+		_make(_whole())
+	else:
+		make_new()
+
+
+func make_new() -> void:
+	var w := _whole()
+	w.erase("world_id")
+	# (A plain world that was designed since opens with its design; wanting it
+	# without is another world.)
+	if not Design.is_blank(w.design) or host.designed_plain(w):
+		w["world_id"] = "w%d_%x" % [int(w.seed), int(Time.get_unix_time_from_system())]
+	_make(w)
+
+
+func _make(w: Dictionary) -> void:
 	_set_status("Generating ...")
-	var settings := s.duplicate(true)
 	_close()
-	host.generate(settings)
+	host.generate(w)
+
+
+## APPLY: this world, changed. First, on a worker, what the change would do to
+## what the player made: edited ground that moves, towns built that go.
+func apply() -> void:
+	if _check_task != -1:
+		return
+	if not unapplied():
+		_set_status("Nothing to apply: the world is as it is here.")
+		if _designer != null:
+			_designer.say("Nothing to apply: the world is as it is here.")
+		return
+	host.save_edits(true)   # so every edited region is on the disk to be found
+	var was := WorldPreview.new()
+	was.set_world(int(host.settings.seed), host.settings.gen, host.settings.get("design", {}))
+	var now := pv
+	var rdir: String = host.regions_dir()
+	var out: Array = [[]]
+	_check_out = out
+	_set_status("Looking at what you built ...")
+	_check_task = WorkerThreadPool.add_task(func() -> void:
+		out[0] = Checks.moved_squares(was, now, rdir), true, "designer: moved ground")
+
+
+func _check_done() -> void:
+	if _check_task == -1 or not WorkerThreadPool.is_task_completed(_check_task):
+		return
+	WorkerThreadPool.wait_for_task_completion(_check_task)
+	_check_task = -1
+	var w := _whole()
+	w["world_id"] = host.world_id()
+	var moved: Array = _check_out[0]
+	var towns: Array = host.built_towns_gone(w)
+	var plots: Array = []
+	for t: Dictionary in towns:
+		for r: Rect2i in Checks.town_rects([t]):
+			plots.append(r.grow(9))   # and the steps up to its door
+	# (A town that goes takes its own blocks with it.)
+	moved = moved.filter(func(q: Rect2i) -> bool: return not plots.any(func(r: Rect2i) -> bool: return r.intersects(q)))
+	if moved.is_empty() and plots.is_empty():
+		_make(w)
+		return
+	var text := ""
+	if not plots.is_empty():
+		text += "%d town%s you have visited %s moved or removed. The old buildings, and any changes you made inside them, will be cleared. Chests stay.\n\n" % [
+				towns.size(), "" if towns.size() == 1 else "s", "was" if towns.size() == 1 else "were"]
+	if not moved.is_empty():
+		text += "The ground changes height in %d place%s where you have dug or built. What you made stays at its old height, so it may end up buried or floating.\n\n" % [
+				Checks.places(moved), "" if Checks.places(moved) == 1 else "s"]
+	var keep := func() -> void:
+		w["clear_rects"] = plots
+		_make(w)
+	var choices: Array = [["Apply, keep what I made" if not moved.is_empty() else "Apply", keep]]
+	if not moved.is_empty():
+		choices.append(["Apply, clear those places", func() -> void:
+			w["clear_rects"] = plots + moved
+			_make(w)])
+	choices.append(["Cancel", func() -> void: _set_status("Not applied.")])
+	ask(text.strip_edges(), choices)
+
+
+func open_designer() -> void:
+	if _designer != null:
+		return
+	_designer = Designer.new()
+	_designer.setup(self)
+	add_child(_designer)
+
+
+func close_designer() -> void:
+	if _designer == null:
+		return
+	_designer.queue_free()
+	_designer = null
+	_rebuild_tabs()
+
+
+## A question over everything: [[button, what it does], ...].
+func ask(text: String, choices: Array) -> void:
+	if _ask != null:
+		_ask.queue_free()
+	_ask = ColorRect.new()
+	(_ask as ColorRect).color = Color(0, 0, 0, 0.6)
+	_ask.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_ask.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_ask)
+	var mid := CenterContainer.new()
+	mid.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_ask.add_child(mid)
+	var box := PanelContainer.new()
+	mid.add_child(box)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	box.add_child(v)
+	var l := Label.new()
+	l.text = text
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size = Vector2(minf(460.0, size.x - 60.0), 0)
+	v.add_child(l)
+	var row := HFlowContainer.new()
+	v.add_child(row)
+	for c: Array in choices:
+		var f: Callable = c[1]
+		_button(row, str(c[0]), func() -> void:
+			_ask.queue_free()
+			_ask = null
+			f.call())
 
 
 ## M closes it too (Escape is MenuScreen's ui_cancel -> _on_back).
@@ -981,6 +1203,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	var k := event as InputEventKey
 	if k != null and k.pressed and not k.echo and (k.keycode == KEY_M or k.keycode == KEY_ESCAPE):
 		get_viewport().set_input_as_handled()
+		if _designer != null:
+			close_designer()   # back to the settings, not out of the menu
+			return
 		_close()
 		return
 	super(event)

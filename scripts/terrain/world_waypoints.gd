@@ -140,17 +140,12 @@ func sites(at: Vector2i) -> Array:
 			t["kind"] = "temple"
 			out.append(t)
 	if bool(st.get("towns", false)):
-		var rt := ceili(reach / MineBuildings.TOWN_REGION)
-		var r0 := Vector2i(floori(float(at.x) / MineBuildings.TOWN_REGION), floori(float(at.y) / MineBuildings.TOWN_REGION))
-		for dz in range(-rt, rt + 1):
-			for dx in range(-rt, rt + 1):
-				var r := r0 + Vector2i(dx, dz)
-				var t := MineBuildings.town_at(sd, r)
-				if t.is_empty() or (t.plots as Array).is_empty():
-					continue
-				var mid: Vector2i = t.mid
-				out.append({"kind": "town", "x": mid.x, "z": mid.y, "d": Vector2(mid - at).length(),
-						"laid": MineBuildings.towns_done.has("%d,%d" % [r.x, r.y])})
+		for t: Dictionary in MineBuildings.towns_near(sd, at, ceili(reach / MineBuildings.TOWN_REGION)):
+			if (t.plots as Array).is_empty():
+				continue
+			var mid: Vector2i = t.mid
+			out.append({"kind": "town", "x": mid.x, "z": mid.y, "d": Vector2(mid - at).length(),
+					"laid": MineBuildings.towns_done.has(t.key)})
 	if bool(st.get("dungeons", false)):
 		var rd := ceili(reach / DungeonWorld.REGION)
 		var r0 := Vector2i(floori(float(at.x) / DungeonWorld.REGION), floori(float(at.y) / DungeonWorld.REGION))
@@ -161,6 +156,7 @@ func sites(at: Vector2i) -> Array:
 				var sk := "%d:%s" % [sd, key]
 				if not _dungeons.has(sk):
 					var t := DungeonWorld.site_at(sd, r)
+					@warning_ignore("incompatible_ternary")
 					_dungeons[sk] = Vector2i(int(t.x), int(t.z)) if not t.is_empty() \
 							and not DungeonWorld.place(t, sea).is_empty() else null
 				var v = _dungeons[sk]

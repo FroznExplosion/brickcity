@@ -27,6 +27,7 @@ extends Node3D
 ##       left mouse (on foot, not building): shoot -- the ground breaks where hit
 
 const Presets := preload("res://scripts/terrain/worldgen_presets.gd")
+const Design := preload("res://scripts/terrain/world_design.gd")
 const Menu := preload("res://scripts/terrain/worldgen_menu.gd")
 const Builder := preload("res://scripts/terrain/mine_builder.gd")
 const Debris := preload("res://scripts/terrain/terrain_debris.gd")
@@ -526,6 +527,10 @@ func _ready() -> void:
 			# The generated land's pictures (Docs/TerrainGen2.md).
 			_farm_gate = preload("res://tools/shots/tgen_gate.gd").new()
 			_farm_gate.run(self)
+		elif "--gate=design" in OS.get_cmdline_user_args():
+			# The world designer (Docs/WorldDesigner.md).
+			_farm_gate = preload("res://tools/shots/design_gate.gd").new()
+			_farm_gate.run(self)
 		elif "--gate=look" in OS.get_cmdline_user_args():
 			_run_look_gate()
 		elif "--gate=cave" in OS.get_cmdline_user_args():
@@ -599,6 +604,7 @@ func _exit_tree() -> void:
 	# Every other scene expects the classic field.
 	_teardown()
 	BrickTerrain.set_generator(0)
+	MineBuildings.set_design({})
 	BrickTerrain.set_deep_tier(false)
 	BrickTerrain.reset_gen_params()
 	BrickTerrain.set_coarse_smooth_step(8)
@@ -624,6 +630,7 @@ func generate(s: Dictionary) -> void:
 	if not settings.is_empty():
 		save_edits(true)
 	settings = s.duplicate(true)
+	_open_design()
 	if waypoints != null:
 		waypoints._left = 0.0   # the new world's structures at the next look
 	_teardown()
@@ -672,6 +679,7 @@ func generate(s: Dictionary) -> void:
 			for kv in a.trim_prefix("--gen-set=").split(","):
 				var k := kv.get_slice("=", 0)
 				var v := kv.get_slice("=", 1)
+				@warning_ignore("incompatible_ternary")
 				settings.gen[k] = (v == "true") if v in ["true", "false"] else float(v)
 			print("[mine] gen-set %s" % a.trim_prefix("--gen-set="))
 	# A world made before the walkable tunnels (Docs/TerrainGen2.md 30) saved
@@ -681,6 +689,9 @@ func generate(s: Dictionary) -> void:
 		settings.gen["spaghetti_squash"] = 1.4
 		settings.gen["spaghetti_pinch"] = 0.5
 	BrickTerrain.set_gen_params(settings.gen)
+	# What the player drew over it (Docs/WorldDesigner.md), before any column.
+	BrickTerrain.set_design(settings.design)
+	MineBuildings.set_design(settings.design.towns)
 	# The ground's brick fill (Docs/TerrainRegions.md 11). Stage B: held, not
 	# drawn yet; region_fit_probe reads the same settings.
 	var fill: Dictionary = settings.get("bricks", Presets.DEFAULT_BRICKS)
@@ -1174,7 +1185,11 @@ func _find_spawn(want: Vector2i) -> Vector2i:
 # ---------------------------------------------------------------------------
 # Trees by biome
 
+var _has_trails := false
+
+
 func _cache_tree_rules() -> void:
+	_has_trails = not (settings.get("design", {}).get("trails", []) as Array).is_empty()
 	_tree_chance.clear()
 	_tree_variants.clear()
 	var trees: Dictionary = settings.get("trees", {})
@@ -1203,6 +1218,11 @@ func _tree_chance_at(x: int, z: int) -> float:
 	# Not in a lake (Docs/MineWater.md 14.8).
 	if BrickFluid.lake_top(x, z) != -2147483648:
 		return 0.0
+	# Nor on a designed trail, or against it.
+	if _has_trails:
+		for o in [Vector2i.ZERO, Vector2i(4, 0), Vector2i(-4, 0), Vector2i(0, 4), Vector2i(0, -4)]:
+			if BrickTerrain.trail_at(x + o.x, z + o.y):
+				return 0.0
 	var b := BrickTerrain.biome_at(x, z)
 	return _tree_chance[b] if b < _tree_chance.size() else 0.0
 
@@ -1341,11 +1361,11 @@ func _sight_step(eye: Vector3) -> void:
 	if water != null and water.get("sight") == null:
 		water.set("sight", sight)
 	var c := _eye_camera()
-	var view := (global_transform.basis.inverse() * c.global_basis).orthonormalized()
+	var eye_basis := (global_transform.basis.inverse() * c.global_basis).orthonormalized()
 	var vp := get_viewport().get_visible_rect().size
 	var half := CaveSight.half_view(c, vp.x / maxf(vp.y, 1.0))
 	var t0 := Time.get_ticks_usec()
-	var applied := sight.step(eye, view, half, _deep.radius, _deep.up, _deep.down)
+	var applied := sight.step(eye, eye_basis, half, _deep.radius, _deep.up, _deep.down)
 	t0 = Time.get_ticks_usec()
 	if applied:
 		_deep.apply_sight()
@@ -3624,10 +3644,105 @@ func _save_dir() -> String:
 
 
 ## One file per seed AND generator settings: an edit means nothing against
-## a different field.
+## a different field. A DESIGNED world has an id of its own instead
+## (Docs/WorldDesigner.md): it keeps its edits while its design and settings
+## change. The id of one designed over a plain world is that world's stem, so
+## its saves stay its saves.
 func save_path() -> String:
+	var id := str(settings.get("world_id", ""))
+	if id != "":
+		return _save_dir() + id + ".edits"
 	var key := "%s|%d" % [JSON.stringify(settings.get("gen", {}), "", true), int(settings.get("seed", 0))]
 	return _save_dir() + "%d_%08x.edits" % [int(settings.get("seed", 0)), key.hash() & 0xffffffff]
+
+
+## The world's id: its saves' stem.
+func world_id() -> String:
+	return save_path().get_file().get_basename()
+
+
+## The designed worlds saved (the menu's My worlds).
+func designed_worlds() -> Array:
+	return Design.worlds(_save_dir())
+
+
+## The regions of this world with saved edits (Vector2i, get_region_studs).
+func edited_regions() -> Array:
+	return Design.edited_regions(path_for_regions().get_basename())
+
+
+func regions_dir() -> String:
+	return _regions_dir(path_for_regions())
+
+
+## Would `s` without an id open a plain world that was designed since?
+func designed_plain(s: Dictionary) -> bool:
+	var was := settings
+	settings = s.duplicate(true)
+	settings.erase("world_id")
+	var stem := save_path().get_basename()
+	settings = was
+	return FileAccess.file_exists(stem + ".world")
+
+
+## The towns built in this world that `now` (settings with a design) has not
+## in the same place: each as MineBuildings.towns_near has it.
+func built_towns_gone(now: Dictionary) -> Array:
+	var off: Dictionary = now.design.towns.off
+	var kept := {}
+	for e: Dictionary in now.design.towns.extra:
+		kept["x%s" % str(e.id)] = true
+	var out: Array = []
+	for key: String in MineBuildings.towns_done:
+		var t := {}
+		if key.begins_with("x"):
+			if not kept.has(key):
+				for e: Dictionary in MineBuildings.town_extra:
+					if "x%s" % str(e.id) == key:
+						t = MineBuildings.town_extra_plan(e)
+		elif off.has(key) and not MineBuildings.town_off.has(key):
+			var p := key.split(",")
+			t = MineBuildings.town_at(int(settings.seed), Vector2i(int(p[0]), int(p[1])))
+		if not t.is_empty():
+			# Only plots something was built on.
+			t.plots = t.plots.filter(func(pl: Array) -> bool: return building_at(pl[0], Vector2i(int(pl[1].x), int(pl[1].z))))
+			if not (t.plots as Array).is_empty():
+				t["key"] = key
+				out.append(t)
+	return out
+
+
+## Did a town's tower go up on this plot?
+func building_at(corner: Vector2i, size: Vector2i) -> bool:
+	var plot := Rect2i(corner, size)
+	for b: Dictionary in MineBuildings.registry:
+		if plot.has_point(Vector2i(int((b.lo.x + b.hi.x) / 2.0), int((b.lo.z + b.hi.z) / 2.0))):
+			return true
+	return false
+
+
+## generate(), first thing: the design the settings bring, or the one kept for
+## a plain world that was designed since. Kept again in the world's file, and
+## the areas the player gave up (`clear_rects`) taken out of its saves while
+## nothing of it is loaded.
+func _open_design() -> void:
+	var rects: Array = settings.get("clear_rects", [])
+	settings.erase("clear_rects")
+	if str(settings.get("world_id", "")) == "":
+		var stem := save_path().get_basename()
+		var kept := Design.load_world(stem + ".world")
+		if not kept.is_empty():
+			var full := Presets.complete(kept)
+			full["design"] = kept.get("design", {})
+			full["world_id"] = stem.get_file()
+			settings = full
+	settings["design"] = Design.complete(settings.get("design", {}))
+	if str(settings.get("world_id", "")) == "":
+		return
+	Design.save_world(save_path().get_basename() + ".world", settings)
+	if not rects.is_empty():
+		print("[mine] design: %d changed cells cleared in %d areas" % [
+				Design.clear_saved(save_path().get_basename(), rects), rects.size()])
 
 
 ## The brick fill's calibration file: per seed, generator AND fill settings
@@ -5378,6 +5493,7 @@ func _gate_furnace(check: Callable) -> void:
 		if chests.item_of(key) == &"furnace":
 			fkey = key
 	if fkey == "":
+		@warning_ignore("incompatible_ternary")
 		print("[inv-gate] no furnace down: hand %s, target %s" % [inv.hand().id if inv.hand() != null else "none", builder.target])
 	check.call("RMB with a furnace puts one down, three slots", chests.count() == n0 + 1 and fkey != ""
 			and chests.slots_of(fkey).size() == Smelting.SLOTS)
@@ -7349,6 +7465,7 @@ func _run_stop_gate() -> void:
 			var mi := tile.get_node_or_null(NodePath(["Surface", "SurfaceUnder"][k])) as MeshInstance3D
 			if mi != null and mi.mesh is ArrayMesh and (mi.mesh as ArrayMesh).get_surface_count() > 0:
 				parts[k] += 1
+				@warning_ignore("integer_division")
 				parts[k + 2] += (mi.mesh as ArrayMesh).surface_get_array_index_len(0) / 3
 	print("[mine-stop] under split %.2f m: %d skins (%.2fM triangles), %d underground parts (%.2fM)"
 			% [BrickTerrain.get_under_split(), parts[0], parts[2] / 1e6, parts[1], parts[3] / 1e6])
@@ -7452,8 +7569,8 @@ func _sight_checkpoint(n: int, turns: int, at_turn: bool, xf: Transform3D) -> vo
 				held_meshes.append(g)
 				(g as GeometryInstance3D).visible = false
 	var eye := _eye()
-	var view := (global_transform.basis.inverse() * _eye_camera().global_basis).orthonormalized()
-	var age := sight.ray_age(eye, view)
+	var eye_basis := (global_transform.basis.inverse() * _eye_camera().global_basis).orthonormalized()
+	var age := sight.ray_age(eye, eye_basis)
 	var mode := sight.mode
 	var built0: int = _deep.built
 	await _held_frames(3, xf)
@@ -7468,7 +7585,7 @@ func _sight_checkpoint(n: int, turns: int, at_turn: bool, xf: Transform3D) -> vo
 			why.lag, why.waiting, ek, sight.landed_count()]
 	# The same rays cast now, from this eye, in one piece: does a fresh pass
 	# draw what the answer in use hides?
-	var fresh := BrickTerrain.cave_rays(eye, -view.z, 180.0, 180.0, CaveSight.AROUND_STEP_DEG,
+	var fresh := BrickTerrain.cave_rays(eye, -eye_basis.z, 180.0, 180.0, CaveSight.AROUND_STEP_DEG,
 			_deep.radius, _deep.up, _deep.down, 0, 1)
 	var fs: PackedInt32Array = fresh.sections
 	var fset := {}
@@ -8180,12 +8297,14 @@ func _mouth_path(t: Vector2i, floor_p: int) -> Array[Vector3i]:
 	var queue: Array[Vector3i] = []
 	for z in range(z0, z0 + 48):
 		for x in range(x0, x0 + 48):
+			@warning_ignore("confusable_local_declaration")
 			var c := Vector3i(x, int(top_of.call(x, z)) + 1, z)
 			from[c] = c
 			queue.append(c)
 	var best := Vector3i(0, 1 << 30, 0)
 	var head := 0
 	while head < queue.size() and queue.size() < 60000:
+		@warning_ignore("confusable_local_declaration")
 		var c := queue[head]
 		head += 1
 		if c.y < int(top_of.call(c.x, c.z)) - 1 and c.y < best.y:

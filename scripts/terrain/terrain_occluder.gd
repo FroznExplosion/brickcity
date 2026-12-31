@@ -21,6 +21,7 @@ static func arrays(tx: int, tz: int) -> Dictionary:
 	var ts := BrickTerrain.get_tile_studs()
 	var stud := BrickWorld.get_stud_metres()
 	var plate := BrickWorld.get_plate_metres()
+	@warning_ignore("integer_division")
 	var n := ts / CELL
 	var x0 := tx * ts
 	var z0 := tz * ts
