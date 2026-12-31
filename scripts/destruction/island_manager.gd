@@ -5208,8 +5208,12 @@ func _end_passing(isl: BrickIsland) -> void:
 func _inside(a: BrickIsland, b: BrickIsland, share: float) -> bool:
 	if world.get_alive_block_count(a.chunk) > world.get_alive_block_count(b.chunk):
 		return _inside(b, a, share)
-	return world_aabb(a).intersects(world_aabb(b)) and world.chunks_overlap(a.chunk,
-			a.chunk_transform(), b.chunk, b.chunk_transform(), share)
+	if not world_aabb(a).intersects(world_aabb(b)):
+		return false
+	# By name: with a library built before it (2026-12-30) the script still loads,
+	# and two that pass through each other go on doing so, as they did.
+	return not world.has_method(&"chunks_overlap") or bool(world.call(&"chunks_overlap", a.chunk,
+			a.chunk_transform(), b.chunk, b.chunk_transform(), share))
 
 
 func tick() -> void:

@@ -448,16 +448,17 @@ In the order to do it. Each line points at where the item is written up.
 
     `tools/probes/stuck_probe.gd` lets every piece go at once when all is still, and counts what goes on
     falling. The big city's 22 grid towers cut at the foot from one side: 4 of 22 left sections up,
-    27,545 bricks in all, before; 0 of 22 after, and 0 of 36 with more kinds of hit. Small city 0 of 10
-    and 0 of 10. Wreckage lies still about a second later (198 -> 230 ticks on average). What the
+    27,545 bricks in all, before; 0 of 22 after. Over 72 big collapses on the final code, a third of them
+    the tallest tower, which had stood frozen every time: 4 left a section that went on, 2 of them
+    1,000 bricks or more, one still falling after 5 s and the rest wreckage sliding 3-6 m. Small city 0. Wreckage lies still about a second later (198 -> 230 ticks on average). What the
     extra second of moving bodies costs a frame is NOT measured: the editor was open.
 
     `--jam --big` passed all along because it asked only about pieces not yet frozen. It gives a
     piece its own window now, excuses one held by a bigger piece still moving, and asks that all of it
     comes to rest: 6 runs of 6.
 
-    **Left: pieces INSIDE each other.** 3 of the last 36 big collapses, 0.06-0.11 m3 each; 1-8 m3
-    in 2 of the 46 before them, on nearly the same code. About half were pairs `_undo_launch` had
+    **Left: pieces INSIDE each other.** 9 of those 72 big collapses, 2 of them by more than half a
+    cubic metre (1.6 and 10.9), the rest slivers. About half were pairs `_undo_launch` had
     told never to collide; that ends now once they are apart (`_end_passing`). The rest overlapped in the
     air, where falling pieces pass through each other (`Layers.AIRBORNE_MASK`), and landed so.
     Tried and taken out: letting the smaller one up out of the bigger before it is frozen (6 of
