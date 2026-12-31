@@ -17,8 +17,11 @@ uniform float zoom_m = 300.0;                   // metres down the view's height
 uniform vec2 shift_m = vec2(0.0);
 uniform float aspect = 1.0;
 uniform bool xray = false;
-uniform float cut_top = 0.0;                    // cells off the top
-uniform float cut_side = 0.0;                   // cells off the near faces
+uniform vec3 clip_lo = vec3(0.0);               // cells sliced off each side
+uniform vec3 clip_hi = vec3(0.0);
+uniform vec4 brush = vec4(0.0);                 // the brush: middle (metres in the block), radius
+uniform int brush_kind = 0;                     // 0 none, 1 a ball, 2 straight down
+uniform vec3 brush_rgb = vec3(0.3, 0.9, 1.0);
 uniform int shown = 0xFFFF;                     // bit i: cave kind 16 + i
 uniform bool show_ores = false;
 uniform vec3 cave_rgb[12];
@@ -38,10 +41,7 @@ void fragment() {
 	vec2 q = (UV - vec2(0.5)) * zoom_m * vec2(aspect, 1.0) + shift_m;
 	// Just outside the block: from far off, rounding lost the cut faces.
 	vec3 o = size * 0.5 + r * q.x + u * q.y - d * length(size) * 1.5;
-	vec3 lo = vec3(0.0, cut_top * cell_m.y, 0.0), hi = size;
-	// The side cut takes the two faces turned to the eye.
-	if (d.x < 0.0) { hi.x -= cut_side * cell_m.x; } else { lo.x += cut_side * cell_m.x; }
-	if (d.z < 0.0) { hi.z -= cut_side * cell_m.z; } else { lo.z += cut_side * cell_m.z; }
+	vec3 lo = clip_lo * cell_m, hi = size - clip_hi * cell_m;
 	vec3 id = 1.0 / (abs(d) + 1e-6) * sign(d + 1e-9);
 	vec3 a = (lo - o) * id, b = (hi - o) * id;
 	vec3 mn = min(a, b), mx = max(a, b);
@@ -59,6 +59,7 @@ void fragment() {
 		float inside = 0.0;
 		vec3 ghost = vec3(0.0);
 		float ghost_a = 0.0;
+		float walked = max(t0, 0.0);
 		for (int i = 0; i < 480; i++) {
 			if (any(lessThan(c, clo)) || any(greaterThanEqual(c, chi))) {
 				break;
@@ -94,17 +95,27 @@ void fragment() {
 				}
 			}
 			if (hit) {
-				float dark = xray ? clamp(1.08 - float(i) * 0.0035, 0.35, 1.0) : clamp(1.0 - inside * 0.02, 0.4, 1.0);
+				float dark = xray ? clamp(1.08 - float(i) * 0.0035, 0.35, 1.0) : (inside > 0.0 ? clamp(0.72 - inside * 0.018, 0.3, 0.72) : 1.0);   // a hole is darker than the cut round it
 				float deep = xray ? 1.0 : 1.0 - 0.35 * float(c.y) / dims.y;
 				col = h * face * dark * deep;
 				if (kind == 7) {
 					col = mix(col, vec3(1.0, 0.86, 0.45), 0.55);
+				}
+				if (brush_kind > 0) {
+					// Where the brush will work: what is inside it, and its edge.
+					vec3 away = o + d * walked - brush.xyz;
+					if (brush_kind == 2) { away.y = 0.0; }
+					float far = length(away) / max(brush.w, 0.01);
+					if (far < 1.0) {
+						col = mix(col, brush_rgb, far > 0.92 ? 0.85 : 0.38);
+					}
 				}
 				break;
 			}
 			if (cave > 0) {
 				inside += 1.0;
 			}
+			walked = min(tm.x, min(tm.y, tm.z));
 			if (tm.x < tm.y && tm.x < tm.z) { c.x += st.x; tm.x += td.x; axis = 0; }
 			else if (tm.y < tm.z) { c.y += st.y; tm.y += td.y; axis = 1; }
 			else { c.z += st.z; tm.z += td.z; axis = 2; }

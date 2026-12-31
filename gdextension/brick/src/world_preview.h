@@ -25,6 +25,8 @@
 #include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/rect2i.hpp>
 #include <godot_cpp/variant/vector2i.hpp>
+#include <godot_cpp/variant/vector3.hpp>
+#include <godot_cpp/variant/vector3i.hpp>
 
 class WorldPreview : public godot::RefCounted {
     GDCLASS(WorldPreview, godot::RefCounted);
@@ -40,12 +42,29 @@ class WorldPreview : public godot::RefCounted {
     std::vector<std::shared_ptr<const brick::Design>> marks_;
 
     std::shared_ptr<const World> get() const;
-    void publish(std::shared_ptr<const brick::Design> d);
+    /// `ground`: it may change the ground (the river networks are made again).
+    void publish(std::shared_ptr<const brick::Design> d, bool ground = true);
 
 protected:
     static void _bind_methods();
 
 public:
+    /// What is round a place, for a stamp: a square of brush nodes 2 r across
+    /// {n, y (its middle's ground, metres over the sea), h, biome, cave, amount}.
+    godot::Dictionary grab(int x, int z, double r_m) const;
+    /// A grabbed piece of land put down: turned `turns` quarters, flipped, its
+    /// ground moved by `dy`, blended in at its edge.
+    void stamp(godot::Dictionary piece, int x, int z, int turns, bool flip, double dy);
+    /// Can a walker get from the cave at `at` (studs, metres up) to the open
+    /// ground? {"ok", "seen"}. And the shortest ramp out of it: [x, z, y, ...].
+    godot::Dictionary way_in(godot::Vector3 at) const;
+    godot::PackedFloat32Array way_out(godot::Vector3 at) const;
+    /// Can a boat so wide, high over the water and deep get from (x, z) to the
+    /// open sea? {"ok", "at" (the furthest it got), "berth"}.
+    godot::Dictionary boat_way(int x, int z, double width_m, double high_m, double deep_m) const;
+    /// Metres of rock over a place, and over the nearest open air above it.
+    double roof_over(godot::Vector3 at) const;
+
     enum Brush { RAISE = 0, SMOOTH, FLATTEN, BIOME, CAVES, CAVE_BIOME, ERASE };
 
     WorldPreview();
@@ -78,6 +97,17 @@ public:
     /// Rows [row0, row1) of the 3D view's block, RGBA8: x fastest, then DOWN
     /// from course `top_b` (`step_b` courses a cell), then z. A is the kind.
     godot::PackedByteArray block(int x0, int z0, int step, int nx, int top_b, int step_b, int ny, int row0, int row1) const;
+    /// The first cell shown along a ray through a block's cells (the 3D view's
+    /// own walk): from `o` along `d`, metres in the block's frame (y down), the
+    /// block clipped to cells [lo, hi). {} or {"pos", "cell",
+    /// "kind", "axis" (0 x, 1 y, 2 z: the way the face it met looks)}.
+    static godot::Dictionary pick(godot::PackedByteArray cells, godot::Vector3i dims, godot::Vector3 cell_m,
+            godot::Vector3 o, godot::Vector3 d, godot::Vector3i lo, godot::Vector3i hi, bool xray, int shown);
+    /// `cells` with `part` (size `ps`) laid in at `at`.
+    static godot::PackedByteArray paste(godot::PackedByteArray cells, godot::Vector3i dims, godot::PackedByteArray part,
+            godot::Vector3i at, godot::Vector3i ps);
+    /// The share of the ground's cells round a stud that are cave, down 100 m.
+    double cave_share(int x, int z, double r_m) const;
     /// What stands at a stud: height_m (over the sea), biome, cave biomes, water.
     godot::Dictionary column(int x, int z) const;
     godot::PackedColorArray cave_colours() const;
@@ -86,11 +116,11 @@ public:
     /// water. `blocked`: Rect2is no trail may cross (houses). It may begin and
     /// end anywhere within `from_r` / `to_r` studs. {"ok", "pts" (x, z, ...),
     /// "why" when not ok, "fords"}; not ok: the way to where it is stopped.
-    godot::Dictionary route(godot::Vector2i from, int from_r, godot::Vector2i to, int to_r, godot::Array blocked) const;
+    godot::Dictionary route(godot::Vector2i from, int from_r, godot::Vector2i to, int to_r, godot::Array blocked, double bridge_m) const;
     /// A trail's heights along `pts` (metres, absolute) and what is wrong with
     /// it: {"h", "cut" (metres dug or banked a point), "bad": [[i, why], ...],
     /// "grade" (the steepest), "length_m", "fords"}.
-    godot::Dictionary trail_profile(godot::PackedInt32Array pts) const;
+    godot::Dictionary trail_profile(godot::PackedInt32Array pts, godot::PackedInt32Array bridges) const;
 
     /// Saved cells (records of `size` bytes that begin with x, y, z as int32)
     /// without those over the Rect2is' columns (WorldDesign.clear_saved).

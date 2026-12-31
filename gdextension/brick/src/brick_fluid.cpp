@@ -508,6 +508,10 @@ uint32_t g_spring_cut = 0;   ///< a column's hash under this: a spring candidate
 /// this one's; the source is the course just under its top, in this column's
 /// air. NO_SPRING when none. Only the hashed few cost a column of their own.
 int spring_course(int x, int z, int gen_top) {
+    if (biomes_on()) {
+        const int own = design_spring(gen_params(), x, z);   // the player's (Docs/WorldDesigner.md 9)
+        if (own != INT_MIN) return own;
+    }
     if (!g_springs || !biomes_on()) return NO_SPRING;
     const uint32_t seed = (uint32_t)BrickTerrain::get_seed();
     static const int NX[4] = { 1, -1, 0, 0 }, NZ[4] = { 0, 0, 1, -1 };
@@ -522,7 +526,8 @@ int spring_course(int x, int z, int gen_top) {
         for (int yb = ground_bound_p(c) / 3; yb > c.sb; --yb) {
             if (biome_cell(c, seed, nx, yb, nz) != MAT_AIR) { top = yb; break; }
         }
-        if (top - 3 >= gen_top) return top - 1;
+        // (A cliff the design dug away has no spring in the air it left.)
+        if (top - 3 >= gen_top && (!c.dtunnel || biome_cell(c, seed, nx, top - 1, nz) != MAT_AIR)) return top - 1;
     }
     // A waterfall off a floating island's rim (Docs/TerrainGen2.md 4).
     const int fall = sky_fall_course(gen_params(), seed, x, z);
@@ -559,6 +564,11 @@ inline void gen_fluid(Cell &cl, int x, int b, int z, int gen_top, int spring_b =
     if (cap <= 0) return;
     if (g_sea_on && gen_top + 1 < g_sea_b && b > gen_top && b < g_sea_b) {
         cl.st = mk_st(F_WATER, K_SOURCE, true);
+        cl.amt = (uint8_t)cap;
+    } else if (g_sea_on && b < g_sea_b && b <= gen_top && gen_open && biomes_on()
+            && sea_cave_water(gen_params(), x, b, z)) {
+        // A designed sea cave: the sea's level inside the rock.
+        cl.st = mk_st(F_WATER, K_SOURCE, gen_top + 1 < g_sea_b);
         cl.amt = (uint8_t)cap;
     } else if (b < g_lava_b && b < gen_top && gen_open) {
         // Air under the ground and under the lava line is a cave: lava.
@@ -2385,6 +2395,7 @@ void mesh_tile_far(int tx, int tz, Array &water, Array &lava) {
         for (int bz = 0; bz < SX; bz += FAR_B) {
             for (int bx = 0; bx < SX; bx += FAR_B) {
                 int top = INT32_MIN, fl = 0, depth = 0;
+                bool under = false;   // rock over it: a cave's water, no daylight on it
                 for (int lz = bz; lz < bz + FAR_B; ++lz) {
                     for (int lx = bx; lx < bx + FAR_B; ++lx) {
                         const int x = tx * SX + lx, z = tz * SX + lz;
@@ -2398,7 +2409,7 @@ void mesh_tile_far(int tx, int tz, Array &water, Array &lava) {
                                 const int b = sbs[si] * SB + lb;
                                 const int t = top_units(x, b, z, c);
                                 if (c_ocean(c) && t == g_sea_b * CU) { found = true; break; }
-                                if (t > top) { top = t; fl = c_fluid(c); depth = c.amt; }
+                                if (t > top) { top = t; fl = c_fluid(c); depth = c.amt; under = s->gtop[lx + SX * lz] > b + 2; }
                                 found = true;
                                 break;
                             }
@@ -2410,7 +2421,7 @@ void mesh_tile_far(int tx, int tz, Array &water, Array &lava) {
                 const float x0 = (float)(tx * SX + bx) * STUD_M, x1 = (float)(tx * SX + bx + FAR_B) * STUD_M;
                 const float z0 = (float)(tz * SX + bz) * STUD_M, z1 = (float)(tz * SX + bz + FAR_B) * STUD_M;
                 const float y = (float)top * UNIT_M - TOP_SINK;
-                const Color cc(std::min(1.0f, (float)(depth + CU) / (float)(4 * CU)), 0.0f, 1.0f, 0.0f);   // b: sky level, open; a: no splash
+                const Color cc(std::min(1.0f, (float)(depth + CU) / (float)(4 * CU)), 0.0f, under ? 0.0f : 1.0f, 0.0f);   // b: sky level, open or a cave's; a: no splash
                 buf[fl].quad(Vector3(x0, y, z0), Vector3(x0, y, z1), Vector3(x1, y, z1), Vector3(x1, y, z0),
                         Vector3(0, 1, 0), cc);
             }

@@ -121,6 +121,12 @@ const PIECE_FRAMES := 180
 ## own tick takes back before anything is drawn (IslandManager._undo_launch).
 ## And FLUNG is one moved faster than JAM_FLUNG in ANY direction: half of those
 ## fired out of a falling section went sideways, which asking only "up" missed.
+##
+## It sees only what has not been frozen: a tower frozen where it stood, on its way
+## over, passed here for months (2026-12-30). Whether what WAS frozen had come down
+## is tools/probes/stuck_probe.gd. A piece is given its own settle window here and a
+## second more, not two seconds: a tall one is watched for longer before it is
+## frozen (IslandManager.SETTLE_TALL).
 const JAM_SLOW := 0.8
 const JAM_THROWN := 6.0
 const JAM_FLUNG := 45.0   ## MAX_DEBRIS_SPEED is 30
@@ -5646,11 +5652,11 @@ func _run_jam_pass() -> void:
 			prev_vy[isl] = v.y
 			if t % 10 != 0:
 				continue
-			if v.length() < JAM_SLOW and Time.get_ticks_msec() - isl.born_ms > 1500:
+			if v.length() < JAM_SLOW and Time.get_ticks_msec() - isl.born_ms > 1500 and not _jam_waits(isl, by_body):
 				stuck[isl] = int(stuck.get(isl, 0)) + 10
 			else:
 				stuck[isl] = 0
-			if int(stuck.get(isl, 0)) >= 60 and not reported.has(isl):
+			if int(stuck.get(isl, 0)) >= maxi(60, 30 + int(city.islands._slow_window(isl) * tps / 1000.0)) and not reported.has(isl):
 				reported[isl] = true
 				var kinds := _jam_touching(isl, by_body)
 				for k in kinds:
@@ -5678,6 +5684,7 @@ func _run_jam_pass() -> void:
 	_gate_ok("no piece hangs on another that is still falling",
 			int(on.get("falling piece", 0)) == 0, "%d" % int(on.get("falling piece", 0)))
 	_gate_ok("and hardly any hang at all", reported.size() <= 3, "%d stuck" % reported.size())
+	_gate_ok("and it all comes to rest", t_quiet >= 0, "after %d ticks" % t_quiet)
 	_gate_ok("and none is thrown out of another", thrown == 0,
 			"%d thrown, fastest up %.1f m/s" % [thrown, worst_up])
 	_gate_ok("nor flung any way at all", flung == 0,
@@ -5712,6 +5719,17 @@ func _jam_others(isl: BrickIsland, by_body: Dictionary) -> String:
 			what = "ground"
 		out += "\n[jam]       n (%.2f %.2f %.2f) %s" % [n.x, n.y, n.z, what]
 	return out
+
+## Is a piece slow because a bigger one that has come down is still on the move
+## against it? It is not settled until that one is (IslandManager._under_bigger):
+## at the foot of a tower going over it is held, not hung. The bigger one is never
+## excused itself, so a jam is still seen by its biggest piece.
+func _jam_waits(isl: BrickIsland, by_body: Dictionary) -> bool:
+	for ct in city.islands._contact_points(isl):
+		var o: BrickIsland = by_body.get((ct as Dictionary).collider)
+		if o != null and not o.settled and o.landed and o.body.mass > isl.body.mass:
+			return true
+	return false
 
 ## What a stuck piece's contacts are: standing structure, the ground, settled
 ## wreckage, or pieces still falling.

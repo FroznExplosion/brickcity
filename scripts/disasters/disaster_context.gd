@@ -19,6 +19,8 @@ var registry: BuildingRegistry
 var islands: IslandManager
 ## The fire service (fire_spread.gd), set by the director. ignite() goes here.
 var fire: FireSpread
+## Pieces carrying fire off a burning building, set by the director.
+var debris: BurningDebris
 ## SEVERAL DISASTERS AT ONCE (Docs/Disasters.md 22). Each disaster's sky,
 ## weather, lens, wind, rain, snow, storm and sea are kept apart, by `source`
 ## -- the disaster acting now, which the director sets round each one's tick

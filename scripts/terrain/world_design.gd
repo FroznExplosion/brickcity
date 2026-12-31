@@ -8,7 +8,11 @@ extends RefCounted
 ##     features  [{kind, x, z (studs), r (m), soft, amount, rough, biome, salt}]
 ##     rivers    [{pts [x, z, ...], width (m)}]          source to mouth
 ##     trails    [{pts, h [absolute m], width, material, from, to}]
-##     tunnels   [{pts [x, z, y (absolute m), ...], r (m)}]
+##     tunnels   [{op, pts [x, z, y (absolute m), ...], r (m)}], a "room" with
+##               rs, hs (a point), rough, sea, floor (design_shapes.gd)
+##     spans     [{kind, pts (two ends), width, rise, thick, gap}]   bridges
+##     springs   [{x, z, y}]   boats [{x, z, yaw}]
+##               (things put down together share a `g`)
 ##     reroute   the rivers' courses follow the designed ground
 ##     towns     {off {region key: true}, extra [{id, mid, n, seed, floors}]}
 ##     tiles     {Vector2i: PackedByteArray}              the brushes'
@@ -19,11 +23,11 @@ extends RefCounted
 ##
 ## Preloaded by path, not named (as worldgen_presets.gd).
 
-const LISTS := ["features", "rivers", "trails", "tunnels"]
+const LISTS := ["features", "rivers", "trails", "tunnels", "spans", "springs", "boats"]
 
 
 static func blank() -> Dictionary:
-	return {"features": [], "rivers": [], "trails": [], "tunnels": [], "reroute": false,
+	return {"features": [], "rivers": [], "trails": [], "tunnels": [], "spans": [], "springs": [], "boats": [], "reroute": false,
 			"towns": {"off": {}, "extra": []}, "tiles": {}}
 
 

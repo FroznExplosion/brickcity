@@ -115,6 +115,8 @@ func _draw() -> void:
 	z.map.centre = Vector2i(0, 0)
 	z.changed()
 	await _quiet()
+	z.set_layout(0)
+	await _quiet()
 	var T: Dictionary = z.Tool
 	var c := Vector2(0, 0)
 	# Brushes by hand.
@@ -187,29 +189,7 @@ func _draw() -> void:
 	await _w._shot(UserPaths.DEV + "design_map_caves.png")
 	z.map.mode = 0
 	z.map.centre = Vector2i(100, 100)
-	z.show_3d(true)
-	await _quiet()
-	# A click before any of the view's boxes was touched (it failed once).
-	var first := [0]
-	z.view.picked.connect(func(_a, _b, _c) -> void: first[0] += 1, CONNECT_ONE_SHOT)
-	await _w._click(z.view.get_global_rect().get_center())
-	check("a click in the 3D view untouched: '%s'" % z._status.text, first[0] == 1)
-	await _w._shot(UserPaths.DEV + "design_3d.png")
-	z.view.set_cuts(0.0, 0.45)
-	await _w._frames(3)
-	await _w._shot(UserPaths.DEV + "design_3d_cut.png")
-	z.view.set_cuts(0.0, 0.0)
-	z._xray_box.button_pressed = true
-	await _w._frames(3)
-	await _w._shot(UserPaths.DEV + "design_3d_xray.png")
-	z.view.set_shown(1 << 3)
-	await _w._frames(3)
-	await _w._shot(UserPaths.DEV + "design_3d_crystal.png")
-	var said := [0]
-	z.view.picked.connect(func(_a, _b, _c) -> void: said[0] += 1)
-	z.view.set_shown(0xFFFF)
-	await _w._click(z.view.get_global_rect().get_center())
-	check("a click in the 3D view says what is there: '%s'" % z._status.text, said[0] == 1)
+	await _edit_3d(z)
 	var cut: Array = MenuFit.audit(z, _w.get_viewport().get_visible_rect())
 	check("nothing of the page is cut off (%d)" % cut.size(), cut.is_empty())
 	if not cut.is_empty():
@@ -218,6 +198,124 @@ func _draw() -> void:
 	if _w._menu != null:
 		_w.toggle_menu()
 	await _w._frames(5)
+
+
+## Editing in the 3D view (Docs/WorldDesigner.md 6), by the mouse.
+func _edit_3d(z) -> void:
+	var T: Dictionary = z.Tool
+	z._set_tool(T.LOOK)
+	z.map.scale_studs = 3.0
+	z.set_layout(1)
+	await _quiet()
+	check("the 3D view starts where the map is (%s, %s)" % [z.view.centre, z.map.centre], z.view.centre == z.map.centre)
+	check("and its area is on the map", z.map.view_rect().encloses(z.view.area()))
+	await _w._shot(UserPaths.DEV + "design_both.png")
+	var tab: Rect2 = z._box_tab()
+	var from: Vector2 = z.map.get_global_transform_with_canvas() * tab.get_center()
+	await _drag(from, from + Vector2(-60, 40))
+	await _quiet()
+	var want: Vector2 = Vector2(z.map.centre) + Vector2(-60, 40) * z.map.scale_studs
+	check("the box is dragged on the map: %s" % z.view.centre, Vector2(z.view.centre).distance_to(want) < 12.0
+			and int(z.view._made.x0) == z.view.area().position.x)
+	z.set_layout(2)
+	await _quiet()
+	await _w._shot(UserPaths.DEV + "design_3d.png")
+	# A click before any of the view's boxes was touched (it failed once).
+	var mid: Vector2 = z.view.get_global_rect().get_center()
+	z._status.text = ""
+	await _w._click(mid)
+	check("a click in the 3D view says what is there: '%s'" % z._status.text, z._status.text != "")
+	# Sliced, then a ball carved on the cut face: all of it is dug.
+	(z._side_sliders[0] as HSlider).value = 0.5
+	(z._side_sliders[1] as HSlider).value = 0.3
+	await _w._frames(3)
+	var lo: Vector3 = z.view._lo
+	var hi: Vector3 = z.view._hi
+	z._set_tool(T.CARVE)
+	z.ball = 13.0
+	var digs: int = z.d.tunnels.size()
+	var spot: Vector2 = mid + Vector2(30, 60)
+	var hit: Dictionary = z.view.hit_at(z.view.get_global_transform_with_canvas().affine_inverse() * spot)
+	var t := Time.get_ticks_msec()
+	await _w._click(spot)
+	await _quiet()
+	print("[design-gate] carved and shown in %d ms (with the click's own frames): %s" % [Time.get_ticks_msec() - t, z._status.text])
+	check("a click with Carve digs a ball where it points", z.d.tunnels.size() == digs + 1
+			and Vector3(z.d.tunnels.back().pts[0], z.d.tunnels.back().pts[2], z.d.tunnels.back().pts[1]).distance_to(hit.at) < 0.6)
+	var open := 0
+	var hidden := 0
+	for i in 8:
+		var o := Vector3(1 if i & 1 else -1, 1 if i & 2 else -1, 1 if i & 4 else -1) * 5.5
+		var q: Vector3 = hit.at + Vector3(o.x / 0.35, o.y, o.z / 0.35)
+		var kind: int = z.pv.block(int(q.x), int(q.z), 1, 1, floori(q.y / 0.42), 1, 1, 0, 1)[3]
+		open += int(kind == 0 or kind >= 16 or kind == 5)
+		var cell: Vector3 = z.view.to_block(q) / Vector3(z.view._made.step * 0.35, 1, z.view._made.step * 0.35)
+		hidden += int(cell.x < z.view._lo.x or cell.x >= 128 - z.view._hi.x or cell.z < z.view._lo.z or cell.z >= 128 - z.view._hi.z)
+	check("all of the ball is dug, the half the slice hides too (%d of 8 corners, %d of them hidden)" % [open, hidden], open == 8 and hidden > 0)
+	check("the slice stayed as it was", z.view._lo == lo and z.view._hi == hi)
+	await _drag(spot + Vector2(-90, -40), spot + Vector2(-20, -5))
+	await _quiet()
+	check("a drag digs a run (%d points)" % (z.d.tunnels.back().pts.size() / 3), z.d.tunnels.size() == digs + 2
+			and z.d.tunnels.back().pts.size() >= 6)
+	# On the face it began on: not into the hole the first ball left.
+	var dug: Array = z.d.tunnels.back().pts
+	var flat := [0.0, 0.0]
+	for i in range(0, dug.size(), 3):
+		flat[0] = maxf(flat[0], absf(dug[i] - dug[0]))
+		flat[1] = maxf(flat[1], absf(dug[i + 1] - dug[1]))
+	check("and keeps to the face it began on (%.1f, %.1f studs off it)" % [flat[0], flat[1]], minf(flat[0], flat[1]) < 0.2)
+	var turned: Vector2 = z.view._turn
+	z.view._zoom = 0.6
+	z.view._place()
+	await _w._frames(2)
+	await _w._shot(UserPaths.DEV + "design_3d_carve.png")
+	z.view._zoom = 1.2
+	z.view._place()
+	await _w._frames(2)
+	# Moved.
+	z._set_tool(T.MOVE)
+	var p0: Array = z.d.tunnels[digs].pts.duplicate()
+	var p1: Array = z.d.tunnels[digs + 1].pts.duplicate()
+	await _drag(spot + Vector2(0, 0), spot + Vector2(70, 10))
+	await _quiet()
+	check("a carved place is dragged elsewhere (%s)" % z._sel_name(), z.d.tunnels[digs].pts != p0 or z.d.tunnels[digs + 1].pts != p1)
+	await _w._key(KEY_DELETE)
+	await _quiet()
+	check("Delete takes it away", z.d.tunnels.size() == digs + 1)
+	z.undo()
+	await _quiet()
+	check("undo brings it back", z.d.tunnels.size() == digs + 2)
+	check("editing never turned the view", z.view._turn == turned)
+	# The ground's tools work there too.
+	z.view.unslice()
+	z._set_tool(T.RAISE)
+	z.radius = 20.0
+	z.height = 40.0
+	await _w._frames(3)
+	var top: Dictionary = z.view.hit_at(z.view.size * Vector2(0.4, 0.42))
+	if not top.is_empty():
+		var h0 := float(z.pv.column(top.stud.x, top.stud.y).height_m)
+		await _w._click(z.view.get_global_transform_with_canvas() * (z.view.size * Vector2(0.4, 0.42)))
+		await _quiet()
+		var h1 := float(z.pv.column(top.stud.x, top.stud.y).height_m)
+		check("Raise works in 3D (%.1f -> %.1f m)" % [h0, h1], h1 > h0 + 5.0)
+	z._xray_box.button_pressed = true
+	await _w._frames(3)
+	await _w._shot(UserPaths.DEV + "design_3d_xray.png")
+	z._xray_box.button_pressed = false
+	# The map's caves tool says what it did.
+	z.set_layout(1)
+	z._set_tool(T.CAVES)
+	z.caves = 4.0
+	z.radius = 60.0
+	await _quiet()
+	check("a cave tool opens the map at its depth", z.map.mode == 2)
+	await _w._click(_at(z, Vector2(z.map.centre)))
+	await _quiet()
+	check("Cave amount says what it did: '%s'" % z._status.text, "% now" in z._status.text)
+	await _w._shot(UserPaths.DEV + "design_both_caves.png")
+	z._set_tool(T.LOOK)
+	check("and the picture goes back after", z.map.mode == 0)
 
 
 func _made() -> void:

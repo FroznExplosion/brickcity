@@ -183,6 +183,7 @@ func setup(city: Node3D, kinds: Array = []) -> void:
 	debris.name = "BurningDebris"
 	add_child(debris)
 	debris.setup(ctx, fire)
+	ctx.debris = debris
 	_layer = CanvasLayer.new()
 	_layer.layer = 5
 	add_child(_layer)

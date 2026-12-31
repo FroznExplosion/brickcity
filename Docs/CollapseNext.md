@@ -6,7 +6,7 @@ to do it**, with the evidence for each and how to tell it is fixed. What was bui
 a second" on); the user's priorities are the ones reported in play — lag on the first hit, a pause
 before anything falls, things hanging in mid-air, things drawn that are not there.
 
-Last updated **2026-10-13**. First written 2026-10-03; items keep their numbers, because commits
+Last updated **2026-12-30** (item 31). First written 2026-10-03; items keep their numbers, because commits
 cite them ("CollapseNext.md 1.1"), and a finished one is struck, not removed.
 
 **The test for a collapse rule (user, 2026-10-13): is that what a real brick model does?** The aim
@@ -22,6 +22,7 @@ at); `tools/probes/collapse_probe.gd`,
 `float_probe.gd`, `cap_probe.gd`, `shell_probe.gd`, `interior_probe.gd`, `interior_group_probe.gd`,
 `barrage_probe.gd`, `stud_strength_probe.gd`, `blast_ring_probe.gd`, `seam_probe.gd`, `push_probe.gd`,
 `heap_probe.gd`, `crack_probe.gd`,
+`stuck_probe.gd` (one collapse a run: a couple of dozen, `--big --pick=N`), `launch_probe.gd`,
 `storey_probe.gd`,
 `far_rules_probe.gd`, `shellhit_probe.gd` (the last three are sections of collapse_probe run in a city of their own). Timing passes (`--shot`,
 `--stress`, `--big --shot`) only with the editor closed and no other chat running Godot.
@@ -433,6 +434,49 @@ In the order to do it. Each line points at where the item is written up.
     (`JAM_SLOW`) is "settling" now (`CityScene._jam_touching`); in the air, or faster, it is
     still falling. Three runs since, 4 of 4 each.
 16. `--play`: the pawn's duck-under check, about one run in twelve.
+
+**Large collapses freezing part way (2026-12-30)**
+31. ~~**"Falling pieces get stuck in each other", near every other large building** (user)~~ --
+    fixed. They were not caught: they were FROZEN on the way down. A piece
+    settled when its MIDDLE was under 0.5 m/s and its spin under half a radian a second for 0.7 s,
+    and a 100 m tower going over looks like that for its first seconds. The scrap it stood on, lighter,
+    had settled first, and a frozen piece is a post: 10,480 bricks, their weight 3.2 m past what was
+    under them, stood on 117. Now (`IslandManager`):
+    - slow is the speed of the FASTEST PART of it (`_part_speed`);
+    - the windows grow with the root of its size past 5 m (`SETTLE_TALL`);
+    - nothing is frozen while a bigger piece that is not touches it (`_under_bigger`).
+
+    `tools/probes/stuck_probe.gd` lets every piece go at once when all is still, and counts what goes on
+    falling. The big city's 22 grid towers cut at the foot from one side: 4 of 22 left sections up,
+    27,545 bricks in all, before; 0 of 22 after. Over 72 big collapses on the final code, a third of them
+    the tallest tower, which had stood frozen every time: 4 left a section that went on, 2 of them
+    1,000 bricks or more, one still falling after 5 s and the rest wreckage sliding 3-6 m. Small city 0. Wreckage lies still about a second later (198 -> 230 ticks on average). What the
+    extra second costs, `--big --shot` (every tall tower at once), 2026-12-30, `main` before all of
+    this against after: 40% more boxes moving on average (8,100 -> 11,300, 7 runs each, whatever the
+    load). Alone on the machine, 3 runs before and only 1 after: both hold 60 fps, 3-6 and 5 frames
+    of 906 over 33 ms, the physics step 0.5-0.8 ms a frame and 0.7. With other chats' tests running,
+    2 of 6 runs after had it at 4.3-4.6 ms and 61-67 frames over 33 ms, and none before went past
+    1.5: they may have had the busier minutes, or it is dearer when the CPU is short. One clean run
+    is not an answer; more are owed.
+
+    `--jam --big` passed all along because it asked only about pieces not yet frozen. It gives a
+    piece its own window now, excuses one held by a bigger piece still moving, and asks that all of it
+    comes to rest: 6 runs of 6.
+
+    **Pieces INSIDE each other: fixed 2026-12-30.** 9 of 46 big collapses, 16 m3 in all, before;
+    0 of the same 46 after (stuck_probe: the three tallest towers `rake` by 8 seeds, all 22 `side`).
+    Pieces pass through each other in the air, and two hollow ones whose walls cross cannot be moved
+    apart once they are down: letting the smaller up out of the bigger jammed it under a third (6 of
+    24), and a centimetre of side clearance changed nothing. So they break there instead:
+    - before a piece is frozen, the bricks of the smaller that are in the other go as crumbs
+      (`IslandManager._crush_overlap`), by the DETACH of any shed group, so a client, a save and a
+      replay lose the same ones. Mostly 0-3 bricks a collapse; the most seen, 316;
+    - the furniture a wreck's rooms are given once somebody is near is left out where another piece
+      lies (`clear_laid`). It was what was left after the first, and nothing had moved:
+      the pieces had more bricks than when they were frozen.
+
+    `crush_probe` has both by hand. Not covered: a piece in a STANDING building, 0.05-0.14 m3,
+    three times in some 120 runs; and wreckage asleep, which has no collision and is not asked.
 
 ---
 

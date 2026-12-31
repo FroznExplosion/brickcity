@@ -30,11 +30,17 @@ func _on_phase(p: Phase) -> void:
 			if ctx.fire != null:
 				ctx.fire.douse()
 				ctx.fire.spread_mul = 1.0
+			if ctx.debris != null:
+				ctx.debris.spend()
 
 
 func _tick_active(_dt: float) -> void:
-	# Over when the fire is -- give it a few seconds to take first.
-	if phase_t > 5.0 and (ctx.fire == null or not ctx.fire.is_burning()):
+	# Over when the fire is -- give it a few seconds to take first. A piece still
+	# falling with flames on it is the fire too: one came down in the three
+	# seconds of ENDING and lit the building again, with the disaster over
+	# (disaster_probe, 2026-12-30).
+	if phase_t > 5.0 and (ctx.fire == null or not ctx.fire.is_burning()) \
+			and (ctx.debris == null or not ctx.debris.may_light()):
 		end_now()
 
 

@@ -63,12 +63,52 @@ struct DesignLine {
     std::vector<float> p;   ///< x, z (metres), height (absolute metres; trails only) a point
     float width = 3.0f;     ///< metres
     int material = 0;
+    std::vector<uint8_t> bridged;   ///< a trail's pieces that are bridges: no ground is moved
     int count() const { return (int)(p.size() / 3); }
 };
 
+/// Something dug underground: a run of balls from a to b (a == b: one ball).
+/// A TUNNEL has rough walls and a floor to walk on; the 3D brushes' CARVE,
+/// FILL and BIOME are plain balls, so what is cut is what was shown. A later
+/// one wins where they overlap (carved, then filled: rock again).
+/// A ROOM is a cavern: a and b are on its FLOOR, `r` is half its width and `h`
+/// its height (at a; r2, h2 at b), its roof a vault. With `sea` it is a sea
+/// cave: what is open in it under the sea line is the sea's water, and rock is
+/// kept round it so the caves beside it stay dry.
+enum DigOp { DIG_TUNNEL = 0, DIG_CARVE, DIG_FILL, DIG_BIOME, DIG_ROOM, DIG_COUNT };
 struct DesignTunnel {
     float ax, ay, az, bx, by, bz;   ///< absolute metres
     float r;
+    int op = DIG_TUNNEL;
+    int biome = -1;                 ///< DIG_BIOME's
+    float r2 = 0.0f, h = 0.0f, h2 = 0.0f, rough = 0.0f;   ///< DIG_ROOM's
+    bool sea = false;
+    int floor = 0;                  ///< the material of its floor, 0 the rock's
+    /// Metres from its line past which nothing of it reaches.
+    float reach() const { return (op == DIG_ROOM ? (r > r2 ? r : r2) * 1.3f + (sea ? 6.0f : 1.0f) : r * 1.3f + 1.0f); }
+};
+
+/// A BRIDGE: ground (or planks) OVER the ground, made as a floating island's
+/// runs are (BColumn::sky_*), so every reader of the world knows it already.
+/// a and b are its deck's top at the ends, absolute metres.
+enum SpanKind { SPAN_ROCK = 0, SPAN_WOOD, SPAN_STONE, SPAN_ROPE, SPAN_COUNT };
+struct DesignSpan {
+    float ax, ay, az, bx, by, bz;
+    float width = 3.0f;     ///< metres, between its rails
+    float rise = 0.0f;      ///< metres the middle stands over the line of its ends (a rope's hangs)
+    float thick = 2.0f;     ///< metres of rock at the middle (SPAN_ROCK)
+    float gap = 8.0f;       ///< metres between its legs, 0 none
+    int kind = SPAN_ROCK;
+    uint32_t salt = 0;
+    float reach() const { return width * 0.5f * (kind == SPAN_ROCK ? 1.9f : 1.0f) + 3.0f; }
+};
+/// A run of courses of a span over one column. `leg`: it goes on down to the
+/// ground. Materials 0: the ground's own there.
+struct SpanRun {
+    int lo = 0, hi = 0;
+    bool leg = false;
+    uint8_t top = 0, under = 0, stone = 0, ud = 0;
+    uint16_t span = 0;
 };
 
 /// What the design says of one column, besides its height.
@@ -77,7 +117,9 @@ struct DesignAt {
     int cave_biome = -1;
     float caves = 1.0f;
     float ridge = 0.0f;     ///< how much of a mountain's rock and overhangs it takes
-    bool tunnel = false;    ///< a tunnel passes over or under it
+    bool tunnel = false;    ///< something is dug over or under it
+    bool sea = false;       ///< a sea cave is in reach of it
+    float dug_lo = 1e9f;    ///< the lowest anything is dug, absolute metres
 };
 
 struct TrailAt {
@@ -92,6 +134,10 @@ public:
     std::vector<DesignFeature> features;
     std::vector<DesignLine> rivers, trails;
     std::vector<DesignTunnel> tunnels;
+    std::vector<DesignSpan> spans;
+    /// Springs out of a rock face: column key(x, z) -> the course it runs from.
+    std::unordered_map<int64_t, int> springs;
+    bool any_sea = false;   ///< derived: a sea cave is among the digs
     /// The river networks are worked out over the ground AS DESIGNED. Off, they
     /// keep the courses they had, and cut through what was raised over them.
     bool reroute = false;
@@ -99,7 +145,7 @@ public:
 
     /// The lookup buckets, after the lists change.
     void index();
-    bool empty() const { return features.empty() && rivers.empty() && trails.empty() && tunnels.empty() && tiles.empty(); }
+    bool empty() const { return features.empty() && rivers.empty() && trails.empty() && tunnels.empty() && tiles.empty() && spans.empty() && springs.empty(); }
 
     /// The ground at (x, z) studs, metres over the sea line, `h` as generated.
     float height(float h, int x, int z) const;
@@ -107,14 +153,29 @@ public:
     DesignAt at(int x, int z) const;
     TrailAt trail(int x, int z) const;
     bool dry(float fx, float fz) const;
-    /// Is the cell's middle (metres) in a dug tunnel?
-    bool carved(float fx, float fy, float fz) const;
+    /// The cell's middle (metres): 1 dug out, -1 filled in, 0 as generated.
+    int dug(float fx, float fy, float fz) const;
+    /// The underground biome painted there, -1 none.
+    int dug_biome(float fx, float fy, float fz) const;
+    /// The floor of a cavern under the cell's middle (the cell is its first
+    /// under the air): its material, 0 none said.
+    int dug_floor(float fx, float fy, float fz) const;
+    /// Is an open cell there, under the sea line, a sea cave's water?
+    bool sea_wet(float fx, float fy, float fz) const;
+    /// The bridges over a column: their runs, at most `most`; how many.
+    int span_runs(int x, int z, SpanRun *out, int most) const;
+    bool span_near(int x, int z) const;
+    /// ... or over any column of a rectangle of studs.
+    bool span_near_rect(int x0, int z0, int x1, int z1) const;
+    /// Do this and `o` make the same ground, biomes and rivers (they may differ
+    /// underground and in their trails)? The river networks and lakes keep.
+    bool same_ground(const Design &o) const;
 
     static int64_t key(int a, int b) { return ((int64_t)a << 32) ^ (int64_t)(uint32_t)b; }
     const DesignTile *tile_at(int nx, int nz, int &i) const;
 
 private:
-    std::unordered_map<int64_t, std::vector<uint32_t>> fb_, tb_, ub_;   ///< features, trail pieces, tunnels
+    std::unordered_map<int64_t, std::vector<uint32_t>> fb_, tb_, ub_, sb_;   ///< features, trail pieces, tunnels, spans
     struct Piece {
         uint32_t line, seg;
     };

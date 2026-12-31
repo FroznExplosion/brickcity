@@ -51,6 +51,8 @@ static func table() -> Dictionary:
 		&"world_menu": [_key(KEY_M), null],
 		# Waypoints on the structures near (WorldWaypoints, MinePuzzles.md 21.15).
 		&"waypoints": [_key(KEY_N), null],
+		# A boat's helm, taken and let go (MineBoats; only on its deck).
+		&"helm": [_key(KEY_H), null],
 		&"pause": [null, _button(JOY_BUTTON_START)],
 		# Menus: A takes, B goes back (the d-pad and left stick already move
 		# the focus in Godot's own ui_ actions).

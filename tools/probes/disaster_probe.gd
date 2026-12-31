@@ -82,6 +82,7 @@ func _run() -> void:
 	if only == "" or "fire" in only:
 		_check_fire_alone()
 		await _check_fire(city, dir)
+		await _check_fire_over(city, dir)
 		await _check_fire_climbs(city, dir)
 	if only == "" or "lightning" in only:
 		await _check_lightning(city, dir)
@@ -313,6 +314,66 @@ func _check_fire_climbs(city: Node3D, dir: DisasterDirector) -> void:
 			"storey %s after %.0f s; %d brick(s) burning at the most" % [climbed.keys(), n / 30.0,
 			(dir.fire as BrickFire).peak_bricks])
 	await _until_out(dir)
+
+
+## A piece still falling with flames on it when the fire under it goes out: the
+## disaster waits for it, and one that is ended first (Shift+H) is not lit
+## again by it. It landed in ENDING and lit the building, in 3 runs of 9
+## (2026-12-30: "and went out, ending the disaster").
+func _check_fire_over(city: Node3D, dir: DisasterDirector) -> void:
+	print("a fire that is over stays over")
+	await _until_out(dir)
+	dir.debris.douse()
+	var world: BrickWorld = city.world
+	var chunk := world.create_chunk(Vector3i.ZERO, TowerRecipe.chunk_dims(12, 12, 6))
+	TowerRecipe.build(world, chunk, city.palette, 12, 12, 6)
+	world.set_chunk_transform(chunk, Transform3D(Basis(), Vector3(0.0, 60.0, 0.0)))
+	_ok("a fire starts", dir.start("fire"))
+	var bf: BuildingFire = dir.current
+	var ids := PackedInt32Array(range(world.get_block_count(chunk)))
+	var isl: BrickIsland = city.islands.spawn(chunk, ids, Vector3.ZERO, Vector3.ZERO, -1, -1,
+			Vector3.INF, true)
+	if isl == null:
+		_ok("a piece to carry it", false)
+		return
+	isl.disposable = false
+	city.islands.audit_enabled = false   # it would wake what hangs there
+	var t := 0
+	while bf.phase != Disaster.Phase.ACTIVE and t < 30 * 10:
+		await physics_frame
+		t += 1
+	# The fire put out as it starts, so that nothing burns but this piece: a real
+	# one drops pieces of its own, alight.
+	await _ticks(2)
+	var at: Vector3 = bf.lit.get("point", Vector3.INF)
+	dir.fire.douse()
+	isl.body.freeze = true   # held up there: falling, for as long as this asks
+	city.islands.hold_awake(isl, 60000)   # or it is slow, settles, and has landed
+	dir.debris.douse()
+	dir.debris.catch_piece(isl)
+	await _ticks(30 * 6)   # past the 5 s it is given to take; the piece burns 12
+	_ok("the fire out and a piece alight still falling: not over yet",
+			not dir.fire.is_burning() and is_instance_valid(bf) and bf.phase == Disaster.Phase.ACTIVE,
+			"burning %s, running %s, the piece alight %s" % [dir.fire.is_burning(), dir.is_running(),
+			dir.debris.is_burning(isl)])
+	dir.stop()
+	await _ticks(2)
+	var lit0 := dir.debris.landed_lit
+	isl.settled_ms = Time.get_ticks_msec()   # or it is put to sleep, and out
+	isl.body.global_position = at
+	isl.settled = true   # it lands, in ENDING, against the wall that burnt
+	await _ticks(30 * 5)
+	_ok("ended, a piece that lands lights nothing", not dir.is_running()
+			and dir.debris.landed_lit == lit0 and not dir.fire.is_burning() and isl.is_valid(),
+			"running %s, lit %d, burning %s, the piece there %s" % [dir.is_running(),
+			dir.debris.landed_lit - lit0, dir.fire.is_burning(), isl.is_valid()])
+	_ok("where there was something to light", at != Vector3.INF and dir.ctx.ignite(at, 0.5), str(at))
+	dir.fire.douse()
+	city.islands.audit_enabled = true
+	isl.settled = false
+	dir.debris.douse()
+	if isl.is_valid():
+		city.islands._retire(isl, city.islands.islands.find(isl))
 
 
 func _check_fire(city: Node3D, dir: DisasterDirector) -> void:

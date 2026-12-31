@@ -1215,6 +1215,18 @@ public:
     /// the order first found, as x, y, z triples. CityScene._wreck_settled's
     /// walk: in script it was a Dictionary a brick and 12-31 ms for a piece of
     /// 4,000-8,000 bricks coming to rest.
+    /// Is any brick of `a` inside a brick of `b`, each where its transform puts
+    /// it? Asked of each brick's middle and the corners of the box `share` of
+    /// its size round it: 0.9 is all but touching, 0.6 a fifth of a brick deep.
+    /// Ask with the smaller as `a` -- it is the one walked. A long brick crossing
+    /// `b` between those points is missed; its neighbours seldom are too.
+    bool chunks_overlap(int a, const Transform3D &a_xform, int b, const Transform3D &b_xform,
+            double share) const;
+    /// Every brick of `a` that is, asked at a point a cell over the same box, so
+    /// a long brick across `b` is not missed. For a piece about to be frozen, not
+    /// for every tick.
+    PackedInt32Array overlapping_blocks(int a, const Transform3D &a_xform, int b,
+            const Transform3D &b_xform, double share) const;
     PackedInt32Array rest_contacts(int piece_chunk, const Transform3D &piece_xform,
             int building_chunk) const;
 
@@ -1436,6 +1448,9 @@ public:
     int64_t get_seed() const;
 
 private:
+    /// chunks_overlap, and with `all` the bricks that do instead of the first.
+    bool find_overlap(int a, const Transform3D &a_xform, int b, const Transform3D &b_xform,
+            double share, PackedInt32Array *all) const;
     // AIWorld walks chunk occupancy cell by cell and has to read it directly --
     // that is the whole reason it lives in this extension (AIPlan R1). It reads;
     // it never writes.

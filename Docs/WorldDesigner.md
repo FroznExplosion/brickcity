@@ -32,7 +32,8 @@ makes another and shares the untouched tiles.
 | Raise, mountain | after the terraces, before biomes and rivers; under the sea line it floods |
 | Biome | any place but the sea's floor; the edge is ragged by itself |
 | Caves x, cave biome | the column's cave families x; the biome only at the depths it lives at |
-| Tunnel | a rough tube; the only cave that may take the top course (its mouth) |
+| Carve, fill, cave biome in 3D | plain balls at any depth, a run of them a stroke; the later wins; carving may open the ground |
+| Tunnel | a rough tube with a floor to walk on |
 | River | source to mouth; the mouth takes the sea's level, or the river's it meets, or ends; waterfalls by the generator's rule |
 | No rivers | network rivers, streams and lakes in the circle go |
 | Trail | the ground brought to a smoothed height (at most 0.35 up a metre), shoulders eased over 9 m; a river is a FORD (one course of water over gravel); caves stay 6 courses under it; no trees on it |
@@ -88,15 +89,93 @@ shows flooded caves' water, not small pools or lava, and no rills.
 Times, 2026-12-30, the desktop, in a running game: 3D view 160-520 ms, map
 90-180 ms, a 100 m smoothing dab 9 ms, a trail over 350 m routed in 6 ms.
 
-## 6. Tests
+## 6. Editing in 3D (2026-12-30, the user: "can we edit anything in the 3d view?")
+
+**Map and 3D** side by side is the page's usual look. The orange box on the map
+is the 3D view's area: it sits under the middle of the map until it is dragged by
+its handle; W N S E move it, the area list sizes it.
+
+- In 3D the left button is the tool in hand, a right drag turns, a middle drag
+  (or Shift + right) moves, the wheel zooms; Shift + wheel slices the top, Ctrl +
+  wheel or `[` `]` sizes the brush. The brush is drawn on what it will reach.
+- **A slice only hides.** What is dug is the world's, the half cut away too. The
+  sides sliced are the two that faced you when the slider moved; they stay when
+  the view is turned.
+- **Carve** and **Fill in** dig balls (3 to 180 m across) where you point, along the
+  face the drag began on. **Tunnel** goes through the points clicked. On the map
+  they work at the depth shown, and the map cuts itself open for them.
+- **More caves** (it was "Caves") only changes how many caves the GENERATOR makes,
+  all the way down; it says how much of the rock is cave before and after.
+- **Move** drags what was dug (up and down too), hills, painted patches, rivers and
+  towns; Delete removes the chosen one. Painted strokes are not things: Erase.
+- Nothing opens against the sea, a lake, a river's or a trail's bed: water would
+  pour in. The status line says when a ball was kept shut.
+
+A stroke makes only the cells it reaches again (`gen_view_3d.gd` `patch`). Digging
+keeps the river networks (`Design::same_ground`), so it does not wait for them.
+
+## 7. Tests
 
     --headless --script res://tools/probes/world_design_probe.gd
+    --headless --script res://tools/probes/world_shapes_probe.gd [-- --only=sea|land|bridge|stamp]
     scenes/terrain_test.tscn -- --gate=design [--part=draw|world]
+    scenes/terrain_test.tscn -- --gate=shapes [--part=tools|sea|land|bridges]
 
-## 7. Not done
+## 8. Not done
 
-- Bridges (a river is a ford), roads through towns, signposts.
 - Temples and dungeons are shown but cannot be moved.
-- A town cannot be drawn house by house; its houses come from its seed.
+- No roads through towns, no signposts; a town's houses come from its seed.
+- Raising free-standing ground in 3D: Raise, a bridge or a hill does it.
+- A cave's opening shows on the full-detail ground (~90 m) and not on the far tier.
+- What was shot out of a boat comes back when the world is opened again.
 - Edits do not move up or down with the ground.
-- Trees and structures of the player's own (FWgen's imports).
+
+## 9. Big shapes (2026-12-31, the user: a cave to drive a boat into, "like some pirate movies have")
+
+`design_shapes.gd` makes plain entries for the lists; the generator knows only these:
+
+| Entry | What the generator does |
+|---|---|
+| `tunnels` op `room` | a vault over a floor, its width and height given at each point (`rs`, `hs`); `rough`, `floor` (a material), `light` |
+| ... with `sea` | open under the sea line = the sea's own water (`Design::sea_wet`, `gen_fluid`): made, not poured, never saved. Rock is kept 4.5 m round it, so the generator's caves stay dry. A boat's channel is dug out through the shelf |
+| `spans` | a bridge, as a FLOATING ISLAND's runs (`BColumn::sky_*`, the first `span` of them): so the islands' piece, light, collapse, nav and far tier already know it. Where it comes near the ground it stands on it; a built deck cuts through a bank up to 8 courses over it |
+| `springs` | a source on a rock face (the waterfall) |
+
+- **Big cave**: opening, then hall. Low coasts: rock is raised over it (one hill, its
+  foot at the opening). `hall_lights.gd` puts soft lights in: daylight ends 5 m in.
+- `TerrainDeep.halls`: a hall's sections are drawn within 130 m of it, over ground
+  too, and there is no fade to black inside one.
+- What is dug is DRY: no flood water or pool in it (`player_dug`), a tunnel's floor is
+  whole over the caves it crosses. Digging takes the jagged bricks over the noise's top
+  too (they were left hanging in every opening before).
+- A trail crosses water and gaps by bridge (up to *Longest bridge*), else fords. No tree
+  within 3 m of a bridge or in a dug opening; no loose plate or slope piece on a deck.
+- Things put down together share `g`: Move, R (a quarter turn) and Delete take them as one.
+
+Generated ground stands whatever its span; it is asked for its strength only where it is
+dug or shot (TerrainCollapse.md). *Find problems* says when a roof is thin.
+
+## 10. Boats (`scripts/hulls/mine_boats.gd`)
+
+The city's boat (Hulls.md 7) at each `boats` entry, made within 170 m of the player. On its
+deck **H** takes the helm: W S engine, A D rudder, H or jump lets go; 9 m/s. Its hull is
+three boxes asked of the world's physics each tick: it stops at rock. Under a roof the
+water is calm. Where it was left is kept (`<world>.boats`).
+
+## 11. Walk here
+
+Applies the design, stands the player there (in a cave too, once its ground is built) and
+**M** opens the designer again as it was left: place, zoom, turn, slices.
+
+## 12. Stamps (`design_stamps.gd`)
+
+A round piece kept as `user://library/stamps/<name>.stamp`: land, caves, bridges, rivers,
+trails, boats, towns. Put down turned, flipped, with its land or only what is in it. A
+piece with a sea cave or a boat keeps to the sea's level, any other to the ground's.
+
+## 13. Find problems (`Checks.problems`, a worker)
+
+Trails that stop or are too steep; towns not joined or not built; dug places with no way
+in on foot (a walker's flood fill); thin roofs; bridges with an end in the air, too steep
+or with ground over the deck; boats with no room or no way to the open sea. *Show* goes
+there; *Fix* re-routes, joins, digs a ramp, thickens, seats or bends.
