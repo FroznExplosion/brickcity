@@ -161,6 +161,8 @@ by hand.
   tick's walk over moving pieces -- or is retired wakes it (`_check_holders`, `holder_woken`). The
   ground and buildings are not remembered: their bricks going has its doors already
   (`support_gone`, the solve). Going to sleep takes what rests on it along, as before.
+* 2026-12-30: slow is a piece's fastest part, big pieces are watched for longer, and none freezes while a
+  bigger one not frozen touches it (CollapseNext.md item 31).
 * The nudge, the perch tip and the watchdog stay for now; to look at once the counters have been
   read over a few collapses.
 
