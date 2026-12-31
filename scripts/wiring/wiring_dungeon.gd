@@ -1080,7 +1080,6 @@ static func _make_vault(w, r: Dictionary, rng: RandomNumberGenerator) -> void:
 	var v: Dictionary = r.get("vault", {})
 	r["vault"] = v
 	var wd := int(r.wide)
-	var lng := int(r.long)
 	var wall := wall_material()
 	@warning_ignore("integer_division")
 	var vb := wd / 2 - 1

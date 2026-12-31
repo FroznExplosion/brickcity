@@ -679,6 +679,7 @@ func generate(s: Dictionary) -> void:
 			for kv in a.trim_prefix("--gen-set=").split(","):
 				var k := kv.get_slice("=", 0)
 				var v := kv.get_slice("=", 1)
+				@warning_ignore("incompatible_ternary")
 				settings.gen[k] = (v == "true") if v in ["true", "false"] else float(v)
 			print("[mine] gen-set %s" % a.trim_prefix("--gen-set="))
 	# A world made before the walkable tunnels (Docs/TerrainGen2.md 30) saved
@@ -1360,11 +1361,11 @@ func _sight_step(eye: Vector3) -> void:
 	if water != null and water.get("sight") == null:
 		water.set("sight", sight)
 	var c := _eye_camera()
-	var view := (global_transform.basis.inverse() * c.global_basis).orthonormalized()
+	var eye_basis := (global_transform.basis.inverse() * c.global_basis).orthonormalized()
 	var vp := get_viewport().get_visible_rect().size
 	var half := CaveSight.half_view(c, vp.x / maxf(vp.y, 1.0))
 	var t0 := Time.get_ticks_usec()
-	var applied := sight.step(eye, view, half, _deep.radius, _deep.up, _deep.down)
+	var applied := sight.step(eye, eye_basis, half, _deep.radius, _deep.up, _deep.down)
 	t0 = Time.get_ticks_usec()
 	if applied:
 		_deep.apply_sight()
@@ -5492,6 +5493,7 @@ func _gate_furnace(check: Callable) -> void:
 		if chests.item_of(key) == &"furnace":
 			fkey = key
 	if fkey == "":
+		@warning_ignore("incompatible_ternary")
 		print("[inv-gate] no furnace down: hand %s, target %s" % [inv.hand().id if inv.hand() != null else "none", builder.target])
 	check.call("RMB with a furnace puts one down, three slots", chests.count() == n0 + 1 and fkey != ""
 			and chests.slots_of(fkey).size() == Smelting.SLOTS)
@@ -7463,6 +7465,7 @@ func _run_stop_gate() -> void:
 			var mi := tile.get_node_or_null(NodePath(["Surface", "SurfaceUnder"][k])) as MeshInstance3D
 			if mi != null and mi.mesh is ArrayMesh and (mi.mesh as ArrayMesh).get_surface_count() > 0:
 				parts[k] += 1
+				@warning_ignore("integer_division")
 				parts[k + 2] += (mi.mesh as ArrayMesh).surface_get_array_index_len(0) / 3
 	print("[mine-stop] under split %.2f m: %d skins (%.2fM triangles), %d underground parts (%.2fM)"
 			% [BrickTerrain.get_under_split(), parts[0], parts[2] / 1e6, parts[1], parts[3] / 1e6])
@@ -7566,8 +7569,8 @@ func _sight_checkpoint(n: int, turns: int, at_turn: bool, xf: Transform3D) -> vo
 				held_meshes.append(g)
 				(g as GeometryInstance3D).visible = false
 	var eye := _eye()
-	var view := (global_transform.basis.inverse() * _eye_camera().global_basis).orthonormalized()
-	var age := sight.ray_age(eye, view)
+	var eye_basis := (global_transform.basis.inverse() * _eye_camera().global_basis).orthonormalized()
+	var age := sight.ray_age(eye, eye_basis)
 	var mode := sight.mode
 	var built0: int = _deep.built
 	await _held_frames(3, xf)
@@ -7582,7 +7585,7 @@ func _sight_checkpoint(n: int, turns: int, at_turn: bool, xf: Transform3D) -> vo
 			why.lag, why.waiting, ek, sight.landed_count()]
 	# The same rays cast now, from this eye, in one piece: does a fresh pass
 	# draw what the answer in use hides?
-	var fresh := BrickTerrain.cave_rays(eye, -view.z, 180.0, 180.0, CaveSight.AROUND_STEP_DEG,
+	var fresh := BrickTerrain.cave_rays(eye, -eye_basis.z, 180.0, 180.0, CaveSight.AROUND_STEP_DEG,
 			_deep.radius, _deep.up, _deep.down, 0, 1)
 	var fs: PackedInt32Array = fresh.sections
 	var fset := {}
@@ -8294,12 +8297,14 @@ func _mouth_path(t: Vector2i, floor_p: int) -> Array[Vector3i]:
 	var queue: Array[Vector3i] = []
 	for z in range(z0, z0 + 48):
 		for x in range(x0, x0 + 48):
+			@warning_ignore("confusable_local_declaration")
 			var c := Vector3i(x, int(top_of.call(x, z)) + 1, z)
 			from[c] = c
 			queue.append(c)
 	var best := Vector3i(0, 1 << 30, 0)
 	var head := 0
 	while head < queue.size() and queue.size() < 60000:
+		@warning_ignore("confusable_local_declaration")
 		var c := queue[head]
 		head += 1
 		if c.y < int(top_of.call(c.x, c.z)) - 1 and c.y < best.y:

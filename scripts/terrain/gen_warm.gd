@@ -54,6 +54,7 @@ static func ready(rect: Rect2i) -> bool:
 			return false
 	var mid := rect.get_center()
 	# A tree's trunk takes x + 1, z + 1: a stud of margin.
+	@warning_ignore("integer_division")
 	var r := maxi(rect.size.x, rect.size.y) / 2 + 2
 	var mx := mid.x
 	var mz := mid.y

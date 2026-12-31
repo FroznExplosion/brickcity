@@ -106,7 +106,7 @@ static func evaluate(w, bodies: Array) -> void:
 
 
 ## The beam drawn: a thin glowing box a segment, under the wiring node.
-static func _draw(w, c: Vector3i, d: Dictionary, points: Array) -> void:
+static func _draw(w, _c: Vector3i, d: Dictionary, points: Array) -> void:
 	var old = d.get("beam")
 	if old != null and is_instance_valid(old):
 		(old as Node).queue_free()
@@ -126,8 +126,8 @@ static func _draw(w, c: Vector3i, d: Dictionary, points: Array) -> void:
 		var b: Vector3 = points[i + 1]
 		var mi := MeshInstance3D.new()
 		var bm := BoxMesh.new()
-		var len := a.distance_to(b)
-		bm.size = Vector3(thick if absf(b.x - a.x) < 0.001 else len, thick, thick if absf(b.z - a.z) < 0.001 else len)
+		var length := a.distance_to(b)
+		bm.size = Vector3(thick if absf(b.x - a.x) < 0.001 else length, thick, thick if absf(b.z - a.z) < 0.001 else length)
 		mi.mesh = bm
 		mi.material_override = mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

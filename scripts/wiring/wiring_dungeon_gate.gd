@@ -219,6 +219,7 @@ func run(gate) -> void:
 ##            trapdoor opens on the third only.
 ##   slide    the slide: the player standing on its ice has the ice's grip.
 func _floor_kits(wr: MineWiring, s: Vector3i, y: int, stud: float, plate: float) -> void:
+	@warning_ignore("confusable_local_declaration")
 	var feet := func(r: Dictionary, i: int, dy: int, k: int) -> Vector3:
 		var c := WiringDungeon.at(r, i, dy, k)
 		return Vector3((c.x + 0.5) * stud, c.y * plate + 0.05, (c.z + 0.5) * stud)
@@ -466,6 +467,7 @@ func _solid(c: Vector3i) -> bool:
 ##   cavein    the cave-in: the player crosses the string -- the block comes
 ##             down out of the roof and lies in the corridor by the way in.
 func _heavy_kits(wr: MineWiring, s: Vector3i, y: int, stud: float, plate: float) -> void:
+	@warning_ignore("confusable_local_declaration")
 	var feet := func(r: Dictionary, i: int, dy: int, k: int) -> Vector3:
 		var c := WiringDungeon.at(r, i, dy, k)
 		return Vector3((c.x + 0.5) * stud, c.y * plate + 0.05, (c.z + 0.5) * stud)
@@ -512,6 +514,7 @@ func _heavy_kits(wr: MineWiring, s: Vector3i, y: int, stud: float, plate: float)
 					for dz in gg[j + 4]:
 						for dx in gg[j + 3]:
 							runs.append_array([gg[j] + dx, gg[j + 2] + dz, gg[j + 1], gg[j + 1] + 2])
+				@warning_ignore("incompatible_ternary", "integer_division")
 				gs.append("%d bricks at %s held %s sealed %s" % [gg.size() / 6, Vector3i(gg[0], gg[1], gg[2]) if gg.size() > 2 else null,
 						wr.holds(gg), PuzzleSites.runs_sealed(runs)])
 			probe = "now %s: solved %s, %d groups %s" % [_releases(wr, r), sv.get("solved"), gs.size(), gs]
@@ -670,7 +673,8 @@ func _shots(wr: MineWiring, cells: Array) -> int:
 ##             it shoots.
 ##   guard     the guard post: the player inside without crossing the tiles
 ##             -- the turret sleeps; across them it wakes and shoots.
-func _sight_kits(wr: MineWiring, s: Vector3i, y: int, stud: float, plate: float) -> void:
+func _sight_kits(wr: MineWiring, s: Vector3i, _y: int, stud: float, plate: float) -> void:
+	@warning_ignore("confusable_local_declaration")
 	var feet := func(r: Dictionary, i: int, dy: int, k: int) -> Vector3:
 		var c := WiringDungeon.at(r, i, dy, k)
 		return Vector3((c.x + 0.5) * stud, c.y * plate + 0.05, (c.z + 0.5) * stud)
@@ -781,6 +785,7 @@ func _sight_kits(wr: MineWiring, s: Vector3i, y: int, stud: float, plate: float)
 ##            the puzzle, the vault wall and its door), wiring_dungeon_chest.png
 ##            (through the open door: the chest).
 func _dungeon_chain(wr: MineWiring, s: Vector3i, y: int, stud: float, plate: float) -> void:
+	@warning_ignore("confusable_local_declaration")
 	var feet := func(r: Dictionary, i: int, dy: int, k: int) -> Vector3:
 		var c := WiringDungeon.at(r, i, dy, k)
 		return Vector3((c.x + 0.5) * stud, c.y * plate + 0.05, (c.z + 0.5) * stud)
@@ -1034,6 +1039,7 @@ func _room_cart(wr: MineWiring, r: Dictionary):
 ##            cart), wiring_dungeon_fork.png (the fork from the start),
 ##            wiring_dungeon_track.png (the hump and the station).
 func _track_kits(wr: MineWiring, s: Vector3i, stud: float, plate: float) -> void:
+	@warning_ignore("confusable_local_declaration")
 	var feet := func(r: Dictionary, i: int, dy: int, k: int) -> Vector3:
 		var c := WiringDungeon.at(r, i, dy, k)
 		return Vector3((c.x + 0.5) * stud, c.y * plate + 0.05, (c.z + 0.5) * stud)

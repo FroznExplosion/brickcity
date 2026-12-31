@@ -189,6 +189,11 @@ func _draw() -> void:
 	z.map.centre = Vector2i(100, 100)
 	z.show_3d(true)
 	await _quiet()
+	# A click before any of the view's boxes was touched (it failed once).
+	var first := [0]
+	z.view.picked.connect(func(_a, _b, _c) -> void: first[0] += 1, CONNECT_ONE_SHOT)
+	await _w._click(z.view.get_global_rect().get_center())
+	check("a click in the 3D view untouched: '%s'" % z._status.text, first[0] == 1)
 	await _w._shot(UserPaths.DEV + "design_3d.png")
 	z.view.set_cuts(0.0, 0.45)
 	await _w._frames(3)
@@ -282,6 +287,7 @@ func _world() -> void:
 	check("the designed town is built", laid > 0 and MineBuildings.towns_done.has("x11"))
 	# A picture along the trail to it.
 	var p: Array = _w.settings.design.trails[0].pts
+	@warning_ignore("integer_division")
 	var k: int = p.size() / 2 - 26
 	var at := Vector3(p[k * 2] * stud, _w._ground_m(int(p[k * 2]), int(p[k * 2 + 1])) + 7.0, p[k * 2 + 1] * stud)
 	var to := Vector3(spot.x * stud, at.y - 5.0, spot.y * stud)

@@ -466,7 +466,7 @@ func run(host: Node) -> void:
 	var idol := PuzzleStatues.statue_of(wr, s, 0)
 	var f_before := int(wr.devices[idol].facing)
 	await _rmb_device(wr, idol)
-	check("point: RMB turns an idol a quarter right", int(wr.devices[PuzzleStatues.statue_of(wr, s, 0)].facing) == wr.right_of(f_before))
+	check("point: RMB turns an idol a quarter right", int(wr.devices[PuzzleStatues.statue_of(wr, s, 0)].facing) == MineWiring.right_of(f_before))
 	await _picture(wr.device_box(PuzzleStatues.statue_of(wr, s, 0)).get_center(), Vector3(-fwd) * 2.2 + Vector3(0, 1.6, 0),
 			"puzzles_point_idol.png")
 
@@ -788,6 +788,7 @@ func run(host: Node) -> void:
 		var k := int(m[0])
 		var want := PuzzleSokoban.step(int(s.data.crates[k]), int(m[1]))
 		var behind := PuzzleSokoban.step(int(s.data.crates[k]), int(m[1]) ^ 1)
+		@warning_ignore("integer_division")
 		var bk := PuzzleSites.at(wr, s, 1 + (behind % 6) * 3 + 1, 1 + (behind / 6) * 3 + 1)
 		var way := Vector3(PuzzleSites.SIDES[MineWiring.right_of(f)]) * float(PuzzleSokoban.DIRS[int(m[1])].x) \
 				+ Vector3(fwd) * float(PuzzleSokoban.DIRS[int(m[1])].y)
@@ -1495,6 +1496,7 @@ func _stuck(to: Vector3) -> void:
 	for k in b.get_slide_collision_count():
 		var kc := b.get_slide_collision(k)
 		var o := kc.get_collider()
+		@warning_ignore("incompatible_ternary")
 		print("[puzzles-gate]   against %s at %s, normal %s" % [(o as Node).get_path() if o is Node else str(o),
 				w.to_local(kc.get_position()), kc.get_normal()])
 
@@ -1843,6 +1845,7 @@ func _wl_read(wr: MineWiring, s: Dictionary) -> Array:
 					per = t
 				elif per != t:
 					per = -1
+		@warning_ignore("integer_division")
 		depths.append(per / 6 if per >= 0 and per % 6 == 0 else -1)
 	return [depths, units]
 
@@ -1942,7 +1945,7 @@ func _water_levels(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, r
 	await w._frames(10)
 
 
-func _stones(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, right: Vector3i) -> void:
+func _stones(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, _right: Vector3i) -> void:
 	check("wrench -> stacking stones", await _wrench(wr, sb, s, "stones"))
 	await _overview(s, "puzzles_stones.png")
 	var p1 := PuzzleStones.plinth_of(wr, s, 1)
@@ -1986,7 +1989,7 @@ func _stones(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, right: 
 	PuzzleSites.reseal(wr)
 
 
-func _rolling_ball(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, right: Vector3i) -> void:
+func _rolling_ball(wr: MineWiring, sb: Vector3i, s: Dictionary, fwd: Vector3i, _right: Vector3i) -> void:
 	check("wrench -> rolling ball", await _wrench(wr, sb, s, "rolling_ball"))
 	await _overview(s, "puzzles_rolling_ball.png")
 	await _picture(_site_mid(s), Vector3(0, PuzzleSites.SIZE * stud * 1.15, 0) - Vector3(fwd) * 0.6, "puzzles_rolling_ball_top.png")

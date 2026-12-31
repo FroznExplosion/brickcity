@@ -110,7 +110,6 @@ static func build(w, root: Node3D, _box: AABB) -> void:
 	r.name = "Rail"
 	root.add_child(r)
 	# Sleepers under, two steel bars along x (turned by `show`).
-	var wood: StandardMaterial3D = w._mat(Color(0.45, 0.32, 0.2), 0.8)
 	var steel: StandardMaterial3D = w._mat(Color(0.62, 0.63, 0.66), 0.3)
 	for i in 3:
 		var sl: MeshInstance3D = w._add_box(r, Vector3(stud * 0.2, plate * 0.4, stud * 0.95), Vector3((i - 1) * stud * 0.33, plate * 0.2, 0),

@@ -309,12 +309,12 @@ func _build_left() -> void:
 	corner.name = "Corner"
 	corner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_left_tabs.add_child(corner)
-	var body := HBoxContainer.new()
-	body.add_theme_constant_override("separation", 0)
-	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_left_col.add_child(body)
+	var columns := HBoxContainer.new()
+	columns.add_theme_constant_override("separation", 0)
+	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_left_col.add_child(columns)
 	_side_tabs = VBoxContainer.new()
-	body.add_child(_side_tabs)
+	columns.add_child(_side_tabs)
 	for key in RecipeBook.GOODS + ["all"] + SIDE_TABS:
 		if key == "":
 			var gap := Control.new()
@@ -335,6 +335,7 @@ func _build_left() -> void:
 		else:
 			t.icon_id = _first_item(TAB_ICONS.get(key, []))
 		t.pressed.connect(_on_left_tab.bind(key))
+		@warning_ignore("incompatible_ternary")
 		(_side_tabs if t.side else _left_tabs).add_child(t)
 		_tabs[key] = t
 	_left = McStyle.Box.new()
@@ -342,7 +343,7 @@ func _build_left() -> void:
 	_left.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_left.gui_input.connect(_on_left_input)
-	body.add_child(_left)
+	columns.add_child(_left)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 4)
 	_left.add_child(v)
@@ -1674,9 +1675,9 @@ func _next_section() -> void:
 			now = i
 			_section_at[parts[i]] = at - r.position
 	var to: Control = parts[(now + 1) % parts.size()]
-	var tr := to.get_global_rect()
-	if _section_at.has(to) and _slot_at(tr.position + _section_at[to]) != null:
-		_pad_cursor.go_to(tr.position + _section_at[to])
+	var rect := to.get_global_rect()
+	if _section_at.has(to) and _slot_at(rect.position + _section_at[to]) != null:
+		_pad_cursor.go_to(rect.position + _section_at[to])
 		return
 	var first: InvSlot = null
 	if to.name == &"Hands":
@@ -1684,10 +1685,10 @@ func _next_section() -> void:
 	if first == null:
 		for c in to.find_children("*", "InvSlot", true, false):
 			var s := c as InvSlot
-			if s.is_visible_in_tree() and tr.has_point(s.get_global_rect().get_center()) and not PadCursor._clipped(s):
+			if s.is_visible_in_tree() and rect.has_point(s.get_global_rect().get_center()) and not PadCursor._clipped(s):
 				first = s
 				break
-	_pad_cursor.go_to(first.get_global_rect().get_center() if first != null else tr.get_center())
+	_pad_cursor.go_to(first.get_global_rect().get_center() if first != null else rect.get_center())
 
 
 ## The book's tab before / after the one shown (the visible ones, in order).

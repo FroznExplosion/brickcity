@@ -221,8 +221,10 @@ static func _axial(w, c: Vector3i, n: Vector3i, ax: int):
 	if (ka == "gearbox" and kb == "gearbox") or ka == "bearing" or kb == "bearing":
 		return null
 	if ka == "gearbox":
+		@warning_ignore("incompatible_ternary")
 		return 1.0 if axis_of(b) == ax and AXIAL.has(kb) and _open(w, n, b) else null   # n on its + face
 	if kb == "gearbox":
+		@warning_ignore("incompatible_ternary")
 		return -1.0 if axis_of(a) == ax and AXIAL.has(ka) and _open(w, c, a) else null   # c on its - face
 	if axis_of(a) != ax or axis_of(b) != ax or not _open(w, c, a) or not _open(w, n, b):
 		return null
@@ -330,17 +332,17 @@ static func solve(w) -> void:
 		# Stress: what the machines take at these speeds, against what the
 		# sources give (one sum a network, MineKinetics.md 8).
 		var cap := 0.0
-		var use := 0.0
+		var used := 0.0
 		if not jam:
 			for c in srcs:
 				cap += capacity_of(w.devices[c])
 			for c in comp:
-				use += float(IMPACT.get(kind(w.devices[c].item), 0.0)) * absf(float(speed.get(c, 0.0)))
-		var over := not jam and use > cap + EPS
+				used += float(IMPACT.get(kind(w.devices[c].item), 0.0)) * absf(float(speed.get(c, 0.0)))
+		var over := not jam and used > cap + EPS
 		for c in comp:
 			_give(w, c, 0.0 if jam or over else float(speed.get(c, 0.0)), jam and not srcs.is_empty(), over)
 			if kind(w.devices[c].item) == "gauge":
-				_gauge(w, c, use, cap)
+				_gauge(w, c, used, cap)
 
 
 static func _give(w, c: Vector3i, rpm: float, jam: bool, over := false) -> void:
@@ -363,12 +365,12 @@ static func _give(w, c: Vector3i, rpm: float, jam: bool, over := false) -> void:
 
 ## A stress gauge: the share of its network's capacity in use, 0..15 (a
 ## network with no source reads 0; an overstressed one 15).
-static func _gauge(w, c: Vector3i, use: float, cap: float) -> void:
+static func _gauge(w, c: Vector3i, used: float, cap: float) -> void:
 	var d: Dictionary = w.devices[c]
 	var lvl := 0
-	if cap > EPS and use > EPS:
-		lvl = clampi(ceili(use / cap * 15.0), 1, 15)
-	d["stress"] = [use, cap]
+	if cap > EPS and used > EPS:
+		lvl = clampi(ceili(used / cap * 15.0), 1, 15)
+	d["stress"] = [used, cap]
 	if int(d.out) != lvl:
 		d.out = lvl
 		w._show_device(c)
@@ -854,8 +856,8 @@ static func _stagger(w, c: Vector3i, d: Dictionary, node: Node3D) -> void:
 	var off := 0.0
 	var thin := 1.0
 	if not large_neighbours(w, c, ax).is_empty():
-		var i0: int = [c.y / 3, c.x, c.x][ax]
-		var i1: int = [c.z, c.z, c.y / 3][ax]
+		var i0: int = [floori(c.y / 3.0), c.x, c.x][ax]
+		var i1: int = [c.z, c.z, floori(c.y / 3.0)][ax]
 		off = (float(posmod(i0, 2) + 2 * posmod(i1, 2)) - 1.5) * STAGGER * length
 		thin = STAGGER_THIN
 	for t in node.get_meta("turning", []):

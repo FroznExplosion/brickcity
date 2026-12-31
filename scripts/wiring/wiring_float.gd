@@ -70,8 +70,8 @@ static func group(w, c: Vector3i, dir: int) -> Dictionary:
 		if o != null and o != c:
 			g.devices.append(o)
 	else:
-		var set: Array = WiringWinch.clutched(w, top)
-		if set.size() > LIMIT:
+		var linked: Array = WiringWinch.clutched(w, top)
+		if linked.size() > LIMIT:
 			return {"stall": "more than %d bricks" % LIMIT}
 		# Going down, the bricks go into the float's own cells: they are left
 		# out of the check while it is asked (the float moves with them).
@@ -81,7 +81,7 @@ static func group(w, c: Vector3i, dir: int) -> Dictionary:
 				if w._occupied.get(k, null) == c:
 					hid.append(k)
 					w._occupied.erase(k)
-		g = w.piston_group(set, step, false, c, LIMIT)
+		g = w.piston_group(linked, step, false, c, LIMIT)
 		for k in hid:
 			w._occupied[k] = c
 		if g.has("stall"):

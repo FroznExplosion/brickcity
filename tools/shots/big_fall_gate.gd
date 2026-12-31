@@ -52,10 +52,13 @@ func _run() -> void:
 			yp -= 1
 		return yp
 	var t_max := -(1 << 30)
+	@warning_ignore("integer_division")
 	for dz in range(-size / 2 - 1, size / 2 + 2):
+		@warning_ignore("integer_division")
 		for dx in range(-size / 2 - 1, size / 2 + 2):
 			t_max = maxi(t_max, int(top.call(o.x + dx, o.y + dz)))
 	var b := (floori(float(t_max + 1) / 3.0) + 1) * 3
+	@warning_ignore("confusable_local_declaration")
 	var put := func(lo: Vector3i, hi: Vector3i, mat: int) -> void:
 		w.terrain_edited(BrickTerrain.fill_box(lo, hi, mat, true))
 	# The pillar, 2x2 stone, from the ground to 6 courses over the base. Each
@@ -67,7 +70,9 @@ func _run() -> void:
 			foot[Vector2i(dx, dz)] = t
 			put.call(Vector3i(o.x + dx, t + 1, o.y + dz), Vector3i(o.x + dx, b + 17, o.y + dz), 4)
 	# The slab on it: size x size studs, `courses` courses of stone.
+	@warning_ignore("integer_division")
 	var lo := Vector3i(o.x - size / 2 + 1, b + 18, o.y - size / 2 + 1)
+	@warning_ignore("integer_division")
 	var hi := Vector3i(o.x + size / 2, b + 18 + courses * 3 - 1, o.y + size / 2)
 	put.call(lo, hi, mat)
 	var cells := (hi.x - lo.x + 1) * (hi.z - lo.z + 1) * courses

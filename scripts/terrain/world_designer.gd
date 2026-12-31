@@ -867,11 +867,11 @@ func _own_town(at, n: int, sd: int, floors: int) -> void:
 			_pick_town = "x%d" % id
 			# Its trails go with it, and find their way again.
 			var jobs: Array = []
-			for tr: Dictionary in d.trails.duplicate():
-				if str(tr.get("from", "")) == was or str(tr.get("to", "")) == was:
-					d.trails.erase(tr)
-					var a := _end_of(tr, "from", was, _pick_town, mid, n if n > 0 else int(t.n))
-					var b := _end_of(tr, "to", was, _pick_town, mid, n if n > 0 else int(t.n))
+			for trail: Dictionary in d.trails.duplicate():
+				if str(trail.get("from", "")) == was or str(trail.get("to", "")) == was:
+					d.trails.erase(trail)
+					var a := _end_of(trail, "from", was, _pick_town, mid, n if n > 0 else int(t.n))
+					var b := _end_of(trail, "to", was, _pick_town, mid, n if n > 0 else int(t.n))
 					jobs.append([a, b])
 			changed()
 			if not jobs.is_empty():
@@ -880,14 +880,14 @@ func _own_town(at, n: int, sd: int, floors: int) -> void:
 	say("Choose a town first: click it on the map.")
 
 
-func _end_of(tr: Dictionary, end: String, was: String, now: String, mid: Vector2i, n: int) -> Dictionary:
-	var key := str(tr.get(end, ""))
+func _end_of(trail: Dictionary, end: String, was: String, now: String, mid: Vector2i, n: int) -> Dictionary:
+	var key := str(trail.get(end, ""))
 	if key == was:
 		return {"key": now, "at": mid, "r": Checks.town_reach(n)}
 	for t: Dictionary in _towns:
 		if str(t.key) == key:
 			return {"key": key, "at": Vector2i(t.mid), "r": Checks.town_reach(int(t.n))}
-	var p: Array = tr.pts
+	var p: Array = trail.pts
 	var at := Vector2i(int(p[0]), int(p[1])) if end == "from" else Vector2i(int(p[p.size() - 2]), int(p[p.size() - 1]))
 	return {"key": key, "at": at, "r": 6}
 
@@ -950,6 +950,7 @@ func _next_route() -> void:
 	var b: Dictionary = j[1]
 	say("Finding a way from %s to %s ..." % [_place_name(a.key), _place_name(b.key)])
 	# Every house near the way, seen or not.
+	@warning_ignore("integer_division")
 	var mid := (Vector2i(a.at) + Vector2i(b.at)) / 2
 	var rings := mini(ceili(Vector2(a.at).distance_to(Vector2(b.at)) / MineBuildings.TOWN_REGION) + 1, 12)
 	var shut := Checks.town_rects(MineBuildings.towns_near(int(menu.s.seed), mid, rings, d.towns.off, d.towns.extra)) \

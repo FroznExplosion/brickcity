@@ -249,6 +249,7 @@ func _k2(wr: MineWiring, x0: int, y: int, z0: int) -> void:
 	check("K2: the wheel, fan, millstone and drill placed", ok)
 	await w._frames(10)
 	# The water.
+	@warning_ignore("integer_division")
 	var course := (y + 3) / 3
 	BrickFluid.place(Vector3i(x0 + 2, course + 2, z0 + 9), 1, BrickFluid.SOURCE, 3)
 	var t0 := Time.get_ticks_msec()

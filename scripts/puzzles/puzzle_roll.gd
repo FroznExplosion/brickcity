@@ -273,7 +273,7 @@ static func readout(w, c: Vector3i) -> Array[String]:
 
 # --- the look ----------------------------------------------------------------------
 
-static func build(w, root: Node3D, box: AABB) -> void:
+static func build(w, root: Node3D, _box: AABB) -> void:
 	var stud: float = w._stud
 	var body := StaticBody3D.new()
 	body.collision_layer = Layers.WORLD

@@ -425,7 +425,7 @@ static func next_job(d: Dictionary, k: String) -> Array:
 	return []
 
 
-static func _work(w, c: Vector3i, d: Dictionary, k: String, rpm: float) -> void:
+static func _work(w, _c: Vector3i, d: Dictionary, k: String, rpm: float) -> void:
 	if not d.has("slots"):
 		return
 	var job := next_job(d, k)

@@ -337,8 +337,8 @@ static func _air_along(eye: Vector3, dir: Vector3) -> Variant:
 ## and the same band from each eye ahead, drawn with it.
 static func _run_band(band: int, job: Array) -> void:
 	var h: Vector2 = job[2]
-	var step := AROUND_STEP_DEG if h.x >= 180.0 else RAY_STEP_DEG
-	var r := BrickTerrain.cave_rays(job[0], job[1], h.x, h.y, step, job[3], job[4], job[5],
+	var step_deg := AROUND_STEP_DEG if h.x >= 180.0 else RAY_STEP_DEG
+	var r := BrickTerrain.cave_rays(job[0], job[1], h.x, h.y, step_deg, job[3], job[4], job[5],
 			band, RAY_BANDS)
 	for ahead in job[10]:
 		var r2 := BrickTerrain.cave_rays(ahead, job[1], h.x, h.y, AHEAD_STEP_DEG, job[3], job[4], job[5],

@@ -227,7 +227,7 @@ func run(gate) -> void:
 
 
 ## Part c: a pond, a jet, an outlet, a leak (Docs/MineWiring.md 34).
-func _part_c(x0: int, z0: int, y: int, top: int) -> void:
+func _part_c(x0: int, z0: int, y: int, _top: int) -> void:
 	var wr: MineWiring = w.wiring
 	var stud := BrickWorld.get_stud_metres()
 	var plate := BrickWorld.get_plate_metres()

@@ -43,6 +43,13 @@ var _turn := Vector2(0.785, 0.6)
 var _zoom := 1.35
 var _shift := Vector2.ZERO
 var _dragged := 0.0
+## The look as it was set, for `_pick`: a shader parameter never set reads
+## back null (a click before the X-ray box was touched failed on it).
+var _xray := false
+var _cut_top := 0.0
+var _cut_m := 0.0   ## the top slice in metres: its cells change with the block
+var _cut_side := 0.0
+var _shown := 0xFFFF
 
 
 func _init() -> void:
@@ -58,17 +65,22 @@ func _ready() -> void:
 
 
 func set_look(xray: bool) -> void:
+	_xray = xray
 	_mat.set_shader_parameter(&"xray", xray)
 
 
 ## Metres taken off the top, and off the two faces turned to the eye.
 func set_cuts(top_m: float, side: float) -> void:
-	_mat.set_shader_parameter(&"cut_top", floorf(top_m / (0.42 * _step_b)))
-	_mat.set_shader_parameter(&"cut_side", floorf(clampf(side, 0.0, 0.95) * N))
+	_cut_m = top_m
+	_cut_top = floorf(top_m / (0.42 * _step_b))
+	_cut_side = roundf(clampf(side, 0.0, 0.95) * N)
+	_mat.set_shader_parameter(&"cut_top", _cut_top)
+	_mat.set_shader_parameter(&"cut_side", _cut_side)
 
 
 ## Bit i: the caves of underground biome i - 1 (bit 0: plain caves).
 func set_shown(mask: int) -> void:
+	_shown = mask
 	_mat.set_shader_parameter(&"shown", mask)
 
 
@@ -169,6 +181,7 @@ func _finish() -> void:
 		rgb.append(Vector3(0.6, 0.6, 0.6))
 	_mat.set_shader_parameter(&"cave_rgb", rgb)
 	material = _mat
+	set_cuts(_cut_m, _cut_side / N)
 	_place()
 	drawn.emit((Time.get_ticks_usec() - _t0) / 1000.0)
 
@@ -260,11 +273,8 @@ func _pick(at: Vector2) -> void:
 	var box := Vector3(N, NY, N) * cm
 	var q := (at / size - Vector2(0.5, 0.5)) * _zoom_m() * Vector2(size.x / size.y, 1.0) + _shift
 	var o := box * 0.5 + Vector3(cy, 0, -sy) * q.x + Vector3(sy * sp, cp, cy * sp) * q.y - d * box.length() * 1.5
-	var cut := float(_mat.get_shader_parameter(&"cut_top") if _mat.get_shader_parameter(&"cut_top") != null else 0.0)
-	var xray := bool(_mat.get_shader_parameter(&"xray"))
-	var side := float(_mat.get_shader_parameter(&"cut_side") if _mat.get_shader_parameter(&"cut_side") != null else 0.0)
-	var lo := Vector3(side if d.x > 0.0 else 0.0, cut, side if d.z > 0.0 else 0.0) * cm
-	var hi := box - Vector3(side if d.x < 0.0 else 0.0, 0.0, side if d.z < 0.0 else 0.0) * cm
+	var lo := Vector3(_cut_side if d.x > 0.0 else 0.0, _cut_top, _cut_side if d.z > 0.0 else 0.0) * cm
+	var hi := box - Vector3(_cut_side if d.x < 0.0 else 0.0, 0.0, _cut_side if d.z < 0.0 else 0.0) * cm
 	var hit = AABB(lo, hi - lo).intersects_ray(o, d)
 	if hit == null:
 		return
@@ -276,7 +286,7 @@ func _pick(at: Vector2) -> void:
 			return
 		var c := Vector3i((p / cm).floor()).clamp(Vector3i.ZERO, Vector3i(N - 1, NY - 1, N - 1))
 		var kind: int = _cells[((c.z * NY + c.y) * N + c.x) * 4 + 3]
-		if (xray and kind >= 16) or (not xray and kind != 0 and kind < 16):
+		if (_xray and kind >= 16 and (_shown >> (kind - 16)) & 1 == 1) or (not _xray and kind != 0 and kind < 16):
 			picked.emit(Vector2i(int(_made.x0) + int((c.x + 0.5) * int(_made.step)), int(_made.z0) + int((c.z + 0.5) * int(_made.step))),
 					(int(_made.top_b) - c.y * int(_made.step_b)) * 0.42, kind)
 			return

@@ -913,13 +913,13 @@ func _exit_tree() -> void:
 	if _check_task != -1:
 		var ck := _check_task
 		_check_task = -1
-		var tr := get_tree()
+		var tree_of := get_tree()
 		var g: Array = []
 		g.append(func() -> void:
 			if WorkerThreadPool.is_task_completed(ck):
 				WorkerThreadPool.wait_for_task_completion(ck)
-				tr.process_frame.disconnect(g[0]))
-		tr.process_frame.connect(g[0])
+				tree_of.process_frame.disconnect(g[0]))
+		tree_of.process_frame.connect(g[0])
 	if _map_task == -1:
 		return
 	# Closed while the map draws: release the task when it is done, from the

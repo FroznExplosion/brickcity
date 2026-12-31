@@ -205,11 +205,11 @@ static func hurt(w, box: AABB, melees: float, whole := false, skip_above := INF)
 	if host == null:
 		return 0
 	var n := 0
-	var pawns: Array = []
+	var found: Array = []
 	if bool(host.get("on_foot")) and host.get("pawn") != null and host.has_method("player_feet_local"):
 		var feet: Vector3 = host.player_feet_local()
 		if feet != Vector3.INF and _meets(box, feet, whole, skip_above):
-			pawns.append(host.pawn)
+			found.append(host.pawn)
 	var mm = host.get("mobs")
 	if mm != null and is_instance_valid(mm):
 		for m in mm.mobs:
@@ -217,8 +217,8 @@ static func hurt(w, box: AABB, melees: float, whole := false, skip_above := INF)
 				continue
 			var f: Vector3 = m.feet()
 			if f != Vector3.INF and _meets(box, f, whole, skip_above) and m.get("pawn") != null:
-				pawns.append(m.pawn)
-	for p in pawns:
+				found.append(m.pawn)
+	for p in found:
 		var target := GunController._living(p)
 		if target == null:
 			continue
