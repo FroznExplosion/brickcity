@@ -527,6 +527,9 @@ func _ready() -> void:
 			# The generated land's pictures (Docs/TerrainGen2.md).
 			_farm_gate = preload("res://tools/shots/tgen_gate.gd").new()
 			_farm_gate.run(self)
+		elif "--gate=shapes" in OS.get_cmdline_user_args():
+			_farm_gate = preload("res://tools/shots/shapes_gate.gd").new()
+			_farm_gate.run(self)
 		elif "--gate=design" in OS.get_cmdline_user_args():
 			# The world designer (Docs/WorldDesigner.md).
 			_farm_gate = preload("res://tools/shots/design_gate.gd").new()
@@ -691,6 +694,16 @@ func generate(s: Dictionary) -> void:
 	BrickTerrain.set_gen_params(settings.gen)
 	# What the player drew over it (Docs/WorldDesigner.md), before any column.
 	BrickTerrain.set_design(settings.design)
+	if boats == null:
+		boats = MineBoats.new()
+		boats.name = "Boats"
+		add_child(boats)
+	if hall_lights == null:
+		hall_lights = preload("res://scripts/terrain/hall_lights.gd").new()
+		hall_lights.name = "HallLights"
+		add_child(hall_lights)
+	hall_lights.open(settings.design)
+	boats.open(self, settings.design, save_path().get_basename() + ".boats")
 	MineBuildings.set_design(settings.design.towns)
 	# The ground's brick fill (Docs/TerrainRegions.md 11). Stage B: held, not
 	# drawn yet; region_fit_probe reads the same settings.
@@ -728,6 +741,8 @@ func generate(s: Dictionary) -> void:
 	if sp is Array and (sp as Array).size() == 2:
 		want = Vector2i(int(sp[0]), int(sp[1]))
 	var cell := _find_spawn(want)
+	if _walk_to.is_finite():   # the designer's Walk here: laid out round that place
+		cell = Vector2i(floori(_walk_to.x / 0.35), floori(_walk_to.z / 0.35))
 	# The sea is water unless the settings say not (Docs/MineWater.md 9); its
 	# first shore field round the spawn.
 	water.reset_world(sea, int(WorldView.get_value("detail_tiles")),
@@ -858,6 +873,7 @@ func generate(s: Dictionary) -> void:
 	# every one in range (A/B).
 	_sight_on = not ("--no-sight" in OS.get_cmdline_user_args())
 	_deep.entrances = _streamer.entrances
+	_deep.halls = _design_halls()
 	add_child(_deep)
 	_deep.setup(_mat)
 	if BrickTerrain.get_island_pieces():
@@ -1186,9 +1202,20 @@ func _find_spawn(want: Vector2i) -> Vector2i:
 # Trees by biome
 
 var _has_trails := false
+var _has_bridges := false
+var _has_digs := false
+
+
+func _has_trail_bridge() -> bool:
+	for t: Dictionary in settings.get("design", {}).get("trails", []):
+		if not (t.get("bridges", []) as Array).is_empty():
+			return true
+	return false
 
 
 func _cache_tree_rules() -> void:
+	_has_digs = not (settings.get("design", {}).get("tunnels", []) as Array).is_empty()
+	_has_bridges = not (settings.get("design", {}).get("spans", []) as Array).is_empty() or _has_trail_bridge()
 	_has_trails = not (settings.get("design", {}).get("trails", []) as Array).is_empty()
 	_tree_chance.clear()
 	_tree_variants.clear()
@@ -1218,6 +1245,14 @@ func _tree_chance_at(x: int, z: int) -> float:
 	# Not in a lake (Docs/MineWater.md 14.8).
 	if BrickFluid.lake_top(x, z) != -2147483648:
 		return 0.0
+	# Nor through a designed bridge, or before its ends.
+	if _has_bridges and BrickTerrain.bridge_near(x, z):
+		return 0.0
+	# Nor over ground the design dug away, or at its edge.
+	if _has_digs:
+		for o in [Vector2i.ZERO, Vector2i(3, 0), Vector2i(-3, 0), Vector2i(0, 3), Vector2i(0, -3)]:
+			if BrickTerrain.dug_open_at(x + o.x, z + o.y):
+				return 0.0
 	# Nor on a designed trail, or against it.
 	if _has_trails:
 		for o in [Vector2i.ZERO, Vector2i(4, 0), Vector2i(-4, 0), Vector2i(0, 4), Vector2i(0, -4)]:
@@ -1471,6 +1506,9 @@ var portal_wait_s := 0.0
 const PORTAL_WAIT_MAX := 20.0
 ## The cart ridden (Docs/MineWiring.md 45), or null.
 var riding_cart = null
+## The design's boats (Docs/WorldDesigner.md 10).
+var boats: MineBoats = null
+var hall_lights: Node3D = null
 
 
 ## RMB on a cart: in it -- carried each frame, looking round freely, W / S
@@ -1560,6 +1598,60 @@ func _portal_warm_step(delta: float) -> void:
 		if _streamer.pinned == _portal_pin:
 			_streamer.pinned = want
 		_portal_pin = want
+
+
+## The design's halls wide enough to be seen across or into from afar.
+func _design_halls() -> Array[AABB]:
+	var out: Array[AABB] = []
+	for t: Dictionary in settings.get("design", {}).get("tunnels", []):
+		if str(t.get("op", "")) != "room" or float(t.get("r", 0.0)) < 4.0:
+			continue
+		var r := float(t.r) * 1.2
+		for i in range(0, t.pts.size() - 5, 3):
+			var a := Vector3(float(t.pts[i]) * 0.35, float(t.pts[i + 2]), float(t.pts[i + 1]) * 0.35)
+			var b := Vector3(float(t.pts[i + 3]) * 0.35, float(t.pts[i + 5]), float(t.pts[i + 4]) * 0.35)
+			var box := AABB(a, Vector3.ZERO).expand(b).grow(r)
+			box.position.y = minf(a.y, b.y) - 1.0
+			box.size.y = absf(a.y - b.y) + float(t.get("h", 5.0)) * 1.2 + 2.0
+			# (A channel through the sea's shelf is open to the sky: no hall.)
+			if box.get_center().y + 100.0 > 0.0 and box.size.x * box.size.z < 40000.0:
+				out.append(box)
+	return out
+
+
+## THE DESIGNER'S WALK HERE (Docs/WorldDesigner.md 11): the player stood at a
+## place (metres), in a cave or on the ground, in the world as built. `back`: how
+## the designer was looking; M then opens it there again.
+var _walk_to := Vector3.INF
+var designer_back := {}
+
+
+func walk_here(at: Vector3, back: Dictionary) -> void:
+	_walk_to = Vector3.INF
+	designer_back = back
+	var nav := TerrainNav.new()
+	nav.set_fluid(true)
+	# A floor just over or under the place, then room near it.
+	var feet := Vector3.INF
+	for reach in [6, 14, 30]:
+		for off in [0.3, 1.0, -0.8, 1.9, -2.0]:
+			if not feet.is_finite():
+				feet = nav.stand_near(at + Vector3.UP * off, Vector4i(2, 12, 3, 19), reach)
+				if feet.is_finite() and absf(feet.y - at.y) > 3.0:
+					feet = Vector3.INF
+	if not feet.is_finite():
+		# Water, or no room near: down from there to a floor, else on the ground.
+		var c := Vector2i(floori(at.x / 0.35), floori(at.z / 0.35))
+		feet = Vector3(at.x, _ground_m(c.x, c.y) + 0.05, at.z)
+		for p in 60:
+			var y := floori(at.y / 0.14) - p
+			if BrickTerrain.solid_at(c.x, y, c.y) != 0:
+				if p > 0:
+					feet.y = (y + 1) * 0.14 + 0.05
+				break
+	if not on_foot:
+		set_on_foot(true, feet)
+	portal_jump(feet, Vector3.ZERO, Vector3.ZERO, 0.0)
 
 
 ## The player goes through a portal to `feet` (terrain frame), facing `dir`
@@ -2799,6 +2891,7 @@ func _process(delta: float) -> void:
 	_detail_step()
 	var pd := Time.get_ticks_usec()
 	_deep.follow(eye)
+	hall_lights.follow(eye, delta)
 	if _islands != null:
 		_islands.follow(eye)
 	if _far_islands != null:
@@ -3115,7 +3208,7 @@ func _cave_fog() -> void:
 		_fog_state = "water"
 		return
 	var k := clampf((1.0 - _cave_light) * 1.25 - 0.1, 0.0, 1.0) \
-			if _deep.active and bool(WorldView.get_value("cave_fade")) else 0.0
+			if _deep.active and bool(WorldView.get_value("cave_fade")) and _deep.hall_reach(_eye()) <= 0.0 else 0.0
 	if k <= 0.01:
 		_cave_fog_on = false
 		if ground_off():
@@ -3189,6 +3282,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		toggle_menu()
 		get_viewport().set_input_as_handled()
 		return
+	if InputMap.has_action(&"helm") and event.is_action_pressed(&"helm") and boats != null and boats.aboard() != null:
+		if boats.steering != null:
+			boats.let_go()
+		else:
+			boats.take_helm()
+		get_viewport().set_input_as_handled()
+		return
 	if InputMap.has_action(&"waypoints") and event.is_action_pressed(&"waypoints"):
 		toggle_waypoints()
 		get_viewport().set_input_as_handled()
@@ -3229,6 +3329,9 @@ func toggle_menu() -> void:
 	_menu.name = "WorldGenMenu"
 	_menu.setup(self)
 	_menu_layer.add_child(_menu)
+	if not designer_back.is_empty():
+		_menu.open_designer.call_deferred(designer_back)
+		designer_back = {}
 	# The world stops here, not by pausing the tree: SceneTree.paused cannot
 	# be set while the engine holds the tree suspended (run from the editor,
 	# "Pause state cannot be modified while suspended"), and then nothing
@@ -4054,6 +4157,8 @@ func _build_item_icons() -> void:
 ## Write the changes if there are any unsaved. `wait`: now, on this thread
 ## (leaving, generating); otherwise on a worker, checked next frame.
 func save_edits(wait := false) -> void:
+	if boats != null and not settings.is_empty():
+		boats.save(save_path().get_basename() + ".boats")
 	if _save_task >= 0:
 		if not wait and not WorkerThreadPool.is_task_completed(_save_task):
 			return
@@ -4292,6 +4397,10 @@ func _update_farm_label() -> void:
 	if _farm_label == null or farming == null or builder == null:
 		return
 	_farm_label.text = farming.hud_text(builder.target) if builder.active else ""
+	if boats != null and boats.hint != "":
+		_farm_label.text = boats.hint
+	elif not designer_back.is_empty() and _farm_label.text == "":
+		_farm_label.text = "%s: back to the designer" % InputDefaults.prompt(&"world_menu")
 
 
 func _update_hud() -> void:

@@ -48,6 +48,10 @@ var wave_t := 0.0
 var wave_clock := Callable()
 ## Where the sea is when calm: the wave function's datum.
 var sea := 0.0
+## Where the world's own origin is (its sea's waves are laid out from there; the
+## mine world shifts it), and how still the water is: 1 a cave's, no swell.
+var wave_from := Vector3.ZERO
+var calm := 0.0
 var afloat := true
 var last_submerged := 0.0
 ## Water aboard, kg, last tick.
@@ -150,9 +154,9 @@ func _on_piece(arrays: Array, at: Transform3D, local_com: Vector3, count: int, m
 
 ## How far world point `p` is under its sea's surface (the wave there), metres.
 func _sea_depth(p: Vector3) -> float:
-	var h := BrickWave.sample_heights(PackedVector2Array([Vector2(p.x, p.z)]), wave_t)
+	var h := BrickWave.sample_heights(PackedVector2Array([Vector2(p.x - wave_from.x, p.z - wave_from.z)]), wave_t)
 	var y: float = h[0] if h.size() > 0 and not is_nan(h[0]) else sea
-	return y - p.y
+	return lerpf(y, sea, calm) - p.y
 
 
 ## Its water's down: the world's, turned into its frame (it rolls; the water runs
@@ -262,7 +266,8 @@ func _snapshot(t: float) -> Dictionary:
 	if hull_water != null and hull_water.any():
 		_column_water(0)
 		water = _cw.duplicate()
-	return {"xf": global_transform, "vel": vel, "ang": ang, "t": t, "sea": sea, "water": water}
+	return {"xf": global_transform, "vel": vel, "ang": ang, "t": t, "sea": sea, "water": water,
+			"from": Vector2(wave_from.x, wave_from.z), "calm": calm}
 
 
 ## The forces on it at snapshot `sn` (HullFloat.forces), here: the probe's check

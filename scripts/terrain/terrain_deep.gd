@@ -49,6 +49,16 @@ var prefetched := 0
 var _pre_frame := -1000
 var _pre_count := -1
 var active := false
+## THE DESIGN'S BIG HALLS (Docs/WorldDesigner.md 9): boxes, metres. A cave with
+## an opening a ship goes through is looked into from far outside, and across
+## from inside: its sections are drawn whenever the eye is within HALL_VIEW of
+## it, over ground or under, past `radius` too.
+var halls: Array[AABB] = []
+const HALL_VIEW := 130.0
+const HALL_SECTIONS := 420       ## at most, the nearest
+var _hall_want: Array[Vector3i] = []
+var _hall_keys := {}
+var _hall_frame := -1000
 var built := 0
 var dropped := 0
 var worst_ms := 0.0
@@ -233,6 +243,8 @@ func follow(eye: Vector3) -> void:
 	if c != _centre:
 		_centre = c
 		_plan()
+	if not halls.is_empty():
+		_plan_halls(eye)
 	if not active:
 		_plan_prefetch(eye)
 	elif not _pre_keys.is_empty():
@@ -315,6 +327,8 @@ func _start() -> void:
 	if not _start_edits():
 		return
 	var want := _want if active else _pre_want
+	if not _hall_want.is_empty():
+		want = want + _hall_want
 	if want.is_empty():
 		return
 	var fresh := 0
@@ -335,6 +349,43 @@ func _start() -> void:
 ## The prefetch's sections (see `prefetch`), worked out again every few
 ## frames while the eye is on the surface, and whenever the entrances built
 ## change in number.
+func _plan_halls(eye: Vector3) -> void:
+	var f := Engine.get_process_frames()
+	if f - _hall_frame < 20:
+		return
+	_hall_frame = f
+	_hall_want.clear()
+	_hall_keys.clear()
+	for b in halls:
+		if eye.distance_to(eye.clamp(b.position, b.end)) > HALL_VIEW:
+			continue
+		var lo := section_of(b.position)
+		var hi := section_of(b.end)
+		for y in range(lo.y, hi.y + 1):
+			for tz in range(lo.z, hi.z + 1):
+				for tx in range(lo.x, hi.x + 1):
+					_hall_keys[Vector3i(tx, y, tz)] = true
+	for k: Vector3i in _hall_keys:
+		_hall_want.append(k)
+	_hall_want.sort_custom(func(a: Vector3i, b: Vector3i) -> bool:
+		return (a - _centre).length_squared() < (b - _centre).length_squared())
+	for k in _hall_want.slice(HALL_SECTIONS):
+		_hall_keys.erase(k)
+	_hall_want = _hall_want.slice(0, HALL_SECTIONS)
+
+
+## How far a hall the eye is in goes on, metres (0: in none). In one there is no
+## fade to black: all of it is drawn, and out of its opening the land and sea
+## go on in daylight.
+func hall_reach(eye: Vector3) -> float:
+	var out := 0.0
+	for b in halls:
+		if b.grow(6.0).has_point(eye):
+			var far := (eye - b.position).abs().max((eye - b.end).abs())
+			out = maxf(out, far.length() + 25.0)
+	return out
+
+
 func _plan_prefetch(eye: Vector3) -> void:
 	var f := Engine.get_process_frames()
 	if f - _pre_frame < 10 and entrances.size() == _pre_count:
@@ -587,7 +638,7 @@ func _drop() -> void:
 	var now := Time.get_ticks_msec()
 	for k in _secs.keys():
 		if (absi(k.x - _centre.x) <= radius + 1 and absi(k.z - _centre.z) <= radius + 1 \
-				and k.y >= _centre.y - down - 1 and k.y <= _centre.y + up + 1) or _pre_keys.has(k):
+				and k.y >= _centre.y - down - 1 and k.y <= _centre.y + up + 1) or _pre_keys.has(k) or _hall_keys.has(k):
 			_out_since.erase(k)
 			continue
 		if not _out_since.has(k):

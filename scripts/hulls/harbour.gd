@@ -141,6 +141,7 @@ func _exit_tree() -> void:
 	get_off(city._player_pawn if city != null else null)
 	if boat != null and is_instance_valid(boat):
 		ShipRays.ships.erase(boat)
+		boat._free_ghost()   # its bodies must not outlive their space (a crash on quitting)
 	if ghosts != null:
 		ghosts.free_space()
 		ghosts = null

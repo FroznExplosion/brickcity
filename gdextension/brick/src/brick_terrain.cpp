@@ -3269,7 +3269,8 @@ void pack_tile(const Field &f, const TileSample &s, std::vector<Piece> &out,
         }
         const int gx = gx0 + pc.brick_x();   // the brick's corner: both tiles agree
         const int gz = gz0 + pc.brick_z();
-        if (hashf(gx, gz, (int32_t)(seed ^ 0x0A11U)) >= g_overlay_chance) {
+        if (hashf(gx, gz, (int32_t)(seed ^ 0x0A11U)) >= g_overlay_chance
+                || (biomes_on() && BrickTerrain::bridge_at(gx, gz))) {   // no loose plate to trip on
             continue;
         }
         // A held brick may take a studded plate, never a smooth tile.
@@ -8193,6 +8194,20 @@ Dictionary BrickTerrain::default_gen_params() { return brick::gen_params_to_dict
 bool BrickTerrain::standing_water(int x, int z) {
     return brick::standing_water(brick::gen_params(), g_field.seed, x, z);
 }
+bool BrickTerrain::bridge_at(int x, int z) {
+    const brick::GenParams &p = brick::gen_params();
+    return p.design != nullptr && p.design->span_near(x, z) && brick::biome_column(g_field.seed, x, z).span > 0;
+}
+bool BrickTerrain::bridge_near(int x, int z) {
+    const brick::GenParams &p = brick::gen_params();
+    return p.design != nullptr && p.design->span_near(x, z);
+}
+bool BrickTerrain::dug_open_at(int x, int z) {
+    const brick::GenParams &p = brick::gen_params();
+    const brick::BColumn c = brick::biome_column(g_field.seed, x, z);
+    return p.design != nullptr && c.dtunnel
+            && p.design->dug(((float)x + 0.5f) * STUD_M, ((float)c.sb + 0.5f) * BRICK_M, ((float)z + 0.5f) * STUD_M) > 0;
+}
 bool BrickTerrain::trail_at(int x, int z) { return brick::biome_column(g_field.seed, x, z).trail; }
 int BrickTerrain::river_at(int x, int z) {
     return brick::river_level_at(brick::gen_params(), g_field.seed, x, z);
@@ -8548,11 +8563,24 @@ Dictionary BrickTerrain::build_far_island(int tx, int tz, int step) {
     bool any = false;
     for (int j = 0; j < M; ++j) {
         for (int i = 0; i < M; ++i) {
-            const int x = x0 + (i - 1) * step + step / 2, z = z0 + (j - 1) * step + step / 2;
+            int x = x0 + (i - 1) * step + step / 2, z = z0 + (j - 1) * step + step / 2;
+            // A bridge is narrower than a far cell: any of it in the cell is it.
+            if (step > 2 && p.design != nullptr
+                    && p.design->span_near_rect(x - step / 2, z - step / 2, x + step / 2, z + step / 2)) {
+                for (int q = 0; q < 64; ++q) {
+                    const int sx = x - step / 2 + (q % 8) * step / 8, sz = z - step / 2 + (q / 8) * step / 8;
+                    if (p.design->span_near(sx, sz) && brick::biome_column(seed, sx, sz).span > 0) {
+                        x = sx;
+                        z = sz;
+                        break;
+                    }
+                }
+            }
             if (!brick::sky_near(p, seed, x, z)) continue;
             const brick::BColumn c = brick::biome_column(seed, x, z);
             if (c.sky_n <= 0) continue;
-            const int k = c.sky_n - 1;
+            // (A bridge's deck, not the rail over it, when no island is.)
+            const int k = c.sky_n == c.span ? 0 : c.sky_n - 1;
             const size_t a = (size_t)i + (size_t)M * j;
             lo[a] = c.sky_lo[k];
             hi[a] = c.sky_hi[k];
@@ -15158,8 +15186,11 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
             return s.tp[i] == s.gtp[i]
                     && !placed_at(gx0 + lx, floor_div(s.tp[i], PLATES_PER_CELL), gz0 + lz, a, b, c, d);
         };
+        const GenParams &sgp = gen_params();
+        const bool spans = biomes_on() && sgp.design != nullptr && sgp.design->span_near_rect(gx0, gz0, gx0 + TILE, gz0 + TILE);
         auto lower_ok = [&](int lx, int lz, int tp) {
-            if (!in_r(lx, lz) || blocked[(size_t)lx + TILE * lz]) {
+            if (!in_r(lx, lz) || blocked[(size_t)lx + TILE * lz]
+                    || (spans && BrickTerrain::bridge_at(gx0 + lx, gz0 + lz))) {   // a bridge's deck is laid even
                 return false;
             }
             const int i = TileSample::idx(lx, lz);
@@ -18499,6 +18530,9 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("default_gen_params"), &BrickTerrain::default_gen_params);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("standing_water", "x", "z"), &BrickTerrain::standing_water);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("trail_at", "x", "z"), &BrickTerrain::trail_at);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("bridge_at", "x", "z"), &BrickTerrain::bridge_at);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("bridge_near", "x", "z"), &BrickTerrain::bridge_near);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("dug_open_at", "x", "z"), &BrickTerrain::dug_open_at);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("reset_gen_params"),
         &BrickTerrain::reset_gen_params);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("biome_at", "x", "z"),

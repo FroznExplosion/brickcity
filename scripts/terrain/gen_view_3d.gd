@@ -127,6 +127,22 @@ func set_side(which: int, share: float) -> void:
 	_clip()
 
 
+## How it is turned, zoomed and sliced, to be put back by `look_as`.
+func looks() -> Dictionary:
+	return {"turn": _turn, "zoom": _zoom, "shift": _shift, "lo": _lo, "hi": _hi, "cut": _cut_m}
+
+
+func look_as(l: Dictionary) -> void:
+	_turn = l.turn
+	_zoom = l.zoom
+	_shift = l.shift
+	_lo = l.lo
+	_hi = l.hi
+	_cut_m = l.cut
+	_clip()
+	_place()
+
+
 func unslice() -> void:
 	_lo = Vector3.ZERO
 	_hi = Vector3.ZERO
