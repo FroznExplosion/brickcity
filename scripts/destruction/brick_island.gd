@@ -165,6 +165,9 @@ var left_at := Transform3D.IDENTITY
 var left_linear := Vector3.ZERO
 var left_angular := Vector3.ZERO
 var left_tick := -1
+## The bodies it passes through until it is clear of them, a launch out of them
+## undone (IslandManager._undo_launch, _end_passing).
+var passing: Array = []
 ## The tick something last pushed it on purpose (IslandManager.push_near).
 var pushed_tick := -1
 ## Ticks in a row it has been going faster than IMPACT_MIN_SPEED, up to the

@@ -642,6 +642,14 @@ from the fire at its corner. Flames ride it for 12 s (counted on the physics tic
 once. Where it comes to rest it lights what it lies against (`ignite`, which does nothing where
 nothing burns), and it burns anyone within 1.8 m.
 
+A piece still falling with flames on it is part of the fire (2026-12-30): "A building catches" is not
+over while one has yet to land (`may_light`), and once it is ENDING, by itself or by Shift+H, they
+light nothing more (`spend`). One came to rest in the three seconds of ENDING and lit the building
+again with the disaster over: `disaster_probe` failed "and went out, ending the disaster" in 3 full runs
+of 9, and in 2 of 7 of `--only=director,meteor,fire`, which is the full run up to that check. And where
+burning bricks had come away (`BrickFire.loose`) is forgotten after 1.5 s whether or not anything still
+burns; it was only while something did, so what fell past a dead fire later caught.
+
 Probe: 5–7 bricks blacken per 1 m scorch, as one SCORCH; again changes nothing; the record keeps
 them; a new fire chars within a tick of taking hold; with the storey under a burning wall cut
 through, the falling pieces caught (8 in all), burned out after 12 s, and lit 3 fires where they

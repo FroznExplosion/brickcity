@@ -9244,6 +9244,42 @@ PackedInt32Array BrickWorld::seam_studs(int chunk_id, int from_k, int to_k) {
 
 // --- detachment ------------------------------------------------------------
 
+bool BrickWorld::chunks_overlap(int a, const Transform3D &a_xform, int b, const Transform3D &b_xform,
+        double share) const {
+    if (!valid_chunk(a) || !valid_chunk(b)) {
+        return false;
+    }
+    const Chunk &c = chunks[a];
+    const Chunk &o = chunks[b];
+    const Transform3D into = b_xform.affine_inverse() * a_xform;
+    const Vector3 cs = cell_size();
+    const Vector3 far_end(o.dims.x * cs.x, o.dims.y * cs.y, o.dims.z * cs.z);
+    for (const Block &blk : c.blocks) {
+        if (blk.removed || !blk.alive) {
+            continue;
+        }
+        Vector3 centre, size;
+        block_extent(c, blk, centre, size);
+        const Vector3 mid = into.xform(centre);
+        const real_t reach = size.length() * 0.5f;
+        if (mid.x < -reach || mid.y < -reach || mid.z < -reach || mid.x > far_end.x + reach
+                || mid.y > far_end.y + reach || mid.z > far_end.z + reach) {
+            continue;
+        }
+        const Vector3 h = size * (real_t)(share * 0.5);
+        for (int k = 0; k < 9; ++k) {
+            const Vector3 p = k == 8 ? mid : into.xform(centre + Vector3(
+                    k & 1 ? h.x : -h.x, k & 2 ? h.y : -h.y, k & 4 ? h.z : -h.z));
+            const Vector3i at((int)std::floor(p.x / cs.x), (int)std::floor(p.y / cs.y),
+                    (int)std::floor(p.z / cs.z));
+            if (o.in_bounds(at) && o.solid_at(at)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 PackedInt32Array BrickWorld::rest_contacts(int piece_chunk, const Transform3D &piece_xform,
         int building_chunk) const {
     PackedInt32Array out;
@@ -12395,6 +12431,8 @@ void BrickWorld::_bind_methods() {
             &BrickWorld::get_block_index_range);
 
     ClassDB::bind_method(D_METHOD("build_chunk_mesh", "chunk_id"), &BrickWorld::build_chunk_mesh);
+    ClassDB::bind_method(D_METHOD("chunks_overlap", "a", "a_xform", "b", "b_xform", "share"),
+            &BrickWorld::chunks_overlap);
     ClassDB::bind_method(D_METHOD("rest_contacts", "piece_chunk", "piece_xform", "building_chunk"),
             &BrickWorld::rest_contacts);
     ClassDB::bind_method(D_METHOD("any_block_centre_in", "chunk_id", "box", "exclude"),

@@ -46,9 +46,19 @@ const SETTLE_MIN_MS := 900
 ## Nothing in free fall can pass this: falling pieces have 1.6x gravity, so
 ## half a metre a second is left behind in a thirtieth of a second. What stays
 ## this slow for this long is being held up by something.
+##
+## **Of its fastest part, not its middle** (_part_speed). It was the middle's
+## speed, and a spin under half a radian a second whatever the size -- which at
+## the top of a 100 m tower is 25 m/s. A tall piece begins to go over slowly:
+## 10,000 bricks with their weight 3 m past what was under them were frozen
+## upright on 117, a second or so into falling, and stayed ("falling pieces get
+## stuck in each other", user; stuck_probe, Docs/CollapseNext.md item 31).
 const SETTLE_SPEED := 0.5       ## m/s
-const SETTLE_SPIN := 0.5        ## rad/s
 const SETTLE_SLOW_MS := 700
+## And a big piece is watched for longer: how fast a thing falls over goes with
+## the root of its height. Up to this radius the windows are as they are; past
+## it they grow, three times as long for a 100 m tower (_slow_window).
+const SETTLE_TALL := 5.0        ## m
 ## A piece in a heap is not slow, it is jittering: pushed about by the pieces
 ## round it, between half a metre a second and a metre, and every time it went
 ## over SETTLE_SPEED its clock started again. --jam found pieces doing that for
@@ -57,7 +67,6 @@ const SETTLE_SLOW_MS := 700
 ## the same window. Free fall is still left behind at once -- a metre a second
 ## takes 1.6x gravity a sixteenth of a second.
 const SETTLE_JITTER_SPEED := 1.0  ## m/s
-const SETTLE_JITTER_SPIN := 1.0   ## rad/s
 ## A landed piece falling faster than IMPACT_MIN_SPEED with nothing touching it
 ## for this many ticks has gone over an edge: it is in the air again.
 const AIRBORNE_AGAIN_TICKS := 6
@@ -71,7 +80,8 @@ const SETTLE_NEAR := 20.0
 const SETTLE_SLOW_NEAR_MS := 1500
 ## And whatever it is doing, a piece this old that is not actually falling --
 ## slower than this -- is frozen where it is. The backstop for something wedged
-## and vibrating that never gets under SETTLE_SPEED at all.
+## and vibrating that never gets under SETTLE_SPEED at all. Its fastest part,
+## as above -- or, at twice the age, its middle: nothing may move for good.
 const SETTLE_MAX_MS := 12000
 const SETTLE_MAX_SPEED := 2.0
 ## Farther than FRACTURE_RANGE from every player, a piece settles on a shorter
@@ -500,9 +510,14 @@ var rises_capped := 0
 ## saw it (--jam --big, half its runs, 2026-12-23). Nothing leaves a contact
 ## faster than what it met there, or than it came: one that does by more than
 ## this is put back where it was, going as it was, and the two pass through
-## each other from then on, as they did in the air (_undo_launch).
+## each other, as they did in the air (_undo_launch) -- until they are apart
+## (_end_passing). It was for good: one that had fallen clear of the other came
+## to rest inside it later (stuck_probe, 2026-12-30: half the pieces found
+## inside another were such a pair).
 const LAUNCH_SLACK := 6.0
+const PASSING_EVERY := 6         ## ticks between asking whether two are apart yet
 var launches_undone := 0
+var passings_ended := 0
 ## Pieces that left a turning body and took its swing with them (spawn).
 var spin_inherited := 0
 
@@ -5105,6 +5120,32 @@ func _still_waiting(isl: BrickIsland) -> bool:
 ## How long a piece has to stay slow before it settles: longer where the
 ## player can see it happen from close by.
 func _slow_window(isl: BrickIsland) -> int:
+	return int(_base_window(isl) * sqrt(maxf(1.0, isl.radius / SETTLE_TALL)))
+
+
+## How fast the fastest part of a piece can be going: its middle's speed, or its
+## far end's as it turns.
+static func _part_speed(isl: BrickIsland) -> float:
+	return maxf(isl.body.linear_velocity.length(),
+			isl.body.angular_velocity.length() * maxf(isl.radius, 1.0))
+
+
+## Is a bigger piece that has not settled touching this one? Then this one does
+## not settle either. Frozen, a piece is a post nothing can move: 117 bricks
+## that settled first, under a tower of 10,000 that had not, held it up. The
+## biggest settles by itself, and then the next.
+func _under_bigger(isl: BrickIsland) -> bool:
+	var st := PhysicsServer3D.body_get_direct_state(isl.body.get_rid())
+	if st == null:
+		return false
+	for i in st.get_contact_count():
+		var o := st.get_contact_collider_object(i) as RigidBody3D
+		if o != null and not o.freeze and o.mass > isl.body.mass:
+			return true
+	return false
+
+
+func _base_window(isl: BrickIsland) -> int:
 	if camera != null and is_instance_valid(camera) \
 			and camera.global_position.distance_to(isl.body.global_position) < SETTLE_NEAR:
 		return SETTLE_SLOW_NEAR_MS
@@ -5137,13 +5178,42 @@ func _undo_launch(isl: BrickIsland) -> bool:
 			pieces[other] = true
 	if pieces.is_empty() or speed <= met + LAUNCH_SLACK:
 		return false
-	for other in pieces:
+	for other: RigidBody3D in pieces:
 		isl.body.add_collision_exception_with(other)
+		if not isl.passing.has(other):
+			isl.passing.append(other)
 	isl.body.global_transform = isl.left_at
 	isl.body.linear_velocity = isl.left_linear
 	isl.body.angular_velocity = isl.left_angular
 	launches_undone += 1
 	return true
+
+
+## Two that pass through each other since a launch was undone collide again once
+## no brick of one is in the other: nothing is left to push apart.
+func _end_passing(isl: BrickIsland) -> void:
+	for i in range(isl.passing.size() - 1, -1, -1):
+		var body: Variant = isl.passing[i]
+		var other: BrickIsland = find_by_body(body) if is_instance_valid(body) else null
+		if other != null and other.is_valid():
+			if (isl.settled and other.settled) or _inside(isl, other, 0.9):
+				continue
+			isl.body.remove_collision_exception_with(other.body)
+			passings_ended += 1
+		isl.passing.remove_at(i)
+
+
+## Is any brick of the smaller of two pieces in the other's, `share` as
+## BrickWorld.chunks_overlap has it?
+func _inside(a: BrickIsland, b: BrickIsland, share: float) -> bool:
+	if world.get_alive_block_count(a.chunk) > world.get_alive_block_count(b.chunk):
+		return _inside(b, a, share)
+	if not world_aabb(a).intersects(world_aabb(b)):
+		return false
+	# By name: with a library built before it (2026-12-30) the script still loads,
+	# and two that pass through each other go on doing so, as they did.
+	return not world.has_method(&"chunks_overlap") or bool(world.call(&"chunks_overlap", a.chunk,
+			a.chunk_transform(), b.chunk, b.chunk_transform(), share))
 
 
 func tick() -> void:
@@ -5173,6 +5243,8 @@ func tick() -> void:
 		# back. A settled one had it written when it settled and cannot have
 		# moved since; doing it for all of them made this loop O(every island)
 		# every tick, which at 367 islands is most of a frame.
+		if not isl.passing.is_empty() and Engine.get_physics_frames() % PASSING_EVERY == 0:
+			_end_passing(isl)
 		if not isl.settled:
 			_undo_launch(isl)
 			world.set_chunk_transform(isl.chunk, isl.chunk_transform())
@@ -5289,7 +5361,8 @@ func tick() -> void:
 		var by_rule := false
 		var by_age := false
 		if not rested and now - isl.born_ms >= SETTLE_MIN_MS:
-			if speed < SETTLE_SPEED and spin < SETTLE_SPIN:
+			var part := _part_speed(isl)
+			if part < SETTLE_SPEED:
 				if isl.slow_since == 0:
 					isl.slow_since = now
 					# Coming to rest: on what? A frozen piece under it is woken,
@@ -5302,7 +5375,7 @@ func tick() -> void:
 			else:
 				isl.slow_since = 0
 			# Jittering in a heap: see SETTLE_JITTER_SPEED.
-			if isl.landed and speed < SETTLE_JITTER_SPEED and spin < SETTLE_JITTER_SPIN:
+			if isl.landed and part < SETTLE_JITTER_SPEED:
 				if isl.jitter_since == 0:
 					isl.jitter_since = now
 				elif not rested and now - isl.jitter_since >= _slow_window(isl):
@@ -5311,8 +5384,8 @@ func tick() -> void:
 					settled_jittering += 1
 			else:
 				isl.jitter_since = 0
-			if not rested and now - isl.born_ms >= SETTLE_MAX_MS \
-					and speed < SETTLE_MAX_SPEED:
+			if not rested and now - isl.born_ms >= SETTLE_MAX_MS and (part < SETTLE_MAX_SPEED
+					or (speed < SETTLE_MAX_SPEED and now - isl.born_ms >= SETTLE_MAX_MS * 2)):
 				rested = true
 				by_age = true
 		if now - isl.born_ms >= SETTLE_MIN_MS and rested and settles < SETTLES_PER_TICK \
@@ -5331,13 +5404,13 @@ func tick() -> void:
 			isl.body.sleeping = false
 			isl.body.linear_velocity += Vector3.DOWN * SUPPORT_NUDGE
 			continue
-		if now - isl.born_ms >= SETTLE_MIN_MS and rested and settles < SETTLES_PER_TICK 				and not isl.disposable and isl.unsupported_tries < SUPPORT_TRIES 				and _slow_window(isl) == SETTLE_SLOW_FAR_MS and _tip_if_perched(isl):
+		if now - isl.born_ms >= SETTLE_MIN_MS and rested and settles < SETTLES_PER_TICK 				and not isl.disposable and isl.unsupported_tries < SUPPORT_TRIES 				and _base_window(isl) == SETTLE_SLOW_FAR_MS and _tip_if_perched(isl):
 			isl.unsupported_tries += 1
 			isl.slow_since = 0
 			isl.jitter_since = 0
 			continue
 		if now - isl.born_ms >= SETTLE_MIN_MS and rested and settles < SETTLES_PER_TICK \
-				and _resting_on_moving(isl):
+				and (_resting_on_moving(isl) or (not by_age and _under_bigger(isl))):
 			settle_waits += 1
 			continue
 		if now - isl.born_ms >= SETTLE_MIN_MS and rested and settles < SETTLES_PER_TICK:
@@ -6428,6 +6501,7 @@ func report() -> Dictionary:
 		"seam_breaks": seam_breaks,
 		"rises_capped": rises_capped,
 		"launches_undone": launches_undone,
+		"passings_ended": passings_ended,
 		"crumb_bricks": crumb_bricks,
 		"crumbs": crumb_count,
 		"crumbs_over": crumbs_over,

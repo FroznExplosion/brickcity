@@ -120,6 +120,7 @@ func douse() -> void:
 		world.fire_clear(chunk)
 	_active.clear()
 	_points.clear()
+	loose.clear()
 	burning_bricks = 0
 	_lit = false
 	_rebuild_cells()
@@ -133,6 +134,10 @@ func wind() -> Vector3:
 func tick() -> void:
 	_tick += 1
 	_douse = maxf(0.0, _douse - 1.0 / Engine.physics_ticks_per_second)
+	# Whether or not anything still burns: the last of a fire that had gone out
+	# stayed here for good, and whatever fell past there later caught.
+	while not loose.is_empty() and _tick - int(loose[0][1]) > LOOSE_TICKS:
+		loose.pop_front()
 	var slices := maxi(1, int(round(STEP * Engine.physics_ticks_per_second)))
 	if _tick % slices == 0 and not _active.is_empty():
 		_step_all()
@@ -152,8 +157,6 @@ func tick() -> void:
 
 func _step_all() -> void:
 	_bring_in = BRING_IN
-	while not loose.is_empty() and _tick - int(loose[0][1]) > LOOSE_TICKS:
-		loose.pop_front()
 	var w := wind()
 	var wet := raining.is_valid() and bool(raining.call())
 	var damp := 0.0 if _douse > 0.0 else (0.4 if wet else 1.0)
