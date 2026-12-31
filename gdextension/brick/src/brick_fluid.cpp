@@ -2813,6 +2813,10 @@ void evict_far() {
         }
         kept.emplace_back(k, std::move(keep));
     }
+    // Freed once the lock is let go (declared before it): ~90 KB each, hundreds
+    // at once kept the main thread waiting 17-49 ms (Docs/FrameHunt.md 11).
+    std::vector<std::unique_ptr<Section>> dead;
+    dead.reserve(kept.size());
     const auto th = std::chrono::steady_clock::now();
     std::lock_guard<std::recursive_mutex> lk(g_state);
     for (auto &e : kept) {
@@ -2832,6 +2836,7 @@ void evict_far() {
             v.erase(std::remove(v.begin(), v.end(), s->sb), v.end());
             if (v.empty()) g_tile_secs.erase(ts);
         }
+        dead.push_back(std::move(it->second));
         g_sec.erase(it);
         ++g_evicted;
     }
