@@ -9246,6 +9246,18 @@ PackedInt32Array BrickWorld::seam_studs(int chunk_id, int from_k, int to_k) {
 
 bool BrickWorld::chunks_overlap(int a, const Transform3D &a_xform, int b, const Transform3D &b_xform,
         double share) const {
+    return find_overlap(a, a_xform, b, b_xform, share, nullptr);
+}
+
+PackedInt32Array BrickWorld::overlapping_blocks(int a, const Transform3D &a_xform, int b,
+        const Transform3D &b_xform, double share) const {
+    PackedInt32Array out;
+    find_overlap(a, a_xform, b, b_xform, share, &out);
+    return out;
+}
+
+bool BrickWorld::find_overlap(int a, const Transform3D &a_xform, int b, const Transform3D &b_xform,
+        double share, PackedInt32Array *all) const {
     if (!valid_chunk(a) || !valid_chunk(b)) {
         return false;
     }
@@ -9254,7 +9266,9 @@ bool BrickWorld::chunks_overlap(int a, const Transform3D &a_xform, int b, const 
     const Transform3D into = b_xform.affine_inverse() * a_xform;
     const Vector3 cs = cell_size();
     const Vector3 far_end(o.dims.x * cs.x, o.dims.y * cs.y, o.dims.z * cs.z);
-    for (const Block &blk : c.blocks) {
+    bool any = false;
+    for (size_t id = 0; id < c.blocks.size(); ++id) {
+        const Block &blk = c.blocks[id];
         if (blk.removed || !blk.alive) {
             continue;
         }
@@ -9273,11 +9287,40 @@ bool BrickWorld::chunks_overlap(int a, const Transform3D &a_xform, int b, const 
             const Vector3i at((int)std::floor(p.x / cs.x), (int)std::floor(p.y / cs.y),
                     (int)std::floor(p.z / cs.z));
             if (o.in_bounds(at) && o.solid_at(at)) {
-                return true;
+                if (!all) {
+                    return true;
+                }
+                any = true;
+                break;
             }
         }
+        if (!all) {
+            continue;
+        }
+        // Every one of them, so a long brick through a thin wall counts too: its
+        // corners are either side of it. A point a cell, over the same box.
+        bool in = any;
+        any = false;
+        const int nx = std::max(1, (int)std::ceil(2.0 * h.x / cs.x));
+        const int ny = std::max(1, (int)std::ceil(2.0 * h.y / cs.y));
+        const int nz = std::max(1, (int)std::ceil(2.0 * h.z / cs.z));
+        for (int x = 0; x <= nx && !in; ++x) {
+            for (int y = 0; y <= ny && !in; ++y) {
+                for (int z = 0; z <= nz && !in; ++z) {
+                    const Vector3 p = into.xform(centre + Vector3(
+                            h.x * (real_t)(2.0 * x / nx - 1.0), h.y * (real_t)(2.0 * y / ny - 1.0),
+                            h.z * (real_t)(2.0 * z / nz - 1.0)));
+                    const Vector3i at((int)std::floor(p.x / cs.x), (int)std::floor(p.y / cs.y),
+                            (int)std::floor(p.z / cs.z));
+                    in = o.in_bounds(at) && o.solid_at(at);
+                }
+            }
+        }
+        if (in) {
+            all->push_back((int)id);
+        }
     }
-    return false;
+    return all && !all->is_empty();
 }
 
 PackedInt32Array BrickWorld::rest_contacts(int piece_chunk, const Transform3D &piece_xform,
@@ -12433,6 +12476,8 @@ void BrickWorld::_bind_methods() {
     ClassDB::bind_method(D_METHOD("build_chunk_mesh", "chunk_id"), &BrickWorld::build_chunk_mesh);
     ClassDB::bind_method(D_METHOD("chunks_overlap", "a", "a_xform", "b", "b_xform", "share"),
             &BrickWorld::chunks_overlap);
+    ClassDB::bind_method(D_METHOD("overlapping_blocks", "a", "a_xform", "b", "b_xform", "share"),
+            &BrickWorld::overlapping_blocks);
     ClassDB::bind_method(D_METHOD("rest_contacts", "piece_chunk", "piece_xform", "building_chunk"),
             &BrickWorld::rest_contacts);
     ClassDB::bind_method(D_METHOD("any_block_centre_in", "chunk_id", "box", "exclude"),

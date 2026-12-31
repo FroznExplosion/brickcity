@@ -437,7 +437,7 @@ In the order to do it. Each line points at where the item is written up.
 
 **Large collapses freezing part way (2026-12-30)**
 31. ~~**"Falling pieces get stuck in each other", near every other large building** (user)~~ --
-    mostly fixed; what is left is below. They were not caught: they were FROZEN on the way down. A piece
+    fixed. They were not caught: they were FROZEN on the way down. A piece
     settled when its MIDDLE was under 0.5 m/s and its spin under half a radian a second for 0.7 s,
     and a 100 m tower going over looks like that for its first seconds. The scrap it stood on, lighter,
     had settled first, and a frozen piece is a post: 10,480 bricks, their weight 3.2 m past what was
@@ -457,13 +457,20 @@ In the order to do it. Each line points at where the item is written up.
     piece its own window now, excuses one held by a bigger piece still moving, and asks that all of it
     comes to rest: 6 runs of 6.
 
-    **Left: pieces INSIDE each other.** 9 of those 72 big collapses, 2 of them by more than half a
-    cubic metre (1.6 and 10.9), the rest slivers. About half were pairs `_undo_launch` had
-    told never to collide; that ends now once they are apart (`_end_passing`). The rest overlapped in the
-    air, where falling pieces pass through each other (`Layers.AIRBORNE_MASK`), and landed so.
-    Tried and taken out: letting the smaller one up out of the bigger before it is frozen (6 of
-    24, worse: it jammed under a third); a centimetre of side clearance on a loose piece's boxes
-    (no change).
+    **Pieces INSIDE each other: fixed 2026-12-30.** 9 of 46 big collapses, 16 m3 in all, before;
+    0 of the same 46 after (stuck_probe: the three tallest towers `rake` by 8 seeds, all 22 `side`).
+    Pieces pass through each other in the air, and two hollow ones whose walls cross cannot be moved
+    apart once they are down: letting the smaller up out of the bigger jammed it under a third (6 of
+    24), and a centimetre of side clearance changed nothing. So they break there instead:
+    - before a piece is frozen, the bricks of the smaller that are in the other go as crumbs
+      (`IslandManager._crush_overlap`), by the DETACH of any shed group, so a client, a save and a
+      replay lose the same ones. Mostly 0-3 bricks a collapse; the most seen, 316;
+    - the furniture a wreck's rooms are given once somebody is near is left out where another piece
+      lies (`clear_laid`). It was what was left after the first, and nothing had moved:
+      the pieces had more bricks than when they were frozen.
+
+    `crush_probe` has both by hand. Not covered: a piece in a STANDING building, 0.05-0.14 m3,
+    three times in some 120 runs; and wreckage asleep, which has no collision and is not asked.
 
 ---
 

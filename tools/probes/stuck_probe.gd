@@ -49,6 +49,7 @@ const STEP_POINTS := 24000      ## samples a pair may cost
 var _pass := 0
 var _fail := 0
 var city: Node3D
+var _froze := {}   ## BrickIsland -> [where it was last frozen, the tick, its bricks then]
 var im: IslandManager
 var w: BrickWorld
 
@@ -85,6 +86,8 @@ func _run() -> void:
 	im = city.islands
 	w = city.world
 	city.respawn_buildings = false
+	im.piece_settled.connect(func(isl: BrickIsland) -> void:
+		_froze[isl] = [isl.chunk_transform(), Engine.get_physics_frames(), w.get_alive_block_count(isl.chunk)])
 	var picks: Array = []
 	for b in city.registry.buildings:
 		if not b.is_build() and not b.toppled and not city._wide_ids.has(b.id):
@@ -139,9 +142,9 @@ func _run() -> void:
 			break
 	var found := _survey()
 	var r := im.report()
-	print("  %d piece(s) of %d+ bricks, %d asleep, still after %s tick(s); undone %d (%d over), by rule %d, by age %d, tipped %d, audit %d" % [
+	print("  %d piece(s) of %d+ bricks, %d asleep, still after %s tick(s); undone %d (%d over), crushed %s, by rule %d, by age %d, tipped %d, audit %d" % [
 			found.pieces, MIN_BRICKS, im.dormant.size(), str(quiet) if quiet >= 0 else "never",
-			int(r.get("launches_undone", 0)), int(r.get("passings_ended", 0)), int(r.settled_by_rule), int(r.settled_by_age),
+			int(r.get("launches_undone", 0)), int(r.get("passings_ended", 0)), str(r.get("crushed", 0)), int(r.settled_by_rule), int(r.settled_by_age),
 			im.perched_tipped, im.audit_woken])
 	var shells := ""
 	for p in city._shell_pieces:
@@ -190,6 +193,18 @@ func _survey() -> Dictionary:
 			out.lines.append("    inside: %.2f m3 shared by %s and %s%s" % [v, _say(ps[i]), _say(ps[j]),
 					", never to collide" if ps[i].body in ps[j].body.get_collision_exceptions()
 					or ps[j].body in ps[i].body.get_collision_exceptions() else ""])
+			var small: BrickIsland = ps[i] if w.get_alive_block_count(ps[i].chunk) <= w.get_alive_block_count(ps[j].chunk) else ps[j]
+			var other: BrickIsland = ps[j] if small == ps[i] else ps[i]
+			out.lines.append("      crushed out of them before %d and %d time(s); %d brick(s) of the smaller would go; %.1f m apart, radii %.1f and %.1f" % [
+					ps[i].crushes, ps[j].crushes, w.overlapping_blocks(small.chunk, small.chunk_transform(), other.chunk,
+					other.chunk_transform(), IslandManager.CRUSH_SHARE).size(),
+					small.body.global_position.distance_to(other.body.global_position), small.radius, other.radius])
+			for isl: BrickIsland in [small, other]:
+				var f: Array = _froze.get(isl, [])
+				out.lines.append("      p%d frozen %s" % [isl.piece_id, "never by the tick" if f.is_empty() else
+						"at tick %d of %d, %.3f m and %.3f rad from where it is, %d bricks then" % [f[1], Engine.get_physics_frames(),
+						(f[0] as Transform3D).origin.distance_to(isl.chunk_transform().origin),
+						(f[0] as Transform3D).basis.get_rotation_quaternion().angle_to(isl.chunk_transform().basis.get_rotation_quaternion()), f[2]]])
 	for i in ps.size():
 		for b in city.registry.buildings:
 			if b.chunk < 0 or b.toppled or not city._world_box(b).intersects(boxes[i]):
