@@ -664,9 +664,13 @@ static func tend_world(w, sd: int, at: Vector2i, sea_plate: int) -> bool:
 static var _sites := {}
 
 
-static func nearest(sd: int, at: Vector2i, sea_plate: int, rings := 2) -> Dictionary:
+## The region a worker is looking at (`sites_near` with `soon`), or "".
+static var _looking := ""
+
+
+static func nearest(sd: int, at: Vector2i, sea_plate: int, rings := 2, soon := false) -> Dictionary:
 	var best := {}
-	for t in sites_near(sd, at, sea_plate, rings):
+	for t in sites_near(sd, at, sea_plate, rings, soon):
 		if best.is_empty() or float(t.d) < float(best.d):
 			best = t
 	return best
@@ -674,32 +678,61 @@ static func nearest(sd: int, at: Vector2i, sea_plate: int, rings := 2) -> Dictio
 
 ## Every temple the world would lay within `rings` regions of stud `at`:
 ## [{"x", "z", "d", "laid"}, ...] (the waypoints, WorldWaypoints).
-static func sites_near(sd: int, at: Vector2i, sea_plate: int, rings := 2) -> Array:
+## `soon` (the readout, every fifth of a second): never works a region's ground
+## out here -- a worker does, one region at a time, the nearest first -- and
+## leaves out the regions not looked at yet. Five new ones at a region's edge
+## were a 40-80 ms frame (Docs/FrameHunt.md).
+static func sites_near(sd: int, at: Vector2i, sea_plate: int, rings := 2, soon := false) -> Array:
 	var r0 := Vector2i(floori(float(at.x) / REGION), floori(float(at.y) / REGION))
 	var out: Array = []
+	var next := {}      # the nearest region not looked at yet
+	if soon and _looking != "":
+		var got = GenWarm.take("temple " + _looking)
+		if got != null:
+			_sites[_looking] = got[0]
+		if not GenWarm.asking("temple " + _looking):
+			_looking = ""
 	for dz in range(-rings, rings + 1):
 		for dx in range(-rings, rings + 1):
 			var r := r0 + Vector2i(dx, dz)
 			var key := "%d,%d" % [r.x, r.y]
 			var sk := "%d:%s" % [sd, key]   # the seed too: another world, other spots
 			if not _sites.has(sk):
-				var t := site_at(sd, r)
-				var ok := not t.is_empty()
-				if ok:
-					var g := ground_of(int(t.x), int(t.z), int(t.f))
-					ok = g.y - g.x <= SLOPE and g.x > sea_plate + 2
-				@warning_ignore("incompatible_ternary")
-				_sites[sk] = Vector3i(int(t.x), int(t.z), int(t.seed)) if ok else null
+				if soon and not site_at(sd, r).is_empty():
+					var far := maxi(absi(dx), absi(dz))
+					if next.is_empty() or far < int(next.far):
+						next = {"sk": sk, "r": r, "far": far}
+					continue
+				_sites[sk] = _site_if_fit(sd, r, sea_plate)
 			var v = _sites[sk]
 			if v == null:
 				continue
 			out.append({"x": v.x, "z": v.y, "id": v.z, "d": Vector2(Vector2i(v.x, v.y) - at).length(), "laid": done.has(key)})
+	if _looking == "" and not next.is_empty():
+		_looking = str(next.sk)
+		var region: Vector2i = next.r
+		GenWarm.ask("temple " + _looking, func() -> Array: return [_site_if_fit(sd, region, sea_plate)])
 	return out
 
 
+## Region `r`'s temple as `_sites` keeps it, Vector3i(x, z, seed), or null: none
+## there, over the sea, or too steep. Worker-safe.
+static func _site_if_fit(sd: int, r: Vector2i, sea_plate: int) -> Variant:
+	var t := site_at(sd, r)
+	if t.is_empty():
+		return null
+	var g := ground_of(int(t.x), int(t.z), int(t.f))
+	if g.y - g.x > SLOPE or g.x <= sea_plate + 2:
+		return null
+	return Vector3i(int(t.x), int(t.z), int(t.seed))
+
+
 ## The readout's line (MineWorld's F3): the nearest temple, metres, which way.
-static func readout(sd: int, at: Vector2i, sea_plate: int, stud: float) -> String:
-	var t := nearest(sd, at, sea_plate)
+## `soon`: see sites_near.
+static func readout(sd: int, at: Vector2i, sea_plate: int, stud: float, soon := false) -> String:
+	var t := nearest(sd, at, sea_plate, 2, soon)
+	if t.is_empty() and _looking != "":
+		return "temple  looking"
 	if t.is_empty():
 		return "temple  none within %d m" % roundi(REGION * 2.5 * stud)
 	var v := Vector2(int(t.x) - at.x, int(t.z) - at.y)

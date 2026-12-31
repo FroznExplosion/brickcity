@@ -12,8 +12,8 @@ never on real saves.
 | # | Cause | Cost | State |
 |---|---|---|---|
 | 1 | The distant ground's bake takes every worker thread, drawing waits | one 270-420 ms freeze every ~190 m | FIXED: low priority |
-| 2 | The F3 readout's "temple ... m" line looks at new regions' ground on the main thread | 35-41 ms at a region's edge, ~80 ms on a trip back, ~130 ms the first time | proven; not fixed |
-| 3 | Rain: the biome under each storm asked on the main thread every 2 s | 30-75 ms, every 2 s while a storm is about | proven; not fixed |
+| 2 | The F3 readout's "temple ... m" line looks at new regions' ground on the main thread | 35-41 ms at a region's edge, ~80 ms on a trip back, ~130 ms the first time | fixed on `far-lookups`: asked on a worker |
+| 3 | Rain: the biome under each storm asked on the main thread every 2 s | 30-75 ms, every 2 s while a storm is about | fixed on `far-lookups`: asked on a worker |
 | 4 | Autosave gathers the water on the main thread (`BrickFluid.get_save`) | 4-94 ms | cause found; not fixed |
 | 5 | A temple's pieces laid on the main thread; creatures | 9-18 ms each | seen |
 | 6 | Temple wiring never slept | 21 -> 59 ms a second as temples are passed, never back | FIXED: MineWiring.md 48 |
@@ -39,7 +39,9 @@ whole area first, on the thread that asks. The readout asks up to five new regio
 (`PuzzleTemple.sites_near`); the rain asks under every storm each 2 s (`MineRain.step`,
 `humid_at`) and storms are 120-1600 m off. Found 2026-12-31 by a timer after each of the
 water's children and one round the readout's line alone (another chat's tests were running:
-which part is slow holds, the exact ms do not). Both belong on a worker.
+which part is slow holds, the exact ms do not). The river network under the column is what
+is built; 32 are kept, so a storm's was built again at nearly every look. Both now ask on a
+worker (`GenWarm.ask` / `take`). Tests: `mine_rain_probe`, `temple_sites_probe`.
 
 ### 4. Autosave
 

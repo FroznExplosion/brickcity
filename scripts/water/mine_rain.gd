@@ -66,6 +66,13 @@ var _birth_in := 5.0
 var _drop_in := 0.0
 var _sky_in := 0.0
 var _burn_in := 0.0
+## What the worker was asked (GenWarm.ask): the storms, in the order of its
+## biomes; the birth's point. The ground under a storm is far off and not kept
+## built: asked here it was 30-75 ms every 2 s (Docs/FrameHunt.md).
+const ASK_STORMS := "rain storms"
+const ASK_BIRTH := "rain birth"
+var _asked_storms: Array[Dictionary] = []
+var _birth_at := Vector2.ZERO
 var _rain: GPUParticles3D = null
 var _splash: RainSplash = null
 var _hiss: AudioStreamPlayer = null
@@ -121,8 +128,42 @@ static func _kind_humid(kind: int, humid: float) -> float:
 func humid_at(p: Vector2) -> float:
 	if _humid.is_empty():
 		return 0.0
-	var b := BrickTerrain.biome_at(int(floor(p.x / STUD_M)), int(floor(p.y / STUD_M)))
+	return _humid_of(_biome_under(p))
+
+
+func _humid_of(b: int) -> float:
 	return _humid[b] if b >= 0 and b < _humid.size() else 0.0
+
+
+## Worker-safe.
+static func _biome_under(p: Vector2) -> int:
+	return BrickTerrain.biome_at(int(floor(p.x / STUD_M)), int(floor(p.y / STUD_M)))
+
+
+## The biomes under every storm, asked on a worker; `_answers` puts them in.
+func _ask_storms() -> void:
+	if storms.is_empty() or GenWarm.asking(ASK_STORMS):
+		return
+	_asked_storms = storms.duplicate()
+	var at := PackedVector2Array()
+	for s in storms:
+		at.append(s.pos)
+	GenWarm.ask(ASK_STORMS, func() -> PackedInt32Array:
+		var out := PackedInt32Array()
+		for p in at:
+			out.append(_biome_under(p))
+		return out)
+
+
+func _answers() -> void:
+	var under = GenWarm.take(ASK_STORMS)
+	if under != null:
+		for i in mini(_asked_storms.size(), (under as PackedInt32Array).size()):
+			_asked_storms[i].humid = _humid_of(under[i])
+		_asked_storms = []
+	var born = GenWarm.take(ASK_BIRTH)
+	if born != null:
+		_birth(_birth_at, _humid_of(int(born)))
 
 
 ## How readily rain is born at humidity `h`: BIRTH_DRY in a desert, 1 in a
@@ -179,14 +220,13 @@ func step(delta: float) -> void:
 		_birth_in = BIRTH_EVERY
 		_try_birth(eye)
 	_burn_in -= delta
-	var look := _burn_in <= 0.0
-	if look:
+	if _burn_in <= 0.0:
 		_burn_in = 2.0
+		_ask_storms()
+	_answers()
 	for i in range(storms.size() - 1, -1, -1):
 		var s := storms[i]
 		s.pos = (s.pos as Vector2) + wind * WIND_MS * delta
-		if look:
-			s.humid = humid_at(s.pos)
 		s.age = float(s.age) + delta * burn_rate(float(s.humid))
 		if float(s.age) >= float(s.life) or (s.pos as Vector2).distance_to(eye) > GONE_PAST:
 			storms.remove_at(i)
@@ -242,12 +282,17 @@ func freeze_now(tiles: int, cells: int) -> int:
 
 
 func _try_birth(eye: Vector2) -> void:
-	if storms.size() >= MAX_STORMS:
+	if storms.size() >= MAX_STORMS or GenWarm.asking(ASK_BIRTH):
 		return
 	# Upwind mostly: the weather comes to the player.
 	var a := wind.angle() + PI + _rng.randf_range(-1.2, 1.2) if _rng.randf() < 0.7 else _rng.randf() * TAU
 	var p := eye + Vector2.from_angle(a) * _rng.randf_range(BIRTH_NEAR, BIRTH_FAR)
-	var h := humid_at(p)
+	_birth_at = p
+	GenWarm.ask(ASK_BIRTH, func() -> int: return _biome_under(p))
+
+
+## A storm at `p` over humidity `h`, if the odds there are for it.
+func _birth(p: Vector2, h: float) -> void:
 	if _rng.randf() >= BIRTH_ODDS * birth_weight(h):
 		return
 	# Wet ground makes the bigger, stronger, longer storms.
