@@ -169,7 +169,11 @@ water is calm. Where it was left is kept (`<world>.boats`).
   against its pointed end.
 - **Staying aboard.** `ghost_holds` ended 8 cm over a standing body's middle; a
   swell put the player off and on again, thrown along at the boat's speed.
-  `Boat.HEADROOM` (the city's boat too).
+  `Boat.HEADROOM` (the city's boat too). And a wave over the deck made the crew
+  swimmers, who floated up off it: aboard, one swims only with the deck 2 m under
+  (`PawnMoves._depth_aboard`).
+- **On the drawn waves**: `wave_clock` is the near sea's time, as the city's boat has
+  it. On a clock of its own the sea stood up to 0.75 m over the deck.
 - **Damage is kept.** `<world>.boats`: `{key: {at [x, z, turn], gone (base64 of
   brick ids), own, seed}}`; the old `[x, z, turn]` is read. `Boat.launch(..., lost)`.
 - **The boat item** (`boat`: 240 wood and 4 iron at a workbench, Travel tab): used at
