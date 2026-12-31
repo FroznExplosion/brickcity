@@ -2503,6 +2503,8 @@ func _stream_pieces(here: Vector3) -> void:
 			_pieces_owed -= 1
 			var p: InteriorGroups.PieceDraw = groups.piece(isl.chunk)
 			var dropped := _drop_loose_items(isl)
+			if p != null and p.laid > 0:
+				islands.clear_laid(isl)
 			if p != null and (p.laid > 0 or dropped > 0):
 				# Its furniture is bricks now: drawn, solid, counted. Asked
 				# again only when something else changes it.
