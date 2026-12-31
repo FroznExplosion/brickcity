@@ -12,8 +12,8 @@ never on real saves.
 | # | Cause | Cost | State |
 |---|---|---|---|
 | 1 | The distant ground's bake takes every worker thread, drawing waits | one 270-420 ms freeze every ~190 m | FIXED: low priority |
-| 2 | The F3 readout's "temple ... m" line looks at new regions' ground on the main thread | 35-41 ms at a region's edge, ~80 ms on a trip back, ~130 ms the first time | proven; not fixed |
-| 3 | Rain: the biome under each storm asked on the main thread every 2 s | 30-75 ms, every 2 s while a storm is about | proven; not fixed |
+| 2 | The F3 readout's "temple ... m" line looks at new regions' ground on the main thread | 35-41 ms at a region's edge, ~80 ms on a trip back, ~130 ms the first time | fixed on `far-lookups`: asked on a worker |
+| 3 | Freezing water (`BrickFluid.freeze_scan`, in the rain's clock): is each newly met water tile cold, asked on the main thread | 20-75 ms, every 2 s near new water | fixed on `far-lookups`: the water's worker finds out |
 | 4 | Autosave gathers the water on the main thread (`BrickFluid.get_save`) | 4-94 ms | cause found; not fixed |
 | 5 | A temple's pieces laid on the main thread; creatures | 9-18 ms each | seen |
 | 6 | Temple wiring never slept | 21 -> 59 ms a second as temples are passed, never back | FIXED: MineWiring.md 48 |
@@ -32,14 +32,23 @@ the same cure on 2026-12-04 (MineWorld.md 26). `TerrainCoarse.build`, which wait
 bakes, still bakes high; `-- --far-bake-high` puts the rest back, to compare. Left as they
 were: the splits' bakes (`_refine_for`) and an edit's, still high.
 
-### 2 and 3. One far column is dear
+### 2 and 3. Far ground worked out inside a frame
 
-`BrickTerrain.biome_at` and `surface_plate` in ground nobody has asked about work out that
-whole area first, on the thread that asks. The readout asks up to five new regions at once
-(`PuzzleTemple.sites_near`); the rain asks under every storm each 2 s (`MineRain.step`,
-`humid_at`) and storms are 120-1600 m off. Found 2026-12-31 by a timer after each of the
-water's children and one round the readout's line alone (another chat's tests were running:
-which part is slow holds, the exact ms do not). Both belong on a worker.
+`BrickTerrain.biome_at` and `surface_plate` in ground nobody has asked about build its river
+network and rill patch first, on the thread that asks.
+
+- **The readout** asked up to five new regions at once (`PuzzleTemple.sites_near`). Now one
+  region at a time on a worker (`GenWarm.ask` / `take`), the nearest first.
+- **Freezing** asked whether every newly met water tile was cold, ~1.2 ms each, up to 85 in a
+  frame. Now 16 a look are asked of the water's worker (command 15); a tile's tops, ~30 ms
+  when not kept, too (command 14). A new tile freezes a look or two (2-4 s) later.
+- The biome under each storm was the first suspect and is on a worker as well, but it was
+  not the spike: with only that moved the rain still cost 23-38 ms. Timers inside the scan
+  found the real one.
+
+In the game (2026-12-31, other tests running part of the time, so parts and not frame times):
+the rain's worst call per phase 20-75 ms before, 0.1-2.7 after; the readout's 33-133 before,
+2.2 at most after. Tests: `fluid_probe` 17, `mine_rain_probe`, `temple_sites_probe`.
 
 ### 4. Autosave
 

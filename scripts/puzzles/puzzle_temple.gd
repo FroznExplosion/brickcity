@@ -642,6 +642,8 @@ static func set_design(e) -> void:
 	off = (e.get("off", {}) as Dictionary).duplicate() if e is Dictionary else {}
 	extra = (e.get("extra", []) as Array).duplicate(true) if e is Dictionary else []
 	_sites.clear()   # (the ground may be another too)
+	_looking = ""
+	_look_no += 1
 
 
 ## Every temple spot of the regions `rings` round stud `at`, the design's too:
@@ -694,9 +696,15 @@ static func tend_world(w, sd: int, at: Vector2i, sea_plate: int) -> bool:
 static var _sites := {}
 
 
-static func nearest(sd: int, at: Vector2i, sea_plate: int, rings := 2) -> Dictionary:
+## The spot a worker is looking at (`sites_near` with `soon`), or "", and
+## which design it was asked under: an older one's answer is never taken.
+static var _looking := ""
+static var _look_no := 0
+
+
+static func nearest(sd: int, at: Vector2i, sea_plate: int, rings := 2, soon := false) -> Dictionary:
 	var best := {}
-	for t in sites_near(sd, at, sea_plate, rings):
+	for t in sites_near(sd, at, sea_plate, rings, soon):
 		if best.is_empty() or float(t.d) < float(best.d):
 			best = t
 	return best
@@ -704,22 +712,55 @@ static func nearest(sd: int, at: Vector2i, sea_plate: int, rings := 2) -> Dictio
 
 ## Every temple the world would lay within `rings` regions of stud `at`:
 ## [{"x", "z", "d", "laid"}, ...] (the waypoints, WorldWaypoints).
-static func sites_near(sd: int, at: Vector2i, sea_plate: int, rings := 2) -> Array:
+## `soon` (the readout, every fifth of a second): never looks at a spot's ground
+## out here -- a worker does, one spot at a time, the nearest first -- and
+## leaves out the spots not looked at yet. Five new ones at a region's edge
+## were a 40-80 ms frame (Docs/FrameHunt.md).
+static func sites_near(sd: int, at: Vector2i, sea_plate: int, rings := 2, soon := false) -> Array:
 	var out: Array = []
+	var next := {}      # the nearest spot not looked at yet
+	var next_d := INF
+	if soon and _looking != "":
+		var got = GenWarm.take(_look_key())
+		if got != null:
+			_sites[_looking] = got
+		if not GenWarm.asking(_look_key()):
+			_looking = ""
 	for t: Dictionary in spots_near(sd, at, rings):
 		var sk := "%d:%s" % [sd, t.key]   # the seed too: another world, other spots
+		var d := Vector2(Vector2i(int(t.x), int(t.z)) - at).length()
 		if not _sites.has(sk):
-			var g := ground_of(int(t.x), int(t.z), int(t.f))
-			_sites[sk] = g.y - g.x <= SLOPE + int(t.get("slack", 0)) and g.x > sea_plate + 2
+			if soon:
+				if d < next_d:
+					next_d = d
+					next = {"sk": sk, "t": t}
+				continue
+			_sites[sk] = _fits(t, sea_plate)
 		if bool(_sites[sk]):
-			out.append({"x": int(t.x), "z": int(t.z), "id": int(t.id), "d": Vector2(Vector2i(int(t.x), int(t.z)) - at).length(),
-					"laid": done.has(t.key)})
+			out.append({"x": int(t.x), "z": int(t.z), "id": int(t.id), "d": d, "laid": done.has(t.key)})
+	if _looking == "" and not next.is_empty():
+		_looking = str(next.sk)
+		var spot: Dictionary = next.t
+		GenWarm.ask(_look_key(), func() -> bool: return _fits(spot, sea_plate))
 	return out
 
 
+static func _look_key() -> String:
+	return "temple %d %s" % [_look_no, _looking]
+
+
+## Is spot `t` (spots_near) on dry land that is not too steep? Worker-safe.
+static func _fits(t: Dictionary, sea_plate: int) -> bool:
+	var g := ground_of(int(t.x), int(t.z), int(t.f))
+	return g.y - g.x <= SLOPE + int(t.get("slack", 0)) and g.x > sea_plate + 2
+
+
 ## The readout's line (MineWorld's F3): the nearest temple, metres, which way.
-static func readout(sd: int, at: Vector2i, sea_plate: int, stud: float) -> String:
-	var t := nearest(sd, at, sea_plate)
+## `soon`: see sites_near.
+static func readout(sd: int, at: Vector2i, sea_plate: int, stud: float, soon := false) -> String:
+	var t := nearest(sd, at, sea_plate, 2, soon)
+	if t.is_empty() and _looking != "":
+		return "temple  looking"
 	if t.is_empty():
 		return "temple  none within %d m" % roundi(REGION * 2.5 * stud)
 	var v := Vector2(int(t.x) - at.x, int(t.z) - at.y)

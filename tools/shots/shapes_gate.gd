@@ -940,10 +940,16 @@ func _boat() -> void:
 	_w.builder.target = {}
 	check("put down again", bs.put_down(_w.to_local(_w._eye_camera().global_position), Vector3(-to.x, -0.4, -to.y).normalized()), bs.hint)
 	if not bs.live.is_empty():
-		bs.live.values()[0].global_position.y -= 9.0
-		bs.live.values()[0].vel = Vector3.ZERO
+		# (Whole, it would float up again before it is looked at: held under.)
+		var down: Boat = bs.live.values()[0]
+		var deep := down.global_position.y - 9.0
 		bs.berths[0]["under"] = MineBoats.SUNK_AFTER
-		await _w._frames(45)
+		for i in 40:
+			await _w.get_tree().physics_frame
+			if bs.live.is_empty():
+				break
+			down.global_position.y = deep
+			down.vel = Vector3.ZERO
 		check("one sunk is given up", bs.live.is_empty() and bs.berths.is_empty())
 	_w.save_edits(true)
 

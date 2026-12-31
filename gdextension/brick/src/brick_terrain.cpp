@@ -5182,6 +5182,18 @@ std::shared_ptr<const brick::TilePack> brick::pack_sampled(int tx, int tz, const
     return fresh;
 }
 
+std::shared_ptr<const brick::TileTops> brick::packed_tops_kept(int tx, int tz) {
+    const uint64_t ver = tile_version(tx, tz);
+    std::lock_guard<std::mutex> lk(g_packs.lock);
+    auto it = g_packs.tiles.find((uint64_t)piece_key(tx, tz));
+    if (it == g_packs.tiles.end() || it->second.version != ver) {
+        return nullptr;
+    }
+    it->second.used = ++g_packs.clock;
+    ++g_packs.hits;
+    return it->second.pack;
+}
+
 std::shared_ptr<const brick::TileTops> brick::packed_tops(int tx, int tz, bool *packed) {
     if (packed) {
         *packed = false;
