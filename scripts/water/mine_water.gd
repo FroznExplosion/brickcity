@@ -519,6 +519,8 @@ func _underwater(eye: Vector3) -> void:
 	if rig == null or rig.env == null:
 		return
 	var mode := fluid_at(eye)
+	if mode != 0 and HullMasks.dry_at(host.to_global(eye)):
+		mode = 0   # (in a boat's dry hold)
 	if mode == _under_mode:
 		return
 	var env: Environment = rig.env
@@ -547,6 +549,9 @@ func _burn(delta: float) -> void:
 		# Just over the feet: a pawn stands on the studs, a plate up, so a
 		# probe higher than that missed a two-plate lava sheet. In the
 		# terrain frame (the origin shift, MineWorld.md 15).
+		# Not through a boat's hull, over the lava or down in its dry hold.
+		if HullMasks.dry_at(pawn.feet() + pawn.up * 0.3):
+			continue
 		if BrickFluid.fluid_at(host.to_local(pawn.feet() + pawn.up * 0.03)) == 2:
 			pawn.health.apply_impact(LAVA_DPS * delta, Elements.FIRE)
 

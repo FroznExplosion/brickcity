@@ -2,7 +2,7 @@ extends RefCounted
 ## -- --gate=shapes (Docs/WorldDesigner.md 9-13): the designer's big shapes used
 ## the player's way, then the world they made stood in.
 ##
-##   godot --path . scenes/terrain_test.tscn -- --gate=shapes [--part=tools|sea|land|bridges|sites|boat]
+##   godot --path . scenes/terrain_test.tscn -- --gate=shapes [--part=tools|sea|land|bridges|sites|boat|pool|drain|small|lava|lake]
 ##
 ## tools  every new tool clicked once: a cave shape, an overhang, an arch, a
 ##        bridge, a trail over a river, a stamp kept, turned and put down; moved,
@@ -18,6 +18,13 @@ extends RefCounted
 ## boat   in a plain world: the boat item put on the sea, sailed bow first, shot, the
 ##        world opened again with the hole still in it, mended with wood, taken up;
 ##        one sunk is given up.
+##
+## pool   a boat on water poured by hand, from sources; the world opened again.
+## drain  on finite water; drained, it comes down on the floor; a brick deep; poured
+##        full again, it rises.
+## small  on a pool smaller than it.
+## lava   the same on lava, sources and finite; its crew does not burn.
+## lake   on the nearest lake or river the generator made.
 ##
 ## user://dev/shapes_*.png; "[shapes-gate] PASS" at the end.
 
@@ -50,7 +57,7 @@ func _run() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--part="):
 			part = a.get_slice("=", 1)
-	for p: Array in [["tools", _tools], ["sea", _sea], ["land", _land], ["bridges", _bridges], ["sites", _sites], ["boat", _boat]]:
+	for p: Array in [["tools", _tools], ["sea", _sea], ["land", _land], ["bridges", _bridges], ["sites", _sites], ["boat", _boat], ["pool", _pool], ["drain", _drain], ["small", _small], ["lava", _lava], ["lake", _lake]]:
 		if part == "" or part == p[0]:
 			await (p[1] as Callable).call()
 	print("[shapes-gate] %s" % ("PASS" if _fails == 0 else "%d FAILED" % _fails))
@@ -938,6 +945,311 @@ func _boat() -> void:
 		bs.berths[0]["under"] = MineBoats.SUNK_AFTER
 		await _w._frames(45)
 		check("one sunk is given up", bs.live.is_empty() and bs.berths.is_empty())
+	_w.save_edits(true)
+
+
+const POOL := Vector2i(66, 34)   ## studs: a pool a boat can be sailed about in
+
+## A stone block on the ground at `at` (its middle), a pool `size` studs and `deep`
+## courses dug in its top. {lo, hi: the pool's cells}.
+func _dig(at: Vector2i, size: Vector2i, deep: int) -> Dictionary:
+	var half := size / 2 + Vector2i(6, 6)
+	var low := 1 << 30
+	var top := -(1 << 30)
+	for x in range(at.x - half.x, at.x + half.x + 1, 4):
+		for y in range(at.y - half.y, at.y + half.y + 1, 4):
+			var s := BrickTerrain.surface_plate(x, y)
+			low = mini(low, s)
+			top = maxi(top, s)
+	var b := floori(top / 3.0) + 2   # the pool's top course
+	var stone := BrickTerrain.material_names().find("stone")
+	low = mini(low, (b - deep + 1) * 3 - 5)   # (a floor of its own: no cave under it)
+	for e: Array in [[Vector3i(at.x - half.x, low - 1, at.y - half.y), Vector3i(at.x + half.x, b * 3 + 2, at.y + half.y), stone],
+			[Vector3i(at.x - size.x / 2, (b - deep + 1) * 3, at.y - size.y / 2), Vector3i(at.x + size.x / 2 - 1, b * 3 + 2, at.y + size.y / 2 - 1), 0]]:
+		for x in range(e[0].x, e[1].x + 1, 8):   # (a fill takes 200,000 cells at most)
+			var r: Dictionary = BrickTerrain.fill_box(Vector3i(x, e[0].y, e[0].z), Vector3i(mini(x + 7, e[1].x), e[1].y, e[1].z), e[2], false)
+			if int(r.get("changed", 0)) > 0:
+				r["anchored"] = true
+				_w.terrain_edited(r)
+	check("a pool with walls", BrickTerrain.solid_at(at.x + size.x / 2 + 2, b * 3 + 1, at.y) == stone and BrickTerrain.solid_at(at.x, b * 3 + 1, at.y) == 0)
+	return {"lo": Vector3i(at.x - size.x / 2, b - deep + 1, at.y - size.y / 2), "hi": Vector3i(at.x + size.x / 2 - 1, b, at.y + size.y / 2 - 1)}
+
+
+func _pour(p: Dictionary, fluid: int, kind: int) -> void:
+	for x in range(p.lo.x, p.hi.x + 1):
+		for b in range(p.lo.y, p.hi.y + 1):
+			for y in range(p.lo.z, p.hi.z + 1):
+				BrickFluid.place(Vector3i(x, b, y), fluid, kind, 3)
+
+
+func _seconds(s: float) -> void:
+	for i in int(s * Engine.physics_ticks_per_second):
+		await _w.get_tree().physics_frame
+
+
+## From the pool's rim, the way a player does it. Its boat, null for none.
+func _launch(p: Dictionary, what: String) -> Boat:
+	var bs: MineBoats = _w.boats
+	var mid := Vector3((p.lo.x + p.hi.x + 1) * 0.175, (p.hi.y + 1) * 0.42, (p.lo.z + p.hi.z + 1) * 0.175)
+	var from := Vector3(mid.x, mid.y + 0.4, p.lo.z * 0.35 - 0.6)   # (the eye is 1.5 m over it)
+	_w._fly_to(from, Vector3(0, 0, 1))
+	_w.walker.pitch = -0.32
+	await _w._frames(4)
+	var inv: Inventory = _w.builder.inv
+	inv.creative = false
+	inv.set_slot(inv.hand_addr(), ItemStack.make(&"boat", 1))
+	_w.builder.target = {}
+	var n := bs.live.size()
+	check("%s: used at it the item puts a boat there" % what, _w.builder.place_target() and bs.live.size() == n + 1 and inv.hand() == null, bs.hint)
+	if bs.live.size() == n:
+		var c: Camera3D = _w._eye_camera()
+		print("[shapes-gate]   pool %s, eye %s looking %s from %s, hit %s, its middle %s, top %s" % [p, _w.to_local(c.global_position), -c.global_basis.z, from,
+				BrickFluid.ray_cell(_w.to_local(c.global_position), -c.global_basis.z, 14.0), BrickFluid.cell_info((p.lo + p.hi) / 2), BrickTerrain.surface_plate((p.lo.x + p.hi.x) / 2, (p.lo.z + p.hi.z) / 2)])
+		await _shot("pool_none")
+	return bs.live.values().back() if bs.live.size() > n else null
+
+
+func _keel_y(b: Boat) -> float:
+	var lo := INF
+	for c in b.columns:
+		lo = minf(lo, (b.global_transform * (c[0] as Vector3)).y)
+	return lo
+
+
+func _floats(b: Boat, what: String, kind: int) -> void:
+	var under := b.level - _keel_y(b)
+	check("%s: it floats, level, as deep as it should" % what, b.kind == kind and b.wet > 0.95 and b.global_basis.y.y > 0.998
+			and absf(under - b.calm_draft()) < 0.1 and b.vel.length() < 0.1,
+			"kind %d, %.2f m under of %.2f, %.0f%% over it, up %.4f, vel %.2f" % [b.kind, under, b.calm_draft(), b.wet * 100.0, b.global_basis.y.y, b.vel.length()])
+
+
+## Boarded, sailed end to end and against the bank; its crew aboard and unhurt.
+func _sail_pool(b: Boat, p: Dictionary, what: String, least: float) -> void:
+	var bs: MineBoats = _w.boats
+	_w.set_on_foot(true, _w.to_local(b.global_transform * b.cell_point(b.seat_cell)) + Vector3(0, 0.4, 0))
+	var hp00 := float(_w.pawn.health.total_current())
+	await _seconds(1.0)
+	if float(_w.pawn.health.total_current()) < hp00:
+		print("[shapes-gate]   hurt getting aboard: %.0f to %.0f" % [hp00, _w.pawn.health.total_current()])
+	var hp := float(_w.pawn.health.total_current())
+	check("%s: stood on" % what, bs.aboard() == b)
+	bs.take_helm()
+	var from := b.global_position
+	var far := 0.0
+	var fast := 0.0
+	var off := 0
+	for way in [-1.0, 1.0, -1.0]:
+		bs.thrust_for_test = Vector2(0.0, way)
+		for i in 110:
+			await _w.get_tree().physics_frame
+			far = maxf(far, Vector2(b.global_position.x - from.x, b.global_position.z - from.z).length())
+			fast = maxf(fast, Vector2(b.vel.x, b.vel.z).length())
+			off += int(bs.aboard() != b)
+	bs.thrust_for_test = Vector2.ZERO
+	var m := _w.to_local(b.global_position) as Vector3
+	var inside: bool = m.x > p.lo.x * 0.35 - 2.0 and m.x < p.hi.x * 0.35 + 2.0 and m.z > p.lo.z * 0.35 - 2.0 and m.z < p.hi.z * 0.35 + 2.0
+	check("%s: sailed" % what, far > least and off == 0 and inside, "%.1f m off, %.1f m/s at most, %d ticks not aboard, %d touches" % [far, fast, off, bs.bumps])
+	var hp2 := float(_w.pawn.health.total_current())
+	check("%s: its crew is dry and unhurt" % what, not _w.pawn.moves.swimming and hp2 >= hp, "%.0f of %.0f" % [hp2, hp])
+	print("[shapes-gate]   a tick afloat %.2f ms, %.2f at worst, %d late" % [b.float_us / 1000.0, b.float_us_max / 1000.0, b.late_ticks])
+	bs.let_go()
+	await _seconds(2.5)
+
+
+func _site(n: int) -> Array:
+	var pv := WorldPreview.new()
+	pv.set_world(int(_w.settings.seed), _w.settings.gen, {})
+	z = {"pv": pv}
+	var at := _flat()
+	z = null
+	var h := float(pv.column(at.x, at.y).height_m)
+	var eye := Vector3(at.x * 0.35, h + 14.0, at.y * 0.35)
+	_w.set_on_foot(false)
+	_w._fly_to(eye, Vector3(0, -0.5, 1).normalized())
+	await _wait_ground(eye)
+	await _w._frames(40)
+	var out := []
+	for i in n:
+		out.append(at + Vector2i(0, (i - n / 2) * 60))
+	return out
+
+
+func _gone(b: Boat) -> void:
+	_w.set_on_foot(false)
+	await _w._frames(2)
+	check("taken up again", _w.boats.take_up(b), _w.boats.hint)
+	await _w._frames(3)
+
+
+func _pool() -> void:
+	var at: Array = await _site(1)
+	var p := _dig(at[0], POOL, 5)
+	await _seconds(1.5)   # (till the water knows its walls)
+	_pour(p, 1, 0)
+	await _seconds(1.5)
+	var b: Boat = await _launch(p, "water sources")
+	if b == null:
+		return
+	await _seconds(3.0)
+	_floats(b, "water sources", 1)
+	await _shot("pool_source")
+	await _sail_pool(b, p, "water sources", 4.0)
+	_w.set_on_foot(false)
+	# The world opened again: where it was, as high.
+	var was: Vector3 = _w.to_local(b.global_position)
+	_w.generate(_w.settings.duplicate(true))
+	for i in 12:
+		await _w._frames(10)
+		_w.set_on_foot(false)
+		_w._fly_to(was + Vector3(0, 6, 0), Vector3.FORWARD)
+	_w._fly_to(was + Vector3(-9, 6, -9), Vector3(1, -0.5, 1).normalized())
+	await _wait_ground(was)
+	await _seconds(4.0)
+	check("opened again, it is there", _w.boats.live.size() == 1)
+	if _w.boats.live.size() == 1:
+		b = _w.boats.live.values()[0]
+		var now: Vector3 = _w.to_local(b.global_position)
+		check("... where it was, afloat", now.distance_to(was) < 0.6 and b.kind == 1 and b.wet > 0.9, "%s from %s, level %.2f" % [now, was, b.level])
+		await _shot("pool_again")
+		await _gone(b)
+	_w.save_edits(true)
+
+
+func _drain() -> void:
+	var at: Array = await _site(1)
+	var p := _dig(at[0], POOL, 5)
+	await _seconds(1.5)   # (till the water knows its walls)
+	# Finite: poured brick by brick, a volume.
+	_pour(p, 1, 3)
+	await _seconds(1.5)
+	var b: Boat = await _launch(p, "finite water")
+	if b == null:
+		return
+	await _seconds(3.0)
+	_floats(b, "finite water", 1)
+	await _sail_pool(b, p, "finite water", 4.0)
+	_w.set_on_foot(false)
+	var floor_y := float(p.lo.y) * 0.42
+	BrickFluid.drain_box(p.lo, p.hi, 0)
+	await _seconds(4.0)
+	check("drained, it lies on the floor", absf(_keel_y(b) - floor_y) < 0.12 and b.global_basis.y.y > 0.99 and b.vel.length() < 0.1,
+			"%.2f m over it, up %.3f, vel %.2f" % [_keel_y(b) - floor_y, b.global_basis.y.y, b.vel.length()])
+	await _shot("pool_drained")
+	var shallow := {"lo": p.lo, "hi": Vector3i(p.hi.x, p.lo.y, p.hi.z)}
+	_pour(shallow, 1, 3)
+	await _seconds(2.0)
+	print("[shapes-gate]   a brick deep: keel %.2f m over the floor, aground %.1f s ago, it rides at %.2f" % [_keel_y(b) - floor_y, b.aground, b.calm_draft()])
+	await _sail_pool(b, p, "water a brick deep", 3.0)
+	await _shot("pool_shallow")
+	_w.set_on_foot(false)
+	_pour(p, 1, 3)
+	await _seconds(5.0)
+	_floats(b, "poured full again", 1)
+	await _gone(b)
+	_w.save_edits(true)
+
+
+func _small() -> void:
+	var at: Array = await _site(1)
+	var p := _dig(at[0], Vector2i(24, 20), 4)
+	await _seconds(1.5)   # (till the water knows its walls)
+	_pour(p, 1, 0)
+	await _seconds(1.5)
+	var b: Boat = await _launch(p, "a pool smaller than it")
+	if b != null:
+		await _seconds(4.0)
+		check("... it lies over it, still", b.global_basis.y.y > 0.95 and b.vel.length() < 0.1 and b.ang.length() < 0.1, "up %.3f, vel %.3f, turning %.3f" % [b.global_basis.y.y, b.vel.length(), b.ang.length()])
+		await _shot("pool_small")
+		await _gone(b)
+	_w.save_edits(true)
+
+
+func _lava() -> void:
+	var at: Array = await _site(1)
+	var p := _dig(at[0], POOL, 4)
+	await _seconds(1.5)   # (till the water knows its walls)
+	for kind in [0, 3]:
+		var what: String = "lava sources" if kind == 0 else "finite lava"
+		_pour(p, 2, kind)
+		await _seconds(2.5)
+		var b: Boat = await _launch(p, what)
+		if b == null:
+			return
+		await _seconds(3.0)
+		_floats(b, what, 2)
+		await _shot("lava_%d" % kind)
+		await _sail_pool(b, p, what, 3.0)
+		await _shot("lava_%d_aboard" % kind)
+		if kind == 3:
+			# Holed low in its side: the lava comes in, and it settles.
+			_w.set_on_foot(false)
+			var y0 := _keel_y(b)
+			b.damage(b.global_transform * b.cell_point(Vector3i(14, 0, 7)), {"blast": true, "radius": 0.9, "hp": 0})
+			await _seconds(8.0)
+			print("[shapes-gate]   %d bricks gone, %d cells of water, up %s, level %.2f keel %.2f wet %.2f aground %.1f" % [b.gone().size(), b.hull_water.total(), b.global_basis.y, b.level, _keel_y(b), b.wet, b.aground])
+			check("holed, it takes lava in and lies deeper", b.water_mass > 100.0 and _keel_y(b) < y0 - 0.02, "%.0f kg, %.2f m down" % [b.water_mass, y0 - _keel_y(b)])
+			await _shot("lava_holed")
+		else:
+			await _gone(b)
+			BrickFluid.drain_box(p.lo, p.hi, 0)
+			await _seconds(0.5)
+	_w.save_edits(true)
+
+
+func _lake() -> void:
+	var pv := WorldPreview.new()
+	pv.set_world(int(_w.settings.seed), _w.settings.gen, {})
+	for want in ["basin", "river"]:
+		var found := Vector2i.ZERO
+		var top := 0
+		for r in range(100, 9000, 50):
+			for a in 24:
+				var q := Vector2i(int(r * cos(a * TAU / 24)), int(r * sin(a * TAU / 24)))
+				if not bool(pv.column(q.x, q.y)[want]):
+					continue
+				var l := BrickFluid.lake_top(q.x, q.y)
+				if l < -100000 or (l + 1) * 0.42 < BrickWave.get_sea_level() + 1.0:
+					continue
+				# Water all round: room for it.
+				if [Vector2i(20, 0), Vector2i(-20, 0), Vector2i(0, 9), Vector2i(0, -9)].all(func(o: Vector2i) -> bool: return BrickFluid.lake_top(q.x + o.x, q.y + o.y) == l):
+					found = q
+					top = l
+					break
+			if found != Vector2i.ZERO:
+				break
+		if found == Vector2i.ZERO:
+			print("[shapes-gate]   no %s with room here" % want)
+			continue
+		var mid := Vector3(found.x * 0.35, (top + 1) * 0.42, found.y * 0.35)
+		_w.set_on_foot(false)
+		_w._fly_to(mid + Vector3(0, 1.0, -7), Vector3(0, 0, 1))
+		_w.walker.pitch = -0.32
+		await _wait_ground(mid)
+		await _seconds(2.0)
+		var half := Vector3i(200, 0, 200)
+		var p := {"lo": Vector3i(found.x, top, found.y) - half, "hi": Vector3i(found.x, top, found.y) + half}
+		var inv: Inventory = _w.builder.inv
+		inv.creative = false
+		inv.set_slot(inv.hand_addr(), ItemStack.make(&"boat", 1))
+		_w.builder.target = {}
+		check("%s: a boat on it" % want, _w.builder.place_target() and _w.boats.live.size() == 1, "%s: %s" % [mid, _w.boats.hint])
+		if _w.boats.live.is_empty():
+			continue
+		var b: Boat = _w.boats.live.values()[0]
+		await _seconds(3.0)
+		var under := b.level - _keel_y(b)
+		check("%s: it floats or lies on its bed" % want, b.kind == 1 and b.global_basis.y.y > 0.97 and (absf(under - b.calm_draft()) < 0.15 or b.aground < 0.5), "%.2f m under of %.2f, aground %.1f s ago" % [under, b.calm_draft(), b.aground])
+		await _shot("lake_" + want)
+		await _sail_pool(b, p, want, 3.0)
+		_w.set_on_foot(true, _w.to_local(b.global_transform * b.cell_point(b.seat_cell)) + Vector3(0, 0.4, 0))
+		await _seconds(1.0)
+		_w.boats.take_helm()
+		_w.boats.thrust_for_test = Vector2(0, -1)
+		await _seconds(2.0)   # (under way)
+		await _smooth(b)
+		_w.boats.thrust_for_test = Vector2.ZERO
+		_w.boats.let_go()
+		await _gone(b)
 	_w.save_edits(true)
 
 

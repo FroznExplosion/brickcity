@@ -21,6 +21,15 @@ const COLUMN := 2
 ## and on the whole hull's turning.
 const DRAG := 0.8
 const ANG_DRAG := 1.5
+## How heavy each liquid is, over water's, by BrickFluid's number (0 none, 1
+## water, 2 lava): in lava a hull rides a third as deep.
+const DENSITY := [1.0, 1.0, 3.0]
+## A hull on the ground (`rest`): ground this far over its bottom is a step it is
+## lifted onto (two plates), more is a wall (the caller's); its friction on a bed
+## under liquid, and on dry land.
+const STEP := 0.29
+const RUB_WET := 0.05
+const RUB_DRY := 0.3
 
 var mass := 1.0
 var com := Vector3.ZERO          ## the hull's own frame
@@ -136,9 +145,9 @@ static func measure(dims: Vector3i, state: PackedByteArray, frame: Transform3D) 
 
 
 ## Where its keel would ride on a calm sea, metres under the surface: its mass's
-## worth of water over the area its columns float on.
-func calm_draft() -> float:
-	var want := mass / WATER
+## worth of water over the area its columns float on. `density`: another liquid's.
+func calm_draft(density := 1.0) -> float:
+	var want := mass / (WATER * density)
 	var lo := 0.0
 	var hi := 0.0
 	for c in columns:
@@ -177,6 +186,11 @@ static func kept_out(c: Array, sub: float) -> float:
 ## a column, or empty)}, written back into it: force, torque (world), sub (m^3
 ## under), aboard (kg of water), us. Reads only the snapshot and what `measure`
 ## set, so it runs on a worker (BrickWave.sample_heights is pure).
+##
+## With `tops` (BrickFluid.under: what stands at each column) it floats on what is
+## there -- the sea's waves only where it is the open sea, nothing where it is dry
+## -- and a column not read yet stands in what the hull last did (level, kind).
+## Written back too then: level (the liquid's top, mean), kind (what most is).
 func forces(sn: Dictionary) -> void:
 	var t0 := Time.get_ticks_usec()
 	var xf: Transform3D = sn.xf
@@ -199,13 +213,19 @@ func forces(sn: Dictionary) -> void:
 	var torque := Vector3.ZERO
 	var sub_total := 0.0
 	var aboard := 0.0
+	var tops: PackedFloat32Array = sn.get("tops", PackedFloat32Array())
+	var known := tops.size() >= columns.size() * 3
+	var kind0: int = sn.get("kind", 1)
+	var heavy: float = DENSITY[kind0 & 3]
+	var level := 0.0
+	var wet_in := [0, 0, 0, 0, 0, 0, 0]
 	for k in columns.size():
 		var c: Array = columns[k]
 		var p := bottoms[k]
 		# The water in this column weighs on it, where it is (Docs/Hulls.md 7: a
 		# flooded side lists it, enough sinks it).
 		if water.size() > k and water[k] > 0.0:
-			var wm := water[k] * cell_v * WATER
+			var wm := water[k] * cell_v * WATER * heavy
 			aboard += wm
 			var down := Vector3(0.0, -wm * G, 0.0)
 			var rw := p + up * 0.5 - c_w
@@ -214,17 +234,31 @@ func forces(sn: Dictionary) -> void:
 		# The surface's height there (absolute: the sea level and the wave). NaN at a
 		# wave gain of exactly 0 (BrickWave's): the calm sea.
 		var h := lerpf(waves[k], sea0, calm) if waves.size() > k and not is_nan(waves[k]) else sea0
+		var density := 1.0
+		if known:
+			var kind := int(tops[k * 3 + 1])
+			if kind == 0:
+				continue
+			if kind < 0:
+				kind = kind0
+				if kind & 4 == 0:
+					h = float(sn.level)
+			elif kind & 4 == 0:
+				h = tops[k * 3]
+			density = DENSITY[kind & 3]
+			level += h
+			wet_in[kind] += 1
 		var depth := (h - p.y) / maxf(up.y, 0.3)
 		var sub := clampf(depth, 0.0, float(c[1]))
 		if sub <= 0.0:
 			continue
 		sub_total += sub * float(c[2])
 		var at_p := p + up * sub * 0.5
-		var lift := Vector3(0.0, WATER * G * kept_out(c, sub), 0.0)
+		var lift := Vector3(0.0, WATER * density * G * kept_out(c, sub), 0.0)
 		var r := at_p - c_w
 		var v_p := vel0 + ang0.cross(r)
 		# A wet column's drag: its share of the hull's mass, damped at DRAG.
-		var share := mass * float(c[2]) * sub / wet_ref
+		var share := mass * float(c[2]) * sub * density / wet_ref
 		var drag := -v_p * share * DRAG
 		force += lift + drag
 		torque += r.cross(lift + drag)
@@ -232,6 +266,17 @@ func forces(sn: Dictionary) -> void:
 	sn.torque = torque
 	sn.sub = sub_total
 	sn.aboard = aboard
+	if known:
+		var n := 0
+		var most := 0
+		for kind in wet_in.size():
+			n += int(wet_in[kind])
+			if wet_in[kind] > wet_in[most]:
+				most = kind
+		sn.wet = float(n) / maxf(1.0, columns.size())
+		if n > 0:
+			sn.level = level / n
+			sn.kind = most
 	sn.us = float(Time.get_ticks_usec() - t0)
 
 
@@ -257,3 +302,79 @@ func integrate(dt: float, f: Dictionary, xf: Transform3D, vel: Vector3, ang: Vec
 		nb = (Basis(ang.normalized(), ang.length() * dt) * b).orthonormalized()
 	# Turned about its centre, not its node's origin.
 	return [Transform3D(nb, origin - nb * com), vel, ang]
+
+
+## Each column's bottom, its frame: what BrickFluid.under is asked about.
+func bottoms() -> PackedVector3Array:
+	var out := PackedVector3Array()
+	for c in columns:
+		out.append(c[0])
+	return out
+
+
+## It meets the ground it is over (`tops`, BrickFluid.under's at `bottoms`): it is
+## not let through a bed or a bank, comes to lie on it as its weight asks, and
+## drags on it. After `integrate`: [xf, vel, ang, whether it touched].
+func rest(xf: Transform3D, vel: Vector3, ang: Vector3, tops: PackedFloat32Array, dt: float) -> Array:
+	# Falling, it may be well in before it is seen; else more than a step is a wall.
+	var most := STEP + maxf(0.0, -vel.y) * dt * 2.0
+	var c_w := xf * com
+	var b := xf.basis.orthonormalized()
+	var at: Array[Vector3] = []
+	var ground: Array[float] = []
+	var rub: Array[float] = []
+	var deepest := 0.0
+	for k in columns.size():
+		var g := tops[k * 3 + 2]
+		if g < -1.0e8:
+			continue
+		var p: Vector3 = xf * (columns[k][0] as Vector3)
+		var deep := g - p.y
+		if deep < -0.03 or deep > most:
+			continue
+		at.append(p - c_w)
+		ground.append(deep)
+		rub.append(RUB_DRY if is_nan(tops[k * 3]) or tops[k * 3] - g < 0.03 else RUB_WET)
+		deepest = maxf(deepest, deep)
+	if at.is_empty():
+		return [xf, vel, ang, false]
+	# A few hold it as well as all of them: the outermost each way, and the deepest.
+	var pick := {}
+	for a in 8:
+		var way := Vector3(cos(a * PI / 4.0), 0.0, sin(a * PI / 4.0))
+		var best := 0
+		for i in at.size():
+			if at[i].dot(way) > at[best].dot(way):
+				best = i
+		pick[best] = true
+	pick[ground.find(ground.max())] = true
+	var held := {}
+	for turn in 8:
+		for i: int in pick:
+			var r := at[i]
+			var v := vel + ang.cross(r)
+			# (Not touching yet: it may still come down to it.)
+			var j := maxf(-float(held.get(i, 0.0)), (minf(ground[i], 0.0) / dt - v.y) / _give(b, r, Vector3.UP))
+			held[i] = float(held.get(i, 0.0)) + j
+			vel.y += j / mass
+			ang += _spin(b, r.cross(Vector3(0.0, j, 0.0)))
+			v = vel + ang.cross(r)
+			v.y = 0.0
+			var slide := v.length()
+			if slide > 0.001 and j > 0.0:
+				var along := v / slide
+				var f := -along * minf(rub[i] * j, slide / _give(b, r, along))
+				vel += f / mass
+				ang += _spin(b, r.cross(f))
+	xf.origin.y += maxf(0.0, deepest - 0.01) * 0.35
+	return [xf, vel, ang, true]
+
+
+## What an impulse's turn `t` (world) makes of its spin.
+func _spin(b: Basis, t: Vector3) -> Vector3:
+	return b * ((b.inverse() * t) / inertia)
+
+
+## How readily the point `r` from its centre gives along `n`.
+func _give(b: Basis, r: Vector3, n: Vector3) -> float:
+	return 1.0 / mass + _spin(b, r.cross(n)).cross(r).dot(n)

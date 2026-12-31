@@ -231,6 +231,8 @@ func freeze_now(tiles: int, cells: int) -> int:
 	var f := BrickFluid.freeze_scan(tiles, cells)
 	var n := 0
 	for i in range(0, f.size(), 4):
+		if host.get("boats") != null and host.boats.lies_over(f[i], f[i + 3]):
+			continue   # (no ice made inside a hull)
 		var res: Dictionary = BrickTerrain.fill_box(Vector3i(f[i], f[i + 1], f[i + 3]),
 				Vector3i(f[i], f[i + 2], f[i + 3]), _ice, false)
 		if int(res.get("changed", 0)) == 0:

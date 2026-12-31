@@ -41,6 +41,7 @@ render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 // ambient (AO), the sky's reflections (SPECULAR) and the sun (light(), the
 // shared sky_lit.gdshaderinc) scaled by its brightness. Lava keeps its glow.
 #include "res://shaders/sky_lit.gdshaderinc"
+#include "res://shaders/hull_mask.gdshaderinc"
 uniform bool sky_light = false;
 
 uniform bool lava = false;
@@ -223,6 +224,10 @@ void vertex() {
 #define water_light_level(spec) { 		float wb = sky_light ? sky_lit_raw(15.0 * clamp(COLOR.b, 0.0, 1.0)) : 1.0; 		AO = mix(sky_light ? sky_light_floor : 1.0, 1.0, wb); 		AO_LIGHT_AFFECT = 0.0; 		SPECULAR = spec * sqrt(AO); 		sl_sun = pow(wb, sky_sun_power); 		sl_spec = spec; 		sl_rim = 0.0; 		sl_metal = 0.0; 	}
 
 void fragment() {
+	// Never inside a floating hull's dry cells (Docs/Hulls.md 6).
+	if (hull_dry(wpos)) {
+		discard;
+	}
 	// White water this fragment shows (a fall, a splash): it also makes the
 	// water less see-through (SEE_THROUGH, below).
 	float white = 0.0;
