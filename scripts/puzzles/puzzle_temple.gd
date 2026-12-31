@@ -657,9 +657,9 @@ static func spots_near(sd: int, at: Vector2i, rings: int, p_off: Dictionary = of
 				t["key"] = key
 				t["id"] = int(t.seed)
 				out.append(t)
-	var box := Rect2i((r0 - Vector2i(rings, rings)) * REGION, Vector2i.ONE * (2 * rings + 1) * REGION)
+	var area := Rect2i((r0 - Vector2i(rings, rings)) * REGION, Vector2i.ONE * (2 * rings + 1) * REGION)
 	for e: Dictionary in p_extra:
-		if box.has_point(Vector2i(int(e.x), int(e.z))):
+		if area.has_point(Vector2i(int(e.x), int(e.z))):
 			out.append({"key": "x%s" % str(e.id), "id": int(e.id), "x": int(e.x), "z": int(e.z), "f": int(e.f), "seed": int(e.seed)})
 	return out
 

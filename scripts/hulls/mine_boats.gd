@@ -196,14 +196,14 @@ func put_down(from: Vector3, dir: Vector3) -> bool:
 	var far := 6.0
 	if dir.y < -0.02:
 		far = clampf((from.y - sea) / -dir.y * Vector2(dir.x, dir.z).length(), 5.0, 14.0)
-	var look := atan2(-flat.z, flat.x)
+	var ahead := atan2(-flat.z, flat.x)
 	for d in [far, far + 2.0, far - 2.0, far + 4.0, far + 7.0]:
 		if d < 4.0:
 			continue
 		for turn in [PI * 0.5, PI * 0.25, -PI * 0.25, 0.0]:
 			if turn == 0.0 and d < 10.0:
 				continue   # (its stern would be on them)
-			var at := Transform3D(facing(look + turn), Vector3(from.x + flat.x * d, 0, from.z + flat.z * d))
+			var at := Transform3D(facing(ahead + turn), Vector3(from.x + flat.x * d, 0, from.z + flat.z * d))
 			if has_room(at):
 				var b := {"key": "own%d" % (randi() & 0x3FFFFFFF), "at": at, "home": at, "own": true, "seed": randi() % 97 + 1, "gone": PackedInt32Array()}
 				berths.append(b)
