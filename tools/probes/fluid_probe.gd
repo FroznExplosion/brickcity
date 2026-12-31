@@ -1226,7 +1226,12 @@ func _run() -> void:
 			"lake hole kind %d, %d units; pond hole kind %d, %d units" % [int(_info(8215, W + 1, 1).kind),
 			_amt(8215, W + 1, 1), int(_info(8205, W, 1).kind), _amt(8205, W, 1)])
 	BrickFluid.set_cold_test(false)
-	var warm := BrickFluid.freeze_scan(10, 64)
+	# Looked at a few times: whether a tile is cold, and its tops, are the
+	# worker's to find out, so the first look at one never freezes anything.
+	var warm := PackedInt32Array()
+	for i in 6:
+		warm.append_array(BrickFluid.freeze_scan(10, 64))
+		BrickFluid.tick_now(1)
 	_ok("nothing freezes where it is not cold", warm.is_empty(), "%d cells" % (warm.size() / 4))
 
 	# Drain a box (MinePuzzles.md 21.8): a puzzle site's cleared box emptied

@@ -1052,6 +1052,7 @@ func _tend_towns(delta: float, eye: Vector3) -> void:
 
 
 func _teardown() -> void:
+	GenWarm.finish()   # no worker in the generator while its settings change
 	MineBuildings.registry.clear()
 	MineBuildings.towns_from_save([])
 	PuzzleTemple.from_save({})
@@ -4451,7 +4452,7 @@ func _update_hud() -> void:
 		"biome  %s   ground %s" % [_biome_names[b] if b < _biome_names.size() else "?",
 				_material_name(BrickTerrain.material_at(c.x, c.y))],
 		# The nearest puzzle temple (Docs/MinePuzzles.md 21.14).
-		PuzzleTemple.readout(int(settings.seed), c, floori(sea / BrickWorld.get_plate_metres()), stud)
+		PuzzleTemple.readout(int(settings.seed), c, floori(sea / BrickWorld.get_plate_metres()), stud, true)
 				if bool(settings.get("temples", false)) else "temple  off in this world (M: Towns)",
 		"near  %s" % _streamer.report(),
 		"deep  %s" % _deep.report(),

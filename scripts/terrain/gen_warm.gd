@@ -22,6 +22,34 @@ const KEEP := 4096
 static var _done := {}
 static var _tasks := {}
 static var _seed := 0
+## key -> [task, [the answer]]: questions asked on a worker (`ask`).
+static var _asked := {}
+
+
+## ONE ANSWER, WORKED OUT ON A WORKER: for ground too far off to stay built (32
+## river networks are kept, so one asked for now and then is built again each
+## time, and `ready` would say it is there). `work` reads the generator only
+## and returns anything but null. Then `take(key)` each frame.
+static func ask(key: String, work: Callable) -> void:
+	if _asked.has(key):
+		return
+	var out := [null]
+	_asked[key] = [WorkerThreadPool.add_task(func() -> void: out[0] = work.call(), false, "gen ask"), out]
+
+
+## Asked and not taken yet?
+static func asking(key: String) -> bool:
+	return _asked.has(key)
+
+
+## The answer, once; null while it is worked out (or was never asked).
+static func take(key: String) -> Variant:
+	if not _asked.has(key) or not WorkerThreadPool.is_task_completed(_asked[key][0]):
+		return null
+	var job: Array = _asked[key]
+	WorkerThreadPool.wait_for_task_completion(job[0])
+	_asked.erase(key)
+	return job[1][0]
 
 
 ## True when every river network and rill patch over `rect` (studs) is built.
@@ -67,3 +95,7 @@ static func finish() -> void:
 	for k in _tasks:
 		WorkerThreadPool.wait_for_task_completion(_tasks[k])
 	_tasks.clear()
+	# Their answers are the old world's: dropped.
+	for k in _asked:
+		WorkerThreadPool.wait_for_task_completion(_asked[k][0])
+	_asked.clear()
