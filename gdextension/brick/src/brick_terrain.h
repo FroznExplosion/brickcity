@@ -1458,6 +1458,9 @@ public:
     static bool trail_at(int x, int z);
     /// Does a designed bridge pass over the column (Docs/WorldDesigner.md 9)?
     static bool bridge_at(int x, int z);
+    /// Is the column's top taken by the design's digging (a cave's opening, a
+    /// channel through a beach)? Nothing grows there.
+    static bool dug_open_at(int x, int z);
     /// Is (x, z) under a lake or a river (not a stream)? Not the sea.
     static bool standing_water(int x, int z);
     static PackedByteArray gen_preview(int64_t seed, Dictionary params, int cx, int cz, int w, int h,

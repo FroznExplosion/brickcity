@@ -35,7 +35,6 @@ var column_cells: Array = []
 var cell_v := 0.0
 ## The submerged volume its drag is measured against: its calm draft's.
 var wet_ref := 1.0
-var _basis_inv := Basis()
 
 
 ## A hull's sums from its grid: `state` a HullAir state a cell (x + dims.x *
@@ -188,10 +187,12 @@ func forces(sn: Dictionary) -> void:
 	var up := xf.basis.y.normalized()
 	var at := PackedVector2Array()
 	var bottoms: Array[Vector3] = []
+	var from: Vector2 = sn.get("from", Vector2.ZERO)   # the world's origin
+	var calm: float = sn.get("calm", 0.0)
 	for c in columns:
 		var p: Vector3 = xf * (c[0] as Vector3)
 		bottoms.append(p)
-		at.append(Vector2(p.x, p.z))
+		at.append(Vector2(p.x, p.z) - from)
 	var waves := BrickWave.sample_heights(at, float(sn.t))
 	var c_w := xf * com
 	var force := Vector3(0.0, -mass * G, 0.0)
@@ -212,7 +213,7 @@ func forces(sn: Dictionary) -> void:
 			torque += rw.cross(down)
 		# The surface's height there (absolute: the sea level and the wave). NaN at a
 		# wave gain of exactly 0 (BrickWave's): the calm sea.
-		var h := waves[k] if waves.size() > k and not is_nan(waves[k]) else sea0
+		var h := lerpf(waves[k], sea0, calm) if waves.size() > k and not is_nan(waves[k]) else sea0
 		var depth := (h - p.y) / maxf(up.y, 0.3)
 		var sub := clampf(depth, 0.0, float(c[1]))
 		if sub <= 0.0:

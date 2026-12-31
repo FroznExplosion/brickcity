@@ -62,24 +62,27 @@ static func big_cave(pv: WorldPreview, gen: Dictionary, mouth: Vector2i, inside:
 	var line := sea_m(gen)
 	var y_mouth := line - depth if sea else ground(pv, gen, m.x, m.y) + 0.05
 	var y_hall := y_mouth if sea else y_mouth + float(o.get("drop", 0.0))
-	var more := {"rough": float(o.get("rough", 0.7))}
+	var more := {"rough": float(o.get("rough", 0.7)), "light": float(o.get("light", 0.5))}
 	if sea:
 		more["sea"] = true
 		more["floor"] = SAND
 	var v := func(p: Vector2, y: float) -> Vector3: return Vector3(p.x, y, p.y)
 	# Out past the opening, until the sea bed (or the slope) is under its floor.
+	# (A shelf goes on for hundreds of metres, with pits in it: a channel a boat
+	# floats in is dug through to the last shallow place, as far as it takes.)
 	var far := 6.0
-	# (A shelf goes on for hundreds of metres: a channel a boat floats in is dug
-	# through it, as far as it takes.)
-	while far < (220.0 if sea else 30.0):
-		var q := m - to * far / STUD
-		if ground(pv, gen, q.x, q.y) < (line - BOAT_DEEP - 1.0 if sea else y_mouth + 0.3):
-			break
-		far += 3.0
+	var reach := 6.0
+	while reach < (220.0 if sea else 30.0):
+		var q := m - to * reach / STUD
+		if ground(pv, gen, q.x, q.y) > (line - BOAT_DEEP - 1.0 if sea else y_mouth + 0.3):
+			far = reach + 4.0
+		reach += 3.0
+	if not sea:
+		far = minf(far, 12.0)
 	var h_mouth := float(o.mouth_h) + depth
 	var h_hall := float(o.hall_h) + depth
 	if bool(o.get("hill", true)):
-		var hill := headland(pv, gen, m, c, hr, y_hall + h_hall)
+		var hill := headland(pv, gen, m, c, hr, y_hall + h_hall, c + to * (hr * (2.6 if sea and bool(o.get("beach", true)) else 1.0) / STUD))
 		if not hill.is_empty():
 			out.features.append(hill)
 	var hall_in := c - to * (hr * 0.45 / STUD)
@@ -88,8 +91,8 @@ static func big_cave(pv: WorldPreview, gen: Dictionary, mouth: Vector2i, inside:
 			[hw * 1.15, hw, hw * 1.1], [h_mouth, h_mouth, minf(h_mouth * 1.15, h_hall)], more))
 	out.tunnels.append(room([v.call(hall_in, y_hall), v.call(hall_out, y_hall)], [hr, hr], [h_hall, h_hall * 0.92], more))
 	if sea and bool(o.get("beach", true)):
-		out.tunnels.append(room([v.call(c + to * (hr * 0.7 / STUD), y_hall), v.call(c + to * (hr * 1.55 / STUD), line + 1.1)],
-				[hr * 0.8, hr * 0.6], [h_hall * 0.8, maxf(float(o.hall_h) * 0.55, 3.0)], more))
+		out.tunnels.append(room([v.call(c + to * (hr * 1.1 / STUD), y_hall), v.call(c + to * (hr * 2.0 / STUD), line + 1.3)],
+				[hr * 0.85, hr * 0.6], [h_hall * 0.8, maxf(float(o.hall_h) * 0.55, 3.0)], more))
 	if bool(o.get("ledge", false)):
 		# A flat ledge along one wall, dry: for a dock.
 		var y := (line if sea else y_hall) + 0.85
@@ -126,41 +129,44 @@ static func big_cave(pv: WorldPreview, gen: Dictionary, mouth: Vector2i, inside:
 		var q := c + side * (hr * 0.35 / STUD)
 		var top := ground(pv, gen, q.x, q.y)
 		out.tunnels.append(ball_run("carve", [v.call(q, y_hall + h_hall * 0.7), v.call(q, top + 1.0)], clampf(hr * 0.28, 1.6, 6.0)))
-	if bool(o.get("fall", false)):
-		var f := _over_mouth(pv, gen, m, to, h_mouth + y_mouth)
-		if not f.is_empty():
-			out.springs.append(f)
 	return out
 
 
 ## Rock enough over a cave: the hill to raise when the ground over its hall is too
 ## low for a roof ({} when it is not). Its foot is at the opening, so the opening
 ## is in its face.
-static func headland(pv: WorldPreview, gen: Dictionary, m: Vector2, c: Vector2, hr: float, roof: float) -> Dictionary:
+static func headland(pv: WorldPreview, gen: Dictionary, m: Vector2, c: Vector2, hr: float, roof: float, back: Vector2) -> Dictionary:
 	var want := roof + maxf(4.0, hr * 0.45)
 	var low := 1e9
-	for e in [Vector2.ZERO, Vector2(hr, 0), Vector2(-hr, 0), Vector2(0, hr), Vector2(0, -hr)]:
+	for e in [Vector2.ZERO, Vector2(hr, 0), Vector2(-hr, 0), Vector2(0, hr), Vector2(0, -hr), (back - c) * STUD]:
 		low = minf(low, ground(pv, gen, c.x + e.x / STUD, c.y + e.y / STUD))
 	if low >= want:
 		return {}
-	var mid := m.lerp(c, 0.62)
-	return {"kind": "raise", "x": roundi(mid.x), "z": roundi(mid.y), "r": mid.distance_to(m) * STUD + maxf(hr * 0.35, 3.0),
+	# Its middle so far in that the back wall and the hall's sides are under its
+	# full height, its rim just before the opening.
+	var to := (back - m).normalized()
+	var deep := m.distance_to(back) * STUD / 1.62
+	var at := c.distance_to(m) * STUD
+	while maxf(Vector2(at - deep, hr + 2.0).length(), Vector2(at - hr * 0.7 - deep, hr * 0.95).length()) > deep * 0.7:
+		deep += 2.0
+	var mid := m + to * (deep / STUD)
+	return {"kind": "raise", "x": roundi(mid.x), "z": roundi(mid.y), "r": deep + maxf(hr * 0.12, 2.0),
 			"soft": 0.3, "amount": want - low + 1.5, "rough": 0.0, "salt": 1}
 
 
-## Where water would run off the cliff over an opening: the first column in
-## front of the high ground.
-static func _over_mouth(pv: WorldPreview, gen: Dictionary, m: Vector2, to: Vector2, roof: float) -> Dictionary:
-	var was := m + to * (16.0 / STUD)
-	var h_was := ground(pv, gen, was.x, was.y)
-	var s := 15.6
-	while s > -16.0:
+## A spring on the face over an opening (its hill raised already: `pv` has it):
+## where the ground comes down to a little over the opening's roof. {} for none.
+static func fall_over(pv: WorldPreview, gen: Dictionary, mouth: Vector2i, inside: Vector2i, roof: float) -> Dictionary:
+	var m := Vector2(mouth)
+	var to := (Vector2(inside) - m).normalized()
+	var s := 24.0
+	var high := false
+	while s > -12.0:
 		var q := m + to * (s / STUD)
 		var h := ground(pv, gen, q.x, q.y)
-		if h_was > roof + 0.5 and h < h_was - 1.2:
-			# The water's own column is in the air beside the edge.
-			return {"x": floori(q.x), "z": floori(q.y), "y": h_was - 0.6}
-		h_was = h
+		high = high or h > roof + 2.0
+		if high and h < roof + 2.0:
+			return {"x": floori(q.x), "z": floori(q.y), "y": h + 0.15}   # the course on top of it
 		s -= STUD
 	return {}
 

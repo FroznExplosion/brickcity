@@ -517,7 +517,7 @@ Dictionary WorldPreview::route(Vector2i from, int from_r, Vector2i to, int to_r,
                 continue;
             }
             const int id = cz * nx + cx;
-            if (!no_way(at(id).way)) {
+            if (!no_way(at(id).way) && (bridge_m <= 0.0 || at(id).way == W_OPEN)) {
                 cost[(size_t)id] = std::sqrt((float)(i * i + j * j)) * gm * 0.5f;
                 q.push(QE(cost[(size_t)id] + left(id), id));
             }
@@ -537,7 +537,7 @@ Dictionary WorldPreview::route(Vector2i from, int from_r, Vector2i to, int to_r,
             best_left = l;
             best = c;
         }
-        if (l <= gm * 0.75f) {
+        if (l <= gm * 0.75f && (bridge_m <= 0.0 || at(c).way == W_OPEN)) {
             goal = c;
             break;
         }
@@ -594,6 +594,9 @@ Dictionary WorldPreview::route(Vector2i from, int from_r, Vector2i to, int to_r,
                 q.push(QE(nc + left(e), e));
             }
         }
+    }
+    if (goal < 0 && best >= 0 && best_left <= gm * 0.75f) {
+        goal = best;   // (asked to end in the water: it does)
     }
     const int end = goal >= 0 ? goal : best;
     out["ok"] = goal >= 0;
@@ -1042,10 +1045,11 @@ Dictionary WorldPreview::boat_way(int x, int z, double width_m, double high_m, d
     std::vector<Vector2i> q{ Vector2i(bx, bz) };
     std::unordered_map<int64_t, uint8_t> seen{ { Design::key(0, 0), 1 } };
     float far = 0.0f;
+    int deep = 0;   // places of open sea reached: a pit in the shelf is not it
     for (size_t i = 0; i < q.size() && q.size() < 20000; ++i) {
         const Vector2i a = q[i];
         const float d = Vector2(a - q[0]).length() * STUD;
-        if (fits(a.x, a.y) == 3 && d > 6.0f) {
+        if (fits(a.x, a.y) == 3 && d > 6.0f && ++deep > 150) {
             out["ok"] = true;
             out["at"] = a;
             return out;

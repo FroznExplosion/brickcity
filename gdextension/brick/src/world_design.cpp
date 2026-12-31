@@ -345,7 +345,7 @@ int Design::dug(float fx, float fy, float fz) const {
             // A sea cave's shell: the generator's caves do not meet its water
             // (what the player digs into it does). Thicker than a brick is long,
             // so no notch of the jagged caves reaches through it.
-            if (t.sea && in_room(t, fx, fy, fz, 3.0f)) {
+            if (t.sea && in_room(t, fx, fy, fz, 4.5f)) {
                 else_is = -1;
             }
             continue;
@@ -353,7 +353,11 @@ int Design::dug(float fx, float fy, float fz) const {
         float dy = 0.0f;
         const float d2 = dig_d2(t, fx, fy, fz, dy);
         if (t.op == DIG_TUNNEL) {
-            // Rough walls, a flat enough floor.
+            // Rough walls, a flat enough floor -- kept whole where one of the
+            // generator's caves passes under it (it was a pit nobody got over).
+            if (dy <= -t.r * 0.75f && dy > -t.r * 0.75f - 1.0f && d2 - dy * dy < t.r * t.r * 0.6f) {
+                else_is = -1;
+            }
             if (d2 >= t.r * t.r * 1.5f) {
                 continue;
             }
@@ -397,7 +401,7 @@ bool Design::sea_wet(float fx, float fy, float fz) const {
             continue;
         }
         // (The brick-jagged walls open cells of the shell: they are wet too.)
-        if (in_room(t, fx, fy, fz, 1.5f)) {
+        if (in_room(t, fx, fy, fz, 2.8f)) {
             return true;
         }
         near = near || in_room(t, fx, fy, fz, 6.0f);

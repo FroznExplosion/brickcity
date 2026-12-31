@@ -40,7 +40,7 @@ func _solid(p: Vector3) -> bool:
 
 
 func _wet(p: Vector3) -> bool:
-	return int(BrickFluid.fluid_at(Vector3(p.x * S, p.y, p.z * S))) == 1
+	return int(BrickFluid.fluid_at(Vector3((floorf(p.x) + 0.5) * S, p.y, (floorf(p.z) + 0.5) * S))) == 1
 
 
 func _top(at: Vector2i) -> float:
@@ -152,7 +152,11 @@ func _sea_cave() -> void:
 					if not _solid(p + e) and not _wet(p + e):
 						leaks += 1
 						if leaks < 6:
-							print("[shapes]   dry at %s, top %.1f, sea %.1f" % [p + e, _top(Vector2i(int(p.x + e.x), int(p.z + e.z))), line])
+							var q: Vector3 = p + e
+							var yb := floori(q.y / 0.42)
+							print("[shapes]   dry at %s, top %.1f: %s kind %d, beside %s" % [q, _top(Vector2i(int(q.x), int(q.z))),
+									BrickFluid.cell_info(Vector3i(floori(q.x), yb, floori(q.z))), pv.block(floori(q.x), floori(q.z), 1, 1, yb, 1, 1, 0, 1)[3],
+									BrickFluid.cell_info(Vector3i(floori(p.x), floori(p.y / 0.42), floori(p.z)))])
 	check("no dry hole against its water", leaks == 0, "%d of %d" % [leaks, edge])
 	# A wall dug through under the water: the hole fills, the sea does not drop.
 	var side := Vector2(-to.y, to.x)

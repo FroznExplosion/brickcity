@@ -17,12 +17,23 @@ const Design := preload("res://scripts/terrain/world_design.gd")
 const Checks := preload("res://scripts/terrain/design_checks.gd")
 const DesignMap := preload("res://scripts/terrain/design_map.gd")
 const View3D := preload("res://scripts/terrain/gen_view_3d.gd")
+const Shapes := preload("res://scripts/terrain/design_shapes.gd")
+const Stamps := preload("res://scripts/terrain/design_stamps.gd")
 
-enum Tool { LOOK, MOVE, RAISE, SMOOTH, FLATTEN, MOUNTAIN, BIOME, RIVER, DRY, CARVE, FILL, CAVES, CAVE_BIOME, TUNNEL, TOWN, TRAIL, ERASE }
+enum Tool { LOOK, MOVE, RAISE, SMOOTH, FLATTEN, MOUNTAIN, BIOME, RIVER, DRY, CARVE, FILL, CAVES, CAVE_BIOME, TUNNEL, TOWN, TRAIL, ERASE,
+		WALK, BIG_CAVE, SHAPE, OVERHANG, ARCH, BRIDGE, BOAT, STAMP }
 ## [tool, name, what to do with it]; a string alone is a heading.
 const TOOLS := [
 	[Tool.LOOK, "Look", "Click anything, on the map or in 3D, to see what it is."],
-	[Tool.MOVE, "Move", "Drag a carved or filled place, a tunnel, a hill, a painted patch, a river or a town. In 3D what is dug moves up and down too. Delete removes the one chosen."],
+	[Tool.MOVE, "Move", "Drag a cave, a bridge, a tunnel, a hill, a painted patch, a river, a boat or a town. In 3D what is dug moves up and down too. R turns the one chosen, Delete removes it."],
+	[Tool.WALK, "Walk here", "Click a place, on the ground or in a cave: the world is made as it is here and you stand there. M brings you back to this page, as you left it."],
+	[Tool.STAMP, "Stamps", "Keep a piece of the world, with its caves, bridges and towns, and put it down again anywhere, turned or flipped (R turns it)."],
+	"Big shapes",
+	[Tool.BIG_CAVE, "Big cave", "Click where its opening is, then where the middle of its hall is. With the opening at the water's edge it is a sea cave: the sea fills it and a boat can sail in."],
+	[Tool.OVERHANG, "Overhang", "Click along the foot of a cliff, then double-click or press Enter: a long hollow is cut in under it."],
+	[Tool.ARCH, "Arch", "Click one side of a ridge, then the other: an arch goes through. Through a headland, the sea does too."],
+	[Tool.BRIDGE, "Bridge", "Click one end, then the other, on the ground or in a cave. (A trail makes its own: see Trail.)"],
+	[Tool.SHAPE, "Cave shapes", "Click: a whole cave at once. On the map it is dug at the depth set; in 3D where you point."],
 	"Underground",
 	[Tool.CARVE, "Carve", "Hold and drag: a ball is dug out. In 3D it goes where you point, also on a sliced face, and all of the ball is cut, the half you cannot see too. On the map it is dug at the depth shown."],
 	[Tool.FILL, "Fill in", "Hold and drag: caves inside the ball become rock again. In 3D point at a cave's wall."],
@@ -39,11 +50,18 @@ const TOOLS := [
 	[Tool.RIVER, "River", "Click along its way, from source to mouth. Double-click, or Enter, to end it."],
 	[Tool.DRY, "No rivers", "Click: rivers, streams and lakes inside the circle go."],
 	[Tool.TOWN, "Town", "Click empty land for a new town, or a town to choose it; drag a town to move it."],
-	[Tool.TRAIL, "Trail", "Click where it starts, then where it ends (a town, or anywhere). It finds its own way round cliffs and water."],
+	[Tool.TRAIL, "Trail", "Click where it starts, then where it ends (a town, or anywhere). It finds its own way round cliffs, and over water and gaps by bridge."],
+	[Tool.BOAT, "Boat", "Click water, in the open or in a sea cave: a boat lies there. In the world, step onto it and press H to sail it."],
 	[Tool.ERASE, "Erase", "Hold and drag: your own changes go and the generator's world comes back. In 3D what is dug goes only where the ball touches it."],
 ]
-const UNDER := [Tool.CARVE, Tool.FILL, Tool.TUNNEL, Tool.CAVE_BIOME, Tool.CAVES]
-const SIZED := [Tool.RAISE, Tool.SMOOTH, Tool.FLATTEN, Tool.MOUNTAIN, Tool.BIOME, Tool.DRY, Tool.CAVES, Tool.CAVE_BIOME, Tool.ERASE, Tool.CARVE, Tool.FILL]
+const UNDER := [Tool.CARVE, Tool.FILL, Tool.TUNNEL, Tool.CAVE_BIOME, Tool.CAVES, Tool.SHAPE]
+## Tools told the exact place clicked, its height too.
+const EXACT := [Tool.WALK, Tool.BIG_CAVE, Tool.OVERHANG, Tool.ARCH, Tool.BRIDGE, Tool.SHAPE, Tool.STAMP, Tool.BOAT]
+## The entries of a design that are one thing with a place.
+const THINGS := ["tunnels", "spans", "springs", "features", "boats", "rivers"]
+const SHAPES := ["Hall", "Shaft", "Spiral ramp", "Cave network"]
+const BRIDGES := [["Rock", "rock"], ["Wood", "wood"], ["Stone", "stone"], ["Rope", "rope"]]
+const SIZED := [Tool.RAISE, Tool.SMOOTH, Tool.FLATTEN, Tool.MOUNTAIN, Tool.BIOME, Tool.DRY, Tool.CAVES, Tool.CAVE_BIOME, Tool.ERASE, Tool.CARVE, Tool.FILL, Tool.STAMP]
 ## The balls' sizes (Carve, Fill), metres across their half.
 const BALLS := [1.5, 2.5, 4.0, 6.0, 9.0, 13.0, 20.0, 30.0, 45.0, 60.0, 90.0]
 const AMOUNTS := [["No caves", 0.0], ["Fewer (half)", 0.5], ["As generated", 1.0], ["Twice as many", 2.0], ["Three times", 3.0], ["Four times", 4.0]]
@@ -74,6 +92,27 @@ var tunnel_r := 2.5
 var town_n := 2
 var town_floors := 0
 var trail_width := 3.0
+var trail_bridges := 1           ## 0 none (fords), else BRIDGES' (rock first)
+var trail_reach := 60.0          ## its longest bridge, metres
+## The big cave's settings (Shapes.big_cave).
+var cave := {"mouth_w": 12.0, "mouth_h": 7.0, "hall_w": 26.0, "hall_h": 11.0, "depth": 3.4, "rough": 0.7, "light": 0.5, "pillars": 2,
+		"hanging": 8, "beach": true, "ledge": false, "skylight": false, "side": false, "fall": false, "hill": true}
+var cave_sea := 0                ## 0 by the opening, 1 a sea cave, 2 dry
+var cave_boat := true
+var shape_kind := 0
+var shape_wide := 24.0
+var shape_deep := 20.0
+var over_deep := 6.0
+var over_high := 5.0
+var arch_wide := 10.0
+var arch_high := 8.0
+var bridge := {"kind": 0, "width": 3.0, "rise": 1.5, "thick": 2.0, "gap": 8.0}
+var wild := 0.0                  ## how much a tunnel wanders
+var boat_yaw := 0.0
+var stamp_pick := ""             ## the piece in hand, "" to keep a new one
+var stamp_turn := 0
+var stamp_flip := false
+var stamp_land := true
 
 var _opts: VBoxContainer
 var _hint: Label
@@ -136,6 +175,11 @@ var _route_out: Array = []
 var _route_jobs: Array = []
 var _walk_task := -1
 var _walk_out: Array = []
+var _find_task := -1
+var _find_out: Array = []
+var _problems: Array = []
+var _problem_box: VBoxContainer
+var _cursor := Vector3.INF       ## under the mouse in 3D: studs, metres up
 var _walk_progress: Array = [0]
 var _walk_of := 1
 
@@ -184,18 +228,19 @@ func _build() -> void:
 		_layout_buttons.append(lb)
 	_undo_button = _button(top, "Undo", undo)
 	_redo_button = _button(top, "Redo", redo)
+	_button(top, "Find problems", find_problems).tooltip_text = "Trails that do not arrive, caves with no way in, thin roofs, bridges in the air ..."
 
 	var row := HBoxContainer.new()
 	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	row.add_theme_constant_override("separation", 8)
 	col.add_child(row)
-	var left := ScrollContainer.new()
-	left.custom_minimum_size = Vector2(270, 0)
-	left.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	row.add_child(left)
-	var tools := VBoxContainer.new()
-	tools.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	left.add_child(tools)
+	# The tools over, the one in hand and what is found under: its settings are
+	# on screen without scrolling past all the others.
+	var side := VSplitContainer.new()
+	side.custom_minimum_size = Vector2(286, 0)
+	row.add_child(side)
+	var tools := _side_list(side, 1.0)
+	var hand := _side_list(side, 1.15)
 	var grid: GridContainer = null
 	for t in TOOLS:
 		if t is String:
@@ -218,17 +263,19 @@ func _build() -> void:
 		b.pressed.connect(_set_tool.bind(int(t[0])))
 		grid.add_child(b)
 		_tool_buttons[int(t[0])] = b
-	_hint = _wrapped(tools)
+	_hint = _wrapped(hand)
 	_opts = VBoxContainer.new()
-	tools.add_child(_opts)
-	tools.add_child(HSeparator.new())
-	_legend = VBoxContainer.new()
-	tools.add_child(_legend)
+	hand.add_child(_opts)
+	hand.add_child(HSeparator.new())
+	_problem_box = VBoxContainer.new()
+	hand.add_child(_problem_box)
 	_report = RichTextLabel.new()
 	_report.fit_content = true
 	_report.bbcode_enabled = true
 	_report.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tools.add_child(_report)
+	hand.add_child(_report)
+	_legend = VBoxContainer.new()
+	hand.add_child(_legend)
 
 	_stage = HSplitContainer.new()
 	_stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -248,6 +295,19 @@ func _build() -> void:
 	_button(foot, "Back to settings", close)
 	_button(foot, "Make a new world of it", func() -> void: menu.make_new())
 	_button(foot, "Apply to this world", func() -> void: menu.apply())
+
+
+func _side_list(p: Control, share: float) -> VBoxContainer:
+	var s := ScrollContainer.new()
+	s.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	s.size_flags_stretch_ratio = share
+	s.custom_minimum_size = Vector2(0, 90)
+	s.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	p.add_child(s)
+	var v := VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	s.add_child(v)
+	return v
 
 
 func _pane() -> VBoxContainer:
@@ -568,6 +628,7 @@ func _set_tool(t: int) -> void:
 		Tool.TUNNEL:
 			_slider(_opts, "Depth", 0.0, 100.0, 1.0, depth, func(v: float) -> void: depth = v, "m")
 			_slider(_opts, "Half width", 1.0, 15.0, 0.5, tunnel_r, func(v: float) -> void: tunnel_r = v, "m")
+			_slider(_opts, "Winding", 0.0, 1.0, 0.1, wild, func(v: float) -> void: wild = v)
 			_button(_opts, "Finish the tunnel", _finish_line)
 		Tool.TOWN:
 			if not bool(menu.s.get("towns", false)):
@@ -582,15 +643,110 @@ func _set_tool(t: int) -> void:
 			_button(_opts, "Remove this town", func() -> void: _change_town("off"))
 		Tool.TRAIL:
 			_slider(_opts, "Width", 1.0, 8.0, 0.5, trail_width, func(v: float) -> void: trail_width = v, "m")
+			_pick(_opts, "Over water", PackedStringArray(["Fords only", "Rock bridges", "Wooden bridges", "Stone bridges", "Rope bridges"]),
+					trail_bridges, func(i: int) -> void: trail_bridges = i)
+			_slider(_opts, "Longest bridge", 20.0, 120.0, 5.0, trail_reach, func(v: float) -> void: trail_reach = v, "m")
 			_button(_opts, "Join all towns in view", join_towns)
 			_button(_opts, "Walk the trails in the built world", walk_trails)
+		Tool.BIG_CAVE:
+			_cave_options()
+		Tool.SHAPE:
+			_pick(_opts, "Shape", PackedStringArray(SHAPES), shape_kind, func(i: int) -> void: shape_kind = i)
+			_slider(_opts, "Across", 6.0, 120.0, 2.0, shape_wide, func(v: float) -> void: shape_wide = v, "m")
+			_slider(_opts, "Depth", 5.0, 100.0, 1.0, shape_deep, func(v: float) -> void: shape_deep = v, "m")
+			_slider(_opts, "Tunnels", 1.4, 8.0, 0.2, tunnel_r, func(v: float) -> void: tunnel_r = v, "m")
+		Tool.OVERHANG:
+			_slider(_opts, "How far in", 2.0, 40.0, 1.0, over_deep, func(v: float) -> void: over_deep = v, "m")
+			_slider(_opts, "Height", 2.0, 30.0, 0.5, over_high, func(v: float) -> void: over_high = v, "m")
+			_button(_opts, "Cut it", _finish_line)
+		Tool.ARCH:
+			_slider(_opts, "Width", 3.0, 60.0, 1.0, arch_wide, func(v: float) -> void: arch_wide = v, "m")
+			_slider(_opts, "Height", 3.0, 40.0, 1.0, arch_high, func(v: float) -> void: arch_high = v, "m")
+		Tool.BRIDGE:
+			_pick(_opts, "Kind", PackedStringArray(BRIDGES.map(func(e: Array) -> String: return e[0])), int(bridge.kind),
+					func(i: int) -> void: bridge.kind = i)
+			_slider(_opts, "Width", 1.5, 20.0, 0.5, bridge.width, func(v: float) -> void: bridge.width = v, "m")
+			_slider(_opts, "Middle up", 0.0, 20.0, 0.5, bridge.rise, func(v: float) -> void: bridge.rise = v, "m")
+			_slider(_opts, "Rock thick", 1.0, 15.0, 0.5, bridge.thick, func(v: float) -> void: bridge.thick = v, "m")
+			_slider(_opts, "Legs every", 0.0, 40.0, 1.0, bridge.gap, func(v: float) -> void: bridge.gap = v, "m")
+		Tool.BOAT:
+			_slider(_opts, "Turned", 0.0, 345.0, 15.0, boat_yaw, func(v: float) -> void:
+				boat_yaw = v
+				map.queue_redraw())
+		Tool.STAMP:
+			_stamp_options()
 	map.queue_redraw()
+
+
+func _tick_box(t: String, on: bool, f: Callable) -> void:
+	var c := CheckBox.new()
+	c.text = t
+	c.button_pressed = on
+	c.toggled.connect(f)
+	_opts.add_child(c)
+
+
+## Whole caves to begin from: each only sets the sliders.
+const CAVES_READY := [
+	["Pirate cave", {"mouth_w": 13.0, "mouth_h": 8.0, "hall_w": 34.0, "hall_h": 14.0, "depth": 3.4, "rough": 0.8, "pillars": 3, "hanging": 14,
+			"beach": true, "ledge": true, "skylight": true, "side": true, "fall": false}, 1],
+	["Great cavern", {"mouth_w": 26.0, "mouth_h": 15.0, "hall_w": 60.0, "hall_h": 24.0, "rough": 0.9, "pillars": 7, "hanging": 24,
+			"ledge": false, "skylight": true, "side": true, "fall": false}, 2],
+	["Small cave", {"mouth_w": 5.0, "mouth_h": 4.0, "hall_w": 12.0, "hall_h": 5.0, "rough": 0.7, "pillars": 0, "hanging": 4,
+			"ledge": false, "skylight": false, "side": true, "fall": false}, 0],
+]
+
+
+func _cave_options() -> void:
+	var row := HFlowContainer.new()
+	_opts.add_child(row)
+	for e: Array in CAVES_READY:
+		_button(row, e[0], func() -> void:
+			cave.merge(e[1], true)
+			cave_sea = int(e[2])
+			_set_tool(Tool.BIG_CAVE))
+	_pick(_opts, "Water", PackedStringArray(["By its opening", "Sea cave", "Dry"]), cave_sea, func(i: int) -> void: cave_sea = i)
+	for e: Array in [["Opening width", "mouth_w", 3.0, 50.0], ["Opening height", "mouth_h", 2.5, 35.0], ["Hall width", "hall_w", 6.0, 110.0],
+			["Hall height", "hall_h", 3.0, 50.0], ["Water depth", "depth", 2.0, 12.0]]:
+		_slider(_opts, e[0], e[2], e[3], 0.5, cave[e[1]], func(v: float) -> void: cave[e[1]] = v, "m")
+	_slider(_opts, "Rough", 0.0, 1.0, 0.05, cave.rough, func(v: float) -> void: cave.rough = v)
+	_slider(_opts, "Light inside", 0.0, 1.5, 0.1, cave.light, func(v: float) -> void: cave.light = v)
+	_slider(_opts, "Pillars", 0, 12, 1, cave.pillars, func(v: float) -> void: cave.pillars = int(v))
+	_slider(_opts, "Hanging rock", 0, 40, 1, cave.hanging, func(v: float) -> void: cave.hanging = int(v))
+	for e: Array in [["Beach at the back", "beach"], ["Ledge for a dock", "ledge"], ["Hole in the roof", "skylight"], ["Side tunnel", "side"],
+			["Waterfall over the opening", "fall"], ["Raise rock over it if low", "hill"]]:
+		_tick_box(e[0], cave[e[1]], func(on: bool) -> void: cave[e[1]] = on)
+	_tick_box("A boat in it (sea cave)", cave_boat, func(on: bool) -> void: cave_boat = on)
+
+
+func _stamp_options() -> void:
+	var names := Stamps.all()
+	if not stamp_pick in names:
+		stamp_pick = ""
+	_pick(_opts, "Piece", PackedStringArray(["Keep a new one"] + names), names.find(stamp_pick) + 1, func(i: int) -> void:
+		stamp_pick = "" if i == 0 else str(names[i - 1])
+		_set_tool(Tool.STAMP))
+	if stamp_pick == "":
+		var l := _wrapped(_opts)
+		l.text = "Click the middle of what to keep. The circle is what it takes."
+		return
+	_button(_opts, "Turn it (R)", _turn)
+	_tick_box("Flipped", stamp_flip, func(on: bool) -> void: stamp_flip = on)
+	_tick_box("With its land", stamp_land, func(on: bool) -> void: stamp_land = on)
+	_button(_opts, "Forget this piece...", func() -> void:
+		var was := stamp_pick
+		menu.ask("Delete the piece \"%s\" from your library? What you already put down with it stays." % was, [["Delete it", func() -> void:
+			Stamps.drop(was)
+			stamp_pick = ""
+			_set_tool(Tool.STAMP)], ["Cancel", func() -> void: pass]]))
 
 
 ## The sizes the tool in hand comes in, metres of half its width.
 func _sizes() -> Array:
 	if tool in [Tool.CARVE, Tool.FILL]:
 		return BALLS
+	if tool == Tool.STAMP:
+		return RADII.slice(1, 9)
 	return RADII.slice(0, 7) if tool == Tool.SMOOTH else RADII
 
 
@@ -761,7 +917,7 @@ func _settle() -> void:
 
 
 func settled() -> bool:
-	return _settle_task == -1 and _route_task == -1 and _route_jobs.is_empty() and not map.busy() and not view.busy()
+	return _settle_task == -1 and _find_task == -1 and _route_task == -1 and _route_jobs.is_empty() and not map.busy() and not view.busy()
 
 
 func _process(_delta: float) -> void:
@@ -776,6 +932,11 @@ func _process(_delta: float) -> void:
 		WorkerThreadPool.wait_for_task_completion(_route_task)
 		_route_task = -1
 		_routed()
+	if _find_task != -1 and WorkerThreadPool.is_task_completed(_find_task):
+		WorkerThreadPool.wait_for_task_completion(_find_task)
+		_find_task = -1
+		_problems = _find_out[0]
+		_show_problems()
 	if _walk_task != -1:
 		if WorkerThreadPool.is_task_completed(_walk_task):
 			WorkerThreadPool.wait_for_task_completion(_walk_task)
@@ -824,6 +985,8 @@ func _write_report() -> void:
 				continue
 			var p: Dictionary = _profiles[i]
 			var line := "%s: %s" % [nm, _length(float(p.length_m))]
+			if int(p.get("bridges", 0)) > 0:
+				line += ", %d bridge%s" % [int(p.bridges), "" if int(p.bridges) == 1 else "s"]
 			if int(p.fords) > 0:
 				line += ", %d ford%s" % [int(p.fords), "" if int(p.fords) == 1 else "s"]
 			if bool(e.get("stopped", false)):
@@ -871,6 +1034,9 @@ func _town_at(at: Vector2i) -> Dictionary:
 
 
 func _on_press(at: Vector2i, twice: bool) -> void:
+	if tool in EXACT:
+		_click(Vector3(at.x, _top_y(at.x, at.y), at.y), false, twice)
+		return
 	match tool:
 		Tool.LOOK:
 			_tell(at)
@@ -1022,7 +1188,9 @@ func _erase_shapes(at: Vector2i) -> void:
 	var r := radius / 0.35
 	var c := Vector2(at)
 	d.features = d.features.filter(func(f: Dictionary) -> bool: return Vector2(f.x, f.z).distance_to(c) > r)
-	for e in [["rivers", 2], ["trails", 2], ["tunnels", 3]]:
+	for k in ["springs", "boats"]:
+		d[k] = d[k].filter(func(b: Dictionary) -> bool: return Vector2(b.x, b.z).distance_to(c) > r)
+	for e in [["rivers", 2], ["trails", 2], ["tunnels", 3], ["spans", 3]]:
 		d[e[0]] = d[e[0]].filter(func(l: Dictionary) -> bool:
 			for i in range(0, l.pts.size() - 1, int(e[1])):
 				if Vector2(l.pts[i], l.pts[i + 1]).distance_to(c) < r:
@@ -1096,6 +1264,9 @@ func _end_dig() -> void:
 # The 3D view's mouse
 
 func _press_3d(hit: Dictionary, twice: bool) -> void:
+	if tool in EXACT:
+		_click(hit.at, true, twice)
+		return
 	match tool:
 		Tool.LOOK:
 			_on_picked_3d(hit.stud, float(hit.at.y), int(hit.kind))
@@ -1142,6 +1313,7 @@ func _release_3d(hit: Dictionary) -> void:
 
 
 func _hover_3d(hit: Dictionary) -> void:
+	_cursor = hit.at if not hit.is_empty() else Vector3.INF
 	if hit.is_empty() or not (tool in SIZED or tool == Tool.TUNNEL):
 		view.set_brush({}, 0.0, 0)
 	elif tool == Tool.TUNNEL:
@@ -1160,7 +1332,9 @@ func _erase_3d(at: Vector3) -> void:
 	var r := _ball_r()
 	var n: int = d.tunnels.size()
 	d.tunnels = d.tunnels.filter(func(t: Dictionary) -> bool: return _dig_dist(t, at) > r + float(t.r) * 0.5)
-	var gone: bool = d.tunnels.size() != n
+	n += d.spans.size()
+	d.spans = d.spans.filter(func(t: Dictionary) -> bool: return _dig_dist(t, at) > r + float(t.width) * 0.5)
+	var gone: bool = d.tunnels.size() + d.spans.size() != n
 	var c := pv.column(int(at.x), int(at.z))
 	if not gone and absf(float(c.height_m) + float(menu.s.gen.sea_m) - at.y) < 3.0:
 		var keep: Array = d.tunnels
@@ -1202,6 +1376,19 @@ func _take(at: Vector3, deep: bool) -> void:
 		if far < slack and far < best:
 			best = far
 			_sel = {"what": "dig", "i": i}
+	for i in d.boats.size():
+		if Vector2(d.boats[i].x, d.boats[i].z).distance_to(flat) * 0.35 < slack + 7.0:
+			_sel = {"what": "boat", "i": i}
+	for i in d.spans.size():
+		var far := _dig_dist(d.spans[i], at, true) - float(d.spans[i].width) * 0.5
+		if far < slack and far < best and _sel.get("what", "") != "boat":
+			best = far
+			_sel = {"what": "span", "i": i}
+	# What was put down together is one thing.
+	if not _sel.is_empty():
+		var e: Dictionary = d[{"dig": "tunnels", "span": "spans", "boat": "boats"}[_sel.what]][_sel.i]
+		if e.has("g") and _sel.what != "boat":
+			_sel = {"what": "group", "g": int(e.g)}
 	if _sel.is_empty() and not town.is_empty():
 		_sel = {"what": "town", "key": str(town.key)}
 		_pick_town = str(town.key)
@@ -1220,19 +1407,28 @@ func _take(at: Vector3, deep: bool) -> void:
 				small = float(f.r)
 				_sel = {"what": "shape", "i": i}
 	say("Nothing of yours here to move. (Painted strokes are not things: Erase or Undo them.)" if _sel.is_empty()
-			else "%s chosen: drag it, or press Delete." % _sel_name())
+			else "%s chosen: drag it, R turns it, Delete removes it." % _sel_name())
 	_redraw_lines()
 
 
 func _sel_name() -> String:
 	match str(_sel.get("what", "")):
 		"dig":
-			return {"carve": "A carved place", "fill": "A filled place", "biome": "A cave biome", "tunnel": "A tunnel"}[
+			return {"carve": "A carved place", "fill": "A filled place", "biome": "A cave biome", "tunnel": "A tunnel", "room": "A hall"}[
 					str(d.tunnels[_sel.i].get("op", "tunnel"))]
 		"town":
 			return Checks.town_name(_sel.key)
 		"river":
 			return "A river"
+		"span":
+			return "A bridge"
+		"boat":
+			return "A boat"
+		"group":
+			for e: Dictionary in _sel_lists().tunnels + _sel_lists().spans:
+				if e.has("called"):
+					return str(e.called)
+			return "A cave"
 		"shape":
 			return {"raise": "A hill", "flatten": "A flat", "biome": "A biome", "caves": "A cave amount", "cave_biome": "A cave biome",
 					"no_river": "A place without rivers"}[str(d.features[_sel.i].kind)]
@@ -1244,26 +1440,9 @@ func _drop_sel() -> void:
 	if Vector3(by.x * 0.35, by.y, by.z * 0.35).length() < 0.5:
 		return   # chosen, not dragged
 	match str(_sel.what):
-		"dig":
+		"dig", "group", "span", "boat", "river", "shape":
 			push_undo()
-			var t: Dictionary = d.tunnels[_sel.i]
-			for i in range(0, t.pts.size() - 2, 3):
-				t.pts[i] = float(t.pts[i]) + by.x
-				t.pts[i + 1] = float(t.pts[i + 1]) + by.z
-				t.pts[i + 2] = float(t.pts[i + 2]) + by.y
-			changed()
-		"river":
-			push_undo()
-			var p: Array = d.rivers[_sel.i].pts
-			for i in range(0, p.size() - 1, 2):
-				p[i] = int(p[i] + by.x)
-				p[i + 1] = int(p[i + 1] + by.z)
-			changed()
-		"shape":
-			push_undo()
-			d.features[_sel.i].x = int(d.features[_sel.i].x + by.x)
-			d.features[_sel.i].z = int(d.features[_sel.i].z + by.z)
-			changed()
+			_shift_sel(Vector2(by.x, by.z), 0, by.y)
 		"town":
 			_pick_town = str(_sel.key)
 			for t: Dictionary in _towns:
@@ -1274,22 +1453,77 @@ func _drop_sel() -> void:
 	_sel_from = _sel_to
 
 
+## The entries chosen, by list (the design's own, not copies).
+func _sel_lists() -> Dictionary:
+	var out := {}
+	for k: String in THINGS:
+		out[k] = []
+	match str(_sel.get("what", "")):
+		"group":
+			for k: String in THINGS:
+				out[k] = d[k].filter(func(e: Dictionary) -> bool: return int(e.get("g", -1)) == int(_sel.g))
+		"dig":
+			out.tunnels = [d.tunnels[_sel.i]]
+		"span":
+			out.spans = [d.spans[_sel.i]]
+		"boat":
+			out.boats = [d.boats[_sel.i]]
+		"river":
+			out.rivers = [d.rivers[_sel.i]]
+		"shape":
+			out.features = [d.features[_sel.i]]
+	return out
+
+
+## The chosen thing moved, turned by quarters about its middle, and up. What
+## has to keep to the water or the ground does: a sea cave stays at the sea's
+## level, a bridge goes to the ground at its new ends.
+func _shift_sel(by: Vector2, turns: int, dy: float) -> void:
+	var l := _sel_lists()
+	var m := _sel_mid()
+	var from := Vector2(m.x, m.z)
+	var was := _top_y(m.x, m.z)
+	if (l.tunnels as Array).any(func(t: Dictionary) -> bool: return bool(t.get("sea", false))):
+		dy = 0.0
+	elif str(_sel.what) == "group" and dy == 0.0 and by != Vector2.ZERO:
+		dy = _top_y(m.x + by.x, m.z + by.y) - was
+	Shapes.place(l, from, from + by, turns, false, dy)
+	if str(_sel.what) == "span" and not bool(l.spans[0].get("inside", false)):
+		_seat(l.spans[0])
+	changed()
+
+
+## A bridge's two ends on the ground under them.
+func _seat(t: Dictionary) -> void:
+	for e in [0, 3]:
+		t.pts[e + 2] = _top_y(t.pts[e], t.pts[e + 1]) - 0.21
+
+
+## R: the chosen thing, or the piece in hand, a quarter round.
+func _turn() -> void:
+	if tool == Tool.STAMP:
+		stamp_turn = (stamp_turn + 1) % 4
+		say("Turned %d degrees." % (stamp_turn * 90))
+		_redraw_lines()
+	elif tool == Tool.BOAT:
+		boat_yaw = fposmod(boat_yaw + 45.0, 360.0)
+		_set_tool(Tool.BOAT)
+	elif not _sel.is_empty() and str(_sel.what) != "town":
+		push_undo()
+		_shift_sel(Vector2.ZERO, 1, 0.0)
+
+
 func _delete_sel() -> void:
 	if _sel.is_empty():
 		say("Choose something first: click it.")
 		return
 	match str(_sel.what):
-		"dig":
+		"dig", "group", "span", "boat", "river", "shape":
 			push_undo()
-			d.tunnels.remove_at(_sel.i)
-			changed()
-		"river":
-			push_undo()
-			d.rivers.remove_at(_sel.i)
-			changed()
-		"shape":
-			push_undo()
-			d.features.remove_at(_sel.i)
+			var l := _sel_lists()
+			for k: String in THINGS:
+				for e: Dictionary in l[k]:
+					d[k].remove_at(d[k].find_custom(func(o: Dictionary) -> bool: return is_same(o, e)))
 			changed()
 		"town":
 			_pick_town = str(_sel.key)
@@ -1301,6 +1535,11 @@ func _finish_line() -> void:
 	if _line.size() < 2:
 		say("It needs two points at least.")
 		return
+	if tool == Tool.OVERHANG:
+		var foot := _line.map(func(p: Array) -> Vector3: return Vector3(p[0], p[2], p[1]))
+		_line = []
+		_put_down(Shapes.overhang(foot, over_deep, over_high, 0.5), "An overhang")
+		return
 	push_undo()
 	var pts: Array = []
 	if tool == Tool.RIVER:
@@ -1310,7 +1549,14 @@ func _finish_line() -> void:
 	else:
 		for p: Array in _line:
 			pts.append_array(p)
-		d.tunnels.append({"pts": pts, "r": tunnel_r})
+		var dig := {"op": "tunnel", "pts": pts, "r": tunnel_r}
+		if wild > 0.0:
+			dig.pts = []
+			for i in _line.size() - 1:
+				var a: Array = _line[i]
+				var b: Array = _line[i + 1]
+				dig.pts.append_array(Shapes.winding(Vector3(a[0], a[2], a[1]), Vector3(b[0], b[2], b[1]), tunnel_r, wild, randi()).pts)
+		d.tunnels.append(dig)
 		_line = []
 		_dug(d.tunnels.back())
 		_redraw_lines()
@@ -1318,6 +1564,337 @@ func _finish_line() -> void:
 		return
 	_line = []
 	changed()
+
+
+# ---------------------------------------------------------------------------
+# Big shapes, bridges, boats, stamps
+
+## Entries put into the design together: one thing to Move, turn and Delete.
+func _put_down(lists: Dictionary, called: String, undoable := true) -> int:
+	if undoable:
+		push_undo()
+	var g := randi() & 0x3FFFFFFF
+	var first := true
+	for k: String in THINGS:
+		for e: Dictionary in lists.get(k, []):
+			e["g"] = g
+			if first:
+				e["called"] = called
+				first = false
+			d[k].append(e)
+	changed()
+	return g
+
+
+## The floor (or ground) nearest a place pointed at in 3D, whose cells are
+## coarse: metres up.
+func _floor_near(at: Vector3) -> float:
+	var x := floori(at.x)
+	var z := floori(at.z)
+	var g := _top_y(x, z)
+	var slack := maxf(2.5, 0.42 * float(view._step_b) * 1.5)
+	if absf(at.y - g) < slack:
+		return g
+	var n := ceili(slack / 0.42) * 2 + 2
+	var top := floori(at.y / 0.42) + ceili(slack / 0.42) + 1
+	var c := pv.block(x, z, 1, 1, top, 1, n, 0, 1)
+	var best := at.y
+	var off := 1e9
+	for i in range(1, n):
+		var open: bool = c[i * 4 - 1] >= 16 or c[i * 4 - 1] in [0, 4, 5]
+		var rock: bool = c[i * 4 + 3] < 16 and not c[i * 4 + 3] in [0, 4, 5]
+		var y := (top - i + 1) * 0.42
+		if open and rock and absf(y - at.y) < off:
+			off = absf(y - at.y)
+			best = y
+	return best
+
+
+## A click for the tools that want the exact place (studs, metres up).
+func _click(at: Vector3, deep: bool, twice: bool) -> void:
+	var stud := Vector2i(floori(at.x), floori(at.z))
+	match tool:
+		Tool.WALK:
+			_walk_there(at)
+		Tool.SHAPE:
+			var y := _floor_near(at) if deep else at.y
+			_drop_shape(Vector3(at.x, y, at.z), deep)
+		Tool.BOAT:
+			push_undo()
+			d.boats.append({"x": stud.x, "z": stud.y, "yaw": deg_to_rad(boat_yaw)})
+			changed()
+			var w := pv.boat_way(stud.x, stud.y, Shapes.BOAT_WIDTH, Shapes.BOAT_HIGH, Shapes.BOAT_DEEP)
+			say("There is no room for a boat here: it needs water 2 m deep, 7 m wide, and 4 m of air." if not bool(w.berth)
+					else "A boat lies here." if bool(w.ok) else "A boat lies here, but it cannot get out to the open sea.")
+		Tool.STAMP:
+			if stamp_pick == "":
+				_ask_name(stud)
+			else:
+				_stamp_down(stud)
+		Tool.OVERHANG:
+			if twice and _line.size() > 1:
+				_finish_line()
+				return
+			_line.append([stud.x, stud.y, (_floor_near(at) if deep else at.y) + 0.1])
+			_redraw_lines()
+		_:   # two clicks: the big cave, the arch, the bridge
+			if twice and _line.size() == 1:
+				return   # the first click's own second half
+			_line.append([stud.x, stud.y, _floor_near(at) if deep else at.y])
+			if _line.size() < 2:
+				say({Tool.BIG_CAVE: "The opening. Now click the middle of its hall.", Tool.ARCH: "One side. Now click the other.",
+						Tool.BRIDGE: "One end. Now click the other."}[tool])
+				_redraw_lines()
+				return
+			var a := Vector3(_line[0][0], _line[0][2], _line[0][1])
+			var b := Vector3(_line[1][0], _line[1][2], _line[1][1])
+			_line = []
+			if Vector2(a.x - b.x, a.z - b.z).length() < 8.0:
+				say("The two places are the same. Start again.")
+				_redraw_lines()
+				return
+			match tool:
+				Tool.BIG_CAVE:
+					big_cave(Vector2i(int(a.x), int(a.z)), Vector2i(int(b.x), int(b.z)))
+				Tool.ARCH:
+					_put_down(Shapes.arch(pv, menu.s.gen, Vector2i(int(a.x), int(a.z)), Vector2i(int(b.x), int(b.z)), arch_wide, arch_high, 0.6), "An arch")
+					say("An arch cut through.")
+				Tool.BRIDGE:
+					put_bridge(a, b)
+
+
+func big_cave(mouth: Vector2i, inside: Vector2i) -> void:
+	var o := cave.duplicate()
+	var low := float(pv.column(mouth.x, mouth.y).height_m)
+	o["sea"] = cave_sea == 1 or (cave_sea == 0 and low < 1.6 and bool(menu.s.gen.get("water", true)))
+	if o.sea and low > 6.0:
+		say("A sea cave's opening goes at the water's edge: click where the land meets the sea.")
+		_redraw_lines()
+		return
+	var l := Shapes.big_cave(pv, menu.s.gen, mouth, inside, o, randi())
+	if o.sea and cave_boat:
+		var to := Vector2(inside - mouth).normalized()
+		var at := Vector2(inside) - to * (float(o.hall_w) * 0.2 / 0.35)
+		l["boats"] = [{"x": roundi(at.x), "z": roundi(at.y), "yaw": atan2(to.y, -to.x)}]
+	var g := _put_down(l, "A sea cave" if o.sea else "A big cave")
+	if bool(o.fall):
+		var y := (Shapes.sea_m(menu.s.gen) if o.sea else _top_y(mouth.x, mouth.y)) + float(o.mouth_h)
+		var f := Shapes.fall_over(pv, menu.s.gen, mouth, inside, y)
+		if not f.is_empty():
+			f["g"] = g
+			d.springs.append(f)
+			changed()
+	var t := "A %s, %.0f m across" % ["sea cave" if o.sea else "cave", float(o.hall_w)]
+	if not (l.features as Array).is_empty():
+		t += ", with rock raised over it"
+	if o.sea:
+		var w := pv.boat_way(inside.x, inside.y, Shapes.BOAT_WIDTH, Shapes.BOAT_HIGH, Shapes.BOAT_DEEP)
+		t += ". A boat gets in from the sea." if bool(w.ok) else ". A boat does not get in: make the opening wider or higher, or the water deeper."
+	say(t)
+
+
+func put_bridge(a: Vector3, b: Vector3) -> void:
+	var kind: String = BRIDGES[int(bridge.kind)][1]
+	var inside := absf(a.y - _top_y(a.x, a.z)) > 2.0 or absf(b.y - _top_y(b.x, b.z)) > 2.0
+	var l := Shapes.bridge(kind, a - Vector3(0, 0.21, 0), b - Vector3(0, 0.21, 0), bridge, randi())
+	if inside:
+		l.spans[0]["inside"] = true
+	_put_down(l, "A bridge")
+	say("A %s bridge, %.0f m long." % [str(BRIDGES[int(bridge.kind)][0]).to_lower(), Vector2(a.x - b.x, a.z - b.z).length() * 0.35])
+
+
+func _drop_shape(at: Vector3, deep: bool) -> void:
+	var sd := randi()
+	var l := {}
+	match shape_kind:
+		0:
+			var r := shape_wide * 0.5
+			var h := clampf(shape_wide * 0.42, 3.0, 30.0)
+			var y := at.y if deep else at.y - shape_deep
+			var a := randf() * TAU
+			var e := Vector3(cos(a), 0, sin(a)) * (r * 0.3 / 0.35)
+			var c := Vector3(at.x, y, at.z)
+			l = {"tunnels": [Shapes.room([c - e, c + e], [r * 0.85, r * 0.8], [h, h * 0.9], {"rough": 0.9, "light": cave.light})]}
+		1:
+			l = Shapes.shaft(at, shape_deep, tunnel_r)
+		2:
+			l = Shapes.spiral(at, shape_deep, tunnel_r, sd)
+		_:
+			l = Shapes.network(pv, at if deep else at - Vector3(0, shape_deep, 0), shape_wide, tunnel_r, sd)
+	_put_down(l, ["A hall", "A shaft", "A spiral ramp", "A cave network"][shape_kind])
+	say("%s dug." % ["A hall", "A shaft", "A spiral ramp", "A cave network"][shape_kind])
+
+
+func _ask_name(at: Vector2i) -> void:
+	var box := LineEdit.new()
+	box.text = "Piece %d" % (Stamps.all().size() + 1)
+	box.select_all_on_focus = true
+	menu.ask("Keep this piece, %s across, as:" % _length(radius * 2.0), [["Keep it", func() -> void: keep_stamp(at, box.text)],
+			["Cancel", func() -> void: pass]], box)
+
+
+func keep_stamp(at: Vector2i, called: String) -> void:
+	called = called.strip_edges()
+	if called == "":
+		called = "Piece"
+	var p := Stamps.take(pv, menu.s.gen, d, at, radius, _towns, called)
+	if not Stamps.keep(p):
+		say("It could not be written to %s" % Stamps.path(called))
+		return
+	stamp_pick = called.validate_filename()
+	_set_tool(Tool.STAMP)
+	say("Kept. Click where to put it down.")
+
+
+func _stamp_down(at: Vector2i) -> void:
+	var p := Stamps.read(stamp_pick)
+	if p.is_empty():
+		say("That piece cannot be read.")
+		return
+	push_undo()
+	var out := Stamps.put(pv, menu.s.gen, p, at, stamp_turn, stamp_flip, stamp_land)
+	if stamp_land:
+		pv.stamp(p.land, at.x, at.y, stamp_turn, stamp_flip, float(out.dy))
+	for t: Dictionary in out.lists.towns:
+		if bool(menu.s.get("towns", false)):
+			_add_town(Vector2i(int(t.mid[0]), int(t.mid[1])), int(t.n), int(t.seed), int(t.floors))
+	d.trails.append_array(out.lists.trails)
+	_put_down(out.lists, stamp_pick, false)
+	say("%s put down." % stamp_pick)
+
+
+# ---------------------------------------------------------------------------
+# Walk here, and back
+
+func _walk_there(at: Vector3) -> void:
+	var to := Vector3(at.x * 0.35, at.y + 0.1, at.z * 0.35)
+	if absf(at.y - _top_y(at.x, at.z)) < 2.0:
+		to.y = _top_y(at.x, at.z) + 0.1
+	var back := {"centre": map.centre, "scale": map.scale_studs, "mode": map.mode, "box": view.centre, "step": view.step,
+			"pinned": _box_pinned, "step_set": _step_set, "layout": _layout, "view": view.looks()}
+	var h = menu.host
+	menu.after_make = func() -> void: h.walk_here(to, back)
+	if menu.unapplied():
+		h._walk_to = to
+		say("Making the world ...")
+	menu.apply()
+
+
+func look_back(b: Dictionary) -> void:
+	map.centre = b.centre
+	map.scale_studs = float(b.scale)
+	_set_mode(int(b.mode))
+	_box_pinned = bool(b.pinned)
+	_step_set = bool(b.step_set)
+	view.centre = b.box
+	view.step = int(b.step)
+	_area_pick.select(clampi(roundi(log(view.step) / log(2.0)) - 1, 0, 4))
+	view.look_as(b.view)
+	_top_slider.set_value_no_signal(view._cut_m)
+	set_layout(int(b.layout))
+	_forget_sites()
+
+
+# ---------------------------------------------------------------------------
+# Problems
+
+func find_problems() -> void:
+	if _find_task != -1:
+		return
+	say("Looking for problems ...")
+	var w := pv
+	var up := _standing()
+	var s := {"d": d.duplicate(true), "gen": menu.s.gen.duplicate(true), "profiles": _profiles.duplicate(true), "towns": up.duplicate(true),
+			"gone": _towns.filter(func(t: Dictionary) -> bool: return not t in up).duplicate(true)}
+	var out: Array = [[]]
+	_find_out = out
+	_find_task = WorkerThreadPool.add_task(func() -> void: out[0] = Checks.problems(w, s), false, "designer: problems")
+
+
+func _show_problems() -> void:
+	for c in _problem_box.get_children():
+		c.queue_free()
+	if _problems.is_empty():
+		say("No problems found.")
+		return
+	say("%d problem%s found (left)." % [_problems.size(), "" if _problems.size() == 1 else "s"])
+	var head := Label.new()
+	head.text = "Problems"
+	head.add_theme_color_override("font_color", Color(1.0, 0.55, 0.45))
+	_problem_box.add_child(head)
+	for p: Dictionary in _problems.slice(0, 12):
+		var l := _wrapped(_problem_box)
+		l.text = str(p.text)
+		var row := HBoxContainer.new()
+		_problem_box.add_child(row)
+		_button(row, "Show", go_to.bind(p.at))
+		if str(p.fix) != "":
+			_button(row, "Fix", fix.bind(p))
+	if _problems.size() > 12:
+		_wrapped(_problem_box).text = "... and %d more." % (_problems.size() - 12)
+
+
+func go_to(at: Vector3) -> void:
+	map.centre = Vector2i(int(at.x), int(at.z))
+	map.scale_studs = minf(map.scale_studs, 2.0)
+	_box_pinned = true
+	view.centre = map.centre
+	_look_for_sites()
+	map.refresh()
+	_look_again()
+
+
+## What can be done about a problem, done; then they are looked for again.
+func fix(p: Dictionary) -> void:
+	push_undo()
+	match str(p.fix):
+		"route":
+			var t: Dictionary = d.trails[p.i]
+			var a := _end_of(t, "from", "-", "-", Vector2i.ZERO, 1)
+			var b := _end_of(t, "to", "-", "-", Vector2i.ZERO, 1)
+			d.trails.remove_at(p.i)
+			if trail_bridges == 0:
+				trail_bridges = 2
+			trail_reach = maxf(trail_reach, 90.0)
+			changed()
+			route([[a, b]], false)
+		"join":
+			join_towns()
+		"ramp":
+			var t: Dictionary = d.tunnels[p.i]
+			var r := clampf(float(t.r), 1.6, 2.6)
+			var at := Vector3(t.pts[0], float(t.pts[2]) + (r * 0.75 if str(t.get("op", "")) == "room" else -float(t.r) + r * 0.8), t.pts[1])
+			var way := Shapes.ramp(pv, at, float(t.r) if str(t.get("op", "tunnel")) != "tunnel" else 0.0, r, randi())
+			if way.is_empty():
+				_undo.pop_back()
+				say("No open ground within 200 m to come out at.")
+				return
+			if t.has("g"):
+				way["g"] = t.g
+			d.tunnels.append(way)
+		"thicken":
+			var t: Dictionary = d.tunnels[p.i]
+			var c := Vector2(p.at.x, p.at.z)
+			var r := float(t.r)
+			var hill := {"kind": "raise", "x": roundi(c.x), "z": roundi(c.y), "r": r * 1.9, "soft": 0.6, "amount": maxf(3.0, r * 0.4), "rough": 0.0}
+			if t.has("g"):
+				hill["g"] = t.g
+			d.features.append(hill)
+		"ends":
+			_seat(d.spans[p.i])
+		"flat":
+			var t: Dictionary = d.spans[p.i]
+			var m := Vector2(float(t.pts[3]) - float(t.pts[0]), float(t.pts[4]) - float(t.pts[1])).length() * 0.35
+			t.rise = clampf(float(t.rise), -m * 0.08, m * 0.08)
+			var gap := float(t.pts[5]) - float(t.pts[2])
+			if absf(gap) > m * 0.4:
+				t.pts[5] = float(t.pts[2]) + signf(gap) * m * 0.4
+		"rise":
+			var t: Dictionary = d.spans[p.i]
+			t.rise = float(t.rise) + float(p.by) + 0.5
+	if not str(p.fix) in ["route", "join"]:
+		changed()
+	find_problems()
 
 
 func _tell(at: Vector2i) -> void:
@@ -1458,10 +2035,11 @@ func _next_route() -> void:
 	var shut := Checks.town_rects(MineBuildings.towns_near(int(menu.s.seed), mid, rings, d.towns.off, d.towns.extra)) \
 			if bool(menu.s.get("towns", false)) else []
 	var w := pv
+	var over := trail_reach if trail_bridges > 0 else 0.0
 	var out: Array = [{}, j]
 	_route_out = out
 	_route_task = WorkerThreadPool.add_task(func() -> void:
-		out[0] = w.route(a.at, int(a.r), b.at, int(b.r), shut), true, "designer trail")
+		out[0] = w.route(a.at, int(a.r), b.at, int(b.r), shut, over), true, "designer trail")
 
 
 func _routed() -> void:
@@ -1469,7 +2047,8 @@ func _routed() -> void:
 	var j: Array = _route_out[1]
 	if (r.pts as PackedInt32Array).size() >= 4:
 		d.trails.append({"pts": Array(r.pts), "h": [], "width": trail_width, "from": j[0].key, "to": j[1].key,
-				"stopped": not bool(r.ok), "why": str(r.get("why", ""))})
+				"stopped": not bool(r.ok), "why": str(r.get("why", "")), "bridges": Array(r.get("bridges", PackedInt32Array())),
+				"style": BRIDGES[maxi(trail_bridges - 1, 0)][1], "clear": 1.5, "gap": float(bridge.gap)})
 		if not bool(r.ok):
 			say("It does not arrive: %s" % str(r.get("why", "")))
 	else:
@@ -1558,6 +2137,9 @@ func _draw_view() -> void:
 					or pv.wet(c.x, c.y, 4, sz.x / 4, sz.y / 4):
 				continue
 			view.boxes.append(AABB(Vector3(c.x, hi, c.y), Vector3(sz.x, int(pl[1].courses), sz.y)))
+	for b: Dictionary in d.boats:
+		var s := Vector3(40, 5, 14) if absf(cos(float(b.yaw))) > 0.7 else Vector3(14, 5, 40)
+		view.boxes.append(AABB(Vector3(b.x, floorf(Shapes.sea_m(menu.s.gen) / 0.42), b.z) - Vector3(s.x * 0.5, 0, s.z * 0.5), s))
 	view.refresh()
 
 
@@ -1603,9 +2185,27 @@ func _draw_over(m: Control) -> void:
 	for l: Dictionary in d.rivers:
 		_draw_line(m, l.pts, 2, Color(0.35, 0.7, 1.0), 2.0)
 	for l: Dictionary in d.tunnels:
+		var op := str(l.get("op", "tunnel"))
+		if op == "fill" and l.has("g"):
+			continue   # a cave's pillars and hanging rock
 		_draw_line(m, l.pts, 3, Color(0.9, 0.55, 1.0), 2.0)
+		if op == "room":
+			for i in range(0, l.pts.size() - 2, 3):
+				m.draw_arc(px.call(l.pts[i], l.pts[i + 1]), float(l.rs[floori(i / 3.0)]) / 0.35 * k, 0, TAU, 32,
+						Color(0.4, 0.75, 1.0, 0.6) if bool(l.get("sea", false)) else Color(0.9, 0.55, 1.0, 0.5), 1.5)
+	for l: Dictionary in d.spans:
+		_draw_line(m, l.pts, 3, Color(0.95, 0.92, 0.8), maxf(3.0, float(l.width) / 0.35 * k))
+	for s: Dictionary in d.springs:
+		m.draw_circle(px.call(s.x, s.z), 3.5, Color(0.3, 0.8, 1.0))
+	for b: Dictionary in d.boats:
+		_draw_boat(m, px.call(b.x, b.z), float(b.yaw), k)
+	if map.mouse.x >= 0.0 and tool == Tool.BOAT:
+		_draw_boat(m, map.mouse, deg_to_rad(boat_yaw), k)
 	for i in d.trails.size():
 		_draw_line(m, d.trails[i].pts, 2, Color(1.0, 0.82, 0.35), 3.0)
+		for b: int in d.trails[i].get("bridges", []):
+			if b * 2 + 3 < d.trails[i].pts.size():
+				_draw_line(m, d.trails[i].pts.slice(b * 2, b * 2 + 4), 2, Color(0.95, 0.92, 0.8), 5.0)
 		if i < _profiles.size():
 			for b: Array in _profiles[i].bad:
 				if int(b[0]) * 2 + 1 < d.trails[i].pts.size():
@@ -1667,6 +2267,14 @@ func _draw_over(m: Control) -> void:
 		m.draw_arc(map.mouse, maxf(_reach() / 0.35 * k, 2.0), 0, TAU, 64, Color(1, 1, 1, 0.9), 1.5)
 
 
+func _draw_boat(m: Control, c: Vector2, yaw: float, k: float) -> void:
+	var f := Vector2(cos(yaw), -sin(yaw)) * maxf(20.0 * k, 7.0)
+	var s := Vector2(-f.y, f.x) * 0.35
+	var pts := PackedVector2Array([c + f, c + f * 0.3 + s, c - f + s, c - f - s, c + f * 0.3 - s, c + f])
+	m.draw_colored_polygon(pts.slice(0, 5), Color(0.75, 0.45, 0.25))
+	m.draw_polyline(pts, Color.WHITE, 1.5)
+
+
 ## The middle of what Move chose (studs, metres up), and its half width.
 func _sel_mid() -> Vector3:
 	match str(_sel.get("what", "")):
@@ -1676,6 +2284,18 @@ func _sel_mid() -> Vector3:
 			for i in range(0, p.size() - 2, 3):
 				sum += Vector3(p[i], p[i + 2], p[i + 1])
 			return sum / (p.size() / 3.0)
+		"group", "span", "boat":
+			var sum := Vector3.ZERO
+			var n := 0
+			var l := _sel_lists()
+			for t: Dictionary in l.tunnels + l.spans:
+				for i in range(0, t.pts.size() - 2, 3):
+					sum += Vector3(t.pts[i], t.pts[i + 2], t.pts[i + 1])
+					n += 1
+			for b: Dictionary in l.boats if n == 0 else []:
+				sum += Vector3(b.x, Shapes.sea_m(menu.s.gen), b.z)
+				n += 1
+			return sum / maxf(n, 1.0)
 		"river":
 			return Vector3(d.rivers[_sel.i].pts[0], _top_y(d.rivers[_sel.i].pts[0], d.rivers[_sel.i].pts[1]), d.rivers[_sel.i].pts[1])
 		"shape":
@@ -1692,6 +2312,14 @@ func _sel_r() -> float:
 	match str(_sel.get("what", "")):
 		"dig":
 			return float(d.tunnels[_sel.i].r)
+		"group", "span":
+			var m := _sel_mid()
+			var far := 4.0
+			var l := _sel_lists()
+			for t: Dictionary in l.tunnels + l.spans:
+				for i in range(0, t.pts.size() - 2, 3):
+					far = maxf(far, Vector2(float(t.pts[i]) - m.x, float(t.pts[i + 1]) - m.z).length() * 0.35)
+			return far
 		"shape":
 			return float(d.features[_sel.i].r)
 	return 12.0
@@ -1720,6 +2348,8 @@ func _draw_over_3d(m: Control) -> void:
 	if not _sel.is_empty():
 		var at := _sel_mid() + (_sel_to - _sel_from)
 		m.draw_arc(view.to_screen(at), maxf(_sel_r() * view.px_m(), 10.0), 0, TAU, 48, Color.WHITE, 2.5)
+	if tool == Tool.BRIDGE and _line.size() == 1 and _cursor.is_finite():
+		m.draw_dashed_line(view.to_screen(Vector3(_line[0][0], _line[0][2], _line[0][1])), view.to_screen(_cursor), Color.WHITE, 2.0)
 	# North, as the block is turned.
 	var a := view.area()
 	var c := view.to_screen(Vector3(a.get_center().x, 0, a.get_center().y))
@@ -1760,6 +2390,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		redo()
 	elif k.keycode in [KEY_ENTER, KEY_KP_ENTER] and not _line.is_empty():
 		_finish_line()
+	elif k.keycode == KEY_R and (tool in [Tool.STAMP, Tool.BOAT] or not _sel.is_empty()):
+		_turn()
 	elif k.keycode == KEY_DELETE and not _sel.is_empty():
 		_delete_sel()
 	elif k.keycode in [KEY_BRACKETLEFT, KEY_BRACKETRIGHT]:
@@ -1771,7 +2403,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 func _exit_tree() -> void:
 	var tree := get_tree()
-	for id: int in [_settle_task, _route_task, _walk_task]:
+	for id: int in [_settle_task, _route_task, _walk_task, _find_task]:
 		if id == -1:
 			continue
 		var h: Array = []
@@ -1783,3 +2415,4 @@ func _exit_tree() -> void:
 	_settle_task = -1
 	_route_task = -1
 	_walk_task = -1
+	_find_task = -1

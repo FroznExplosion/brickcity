@@ -185,7 +185,7 @@ func _build() -> void:
 	_button(mrow, "Redraw", _refresh_map)
 	_spawn_label = MenuFit.fit_label(_label(""), true)
 	side.add_child(_spawn_label)
-	_button(side, "Design this world...", open_designer)
+	_button(side, "Design this world...", func() -> void: open_designer())
 	_button(side, "Random spawn", func() -> void:
 		s["spawn"] = null
 		_update_spawn_label())
@@ -1085,10 +1085,16 @@ func make_new() -> void:
 	_make(w)
 
 
+## Called once the world is made (the designer's Walk here).
+var after_make := Callable()
+
+
 func _make(w: Dictionary) -> void:
 	_set_status("Generating ...")
 	_close()
 	host.generate(w)
+	if after_make.is_valid():
+		after_make.call()
 
 
 ## APPLY: this world, changed. First, on a worker, what the change would do to
@@ -1097,6 +1103,10 @@ func apply() -> void:
 	if _check_task != -1:
 		return
 	if not unapplied():
+		if after_make.is_valid():
+			_close()
+			after_make.call()
+			return
 		_set_status("Nothing to apply: the world is as it is here.")
 		if _designer != null:
 			_designer.say("Nothing to apply: the world is as it is here.")
@@ -1146,16 +1156,21 @@ func _check_done() -> void:
 		choices.append(["Apply, clear those places", func() -> void:
 			w["clear_rects"] = plots + moved
 			_make(w)])
-	choices.append(["Cancel", func() -> void: _set_status("Not applied.")])
+	choices.append(["Cancel", func() -> void:
+		after_make = Callable()
+		host._walk_to = Vector3.INF
+		_set_status("Not applied.")])
 	ask(text.strip_edges(), choices)
 
 
-func open_designer() -> void:
+func open_designer(back := {}) -> void:
 	if _designer != null:
 		return
 	_designer = Designer.new()
 	_designer.setup(self)
 	add_child(_designer)
+	if not back.is_empty():
+		_designer.look_back(back)
 
 
 func close_designer() -> void:
@@ -1167,7 +1182,7 @@ func close_designer() -> void:
 
 
 ## A question over everything: [[button, what it does], ...].
-func ask(text: String, choices: Array) -> void:
+func ask(text: String, choices: Array, more: Control = null) -> void:
 	if _ask != null:
 		_ask.queue_free()
 	_ask = ColorRect.new()
@@ -1188,6 +1203,9 @@ func ask(text: String, choices: Array) -> void:
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.custom_minimum_size = Vector2(minf(460.0, size.x - 60.0), 0)
 	v.add_child(l)
+	if more != null:
+		v.add_child(more)
+		more.grab_focus.call_deferred()
 	var row := HFlowContainer.new()
 	v.add_child(row)
 	for c: Array in choices:

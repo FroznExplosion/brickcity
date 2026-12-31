@@ -3453,6 +3453,9 @@ static void rill_mark(const GenParams &p, uint32_t seed, int x, int z, BColumn &
     if (col.basin || col.lake || col.river != INT_MIN) {
         return;
     }
+    if (col.dsea && p.design->dug(((float)x + 0.5f) * STUD_M, ((float)col.sb + 0.5f) * BRICK_M, ((float)z + 0.5f) * STUD_M) > 0) {
+        return;   // a sea cave's channel: the brook runs into it, no bed of its own across
+    }
     const int b = rill_info(p, seed, x, z);
     if ((b & RILL_NEAR) == 0) {
         return;
@@ -4432,6 +4435,8 @@ thread_local FloodE *t_flood = nullptr;
 } // namespace
 
 /// A region's flood level (its water's top course), INT_MIN: not flooded.
+static bool player_dug(const GenParams &p, const BColumn &c, int x, int yb, int z);
+
 static int flood_level_r(const GenParams &p, uint32_t seed, int rx, int ry, int rz) {
     if (!p.cave_pools || !p.underground_biomes || p.cave_biomes.empty()) {
         return INT_MIN;
@@ -4537,6 +4542,8 @@ PoolBits pool_compute(const GenParams &p, uint32_t seed, int rx, int ry, int rz)
             for (int y = 0; y < NY; ++y) {
                 const int yb = y0 - 1 + y;
                 if (yb > c.sb) { g[idx(x, y, z)] = 2; continue; }
+                // What the player dug is dry (Docs/WorldDesigner.md 9): a way out.
+                if (c.dtunnel && player_dug(p, c, x0 + x, yb, z0 + z)) { g[idx(x, y, z)] = 2; continue; }
                 g[idx(x, y, z)] = biome_cell(c, seed, x0 + x, yb, z0 + z) == MAT_AIR ? 1 : 0;
             }
         }
@@ -4608,7 +4615,8 @@ int cave_pool_water(const GenParams &p, uint32_t seed, int x, int yb, int z, boo
         if (yb > flv) return 0;
         const BColumn c = biome_column(p, seed, x, z);
         bool cave = false;
-        return biome_cell_raw(p, c, seed, x, yb, z, false, &cave) == MAT_AIR && cave ? 1 : 0;
+        return biome_cell_raw(p, c, seed, x, yb, z, false, &cave) == MAT_AIR && cave
+                && !(c.dtunnel && player_dug(p, c, x, yb, z)) ? 1 : 0;
     }
     const int64_t key = pool_key(rx, ry, rz);
     {
@@ -4995,6 +5003,12 @@ static inline int design_dug(const GenParams &p, const BColumn &c, int x, int yb
     return p.design->dug(((float)x + 0.5f) * STUD_M, ((float)yb + 0.5f) * BRICK_M, ((float)z + 0.5f) * STUD_M);
 }
 
+/// Opened by the design. (A jagged brick may stand over the noise's top: it
+/// goes too.)
+static bool player_dug(const GenParams &p, const BColumn &c, int x, int yb, int z) {
+    return design_dug(p, c, x, yb, z) > 0;
+}
+
 static bool cave_raw(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z,
         const CaveMods *known) {
     const int cdepth = c.sb_raw - yb;
@@ -5129,7 +5143,7 @@ static bool flood_barrier(const GenParams &p, const BColumn &c, uint32_t seed, i
         if (!cave_open(p, nc, seed, nx, ny, nz, nullptr)) {
             continue;   // rock
         }
-        if (ny > flood_level_at(p, seed, nx, ny, nz)) {
+        if (ny > flood_level_at(p, seed, nx, ny, nz) || (nc.dtunnel && player_dug(p, nc, nx, ny, nz))) {
             return true;
         }
     }
@@ -5185,13 +5199,19 @@ static int biome_cell_raw(const GenParams &p, const BColumn &c, uint32_t seed, i
     if (cdepth > 0) {
         cm = cave_mods(p, c, seed, x, yb, z);
     }
+    if (c.dtunnel && cdepth < 0 && !skip_cave && player_dug(p, c, x, yb, z)) {
+        if (cave_air != nullptr) {
+            *cave_air = true;
+        }
+        return MAT_AIR;   // a jagged brick over the noise's top
+    }
     const CaveBiomeDef *cb = cm.def;
     if (!skip_cave && cdepth >= (c.dtunnel ? 0 : 1) && cave_open(p, c, seed, x, yb, z, &cm)) {
         if (cb != nullptr && cb->spike > 0 && cb->spikes > 0.0f && spike_at(p, c, seed, x, yb, z, *cb)) {
             return cb->spike;
         }
         const int flv = flood_level_at(p, seed, x, yb, z);
-        if (flv != INT_MIN && yb <= flv && flood_barrier(p, c, seed, x, yb, z)) {
+        if (flv != INT_MIN && yb <= flv && !(c.dtunnel && player_dug(p, c, x, yb, z)) && flood_barrier(p, c, seed, x, yb, z)) {
             return stone_at(p, c, seed, x, yb, z, cb);
         }
         if (cave_air != nullptr) {
@@ -5577,7 +5597,7 @@ int preview_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int
             return PV_WATER;
         }
         const int flood = flood_level_at(p, seed, x, yb, z);
-        if (flood != INT_MIN && yb <= flood) {
+        if (flood != INT_MIN && yb <= flood && !(c.dtunnel && player_dug(p, c, x, yb, z))) {
             put_colour(rgb, DEEP);
             return PV_CAVE_WATER;
         }
