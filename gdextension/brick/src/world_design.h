@@ -118,6 +118,7 @@ struct DesignAt {
     int cave_biome = -1;
     float caves = 1.0f;
     float ridge = 0.0f;     ///< how much of a mountain's rock and overhangs it takes
+    float flat = 0.0f;      ///< how much a Flatten holds here: its ground is not ragged
     bool tunnel = false;    ///< something is dug over or under it
     bool sea = false;       ///< a sea cave is in reach of it
     float dug_lo = 1e9f;    ///< the lowest anything is dug, absolute metres
@@ -138,6 +139,7 @@ public:
     std::vector<DesignSpan> spans;
     /// Springs out of a rock face: column key(x, z) -> the course it runs from.
     std::unordered_map<int64_t, int> springs;
+    bool any_dry = false;   ///< derived: a "no rivers" is among the features
     bool any_sea = false;   ///< derived: a sea cave is among the digs
     /// The river networks are worked out over the ground AS DESIGNED. Off, they
     /// keep the courses they had, and cut through what was raised over them.

@@ -73,6 +73,10 @@ void Design::index() {
     ub_.clear();
     sb_.clear();
     pieces_.clear();
+    any_dry = false;
+    for (const DesignFeature &f : features) {
+        any_dry = any_dry || f.kind == DK_NO_RIVER;
+    }
     any_sea = false;
     auto put = [](std::unordered_map<int64_t, std::vector<uint32_t>> &m, float g, float x0, float z0, float x1,
                        float z1, uint32_t id) {
@@ -176,6 +180,9 @@ DesignAt Design::at(int x, int z) const {
                         if (f.rough > 0.0f && f.amount > 0.0f) {
                             o.ridge = std::max(o.ridge, f.rough * feature_weight(f, fx, fz) * clamp01((f.amount - 15.0f) / 30.0f));
                         }
+                        break;
+                    case DK_FLATTEN:
+                        o.flat = std::max(o.flat, feature_weight(f, fx, fz));
                         break;
                     case DK_BIOME:
                         if (patch_weight(f, fx, fz) > 0.5f) {

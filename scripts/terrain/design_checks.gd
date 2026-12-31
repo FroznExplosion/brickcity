@@ -29,9 +29,11 @@ static func town_reach(n: int) -> int:
 	return n * 16 + 14
 
 
-## The top plate at (x, z) of a preview's world.
-static func ground_of(pv: WorldPreview) -> Callable:
-	return func(x: int, z: int) -> int: return pv.tops(x, z, 1, 1, 1)[0] * 3 + 2
+## The top plate at (x, z) of a preview's world: what a temple is laid by, or (its
+## ground under any floating island) a dungeon.
+static func ground_of(pv: WorldPreview, kind: String) -> Callable:
+	var islands := kind == "temples"
+	return func(x: int, z: int) -> int: return pv.top_plate(x, z, islands)
 
 
 static func _boxes_meet(a: Array, b: Array) -> bool:
@@ -58,10 +60,11 @@ static func plots_standing(pv: WorldPreview, t: Dictionary, sea_plate: int) -> i
 		var c: Vector2i = pl[0]
 		var lo := 1 << 30
 		var hi := -(1 << 30)
-		@warning_ignore("integer_division")
-		for b in pv.tops(c.x, c.y, 4, int(pl[1].x) / 4, int(pl[1].z) / 4):
-			lo = mini(lo, b * 3 + 2)
-			hi = maxi(hi, b * 3 + 2)
+		for z in range(c.y, c.y + int(pl[1].z), 4):
+			for x in range(c.x, c.x + int(pl[1].x), 4):
+				var top := pv.top_plate(x, z, true)
+				lo = mini(lo, top)
+				hi = maxi(hi, top)
 		@warning_ignore("integer_division")
 		if hi - lo <= MineBuildings.PLOT_SLOPE and lo > sea_plate + 2 \
 				and not pv.wet(c.x, c.y, 4, int(pl[1].x) / 4, int(pl[1].z) / 4):
@@ -107,7 +110,7 @@ static func problems(pv: WorldPreview, s: Dictionary) -> Array:
 	for kind: String in Sites.KINDS:
 		for e: Dictionary in d.get(kind, {}).get("extra", []):
 			var t: Dictionary = e.merged({"kind": kind})
-			var l := Sites.look(t, int(s.sea), ground_of(pv))
+			var l := Sites.look(t, int(s.sea), ground_of(pv, kind))
 			var at: Vector3 = up.call(float(e.x), float(e.z))
 			if not bool(l.ok):
 				out.append({"text": "A %s will not be built: %s." % [str(Sites.NAMES[kind]).to_lower(), l.why], "at": at, "fix": "level",

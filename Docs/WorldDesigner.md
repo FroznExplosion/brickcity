@@ -224,7 +224,8 @@ give the generator's less `off`, and `extra`, to the laying, the waypoints and t
 - The **Temple, dungeon** tool (and Move): click, drag, R, Delete, re-roll. The map
   and the 3D view outline the shrine or mouth and every room under the ground, worked
   out on a worker by the world's own rules over the designed ground (`Sites.look`).
-  Grey: it would not be built, and why. A dungeon turns itself to its shallowest
+  Grey: it would not be built, and why. The ground is asked cell by cell
+  (`WorldPreview.top_plate`; 239 of 240 answers the same as the world's). A dungeon turns itself to its shallowest
   stair unless R was used (`fixed`).
 - Moving one gives it a new id. One already built: the player is asked, and only its
   own boxes are given back to the ground (`WorldPreview.drop_boxes`), with its puzzles,

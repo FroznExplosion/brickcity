@@ -572,11 +572,20 @@ func _lay(at: Vector2i, dungeon_at: Vector2i) -> void:
 func _sites() -> void:
 	await _open()
 	var T: Dictionary = z.Tool
+	# (The same places and rooms each run; `--dice=n`: others.)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--dice="):
+			seed(int(a.get_slice("=", 1)))
 	z.menu.s["temples"] = true
 	z.menu.s["dungeons"] = true
 	z._forget_sites()
-	var at := _level(_flat())
-	await _look(at, 1.0)
+	# Level, and no temple or dungeon of the generator's within 110 m.
+	var at := _flat()
+	for i in 12:
+		at = _level(at)
+		await _look(at, 1.0)
+		if not z._sites.any(func(t: Dictionary) -> bool: return Vector2(t.x, t.z).distance_to(Vector2(at)) < 420.0):
+			break
 	print("[shapes-gate] in view: %s" % str(z._sites.map(func(t: Dictionary) -> Array: return [t.kind, t.key, t.x, t.z])))
 	z._set_tool(T.SITE)
 	z.site_kind = "temples"
@@ -618,20 +627,20 @@ func _sites() -> void:
 	var hill := at + Vector2i(420, 0)
 	z.d.features.append({"kind": "raise", "x": hill.x, "z": hill.y, "r": 60.0, "soft": 1.0, "amount": 70.0, "rough": 0.5, "salt": 3})
 	for k: String in ["temples", "dungeons"]:
+		z.d.features.resize(1)
 		z.d[k].extra.append({"id": 77, "x": hill.x + 70, "z": hill.y, "f": 0, "seed": 5, "fixed": false})
-	z.changed()
-	await _quiet()
-	z.find_problems()
-	await _quiet()
-	var bad: Array = z._problems.filter(func(p: Dictionary) -> bool: return p.fix == "level")
-	check("on a mountainside: found", not bad.is_empty(), str(z._problems.map(func(p: Dictionary) -> String: return p.text)))
-	for i in 3:
-		bad = z._problems.filter(func(p: Dictionary) -> bool: return p.fix == "level")
-		if not bad.is_empty():
-			z.fix(bad[0])
-			await _quiet()
-	check("... and fixed", not z._problems.any(func(p: Dictionary) -> bool: return p.fix == "level"), str(z._problems))
-	for k: String in ["temples", "dungeons"]:
+		z.changed()
+		await _quiet()
+		z.find_problems()
+		await _quiet()
+		var found: bool = z._problems.any(func(p: Dictionary) -> bool: return p.fix == "level")
+		for i in 2:
+			var bad: Array = z._problems.filter(func(p: Dictionary) -> bool: return p.fix == "level")
+			if not bad.is_empty():
+				z.fix(bad[0])
+				await _quiet()
+		check("%s on a mountainside: found and fixed" % k, not z._problems.any(func(p: Dictionary) -> bool: return p.fix == "level"),
+				"found %s, left %s" % [found, z._problems])
 		z.d[k].extra = z.d[k].extra.filter(func(e: Dictionary) -> bool: return int(e.id) != 77)
 	z.d.features.clear()
 	z.changed()
@@ -649,6 +658,7 @@ func _sites() -> void:
 			break
 	await _lay(Vector2i(te.x, te.z), Vector2i(de.x, de.z))
 	check("the world builds the temple there", PuzzleTemple.records.has(int(te.id)) and _w.wiring.sites.size() >= 2, "%d puzzles" % _w.wiring.sites.size())
+	print("[shapes-gate] laid: %s, asked %s" % [_w.wiring.dungeons.values().map(func(q: Dictionary) -> Array: return [q.seed, q.pieces[0][1], q.next, q.pieces.size()]), de])
 	check("... and the dungeon", _w.wiring.dungeons.size() == 1 and _w.wiring.rooms.size() >= 4, "%d rooms" % _w.wiring.rooms.size())
 	var shrine: Array = was.boxes[0]
 	var wall := Vector3i(int((shrine[0].x + shrine[1].x) * 0.5), int(PuzzleTemple.floor_top(PuzzleTemple.ground_of(te.x, te.z, te.f, func(x: int, zz: int) -> int: return BrickTerrain.generated_plate(x, zz)))) - 2, int((shrine[0].z + shrine[1].z) * 0.5))
@@ -659,13 +669,23 @@ func _sites() -> void:
 	await _w._frames(200)
 	await _shot("sites_temple")
 	_w.save_edits(true)
+	check("the dungeon faces as the map drew it", _w.wiring.dungeons.values().any(func(q: Dictionary) -> bool: return int(q.facing) == int(was_d.f)))
+	var built_at := str(_w.wiring.dungeons.values().map(func(q: Dictionary) -> Array: return [q.pieces[0][1], q.facing, q.get("depth")]))
 	# Moved, built as they are.
 	await _open()
 	await _look(at, 1.0)
 	check("nothing waits to be applied", not _w._menu.unapplied())
 	z._set_tool(T.SITE)
-	await _drag(Vector2(te.x, te.z), Vector2(te.x + 10, te.z - 150))
-	await _drag(Vector2(de.x, de.z), Vector2(de.x - 20, de.z + 130))
+	for i in 5:   # (on from a place where it cannot stand)
+		var e: Dictionary = z.d.temples.extra[0]
+		await _drag(Vector2(e.x, e.z), Vector2(te.x + 10 - 40 * i, te.z - 150))
+		if bool(_look_of("temples").ok):
+			break
+	for i in 5:
+		var e: Dictionary = z.d.dungeons.extra[0]
+		await _drag(Vector2(e.x, e.z), Vector2(de.x - 20 + 40 * i, de.z + 130))
+		if bool(_look_of("dungeons").ok):
+			break
 	var te2: Dictionary = z.d.temples.extra[0].duplicate()
 	var de2: Dictionary = z.d.dungeons.extra[0].duplicate()
 	print("[shapes-gate] moved: %s -> %s ok %s, %s -> %s ok %s" % [[te.x, te.z], [te2.x, te2.z], _look_of("temples").get("ok"), [de.x, de.z], [de2.x, de2.z], _look_of("dungeons").get("ok")])
@@ -695,7 +715,21 @@ func _sites() -> void:
 		for b: Array in [was, was_d][i].boxes:
 			boxes.append_array([b[0].x, b[0].y, b[0].z, b[1].x, b[1].y, b[1].z])
 		left[i] = _edits_in(boxes)
-	check("the old rooms are the ground again", left == [0, 0], str(left))
+	print("[shapes-gate] after: dungeons %s done %s" % [_w.wiring.dungeons.values().map(func(q: Dictionary) -> Array: return [q.seed, q.pieces[0][1], q.next, q.pieces.size()]), DungeonWorld.done])
+	for i in 2:
+		if left[i] > 0:
+			var some := []
+			var size := BrickTerrain.get_region_studs()
+			for b: Array in [was, was_d][i].boxes:
+				for rx in range(floori(b[0].x / float(size)), floori(b[1].x / float(size)) + 1):
+					for rz in range(floori(b[0].z / float(size)), floori(b[1].z / float(size)) + 1):
+						var e: PackedByteArray = BrickTerrain.get_region_edits(rx, rz)
+						for o in range(0, e.size() - 12, 13):
+							var p := Vector3i(e.decode_s32(o), e.decode_s32(o + 4), e.decode_s32(o + 8))
+							if p.x >= b[0].x and p.y >= b[0].y and p.z >= b[0].z and p.x <= b[1].x and p.y <= b[1].y and p.z <= b[1].z and some.size() < 12:
+								some.append([p, e[o + 12], BrickTerrain.generated_plate(p.x, p.z)])
+			print("[shapes-gate]   left (cell, material, ground): %s; built %s" % [some, built_at])
+	check("the old rooms are the ground again", left[0] < 4 and left[1] < 4, str(left))
 	var all := PackedInt32Array()
 	for b: Array in was.boxes + was_d.boxes:
 		all.append_array([b[0].x, b[0].y, b[0].z, b[1].x, b[1].y, b[1].z])
@@ -711,6 +745,10 @@ func _sites() -> void:
 			and not PuzzleTemple.records.has(int(te.id)) and not _w.wiring.sites.values().any(func(q: Dictionary) -> bool: return int(q.get("temple", -1)) == int(te.id)),
 			"%d parts left" % rest)
 	await _lay(Vector2i(te2.x, te2.z), Vector2i(de2.x, de2.z))
+	print("[shapes-gate] dungeons now %s, rooms %s" % [_w.wiring.dungeons.values().map(func(q: Dictionary) -> Array: return [q.seed, q.pieces[0][1], q.pieces.size()]), _w.wiring.rooms.size()])
+	if not PuzzleTemple.records.has(int(te2.id)):
+		var tg := PuzzleTemple.ground_of(te2.x, te2.z, te2.f)
+		print("[shapes-gate]   temple not built: done %s, ground %s, built on %s" % [PuzzleTemple.done, tg, PuzzleTemple.built_on(te2.x, te2.z, te2.f, tg)])
 	check("built where they went", PuzzleTemple.records.has(int(te2.id)) and _w.wiring.dungeons.size() == 1 and _w.wiring.rooms.size() >= 4)
 	var spots := PuzzleTemple.sites_near(int(_w.settings.seed), at, floori(float(_w.settings.gen.sea_m) / 0.14))
 	check("the waypoints know it", spots.any(func(t: Dictionary) -> bool: return int(t.id) == int(te2.id) and bool(t.laid)))

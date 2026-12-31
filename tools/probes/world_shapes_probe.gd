@@ -18,6 +18,7 @@ extends SceneTree
 ##     piece cut free all round.
 
 const Shapes := preload("res://scripts/terrain/design_shapes.gd")
+const Sites := preload("res://scripts/terrain/design_sites.gd")
 const Checks := preload("res://scripts/terrain/design_checks.gd")
 const SEED := 1234
 const S := 0.35
@@ -394,6 +395,7 @@ func _biggest(lo: Vector3i, hi: Vector3i, take := false) -> Array:
 
 
 func _roofs() -> void:
+	_sites()
 	var at := Vector2i(0, 0)
 	for r in range(200, 9000, 100):
 		var ok := true
@@ -439,3 +441,27 @@ func _roofs() -> void:
 	var got := _biggest(Vector3i(at.x - r, y - 40, at.y - r), Vector3i(at.x + r, y + 9, at.y + r))
 	check("a piece of it cut free all round falls", int(got[0]) >= 240, str(got))
 	BrickTerrain.clear_terrain_edits()
+
+
+## Would a temple or a dungeon be laid here? The designer's answer (over its
+## preview) against the world's own, on rough and level land.
+func _sites() -> void:
+	_use({"features": [{"kind": "raise", "x": 400, "z": 400, "r": 200.0, "soft": 0.7, "amount": 50.0, "rough": 0.8, "salt": 3}]})
+	var sea := floori(float(gen.sea_m) / 0.14)
+	for kind: String in ["temples", "dungeons"]:
+		var n := 0
+		var same := 0
+		var yes := 0
+		var near := 0
+		var world: Callable = BrickTerrain.surface_plate if kind == "temples" else BrickTerrain.ground_surface_plate
+		for i in 120:
+			var t := {"kind": kind, "key": "x", "x": (i * 7919) % 5000 - 2500, "z": (i * 104729) % 5000 - 2500, "f": i % 4, "seed": i * 37}
+			var a := Sites.look(t, sea, Checks.ground_of(pv, kind))
+			var b := Sites.look(t, sea, world)
+			n += 1
+			same += int(a.ok == b.ok)
+			yes += int(b.ok)
+			near += int(b.ok and a.ok and absf(float(a.deep) - float(b.deep)) < 0.9 and int(a.f) == int(b.f))
+		print("[shapes] %s: %d of %d answers the same, %d stand, %d of them drawn within two courses" % [kind, same, n, yes, near])
+		check("the designer says where %s will stand" % kind, same >= n * 0.95 and near >= yes * 0.85)
+	_use({})
