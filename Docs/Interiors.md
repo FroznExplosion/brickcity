@@ -680,6 +680,9 @@ On a piece lying on its side, the furniture is still on its floor, which is now 
 LEGO is (the brick attachment rule). `--lodbreak`'s floating count reads those as floating (it looks
 straight down): 143-214 parts per tower after this, all "laid", where it was 243-321 "piece" before.
 
+Where another piece of wreckage lies in the room, what would stand inside it is left out, before it is
+drawn or solid (`IslandManager.clear_laid`, 2026-12-30; `crush_probe`).
+
 What went: `_break_piece_items` and `items_broken_on_wreckage` (a blast breaks bricks itself).
 Riders (§8.9) still carry the drawing down and are taken off once the piece's furniture is laid.
 
