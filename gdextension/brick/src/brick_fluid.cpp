@@ -508,6 +508,10 @@ uint32_t g_spring_cut = 0;   ///< a column's hash under this: a spring candidate
 /// this one's; the source is the course just under its top, in this column's
 /// air. NO_SPRING when none. Only the hashed few cost a column of their own.
 int spring_course(int x, int z, int gen_top) {
+    if (biomes_on()) {
+        const int own = design_spring(gen_params(), x, z);   // the player's (Docs/WorldDesigner.md 9)
+        if (own != INT_MIN) return own;
+    }
     if (!g_springs || !biomes_on()) return NO_SPRING;
     const uint32_t seed = (uint32_t)BrickTerrain::get_seed();
     static const int NX[4] = { 1, -1, 0, 0 }, NZ[4] = { 0, 0, 1, -1 };
@@ -559,6 +563,11 @@ inline void gen_fluid(Cell &cl, int x, int b, int z, int gen_top, int spring_b =
     if (cap <= 0) return;
     if (g_sea_on && gen_top + 1 < g_sea_b && b > gen_top && b < g_sea_b) {
         cl.st = mk_st(F_WATER, K_SOURCE, true);
+        cl.amt = (uint8_t)cap;
+    } else if (g_sea_on && b < g_sea_b && b <= gen_top && gen_open && biomes_on()
+            && sea_cave_water(gen_params(), x, b, z)) {
+        // A designed sea cave: the sea's level inside the rock.
+        cl.st = mk_st(F_WATER, K_SOURCE, gen_top + 1 < g_sea_b);
         cl.amt = (uint8_t)cap;
     } else if (b < g_lava_b && b < gen_top && gen_open) {
         // Air under the ground and under the lava line is a cave: lava.

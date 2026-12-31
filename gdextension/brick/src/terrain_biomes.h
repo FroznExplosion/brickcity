@@ -380,8 +380,12 @@ struct BColumn {
     /// can reach (band, jagged surface); each run's top, under and stone
     /// materials and its under depth. `bound_p` includes them.
     int sky_n = 0;
-    int sky_lo[2] = { 0, 0 }, sky_hi[2] = { 0, 0 };
-    uint8_t sky_top[2] = { 0, 0 }, sky_under[2] = { 0, 0 }, sky_stone[2] = { 0, 0 }, sky_ud[2] = { 0, 0 };
+    /// The design's bridges are runs too (Docs/WorldDesigner.md 9): `span` of
+    /// them, the lowest, maybe standing on the ground (sky_lo[0] == sb + 1).
+    static constexpr int SKY_RUNS = 4;
+    int sky_lo[SKY_RUNS] = {}, sky_hi[SKY_RUNS] = {};
+    uint8_t sky_top[SKY_RUNS] = {}, sky_under[SKY_RUNS] = {}, sky_stone[SKY_RUNS] = {}, sky_ud[SKY_RUNS] = {};
+    uint8_t span = 0;
     /// With runs: `bound_p` before they raised it -- the highest plate the
     /// ground can reach (TerrainGen2.md 18: the ground tile stops there).
     int ground_p = 0;
@@ -393,6 +397,7 @@ struct BColumn {
     bool dtunnel = false;
     bool trail = false;
     bool pond = false;   ///< a network lake's bowl (its water is `river`)
+    bool dsea = false;   ///< a designed sea cave is in reach
 };
 
 /// The top plate of the ground under any floating island: where a scan for
@@ -444,6 +449,11 @@ BColumn plain_column(const GenParams &p, uint32_t seed, int x, int z);
 /// A lake's or a river's water over the column (not a stream's or a rill's):
 /// no house stands here.
 bool standing_water(const GenParams &p, uint32_t seed, int x, int z);
+/// Is a cell the world was made OPEN with (under its column's top) the water
+/// of a designed sea cave? And the course a designed spring runs from in a
+/// column, INT_MIN none.
+bool sea_cave_water(const GenParams &p, int x, int yb, int z);
+int design_spring(const GenParams &p, int x, int z);
 /// What a cell is in the 3D view (its colour in `rgb`).
 enum PreviewKind {
     PV_SKY = 0, PV_ROCK, PV_SOIL, PV_ORE, PV_WATER, PV_CAVE_WATER, PV_ISLAND, PV_TRAIL, PV_BUILDING, PV_BEDROCK,

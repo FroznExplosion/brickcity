@@ -49,6 +49,22 @@ protected:
     static void _bind_methods();
 
 public:
+    /// What is round a place, for a stamp: a square of brush nodes 2 r across
+    /// {n, y (its middle's ground, metres over the sea), h, biome, cave, amount}.
+    godot::Dictionary grab(int x, int z, double r_m) const;
+    /// A grabbed piece of land put down: turned `turns` quarters, flipped, its
+    /// ground moved by `dy`, blended in at its edge.
+    void stamp(godot::Dictionary piece, int x, int z, int turns, bool flip, double dy);
+    /// Can a walker get from the cave at `at` (studs, metres up) to the open
+    /// ground? {"ok", "seen"}. And the shortest ramp out of it: [x, z, y, ...].
+    godot::Dictionary way_in(godot::Vector3 at) const;
+    godot::PackedFloat32Array way_out(godot::Vector3 at) const;
+    /// Can a boat so wide, high over the water and deep get from (x, z) to the
+    /// open sea? {"ok", "at" (the furthest it got), "berth"}.
+    godot::Dictionary boat_way(int x, int z, double width_m, double high_m, double deep_m) const;
+    /// Metres of rock over a place, and over the nearest open air above it.
+    double roof_over(godot::Vector3 at) const;
+
     enum Brush { RAISE = 0, SMOOTH, FLATTEN, BIOME, CAVES, CAVE_BIOME, ERASE };
 
     WorldPreview();
@@ -100,11 +116,11 @@ public:
     /// water. `blocked`: Rect2is no trail may cross (houses). It may begin and
     /// end anywhere within `from_r` / `to_r` studs. {"ok", "pts" (x, z, ...),
     /// "why" when not ok, "fords"}; not ok: the way to where it is stopped.
-    godot::Dictionary route(godot::Vector2i from, int from_r, godot::Vector2i to, int to_r, godot::Array blocked) const;
+    godot::Dictionary route(godot::Vector2i from, int from_r, godot::Vector2i to, int to_r, godot::Array blocked, double bridge_m) const;
     /// A trail's heights along `pts` (metres, absolute) and what is wrong with
     /// it: {"h", "cut" (metres dug or banked a point), "bad": [[i, why], ...],
     /// "grade" (the steepest), "length_m", "fords"}.
-    godot::Dictionary trail_profile(godot::PackedInt32Array pts) const;
+    godot::Dictionary trail_profile(godot::PackedInt32Array pts, godot::PackedInt32Array bridges) const;
 
     /// Saved cells (records of `size` bytes that begin with x, y, z as int32)
     /// without those over the Rect2is' columns (WorldDesign.clear_saved).

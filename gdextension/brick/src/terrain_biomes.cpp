@@ -1475,6 +1475,7 @@ static BColumn column_base_raw(const GenParams &p, uint32_t seed, int x, int z, 
         col.dcaves = da.caves;
         col.dcave = (int8_t)da.cave_biome;
         col.dtunnel = da.tunnel;
+        col.dsea = da.sea;
     }
     col.sb = fbrick(p.sea_m + h);
     if (h_out != nullptr) {
@@ -1543,6 +1544,9 @@ static BColumn column_base_raw(const GenParams &p, uint32_t seed, int x, int z, 
     col.bound_p = (col.sb + col.amp + 1) * PLATES_PER_CELL - 1;
     const float deepest = std::max(p.caves ? p.cave_max_depth_m : 0.0f, p.ravines ? p.ravine_depth_m : 0.0f);
     col.low_p = (col.sb - col.amp - fbrick(deepest) - 2) * PLATES_PER_CELL;
+    if (da.dug_lo < 1e8f) {   // a dig under every cave the world has
+        col.low_p = std::min(col.low_p, (fbrick(da.dug_lo) - 2) * PLATES_PER_CELL);
+    }
     col.sb_raw = col.sb;
     if (p.ravines) {
         // cave_cell's ravine test at its widest (the top, jag 1.35): a
@@ -1737,11 +1741,80 @@ struct SkyRun {
     int lo, hi;
     uint8_t top, under, stone, ud;
 };
+/// Metres of leg a bridge has at most: deeper water or a deeper gap has none.
+constexpr int LEG_MOST = 107;
+
+/// The design's bridges over the column (Docs/WorldDesigner.md 9), into
+/// `runs`; the ground made to meet them. Lowest first, none touching.
+int span_column(const GenParams &p, uint32_t seed, int x, int z, BColumn &col, SkyRun *runs, int most) {
+    SpanRun s[8];
+    const int m = p.design->span_runs(x, z, s, 8);
+    int n = 0;
+    const int g = col.sb_raw;   // (not its overhang band: that goes, below)
+    bool stands = false;
+    for (int i = 0; i < m && n < most; ++i) {
+        SkyRun r{ s[i].lo, s[i].hi, s[i].top, s[i].under, s[i].stone, s[i].ud };
+        if (r.hi <= col.sb_raw) {
+            continue;   // in the ground
+        }
+        if (s[i].leg && r.hi - g <= LEG_MOST) {
+            r.lo = std::min(r.lo, col.sb_raw + 1);
+        }
+        if (r.lo <= g + 2) {   // no slit between it and the ground
+            r.lo = col.sb_raw + 1;
+            stands = true;
+        }
+        if (r.top == 0) {
+            // Rock: the ground's own at the end nearer.
+            const DesignSpan &sp = p.design->spans[s[i].span];
+            const float fx = (float)x * STUD_M, fz = (float)z * STUD_M;
+            const bool a = (fx - sp.ax) * (fx - sp.ax) + (fz - sp.az) * (fz - sp.az)
+                    < (fx - sp.bx) * (fx - sp.bx) + (fz - sp.bz) * (fz - sp.bz);
+            const BColumn e = column_base(p, seed, fdiv((int)((a ? sp.ax : sp.bx) / STUD_M), 1),
+                    fdiv((int)((a ? sp.az : sp.bz) / STUD_M), 1));
+            r.top = (uint8_t)(e.basin ? (int)MAT_STONE : e.snow ? (int)MAT_SNOW : e.top);
+            r.under = (uint8_t)(e.basin ? (int)MAT_STONE : e.under);
+            r.stone = (uint8_t)e.stone;
+        }
+        runs[n++] = r;
+    }
+    if (n == 0) {
+        return 0;
+    }
+    std::sort(runs, runs + n, [](const SkyRun &a, const SkyRun &b) { return a.lo < b.lo; });
+    int k = 0;
+    for (int i = 1; i < n; ++i) {
+        SkyRun &last = runs[k];
+        if (runs[i].lo <= last.hi + 1) {
+            if (runs[i].hi > last.hi) {
+                const int lo = last.lo;
+                last = runs[i];
+                last.lo = lo;
+            }
+        } else {
+            runs[++k] = runs[i];
+        }
+    }
+    // The ground under it as the noise has it: no jagged brick and no overhang
+    // pokes up through a deck, no slit is left under a leg.
+    col.amp = 0;
+    if (stands) {
+        col.sb = col.sb_raw;
+    } else {
+        col.sb = std::min(col.sb, runs[0].lo - 2);
+    }
+    col.bound_p = (col.sb + 1) * PLATES_PER_CELL - 1;
+    return k + 1;
+}
 } // namespace
 
 /// The column's floating island runs (BColumn::sky_*), and its bound.
 static void sky_column(const GenParams &p, uint32_t seed, int x, int z, BColumn &col) {
-    if (p.sky_any <= 0.0f) {
+    constexpr int SPANS = 3;
+    SkyRun own[8];
+    const int spans = p.design != nullptr && p.design->span_near(x, z)
+            ? std::min(span_column(p, seed, x, z, col, own, 8), SPANS) : 0;
+    if (p.sky_any <= 0.0f && spans == 0) {
         return;
     }
     // The whole island on the 2-stud grid (TerrainGen2.md 26): its rim, top
@@ -1749,10 +1822,10 @@ static void sky_column(const GenParams &p, uint32_t seed, int x, int z, BColumn 
     // brick seams and no one-stud sliver is left.
     const float fx = ((float)(x & ~1) + 1.0f) * STUD_M, fz = ((float)(z & ~1) + 1.0f) * STUD_M;
     const float g = sky_grid_m(p);
-    const int floor_b = std::max(col.sb, col.sb_raw) + col.amp + SKY_CLEAR;
+    const int floor_b = std::max(std::max(col.sb, col.sb_raw) + col.amp, spans > 0 ? own[spans - 1].hi : INT_MIN) + SKY_CLEAR;
     SkyRun runs[9 * 3];
     int n = 0;
-    for (int layer = 0; layer < p.sky_layers; ++layer) {
+    for (int layer = 0; p.sky_any > 0.0f && layer < p.sky_layers; ++layer) {
         const int i0 = (int)std::floor(fx / g), j0 = (int)std::floor(fz / g);
         for (int dj = -1; dj <= 1; ++dj) {
             for (int di = -1; di <= 1; ++di) {
@@ -1847,7 +1920,7 @@ static void sky_column(const GenParams &p, uint32_t seed, int x, int z, BColumn 
             }
         }
     }
-    if (n == 0) {
+    if (n == 0 && spans == 0) {
         return;
     }
     // Lowest first; runs that touch become one (the higher top's materials).
@@ -1865,12 +1938,15 @@ static void sky_column(const GenParams &p, uint32_t seed, int x, int z, BColumn 
             runs[++m] = runs[k];
         }
     }
-    n = m + 1;
-    // Two at most: the highest two (a third, rare, is lost under them).
-    const int first = std::max(0, n - 2);
-    col.sky_n = n - first;
+    n = n == 0 ? 0 : m + 1;
+    // Two at most: the highest two (a third, rare, is lost under them), one
+    // over a bridge with rails. The bridges' own under them.
+    const int isles = std::min(n, std::min(2, BColumn::SKY_RUNS - spans));
+    const int first = n - isles;
+    col.sky_n = isles + spans;
+    col.span = (uint8_t)spans;
     for (int k = 0; k < col.sky_n; ++k) {
-        const SkyRun &r = runs[first + k];
+        const SkyRun &r = k < spans ? own[k] : runs[first + k - spans];
         col.sky_lo[k] = r.lo;
         col.sky_hi[k] = r.hi;
         col.sky_top[k] = r.top;
@@ -1898,6 +1974,9 @@ static inline int sky_cell_mat(const BColumn &c, int yb) {
 }
 
 bool sky_near(const GenParams &p, uint32_t seed, int x, int z) {
+    if (p.design != nullptr && p.design->span_near(x, z)) {
+        return true;
+    }
     if (p.sky_any <= 0.0f) {
         return false;
     }
@@ -1919,6 +1998,9 @@ bool sky_near(const GenParams &p, uint32_t seed, int x, int z) {
 }
 
 bool sky_near_rect(const GenParams &p, uint32_t seed, int x0, int z0, int x1, int z1) {
+    if (p.design != nullptr && p.design->span_near_rect(x0, z0, x1, z1)) {
+        return true;
+    }
     if (p.sky_any <= 0.0f) {
         return false;
     }
@@ -1958,8 +2040,8 @@ int sky_fall_course(const GenParams &p, uint32_t seed, int x, int z) {
     static const int NX[4] = { 1, -1, 0, 0 }, NZ[4] = { 0, 0, 1, -1 };
     for (int i = 0; i < 4; ++i) {
         const BColumn nc = biome_column(p, seed, x + NX[i], z + NZ[i]);
-        if (nc.sky_n == 0) {
-            continue;
+        if (nc.sky_n == nc.span) {
+            continue;   // no island (a bridge has no spring)
         }
         const int top = nc.sky_hi[nc.sky_n - 1];
         const BColumn own = biome_column(p, seed, x, z);
@@ -4902,7 +4984,7 @@ thread_local CaveMemoE *t_cave_memo = nullptr;
 /// or a lake's, and a rill's bricks.
 static bool cave_sealed(const GenParams &p, const BColumn &c, int yb) {
     const int cdepth = c.sb_raw - yb;
-    return sea_sealed(p, c, yb) || (c.trail && cdepth <= 6) || (c.lake && cdepth <= 4) || (c.rill_near && yb > c.sb - 4);
+    return (sea_sealed(p, c, yb) && !c.dsea) || (c.trail && cdepth <= 6) || (c.lake && cdepth <= 4) || (c.rill_near && yb > c.sb - 4);
 }
 
 /// What the player dug at a cell: 1 out, -1 filled, 0 nothing (or sealed).
@@ -4917,7 +4999,7 @@ static bool cave_raw(const GenParams &p, const BColumn &c, uint32_t seed, int x,
         const CaveMods *known) {
     const int cdepth = c.sb_raw - yb;
     // (A dug tunnel may take the top course: that is its mouth.)
-    if (cdepth < (c.dtunnel ? 0 : 1) || sea_sealed(p, c, yb)) {
+    if (cdepth < (c.dtunnel ? 0 : 1) || (sea_sealed(p, c, yb) && !c.dsea)) {
         return false;
     }
     if (c.trail && cdepth <= 6) {
@@ -4936,6 +5018,9 @@ static bool cave_raw(const GenParams &p, const BColumn &c, uint32_t seed, int x,
     const int dug = design_dug(p, c, x, yb, z);
     if (dug != 0) {
         return dug > 0;
+    }
+    if (c.dsea && sea_sealed(p, c, yb)) {
+        return false;   // beside a sea cave the noise's caves are sealed as ever
     }
     if (c.dcaves <= 0.0f || cdepth <= 0) {
         return false;
@@ -5113,6 +5198,12 @@ static int biome_cell_raw(const GenParams &p, const BColumn &c, uint32_t seed, i
             *cave_air = true;
         }
         return MAT_AIR;
+    }
+    if (c.dtunnel && !skip_cave && p.design != nullptr && cdepth > 0) {
+        const int m = p.design->dug_floor(((float)x + 0.5f) * STUD_M, ((float)yb + 0.5f) * BRICK_M, ((float)z + 0.5f) * STUD_M);
+        if (m > 0 && cave_open(p, c, seed, x, yb + 1, z, nullptr)) {
+            return m;
+        }
     }
     if (depth == 0) {
         return biome_top(c);
@@ -5439,6 +5530,19 @@ bool standing_water(const GenParams &p, uint32_t seed, int x, int z) {
     return c.pond || (c.chan && c.river != INT_MIN) || (c.lake && !c.chan && c.river == INT_MIN && c.biome != B_RIVER);
 }
 
+bool sea_cave_water(const GenParams &p, int x, int yb, int z) {
+    return p.design != nullptr && p.design->any_sea && p.water && yb < (int)std::llround(p.sea_m / BRICK_M)
+            && p.design->sea_wet(((float)x + 0.5f) * STUD_M, ((float)yb + 0.5f) * BRICK_M, ((float)z + 0.5f) * STUD_M);
+}
+
+int design_spring(const GenParams &p, int x, int z) {
+    if (p.design == nullptr || p.design->springs.empty()) {
+        return INT_MIN;
+    }
+    auto it = p.design->springs.find(Design::key(x, z));
+    return it == p.design->springs.end() ? INT_MIN : it->second;
+}
+
 static inline void put_colour(uint8_t *rgb, const Color &c) {
     rgb[0] = (uint8_t)clampf(c.r * 255.0f, 0.0f, 255.0f);
     rgb[1] = (uint8_t)clampf(c.g * 255.0f, 0.0f, 255.0f);
@@ -5467,6 +5571,10 @@ int preview_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int
     if (m == MAT_AIR) {
         if (!cave) {
             return PV_SKY;   // under an overhang
+        }
+        if (c.dsea && sea_cave_water(p, x, yb, z)) {
+            put_colour(rgb, WATER);
+            return PV_WATER;
         }
         const int flood = flood_level_at(p, seed, x, yb, z);
         if (flood != INT_MIN && yb <= flood) {

@@ -8193,6 +8193,10 @@ Dictionary BrickTerrain::default_gen_params() { return brick::gen_params_to_dict
 bool BrickTerrain::standing_water(int x, int z) {
     return brick::standing_water(brick::gen_params(), g_field.seed, x, z);
 }
+bool BrickTerrain::bridge_at(int x, int z) {
+    const brick::GenParams &p = brick::gen_params();
+    return p.design != nullptr && p.design->span_near(x, z) && brick::biome_column(g_field.seed, x, z).span > 0;
+}
 bool BrickTerrain::trail_at(int x, int z) { return brick::biome_column(g_field.seed, x, z).trail; }
 int BrickTerrain::river_at(int x, int z) {
     return brick::river_level_at(brick::gen_params(), g_field.seed, x, z);
@@ -8548,11 +8552,24 @@ Dictionary BrickTerrain::build_far_island(int tx, int tz, int step) {
     bool any = false;
     for (int j = 0; j < M; ++j) {
         for (int i = 0; i < M; ++i) {
-            const int x = x0 + (i - 1) * step + step / 2, z = z0 + (j - 1) * step + step / 2;
+            int x = x0 + (i - 1) * step + step / 2, z = z0 + (j - 1) * step + step / 2;
+            // A bridge is narrower than a far cell: any of it in the cell is it.
+            if (step > 2 && p.design != nullptr
+                    && p.design->span_near_rect(x - step / 2, z - step / 2, x + step / 2, z + step / 2)) {
+                for (int q = 0; q < 64; ++q) {
+                    const int sx = x - step / 2 + (q % 8) * step / 8, sz = z - step / 2 + (q / 8) * step / 8;
+                    if (p.design->span_near(sx, sz) && brick::biome_column(seed, sx, sz).span > 0) {
+                        x = sx;
+                        z = sz;
+                        break;
+                    }
+                }
+            }
             if (!brick::sky_near(p, seed, x, z)) continue;
             const brick::BColumn c = brick::biome_column(seed, x, z);
             if (c.sky_n <= 0) continue;
-            const int k = c.sky_n - 1;
+            // (A bridge's deck, not the rail over it, when no island is.)
+            const int k = c.sky_n == c.span ? 0 : c.sky_n - 1;
             const size_t a = (size_t)i + (size_t)M * j;
             lo[a] = c.sky_lo[k];
             hi[a] = c.sky_hi[k];
@@ -18499,6 +18516,7 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("default_gen_params"), &BrickTerrain::default_gen_params);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("standing_water", "x", "z"), &BrickTerrain::standing_water);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("trail_at", "x", "z"), &BrickTerrain::trail_at);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("bridge_at", "x", "z"), &BrickTerrain::bridge_at);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("reset_gen_params"),
         &BrickTerrain::reset_gen_params);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("biome_at", "x", "z"),

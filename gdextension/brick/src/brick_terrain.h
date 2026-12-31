@@ -1456,6 +1456,8 @@ public:
     static Dictionary default_gen_params();
     /// Is (x, z) a designed trail's bed?
     static bool trail_at(int x, int z);
+    /// Does a designed bridge pass over the column (Docs/WorldDesigner.md 9)?
+    static bool bridge_at(int x, int z);
     /// Is (x, z) under a lake or a river (not a stream)? Not the sea.
     static bool standing_water(int x, int z);
     static PackedByteArray gen_preview(int64_t seed, Dictionary params, int cx, int cz, int w, int h,
