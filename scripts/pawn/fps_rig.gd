@@ -73,7 +73,8 @@ static func make_player(parent: Node3D, feet: Vector3, far: float, scripted: boo
 
 ## Turn the camera, in the pawn's frame, to look along `facing`.
 static func face(cam: PlayerCamera, pawn: Pawn, facing: Vector3) -> void:
-	var fr := pawn.body.global_transform.basis.orthonormalized()
+	# (On a boat the body only leans with the deck: the look stays the world's.)
+	var fr := Basis.IDENTITY if pawn.ghost is Boat else pawn.body.global_transform.basis.orthonormalized()
 	cam.set_frame(fr)
 	var local := fr.inverse() * facing
 	cam.global_transform.basis = fr * Basis.from_euler(Vector3(0.0, atan2(-local.x, -local.z), 0.0))

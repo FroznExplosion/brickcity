@@ -174,6 +174,17 @@ water is calm. Where it was left is kept (`<world>.boats`).
   (`PawnMoves._depth_aboard`).
 - **On the drawn waves**: `wave_clock` is the near sea's time, as the city's boat has
   it. On a clock of its own the sea stood up to 0.75 m over the deck.
+- **Drawn between the ticks** (the user: "the boats look like they jitter like crazy
+  while ridden in"). Physics runs at 30 a second; the bricks were drawn between two
+  ticks and the view went by the last one, 15 cm apart a frame. `Boat._process` puts
+  the node itself between them, `_to_tick` puts it back before a tick; the masks are
+  set in `_process` too. The gate measures it (`_smooth`): under 2 mm.
+- **In a swell** (`_ride`): the ocean's waves are up to 6 m, the hull's own floating was
+  made for the city's sea and threw it into the air. Dry and whole it follows the
+  water's height under its length and lies along its slope, slower into steep seas.
+- **On its deck**: the eye's up is the deck's of the frame; the view turns with the
+  boat; forward goes where the player looks (a body keeps no turn from boarding:
+  `GhostHulls._straight`); put somewhere in the world (`Pawn.place`) they are off it.
 - **Damage is kept.** `<world>.boats`: `{key: {at [x, z, turn], gone (base64 of
   brick ids), own, seed}}`; the old `[x, z, turn]` is read. `Boat.launch(..., lost)`.
 - **The boat item** (`boat`: 240 wood and 4 iron at a workbench, Travel tab): used at

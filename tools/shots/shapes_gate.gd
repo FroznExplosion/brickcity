@@ -383,12 +383,20 @@ func _sea() -> void:
 	await _shot("sea_from_boat")
 	# Into the rock beside the opening on purpose.
 	var side := Vector3(-to.y, 0, to.x)
-	boat.global_transform = Transform3D(MineBoats.facing(atan2(-to.y, to.x)), Vector3(m.x, boat.global_position.y, m.z) + side * 16.0 - Vector3(to.x, 0, to.y) * 14.0)
+	var start := Vector3(m.x, boat.global_position.y, m.z) + side * 16.0 - Vector3(to.x, 0, to.y) * 14.0
+	while start.distance_to(m) < 60.0 and not bs.has_room(Transform3D(MineBoats.facing(atan2(-to.y, to.x)), _w.to_local(start))):
+		start -= Vector3(to.x, 0, to.y) * 2.0   # (land there: from further out)
+	boat.global_transform = Transform3D(MineBoats.facing(atan2(-to.y, to.x)), start)
 	boat.vel = Vector3.ZERO
 	bs.thrust_for_test = Vector2(0, -1)
 	bs.bumps = 0
+	var lost_at := -1
 	for i in 420:
 		await _w.get_tree().physics_frame
+		if lost_at < 0 and bs.steering != boat:
+			lost_at = i
+			print("[shapes-gate]   helm lost at %d: ghost %s swim %s in its frame %s up %.3f y %.2f" % [i, _w.pawn.ghost != null, _w.pawn.moves.swimming, boat.global_transform.affine_inverse() * _w.pawn.feet(), boat.global_basis.y.y, boat.global_position.y])
+	check("... and the helm is kept", lost_at < 0)
 	var w: Vector3 = _w.to_local(boat.global_transform * boat.cell_point(Vector3i(20, 8, 7)))
 	check("sailed at the rock it stops against it", bs.bumps > 0 and BrickTerrain.solid_at(floori(w.x / 0.35), floori(w.y / 0.14), floori(w.z / 0.35)) == 0
 			and boat.afloat, "%d touches, vel %.2f" % [bs.bumps, boat.vel.length()])
@@ -761,10 +769,14 @@ func _boat() -> void:
 	var c := _coast()
 	z = null
 	var to: Vector2 = c[1]
-	# Out from the shore until it is deep enough for a boat, and stood at over the water.
+	# Open water: 5 m deep and more for 60 m round.
 	var p := Vector2(c[0])
-	while float(pv.column(int(p.x), int(p.y)).height_m) > -4.0 and p.distance_to(Vector2(c[0])) < 900.0:
-		p -= to * 4.0
+	for i in 40000:
+		var q := Vector2(c[0]) + Vector2.from_angle(i * 0.7) * (60.0 + i * 0.5)
+		if range(9).all(func(e: int) -> bool: return float(pv.column(int(q.x + (e % 3 - 1) * 170), int(q.y + (floori(e / 3.0) - 1) * 170)).height_m) < -5.0):
+			p = q
+			break
+	print("[shapes-gate] coast %s, water %.1f m deep at %s, %.0f studs out" % [c, -float(pv.column(int(p.x), int(p.y)).height_m), p, p.distance_to(Vector2(c[0]))])
 	var sea := BrickWave.get_sea_level()
 	var eye := Vector3(p.x * 0.35, sea + 3.0, p.y * 0.35)
 	_w.set_on_foot(false)
@@ -780,10 +792,15 @@ func _boat() -> void:
 			and RecipeBook.category_of_item(&"boat") == "travel")
 	check("used at the sea it puts a boat there", _w.builder.place_target() and bs.live.size() == 1 and inv.hand() == null, bs.hint)
 	if bs.live.is_empty():
+		var c0: Camera3D = _w._eye_camera()
+		var e0: Vector3 = _w.to_local(c0.global_position)
+		for d in range(0, 16, 3):
+			var q := e0 + Vector3(-to.x, 0, -to.y) * d
+			print("[shapes-gate]   (eye %s) %d m on: ground %.1f sea %.1f water %d" % [e0, d, BrickTerrain.surface_plate(floori(q.x / 0.35), floori(q.z / 0.35)) * 0.14, sea, int(BrickFluid.fluid_at(Vector3(q.x, sea - 0.6, q.z)))])
 		return
 	var boat: Boat = bs.live.values()[0]
 	await _w._frames(240)
-	check("... afloat", boat.afloat and boat.global_basis.y.y > 0.97 and boat.bricked, "%.3f" % boat.global_basis.y.y)
+	check("... afloat", boat.afloat and boat.global_basis.y.y > 0.88 and boat.bricked, "%.3f" % boat.global_basis.y.y)
 	await _shot("boat_own")
 	# Aboard, sailed.
 	_w.set_on_foot(true, _w.to_local(boat.global_transform * boat.cell_point(boat.seat_cell)) + Vector3(0, 0.4, 0))
@@ -795,23 +812,60 @@ func _boat() -> void:
 	var off := 0
 	var wet := 0
 	var deepest := 0.0
+	var drop := 0.0
+	var tilt := 0.0
 	for i in 600:
 		await _w.get_tree().physics_frame
 		if bs.bumps > 0:
 			break   # (another shore ahead: far enough)
 		var fl: Vector3 = _w.player_feet_local()
-		var over := float(_w.water.surface_at(fl)) - fl.y
+		var over := float(_w.water.sea.surface_at(fl)) - fl.y
 		wet += int(over > 0.0)
 		deepest = maxf(deepest, over)
+		drop = maxf(drop, absf(boat.vel.y))
+		tilt = maxf(tilt, rad_to_deg(acos(clampf(boat.global_basis.y.y, -1.0, 1.0))))
 		off += int(bs.aboard() != boat or bs.steering != boat)
 	check("the player stays aboard at the helm in the swell, on their feet", off == 0 and not _w.pawn.moves.swimming, "%d ticks off" % off)
-	print("[shapes-gate]   drawn water over the deck in %d ticks, %.2f m at most" % [wet, deepest])
-	check("the waves drawn do not stand over its deck", deepest < 0.6, "%.2f m" % deepest)
+	var hs: Array = []
+	for i in 400:
+		hs.append(float(BrickWave.sample_heights(PackedVector2Array([Vector2(from.x + i * 0.7, from.z)]), boat.wave_t)[0]) - sea)
+	var steep := 0.0
+	for i in range(8, 400):
+		steep = maxf(steep, absf(hs[i] - hs[i - 8]) / 5.6)
+	print("[shapes-gate]   waves %.1f to %.1f m, a slope of %.2f over 6 m" % [hs.min(), hs.max(), steep])
+	print("[shapes-gate]   drawn water over the deck in %d ticks, %.2f m at most; up and down at %.1f m/s, tilted %.0f degrees at most" % [wet, deepest, drop, tilt])
+	check("the waves drawn do not stand over its deck", deepest < 0.4, "%.2f m" % deepest)
 	var way := boat.global_position - from
 	way.y = 0.0
 	check("it sails bow first", way.length() > 15.0 and way.normalized().dot(MineBoats.bow(boat.global_basis)) > 0.95, "%.1f m, %.3f" % [way.length(), way.normalized().dot(MineBoats.bow(boat.global_basis))])
+	print("[shapes-gate]   coming to rest: %s" % str(boat.vel))
 	var bow_at := boat.global_transform * boat.cell_point(Vector3i(39, 6, 7)) - boat.global_position
 	check("... its pointed end", Vector3(bow_at.x, 0, bow_at.z).normalized().dot(MineBoats.bow(boat.global_basis)) > 0.98)
+	await _smooth(boat)
+	bs.let_go()
+	bs.thrust_for_test = Vector2.ZERO
+	await _w._frames(60)
+	# Forward goes where they look, whichever way the boat lies.
+	for deg in [0, 90, 200]:
+		_w.pawn.place(boat.global_transform * boat.cell_point(Vector3i(16, 13, 7)) + Vector3(0, 0.3, 0))
+		await _w._frames(25)
+		var look_to := Vector3.FORWARD.rotated(Vector3.UP, deg_to_rad(deg))
+		FpsRig.face(_w.cam, _w.pawn, look_to)
+		await _w._frames(3)
+		var a0: Vector3 = boat.global_transform.affine_inverse() * _w.pawn.feet()
+		_w._gate = false
+		Input.action_press(&"move_forward")
+		for i in 14:
+			await _w.get_tree().physics_frame
+		print("[shapes-gate]   move %s cam %s want %s ghost z %s boat z %s ghost %s vel %s" % [_w.pawn.intents.move, -_w.cam.global_basis.z, look_to, "" if _w.pawn.ghost == null else str(_w.pawn.ghost.ghost_to_real().basis.z), boat.global_basis.z, _w.pawn.ghost != null, _w.pawn.body.velocity])
+		Input.action_release(&"move_forward")
+		_w._gate = true
+		var went: Vector3 = boat.global_basis * (boat.global_transform.affine_inverse() * _w.pawn.feet() - a0)
+		went.y = 0.0
+		check("aboard, forward goes where they look (%d)" % deg, went.length() > 0.5 and went.normalized().dot(look_to) > 0.85, "%.2f m, %.2f" % [went.length(), went.normalized().dot(look_to)])
+	_w.pawn.place(boat.global_transform * boat.cell_point(boat.seat_cell) + Vector3(0, 0.4, 0))
+	await _w._frames(20)
+	bs.take_helm()
 	bs.thrust_for_test = Vector2(0, 1.0)
 	for i in 90:
 		await _w.get_tree().physics_frame
@@ -829,7 +883,10 @@ func _boat() -> void:
 	check("a shot takes bricks out of it", lost > 2, "%d" % lost)
 	_w.set_on_foot(false)
 	await _w._frames(5)
+	var rest: Vector3 = _w.to_local(boat.global_position)
+	await _w._frames(120)
 	var at := _w.to_local(boat.global_position) as Vector3
+	print("[shapes-gate]   left alone for 120 frames it goes %.2f m, vel %s" % [Vector2(at.x - rest.x, at.z - rest.z).length(), boat.vel])
 	# The world left and opened again.
 	_w.generate(_w.settings.duplicate(true))
 	for i in 20:   # (the start puts the eye at the spawn first)
@@ -846,9 +903,9 @@ func _boat() -> void:
 	boat = bs.live.values()[0]
 	var now := boat.gone()
 	now.sort()
-	check("... where it was left, with its hole", now == ids and _w.to_local(boat.global_position).distance_to(at) < 3.0,
+	check("... where it was left, with its hole", now == ids and _w.to_local(boat.global_position).distance_to(at) < 5.0,
 			"%d of %d, %.1f m off" % [now.size(), lost, _w.to_local(boat.global_position).distance_to(at)])
-	check("... and it floats", boat.afloat and boat.global_basis.y.y > 0.95 and boat.global_position.y > sea - 2.5)
+	check("... and it floats", boat.afloat and boat.global_basis.y.y > 0.88 and boat.global_position.y > sea - 5.0)
 	await _shot("boat_hole")
 	# Taken up only when whole; mended through the builder, by the player's own look.
 	inv = _w.builder.inv
@@ -882,3 +939,36 @@ func _boat() -> void:
 		await _w._frames(45)
 		check("one sunk is given up", bs.live.is_empty() and bs.berths.is_empty())
 	_w.save_edits(true)
+
+
+## Ridden, drawn frame by frame: the view against the bricks as they are DRAWN, and
+## how evenly the boat goes. (A boat drawn between the physics ticks and a view at
+## them shook at 30 a second: the user, 2026-12-31.)
+func _smooth(boat: Boat) -> void:
+	var cam: Camera3D = _w._eye_camera()
+	var last := Vector3.INF
+	var way := Vector3.INF
+	var moved := Vector3.ZERO
+	var shake := 0.0
+	var worst := 0.0
+	var steps: Array = []
+	var n := 0
+	for i in 240:
+		await RenderingServer.frame_pre_draw
+		var drawn: Transform3D = boat._brick_node.get_global_transform_interpolated()
+		var at := drawn.affine_inverse() * cam.global_position
+		if last != Vector3.INF:
+			# (Its change from frame to frame: they may slide a little on a tilting deck.)
+			var move := at - last
+			shake += move.distance_to(moved)
+			worst = maxf(worst, move.distance_to(moved)) if n > 0 else 0.0
+			moved = move
+			steps.append(Vector2(drawn.origin.x - way.x, drawn.origin.z - way.z).length() / maxf(_w.get_process_delta_time(), 0.0001))
+			n += 1
+		last = at
+		way = drawn.origin
+	var mean: float = steps.reduce(func(a: float, b: float) -> float: return a + b, 0.0) / n
+	var uneven: float = steps.reduce(func(a: float, b: float) -> float: return a + absf(b - mean), 0.0) / n
+	print("[shapes-gate]   ridden at %.0f fps: the view shakes %.1f mm a frame against the bricks, %.1f at worst; drawn at %.1f m/s, uneven by %.1f" % [Engine.get_frames_per_second(), shake / n * 1000.0, worst * 1000.0, mean, uneven])
+	check("the view does not shake against the boat", shake / n < 0.004 and worst < 0.03)
+	check("the boat is drawn going evenly", uneven < mean * 0.25)

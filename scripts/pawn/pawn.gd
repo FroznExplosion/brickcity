@@ -274,6 +274,11 @@ func resize(height: float, radius: float) -> void:
 ## Put the feet here, still. A teleport: interpolation is told so, or it would
 ## blend the body in from wherever it was.
 func place(at_feet: Vector3) -> void:
+	if ghost is Boat and is_instance_valid(ghost) and body.is_inside_tree():
+		# Put somewhere in the world, off a deck: a respawn, a portal, Walk here.
+		# (Its body is in the boat's own space: there the place was another.)
+		GhostHulls.get_off(body, ghost, body.get_world_3d().space)
+		ghost = null
 	if body == null:
 		body = get_parent() as CharacterBody3D
 	# Put here, not fallen here: the drop to the first floor below is free.
@@ -376,6 +381,11 @@ func _origin_interpolated() -> Vector3:
 ## The feet between physics ticks, at the body's present height.
 func feet_interpolated() -> Vector3:
 	return _origin_interpolated() - up * _height * 0.5
+
+
+## Its height now, crouched or not.
+func height_now() -> float:
+	return _height
 
 
 ## Feet up to the eye: EYE_HEIGHT standing, a brick less crouched.

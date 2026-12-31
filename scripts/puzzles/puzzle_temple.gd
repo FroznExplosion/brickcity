@@ -680,7 +680,7 @@ static func tend_world(w, sd: int, at: Vector2i, sea_plate: int) -> bool:
 			var g := ground_of(int(t.x), int(t.z), int(t.f))
 			if g.y - g.x > SLOPE + int(t.get("slack", 0)) or g.x <= sea_plate + 2:
 				continue
-			if built_on(int(t.x), int(t.z), int(t.f), g):
+			if built_on(int(t.x), int(t.z), int(t.f), g, 90 if t.has("slack") else 0):
 				continue   # never over what a player built (21.12)
 			var p := plan(int(t.seed), int(t.x), int(t.z), floor_top(g), int(t.f))
 			p["id"] = int(t.id)
@@ -751,7 +751,9 @@ static func ground_of(x: int, z: int, f: int, ground := Callable()) -> Vector2i:
 ## placed or dug) inside the temple's whole box, from under its halls' floor
 ## to over the shrine's roof (`g`: ground_of). Temples are on in new worlds
 ## by default (21.12); a world played before has its player's own work.
-static func built_on(x: int, z: int, f: int, g: Vector2i) -> bool:
+## `spare`: changed cells it may have (one the design put there: bits of ground
+## that fell, not somebody's work).
+static func built_on(x: int, z: int, f: int, g: Vector2i, spare := 0) -> bool:
 	var p := {"at": [x, floor_top(g), z], "f": f}
 	var k_end := 4 * (26 + WALL) + CHAMBER + WALL
 	var a := cell(p, -14, -STAIR - 4 - SHRINE_D - WALL, 0)
@@ -767,7 +769,9 @@ static func built_on(x: int, z: int, f: int, g: Vector2i) -> bool:
 				var ey := e.decode_s32(i + 4)
 				var ez := e.decode_s32(i + 8)
 				if ex >= lo.x and ex <= hi.x and ez >= lo.z and ez <= hi.z and ey >= lo.y and ey <= hi.y:
-					return true
+					spare -= 1
+					if spare < 0:
+						return true
 	return false
 
 
