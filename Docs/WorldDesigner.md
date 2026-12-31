@@ -117,9 +117,9 @@ keeps the river networks (`Design::same_ground`), so it does not wait for them.
 ## 7. Tests
 
     --headless --script res://tools/probes/world_design_probe.gd
-    --headless --script res://tools/probes/world_shapes_probe.gd [-- --only=sea|land|bridge|stamp]
+    --headless --script res://tools/probes/world_shapes_probe.gd [-- --only=sea|land|bridge|stamp|roof]
     scenes/terrain_test.tscn -- --gate=design [--part=draw|world]
-    scenes/terrain_test.tscn -- --gate=shapes [--part=tools|sea|land|bridges]
+    scenes/terrain_test.tscn -- --gate=shapes [--part=tools|sea|land|bridges|sites|boat]
 
 ## 8. Not done
 
