@@ -149,7 +149,7 @@ static func evaluate(w) -> void:
 	deliver(w)
 	arrivals(w)
 	var movers: Array = movers_fn.call() if movers_fn.is_valid() else gather(w)
-	for c in w.devices.keys():
+	for c in w.awake.keys():
 		if not w.devices.has(c) or not is_tele(w.devices[c].item):
 			continue
 		var d: Dictionary = w.devices[c]
