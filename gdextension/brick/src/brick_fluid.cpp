@@ -381,7 +381,7 @@ bool g_simulate = true;
 int g_mask_version = 0;
 
 struct Cmd {
-    int type = 0;     // 0 terrain, 1 place, 2 remove, 3 raw, 4 mesh request, 5 reset frozen, 12 rain, 14 pack a tile's tops
+    int type = 0;     // 0 terrain, 1 place, 2 remove, 3 raw, 4 mesh request, 5 reset frozen, 12 rain, 14 pack a tile's tops, 15 is a tile cold
     Vector3i a, b;
     int fluid = 0, kind = 0, amount = 0;
     uint8_t st = 0, amt = 0, aux = 0;
@@ -1499,6 +1499,13 @@ void apply_cmd(const Cmd &c) {
     }
     if (c.type == 14) {
         rain_top(c.a.x, c.a.z);   // packs its tile, and keeps it
+        return;
+    }
+    if (c.type == 15) {
+        // The generator asked outside the lock: ~1 ms in ground not built yet.
+        const bool cold = cold_column(c.a.x * SX + SX / 2, c.a.z * SX + SX / 2);
+        std::lock_guard<std::recursive_mutex> lk(g_state);
+        g_cold_tiles[tkey(c.a.x, c.a.z)] = cold;
         return;
     }
     if (c.type == 0) {
@@ -3183,6 +3190,7 @@ int64_t BrickFluid::rain_soaked() { return g_rain_soaked; }
 bool BrickFluid::cold_at(int x, int z) { return cold_column(x, z); }
 
 void BrickFluid::set_cold_test(bool on) {
+    std::lock_guard<std::recursive_mutex> lk(g_state);
     g_cold_test = on;
     g_cold_tiles.clear();
 }
@@ -3197,6 +3205,8 @@ PackedInt32Array BrickFluid::freeze_scan(int tiles, int max_out) {
     std::unordered_map<int64_t, bool> &cold_tiles = g_cold_tiles;
     if (cold_tiles.size() > 4096) cold_tiles.clear();
     std::vector<int64_t> wet;
+    constexpr int COLD_ASKS = 16;   // a look: a tick of the water's stays short
+    int asked = 0;
     for (const auto &e : g_tile_secs) {
         const int tx = (int)((int32_t)((uint32_t)(e.first >> 28) << 4) >> 4);
         const int tz = (int)((int32_t)((uint32_t)(e.first & 0xFFFFFFF) << 4) >> 4);
@@ -3208,7 +3218,18 @@ PackedInt32Array BrickFluid::freeze_scan(int tiles, int max_out) {
         }
         if (!any) continue;
         auto ct = cold_tiles.find(e.first);
-        if (ct == cold_tiles.end()) ct = cold_tiles.emplace(e.first, cold_column(tx * SX + SX / 2, tz * SX + SX / 2)).first;
+        if (ct == cold_tiles.end()) {
+            // Not known yet: the worker finds out, for the next look. Asked here
+            // it was ~1.2 ms a tile, up to 85 of them in one frame.
+            if (asked < COLD_ASKS) {
+                ++asked;
+                Cmd w;
+                w.type = 15;
+                w.a = Vector3i(tx, 0, tz);
+                push_cmd(w);
+            }
+            continue;
+        }
         if (ct->second) wet.push_back(e.first);
     }
     if (wet.empty()) return out;
@@ -3255,9 +3276,8 @@ PackedInt32Array BrickFluid::freeze_scan(int tiles, int max_out) {
     }
     // Under the sky (nothing solid over it) is asked of the cells picked, not
     // of every open top, FREEZE_LOOKS for each one wanted. A tile whose tops
-    // are not kept is packed by the worker and looked at first next time:
-    // packed here it was 20-75 ms of the main thread every 2 s beside cold
-    // water (Docs/FrameHunt.md).
+    // are not kept is packed by the worker and looked at first next time
+    // (~30 ms here, Docs/FrameHunt.md).
     constexpr int FREEZE_LOOKS = 8;
     int picked = 0;
     for (int look = 0; look < max_out * FREEZE_LOOKS && picked < max_out && !cand.empty(); ++look) {
