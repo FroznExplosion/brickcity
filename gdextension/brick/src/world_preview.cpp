@@ -1140,7 +1140,38 @@ PackedByteArray WorldPreview::drop_columns(PackedByteArray records, int size, Ar
     return out;
 }
 
+PackedByteArray WorldPreview::drop_boxes(PackedByteArray records, int size, PackedInt32Array boxes) {
+    PackedByteArray out;
+    if (size < 12) {
+        return records;
+    }
+    const int32_t *b = boxes.ptr();
+    const int64_t m = boxes.size() / 6;
+    const int64_t n = records.size() / size;
+    out.resize(n * size);
+    const uint8_t *s = records.ptr();
+    uint8_t *o = out.ptrw();
+    int64_t kept = 0;
+    for (int64_t i = 0; i < n; ++i) {
+        int32_t v[3];
+        std::memcpy(v, s + i * size, 12);
+        bool drop = false;
+        for (int64_t k = 0; k < m && !drop; ++k) {
+            const int32_t *q = b + k * 6;
+            drop = v[0] >= q[0] && v[1] >= q[1] && v[2] >= q[2] && v[0] <= q[3] && v[1] <= q[4] && v[2] <= q[5];
+        }
+        if (!drop) {
+            std::memcpy(o + kept * size, s + i * size, (size_t)size);
+            ++kept;
+        }
+    }
+    out.resize(kept * size);
+    return out;
+}
+
 void WorldPreview::_bind_methods() {
+    ClassDB::bind_static_method("WorldPreview", D_METHOD("drop_boxes", "records", "size", "boxes"),
+            &WorldPreview::drop_boxes);
     ClassDB::bind_static_method("WorldPreview", D_METHOD("drop_columns", "records", "size", "rects"),
             &WorldPreview::drop_columns);
     ClassDB::bind_method(D_METHOD("set_world", "seed", "params", "design"), &WorldPreview::set_world);

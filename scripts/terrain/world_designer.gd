@@ -18,14 +18,15 @@ const Checks := preload("res://scripts/terrain/design_checks.gd")
 const DesignMap := preload("res://scripts/terrain/design_map.gd")
 const View3D := preload("res://scripts/terrain/gen_view_3d.gd")
 const Shapes := preload("res://scripts/terrain/design_shapes.gd")
+const Sites := preload("res://scripts/terrain/design_sites.gd")
 const Stamps := preload("res://scripts/terrain/design_stamps.gd")
 
 enum Tool { LOOK, MOVE, RAISE, SMOOTH, FLATTEN, MOUNTAIN, BIOME, RIVER, DRY, CARVE, FILL, CAVES, CAVE_BIOME, TUNNEL, TOWN, TRAIL, ERASE,
-		WALK, BIG_CAVE, SHAPE, OVERHANG, ARCH, BRIDGE, BOAT, STAMP }
+		WALK, BIG_CAVE, SHAPE, OVERHANG, ARCH, BRIDGE, BOAT, STAMP, SITE }
 ## [tool, name, what to do with it]; a string alone is a heading.
 const TOOLS := [
 	[Tool.LOOK, "Look", "Click anything, on the map or in 3D, to see what it is."],
-	[Tool.MOVE, "Move", "Drag a cave, a bridge, a tunnel, a hill, a painted patch, a river, a boat or a town. In 3D what is dug moves up and down too. R turns the one chosen, Delete removes it."],
+	[Tool.MOVE, "Move", "Drag a cave, a bridge, a tunnel, a hill, a painted patch, a river, a boat, a town, a temple or a dungeon. In 3D what is dug moves up and down too. R turns the one chosen, Delete removes it."],
 	[Tool.WALK, "Walk here", "Click a place, on the ground or in a cave: the world is made as it is here and you stand there. M brings you back to this page, as you left it."],
 	[Tool.STAMP, "Stamps", "Keep a piece of the world, with its caves, bridges and towns, and put it down again anywhere, turned or flipped (R turns it)."],
 	"Big shapes",
@@ -50,6 +51,7 @@ const TOOLS := [
 	[Tool.RIVER, "River", "Click along its way, from source to mouth. Double-click, or Enter, to end it."],
 	[Tool.DRY, "No rivers", "Click: rivers, streams and lakes inside the circle go."],
 	[Tool.TOWN, "Town", "Click empty land for a new town, or a town to choose it; drag a town to move it."],
+	[Tool.SITE, "Temple, dungeon", "Click empty land to put one down, or one that is there to choose it. Drag it to move it, R turns it, Delete removes it. Its halls lie under the ground: the outlines show where."],
 	[Tool.TRAIL, "Trail", "Click where it starts, then where it ends (a town, or anywhere). It finds its own way round cliffs, and over water and gaps by bridge."],
 	[Tool.BOAT, "Boat", "Click water, in the open or in a sea cave: a boat lies there. In the world, step onto it and press H to sail it."],
 	[Tool.ERASE, "Erase", "Hold and drag: your own changes go and the generator's world comes back. In 3D what is dug goes only where the ball touches it."],
@@ -157,6 +159,9 @@ var _pick_town := ""             ## the chosen town's key
 var _moving := false
 var _towns: Array = []           ## the towns in view (towns_near's), "stand" when known
 var _sites: Array = []           ## temples and dungeons in view
+var _looks := {}                 ## "kind|key" -> Sites.look's, over the ground as designed
+var _site_new := false           ## one was just put down or moved: say how it stands
+var site_kind := "temples"
 var _town_view := ""
 var _stands := {}                ## town key -> plots that would be built
 var _profiles: Array = []        ## each trail's
@@ -641,6 +646,18 @@ func _set_tool(t: int) -> void:
 			_button(_opts, "Other houses (re-roll)", func() -> void: _change_town("roll"))
 			_button(_opts, "Give it this size", func() -> void: _change_town("size"))
 			_button(_opts, "Remove this town", func() -> void: _change_town("off"))
+		Tool.SITE:
+			_pick(_opts, "What", PackedStringArray(["Temple", "Dungeon"]), Sites.KINDS.find(site_kind), func(i: int) -> void:
+				site_kind = Sites.KINDS[i]
+				_set_tool(Tool.SITE))
+			if not bool(menu.s.get(site_kind, false)):
+				_button(_opts, "Turn %s on in this world" % site_kind, func() -> void:
+					menu.s[site_kind] = true
+					_set_tool(Tool.SITE)
+					_forget_sites())
+			_button(_opts, "Other halls (re-roll)" if site_kind == "temples" else "Other rooms (re-roll)", func() -> void: _change_site({"seed": randi() % 100000}))
+			_button(_opts, "Turn it (R)", _turn)
+			_button(_opts, "Remove it", _delete_sel)
 		Tool.TRAIL:
 			_slider(_opts, "Width", 1.0, 8.0, 0.5, trail_width, func(v: float) -> void: trail_width = v, "m")
 			_pick(_opts, "Over water", PackedStringArray(["Fords only", "Rock bridges", "Wooden bridges", "Stone bridges", "Rope bridges"]),
@@ -716,6 +733,7 @@ func _cave_options() -> void:
 	for e: Array in [["Beach at the back", "beach"], ["Ledge for a dock", "ledge"], ["Hole in the roof", "skylight"], ["Side tunnel", "side"],
 			["Waterfall over the opening", "fall"], ["Raise rock over it if low", "hill"]]:
 		_tick_box(e[0], cave[e[1]], func(on: bool) -> void: cave[e[1]] = on)
+	_tick_box("Its roof holds, also when holed", cave.get("hold", true), func(on: bool) -> void: cave["hold"] = on)
 	_tick_box("A boat in it (sea cave)", cave_boat, func(on: bool) -> void: cave_boat = on)
 
 
@@ -854,6 +872,7 @@ func _dug(op: Dictionary) -> void:
 func _forget_sites() -> void:
 	_town_view = ""
 	_stands = {}
+	_looks = {}
 	_look_for_sites()
 
 
@@ -876,20 +895,22 @@ func _look_for_sites() -> void:
 		for t: Dictionary in MineBuildings.towns_near(sd, c, rings, d.towns.off, d.towns.extra):
 			if not (t.plots as Array).is_empty():
 				_towns.append(t)
-	for e in [["temples", PuzzleTemple.REGION, PuzzleTemple.site_at], ["dungeons", DungeonWorld.REGION, DungeonWorld.site_at]]:
-		if not bool(menu.s.get(e[0], false)):
-			continue
-		var n := ceili(maxi(r.size.x, r.size.y) * 0.5 / int(e[1])) + 1
-		var r0 := Vector2i(floori(float(c.x) / int(e[1])), floori(float(c.y) / int(e[1])))
-		for dz in range(-n, n + 1):
-			for dx in range(-n, n + 1):
-				var t: Dictionary = (e[2] as Callable).call(sd, r0 + Vector2i(dx, dz))
-				if not t.is_empty():
-					_sites.append({"kind": e[0], "at": Vector2i(int(t.x), int(t.z))})
-	for t: Dictionary in _towns:
-		if not _stands.has(t.key):
-			_settle()
-			break
+	_sites = Sites.near(menu.s, d, c, ceili(maxi(r.size.x, r.size.y) * 0.5))
+	if _towns.any(func(t: Dictionary) -> bool: return not _stands.has(t.key)) \
+			or _sites_to_look().any(func(t: Dictionary) -> bool: return not _looks.has(_site_key(t))):
+		_settle()
+
+
+func _site_key(t: Dictionary) -> String:
+	return "%s|%s" % [t.kind, t.key]
+
+
+## Those looked at over the designed ground: the nearest, not a whole country's.
+func _sites_to_look() -> Array:
+	var c := Vector2(map.centre)
+	var out := _sites.duplicate()
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return Vector2(a.x, a.z).distance_squared_to(c) < Vector2(b.x, b.z).distance_squared_to(c))
+	return out.slice(0, 40)
 
 
 func _sea_plate() -> int:
@@ -908,12 +929,15 @@ func _settle() -> void:
 	var trails: Array = d.trails.duplicate(true)
 	var towns := _towns.duplicate(true)
 	var sea := _sea_plate()
-	var out: Array = [[], {}]
+	var sites := _sites_to_look().duplicate(true)
+	var out: Array = [[], {}, {}]
 	_settle_out = out
 	_settle_task = WorkerThreadPool.add_task(func() -> void:
 		out[0] = Checks.settle(w, trails)
 		for t: Dictionary in towns:
-			out[1][t.key] = Checks.plots_standing(w, t, sea), true, "designer checks")
+			out[1][t.key] = Checks.plots_standing(w, t, sea)
+		for t: Dictionary in sites:
+			out[2]["%s|%s" % [t.kind, t.key]] = Sites.look(t, sea, Checks.ground_of(w)), true, "designer checks")
 
 
 func settled() -> bool:
@@ -952,6 +976,13 @@ func _process(_delta: float) -> void:
 func _settled() -> void:
 	_profiles = _settle_out[0]
 	_stands = _settle_out[1]
+	_looks = _settle_out[2]
+	if _site_new and str(_sel.get("what", "")) == "site":
+		_site_new = false
+		var l: Dictionary = _looks.get("%s|%s" % [_sel.kind, _sel.key], {})
+		if not l.is_empty():
+			say("%s: it will stand here." % Sites.NAMES[_sel.kind] if bool(l.ok)
+					else "It cannot be built here: %s. Find problems can flatten the ground for it." % l.why)
 	# A trail lies on the ground as it is NOW: its heights follow every change.
 	var moved := false
 	for i in mini(_profiles.size(), d.trails.size()):
@@ -1033,6 +1064,50 @@ func _town_at(at: Vector2i) -> Dictionary:
 	return best
 
 
+func _site_at(at: Vector2i) -> Dictionary:
+	var best := {}
+	var bd := maxf(map.scale_studs * 12.0, 24.0)
+	for t: Dictionary in _sites:
+		var e := Vector2(t.x, t.z).distance_to(Vector2(at))
+		for r: Rect2i in _looks.get(_site_key(t), {}).get("rects", []):
+			if r.has_point(at):
+				e = minf(e, 1.0)
+		if e < bd:
+			bd = e
+			best = t
+	return best
+
+
+## The chosen temple or dungeon as one of the design's own, changed by `with`: as
+## a town (_own_town), a new one each time, for a built one is not changed in place.
+func _change_site(with: Dictionary) -> void:
+	if str(_sel.get("what", "")) != "site":
+		say("Choose one first: click it.")
+		return
+	for t: Dictionary in _sites:
+		if t.kind == _sel.kind and str(t.key) == str(_sel.key):
+			push_undo()
+			var e := {"id": randi() & 0x3FFFFFFF, "x": int(t.x), "z": int(t.z), "f": int(t.f), "seed": int(t.seed), "fixed": bool(t.get("fixed", false))}
+			e.merge(with, true)
+			_drop_site(t.kind, str(t.key))
+			_add_site(t.kind, e)
+			return
+
+
+func _add_site(kind: String, e: Dictionary) -> void:
+	d[kind].extra.append(e)
+	_sel = {"what": "site", "kind": kind, "key": "x%s" % str(e.id)}
+	_site_new = true
+	changed()
+
+
+func _drop_site(kind: String, key: String) -> void:
+	if key.begins_with("x"):
+		d[kind].extra = d[kind].extra.filter(func(e: Dictionary) -> bool: return "x%s" % str(e.id) != key)
+	else:
+		d[kind].off[key] = true
+
+
 func _on_press(at: Vector2i, twice: bool) -> void:
 	if tool in EXACT:
 		_click(Vector3(at.x, _top_y(at.x, at.y), at.y), false, twice)
@@ -1083,6 +1158,21 @@ func _on_press(at: Vector2i, twice: bool) -> void:
 				_last = at
 				say("%s chosen. Drag to move it." % Checks.town_name(_pick_town))
 				map.queue_redraw()
+		Tool.SITE:
+			var t := _site_at(at)
+			_sel_from = Vector3(at.x, 0.0, at.y)
+			_sel_to = _sel_from
+			if not t.is_empty():
+				_sel = {"what": "site", "kind": t.kind, "key": str(t.key)}
+				site_kind = t.kind
+				var l: Dictionary = _looks.get(_site_key(t), {"ok": true})
+				say("%s chosen. Drag to move it, R turns it." % Sites.NAMES[t.kind] if bool(l.ok) else "%s: not built, %s." % [Sites.NAMES[t.kind], l.why])
+				map.queue_redraw()
+			elif not bool(menu.s.get(site_kind, false)):
+				say("%s are off in this world: turn them on first (left)." % site_kind.capitalize())
+			else:
+				push_undo()
+				_add_site(site_kind, {"id": randi() & 0x3FFFFFFF, "x": at.x, "z": at.y, "f": randi() % 4, "seed": randi() % 100000, "fixed": false})
 		Tool.TRAIL:
 			var t := _town_at(at)
 			var e := {"key": str(t.get("key", "")), "at": Vector2i(t.mid) if not t.is_empty() else at,
@@ -1099,7 +1189,7 @@ func _on_press(at: Vector2i, twice: bool) -> void:
 func _on_drag(at: Vector2i) -> void:
 	if not _dig.is_empty():
 		_dig_on(Vector3(at.x, _depth_y(at), at.y))
-	elif not _sel.is_empty() and tool == Tool.MOVE:
+	elif not _sel.is_empty() and tool in [Tool.MOVE, Tool.SITE]:
 		_sel_to = Vector3(at.x, _sel_from.y, at.y)
 		_redraw_lines()
 	elif _stroke:
@@ -1116,7 +1206,7 @@ func _on_drag(at: Vector2i) -> void:
 func _on_release(at: Vector2i) -> void:
 	if not _dig.is_empty():
 		_end_dig()
-	elif not _sel.is_empty() and tool == Tool.MOVE:
+	elif not _sel.is_empty() and tool in [Tool.MOVE, Tool.SITE]:
 		_drop_sel()
 	elif _stroke:
 		_stroke = false
@@ -1393,6 +1483,10 @@ func _take(at: Vector3, deep: bool) -> void:
 		_sel = {"what": "town", "key": str(town.key)}
 		_pick_town = str(town.key)
 	if _sel.is_empty():
+		var site := _site_at(Vector2i(flat))
+		if not site.is_empty():
+			_sel = {"what": "site", "kind": site.kind, "key": str(site.key)}
+	if _sel.is_empty():
 		for i in d.rivers.size():
 			var p: Array = d.rivers[i].pts
 			for k in range(0, p.size() - 3, 2):
@@ -1418,6 +1512,8 @@ func _sel_name() -> String:
 					str(d.tunnels[_sel.i].get("op", "tunnel"))]
 		"town":
 			return Checks.town_name(_sel.key)
+		"site":
+			return "The %s" % str(Sites.NAMES[_sel.kind]).to_lower()
 		"river":
 			return "A river"
 		"span":
@@ -1450,6 +1546,11 @@ func _drop_sel() -> void:
 					_move_town(Vector2i(t.mid) + Vector2i(int(by.x), int(by.z)))
 					break
 			_sel = {}
+		"site":
+			for t: Dictionary in _sites:
+				if t.kind == _sel.kind and str(t.key) == str(_sel.key):
+					_change_site({"x": int(t.x) + int(by.x), "z": int(t.z) + int(by.z)})
+					break
 	_sel_from = _sel_to
 
 
@@ -1508,6 +1609,9 @@ func _turn() -> void:
 	elif tool == Tool.BOAT:
 		boat_yaw = fposmod(boat_yaw + 45.0, 360.0)
 		_set_tool(Tool.BOAT)
+	elif str(_sel.get("what", "")) == "site":
+		var f := int(_looks.get("%s|%s" % [_sel.kind, _sel.key], {}).get("f", 0))
+		_change_site({"f": Shapes.QUARTER[f], "fixed": true})
 	elif not _sel.is_empty() and str(_sel.what) != "town":
 		push_undo()
 		_shift_sel(Vector2.ZERO, 1, 0.0)
@@ -1528,6 +1632,10 @@ func _delete_sel() -> void:
 		"town":
 			_pick_town = str(_sel.key)
 			_change_town("off")
+		"site":
+			push_undo()
+			_drop_site(_sel.kind, str(_sel.key))
+			changed()
 	_sel = {}
 
 
@@ -1737,7 +1845,7 @@ func keep_stamp(at: Vector2i, called: String) -> void:
 	called = called.strip_edges()
 	if called == "":
 		called = "Piece"
-	var p := Stamps.take(pv, menu.s.gen, d, at, radius, _towns, called)
+	var p := Stamps.take(pv, menu.s.gen, d, at, radius, _towns, called, _sites, _looks)
 	if not Stamps.keep(p):
 		say("It could not be written to %s" % Stamps.path(called))
 		return
@@ -1758,6 +1866,9 @@ func _stamp_down(at: Vector2i) -> void:
 	for t: Dictionary in out.lists.towns:
 		if bool(menu.s.get("towns", false)):
 			_add_town(Vector2i(int(t.mid[0]), int(t.mid[1])), int(t.n), int(t.seed), int(t.floors))
+	for kind: String in Sites.KINDS:
+		for t: Dictionary in out.lists.get(kind, []) if bool(menu.s.get(kind, false)) else []:
+			d[kind].extra.append({"id": randi() & 0x3FFFFFFF, "x": int(t.x), "z": int(t.z), "f": int(t.f), "seed": int(t.seed), "fixed": true})
 	d.trails.append_array(out.lists.trails)
 	_put_down(out.lists, stamp_pick, false)
 	say("%s put down." % stamp_pick)
@@ -1804,7 +1915,7 @@ func find_problems() -> void:
 	say("Looking for problems ...")
 	var w := pv
 	var up := _standing()
-	var s := {"d": d.duplicate(true), "gen": menu.s.gen.duplicate(true), "profiles": _profiles.duplicate(true), "towns": up.duplicate(true),
+	var s := {"d": d.duplicate(true), "sea": _sea_plate(), "looks": _looks.duplicate(true), "gen": menu.s.gen.duplicate(true), "profiles": _profiles.duplicate(true), "towns": up.duplicate(true),
 			"gone": _towns.filter(func(t: Dictionary) -> bool: return not t in up).duplicate(true)}
 	var out: Array = [[]]
 	_find_out = out
@@ -1872,6 +1983,8 @@ func fix(p: Dictionary) -> void:
 			if t.has("g"):
 				way["g"] = t.g
 			d.tunnels.append(way)
+		"level":
+			d.features.append(p.flat)
 		"thicken":
 			var t: Dictionary = d.tunnels[p.i]
 			var c := Vector2(p.at.x, p.at.z)
@@ -2216,8 +2329,21 @@ func _draw_over(m: Control) -> void:
 		if i < _walks.size() and not bool(_walks[i].ok):
 			m.draw_circle(px.call(_walks[i].at.x, _walks[i].at.y), 7.0, Color(1, 0.25, 0.2))
 	for t: Dictionary in _sites:
-		var c: Vector2 = px.call(t.at.x, t.at.y)
-		m.draw_circle(c, 4.0, Color(1.0, 0.78, 0.25) if t.kind == "temples" else Color(0.9, 0.35, 0.95))
+		var l: Dictionary = _looks.get(_site_key(t), {"ok": true})
+		var col: Color = Sites.COLOURS[t.kind] if bool(l.ok) else Color(0.55, 0.55, 0.58)
+		var by := Vector2.ZERO
+		if str(_sel.get("what", "")) == "site" and _sel.kind == t.kind and str(_sel.key) == str(t.key):
+			by = Vector2(_sel_to.x - _sel_from.x, _sel_to.z - _sel_from.z) * k
+		if map.scale_studs < 5.0:
+			var rects: Array = l.get("rects", [])
+			for i in rects.size():
+				var box := Rect2((px.call(rects[i].position.x, rects[i].position.y) as Vector2) + by, Vector2(rects[i].size) * k)
+				m.draw_rect(box, Color(col, 0.55 if i == 0 else 0.18))
+				m.draw_rect(box, col, false, 1.5)
+		var c: Vector2 = (px.call(t.x, t.z) as Vector2) + by
+		m.draw_circle(c, 4.0, col)
+		if map.scale_studs < 16.0:
+			m.draw_string(get_theme_default_font(), c + Vector2(8, 4), Sites.NAMES[t.kind], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, col)
 	var font := get_theme_default_font()
 	for t: Dictionary in _towns:
 		var stands := int(_stands.get(t.key, 1)) > 0
@@ -2301,6 +2427,10 @@ func _sel_mid() -> Vector3:
 		"shape":
 			var f: Dictionary = d.features[_sel.i]
 			return Vector3(f.x, _top_y(f.x, f.z), f.z)
+		"site":
+			for t: Dictionary in _sites:
+				if t.kind == _sel.kind and str(t.key) == str(_sel.key):
+					return Vector3(t.x, _top_y(t.x, t.z), t.z)
 		"town":
 			for t: Dictionary in _towns:
 				if str(t.key) == str(_sel.key):
@@ -2345,6 +2475,17 @@ func _draw_over_3d(m: Control) -> void:
 			var y := _top_y(t.mid.x, t.mid.y)
 			m.draw_string(font, view.to_screen(Vector3(t.mid.x, y + 22.0, t.mid.y)), Checks.town_name(t.key),
 					HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.6, 0.9, 1.0))
+	for t: Dictionary in _sites:
+		if not view.area().has_point(Vector2i(int(t.x), int(t.z))):
+			continue
+		var l: Dictionary = _looks.get(_site_key(t), {})
+		var col: Color = Sites.COLOURS[t.kind] if bool(l.get("ok", true)) else Color(0.55, 0.55, 0.58)
+		m.draw_string(font, view.to_screen(Vector3(t.x, _top_y(t.x, t.z) + 6.0, t.z)), Sites.NAMES[t.kind], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, col)
+		for r: Rect2i in l.get("rects", []):
+			var pts := PackedVector2Array()
+			for e in [Vector2i.ZERO, Vector2i(r.size.x, 0), r.size, Vector2i(0, r.size.y), Vector2i.ZERO]:
+				pts.append(view.to_screen(Vector3(r.position.x + e.x, float(l.deep), r.position.y + e.y)))
+			m.draw_polyline(pts, col, 1.5)
 	if not _sel.is_empty():
 		var at := _sel_mid() + (_sel_to - _sel_from)
 		m.draw_arc(view.to_screen(at), maxf(_sel_r() * view.px_m(), 10.0), 0, TAU, 48, Color.WHITE, 2.5)

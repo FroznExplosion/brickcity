@@ -128,6 +128,8 @@ public:
     /// and whose ground stands otherwise here than in `was`: the player's edits
     /// there would float or be buried.
     godot::Array moved_squares(const godot::Ref<WorldPreview> &was, godot::PackedByteArray records, int size) const;
+    static godot::PackedByteArray drop_boxes(godot::PackedByteArray records, int size, godot::PackedInt32Array boxes);
+    /// The same, whole columns: `rects` Rect2i.
     static godot::PackedByteArray drop_columns(godot::PackedByteArray records, int size, godot::Array rects);
 };
 

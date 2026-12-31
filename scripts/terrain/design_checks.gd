@@ -5,6 +5,7 @@ extends RefCounted
 ## hand back plain data.
 
 const Shapes := preload("res://scripts/terrain/design_shapes.gd")
+const Sites := preload("res://scripts/terrain/design_sites.gd")
 const STUD := 0.35
 const PLATE := 0.14
 ## A walker's body: studs across, plates tall, plates up and down a step
@@ -26,6 +27,19 @@ static func town_name(key: String) -> String:
 ## Studs round a town's middle a trail may begin at.
 static func town_reach(n: int) -> int:
 	return n * 16 + 14
+
+
+## The top plate at (x, z) of a preview's world.
+static func ground_of(pv: WorldPreview) -> Callable:
+	return func(x: int, z: int) -> int: return pv.tops(x, z, 1, 1, 1)[0] * 3 + 2
+
+
+static func _boxes_meet(a: Array, b: Array) -> bool:
+	for p: Array in a:
+		for q: Array in b:
+			if p[0].x <= q[1].x and p[1].x >= q[0].x and p[0].y <= q[1].y and p[1].y >= q[0].y and p[0].z <= q[1].z and p[1].z >= q[0].z:
+				return true
+	return false
 
 
 static func town_rects(towns: Array) -> Array:
@@ -90,6 +104,22 @@ static func problems(pv: WorldPreview, s: Dictionary) -> Array:
 			for t: Dictionary in s.towns:
 				if str(t.key) == str(g[i][0]):
 					out.append({"text": "No trail joins %s to the other towns." % town_name(t.key), "at": up.call(t.mid.x, t.mid.y), "fix": "join"})
+	for kind: String in Sites.KINDS:
+		for e: Dictionary in d.get(kind, {}).get("extra", []):
+			var t: Dictionary = e.merged({"kind": kind})
+			var l := Sites.look(t, int(s.sea), ground_of(pv))
+			var at: Vector3 = up.call(float(e.x), float(e.z))
+			if not bool(l.ok):
+				out.append({"text": "A %s will not be built: %s." % [str(Sites.NAMES[kind]).to_lower(), l.why], "at": at, "fix": "level",
+						"flat": Sites.flat_for(pv, t, l)})
+			for w: Dictionary in s.towns:
+				if bool(l.ok) and town_rects([w]).any(func(r: Rect2i) -> bool: return r.intersects(l.rects[0])):
+					out.append({"text": "A %s stands where a house of %s goes: move one of them." % [str(Sites.NAMES[kind]).to_lower(), town_name(w.key)],
+							"at": at, "fix": ""})
+			for key: String in s.get("looks", {}):
+				var o: Dictionary = s.looks[key]
+				if key != "%s|x%s" % [kind, str(e.id)] and bool(o.ok) and bool(l.ok) and _boxes_meet(l.boxes, o.boxes):
+					out.append({"text": "A %s runs into another temple or dungeon: move one of them." % str(Sites.NAMES[kind]).to_lower(), "at": at, "fix": ""})
 	# What is dug, a thing put down as one looked at once.
 	var seen := {}
 	for i in d.tunnels.size():
@@ -98,7 +128,7 @@ static func problems(pv: WorldPreview, s: Dictionary) -> Array:
 		var one := "g%s" % str(t.g) if t.has("g") else "i%d" % i
 		if op in ["fill", "biome"]:
 			continue
-		if op == "room" and float(t.r) >= 5.0 and not bool(t.get("thin_ok", false)):
+		if op == "room" and float(t.r) >= 5.0 and not bool(t.get("hold", true)):
 			var m := Vector3((float(t.pts[0]) + t.pts[t.pts.size() - 3]) * 0.5, float(t.pts[t.pts.size() - 1]) + 1.5,
 					(float(t.pts[1]) + t.pts[t.pts.size() - 2]) * 0.5)
 			var roof := pv.roof_over(m)
