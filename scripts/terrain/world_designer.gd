@@ -937,7 +937,7 @@ func _settle() -> void:
 		for t: Dictionary in towns:
 			out[1][t.key] = Checks.plots_standing(w, t, sea)
 		for t: Dictionary in sites:
-			out[2]["%s|%s" % [t.kind, t.key]] = Sites.look(t, sea, Checks.ground_of(w)), true, "designer checks")
+			out[2]["%s|%s" % [t.kind, t.key]] = Sites.look(t, sea, Checks.ground_of(w, t.kind)), true, "designer checks")
 
 
 func settled() -> bool:
@@ -981,7 +981,19 @@ func _settled() -> void:
 		_site_new = false
 		var l: Dictionary = _looks.get("%s|%s" % [_sel.kind, _sel.key], {})
 		if not l.is_empty():
-			say("%s: it will stand here." % Sites.NAMES[_sel.kind] if bool(l.ok)
+			var turned := ""
+			for e: Dictionary in d[_sel.kind].extra:
+				if "x%s" % str(e.id) == str(_sel.key):
+					if bool(e.get("fixed", false)) and int(e.f) != int(l.f):
+						turned = " (It cannot face the other way here.)"
+					# As it is drawn is how the world lays it.
+					e["f"] = int(l.f)
+					e["fixed"] = true
+			var meets := ""
+			for key: String in _looks:
+				if key != "%s|%s" % [_sel.kind, _sel.key] and bool(_looks[key].ok) and Checks._boxes_meet(l.boxes, _looks[key].boxes):
+					meets = " But it runs into another one: move it."
+			say("%s: it will stand here.%s%s" % [Sites.NAMES[_sel.kind], turned, meets] if bool(l.ok)
 					else "It cannot be built here: %s. Find problems can flatten the ground for it." % l.why)
 	# A trail lies on the ground as it is NOW: its heights follow every change.
 	var moved := false
@@ -1984,7 +1996,7 @@ func fix(p: Dictionary) -> void:
 				way["g"] = t.g
 			d.tunnels.append(way)
 		"level":
-			d.features.append(p.flat)
+			d.features.append_array(p.flat)
 		"thicken":
 			var t: Dictionary = d.tunnels[p.i]
 			var c := Vector2(p.at.x, p.at.z)

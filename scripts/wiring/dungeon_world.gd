@@ -177,11 +177,14 @@ static func mouth_ground(o: Vector3i, f: int, depth: int, ground := Callable()) 
 ## Where the dungeon of site `t` goes, or {} if nowhere: {seed, origin (the
 ## entry's: its floor top's plate), f, depth (the stair's courses), top (the
 ## mouth's floor top plate)}. Of the four facings the one with the
-## shallowest stair (a site `fixed`: its own facing or none). `ground`: a top
+## shallowest stair (a site `fixed`: its own facing
+## where that can be, as the designer drew it). `ground`: a top
 ## plate at (x, z), the live world's without one.
 static func place(t: Dictionary, sea_plate: int, ground := Callable()) -> Dictionary:
 	var best := {}
-	for n in (1 if bool(t.get("fixed", false)) else 4):
+	for n in 4:
+		if n > 0 and bool(t.get("fixed", false)) and not best.is_empty():
+			break
 		var f := (int(t.get("f", 0)) + n) % 4
 		var cg := chain_ground(int(t.seed), int(t.x), int(t.z), f, ground)
 		if cg.x <= sea_plate + 2:
@@ -204,7 +207,8 @@ static func place(t: Dictionary, sea_plate: int, ground := Callable()) -> Dictio
 				break
 			depth = d2
 		mg = mouth_ground(o, f, depth, ground)
-		if depth > depth_cap or depth < MIN_DEPTH or mg.y - mg.x > SLOPE or mg.x <= sea_plate + 2 or top - y0 != depth * COURSE:
+		@warning_ignore("integer_division")
+		if depth > depth_cap + int(t.get("slack", 0)) / COURSE or depth < MIN_DEPTH or mg.y - mg.x > SLOPE + int(t.get("slack", 0)) or mg.x <= sea_plate + 2 or top - y0 != depth * COURSE:
 			continue
 		if best.is_empty() or depth < int(best.depth):
 			best = {"seed": int(t.seed), "origin": [o.x, o.y, o.z], "f": f, "depth": depth, "top": top}
@@ -249,7 +253,7 @@ static func spots_near(sd: int, at: Vector2i, rings: int, p_off: Dictionary = of
 	for e: Dictionary in p_extra:
 		if box.has_point(Vector2i(int(e.x), int(e.z))):
 			out.append({"key": "x%s" % str(e.id), "id": int(e.id), "x": int(e.x), "z": int(e.z), "f": int(e.f), "seed": int(e.seed),
-					"fixed": bool(e.get("fixed", false))})
+					"fixed": bool(e.get("fixed", false)), "slack": PuzzleTemple.SLACK})
 	return out
 
 
@@ -280,6 +284,7 @@ static func begin(w, p: Dictionary) -> int:
 	lay_mouth(w, p)
 	var id: int = WiringDungeon.make_dungeon(w, origin_of(p), int(p.f), int(p.seed))
 	w.dungeons[id]["world"] = str(p.get("region", ""))
+	w.dungeons[id]["depth"] = int(p.depth)   # how far its stair goes, for whoever takes it away
 	laid += 1
 	return id
 

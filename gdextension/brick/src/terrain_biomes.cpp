@@ -1540,7 +1540,7 @@ static BColumn column_base_raw(const GenParams &p, uint32_t seed, int x, int z, 
     if (!col.basin && id != B_BEACH && id != B_RIVER && id != B_SNOWY_BEACH) {
         oh = std::max(cliff_edge, mt * 0.8f * raised);
     }
-    col.amp = (int)std::lround(p.overhang_amount * oh * p.overhang_size_m / BRICK_M);
+    col.amp = (int)std::lround(p.overhang_amount * oh * (1.0f - da.flat) * p.overhang_size_m / BRICK_M);
     col.bound_p = (col.sb + col.amp + 1) * PLATES_PER_CELL - 1;
     const float deepest = std::max(p.caves ? p.cave_max_depth_m : 0.0f, p.ravines ? p.ravine_depth_m : 0.0f);
     col.low_p = (col.sb - col.amp - fbrick(deepest) - 2) * PLATES_PER_CELL;
@@ -2581,17 +2581,24 @@ static std::shared_ptr<RNet> river_build_own(const GenParams &p, uint32_t seed, 
         }
         s.reach = s.hw + s.bank + s.valley;
         s.fall = fall[(size_t)c] != 0;
-        if (p.design != nullptr) {
-            // Back through the meanders, to ask the place it shows at.
-            const float wx = (s.ax + s.bx) * 0.5f, wz = (s.az + s.bz) * 0.5f;
-            float qx = wx, qz = wz;
-            for (int k = 0; k < 3; ++k) {
-                float ux, uz;
-                river_warp(p, seed, qx, qz, ux, uz);
-                qx += wx - ux;
-                qz += wz - uz;
+        if (p.design != nullptr && p.design->any_dry) {
+            // Asked all along it: a stretch is some 60 m, and by its middle alone a
+            // small circle missed the river that ran through it.
+            bool gone = false;
+            for (int e = 0; e < 7 && !gone; ++e) {
+                const float t = (float)e / 6.0f;
+                // Back through the meanders, to ask the place it shows at.
+                const float wx = s.ax + (s.bx - s.ax) * t, wz = s.az + (s.bz - s.az) * t;
+                float qx = wx, qz = wz;
+                for (int k = 0; k < 3; ++k) {
+                    float ux, uz;
+                    river_warp(p, seed, qx, qz, ux, uz);
+                    qx += wx - ux;
+                    qz += wz - uz;
+                }
+                gone = p.design->dry(qx, qz);
             }
-            if (p.design->dry(qx, qz)) {
+            if (gone) {
                 continue;
             }
         }

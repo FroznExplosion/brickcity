@@ -77,7 +77,7 @@ static func look(t: Dictionary, sea_plate: int, ground: Callable) -> Dictionary:
 		out["boxes"] = temple_boxes(PuzzleTemple.plan(int(t.seed), int(t.x), int(t.z), PuzzleTemple.floor_top(g), int(t.f)))
 		out["deep"] = (PuzzleTemple.floor_top(g) - PuzzleTemple.DEPTH * 3) * 0.14
 	else:
-		var p := DungeonWorld.place(t, sea_plate, ground)
+		var p := DungeonWorld.place(t.merged({"slack": 0}, true), sea_plate, ground)
 		if p.is_empty():
 			out.merge({"ok": false, "why": "the land over it is too steep, too uneven or too near the sea"}, true)
 			var y := int(ground.call(int(t.x), int(t.z))) - 60
@@ -90,9 +90,10 @@ static func look(t: Dictionary, sea_plate: int, ground: Callable) -> Dictionary:
 	return out
 
 
-## The ground round a site made such that it can be laid: a flat to raise over
-## all of it ({} when `look` found it well).
-static func flat_for(pv: WorldPreview, t: Dictionary, l: Dictionary) -> Dictionary:
+## The ground round a site made such that it can be laid: the design's features for
+## it, a flat over all of it to the level most of it has, and, where a river cuts
+## its valley through (it does through a flat too), no river.
+static func flat_for(pv: WorldPreview, t: Dictionary, l: Dictionary) -> Array:
 	var all: Rect2i = l.rects[0]
 	if t.kind == "dungeons":
 		for r: Rect2i in l.rects:
@@ -103,8 +104,17 @@ static func flat_for(pv: WorldPreview, t: Dictionary, l: Dictionary) -> Dictiona
 		@warning_ignore("integer_division")
 		hs.append(float(pv.column(all.position.x + all.size.x * (i % 5) / 4, all.position.y + all.size.y * (i / 5) / 4).height_m))
 	hs.sort()
-	return {"kind": "flatten", "x": c.x, "z": c.y, "r": Vector2(all.size).length() * 0.5 * 0.35 / 0.6 + 2.0, "soft": 0.4,
-			"amount": maxf(hs[12], 4.0), "rough": 0.0}
+	var r := Vector2(all.size).length() * 0.5 * 0.35 / 0.7 + 5.0
+	var out: Array = [{"kind": "flatten", "x": c.x, "z": c.y, "r": r, "soft": 0.3, "amount": maxf(hs[12], 4.0), "rough": 0.0}]
+	# (A valley's sides reach some 25 m from its water.)
+	var far := ceili((r + 25.0) / 0.35)
+	for i in 441:
+		@warning_ignore("integer_division")
+		var q := c + Vector2i(i % 21 - 10, i / 21 - 10) * far / 10
+		if bool(pv.column(q.x, q.y).river):
+			out.append({"kind": "no_river", "x": c.x, "z": c.y, "r": r + 40.0, "soft": 0.5, "amount": 0.0, "rough": 0.0})
+			break
+	return out
 
 
 ## THE BUILT ONES a design took away (`now`: the new settings), of the world as it
@@ -124,7 +134,7 @@ static func built(w, sd: int, now: Dictionary, sea_plate: int) -> Array:
 				if not kept.has(key):
 					for e: Dictionary in C.extra:
 						if "x%s" % str(e.id) == key:
-							t = {"x": int(e.x), "z": int(e.z), "f": int(e.f), "seed": int(e.seed), "id": int(e.id), "fixed": bool(e.get("fixed", false))}
+							t = {"x": int(e.x), "z": int(e.z), "f": int(e.f), "seed": int(e.seed), "id": int(e.id), "fixed": bool(e.get("fixed", false)), "slack": PuzzleTemple.SLACK}
 			elif want.off.has(key) and not C.off.has(key):
 				var p := key.split(",")
 				t = C.site_at(sd, Vector2i(int(p[0]), int(p[1])))
@@ -176,5 +186,15 @@ static func _built_dungeon(w, t: Dictionary, sea_plate: int) -> PackedInt32Array
 		if depth == 0:
 			var p := DungeonWorld.place(t, sea_plate, BrickTerrain.generated_plate)
 			depth = int(p.depth) if not p.is_empty() and DungeonWorld.origin_of(p) == o else DungeonWorld.MAX_DEPTH
-		return _grown(dungeon_boxes(int(g.seed), o, int(g.facing), depth), 2)
+		# (Nine plates up: a room may have its works, and ground put back, over its roof.)
+		var out := _grown(dungeon_boxes(int(g.seed), o, int(g.facing), depth), 9)
+		# And what its rooms laid outside their shells: cables in the ground over
+		# a roof, and the bricks they lie in.
+		for rid in g.rooms:
+			var r: Dictionary = w.rooms.get(rid, {})
+			for b: Array in r.get("relay", []):
+				out.append_array(_grown([[b[0], b[1]]], 1))
+			for c: Vector3i in r.get("cables", []):
+				out.append_array(_grown([[c, c]], 2))
+		return out
 	return PackedInt32Array()

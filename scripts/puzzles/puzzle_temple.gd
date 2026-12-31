@@ -80,6 +80,9 @@ const CHANCE := 0.5
 const NEAR := 320
 ## Most the shrine's ground may climb (plates) and still be built on.
 const SLOPE := 15
+## ... and this much more for one the design put there: its map has not every
+## little stream and brick edge, and where it says a temple will stand one does.
+const SLACK := 6
 ## Arrows a temple's shooter holds.
 const ARROWS := 16
 
@@ -660,7 +663,7 @@ static func spots_near(sd: int, at: Vector2i, rings: int, p_off: Dictionary = of
 	var area := Rect2i((r0 - Vector2i(rings, rings)) * REGION, Vector2i.ONE * (2 * rings + 1) * REGION)
 	for e: Dictionary in p_extra:
 		if area.has_point(Vector2i(int(e.x), int(e.z))):
-			out.append({"key": "x%s" % str(e.id), "id": int(e.id), "x": int(e.x), "z": int(e.z), "f": int(e.f), "seed": int(e.seed)})
+			out.append({"key": "x%s" % str(e.id), "id": int(e.id), "x": int(e.x), "z": int(e.z), "f": int(e.f), "seed": int(e.seed), "slack": SLACK})
 	return out
 
 
@@ -675,7 +678,7 @@ static func tend_world(w, sd: int, at: Vector2i, sea_plate: int) -> bool:
 				continue
 			done[t.key] = true
 			var g := ground_of(int(t.x), int(t.z), int(t.f))
-			if g.y - g.x > SLOPE or g.x <= sea_plate + 2:
+			if g.y - g.x > SLOPE + int(t.get("slack", 0)) or g.x <= sea_plate + 2:
 				continue
 			if built_on(int(t.x), int(t.z), int(t.f), g):
 				continue   # never over what a player built (21.12)
@@ -707,7 +710,7 @@ static func sites_near(sd: int, at: Vector2i, sea_plate: int, rings := 2) -> Arr
 		var sk := "%d:%s" % [sd, t.key]   # the seed too: another world, other spots
 		if not _sites.has(sk):
 			var g := ground_of(int(t.x), int(t.z), int(t.f))
-			_sites[sk] = g.y - g.x <= SLOPE and g.x > sea_plate + 2
+			_sites[sk] = g.y - g.x <= SLOPE + int(t.get("slack", 0)) and g.x > sea_plate + 2
 		if bool(_sites[sk]):
 			out.append({"x": int(t.x), "z": int(t.z), "id": int(t.id), "d": Vector2(Vector2i(int(t.x), int(t.z)) - at).length(),
 					"laid": done.has(t.key)})

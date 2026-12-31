@@ -1069,6 +1069,20 @@ Dictionary WorldPreview::boat_way(int x, int z, double width_m, double high_m, d
     return out;
 }
 
+int WorldPreview::top_plate(int x, int z, bool islands) const {
+    const std::shared_ptr<const World> w = get();
+    const GenScope scope(w->mark);
+    const BColumn c = biome_column(w->p, w->seed, x, z);
+    const int from = islands || c.sky_n == 0 ? c.bound_p : std::min(c.ground_p, c.sky_lo[0] * 3 - 1);
+    const int low = floor_to(c.low_p, 3) - 40;
+    for (int yb = floor_to(from, 3); yb > low; --yb) {
+        if (biome_cell(w->p, c, w->seed, x, yb, z) != 0) {
+            return yb * 3 + 2;
+        }
+    }
+    return low * 3 + 2;
+}
+
 double WorldPreview::roof_over(Vector3 at) const {
     const std::shared_ptr<const World> w = get();
     const GenScope scope(w->mark);
@@ -1201,6 +1215,7 @@ void WorldPreview::_bind_methods() {
     ClassDB::bind_method(D_METHOD("way_out", "at"), &WorldPreview::way_out);
     ClassDB::bind_method(D_METHOD("boat_way", "x", "z", "width_m", "high_m", "deep_m"), &WorldPreview::boat_way);
     ClassDB::bind_method(D_METHOD("roof_over", "at"), &WorldPreview::roof_over);
+    ClassDB::bind_method(D_METHOD("top_plate", "x", "z", "islands"), &WorldPreview::top_plate);
     ClassDB::bind_method(D_METHOD("moved_squares", "was", "records", "size"), &WorldPreview::moved_squares);
     ClassDB::bind_method(D_METHOD("trail_profile", "pts", "bridges"), &WorldPreview::trail_profile, DEFVAL(PackedInt32Array()));
     BIND_ENUM_CONSTANT(RAISE);
