@@ -28,7 +28,8 @@ moving**. When that one then falls away, nothing wakes the frozen one:
 * the watchdog (`_audit_settled`) wakes only a piece with nothing under it **and** nothing touching
   it -- one leaning on a wall or the stump stays;
 * the backstop (`SETTLE_MAX_MS`, 12 s) freezes anything slower than 2 m/s wherever it is, so a
-  piece riding a big section that is sliding slowly is frozen on it.
+  piece riding a big section that is sliding slowly is frozen on it. (Since 2026-12-31 only one
+  that is also getting nowhere, `SETTLE_MAX_ROOM`; `Docs/CollapseNext.md` item 31.)
 
 ### 1.2 "Any damage spawns everything inside, then it falls"
 An undamaged building between `PROMOTE_RANGE` (28 m) and `SHELL_DETAIL_RANGE` (110 m) is a shell with

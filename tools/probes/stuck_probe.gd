@@ -44,12 +44,18 @@ const RAKE_EVERY := 12
 const RAKES := 12
 const MIN_BRICKS := 9           ## smaller is crumbs and rubble
 const WATCH_TICKS := 900
+const TRAIL := 180              ## ticks of its way a piece is remembered by, for --why
 const STEP_POINTS := 24000      ## samples a pair may cost
 
 var _pass := 0
 var _fail := 0
 var city: Node3D
 var _froze := {}   ## BrickIsland -> [where it was last frozen, the tick, its bricks then]
+var _why := false
+var _trail := {}   ## BrickIsland -> its last TRAIL transforms, a tick each (--why)
+var _met := {}     ## BrickIsland -> what it touched the tick before (--why)
+var _how := {}     ## BrickIsland -> how it was frozen, in words (--why)
+var _seen_rule := [0, 0, 0]
 var im: IslandManager
 var w: BrickWorld
 
@@ -87,7 +93,12 @@ func _run() -> void:
 	w = city.world
 	city.respawn_buildings = false
 	im.piece_settled.connect(func(isl: BrickIsland) -> void:
-		_froze[isl] = [isl.chunk_transform(), Engine.get_physics_frames(), w.get_alive_block_count(isl.chunk)])
+		_froze[isl] = [isl.chunk_transform(), Engine.get_physics_frames(), w.get_alive_block_count(isl.chunk)]
+		if _why:
+			_note_freeze(isl))
+	_why = "--why" in OS.get_cmdline_user_args()
+	if _why:
+		physics_frame.connect(_watch)
 	var picks: Array = []
 	for b in city.registry.buildings:
 		if not b.is_build() and not b.toppled and not city._wide_ids.has(b.id):
@@ -140,11 +151,23 @@ func _run() -> void:
 		if still >= 45:
 			quiet = t
 			break
+	if quiet < 0:
+		for isl in im.islands:
+			if isl.is_valid() and not isl.settled and not isl.disposable:
+				print("  still moving: %s, going %.2f (part %.2f), r %.1f, tries %d, crushed %d, slow for %d ms, jitter %d, old %d, window %d, bigger on it %s, on one moving %s; on %s" % [
+						_say(isl), isl.body.linear_velocity.length(), IslandManager._part_speed(isl), isl.reach,
+						isl.unsupported_tries, isl.crushes, IslandManager.clock_ms() - isl.slow_since if isl.slow_since else -1,
+						IslandManager.clock_ms() - isl.jitter_since if isl.jitter_since else -1,
+						IslandManager.clock_ms() - isl.old_since if isl.old_since else -1, im._slow_window(isl),
+						im._under_bigger(isl), im._resting_on_moving(isl), str(_met.get(isl, {}))])
+		for p in city._shell_pieces:
+			if is_instance_valid(p):
+				print("  still moving: a shell piece, %.2f m/s" % p.linear_velocity.length())
 	var found := _survey()
 	var r := im.report()
-	print("  %d piece(s) of %d+ bricks, %d asleep, still after %s tick(s); undone %d (%d over), crushed %s, by rule %d, by age %d, tipped %d, audit %d" % [
+	print("  %d piece(s) of %d+ bricks, %d asleep, still after %s tick(s); undone %d (%d over), crushed %s, posts %d, by rule %d, by age %d, tipped %d, audit %d" % [
 			found.pieces, MIN_BRICKS, im.dormant.size(), str(quiet) if quiet >= 0 else "never",
-			int(r.get("launches_undone", 0)), int(r.get("passings_ended", 0)), str(r.get("crushed", 0)), int(r.settled_by_rule), int(r.settled_by_age),
+			int(r.get("launches_undone", 0)), int(r.get("passings_ended", 0)), str(r.get("crushed", 0)), im.posts_freed, int(r.settled_by_rule), int(r.settled_by_age),
 			im.perched_tipped, im.audit_woken])
 	var shells := ""
 	for p in city._shell_pieces:
@@ -251,7 +274,27 @@ func _all_go() -> Array:
 	for isl: BrickIsland in at:
 		isl.body.can_sleep = false
 		im.hold_awake(isl, 60000)
-	await _ticks(LET_GO_TICKS)
+	var began := {}   # piece -> [tick it had gone EASED, the way it had, fastest it went, fastest up]
+	for t in LET_GO_TICKS:
+		await physics_frame
+		for isl: BrickIsland in at:
+			if not isl.is_valid():
+				continue
+			var row: Array = began.get(isl, [-1, Vector3.ZERO, 0.0, 0.0])
+			row[2] = maxf(row[2], isl.body.linear_velocity.length())
+			row[3] = maxf(row[3], isl.body.linear_velocity.y)
+			if row[0] < 0 and isl.body.global_position.distance_to(at[isl][0]) > EASED:
+				row[0] = t
+				row[1] = isl.body.global_position - at[isl][0]
+			began[isl] = row
+	if _why:
+		var order: Array = began.keys().filter(func(x) -> bool: return began[x][0] >= 0)
+		order.sort_custom(func(a, c) -> bool: return began[a][0] < began[c][0])
+		for isl: BrickIsland in order:
+			var gone: Vector3 = (isl.body.global_position - at[isl][0]) if isl.is_valid() else Vector3.ZERO
+			print("    let go +%3d: first %s, in all %s, top %.1f m/s, up %.1f: %s\n         %s" % [began[isl][0],
+					(began[isl][1] as Vector3).snapped(Vector3.ONE * 0.1), gone.snapped(Vector3.ONE * 0.1), began[isl][2], began[isl][3],
+					at[isl][1], _how.get(isl, "never frozen by the tick")])
 	var n := 0
 	var bricks := 0
 	var eased := 0
@@ -279,7 +322,7 @@ func _gone(isl: BrickIsland) -> float:
 func _say(isl: BrickIsland) -> String:
 	return "p%d (%d bricks, %s, %.1f s old%s)" % [isl.piece_id, w.get_alive_block_count(isl.chunk),
 			("settled" if isl.settled else ("landed" if isl.landed else "in the air")) + ", %.1f m from where it came loose" % _gone(isl),
-			(Time.get_ticks_msec() - isl.born_ms) / 1000.0,
+			(IslandManager.clock_ms() - isl.born_ms) / 1000.0,
 			", from %s" % isl.census_from if isl.census_from != "" else ""]
 
 
@@ -332,3 +375,58 @@ func _shots(worst: Array) -> void:
 			var path := "res://shots/stuck_%s_%s_%s_%d_%d.png" % [_arg("pick", "0"), _arg("how", "ring"), worst[k][2], k, side]
 			root.get_texture().get_image().save_png(ProjectSettings.globalize_path(path))
 			print("  --   saved %s" % path)
+
+
+## --why: a tick of every moving piece's way, and what it touches.
+func _watch() -> void:
+	for isl in im.islands:
+		if not isl.is_valid() or isl.settled or isl.disposable:
+			continue
+		var way: Array = _trail.get(isl, [])
+		way.append(isl.body.global_transform)
+		if way.size() > TRAIL:
+			way.pop_front()
+		_trail[isl] = way
+		if IslandManager._part_speed(isl) > 2.0:
+			continue
+		var st := PhysicsServer3D.body_get_direct_state(isl.body.get_rid())
+		var on := {}
+		for i in st.get_contact_count():
+			var o := st.get_contact_collider_object(i) as Node3D
+			var name := "world"
+			if o is RigidBody3D:
+				var other := im.find_by_body(o)
+				name = "p%d/%d%s" % [other.piece_id, w.get_alive_block_count(other.chunk), "f" if other.settled else "m"] \
+						if other != null else "body"
+			elif o != null:
+				name = str(o.name)
+			var ny := st.get_contact_local_normal(i).y
+			name += " under" if ny > 0.7 else (" over" if ny < -0.7 else " side")
+			on[name] = int(on.get(name, 0)) + 1
+		_met[isl] = on
+
+
+func _note_freeze(isl: BrickIsland) -> void:
+	var rule := "at rest"
+	if im.settled_jittering > _seen_rule[2]:
+		rule = "jittering (or another was)"
+	elif im.settled_by_rule > _seen_rule[0]:
+		rule = "slow"
+	elif im.settled_by_age > _seen_rule[1]:
+		rule = "old"
+	_seen_rule = [im.settled_by_rule, im.settled_by_age, im.settled_jittering]
+	var way: Array = _trail.get(isl, [])
+	var window := ceili(im._slow_window(isl) * Engine.physics_ticks_per_second / 1000.0)
+	var gone := 0.0
+	var turned := 0.0
+	var by_then := ""
+	if not way.is_empty():
+		for back in [window, window * 2]:
+			var was: Transform3D = way[maxi(0, way.size() - 1 - back)]
+			var now: Transform3D = way[-1]
+			gone = was.origin.distance_to(now.origin)
+			turned = was.basis.get_rotation_quaternion().angle_to(now.basis.get_rotation_quaternion())
+			by_then += " %.2f m + %.2f m at its end in %d ticks;" % [gone, turned * isl.reach, back]
+	_how[isl] = "frozen %s at %d, going %.2f (part %.2f), r %.1f:%s tries %d; on %s" % [rule, Engine.get_physics_frames(),
+			isl.left_linear.length(), maxf(isl.left_linear.length(), isl.left_angular.length() * isl.reach), isl.reach, by_then,
+			isl.unsupported_tries, str(_met.get(isl, {}))]
