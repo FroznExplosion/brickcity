@@ -608,6 +608,8 @@ func _exit_tree() -> void:
 	_teardown()
 	BrickTerrain.set_generator(0)
 	MineBuildings.set_design({})
+	PuzzleTemple.set_design({})
+	DungeonWorld.set_design({})
 	BrickTerrain.set_deep_tier(false)
 	BrickTerrain.reset_gen_params()
 	BrickTerrain.set_coarse_smooth_step(8)
@@ -705,6 +707,10 @@ func generate(s: Dictionary) -> void:
 	hall_lights.open(settings.design)
 	boats.open(self, settings.design, save_path().get_basename() + ".boats")
 	MineBuildings.set_design(settings.design.towns)
+	PuzzleTemple.set_design(settings.design.temples)
+	DungeonWorld.set_design(settings.design.dungeons)
+	if waypoints != null:
+		waypoints._dungeons.clear()
 	# The ground's brick fill (Docs/TerrainRegions.md 11). Stage B: held, not
 	# drawn yet; region_fit_probe reads the same settings.
 	var fill: Dictionary = settings.get("bricks", Presets.DEFAULT_BRICKS)
@@ -1690,7 +1696,22 @@ func portal_loaded(feet: Vector3) -> bool:
 		var c := Vector3i(floori(feet.x / stud), floori(feet.y / plate), floori(feet.z / stud))
 		if not _deep.ready_box(c - Vector3i(8, 6, 8), c + Vector3i(8, 12, 8)):
 			return false
-	return true
+	return _floor_in(feet)
+
+
+## Is the floor under `feet` one to stand on yet? A tile's collision goes in a
+## few boxes a frame after it is drawn: put down before it, the player fell
+## through the ground (Walk here, 2026-12-31).
+func _floor_in(feet: Vector3) -> bool:
+	var c := Vector3i(floori(feet.x / BrickWorld.get_stud_metres()), floori(feet.y / BrickWorld.get_plate_metres()), floori(feet.z / BrickWorld.get_stud_metres()))
+	var solid := false
+	for p in range(-1, 5):
+		solid = solid or BrickTerrain.solid_at(c.x, c.y - p, c.z) != 0
+	if not solid:
+		return true   # water, or a drop: nothing to wait for
+	var from := to_global(feet + Vector3.UP * 0.6)
+	return not get_world_3d().direct_space_state.intersect_ray(
+			PhysicsRayQueryParameters3D.create(from, from + Vector3.DOWN * 1.8, 1)).is_empty()
 
 
 func _portal_land(feet: Vector3, dir: Vector3, vel: Vector3) -> void:
@@ -3816,6 +3837,12 @@ func built_towns_gone(now: Dictionary) -> Array:
 	return out
 
 
+## The temples and dungeons built here that `now`'s design takes away.
+func built_sites_gone(now: Dictionary) -> Array:
+	return preload("res://scripts/terrain/design_sites.gd").built(wiring, int(settings.seed), now.design,
+			floori(float(settings.gen.get("sea_m", 20.0)) / BrickWorld.get_plate_metres()))
+
+
 ## Did a town's tower go up on this plot?
 func building_at(corner: Vector2i, size: Vector2i) -> bool:
 	var plot := Rect2i(corner, size)
@@ -3831,7 +3858,9 @@ func building_at(corner: Vector2i, size: Vector2i) -> bool:
 ## nothing of it is loaded.
 func _open_design() -> void:
 	var rects: Array = settings.get("clear_rects", [])
+	var sites: Array = settings.get("clear_sites", [])
 	settings.erase("clear_rects")
+	settings.erase("clear_sites")
 	if str(settings.get("world_id", "")) == "":
 		var stem := save_path().get_basename()
 		var kept := Design.load_world(stem + ".world")
@@ -3844,9 +3873,9 @@ func _open_design() -> void:
 	if str(settings.get("world_id", "")) == "":
 		return
 	Design.save_world(save_path().get_basename() + ".world", settings)
-	if not rects.is_empty():
+	if not rects.is_empty() or not sites.is_empty():
 		print("[mine] design: %d changed cells cleared in %d areas" % [
-				Design.clear_saved(save_path().get_basename(), rects), rects.size()])
+				Design.clear_saved(save_path().get_basename(), rects, sites), rects.size() + sites.size()])
 
 
 ## The brick fill's calibration file: per seed, generator AND fill settings

@@ -73,6 +73,10 @@ void Design::index() {
     ub_.clear();
     sb_.clear();
     pieces_.clear();
+    any_dry = false;
+    for (const DesignFeature &f : features) {
+        any_dry = any_dry || f.kind == DK_NO_RIVER;
+    }
     any_sea = false;
     auto put = [](std::unordered_map<int64_t, std::vector<uint32_t>> &m, float g, float x0, float z0, float x1,
                        float z1, uint32_t id) {
@@ -176,6 +180,9 @@ DesignAt Design::at(int x, int z) const {
                         if (f.rough > 0.0f && f.amount > 0.0f) {
                             o.ridge = std::max(o.ridge, f.rough * feature_weight(f, fx, fz) * clamp01((f.amount - 15.0f) / 30.0f));
                         }
+                        break;
+                    case DK_FLATTEN:
+                        o.flat = std::max(o.flat, feature_weight(f, fx, fz));
                         break;
                     case DK_BIOME:
                         if (patch_weight(f, fx, fz) > 0.5f) {
@@ -370,6 +377,22 @@ int Design::dug(float fx, float fy, float fz) const {
         }
     }
     return else_is;
+}
+
+bool Design::roof_holds(float x0, float y0, float z0, float x1, float y1, float z1) const {
+    for (const DesignTunnel &t : tunnels) {
+        if (t.op != DIG_ROOM || !t.hold) {
+            continue;
+        }
+        const float w = std::max(t.r, t.r2) * 1.2f + 1.0f;
+        if (x1 < std::min(t.ax, t.bx) - w || x0 > std::max(t.ax, t.bx) + w
+                || z1 < std::min(t.az, t.bz) - w || z0 > std::max(t.az, t.bz) + w
+                || y1 < std::min(t.ay, t.by) || y0 > std::max(t.ay, t.by) + std::max(t.h, t.h2) * 1.3f + 40.0f) {
+            continue;
+        }
+        return true;
+    }
+    return false;
 }
 
 int Design::dug_floor(float fx, float fy, float fz) const {
@@ -735,6 +758,7 @@ std::shared_ptr<Design> design_from_dict(const Dictionary &d) {
                 dig.h2 = at(hs, n / 3, e.get("h", 5.0));
                 dig.rough = clamp01((float)(double)e.get("rough", 0.7));
                 dig.sea = (bool)e.get("sea", false);
+                dig.hold = (bool)e.get("hold", true);
                 dig.floor = std::min(std::max((int)e.get("floor", 0), 0), (int)MATERIAL_COUNT - 1);
             }
             out->tunnels.push_back(dig);

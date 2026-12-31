@@ -75,7 +75,15 @@ var capturing := false
 var prev_speed := 0.0
 var peak_speed := 0.0
 var max_speed_lost := 0.0
-var born_ms := 0
+## Half the length of what is left of it, and the middle of that from its body's
+## origin (IslandManager._measure). `radius` is a sphere round the origin that holds
+## the piece as it was made; one brick left of a tower had 55 m of it.
+var reach := 0.0
+var mid := Vector3.ZERO
+## Since when it has been awake but for moments: its age, for the rule that nothing
+## may move for good (IslandManager.RESTLESS_MS).
+var restless_since := 0
+var born_ms := 0   ## IslandManager.clock_ms, as every time here: of physics, not of the wall
 var settled := false
 ## When it came to rest, for the debris cap's eviction order. `born_ms` is when
 ## it was CUT, which for a piece that tumbled for ten seconds is a different
@@ -155,7 +163,7 @@ var ripple_pending := false
 ## (IslandManager.SUPPORT_TRIES).
 var unsupported_tries := 0
 ## Something outside physics is holding this piece up or pushing it about --
-## a tornado's wind -- until this time (Time.get_ticks_msec). It does not settle
+## a tornado's wind -- until this time (IslandManager.clock_ms). It does not settle
 ## before then, however slow it is: slow in the wind is not at rest.
 ## IslandManager.hold_awake.
 var hold_until_ms := 0
@@ -171,6 +179,9 @@ var passing: Array = []
 ## How often it has had bricks crushed out of it, or out of what it lay in, as it
 ## came to rest (IslandManager._crush_overlap).
 var crushes := 0
+## It has been let go once from under a heavier piece that came to rest on it
+## (IslandManager._free_posts).
+var was_post := false
 ## The tick something last pushed it on purpose (IslandManager.push_near).
 var pushed_tick := -1
 ## Ticks in a row it has been going faster than IMPACT_MIN_SPEED, up to the
@@ -210,6 +221,10 @@ var air_ticks := 0
 ## When it last went slower than IslandManager.SETTLE_JITTER_SPEED, landed, and
 ## stayed so (0: it has not). See SETTLE_JITTER_SPEED.
 var jitter_since := 0
+var jitter_at := Transform3D.IDENTITY   ## where it lay then (SETTLE_JITTER_ROOM)
+## The same for one too old to wait for (IslandManager.SETTLE_MAX_ROOM).
+var old_since := 0
+var old_at := Transform3D.IDENTITY
 ## Non-zero when this island is a single brick drawn from a shared MultiMesh
 ## rather than its own MeshInstance3D. The key is the brick's box size.
 var mm_key := Vector3.ZERO

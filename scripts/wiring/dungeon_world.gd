@@ -76,7 +76,9 @@ static var laid := 0
 static var ground_fn := Callable()
 
 
-static func _ground(x: int, z: int) -> int:
+static func _ground(x: int, z: int, ground := Callable()) -> int:
+	if ground.is_valid():
+		return int(ground.call(x, z))
 	if ground_fn.is_valid():
 		return int(ground_fn.call(x, z))
 	return BrickTerrain.ground_surface_plate(x, z)
@@ -86,7 +88,8 @@ static func _ground(x: int, z: int) -> int:
 
 ## The dungeon of region `r` from the world's seed, or {}: {x, z, seed, f}
 ## (the entry's origin stud, the facing tried first).
-static func site_at(sd: int, r: Vector2i) -> Dictionary:
+## `t_off`, `t_extra`: the towns of a design (MineBuildings.towns_near).
+static func site_at(sd: int, r: Vector2i, t_off: Dictionary = MineBuildings.town_off, t_extra: Array = MineBuildings.town_extra) -> Dictionary:
 	var s := sd & 0x3FFFFFFF
 	if BrickTerrain.hashf(r.x, r.y, s ^ 0xD6E1) >= CHANCE:
 		return {}
@@ -94,21 +97,21 @@ static func site_at(sd: int, r: Vector2i) -> Dictionary:
 	var x := r.x * REGION + half + int((BrickTerrain.hashf(r.x, r.y, s ^ 0xD6E2) - 0.5) * half)
 	var z := r.y * REGION + half + int((BrickTerrain.hashf(r.x, r.y, s ^ 0xD6E3) - 0.5) * half)
 	var spot := Vector2i(x, z)
-	if near_other(sd, spot):
+	if near_other(sd, spot, t_off, t_extra):
 		return {}
 	return {"x": x, "z": z, "f": int(BrickTerrain.hashf(r.x, r.y, s ^ 0xD6E4) * 4.0) % 4,
 			"seed": int(BrickTerrain.hashf(r.x, r.y, s ^ 0xD6E5) * 100000.0)}
 
 
 ## Is stud `spot` within KEEP of a temple's spot or a town's middle?
-static func near_other(sd: int, spot: Vector2i) -> bool:
+static func near_other(sd: int, spot: Vector2i, t_off: Dictionary = MineBuildings.town_off, t_extra: Array = MineBuildings.town_extra) -> bool:
 	var rt := Vector2i(floori(float(spot.x) / PuzzleTemple.REGION), floori(float(spot.y) / PuzzleTemple.REGION))
 	for dz in range(-1, 2):
 		for dx in range(-1, 2):
 			var t := PuzzleTemple.site_at(sd, rt + Vector2i(dx, dz))
 			if not t.is_empty() and Vector2(int(t.x), int(t.z)).distance_to(Vector2(spot)) < KEEP:
 				return true
-	for t: Dictionary in MineBuildings.towns_near(sd, spot, 1):
+	for t: Dictionary in MineBuildings.towns_near(sd, spot, 1, t_off, t_extra):
 		if Vector2(t.mid).distance_to(Vector2(spot)) < KEEP:
 			return true
 	return false
@@ -129,7 +132,7 @@ static func pieces(sd: int, o: Vector3i, f: int) -> Array:
 
 ## The lowest ground over the chain (every room's shell, sampled every 3
 ## studs and at its edges), and its highest roof plate over the entry's floor.
-static func chain_ground(sd: int, x: int, z: int, f: int) -> Vector2i:
+static func chain_ground(sd: int, x: int, z: int, f: int, ground := Callable()) -> Vector2i:
 	var low := 1 << 30
 	var roof := -(1 << 30)
 	for pc: Array in pieces(sd, Vector3i(x, 0, z), f):
@@ -141,7 +144,7 @@ static func chain_ground(sd: int, x: int, z: int, f: int) -> Vector2i:
 		for i in _steps(-4, wd + 3):
 			for k in _steps(-1, lng):
 				var c := WiringDungeon.at(r, i, 0, k)
-				low = mini(low, _ground(c.x, c.z))
+				low = mini(low, _ground(c.x, c.z, ground))
 	return Vector2i(low, roof)
 
 
@@ -157,7 +160,7 @@ static func _steps(a: int, b: int) -> Array:
 
 ## The lowest and highest ground under the mouth of a dungeon at `o` facing
 ## `f` whose stair is `depth` courses: Vector2i(low, high).
-static func mouth_ground(o: Vector3i, f: int, depth: int) -> Vector2i:
+static func mouth_ground(o: Vector3i, f: int, depth: int, ground := Callable()) -> Vector2i:
 	var r := {"origin": o, "facing": f}
 	var k1 := -2 - 2 * depth
 	var lo := 1 << 30
@@ -165,7 +168,7 @@ static func mouth_ground(o: Vector3i, f: int, depth: int) -> Vector2i:
 	for i in _steps(-WALL, 5 + WALL):
 		for k in _steps(k1 - LANDING - WALL - 5, k1):
 			var c := WiringDungeon.at(r, i, 0, k)
-			var g := _ground(c.x, c.z)
+			var g := _ground(c.x, c.z, ground)
 			lo = mini(lo, g)
 			hi = maxi(hi, g)
 	return Vector2i(lo, hi)
@@ -174,12 +177,16 @@ static func mouth_ground(o: Vector3i, f: int, depth: int) -> Vector2i:
 ## Where the dungeon of site `t` goes, or {} if nowhere: {seed, origin (the
 ## entry's: its floor top's plate), f, depth (the stair's courses), top (the
 ## mouth's floor top plate)}. Of the four facings the one with the
-## shallowest stair.
-static func place(t: Dictionary, sea_plate: int) -> Dictionary:
+## shallowest stair (a site `fixed`: its own facing
+## where that can be, as the designer drew it). `ground`: a top
+## plate at (x, z), the live world's without one.
+static func place(t: Dictionary, sea_plate: int, ground := Callable()) -> Dictionary:
 	var best := {}
 	for n in 4:
+		if n > 0 and bool(t.get("fixed", false)) and not best.is_empty():
+			break
 		var f := (int(t.get("f", 0)) + n) % 4
-		var cg := chain_ground(int(t.seed), int(t.x), int(t.z), f)
+		var cg := chain_ground(int(t.seed), int(t.x), int(t.z), f, ground)
 		if cg.x <= sea_plate + 2:
 			continue
 		# The entry's floor top on a course line, the highest roof COVER
@@ -192,15 +199,16 @@ static func place(t: Dictionary, sea_plate: int) -> Dictionary:
 		var mg := Vector2i.ZERO
 		var top := 0
 		for it in 4:
-			mg = mouth_ground(o, f, depth)
+			mg = mouth_ground(o, f, depth, ground)
 			top = (floori(float(mg.y) / COURSE) + 1) * COURSE + COURSE
 			@warning_ignore("integer_division")
 			var d2 := (top - y0) / COURSE
 			if d2 == depth:
 				break
 			depth = d2
-		mg = mouth_ground(o, f, depth)
-		if depth > depth_cap or depth < MIN_DEPTH or mg.y - mg.x > SLOPE or mg.x <= sea_plate + 2 or top - y0 != depth * COURSE:
+		mg = mouth_ground(o, f, depth, ground)
+		@warning_ignore("integer_division")
+		if depth > depth_cap + int(t.get("slack", 0)) / COURSE or depth < MIN_DEPTH or mg.y - mg.x > SLOPE + int(t.get("slack", 0)) or mg.x <= sea_plate + 2 or top - y0 != depth * COURSE:
 			continue
 		if best.is_empty() or depth < int(best.depth):
 			best = {"seed": int(t.seed), "origin": [o.x, o.y, o.z], "f": f, "depth": depth, "top": top}
@@ -211,6 +219,44 @@ static func origin_of(p: Dictionary) -> Vector3i:
 	return Vector3i(int(p.origin[0]), int(p.origin[1]), int(p.origin[2]))
 
 
+## What the world's design (Docs/WorldDesigner.md 15) says of the dungeons, as
+## PuzzleTemple's: `off` by region key, `extra` [{id, x, z, f, seed, fixed}].
+static var off := {}
+static var extra: Array = []
+
+
+static func set_design(e) -> void:
+	off = (e.get("off", {}) as Dictionary).duplicate() if e is Dictionary else {}
+	extra = (e.get("extra", []) as Array).duplicate(true) if e is Dictionary else []
+
+
+## Every dungeon spot of the regions `rings` round stud `at`, the design's too:
+## [{"key", "id", "x", "z", "f", "seed", "fixed"}]. `towns`: a design's, {off,
+## extra}, the world's own without one.
+static func spots_near(sd: int, at: Vector2i, rings: int, p_off: Dictionary = off, p_extra: Array = extra, towns := {}) -> Array:
+	var out: Array = []
+	var t_off: Dictionary = towns.get("off", MineBuildings.town_off)
+	var t_extra: Array = towns.get("extra", MineBuildings.town_extra)
+	var r0 := Vector2i(floori(float(at.x) / REGION), floori(float(at.y) / REGION))
+	for dz in range(-rings, rings + 1):
+		for dx in range(-rings, rings + 1):
+			var r := r0 + Vector2i(dx, dz)
+			var key := "%d,%d" % [r.x, r.y]
+			if p_off.has(key):
+				continue
+			var t := site_at(sd, r, t_off, t_extra)
+			if not t.is_empty():
+				t["key"] = key
+				t["id"] = int(t.seed)
+				out.append(t)
+	var box := Rect2i((r0 - Vector2i(rings, rings)) * REGION, Vector2i.ONE * (2 * rings + 1) * REGION)
+	for e: Dictionary in p_extra:
+		if box.has_point(Vector2i(int(e.x), int(e.z))):
+			out.append({"key": "x%s" % str(e.id), "id": int(e.id), "x": int(e.x), "z": int(e.z), "f": int(e.f), "seed": int(e.seed),
+					"fixed": bool(e.get("fixed", false)), "slack": PuzzleTemple.SLACK})
+	return out
+
+
 # --- laying -------------------------------------------------------------------------
 
 ## The world (MineWorld, every half second): the dungeons near stud `at` not
@@ -218,24 +264,14 @@ static func origin_of(p: Dictionary) -> Vector3i:
 ## mouth laid now, its chain a piece a wiring tick). True if one was begun.
 static func tend_world(w, sd: int, at: Vector2i, sea_plate: int) -> bool:
 	if queue.is_empty():
-		var r0 := Vector2i(floori(float(at.x) / REGION), floori(float(at.y) / REGION))
-		for dz in range(-1, 2):
-			for dx in range(-1, 2):
-				var r := r0 + Vector2i(dx, dz)
-				var key := "%d,%d" % [r.x, r.y]
-				if done.has(key):
-					continue
-				var t := site_at(sd, r)
-				if t.is_empty():
-					done[key] = true
-					continue
-				if Vector2(int(t.x), int(t.z)).distance_to(Vector2(at)) > NEAR:
-					continue
-				done[key] = true
-				var p := place(t, sea_plate)
-				if not p.is_empty():
-					p["region"] = key
-					queue.append(p)
+		for t: Dictionary in spots_near(sd, at, 1):
+			if done.has(t.key) or Vector2(int(t.x), int(t.z)).distance_to(Vector2(at)) > NEAR:
+				continue
+			done[t.key] = true
+			var p := place(t, sea_plate)
+			if not p.is_empty():
+				p["region"] = t.key
+				queue.append(p)
 	if queue.is_empty():
 		return false
 	begin(w, queue.pop_front())
@@ -248,6 +284,7 @@ static func begin(w, p: Dictionary) -> int:
 	lay_mouth(w, p)
 	var id: int = WiringDungeon.make_dungeon(w, origin_of(p), int(p.f), int(p.seed))
 	w.dungeons[id]["world"] = str(p.get("region", ""))
+	w.dungeons[id]["depth"] = int(p.depth)   # how far its stair goes, for whoever takes it away
 	laid += 1
 	return id
 

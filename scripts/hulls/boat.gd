@@ -76,8 +76,9 @@ var late_ticks := 0
 var work_us := 0.0
 
 
-## A boat of seed `sd` at `at`, its ghost in `ghost_hulls` (a GhostHulls).
-static func launch(parent: Node, sd: int, at: Transform3D, ghost_hulls) -> Boat:
+## A boat of seed `sd` at `at`, its ghost in `ghost_hulls` (a GhostHulls);
+## `lost`: the bricks it has no more (SpaceStation.gone, as it was put away).
+static func launch(parent: Node, sd: int, at: Transform3D, ghost_hulls, lost := PackedInt32Array()) -> Boat:
 	var d := OrbitalData.new()
 	d.kind = "boat"
 	d.layout = "generated"
@@ -96,6 +97,7 @@ static func launch(parent: Node, sd: int, at: Transform3D, ghost_hulls) -> Boat:
 	b.setup(d)
 	b.global_transform = at
 	b.prepare()
+	b.restore_gone(lost)
 	b.activate()
 	b.sea = BrickWave.get_sea_level()
 	# Its holes flood from its sea (Docs/Hulls.md 5).
@@ -176,6 +178,66 @@ func ghost_pulls() -> bool:
 	return true
 
 
+## Whoever is on its deck stays its crew this far over it, metres: a hop, or the
+## deck dropping away under them on a swell. SpaceStation's 0.5 over the bulwark
+## left 8 cm over a standing body's middle, and a bigger wave put them off and on
+## again, thrown along at the boat's own speed (2026-12-31).
+const HEADROOM := 2.6
+
+
+func ghost_holds(g: Vector3) -> bool:
+	var l := (ghost_slot * frame).affine_inverse() * g
+	var stud := BrickWorld.get_stud_metres()
+	return l.x > -0.5 and l.z > -0.5 and l.y > -0.5 and l.x < data.fx * stud + 0.5 \
+			and l.z < data.fz * stud + 0.5 and l.y < height + HEADROOM
+
+
+# --- drawn between the ticks ---------------------------------------------------
+#
+# It moves a physics tick at a time (30 a second), and is drawn every frame. The
+# engine's own interpolation draws its bricks between two ticks and leaves its
+# node AT the last one, which is what the crew's view (ghost_to_real), the sea cut
+# out of it (HullMasks) and its rays go by: ridden, the view shook 15 cm a frame
+# against the deck (2026-12-31). So its node itself is put between the ticks for
+# the frames (`_process`), and back where it really is before each tick. In its
+# parent's space: a shift of the world's origin is no move.
+
+var _tick_was := Transform3D()
+var _tick_is := Transform3D()
+var _shown_at := Transform3D()
+var _shown := false
+
+
+func _enter_tree() -> void:
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	process_priority = -1   # before the view, the masks
+	if not get_tree().physics_frame.is_connected(_to_tick):
+		get_tree().physics_frame.connect(_to_tick)
+
+
+## A tick begins (before any node's): its node back where the last one left it.
+func _to_tick() -> void:
+	if _shown:
+		_shown = false
+		if transform.is_equal_approx(_shown_at):
+			transform = _tick_is
+		# (Else something put it elsewhere since: from there.)
+	_tick_was = transform
+
+
+func _process(delta: float) -> void:
+	if riding:
+		if _shown and not transform.is_equal_approx(_shown_at):
+			_shown = false
+			_tick_was = transform
+		if not _shown:
+			_tick_is = transform
+			_shown = true
+		transform = _tick_was.interpolate_with(_tick_is, Engine.get_physics_interpolation_fraction())
+		_shown_at = transform
+	super(delta)
+
+
 func _physics_process(delta: float) -> void:
 	if chunk < 0 or not bricked or air == null:
 		return
@@ -253,6 +315,8 @@ func _float_threaded(dt: float) -> void:
 
 
 func _exit_tree() -> void:
+	if get_tree().physics_frame.is_connected(_to_tick):
+		get_tree().physics_frame.disconnect(_to_tick)
 	# Its job reads this boat: let it finish before the boat goes (teardown, not play).
 	if _job >= 0:
 		WorkerThreadPool.wait_for_task_completion(_job)

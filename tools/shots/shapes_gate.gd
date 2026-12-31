@@ -2,7 +2,7 @@ extends RefCounted
 ## -- --gate=shapes (Docs/WorldDesigner.md 9-13): the designer's big shapes used
 ## the player's way, then the world they made stood in.
 ##
-##   godot --path . scenes/terrain_test.tscn -- --gate=shapes [--part=tools|sea|land|bridges]
+##   godot --path . scenes/terrain_test.tscn -- --gate=shapes [--part=tools|sea|land|bridges|sites|boat]
 ##
 ## tools  every new tool clicked once: a cave shape, an overhang, an arch, a
 ##        bridge, a trail over a river, a stamp kept, turned and put down; moved,
@@ -13,9 +13,16 @@ extends RefCounted
 ## land   a great cavern stood in and seen from outside.
 ## bridges  one of each kind over a valley, each walked over by the player's keys.
 ##
+## sites  a temple and a dungeon put down by a click, turned, moved, built; moved
+##        once built: asked, the old rooms gone, the new built. One on a slope fixed.
+## boat   in a plain world: the boat item put on the sea, sailed bow first, shot, the
+##        world opened again with the hole still in it, mended with wood, taken up;
+##        one sunk is given up.
+##
 ## user://dev/shapes_*.png; "[shapes-gate] PASS" at the end.
 
 const Shapes := preload("res://scripts/terrain/design_shapes.gd")
+const Sites := preload("res://scripts/terrain/design_sites.gd")
 const Stamps := preload("res://scripts/terrain/design_stamps.gd")
 
 var _w: Node
@@ -43,7 +50,7 @@ func _run() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--part="):
 			part = a.get_slice("=", 1)
-	for p: Array in [["tools", _tools], ["sea", _sea], ["land", _land], ["bridges", _bridges]]:
+	for p: Array in [["tools", _tools], ["sea", _sea], ["land", _land], ["bridges", _bridges], ["sites", _sites], ["boat", _boat]]:
 		if part == "" or part == p[0]:
 			await (p[1] as Callable).call()
 	print("[shapes-gate] %s" % ("PASS" if _fails == 0 else "%d FAILED" % _fails))
@@ -324,7 +331,7 @@ func _sea() -> void:
 	var here := Vector3(back.x * 0.35, line + 1.0, back.y * 0.35)
 	await _wait_ground(here)
 	var feet: Vector3 = _w.player_feet_local()
-	check("Walk here stands in the cave", feet.distance_to(here) < 9.0 and BrickTerrain.surface_plate(floori(feet.x / 0.35), floori(feet.z / 0.35)) * 0.14 > feet.y + 3.0,
+	check("Walk here stands in the cave", feet.distance_to(here) < 2.5 and BrickTerrain.surface_plate(floori(feet.x / 0.35), floori(feet.z / 0.35)) * 0.14 > feet.y + 3.0,
 			"%s, asked %s" % [feet, here])
 	FpsRig.face(_w.cam, _w.pawn, Vector3(-to.x, 0.05, -to.y))
 	await _w._frames(90)
@@ -332,6 +339,9 @@ func _sea() -> void:
 			BrickTerrain.generated_plate(floori(feet.x / 0.35), floori(feet.z / 0.35)) * 0.14, _w._deep.report()])
 	await _shot("sea_inside")
 	await _w._frames(500)
+	feet = _w.player_feet_local()
+	var fc := Vector3i(floori(feet.x / 0.35), floori(feet.y / 0.14), floori(feet.z / 0.35))
+	print("[shapes-gate] later feet %s, solid from %d plates under to 60 over: %s" % [feet, 6, "".join(range(-6, 60).map(func(e: int) -> String: return "#" if BrickTerrain.solid_at(fc.x, fc.y + e, fc.z) != 0 else "."))])
 	print("[shapes-gate] later deep: %s" % _w._deep.report())
 	await _shot("sea_inside2")
 	var bs: MineBoats = _w.boats
@@ -365,6 +375,7 @@ func _sea() -> void:
 			await _shot("sea_leaving")
 		if out > 45.0 or (i > 600 and gone < 2.0):
 			break
+	check("... bow first", boat.vel.normalized().dot(MineBoats.bow(boat.global_basis)) > 0.97, "%.3f" % boat.vel.normalized().dot(MineBoats.bow(boat.global_basis)))
 	check("the boat is sailed out of the cave to the sea", out > 40.0 and bs.aboard() == boat, "%.0f m past the opening, %d touches of the rock" % [out, worst])
 	FpsRig.face(_w.cam, _w.pawn, Vector3(to.x, 0.06, to.y))
 	bs.thrust_for_test = Vector2(0, 0.001)
@@ -372,12 +383,20 @@ func _sea() -> void:
 	await _shot("sea_from_boat")
 	# Into the rock beside the opening on purpose.
 	var side := Vector3(-to.y, 0, to.x)
-	boat.global_transform = Transform3D(Basis(Vector3.UP, atan2(-to.y, to.x)), Vector3(m.x, boat.global_position.y, m.z) + side * 16.0 - Vector3(to.x, 0, to.y) * 14.0)
+	var start := Vector3(m.x, boat.global_position.y, m.z) + side * 16.0 - Vector3(to.x, 0, to.y) * 14.0
+	while start.distance_to(m) < 60.0 and not bs.has_room(Transform3D(MineBoats.facing(atan2(-to.y, to.x)), _w.to_local(start))):
+		start -= Vector3(to.x, 0, to.y) * 2.0   # (land there: from further out)
+	boat.global_transform = Transform3D(MineBoats.facing(atan2(-to.y, to.x)), start)
 	boat.vel = Vector3.ZERO
 	bs.thrust_for_test = Vector2(0, -1)
 	bs.bumps = 0
+	var lost_at := -1
 	for i in 420:
 		await _w.get_tree().physics_frame
+		if lost_at < 0 and bs.steering != boat:
+			lost_at = i
+			print("[shapes-gate]   helm lost at %d: ghost %s swim %s in its frame %s up %.3f y %.2f" % [i, _w.pawn.ghost != null, _w.pawn.moves.swimming, boat.global_transform.affine_inverse() * _w.pawn.feet(), boat.global_basis.y.y, boat.global_position.y])
+	check("... and the helm is kept", lost_at < 0)
 	var w: Vector3 = _w.to_local(boat.global_transform * boat.cell_point(Vector3i(20, 8, 7)))
 	check("sailed at the rock it stops against it", bs.bumps > 0 and BrickTerrain.solid_at(floori(w.x / 0.35), floori(w.y / 0.14), floori(w.z / 0.35)) == 0
 			and boat.afloat, "%d touches, vel %.2f" % [bs.bumps, boat.vel.length()])
@@ -497,3 +516,459 @@ func _land(walk := false) -> void:
 	_w._fly_to(Vector3((at.x - 170) * 0.35 - 24, mouth_y + 9, at.y * 0.35 + 8), Vector3(1, -0.12, -0.2).normalized())
 	await _w._frames(240)
 	await _shot("land_opening")
+
+
+func _look_of(kind: String) -> Dictionary:
+	return z._looks.get("%s|x%s" % [kind, str(z.d[kind].extra[0].id)], {})
+
+
+func _drag(from: Vector2, to: Vector2) -> void:
+	await _w._frames(3)
+	var xf: Transform2D = z.map.get_global_transform_with_canvas()
+	var a: Vector2 = xf * z.map.to_px(from)
+	var b: Vector2 = xf * z.map.to_px(to)
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.position = a
+	e.global_position = a
+	e.pressed = true
+	Input.parse_input_event(e)
+	await _w._frames(2)
+	for i in 6:
+		var m := InputEventMouseMotion.new()
+		m.position = a.lerp(b, (i + 1) / 6.0)
+		m.global_position = m.position
+		m.button_mask = MOUSE_BUTTON_MASK_LEFT
+		Input.parse_input_event(m)
+		await _w._frames(1)
+	e = e.duplicate()
+	e.position = b
+	e.global_position = b
+	e.pressed = false
+	Input.parse_input_event(e)
+	await _w._frames(3)
+	await _quiet()
+
+
+## Changed cells in a site's boxes.
+func _edits_in(boxes: PackedInt32Array) -> int:
+	var n := 0
+	var size := BrickTerrain.get_region_studs()
+	var seen := {}
+	for i in range(0, boxes.size(), 6):
+		for rx in range(floori(boxes[i] / float(size)), floori(boxes[i + 3] / float(size)) + 1):
+			for rz in range(floori(boxes[i + 2] / float(size)), floori(boxes[i + 5] / float(size)) + 1):
+				seen[Vector2i(rx, rz)] = true
+	for r: Vector2i in seen:
+		var e: PackedByteArray = BrickTerrain.get_region_edits(r.x, r.y)
+		@warning_ignore("integer_division")
+		n += (e.size() - WorldPreview.drop_boxes(e, 13, boxes).size()) / 13
+	return n
+
+
+## The world's own laying, as when the player comes near (a gate's is off).
+func _lay(at: Vector2i, dungeon_at: Vector2i) -> void:
+	var sea := floori(float(_w.settings.gen.sea_m) / 0.14)
+	for i in 900:
+		PuzzleTemple.tend_world(_w.wiring, int(_w.settings.seed), at, sea)
+		DungeonWorld.tend_world(_w.wiring, int(_w.settings.seed), dungeon_at, sea)
+		await _w.get_tree().process_frame
+		if i > 20 and PuzzleTemple.queue.is_empty() and DungeonWorld.queue.is_empty() and not WiringDungeon.laying(_w.wiring):
+			break
+
+
+func _sites() -> void:
+	await _open()
+	var T: Dictionary = z.Tool
+	# (The same places and rooms each run; `--dice=n`: others.)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--dice="):
+			seed(int(a.get_slice("=", 1)))
+	z.menu.s["temples"] = true
+	z.menu.s["dungeons"] = true
+	z._forget_sites()
+	# Level, and no temple or dungeon of the generator's within 110 m.
+	var at := _flat()
+	for i in 12:
+		at = _level(at)
+		await _look(at, 1.0)
+		if not z._sites.any(func(t: Dictionary) -> bool: return Vector2(t.x, t.z).distance_to(Vector2(at)) < 420.0):
+			break
+	print("[shapes-gate] in view: %s" % str(z._sites.map(func(t: Dictionary) -> Array: return [t.kind, t.key, t.x, t.z])))
+	z._set_tool(T.SITE)
+	z.site_kind = "temples"
+	await _click(Vector2(at) + Vector2(-60, -40))
+	await _quiet()
+	check("a click puts a temple down", z.d.temples.extra.size() == 1 and bool(_look_of("temples").get("ok", false)), z._status.text)
+	var f0 := int(z.d.temples.extra[0].f)
+	await _key(KEY_R)
+	await _quiet()
+	check("R turns it", z.d.temples.extra.size() == 1 and int(z.d.temples.extra[0].f) == Shapes.QUARTER[f0])
+	z.site_kind = "dungeons"
+	z._sel = {}
+	await _click(Vector2(at) + Vector2(70, 60))
+	await _quiet()
+	check("... and a dungeon", z.d.dungeons.extra.size() == 1 and bool(_look_of("dungeons").get("ok", false)), z._status.text)
+	var e0: Dictionary = z.d.temples.extra[0].duplicate()
+	await _drag(Vector2(e0.x, e0.z), Vector2(e0.x - 40, e0.z + 10))
+	var e1: Dictionary = z.d.temples.extra[0]
+	check("dragged, it moves", absi(int(e1.x) - int(e0.x) + 40) < 6 and absi(int(e1.z) - int(e0.z) - 10) < 6, "%s -> %s" % [e0, e1])
+	z.undo()
+	await _quiet()
+	check("undo puts it back", int(z.d.temples.extra[0].x) == int(e0.x))
+	await _shot("sites_map")
+	z.set_layout(1)
+	await _quiet()
+	await _shot("sites_3d")
+	z.set_layout(0)
+	# One of the generator's, taken away and given back.
+	var own: Array = z._sites.filter(func(t: Dictionary) -> bool: return not str(t.key).begins_with("x"))
+	if not own.is_empty():
+		z._sel = {"what": "site", "kind": own[0].kind, "key": own[0].key}
+		z._delete_sel()
+		await _quiet()
+		check("Delete takes one of the generator's away", z.d[own[0].kind].off.has(own[0].key)
+				and not z._sites.any(func(t: Dictionary) -> bool: return t.kind == own[0].kind and str(t.key) == str(own[0].key)))
+		z.undo()
+		await _quiet()
+	# One on a mountainside: not built, and what the button does about it.
+	var hill := at + Vector2i(420, 0)
+	z.d.features.append({"kind": "raise", "x": hill.x, "z": hill.y, "r": 60.0, "soft": 1.0, "amount": 70.0, "rough": 0.5, "salt": 3})
+	for k: String in ["temples", "dungeons"]:
+		z.d.features.resize(1)
+		z.d[k].extra.append({"id": 77, "x": hill.x + 70, "z": hill.y, "f": 0, "seed": 5, "fixed": false})
+		z.changed()
+		await _quiet()
+		z.find_problems()
+		await _quiet()
+		var found: bool = z._problems.any(func(p: Dictionary) -> bool: return p.fix == "level")
+		for i in 2:
+			var bad: Array = z._problems.filter(func(p: Dictionary) -> bool: return p.fix == "level")
+			if not bad.is_empty():
+				z.fix(bad[0])
+				await _quiet()
+		check("%s on a mountainside: found and fixed" % k, not z._problems.any(func(p: Dictionary) -> bool: return p.fix == "level"),
+				"found %s, left %s" % [found, z._problems])
+		z.d[k].extra = z.d[k].extra.filter(func(e: Dictionary) -> bool: return int(e.id) != 77)
+	z.d.features.clear()
+	z.changed()
+	await _quiet()
+	# Built.
+	var te: Dictionary = z.d.temples.extra[0].duplicate()
+	var de: Dictionary = z.d.dungeons.extra[0].duplicate()
+	var was: Dictionary = _look_of("temples")
+	var was_d: Dictionary = _look_of("dungeons")
+	z.menu.apply()
+	z = null
+	for i in 900:
+		await _w.get_tree().process_frame
+		if _w._menu == null and i > 30:
+			break
+	await _lay(Vector2i(te.x, te.z), Vector2i(de.x, de.z))
+	check("the world builds the temple there", PuzzleTemple.records.has(int(te.id)) and _w.wiring.sites.size() >= 2, "%d puzzles" % _w.wiring.sites.size())
+	print("[shapes-gate] laid: %s, asked %s" % [_w.wiring.dungeons.values().map(func(q: Dictionary) -> Array: return [q.seed, q.pieces[0][1], q.next, q.pieces.size()]), de])
+	check("... and the dungeon", _w.wiring.dungeons.size() == 1 and _w.wiring.rooms.size() >= 4, "%d rooms" % _w.wiring.rooms.size())
+	var shrine: Array = was.boxes[0]
+	var wall := Vector3i(int((shrine[0].x + shrine[1].x) * 0.5), int(PuzzleTemple.floor_top(PuzzleTemple.ground_of(te.x, te.z, te.f, func(x: int, zz: int) -> int: return BrickTerrain.generated_plate(x, zz)))) - 2, int((shrine[0].z + shrine[1].z) * 0.5))
+	check("its shrine is where the map drew it", BrickTerrain.solid_at(wall.x, wall.y, wall.z) == PuzzleSites.temple_material(), str(BrickTerrain.solid_at(wall.x, wall.y, wall.z)))
+	_w.set_on_foot(false)
+	var eye := Vector3(wall.x * 0.35 - 16, wall.y * 0.14 + 9, wall.z * 0.35 - 16)
+	_w._fly_to(eye, (Vector3(wall.x * 0.35, wall.y * 0.14 + 1, wall.z * 0.35) - eye).normalized())
+	await _w._frames(200)
+	await _shot("sites_temple")
+	_w.save_edits(true)
+	check("the dungeon faces as the map drew it", _w.wiring.dungeons.values().any(func(q: Dictionary) -> bool: return int(q.facing) == int(was_d.f)))
+	var built_at := str(_w.wiring.dungeons.values().map(func(q: Dictionary) -> Array: return [q.pieces[0][1], q.facing, q.get("depth")]))
+	# Moved, built as they are.
+	await _open()
+	await _look(at, 1.0)
+	check("nothing waits to be applied", not _w._menu.unapplied())
+	z._set_tool(T.SITE)
+	for i in 5:   # (on from a place where it cannot stand)
+		var e: Dictionary = z.d.temples.extra[0]
+		await _drag(Vector2(e.x, e.z), Vector2(te.x + 10 - 40 * i, te.z - 150))
+		if bool(_look_of("temples").ok):
+			break
+	for i in 5:
+		var e: Dictionary = z.d.dungeons.extra[0]
+		await _drag(Vector2(e.x, e.z), Vector2(de.x - 20 + 40 * i, de.z + 130))
+		if bool(_look_of("dungeons").ok):
+			break
+	var te2: Dictionary = z.d.temples.extra[0].duplicate()
+	var de2: Dictionary = z.d.dungeons.extra[0].duplicate()
+	print("[shapes-gate] moved: %s -> %s ok %s, %s -> %s ok %s" % [[te.x, te.z], [te2.x, te2.z], _look_of("temples").get("ok"), [de.x, de.z], [de2.x, de2.z], _look_of("dungeons").get("ok")])
+	z.menu.apply()
+	for i in 600:
+		await _w.get_tree().process_frame
+		if _w._menu == null or _w._menu._ask != null:
+			break
+	check("moving built ones asks first", _w._menu != null and _w._menu._ask != null)
+	if _w._menu == null or _w._menu._ask == null:
+		return
+	await _w._frames(5)
+	await _shot("sites_ask")
+	for b: Button in _w._menu._ask.find_children("*", "Button", true, false):
+		if b.text.begins_with("Apply"):
+			await _w._click(b.get_global_rect().get_center())
+			break
+	z = null
+	for i in 900:
+		await _w.get_tree().process_frame
+		if _w._menu == null and i > 30:
+			break
+	await _w._frames(30)
+	var left := [0, 0]
+	for i in 2:
+		var boxes := PackedInt32Array()
+		for b: Array in [was, was_d][i].boxes:
+			boxes.append_array([b[0].x, b[0].y, b[0].z, b[1].x, b[1].y, b[1].z])
+		left[i] = _edits_in(boxes)
+	print("[shapes-gate] after: dungeons %s done %s" % [_w.wiring.dungeons.values().map(func(q: Dictionary) -> Array: return [q.seed, q.pieces[0][1], q.next, q.pieces.size()]), DungeonWorld.done])
+	for i in 2:
+		if left[i] > 0:
+			var some := []
+			var size := BrickTerrain.get_region_studs()
+			for b: Array in [was, was_d][i].boxes:
+				for rx in range(floori(b[0].x / float(size)), floori(b[1].x / float(size)) + 1):
+					for rz in range(floori(b[0].z / float(size)), floori(b[1].z / float(size)) + 1):
+						var e: PackedByteArray = BrickTerrain.get_region_edits(rx, rz)
+						for o in range(0, e.size() - 12, 13):
+							var p := Vector3i(e.decode_s32(o), e.decode_s32(o + 4), e.decode_s32(o + 8))
+							if p.x >= b[0].x and p.y >= b[0].y and p.z >= b[0].z and p.x <= b[1].x and p.y <= b[1].y and p.z <= b[1].z and some.size() < 12:
+								some.append([p, e[o + 12], BrickTerrain.generated_plate(p.x, p.z)])
+			print("[shapes-gate]   left (cell, material, ground): %s; built %s" % [some, built_at])
+	check("the old rooms are the ground again", left[0] < 4 and left[1] < 4, str(left))
+	var all := PackedInt32Array()
+	for b: Array in was.boxes + was_d.boxes:
+		all.append_array([b[0].x, b[0].y, b[0].z, b[1].x, b[1].y, b[1].z])
+	var rest := 0
+	for c: Vector3i in _w.wiring.devices.keys() + _w.wiring.cables.keys() + _w.wiring.wires.keys() \
+			+ PuzzleTemple.stone.map(func(q: Array) -> Vector3i: return q[0]) \
+			+ _w.chests.chests.keys().map(func(k: String) -> Vector3i: return Vector3i(int(k.get_slice(",", 0)) * 2, int(k.get_slice(",", 1)), int(k.get_slice(",", 2)) * 2)):
+		for i in range(0, all.size(), 6):
+			if c.x >= all[i] and c.y >= all[i + 1] and c.z >= all[i + 2] and c.x <= all[i + 3] and c.y <= all[i + 4] and c.z <= all[i + 5]:
+				rest += 1
+				break
+	check("... their puzzles, traps, stone and chests gone", rest == 0 and _w.wiring.rooms.is_empty() and _w.wiring.dungeons.is_empty()
+			and not PuzzleTemple.records.has(int(te.id)) and not _w.wiring.sites.values().any(func(q: Dictionary) -> bool: return int(q.get("temple", -1)) == int(te.id)),
+			"%d parts left" % rest)
+	await _lay(Vector2i(te2.x, te2.z), Vector2i(de2.x, de2.z))
+	print("[shapes-gate] dungeons now %s, rooms %s" % [_w.wiring.dungeons.values().map(func(q: Dictionary) -> Array: return [q.seed, q.pieces[0][1], q.pieces.size()]), _w.wiring.rooms.size()])
+	if not PuzzleTemple.records.has(int(te2.id)):
+		var tg := PuzzleTemple.ground_of(te2.x, te2.z, te2.f)
+		print("[shapes-gate]   temple not built: done %s, ground %s, built on %s" % [PuzzleTemple.done, tg, PuzzleTemple.built_on(te2.x, te2.z, te2.f, tg)])
+	check("built where they went", PuzzleTemple.records.has(int(te2.id)) and _w.wiring.dungeons.size() == 1 and _w.wiring.rooms.size() >= 4)
+	var spots := PuzzleTemple.sites_near(int(_w.settings.seed), at, floori(float(_w.settings.gen.sea_m) / 0.14))
+	check("the waypoints know it", spots.any(func(t: Dictionary) -> bool: return int(t.id) == int(te2.id) and bool(t.laid)))
+
+
+func _boat() -> void:
+	var pv := WorldPreview.new()
+	pv.set_world(int(_w.settings.seed), _w.settings.gen, {})
+	z = {"pv": pv}
+	var c := _coast()
+	z = null
+	var to: Vector2 = c[1]
+	# Open water: 5 m deep and more for 60 m round.
+	var p := Vector2(c[0])
+	for i in 40000:
+		var q := Vector2(c[0]) + Vector2.from_angle(i * 0.7) * (60.0 + i * 0.5)
+		if range(9).all(func(e: int) -> bool: return float(pv.column(int(q.x + (e % 3 - 1) * 170), int(q.y + (floori(e / 3.0) - 1) * 170)).height_m) < -5.0):
+			p = q
+			break
+	print("[shapes-gate] coast %s, water %.1f m deep at %s, %.0f studs out" % [c, -float(pv.column(int(p.x), int(p.y)).height_m), p, p.distance_to(Vector2(c[0]))])
+	var sea := BrickWave.get_sea_level()
+	var eye := Vector3(p.x * 0.35, sea + 3.0, p.y * 0.35)
+	_w.set_on_foot(false)
+	_w._fly_to(eye, Vector3(-to.x, -0.35, -to.y).normalized())
+	await _wait_ground(eye)
+	await _w._frames(60)
+	var bs: MineBoats = _w.boats
+	var inv: Inventory = _w.builder.inv
+	inv.creative = false
+	inv.set_slot(inv.hand_addr(), ItemStack.make(&"boat", 1))
+	_w.builder.target = {}
+	check("the boat item is a thing to hold and to make", _w.builder.hand_kind() == "boat"
+			and RecipeBook.category_of_item(&"boat") == "travel")
+	check("used at the sea it puts a boat there", _w.builder.place_target() and bs.live.size() == 1 and inv.hand() == null, bs.hint)
+	if bs.live.is_empty():
+		var c0: Camera3D = _w._eye_camera()
+		var e0: Vector3 = _w.to_local(c0.global_position)
+		for d in range(0, 16, 3):
+			var q := e0 + Vector3(-to.x, 0, -to.y) * d
+			print("[shapes-gate]   (eye %s) %d m on: ground %.1f sea %.1f water %d" % [e0, d, BrickTerrain.surface_plate(floori(q.x / 0.35), floori(q.z / 0.35)) * 0.14, sea, int(BrickFluid.fluid_at(Vector3(q.x, sea - 0.6, q.z)))])
+		return
+	var boat: Boat = bs.live.values()[0]
+	await _w._frames(240)
+	check("... afloat", boat.afloat and boat.global_basis.y.y > 0.88 and boat.bricked, "%.3f" % boat.global_basis.y.y)
+	await _shot("boat_own")
+	# Aboard, sailed.
+	_w.set_on_foot(true, _w.to_local(boat.global_transform * boat.cell_point(boat.seat_cell)) + Vector3(0, 0.4, 0))
+	await _w._frames(40)
+	check("stood on", bs.aboard() == boat)
+	bs.take_helm()
+	bs.thrust_for_test = Vector2(0, -1)
+	var from := boat.global_position
+	var off := 0
+	var wet := 0
+	var deepest := 0.0
+	var drop := 0.0
+	var tilt := 0.0
+	for i in 600:
+		await _w.get_tree().physics_frame
+		if bs.bumps > 0:
+			break   # (another shore ahead: far enough)
+		var fl: Vector3 = _w.player_feet_local()
+		var over := float(_w.water.sea.surface_at(fl)) - fl.y
+		wet += int(over > 0.0)
+		deepest = maxf(deepest, over)
+		drop = maxf(drop, absf(boat.vel.y))
+		tilt = maxf(tilt, rad_to_deg(acos(clampf(boat.global_basis.y.y, -1.0, 1.0))))
+		off += int(bs.aboard() != boat or bs.steering != boat)
+	check("the player stays aboard at the helm in the swell, on their feet", off == 0 and not _w.pawn.moves.swimming, "%d ticks off" % off)
+	var hs: Array = []
+	for i in 400:
+		hs.append(float(BrickWave.sample_heights(PackedVector2Array([Vector2(from.x + i * 0.7, from.z)]), boat.wave_t)[0]) - sea)
+	var steep := 0.0
+	for i in range(8, 400):
+		steep = maxf(steep, absf(hs[i] - hs[i - 8]) / 5.6)
+	print("[shapes-gate]   waves %.1f to %.1f m, a slope of %.2f over 6 m" % [hs.min(), hs.max(), steep])
+	print("[shapes-gate]   drawn water over the deck in %d ticks, %.2f m at most; up and down at %.1f m/s, tilted %.0f degrees at most" % [wet, deepest, drop, tilt])
+	check("the waves drawn do not stand over its deck", deepest < 0.4, "%.2f m" % deepest)
+	var way := boat.global_position - from
+	way.y = 0.0
+	check("it sails bow first", way.length() > 15.0 and way.normalized().dot(MineBoats.bow(boat.global_basis)) > 0.95, "%.1f m, %.3f" % [way.length(), way.normalized().dot(MineBoats.bow(boat.global_basis))])
+	print("[shapes-gate]   coming to rest: %s" % str(boat.vel))
+	var bow_at := boat.global_transform * boat.cell_point(Vector3i(39, 6, 7)) - boat.global_position
+	check("... its pointed end", Vector3(bow_at.x, 0, bow_at.z).normalized().dot(MineBoats.bow(boat.global_basis)) > 0.98)
+	await _smooth(boat)
+	bs.let_go()
+	bs.thrust_for_test = Vector2.ZERO
+	await _w._frames(60)
+	# Forward goes where they look, whichever way the boat lies.
+	for deg in [0, 90, 200]:
+		_w.pawn.place(boat.global_transform * boat.cell_point(Vector3i(16, 13, 7)) + Vector3(0, 0.3, 0))
+		await _w._frames(25)
+		var look_to := Vector3.FORWARD.rotated(Vector3.UP, deg_to_rad(deg))
+		FpsRig.face(_w.cam, _w.pawn, look_to)
+		await _w._frames(3)
+		var a0: Vector3 = boat.global_transform.affine_inverse() * _w.pawn.feet()
+		_w._gate = false
+		Input.action_press(&"move_forward")
+		for i in 14:
+			await _w.get_tree().physics_frame
+		print("[shapes-gate]   move %s cam %s want %s ghost z %s boat z %s ghost %s vel %s" % [_w.pawn.intents.move, -_w.cam.global_basis.z, look_to, "" if _w.pawn.ghost == null else str(_w.pawn.ghost.ghost_to_real().basis.z), boat.global_basis.z, _w.pawn.ghost != null, _w.pawn.body.velocity])
+		Input.action_release(&"move_forward")
+		_w._gate = true
+		var went: Vector3 = boat.global_basis * (boat.global_transform.affine_inverse() * _w.pawn.feet() - a0)
+		went.y = 0.0
+		check("aboard, forward goes where they look (%d)" % deg, went.length() > 0.5 and went.normalized().dot(look_to) > 0.85, "%.2f m, %.2f" % [went.length(), went.normalized().dot(look_to)])
+	_w.pawn.place(boat.global_transform * boat.cell_point(boat.seat_cell) + Vector3(0, 0.4, 0))
+	await _w._frames(20)
+	bs.take_helm()
+	bs.thrust_for_test = Vector2(0, 1.0)
+	for i in 90:
+		await _w.get_tree().physics_frame
+	bs.let_go()
+	bs.thrust_for_test = Vector2.ZERO
+	await _w._frames(150)
+	await _shot("boat_sailed")
+	# Shot: a hole in its bulwark and deck edge, over the water.
+	var hole := boat.global_transform * boat.cell_point(Vector3i(8, 13, 1))
+	boat.damage(hole, {"blast": true, "radius": 0.8, "hp": 255})
+	await _w._frames(60)
+	var lost := boat.gone().size()
+	var ids := boat.gone()
+	ids.sort()
+	check("a shot takes bricks out of it", lost > 2, "%d" % lost)
+	_w.set_on_foot(false)
+	await _w._frames(5)
+	var rest: Vector3 = _w.to_local(boat.global_position)
+	await _w._frames(120)
+	var at := _w.to_local(boat.global_position) as Vector3
+	print("[shapes-gate]   left alone for 120 frames it goes %.2f m, vel %s" % [Vector2(at.x - rest.x, at.z - rest.z).length(), boat.vel])
+	# The world left and opened again.
+	_w.generate(_w.settings.duplicate(true))
+	for i in 20:   # (the start puts the eye at the spawn first)
+		await _w._frames(10)
+		_w.set_on_foot(false)
+		_w._fly_to(at + Vector3(0, 6, 0), Vector3.FORWARD)
+	_w._fly_to(at + Vector3(0, 6, 0) - Vector3(to.x, 0, to.y) * 12.0, Vector3(to.x, -0.4, to.y).normalized())
+	await _wait_ground(at)
+	await _w._frames(200)
+	bs = _w.boats
+	check("opened again, the boat is there", bs.live.size() == 1, "%d berths, eye %s" % [bs.berths.size(), _w._eye()])
+	if bs.live.is_empty():
+		return
+	boat = bs.live.values()[0]
+	var now := boat.gone()
+	now.sort()
+	check("... where it was left, with its hole", now == ids and _w.to_local(boat.global_position).distance_to(at) < 5.0,
+			"%d of %d, %.1f m off" % [now.size(), lost, _w.to_local(boat.global_position).distance_to(at)])
+	check("... and it floats", boat.afloat and boat.global_basis.y.y > 0.88 and boat.global_position.y > sea - 5.0)
+	await _shot("boat_hole")
+	# Taken up only when whole; mended through the builder, by the player's own look.
+	inv = _w.builder.inv
+	inv.creative = false
+	check("a broken one is not taken up", not bs.take_up(boat))
+	inv.set_slot(inv.hand_addr(), ItemStack.make(&"wood", 900))
+	var tries := 0
+	while not boat.gone().is_empty() and tries < 60:
+		tries += 1
+		var target_at := boat.global_transform * boat.cell_point(Vector3i(8, 11, 3))
+		_w._fly_to(_w.to_local(target_at) + Vector3(0, 2.6, 0), Vector3.FORWARD)
+		_w.walker.pitch = -1.5
+		await _w._frames(3)
+		_w.builder.update_target()
+		if not _w.builder.target.has("boat"):
+			continue
+		_w.builder.place_target()
+	check("wood mends it", boat.gone().is_empty(), "%d missing after %d, %s wood left" % [boat.gone().size(), tries, "no" if inv.hand() == null else str(inv.hand().count)])
+	check("... and is used up", inv.hand() != null and inv.hand().count == 900 - lost * MineBoats.MEND_WOOD, str(inv.hand().count))
+	await _w._frames(20)
+	inv.set_slot(inv.hand_addr(), ItemStack.make(&"boat", 1))
+	_w.builder.update_target()
+	check("the boat item takes it up again", _w.builder.place_target() and bs.live.is_empty() and bs.berths.is_empty())
+	# Another, sunk.
+	_w.builder.target = {}
+	check("put down again", bs.put_down(_w.to_local(_w._eye_camera().global_position), Vector3(-to.x, -0.4, -to.y).normalized()), bs.hint)
+	if not bs.live.is_empty():
+		bs.live.values()[0].global_position.y -= 9.0
+		bs.live.values()[0].vel = Vector3.ZERO
+		bs.berths[0]["under"] = MineBoats.SUNK_AFTER
+		await _w._frames(45)
+		check("one sunk is given up", bs.live.is_empty() and bs.berths.is_empty())
+	_w.save_edits(true)
+
+
+## Ridden, drawn frame by frame: the view against the bricks as they are DRAWN, and
+## how evenly the boat goes. (A boat drawn between the physics ticks and a view at
+## them shook at 30 a second: the user, 2026-12-31.)
+func _smooth(boat: Boat) -> void:
+	var cam: Camera3D = _w._eye_camera()
+	var last := Vector3.INF
+	var way := Vector3.INF
+	var moved := Vector3.ZERO
+	var shake := 0.0
+	var worst := 0.0
+	var steps: Array = []
+	var n := 0
+	for i in 240:
+		await RenderingServer.frame_pre_draw
+		var drawn: Transform3D = boat._brick_node.get_global_transform_interpolated()
+		var at := drawn.affine_inverse() * cam.global_position
+		if last != Vector3.INF:
+			# (Its change from frame to frame: they may slide a little on a tilting deck.)
+			var move := at - last
+			shake += move.distance_to(moved)
+			worst = maxf(worst, move.distance_to(moved)) if n > 0 else 0.0
+			moved = move
+			steps.append(Vector2(drawn.origin.x - way.x, drawn.origin.z - way.z).length() / maxf(_w.get_process_delta_time(), 0.0001))
+			n += 1
+		last = at
+		way = drawn.origin
+	var mean: float = steps.reduce(func(a: float, b: float) -> float: return a + b, 0.0) / n
+	var uneven: float = steps.reduce(func(a: float, b: float) -> float: return a + absf(b - mean), 0.0) / n
+	print("[shapes-gate]   ridden at %.0f fps: the view shakes %.1f mm a frame against the bricks, %.1f at worst; drawn at %.1f m/s, uneven by %.1f" % [Engine.get_frames_per_second(), shake / n * 1000.0, worst * 1000.0, mean, uneven])
+	check("the view does not shake against the boat", shake / n < 0.004 and worst < 0.03)
+	check("the boat is drawn going evenly", uneven < mean * 0.25)

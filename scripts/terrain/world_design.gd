@@ -15,6 +15,7 @@ extends RefCounted
 ##               (things put down together share a `g`)
 ##     reroute   the rivers' courses follow the designed ground
 ##     towns     {off {region key: true}, extra [{id, mid, n, seed, floors}]}
+##     temples, dungeons  {off {region key: true}, extra [{id, x, z (studs), f, seed}]}
 ##     tiles     {Vector2i: PackedByteArray}              the brushes'
 ##
 ## THREE LAYERS: generator -> design -> the player's edits. A chunk only the
@@ -23,12 +24,14 @@ extends RefCounted
 ##
 ## Preloaded by path, not named (as worldgen_presets.gd).
 
+## Places the generator puts: each {off, extra}.
+const PLACES := ["towns", "temples", "dungeons"]
 const LISTS := ["features", "rivers", "trails", "tunnels", "spans", "springs", "boats"]
 
 
 static func blank() -> Dictionary:
 	return {"features": [], "rivers": [], "trails": [], "tunnels": [], "spans": [], "springs": [], "boats": [], "reroute": false,
-			"towns": {"off": {}, "extra": []}, "tiles": {}}
+			"towns": {"off": {}, "extra": []}, "temples": {"off": {}, "extra": []}, "dungeons": {"off": {}, "extra": []}, "tiles": {}}
 
 
 ## `d` with every key there, its own copy.
@@ -37,12 +40,13 @@ static func complete(d) -> Dictionary:
 	if d is Dictionary:
 		for k in d:
 			out[k] = d[k].duplicate(true) if (d[k] is Dictionary or d[k] is Array) else d[k]
-	if not (out.towns is Dictionary):
-		out.towns = {}
-	if not out.towns.has("off"):
-		out.towns["off"] = {}
-	if not out.towns.has("extra"):
-		out.towns["extra"] = []
+	for k: String in PLACES:
+		if not (out[k] is Dictionary):
+			out[k] = {}
+		if not out[k].has("off"):
+			out[k]["off"] = {}
+		if not out[k].has("extra"):
+			out[k]["extra"] = []
 	return out
 
 
@@ -52,9 +56,11 @@ static func is_blank(d) -> bool:
 	for k in LISTS:
 		if not (d.get(k, []) as Array).is_empty():
 			return false
-	var t: Dictionary = d.get("towns", {})
-	return (d.get("tiles", {}) as Dictionary).is_empty() and (t.get("off", {}) as Dictionary).is_empty() \
-			and (t.get("extra", []) as Array).is_empty() and not bool(d.get("reroute", false))
+	for k: String in PLACES:
+		var t: Dictionary = d.get(k, {})
+		if not (t.get("off", {}) as Dictionary).is_empty() or not (t.get("extra", []) as Array).is_empty():
+			return false
+	return (d.get("tiles", {}) as Dictionary).is_empty() and not bool(d.get("reroute", false))
 
 
 # ---------------------------------------------------------------------------
@@ -111,8 +117,14 @@ static func worlds(dir: String) -> Array:
 ## the generator's again. Its bricks, the buildings' records and the devices
 ## in it (doors, lamps, cables) go; chests stay, with what is in them. The
 ## world must not be loaded. Returns the cells taken out.
-static func clear_saved(stem: String, rects: Array) -> int:
+##
+## `sites`: temples and dungeons that went (DesignSites.built): only their own
+## boxes, with their puzzles, traps and locked chests.
+static func clear_saved(stem: String, rects: Array, sites: Array = []) -> int:
 	var n := 0
+	var boxes := PackedInt32Array()
+	for t: Dictionary in sites:
+		boxes.append_array(t.boxes)
 	var size := BrickTerrain.get_region_studs()
 	var rdir := stem + ".regions"
 	var dir := DirAccess.open(rdir)
@@ -124,15 +136,19 @@ static func clear_saved(stem: String, rects: Array) -> int:
 			if parts.size() != 3:
 				continue
 			var box := Rect2i(int(parts[1]) * size, int(parts[2]) * size, size, size)
-			if not rects.any(func(r: Rect2i) -> bool: return r.intersects(box)):
-				continue
-			n += _clear_region(rdir.path_join(file), rects)
-	_clear_placed(stem + ".placed", rects)
+			var near := rects.any(func(r: Rect2i) -> bool: return r.intersects(box))
+			for i in range(0, boxes.size(), 6):
+				near = near or box.intersects(Rect2i(boxes[i], boxes[i + 2], boxes[i + 3] - boxes[i] + 1, boxes[i + 5] - boxes[i + 2] + 1))
+			if near:
+				n += _clear_region(rdir.path_join(file), rects, boxes)
+	_clear_placed(stem + ".placed", rects, boxes)
 	_clear_things(stem + ".inv", rects)
+	if not sites.is_empty():
+		_clear_sites(stem + ".inv", sites, boxes)
 	return n
 
 
-static func _clear_region(path: String, rects: Array) -> int:
+static func _clear_region(path: String, rects: Array, boxes: PackedInt32Array) -> int:
 	var f := FileAccess.open_compressed(path, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
 	if f == null:
 		return 0
@@ -140,7 +156,7 @@ static func _clear_region(path: String, rects: Array) -> int:
 	var count := f.get_32()
 	var rec := f.get_buffer(count * 13)
 	f.close()
-	var kept: PackedByteArray = WorldPreview.drop_columns(rec, 13, rects)
+	var kept: PackedByteArray = WorldPreview.drop_boxes(WorldPreview.drop_columns(rec, 13, rects), 13, boxes)
 	if kept.size() == rec.size():
 		return 0
 	f = FileAccess.open_compressed(path + ".tmp", FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
@@ -156,7 +172,7 @@ static func _clear_region(path: String, rects: Array) -> int:
 	return (rec.size() - kept.size()) / 13
 
 
-static func _clear_placed(path: String, rects: Array) -> void:
+static func _clear_placed(path: String, rects: Array, boxes: PackedInt32Array) -> void:
 	if not FileAccess.file_exists(path):
 		return
 	var f := FileAccess.open_compressed(path, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
@@ -165,7 +181,7 @@ static func _clear_placed(path: String, rects: Array) -> void:
 	var head := f.get_buffer(8)
 	var rec := f.get_buffer(f.get_32())
 	f.close()
-	var kept: PackedByteArray = WorldPreview.drop_columns(rec, 16, rects)
+	var kept: PackedByteArray = WorldPreview.drop_boxes(WorldPreview.drop_columns(rec, 16, rects), 16, boxes)
 	f = FileAccess.open_compressed(path + ".tmp", FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
 	if f == null:
 		return
@@ -211,6 +227,80 @@ static func _clear_things(path: String, rects: Array) -> void:
 				var p := str(key).split(",")
 				if p.size() == 3 and _in(rects, int(p[0]), int(p[2])):
 					wr.devices.erase(key)
+	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(w, "\t"))
+		f.close()
+		DirAccess.rename_absolute(path + ".tmp", path)
+
+
+## What a temple or a dungeon that went left in the world's file: its devices,
+## cables, puzzles, trap rooms, stone and records, and its locked chest unless
+## it was opened (what is in an opened one is the player's).
+static func _clear_sites(path: String, sites: Array, boxes: PackedInt32Array) -> void:
+	if not FileAccess.file_exists(path):
+		return
+	var w = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not (w is Dictionary):
+		return
+	var inside := func(x: int, y: int, z: int) -> bool:
+		for i in range(0, boxes.size(), 6):
+			if x >= boxes[i] and y >= boxes[i + 1] and z >= boxes[i + 2] and x <= boxes[i + 3] and y <= boxes[i + 4] and z <= boxes[i + 5]:
+				return true
+		return false
+	var keys := {"temples": {}, "dungeons": {}}
+	var ids := {}
+	for t: Dictionary in sites:
+		keys[t.kind][str(t.key)] = true
+		if t.kind == "temples":
+			ids[int(t.id)] = true
+	for e: Array in [["temples", "temples"], ["dungeon_world", "dungeons"]]:
+		if w.get(e[0]) is Dictionary:
+			var s: Dictionary = w[e[0]]
+			s["done"] = (s.get("done", []) as Array).filter(func(k) -> bool: return not keys[e[1]].has(str(k)))
+			s["queue"] = (s.get("queue", []) as Array).filter(func(q) -> bool:
+				return not keys[e[1]].has(str(q.get("region", ""))) and not (q.get("plan") is Dictionary and ids.has(int(q.plan.get("id", -1)))))
+	if w.get("temples") is Dictionary:
+		for id in ids:
+			(w.temples.get("records", {}) as Dictionary).erase(str(id))
+		var stone: Array = []
+		var was: Array = w.temples.get("stone", [])
+		for i in range(0, was.size() - 5, 6):
+			if not (inside.call(int(was[i]), int(was[i + 1]), int(was[i + 2])) and inside.call(int(was[i + 3]), int(was[i + 4]), int(was[i + 5]))):
+				stone.append_array(was.slice(i, i + 6))
+		w.temples["stone"] = stone
+	if w.get("chests") is Dictionary:
+		for key: String in (w.chests as Dictionary).keys():
+			var p := key.split(",")
+			var c = w.chests[key]
+			if p.size() == 3 and c is Dictionary and str(c.get("item", "")) == "locked_chest" and not bool(c.get("unlocked", false)) \
+					and inside.call(int(p[0]) * MineChests.STUDS, int(p[1]), int(p[2]) * MineChests.STUDS):
+				w.chests.erase(key)
+	if w.get("wiring") is Dictionary:
+		var wr: Dictionary = w.wiring
+		for k in ["cables", "wires", "pipes", "pipe_bricks", "leaks"]:
+			if wr.get(k) is Array:
+				var flat: Array = []
+				var a: Array = wr[k]
+				for i in range(0, a.size() - 2, 3):
+					if not inside.call(int(a[i]), int(a[i + 1]), int(a[i + 2])):
+						flat.append_array([a[i], a[i + 1], a[i + 2]])
+				wr[k] = flat
+		if wr.get("devices") is Dictionary:
+			for key: String in (wr.devices as Dictionary).keys():
+				var p := key.split(",")
+				if p.size() == 3 and inside.call(int(p[0]), int(p[1]), int(p[2])):
+					wr.devices.erase(key)
+		if wr.get("puzzles") is Array:
+			wr.puzzles = wr.puzzles.filter(func(s) -> bool:
+				return not ids.has(int(s.get("temple", -1))) and not inside.call(int(s.solve[0]), int(s.solve[1]), int(s.solve[2])))
+		if wr.get("rooms") is Array:
+			wr.rooms = wr.rooms.filter(func(r) -> bool: return not inside.call(int(r.origin[0]), int(r.origin[1]), int(r.origin[2])))
+		if wr.get("dungeons") is Array:
+			wr.dungeons = wr.dungeons.filter(func(g) -> bool:
+				return (g.pieces as Array).is_empty() or not inside.call(int(g.pieces[0][1]), int(g.pieces[0][2]), int(g.pieces[0][3])))
+		if wr.get("carts") is Array:
+			wr.carts = wr.carts.filter(func(c) -> bool: return not inside.call(int(c[0]), int(c[1]), int(c[2])))
 	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
 	if f != null:
 		f.store_string(JSON.stringify(w, "\t"))

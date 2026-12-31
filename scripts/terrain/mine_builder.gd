@@ -556,6 +556,13 @@ func update_target() -> void:
 			target = {"cart": ct.cart, "position": ct.point}
 			_outline.visible = false
 			return
+	# A boat nearer than the ground (Docs/WorldDesigner.md 10).
+	if host.get("boats") != null:
+		var bt: Dictionary = host.boats.look(c.global_position, dir)
+		if not bt.is_empty() and (target.is_empty() or float(bt.dist) < from.distance_to(target.position)):
+			target = {"boat": bt.boat, "position": host.to_local(bt.point)}
+			_outline.visible = false
+			return
 	# A tree nearer than the ground (Docs/Inventory.md 13): its trunk or its
 	# canopy, outlined; LMB fells it.
 	var tree_hit: Dictionary = host.tree_ray(from, dir, REACH) if aim_trees else {}
@@ -770,6 +777,8 @@ func break_target() -> bool:
 		log_blocks.append("break chest %s" % target.chest)
 		target = {}
 		return true
+	if target.has("boat"):
+		return false
 	if target.has("cart"):
 		# Taken back (survival: its item drops), unless someone rides it.
 		if is_instance_valid(target.cart) and not target.cart.rider:
@@ -972,8 +981,22 @@ func place_target() -> bool:
 		return shoot_bow()      # aimed anywhere, the sky too (Docs/MineWiring.md 42.10)
 	if target.is_empty():
 		update_target()
-		if target.is_empty():
+	if target.has("boat"):
+		return _use_boat(target.boat)
+	if hand_kind() == "boat":
+		# Put on the sea, which is no face to aim at (MineBoats.put_down).
+		if rmb_repeat or host.get("boats") == null:
 			return false
+		var ec: Camera3D = host._eye_camera()
+		var put: bool = host.boats.put_down(host.to_local(ec.global_position), -ec.global_transform.basis.z)
+		if put:
+			inv.consume_hand(1)
+			placed += 1
+			log_blocks.append("place boat")
+		target = {}
+		return put
+	if target.is_empty():
+		return false
 	if target.has("tree"):
 		return false           # nothing is built onto a tree
 	if target.has("cart"):
@@ -1180,6 +1203,31 @@ func place_target() -> bool:
 	host.terrain_edited(res)
 	target = {}
 	return true
+
+
+## RMB on a boat: wood mends it where it is broken (held: on and on), the boat
+## item takes the player's own up again.
+func _use_boat(boat) -> bool:
+	var at: Vector3 = host.to_global(target.position)
+	target = {}
+	if not is_instance_valid(boat):
+		return false
+	if hand_kind() == "boat":
+		if rmb_repeat or not host.boats.take_up(boat):
+			return false
+		if not inv.creative:
+			inv.add_item(ItemStack.make(&"boat", 1))
+		broken += 1
+		log_blocks.append("take boat")
+		return true
+	if hand_kind() == "block" and (hand_def().tags as PackedStringArray).has("wood"):
+		var used: int = host.boats.mend(boat, at, inv.hand().count)
+		if used > 0:
+			inv.consume_hand(used)
+			placed += 1
+			log_blocks.append("mend boat")
+		return used > 0
+	return false
 
 
 ## THE BOW (Docs/MineWiring.md 42.10): RMB shoots one arrow from what is

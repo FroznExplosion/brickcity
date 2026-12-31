@@ -8480,6 +8480,27 @@ PackedInt32Array BrickWorld::chip_hit(int chunk_id, Vector3 world_point, float r
     return killed;
 }
 
+AABB BrickWorld::get_alive_box(int chunk_id) const {
+    if (!valid_chunk(chunk_id)) {
+        return AABB();
+    }
+    const Chunk &c = chunks[chunk_id];
+    bool any = false;
+    Vector3i lo, hi;
+    for (const Block &b : c.blocks) {
+        if (b.removed || !b.alive) {
+            continue;
+        }
+        const Vector3i a = b.cell - c.origin;
+        const Vector3i z = a + archetypes[b.archetype].size;
+        lo = any ? Vector3i(std::min(lo.x, a.x), std::min(lo.y, a.y), std::min(lo.z, a.z)) : a;
+        hi = any ? Vector3i(std::max(hi.x, z.x), std::max(hi.y, z.y), std::max(hi.z, z.z)) : z;
+        any = true;
+    }
+    const Vector3 cs = cell_size();
+    return any ? AABB(Vector3(lo) * cs, Vector3(hi - lo) * cs) : AABB();
+}
+
 AABB BrickWorld::get_blocks_box(int chunk_id, const PackedInt32Array &block_ids) const {
     if (!valid_chunk(chunk_id)) {
         return AABB();
@@ -12524,6 +12545,7 @@ void BrickWorld::_bind_methods() {
             DEFVAL(false));
     ClassDB::bind_method(D_METHOD("get_chunk_authored_tris", "chunk_id"),
             &BrickWorld::get_chunk_authored_tris);
+    ClassDB::bind_method(D_METHOD("get_alive_box", "chunk_id"), &BrickWorld::get_alive_box);
     ClassDB::bind_method(D_METHOD("get_blocks_box", "chunk_id", "block_ids"),
             &BrickWorld::get_blocks_box);
     ClassDB::bind_method(D_METHOD("solve_structure_async", "chunk_id", "max_rounds", "budget_ms"),

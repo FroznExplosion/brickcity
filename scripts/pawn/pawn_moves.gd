@@ -368,10 +368,15 @@ func step(delta: float, wish: Vector3, speed: float) -> void:
 	water_top = -INF
 	if Pawn.water_probe.is_valid() and state != State.LADDER and state != State.GRAPPLE:
 		var feet := pawn.feet()
+		var aboard: bool = pawn.ghost != null and is_instance_valid(pawn.ghost)
 		water_top = float(Pawn.water_probe.call(feet + pawn.up * 0.05))
 		var depth := water_top - Gravity.vert(feet, pawn.up)
+		if aboard:
+			depth = _depth_aboard(feet)
+			if depth <= 0.0:
+				water_top = -INF
 		var drag := 1.0
-		if Pawn.water_drag.is_valid() and depth > 0.0:
+		if Pawn.water_drag.is_valid() and depth > 0.0 and not aboard:
 			drag = float(Pawn.water_drag.call(feet + pawn.up * 0.05))
 		if depth > SWIM_DEPTH:
 			swimming = true
@@ -626,6 +631,22 @@ func _float_tick(delta: float, wish: Vector3) -> void:
 
 
 # --- swim ---------------------------------------------------------------------
+
+## How deep a pawn aboard a ship stands in water (world `feet`), 0 dry: in the
+## hull's dry rooms, and on a deck a wave only washes over. It swims once the deck
+## is well under, the ship going down. (A crest over a low deck made the crew
+## swimmers, who floated up off it.)
+const DECK_UNDER := 2.0
+
+
+func _depth_aboard(feet: Vector3) -> float:
+	# The sea's height there with its waves, as the ship floats on it: the world's
+	# own answer is never under its calm level, and a deck in a trough is.
+	var sea: Callable = pawn.ghost.get("water_depth")
+	var depth := float(sea.call(feet)) if sea.is_valid() else float(Pawn.water_probe.call(feet + Vector3.UP * 0.05)) - feet.y
+	return 0.0 if depth < DECK_UNDER or HullMasks.dry_at(feet + Vector3.UP * 0.3) else depth
+
+
 
 ## Deep water: steer by the move keys, up with jump, down with crouch; idle,
 ## float to the surface with the eye just out; running water carries.

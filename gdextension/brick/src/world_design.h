@@ -84,6 +84,7 @@ struct DesignTunnel {
     float r2 = 0.0f, h = 0.0f, h2 = 0.0f, rough = 0.0f;   ///< DIG_ROOM's
     bool sea = false;
     int floor = 0;                  ///< the material of its floor, 0 the rock's
+    bool hold = true;               ///< its roof arches: it does not come down whole (TerrainCollapse)
     /// Metres from its line past which nothing of it reaches.
     float reach() const { return (op == DIG_ROOM ? (r > r2 ? r : r2) * 1.3f + (sea ? 6.0f : 1.0f) : r * 1.3f + 1.0f); }
 };
@@ -117,6 +118,7 @@ struct DesignAt {
     int cave_biome = -1;
     float caves = 1.0f;
     float ridge = 0.0f;     ///< how much of a mountain's rock and overhangs it takes
+    float flat = 0.0f;      ///< how much a Flatten holds here: its ground is not ragged
     bool tunnel = false;    ///< something is dug over or under it
     bool sea = false;       ///< a sea cave is in reach of it
     float dug_lo = 1e9f;    ///< the lowest anything is dug, absolute metres
@@ -137,6 +139,7 @@ public:
     std::vector<DesignSpan> spans;
     /// Springs out of a rock face: column key(x, z) -> the course it runs from.
     std::unordered_map<int64_t, int> springs;
+    bool any_dry = false;   ///< derived: a "no rivers" is among the features
     bool any_sea = false;   ///< derived: a sea cave is among the digs
     /// The river networks are worked out over the ground AS DESIGNED. Off, they
     /// keep the courses they had, and cut through what was raised over them.
@@ -162,6 +165,8 @@ public:
     int dug_floor(float fx, float fy, float fz) const;
     /// Is an open cell there, under the sea line, a sea cave's water?
     bool sea_wet(float fx, float fy, float fz) const;
+    /// Is a cavern whose roof holds under any of this box (metres)?
+    bool roof_holds(float x0, float y0, float z0, float x1, float y1, float z1) const;
     /// The bridges over a column: their runs, at most `most`; how many.
     int span_runs(int x, int z, SpanRun *out, int most) const;
     bool span_near(int x, int z) const;

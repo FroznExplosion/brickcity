@@ -5,6 +5,7 @@ extends RefCounted
 ## hand back plain data.
 
 const Shapes := preload("res://scripts/terrain/design_shapes.gd")
+const Sites := preload("res://scripts/terrain/design_sites.gd")
 const STUD := 0.35
 const PLATE := 0.14
 ## A walker's body: studs across, plates tall, plates up and down a step
@@ -28,6 +29,21 @@ static func town_reach(n: int) -> int:
 	return n * 16 + 14
 
 
+## The top plate at (x, z) of a preview's world: what a temple is laid by, or (its
+## ground under any floating island) a dungeon.
+static func ground_of(pv: WorldPreview, kind: String) -> Callable:
+	var islands := kind == "temples"
+	return func(x: int, z: int) -> int: return pv.top_plate(x, z, islands)
+
+
+static func _boxes_meet(a: Array, b: Array) -> bool:
+	for p: Array in a:
+		for q: Array in b:
+			if p[0].x <= q[1].x and p[1].x >= q[0].x and p[0].y <= q[1].y and p[1].y >= q[0].y and p[0].z <= q[1].z and p[1].z >= q[0].z:
+				return true
+	return false
+
+
 static func town_rects(towns: Array) -> Array:
 	var out: Array = []
 	for t: Dictionary in towns:
@@ -44,10 +60,11 @@ static func plots_standing(pv: WorldPreview, t: Dictionary, sea_plate: int) -> i
 		var c: Vector2i = pl[0]
 		var lo := 1 << 30
 		var hi := -(1 << 30)
-		@warning_ignore("integer_division")
-		for b in pv.tops(c.x, c.y, 4, int(pl[1].x) / 4, int(pl[1].z) / 4):
-			lo = mini(lo, b * 3 + 2)
-			hi = maxi(hi, b * 3 + 2)
+		for z in range(c.y, c.y + int(pl[1].z), 4):
+			for x in range(c.x, c.x + int(pl[1].x), 4):
+				var top := pv.top_plate(x, z, true)
+				lo = mini(lo, top)
+				hi = maxi(hi, top)
 		@warning_ignore("integer_division")
 		if hi - lo <= MineBuildings.PLOT_SLOPE and lo > sea_plate + 2 \
 				and not pv.wet(c.x, c.y, 4, int(pl[1].x) / 4, int(pl[1].z) / 4):
@@ -90,6 +107,22 @@ static func problems(pv: WorldPreview, s: Dictionary) -> Array:
 			for t: Dictionary in s.towns:
 				if str(t.key) == str(g[i][0]):
 					out.append({"text": "No trail joins %s to the other towns." % town_name(t.key), "at": up.call(t.mid.x, t.mid.y), "fix": "join"})
+	for kind: String in Sites.KINDS:
+		for e: Dictionary in d.get(kind, {}).get("extra", []):
+			var t: Dictionary = e.merged({"kind": kind})
+			var l := Sites.look(t, int(s.sea), ground_of(pv, kind))
+			var at: Vector3 = up.call(float(e.x), float(e.z))
+			if not bool(l.ok):
+				out.append({"text": "A %s will not be built: %s." % [str(Sites.NAMES[kind]).to_lower(), l.why], "at": at, "fix": "level",
+						"flat": Sites.flat_for(pv, t, l)})
+			for w: Dictionary in s.towns:
+				if bool(l.ok) and town_rects([w]).any(func(r: Rect2i) -> bool: return r.intersects(l.rects[0])):
+					out.append({"text": "A %s stands where a house of %s goes: move one of them." % [str(Sites.NAMES[kind]).to_lower(), town_name(w.key)],
+							"at": at, "fix": ""})
+			for key: String in s.get("looks", {}):
+				var o: Dictionary = s.looks[key]
+				if key != "%s|x%s" % [kind, str(e.id)] and bool(o.ok) and bool(l.ok) and _boxes_meet(l.boxes, o.boxes):
+					out.append({"text": "A %s runs into another temple or dungeon: move one of them." % str(Sites.NAMES[kind]).to_lower(), "at": at, "fix": ""})
 	# What is dug, a thing put down as one looked at once.
 	var seen := {}
 	for i in d.tunnels.size():
@@ -98,7 +131,7 @@ static func problems(pv: WorldPreview, s: Dictionary) -> Array:
 		var one := "g%s" % str(t.g) if t.has("g") else "i%d" % i
 		if op in ["fill", "biome"]:
 			continue
-		if op == "room" and float(t.r) >= 5.0 and not bool(t.get("thin_ok", false)):
+		if op == "room" and float(t.r) >= 5.0 and not bool(t.get("hold", true)):
 			var m := Vector3((float(t.pts[0]) + t.pts[t.pts.size() - 3]) * 0.5, float(t.pts[t.pts.size() - 1]) + 1.5,
 					(float(t.pts[1]) + t.pts[t.pts.size() - 2]) * 0.5)
 			var roof := pv.roof_over(m)

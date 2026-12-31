@@ -1061,8 +1061,8 @@ func _whole() -> Dictionary:
 func unapplied() -> bool:
 	var a := _whole()
 	var b: Dictionary = host.settings
-	return var_to_str([a.seed, a.gen, a.design, a.get("towns")]) != var_to_str([b.get("seed"), b.get("gen"),
-			Design.complete(b.get("design", {})), b.get("towns")])
+	return var_to_str([a.seed, a.gen, a.design, a.get("towns"), a.get("temples", false), a.get("dungeons", false)]) != var_to_str([b.get("seed"), b.get("gen"),
+			Design.complete(b.get("design", {})), b.get("towns"), b.get("temples", false), b.get("dungeons", false)])
 
 
 ## GENERATE: the world of these settings. The same as the one built: that one
@@ -1136,25 +1136,35 @@ func _check_done() -> void:
 	for t: Dictionary in towns:
 		for r: Rect2i in Checks.town_rects([t]):
 			plots.append(r.grow(9))   # and the steps up to its door
+	var sites: Array = host.built_sites_gone(w)
+	var gone := plots.duplicate()
+	for t: Dictionary in sites:
+		for i in range(0, t.boxes.size(), 6):
+			gone.append(Rect2i(t.boxes[i], t.boxes[i + 2], t.boxes[i + 3] - t.boxes[i] + 1, t.boxes[i + 5] - t.boxes[i + 2] + 1))
 	# (A town that goes takes its own blocks with it.)
-	moved = moved.filter(func(q: Rect2i) -> bool: return not plots.any(func(r: Rect2i) -> bool: return r.intersects(q)))
-	if moved.is_empty() and plots.is_empty():
+	moved = moved.filter(func(q: Rect2i) -> bool: return not gone.any(func(r: Rect2i) -> bool: return r.intersects(q)))
+	if moved.is_empty() and plots.is_empty() and sites.is_empty():
 		_make(w)
 		return
 	var text := ""
 	if not plots.is_empty():
 		text += "%d town%s you have visited %s moved or removed. The old buildings, and any changes you made inside them, will be cleared. Chests stay.\n\n" % [
 				towns.size(), "" if towns.size() == 1 else "s", "was" if towns.size() == 1 else "were"]
+	if not sites.is_empty():
+		text += "%d temple%s or dungeon%s you have visited %s moved or removed. The old rooms will be filled in again. Chests you opened stay.\n\n" % [
+				sites.size(), "" if sites.size() == 1 else "s", "" if sites.size() == 1 else "s", "was" if sites.size() == 1 else "were"]
 	if not moved.is_empty():
 		text += "The ground changes height in %d place%s where you have dug or built. What you made stays at its old height, so it may end up buried or floating.\n\n" % [
 				Checks.places(moved), "" if Checks.places(moved) == 1 else "s"]
 	var keep := func() -> void:
 		w["clear_rects"] = plots
+		w["clear_sites"] = sites
 		_make(w)
 	var choices: Array = [["Apply, keep what I made" if not moved.is_empty() else "Apply", keep]]
 	if not moved.is_empty():
 		choices.append(["Apply, clear those places", func() -> void:
 			w["clear_rects"] = plots + moved
+			w["clear_sites"] = sites
 			_make(w)])
 	choices.append(["Cancel", func() -> void:
 		after_make = Callable()

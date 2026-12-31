@@ -80,8 +80,14 @@ func _run() -> void:
 	PuzzleTemple.readout(int(s.seed), Vector2i.ZERO, sea, stud, true)
 	GenWarm.finish()
 	PuzzleTemple.readout(int(s.seed), Vector2i(1 << 20, 0), sea, stud, true)
-	var again := PuzzleTemple._sites.size() <= 25 and (PuzzleTemple._looking == "" or GenWarm.asking("temple " + PuzzleTemple._looking))
+	var again := PuzzleTemple._sites.size() <= 25 and (PuzzleTemple._looking == "" or GenWarm.asking(PuzzleTemple._look_key()))
 	print("  left while looking: %s" % ("ok" if again else "FAIL"))
+	# The design changed while it looks: the old answer is not taken.
+	PuzzleTemple.set_design({"off": PuzzleTemple.off, "extra": PuzzleTemple.extra})
+	PuzzleTemple.sites_near(int(s.seed), Vector2i.ZERO, sea, 2, true)
+	var fresh := PuzzleTemple._sites.is_empty() and GenWarm.asking(PuzzleTemple._look_key())
+	print("  design changed while looking: %s" % ("ok" if fresh else "FAIL"))
+	again = again and fresh
 	GenWarm.finish()
 	ok = ok and same and again
 	print("TEMPLE-SITES %s" % ("PASS" if ok else "FAIL"))

@@ -456,8 +456,11 @@ In the order to do it. Each line points at where the item is written up.
     load). Alone on the machine, 3 runs before and only 1 after: both hold 60 fps, 3-6 and 5 frames
     of 906 over 33 ms, the physics step 0.5-0.8 ms a frame and 0.7. With other chats' tests running,
     2 of 6 runs after had it at 4.3-4.6 ms and 61-67 frames over 33 ms, and none before went past
-    1.5: they may have had the busier minutes, or it is dearer when the CPU is short. One clean run
-    is not an answer; more are owed.
+    1.5: they may have had the busier minutes, or it is dearer when the CPU is short.
+    **Taken again 2026-12-31**, alone on the machine, 2 runs before all of this, 2 of 2026-12-30's
+    and 1 of 2026-12-31's: 16.7 ms a frame in every one, 2-4, 3 and 4 frames of 906 over 33 ms, the
+    script and the solver 11.4-12.5, 11.6-12.3 and 11.9 ms, with 9,700, 11,400 and 11,900 boxes
+    moving. With the CPU to itself it costs nothing that shows; with the CPU short it is not known.
 
     `--jam --big` passed all along because it asked only about pieces not yet frozen. It gives a
     piece its own window now, excuses one held by a bigger piece still moving, and asks that all of it
@@ -475,8 +478,37 @@ In the order to do it. Each line points at where the item is written up.
       lies (`clear_laid`). It was what was left after the first, and nothing had moved:
       the pieces had more bricks than when they were frozen.
 
-    `crush_probe` has both by hand. Not covered: a piece in a STANDING building, 0.05-0.14 m3,
-    three times in some 120 runs; and wreckage asleep, which has no collision and is not asked.
+    `crush_probe` has both by hand. Not covered: wreckage asleep, which has no collision and is not
+    asked.
+
+    **What was left of both, 2026-12-31** (`stuck_probe --why` says of every piece that moves when
+    let go how it had been frozen, how far it had come in its window, and on what):
+    - *In a standing building*: always the stump of its own tower. The rule asked only about other
+      pieces; it asks about the buildings standing there too (`IslandManager.standing_in`), and it is
+      the piece that breaks.
+    - *Frozen by age on the way down*: after `SETTLE_MAX_MS` anything under 2 m/s was frozen, and a
+      big collapse is not over in 12 s. 1,300 bricks went on turning and held up all that lay on
+      them. By age, or as jitter, only what gets nowhere now (`SETTLE_MAX_ROOM`,
+      `SETTLE_JITTER_ROOM`).
+    - *Asleep is not at rest*: the solver's half second came before the 2.4 s a 100 m piece is to be
+      watched for. A piece with a longer window than that is not let sleep.
+    - *Posts*: a lighter piece frozen before the heavier came to rest on it is let go, once, and they
+      settle together (`_free_posts`).
+    - *Six contacts* are all a piece is told of: one with all six on the ground did not know what lay
+      on it (`_under_bigger`).
+    - *Its size was the one it was made with*: one brick left of a tower had a radius of 55 m, and by
+      it a tower's window and a far end that was never slow. Measured again when it loses bricks
+      (`BrickWorld.get_alive_box`).
+    - The clocks run on physics time, not the wall's, and a piece's age goes on when it is a
+      neighbour that woke it (`RESTLESS_MS`): without that a few woke each other for good.
+
+    76 big collapses on the final code (54 `rake`, 22 `side`): none inside anything, all of it still,
+    2 with sections that went on (before: 3-4 of 46). Those two were at rest: a pile on the edge of a
+    neighbour's roof, 0.01 m in its last two windows, that went over when all of it was let go at once,
+    and a heap 65 m off that slid 3 m. Pieces that only shifted: 14 in the 54, 30 in 24 before.
+    Wreckage lies still about 2 s later (432 -> 506 ticks of 30 a second). A wreck's rooms are
+    furnished half a second after it lies still, not in the same tick. `float_probe` and `crush_probe`
+    have the rules by hand.
 
 ---
 

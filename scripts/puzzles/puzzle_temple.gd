@@ -80,6 +80,9 @@ const CHANCE := 0.5
 const NEAR := 320
 ## Most the shrine's ground may climb (plates) and still be built on.
 const SLOPE := 15
+## ... and this much more for one the design put there: its map has not every
+## little stream and brick edge, and where it says a temple will stand one does.
+const SLACK := 6
 ## Arrows a temple's shooter holds.
 const ARROWS := 16
 
@@ -629,32 +632,61 @@ static func site_at(sd: int, r: Vector2i) -> Dictionary:
 	return {"x": x, "z": z, "f": f, "seed": int(BrickTerrain.hashf(r.x, r.y, s ^ 0x7E34) * 100000.0)}
 
 
+## What the world's design (Docs/WorldDesigner.md 15) says of the temples: the
+## generator's switched off, by region key, and its own ([{id, x, z, f, seed}]).
+static var off := {}
+static var extra: Array = []
+
+
+static func set_design(e) -> void:
+	off = (e.get("off", {}) as Dictionary).duplicate() if e is Dictionary else {}
+	extra = (e.get("extra", []) as Array).duplicate(true) if e is Dictionary else []
+	_sites.clear()   # (the ground may be another too)
+	_looking = ""
+	_look_no += 1
+
+
+## Every temple spot of the regions `rings` round stud `at`, the design's too:
+## [{"key" (as `done` has it), "id", "x", "z", "f", "seed"}].
+static func spots_near(sd: int, at: Vector2i, rings: int, p_off: Dictionary = off, p_extra: Array = extra) -> Array:
+	var out: Array = []
+	var r0 := Vector2i(floori(float(at.x) / REGION), floori(float(at.y) / REGION))
+	for dz in range(-rings, rings + 1):
+		for dx in range(-rings, rings + 1):
+			var r := r0 + Vector2i(dx, dz)
+			var key := "%d,%d" % [r.x, r.y]
+			if p_off.has(key):
+				continue
+			var t := site_at(sd, r)
+			if not t.is_empty():
+				t["key"] = key
+				t["id"] = int(t.seed)
+				out.append(t)
+	var area := Rect2i((r0 - Vector2i(rings, rings)) * REGION, Vector2i.ONE * (2 * rings + 1) * REGION)
+	for e: Dictionary in p_extra:
+		if area.has_point(Vector2i(int(e.x), int(e.z))):
+			out.append({"key": "x%s" % str(e.id), "id": int(e.id), "x": int(e.x), "z": int(e.z), "f": int(e.f), "seed": int(e.seed), "slack": SLACK})
+	return out
+
+
 ## The world (MineWorld, every half second): the temples near stud `at` not
 ## queued yet are planned and queued, on dry land that is not too steep (a
 ## spot over the sea or up a slope gets none); then the next piece is laid.
 ## True if something was laid.
 static func tend_world(w, sd: int, at: Vector2i, sea_plate: int) -> bool:
 	if queue.is_empty():
-		var r0 := Vector2i(floori(float(at.x) / REGION), floori(float(at.y) / REGION))
-		for dz in range(-1, 2):
-			for dx in range(-1, 2):
-				var r := r0 + Vector2i(dx, dz)
-				var key := "%d,%d" % [r.x, r.y]
-				if done.has(key):
-					continue
-				var t := site_at(sd, r)
-				if t.is_empty():
-					done[key] = true
-					continue
-				if Vector2(int(t.x), int(t.z)).distance_to(Vector2(at)) > NEAR:
-					continue
-				done[key] = true
-				var g := ground_of(int(t.x), int(t.z), int(t.f))
-				if g.y - g.x > SLOPE or g.x <= sea_plate + 2:
-					continue
-				if built_on(int(t.x), int(t.z), int(t.f), g):
-					continue   # never over what a player built (21.12)
-				start(plan(int(t.seed), int(t.x), int(t.z), floor_top(g), int(t.f)))
+		for t: Dictionary in spots_near(sd, at, 1):
+			if done.has(t.key) or Vector2(int(t.x), int(t.z)).distance_to(Vector2(at)) > NEAR:
+				continue
+			done[t.key] = true
+			var g := ground_of(int(t.x), int(t.z), int(t.f))
+			if g.y - g.x > SLOPE + int(t.get("slack", 0)) or g.x <= sea_plate + 2:
+				continue
+			if built_on(int(t.x), int(t.z), int(t.f), g, 90 if t.has("slack") else 0):
+				continue   # never over what a player built (21.12)
+			var p := plan(int(t.seed), int(t.x), int(t.z), floor_top(g), int(t.f))
+			p["id"] = int(t.id)
+			start(p)
 	return tend(w)
 
 
@@ -664,8 +696,10 @@ static func tend_world(w, sd: int, at: Vector2i, sea_plate: int) -> bool:
 static var _sites := {}
 
 
-## The region a worker is looking at (`sites_near` with `soon`), or "".
+## The spot a worker is looking at (`sites_near` with `soon`), or "", and
+## which design it was asked under: an older one's answer is never taken.
 static var _looking := ""
+static var _look_no := 0
 
 
 static func nearest(sd: int, at: Vector2i, sea_plate: int, rings := 2, soon := false) -> Dictionary:
@@ -678,53 +712,47 @@ static func nearest(sd: int, at: Vector2i, sea_plate: int, rings := 2, soon := f
 
 ## Every temple the world would lay within `rings` regions of stud `at`:
 ## [{"x", "z", "d", "laid"}, ...] (the waypoints, WorldWaypoints).
-## `soon` (the readout, every fifth of a second): never works a region's ground
-## out here -- a worker does, one region at a time, the nearest first -- and
-## leaves out the regions not looked at yet. Five new ones at a region's edge
+## `soon` (the readout, every fifth of a second): never looks at a spot's ground
+## out here -- a worker does, one spot at a time, the nearest first -- and
+## leaves out the spots not looked at yet. Five new ones at a region's edge
 ## were a 40-80 ms frame (Docs/FrameHunt.md).
 static func sites_near(sd: int, at: Vector2i, sea_plate: int, rings := 2, soon := false) -> Array:
-	var r0 := Vector2i(floori(float(at.x) / REGION), floori(float(at.y) / REGION))
 	var out: Array = []
-	var next := {}      # the nearest region not looked at yet
+	var next := {}      # the nearest spot not looked at yet
+	var next_d := INF
 	if soon and _looking != "":
-		var got = GenWarm.take("temple " + _looking)
+		var got = GenWarm.take(_look_key())
 		if got != null:
-			_sites[_looking] = got[0]
-		if not GenWarm.asking("temple " + _looking):
+			_sites[_looking] = got
+		if not GenWarm.asking(_look_key()):
 			_looking = ""
-	for dz in range(-rings, rings + 1):
-		for dx in range(-rings, rings + 1):
-			var r := r0 + Vector2i(dx, dz)
-			var key := "%d,%d" % [r.x, r.y]
-			var sk := "%d:%s" % [sd, key]   # the seed too: another world, other spots
-			if not _sites.has(sk):
-				if soon and not site_at(sd, r).is_empty():
-					var far := maxi(absi(dx), absi(dz))
-					if next.is_empty() or far < int(next.far):
-						next = {"sk": sk, "r": r, "far": far}
-					continue
-				_sites[sk] = _site_if_fit(sd, r, sea_plate)
-			var v = _sites[sk]
-			if v == null:
+	for t: Dictionary in spots_near(sd, at, rings):
+		var sk := "%d:%s" % [sd, t.key]   # the seed too: another world, other spots
+		var d := Vector2(Vector2i(int(t.x), int(t.z)) - at).length()
+		if not _sites.has(sk):
+			if soon:
+				if d < next_d:
+					next_d = d
+					next = {"sk": sk, "t": t}
 				continue
-			out.append({"x": v.x, "z": v.y, "id": v.z, "d": Vector2(Vector2i(v.x, v.y) - at).length(), "laid": done.has(key)})
+			_sites[sk] = _fits(t, sea_plate)
+		if bool(_sites[sk]):
+			out.append({"x": int(t.x), "z": int(t.z), "id": int(t.id), "d": d, "laid": done.has(t.key)})
 	if _looking == "" and not next.is_empty():
 		_looking = str(next.sk)
-		var region: Vector2i = next.r
-		GenWarm.ask("temple " + _looking, func() -> Array: return [_site_if_fit(sd, region, sea_plate)])
+		var spot: Dictionary = next.t
+		GenWarm.ask(_look_key(), func() -> bool: return _fits(spot, sea_plate))
 	return out
 
 
-## Region `r`'s temple as `_sites` keeps it, Vector3i(x, z, seed), or null: none
-## there, over the sea, or too steep. Worker-safe.
-static func _site_if_fit(sd: int, r: Vector2i, sea_plate: int) -> Variant:
-	var t := site_at(sd, r)
-	if t.is_empty():
-		return null
+static func _look_key() -> String:
+	return "temple %d %s" % [_look_no, _looking]
+
+
+## Is spot `t` (spots_near) on dry land that is not too steep? Worker-safe.
+static func _fits(t: Dictionary, sea_plate: int) -> bool:
 	var g := ground_of(int(t.x), int(t.z), int(t.f))
-	if g.y - g.x > SLOPE or g.x <= sea_plate + 2:
-		return null
-	return Vector3i(int(t.x), int(t.z), int(t.seed))
+	return g.y - g.x <= SLOPE + int(t.get("slack", 0)) and g.x > sea_plate + 2
 
 
 ## The readout's line (MineWorld's F3): the nearest temple, metres, which way.
@@ -744,14 +772,15 @@ static func readout(sd: int, at: Vector2i, sea_plate: int, stud: float, soon := 
 
 ## The lowest and highest ground top (plates) under a shrine at stud (x, z)
 ## facing f: Vector2i(low, high).
-static func ground_of(x: int, z: int, f: int) -> Vector2i:
+## `ground`: a top plate at (x, z), the live world's without one.
+static func ground_of(x: int, z: int, f: int, ground := Callable()) -> Vector2i:
 	var p := {"at": [x, 0, z], "f": f}
 	var lo := 1 << 30
 	var hi := -(1 << 30)
 	for c in range(-6, 8, 2):
 		for k in range(-STAIR - 2 - SHRINE_D - WALL, -STAIR - 2, 2):
 			var q := cell(p, c, k, 0)
-			var sp := BrickTerrain.surface_plate(q.x, q.z)
+			var sp: int = int(ground.call(q.x, q.z)) if ground.is_valid() else BrickTerrain.surface_plate(q.x, q.z)
 			lo = mini(lo, sp)
 			hi = maxi(hi, sp)
 	return Vector2i(lo, hi)
@@ -763,7 +792,9 @@ static func ground_of(x: int, z: int, f: int) -> Vector2i:
 ## placed or dug) inside the temple's whole box, from under its halls' floor
 ## to over the shrine's roof (`g`: ground_of). Temples are on in new worlds
 ## by default (21.12); a world played before has its player's own work.
-static func built_on(x: int, z: int, f: int, g: Vector2i) -> bool:
+## `spare`: changed cells it may have (one the design put there: bits of ground
+## that fell, not somebody's work).
+static func built_on(x: int, z: int, f: int, g: Vector2i, spare := 0) -> bool:
 	var p := {"at": [x, floor_top(g), z], "f": f}
 	var k_end := 4 * (26 + WALL) + CHAMBER + WALL
 	var a := cell(p, -14, -STAIR - 4 - SHRINE_D - WALL, 0)
@@ -779,7 +810,9 @@ static func built_on(x: int, z: int, f: int, g: Vector2i) -> bool:
 				var ey := e.decode_s32(i + 4)
 				var ez := e.decode_s32(i + 8)
 				if ex >= lo.x and ex <= hi.x and ez >= lo.z and ez <= hi.z and ey >= lo.y and ey <= hi.y:
-					return true
+					spare -= 1
+					if spare < 0:
+						return true
 	return false
 
 
