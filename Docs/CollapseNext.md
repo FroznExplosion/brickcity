@@ -451,7 +451,13 @@ In the order to do it. Each line points at where the item is written up.
     27,545 bricks in all, before; 0 of 22 after. Over 72 big collapses on the final code, a third of them
     the tallest tower, which had stood frozen every time: 4 left a section that went on, 2 of them
     1,000 bricks or more, one still falling after 5 s and the rest wreckage sliding 3-6 m. Small city 0. Wreckage lies still about a second later (198 -> 230 ticks on average). What the
-    extra second of moving bodies costs a frame is NOT measured: the editor was open.
+    extra second costs, `--big --shot` (every tall tower at once), 2026-12-30, `main` before all of
+    this against after: 40% more boxes moving on average (8,100 -> 11,300, 7 runs each, whatever the
+    load). Alone on the machine, 3 runs before and only 1 after: both hold 60 fps, 3-6 and 5 frames
+    of 906 over 33 ms, the physics step 0.5-0.8 ms a frame and 0.7. With other chats' tests running,
+    2 of 6 runs after had it at 4.3-4.6 ms and 61-67 frames over 33 ms, and none before went past
+    1.5: they may have had the busier minutes, or it is dearer when the CPU is short. One clean run
+    is not an answer; more are owed.
 
     `--jam --big` passed all along because it asked only about pieces not yet frozen. It gives a
     piece its own window now, excuses one held by a bigger piece still moving, and asks that all of it
