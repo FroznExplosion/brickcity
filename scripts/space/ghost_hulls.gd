@@ -66,6 +66,7 @@ static func board(body: CharacterBody3D, st: SpaceStation) -> void:
 	body.set_meta(&"ghosted", st)
 	body.add_to_group(CREW)
 	body.global_transform = r2g * xf
+	_straight(body, st)
 	body.velocity = r2g.basis * v
 	body.reset_physics_interpolation()
 
@@ -80,8 +81,17 @@ static func get_off(body: CharacterBody3D, st: SpaceStation, world_space: RID) -
 	body.remove_meta(&"ghosted")
 	body.remove_from_group(CREW)
 	body.global_transform = g2r * body.global_transform
+	_straight(body, st)
 	body.velocity = v
 	body.reset_physics_interpolation()
+
+
+## On the flat world a body is never turned (its look and its walk are the
+## world's: Pawn.frame_look), on a boat's ghost neither: crossing gives it the
+## boat's turn, and every look measured in it was that far off.
+static func _straight(body: CharacterBody3D, st: SpaceStation) -> void:
+	if Gravity.planet == null and st is Boat:
+		body.global_transform.basis = Basis.IDENTITY
 
 
 ## One pawn's crossing, each frame (Docs/Hulls.md 7b): on a riding ship's ghost

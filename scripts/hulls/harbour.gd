@@ -81,6 +81,12 @@ func launch() -> void:
 	print("[harbour] boat %d launched at (%.0f, %.0f)" % [_seed, berth.origin.x, berth.origin.z])
 
 
+## The sea cut out of the hull where it is drawn this frame (Boat._process).
+func _process(_dt: float) -> void:
+	if boat != null and is_instance_valid(boat):
+		HullMasks.update([boat], city.camera.global_position)
+
+
 func _physics_process(dt: float) -> void:
 	if boat == null or not is_instance_valid(boat):
 		return
@@ -95,7 +101,6 @@ func _physics_process(dt: float) -> void:
 			GhostHulls.tick(so.pawn, [boat], space)
 	# A gun dropped on its deck rides it too (Docs/Hulls.md 7b.4).
 	ShipCargo.tick(get_tree(), [boat], space)
-	HullMasks.update([boat], city.camera.global_position)
 	# Sunk and nobody aboard: a new one at the berth.
 	var under: float = BrickWave.get_sea_level() - boat.global_position.y
 	if under > SUNK_DEPTH and (pawn == null or pawn.ghost != boat):

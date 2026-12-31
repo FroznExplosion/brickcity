@@ -152,6 +152,7 @@ func _put_away(key: String) -> void:
 			_note_gone(b)
 	live.erase(key)
 	_calm.erase(key)
+	_steep.erase(boat)
 	if boat == null or not is_instance_valid(boat):
 		return
 	if steering == boat:
@@ -310,6 +311,12 @@ func let_go() -> void:
 		host.pawn.floor_speed = 1.0
 
 
+## The sea cut out of the hulls where they are drawn this frame (Boat._process).
+func _process(_dt: float) -> void:
+	if _masked and host != null and not live.is_empty():
+		HullMasks.update(live.values(), host._eye_render())
+
+
 func _physics_process(dt: float) -> void:
 	if host == null:
 		return
@@ -360,6 +367,7 @@ func _physics_process(dt: float) -> void:
 		boat.wave_from = host.global_position
 		boat.calm = move_toward(boat.calm, float(_calm.get(key, 0.0)), dt * 0.7)
 		_sail(boat, dt)
+		_ride(boat, dt)
 		_shore(boat)
 	if host.on_foot and is_instance_valid(host.pawn):
 		GhostHulls.tick(host.pawn, boats, space)
@@ -367,7 +375,6 @@ func _physics_process(dt: float) -> void:
 		GhostHulls.get_off(host.pawn.body, host.pawn.ghost, space)
 		host.pawn.ghost = null
 	ShipCargo.tick(get_tree(), boats, space)
-	HullMasks.update(boats, host._eye_render())
 	var on := aboard()
 	if steering != null and (on != steering or not host.on_foot):
 		let_go()
@@ -419,7 +426,7 @@ func _sail(boat: Boat, dt: float) -> void:
 		go = -mv.y * (1.0 if mv.y < 0.0 else 0.45)
 		turn = -mv.x
 	# (Its water drag takes HullFloat.DRAG of its way a second.)
-	boat.vel += fwd * go * SPEED * HullFloat.DRAG * dt
+	boat.vel += fwd * go * SPEED * (1.0 - clampf(float(_steep.get(boat, 0.0)) * 2.6, 0.0, 0.65)) * HullFloat.DRAG * dt
 	boat.vel -= side * boat.vel.dot(side) * minf(1.0, 1.6 * dt)
 	if go == 0.0 and boat != steering:
 		# Moored where it was left: the swell rocks it and does not carry it off.
@@ -427,6 +434,53 @@ func _sail(boat: Boat, dt: float) -> void:
 		boat.vel.z *= exp(-1.5 * dt)
 	var want := turn * TURN * clampf(absf(ahead) / 3.0, 0.25, 1.0) * (-1.0 if ahead < -0.5 else 1.0)
 	boat.ang.y = lerpf(boat.ang.y, want, minf(1.0, 2.5 * dt))
+
+
+## The ocean's swell is higher than the city's sea, which the hull's own floating
+## was made for: met at speed it threw the boat into the air and dropped it at 8 m/s.
+## So whole and dry it rides the water's height under its length, and rolls less;
+## holed and filling it is left to its weight.
+const FOLLOW := 10.0        ## a second: how fast its height closes on the water's
+const STEADY := 4.0         ## a second: taken off its rolling and pitching
+
+
+func _ride(boat: Boat, dt: float) -> void:
+	if boat.floats == null or boat.water_mass > boat.mass * 0.12 or boat.last_submerged <= 0.0 \
+			and boat.global_position.y < BrickWave.get_sea_level() - SUNK:
+		return
+	var fwd := bow(boat.global_basis)
+	var side := Vector3(-fwd.z, 0, fwd.x)
+	var at := PackedVector2Array()
+	for e: Vector2 in [Vector2(-5.5, 0), Vector2(-2.7, 0), Vector2.ZERO, Vector2(2.7, 0), Vector2(5.5, 0), Vector2(0, 2), Vector2(0, -2)]:
+		var p := boat.global_position + fwd * e.x + side * e.y - boat.wave_from
+		at.append(Vector2(p.x, p.z))
+	var sea := BrickWave.get_sea_level()
+	var now := BrickWave.sample_heights(at, boat.wave_t)
+	var next := BrickWave.sample_heights(at, boat.wave_t + 0.1)
+	var h := 0.0
+	var rise := 0.0
+	var ys := PackedFloat32Array()
+	for i in at.size():
+		var y := sea if is_nan(now[i]) else lerpf(now[i], sea, boat.calm)
+		ys.append(y)
+		h += y / at.size()
+		rise += (0.0 if is_nan(next[i]) or is_nan(now[i]) else (next[i] - now[i]) * 10.0 * (1.0 - boat.calm)) / at.size()
+	# (`rise` where it stands; and what it climbs by going on.)
+	var slope := (ys[4] - ys[0]) / 11.0
+	var across := (ys[5] - ys[6]) / 4.0
+	rise += slope * boat.vel.dot(fwd)
+	_steep[boat] = lerpf(float(_steep.get(boat, 0.0)), absf(slope), minf(1.0, dt * 1.5))
+	var want := clampf(rise + (h - boat.calm_draft() - boat.global_position.y) * 4.0, -9.0, 9.0)
+	boat.vel.y = lerpf(boat.vel.y, want, 1.0 - exp(-FOLLOW * dt))
+	# It lies along the water: its deck stays over it, and does not whip about.
+	var lie := (Vector3.UP - fwd * slope - side * across * 0.5).normalized()
+	var turn := boat.global_basis.y.normalized().cross(lie) * 3.0
+	var k := 1.0 - exp(-STEADY * dt)
+	boat.ang.x = lerpf(boat.ang.x, turn.x, k)
+	boat.ang.z = lerpf(boat.ang.z, turn.z, k)
+
+
+var _steep := {}   ## boat -> how steep the sea it meets is, smoothed
 
 
 ## Set by a gate or probe in place of the keys.

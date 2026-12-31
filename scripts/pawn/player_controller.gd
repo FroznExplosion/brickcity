@@ -120,6 +120,13 @@ func _process(delta: float) -> void:
 	if pawn.floor_turn != 0.0 and camera is PlayerCamera and pawn.body.is_on_floor():
 		# Standing on a turning cog: the view turns with it (Docs/MineKinetics.md 4).
 		(camera as PlayerCamera).add_look(pawn.floor_turn * delta, 0.0)
+	# Standing on a deck that turns, the view turns with it; and forward is where
+	# they look, whichever way the ship lies.
+	var deck := _deck_turn()
+	var yaw := NAN if deck == Basis.IDENTITY else atan2(deck.z.x, deck.z.z)
+	if not is_nan(yaw) and not is_nan(_deck_yaw) and camera is PlayerCamera:
+		(camera as PlayerCamera).add_look(wrapf(yaw - _deck_yaw, -PI, PI), 0.0)
+	_deck_yaw = yaw
 	_sync_look()
 	if _active():
 		var basis := Basis(Vector3.UP, it.look_yaw)
@@ -130,7 +137,7 @@ func _process(delta: float) -> void:
 		var mv := Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_back")
 		var forward := mv.y < -0.5
 		var wish := basis.x * mv.x + basis.z * mv.y
-		it.move = wish.limit_length(1.0)
+		it.move = deck.inverse() * wish.limit_length(1.0)
 		var trigger := _down(&"fire") and not hold_fire
 		it.aim = (_aim_on if toggle_aim else _down(&"aim")) and not hold_fire and not hold_aim
 		# A sprint is forwards, and the trigger or the sights end it -- a toggled one
@@ -169,7 +176,27 @@ func _follow(delta: float) -> void:
 	var h := pawn.eye_height()
 	_eye_h += pawn.take_eye_snap()
 	_eye_h = h if delta <= 0.0 else lerpf(_eye_h, h, 1.0 - exp(-EYE_EASE * delta))
-	camera.global_position = _to_view() * (pawn.feet_interpolated() + pawn.up * _eye_h)
+	var up := pawn.up
+	if pawn.ghost != null and is_instance_valid(pawn.ghost):
+		# Up on a deck that rolls, for THIS frame: the pawn's is the last tick's, and
+		# stepped the eye a centimetre 30 times a second.
+		var now: Vector3 = pawn.ghost.ghost_up()
+		if now.dot(up) > 0.97:
+			up = now
+	var middle := pawn.feet_interpolated() + pawn.up * pawn.height_now() * 0.5
+	camera.global_position = _to_view() * (middle + up * (_eye_h - pawn.height_now() * 0.5))
+
+
+## Aboard, on the flat world: how the real ship is turned over its slot, round the
+## world's up. The body walks the still ghost, the look is the world's.
+func _deck_turn() -> Basis:
+	if Gravity.planet != null or pawn.ghost == null or not is_instance_valid(pawn.ghost):
+		return Basis.IDENTITY
+	var z: Vector3 = pawn.ghost.ghost_to_real().basis.z
+	return Basis(Vector3.UP, atan2(z.x, z.z))
+
+
+var _deck_yaw := NAN
 
 
 ## From where the pawn's body is to where it is seen: nothing, but aboard a ship's
