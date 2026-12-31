@@ -4270,13 +4270,22 @@ static CaveMods cave_mods_own(const GenParams &p, const BColumn &c, uint32_t see
 static CaveMods cave_mods(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z) {
     CaveMods m;
     const CaveBiomeDef *own = nullptr;
-    if (c.dcave >= 0 && c.dcave < (int)p.cave_biomes.size()) {
+    int own_id = c.dcave;
+    if (c.dtunnel && p.design != nullptr) {
+        // Painted in 3D: here whatever the depth.
+        const int id = p.design->dug_biome(((float)x + 0.5f) * STUD_M, ((float)yb + 0.5f) * BRICK_M, ((float)z + 0.5f) * STUD_M);
+        if (id >= 0 && id < (int)p.cave_biomes.size()) {
+            own = &p.cave_biomes[(size_t)id];
+            own_id = id;
+        }
+    }
+    if (own == nullptr && c.dcave >= 0 && c.dcave < (int)p.cave_biomes.size()) {
         const CaveBiomeDef &b = p.cave_biomes[(size_t)c.dcave];
         const float depth_m = (float)(c.sb_raw - yb) * BRICK_M + (hashf(x * 3 + 7, yb, z * 3 - 5) - 0.5f) * 3.0f;
         own = depth_m >= b.min_depth_m && depth_m <= b.max_depth_m ? &b : nullptr;
     }
     if (own != nullptr) {
-        m.id = c.dcave;
+        m.id = own_id;
         m.def = own;
         m.cheese = own->cheese;
         m.spaghetti = own->spaghetti;
@@ -4889,6 +4898,21 @@ struct CaveMemoE {
 thread_local CaveMemoE *t_cave_memo = nullptr;
 } // namespace
 
+/// Kept shut whatever is dug: against the sea, under a trail's bed, a river's
+/// or a lake's, and a rill's bricks.
+static bool cave_sealed(const GenParams &p, const BColumn &c, int yb) {
+    const int cdepth = c.sb_raw - yb;
+    return sea_sealed(p, c, yb) || (c.trail && cdepth <= 6) || (c.lake && cdepth <= 4) || (c.rill_near && yb > c.sb - 4);
+}
+
+/// What the player dug at a cell: 1 out, -1 filled, 0 nothing (or sealed).
+static inline int design_dug(const GenParams &p, const BColumn &c, int x, int yb, int z) {
+    if (!c.dtunnel || p.design == nullptr || cave_sealed(p, c, yb)) {
+        return 0;
+    }
+    return p.design->dug(((float)x + 0.5f) * STUD_M, ((float)yb + 0.5f) * BRICK_M, ((float)z + 0.5f) * STUD_M);
+}
+
 static bool cave_raw(const GenParams &p, const BColumn &c, uint32_t seed, int x, int yb, int z,
         const CaveMods *known) {
     const int cdepth = c.sb_raw - yb;
@@ -4909,9 +4933,9 @@ static bool cave_raw(const GenParams &p, const BColumn &c, uint32_t seed, int x,
     if (c.rill_near && yb > c.sb - 4) {
         return false;
     }
-    if (c.dtunnel && p.design != nullptr
-            && p.design->carved(((float)x + 0.5f) * STUD_M, ((float)yb + 0.5f) * BRICK_M, ((float)z + 0.5f) * STUD_M)) {
-        return true;
+    const int dug = design_dug(p, c, x, yb, z);
+    if (dug != 0) {
+        return dug > 0;
     }
     if (c.dcaves <= 0.0f || cdepth <= 0) {
         return false;
@@ -5043,6 +5067,12 @@ static int biome_cell_raw(const GenParams &p, const BColumn &c, uint32_t seed, i
         return MAT_BEDROCK;
     }
     if (c.amp > 0 && yb >= c.sb - c.amp) {
+        if (design_dug(p, c, x, yb, z) > 0) {
+            if (cave_air != nullptr) {
+                *cave_air = true;
+            }
+            return MAT_AIR;
+        }
         // The overhang band: density falls with height, 3D noise pushes it
         // about, so a cliff face leans out over itself and is undercut.
         const float fh = STUD_M / 6.0f, fv = BRICK_M / 4.0f;
@@ -5317,7 +5347,7 @@ int biome_cell(const GenParams &p, const BColumn &c, uint32_t seed, int x, int y
     if (c.amp > 0 && yb >= c.sb - c.amp && yb <= c.sb + c.amp + BAND_OVER) {
         const CaveBrickFn fs = surf_fn();
         if (fs != nullptr) {
-                    return band_cell(fs, p, c, seed, x, yb, z);
+                    return design_dug(p, c, x, yb, z) > 0 ? MAT_AIR : band_cell(fs, p, c, seed, x, yb, z);
         }
     }
     const CaveBrickFn f = g_cave.load(std::memory_order_relaxed);

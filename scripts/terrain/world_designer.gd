@@ -18,23 +18,36 @@ const Checks := preload("res://scripts/terrain/design_checks.gd")
 const DesignMap := preload("res://scripts/terrain/design_map.gd")
 const View3D := preload("res://scripts/terrain/gen_view_3d.gd")
 
-enum Tool { LOOK, RAISE, SMOOTH, FLATTEN, MOUNTAIN, BIOME, RIVER, DRY, CAVES, CAVE_BIOME, TUNNEL, TOWN, TRAIL, ERASE }
+enum Tool { LOOK, MOVE, RAISE, SMOOTH, FLATTEN, MOUNTAIN, BIOME, RIVER, DRY, CARVE, FILL, CAVES, CAVE_BIOME, TUNNEL, TOWN, TRAIL, ERASE }
+## [tool, name, what to do with it]; a string alone is a heading.
 const TOOLS := [
-	[Tool.LOOK, "Look", "Click the map to see what is there. Drag with the right button to move, wheel to zoom."],
-	[Tool.RAISE, "Raise, lower", "Hold and brush. A height under 0 digs valleys; below the sea line they fill with water."],
-	[Tool.SMOOTH, "Blend", "Hold and brush over an edge to blend it into the land round it."],
-	[Tool.FLATTEN, "Flatten", "Hold and brush: the ground goes to the height set here."],
+	[Tool.LOOK, "Look", "Click anything, on the map or in 3D, to see what it is."],
+	[Tool.MOVE, "Move", "Drag a carved or filled place, a tunnel, a hill, a painted patch, a river or a town. In 3D what is dug moves up and down too. Delete removes the one chosen."],
+	"Underground",
+	[Tool.CARVE, "Carve", "Hold and drag: a ball is dug out. In 3D it goes where you point, also on a sliced face, and all of the ball is cut, the half you cannot see too. On the map it is dug at the depth shown."],
+	[Tool.FILL, "Fill in", "Hold and drag: caves inside the ball become rock again. In 3D point at a cave's wall."],
+	[Tool.TUNNEL, "Tunnel", "Click along its way, then double-click or press Enter. In 3D it goes through the points you click; on the map each goes to the depth set (0 is a mouth)."],
+	[Tool.CAVE_BIOME, "Cave biome", "Hold and drag. In 3D: the caves inside the ball. On the map: all the way down, at the depths it lives at."],
+	[Tool.CAVES, "More caves", "Hold and drag: the generator makes more or fewer caves here, all the way down. To dig one yourself use Carve."],
+	"Ground",
+	[Tool.RAISE, "Raise, lower", "Hold and drag. A height under 0 digs valleys; below the sea line they fill with water."],
+	[Tool.SMOOTH, "Blend", "Hold and drag over an edge to blend it into the land round it."],
+	[Tool.FLATTEN, "Flatten", "Hold and drag: the ground goes to the height set here."],
 	[Tool.MOUNTAIN, "Mountain", "Click to set one down. Rough makes ridges and cliffs, 0 a smooth hill."],
-	[Tool.BIOME, "Biome", "Hold and brush. Its edge comes out ragged by itself."],
-	[Tool.RIVER, "River", "Click along its way, from source to mouth. Double-click, or Finish, to end it."],
+	[Tool.BIOME, "Biome", "Hold and drag. Its edge comes out ragged by itself."],
+	"Water and places",
+	[Tool.RIVER, "River", "Click along its way, from source to mouth. Double-click, or Enter, to end it."],
 	[Tool.DRY, "No rivers", "Click: rivers, streams and lakes inside the circle go."],
-	[Tool.CAVES, "Caves", "Hold and brush: 0 no caves, 1 as generated, up to 4 times as many."],
-	[Tool.CAVE_BIOME, "Cave biome", "Hold and brush: the underground here is this biome, at the depths it lives at."],
-	[Tool.TUNNEL, "Tunnel", "Click along its way; each point goes to the depth set. A point at depth 0 is a mouth. Double-click to end it."],
 	[Tool.TOWN, "Town", "Click empty land for a new town, or a town to choose it; drag a town to move it."],
 	[Tool.TRAIL, "Trail", "Click where it starts, then where it ends (a town, or anywhere). It finds its own way round cliffs and water."],
-	[Tool.ERASE, "Erase", "Hold and brush: the generator's own world comes back."],
+	[Tool.ERASE, "Erase", "Hold and drag: your own changes go and the generator's world comes back. In 3D what is dug goes only where the ball touches it."],
 ]
+const UNDER := [Tool.CARVE, Tool.FILL, Tool.TUNNEL, Tool.CAVE_BIOME, Tool.CAVES]
+const SIZED := [Tool.RAISE, Tool.SMOOTH, Tool.FLATTEN, Tool.MOUNTAIN, Tool.BIOME, Tool.DRY, Tool.CAVES, Tool.CAVE_BIOME, Tool.ERASE, Tool.CARVE, Tool.FILL]
+## The balls' sizes (Carve, Fill), metres across their half.
+const BALLS := [1.5, 2.5, 4.0, 6.0, 9.0, 13.0, 20.0, 30.0, 45.0, 60.0, 90.0]
+const AMOUNTS := [["No caves", 0.0], ["Fewer (half)", 0.5], ["As generated", 1.0], ["Twice as many", 2.0], ["Three times", 3.0], ["Four times", 4.0]]
+const HINT_3D := "Left: the tool    Right drag: turn    Middle drag: move    Wheel: zoom    Shift+wheel: slice    Ctrl+wheel: size"
 ## Over this radius a brush is one shape, not painted dots (world_design.h).
 const BRUSH_MAX := 400.0
 const RADII := [5.0, 10.0, 20.0, 35.0, 60.0, 100.0, 170.0, 280.0, 400.0, 700.0, 1200.0, 2000.0, 3500.0, 6000.0, 10000.0, 20000.0]
@@ -51,7 +64,8 @@ var soft := 0.6
 var height := 12.0
 var rough := 0.7
 var flat_to := 10.0
-var caves := 0.0
+var caves := 2.0
+var ball := 6.0                  ## Carve and Fill
 var biome := 4
 var cave_biome := 0
 var line_width := 8.0
@@ -72,6 +86,27 @@ var _undo_button: Button
 var _redo_button: Button
 var _legend: Control
 var _xray_box: CheckBox
+var _stage: HSplitContainer
+var _map_pane: Control
+var _view_pane: Control
+var _mode_pick: OptionButton
+var _area_pick: OptionButton
+var _depth_slider: HSlider
+var _top_slider: HSlider
+var _side_sliders: Array = []
+var _size_slider: HSlider
+var _layout_buttons: Array = []
+
+var _layout := 0                 ## 0 the map, 1 both, 2 the 3D view
+var _box_pinned := false         ## the 3D view's box was put somewhere by hand
+var _step_set := false           ## ... and its size chosen
+var _box_from := Vector2.ZERO    ## where on the box it was taken
+var _dig := {}                   ## the ball or tunnel being dug by it
+var _share0 := 0.0               ## the caves' share before a Cave amount stroke
+var _sel := {}                   ## what Move chose: {"what", "i" or "key"}
+var _sel_from := Vector3.ZERO
+var _sel_to := Vector3.ZERO
+var _over_mode := -1             ## the map's picture before an underground tool changed it
 
 var _undo: Array = []
 var _redo: Array = []
@@ -124,9 +159,10 @@ func _ready() -> void:
 	view.pv = pv
 	_no_tiles = pv.keep_no_tiles()
 	map.centre = menu._map_centre
-	view.centre = map.centre
-	map.scale_studs = 5.0
+	map.scale_studs = 4.0
+	_follow()
 	_set_tool(Tool.LOOK)
+	set_layout(1 if get_viewport_rect().size.x >= 1000.0 else 0, false)
 	changed()
 
 
@@ -142,49 +178,12 @@ func _build() -> void:
 	title.text = "World designer"
 	title.add_theme_font_size_override("font_size", 20)
 	top.add_child(title)
-	_button(top, "Map", func() -> void: show_3d(false))
-	_button(top, "3D view", func() -> void: show_3d(true))
+	for i in 3:
+		var lb := _button(top, ["Map", "Map and 3D", "3D"][i], set_layout.bind(i))
+		lb.toggle_mode = true
+		_layout_buttons.append(lb)
 	_undo_button = _button(top, "Undo", undo)
 	_redo_button = _button(top, "Redo", redo)
-	_barmap = HFlowContainer.new()
-	top.add_child(_barmap)
-	var mode := OptionButton.new()
-	for t in ["Ground", "Biomes", "Caves at depth"]:
-		mode.add_item(t)
-	mode.item_selected.connect(func(i: int) -> void:
-		map.mode = i
-		map.refresh())
-	_barmap.add_child(mode)
-	_slider(_barmap, "Depth", 2.0, 120.0, 1.0, map_cut, func(v: float) -> void:
-		map.cut_m = v
-		if map.mode == 2:
-			map.refresh(), "m")
-	_bar3d = HFlowContainer.new()
-	_bar3d.visible = false
-	top.add_child(_bar3d)
-	_xray_box = CheckBox.new()
-	_xray_box.text = "X-ray (caves only)"
-	_xray_box.toggled.connect(func(on: bool) -> void: view.set_look(on))
-	_bar3d.add_child(_xray_box)
-	var ores := CheckBox.new()
-	ores.text = "Ores"
-	ores.toggled.connect(func(on: bool) -> void: view.set_ores(on))
-	_bar3d.add_child(ores)
-	var cuts := [0.0, 0.0]
-	_slider(_bar3d, "Slice from the top", 0.0, 150.0, 1.0, 0.0, func(v: float) -> void:
-		cuts[0] = v
-		view.set_cuts(cuts[0], cuts[1]), "m")
-	_slider(_bar3d, "Slice from the side", 0.0, 0.95, 0.01, 0.0, func(v: float) -> void:
-		cuts[1] = v
-		view.set_cuts(cuts[0], cuts[1]))
-	var area := OptionButton.new()
-	for t in ["90 m across", "180 m across", "360 m across", "720 m across", "1.4 km across"]:
-		area.add_item(t)
-	area.select(2)
-	area.item_selected.connect(func(i: int) -> void:
-		view.step = 2 << i
-		view.refresh())
-	_bar3d.add_child(area)
 
 	var row := HBoxContainer.new()
 	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -197,10 +196,19 @@ func _build() -> void:
 	var tools := VBoxContainer.new()
 	tools.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left.add_child(tools)
-	var grid := GridContainer.new()
-	grid.columns = 2
-	tools.add_child(grid)
-	for t: Array in TOOLS:
+	var grid: GridContainer = null
+	for t in TOOLS:
+		if t is String:
+			var head := Label.new()
+			head.text = t
+			head.add_theme_color_override("font_color", Color(1.0, 0.8, 0.5))
+			tools.add_child(head)
+			grid = null
+			continue
+		if grid == null:
+			grid = GridContainer.new()
+			grid.columns = 2
+			tools.add_child(grid)
 		var b := Button.new()
 		b.text = t[1]
 		b.toggle_mode = true
@@ -222,26 +230,12 @@ func _build() -> void:
 	_report.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tools.add_child(_report)
 
-	var stage := Control.new()
-	stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	stage.custom_minimum_size = Vector2(160, 120)
-	row.add_child(stage)
-	map = DesignMap.new()
-	map.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	map.overlay = _draw_over
-	map.pressed.connect(_on_press)
-	map.dragged.connect(_on_drag)
-	map.released.connect(_on_release)
-	map.moved_view.connect(_look_for_sites)
-	map.drawn.connect(func(ms: float) -> void: say("%s across. Drawn in %.0f ms." % [_length(map.size.x * map.scale_studs * 0.35), ms]))
-	stage.add_child(map)
-	view = View3D.new()
-	view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	view.visible = false
-	view.picked.connect(_on_picked_3d)
-	view.drawn.connect(_on_view_drawn)
-	stage.add_child(view)
+	_stage = HSplitContainer.new()
+	_stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	row.add_child(_stage)
+	_build_map_pane()
+	_build_view_pane()
 
 	var foot := HFlowContainer.new()
 	col.add_child(foot)
@@ -256,7 +250,168 @@ func _build() -> void:
 	_button(foot, "Apply to this world", func() -> void: menu.apply())
 
 
-const map_cut := 20.0
+func _pane() -> VBoxContainer:
+	var v := VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.custom_minimum_size = Vector2(150, 100)
+	_stage.add_child(v)
+	return v
+
+
+func _build_map_pane() -> void:
+	_map_pane = _pane()
+	_barmap = HFlowContainer.new()
+	_map_pane.add_child(_barmap)
+	_mode_pick = OptionButton.new()
+	for t in ["Ground", "Biomes", "Caves at depth"]:
+		_mode_pick.add_item(t)
+	_mode_pick.item_selected.connect(func(i: int) -> void:
+		_over_mode = -1
+		_set_mode(i))
+	_barmap.add_child(_mode_pick)
+	_depth_slider = _slider(_barmap, "Depth", 2.0, 120.0, 1.0, 20.0, func(v: float) -> void:
+		map.cut_m = v
+		if map.mode == 2:
+			map.refresh(), "m")
+	map = DesignMap.new()
+	map.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	map.overlay = _draw_over
+	map.pressed.connect(_on_press)
+	map.dragged.connect(_on_drag)
+	map.released.connect(_on_release)
+	map.grab = _grab_box
+	map.grabbed = _drag_box
+	map.moved_view.connect(func() -> void:
+		_look_for_sites()
+		if not _box_pinned:
+			_follow()
+			_look_again())
+	map.resized.connect(func() -> void:
+		if not _box_pinned:
+			_follow()
+			_look_again())
+	map.drawn.connect(func(ms: float) -> void:
+		if _layout == 0:
+			say("%s across. Drawn in %.0f ms." % [_length(map.size.x * map.scale_studs * 0.35), ms]))
+	_map_pane.add_child(map)
+
+
+func _build_view_pane() -> void:
+	_view_pane = _pane()
+	_bar3d = HFlowContainer.new()
+	_view_pane.add_child(_bar3d)
+	_area_pick = OptionButton.new()
+	for t in ["90 m area", "180 m area", "360 m area", "720 m area", "1.4 km area"]:
+		_area_pick.add_item(t)
+	_area_pick.item_selected.connect(func(i: int) -> void:
+		_step_set = true
+		view.step = 2 << i
+		_look_again())
+	_bar3d.add_child(_area_pick)
+	for w: Array in [["W", -1, 0], ["N", 0, -1], ["S", 0, 1], ["E", 1, 0]]:
+		_button(_bar3d, w[0], func() -> void:
+			_put_box(view.centre + Vector2i(w[1], w[2]) * 32 * view.step)).tooltip_text = "Move the 3D area"
+	_xray_box = CheckBox.new()
+	_xray_box.text = "X-ray"
+	_xray_box.tooltip_text = "Only the caves, the ground faint over them"
+	_xray_box.toggled.connect(func(on: bool) -> void: view.set_look(on))
+	_bar3d.add_child(_xray_box)
+	var ores := CheckBox.new()
+	ores.text = "Ores"
+	ores.toggled.connect(func(on: bool) -> void: view.set_ores(on))
+	_bar3d.add_child(ores)
+	_top_slider = _slider(_bar3d, "Slice top", 0.0, 200.0, 1.0, 0.0, func(v: float) -> void: view.set_top(v), "m")
+	for i in 2:
+		_side_sliders.append(_slider(_bar3d, ["Slice left", "Slice right"][i], 0.0, 0.95, 0.01, 0.0,
+				func(v: float) -> void: view.set_side(i, v)))
+	_button(_bar3d, "Whole", func() -> void:
+		view.unslice()
+		for s: HSlider in [_top_slider] + _side_sliders:
+			s.value = 0.0
+		view.unslice())
+	view = View3D.new()
+	view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	view.editing = true
+	view.overlay = _draw_over_3d
+	view.pressed.connect(_press_3d)
+	view.dragged.connect(_drag_3d)
+	view.released.connect(_release_3d)
+	view.hovered.connect(_hover_3d)
+	view.sized.connect(_resize_brush)
+	view.sliced.connect(func(m: float) -> void: _top_slider.set_value_no_signal(m))
+	view.drawn.connect(_on_view_drawn)
+	_view_pane.add_child(view)
+
+
+## 0 the map, 1 the map and the 3D view, 2 the 3D view.
+func set_layout(i: int, show_now := true) -> void:
+	_layout = i
+	for k in 3:
+		(_layout_buttons[k] as Button).set_pressed_no_signal(k == i)
+	_map_pane.visible = i != 2
+	_view_pane.visible = i != 0
+	if i == 0:
+		_build_legend({})
+	if show_now:
+		if i != 2:
+			map.refresh()
+		if i != 0:
+			_draw_view()
+
+
+func _set_mode(i: int) -> void:
+	map.mode = i
+	_mode_pick.select(i)
+	map.refresh()
+
+
+## The 3D view's area under the middle of the map, as big as fits in it.
+func _follow() -> void:
+	view.centre = map.centre
+	if not _step_set:
+		var across := minf(maxf(map.size.x, 300.0), maxf(map.size.y, 300.0)) * map.scale_studs * 0.75
+		var i := 0
+		while i < 4 and float((4 << i) * View3D.N) <= across:
+			i += 1
+		view.step = 2 << i
+		_area_pick.select(i)
+
+
+func _look_again() -> void:
+	map.queue_redraw()
+	if _layout != 0:
+		_draw_view()
+
+
+func _put_box(at: Vector2i) -> void:
+	_box_pinned = true
+	view.centre = at
+	if _layout == 2:
+		map.centre = at
+		_look_for_sites()
+	_look_again()
+
+
+## The box's handle on the map, always on screen.
+func _box_tab() -> Rect2:
+	var a := view.area()
+	var p := map.to_px(Vector2(a.position)) - Vector2(0, 20)
+	return Rect2(p.clamp(Vector2.ZERO, (map.size - Vector2(112, 20)).max(Vector2.ZERO)), Vector2(112, 20))
+
+
+func _grab_box(px: Vector2) -> bool:
+	if _layout == 0 or not _box_tab().has_point(px):
+		return false
+	_box_from = px - map.to_px(Vector2(view.centre))
+	return true
+
+
+func _drag_box(px: Vector2, done: bool) -> void:
+	_box_pinned = true
+	view.centre = map.to_stud(px - _box_from)
+	map.queue_redraw()
+	if done:
+		_look_again()
 
 
 func say(t: String) -> void:
@@ -297,13 +452,13 @@ func _slider(p: Control, t: String, lo: float, hi: float, st: float, v: float, f
 	s.max_value = hi
 	s.step = st
 	s.value = v
-	s.custom_minimum_size = Vector2(90, 20)
+	s.custom_minimum_size = Vector2(70, 20)
 	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	r.add_child(s)
 	var n := Label.new()
 	n.text = "%s %s" % [String.num(v, 2), unit]
-	n.custom_minimum_size = Vector2(52, 0)
+	n.custom_minimum_size = Vector2(46, 0)
 	r.add_child(n)
 	s.value_changed.connect(func(x: float) -> void:
 		n.text = "%s %s" % [String.num(x, 2), unit]
@@ -336,35 +491,44 @@ func _set_tool(t: int) -> void:
 	_line = []
 	_from = {}
 	_moving = false
+	_sel = {}
 	for k in _tool_buttons:
 		(_tool_buttons[k] as Button).set_pressed_no_signal(k == t)
-	for e: Array in TOOLS:
-		if int(e[0]) == t:
+	for e in TOOLS:
+		if e is Array and int(e[0]) == t:
 			_hint.text = e[2]
+	# An underground tool shows the map cut open where it works, and puts the
+	# picture back after.
+	if t in UNDER and map.mode != 2:
+		_over_mode = map.mode
+		_set_mode(2)
+	elif not t in UNDER and _over_mode >= 0:
+		_set_mode(_over_mode)
+		_over_mode = -1
 	for c in _opts.get_children():
 		c.queue_free()
-	if t in [Tool.RAISE, Tool.SMOOTH, Tool.FLATTEN, Tool.MOUNTAIN, Tool.BIOME, Tool.DRY, Tool.CAVES, Tool.CAVE_BIOME, Tool.ERASE]:
-		var top := RADII.size() - 1
-		if t == Tool.SMOOTH:
-			top = 6
-		radius = minf(radius, RADII[top])
+	_size_slider = null
+	if t in SIZED:
+		var sizes := _sizes()
+		var now := _reach()
 		var at := 0
-		for i in RADII.size():
-			if RADII[i] <= radius:
+		for i in sizes.size():
+			if sizes[i] <= now:
 				at = i
 		var rl := Label.new()
-		rl.text = "Size: %s across" % _length(radius * 2.0)
+		rl.text = _size_text(sizes[at])
 		_opts.add_child(rl)
-		var rs := HSlider.new()
-		rs.max_value = top
-		rs.value = at
-		rs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		rs.custom_minimum_size = Vector2(0, 20)
-		rs.value_changed.connect(func(v: float) -> void:
-			radius = RADII[int(v)]
-			rl.text = "Size: %s across%s" % [_length(radius * 2.0), "" if radius <= BRUSH_MAX else " (one click)"]
+		_size_slider = HSlider.new()
+		_size_slider.max_value = sizes.size() - 1
+		_size_slider.value = at
+		_size_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_size_slider.custom_minimum_size = Vector2(0, 20)
+		_size_slider.value_changed.connect(func(v: float) -> void:
+			_set_reach(sizes[int(v)])
+			rl.text = _size_text(sizes[int(v)])
 			map.queue_redraw())
-		_opts.add_child(rs)
+		_opts.add_child(_size_slider)
+		_set_reach(sizes[at])
 	if t in [Tool.RAISE, Tool.SMOOTH, Tool.FLATTEN, Tool.MOUNTAIN, Tool.CAVES, Tool.BIOME, Tool.CAVE_BIOME]:
 		_slider(_opts, "Soft edge", 0.0, 1.0, 0.05, soft, func(v: float) -> void: soft = v)
 	match t:
@@ -379,7 +543,14 @@ func _set_tool(t: int) -> void:
 		Tool.BIOME:
 			_pick(_opts, "Biome", BrickTerrain.biome_names(), biome, func(i: int) -> void: biome = i)
 		Tool.CAVES:
-			_slider(_opts, "Caves x", 0.0, 4.0, 0.1, caves, func(v: float) -> void: caves = v)
+			var at := 0
+			for i in AMOUNTS.size():
+				if is_equal_approx(AMOUNTS[i][1], caves):
+					at = i
+			_pick(_opts, "Caves", PackedStringArray(AMOUNTS.map(func(e: Array) -> String: return e[0])), at,
+					func(i: int) -> void: caves = AMOUNTS[i][1])
+		Tool.MOVE:
+			_button(_opts, "Delete the chosen one", _delete_sel)
 		Tool.CAVE_BIOME:
 			_pick(_opts, "Biome", BrickTerrain.cave_biome_names(), cave_biome, func(i: int) -> void: cave_biome = i)
 		Tool.RIVER:
@@ -416,17 +587,33 @@ func _set_tool(t: int) -> void:
 	map.queue_redraw()
 
 
-func show_3d(on: bool) -> void:
-	view.visible = on
-	map.visible = not on
-	_bar3d.visible = on
-	_barmap.visible = not on
-	if on:
-		view.centre = map.centre
-		_draw_view()
+## The sizes the tool in hand comes in, metres of half its width.
+func _sizes() -> Array:
+	if tool in [Tool.CARVE, Tool.FILL]:
+		return BALLS
+	return RADII.slice(0, 7) if tool == Tool.SMOOTH else RADII
+
+
+func _reach() -> float:
+	return ball if tool in [Tool.CARVE, Tool.FILL] else radius
+
+
+func _set_reach(v: float) -> void:
+	if tool in [Tool.CARVE, Tool.FILL]:
+		ball = v
 	else:
-		_build_legend({})
-		map.refresh()
+		radius = v
+
+
+func _size_text(v: float) -> String:
+	var big: bool = v > BRUSH_MAX and not tool in [Tool.MOUNTAIN, Tool.DRY]
+	return "Size: %s across%s" % [_length(v * 2.0), " (one click)" if big else ""]
+
+
+## Ctrl + wheel, and the [ ] keys.
+func _resize_brush(way: int) -> void:
+	if _size_slider != null:
+		_size_slider.value += way
 
 
 # ---------------------------------------------------------------------------
@@ -464,6 +651,7 @@ func _step_back(from: Array, to: Array) -> void:
 	var st: Dictionary = from.pop_back()
 	d.clear()
 	d.merge(st.d)
+	_sel = {}
 	pv.restore_tiles(int(st.tiles))
 	changed()
 
@@ -478,9 +666,32 @@ func changed(lists := true) -> void:
 	_buttons()
 	_forget_sites()
 	_settle()
-	if view.visible:
+	_redraw()
+
+
+func _redraw() -> void:
+	if _layout != 2:
+		map.refresh()
+	if _layout != 0:
 		_draw_view()
-	else:
+
+
+## Something was dug or filled, nothing else: the ground, towns and trails are
+## as they were, so only the cells it reaches are made again.
+func _dug(op: Dictionary) -> void:
+	pv.set_lists(d)
+	_version += 1
+	var lo := Vector3(1e9, 1e9, 1e9)
+	var hi := -lo
+	for i in range(0, op.pts.size() - 2, 3):
+		var p := Vector3(op.pts[i], op.pts[i + 2], op.pts[i + 1])
+		lo = lo.min(p)
+		hi = hi.max(p)
+	var r := float(op.r) * 1.3 + 1.0
+	var s := ceili(r / 0.35)
+	if _layout != 0:
+		view.patch(Rect2i(int(lo.x) - s, int(lo.z) - s, int(hi.x - lo.x) + 2 * s, int(hi.z - lo.z) + 2 * s), lo.y - r, hi.y + r)
+	if _layout != 2:
 		map.refresh()
 
 
@@ -589,10 +800,7 @@ func _settled() -> void:
 			moved = true
 	if moved:
 		pv.set_lists(d)
-		if view.visible:
-			_draw_view()
-		else:
-			map.refresh()
+		_redraw()
 	_write_report()
 	map.queue_redraw()
 
@@ -673,7 +881,12 @@ func _on_press(at: Vector2i, twice: bool) -> void:
 				return
 			_stroke = true
 			_last = at
+			_share0 = pv.cave_share(at.x, at.y, radius) if tool == Tool.CAVES else 0.0
 			_dab(at)
+		Tool.CARVE, Tool.FILL:
+			_start_dig(Vector3(at.x, _depth_y(at), at.y))
+		Tool.MOVE:
+			_take(Vector3(at.x, 0.0, at.y), false)
 		Tool.MOUNTAIN:
 			push_undo()
 			d.features.append(_feature("raise", at, {"amount": height, "rough": rough, "salt": randi() & 0xFFFFFF}))
@@ -688,7 +901,7 @@ func _on_press(at: Vector2i, twice: bool) -> void:
 				return
 			var top := float(pv.column(at.x, at.y).height_m) + float(menu.s.gen.sea_m)
 			_line.append([at.x, at.y, top + 0.6 if depth <= 0.0 else top - depth])
-			map.queue_redraw()
+			_redraw_lines()
 		Tool.TOWN:
 			var t := _town_at(at)
 			if t.is_empty():
@@ -718,7 +931,12 @@ func _on_press(at: Vector2i, twice: bool) -> void:
 
 
 func _on_drag(at: Vector2i) -> void:
-	if _stroke:
+	if not _dig.is_empty():
+		_dig_on(Vector3(at.x, _depth_y(at), at.y))
+	elif not _sel.is_empty() and tool == Tool.MOVE:
+		_sel_to = Vector3(at.x, _sel_from.y, at.y)
+		_redraw_lines()
+	elif _stroke:
 		var gap := maxf(radius / 0.35 * 0.3, 8.0)
 		var from := Vector2(_last)
 		var n := int(from.distance_to(Vector2(at)) / gap)
@@ -730,9 +948,16 @@ func _on_drag(at: Vector2i) -> void:
 
 
 func _on_release(at: Vector2i) -> void:
-	if _stroke:
+	if not _dig.is_empty():
+		_end_dig()
+	elif not _sel.is_empty() and tool == Tool.MOVE:
+		_drop_sel()
+	elif _stroke:
 		_stroke = false
 		changed(tool == Tool.ERASE)
+		if tool == Tool.CAVES:
+			var now := pv.cave_share(at.x, at.y, radius)
+			say("Caves here, down to 100 m: %.0f%% of the rock before, %.0f%% now." % [_share0 * 100.0, now * 100.0])
 	elif _moving:
 		_moving = false
 		if Vector2(at).distance_to(Vector2(_last)) > maxf(12.0, map.scale_studs * 5.0):
@@ -762,6 +987,16 @@ func _big(at: Vector2i) -> void:
 
 
 func _dab(at: Vector2i) -> void:
+	var r := radius if tool != Tool.ERASE else minf(radius, BRUSH_MAX)
+	_paint(at)
+	if _layout != 2:
+		map.refresh()
+	if _layout != 0:
+		var s := ceili(r / 0.35) + 24
+		view.patch(Rect2i(at - Vector2i(s, s), Vector2i(s, s) * 2))
+
+
+func _paint(at: Vector2i) -> void:
 	match tool:
 		Tool.RAISE:
 			pv.brush(WorldPreview.RAISE, at.x, at.y, radius, soft, height * 0.25, -1)
@@ -778,7 +1013,7 @@ func _dab(at: Vector2i) -> void:
 		Tool.ERASE:
 			pv.brush(WorldPreview.ERASE, at.x, at.y, minf(radius, BRUSH_MAX), 0.3, 1.0, -1)
 			_erase_shapes(at)
-	map.refresh()
+			pv.set_lists(d)
 
 
 ## The erasing brush over shapes, lines and added towns: one whose middle, or
@@ -800,6 +1035,268 @@ func _erase_shapes(at: Vector2i) -> void:
 			d.towns.off.erase(k)
 
 
+func _redraw_lines() -> void:
+	map.queue_redraw()
+	view._over.queue_redraw()
+
+
+# ---------------------------------------------------------------------------
+# Digging, in 3D and at the map's depth
+
+## The height (metres, absolute) the map's cut shows at a stud.
+func _depth_y(at: Vector2i) -> float:
+	return float(pv.column(at.x, at.y).height_m) + float(menu.s.gen.sea_m) - map.cut_m
+
+
+## `at`: studs across, metres up.
+func _start_dig(at: Vector3) -> void:
+	push_undo()
+	_dig = {"op": {Tool.CARVE: "carve", Tool.FILL: "fill", Tool.CAVE_BIOME: "biome"}[tool],
+			"r": _ball_r(), "pts": [snappedf(at.x, 0.1), snappedf(at.z, 0.1), snappedf(at.y, 0.01)]}
+	if tool == Tool.CAVE_BIOME:
+		_dig["biome"] = BrickTerrain.cave_biome_names()[cave_biome]
+	d.tunnels.append(_dig)
+	_dug(_dig)
+
+
+func _ball_r() -> float:
+	return ball if tool in [Tool.CARVE, Tool.FILL] else minf(radius, 90.0)
+
+
+## The stroke goes on: the next ball once it is a good step from the last, so
+## the run is smooth and its points few.
+func _dig_on(at: Vector3) -> void:
+	var p: Array = _dig.pts
+	var n := p.size()
+	var gone := Vector3((at.x - p[n - 3]) * 0.35, at.y - p[n - 1], (at.z - p[n - 2]) * 0.35).length()
+	if gone < float(_dig.r) * 0.35:
+		return
+	p.append_array([snappedf(at.x, 0.1), snappedf(at.z, 0.1), snappedf(at.y, 0.01)])
+	# (Only the last stretch is new, but a run is one thing: its cells again.)
+	_dug({"r": _dig.r, "pts": p.slice(n - 3)})
+
+
+func _end_dig() -> void:
+	var was := _dig
+	_dig = {}
+	var p: Array = was.pts
+	var c := pv.column(int(p[0]), int(p[1]))
+	var under := float(c.height_m) + float(menu.s.gen.sea_m) - float(p[2])
+	var yb := floori(float(p[2]) / 0.42)
+	var kind := pv.block(int(p[0]), int(p[1]), 1, 1, yb, 1, 1, 0, 1)[3]
+	if was.op == "carve" and kind != 0 and kind < 16 and kind != 5:
+		say("Kept shut in part: this is too near the sea, a lake, a river or a trail, and water would pour in.")
+	else:
+		say("%s: %s across, its middle %s." % [{"carve": "Carved", "fill": "Filled in", "biome": str(was.get("biome", ""))}[was.op],
+				_length(float(was.r) * 2.0), "%.0f m down" % under if under > 0.5 else "at the surface"])
+	_buttons()
+
+
+# ---------------------------------------------------------------------------
+# The 3D view's mouse
+
+func _press_3d(hit: Dictionary, twice: bool) -> void:
+	match tool:
+		Tool.LOOK:
+			_on_picked_3d(hit.stud, float(hit.at.y), int(hit.kind))
+		Tool.CARVE, Tool.FILL, Tool.CAVE_BIOME:
+			view.on_face = true
+			_start_dig(hit.at)
+		Tool.MOVE:
+			view.on_face = true
+			_take(hit.at, true)
+		Tool.TUNNEL:
+			if twice and _line.size() > 1:
+				_finish_line()
+				return
+			_line.append([hit.stud.x, hit.stud.y, float(hit.at.y)])
+			_redraw_lines()
+		Tool.ERASE:
+			push_undo()
+			_stroke = true
+			_erase_3d(hit.at)
+		_:
+			_on_press(hit.stud, twice)
+
+
+func _drag_3d(hit: Dictionary) -> void:
+	if not _dig.is_empty():
+		_dig_on(hit.at)
+	elif tool == Tool.MOVE:
+		if not _sel.is_empty():
+			_sel_to = hit.at
+			_redraw_lines()
+	elif tool == Tool.ERASE:
+		if _stroke:
+			_erase_3d(hit.at)
+	else:
+		_on_drag(hit.stud)
+
+
+func _release_3d(hit: Dictionary) -> void:
+	if tool == Tool.ERASE:
+		_stroke = false
+		changed()
+		return
+	_on_release(hit.stud if not hit.is_empty() else _last)
+
+
+func _hover_3d(hit: Dictionary) -> void:
+	if hit.is_empty() or not (tool in SIZED or tool == Tool.TUNNEL):
+		view.set_brush({}, 0.0, 0)
+	elif tool == Tool.TUNNEL:
+		view.set_brush(hit, tunnel_r, 1, Color(0.9, 0.55, 1.0))
+	else:
+		var r := _ball_r() if tool in [Tool.CARVE, Tool.FILL, Tool.CAVE_BIOME, Tool.ERASE] else radius
+		view.set_brush(hit, r, 1 if tool in [Tool.CARVE, Tool.FILL, Tool.CAVE_BIOME, Tool.ERASE] else 2,
+				{Tool.CARVE: Color(1.0, 0.55, 0.2), Tool.FILL: Color(0.5, 0.95, 0.5), Tool.ERASE: Color(1.0, 0.3, 0.3)}.get(tool, Color(0.3, 0.9, 1.0)))
+	if not _line.is_empty() or not _from.is_empty():
+		_redraw_lines()
+
+
+## The erasing ball: what was dug goes where it touches; the rest as on the map,
+## when the ball is at the ground.
+func _erase_3d(at: Vector3) -> void:
+	var r := _ball_r()
+	var n: int = d.tunnels.size()
+	d.tunnels = d.tunnels.filter(func(t: Dictionary) -> bool: return _dig_dist(t, at) > r + float(t.r) * 0.5)
+	var gone: bool = d.tunnels.size() != n
+	var c := pv.column(int(at.x), int(at.z))
+	if not gone and absf(float(c.height_m) + float(menu.s.gen.sea_m) - at.y) < 3.0:
+		var keep: Array = d.tunnels
+		_dab(Vector2i(int(at.x), int(at.z)))
+		d.tunnels = keep
+	pv.set_lists(d)
+	if gone:
+		_redraw()
+
+
+## Metres from a place to a dig's line.
+func _dig_dist(t: Dictionary, at: Vector3, flat := false) -> float:
+	var best := 1e30
+	var p: Array = t.pts
+	var q := Vector3(at.x * 0.35, 0.0 if flat else at.y, at.z * 0.35)
+	for i in range(0, p.size() - 2, 3):
+		var a := Vector3(p[i] * 0.35, 0.0 if flat else float(p[i + 2]), p[i + 1] * 0.35)
+		var e := a
+		if i + 5 < p.size():
+			e = Vector3(p[i + 3] * 0.35, 0.0 if flat else float(p[i + 5]), p[i + 4] * 0.35)
+		best = minf(best, Geometry3D.get_closest_point_to_segment(q, a, e).distance_to(q))
+	return best
+
+
+# ---------------------------------------------------------------------------
+# Moving things
+
+func _take(at: Vector3, deep: bool) -> void:
+	_sel = {}
+	_sel_from = at
+	_sel_to = at
+	var flat := Vector2(at.x, at.z)
+	var town := _town_at(Vector2i(flat))
+	var slack := maxf(1.5, 8.0 / view.px_m() if deep else map.scale_studs * 0.35 * 8.0)
+	var best := 1e30
+	for i in d.tunnels.size():
+		var t: Dictionary = d.tunnels[i]
+		var far := _dig_dist(t, at, not deep) - float(t.r)
+		if far < slack and far < best:
+			best = far
+			_sel = {"what": "dig", "i": i}
+	if _sel.is_empty() and not town.is_empty():
+		_sel = {"what": "town", "key": str(town.key)}
+		_pick_town = str(town.key)
+	if _sel.is_empty():
+		for i in d.rivers.size():
+			var p: Array = d.rivers[i].pts
+			for k in range(0, p.size() - 3, 2):
+				var c := Geometry2D.get_closest_point_to_segment(flat, Vector2(p[k], p[k + 1]), Vector2(p[k + 2], p[k + 3]))
+				if c.distance_to(flat) * 0.35 < slack + float(d.rivers[i].width):
+					_sel = {"what": "river", "i": i}
+	if _sel.is_empty():
+		var small := 1e30
+		for i in d.features.size():
+			var f: Dictionary = d.features[i]
+			if Vector2(f.x, f.z).distance_to(flat) * 0.35 < float(f.r) and float(f.r) < small:
+				small = float(f.r)
+				_sel = {"what": "shape", "i": i}
+	say("Nothing of yours here to move. (Painted strokes are not things: Erase or Undo them.)" if _sel.is_empty()
+			else "%s chosen: drag it, or press Delete." % _sel_name())
+	_redraw_lines()
+
+
+func _sel_name() -> String:
+	match str(_sel.get("what", "")):
+		"dig":
+			return {"carve": "A carved place", "fill": "A filled place", "biome": "A cave biome", "tunnel": "A tunnel"}[
+					str(d.tunnels[_sel.i].get("op", "tunnel"))]
+		"town":
+			return Checks.town_name(_sel.key)
+		"river":
+			return "A river"
+		"shape":
+			return {"raise": "A hill", "flatten": "A flat", "biome": "A biome", "caves": "A cave amount", "cave_biome": "A cave biome",
+					"no_river": "A place without rivers"}[str(d.features[_sel.i].kind)]
+	return ""
+
+
+func _drop_sel() -> void:
+	var by := _sel_to - _sel_from
+	if Vector3(by.x * 0.35, by.y, by.z * 0.35).length() < 0.5:
+		return   # chosen, not dragged
+	match str(_sel.what):
+		"dig":
+			push_undo()
+			var t: Dictionary = d.tunnels[_sel.i]
+			for i in range(0, t.pts.size() - 2, 3):
+				t.pts[i] = float(t.pts[i]) + by.x
+				t.pts[i + 1] = float(t.pts[i + 1]) + by.z
+				t.pts[i + 2] = float(t.pts[i + 2]) + by.y
+			changed()
+		"river":
+			push_undo()
+			var p: Array = d.rivers[_sel.i].pts
+			for i in range(0, p.size() - 1, 2):
+				p[i] = int(p[i] + by.x)
+				p[i + 1] = int(p[i + 1] + by.z)
+			changed()
+		"shape":
+			push_undo()
+			d.features[_sel.i].x = int(d.features[_sel.i].x + by.x)
+			d.features[_sel.i].z = int(d.features[_sel.i].z + by.z)
+			changed()
+		"town":
+			_pick_town = str(_sel.key)
+			for t: Dictionary in _towns:
+				if str(t.key) == _pick_town:
+					_move_town(Vector2i(t.mid) + Vector2i(int(by.x), int(by.z)))
+					break
+			_sel = {}
+	_sel_from = _sel_to
+
+
+func _delete_sel() -> void:
+	if _sel.is_empty():
+		say("Choose something first: click it.")
+		return
+	match str(_sel.what):
+		"dig":
+			push_undo()
+			d.tunnels.remove_at(_sel.i)
+			changed()
+		"river":
+			push_undo()
+			d.rivers.remove_at(_sel.i)
+			changed()
+		"shape":
+			push_undo()
+			d.features.remove_at(_sel.i)
+			changed()
+		"town":
+			_pick_town = str(_sel.key)
+			_change_town("off")
+	_sel = {}
+
+
 func _finish_line() -> void:
 	if _line.size() < 2:
 		say("It needs two points at least.")
@@ -814,6 +1311,11 @@ func _finish_line() -> void:
 		for p: Array in _line:
 			pts.append_array(p)
 		d.tunnels.append({"pts": pts, "r": tunnel_r})
+		_line = []
+		_dug(d.tunnels.back())
+		_redraw_lines()
+		say("Tunnel dug.")
+		return
 	_line = []
 	changed()
 
@@ -1060,8 +1562,8 @@ func _draw_view() -> void:
 
 
 func _on_view_drawn(ms: float) -> void:
-	say("%s across, sampled in %.0f ms. Drag to turn, wheel to zoom, right drag to move, click to see what is there." % [
-			_length(128 * view.step * 0.35), ms])
+	if tool == Tool.LOOK:
+		say("The 3D view: %s across, made in %.0f ms." % [_length(View3D.N * view.step * 0.35), ms])
 	_build_legend(view.shares())
 
 
@@ -1132,6 +1634,18 @@ func _draw_over(m: Control) -> void:
 			m.draw_arc(c, maxf(Checks.town_reach(int(t.n)) * k, 12.0), 0, TAU, 32, Color.WHITE, 2.0)
 		if map.scale_studs < 16.0:
 			m.draw_string(font, c + Vector2(9, -9), Checks.town_name(t.key), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, col)
+	if _layout != 0:
+		# The 3D view's area, and its handle.
+		var a := view.area()
+		var br := Rect2(map.to_px(Vector2(a.position)), Vector2(a.size) * k)
+		m.draw_rect(br, Color(1.0, 0.62, 0.2), false, 2.0)
+		var tab := _box_tab()
+		m.draw_rect(tab, Color(1.0, 0.62, 0.2))
+		m.draw_string(font, tab.position + Vector2(6, 15), "3D area: drag", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.1, 0.06, 0.02))
+	if not _sel.is_empty():
+		var by := (_sel_to - _sel_from)
+		var at := _sel_mid() + by
+		m.draw_arc(px.call(at.x, at.z), maxf(_sel_r() / 0.35 * k, 10.0), 0, TAU, 48, Color.WHITE, 2.5)
 	if menu.s.get("spawn") is Array:
 		var c: Vector2 = px.call(menu.s.spawn[0], menu.s.spawn[1])
 		m.draw_line(c - Vector2(6, 0), c + Vector2(6, 0), Color.RED, 2.0)
@@ -1149,8 +1663,71 @@ func _draw_over(m: Control) -> void:
 		m.draw_arc(c, 10.0, 0, TAU, 24, Color(1.0, 0.82, 0.35), 2.0)
 		if map.mouse.x >= 0.0:
 			m.draw_dashed_line(c, map.mouse, Color(1.0, 0.82, 0.35), 2.0)
-	if map.mouse.x >= 0.0 and tool in [Tool.RAISE, Tool.SMOOTH, Tool.FLATTEN, Tool.MOUNTAIN, Tool.BIOME, Tool.DRY, Tool.CAVES, Tool.CAVE_BIOME, Tool.ERASE]:
-		m.draw_arc(map.mouse, maxf(radius / 0.35 * k, 2.0), 0, TAU, 64, Color(1, 1, 1, 0.9), 1.5)
+	if map.mouse.x >= 0.0 and tool in SIZED:
+		m.draw_arc(map.mouse, maxf(_reach() / 0.35 * k, 2.0), 0, TAU, 64, Color(1, 1, 1, 0.9), 1.5)
+
+
+## The middle of what Move chose (studs, metres up), and its half width.
+func _sel_mid() -> Vector3:
+	match str(_sel.get("what", "")):
+		"dig":
+			var p: Array = d.tunnels[_sel.i].pts
+			var sum := Vector3.ZERO
+			for i in range(0, p.size() - 2, 3):
+				sum += Vector3(p[i], p[i + 2], p[i + 1])
+			return sum / (p.size() / 3.0)
+		"river":
+			return Vector3(d.rivers[_sel.i].pts[0], _top_y(d.rivers[_sel.i].pts[0], d.rivers[_sel.i].pts[1]), d.rivers[_sel.i].pts[1])
+		"shape":
+			var f: Dictionary = d.features[_sel.i]
+			return Vector3(f.x, _top_y(f.x, f.z), f.z)
+		"town":
+			for t: Dictionary in _towns:
+				if str(t.key) == str(_sel.key):
+					return Vector3(t.mid.x, _top_y(t.mid.x, t.mid.y), t.mid.y)
+	return _sel_from
+
+
+func _sel_r() -> float:
+	match str(_sel.get("what", "")):
+		"dig":
+			return float(d.tunnels[_sel.i].r)
+		"shape":
+			return float(d.features[_sel.i].r)
+	return 12.0
+
+
+func _top_y(x: float, z: float) -> float:
+	return float(pv.column(int(x), int(z)).height_m) + float(menu.s.gen.sea_m)
+
+
+## Lines, names and what is chosen, over the 3D view.
+func _draw_over_3d(m: Control) -> void:
+	var font := get_theme_default_font()
+	if not _line.is_empty():
+		var pts := PackedVector2Array()
+		for p: Array in _line:
+			pts.append(view.to_screen(Vector3(p[0], p[2], p[1])))
+		for p in pts:
+			m.draw_circle(p, 5.0, Color.WHITE)
+		if pts.size() > 1:
+			m.draw_polyline(pts, Color.WHITE, 2.0)
+	for t: Dictionary in _towns:
+		if view.area().has_point(t.mid):
+			var y := _top_y(t.mid.x, t.mid.y)
+			m.draw_string(font, view.to_screen(Vector3(t.mid.x, y + 22.0, t.mid.y)), Checks.town_name(t.key),
+					HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.6, 0.9, 1.0))
+	if not _sel.is_empty():
+		var at := _sel_mid() + (_sel_to - _sel_from)
+		m.draw_arc(view.to_screen(at), maxf(_sel_r() * view.px_m(), 10.0), 0, TAU, 48, Color.WHITE, 2.5)
+	# North, as the block is turned.
+	var a := view.area()
+	var c := view.to_screen(Vector3(a.get_center().x, 0, a.get_center().y))
+	var n := (view.to_screen(Vector3(a.get_center().x, 0, a.position.y)) - c).normalized()
+	var o := Vector2(m.size.x - 30, 34)
+	m.draw_line(o - n * 12, o + n * 14, Color(1.0, 0.62, 0.2), 2.0)
+	m.draw_string(font, o + n * 22 + Vector2(-5, 5), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.62, 0.2))
+	m.draw_multiline_string(font, Vector2(8, m.size.y - 26), HINT_3D, HORIZONTAL_ALIGNMENT_LEFT, m.size.x - 16, 12, 2, Color(0.8, 0.84, 0.9, 0.8))
 
 
 func _draw_line(m: Control, pts: Array, n: int, col: Color, w: float) -> void:
@@ -1183,6 +1760,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		redo()
 	elif k.keycode in [KEY_ENTER, KEY_KP_ENTER] and not _line.is_empty():
 		_finish_line()
+	elif k.keycode == KEY_DELETE and not _sel.is_empty():
+		_delete_sel()
+	elif k.keycode in [KEY_BRACKETLEFT, KEY_BRACKETRIGHT]:
+		_resize_brush(-1 if k.keycode == KEY_BRACKETLEFT else 1)
 	else:
 		return
 	get_viewport().set_input_as_handled()

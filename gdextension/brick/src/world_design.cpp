@@ -204,7 +204,20 @@ DesignAt Design::at(int x, int z) const {
         }
     }
     if (!ub_.empty()) {
-        o.tunnel = ub_.find(key((int)std::floor(fx / LB), (int)std::floor(fz / LB))) != ub_.end();
+        auto it = ub_.find(key((int)std::floor(fx / LB), (int)std::floor(fz / LB)));
+        if (it != ub_.end()) {
+            for (uint32_t id : it->second) {
+                // Across only: the column passes through it somewhere.
+                const DesignTunnel &t = tunnels[id];
+                const float ex = t.bx - t.ax, ez = t.bz - t.az, len2 = ex * ex + ez * ez;
+                const float k = len2 > 1e-6f ? clamp01(((fx - t.ax) * ex + (fz - t.az) * ez) / len2) : 0.0f;
+                const float dx = fx - (t.ax + ex * k), dz = fz - (t.az + ez * k), r = t.r * 1.3f + 1.0f;
+                if (dx * dx + dz * dz < r * r) {
+                    o.tunnel = true;
+                    break;
+                }
+            }
+        }
     }
     return o;
 }
@@ -260,24 +273,86 @@ bool Design::dry(float fx, float fz) const {
     return false;
 }
 
-bool Design::carved(float fx, float fy, float fz) const {
+/// How far (squared) a point is from a dig's line, and the height over it.
+static inline float dig_d2(const DesignTunnel &t, float fx, float fy, float fz, float &dy) {
+    const float ex = t.bx - t.ax, ey = t.by - t.ay, ez = t.bz - t.az;
+    const float len2 = ex * ex + ey * ey + ez * ez;
+    const float k = len2 > 1e-6f ? clamp01(((fx - t.ax) * ex + (fy - t.ay) * ey + (fz - t.az) * ez) / len2) : 0.0f;
+    const float dx = fx - (t.ax + ex * k), dz = fz - (t.az + ez * k);
+    dy = fy - (t.ay + ey * k);
+    return dx * dx + dy * dy + dz * dz;
+}
+
+int Design::dug(float fx, float fy, float fz) const {
     auto it = ub_.find(key((int)std::floor(fx / LB), (int)std::floor(fz / LB)));
     if (it == ub_.end()) {
-        return false;
+        return 0;
     }
-    for (uint32_t id : it->second) {
-        const DesignTunnel &t = tunnels[id];
-        const float ex = t.bx - t.ax, ey = t.by - t.ay, ez = t.bz - t.az;
-        const float len2 = ex * ex + ey * ey + ez * ez;
-        const float k = len2 > 1e-6f ? clamp01(((fx - t.ax) * ex + (fy - t.ay) * ey + (fz - t.az) * ez) / len2) : 0.0f;
-        const float dx = fx - (t.ax + ex * k), dy = fy - (t.ay + ey * k), dz = fz - (t.az + ez * k);
-        // Rough walls, a flat enough floor.
-        const float r = t.r * (1.0f + 0.22f * perlin3(fx / 3.1f, fy / 3.1f, fz / 3.1f, 9201U));
-        if (dx * dx + dy * dy + dz * dz < r * r && dy > -r * 0.75f) {
-            return true;
+    for (auto i = it->second.rbegin(); i != it->second.rend(); ++i) {   // the last laid first
+        const DesignTunnel &t = tunnels[*i];
+        if (t.op == DIG_BIOME) {
+            continue;
+        }
+        float dy = 0.0f;
+        const float d2 = dig_d2(t, fx, fy, fz, dy);
+        if (t.op == DIG_TUNNEL) {
+            // Rough walls, a flat enough floor.
+            if (d2 >= t.r * t.r * 1.5f) {
+                continue;
+            }
+            const float r = t.r * (1.0f + 0.22f * perlin3(fx / 3.1f, fy / 3.1f, fz / 3.1f, 9201U));
+            if (d2 < r * r && dy > -r * 0.75f) {
+                return 1;
+            }
+        } else if (d2 < t.r * t.r) {
+            return t.op == DIG_CARVE ? 1 : -1;
         }
     }
-    return false;
+    return 0;
+}
+
+int Design::dug_biome(float fx, float fy, float fz) const {
+    auto it = ub_.find(key((int)std::floor(fx / LB), (int)std::floor(fz / LB)));
+    if (it == ub_.end()) {
+        return -1;
+    }
+    for (auto i = it->second.rbegin(); i != it->second.rend(); ++i) {
+        const DesignTunnel &t = tunnels[*i];
+        float dy = 0.0f;
+        if (t.op == DIG_BIOME && dig_d2(t, fx, fy, fz, dy) < t.r * t.r) {
+            return t.biome;
+        }
+    }
+    return -1;
+}
+
+bool Design::same_ground(const Design &o) const {
+    if (reroute != o.reroute || tiles != o.tiles || rivers.size() != o.rivers.size()) {
+        return false;
+    }
+    for (size_t i = 0; i < rivers.size(); ++i) {
+        if (rivers[i].p != o.rivers[i].p || rivers[i].width != o.rivers[i].width) {
+            return false;
+        }
+    }
+    auto under = [](const DesignFeature &f) { return f.kind == DK_CAVES || f.kind == DK_CAVE_BIOME; };
+    size_t i = 0, j = 0;
+    for (;;) {
+        while (i < features.size() && under(features[i])) {
+            ++i;
+        }
+        while (j < o.features.size() && under(o.features[j])) {
+            ++j;
+        }
+        if (i == features.size() || j == o.features.size()) {
+            return i == features.size() && j == o.features.size();
+        }
+        const DesignFeature &a = features[i++], &b = o.features[j++];
+        if (a.kind != b.kind || a.x != b.x || a.z != b.z || a.r != b.r || a.soft != b.soft || a.amount != b.amount
+                || a.rough != b.rough || a.biome != b.biome || a.salt != b.salt) {
+            return false;
+        }
+    }
 }
 
 // --- Dictionary -> Design -----------------------------------------------------------
@@ -354,7 +429,21 @@ std::shared_ptr<Design> design_from_dict(const Dictionary &d) {
     for (int i = 0; i < ts.size(); ++i) {
         const Dictionary e = ts[i];
         const Array p = e.get("pts", Array());   // x, z studs, y metres a point
-        const float r = std::min(std::max((float)(double)e.get("r", 2.5), 0.7f), 40.0f);
+        const float r = std::min(std::max((float)(double)e.get("r", 2.5), 0.7f), 100.0f);
+        static const char *OPS[DIG_COUNT] = { "tunnel", "carve", "fill", "biome" };
+        const String op = e.get("op", "tunnel");
+        int kind = DIG_TUNNEL, dig_biome = -1;
+        for (int k = 0; k < DIG_COUNT; ++k) {
+            if (op == OPS[k]) {
+                kind = k;
+            }
+        }
+        if (kind == DIG_BIOME) {
+            dig_biome = name_index(caves, e.get("biome", ""));
+            if (dig_biome < 0 || dig_biome >= caves.size()) {
+                continue;
+            }
+        }
         for (int k = 0; k + 2 < p.size(); k += 3) {
             const int n = k + 5 < p.size() ? k + 3 : k;
             if (n == k && k > 0) {
@@ -362,7 +451,7 @@ std::shared_ptr<Design> design_from_dict(const Dictionary &d) {
             }
             out->tunnels.push_back(DesignTunnel{ (float)(double)p[k] * DSTUD, (float)(double)p[k + 2],
                     (float)(double)p[k + 1] * DSTUD, (float)(double)p[n] * DSTUD, (float)(double)p[n + 2],
-                    (float)(double)p[n + 1] * DSTUD, r });
+                    (float)(double)p[n + 1] * DSTUD, r, kind, dig_biome });
         }
     }
     out->reroute = (bool)d.get("reroute", false);
