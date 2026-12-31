@@ -80,6 +80,9 @@ const CHANCE := 0.5
 const NEAR := 320
 ## Most the shrine's ground may climb (plates) and still be built on.
 const SLOPE := 15
+## ... and this much more for one the design put there: its map has not every
+## little stream and brick edge, and where it says a temple will stand one does.
+const SLACK := 6
 ## Arrows a temple's shooter holds.
 const ARROWS := 16
 
@@ -629,32 +632,59 @@ static func site_at(sd: int, r: Vector2i) -> Dictionary:
 	return {"x": x, "z": z, "f": f, "seed": int(BrickTerrain.hashf(r.x, r.y, s ^ 0x7E34) * 100000.0)}
 
 
+## What the world's design (Docs/WorldDesigner.md 15) says of the temples: the
+## generator's switched off, by region key, and its own ([{id, x, z, f, seed}]).
+static var off := {}
+static var extra: Array = []
+
+
+static func set_design(e) -> void:
+	off = (e.get("off", {}) as Dictionary).duplicate() if e is Dictionary else {}
+	extra = (e.get("extra", []) as Array).duplicate(true) if e is Dictionary else []
+	_sites.clear()   # (the ground may be another too)
+
+
+## Every temple spot of the regions `rings` round stud `at`, the design's too:
+## [{"key" (as `done` has it), "id", "x", "z", "f", "seed"}].
+static func spots_near(sd: int, at: Vector2i, rings: int, p_off: Dictionary = off, p_extra: Array = extra) -> Array:
+	var out: Array = []
+	var r0 := Vector2i(floori(float(at.x) / REGION), floori(float(at.y) / REGION))
+	for dz in range(-rings, rings + 1):
+		for dx in range(-rings, rings + 1):
+			var r := r0 + Vector2i(dx, dz)
+			var key := "%d,%d" % [r.x, r.y]
+			if p_off.has(key):
+				continue
+			var t := site_at(sd, r)
+			if not t.is_empty():
+				t["key"] = key
+				t["id"] = int(t.seed)
+				out.append(t)
+	var area := Rect2i((r0 - Vector2i(rings, rings)) * REGION, Vector2i.ONE * (2 * rings + 1) * REGION)
+	for e: Dictionary in p_extra:
+		if area.has_point(Vector2i(int(e.x), int(e.z))):
+			out.append({"key": "x%s" % str(e.id), "id": int(e.id), "x": int(e.x), "z": int(e.z), "f": int(e.f), "seed": int(e.seed), "slack": SLACK})
+	return out
+
+
 ## The world (MineWorld, every half second): the temples near stud `at` not
 ## queued yet are planned and queued, on dry land that is not too steep (a
 ## spot over the sea or up a slope gets none); then the next piece is laid.
 ## True if something was laid.
 static func tend_world(w, sd: int, at: Vector2i, sea_plate: int) -> bool:
 	if queue.is_empty():
-		var r0 := Vector2i(floori(float(at.x) / REGION), floori(float(at.y) / REGION))
-		for dz in range(-1, 2):
-			for dx in range(-1, 2):
-				var r := r0 + Vector2i(dx, dz)
-				var key := "%d,%d" % [r.x, r.y]
-				if done.has(key):
-					continue
-				var t := site_at(sd, r)
-				if t.is_empty():
-					done[key] = true
-					continue
-				if Vector2(int(t.x), int(t.z)).distance_to(Vector2(at)) > NEAR:
-					continue
-				done[key] = true
-				var g := ground_of(int(t.x), int(t.z), int(t.f))
-				if g.y - g.x > SLOPE or g.x <= sea_plate + 2:
-					continue
-				if built_on(int(t.x), int(t.z), int(t.f), g):
-					continue   # never over what a player built (21.12)
-				start(plan(int(t.seed), int(t.x), int(t.z), floor_top(g), int(t.f)))
+		for t: Dictionary in spots_near(sd, at, 1):
+			if done.has(t.key) or Vector2(int(t.x), int(t.z)).distance_to(Vector2(at)) > NEAR:
+				continue
+			done[t.key] = true
+			var g := ground_of(int(t.x), int(t.z), int(t.f))
+			if g.y - g.x > SLOPE + int(t.get("slack", 0)) or g.x <= sea_plate + 2:
+				continue
+			if built_on(int(t.x), int(t.z), int(t.f), g):
+				continue   # never over what a player built (21.12)
+			var p := plan(int(t.seed), int(t.x), int(t.z), floor_top(g), int(t.f))
+			p["id"] = int(t.id)
+			start(p)
 	return tend(w)
 
 
@@ -675,25 +705,15 @@ static func nearest(sd: int, at: Vector2i, sea_plate: int, rings := 2) -> Dictio
 ## Every temple the world would lay within `rings` regions of stud `at`:
 ## [{"x", "z", "d", "laid"}, ...] (the waypoints, WorldWaypoints).
 static func sites_near(sd: int, at: Vector2i, sea_plate: int, rings := 2) -> Array:
-	var r0 := Vector2i(floori(float(at.x) / REGION), floori(float(at.y) / REGION))
 	var out: Array = []
-	for dz in range(-rings, rings + 1):
-		for dx in range(-rings, rings + 1):
-			var r := r0 + Vector2i(dx, dz)
-			var key := "%d,%d" % [r.x, r.y]
-			var sk := "%d:%s" % [sd, key]   # the seed too: another world, other spots
-			if not _sites.has(sk):
-				var t := site_at(sd, r)
-				var ok := not t.is_empty()
-				if ok:
-					var g := ground_of(int(t.x), int(t.z), int(t.f))
-					ok = g.y - g.x <= SLOPE and g.x > sea_plate + 2
-				@warning_ignore("incompatible_ternary")
-				_sites[sk] = Vector3i(int(t.x), int(t.z), int(t.seed)) if ok else null
-			var v = _sites[sk]
-			if v == null:
-				continue
-			out.append({"x": v.x, "z": v.y, "id": v.z, "d": Vector2(Vector2i(v.x, v.y) - at).length(), "laid": done.has(key)})
+	for t: Dictionary in spots_near(sd, at, rings):
+		var sk := "%d:%s" % [sd, t.key]   # the seed too: another world, other spots
+		if not _sites.has(sk):
+			var g := ground_of(int(t.x), int(t.z), int(t.f))
+			_sites[sk] = g.y - g.x <= SLOPE + int(t.get("slack", 0)) and g.x > sea_plate + 2
+		if bool(_sites[sk]):
+			out.append({"x": int(t.x), "z": int(t.z), "id": int(t.id), "d": Vector2(Vector2i(int(t.x), int(t.z)) - at).length(),
+					"laid": done.has(t.key)})
 	return out
 
 
@@ -711,14 +731,15 @@ static func readout(sd: int, at: Vector2i, sea_plate: int, stud: float) -> Strin
 
 ## The lowest and highest ground top (plates) under a shrine at stud (x, z)
 ## facing f: Vector2i(low, high).
-static func ground_of(x: int, z: int, f: int) -> Vector2i:
+## `ground`: a top plate at (x, z), the live world's without one.
+static func ground_of(x: int, z: int, f: int, ground := Callable()) -> Vector2i:
 	var p := {"at": [x, 0, z], "f": f}
 	var lo := 1 << 30
 	var hi := -(1 << 30)
 	for c in range(-6, 8, 2):
 		for k in range(-STAIR - 2 - SHRINE_D - WALL, -STAIR - 2, 2):
 			var q := cell(p, c, k, 0)
-			var sp := BrickTerrain.surface_plate(q.x, q.z)
+			var sp: int = int(ground.call(q.x, q.z)) if ground.is_valid() else BrickTerrain.surface_plate(q.x, q.z)
 			lo = mini(lo, sp)
 			hi = maxi(hi, sp)
 	return Vector2i(lo, hi)

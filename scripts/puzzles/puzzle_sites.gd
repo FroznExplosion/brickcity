@@ -802,27 +802,29 @@ static func evaluate(w) -> void:
 	for id in w.sites.keys():
 		var s: Dictionary = w.sites[id]
 		_tend_reset(w, s, player)
-		if not bool(s.solved):
+		# Its temple asleep (WiringSleep): its parts stand still, so does it.
+		var live: bool = not bool(s.solved) and not w.asleep.has(s.solve)
+		if live:
 			PuzzleHints.tend(w, s, here)
-		if not bool(s.solved) and PuzzleMirrors.is_kind(str(s.kind)):
+		if live and PuzzleMirrors.is_kind(str(s.kind)):
 			PuzzleMirrors.tend(w, s)
-		if not bool(s.solved) and PuzzleWeights.is_kind(str(s.kind)):
+		if live and PuzzleWeights.is_kind(str(s.kind)):
 			PuzzleWeights.tend(w, s)
-		if not bool(s.solved) and PuzzleCircuits.is_kind(str(s.kind)):
+		if live and PuzzleCircuits.is_kind(str(s.kind)):
 			PuzzleCircuits.tend(w, s)
-		if not bool(s.solved) and PuzzleTiming.is_kind(str(s.kind)):
+		if live and PuzzleTiming.is_kind(str(s.kind)):
 			PuzzleTiming.tend(w, s)
-		if not bool(s.solved) and PuzzleCompare.is_kind(str(s.kind)):
+		if live and PuzzleCompare.is_kind(str(s.kind)):
 			PuzzleCompare.tend(w, s)
-		if not bool(s.solved) and PuzzleGears.is_kind(str(s.kind)):
+		if live and PuzzleGears.is_kind(str(s.kind)):
 			PuzzleGears.tend(w, s)
-		if not bool(s.solved) and PuzzleKnightRoom.is_kind(str(s.kind)):
+		if live and PuzzleKnightRoom.is_kind(str(s.kind)):
 			PuzzleKnightRoom.tend(w, s)
-		if not bool(s.solved) and PuzzleCrateJam.is_kind(str(s.kind)):
+		if live and PuzzleCrateJam.is_kind(str(s.kind)):
 			PuzzleCrateJam.tend(w, s)
-		if not bool(s.solved) and PuzzleWaterLevels.is_kind(str(s.kind)):
+		if live and PuzzleWaterLevels.is_kind(str(s.kind)):
 			PuzzleWaterLevels.tend(w, s)
-		if not bool(s.solved) and PuzzlePlates.is_kind(str(s.kind)):
+		if live and PuzzlePlates.is_kind(str(s.kind)):
 			if bodies == null:
 				bodies = w.bodies_fn.call() if w.bodies_fn.is_valid() else []
 			PuzzlePlates.tick(w, s, bodies)
@@ -842,7 +844,7 @@ static func evaluate(w) -> void:
 			if s.has("trap"):
 				chan[int(s.trap)] = 15
 	w.puzzle_chan = chan
-	for c in w.devices:
+	for c in w.awake:
 		var d: Dictionary = w.devices[c]
 		if d.item != &"solve_brick":
 			continue

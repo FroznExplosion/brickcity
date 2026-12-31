@@ -1796,6 +1796,8 @@ static func dungeons_save(w) -> Array:
 		out.append({"id": int(id), "seed": int(g.seed), "facing": int(g.facing), "stone": [st.x, st.y, st.z],
 				"pieces": pieces, "next": int(g.next), "rooms": (g.rooms as Array).duplicate(),
 				"puzzle": str(g.puzzle), "difficulty": int(g.difficulty), "traps": int(g.traps)})
+		if g.has("depth"):
+			out[-1]["depth"] = int(g.depth)   # its stair's (DungeonWorld.begin)
 	return out
 
 
@@ -1820,6 +1822,8 @@ static func dungeons_restore(w, data) -> void:
 				"next": clampi(int(e.get("next", 0)), 0, pieces.size()), "rooms": rooms,
 				"puzzle": str(e.get("puzzle", "combination")), "difficulty": int(e.get("difficulty", 1)),
 				"traps": int(e.get("traps", 2))}
+		if e.has("depth"):
+			w.dungeons[id]["depth"] = int(e.depth)
 
 
 static func _relay_save(boxes: Array) -> Array:

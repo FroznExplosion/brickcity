@@ -119,7 +119,7 @@ static func use(w, c: Vector3i, d: Dictionary, how: String) -> bool:
 # The tick (MineWiring._evaluate, after the traps kit)
 
 static func evaluate(w) -> void:
-	for c in w.devices.keys():
+	for c in w.awake.keys():
 		if not w.devices.has(c):
 			continue
 		var d: Dictionary = w.devices[c]

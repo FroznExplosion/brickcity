@@ -55,7 +55,7 @@ static func loose(w, c: Vector3i) -> bool:
 
 
 static func evaluate(w) -> void:
-	for c in w.devices.keys():
+	for c in w.awake.keys():
 		if not w.devices.has(c) or not is_boulder(w.devices[c].item):
 			continue
 		if loose(w, c):

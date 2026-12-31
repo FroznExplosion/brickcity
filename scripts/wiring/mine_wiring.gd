@@ -359,6 +359,15 @@ var pipe_load := {}
 ## bottom cell -> {"item", "on", "facing", "setting", "timer", "out", "lit",
 ## "prev", "queue", "node"}
 var devices := {}
+## The parts the tick walks: `devices` less those of the temples asleep far
+## from every player (WiringSleep, section 48); the same dictionaries.
+var awake := {}
+var asleep := {}
+var asleep_nets := {}
+var sleep_units: Array = []
+var sleep_stone := -1
+var sleep_dirty := false
+var sleep_touched: Array[Vector3i] = []
 ## cable cell -> net id; net id -> {"cells": Array[Vector3i], "level": int}.
 var net_of := {}
 var nets := {}
@@ -673,6 +682,8 @@ func tick() -> void:
 	_pushes = 0
 	if not _changed_cells.is_empty():
 		_rebuild(_changed_cells)
+		sleep_touched.append_array(_changed_cells)
+		sleep_dirty = true
 		_changed_cells.clear()
 		_logic_dirty = true
 		_draw_dirty = true
@@ -683,6 +694,7 @@ func tick() -> void:
 		_find_pairs()
 		_draw_dirty = true
 		_logic_dirty = true
+	WiringSleep.tend(self)
 	if _logic_dirty or _live():
 		_logic_dirty = false
 		_evaluate()
@@ -692,11 +704,25 @@ func tick() -> void:
 	WiringTraps.flush(self)
 
 
+## A part laid (or moved here) runs from now; its temple stays awake a while.
+func _wake_part(c: Vector3i) -> void:
+	awake[c] = devices[c]
+	asleep.erase(c)
+	sleep_touched.append(c)
+	sleep_dirty = true
+
+
+func _drop_part(c: Vector3i) -> void:
+	awake.erase(c)
+	asleep.erase(c)
+	sleep_dirty = true
+
+
 ## Anything that changes by itself: a sensor, a timer, a gate, a leak.
 func _live() -> bool:
 	if not leaks.is_empty() or not smokes.is_empty() or not carts.is_empty():
 		return true
-	for c in devices:
+	for c in awake:
 		var d: Dictionary = devices[c]
 		var k: String = DEVICES[d.item].kind
 		if k == "pressure" or k == "gate" or k == "pplate" or int(d.timer) > 0 \
@@ -1002,6 +1028,7 @@ func place_device(c0: Vector3i, item: StringName, on := false, force := false, f
 		_light_device(node)
 	devices[c] = {"item": item, "on": on, "facing": f, "setting": st, "timer": 0,
 			"out": 0, "lit": false, "prev": 0, "queue": [], "step": 0, "node": node}
+	_wake_part(c)
 	for k in cells_of(c, item, f):
 		_occupied[k] = c
 		leaks.erase(k)
@@ -1193,6 +1220,7 @@ func remove_device(c: Vector3i, drop := true) -> bool:
 	if lamp_light_of.has(c):
 		_lamps_dirty = true   # its light goes to the next nearest
 	devices.erase(c)
+	_drop_part(c)
 	if is_instance_valid(d.node):
 		(d.node as Node).queue_free()
 	if drop:
@@ -1538,6 +1566,12 @@ func clear() -> void:
 			(devices[c].node as Node).queue_free()
 		WiringLaser.on_remove(self, c, devices[c])   # its beam's boxes
 	devices.clear()
+	awake.clear()
+	asleep.clear()
+	asleep_nets.clear()
+	sleep_units = []
+	sleep_stone = -1
+	sleep_touched.clear()
 	WiringSmoke.clear(self)
 	for k in carts:
 		if is_instance_valid(k):
@@ -1717,7 +1751,7 @@ func _drive_sides(c: Vector3i) -> Array[Vector3i]:
 func _evaluate() -> void:
 	# 1. Sensors and timers.
 	var bodies: Array = bodies_fn.call() if bodies_fn.is_valid() else []
-	for c in devices:
+	for c in awake:
 		var d: Dictionary = devices[c]
 		match str(DEVICES[d.item].kind):
 			"switch":
@@ -1766,11 +1800,11 @@ func _evaluate() -> void:
 	# Pipe nets keep the pressure just worked out.
 	var old := {}
 	for id in nets:
-		if bool(nets[id].get("pipe", false)):
+		if bool(nets[id].get("pipe", false)) or asleep_nets.has(id):
 			continue
 		old[id] = int(nets[id].level)
 		nets[id].level = 0
-	for c in devices:
+	for c in awake:
 		var out := int(devices[c].out)
 		if out <= 0 and devices[c].item != &"counter":
 			continue
@@ -1784,7 +1818,7 @@ func _evaluate() -> void:
 		if int(nets[id].level) != int(old[id]):
 			_draw_dirty = true
 	# 3. Lamps.
-	for c in devices:
+	for c in awake:
 		var d: Dictionary = devices[c]
 		if not bool(DEVICES[d.item].get("reads", false)):
 			continue
@@ -1801,7 +1835,7 @@ func _evaluate() -> void:
 	# its brick back). A stalled push tries again next tick; past
 	# PUSHES_PER_TICK the rest wait a tick. Gone through a copy of the keys:
 	# a move's edit can break devices (`check`).
-	for c in devices.keys():
+	for c in awake.keys():
 		if not devices.has(c) or str(DEVICES[devices[c].item].kind) != "piston":
 			continue
 		var d: Dictionary = devices[c]
@@ -1828,7 +1862,7 @@ func _evaluate() -> void:
 	# 3b. Doors and trapdoors: power turning on opens them, turning off shuts
 	# them; RMB in between opens or shuts by hand (Minecraft's iron door is
 	# power only, its wooden one hand only: here both).
-	for c in devices:
+	for c in awake:
 		var d: Dictionary = devices[c]
 		var k := str(DEVICES[d.item].kind)
 		if k != "door" and k != "trapdoor":
@@ -1843,7 +1877,7 @@ func _evaluate() -> void:
 	# group is open while any of it is powered. Number displays show the
 	# level beside them.
 	var seen := {}
-	for c in devices:
+	for c in awake:
 		var d: Dictionary = devices[c]
 		var k := str(DEVICES[d.item].kind)
 		if k == "display":
@@ -1897,7 +1931,7 @@ func _evaluate() -> void:
 	WiringLinks.evaluate(self)
 	# 4. Gates: the next output from what they read now, applied together.
 	var nexts := {}
-	for c in devices:
+	for c in awake:
 		var d: Dictionary = devices[c]
 		if str(DEVICES[d.item].kind) == "gate":
 			nexts[c] = _gate_next(c, d)
@@ -1907,7 +1941,7 @@ func _evaluate() -> void:
 			devices[c].out = nexts[c]
 			_show_device(c)
 			changed = true
-	for c in devices:
+	for c in awake:
 		var k := str(DEVICES[devices[c].item].kind)
 		if k == "button" or k == "pressure" or k == "trip" or k == "observer":
 			_show_device(c)
@@ -2804,6 +2838,7 @@ func _shift_riders(m: Dictionary) -> void:
 			if _occupied.get(k, null) == dc:
 				_occupied.erase(k)
 		devices.erase(dc)
+		_drop_part(dc)
 		var turn := int(m.get("turn", 0))
 		if turn != 0 and has_facing(d.item):
 			d.facing = WiringTurns.turn_facing(int(d.facing), turn)
@@ -2811,6 +2846,7 @@ func _shift_riders(m: Dictionary) -> void:
 	for nc in moved:
 		var d: Dictionary = moved[nc]
 		devices[nc] = d
+		_wake_part(nc)
 		for k in cells_of(nc, d.item, int(d.facing)):
 			_occupied[k] = nc
 		if int(m.get("turn", 0)) != 0:

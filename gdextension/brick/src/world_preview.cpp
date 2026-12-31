@@ -1069,6 +1069,20 @@ Dictionary WorldPreview::boat_way(int x, int z, double width_m, double high_m, d
     return out;
 }
 
+int WorldPreview::top_plate(int x, int z, bool islands) const {
+    const std::shared_ptr<const World> w = get();
+    const GenScope scope(w->mark);
+    const BColumn c = biome_column(w->p, w->seed, x, z);
+    const int from = islands || c.sky_n == 0 ? c.bound_p : std::min(c.ground_p, c.sky_lo[0] * 3 - 1);
+    const int low = floor_to(c.low_p, 3) - 40;
+    for (int yb = floor_to(from, 3); yb > low; --yb) {
+        if (biome_cell(w->p, c, w->seed, x, yb, z) != 0) {
+            return yb * 3 + 2;
+        }
+    }
+    return low * 3 + 2;
+}
+
 double WorldPreview::roof_over(Vector3 at) const {
     const std::shared_ptr<const World> w = get();
     const GenScope scope(w->mark);
@@ -1140,7 +1154,38 @@ PackedByteArray WorldPreview::drop_columns(PackedByteArray records, int size, Ar
     return out;
 }
 
+PackedByteArray WorldPreview::drop_boxes(PackedByteArray records, int size, PackedInt32Array boxes) {
+    PackedByteArray out;
+    if (size < 12) {
+        return records;
+    }
+    const int32_t *b = boxes.ptr();
+    const int64_t m = boxes.size() / 6;
+    const int64_t n = records.size() / size;
+    out.resize(n * size);
+    const uint8_t *s = records.ptr();
+    uint8_t *o = out.ptrw();
+    int64_t kept = 0;
+    for (int64_t i = 0; i < n; ++i) {
+        int32_t v[3];
+        std::memcpy(v, s + i * size, 12);
+        bool drop = false;
+        for (int64_t k = 0; k < m && !drop; ++k) {
+            const int32_t *q = b + k * 6;
+            drop = v[0] >= q[0] && v[1] >= q[1] && v[2] >= q[2] && v[0] <= q[3] && v[1] <= q[4] && v[2] <= q[5];
+        }
+        if (!drop) {
+            std::memcpy(o + kept * size, s + i * size, (size_t)size);
+            ++kept;
+        }
+    }
+    out.resize(kept * size);
+    return out;
+}
+
 void WorldPreview::_bind_methods() {
+    ClassDB::bind_static_method("WorldPreview", D_METHOD("drop_boxes", "records", "size", "boxes"),
+            &WorldPreview::drop_boxes);
     ClassDB::bind_static_method("WorldPreview", D_METHOD("drop_columns", "records", "size", "rects"),
             &WorldPreview::drop_columns);
     ClassDB::bind_method(D_METHOD("set_world", "seed", "params", "design"), &WorldPreview::set_world);
@@ -1170,6 +1215,7 @@ void WorldPreview::_bind_methods() {
     ClassDB::bind_method(D_METHOD("way_out", "at"), &WorldPreview::way_out);
     ClassDB::bind_method(D_METHOD("boat_way", "x", "z", "width_m", "high_m", "deep_m"), &WorldPreview::boat_way);
     ClassDB::bind_method(D_METHOD("roof_over", "at"), &WorldPreview::roof_over);
+    ClassDB::bind_method(D_METHOD("top_plate", "x", "z", "islands"), &WorldPreview::top_plate);
     ClassDB::bind_method(D_METHOD("moved_squares", "was", "records", "size"), &WorldPreview::moved_squares);
     ClassDB::bind_method(D_METHOD("trail_profile", "pts", "bridges"), &WorldPreview::trail_profile, DEFVAL(PackedInt32Array()));
     BIND_ENUM_CONSTANT(RAISE);

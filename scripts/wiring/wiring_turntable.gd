@@ -118,7 +118,7 @@ static func group(w, c: Vector3i, t: int) -> Dictionary:
 # The tick (MineWiring._evaluate, after the pistons)
 
 static func evaluate(w) -> void:
-	for c in w.devices.keys():
+	for c in w.awake.keys():
 		if not w.devices.has(c) or not is_turntable(w.devices[c].item):
 			continue
 		var d: Dictionary = w.devices[c]

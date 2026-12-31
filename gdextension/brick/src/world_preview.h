@@ -63,6 +63,10 @@ public:
     /// open sea? {"ok", "at" (the furthest it got), "berth"}.
     godot::Dictionary boat_way(int x, int z, double width_m, double high_m, double deep_m) const;
     /// Metres of rock over a place, and over the nearest open air above it.
+    /// The top plate at (x, z) the world will have, cell by cell: `tops` is the
+    /// column's own height, and ragged ground stands up to 3 m off it in a fifth of
+    /// the columns. `islands`: a floating island over it counts (surface_plate).
+    int top_plate(int x, int z, bool islands) const;
     double roof_over(godot::Vector3 at) const;
 
     enum Brush { RAISE = 0, SMOOTH, FLATTEN, BIOME, CAVES, CAVE_BIOME, ERASE };
@@ -128,6 +132,8 @@ public:
     /// and whose ground stands otherwise here than in `was`: the player's edits
     /// there would float or be buried.
     godot::Array moved_squares(const godot::Ref<WorldPreview> &was, godot::PackedByteArray records, int size) const;
+    static godot::PackedByteArray drop_boxes(godot::PackedByteArray records, int size, godot::PackedInt32Array boxes);
+    /// The same, whole columns: `rects` Rect2i.
     static godot::PackedByteArray drop_columns(godot::PackedByteArray records, int size, godot::Array rects);
 };
 

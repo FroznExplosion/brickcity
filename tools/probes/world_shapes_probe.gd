@@ -14,8 +14,11 @@ extends SceneTree
 ##     own piece; the world without one unchanged.
 ##   * a trail over a river gets a bridge, and a walker crosses it.
 ##   * a stamp puts the same land down elsewhere, turned.
+##   * a wide hall's thin roof, holed: it stays, but for `hold` off, and but for a
+##     piece cut free all round.
 
 const Shapes := preload("res://scripts/terrain/design_shapes.gd")
+const Sites := preload("res://scripts/terrain/design_sites.gd")
 const Checks := preload("res://scripts/terrain/design_checks.gd")
 const SEED := 1234
 const S := 0.35
@@ -84,7 +87,7 @@ func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--only="):
 			only = a.get_slice("=", 1)
-	for t: Array in [["sea", _sea_cave], ["land", _land_shapes], ["bridge", _bridges], ["stamp", _stamps]]:
+	for t: Array in [["sea", _sea_cave], ["land", _land_shapes], ["bridge", _bridges], ["stamp", _stamps], ["roof", _roofs]]:
 		if only == "" or only == t[0]:
 			var t0 := Time.get_ticks_msec()
 			(t[1] as Callable).call()
@@ -375,3 +378,90 @@ func _stamps() -> void:
 	var lists := {"tunnels": [{"pts": [10.0, 0.0, 5.0], "r": 2.0}], "springs": [{"x": 0, "z": 10, "y": 4.0}]}
 	Shapes.place(lists, Vector2.ZERO, Vector2(100, 100), 1, false, 2.0)
 	check("...and its caves turn the same way", lists.tunnels[0].pts == [100.0, 110.0, 7.0] and lists.springs[0].x == 90, str(lists))
+
+
+## Cells of the biggest piece a hole lets go: [cells, arched].
+func _biggest(lo: Vector3i, hi: Vector3i, take := false) -> Array:
+	var r: Dictionary = TerrainCollapse.survey(lo, hi, BrickStrength.tension() * 4.0, BrickPalette.MASS_PER_CELL, 4.0)
+	var most := 0
+	for g: PackedInt32Array in r.groups:
+		var n := 0
+		for i in range(0, g.size() - 5, 6):
+			n += g[i + 3] * g[i + 4]
+			if take:
+				BrickTerrain.fill_box(Vector3i(g[i], g[i + 1], g[i + 2]), Vector3i(g[i] + g[i + 3] - 1, g[i + 1] + 2, g[i + 2] + g[i + 4] - 1), 0, false)
+		most = maxi(most, n)
+	return [most, int(r.arched)]
+
+
+func _roofs() -> void:
+	_sites()
+	var at := Vector2i(0, 0)
+	for r in range(200, 9000, 100):
+		var ok := true
+		at = Vector2i(r, r >> 1)
+		var lo := 1e9
+		var hi := -1e9
+		for i in 25:
+			var c := pv.column(at.x + (i % 5 - 2) * 25, at.y + (floori(i / 5.0) - 2) * 25)
+			ok = ok and not bool(c.basin) and not bool(c.river)
+			lo = minf(lo, float(c.height_m))
+			hi = maxf(hi, float(c.height_m))
+		if ok and lo > 6.0 and hi - lo < 2.0:
+			break
+	var top := _top(at)
+	var rng := RandomNumberGenerator.new()
+	var fell := [0, 0]
+	for hold in [false, true]:
+		var c := Vector3(at.x, top - 12.8, at.y)
+		_use({"tunnels": [Shapes.room([c, c], [40.0, 40.0], [12.0, 12.0], {"rough": 0.7, "hold": hold})]})
+		BrickTerrain.clear_terrain_edits()
+		rng.seed = 4
+		var kept := 0
+		var most := 0
+		for i in 10:
+			var p := Vector3i(at.x + rng.randi_range(-22, 22), floori(top / 0.14), at.y + rng.randi_range(-22, 22))
+			var lo := p + Vector3i(-5, -40, -5)
+			var hi := p + Vector3i(5, 20, 5)
+			BrickTerrain.fill_box(lo, hi, 0, false)
+			var got := _biggest(lo, hi, true)
+			most = maxi(most, got[0])
+			kept += int(got[1])
+		fell[int(hold)] = most
+		print("[shapes] hall 80 m wide, roof 1 m, holed ten times: hold %s, biggest piece %d cells, %d kept" % [hold, most, kept])
+	check("a wide thin roof, holed, stays up", fell[1] < 240 and fell[0] > 1000, str(fell))
+	# Cut free all round, it falls.
+	var a := Vector3(at.x, top - 10.0, at.y)
+	_use({"tunnels": [Shapes.room([a, a], [15.0, 15.0], [8.0, 8.0], {"rough": 0.0})]})
+	BrickTerrain.clear_terrain_edits()
+	var y := floori(top / 0.14)
+	var r := 12
+	for e: Array in [[-r, -r, r, -r + 2], [-r, r - 2, r, r], [-r, -r, -r + 2, r], [r - 2, -r, r, r]]:
+		BrickTerrain.fill_box(Vector3i(at.x + e[0], y - 40, at.y + e[1]), Vector3i(at.x + e[2], y + 9, at.y + e[3]), 0, false)
+	var got := _biggest(Vector3i(at.x - r, y - 40, at.y - r), Vector3i(at.x + r, y + 9, at.y + r))
+	check("a piece of it cut free all round falls", int(got[0]) >= 240, str(got))
+	BrickTerrain.clear_terrain_edits()
+
+
+## Would a temple or a dungeon be laid here? The designer's answer (over its
+## preview) against the world's own, on rough and level land.
+func _sites() -> void:
+	_use({"features": [{"kind": "raise", "x": 400, "z": 400, "r": 200.0, "soft": 0.7, "amount": 50.0, "rough": 0.8, "salt": 3}]})
+	var sea := floori(float(gen.sea_m) / 0.14)
+	for kind: String in ["temples", "dungeons"]:
+		var n := 0
+		var same := 0
+		var yes := 0
+		var near := 0
+		var world: Callable = BrickTerrain.surface_plate if kind == "temples" else BrickTerrain.ground_surface_plate
+		for i in 120:
+			var t := {"kind": kind, "key": "x", "x": (i * 7919) % 5000 - 2500, "z": (i * 104729) % 5000 - 2500, "f": i % 4, "seed": i * 37}
+			var a := Sites.look(t, sea, Checks.ground_of(pv, kind))
+			var b := Sites.look(t, sea, world)
+			n += 1
+			same += int(a.ok == b.ok)
+			yes += int(b.ok)
+			near += int(b.ok and a.ok and absf(float(a.deep) - float(b.deep)) < 0.9 and int(a.f) == int(b.f))
+		print("[shapes] %s: %d of %d answers the same, %d stand, %d of them drawn within two courses" % [kind, same, n, yes, near])
+		check("the designer says where %s will stand" % kind, same >= n * 0.95 and near >= yes * 0.85)
+	_use({})

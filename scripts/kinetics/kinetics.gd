@@ -152,7 +152,7 @@ static func rpm_of(d: Dictionary) -> float:
 ## Every join: c -> [[other, ratio]] (other's speed = ratio * c's).
 static func joins(w) -> Dictionary:
 	var adj := {}
-	for c in w.devices:
+	for c in w.awake:
 		if is_kinetic(w.devices[c].item):
 			adj[c] = []
 	for c in adj:
@@ -271,7 +271,7 @@ static func source_rpm(w, c: Vector3i, d: Dictionary):
 ## What a solve depends on: the parts, the sources' and the switched parts' state.
 static func signature(w) -> int:
 	var a: Array = []
-	for c in w.devices:
+	for c in w.awake:
 		var d: Dictionary = w.devices[c]
 		if not is_kinetic(d.item):
 			continue
@@ -383,7 +383,7 @@ static func evaluate(w) -> void:
 	var any := false
 	var machines: Array = []
 	var swings: Array = []
-	for c in w.devices:
+	for c in w.awake:
 		var d: Dictionary = w.devices[c]
 		if not is_kinetic(d.item):
 			continue

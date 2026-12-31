@@ -17,6 +17,10 @@ const BOAT_HIGH := 4.2
 const BOAT_DEEP := 1.7
 
 
+## A facing (PuzzleTemple.SIDES: +x, -x, +z, -z) a quarter on, as `place` turns.
+const QUARTER: Array[int] = [2, 3, 1, 0]
+
+
 static func sea_m(gen: Dictionary) -> float:
 	return roundf(float(gen.get("sea_m", 20.0)) / 0.42) * 0.42
 
@@ -62,7 +66,7 @@ static func big_cave(pv: WorldPreview, gen: Dictionary, mouth: Vector2i, inside:
 	var line := sea_m(gen)
 	var y_mouth := line - depth if sea else ground(pv, gen, m.x, m.y) + 0.05
 	var y_hall := y_mouth if sea else y_mouth + float(o.get("drop", 0.0))
-	var more := {"rough": float(o.get("rough", 0.7)), "light": float(o.get("light", 0.5))}
+	var more := {"rough": float(o.get("rough", 0.7)), "light": float(o.get("light", 0.5)), "hold": bool(o.get("hold", true))}
 	if sea:
 		more["sea"] = true
 		more["floor"] = SAND
@@ -97,7 +101,7 @@ static func big_cave(pv: WorldPreview, gen: Dictionary, mouth: Vector2i, inside:
 		# A flat ledge along one wall, dry: for a dock.
 		var y := (line if sea else y_hall) + 0.85
 		var off := side * ((hr + 0.6) / STUD)
-		var l := room([v.call(hall_in + off, y), v.call(hall_out + off, y)], [2.4, 2.4], [3.4, 3.4], {"rough": 0.15})
+		var l := room([v.call(hall_in + off, y), v.call(hall_out + off, y)], [2.4, 2.4], [3.4, 3.4], {"rough": 0.15, "hold": more.hold})
 		out.tunnels.append(l)
 	if bool(o.get("side", false)):
 		var a := v.call(c + to * (hr * 0.4 / STUD) - side * (hr * 0.8 / STUD), (line if sea else y_hall) + 2.2) as Vector3
@@ -345,6 +349,15 @@ static func place(lists: Dictionary, at: Vector2, to: Vector2, turns: int, flip:
 				t.y = float(t.y) + dy
 			if t.has("yaw"):
 				t.yaw = float(t.yaw) * (-1.0 if flip else 1.0) + (PI if flip else 0.0) - posmod(turns, 4) * PI * 0.5
+	for name: String in ["temples", "dungeons"]:
+		for t: Dictionary in lists.get(name, []):
+			var p: Vector2 = f.call(t.x, t.z)
+			t.x = roundi(p.x)
+			t.z = roundi(p.y)
+			if flip and int(t.f) < 2:
+				t.f = 1 - int(t.f)
+			for i in posmod(turns, 4):
+				t.f = QUARTER[int(t.f)]
 	for t: Dictionary in lists.get("towns", []):
 		var p: Vector2 = f.call(t.mid[0], t.mid[1])
 		t.mid = [roundi(p.x), roundi(p.y)]

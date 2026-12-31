@@ -63,7 +63,7 @@ static func held(w, c: Vector3i) -> bool:
 
 static func evaluate(w, bodies: Array) -> void:
 	var gone: Array[Vector3i] = []
-	for c in w.devices.keys():
+	for c in w.awake.keys():
 		if not w.devices.has(c):
 			continue
 		var d: Dictionary = w.devices[c]

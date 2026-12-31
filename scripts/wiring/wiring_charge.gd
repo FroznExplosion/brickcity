@@ -40,7 +40,7 @@ static func arm(w, c: Vector3i) -> void:
 ## The tick (MineWiring._evaluate): powered or its fuse burnt down, it is
 ## queued to go off at the end of the tick (WiringTraps.flush).
 static func evaluate(w) -> void:
-	for c in w.devices.keys():
+	for c in w.awake.keys():
 		if not w.devices.has(c) or not is_charge(w.devices[c].item):
 			continue
 		var d: Dictionary = w.devices[c]
