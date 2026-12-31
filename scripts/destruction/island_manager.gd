@@ -518,6 +518,16 @@ const LAUNCH_SLACK := 6.0
 const PASSING_EVERY := 6         ## ticks between asking whether two are apart yet
 var launches_undone := 0
 var passings_ended := 0
+## **Two pieces that come to rest inside each other break where they do.** They
+## pass through each other in the air, and nothing after that can part two big
+## hollow ones whose walls cross: pushed, they jam. So before a piece is frozen,
+## the bricks of the smaller that are in the other go, as crumbs, as they would
+## have when the two met (_crush_overlap; stuck_probe, 2026-12-30).
+const CRUSH_SHARE := 0.6         ## BrickWorld.overlapping_blocks: a fifth of a brick deep
+const CRUSH_TRIES := 4           ## a piece, ever: then it is frozen as it lies
+var crushed := [0, 0]            ## times, bricks
+var laid_cleared := 0            ## bricks of furniture not laid where another piece lies
+var _crushing := false           ## record_detach: what leaves now crumbles, whatever its size
 ## Pieces that left a turning body and took its swing with them (spawn).
 var spin_inherited := 0
 
@@ -926,7 +936,7 @@ static func _on_line(lines: PackedInt32Array, plate: int) -> bool:
 	return i < lines.size() and lines[i] == plate
 const CENSUS_FROM := ["building", "piece: landing", "piece: landing: band", "piece: landing: crack",
 		"piece: struck",
-		"piece: hit", "piece: other", "adopted (toppled whole, or woken)"]
+		"piece: hit", "piece: crushed", "piece: other", "adopted (toppled whole, or woken)"]
 
 
 static func census_class(bricks: int) -> int:
@@ -1270,11 +1280,14 @@ func record_detach(building: int, source: BrickIsland, chunk: int,
 			e.points.append(Vector3(world.get_chunk_origin(chunk) + cell))
 	if e.blocks.is_empty() and e.points.is_empty():
 		_local_seq += 1
-		return DamageLog.piece_id(-_local_seq)
+		var own := DamageLog.piece_id(-_local_seq)
+		if _crushing:
+			_crumbled_pieces[own] = true   # furniture: gone too, but nobody else's business
+		return own
 	var gone := _over_the_cap(chunk, ids)
 	var far_small := not gone and _far_and_small(chunk, ids)
 	var crumbs: bool = not gone and not far_small and source != null \
-			and crumbler.crumbles_off_a_piece(chunk, ids)
+			and (_crushing or crumbler.crumbles_off_a_piece(chunk, ids))
 	if gone or crumbs or far_small:
 		e.flags |= DamageLog.FLAG_GONE
 	var pid := DamageLog.piece_id(_record(e))
@@ -5216,6 +5229,90 @@ func _inside(a: BrickIsland, b: BrickIsland, share: float) -> bool:
 			a.chunk_transform(), b.chunk, b.chunk_transform(), share))
 
 
+## A piece at rest has just had its rooms' furniture laid in it (CityScene.
+## _stream_pieces): what of it stands where another piece lies was never there.
+## Taken out before it is drawn or solid; the caller rebuilds the piece.
+func clear_laid(isl: BrickIsland) -> int:
+	if not world.has_method(&"overlapping_blocks"):
+		return 0
+	var n := 0
+	for other in _frozen_across(isl):
+		var things := PackedInt32Array()
+		for id: int in world.call(&"overlapping_blocks", isl.chunk, isl.chunk_transform(),
+				other.chunk, other.chunk_transform(), CRUSH_SHARE):
+			if world.is_block_decorative(isl.chunk, id):
+				things.append(id)
+		var cut: Dictionary = world.split_island(isl.chunk, things) if not things.is_empty() else {}
+		if not cut.is_empty():
+			world.release_chunk(int(cut.chunk))
+			n += things.size()
+	laid_cleared += n
+	return n
+
+
+## The frozen pieces whose boxes meet this one's.
+func _frozen_across(isl: BrickIsland) -> Array[BrickIsland]:
+	var out: Array[BrickIsland] = []
+	var box := world_aabb(isl)
+	for other in islands:
+		if other != isl and other.is_valid() and other.settled and not other.disposable \
+				and other.body.global_position.distance_to(isl.body.global_position) <= other.radius + isl.radius \
+				and world_aabb(other).intersects(box):
+			out.append(other)
+	return out
+
+
+## About to be frozen: is it inside another piece that already is? The bricks of
+## the smaller that are in the bigger leave it as crumbs, by the same DETACH as
+## anything else a piece sheds, so every machine and every replay loses the same
+## ones. True if any did.
+func _crush_overlap(isl: BrickIsland) -> bool:
+	# The host's to decide. By name: see _inside.
+	if not decides or not world.has_method(&"overlapping_blocks"):
+		return false
+	if _in_wind(world_aabb(isl)):
+		return false
+	var did := false
+	for other in _frozen_across(isl):
+		var small := isl
+		var big := other
+		if world.get_alive_block_count(isl.chunk) > world.get_alive_block_count(other.chunk):
+			small = other
+			big = isl
+		var found: PackedInt32Array = world.call(&"overlapping_blocks", small.chunk,
+				small.chunk_transform(), big.chunk, big.chunk_transform(), CRUSH_SHARE)
+		if found.is_empty():
+			continue
+		did = true
+		crushed[0] += 1
+		crushed[1] += found.size()
+		# Bricks and furniture apart: only the bricks are in the log (record_detach).
+		var ids := PackedInt32Array()
+		var things := PackedInt32Array()
+		for id in found:
+			if world.is_block_decorative(small.chunk, id):
+				things.append(id)
+			else:
+				ids.append(id)
+		# In lots small enough to crumble (IslandCrumbs.crumble's limit).
+		var lots: Array = []
+		for k in range(0, ids.size(), LANDMARK_COUNT):
+			lots.append(ids.slice(k, k + LANDMARK_COUNT))
+		for k in range(0, things.size(), LANDMARK_COUNT):
+			lots.append(things.slice(k, k + LANDMARK_COUNT))
+		small.shed_cause = "crushed"
+		world.set_chunk_transform(small.chunk, small.chunk_transform())
+		_crushing = true
+		_shed(small, lots)
+		_crushing = false
+		# What that cut off it, and its mesh.
+		if small.is_valid() and not _resolve_queue.has(small):
+			_resolve_queue.append(small)
+		if not isl.is_valid():
+			break
+	return did
+
+
 func tick() -> void:
 	flush_meshes()
 	var _t_loop := Time.get_ticks_usec()
@@ -5412,6 +5509,13 @@ func tick() -> void:
 		if now - isl.born_ms >= SETTLE_MIN_MS and rested and settles < SETTLES_PER_TICK \
 				and (_resting_on_moving(isl) or (not by_age and _under_bigger(isl))):
 			settle_waits += 1
+			continue
+		if now - isl.born_ms >= SETTLE_MIN_MS and rested and settles < SETTLES_PER_TICK \
+				and not isl.disposable and isl.crushes < CRUSH_TRIES and _crush_overlap(isl):
+			# Lighter by what broke, it may move yet: asked again when it is slow.
+			isl.crushes += 1
+			isl.slow_since = 0
+			isl.jitter_since = 0
 			continue
 		if now - isl.born_ms >= SETTLE_MIN_MS and rested and settles < SETTLES_PER_TICK:
 			settles += 1
@@ -6502,6 +6606,7 @@ func report() -> Dictionary:
 		"rises_capped": rises_capped,
 		"launches_undone": launches_undone,
 		"passings_ended": passings_ended,
+		"crushed": crushed,
 		"crumb_bricks": crumb_bricks,
 		"crumbs": crumb_count,
 		"crumbs_over": crumbs_over,
