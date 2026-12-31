@@ -144,7 +144,8 @@ var hold := false
 ## Bakes nobody waits for go to the pool at LOW priority: a re-anchor's took
 ## every worker, the renderer's jobs for the frame waited behind them, and the
 ## game stood still 270-420 ms every ~190 m travelled (Docs/FrameHunt.md; the
-## near tiles had the same, Docs/MineWorld.md 26). `build`, which waits, bakes
+## near tiles had the same, Docs/MineWorld.md 26). A split's too: 20-110 ms every
+## ~94 m. `build`, which waits, bakes
 ## high. `-- --far-bake-high`: these high too, the old way.
 static var low_priority_streaming := not ("--far-bake-high" in OS.get_cmdline_user_args())
 ## This tier's build is one `build` waits for.
@@ -746,7 +747,7 @@ func _refine_for(p_detail: Rect2i) -> void:
 		if _job_done(_refine_job):
 			# Bakes in: the shrunk rings' meshes next, on a worker; then land.
 			if not _refine_job.has("ring_job") and not (_refine_job.spans as Dictionary).is_empty():
-				_refine_job["ring_job"] = _start_ring_meshes(_refine_job.ring_baked)
+				_refine_job["ring_job"] = _start_ring_meshes(_refine_job.ring_baked, not low_priority_streaming)
 			elif not _refine_job.has("ring_job") or _job_done(_refine_job.ring_job):
 				_apply_refine()
 		return           # one split at a time; the next call sees the rest
@@ -823,7 +824,7 @@ func _refine_for(p_detail: Rect2i) -> void:
 						0.0, r.position.y * tile_studs * stud))
 				d["offset"] = true
 				ring_baked[span][k] = d,
-		jobs.size(), -1, true, "coarse refine")
+		jobs.size(), -1, not low_priority_streaming, "coarse refine")
 	_refine_job = {"task": task, "todo": todo, "new_rects": new_rects, "baked": baked,
 			"spans": spans, "ring_baked": ring_baked}
 

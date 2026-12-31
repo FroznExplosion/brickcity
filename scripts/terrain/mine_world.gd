@@ -4186,7 +4186,10 @@ func _build_item_icons() -> void:
 
 ## Write the changes if there are any unsaved. `wait`: now, on this thread
 ## (leaving, generating); otherwise on a worker, checked next frame.
-func save_edits(wait := false) -> void:
+## `water`: the water's part, made already (BrickFluid.take_save); without it
+## it is made here, on this thread.
+func save_edits(wait := false, water := {}) -> void:
+	_water_wait = -1.0
 	if boats != null and not settings.is_empty():
 		boats.save(save_path().get_basename() + ".boats")
 	if _save_task >= 0:
@@ -4194,7 +4197,7 @@ func save_edits(wait := false) -> void:
 			return
 		WorkerThreadPool.wait_for_task_completion(_save_task)
 		_save_task = -1
-	var fluid_at := BrickFluid.change_count()
+	var fluid_at := int(water.get("count", BrickFluid.change_count()))
 	var farm_dirty := farming != null and farming.store.has_dirty()
 	# Creatures penned in or near the player are saved each time (section 11 of
 	# Docs/MineCreatures.md): they move, so there is always something to write.
@@ -4240,7 +4243,7 @@ func save_edits(wait := false) -> void:
 		regions.append([dirty[i], dirty[i + 1], BrickTerrain.get_region_edits(dirty[i], dirty[i + 1])])
 	var migrate := _migrate_old
 	var rdir := _regions_dir(path_for_regions())
-	var fluid_bytes: PackedByteArray = BrickFluid.get_save()
+	var fluid_bytes: PackedByteArray = water.bytes if water.has("bytes") else BrickFluid.get_save()
 	var piece_bytes := var_to_bytes(collapse.to_save())
 	var placed_bytes := BrickTerrain.get_placed().to_byte_array()
 	var path := save_path()
@@ -4317,10 +4320,23 @@ func save_edits(wait := false) -> void:
 		_save_task = WorkerThreadPool.add_task(write, false, "mine world save")
 
 
+## An autosave asks the water's thread for its part first (BrickFluid.request_save:
+## it was 4-110 ms of the frame) and is made when that comes: seconds left to
+## wait for it, or -1 when none is asked for. Past them (a world whose water
+## stands still runs no ticks) it is made here.
+const WATER_WAIT_S := 3.0
+var _water_wait := -1.0
+
+
 func _autosave(delta: float) -> void:
 	if _save_task >= 0 and WorkerThreadPool.is_task_completed(_save_task):
 		WorkerThreadPool.wait_for_task_completion(_save_task)
 		_save_task = -1
+	if _water_wait >= 0.0:
+		_water_wait -= delta
+		var water := BrickFluid.take_save()
+		if not water.is_empty() or _water_wait < 0.0:
+			save_edits(false, water)
 	_save_in -= delta
 	if _save_in <= 0.0:
 		_save_in = AUTOSAVE_SECONDS
@@ -4328,7 +4344,8 @@ func _autosave(delta: float) -> void:
 		# reload must not wind it back.
 		if absf(world_time - _time_saved) > 5.0:
 			_world_dirty = true
-		save_edits(false)
+		BrickFluid.request_save()
+		_water_wait = WATER_WAIT_S
 
 
 ## The world as generated again: its saved changes thrown away (the menu's

@@ -197,6 +197,11 @@ public:
     /// The water's difference from the generated world (cells: x, course, z
     /// as int32, then st, amt, aux bytes). Never waits on a running tick.
     static PackedByteArray get_save();
+    /// The same, made by the water's thread with its next tick: ask, then
+    /// take_save each frame until it is not empty: {bytes, count: change_count
+    /// as it was made}. The autosave's (nothing waits).
+    static void request_save();
+    static Dictionary take_save();
     /// Load it (after the terrain's edits): applied with the next tick, every
     /// cell woken, so running water runs on. Returns the cells read.
     static int set_save(const PackedByteArray &bytes);
