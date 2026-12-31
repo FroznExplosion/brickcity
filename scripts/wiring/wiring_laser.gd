@@ -76,7 +76,7 @@ static func trace(w, c: Vector3i, d: Dictionary, bodies: Array) -> Dictionary:
 
 static func evaluate(w, bodies: Array) -> void:
 	var lit := {}
-	for c in w.devices.keys():
+	for c in w.awake.keys():
 		if not w.devices.has(c) or w.devices[c].item != &"laser":
 			continue
 		var d: Dictionary = w.devices[c]
@@ -95,7 +95,7 @@ static func evaluate(w, bodies: Array) -> void:
 		if d.get("path", []) != t.points:
 			d["path"] = t.points
 			_draw(w, c, d, t.points)
-	for c in w.devices.keys():
+	for c in w.awake.keys():
 		if not w.devices.has(c) or w.devices[c].item != &"laser_receiver":
 			continue
 		var d: Dictionary = w.devices[c]

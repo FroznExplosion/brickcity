@@ -132,7 +132,7 @@ static func evaluate(w) -> void:
 	# A solved puzzle's channel sends too (PuzzleSites: solved is for good).
 	var chan: Dictionary = (w.puzzle_chan as Dictionary).duplicate()
 	var any := not chan.is_empty()
-	for c in w.devices:
+	for c in w.awake:
 		var d: Dictionary = w.devices[c]
 		var k := kind(d.item)
 		if k == "":
@@ -147,7 +147,7 @@ static func evaluate(w) -> void:
 			w._show_device(c)
 	if not any:
 		return
-	for c in w.devices:
+	for c in w.awake:
 		var d: Dictionary = w.devices[c]
 		if kind(d.item) != "receiver":
 			continue

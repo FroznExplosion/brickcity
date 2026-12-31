@@ -285,7 +285,7 @@ static func _edit(w, lo: Vector3i, hi: Vector3i, mat: int) -> void:
 ## kit device reacts to the power at it.
 static func evaluate(w) -> void:
 	var bodies = null    # asked once, the first time a motion sensor wants them
-	for c in w.devices.keys():
+	for c in w.awake.keys():
 		if not w.devices.has(c):
 			continue
 		var d: Dictionary = w.devices[c]

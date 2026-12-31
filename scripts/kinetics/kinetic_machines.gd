@@ -575,7 +575,7 @@ static func _belt(w, c: Vector3i, d: Dictionary) -> void:
 ## for every whole quarter (course) its shaft has turned; one move at a time,
 ## a stall kept and tried again.
 static func movers(w) -> void:
-	for c in w.devices.keys():
+	for c in w.awake.keys():
 		if not w.devices.has(c):
 			continue
 		var d: Dictionary = w.devices[c]

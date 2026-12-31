@@ -141,6 +141,20 @@ var worst_main_ms := 0.0
 var hold := false
 
 
+## Bakes nobody waits for go to the pool at LOW priority: a re-anchor's took
+## every worker, the renderer's jobs for the frame waited behind them, and the
+## game stood still 270-420 ms every ~190 m travelled (Docs/FrameHunt.md; the
+## near tiles had the same, Docs/MineWorld.md 26). `build`, which waits, bakes
+## high. `-- --far-bake-high`: these high too, the old way.
+static var low_priority_streaming := not ("--far-bake-high" in OS.get_cmdline_user_args())
+## This tier's build is one `build` waits for.
+var _waited_build := false
+
+
+func _build_high() -> bool:
+	return _waited_build or not low_priority_streaming
+
+
 ## Lay the tier out to `reach_tiles` of the origin and bake it.
 ##
 ## `hole`, in TILE coordinates and inclusive of its edges (how a streamer's
@@ -150,11 +164,12 @@ var hold := false
 func build(reach_tiles: int, material: Material, hole := Rect2i(), split_to := 0) -> void:
 	_job_wait_all(_build_job)
 	_build_job = {}
-	if not build_begin(reach_tiles, material, hole, split_to):
-		return
-	_job_wait(_build_job)
-	while not build_poll():
-		_job_wait_all(_build_job)
+	_waited_build = true
+	if build_begin(reach_tiles, material, hole, split_to):
+		_job_wait(_build_job)
+		while not build_poll():
+			_job_wait_all(_build_job)
+	_waited_build = false
 
 
 ## `build`, without waiting: lays the tier out and starts the bakes on the
@@ -320,7 +335,7 @@ func build_begin(reach_tiles: int, material: Material, hole := Rect2i(), split_t
 						blocks[i].y * tile_m))
 				d["offset"] = true
 			baked[i] = d,
-		blocks.size(), -1, true, "terrain coarse")
+		blocks.size(), -1, _build_high(), "terrain coarse")
 	_build_job = {"task": task, "blocks": blocks, "spans": spans, "steps": steps,
 			"baked": baked}
 	return true
@@ -417,7 +432,7 @@ func _assemble(job: Dictionary, budget_ms: float, t0: int) -> bool:
 		return true
 	# The rings' meshes are made on a worker; here they are only attached.
 	if not job.has("ring_job"):
-		job["ring_job"] = _start_ring_meshes(merged)
+		job["ring_job"] = _start_ring_meshes(merged, _build_high())
 		if budget_ms > 0.0:
 			return false
 	var rj: Dictionary = job.ring_job
@@ -478,7 +493,7 @@ static func _job_wait_all(job: Dictionary) -> void:
 ## there, a ring (~48 blocks, ~200k vertices) took 6-9 ms of
 ## add_surface_from_arrays in one frame, the walk's worst frame
 ## (Docs/MineWorld.md 14; Docs/WhereWorkRuns.md: meshes are built on workers).
-static func _start_ring_meshes(rings: Dictionary) -> Dictionary:
+static func _start_ring_meshes(rings: Dictionary, high := true) -> Dictionary:
 	var spans: Array = rings.keys()
 	var bakes: Array = []
 	for span in spans:
@@ -488,7 +503,7 @@ static func _start_ring_meshes(rings: Dictionary) -> Dictionary:
 	var task := WorkerThreadPool.add_group_task(
 		func(j: int) -> void:
 			meshes[j] = _ring_mesh(bakes[j]),
-		spans.size(), -1, true, "coarse ring meshes")
+		spans.size(), -1, high, "coarse ring meshes")
 	return {"task": task, "spans": spans, "meshes": meshes}
 
 
@@ -941,7 +956,7 @@ func relod(at: Vector3, wait := true) -> void:
 		func(k: int) -> void:
 			baked[k] = BrickTerrain.build_coarse(rects[k].position.x, rects[k].position.y,
 				rects[k].size.x, want[k]),
-		redo.size(), -1, true, "coarse relod")
+		redo.size(), -1, wait or not low_priority_streaming, "coarse relod")
 	_relod_job = {"task": task, "redo": redo, "want": want, "baked": baked,
 			"nodes": nodes, "next": 0}
 
