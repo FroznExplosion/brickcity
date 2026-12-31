@@ -210,7 +210,7 @@ static func evaluate(w) -> void:
 	for k in w.carts:
 		if is_instance_valid(k):
 			on_rails[k.cell if k.t < 0.5 else k.cell + k.dir] = true
-	for c in w.devices.keys():
+	for c in w.awake.keys():
 		if not w.devices.has(c):
 			continue
 		var d: Dictionary = w.devices[c]

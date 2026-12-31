@@ -79,7 +79,7 @@ static func on_place(_w, _c: Vector3i, d: Dictionary) -> void:
 # The tick (MineWiring._evaluate)
 
 static func evaluate(w, bodies: Array) -> void:
-	for c in w.devices.keys():
+	for c in w.awake.keys():
 		if not w.devices.has(c):
 			continue
 		var d: Dictionary = w.devices[c]

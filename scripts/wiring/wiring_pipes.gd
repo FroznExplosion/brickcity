@@ -188,7 +188,7 @@ static func evaluate(w) -> void:
 	var sensors: Array[Vector3i] = []
 	var spouts: Array[Vector3i] = []
 	var pieces: Array[Vector3i] = []
-	for c in w.devices:
+	for c in w.awake:
 		match kind(w.devices[c].item):
 			"intake", "pump", "reel": intakes.append(c)   # all make pressure
 			"valve": valves.append(c)

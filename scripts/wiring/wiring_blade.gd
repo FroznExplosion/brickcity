@@ -36,7 +36,7 @@ static func sweep_box(w, c: Vector3i, d: Dictionary) -> AABB:
 
 
 static func evaluate(w) -> void:
-	for c in w.devices.keys():
+	for c in w.awake.keys():
 		if not w.devices.has(c) or not is_blade(w.devices[c].item):
 			continue
 		var d: Dictionary = w.devices[c]

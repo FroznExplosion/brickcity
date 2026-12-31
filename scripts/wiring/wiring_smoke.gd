@@ -48,7 +48,7 @@ static func cloud_box(w, c: Vector3i, d: Dictionary) -> AABB:
 
 static func evaluate(w) -> void:
 	var now: int = w.ticks
-	for c in w.devices.keys():
+	for c in w.awake.keys():
 		if not w.devices.has(c) or not is_vent(w.devices[c].item):
 			continue
 		var d: Dictionary = w.devices[c]

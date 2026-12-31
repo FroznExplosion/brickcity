@@ -3297,6 +3297,24 @@ the real models: ~100-140 ms of the main thread at load.
 Test: `wiring_looks_probe` (headless): no two items look alike without
 different words; names shown and kept back.
 
+## 48. Temples far from the player sleep (2026-12-30)
+
+Every temple the player had passed kept its hundred or so parts in the tick, ten
+times a second, for the rest of the game: pressure plates and the NOT gates behind
+the lamps are always live, and the tick's passes walked every part in the world.
+
+- A temple with no player within 112 m of its stone sleeps: the tick's passes walk
+  `awake`, not `devices`. Within 96 m it is awake again and goes on from where it was.
+- Nothing is lost: `devices` still holds every part (saving, aiming, breaking), a
+  solved hall's door stays open and its channel still sends.
+- A player's own machines outside temples never sleep, however far. A temple wired
+  into something outside it (a cable, a shaft, a pipe, a rail or a transmitter in it)
+  stays awake.
+- Generated trap rooms and dungeons do not sleep yet.
+- `-- --no-wiring-sleep` turns it off, to compare.
+
+Code: `scripts/wiring/wiring_sleep.gd`. Test: `wiring_sleep_probe` (headless).
+
 ## Sources
 
 - Minecraft quasi-connectivity: <https://techmcdocs.github.io/pages/GameMechanics/QuasiConnectivity>,
