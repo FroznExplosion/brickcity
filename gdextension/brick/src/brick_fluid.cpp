@@ -381,7 +381,7 @@ bool g_simulate = true;
 int g_mask_version = 0;
 
 struct Cmd {
-    int type = 0;     // 0 terrain, 1 place, 2 remove, 3 raw, 4 mesh request, 5 reset frozen, 12 rain
+    int type = 0;     // 0 terrain, 1 place, 2 remove, 3 raw, 4 mesh request, 5 reset frozen, 12 rain, 14 pack a tile's tops
     Vector3i a, b;
     int fluid = 0, kind = 0, amount = 0;
     uint8_t st = 0, amt = 0, aux = 0;
@@ -1333,11 +1333,24 @@ int rain_top(int x, int z) {
     return pk->top[(size_t)(x - tx * SX) + (size_t)SX * (size_t)(z - tz * SX)];
 }
 
+/// rain_top without packing a tile that is not kept (~30 ms): false then, the
+/// main thread's way (freeze_scan). `*top` as rain_top's.
+bool rain_top_kept(int x, int z, int *top) {
+    const int tx = fdiv(x, SX), tz = fdiv(z, SX);
+    const PartScope part(part_at(x, INT_MAX, z));
+    const std::shared_ptr<const TileTops> pk = packed_tops_kept(tx, tz);
+    if (!pk) return false;
+    *top = pk->top.size() < (size_t)(SX * SX) ? INT_MIN
+            : (int)pk->top[(size_t)(x - tx * SX) + (size_t)SX * (size_t)(z - tz * SX)];
+    return true;
+}
+
 /// SNOW AND ICE (Docs/MineWaterNext.md 10): a column is cold where the
 /// generator lays snow on it (a snowy biome's top, or over the snow line).
 /// Rain there falls as snow and leaves no water; calm water there freezes.
 bool g_cold_test = false;   ///< every column cold (probes)
 std::unordered_map<int64_t, bool> g_cold_tiles;   ///< tile -> cold (its middle column)
+std::vector<int64_t> g_freeze_first;   ///< tiles freeze_scan asked the worker to pack: looked at first next time
 bool cold_column(int x, int z) {
     if (g_cold_test) return true;
     if (!biomes_on()) return false;
@@ -1482,6 +1495,10 @@ void apply_cmd(const Cmd &c) {
     }
     if (c.type == 13) {
         drain_cmd(c);
+        return;
+    }
+    if (c.type == 14) {
+        rain_top(c.a.x, c.a.z);   // packs its tile, and keeps it
         return;
     }
     if (c.type == 0) {
@@ -3199,6 +3216,14 @@ PackedInt32Array BrickFluid::freeze_scan(int tiles, int max_out) {
     std::vector<Cand> cand;
     // Distinct tiles, at random.
     for (size_t i = wet.size(); i > 1; --i) std::swap(wet[i - 1], wet[hmix(++g_rain_seq * 0x27D4EB2FU) % i]);
+    // The tiles the last look had packed come first: their tops are kept now.
+    size_t front = 0;
+    for (int64_t k : g_freeze_first) {
+        for (size_t i = front; i < wet.size(); ++i) {
+            if (wet[i] == k) { std::swap(wet[front++], wet[i]); break; }
+        }
+    }
+    g_freeze_first.clear();
     for (int t = 0; t < tiles && t < (int)wet.size(); ++t) {
         const int64_t key = wet[t];
         const int tx = (int)((int32_t)((uint32_t)(key >> 28) << 4) >> 4);
@@ -3219,8 +3244,6 @@ PackedInt32Array BrickFluid::freeze_scan(int tiles, int max_out) {
                         const int x = tx * SX + lx, z = tz * SX + lz, b = sb * SB + lb;
                         const Cell a = rcell(x, b + 1, z);
                         if (c_wet(a)) break;
-                        // Under the sky: nothing solid over it.
-                        if (rain_top(x, z) >= (b + 1) * 3) break;
                         const int f_pl = floor_u(c.solid) / U;
                         const int top_pl = (floor_u(c.solid) + c.amt) / U;
                         if (top_pl > f_pl) cand.push_back({ x, b * 3 + f_pl, b * 3 + top_pl - 1, z });
@@ -3230,14 +3253,36 @@ PackedInt32Array BrickFluid::freeze_scan(int tiles, int max_out) {
             }
         }
     }
-    for (int i = 0; i < max_out && !cand.empty(); ++i) {
+    // Under the sky (nothing solid over it) is asked of the cells picked, not
+    // of every open top, FREEZE_LOOKS for each one wanted. A tile whose tops
+    // are not kept is packed by the worker and looked at first next time:
+    // packed here it was 20-75 ms of the main thread every 2 s beside cold
+    // water (Docs/FrameHunt.md).
+    constexpr int FREEZE_LOOKS = 8;
+    int picked = 0;
+    for (int look = 0; look < max_out * FREEZE_LOOKS && picked < max_out && !cand.empty(); ++look) {
         const size_t j = hmix(++g_rain_seq * 0x165667B1U) % cand.size();
-        out.push_back(cand[j].x);
-        out.push_back(cand[j].lo);
-        out.push_back(cand[j].hi);
-        out.push_back(cand[j].z);
+        const Cand q = cand[j];
         cand[j] = cand.back();
         cand.pop_back();
+        int top = 0;
+        if (!rain_top_kept(q.x, q.z, &top)) {
+            const int64_t key = tkey(fdiv(q.x, SX), fdiv(q.z, SX));
+            if (std::find(g_freeze_first.begin(), g_freeze_first.end(), key) == g_freeze_first.end()) {
+                g_freeze_first.push_back(key);
+                Cmd w;
+                w.type = 14;
+                w.a = Vector3i(q.x, 0, q.z);
+                push_cmd(w);
+            }
+            continue;
+        }
+        if (top >= (fdiv(q.lo, 3) + 1) * 3) continue;
+        out.push_back(q.x);
+        out.push_back(q.lo);
+        out.push_back(q.hi);
+        out.push_back(q.z);
+        ++picked;
     }
     return out;
 }
