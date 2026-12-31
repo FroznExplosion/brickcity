@@ -1635,7 +1635,8 @@ still after 308 / 551 ticks. The stuck ones were in the heap at the bottom, jitt
   on it. Only the mask changes: its layer is `FALLING` throughout, so pawns, bullets, the mech's
   fall rule and the AI see no difference.
 * **A heap settles.** A landed piece slower than `SETTLE_JITTER_SPEED` (1 m/s) settles on a second
-  clock, instead of having its clock reset by every push from a neighbour.
+  clock, instead of having its clock reset by every push from a neighbour. Since 2026-12-31 only
+  while it gets nowhere (`SETTLE_JITTER_ROOM`): a slow slide is not jitter.
 * **Support from inside.** `_supported_below`'s rays report a hit from inside a shape: a piece sunk
   a little into the slab it landed on read as "nothing under it", was nudged, and woken by every
   piece that came to rest on it.

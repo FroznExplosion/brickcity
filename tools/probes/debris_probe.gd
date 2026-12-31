@@ -349,7 +349,7 @@ func _check_cap() -> void:
 	var on_c := _islands.world_aabb(c).get_center()
 	_islands.interest = func() -> PackedVector3Array: return PackedVector3Array([on_a, on_c])
 	c.settled = true
-	c.settled_ms = Time.get_ticks_msec()
+	c.settled_ms = IslandManager.clock_ms()
 	_islands.large_live_max = 0
 	_islands.tick()
 	_ok("nobody's floor is put away, even over the cap", a.is_valid() and c.is_valid())

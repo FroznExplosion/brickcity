@@ -951,6 +951,8 @@ public:
     /// get_chunk_transform maps to the world), alive or not -- a group just cut
     /// out of the chunk still has a box. Empty for no blocks.
     AABB get_blocks_box(int chunk_id, const PackedInt32Array &block_ids) const;
+    /// The same of every block still standing in it (alive, not cut out).
+    AABB get_alive_box(int chunk_id) const;
 
     /// What ChunkRecord keeps of blocks [from, from + count) of a chunk, in id
     /// order, for every block still standing in it (alive, not cut out into

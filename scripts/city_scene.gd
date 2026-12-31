@@ -1125,6 +1125,14 @@ func _ready() -> void:
 	# the floors its structure record names (Docs/DestructionLod.md 4).
 	islands.floor_lines = func(id: int) -> PackedInt32Array:
 		return registry.floor_lines(id)
+	# What a piece can have come down in: the buildings still standing there
+	# (IslandManager._crush_overlap). A shell is one solid body: nothing gets in.
+	islands.standing_in = func(box: AABB) -> PackedInt32Array:
+		var out := PackedInt32Array()
+		for b in registry.buildings:
+			if b.chunk >= 0 and not b.toppled and _world_box(b).intersects(box):
+				out.append(b.chunk)
+		return out
 	director = CollapseDirector.new(world)
 	# A client's shot arrives as a request; the host takes it exactly as it takes
 	# its own. Shears are never requested -- they come from the host's physics.
@@ -2432,6 +2440,9 @@ func _half_fov() -> float:
 ## A piece smaller than this carries no interior drawing: it is rubble, and a
 ## floor that small has nothing standing on most of it.
 const PIECE_INTERIOR_BLOCKS := 24
+## And at rest for this long: in a heap that is settling, one just frozen may be let
+## go again by what comes to rest on it (IslandManager._free_posts), furnished or not.
+const PIECE_INTERIOR_AFTER_MS := 500
 var _pieces_owed := 0   ## piece drawings wanted and not yet up to date, as of the last pass
 var _pieces_pass := 0   ## passes run: a piece's bricks are counted again every eighth
 
@@ -2457,8 +2468,9 @@ func _stream_pieces(here: Vector3) -> void:
 		if not isl.is_valid() or isl.owner < 0 or isl.mesh == null:
 			continue
 		var have: InteriorGroups.PieceDraw = groups.piece(isl.chunk)
-		if have == null and not isl.settled:
-			continue   # still coming down: nothing new
+		if have == null and (not isl.settled
+				or IslandManager.clock_ms() - isl.settled_ms < PIECE_INTERIOR_AFTER_MS):
+			continue   # still coming down, or only just still: nothing new
 		var d := maxf(isl.body.global_position.distance_to(here) - isl.radius, 0.0)
 		if d > (reach if have != null else InteriorGroups.INTERIOR_RANGE):
 			continue   # dropped below, with every other drawing not kept

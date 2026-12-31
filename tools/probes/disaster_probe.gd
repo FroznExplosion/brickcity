@@ -359,7 +359,7 @@ func _check_fire_over(city: Node3D, dir: DisasterDirector) -> void:
 	dir.stop()
 	await _ticks(2)
 	var lit0 := dir.debris.landed_lit
-	isl.settled_ms = Time.get_ticks_msec()   # or it is put to sleep, and out
+	isl.settled_ms = IslandManager.clock_ms()   # or it is put to sleep, and out
 	isl.body.global_position = at
 	isl.settled = true   # it lands, in ENDING, against the wall that burnt
 	await _ticks(30 * 5)
