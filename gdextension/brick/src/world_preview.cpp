@@ -31,10 +31,12 @@ std::shared_ptr<const WorldPreview::World> WorldPreview::get() const {
     return world_;
 }
 
-void WorldPreview::publish(std::shared_ptr<const Design> d) {
+void WorldPreview::publish(std::shared_ptr<const Design> d, bool ground) {
     auto w = std::make_shared<World>(*get());
     w->p.design = d->empty() ? nullptr : d;
-    gen_params_renew(w->p);
+    if (ground) {
+        gen_params_renew(w->p);
+    }
     w->mark = new_preview_mark();
     std::lock_guard<std::mutex> lk(mx_);
     design_ = d;
@@ -73,7 +75,7 @@ void WorldPreview::set_lists(Dictionary design) {
         d = std::make_shared<Design>();
     }
     d->tiles = design_->tiles;
-    publish(d);
+    publish(d, !d->same_ground(*design_));
 }
 
 Dictionary WorldPreview::get_tiles() const { return design_tiles_to_dict(*design_); }
@@ -215,7 +217,7 @@ Rect2i WorldPreview::brush(int op, int x, int z, double r_m, double soft, double
             d->tiles[e.first] = e.second;
         }
     }
-    publish(d);
+    publish(d, op != CAVES && op != CAVE_BIOME);
     return Rect2i((cx - rn) * DESIGN_G, (cz - rn) * DESIGN_G, (2 * rn + 1) * DESIGN_G, (2 * rn + 1) * DESIGN_G);
 }
 
@@ -284,6 +286,100 @@ PackedByteArray WorldPreview::block(int x0, int z0, int step, int nx, int top_b,
         }
     }
     return out;
+}
+
+double WorldPreview::cave_share(int x, int z, double r_m) const {
+    const std::shared_ptr<const World> w = get();
+    const GenScope scope(w->mark);
+    const float r = std::min(std::max((float)r_m, 2.0f), 2000.0f) * 0.7f / STUD;
+    int64_t all = 0, open = 0;
+    for (int j = 0; j < 14; ++j) {
+        for (int i = 0; i < 14; ++i) {
+            const int cx = x + (int)(((float)i - 6.5f) / 7.0f * r), cz = z + (int)(((float)j - 6.5f) / 7.0f * r);
+            const BColumn c = biome_column(w->p, w->seed, cx, cz);
+            for (int yb = c.sb - 8; yb > c.sb - brick_of(100.0f); yb -= 5) {
+                uint8_t rgb[3];
+                const int k = preview_cell(w->p, c, w->seed, cx, yb, cz, rgb);
+                ++all;
+                open += k >= PV_CAVE || k == PV_CAVE_WATER;
+            }
+        }
+    }
+    return all > 0 ? (double)open / (double)all : 0.0;
+}
+
+Dictionary WorldPreview::pick(PackedByteArray cells, Vector3i dims, Vector3 cm, Vector3 o, Vector3 d, Vector3i lo,
+        Vector3i hi, bool xray, int shown) {
+    Dictionary out;
+    if (cells.size() != (int64_t)dims.x * dims.y * dims.z * 4) {
+        return out;
+    }
+    lo = lo.clamp(Vector3i(), dims);
+    hi = hi.clamp(Vector3i(), dims);
+    double t0 = -1e30, t1 = 1e30;
+    int c[3], st[3];
+    double tm[3], td[3];
+    int axis = 1;
+    for (int a = 0; a < 3; ++a) {
+        const double da = std::fabs((double)d[a]) < 1e-9 ? 1e-9 : (double)d[a];
+        double q = ((double)lo[a] * cm[a] - o[a]) / da, r = ((double)hi[a] * cm[a] - o[a]) / da;
+        if (q > r) {
+            std::swap(q, r);
+        }
+        if (q > t0) {
+            t0 = q;
+            axis = a;
+        }
+        t1 = std::min(t1, r);
+    }
+    if (t0 >= t1) {
+        return out;
+    }
+    for (int a = 0; a < 3; ++a) {
+        const double da = std::fabs((double)d[a]) < 1e-9 ? 1e-9 : (double)d[a];
+        const double p = o[a] + da * (t0 + 1e-4);
+        c[a] = std::min(std::max((int)std::floor(p / cm[a]), lo[a]), hi[a] - 1);
+        st[a] = da > 0 ? 1 : -1;
+        tm[a] = ((double)(c[a] + (da > 0 ? 1 : 0)) * cm[a] - o[a]) / da;
+        td[a] = cm[a] / std::fabs(da);
+    }
+    const uint8_t *s = cells.ptr();
+    double t = t0;
+    for (;;) {
+        const int kind = s[(((int64_t)c[2] * dims.y + c[1]) * dims.x + c[0]) * 4 + 3];
+        const bool on = kind >= PV_CAVE && ((shown >> (kind - PV_CAVE)) & 1);
+        if (xray ? (on || kind == PV_BUILDING || kind == PV_CAVE_WATER) : (kind != PV_SKY && kind < PV_CAVE)) {
+            out["pos"] = o + d * (real_t)t;
+            out["cell"] = Vector3i(c[0], c[1], c[2]);
+            out["kind"] = kind;
+            out["axis"] = axis;
+            return out;
+        }
+        const int a = tm[0] < tm[1] ? (tm[0] < tm[2] ? 0 : 2) : (tm[1] < tm[2] ? 1 : 2);
+        t = tm[a];
+        axis = a;
+        c[a] += st[a];
+        tm[a] += td[a];
+        if (c[a] < lo[a] || c[a] >= hi[a]) {
+            return out;
+        }
+    }
+}
+
+PackedByteArray WorldPreview::paste(PackedByteArray cells, Vector3i dims, PackedByteArray part, Vector3i at, Vector3i ps) {
+    if (part.size() != (int64_t)ps.x * ps.y * ps.z * 4 || cells.size() != (int64_t)dims.x * dims.y * dims.z * 4
+            || at.x < 0 || at.y < 0 || at.z < 0 || at.x + ps.x > dims.x || at.y + ps.y > dims.y || at.z + ps.z > dims.z) {
+        return cells;
+    }
+    uint8_t *o = cells.ptrw();
+    const uint8_t *s = part.ptr();
+    for (int z = 0; z < ps.z; ++z) {
+        for (int y = 0; y < ps.y; ++y) {
+            std::memcpy(o + (((int64_t)(at.z + z) * dims.y + at.y + y) * dims.x + at.x) * 4,
+                    s + ((int64_t)z * ps.y + y) * ps.x * 4, (size_t)ps.x * 4);
+        }
+    }
+    return cells;
 }
 
 Dictionary WorldPreview::column(int x, int z) const {
@@ -648,6 +744,10 @@ void WorldPreview::_bind_methods() {
     ClassDB::bind_method(D_METHOD("brush", "op", "x", "z", "r_m", "soft", "amount", "biome"), &WorldPreview::brush);
     ClassDB::bind_method(D_METHOD("map", "cx", "cz", "w", "h", "step", "mode", "depth_m"), &WorldPreview::map);
     ClassDB::bind_method(D_METHOD("tops", "x0", "z0", "step", "nx", "nz"), &WorldPreview::tops);
+    ClassDB::bind_static_method("WorldPreview", D_METHOD("pick", "cells", "dims", "cell_m", "o", "d", "lo", "hi", "xray", "shown"),
+            &WorldPreview::pick);
+    ClassDB::bind_static_method("WorldPreview", D_METHOD("paste", "cells", "dims", "part", "at", "part_size"), &WorldPreview::paste);
+    ClassDB::bind_method(D_METHOD("cave_share", "x", "z", "r_m"), &WorldPreview::cave_share);
     ClassDB::bind_method(D_METHOD("wet", "x0", "z0", "step", "nx", "nz"), &WorldPreview::wet);
     ClassDB::bind_method(D_METHOD("block", "x0", "z0", "step", "nx", "top_b", "step_b", "ny", "row0", "row1"),
             &WorldPreview::block);

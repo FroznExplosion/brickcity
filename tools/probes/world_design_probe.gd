@@ -153,6 +153,7 @@ func _initialize() -> void:
 	var tun := pv.block(at.x, at.y, 1, 1, tb, 1, 4, 0, 1)
 	check("a dug tunnel is open at its mouth", tun[3] >= 16 or tun[3] == 0)
 
+	_digs(pv, gen, at, ground)
 	_rivers(pv, gen, at)
 	_brushes(pv, gen, at)
 	_trails(pv, gen, at)
@@ -170,6 +171,39 @@ func _caves_in(pv: WorldPreview, at: Vector2i, r: int) -> Vector2i:
 		if b[i] >= 16 or b[i] == 5:
 			n += 1
 	return Vector2i(n, b.size() / 4)
+
+
+## The 3D brushes: a ball carved is a ball of air in the world, all of it; a
+## ball filled is rock again; a biome painted at a depth it never has.
+func _digs(pv: WorldPreview, gen: Dictionary, at: Vector2i, ground: float) -> void:
+	var mid := ground - 30.0
+	var carve := {"op": "carve", "r": 6.0, "pts": [at.x, at.y, mid]}
+	var fill := {"op": "fill", "r": 6.0, "pts": [at.x, at.y, mid]}
+	_world(gen, {"tunnels": [carve]})
+	var c := _ball(at, mid, 5.4)
+	check("a carved ball is air all through (%d of %d cells)" % [c.x, c.y], c.x == c.y and c.y > 1000)
+	_world(gen, {"tunnels": [carve, fill]})
+	c = _ball(at, mid, 5.4)
+	check("filled again it is rock (%d of %d cells air)" % [c.x, c.y], c.x == 0)
+	_world(gen, {"tunnels": [fill, carve]})
+	check("the later one wins", _ball(at, mid, 5.4).x > 1000)
+	pv.set_lists({"tunnels": [{"op": "biome", "r": 12.0, "pts": [at.x, at.y, mid], "biome": "Deep Dark"}]})
+	check("a biome painted in 3D holds at any depth", (pv.column(at.x, at.y).cave_biomes as Array).has(
+			BrickTerrain.cave_biome_names().find("Deep Dark")))
+	_world(gen, {})
+
+
+func _ball(at: Vector2i, y_m: float, r: float) -> Vector2i:
+	var n := Vector2i.ZERO
+	for dx in range(-16, 17):
+		for dz in range(-16, 17):
+			for dy in range(-14, 15):
+				var yb := floori(y_m / 0.42) + dy
+				var p := Vector3((dx + 0.5) * S, (yb + 0.5) * 0.42 - y_m, (dz + 0.5) * S)
+				if p.length() < r:
+					n.y += 1
+					n.x += int(BrickTerrain.solid_at(at.x + dx, yb * 3 + 1, at.y + dz) == 0)
+	return n
 
 
 func _rivers(pv: WorldPreview, gen: Dictionary, at: Vector2i) -> void:

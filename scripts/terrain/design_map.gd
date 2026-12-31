@@ -43,6 +43,13 @@ func _init() -> void:
 	focus_mode = Control.FOCUS_CLICK
 
 
+## Asked first for a left press at a pixel: true, and the designer drags
+## something of its own (the 3D view's box) until the button is up.
+var grab := Callable()
+var grabbed := Callable()        ## (pixel, done)
+var _grabbing := false
+
+
 func _ready() -> void:
 	resized.connect(refresh)
 	mouse_exited.connect(func() -> void:
@@ -150,14 +157,22 @@ func _gui_input(event: InputEvent) -> void:
 			moved_view.emit()
 			refresh()
 		elif m.button_mask & MOUSE_BUTTON_MASK_LEFT:
-			dragged.emit(to_stud(m.position))
+			if _grabbing:
+				grabbed.call(m.position, false)
+			else:
+				dragged.emit(to_stud(m.position))
 		queue_redraw()
 	elif event is InputEventMouseButton:
 		var b := event as InputEventMouseButton
 		if b.button_index == MOUSE_BUTTON_LEFT:
 			if b.pressed:
 				grab_focus()
-				pressed.emit(to_stud(b.position), b.double_click)
+				_grabbing = grab.is_valid() and bool(grab.call(b.position))
+				if not _grabbing:
+					pressed.emit(to_stud(b.position), b.double_click)
+			elif _grabbing:
+				_grabbing = false
+				grabbed.call(b.position, true)
 			else:
 				released.emit(to_stud(b.position))
 			accept_event()

@@ -66,9 +66,16 @@ struct DesignLine {
     int count() const { return (int)(p.size() / 3); }
 };
 
+/// Something dug underground: a run of balls from a to b (a == b: one ball).
+/// A TUNNEL has rough walls and a floor to walk on; the 3D brushes' CARVE,
+/// FILL and BIOME are plain balls, so what is cut is what was shown. A later
+/// one wins where they overlap (carved, then filled: rock again).
+enum DigOp { DIG_TUNNEL = 0, DIG_CARVE, DIG_FILL, DIG_BIOME, DIG_COUNT };
 struct DesignTunnel {
     float ax, ay, az, bx, by, bz;   ///< absolute metres
     float r;
+    int op = DIG_TUNNEL;
+    int biome = -1;                 ///< DIG_BIOME's
 };
 
 /// What the design says of one column, besides its height.
@@ -77,7 +84,7 @@ struct DesignAt {
     int cave_biome = -1;
     float caves = 1.0f;
     float ridge = 0.0f;     ///< how much of a mountain's rock and overhangs it takes
-    bool tunnel = false;    ///< a tunnel passes over or under it
+    bool tunnel = false;    ///< something is dug over or under it
 };
 
 struct TrailAt {
@@ -107,8 +114,13 @@ public:
     DesignAt at(int x, int z) const;
     TrailAt trail(int x, int z) const;
     bool dry(float fx, float fz) const;
-    /// Is the cell's middle (metres) in a dug tunnel?
-    bool carved(float fx, float fy, float fz) const;
+    /// The cell's middle (metres): 1 dug out, -1 filled in, 0 as generated.
+    int dug(float fx, float fy, float fz) const;
+    /// The underground biome painted there, -1 none.
+    int dug_biome(float fx, float fy, float fz) const;
+    /// Do this and `o` make the same ground, biomes and rivers (they may differ
+    /// underground and in their trails)? The river networks and lakes keep.
+    bool same_ground(const Design &o) const;
 
     static int64_t key(int a, int b) { return ((int64_t)a << 32) ^ (int64_t)(uint32_t)b; }
     const DesignTile *tile_at(int nx, int nz, int &i) const;
