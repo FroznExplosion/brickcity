@@ -13,6 +13,7 @@ uniform vec3 foam_colour : source_color = vec3(0.92, 0.96, 1.0);
 uniform float alpha = 0.72;
 uniform float ripple = 0.18;
 uniform float speed = 1.3;
+uniform bool lava = false;   // a hull holed in lava
 
 varying vec3 local_p;
 varying float foam;
@@ -55,4 +56,11 @@ void fragment() {
 	METALLIC = 0.0;
 	SPECULAR = 0.6;
 	ALPHA = clamp(mix(alpha, 0.95, fres) + f * 0.3, 0.0, 1.0);
+	if (lava) {
+		float heat = smoothstep(0.35, 0.7, noise(p * 2.2 + vec2(t * 0.06, t * 0.04)));
+		ALBEDO = mix(vec3(0.05, 0.02, 0.015), vec3(1.0, 0.27, 0.02), heat);
+		EMISSION = mix(vec3(0.16, 0.01, 0.0), vec3(1.0, 0.27, 0.02), heat) * 2.0;
+		ROUGHNESS = 0.9;
+		ALPHA = 1.0;
+	}
 }
