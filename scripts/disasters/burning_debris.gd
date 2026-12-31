@@ -51,6 +51,21 @@ func count() -> int:
 	return _burning.size()
 
 
+## Is any piece alight that has still to land, and may light what it lands on?
+func may_light() -> bool:
+	for isl: BrickIsland in _burning:
+		if not bool(_burning[isl][2]) and isl.is_valid():
+			return true
+	return false
+
+
+## Pieces alight burn out where they lie or fall, but light nothing any more: the
+## fire they came off is over (BuildingFire).
+func spend() -> void:
+	for b: Array in _burning.values():
+		b[2] = true
+
+
 ## Put every piece out.
 func douse() -> void:
 	for isl in _burning.keys():
