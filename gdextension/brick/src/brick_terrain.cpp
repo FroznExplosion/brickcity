@@ -8198,6 +8198,10 @@ bool BrickTerrain::bridge_at(int x, int z) {
     const brick::GenParams &p = brick::gen_params();
     return p.design != nullptr && p.design->span_near(x, z) && brick::biome_column(g_field.seed, x, z).span > 0;
 }
+bool BrickTerrain::bridge_near(int x, int z) {
+    const brick::GenParams &p = brick::gen_params();
+    return p.design != nullptr && p.design->span_near(x, z);
+}
 bool BrickTerrain::dug_open_at(int x, int z) {
     const brick::GenParams &p = brick::gen_params();
     const brick::BColumn c = brick::biome_column(g_field.seed, x, z);
@@ -18527,6 +18531,7 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("standing_water", "x", "z"), &BrickTerrain::standing_water);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("trail_at", "x", "z"), &BrickTerrain::trail_at);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("bridge_at", "x", "z"), &BrickTerrain::bridge_at);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("bridge_near", "x", "z"), &BrickTerrain::bridge_near);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("dug_open_at", "x", "z"), &BrickTerrain::dug_open_at);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("reset_gen_params"),
         &BrickTerrain::reset_gen_params);

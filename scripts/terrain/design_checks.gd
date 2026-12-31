@@ -144,7 +144,7 @@ static func problems(pv: WorldPreview, s: Dictionary) -> Array:
 			for k in range(2, 9):
 				var q := a.lerp(b, k / 10.0)
 				var over := Shapes.ground(pv, gen, q.x, q.z) - (q.y + 4.0 * (k / 10.0) * (1.0 - k / 10.0) * float(t.rise)) - 0.21
-				if over > 0.9:
+				if over > (0.9 if str(t.get("kind", "rock")) == "rock" else 3.2):   # (a built deck cuts through a low bank)
 					out.append({"text": "The ground stands %.1f m over a bridge's deck." % over, "at": q, "fix": "rise", "i": i, "by": over})
 					break
 	return out

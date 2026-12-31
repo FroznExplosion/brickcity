@@ -1744,19 +1744,27 @@ struct SkyRun {
 /// Metres of leg a bridge has at most: deeper water or a deeper gap has none.
 constexpr int LEG_MOST = 107;
 
+/// Courses of ground a built bridge's deck cuts through (its way stays open).
+constexpr int DECK_CUT = 8;
+
 /// The design's bridges over the column (Docs/WorldDesigner.md 9), into
 /// `runs`; the ground made to meet them. Lowest first, none touching.
 int span_column(const GenParams &p, uint32_t seed, int x, int z, BColumn &col, SkyRun *runs, int most) {
     SpanRun s[8];
     const int m = p.design->span_runs(x, z, s, 8);
     int n = 0;
-    const int g = col.sb_raw;   // (not its overhang band: that goes, below)
+    // (Not its overhang band: that goes, below.)
     bool stands = false;
     for (int i = 0; i < m && n < most; ++i) {
         SkyRun r{ s[i].lo, s[i].hi, s[i].top, s[i].under, s[i].stone, s[i].ud };
         if (r.hi <= col.sb_raw) {
-            continue;   // in the ground
+            if (r.top == 0 || col.sb_raw - r.hi > DECK_CUT) {
+                continue;   // in the ground
+            }
+            // A built deck a little under a bank: the bank is cut down to it.
+            col.sb = col.sb_raw = r.hi - 1;
         }
+        const int g = col.sb_raw;
         if (s[i].leg && r.hi - g <= LEG_MOST) {
             r.lo = std::min(r.lo, col.sb_raw + 1);
         }

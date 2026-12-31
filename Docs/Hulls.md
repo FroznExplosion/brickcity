@@ -493,6 +493,9 @@ flooding enough sinks it; patching and pumping out lets it rise.
   * off the pawn, off the ghost.
   * Shots: `hull_harbour_shore`, `hull_harbour_aboard`.
 
+**In the mine world too (2026-12-31):** `MineBoats`, with a helm and rock it stops at
+(Docs/WorldDesigner.md 10).
+
 ### 7.3 Built (2026-11-11): bulkheads, and a full room holds no more than it has cells
 
 * **Bulkheads** (`BoatBuild.BULKHEADS` 3): walls across the hold, keel to deck, no door. The

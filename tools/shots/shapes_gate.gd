@@ -161,7 +161,7 @@ func _level(from: Vector2i) -> Vector2i:
 			var lo := 1e9
 			var hi := -1e9
 			for i in 25:
-				var c: Dictionary = z.pv.column(p.x + (i % 5 - 2) * 40, p.y + (i / 5 - 2) * 25)
+				var c: Dictionary = z.pv.column(p.x + (i % 5 - 2) * 40, p.y + (floori(i / 5.0) - 2) * 25)
 				var h := -99.0 if bool(c.basin) or bool(c.river) else float(c.height_m)
 				lo = minf(lo, h)
 				hi = maxf(hi, h)
@@ -251,7 +251,7 @@ func _tools() -> void:
 	if rv.is_empty():
 		check("a river near", false)
 	else:
-		await _look((rv[0] + rv[1]) / 2, 1.5)
+		await _look(Vector2i((Vector2(rv[0]) + Vector2(rv[1])) * 0.5), 1.5)
 		z._set_tool(T.TRAIL)
 		z.trail_bridges = 3
 		await _click(Vector2(rv[0]))
@@ -292,7 +292,7 @@ func _sea() -> void:
 	var mouth: Vector2i = c[0]
 	var to: Vector2 = c[1]
 	var inside := mouth + Vector2i((to * 105).round())
-	await _look((mouth + inside) / 2, 1.2)
+	await _look(Vector2i((Vector2(mouth) + Vector2(inside)) * 0.5), 1.2)
 	z._set_tool(T.BIG_CAVE)
 	z.cave.merge(z.CAVES_READY[0][1], true)
 	z.cave.fall = true
@@ -354,17 +354,17 @@ func _sea() -> void:
 	var m: Vector3 = _w.to_global(Vector3(mouth.x * 0.35, line, mouth.y * 0.35))
 	FpsRig.face(_w.cam, _w.pawn, Vector3(-to.x, 0.0, -to.y))
 	var shot := false
+	var out := 0.0
 	for i in 2400:
 		await _w.get_tree().physics_frame
 		worst = maxi(worst, bs.bumps)
 		var gone := Vector2(boat.global_position.x - p0.x, boat.global_position.z - p0.z).length()
-		var out := -(Vector2(boat.global_position.x - m.x, boat.global_position.z - m.z).dot(to))
+		out = -(Vector2(boat.global_position.x - m.x, boat.global_position.z - m.z).dot(to))
 		if not shot and out > -14.0:
 			shot = true
 			await _shot("sea_leaving")
 		if out > 45.0 or (i > 600 and gone < 2.0):
 			break
-	var out := -(Vector2(boat.global_position.x - m.x, boat.global_position.z - m.z).dot(to))
 	check("the boat is sailed out of the cave to the sea", out > 40.0 and bs.aboard() == boat, "%.0f m past the opening, %d touches of the rock" % [out, worst])
 	FpsRig.face(_w.cam, _w.pawn, Vector3(to.x, 0.06, to.y))
 	bs.thrust_for_test = Vector2(0, 0.001)
@@ -460,9 +460,9 @@ func _land(walk := false) -> void:
 		var low := 1e9
 		for f in 60 * 22:
 			await _w.get_tree().physics_frame
-			var p: Vector3 = _w.player_feet_local()
-			low = minf(low, p.y)
-			if p.x > (bx + 80) * 0.35:
+			var now: Vector3 = _w.player_feet_local()
+			low = minf(low, now.y)
+			if now.x > (bx + 80) * 0.35:
 				break
 		var p: Vector3 = _w.player_feet_local()
 		if p.x < (bx + 76) * 0.35:

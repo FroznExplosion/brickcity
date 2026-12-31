@@ -333,7 +333,8 @@ func _bridges() -> void:
 					var w := BrickTerrain.island_window(floori((a.x + b.x) / 64.0) + 0, floori((a.y + b.y) / 64.0))
 					isl += int(w.x <= w.y)
 			check("...and the islands' piece holds it", isl > 0)
-			check("no tree would stand under it", BrickTerrain.bridge_at(int((a.x + b.x) / 2.0), int((a.y + b.y) / 2.0)))
+			check("no tree would stand under it", BrickTerrain.bridge_at(int((a.x + b.x) / 2.0), int((a.y + b.y) / 2.0))
+					and BrickTerrain.bridge_near(a.x - int(to.x * 6), a.y - int(to.y * 6)))
 	_use({})
 	check("no bridge, the ground as it was", BrickTerrain.surface_plate(a.x, a.y) == plain)
 	# A trail across: it bridges the river by itself.

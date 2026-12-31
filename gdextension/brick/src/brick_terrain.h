@@ -1458,6 +1458,8 @@ public:
     static bool trail_at(int x, int z);
     /// Does a designed bridge pass over the column (Docs/WorldDesigner.md 9)?
     static bool bridge_at(int x, int z);
+    /// ... or within three metres of it, its ends too? No tree stands there.
+    static bool bridge_near(int x, int z);
     /// Is the column's top taken by the design's digging (a cave's opening, a
     /// channel through a beach)? Nothing grows there.
     static bool dug_open_at(int x, int z);

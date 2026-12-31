@@ -1245,8 +1245,8 @@ func _tree_chance_at(x: int, z: int) -> float:
 	# Not in a lake (Docs/MineWater.md 14.8).
 	if BrickFluid.lake_top(x, z) != -2147483648:
 		return 0.0
-	# Nor through a designed bridge.
-	if _has_bridges and BrickTerrain.bridge_at(x, z):
+	# Nor through a designed bridge, or before its ends.
+	if _has_bridges and BrickTerrain.bridge_near(x, z):
 		return 0.0
 	# Nor over ground the design dug away, or at its edge.
 	if _has_digs:
