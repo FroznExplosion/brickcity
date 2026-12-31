@@ -11,6 +11,8 @@ extends SceneTree
 ## removed, or that starts to move, is woken; a piece put to sleep for distance
 ## keeps what rests on it asleep too; a falling piece that lands on a frozen one
 ## wakes it; and a piece with no mesh still has a box to be found by.
+## A lighter piece frozen first is let go once when a heavier comes to rest on it,
+## and a piece that is slow but getting somewhere is not frozen on the way.
 ## A piece touching nothing is never frozen, however many support tries it has
 ## used; the watchdog wakes one frozen in mid-air; hold_awake keeps a piece in
 ## the wind from settling until it is let go.
@@ -236,6 +238,7 @@ wreckage on the ground is landed on")
 	await _ticks(2)
 	_ok("nothing touches it", not _m._touching_anything(hung))
 	hung.born_ms -= 20000
+	hung.restless_since -= 20000
 	var refused0 := _m.floating_refused
 	var tries_seen := 0
 	for k in 30 * 6:
@@ -291,6 +294,90 @@ wreckage on the ground is landed on")
 	_m.settle_now(windy)
 	_m.hold_awake(windy, 500)
 	_ok("holding a settled piece wakes it", not windy.settled)
+
+	# --- frozen first, and lighter ----------------------------------------------------------
+	print("\na lighter piece frozen first is let go when a heavier comes to rest on it")
+	var post := _piece(Vector3(0.0, 0.05, 120.0), 8, 8, 4)
+	var by_it := _piece(Vector3(12.0, 0.05, 120.0), 8, 8, 4)
+	await _ticks(45)
+	_m.settle_now(post)
+	_m.settle_now(by_it)
+	var load := _piece(Vector3(-0.7, 2.2, 119.3), 12, 12, 4)
+	var let_go := false
+	var order_ok := true
+	var g7 := 0
+	while not (load.settled and post.settled) and g7 < 400:
+		await _ticks(1)
+		g7 += 1
+		let_go = let_go or not post.settled
+		if post.settled and post.was_post and not load.settled:
+			order_ok = false
+	_ok("it is let go", let_go and post.was_post and _m.posts_freed >= 1, "%d freed" % _m.posts_freed)
+	_ok("the heavier is frozen first, then it", load.settled and post.settled and order_ok, "%d ticks" % g7)
+	_ok("one beside it that carries nothing is not", by_it.settled and not by_it.was_post)
+	_ok("once in its life", _m._free_posts(load) == 0 and post.settled)
+
+	# --- slow, and going somewhere -------------------------------------------------------------
+	print("\nslow is not at rest while it is getting somewhere")
+	for age: int in [0, IslandManager.SETTLE_MAX_MS]:
+		var fast: float = 0.8 if age == 0 else 1.8
+		var slid := _piece(Vector3(40.0 + age * 0.001, 0.05, 120.0))
+		var shook := _piece(Vector3(80.0 + age * 0.001, 0.05, 120.0))
+		for isl: BrickIsland in [slid, shook]:
+			isl.body.gravity_scale = 0.0
+			isl.born_ms -= age
+			isl.restless_since -= age
+			isl.landed = true
+		var shook_at := -1
+		for k in 60:
+			# Straight on, and to and fro, both at the one speed.
+			if not slid.settled:
+				slid.body.linear_velocity = Vector3(0.0, 0.0, fast)
+			if not shook.settled:
+				shook.body.linear_velocity = Vector3(0.0, 0.0, fast if k % 2 else -fast)
+			elif shook_at < 0:
+				shook_at = k
+			await _ticks(1)
+		var name := "young" if age == 0 else "older than SETTLE_MAX_MS"
+		_ok("%s, sliding at %.1f m/s: not frozen" % [name, fast], not slid.settled)
+		_ok("%s, shaking at it: frozen" % name, shook.settled, "slow %d, now %d" % [shook.jitter_since, IslandManager.clock_ms()])
+		slid.body.gravity_scale = 1.0
+		await _ticks(60)
+		_ok("%s, stopped: frozen" % name, slid.settled)
+	# Woken by its neighbours again and again, it is as old as when they began.
+	var kept := _piece(Vector3(100.0, 0.05, 140.0))
+	await _ticks(2)
+	_m.settle_now(kept)
+	var since := kept.restless_since
+	await _ticks(15)
+	_m.wake(kept, true)
+	_ok("stirred by another, a piece is no younger", kept.restless_since == since)
+	_m.settle_now(kept)
+	_m.wake(kept)
+	_ok("woken by anything else, it is", kept.restless_since > since)
+	_m.settle_now(kept)
+
+	# What is left of a piece is the size of what is left.
+	var whittled := _piece(Vector3(120.0, 0.05, 140.0), 8, 8, 30)
+	await _ticks(2)
+	var was_reach := whittled.reach
+	var top := PackedInt32Array()
+	var live := _w.get_alive_box(whittled.chunk)
+	for id in _w.get_block_count(whittled.chunk):
+		if _w.is_block_alive(whittled.chunk, id) and _w.get_blocks_box(whittled.chunk,
+				PackedInt32Array([id])).position.y > live.position.y + 1.0:
+			top.append(id)
+	var cut: Dictionary = _w.split_island(whittled.chunk, top)
+	_w.release_chunk(int(cut.chunk))
+	whittled.changed = true
+	await _ticks(1)
+	_ok("a piece cut down to its foot is measured again", was_reach > 5.0 and whittled.reach < was_reach * 0.6,
+			"%.1f -> %.1f m" % [was_reach, whittled.reach])
+	_ok("and one too big to be let sleep may, once it is small", whittled.body.can_sleep)
+
+	var t0 := IslandManager.clock_ms()
+	OS.delay_msec(120)
+	_ok("the wall's clock alone makes nothing older", IslandManager.clock_ms() == t0)
 
 	# --- a piece that is only furniture ----------------------------------------------
 	print("

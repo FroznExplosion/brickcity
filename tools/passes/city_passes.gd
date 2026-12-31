@@ -5640,19 +5640,19 @@ func _run_jam_pass() -> void:
 				flung += 1
 				print("[jam]   flung %.0f m/s: %d bricks, %s, age %d ms%s" % [v.length(),
 						city.world.get_alive_block_count(isl.chunk), "landed" if isl.landed else "in the air",
-						Time.get_ticks_msec() - isl.born_ms, _jam_others(isl, by_body)])
+						IslandManager.clock_ms() - isl.born_ms, _jam_others(isl, by_body)])
 			if v.y > JAM_THROWN and float(prev_vy.get(isl, 0.0)) <= JAM_THROWN:
 				thrown += 1
 			if v.y > 5.0 and v.y > worst_up:
 				print("[jam]   up %.1f m/s (%.1f a tick ago): %d bricks, %s, age %d ms, at y %.1f, %d contact(s)%s" % [
 						v.y, float(prev_vy.get(isl, 0.0)), city.world.get_alive_block_count(isl.chunk),
-						"landed" if isl.landed else "in the air", Time.get_ticks_msec() - isl.born_ms,
+						"landed" if isl.landed else "in the air", IslandManager.clock_ms() - isl.born_ms,
 						isl.body.global_position.y, isl.body.get_contact_count(), _jam_others(isl, by_body)])
 			worst_up = maxf(worst_up, v.y)
 			prev_vy[isl] = v.y
 			if t % 10 != 0:
 				continue
-			if v.length() < JAM_SLOW and Time.get_ticks_msec() - isl.born_ms > 1500 and not _jam_waits(isl, by_body):
+			if v.length() < JAM_SLOW and IslandManager.clock_ms() - isl.born_ms > 1500 and not _jam_waits(isl, by_body):
 				stuck[isl] = int(stuck.get(isl, 0)) + 10
 			else:
 				stuck[isl] = 0

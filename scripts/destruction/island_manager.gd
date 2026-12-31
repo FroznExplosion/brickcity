@@ -58,6 +58,9 @@ const SETTLE_SLOW_MS := 700
 ## And a big piece is watched for longer: how fast a thing falls over goes with
 ## the root of its height. Up to this radius the windows are as they are; past
 ## it they grow, three times as long for a 100 m tower (_slow_window).
+## The solver puts a body to sleep after half a second whatever its size, and
+## asleep is at rest: so one with a longer window than that is not let sleep.
+## 2,571 bricks frozen that way slid 5 m when let go (2026-12-31).
 const SETTLE_TALL := 5.0        ## m
 ## A piece in a heap is not slow, it is jittering: pushed about by the pieces
 ## round it, between half a metre a second and a metre, and every time it went
@@ -67,6 +70,9 @@ const SETTLE_TALL := 5.0        ## m
 ## the same window. Free fall is still left behind at once -- a metre a second
 ## takes 1.6x gravity a sixteenth of a second.
 const SETTLE_JITTER_SPEED := 1.0  ## m/s
+## Jitter goes nowhere. One whose fastest part has come this far since that clock
+## started is sliding, or going over, and the clock starts again from there.
+const SETTLE_JITTER_ROOM := 0.35  ## m
 ## A landed piece falling faster than IMPACT_MIN_SPEED with nothing touching it
 ## for this many ticks has gone over an edge: it is in the air again.
 const AIRBORNE_AGAIN_TICKS := 6
@@ -81,9 +87,20 @@ const SETTLE_SLOW_NEAR_MS := 1500
 ## And whatever it is doing, a piece this old that is not actually falling --
 ## slower than this -- is frozen where it is. The backstop for something wedged
 ## and vibrating that never gets under SETTLE_SPEED at all. Its fastest part,
-## as above -- or, at twice the age, its middle: nothing may move for good.
+## as above -- or, at twice the age, its middle.
+##
+## "Not falling" is going nowhere: less than SETTLE_MAX_ROOM in one of its
+## windows. It was the speed alone, and a big collapse is not over in twelve
+## seconds: 1,300 bricks of a tower were frozen going over at 1.8 m/s, and held
+## up all that lay against them (stuck_probe --why, 2026-12-31). At three times
+## the age the speed is enough: nothing may move for good.
 const SETTLE_MAX_MS := 12000
 const SETTLE_MAX_SPEED := 2.0
+const SETTLE_MAX_ROOM := 1.0     ## m
+## That age goes on through a freeze shorter than this if it was another piece that
+## woke it (wake's `stirred`). It began again at every wake, and a few that lay on
+## each other woke each other for as long as anybody watched.
+const RESTLESS_MS := 4000
 ## Farther than FRACTURE_RANGE from every player, a piece settles on a shorter
 ## window: nobody is close enough to see it rock, and every tick it spends
 ## rocking is a body the solver steps. Physics LOD, in the same terms as the
@@ -342,6 +359,15 @@ var rubble: Node = null
 var standins: Node = null
 
 
+## The pieces' clock: milliseconds of physics, not of the wall. How long a piece
+## has been slow says it is at rest only in the time it moves in. On the wall's
+## clock a game running at half speed gave a tower half as long to begin to go
+## over, just when a big collapse had slowed it, and one coming back from a pause
+## froze whatever was slow.
+static func clock_ms() -> int:
+	return 1 + Engine.get_physics_frames() * 1000 / Engine.physics_ticks_per_second
+
+
 func _init() -> void:
 	crumbler = (load("res://scripts/islands/island_crumbs.gd") as GDScript).new(self)
 	add_child(crumbler)
@@ -523,8 +549,19 @@ var passings_ended := 0
 ## hollow ones whose walls cross: pushed, they jam. So before a piece is frozen,
 ## the bricks of the smaller that are in the other go, as crumbs, as they would
 ## have when the two met (_crush_overlap; stuck_probe, 2026-12-30).
-const CRUSH_SHARE := 0.6         ## BrickWorld.overlapping_blocks: a fifth of a brick deep
-const CRUSH_TRIES := 4           ## a piece, ever: then it is frozen as it lies
+const CRUSH_SHARE := 0.7         ## BrickWorld.overlapping_blocks: a seventh of a brick deep
+const CRUSH_TRIES := 4           ## a piece, ever: then it is frozen where it broke
+## The chunks of the buildings standing where a world box is: func(box: AABB) ->
+## PackedInt32Array (CityScene sets it). A piece can land in the stump of its own
+## tower, whose walls are as thin; it is the piece that breaks there.
+var standing_in := Callable()
+## **A lighter piece that froze first is a post.** _under_bigger keeps one from
+## freezing under a bigger that is touching it, but not under one that gets there
+## later: that came to rest on it, and stayed up on what its weight would have
+## pushed aside. So before a piece is frozen, the lighter frozen ones it touches
+## are let go, each once in its life, and they settle together (_free_posts).
+const TOUCH_SHARE := 1.25        ## BrickWorld.chunks_overlap: within an eighth of a brick
+var posts_freed := 0
 var crushed := [0, 0]            ## times, bricks
 var laid_cleared := 0            ## bricks of furniture not laid where another piece lies
 var _crushing := false           ## record_detach: what leaves now crumbles, whatever its size
@@ -1644,10 +1681,13 @@ func spawn(source: int, block_ids: PackedInt32Array,
 	isl.ripple_pending = true
 	isl.body.linear_velocity = inherit_linear
 	isl.body.angular_velocity = inherit_angular
-	isl.born_ms = Time.get_ticks_msec()
+	isl.born_ms = clock_ms()
 	isl.prev_speed = inherit_linear.length()
 	# Single bricks never reach rebuild_mesh, so the bound is set here too.
 	isl.radius = _body_radius(isl)
+	isl.reach = isl.radius
+	isl.body.can_sleep = isl.reach <= SETTLE_TALL
+	isl.restless_since = isl.born_ms
 	islands.append(isl)
 	_moving_now += 1
 	# No wake_near here. It is O(every island) and spawn is called once per
@@ -1855,13 +1895,13 @@ var _wind := {}              ## who -> [centre, radius, until msec]: windy()
 ## the wind has something to lift. `who` is the caller's, so one wind is one
 ## entry however often it says so.
 func windy(who: int, centre: Vector3, radius: float, ms: int) -> void:
-	_wind[who] = [centre, radius, Time.get_ticks_msec() + ms]
+	_wind[who] = [centre, radius, clock_ms() + ms]
 
 
 func _in_wind(box: AABB) -> bool:
 	if _wind.is_empty():
 		return false
-	var now := Time.get_ticks_msec()
+	var now := clock_ms()
 	var c := box.get_center()
 	for who in _wind.keys():
 		var w: Array = _wind[who]
@@ -2512,8 +2552,11 @@ func adopt(chunk: int, mesh_node: MeshInstance3D, carried_mesh: ArrayMesh,
 	if isl.mesh != null:
 		isl.mesh.reset_physics_interpolation()
 	isl.body.set_meta("spawn_pos", isl.body.position)
-	isl.born_ms = Time.get_ticks_msec()
+	isl.born_ms = clock_ms()
 	isl.radius = _body_radius(isl)
+	isl.reach = isl.radius
+	isl.body.can_sleep = isl.reach <= SETTLE_TALL
+	isl.restless_since = isl.born_ms
 	# A building that toppled whole: once it moves, what had settled on it is
 	# woken (support_gone).
 	isl.ripple_box = world_aabb(isl)
@@ -3267,9 +3310,12 @@ func _patch_bands(isl: BrickIsland) -> bool:
 ## resting on -- or been cut in two -- hangs exactly where it stopped. That is
 ## where floating wreckage comes from. Being shot is not a reason by itself
 ## (damage): what is taken from a piece at rest is gone, and the rest stays.
-func wake(isl: BrickIsland) -> void:
+## `stirred`: only by another piece's coming, going or breaking (RESTLESS_MS).
+func wake(isl: BrickIsland, stirred := false) -> void:
 	if not isl.is_valid() or not isl.settled:
 		return
+	if not stirred or clock_ms() - isl.settled_ms > RESTLESS_MS:
+		isl.restless_since = clock_ms()
 	isl.ripple_box = world_aabb(isl)
 	isl.ripple_pending = true
 	isl.body.freeze = false
@@ -3293,7 +3339,7 @@ func wake(isl: BrickIsland) -> void:
 	isl.body.reset_physics_interpolation()
 	if isl.mesh != null:
 		isl.mesh.reset_physics_interpolation()
-	isl.born_ms = Time.get_ticks_msec()
+	isl.born_ms = clock_ms()
 	isl.prev_speed = 0.0
 	settled = maxi(settled - 1, 0)
 
@@ -3346,7 +3392,7 @@ func _wake_resting_on(box: AABB) -> void:
 		var ob := world_aabb(other)
 		if not ob.intersects(grown) or ob.position.y < box.position.y - RIPPLE_MARGIN:
 			continue
-		wake(other)
+		wake(other, true)
 		ripple_woken += 1
 	for d in dormant:
 		var rb: AABB = d.record.box
@@ -3438,7 +3484,7 @@ func _check_holders(body: Node3D, gone: bool) -> void:
 		if not dep.is_valid() or not dep.settled:
 			continue   # woken already: nothing to keep
 		if gone or body.global_position.distance_to(h[1]) > HOLDER_SLIP:
-			wake(dep)
+			wake(dep, true)
 			holder_woken += 1
 		else:
 			keep.append(h)
@@ -3558,7 +3604,7 @@ func _audit_settled() -> void:
 func hold_awake(isl: BrickIsland, ms: int) -> void:
 	if not isl.is_valid():
 		return
-	isl.hold_until_ms = maxi(isl.hold_until_ms, Time.get_ticks_msec() + ms)
+	isl.hold_until_ms = maxi(isl.hold_until_ms, clock_ms() + ms)
 	if isl.settled:
 		wake(isl)
 
@@ -3572,7 +3618,7 @@ func settle_now(isl: BrickIsland) -> void:
 	isl.body.freeze = true
 	isl.settled = true
 	isl.ripple_pending = false
-	isl.settled_ms = Time.get_ticks_msec()
+	isl.settled_ms = clock_ms()
 	isl.settled_blocks = world.get_alive_block_count(isl.chunk)
 	world.set_chunk_transform(isl.chunk, isl.chunk_transform())
 	_apply_layers(isl)
@@ -3611,7 +3657,7 @@ func _wake_touched(isl: BrickIsland) -> void:
 				# is holding the new one up, and waking it was the whole pile
 				# jostling at every landing -- a third more pieces moving.
 				if not _supported_below(other):
-					wake(other)
+					wake(other, true)
 					touch_woken += 1
 				break
 
@@ -4053,7 +4099,7 @@ func _shed(isl: BrickIsland, groups: Array) -> int:
 	# They woke it all the same, and most hits that found wreckage at rest did
 	# just that. Stood on, support_gone wakes it as it would for bricks killed.
 	if bodies > 0 or biggest > DEBRIS_MAX_BLOCKS:
-		wake(isl)
+		wake(isl, _crushing)
 	return shed
 
 
@@ -5133,14 +5179,25 @@ func _still_waiting(isl: BrickIsland) -> bool:
 ## How long a piece has to stay slow before it settles: longer where the
 ## player can see it happen from close by.
 func _slow_window(isl: BrickIsland) -> int:
-	return int(_base_window(isl) * sqrt(maxf(1.0, isl.radius / SETTLE_TALL)))
+	return int(_base_window(isl) * sqrt(maxf(1.0, isl.reach / SETTLE_TALL)))
+
+
+## A piece has lost bricks: how big is what is left (BrickIsland.reach)?
+func _measure(isl: BrickIsland) -> void:
+	# By name: a library built before it (2026-12-31) leaves the size it was made.
+	if isl.disposable or not world.has_method(&"get_alive_box"):
+		return
+	var box: AABB = world.call(&"get_alive_box", isl.chunk)
+	isl.reach = box.size.length() * 0.5
+	isl.mid = box.get_center() - isl.local_com
+	isl.body.can_sleep = isl.reach <= SETTLE_TALL
 
 
 ## How fast the fastest part of a piece can be going: its middle's speed, or its
 ## far end's as it turns.
 static func _part_speed(isl: BrickIsland) -> float:
 	return maxf(isl.body.linear_velocity.length(),
-			isl.body.angular_velocity.length() * maxf(isl.radius, 1.0))
+			isl.body.angular_velocity.length() * maxf(isl.reach, 1.0))
 
 
 ## Is a bigger piece that has not settled touching this one? Then this one does
@@ -5155,7 +5212,48 @@ func _under_bigger(isl: BrickIsland) -> bool:
 		var o := st.get_contact_collider_object(i) as RigidBody3D
 		if o != null and not o.freeze and o.mass > isl.body.mass:
 			return true
+	# MAX_CONTACTS is all it is told of, and six on the ground are all of them.
+	if st.get_contact_count() < MAX_CONTACTS:
+		return false
+	var box := world_aabb(isl).grow(TOUCH_MARGIN)
+	for other in islands:
+		if other != isl and other.is_valid() and not other.settled and not other.disposable \
+				and other.body.mass > isl.body.mass \
+				and other.body.global_position.distance_to(isl.body.global_position) <= other.radius + isl.radius \
+				and world_aabb(other).intersects(box) and _inside(isl, other, TOUCH_SHARE):
+			return true
 	return false
+
+
+## About to be frozen: the lighter pieces it touches that were frozen before it
+## are let go, once each (TOUCH_SHARE). How many were. They cannot freeze again
+## before it does (_under_bigger).
+func _free_posts(isl: BrickIsland) -> int:
+	# By name: see _inside, which without it says yes to everything.
+	if not world.has_method(&"chunks_overlap"):
+		return 0
+	var n := 0
+	for other in _frozen_across(isl):
+		if other.was_post or other.body.mass >= isl.body.mass or not _inside(other, isl, TOUCH_SHARE):
+			continue
+		other.was_post = true
+		wake(other, true)
+		n += 1
+	posts_freed += n
+	return n
+
+
+## How far a piece may get in its window and still be going nowhere: less in a
+## window shorter than SETTLE_SLOW_MS, or far from everyone a slide fits in it.
+func _room(isl: BrickIsland, room: float) -> float:
+	return room * minf(1.0, float(_slow_window(isl)) / SETTLE_SLOW_MS)
+
+
+## How far the fastest part of a piece can have come since it lay at `was`.
+static func _gone_from(isl: BrickIsland, was: Transform3D) -> float:
+	var at := isl.body.global_transform
+	return (was * isl.mid).distance_to(at * isl.mid) + maxf(isl.reach, 1.0) \
+			* was.basis.get_rotation_quaternion().angle_to(at.basis.get_rotation_quaternion())
 
 
 func _base_window(isl: BrickIsland) -> int:
@@ -5177,7 +5275,7 @@ func _undo_launch(isl: BrickIsland) -> bool:
 		return false
 	var speed := isl.body.linear_velocity.length()
 	if speed <= isl.left_linear.length() + LAUNCH_SLACK or isl.body.get_contact_count() == 0 \
-			or (isl.hold_until_ms > 0 and Time.get_ticks_msec() < isl.hold_until_ms):
+			or (isl.hold_until_ms > 0 and clock_ms() < isl.hold_until_ms):
 		return false
 	var st := PhysicsServer3D.body_get_direct_state(isl.body.get_rid())
 	if st == null:
@@ -5262,15 +5360,17 @@ func _frozen_across(isl: BrickIsland) -> Array[BrickIsland]:
 	return out
 
 
-## About to be frozen: is it inside another piece that already is? The bricks of
-## the smaller that are in the bigger leave it as crumbs, by the same DETACH as
-## anything else a piece sheds, so every machine and every replay loses the same
-## ones. True if any did.
+## About to be frozen: is it inside another piece that already is, or a building
+## that stands? The bricks of the smaller that are in the bigger, or the piece's
+## that are in the building, leave as crumbs, by the same DETACH as anything else
+## a piece sheds, so every machine and every replay loses the same ones. True if
+## any did.
 func _crush_overlap(isl: BrickIsland) -> bool:
 	# The host's to decide. By name: see _inside.
 	if not decides or not world.has_method(&"overlapping_blocks"):
 		return false
-	if _in_wind(world_aabb(isl)):
+	var box := world_aabb(isl)
+	if _in_wind(box):
 		return false
 	var did := false
 	for other in _frozen_across(isl):
@@ -5279,38 +5379,48 @@ func _crush_overlap(isl: BrickIsland) -> bool:
 		if world.get_alive_block_count(isl.chunk) > world.get_alive_block_count(other.chunk):
 			small = other
 			big = isl
-		var found: PackedInt32Array = world.call(&"overlapping_blocks", small.chunk,
-				small.chunk_transform(), big.chunk, big.chunk_transform(), CRUSH_SHARE)
-		if found.is_empty():
-			continue
-		did = true
-		crushed[0] += 1
-		crushed[1] += found.size()
-		# Bricks and furniture apart: only the bricks are in the log (record_detach).
-		var ids := PackedInt32Array()
-		var things := PackedInt32Array()
-		for id in found:
-			if world.is_block_decorative(small.chunk, id):
-				things.append(id)
-			else:
-				ids.append(id)
-		# In lots small enough to crumble (IslandCrumbs.crumble's limit).
-		var lots: Array = []
-		for k in range(0, ids.size(), LANDMARK_COUNT):
-			lots.append(ids.slice(k, k + LANDMARK_COUNT))
-		for k in range(0, things.size(), LANDMARK_COUNT):
-			lots.append(things.slice(k, k + LANDMARK_COUNT))
-		small.shed_cause = "crushed"
-		world.set_chunk_transform(small.chunk, small.chunk_transform())
-		_crushing = true
-		_shed(small, lots)
-		_crushing = false
-		# What that cut off it, and its mesh.
-		if small.is_valid() and not _resolve_queue.has(small):
-			_resolve_queue.append(small)
+		did = _crush_out(small, big.chunk, big.chunk_transform()) or did
 		if not isl.is_valid():
-			break
+			return did
+	if standing_in.is_valid():
+		for chunk: int in standing_in.call(box):
+			did = _crush_out(isl, chunk, world.get_chunk_transform(chunk)) or did
+			if not isl.is_valid():
+				break
 	return did
+
+
+## The bricks of a piece that are in another chunk's leave it. True if any were.
+func _crush_out(small: BrickIsland, into: int, into_xform: Transform3D) -> bool:
+	var found: PackedInt32Array = world.call(&"overlapping_blocks", small.chunk,
+			small.chunk_transform(), into, into_xform, CRUSH_SHARE)
+	if found.is_empty():
+		return false
+	crushed[0] += 1
+	crushed[1] += found.size()
+	# Bricks and furniture apart: only the bricks are in the log (record_detach).
+	var ids := PackedInt32Array()
+	var things := PackedInt32Array()
+	for id in found:
+		if world.is_block_decorative(small.chunk, id):
+			things.append(id)
+		else:
+			ids.append(id)
+	# In lots small enough to crumble (IslandCrumbs.crumble's limit).
+	var lots: Array = []
+	for k in range(0, ids.size(), LANDMARK_COUNT):
+		lots.append(ids.slice(k, k + LANDMARK_COUNT))
+	for k in range(0, things.size(), LANDMARK_COUNT):
+		lots.append(things.slice(k, k + LANDMARK_COUNT))
+	small.shed_cause = "crushed"
+	world.set_chunk_transform(small.chunk, small.chunk_transform())
+	_crushing = true
+	_shed(small, lots)
+	_crushing = false
+	# What that cut off it, and its mesh.
+	if small.is_valid() and not _resolve_queue.has(small):
+		_resolve_queue.append(small)
+	return true
 
 
 func tick() -> void:
@@ -5322,7 +5432,7 @@ func tick() -> void:
 	TickClock.enter_islands()   # at least TickClock.island_share_ms, it runs last
 	_work_until = TickClock.until(WORK_BUDGET_MS)
 	_sync_meshes = 0
-	var now := Time.get_ticks_msec()
+	var now := clock_ms()
 	var settles := 0
 	var moving := 0
 	var moving_of_now := {}
@@ -5355,6 +5465,7 @@ func tick() -> void:
 			if world.get_alive_block_count(isl.chunk) == 0:
 				_retire(isl, i + 1, &"empty")
 				continue
+			_measure(isl)
 
 		# Debris is kept while it can be seen and goes once it cannot. It was
 		# swept 0.3 s after it landed or at 2.5 s whatever the camera was doing,
@@ -5473,18 +5584,26 @@ func tick() -> void:
 				isl.slow_since = 0
 			# Jittering in a heap: see SETTLE_JITTER_SPEED.
 			if isl.landed and part < SETTLE_JITTER_SPEED:
-				if isl.jitter_since == 0:
+				if isl.jitter_since == 0 or _gone_from(isl, isl.jitter_at) > _room(isl, SETTLE_JITTER_ROOM):
 					isl.jitter_since = now
+					isl.jitter_at = isl.body.global_transform
 				elif not rested and now - isl.jitter_since >= _slow_window(isl):
 					rested = true
 					by_rule = true
 					settled_jittering += 1
 			else:
 				isl.jitter_since = 0
-			if not rested and now - isl.born_ms >= SETTLE_MAX_MS and (part < SETTLE_MAX_SPEED
-					or (speed < SETTLE_MAX_SPEED and now - isl.born_ms >= SETTLE_MAX_MS * 2)):
-				rested = true
-				by_age = true
+			var age := now - isl.restless_since
+			if not rested and age >= SETTLE_MAX_MS and (part < SETTLE_MAX_SPEED
+					or (speed < SETTLE_MAX_SPEED and age >= SETTLE_MAX_MS * 2)):
+				if isl.old_since == 0 or _gone_from(isl, isl.old_at) > _room(isl, SETTLE_MAX_ROOM):
+					isl.old_since = now
+					isl.old_at = isl.body.global_transform
+				if now - isl.old_since >= _slow_window(isl) or age >= SETTLE_MAX_MS * 3:
+					rested = true
+					by_age = true
+			else:
+				isl.old_since = 0
 		if now - isl.born_ms >= SETTLE_MIN_MS and rested and settles < SETTLES_PER_TICK \
 				and not isl.disposable and not _supported_below(isl) \
 				and (isl.unsupported_tries < SUPPORT_TRIES or not _touching_anything(isl)):
@@ -5511,12 +5630,21 @@ func tick() -> void:
 			settle_waits += 1
 			continue
 		if now - isl.born_ms >= SETTLE_MIN_MS and rested and settles < SETTLES_PER_TICK \
-				and not isl.disposable and isl.crushes < CRUSH_TRIES and _crush_overlap(isl):
-			# Lighter by what broke, it may move yet: asked again when it is slow.
-			isl.crushes += 1
+				and not isl.disposable and not by_age and _free_posts(isl) > 0:
 			isl.slow_since = 0
 			isl.jitter_since = 0
+			isl.body.sleeping = false
 			continue
+		if now - isl.born_ms >= SETTLE_MIN_MS and rested and settles < SETTLES_PER_TICK \
+				and not isl.disposable and _crush_overlap(isl):
+			# Lighter by what broke, it may move yet: asked again when it is slow.
+			# Past its tries it is frozen all the same, but never with bricks in
+			# another: the last of them have just gone.
+			isl.crushes += 1
+			if isl.crushes < CRUSH_TRIES or not isl.is_valid() or world.get_alive_block_count(isl.chunk) == 0:
+				isl.slow_since = 0
+				isl.jitter_since = 0
+				continue
 		if now - isl.born_ms >= SETTLE_MIN_MS and rested and settles < SETTLES_PER_TICK:
 			settles += 1
 			if by_rule:
@@ -5778,7 +5906,7 @@ func _drain_mesh_queue() -> void:
 			coarse_split = "on a worker"
 			rebuild_mesh(isl, true)
 			_note_mesh_drain(isl, _tc, "stand-in, %s, from %s (%s), %d ms old, settled %s, edits %d: %s" % [
-					_was, isl.census_from, isl.shed_cause, Time.get_ticks_msec() - isl.born_ms,
+					_was, isl.census_from, isl.shed_cause, clock_ms() - isl.born_ms,
 					isl.settled, isl.edits, coarse_split])
 			done += 1
 			continue
@@ -5872,7 +6000,7 @@ func _enforce_debris_cap() -> void:
 		if bool(entry[1]):
 			if isl.disposable and Engine.get_physics_frames() - isl.seen_tick < _unseen_ticks():
 				# In view: it goes, but it shrinks away rather than popping.
-				_start_fade(isl, Time.get_ticks_msec())
+				_start_fade(isl, clock_ms())
 			else:
 				_retire(isl, at, &"cap")
 			cap_deleted += 1
@@ -6000,7 +6128,7 @@ func _stream_dormancy() -> void:
 	var _ts := Time.get_ticks_usec()
 	_dorm_wake_ms = float(_ts - _tw) / 1000.0
 
-	var now := Time.get_ticks_msec()
+	var now := clock_ms()
 	var put_away := 0
 	var scanned := 0
 	while scanned < islands.size() and put_away < SLEEPS_PER_TICK:
@@ -6111,7 +6239,7 @@ func _commit_sleep(isl: BrickIsland, index: int, record: ChunkRecord, by_cap := 
 	var d := Dormant.new()
 	d.record = record
 	d.by_cap = by_cap
-	d.slept_ms = Time.get_ticks_msec()
+	d.slept_ms = clock_ms()
 	d.piece_id = isl.piece_id
 	d.owner = isl.owner
 	d.stand_in = _leave_stand_in(isl)
@@ -6140,7 +6268,7 @@ func _wake_record(d: Dormant) -> BrickIsland:
 	isl.body.freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
 	isl.body.freeze = true
 	isl.settled = true
-	isl.settled_ms = Time.get_ticks_msec()
+	isl.settled_ms = clock_ms()
 	isl.settled_blocks = world.get_alive_block_count(isl.chunk)
 	settled += 1
 	_apply_layers(isl)
@@ -6192,7 +6320,7 @@ func restore_piece(chunk: int, piece_id: int, owner_id: int, chunk_xform: Transf
 		isl.body.freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
 		isl.body.freeze = true
 		isl.settled = true
-		isl.settled_ms = Time.get_ticks_msec()
+		isl.settled_ms = clock_ms()
 		isl.settled_blocks = world.get_alive_block_count(isl.chunk)
 		settled += 1
 		_apply_layers(isl)
@@ -6322,7 +6450,7 @@ func restore_pending(d: Dictionary) -> int:
 func restore_dormant(record: ChunkRecord, piece_id: int, owner_id: int) -> void:
 	var d := Dormant.new()
 	d.record = record
-	d.slept_ms = Time.get_ticks_msec()
+	d.slept_ms = clock_ms()
 	d.piece_id = piece_id
 	d.owner = owner_id
 	dormant.append(d)
@@ -6607,6 +6735,7 @@ func report() -> Dictionary:
 		"launches_undone": launches_undone,
 		"passings_ended": passings_ended,
 		"crushed": crushed,
+		"posts_freed": posts_freed,
 		"crumb_bricks": crumb_bricks,
 		"crumbs": crumb_count,
 		"crumbs_over": crumbs_over,
