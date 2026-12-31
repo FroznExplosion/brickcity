@@ -52,6 +52,17 @@ var sea := 0.0
 ## mine world shifts it), and how still the water is: 1 a cave's, no swell.
 var wave_from := Vector3.ZERO
 var calm := 0.0
+## What it stands in, where that is more than the city's one sea: called with a
+## transform and points in it, BrickFluid.under's answer (world heights). Not
+## valid: the sea everywhere. With it, the top of the liquid it is in, what that is
+## (1 water, 2 lava, + 4 the open sea), the share of it over liquid, and seconds
+## since it last touched ground.
+var liquid := Callable()
+var level := 0.0
+var kind := 5
+var wet := 1.0
+var aground := 100.0
+var _bottoms := PackedVector3Array()
 var afloat := true
 var last_submerged := 0.0
 ## Water aboard, kg, last tick.
@@ -155,7 +166,17 @@ func _on_piece(arrays: Array, at: Transform3D, local_com: Vector3, count: int, m
 
 
 ## How far world point `p` is under its sea's surface (the wave there), metres.
+## Over dry ground, in a world with other liquids: just over it.
 func _sea_depth(p: Vector3) -> float:
+	if liquid.is_valid():
+		var t: PackedFloat32Array = liquid.call(Transform3D(Basis(), p), PackedVector3Array([Vector3.ZERO]))
+		var what := int(t[1])
+		if what == 0:
+			return -1.0
+		if what < 0 and kind & 4 == 0:
+			return level - p.y
+		if what > 0 and what & 4 == 0:
+			return t[0] - p.y
 	var h := BrickWave.sample_heights(PackedVector2Array([Vector2(p.x - wave_from.x, p.z - wave_from.z)]), wave_t)
 	var y: float = h[0] if h.size() > 0 and not is_nan(h[0]) else sea
 	return lerpf(y, sea, calm) - p.y
@@ -272,13 +293,19 @@ func _measure() -> void:
 	inertia = floats.inertia
 	columns = floats.columns
 	column_cells = floats.column_cells
+	_bottoms = floats.bottoms()
 	_cell_v = floats.cell_v
 	_cw_step = -1
 
 
 ## Where its keel would ride on a calm sea, metres under the surface.
 func calm_draft() -> float:
-	return floats.calm_draft() if floats != null else 0.0
+	return floats.calm_draft(density()) if floats != null else 0.0
+
+
+## How heavy what it is in is, over water's.
+func density() -> float:
+	return HullFloat.DENSITY[kind & 3]
 
 
 ## One tick afloat: the swell's lift at each column, gravity at its centre, the
@@ -330,8 +357,13 @@ func _snapshot(t: float) -> Dictionary:
 	if hull_water != null and hull_water.any():
 		_column_water(0)
 		water = _cw.duplicate()
-	return {"xf": global_transform, "vel": vel, "ang": ang, "t": t, "sea": sea, "water": water,
+	var sn := {"xf": global_transform, "vel": vel, "ang": ang, "t": t, "sea": sea, "water": water,
 			"from": Vector2(wave_from.x, wave_from.z), "calm": calm}
+	if liquid.is_valid():
+		sn["tops"] = liquid.call(global_transform, _bottoms)
+		sn["level"] = level
+		sn["kind"] = kind
+	return sn
 
 
 ## The forces on it at snapshot `sn` (HullFloat.forces), here: the probe's check
@@ -346,9 +378,40 @@ func _integrate(dt: float, f: Dictionary) -> void:
 	water_mass = float(f.aboard)
 	afloat = last_submerged > 0.0
 	var next := floats.integrate(dt, f, global_transform, vel, ang)
+	if f.has("tops"):
+		var tops: PackedFloat32Array = f.tops
+		level = float(f.level)
+		wet = float(f.get("wet", 0.0))
+		if int(f.kind) != kind:
+			kind = int(f.kind)
+			_look_of_water()
+		aground += dt
+		if tops.size() == columns.size() * 3 + 1 and tops[-1] > -0.6:
+			next = floats.rest(next[0], next[1], next[2], tops, dt)
+			if next[3]:
+				aground = 0.0
 	global_transform = next[0]
 	vel = next[1]
 	ang = next[2]
+
+
+## What is in its hold is drawn as what it is in.
+func _water_node() -> void:
+	super()
+	_look_of_water()
+
+
+static var _lava_material: ShaderMaterial
+
+
+func _look_of_water() -> void:
+	if water_mesh == null:
+		return
+	if kind & 3 == 2 and _lava_material == null:
+		_lava_material = ShaderMaterial.new()
+		_lava_material.shader = HULL_WATER_SHADER
+		_lava_material.set_shader_parameter("lava", true)
+	water_mesh.material_override = _lava_material if kind & 3 == 2 else _water_material
 
 
 var _cw := PackedFloat32Array()

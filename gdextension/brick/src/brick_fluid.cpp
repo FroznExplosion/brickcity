@@ -1508,6 +1508,12 @@ void apply_cmd(const Cmd &c) {
         g_cold_tiles[tkey(c.a.x, c.a.z)] = cold;
         return;
     }
+    if (c.type == 16) {
+        // A column a boat asked about (BrickFluid::under): read from the field.
+        for (int b = c.b.x; b <= c.b.y; b += SB) wcell(c.a.x, b, c.a.z);
+        wcell(c.a.x, c.b.y, c.a.z);
+        return;
+    }
     if (c.type == 0) {
         const int b0 = fdiv(c.a.y, 3), b1 = fdiv(c.b.y, 3);
         if (!box_near_water(c.a.x - 1, c.b.x + 1, b0 - 1, b1 + 1, c.a.z - 1, c.b.z + 1)) return;
@@ -3778,6 +3784,86 @@ double BrickFluid::surface_at(Vector3 p) {
     return top;
 }
 
+PackedFloat32Array BrickFluid::under(Transform3D xf, const PackedVector3Array &pts, double up_m, double down_m, bool exact) {
+    PackedFloat32Array out;
+    const int n = (int)pts.size();
+    out.resize(n * 3 + 1);
+    float *w = out.ptrw();
+    const Vector3 *pp = pts.ptr();
+    const double course = PLATE_M * 3.0;
+    std::vector<Cmd> ask;
+    float worst = -1.0e9f;
+    float amp = -1.0f;      // the lake's wave: one height for the whole hull
+    {
+        MainLock lk;
+        for (int i = 0; i < n; ++i) {
+            const Vector3 p = xf.xform(pp[i]);
+            const int x = (int)std::floor(p.x / STUD_M), z = (int)std::floor(p.z / STUD_M);
+            const int hi = (int)std::floor((p.y + up_m) / course);
+            const int lo = std::min(hi, (int)std::floor((p.y - down_m) / course));
+            float *o = w + i * 3;
+            o[0] = NAN;
+            o[1] = 0.0f;
+            o[2] = -1.0e9f;
+            if (!exact) {
+                // Never made here: a column not read yet is asked for, and is
+                // the caller's to guess till the water's thread has it.
+                bool have = true;
+                for (int sb = fdiv(lo, SB); sb <= fdiv(hi, SB) && have; ++sb) {
+                    const int sx = fdiv(x, SX), sz = fdiv(z, SX);
+                    const Section *s = sec_find(sx, sb, sz);
+                    have = s != nullptr && s->ready[(x - sx * SX) + SX * (z - sz * SX)] != 0;
+                }
+                if (!have) {
+                    o[1] = -1.0f;
+                    if (ask.size() < 256 && dist2_centre(x, z) < g_sim_r * g_sim_r) {
+                        Cmd c;
+                        c.type = 16;
+                        c.a = Vector3i(x, 0, z);
+                        c.b = Vector3i(lo, hi, 0);
+                        ask.push_back(c);
+                    }
+                    continue;
+                }
+            }
+            // The liquid: from over the hull down to the first that stands
+            // (a waterfall's falling water holds nothing up), or up to its top.
+            int b = hi;
+            Cell c = rcell(x, b, z);
+            auto stands = [](const Cell &k) { return c_wet(k) && c_kind(k) != K_FALL; };
+            if (stands(c)) {
+                for (int k = 0; k < 400; ++k) {
+                    const Cell a = rcell(x, b + 1, z);
+                    if (!stands(a) || c_fluid(a) != c_fluid(c)) break;
+                    c = a;
+                    ++b;
+                }
+            } else {
+                while (b > lo && !stands(c) && c.solid == 0) c = rcell(x, --b, z);
+            }
+            if (stands(c)) {
+                double top = (double)(b * CU + floor_u(c.solid) + c.amt) * UNIT_M;
+                if (!c_ocean(c) && c_fluid(c) == F_WATER && c_kind(c) == K_SOURCE) {
+                    if (amp < 0.0f) amp = lake_amp(rcell, x, b, z);
+                    if (amp > 0.0f) top += amp * lake_wave((x + 0.5) * STUD_M, (z + 0.5) * STUD_M, g_wave_t);
+                }
+                o[0] = (float)top;
+                o[1] = (float)(c_fluid(c) + (c_ocean(c) ? 4 : 0));
+            }
+            // The ground under it: a bed, or dry land.
+            if (b > hi) { b = hi; c = rcell(x, b, z); }
+            while (b > lo && c.solid == 0) c = rcell(x, --b, z);
+            if (c.solid != 0) {
+                o[2] = (float)((double)(b * CU + floor_u(c.solid)) * UNIT_M);
+                worst = std::max(worst, o[2] - (float)p.y);
+            }
+        }
+    }
+    w[n * 3] = worst;
+    for (const Cmd &c : ask) push_cmd(c);
+    return out;
+}
+
 Vector3 BrickFluid::flow_at(Vector3 p) {
     const Vector3i k = cell_of(p);
     MainLock lk;
@@ -4172,6 +4258,8 @@ void BrickFluid::_bind_methods() {
     ClassDB::bind_static_method("BrickFluid", D_METHOD("cell_of", "p"), &BrickFluid::cell_of);
     ClassDB::bind_static_method("BrickFluid", D_METHOD("fluid_at", "p"), &BrickFluid::fluid_at);
     ClassDB::bind_static_method("BrickFluid", D_METHOD("surface_at", "p"), &BrickFluid::surface_at);
+    ClassDB::bind_static_method("BrickFluid", D_METHOD("under", "xf", "points", "up_m", "down_m", "exact"), &BrickFluid::under,
+            DEFVAL(1.5), DEFVAL(2.5), DEFVAL(false));
     ClassDB::bind_static_method("BrickFluid", D_METHOD("flow_at", "p"), &BrickFluid::flow_at);
     ClassDB::bind_static_method("BrickFluid", D_METHOD("ray_cell", "from", "dir", "max_metres"), &BrickFluid::ray_cell);
     ClassDB::bind_static_method("BrickFluid", D_METHOD("request_far_mesh", "tx", "tz"), &BrickFluid::request_far_mesh);

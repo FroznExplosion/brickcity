@@ -119,14 +119,13 @@ keeps the river networks (`Design::same_ground`), so it does not wait for them.
     --headless --script res://tools/probes/world_design_probe.gd
     --headless --script res://tools/probes/world_shapes_probe.gd [-- --only=sea|land|bridge|stamp|roof]
     scenes/terrain_test.tscn -- --gate=design [--part=draw|world]
-    scenes/terrain_test.tscn -- --gate=shapes [--part=tools|sea|land|bridges|sites|boat]
+    scenes/terrain_test.tscn -- --gate=shapes [--part=tools|sea|land|bridges|sites|boat|pool|drain|small|lava|lake]
 
 ## 8. Not done
 
 - No roads through towns, no signposts; a town's houses come from its seed.
 - Raising free-standing ground in 3D: Raise, a bridge or a hill does it.
 - A cave's opening shows on the full-detail ground (~90 m) and not on the far tier.
-- A boat is only for the sea (and sea caves), not lakes or rivers.
 - Edits do not move up or down with the ground.
 
 ## 9. Big shapes (2026-12-31, the user: a cave to drive a boat into, "like some pirate movies have")
@@ -193,6 +192,23 @@ water is calm. Where it was left is kept (`<world>.boats`).
   used on a hull, lays its bricks back (`mend`, 4 wood a brick).
 - **Sunk** 5 m under for 12 s with nobody aboard: the design's lies whole at its
   berth when the player has been 190 m away; the player's own is lost.
+- **On any liquid** (the user, 2026-12-31: "boats work on any liquid ... source bricks and
+  finite bricks even if lava or water"): the sea, a lake or river, water or lava poured by
+  hand, at any height. `BrickFluid.under` gives, for each of the hull's columns, the
+  liquid's top, what it is and the ground under it (a column not read yet is asked of the
+  water's worker, never made on the main thread; falling water holds nothing up).
+  `Boat.liquid` is that; not set, as in the city, the one sea. The sea's waves are used only
+  on columns of open sea.
+  - Lava is three times as heavy: a boat rides 0.30 m deep in it (0.58 in water), has 55% of
+    its engine there, and holed fills with lava. Its crew does not burn through the hull.
+  - `HullFloat.rest`: the ground holds it. Shallower than it rides it drags on the bed; drained,
+    it comes down on the floor; poured again, it rises. Two plates are ridden over, more is
+    a wall (`_shore`). On dry land its engine does nothing.
+  - `put_down`: the item is aimed at the liquid. It takes the way of lying with most liquid
+    under it; a pool may be smaller than the boat, its middle must be over liquid.
+  - `<world>.boats`: `at` has a fourth number, its height, when it is not on the open sea.
+  - The fluid mesher's water and lava are cut out of the hull too (`hull_mask.gdshaderinc`),
+    and calm water under a boat does not freeze.
 
 ## 11. Walk here
 
