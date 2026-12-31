@@ -40,21 +40,21 @@ static func hook(w, c: Vector3i) -> Dictionary:
 
 ## Every brick clutched to `seed`, above and below (real clutch both ways),
 ## WINCH_LIMIT + 1 at most (one more is a stall).
-static func clutched(w, seed: Dictionary) -> Array:
-	var group := {}
+static func clutched(w, first: Dictionary) -> Array:
+	var joined := {}
 	var order: Array = []
-	var queue: Array = [seed]
+	var queue: Array = [first]
 	while not queue.is_empty() and order.size() <= WINCH_LIMIT:
 		var b: Dictionary = queue.pop_back()
-		if group.has(b.key):
+		if joined.has(b.key):
 			continue
-		group[b.key] = true
+		joined[b.key] = true
 		order.append(b)
 		for col: Vector2i in b.cols:
 			for k in [Vector3i(col.x, (int(b.course) + 1) * COURSE, col.y), Vector3i(col.x, int(b.course) * COURSE - 1, col.y)]:
 				if w._solid(k):
 					var nb: Dictionary = w.brick_at(k)
-					if not nb.is_empty() and not group.has(nb.key):
+					if not nb.is_empty() and not joined.has(nb.key):
 						queue.append(nb)
 	return order
 
@@ -66,15 +66,15 @@ static func group(w, c: Vector3i, dir: int) -> Dictionary:
 	var h := hook(w, c)
 	if h.is_empty() or (h.brick as Dictionary).is_empty():
 		return {}
-	var set := clutched(w, h.brick)
-	if set.size() > WINCH_LIMIT:
+	var linked := clutched(w, h.brick)
+	if linked.size() > WINCH_LIMIT:
 		return {"stall": "more than %d bricks" % WINCH_LIMIT}
 	var step := Vector3i(0, COURSE * dir, 0)
 	if dir > 0:
 		# Not up past the winch's own course: the rope is wound in.
 		if int((h.brick as Dictionary).course) + 1 > floori(c.y / float(COURSE)):
 			return {"stall": "wound in"}
-	return w.piston_group(set, step, false, c, WINCH_LIMIT)
+	return w.piston_group(linked, step, false, c, WINCH_LIMIT)
 
 
 # ---------------------------------------------------------------------------

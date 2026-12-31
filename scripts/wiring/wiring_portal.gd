@@ -134,7 +134,7 @@ static func exit_of(w, c: Vector3i, d: Dictionary) -> Dictionary:
 
 ## The yaw that turns a move INTO `src` (against its front) into one OUT of
 ## `dst` (along its front). Pads turn nothing.
-static func turn_between(w, src: Dictionary, dst: Dictionary) -> float:
+static func turn_between(_w, src: Dictionary, dst: Dictionary) -> float:
 	if not is_portal(src.item) or not is_portal(dst.item):
 		return 0.0
 	var a := Vector3(-SIDES[clampi(int(src.facing), 0, 3)])
@@ -600,7 +600,7 @@ static func show(w, d: Dictionary, node: Node3D) -> void:
 			w.set_colour(m, WiringLinks.COLOURS[a if i == 0 else b])
 
 
-static func readout(w, c: Vector3i, d: Dictionary) -> Array[String]:
+static func readout(w, _c: Vector3i, d: Dictionary) -> Array[String]:
 	var out: Array[String] = []
 	if not is_tele(d.item):
 		return out

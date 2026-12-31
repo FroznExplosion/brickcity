@@ -283,7 +283,7 @@ static func lay(w, p: Dictionary) -> void:
 ## the piece is done.
 static func lay_piece(w, p: Dictionary, i: int, part := 0) -> bool:
 	var n := (p.halls as Array).size()
-	var done := true
+	var finished := true
 	# Parts laid now are lit over the next frames (MineWiring.defer_light).
 	var was_defer: bool = w.defer_light
 	w.defer_light = true
@@ -294,19 +294,19 @@ static func lay_piece(w, p: Dictionary, i: int, part := 0) -> bool:
 	elif i < 2 + 2 * n:
 		var j := (i - 2) >> 1
 		if (i - 2) % 2 == 0:
-			done = _hall_shell(w, p, j, part)
+			finished = _hall_shell(w, p, j, part)
 		else:
 			_lay_hall(w, p, j)
 	elif i == 2 + 2 * n:
-		done = _chamber_shell(w, p, part)
+		finished = _chamber_shell(w, p, part)
 	elif i == 3 + 2 * n:
 		_lay_chamber(w, p)
 	else:
 		_fit_out(w, p, i - 4 - 2 * n)
 	w.defer_light = was_defer
-	if done and i == pieces(p) - 1:
+	if finished and i == pieces(p) - 1:
 		laid += 1
-	return done
+	return finished
 
 
 static func _lay_shrine(w, p: Dictionary) -> void:
@@ -504,6 +504,7 @@ static func _lay_chamber(w, p: Dictionary) -> void:
 	var recv := lo + Vector3i(-1 if back.x < 0 else (MineChests.STUDS if back.x > 0 else 0), 0,
 			-1 if back.z < 0 else (MineChests.STUDS if back.z > 0 else 0))
 	w.place_device(recv, &"wire_receiver", false, true, int(p.f), ch)
+	@warning_ignore("integer_division")
 	_lamps(w, p, Vector2i(-3, 4), [k0 + CHAMBER / 2])
 	_cut_done(w)
 	p["chest"] = ""
@@ -687,6 +688,7 @@ static func sites_near(sd: int, at: Vector2i, sea_plate: int, rings := 2) -> Arr
 				if ok:
 					var g := ground_of(int(t.x), int(t.z), int(t.f))
 					ok = g.y - g.x <= SLOPE and g.x > sea_plate + 2
+				@warning_ignore("incompatible_ternary")
 				_sites[sk] = Vector3i(int(t.x), int(t.z), int(t.seed)) if ok else null
 			var v = _sites[sk]
 			if v == null:

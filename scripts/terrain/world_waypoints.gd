@@ -156,6 +156,7 @@ func sites(at: Vector2i) -> Array:
 				var sk := "%d:%s" % [sd, key]
 				if not _dungeons.has(sk):
 					var t := DungeonWorld.site_at(sd, r)
+					@warning_ignore("incompatible_ternary")
 					_dungeons[sk] = Vector2i(int(t.x), int(t.z)) if not t.is_empty() \
 							and not DungeonWorld.place(t, sea).is_empty() else null
 				var v = _dungeons[sk]

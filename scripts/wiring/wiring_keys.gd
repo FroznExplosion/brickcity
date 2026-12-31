@@ -154,6 +154,7 @@ static func slots_in_front(w, c: Vector3i, d: Dictionary):
 	var at: Vector3 = w.device_box(c).get_center() + Vector3(SIDES[clampi(int(d.facing), 0, 3)]) * w._stud
 	if chest_fn.is_valid():
 		var s: Array = chest_fn.call(at)
+		@warning_ignore("incompatible_ternary")
 		return s if not s.is_empty() else null
 	var ch = w._chests()
 	if ch != null:

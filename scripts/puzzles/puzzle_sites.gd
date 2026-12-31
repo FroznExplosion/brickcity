@@ -1603,6 +1603,7 @@ static func restore_extra(w, c: Vector3i, d: Dictionary, e: Dictionary) -> void:
 		d["held"] = bool(e.held)
 	if e.has("piece"):
 		# A sliding piece's number, or a statue's kind of piece.
+		@warning_ignore("incompatible_ternary")
 		d["piece"] = str(e.piece) if e.piece is String else int(e.piece)
 	if e.has("lit"):
 		d["lit"] = bool(e.lit)

@@ -23,7 +23,9 @@ static func is_blade(item: StringName) -> bool:
 static func sweep_box(w, c: Vector3i, d: Dictionary) -> AABB:
 	var f: Vector3i = SIDES[clampi(int(d.facing), 0, 3)]
 	var side := Vector3i(absi(f.z), 0, absi(f.x))
+	@warning_ignore("integer_division")
 	var a: Vector3i = c + f - side * (SWEEP / 2)
+	@warning_ignore("integer_division")
 	var b: Vector3i = c + f * SWEEP + side * (SWEEP / 2)
 	var lo := Vector3i(mini(a.x, b.x), c.y, mini(a.z, b.z))
 	var hi := Vector3i(maxi(a.x, b.x), c.y + 5, maxi(a.z, b.z))
@@ -84,7 +86,7 @@ static func build(w, root: Node3D, box: AABB, facing: int) -> void:
 	arm.rotation.y = PI * 0.5   # folded back along its side
 
 
-static func show(w, d: Dictionary, node: Node3D) -> void:
+static func show(_w, d: Dictionary, node: Node3D) -> void:
 	var turn := node.get_node_or_null("Turn") as Node3D
 	if turn != null:
 		turn.rotation.y = WiringTraps._yaw(int(d.facing))

@@ -92,6 +92,7 @@ static func build(host: Node) -> void:
 		var inner := model.get_child(0) as Node3D
 		var spots: Array[Transform3D] = []
 		for f in FRAMES:
+			@warning_ignore("integer_division")
 			var at := basis * Vector3((f + (i % COLUMNS) * FRAMES + 0.5) * CELL, -(i / COLUMNS + 0.5) * CELL, 0.0)
 			spots.append(Transform3D(Basis(Vector3.UP, TAU * f / FRAMES), at) * inner.transform)
 		for part: MeshInstance3D in inner.get_children():
@@ -164,6 +165,7 @@ static func draw_icon(ci: CanvasItem, r: Rect2, id: StringName, angle := 0.0,
 ## Where item `id`'s frame is on the sheet, pixels.
 static func region(id: StringName, frame := 0) -> Rect2:
 	var i := int(_rows[id])
+	@warning_ignore("integer_division")
 	return Rect2((frame + (i % COLUMNS) * FRAMES) * SIZE, (i / COLUMNS) * SIZE, SIZE, SIZE)
 
 

@@ -132,8 +132,8 @@ func step(dt: float, push := Vector3.ZERO) -> void:
 			_hurt_in = HURT_EVERY
 	var stud: float = w._stud
 	var plate: float = w._plate
-	var len := stud if dir.y == 0 else sqrt(stud * stud + pow(plate * 3.0, 2))
-	t += speed * dt / len
+	var length := stud if dir.y == 0 else sqrt(stud * stud + pow(plate * 3.0, 2))
+	t += speed * dt / length
 	while t >= 1.0:
 		t -= 1.0
 		cell += dir

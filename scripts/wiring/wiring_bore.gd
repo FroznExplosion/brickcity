@@ -331,6 +331,7 @@ static func readout(w, c: Vector3i, d: Dictionary, power: int) -> Array[String]:
 		for s in d.get("slots", []):
 			if s != null and block_material((s as ItemStack).id) > 0:
 				n += (s as ItemStack).count
+		@warning_ignore("integer_division")
 		out.append("%d bricks to lay (RMB)" % (n / PLATES))
 		var f := front(c, d)
 		var why := blocked(w, f[0], f[1])

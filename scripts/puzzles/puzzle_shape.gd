@@ -104,10 +104,10 @@ static func turned(cells: Array) -> Array:
 
 ## Do `built` cells make the shape `want` (moved anywhere; any turn when
 ## `turns`)?
-static func same(built: Array, want: Array, turns: bool) -> bool:
-	if built.size() != want.size():
+static func same(got: Array, want: Array, turns: bool) -> bool:
+	if got.size() != want.size():
 		return false
-	var b := normal(built)
+	var b := normal(got)
 	var t := want
 	for k in (4 if turns else 1):
 		if normal(t) == b:
