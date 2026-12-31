@@ -755,17 +755,31 @@ func _boat() -> void:
 	bs.thrust_for_test = Vector2(0, -1)
 	var from := boat.global_position
 	var off := 0
+	var wet := 0
+	var deepest := 0.0
 	for i in 600:
 		await _w.get_tree().physics_frame
+		if bs.bumps > 0:
+			break   # (another shore ahead: far enough)
+		var fl: Vector3 = _w.player_feet_local()
+		var over := float(_w.water.surface_at(fl)) - fl.y
+		wet += int(over > 0.0)
+		deepest = maxf(deepest, over)
 		off += int(bs.aboard() != boat or bs.steering != boat)
-	check("the player stays aboard at the helm in the swell", off == 0, "%d ticks off" % off)
+	check("the player stays aboard at the helm in the swell, on their feet", off == 0 and not _w.pawn.moves.swimming, "%d ticks off" % off)
+	print("[shapes-gate]   drawn water over the deck in %d ticks, %.2f m at most" % [wet, deepest])
+	check("the waves drawn do not stand over its deck", deepest < 0.6, "%.2f m" % deepest)
 	var way := boat.global_position - from
 	way.y = 0.0
 	check("it sails bow first", way.length() > 15.0 and way.normalized().dot(MineBoats.bow(boat.global_basis)) > 0.95, "%.1f m, %.3f" % [way.length(), way.normalized().dot(MineBoats.bow(boat.global_basis))])
 	var bow_at := boat.global_transform * boat.cell_point(Vector3i(39, 6, 7)) - boat.global_position
 	check("... its pointed end", Vector3(bow_at.x, 0, bow_at.z).normalized().dot(MineBoats.bow(boat.global_basis)) > 0.98)
+	bs.thrust_for_test = Vector2(0, 1.0)
+	for i in 90:
+		await _w.get_tree().physics_frame
 	bs.let_go()
 	bs.thrust_for_test = Vector2.ZERO
+	await _w._frames(150)
 	await _shot("boat_sailed")
 	# Shot: a hole in its bulwark and deck edge, over the water.
 	var hole := boat.global_transform * boat.cell_point(Vector3i(8, 13, 1))

@@ -173,9 +173,21 @@ func _make(b: Dictionary) -> void:
 	b.at = at
 	var boat := Boat.launch(host, int(b.seed), host.global_transform * at, ghosts, b.gone)
 	boat.name = "Boat"
+	# On the waves that are drawn: a clock of its own had it down in a trough
+	# where the sea showed a crest, the water over its deck (2026-12-31).
+	boat.wave_clock = _sea_time.bind(boat)
 	live[b.key] = boat
 	ShipRays.ships.append(boat)
 	print("[boats] one at %s, %d bricks lost" % [b.key, (b.gone as PackedInt32Array).size()])
+
+
+## The drawn sea's time (its near waves'), the boat's own running on without one.
+func _sea_time(boat: Boat) -> float:
+	var w = host.get("water")
+	var s = w.get("sea") if w != null and is_instance_valid(w) else null
+	if s != null and is_instance_valid(s) and s.get("near") != null:
+		return float(s.near._time)
+	return boat.wave_t + 1.0 / Engine.physics_ticks_per_second
 
 
 # --- the player's own -----------------------------------------------------------
