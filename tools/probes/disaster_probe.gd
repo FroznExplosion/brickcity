@@ -342,24 +342,33 @@ func _check_fire_over(city: Node3D, dir: DisasterDirector) -> void:
 	while bf.phase != Disaster.Phase.ACTIVE and t < 30 * 10:
 		await physics_frame
 		t += 1
-	await _ticks(30 * 6)
+	# The fire put out as it starts, so that nothing burns but this piece: a real
+	# one drops pieces of its own, alight.
+	await _ticks(2)
+	var at: Vector3 = bf.lit.get("point", Vector3.INF)
 	dir.fire.douse()
 	isl.body.freeze = true   # held up there: falling, for as long as this asks
+	city.islands.hold_awake(isl, 60000)   # or it is slow, settles, and has landed
 	dir.debris.douse()
 	dir.debris.catch_piece(isl)
-	await _ticks(30)
+	await _ticks(30 * 6)   # past the 5 s it is given to take; the piece burns 12
 	_ok("the fire out and a piece alight still falling: not over yet",
-			not dir.fire.is_burning() and bf.phase == Disaster.Phase.ACTIVE)
+			not dir.fire.is_burning() and is_instance_valid(bf) and bf.phase == Disaster.Phase.ACTIVE,
+			"burning %s, running %s, the piece alight %s" % [dir.fire.is_burning(), dir.is_running(),
+			dir.debris.is_burning(isl)])
 	dir.stop()
 	await _ticks(2)
 	var lit0 := dir.debris.landed_lit
 	isl.settled_ms = Time.get_ticks_msec()   # or it is put to sleep, and out
-	isl.settled = true   # it lands, in ENDING
+	isl.body.global_position = at
+	isl.settled = true   # it lands, in ENDING, against the wall that burnt
 	await _ticks(30 * 5)
 	_ok("ended, a piece that lands lights nothing", not dir.is_running()
 			and dir.debris.landed_lit == lit0 and not dir.fire.is_burning() and isl.is_valid(),
 			"running %s, lit %d, burning %s, the piece there %s" % [dir.is_running(),
 			dir.debris.landed_lit - lit0, dir.fire.is_burning(), isl.is_valid()])
+	_ok("where there was something to light", at != Vector3.INF and dir.ctx.ignite(at, 0.5), str(at))
+	dir.fire.douse()
 	city.islands.audit_enabled = true
 	isl.settled = false
 	dir.debris.douse()
