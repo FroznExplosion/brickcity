@@ -446,14 +446,19 @@ func _ready() -> void:
 	add_child(water)
 	water.setup(self)
 
-	var start := Presets.load_settings(ContentPacks.resolve("worldgen/default.json"))
+	# The game starts in the Smooth world (the user, 2027-01-01; Docs/
+	# TerrainGen2.md 32). A gate, and the plain scene, keep Default: their
+	# places and numbers are that ground's. `-- --preset=<name>`: another.
+	var start := Presets.load_settings(ContentPacks.resolve(
+			"worldgen/default.json" if _gate or plain else "worldgen/smooth.json"))
 	for arg in OS.get_cmdline_user_args():
-		if arg.begins_with("--seed="):
-			start["seed"] = int(arg.split("=")[1])
-		elif arg.begins_with("--preset="):
+		if arg.begins_with("--preset="):
 			for p in Presets.list():
 				if str(p.name).to_lower() == arg.split("=")[1].to_lower():
 					start = Presets.load_settings(p.path)
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--seed="):
+			start["seed"] = int(arg.split("=")[1])
 	if plain:
 		start["towns"] = false
 		start["temples"] = false

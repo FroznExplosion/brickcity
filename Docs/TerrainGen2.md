@@ -1627,7 +1627,10 @@ every world already made are as they were.
 - **`slopes`** (a world's setting, not `gen`: drawn only): the surface's own
   slopes and corners; `BrickTerrain.set_surface_slopes`. The caves keep theirs.
 - The menu's Continents tab has both ("Smooth land").
-- Try it: `terrain_test.tscn -- --preset=Smooth` (`--seed=` after it).
+- **The terrain test starts in it** since 2027-01-01 (the user). Gates and
+  the plain scene keep Default, whose places and numbers they were made for;
+  `-- --preset=Default` opens the old world, its save as it was. `--seed=`
+  goes with either.
 
 ### 32.3 Walking over steps
 
