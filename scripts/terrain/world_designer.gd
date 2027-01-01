@@ -53,7 +53,7 @@ const TOOLS := [
 	[Tool.TOWN, "Town", "Click empty land for a new town, or a town to choose it; drag a town to move it."],
 	[Tool.SITE, "Temple, dungeon", "Click empty land to put one down, or one that is there to choose it. Drag it to move it, R turns it, Delete removes it. Its halls lie under the ground: the outlines show where."],
 	[Tool.TRAIL, "Trail", "Click where it starts, then where it ends (a town, or anywhere). It finds its own way round cliffs, and over water and gaps by bridge."],
-	[Tool.BOAT, "Boat", "Click water, in the open or in a sea cave: a boat lies there. In the world, step onto it and press H to sail it."],
+	[Tool.BOAT, "Boat", "Click water -- the sea, a sea cave, a lake, a river: a boat lies there. The small one is for ponds and narrow rivers. In the world, step onto it and press H to sail it."],
 	[Tool.ERASE, "Erase", "Hold and drag: your own changes go and the generator's world comes back. In 3D what is dug goes only where the ball touches it."],
 ]
 const UNDER := [Tool.CARVE, Tool.FILL, Tool.TUNNEL, Tool.CAVE_BIOME, Tool.CAVES, Tool.SHAPE]
@@ -111,6 +111,7 @@ var arch_high := 8.0
 var bridge := {"kind": 0, "width": 3.0, "rise": 1.5, "thick": 2.0, "gap": 8.0}
 var wild := 0.0                  ## how much a tunnel wanders
 var boat_yaw := 0.0
+var boat_model := ""            ## BoatBuild.MODELS
 var stamp_pick := ""             ## the piece in hand, "" to keep a new one
 var stamp_turn := 0
 var stamp_flip := false
@@ -687,6 +688,9 @@ func _set_tool(t: int) -> void:
 			_slider(_opts, "Rock thick", 1.0, 15.0, 0.5, bridge.thick, func(v: float) -> void: bridge.thick = v, "m")
 			_slider(_opts, "Legs every", 0.0, 40.0, 1.0, bridge.gap, func(v: float) -> void: bridge.gap = v, "m")
 		Tool.BOAT:
+			_pick(_opts, "Boat", PackedStringArray(["Big, 14 m", "Small, 6 m"]), int(boat_model == "small"), func(i: int) -> void:
+				boat_model = "small" if i == 1 else ""
+				map.queue_redraw())
 			_slider(_opts, "Turned", 0.0, 345.0, 15.0, boat_yaw, func(v: float) -> void:
 				boat_yaw = v
 				map.queue_redraw())
@@ -1479,7 +1483,7 @@ func _take(at: Vector3, deep: bool) -> void:
 			best = far
 			_sel = {"what": "dig", "i": i}
 	for i in d.boats.size():
-		if Vector2(d.boats[i].x, d.boats[i].z).distance_to(flat) * 0.35 < slack + 7.0:
+		if Vector2(d.boats[i].x, d.boats[i].z).distance_to(flat) * 0.35 < slack + BoatBuild.size_of(str(d.boats[i].get("model", ""))).x * 0.5:
 			_sel = {"what": "boat", "i": i}
 	for i in d.spans.size():
 		var far := _dig_dist(d.spans[i], at, true) - float(d.spans[i].width) * 0.5
@@ -1531,7 +1535,7 @@ func _sel_name() -> String:
 		"span":
 			return "A bridge"
 		"boat":
-			return "A boat"
+			return "A small boat" if str(d.boats[_sel.i].get("model", "")) == "small" else "A boat"
 		"group":
 			for e: Dictionary in _sel_lists().tunnels + _sel_lists().spans:
 				if e.has("called"):
@@ -1604,6 +1608,17 @@ func _shift_sel(by: Vector2, turns: int, dy: float) -> void:
 	if str(_sel.what) == "span" and not bool(l.spans[0].get("inside", false)):
 		_seat(l.spans[0])
 	changed()
+	_float_boats(l.boats)
+
+
+## Boats moved or put down: on the water where they are now.
+func _float_boats(boats: Array) -> void:
+	for b: Dictionary in boats:
+		var w := Shapes.float_boat(pv, menu.s.gen, b)
+		if str(w.text) != "":
+			say(w.text)
+	if not boats.is_empty():
+		changed()
 
 
 ## A bridge's two ends on the ground under them.
@@ -1741,11 +1756,16 @@ func _click(at: Vector3, deep: bool, twice: bool) -> void:
 			_drop_shape(Vector3(at.x, y, at.z), deep)
 		Tool.BOAT:
 			push_undo()
-			d.boats.append({"x": stud.x, "z": stud.y, "yaw": deg_to_rad(boat_yaw)})
+			var b := {"x": stud.x, "z": stud.y, "yaw": deg_to_rad(boat_yaw)}
+			if boat_model != "":
+				b["model"] = boat_model
+			var w := Shapes.float_boat(pv, menu.s.gen, b)
+			d.boats.append(b)
 			changed()
-			var w := pv.boat_way(stud.x, stud.y, Shapes.BOAT_WIDTH, Shapes.BOAT_HIGH, Shapes.BOAT_DEEP)
-			say("There is no room for a boat here: it needs water 2 m deep, 7 m wide, and 4 m of air." if not bool(w.berth)
-					else "A boat lies here." if bool(w.ok) else "A boat lies here, but it cannot get out to the open sea.")
+			var called := "A small boat" if boat_model == "small" else "A boat"
+			say(w.text if not bool(w.berth) else "%s lies here, but it cannot get out to the open sea." % called if not bool(w.ok)
+					else "%s lies here." % called if bool(w.sea) else "%s lies here, %.0f m over the sea%s." % [called, float(w.y) - Shapes.sea_m(menu.s.gen),
+					"" if is_equal_approx(fposmod(float(b.yaw), TAU), fposmod(deg_to_rad(boat_yaw), TAU)) else ", turned along the water"])
 		Tool.STAMP:
 			if stamp_pick == "":
 				_ask_name(stud)
@@ -1883,6 +1903,7 @@ func _stamp_down(at: Vector2i) -> void:
 			d[kind].extra.append({"id": randi() & 0x3FFFFFFF, "x": int(t.x), "z": int(t.z), "f": int(t.f), "seed": int(t.seed), "fixed": true})
 	d.trails.append_array(out.lists.trails)
 	_put_down(out.lists, stamp_pick, false)
+	_float_boats(out.lists.get("boats", []))
 	say("%s put down." % stamp_pick)
 
 
@@ -2005,6 +2026,8 @@ func fix(p: Dictionary) -> void:
 			if t.has("g"):
 				hill["g"] = t.g
 			d.features.append(hill)
+		"float":
+			Shapes.float_boat(pv, menu.s.gen, d.boats[p.i])
 		"ends":
 			_seat(d.spans[p.i])
 		"flat":
@@ -2263,8 +2286,10 @@ func _draw_view() -> void:
 				continue
 			view.boxes.append(AABB(Vector3(c.x, hi, c.y), Vector3(sz.x, int(pl[1].courses), sz.y)))
 	for b: Dictionary in d.boats:
-		var s := Vector3(40, 5, 14) if absf(cos(float(b.yaw))) > 0.7 else Vector3(14, 5, 40)
-		view.boxes.append(AABB(Vector3(b.x, floorf(Shapes.sea_m(menu.s.gen) / 0.42), b.z) - Vector3(s.x * 0.5, 0, s.z * 0.5), s))
+		var m := BoatBuild.of(str(b.get("model", "")))
+		var tall := 5 if int(m.length) > 20 else 3
+		var s := Vector3(int(m.length), tall, int(m.beam)) if absf(cos(float(b.yaw))) > 0.7 else Vector3(int(m.beam), tall, int(m.length))
+		view.boxes.append(AABB(Vector3(b.x, floorf(_boat_y(b) / 0.42), b.z) - Vector3(s.x * 0.5, 0, s.z * 0.5), s))
 	view.refresh()
 
 
@@ -2323,9 +2348,9 @@ func _draw_over(m: Control) -> void:
 	for s: Dictionary in d.springs:
 		m.draw_circle(px.call(s.x, s.z), 3.5, Color(0.3, 0.8, 1.0))
 	for b: Dictionary in d.boats:
-		_draw_boat(m, px.call(b.x, b.z), float(b.yaw), k)
+		_draw_boat(m, px.call(b.x, b.z), float(b.yaw), k, str(b.get("model", "")))
 	if map.mouse.x >= 0.0 and tool == Tool.BOAT:
-		_draw_boat(m, map.mouse, deg_to_rad(boat_yaw), k)
+		_draw_boat(m, map.mouse, deg_to_rad(boat_yaw), k, boat_model)
 	for i in d.trails.size():
 		_draw_line(m, d.trails[i].pts, 2, Color(1.0, 0.82, 0.35), 3.0)
 		for b: int in d.trails[i].get("bridges", []):
@@ -2405,8 +2430,13 @@ func _draw_over(m: Control) -> void:
 		m.draw_arc(map.mouse, maxf(_reach() / 0.35 * k, 2.0), 0, TAU, 64, Color(1, 1, 1, 0.9), 1.5)
 
 
-func _draw_boat(m: Control, c: Vector2, yaw: float, k: float) -> void:
-	var f := Vector2(cos(yaw), -sin(yaw)) * maxf(20.0 * k, 7.0)
+## The top of the water a boat of the design's lies on, metres.
+func _boat_y(b: Dictionary) -> float:
+	return float(b.get("y", Shapes.sea_m(menu.s.gen)))
+
+
+func _draw_boat(m: Control, c: Vector2, yaw: float, k: float, model := "") -> void:
+	var f := Vector2(cos(yaw), -sin(yaw)) * (maxf(8.5 * k, 5.0) if model == "small" else maxf(20.0 * k, 7.0))
 	var s := Vector2(-f.y, f.x) * 0.35
 	var pts := PackedVector2Array([c + f, c + f * 0.3 + s, c - f + s, c - f - s, c + f * 0.3 - s, c + f])
 	m.draw_colored_polygon(pts.slice(0, 5), Color(0.75, 0.45, 0.25))
@@ -2431,7 +2461,7 @@ func _sel_mid() -> Vector3:
 					sum += Vector3(t.pts[i], t.pts[i + 2], t.pts[i + 1])
 					n += 1
 			for b: Dictionary in l.boats if n == 0 else []:
-				sum += Vector3(b.x, Shapes.sea_m(menu.s.gen), b.z)
+				sum += Vector3(b.x, _boat_y(b), b.z)
 				n += 1
 			return sum / maxf(n, 1.0)
 		"river":

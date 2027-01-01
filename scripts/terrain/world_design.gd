@@ -11,7 +11,7 @@ extends RefCounted
 ##     tunnels   [{op, pts [x, z, y (absolute m), ...], r (m)}], a "room" with
 ##               rs, hs (a point), rough, sea, floor (design_shapes.gd)
 ##     spans     [{kind, pts (two ends), width, rise, thick, gap}]   bridges
-##     springs   [{x, z, y}]   boats [{x, z, yaw}]
+##     springs   [{x, z, y}]   boats [{x, z, yaw}] + model ("small"), y (the water's top, off the sea)
 ##               (things put down together share a `g`)
 ##     reroute   the rivers' courses follow the designed ground
 ##     towns     {off {region key: true}, extra [{id, mid, n, seed, floors}]}

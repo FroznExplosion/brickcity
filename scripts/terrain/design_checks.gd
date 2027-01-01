@@ -154,12 +154,12 @@ static func problems(pv: WorldPreview, s: Dictionary) -> Array:
 			out.append({"text": "A dug place has no way in on foot.", "at": Vector3(t.pts[0], t.pts[2], t.pts[1]), "fix": "ramp", "i": i})
 	for i in d.get("boats", []).size():
 		var b: Dictionary = d.boats[i]
-		var w := pv.boat_way(int(b.x), int(b.z), Shapes.BOAT_WIDTH, Shapes.BOAT_HIGH, Shapes.BOAT_DEEP)
-		var at := Vector3(b.x, Shapes.sea_m(gen) + 1.0, b.z)
-		if not bool(w.berth):
-			out.append({"text": "A boat has no room where it lies: it needs water 2 m deep, 7 m wide and 4 m of air.", "at": at, "fix": "", "i": i})
-		elif not bool(w.ok):
-			out.append({"text": "A boat cannot get out to the open sea.", "at": Vector3(w.at.x, at.y, w.at.y), "fix": "", "i": i})
+		var w := Shapes.boat_at(pv, gen, b)
+		var at := Vector3(b.x, float(w.y) + 1.0, b.z)
+		if not bool(w.ok):
+			out.append({"text": w.text, "at": Vector3(w.at.x, at.y, w.at.y) if bool(w.berth) else at, "fix": "", "i": i})
+		elif absf(float(b.get("y", Shapes.sea_m(gen))) - float(w.y)) > 0.6:
+			out.append({"text": "The water under a boat is at another height now.", "at": at, "fix": "float", "i": i})
 	for i in d.get("spans", []).size():
 		var t: Dictionary = d.spans[i]
 		for e in [0, 3]:

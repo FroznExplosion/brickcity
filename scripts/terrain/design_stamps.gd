@@ -77,7 +77,7 @@ static func take(pv: WorldPreview, gen: Dictionary, d: Dictionary, at: Vector2i,
 				n += int(p.distance_to(c) * 0.35 <= r)
 			return n * 2 > pts.size()).duplicate(true)
 		for e: Dictionary in lists[kind]:
-			sea = sea or bool(e.get("sea", false)) or kind == "boats"
+			sea = sea or bool(e.get("sea", false)) or (kind == "boats" and not e.has("y"))
 	lists["towns"] = []
 	for t: Dictionary in towns:
 		if Vector2(t.mid).distance_to(c) * 0.35 <= r:
