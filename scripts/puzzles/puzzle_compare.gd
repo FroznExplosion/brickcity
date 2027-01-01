@@ -96,10 +96,13 @@ static func _cols(n: int) -> Array:
 	return [4, 9, 14] if n == 3 else [2, 7, 12, 17]
 
 
-static func _make_chain(w, s: Dictionary, rng: RandomNumberGenerator) -> void:
-	var dif := clampi(int(s.difficulty), 0, 2)
+## A chain worked out, {} if there is none or it is a balance (any thread:
+## PuzzleSites.prepare).
+static func deal(_kind: String, sd: int, difficulty: int, rng: RandomNumberGenerator) -> Dictionary:
+	if layout_of(sd) == "balance":
+		return {}
+	var dif := clampi(difficulty, 0, 2)
 	var n := 4 if dif >= 2 else 3
-	var cols := _cols(n)
 	var cap: int = [6, 3, 2][dif]
 	var limits: int = [1, 1, 2][dif]
 	var rels: Array = []
@@ -124,7 +127,18 @@ static func _make_chain(w, s: Dictionary, rng: RandomNumberGenerator) -> void:
 		found = []
 	if found.is_empty():
 		push_warning("PuzzleCompare: no chain in 3000 tries")
+		return {}
+	return {"n": n, "rels": rels, "found": found}
+
+
+static func _make_chain(w, s: Dictionary, rng: RandomNumberGenerator) -> void:
+	var d := PuzzleSites.dealt(s, rng, deal)
+	if d.is_empty():
 		return
+	var n: int = d.n
+	var rels: Array = d.rels
+	var found: Array = d.found
+	var cols := _cols(n)
 	var f := int(s.facing)
 	var back_f := PuzzleSites.SIDES.find(-PuzzleSites.SIDES[f])
 	var cables: Array = []

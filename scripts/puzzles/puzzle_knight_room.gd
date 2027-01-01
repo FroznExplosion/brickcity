@@ -144,17 +144,33 @@ static func make(w, s: Dictionary, rng: RandomNumberGenerator) -> void:
 				"path": walk.map(func(q): return [q.x, q.y]),
 				"at": [NONE.x, NONE.y], "fallen": false, "reached": false, "shown": true}
 		_lay(w, s)
-		for j in N:
-			for i in N:
-				var q := Vector2i(i, j)
-				var idx := walk.find(q)
-				var role := "goal" if q == goal else ("start" if q == start else ("path" if idx >= 0 else "plain"))
-				var bx := tile_box(w, s, q)
-				var c := PuzzleSlide.anchor(w, bx[0], bx[1], int(s.facing))
-				PuzzleSites._put(w, s, c, ITEM, int(s.facing), 0, {"piece": role, "at": [i, j], "num": idx + 1, "lit": true})
-		_tablet(w, s)
+		if not spread:
+			lay_tiles(w, s, 0, N * N)
 		return
 	push_warning("PuzzleKnightRoom: no way in 400 tries")
+
+
+## On: `make` leaves the tiles to who asked (PuzzleTemple._lay_hall, a few a
+## frame: all 64 are ~12 ms).
+static var spread := false
+
+
+## Tiles `from` up to `to` (row by row), the tablet after the last. True when it is.
+static func lay_tiles(w, s: Dictionary, from: int, to: int) -> bool:
+	if not s.data.has("path"):
+		return true
+	for k in range(from, mini(to, N * N)):
+		@warning_ignore("integer_division")
+		var q := Vector2i(k % N, k / N)
+		var idx := index_of(s, q)
+		var role := "goal" if q == _q(s.data.goal) else ("start" if idx == 0 else ("path" if idx >= 0 else "plain"))
+		var bx := tile_box(w, s, q)
+		var c := PuzzleSlide.anchor(w, bx[0], bx[1], int(s.facing))
+		PuzzleSites._put(w, s, c, ITEM, int(s.facing), 0, {"piece": role, "at": [q.x, q.y], "num": idx + 1, "lit": true})
+	if to < N * N:
+		return false
+	_tablet(w, s)
+	return true
 
 
 ## The ground: the pit under the board (its floor stone), the room's walls

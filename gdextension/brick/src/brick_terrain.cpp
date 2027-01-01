@@ -744,6 +744,46 @@ int Field::solid_at(int x, int yp, int z) const {
     return material_at(x, z, h);
 }
 
+/// solid_at of `n` plates of one column from plate y0 up, the column's ground
+/// worked out at most once.
+void Field::solid_column(int x, int z, int y0, int n, int *out) const {
+    if (!biomes_on()) {
+        for (int i = 0; i < n; ++i) {
+            out[i] = solid_at(x, y0 + i, z);
+        }
+        return;
+    }
+    LiveColumn lc;
+    const bool live = live_column(x, z, lc);
+    const bool any_edits = !edits_empty();
+    BColumn c;
+    bool have = false;
+    int last_b = INT_MIN;
+    int last_v = MAT_AIR;
+    for (int i = 0; i < n; ++i) {
+        const int yp = y0 + i;
+        if (live && lc.has(yp)) {
+            out[i] = lc.at(yp);
+            continue;
+        }
+        const int e = any_edits ? edit_at(pack_cell(x, yp, z)) : -1;
+        if (e >= 0) {
+            out[i] = e;
+            continue;
+        }
+        const int yb = floor_div(yp, PLATES_PER_CELL);
+        if (yb != last_b) {
+            if (!have) {
+                c = biome_column(seed, x, z);
+                have = true;
+            }
+            last_b = yb;
+            last_v = biome_cell(c, seed, x, yb, z);
+        }
+        out[i] = last_v;
+    }
+}
+
 // --- edits -----------------------------------------------------------------
 
 namespace {
@@ -4896,30 +4936,35 @@ Dictionary BrickTerrain::fill_box(Vector3i lo, Vector3i hi, int material, bool o
         return out;
     }
     std::vector<EditCol> cols;
+    // A column's cells read first, its ground worked out once: a cell at a time
+    // worked the whole column out again for each plate where the tile is not
+    // kept (a temple laid 112 m off: Docs/FrameHunt.md 12).
+    std::vector<int> was((size_t)std::max(0, hi.y - lo.y + 1));
     for (int z = lo.z; z <= hi.z; ++z) {
         for (int x = lo.x; x <= hi.x; ++x) {
+            g_field.solid_column(x, z, lo.y, (int)was.size(), was.data());
             int y0 = INT_MAX, y1 = INT_MIN;
             for (int y = lo.y; y <= hi.y; ++y) {
-                const int was = g_field.solid_at(x, y, z);
-                if (was == mat || was == MAT_BEDROCK) {
+                const int old = was[(size_t)(y - lo.y)];
+                if (old == mat || old == MAT_BEDROCK) {
                     continue;
                 }
-                if (only_air && was != MAT_AIR) {
+                if (only_air && old != MAT_AIR) {
                     continue;
                 }
                 set_edit(x, y, z, mat);
                 ++changed;
                 y0 = std::min(y0, y);
                 y1 = std::max(y1, y);
+            }
+            if (y0 <= y1) {
+                cols.push_back(EditCol{ x, z, y0, y1 });
                 for (int ddz = -1; ddz <= 1; ++ddz) {
                     for (int ddx = -1; ddx <= 1; ++ddx) {
                         touched.insert({ floor_div(x + ddx * MARGIN, TILE),
                                          floor_div(z + ddz * MARGIN, TILE) });
                     }
                 }
-            }
-            if (y0 <= y1) {
-                cols.push_back(EditCol{ x, z, y0, y1 });
             }
         }
     }

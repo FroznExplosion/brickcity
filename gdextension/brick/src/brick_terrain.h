@@ -344,6 +344,7 @@ struct Field {
     /// the surface height, the packer's input, the heightmap water samples --
     /// is derived from it.
     int solid_at(int x, int yp, int z) const;
+    void solid_column(int x, int z, int y0, int n, int *out) const;
 
     /// Is this plate cell inside a carved cave?
     ///

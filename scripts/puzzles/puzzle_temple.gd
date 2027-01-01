@@ -218,7 +218,8 @@ static func _fill(w, p: Dictionary, c0: int, c1: int, k0: int, k1: int, ya: int,
 ## in one frame cost up to 140 ms where the ground's tiles were cold (the
 ## gate, 2026-12-21; MinePuzzles.md 21.13). True when the last is laid
 ## (then dried).
-const SLAB := 5
+## 3, not 5, since 2026-12-31 (Docs/FrameHunt.md 12); calls come twice as often.
+const SLAB := 3
 
 
 static func _shell(w, p: Dictionary, c0: int, c1: int, k0: int, k1: int, tall: int, part := 0) -> bool:
@@ -299,7 +300,7 @@ static func lay_piece(w, p: Dictionary, i: int, part := 0) -> bool:
 		if (i - 2) % 2 == 0:
 			finished = _hall_shell(w, p, j, part)
 		else:
-			_lay_hall(w, p, j)
+			finished = _lay_hall(w, p, j, part)
 	elif i == 2 + 2 * n:
 		finished = _chamber_shell(w, p, part)
 	elif i == 3 + 2 * n:
@@ -361,8 +362,19 @@ static func _hall_shell(w, p: Dictionary, j: int, part := 0) -> bool:
 	return _shell(w, p, cc.x, cc.y, k0, k0 + hall_len(h) - 1, hall_tall(h), part)
 
 
-static func _lay_hall(w, p: Dictionary, j: int) -> void:
+## A knight room's tiles a row and a half a call after the rest. True when done.
+const TILES := 12
+
+
+static func _lay_hall(w, p: Dictionary, j: int, part := 0) -> bool:
 	var h: Dictionary = p.halls[j]
+	if part > 0:
+		var was: Dictionary = w.sites.get(int(h.get("site", -1)), {})
+		if was.is_empty():
+			return true
+		var all := PuzzleKnightRoom.lay_tiles(w, was, (part - 1) * TILES, part * TILES)
+		PuzzleSites.reseal(w)
+		return all
 	var cc := hall_c(h)
 	var k0 := hall_k(p, j)
 	var k1 := k0 + hall_len(h) - 1
@@ -376,9 +388,11 @@ static func _lay_hall(w, p: Dictionary, j: int) -> void:
 	var sb := cell(p, 0, k0 + 1, 0)
 	if not w.place_device(sb, &"solve_brick", false, true, f, ch):
 		push_warning("PuzzleTemple: no solve brick at %s" % sb)
-		return
+		return true
 	var t0 := Time.get_ticks_usec()
+	PuzzleKnightRoom.spread = true
 	var sid: int = PuzzleSites.make_site(w, sb, f, str(h.kind), int(h.seed), int(h.difficulty))
+	PuzzleKnightRoom.spread = false
 	_prof("site: make_site", t0)
 	var s: Dictionary = w.sites[sid]
 	s["temple"] = int(p.id)
@@ -392,6 +406,7 @@ static func _lay_hall(w, p: Dictionary, j: int) -> void:
 	t0 = Time.get_ticks_usec()
 	PuzzleSites.reseal(w)
 	_prof("site: reseal", t0)
+	return str(h.kind) != "knight_room"
 
 
 ## The wall cells cut for devices, one edit for the lot (`_cut_done`):
@@ -672,11 +687,14 @@ static func spots_near(sd: int, at: Vector2i, rings: int, p_off: Dictionary = of
 ## The world (MineWorld, every half second): the temples near stud `at` not
 ## queued yet are planned and queued, on dry land that is not too steep (a
 ## spot over the sea or up a slope gets none); then the next piece is laid.
-## True if something was laid.
+## True if something was laid. The ground is warmed and a hall's puzzle worked
+## out on workers first (Docs/FrameHunt.md 12): till then a call lays nothing.
 static func tend_world(w, sd: int, at: Vector2i, sea_plate: int) -> bool:
 	if queue.is_empty():
 		for t: Dictionary in spots_near(sd, at, 1):
 			if done.has(t.key) or Vector2(int(t.x), int(t.z)).distance_to(Vector2(at)) > NEAR:
+				continue
+			if not GenWarm.ready(ground_rect(int(t.x), int(t.z), int(t.f))):
 				continue
 			done[t.key] = true
 			var g := ground_of(int(t.x), int(t.z), int(t.f))
@@ -687,7 +705,33 @@ static func tend_world(w, sd: int, at: Vector2i, sea_plate: int) -> bool:
 			var p := plan(int(t.seed), int(t.x), int(t.z), floor_top(g), int(t.f))
 			p["id"] = int(t.id)
 			start(p)
+	if queue.is_empty() or not _next_ready():
+		return false
 	return tend(w)
+
+
+## The studs round a whole temple at stud (x, z) facing `f`, the longest there is.
+static func ground_rect(x: int, z: int, f: int) -> Rect2i:
+	var p := {"at": [x, 0, z], "f": f}
+	var a := cell(p, -20, -STAIR - 8 - SHRINE_D - WALL, 0)
+	# Three small halls and a room.
+	var b := cell(p, 20, 3 * (PuzzleSites.SIZE + 6 + WALL) + PuzzleSites.ROOM_SIZE + 6 + WALL + CHAMBER + WALL, 0)
+	var lo := Vector2i(mini(a.x, b.x), mini(a.z, b.z))
+	return Rect2i(lo, Vector2i(maxi(a.x, b.x), maxi(a.z, b.z)) - lo + Vector2i.ONE)
+
+
+## May the queue's next piece be laid in a frame: its ground warm (a saved
+## queue's is not), its puzzle worked out?
+static func _next_ready() -> bool:
+	var p: Dictionary = queue[0].plan
+	var ok := GenWarm.ready(ground_rect(int(p.at[0]), int(p.at[2]), int(p.f)))
+	# Every hall's asked for at once: ready by the time its piece comes.
+	var i := int(queue[0].piece)
+	for j in (p.halls as Array).size():
+		var h: Dictionary = p.halls[j]
+		if i <= 3 + 2 * j and not PuzzleSites.prepare(str(h.kind), int(h.seed), int(h.difficulty)) and i == 3 + 2 * j:
+			ok = false
+	return ok
 
 
 ## The temple the world would lay nearest stud `at` (regions RINGS out):

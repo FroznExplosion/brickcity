@@ -104,8 +104,9 @@ static func square_box(w, s: Dictionary, n: int, q: Vector2i, dy0: int, dy1: int
 	return [PuzzleSites._min(a, b), PuzzleSites._max(a, b)]
 
 
-static func make(w, s: Dictionary, rng: RandomNumberGenerator) -> void:
-	var dif := clampi(int(s.difficulty), 0, 2)
+## The board worked out, {} if there is none (any thread: PuzzleSites.prepare).
+static func deal(_kind: String, _sd: int, difficulty: int, rng: RandomNumberGenerator) -> Dictionary:
+	var dif := clampi(difficulty, 0, 2)
 	var n: int = SIZES[dif]
 	var band: Vector2i = BAND[dif]
 	for attempt in 200:
@@ -133,11 +134,17 @@ static func make(w, s: Dictionary, rng: RandomNumberGenerator) -> void:
 			continue
 		var pick: Array = holes[rng.randi_range(0, holes.size() - 1)]
 		var hole: Vector2i = pick[0]
-		s.data = {"n": n, "walls": walls.keys().map(func(q): return [q.x, q.y]), "hole": [hole.x, hole.y],
+		return {"n": n, "walls": walls.keys().map(func(q): return [q.x, q.y]), "hole": [hole.x, hole.y],
 				"ball": [ball.x, ball.y], "best": int(pick[1]), "rolls": 0, "in": false}
-		_lay(w, s)
-		return
 	push_warning("PuzzleRoll: no board in 200 tries")
+	return {}
+
+
+static func make(w, s: Dictionary, rng: RandomNumberGenerator) -> void:
+	var d := PuzzleSites.dealt(s, rng, deal)
+	if not d.is_empty():
+		s.data = d
+		_lay(w, s)
 
 
 static func _lay(w, s: Dictionary) -> void:

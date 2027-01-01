@@ -225,6 +225,17 @@ static func reseal(w) -> void:
 	boxes = []
 	water_boxes = []
 	var devs := {}
+	# The receivers by channel, looked through once: a look at every device for
+	# each site cost 4 ms at 25 sites, three times a temple's hall.
+	var on_channel := {}
+	for c in w.devices:
+		var d: Dictionary = w.devices[c]
+		if d.item == &"wire_receiver":
+			var ch := int(d.setting)
+			if on_channel.has(ch):
+				on_channel[ch].append(c)
+			else:
+				on_channel[ch] = [c]
 	for id in w.sites:
 		var s: Dictionary = w.sites[id]
 		if bool(s.solved):
@@ -257,12 +268,10 @@ static func reseal(w) -> void:
 		var near: Array = []
 		if w.devices.has(s.solve):
 			near.append(s.solve)
-		for c in w.devices:
-			var d: Dictionary = w.devices[c]
-			if d.item == &"wire_receiver" and int(d.setting) == int(s.channel):
-				devs[c] = true
-				mine[c] = true
-				near.append(c)
+		for c in on_channel.get(int(s.channel), []):
+			devs[c] = true
+			mine[c] = true
+			near.append(c)
 		# A gate tile bound brings the gate tiles touching it (a bridge opens
 		# as one): `near` grows while it is walked.
 		var i := 0
@@ -441,6 +450,73 @@ static func _fill(w, s: Dictionary) -> void:
 		w._edited(w.lay_fn.call(_vi(f[0]), _vi(f[1]), temple_material()))
 
 
+## PUZZLES WORKED OUT BEFORE THEY ARE LAID (Docs/FrameHunt.md 12): some kinds
+## search for theirs (gears up to 21 ms, scales, circuits, the ball), some read
+## a table of boards the first time (11-19 ms). `prepare` does that on a worker;
+## the kind's `make` then takes it (`dealt`) -- the same puzzle the seed gives
+## without, the random numbers after it too. Asked for by who lays sites ahead
+## of the player (PuzzleTemple.tend_world); anyone else's are worked out in `make`.
+static var _dealt := {}
+
+
+static func _deal_key(kind: String, sd: int, dif: int) -> String:
+	return "puzzle %s %d %d" % [kind, sd, dif]
+
+
+static func _rng_of(kind: String, sd: int) -> RandomNumberGenerator:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([kind, sd])
+	return rng
+
+
+## Is the puzzle worked out (or of a kind quick enough)? If not, a worker is at it.
+static func prepare(kind: String, sd: int, dif: int) -> bool:
+	match kind:
+		"sliding":
+			return PuzzleSlide.table_ready()
+		"sokoban":
+			return PuzzleSokoban.table_ready()
+		"crate_jam":
+			return PuzzleCrateJam.table_ready()
+	var deal := Callable()
+	match kind:
+		"gear_lock":
+			deal = PuzzleGears.deal
+		"weigh_compare":
+			if PuzzleCompare.layout_of(sd) == "balance":
+				return true
+			deal = PuzzleCompare.deal
+		"circuit_read", "circuit_fix":
+			deal = PuzzleCircuits.deal
+		"rolling_ball":
+			deal = PuzzleRoll.deal
+		_:
+			return true
+	var key := _deal_key(kind, sd, dif)
+	if _dealt.has(key):
+		return true
+	var got = GenWarm.take(key)
+	if got != null:
+		_dealt[key] = got
+		return true
+	GenWarm.ask(key, func() -> Array:
+		var rng := _rng_of(kind, sd)
+		var d: Dictionary = deal.call(kind, sd, dif, rng)
+		return [d, rng.state])
+	return false
+
+
+## Site `s`'s puzzle from `deal`: worked out already, or now.
+static func dealt(s: Dictionary, rng: RandomNumberGenerator, deal: Callable) -> Dictionary:
+	var key := _deal_key(str(s.kind), int(s.seed), int(s.difficulty))
+	if _dealt.has(key):
+		var got: Array = _dealt[key]
+		_dealt.erase(key)
+		rng.state = got[1]
+		return got[0]
+	return deal.call(str(s.kind), int(s.seed), int(s.difficulty), rng)
+
+
 ## Lay the site's puzzle from its kind and seed (the old one taken first).
 static var _generating := false
 
@@ -451,8 +527,7 @@ static func _generate(w, s: Dictionary) -> void:
 	PuzzleAqueduct.drain(w, s)   # its water (an aqueduct's), before the new layout
 	PuzzleWaterLevels.drain(w, s)   # a water-levels room's
 	_fill(w, s)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([str(s.kind), int(s.seed)])
+	var rng := _rng_of(str(s.kind), int(s.seed))
 	_level(w, s)
 	s.data = {}
 	match str(s.kind):
@@ -610,8 +685,9 @@ static func _level(w, s: Dictionary) -> void:
 	var flo := Vector3i(lo.x, y0 - COURSE, lo.z)
 	var fhi := Vector3i(hi.x, y0 - 1, hi.z)
 	# Sealed before the edits land, so the collapse holds the new floor.
+	# (Only the floor: whoever generates seals the whole site when it is laid.)
 	s.made = [[flo, fhi]]
-	reseal(w)
+	boxes.append([flo, fhi])
 	# The floor's course is cleared too, then laid: every floor cell an edit,
 	# even where the ground was stone at that height already, so the terrain
 	# grows no rocks or tufts on it (ground as generated only; MinePuzzles.md
@@ -717,7 +793,10 @@ static func at(w, s: Dictionary, u: int, v: int, dy := 0) -> Vector3i:
 
 
 static func _put(w, s: Dictionary, c: Vector3i, item: StringName, facing: int, setting := 0, extra := {}) -> bool:
-	if not w.place_device(c, item, false, true, facing, setting):
+	w.show_after = true   # once, with its extras
+	var placed: bool = w.place_device(c, item, false, true, facing, setting)
+	w.show_after = false
+	if not placed:
 		return false
 	for k in extra:
 		w.devices[c][k] = extra[k]
