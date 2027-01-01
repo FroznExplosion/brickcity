@@ -4204,9 +4204,9 @@ func _build_item_icons() -> void:
 
 ## Write the changes if there are any unsaved. `wait`: now, on this thread
 ## (leaving, generating); otherwise on a worker, checked next frame.
-## `water`: the water's part, made already (BrickFluid.take_save); without it
+## `fluid`: the water's part, made already (BrickFluid.take_save); without it
 ## it is made here, on this thread.
-func save_edits(wait := false, water := {}) -> void:
+func save_edits(wait := false, fluid := {}) -> void:
 	_water_wait = -1.0
 	if boats != null and not settings.is_empty():
 		boats.save(save_path().get_basename() + ".boats")
@@ -4215,7 +4215,7 @@ func save_edits(wait := false, water := {}) -> void:
 			return
 		WorkerThreadPool.wait_for_task_completion(_save_task)
 		_save_task = -1
-	var fluid_at := int(water.get("count", BrickFluid.change_count()))
+	var fluid_at := int(fluid.get("count", BrickFluid.change_count()))
 	var farm_dirty := farming != null and farming.store.has_dirty()
 	# Creatures penned in or near the player are saved each time (section 11 of
 	# Docs/MineCreatures.md): they move, so there is always something to write.
@@ -4261,7 +4261,7 @@ func save_edits(wait := false, water := {}) -> void:
 		regions.append([dirty[i], dirty[i + 1], BrickTerrain.get_region_edits(dirty[i], dirty[i + 1])])
 	var migrate := _migrate_old
 	var rdir := _regions_dir(path_for_regions())
-	var fluid_bytes: PackedByteArray = water.bytes if water.has("bytes") else BrickFluid.get_save()
+	var fluid_bytes: PackedByteArray = fluid.bytes if fluid.has("bytes") else BrickFluid.get_save()
 	var piece_bytes := var_to_bytes(collapse.to_save())
 	var placed_bytes := BrickTerrain.get_placed().to_byte_array()
 	var path := save_path()
@@ -4352,9 +4352,9 @@ func _autosave(delta: float) -> void:
 		_save_task = -1
 	if _water_wait >= 0.0:
 		_water_wait -= delta
-		var water := BrickFluid.take_save()
-		if not water.is_empty() or _water_wait < 0.0:
-			save_edits(false, water)
+		var fluid := BrickFluid.take_save()
+		if not fluid.is_empty() or _water_wait < 0.0:
+			save_edits(false, fluid)
 	_save_in -= delta
 	if _save_in <= 0.0:
 		_save_in = AUTOSAVE_SECONDS

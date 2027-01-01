@@ -965,7 +965,9 @@ const POOL := Vector2i(66, 34)   ## studs: a pool a boat can be sailed about in
 ## A stone block on the ground at `at` (its middle), a pool `size` studs and `deep`
 ## courses dug in its top. {lo, hi: the pool's cells}.
 func _dig(at: Vector2i, size: Vector2i, deep: int) -> Dictionary:
-	var half := size / 2 + Vector2i(6, 6)
+	@warning_ignore("integer_division")
+	var mid := size / 2
+	var half := mid + Vector2i(6, 6)
 	var low := 1 << 30
 	var top := -(1 << 30)
 	for x in range(at.x - half.x, at.x + half.x + 1, 4):
@@ -977,14 +979,14 @@ func _dig(at: Vector2i, size: Vector2i, deep: int) -> Dictionary:
 	var stone := BrickTerrain.material_names().find("stone")
 	low = mini(low, (b - deep + 1) * 3 - 5)   # (a floor of its own: no cave under it)
 	for e: Array in [[Vector3i(at.x - half.x, low - 1, at.y - half.y), Vector3i(at.x + half.x, b * 3 + 2, at.y + half.y), stone],
-			[Vector3i(at.x - size.x / 2, (b - deep + 1) * 3, at.y - size.y / 2), Vector3i(at.x + size.x / 2 - 1, b * 3 + 2, at.y + size.y / 2 - 1), 0]]:
+			[Vector3i(at.x - mid.x, (b - deep + 1) * 3, at.y - mid.y), Vector3i(at.x + mid.x - 1, b * 3 + 2, at.y + mid.y - 1), 0]]:
 		for x in range(e[0].x, e[1].x + 1, 8):   # (a fill takes 200,000 cells at most)
 			var r: Dictionary = BrickTerrain.fill_box(Vector3i(x, e[0].y, e[0].z), Vector3i(mini(x + 7, e[1].x), e[1].y, e[1].z), e[2], false)
 			if int(r.get("changed", 0)) > 0:
 				r["anchored"] = true
 				_w.terrain_edited(r)
-	check("a pool with walls", BrickTerrain.solid_at(at.x + size.x / 2 + 2, b * 3 + 1, at.y) == stone and BrickTerrain.solid_at(at.x, b * 3 + 1, at.y) == 0)
-	return {"lo": Vector3i(at.x - size.x / 2, b - deep + 1, at.y - size.y / 2), "hi": Vector3i(at.x + size.x / 2 - 1, b, at.y + size.y / 2 - 1)}
+	check("a pool with walls", BrickTerrain.solid_at(at.x + mid.x + 2, b * 3 + 1, at.y) == stone and BrickTerrain.solid_at(at.x, b * 3 + 1, at.y) == 0)
+	return {"lo": Vector3i(at.x - mid.x, b - deep + 1, at.y - mid.y), "hi": Vector3i(at.x + mid.x - 1, b, at.y + mid.y - 1)}
 
 
 func _pour(p: Dictionary, fluid: int, kind: int) -> void:
@@ -1087,6 +1089,7 @@ func _site(n: int) -> Array:
 	await _w._frames(40)
 	var out := []
 	for i in n:
+		@warning_ignore("integer_division")
 		out.append(at + Vector2i(0, (i - n / 2) * 60))
 	return out
 
@@ -1482,8 +1485,8 @@ func _moor() -> void:
 		_w._fly_to(at + Vector3(0, 4.0, -7.0), Vector3(0, -0.5, 1).normalized())
 		await _wait_ground(at)
 		await _seconds(5.0)
-		var near: Array = _w.boats.live.values().filter(func(o: Boat) -> bool: return _w.to_local(o.global_position).distance_to(at) < 3.0)
-		check("%s: in the world the boat is there" % what, near.size() == 1, "%s: %s" % [at, _w.boats.live.values().map(func(o: Boat) -> Vector3: return _w.to_local(o.global_position))])
+		var near: Array = _w.boats.live.values().filter(func(q: Boat) -> bool: return _w.to_local(q.global_position).distance_to(at) < 3.0)
+		check("%s: in the world the boat is there" % what, near.size() == 1, "%s: %s" % [at, _w.boats.live.values().map(func(q: Boat) -> Vector3: return _w.to_local(q.global_position))])
 		if near.is_empty():
 			await _shot("moor_none")
 			continue

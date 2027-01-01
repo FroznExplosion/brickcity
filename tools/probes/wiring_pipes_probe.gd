@@ -43,6 +43,9 @@ extends SceneTree
 ##            stops it; not into a solid stud, not into the other fluid;
 ##            facing up it pours into the course over it; fed by a pump, it
 ##            takes the pump's puddle and stops when that is dry.
+##   late     water that does its commands later, as the real one does: no
+##            more is drawn than is there; a cistern filled to the same level
+##            in the tick that took from it gives again.
 ##   lava     still lava gives pressure (4 deep: 4); an outlet pours lava, a
 ##            tile every 5 ticks.
 ##   leak     a shot pipe of a pressured net leaks into its cell (total kept);
@@ -140,6 +143,7 @@ func _init() -> void:
 	_pump(_w)
 	_ram(_w)
 	_outlet(_w)
+	_late(_w)
 	_leak(_w)
 	_jet(_w)
 	_pipe_bricks(_w)
@@ -148,6 +152,8 @@ func _init() -> void:
 	WiringPipes.fluid_fn = Callable()
 	WiringPipes.place_fn = Callable()
 	WiringPipes.remove_fn = Callable()
+	WiringPipes.sent_fn = Callable()
+	WiringPipes.landed_fn = Callable()
 	WiringPipes.push_fn = Callable()
 	_w.queue_free()
 	print("WIRING-PIPES-PROBE %s (%d ok, %d fail)" % ["PASS" if _fail == 0 else "FAIL", _pass, _fail])
@@ -621,6 +627,56 @@ func _total(fluid := BrickFluid.WATER) -> int:
 
 func _units(x: int, course: int, z: int) -> int:
 	return int(_fluid.get(Vector3i(x, course, z), {}).get("units", 0))
+
+
+var _late_cmds: Array[Callable] = []
+var _late_sent := 0
+var _late_done := 0
+
+
+func _late_land() -> void:
+	for c in _late_cmds:
+		c.call()
+	_late_cmds.clear()
+	_late_done = _late_sent
+
+
+func _late(w: MineWiring) -> void:
+	print("late water")
+	WiringPipes.place_fn = func(c: Vector3i, fl: int, n: int) -> void:
+		_late_sent += 1
+		_late_cmds.append(_place.bind(c, fl, n))
+	WiringPipes.remove_fn = func(c: Vector3i, n: int) -> void:
+		_late_sent += 1
+		_late_cmds.append(_remove.bind(c, n))
+	WiringPipes.sent_fn = func() -> int: return _late_sent
+	WiringPipes.landed_fn = func() -> int: return _late_done
+	_fresh(w)
+	_pond(0, 0, 1.0)
+	w.place_device(Vector3i(0, 0, 0), &"intake")
+	_run(w, Vector3i(1, 0, 0), 2)
+	var o := Vector3i(3, 0, 0)
+	w.place_device(o, &"outlet", false, false, 0)
+	var total := _total()
+	_ticks(w, 12)
+	var moved := int(w.devices[o].get("moved", 0))
+	_ok("before the water's tick: no more drawn than is there (%d of 3 tiles)" % moved, moved == 3)
+	_late_land()
+	_ok("they land: the total kept (%d, %d)" % [total, _total()], _total() == total)
+	# Filled again in every tick that takes from it; what ran out runs off.
+	for i in 3:
+		_fluid.erase(Vector3i(4, 0, 0))
+		_fluid.erase(Vector3i(4, 1, 0))
+		_pond(0, 0, 1.0)
+		_ticks(w, 12)
+		_late_land()
+	moved = int(w.devices[o].get("moved", 0))
+	_ok("filled to the same level unseen: it goes on giving (%d tiles)" % moved, moved == 12)
+	_fresh(w)
+	WiringPipes.place_fn = _place
+	WiringPipes.remove_fn = _remove
+	WiringPipes.sent_fn = Callable()
+	WiringPipes.landed_fn = Callable()
 
 
 func _outlet(w: MineWiring) -> void:

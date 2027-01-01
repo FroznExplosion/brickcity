@@ -347,8 +347,8 @@ var wires := {}
 var pipes := {}
 ## Part c (section 34): broken pipes pouring (cell -> {flow_t, moved}); each
 ## pipe net's feed (net -> intakes and pumps), worked out each tick; tiles
-## moved at a cell since the water last showed it ([cell, what] -> [units,
-## tiles]).
+## moved at a cell that the water has not done yet ("cell|what" -> the number
+## of each one's command).
 var leaks := {}
 var pipe_feed := {}
 var fluid_seen := {}

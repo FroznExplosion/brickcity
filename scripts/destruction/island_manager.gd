@@ -365,6 +365,7 @@ var standins: Node = null
 ## over, just when a big collapse had slowed it, and one coming back from a pause
 ## froze whatever was slow.
 static func clock_ms() -> int:
+	@warning_ignore("integer_division")
 	return 1 + Engine.get_physics_frames() * 1000 / Engine.physics_ticks_per_second
 
 

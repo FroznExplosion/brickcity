@@ -207,6 +207,11 @@ public:
 
     /// Cells changed (drawn state) since the world began: a save compares.
     static int64_t change_count();
+    /// Commands (place, remove...) given so far, and how many of those the
+    /// water has done. One given when commands_sent() said n is in the cells
+    /// once commands_landed() >= n; read it BEFORE the cells.
+    static int64_t commands_sent();
+    static int64_t commands_landed();
     /// The water's difference from the generated world (cells: x, course, z
     /// as int32, then st, amt, aux bytes). Never waits on a running tick.
     static PackedByteArray get_save();

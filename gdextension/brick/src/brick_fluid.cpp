@@ -177,6 +177,10 @@ int64_t g_parked_bytes = 0;
 std::unordered_map<int64_t, std::vector<int>> g_tile_secs;   ///< tile -> section courses
 std::recursive_mutex g_state;
 std::mutex g_cmd_mx;
+/// Commands sent through push_cmd (under g_cmd_mx), and how many of them the
+/// water has done: what is between the two is still on its way.
+int64_t g_cmd_sent = 0;
+std::atomic<int64_t> g_cmd_landed{ 0 };
 
 /// What the main thread waits for g_state (the worker holds it while it
 /// writes a tick's results): the worst wait since stats() last asked, and the
@@ -2907,11 +2911,14 @@ void do_tick() {
     ++g_tick;
     g_seek.clear();
     std::vector<Cmd> cmds;
+    int64_t sent = 0;
     {
         std::lock_guard<std::mutex> lk(g_cmd_mx);
         cmds.swap(g_cmds);
+        sent = g_cmd_sent;
     }
     for (const Cmd &c : cmds) apply_cmd(c);
+    g_cmd_landed.store(sent);
 
     // The player moved: frozen wakes in reach again.
     {
@@ -3199,6 +3206,7 @@ void join_wait() {
 void push_cmd(const Cmd &c) {
     std::lock_guard<std::mutex> lk(g_cmd_mx);
     g_cmds.push_back(c);
+    ++g_cmd_sent;
 }
 
 } // namespace
@@ -3236,6 +3244,7 @@ double BrickFluid::reset(double sea_m, bool sea_on) {
     {
         std::lock_guard<std::mutex> lc(g_cmd_mx);
         g_cmds.clear();
+        g_cmd_landed.store(g_cmd_sent);
     }
     {
         std::lock_guard<std::mutex> ls(g_save_mx);
@@ -4251,6 +4260,13 @@ Dictionary BrickFluid::take_save() {
 
 int64_t BrickFluid::change_count() { return g_writes.load(); }
 
+int64_t BrickFluid::commands_sent() {
+    std::lock_guard<std::mutex> lk(g_cmd_mx);
+    return g_cmd_sent;
+}
+
+int64_t BrickFluid::commands_landed() { return g_cmd_landed.load(); }
+
 int BrickFluid::set_save(const PackedByteArray &bytes) {
     if (bytes.size() < 5) return 0;
     const uint8_t *r = bytes.ptr();
@@ -4322,6 +4338,8 @@ void BrickFluid::_bind_methods() {
     ClassDB::bind_static_method("BrickFluid", D_METHOD("ray_cell", "from", "dir", "max_metres"), &BrickFluid::ray_cell);
     ClassDB::bind_static_method("BrickFluid", D_METHOD("request_far_mesh", "tx", "tz"), &BrickFluid::request_far_mesh);
     ClassDB::bind_static_method("BrickFluid", D_METHOD("change_count"), &BrickFluid::change_count);
+    ClassDB::bind_static_method("BrickFluid", D_METHOD("commands_sent"), &BrickFluid::commands_sent);
+    ClassDB::bind_static_method("BrickFluid", D_METHOD("commands_landed"), &BrickFluid::commands_landed);
     ClassDB::bind_static_method("BrickFluid", D_METHOD("prime_tile", "tx", "tz", "b_lo", "b_hi"), &BrickFluid::prime_tile,
             DEFVAL(1), DEFVAL(0));
     ClassDB::bind_static_method("BrickFluid", D_METHOD("lake_top", "x", "z"), &BrickFluid::lake_top);
