@@ -22,7 +22,7 @@ never on real saves.
 | 9 | The far tier's swap waits for the old one's bakes | 85-180 ms, now and then | FIXED: retired hidden, dropped when idle |
 | 10 | Loose ground let go all in one frame | 20-45 ms | FIXED: a few groups a frame (under 7) |
 | 11 | The water's thread frees its far sections under its lock; the eye's "am I under water" waits | 17-36 ms, now and then | FIXED: freed after the lock |
-| 12 | A temple's puzzle worked out in one frame (`PuzzleSites.make_site`) | 7-12 ms, once 44 | cause found; not fixed |
+| 12 | A temple laid: cold ground, its puzzle worked out, every part in the world asked at each edit | 10-24 ms a piece, once 52 | fixed in the most part: 11-14, once 24 |
 
 ### 1. The distant ground
 
@@ -75,11 +75,27 @@ cannot simply move to a worker), chests, wiring, drops, the JSON.
   leaves the tree once `idle()` (`_far_retired`).
 - Loose ground (`GroundCollapse._land_groups`): LAND_MS a frame, one group at least.
 
-### 12. A temple's puzzle
+### 12. A temple laid
 
-A hall's piece calls `make_site`, whose kind works its puzzle out AND builds it in the
-world in one go, so it cannot simply move to a worker: each kind wants its working-out
-split from its building. The frame's other half (~20 ms, "deferred") comes with it.
+Measured by `tools/probes/temple_cost.gd` (every kind of hall, ms a piece and where it goes, and a
+fingerprint of the cells, parts and sites laid: the same before and after all this).
+
+- **Cold ground**: nobody had asked for the rivers and rills there, so a fill built them (up to 59 ms).
+  `PuzzleTemple.tend_world` warms the whole footprint first (`GenWarm.ready`). Slabs of 3 studs, not 5,
+  four calls a second, not two.
+- **Every part asked at every edit**: `MineWiring.check` and `_poke` went through all the devices and
+  cables in the world, at each edit of the ground and each part placed (0.15 ms with 850 parts, 110
+  edits for one knight puzzle), and dearer with every temple laid. A dig paid it too. Now kept by
+  blocks of 16 studs, observers and gate tiles in lists of their own (`_index`, `_cells_in`;
+  `index_wrong` is asked after every step of five probes).
+- **`PuzzleSites.reseal`** went through the devices once a site: once now (4 -> 1.3 ms at 25 sites).
+- **Working out**: gears up to 21 ms, scales 9, the ball 7, circuits 3, the board tables 11-19 the first
+  time. On a worker before the hall's turn (`PuzzleSites.prepare`, `deal` in each kind; same puzzles).
+- **The knight room's 64 tiles** 12 a call; a part is drawn once, not twice, when laid.
+
+In the game (a trip each, other tests running part of the time): frames over 33 ms 22 -> 2, the worst
+118 -> 41. Left: a hall 11-14 ms (half its parts, half the edits), a fill of ground no tile has
+sampled up to 22.
 
 ### 6. Wiring
 
