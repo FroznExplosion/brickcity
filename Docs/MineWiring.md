@@ -1400,7 +1400,9 @@ The third step of stage 6b (section 11.2's open parts). In `wiring_pipes.gd`
   `BrickFluid.place` piles a bucket (`STACK`, 2 courses); nothing goes into a
   solid stud, into the other fluid or running water; two moves before the
   water's next tick are never taken from (or given to) one tile
-  (`w.fluid_seen`: tiles moved at a cell since the water last showed it).
+  (`w.fluid_seen`: the moves at a cell whose commands the water has not done,
+  by `BrickFluid.commands_sent` / `commands_landed`; it once went by the cell's
+  level, and a pond filled again in the same tick gave no more).
   A valve before it is its tap.
 - **Water jet** (a brick facing a way, or up): an outlet with force. It
   pushes whoever stands in front of it -- `REACH0 + p / 3` studs out (2 at no

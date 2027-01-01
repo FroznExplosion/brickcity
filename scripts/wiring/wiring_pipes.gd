@@ -79,6 +79,10 @@ const COL_WATER := Color(0.25, 0.6, 1.0)
 static var fluid_fn := Callable()
 static var place_fn := Callable()
 static var remove_fn := Callable()
+## A probe's late water: () -> commands given so far, and done so far. Without
+## them a probe's water does each at once.
+static var sent_fn := Callable()
+static var landed_fn := Callable()
 ## (w, box AABB terrain frame, velocity m/s terrain frame) -> how many bodies
 ## it pushed. A probe's own; the real one shoves the player and creatures.
 static var push_fn := Callable()
@@ -604,10 +608,11 @@ static func _feed_fluid(w, feeds: Array) -> int:
 ## One tile of a feed's still fluid to course cell `into`: the feed with the
 ## most pressure that still has a tile to give (an intake's column from its
 ## top down, a pump's puddle), and only if `into` has room for it and holds
-## no other fluid and no running water. Both ends are counted against what
-## the water last showed (`w.fluid_seen`): its commands land on its next tick,
-## so two moves before it are never taken from one tile.
+## no other fluid and no running water. Both ends count the moves the water
+## has not done yet (`w.fluid_seen`): its commands land on its next tick, so
+## two moves before it are never taken from one tile.
 static func move_tile(w, feeds: Array, into: Vector3i) -> bool:
+	var landed := _landed()   # before the cells are read: it may tick in between
 	var order := feeds.duplicate()
 	order.sort_custom(func(a, b): return int(w.devices[a].out) > int(w.devices[b].out) if w.devices.has(a) and w.devices.has(b) else false)
 	for fc in order:
@@ -617,20 +622,20 @@ static func move_tile(w, feeds: Array, into: Vector3i) -> bool:
 		if int(d.out) <= 0:
 			continue
 		var fl := int(d.get("fluid", BrickFluid.WATER))
-		var from := _draw_cell(w, fc, d, fl)
+		var from := _draw_cell(w, fc, d, fl, landed)
 		if from == Vector3i(WHOLE_X, 0, 0):
 			continue
-		var to := _target(w, into, fl)
+		var to := _target(w, into, fl, landed)
 		if to == Vector3i(WHOLE_X, 0, 0):
 			return false
-		_take(w, from, "draw")
-		_take(w, to, "give")
 		if place_fn.is_valid():
 			place_fn.call(to, fl, 1)
 			remove_fn.call(from, 1)
 		else:
 			BrickFluid.place(to, fl, BrickFluid.STILL, 1)
 			BrickFluid.remove(from, 1)
+		_take(w, from, "draw")
+		_take(w, to, "give")
 		return true
 	return false
 
@@ -639,7 +644,7 @@ static func move_tile(w, feeds: Array, into: Vector3i) -> bool:
 ## full and the water slow to spread from it -- piled into the course over it
 ## (as BrickFluid.place piles a pour). Not into a solid stud, the other fluid
 ## or running water.
-static func _target(w, into: Vector3i, fl: int) -> Vector3i:
+static func _target(w, into: Vector3i, fl: int, landed: int) -> Vector3i:
 	for up in STACK:
 		var cell := into + Vector3i(0, up, 0)
 		if w._solid(Vector3i(cell.x, cell.y * COURSE, cell.z)):
@@ -649,7 +654,7 @@ static func _target(w, into: Vector3i, fl: int) -> Vector3i:
 		if ifl != 0 and (ifl != fl or int(info.get("kind", -1)) != BrickFluid.STILL):
 			break   # the other fluid, or running water: nothing goes
 		var room := int(info.get("capacity", COURSE)) * 2 - int(info.get("units", 0))
-		if _count(w, cell, info, "give") * 2 + 2 <= room:
+		if _count(w, cell, landed, "give") * 2 + 2 <= room:
 			return cell
 	return Vector3i(WHOLE_X, 0, 0)
 
@@ -661,7 +666,7 @@ const STACK := 2
 
 ## Where a feed gives a tile from: an intake's column from its top down to
 ## its own course, a pump's puddle; the first with a tile not yet taken.
-static func _draw_cell(w, fc: Vector3i, d: Dictionary, fl: int) -> Vector3i:
+static func _draw_cell(w, fc: Vector3i, d: Dictionary, fl: int, landed: int) -> Vector3i:
 	var cells: Array[Vector3i] = []
 	if kind(d.item) == "pump":
 		if d.has("draw"):
@@ -683,28 +688,40 @@ static func _draw_cell(w, fc: Vector3i, d: Dictionary, fl: int) -> Vector3i:
 		var info := _info(w, cell)
 		if int(info.get("fluid", 0)) != fl or int(info.get("kind", -1)) != BrickFluid.STILL:
 			continue
-		if int(info.get("units", 0)) - _count(w, cell, info, "draw") * 2 >= 2:
+		if int(info.get("units", 0)) - _count(w, cell, landed, "draw") * 2 >= 2:
 			return cell
 	return Vector3i(WHOLE_X, 0, 0)
 
 
-## Tiles already moved at `cell` (`what`: draw or give) since the water last
-## changed there.
-static func _count(w, cell: Vector3i, info: Dictionary, what: String) -> int:
+## Tiles moved at `cell` (`what`: draw or give) that the water has not done
+## yet. By the command, not by the cell's level: a pond filled up again in the
+## tick that took from it never looked changed, and gave no more.
+static func _count(w, cell: Vector3i, landed: int, what: String) -> int:
 	var key := "%d,%d,%d|%s" % [cell.x, cell.y, cell.z, what]
-	var rec = w.fluid_seen.get(key)
-	var u := int(info.get("units", 0))
-	if rec == null or int(rec[0]) != u:
-		w.fluid_seen[key] = [u, 0]
+	if not w.fluid_seen.has(key):
 		return 0
-	return int(rec[1])
+	var on_way: Array = w.fluid_seen[key]
+	while not on_way.is_empty() and int(on_way[0]) <= landed:
+		on_way.pop_front()
+	if on_way.is_empty():
+		w.fluid_seen.erase(key)
+	return on_way.size()
 
 
+## A tile moved there: call it once its commands are given.
 static func _take(w, cell: Vector3i, what: String) -> void:
+	if place_fn.is_valid() and not sent_fn.is_valid():
+		return
 	var key := "%d,%d,%d|%s" % [cell.x, cell.y, cell.z, what]
-	var rec = w.fluid_seen.get(key)
-	if rec != null:
-		rec[1] = int(rec[1]) + 1
+	if not w.fluid_seen.has(key):
+		w.fluid_seen[key] = []
+	w.fluid_seen[key].append(int(sent_fn.call()) if sent_fn.is_valid() else BrickFluid.commands_sent())
+
+
+static func _landed() -> int:
+	if landed_fn.is_valid():
+		return int(landed_fn.call())
+	return 0 if place_fn.is_valid() else BrickFluid.commands_landed()
 
 
 ## A jet's box (terrain frame, metres): 1..reach studs out of its front (a
