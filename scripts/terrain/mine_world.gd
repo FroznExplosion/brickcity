@@ -301,6 +301,9 @@ func _ready() -> void:
 	# Calm ground (Docs/TerrainGen2.md 31): slopes, tiles, rocks and tufts by
 	# the place; -- --busy-ground for the old rolls a piece.
 	BrickTerrain.set_calm_ground(not "--busy-ground" in OS.get_cmdline_user_args())
+	# The ramp test (Docs/TerrainRegions.md 14.13): the surface's slopes follow
+	# the land, every step a ramp; -- --ramps, off without it. Drawn only.
+	BrickTerrain.set_ramps("--ramps" in OS.get_cmdline_user_args())
 	TerrainTile.ramps_enabled = not "--no-ramps" in OS.get_cmdline_user_args()
 	# The top course laid on the ground's bond, so it sits staggered on the
 	# courses under it like real LEGO (Docs/TerrainBond.md).
@@ -506,6 +509,10 @@ func _ready() -> void:
 		elif "--gate=cliff" in OS.get_cmdline_user_args():
 			# A cliff face's picture (Docs/TerrainRegions.md 15.10).
 			_farm_gate = preload("res://tools/shots/cliff_gate.gd").new()
+			_farm_gate.run(self)
+		elif "--gate=ramps" in OS.get_cmdline_user_args():
+			# One hillside, for ramps on and off (Docs/TerrainRegions.md 14.13).
+			_farm_gate = preload("res://tools/shots/ramps_gate.gd").new()
 			_farm_gate.run(self)
 		elif "--gate=looks" in OS.get_cmdline_user_args():
 			# The picture options side by side (Docs/RenderPlan.md 9).
@@ -2853,6 +2860,8 @@ func _detail_radius() -> int:
 		return -2
 	if _detail_old:
 		return -1
+	if BrickTerrain.get_ramps():
+		return -1   # the ramp test's ramps, on every scatter tile
 	var reach := 0.0
 	for kind in TerrainTile.DETAIL_KINDS:
 		reach = maxf(reach, float(TerrainTile.DETAIL_KINDS[kind][2]))
