@@ -84,9 +84,10 @@ func open(p_host: Node, design: Dictionary, path: String) -> void:
 		if j is Dictionary:
 			left = j
 	for b: Dictionary in design.get("boats", []):
-		var key := "%d,%d" % [int(b.x), int(b.z)]
-		var home := Transform3D(facing(float(b.get("yaw", 0.0))), Vector3(int(b.x) * 0.35, 0, int(b.z) * 0.35))
-		berths.append({"key": key, "at": home, "home": home, "own": false, "model": "", "seed": absi(key.hash()) % 97 + 1, "gone": PackedInt32Array()})
+		var model := str(b.get("model", ""))
+		var key := "%d,%d%s" % [int(b.x), int(b.z), model]
+		var home := Transform3D(facing(float(b.get("yaw", 0.0))), Vector3(int(b.x) * 0.35, float(b.get("y", 0.5)) - 0.5, int(b.z) * 0.35))
+		berths.append({"key": key, "at": home, "home": home, "own": false, "model": model, "high": b.has("y"), "inland": b.has("y"), "seed": absi(key.hash()) % 97 + 1, "gone": PackedInt32Array()})
 		_as_left(berths.back(), left.get(key))
 	for key: String in left:
 		if left[key] is Dictionary and bool(left[key].get("own", false)):
@@ -100,6 +101,7 @@ func _as_left(b: Dictionary, was) -> void:
 	var at = was.get("at") if was is Dictionary else was
 	if at is Array and at.size() >= 3:
 		b.at = Transform3D(Basis(Vector3.UP, float(at[2])), Vector3(float(at[0]), 0, float(at[1])))
+		b["high"] = false
 		if at.size() == 4:   # (not on the sea: how high)
 			b.at.origin.y = float(at[3])
 			b["high"] = true
@@ -526,6 +528,7 @@ func _give_up_sunk() -> void:
 		print("[boats] %s sunk" % b.key)
 		_put_away(b.key)
 		b.at = b.home
+		b["high"] = bool(b.get("inland", false))
 		b.gone = PackedInt32Array()
 		b.under = 0.0
 		b["wait"] = true

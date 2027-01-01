@@ -217,7 +217,12 @@ water is calm. Where it was left is kept (`<world>.boats`).
     stem clicked to nothing, and the first hit took the bow off. `boat_probe` checks both.
   - Two stretches of hold: with one holed it lies swamped at the surface and can be mended;
     with both it sinks. (Three: one blast opened two, and it sank at once.)
-  - The designer's Boat tool still places the big one only.
+- **The designer's Boat tool** places either, on the sea or on a lake or river over it. A
+  `boats` entry has `model` ("small") and, off the sea, `y`: the top of its water
+  (`Shapes.boat_at`, from the preview's own cells). With no room as it is turned it is laid
+  along the water if that fits. Moved, turned or stamped, it is put on the water there; Find
+  problems finds one without room or whose water has changed height (fixed by a button).
+  Gate: `--part=moor`.
 
 ## 11. Walk here
 

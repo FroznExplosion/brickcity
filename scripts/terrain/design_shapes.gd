@@ -15,6 +15,8 @@ const SAND := 3                  ## brick_terrain.h MAT_SAND
 const BOAT_WIDTH := 6.4
 const BOAT_HIGH := 4.2
 const BOAT_DEEP := 1.7
+## ... and the small one's.
+const SMALL_ROOM := [4.2, 3.2, 1.0]
 
 
 ## A facing (PuzzleTemple.SIDES: +x, -x, +z, -z) a quarter on, as `place` turns.
@@ -27,6 +29,90 @@ static func sea_m(gen: Dictionary) -> float:
 
 static func ground(pv: WorldPreview, gen: Dictionary, x: float, z: float) -> float:
 	return float(pv.column(floori(x), floori(z)).height_m) + float(gen.get("sea_m", 20.0))
+
+
+## Where a boat of the design's, `b` {x, z, yaw, model}, lies as the world is now:
+## {"berth": it has room, "ok": and a way to the open sea (on a lake or river: as
+## berth), "sea", "y" (metres: the top of the water it is on), "yaw" (on a river:
+## turned along it if it has no room as it was), "at", "text": what is wrong}.
+static func boat_at(pv: WorldPreview, gen: Dictionary, b: Dictionary) -> Dictionary:
+	var small: bool = str(b.get("model", "")) == "small"
+	var out := _inland(pv, gen, b)
+	if out.is_empty():
+		var w := pv.boat_way(int(b.x), int(b.z), SMALL_ROOM[0], SMALL_ROOM[1], SMALL_ROOM[2]) if small \
+				else pv.boat_way(int(b.x), int(b.z), BOAT_WIDTH, BOAT_HIGH, BOAT_DEEP)
+		out = {"berth": bool(w.berth), "ok": bool(w.ok), "sea": true, "y": sea_m(gen), "yaw": float(b.yaw), "at": w.at, "text": ""}
+		if not out.berth:
+			out.text = "A small boat has no room where it lies: it needs water 1 m deep, 4 m wide and 3 m of air." if small \
+					else "A boat has no room where it lies: it needs water 2 m deep, 7 m wide and 4 m of air."
+		elif not out.ok:
+			out.text = "A boat cannot get out to the open sea."
+	elif not out.berth:
+		out.text = "A small boat has no room here: it needs 7 m of water to lie along." if small \
+				else "The big boat has no room here: it needs 15 m of water to lie along. The small one may fit."
+	return out
+
+
+## ... on a lake or river over the sea; {} if (x, z) is not in one.
+static func _inland(pv: WorldPreview, gen: Dictionary, b: Dictionary) -> Dictionary:
+	const WATER := 4   # terrain_biomes.h PV_WATER; 0 sky, 16 on cave air
+	const NY := 54
+	var x := int(b.x)
+	var z := int(b.z)
+	var top := int(pv.column(x, z).top_b) + 36
+	var mid := pv.block(x, z, 1, 1, top, 1, NY, 0, 1)
+	var k0 := -1
+	for k in range(1, NY):
+		var over: int = mid[k * 4 - 1]
+		if mid[k * 4 + 3] == WATER and (over == 0 or over >= 16):
+			k0 = k
+			break
+	var level := top - k0   # its top course
+	if k0 < 0 or level < roundi(sea_m(gen) / 0.42):
+		return {}
+	var size := BoatBuild.size_of(str(b.get("model", "")))
+	var up := ceili((3.2 if size.x < 10.0 else BOAT_HIGH) / 0.42)
+	# Every second column round it, from the air it needs down to its water.
+	var half := ceili((size.length() * 0.5 + 0.3) / STUD / 2.0)
+	var n := half * 2 + 1
+	var cells := pv.block(x - half * 2, z - half * 2, 2, n, level + up, 1, up + 1, 0, n)
+	var free := PackedByteArray()
+	for j in n:
+		for i in n:
+			var good := cells[((j * (up + 1) + up) * n + i) * 4 + 3] == WATER
+			for k in up:
+				var c := cells[((j * (up + 1) + k) * n + i) * 4 + 3]
+				good = good and (c == 0 or c >= 16)
+			free.append(int(good))
+	var share := func(yaw: float) -> float:
+		var f := Vector2(cos(yaw), -sin(yaw))
+		var got := 0
+		for a in range(-6, 7):
+			for s in range(-2, 3):
+				var p := f * (a / 6.0 * (size.x * 0.5 + 0.1)) + Vector2(-f.y, f.x) * (s / 2.0 * (size.y * 0.5 + 0.1))
+				got += free[(roundi(p.y / STUD / 2.0) + half) * n + roundi(p.x / STUD / 2.0) + half]
+		return got / 65.0
+	var yaw := float(b.yaw)
+	var best: float = share.call(yaw)
+	if best < 0.97:
+		for t in range(1, 24):
+			var y := float(b.yaw) + t * PI / 24.0
+			var s: float = share.call(y)
+			if s > best + 0.01:
+				best = s
+				yaw = y
+	return {"berth": best >= 0.97, "ok": best >= 0.97, "sea": false, "y": (level + 1) * 0.42, "yaw": fposmod(yaw, TAU) if best >= 0.97 else float(b.yaw),
+			"at": Vector2i(x, z), "text": ""}
+
+
+## It put on the water where it is: `y` if that is not the sea. What boat_at says.
+static func float_boat(pv: WorldPreview, gen: Dictionary, b: Dictionary) -> Dictionary:
+	var w := boat_at(pv, gen, b)
+	b.erase("y")
+	if not w.sea:
+		b["y"] = snappedf(float(w.y), 0.01)
+		b.yaw = w.yaw
+	return w
 
 
 static func _pt(p: Array, at: Vector3) -> void:
@@ -345,7 +431,7 @@ static func place(lists: Dictionary, at: Vector2, to: Vector2, turns: int, flip:
 			var p: Vector2 = f.call(t.x, t.z)
 			t.x = roundi(p.x)
 			t.z = roundi(p.y)
-			if name == "springs":
+			if name == "springs" or (name == "boats" and t.has("y")):
 				t.y = float(t.y) + dy
 			if t.has("yaw"):
 				t.yaw = float(t.yaw) * (-1.0 if flip else 1.0) + (PI if flip else 0.0) - posmod(turns, 4) * PI * 0.5

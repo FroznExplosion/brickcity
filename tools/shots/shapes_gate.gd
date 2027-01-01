@@ -2,7 +2,7 @@ extends RefCounted
 ## -- --gate=shapes (Docs/WorldDesigner.md 9-13): the designer's big shapes used
 ## the player's way, then the world they made stood in.
 ##
-##   godot --path . scenes/terrain_test.tscn -- --gate=shapes [--part=tools|sea|land|bridges|sites|boat|pool|drain|small|lava|lake|little|dregs|creek]
+##   godot --path . scenes/terrain_test.tscn -- --gate=shapes [--part=tools|sea|land|bridges|sites|boat|pool|drain|small|lava|lake|little|dregs|creek|moor]
 ##
 ## tools  every new tool clicked once: a cave shape, an overhang, an arch, a
 ##        bridge, a trail over a river, a stamp kept, turned and put down; moved,
@@ -28,6 +28,8 @@ extends RefCounted
 ## little the small boat: on a pool the big one cannot sail, boarded, sailed, the
 ##        world opened again, holed and mended, taken up.
 ## dregs  the small boat on finite water, drained, then on lava.
+## moor   the designer's Boat tool: a small boat on a river and on a lake, moved,
+##        turned, kept in a stamp, found when its water has gone; in the world they float.
 ## creek  the small boat on the nearest river too narrow for the big one.
 ##
 ## user://dev/shapes_*.png; "[shapes-gate] PASS" at the end.
@@ -61,7 +63,7 @@ func _run() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--part="):
 			part = a.get_slice("=", 1)
-	for p: Array in [["tools", _tools], ["sea", _sea], ["land", _land], ["bridges", _bridges], ["sites", _sites], ["boat", _boat], ["pool", _pool], ["drain", _drain], ["small", _small], ["lava", _lava], ["lake", _lake], ["little", _little], ["dregs", _dregs], ["creek", _creek]]:
+	for p: Array in [["tools", _tools], ["sea", _sea], ["land", _land], ["bridges", _bridges], ["sites", _sites], ["boat", _boat], ["pool", _pool], ["drain", _drain], ["small", _small], ["lava", _lava], ["lake", _lake], ["little", _little], ["dregs", _dregs], ["creek", _creek], ["moor", _moor]]:
 		if part == "" or part == p[0]:
 			await (p[1] as Callable).call()
 	print("[shapes-gate] %s" % ("PASS" if _fails == 0 else "%d FAILED" % _fails))
@@ -1362,6 +1364,134 @@ func _dregs() -> void:
 	await _sail_pool(b, p, "small, finite lava", 1.0)
 	await _gone(b)
 	_w.save_edits(true)
+
+
+## The designer's boats off the sea.
+func _moor() -> void:
+	await _open()
+	var T: Dictionary = z.Tool
+	var gen: Dictionary = z.menu.s.gen
+	# A river, and a lake or pond, each with room for the small boat.
+	var spots := {}
+	for r in range(60, 9000, 40):
+		for a in 32:
+			var q := Vector2i(int(r * cos(a * TAU / 32)), int(r * sin(a * TAU / 32)))
+			if not z.pv.wet(q.x, q.y, 1, 1, 1):
+				continue
+			var kind := "river" if bool(z.pv.column(q.x, q.y).river) else "lake"
+			if spots.has(kind):
+				continue
+			var w := Shapes.boat_at(z.pv, gen, {"x": q.x, "z": q.y, "yaw": 0.0, "model": "small"})
+			if not w.sea and w.ok and float(w.y) > Shapes.sea_m(gen) + 1.0:
+				spots[kind] = q
+		if spots.size() == 2:
+			break
+	print("[shapes-gate]   spots %s" % spots)
+	check("a river and a lake with room", spots.size() == 2, str(spots))
+	z._set_tool(T.BOAT)
+	z.boat_model = "small"
+	z._set_tool(T.BOAT)
+	for kind: String in spots:
+		var q: Vector2i = spots[kind]
+		var n: int = z.d.boats.size()
+		await _look(q, 0.5)
+		await _click(Vector2(q))
+		await _quiet()
+		check("%s: a click puts a small boat there" % kind, z.d.boats.size() == n + 1 and str(z.d.boats[-1].get("model", "")) == "small" and z.d.boats[-1].has("y"),
+				"%s | %s" % [z._status.text, z.d.boats])
+		await _shot("moor_" + kind)
+	z.find_problems()
+	await _quiet()
+	check("no trouble found with them", z._problems.is_empty(), str(z._problems.map(func(p: Dictionary) -> String: return p.text)))
+	# On land it says so; undone.
+	var dry := _flat()
+	await _look(dry, 0.5)
+	await _click(Vector2(dry))
+	await _quiet()
+	check("on land it says there is no room", z._status.text.contains("no room"), z._status.text)
+	z.undo()
+	await _quiet()
+	# Taken, turned across and back, dragged off to the land and undone.
+	if spots.has("lake"):
+		z._set_tool(T.MOVE)
+		z._take(Vector3(spots.lake.x, 0, spots.lake.y), false)
+		check("Move takes the small boat", z._sel_name() == "A small boat", z._sel_name())
+		z.push_undo()
+		z._shift_sel(Vector2(dry - spots.lake), 0, 0.0)
+		check("moved off the water it says so", z._status.text.contains("no room") and not z.d.boats[-1].has("y"), z._status.text)
+		z.undo()
+		await _quiet()
+	check("... undone, both are as they were", z.d.boats.size() == spots.size() and z.d.boats.all(func(b: Dictionary) -> bool: return b.has("y")), str(z.d.boats))
+	# In a stamp: with its land, put down on dry ground elsewhere.
+	if spots.has("lake"):
+		z.radius = 40.0
+		z.keep_stamp(spots.lake, "gate boat")
+		var kept := Stamps.read("gate boat")
+		check("a stamp of the lake has its boat, and is not the sea's", not bool(kept.sea) and kept.lists.boats.size() == 1 and kept.lists.boats[0].has("y"), str(kept.lists.boats))
+		z._set_tool(T.STAMP)
+		z.stamp_pick = "gate boat"
+		var n: int = z.d.boats.size()
+		await _look(spots.lake, 0.5)
+		await _click(Vector2(spots.lake))
+		await _quiet()
+		check("... put down there, it is on the water", z.d.boats.size() == n + 1 and z.d.boats[-1].has("y") and z.d.boats[-1].model == "small", "%s %s" % [z._status.text, z.d.boats])
+		z.undo()
+		await _quiet()
+		Stamps.drop("gate boat")
+	# Narrow water: laid along it, and not for the big one.
+	var turned := 0
+	var only := 0
+	for r in range(60, 5000, 40):
+		for a in 32:
+			var q := Vector2i(int(r * cos(a * TAU / 32)), int(r * sin(a * TAU / 32)))
+			if turned + only > 8 or not z.pv.wet(q.x, q.y, 1, 1, 1):
+				continue
+			var s := {"x": q.x, "z": q.y, "yaw": 0.0, "model": "small"}
+			var w := Shapes.boat_at(z.pv, gen, s)
+			if w.sea or not w.ok:
+				continue
+			turned += int(float(w.yaw) != 0.0)
+			only += int(not Shapes.boat_at(z.pv, gen, {"x": q.x, "z": q.y, "yaw": 0.0}).ok)
+	check("on narrow water it is turned along it, where the big one has no room", turned > 0 and only > 0, "%d turned, %d for the small one only" % [turned, only])
+	# A wrong height is found and put right.
+	if not z.d.boats.is_empty():
+		var y := float(z.d.boats[0].y)
+		z.d.boats[0].y = y + 5.0
+		z.changed()
+		z.find_problems()
+		await _quiet()
+		check("a boat over its water is found", z._problems.size() == 1 and z._problems[0].fix == "float", str(z._problems))
+		if not z._problems.is_empty():
+			z.fix(z._problems[0])
+			await _quiet()
+		check("... and fixed", is_equal_approx(float(z.d.boats[0].y), y))
+	# In the world.
+	var list: Array = z.d.boats.duplicate(true)
+	z._walk_there(Vector3(list[0].x, float(list[0].y) + 3.0, list[0].z))
+	z = null
+	for i in 1200:
+		await _w.get_tree().process_frame
+		if _w._menu == null and _w.pawn != null and _w.origin_shift != Vector3.INF:
+			break
+	_w.mobs.auto = false
+	for i in list.size():
+		var b: Dictionary = list[i]
+		var what: String = spots.keys()[i]
+		var at := Vector3(b.x * 0.35, float(b.y), b.z * 0.35)
+		_w.set_on_foot(false)
+		_w._fly_to(at + Vector3(0, 4.0, -7.0), Vector3(0, -0.5, 1).normalized())
+		await _wait_ground(at)
+		await _seconds(5.0)
+		var near: Array = _w.boats.live.values().filter(func(o: Boat) -> bool: return _w.to_local(o.global_position).distance_to(at) < 3.0)
+		check("%s: in the world the boat is there" % what, near.size() == 1, "%s: %s" % [at, _w.boats.live.values().map(func(o: Boat) -> Vector3: return _w.to_local(o.global_position))])
+		if near.is_empty():
+			await _shot("moor_none")
+			continue
+		var o: Boat = near[0]
+		var under := o.level - _keel_y(o)
+		check("... small, afloat or on the bed, its water as high as the designer said", o.data.model == "small" and o.kind == 1 and o.wet > 0.9 and absf(o.level - _w.global_position.y - float(b.y)) < 0.45
+				and o.global_basis.y.y > 0.97 and (absf(under - o.calm_draft()) < 0.15 or o.aground < 0.5), "%s, level %.2f of %.2f, %.0f%% over it, %.2f m under of %.2f" % [o.data.model, o.level - _w.global_position.y, b.y, o.wet * 100.0, under, o.calm_draft()])
+		await _shot("moor_%s_world" % what)
 
 
 ## A river the small boat has room on and the big one has not.
