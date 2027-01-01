@@ -372,15 +372,19 @@ static func slope_curved() -> ArrayMesh:
 ## steps along both near sides, its top falling to the far corner. Outside:
 ## the step's corner at the origin only, its top falling to the three
 ## others. A brick tall at the step, a lip at the low edge, as slope(1).
-static func slope_corner(inside: bool) -> ArrayMesh:
+## `depth` studs square and `courses` tall (the ramp test's outside corners,
+## TerrainRegions.md 14.13).
+static func slope_corner(inside: bool, depth := 1, courses := 1) -> ArrayMesh:
 	var id := "in" if inside else "out"
+	if depth != 1 or courses != 1:
+		id += "_%d_%d" % [depth, courses]
 	if _slopes.has(id):
 		return _slopes[id]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var e := STUD * 0.01
-	var s := STUD - e
-	var h := PLATE * 3.0
+	var s := STUD * depth - e
+	var h := PLATE * 3.0 * courses
 	var lip := PLATE * 0.35
 	var k := (h - lip) / (s - e)
 	var nx := Vector3(k, 1.0, 0.0).normalized()   # falls along +x

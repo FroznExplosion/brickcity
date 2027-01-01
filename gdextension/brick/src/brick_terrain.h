@@ -1374,6 +1374,10 @@ public:
     /// Calm ground (Docs/TerrainGen2.md 31): slopes, tiles, rocks and tufts
     /// by the place, not a roll a piece. On by default.
     static void set_calm_ground(bool on);
+    /// Ramps that follow the land (Docs/TerrainRegions.md 14.13), a look
+    /// test: in place of the surface's edge slopes, which must be on. OFF.
+    static void set_ramps(bool on);
+    static bool get_ramps();
     static bool get_calm_ground();
     /// A detail piece's name (Docs/TerrainRegions.md 14.4): its kind (the
     /// DetailKind / TerrainTile.DETAIL_KINDS order), world origin, Y and Z.

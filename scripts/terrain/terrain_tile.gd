@@ -667,7 +667,7 @@ func _refill_instances() -> void:
 			stride = FLOATS_PER_SKY_STUD if sky else FLOATS_PER_INSTANCE
 		elif kind == "Tufts" or kind == "Pebbles":
 			buf = _data.get(kind.to_lower(), PackedFloat32Array())
-		elif DETAIL_KINDS.has(kind):
+		elif LAYERS.has(kind):
 			buf = _detail_buffer(kind)
 			stride = _detail_stride()
 		elif kind == "Bricks":
@@ -687,7 +687,7 @@ func _refill_instances() -> void:
 	if _studs_shown:
 		_add_studs(_near)
 	if _scatter:
-		for kind in DETAIL_KINDS:
+		for kind in LAYERS:
 			if not have.has(kind) and not DETAIL_GUESTS.has(kind):
 				_want_details()
 				break
@@ -758,8 +758,8 @@ func light_fits(d: Dictionary) -> String:
 		# A deep section's rewrite has no underground part (none: 0).
 		if have != int(d.get("verts_" + pair[1], 0 if pair[1] == "under" else -1)):
 			return "vertices"
-	for kind in DETAIL_KINDS:
-		var key: String = DETAIL_KINDS[kind][0]
+	for kind in LAYERS:
+		var key: String = LAYERS[kind][0]
 		if (d.get(key, PackedFloat32Array()) as PackedFloat32Array).size() \
 				!= (_data.get(key, PackedFloat32Array()) as PackedFloat32Array).size():
 			return "detail"
@@ -787,14 +787,14 @@ func apply_light(d: Dictionary) -> String:
 		_drawn_hash.erase(pair[0])
 	var studs: PackedFloat32Array = d.get("studs", PackedFloat32Array())
 	_data["studs"] = studs
-	for kind in DETAIL_KINDS:
-		_data[DETAIL_KINDS[kind][0]] = d.get(DETAIL_KINDS[kind][0], PackedFloat32Array())
+	for kind in LAYERS:
+		_data[LAYERS[kind][0]] = d.get(LAYERS[kind][0], PackedFloat32Array())
 	for pair in _mms:
 		var kind: String = pair[0]
 		var buf := PackedFloat32Array()
 		if kind.begins_with("StudsSky"):
 			buf = studs
-		elif DETAIL_KINDS.has(kind):
+		elif LAYERS.has(kind):
 			buf = _detail_buffer(kind)
 		else:
 			continue
@@ -873,13 +873,13 @@ func set_scatter(on: bool) -> void:
 		# slots of the shader-instance buffer (InstanceCensus), and the cave
 		# tier's sections out of reach filled it (2026-12-03).
 		_shed(func(kind: String) -> bool:
-				return kind == "Tufts" or kind == "Pebbles" or DETAIL_KINDS.has(kind))
+				return kind == "Tufts" or kind == "Pebbles" or LAYERS.has(kind))
 
 
 ## A detail node's instances: its kind's array, then its guests'
 ## (DETAIL_GUESTS) in order.
 func _detail_buffer(kind: String) -> PackedFloat32Array:
-	var buf: PackedFloat32Array = _data.get(DETAIL_KINDS[kind][0], PackedFloat32Array())
+	var buf: PackedFloat32Array = _data.get(LAYERS[kind][0], PackedFloat32Array())
 	for g in DETAIL_GUESTS:
 		if DETAIL_GUESTS[g] == kind:
 			var more: PackedFloat32Array = _data.get(DETAIL_KINDS[g][0], PackedFloat32Array())
@@ -918,7 +918,7 @@ func _want_details() -> void:
 func _make_details() -> void:
 	if not (_scatter and _detail and _instances_done) or _data.is_empty() or detail_scale <= 0.0:
 		return
-	for kind in DETAIL_KINDS:
+	for kind in LAYERS:
 		_add_detail(kind)
 
 
@@ -982,7 +982,7 @@ func set_detail(on: bool) -> void:
 	if on and _scatter and _instances_done:
 		_want_details()
 	if not on:
-		_shed(func(kind: String) -> bool: return DETAIL_KINDS.has(kind))
+		_shed(func(kind: String) -> bool: return LAYERS.has(kind))
 
 
 ## THE GROUND'S DETAIL LAYER (Docs/TerrainRegions.md 14): pieces the ground's
@@ -1009,6 +1009,25 @@ const DETAIL_KINDS := {
 	"SlopeCornersInvIn": ["slope_corners_inv_in", "corner_in", 30.0],
 	"SlopeCornersInvOut": ["slope_corners_inv_out", "corner_out", 30.0],
 }
+## THE RAMP TEST'S LAYERS (Docs/TerrainRegions.md 14.13; BrickTerrain.
+## set_ramps, the mine world's `-- --ramps`): ramps as long as the ground in
+## front of their step, and their outside corners; the mesh id is ramp or
+## rampout _ studs deep _ courses tall. Drawn only, and apart from
+## DETAIL_KINDS on purpose: no hits, breaking, items or collision. Drawn
+## further than the slopes (at Medium 42 m: every near tile), as a hillside
+## that turns to steps half way up is not one.
+const RAMP_LAYERS := {
+	"Ramps11": ["ramp_1_1", "ramp_1_1", 60.0], "Ramps21": ["ramp_2_1", "ramp_2_1", 60.0],
+	"Ramps31": ["ramp_3_1", "ramp_3_1", 60.0], "Ramps41": ["ramp_4_1", "ramp_4_1", 60.0],
+	"Ramps12": ["ramp_1_2", "ramp_1_2", 60.0], "Ramps22": ["ramp_2_2", "ramp_2_2", 60.0],
+	"Ramps13": ["ramp_1_3", "ramp_1_3", 60.0],
+	"RampsOut11": ["ramp_out_1_1", "rampout_1_1", 60.0], "RampsOut21": ["ramp_out_2_1", "rampout_2_1", 60.0],
+	"RampsOut31": ["ramp_out_3_1", "rampout_3_1", 60.0], "RampsOut41": ["ramp_out_4_1", "rampout_4_1", 60.0],
+	"RampsOut12": ["ramp_out_1_2", "rampout_1_2", 60.0], "RampsOut22": ["ramp_out_2_2", "rampout_2_2", 60.0],
+	"RampsOut13": ["ramp_out_1_3", "rampout_1_3", 60.0],
+}
+## Everything drawn as a detail layer: the kinds, then the ramp test's.
+static var LAYERS: Dictionary = DETAIL_KINDS.merged(RAMP_LAYERS)
 ## Kinds drawn in another kind's node (same mesh, same range): one MultiMesh
 ## the fewer a tile, for the cave corners (Docs/TerrainRegions.md 14.12).
 ## Their arrays, hits, breaking and save keys stay their own; only the node is
@@ -1025,6 +1044,10 @@ static var _detail_sky_material: ShaderMaterial = null
 
 
 static func detail_mesh(id: String) -> Mesh:
+	if id.begins_with("ramp"):
+		var n := id.split("_")
+		return PieceMeshes.slope(int(n[1]), int(n[2])) if n[0] == "ramp" \
+				else PieceMeshes.slope_corner(false, int(n[1]), int(n[2]))
 	match id:
 		"slope1":
 			return PieceMeshes.slope(1)
@@ -1075,7 +1098,7 @@ static func detail_material(sky: bool) -> ShaderMaterial:
 func _add_detail(kind: String) -> void:
 	if detail_scale <= 0.0 or not _detail or DETAIL_GUESTS.has(kind) or has_node(NodePath(kind)):
 		return
-	var k: Array = DETAIL_KINDS[kind]
+	var k: Array = LAYERS[kind]
 	var stride := _detail_stride()
 	var buf := _detail_buffer(kind)
 	if buf.is_empty():
@@ -1090,7 +1113,7 @@ func _add_detail(kind: String) -> void:
 ## Off, hidden if it is now.
 func apply_detail_scale() -> void:
 	var missing := false
-	for kind in DETAIL_KINDS:
+	for kind in LAYERS:
 		if DETAIL_GUESTS.has(kind):
 			continue
 		var mi := get_node_or_null(NodePath(kind)) as MultiMeshInstance3D
@@ -1099,7 +1122,7 @@ func apply_detail_scale() -> void:
 			continue
 		mi.visible = _scatter and _detail and detail_scale > 0.0
 		if detail_scale > 0.0:
-			mi.visibility_range_end = float(DETAIL_KINDS[kind][2]) * detail_scale
+			mi.visibility_range_end = float(LAYERS[kind][2]) * detail_scale
 	if missing:
 		_want_details()
 
@@ -1666,7 +1689,7 @@ func _take_multimesh(kind: String, mesh: Mesh) -> MultiMesh:
 	var mm: MultiMesh = null
 	# Studs and detail pieces carrying their light have four floats of it.
 	var custom := kind.begins_with("StudsSky") \
-			or (DETAIL_KINDS.has(kind) and _detail_stride() == FLOATS_PER_SKY_STUD)
+			or (LAYERS.has(kind) and _detail_stride() == FLOATS_PER_SKY_STUD)
 	var free: Array = _mm_pool.get(kind, [])
 	if not free.is_empty():
 		mm = free.pop_back()

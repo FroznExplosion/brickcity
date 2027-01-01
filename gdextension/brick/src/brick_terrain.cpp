@@ -1398,6 +1398,14 @@ bool g_edge_slopes = false;
 // between, a cluster's rocks one colour. Off: the old rolls (`--busy-ground`).
 bool g_calm_ground = true;
 
+// RAMPS (Docs/TerrainRegions.md 14.13), a look test: the surface's slopes
+// follow the land instead of a choice a run. Every step of one to three
+// courses gets a ramp as long as the flat ground in front of it (up to 4
+// studs) but for the ground's outer row, which keeps its studs; on steep
+// ground some steps are left plain for theirs. Off: the edge slopes as they
+// are. The mine world's `-- --ramps` turns it on. Drawn only.
+bool g_ramps = false;
+
 
 /// THE GROUND'S DETAIL LAYER (Docs/TerrainRegions.md 14): pieces placed by
 /// the ground's shape, drawn as instanced layers that fade with distance.
@@ -1419,15 +1427,22 @@ enum DetailKind {
     DK_BRACKET,      ///< a 1x2 bracket on a cliff face: a shelf hung on the face
     DK_CORNER_INV_IN,   ///< an inside corner upside down, under a cave roof's steps
     DK_CORNER_INV_OUT,  ///< an outside corner upside down, under a cave roof's step turning
-    DK_COUNT
+    DK_RAMP,            ///< the ramp test's straight ramps, RAMP_SHAPES in order
+    DK_RAMP_OUT = DK_RAMP + 7,   ///< ... and its outside corners, the same order
+    DK_COUNT = DK_RAMP_OUT + 7
 };
+/// The ramp test's shapes: studs deep, courses tall (TerrainTile.RAMP_LAYERS).
+constexpr int RAMP_SHAPES[7][2] = { { 1, 1 }, { 2, 1 }, { 3, 1 }, { 4, 1 }, { 1, 2 }, { 2, 2 }, { 1, 3 } };
 // detail_key stores the kind in 4 bits (5..8) and a fifth in bit 61, so 32
 // kinds fit; old keys (kinds under 16) are unchanged.
 static_assert(DK_COUNT <= 32, "detail_key holds 5 bits of kind");
 const char *const DETAIL_KEYS[DK_COUNT] = { "slopes", "slopes_long", "slopes_curved",
     "slope_corners_in", "slope_corners_out", "detail_tiles", "spikes", "slopes_tall2",
     "slopes_tall3", "side_studs", "shore_tiles", "shore_plates", "round_plates", "brackets",
-    "slope_corners_inv_in", "slope_corners_inv_out" };
+    "slope_corners_inv_in", "slope_corners_inv_out",
+    "ramp_1_1", "ramp_2_1", "ramp_3_1", "ramp_4_1", "ramp_1_2", "ramp_2_2", "ramp_1_3",
+    "ramp_out_1_1", "ramp_out_2_1", "ramp_out_3_1", "ramp_out_4_1", "ramp_out_1_2", "ramp_out_2_2",
+    "ramp_out_1_3" };
 using DetailBufs = std::array<PackedFloat32Array, DK_COUNT>;
 
 // The top course on the bond, not the packer's ladder (Docs/TerrainBond.md).
@@ -7610,6 +7625,9 @@ static Vector3 detail_probe(int kind, const float *b) {
     const Vector3 X(b[0], b[4], b[8]), Y(b[1], b[5], b[9]), Z(b[2], b[6], b[10]);
     const Vector3 o(b[3], b[7], b[11]);
     const Vector3 xn = X.normalized(), yn = Y.normalized(), zn = Z.normalized();
+    if (kind >= DK_RAMP_OUT) {
+        return o + (xn + zn) * (0.5f * STUD_M) + yn * (0.5f * BRICK_M);
+    }
     switch (kind) {
         case DK_CORNER_IN:
         case DK_CORNER_OUT:
@@ -7988,6 +8006,8 @@ void BrickTerrain::set_slope_pieces(bool on) { set_packer_setting(brick::g_slope
 void BrickTerrain::set_edge_slopes(bool on) { brick::g_edge_slopes = on; }
 void BrickTerrain::set_calm_ground(bool on) { brick::g_calm_ground = on; }
 bool BrickTerrain::get_calm_ground() { return brick::g_calm_ground; }
+void BrickTerrain::set_ramps(bool on) { brick::g_ramps = on; }
+bool BrickTerrain::get_ramps() { return brick::g_ramps; }
 int64_t BrickTerrain::detail_key(int kind, Vector3 world_origin, Vector3 y_axis, Vector3 z_axis) {
     return ::detail_key(kind, world_origin, y_axis, z_axis);
 }
@@ -13446,7 +13466,8 @@ static uint64_t region_global_hash(int tx, int tz, bool behind_baked, bool tops,
     h.u64((g_sky_light.load(std::memory_order_relaxed) ? 1u : 0u) | (behind_baked ? 2u : 0u)
             | (tops ? 4u : 0u) | (g_bond_top ? 8u : 0u) | ((uint64_t)mat0 << 8)
             | ((uint64_t)stud_stride() << 16) | ((uint64_t)(uint32_t)brick::fit_square_offset() << 32)
-            | ((uint64_t)(g_edge_slopes ? 1u : 0u) << 24) | ((uint64_t)(g_calm_ground ? 1u : 0u) << 25));
+            | ((uint64_t)(g_edge_slopes ? 1u : 0u) << 24) | ((uint64_t)(g_calm_ground ? 1u : 0u) << 25)
+            | ((uint64_t)(g_ramps ? 1u : 0u) << 26));
     h.u64(g_edge_slopes && BrickFluid::get_sea_on() ? (uint64_t)(uint32_t)BrickFluid::get_sea_course() : ~0ULL);
     h.u64(detail_rm_serial(tx, tz));
     return h.h;
@@ -15260,12 +15281,175 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                     ((float)lz + 0.5f + 0.5f * DZ[r]) * STUD_M);
             push_detail_k(o_detail, DK_SLOPE1, UPV.cross(Z), UPV, Z, o, colour_of(lx + DX[r], lz + DZ[r]));
         };
+        // RAMPS (g_ramps, TerrainRegions.md 14.13) in place of the slopes
+        // below. Everything is a function of the ground's height round the
+        // cell, so regions and tiles agree across their edges: a region lays
+        // the ramps that START in it, whole, and only keeps rocks and tufts
+        // off the ones that reach into it. Two ramps may fill the same cell
+        // (an inside corner, a gully): each stands on the same level, so
+        // together they are the mitred corner.
+        if (g_ramps) {
+            constexpr int FAR = 4, PAD = 12;   // the deepest ramp; the furthest cell read
+            const int gw = R.x1 - R.x0 + 2 * PAD, gd = R.z1 - R.z0 + 2 * PAD;
+            std::vector<int> top((size_t)gw * gd, INT_MAX);
+            // The column's top as generated, or INT_MIN (dug, built on).
+            auto H = [&](int lx, int lz) -> int {
+                int &t = top[(size_t)(lx - R.x0 + PAD) + (size_t)gw * (lz - R.z0 + PAD)];
+                if (t == INT_MAX) {
+                    if (lx >= -MARGIN && lz >= -MARGIN && lx < TILE + MARGIN && lz < TILE + MARGIN) {
+                        t = as_made(lx, lz) ? (int)s.tp[TileSample::idx(lx, lz)] : INT_MIN;
+                    } else {
+                        t = ground_plate(gx0 + lx, gz0 + lz);
+                    }
+                }
+                return t;
+            };
+            const int MOST[4] = { 0, FAR, 2, 1 };   // the deepest ramp by courses
+            auto rise_at = [&](int lx, int lz, int r) -> int {
+                const int h = H(lx, lz), w = H(lx + DX[r], lz + DZ[r]);
+                if (h == INT_MIN || w == INT_MIN || w <= h || (w - h) % PLATES_PER_CELL != 0) {
+                    return 0;
+                }
+                const int c = (w - h) / PLATES_PER_CELL;
+                return c <= 3 ? c : 0;
+            };
+            // The ramp for the level ground in front of the step: all of it
+            // but its outer row, which stays flat and keeps its studs, as a
+            // slope brick's does. One stud of ground is all ramp: the step's
+            // side would show otherwise.
+            auto tread = [&](int lx, int lz, int r, int c) -> int {
+                const int h = H(lx, lz);
+                int n = 1;
+                while (n <= MOST[c] + 1 && H(lx - DX[r] * n, lz - DZ[r] * n) == h) {
+                    ++n;
+                }
+                // Longer than any ramp: the hill's foot, not a tread of it.
+                // A short ramp there, and the flat ground's studs.
+                return n > MOST[c] + 1 ? std::min(MOST[c], 2) : std::max(1, n - 1);
+            };
+            // The least of the step's treads 2 cells either way along it, so
+            // a ramp's front does not jump in and out a stud at a time.
+            auto depth_at = [&](int lx, int lz, int r, int c) -> int {
+                const int h = H(lx, lz), ax = DZ[r] != 0 ? 1 : 0, az = 1 - ax;
+                int n = tread(lx, lz, r, c);
+                for (int way = -1; way <= 1; way += 2) {
+                    for (int k = 1; k <= 2; ++k) {
+                        const int qx = lx + ax * way * k, qz = lz + az * way * k;
+                        if (H(qx, qz) != h || rise_at(qx, qz, r) != c) {
+                            break;
+                        }
+                        n = std::min(n, tread(qx, qz, r, c));
+                    }
+                }
+                return n;
+            };
+            // STEEP GROUND has no outer row to keep (a stud of ground a
+            // course): there about one course in three is left a plain step,
+            // studs and all. Which one shifts from place to place, so the
+            // steps run along the hill a way and stop, not round it as
+            // stripes. One-course ramps a stud deep only.
+            auto bare = [&](int lx, int lz, int c, int n) -> bool {
+                if (c != 1 || n != 1) {
+                    return false;
+                }
+                const float v = value_noise((gx0 + lx) / 14.0f, (gz0 + lz) / 14.0f, 0x52414d50u);
+                const int k = floor_div(H(lx, lz), PLATES_PER_CELL) + (int)((v + 1.0f) * 3.0f);
+                return k == 3 * floor_div(k, 3);
+            };
+            auto shape_of = [](int depth, int c) -> int {
+                for (int k = 0; k < 7; ++k) {
+                    if (RAMP_SHAPES[k][0] == depth && RAMP_SHAPES[k][1] == c) {
+                        return k;
+                    }
+                }
+                return 0;
+            };
+            // The ground a ramp may start on, where this tile has it.
+            auto starts_ok = [&](int lx, int lz) {
+                const int i = TileSample::idx(lx, lz);
+                return !(s.smooth[i] || s.ramp[i] != 255 || s.mat[i] == MAT_ROAD || material_is_farmland(s.mat[i])
+                        || (spans && BrickTerrain::bridge_at(gx0 + lx, gz0 + lz)));
+            };
+            // Nothing else stands under a ramp, studs neither (not take(): a
+            // slope keeps the studs under it for when it breaks; a ramp does
+            // not break, and a stud shows through the front of a deep one).
+            auto keep_off = [&](int lx, int lz) {
+                if (in_r(lx, lz)) {
+                    blocked[(size_t)lx + TILE * lz] = 1;
+                }
+            };
+            for (int lz = R.z0 - FAR; lz < R.z1 + FAR; ++lz) {
+                for (int lx = R.x0 - FAR; lx < R.x1 + FAR; ++lx) {
+                    const int tp = H(lx, lz);
+                    const bool mine = in_r(lx, lz);
+                    if (tp == INT_MIN || (mine && !starts_ok(lx, lz))) {
+                        continue;
+                    }
+                    for (int r = 0; r < 4; ++r) {
+                        const int c = rise_at(lx, lz, r);
+                        if (c == 0) {
+                            continue;
+                        }
+                        const int n = depth_at(lx, lz, r, c);
+                        if (bare(lx, lz, c, n)) {
+                            continue;
+                        }
+                        for (int q = 0; q < n; ++q) {
+                            keep_off(lx - DX[r] * q, lz - DZ[r] * q);
+                        }
+                        if (mine) {
+                            const Vector3 Z((float)-DX[r], 0.0f, (float)-DZ[r]);
+                            const Vector3 o(((float)lx + 0.5f + 0.5f * DX[r]) * STUD_M, base_y(tp),
+                                    ((float)lz + 0.5f + 0.5f * DZ[r]) * STUD_M);
+                            push_detail_k(o_detail, DK_RAMP + shape_of(n, c), UPV.cross(Z), UPV, Z, o,
+                                    colour_of(lx + DX[r], lz + DZ[r]));
+                        }
+                    }
+                    // An outside corner: the upper ground's corner diagonal
+                    // from here, the two cells between level with this one.
+                    for (int sx = -1; sx <= 1; sx += 2) {
+                        for (int sz = -1; sz <= 1; sz += 2) {
+                            if (H(lx + sx, lz) != tp || H(lx, lz + sz) != tp) {
+                                continue;
+                            }
+                            const int rz = sz < 0 ? 2 : 3, rx = sx < 0 ? 0 : 1;
+                            const int c = rise_at(lx + sx, lz, rz);
+                            if (c == 0) {
+                                continue;
+                            }
+                            int n = std::min(depth_at(lx + sx, lz, rz, c), depth_at(lx, lz + sz, rx, c));
+                            for (int k = 1; k < n; ++k) {
+                                bool level = true;
+                                for (int j = 0; j <= k && level; ++j) {
+                                    level = H(lx - sx * k, lz - sz * j) == tp && H(lx - sx * j, lz - sz * k) == tp;
+                                }
+                                if (!level) {
+                                    n = k;
+                                }
+                            }
+                            if (bare(lx, lz, c, n)) {
+                                continue;
+                            }
+                            for (int j = 0; j < n; ++j) {
+                                for (int k = 0; k < n; ++k) {
+                                    keep_off(lx - sx * j, lz - sz * k);
+                                }
+                            }
+                            if (mine) {
+                                corner((DetailKind)(DK_RAMP_OUT + shape_of(n, c)), lx, lz, -sx, -sz, tp,
+                                        colour_of(lx + sx, lz + sz));
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // OUTSIDE CORNERS first: a cell diagonal from a corner of the upper
         // ground (one course up), the two cells between level with it and
         // each in front of that corner. If either side's run has pieces, the
         // corner takes the outside corner and both sides a steep slope (as an
         // inside corner takes either run's), so the turn is whole.
-        for (int lz = R.z0; lz < R.z1; ++lz) {
+        for (int lz = R.z0; lz < R.z1 && !g_ramps; ++lz) {
             for (int lx = R.x0; lx < R.x1; ++lx) {
                 const int tp = s.tp[TileSample::idx(lx, lz)];
                 if (!lower_ok(lx, lz, tp)) {
@@ -15293,7 +15477,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                 }
             }
         }
-        for (int lz = R.z0; lz < R.z1; ++lz) {
+        for (int lz = R.z0; lz < R.z1 && !g_ramps; ++lz) {
             for (int lx = R.x0; lx < R.x1; ++lx) {
                 const int tp = s.tp[TileSample::idx(lx, lz)];
                 if (!lower_ok(lx, lz, tp)) {
@@ -15354,7 +15538,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
             return s.tp[j] == tp + rise * PLATES_PER_CELL && !s.smooth[j] && s.ramp[j] == 255
                     && s.mat[j] != MAT_ROAD && as_made(wx, wz);
         };
-        for (int lz = R.z0; lz < R.z1; ++lz) {
+        for (int lz = R.z0; lz < R.z1 && !g_ramps; ++lz) {
             for (int lx = R.x0; lx < R.x1; ++lx) {
                 const int tp = s.tp[TileSample::idx(lx, lz)];
                 if (!lower_ok(lx, lz, tp)) {
@@ -18422,6 +18606,8 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::set_edge_slopes);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_edge_slopes"),
         &BrickTerrain::get_edge_slopes);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_ramps", "on"), &BrickTerrain::set_ramps);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_ramps"), &BrickTerrain::get_ramps);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_calm_ground", "on"),
         &BrickTerrain::set_calm_ground);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_calm_ground"),
