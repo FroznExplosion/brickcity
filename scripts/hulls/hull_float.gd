@@ -200,12 +200,12 @@ func forces(sn: Dictionary) -> void:
 	var water: PackedFloat32Array = sn.water
 	var up := xf.basis.y.normalized()
 	var at := PackedVector2Array()
-	var bottoms: Array[Vector3] = []
+	var feet: Array[Vector3] = []
 	var from: Vector2 = sn.get("from", Vector2.ZERO)   # the world's origin
 	var calm: float = sn.get("calm", 0.0)
 	for c in columns:
 		var p: Vector3 = xf * (c[0] as Vector3)
-		bottoms.append(p)
+		feet.append(p)
 		at.append(Vector2(p.x, p.z) - from)
 	var waves := BrickWave.sample_heights(at, float(sn.t))
 	var c_w := xf * com
@@ -221,7 +221,7 @@ func forces(sn: Dictionary) -> void:
 	var wet_in := [0, 0, 0, 0, 0, 0, 0]
 	for k in columns.size():
 		var c: Array = columns[k]
-		var p := bottoms[k]
+		var p := feet[k]
 		# The water in this column weighs on it, where it is (Docs/Hulls.md 7: a
 		# flooded side lists it, enough sinks it).
 		if water.size() > k and water[k] > 0.0:

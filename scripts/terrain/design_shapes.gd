@@ -84,8 +84,8 @@ static func _inland(pv: WorldPreview, gen: Dictionary, b: Dictionary) -> Diction
 				var c := cells[((j * (up + 1) + k) * n + i) * 4 + 3]
 				good = good and (c == 0 or c >= 16)
 			free.append(int(good))
-	var share := func(yaw: float) -> float:
-		var f := Vector2(cos(yaw), -sin(yaw))
+	var share := func(turn: float) -> float:
+		var f := Vector2(cos(turn), -sin(turn))
 		var got := 0
 		for a in range(-6, 7):
 			for s in range(-2, 3):
