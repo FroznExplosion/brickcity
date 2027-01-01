@@ -209,6 +209,15 @@ water is calm. Where it was left is kept (`<world>.boats`).
   - `<world>.boats`: `at` has a fourth number, its height, when it is not on the open sea.
   - The fluid mesher's water and lava are cut out of the hull too (`hull_mask.gdshaderinc`),
     and calm water under a boat does not freeze.
+- **The small boat** (`small_boat`: 60 wood and 1 iron; the user: "yes lets add small boat"):
+  6.0 x 2.8 m for ponds, narrow rivers and poured pools; it needs 7 m clear. Both boats are
+  `BoatBuild.MODELS` (size, hold, speed, turning); an item says which (`"boat": "small"`), a
+  boat's `data.model`, a berth's `model` in `<world>.boats`. 5.5 m/s. It rides 0.68 m deep (0.34 in lava) under a sealed deck as the big one does.
+  - One part: its length is odd because the plates of an even one, 8 studs across, left the
+    stem clicked to nothing, and the first hit took the bow off. `boat_probe` checks both.
+  - Two stretches of hold: with one holed it lies swamped at the surface and can be mended;
+    with both it sinks. (Three: one blast opened two, and it sank at once.)
+  - The designer's Boat tool still places the big one only.
 
 ## 11. Walk here
 

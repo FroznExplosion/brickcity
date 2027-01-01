@@ -64,6 +64,9 @@ var wet := 1.0
 var aground := 100.0
 var _bottoms := PackedVector3Array()
 var afloat := true
+## Its length and beam, metres.
+var long := 14.0
+var wide := 4.9
 var last_submerged := 0.0
 ## Water aboard, kg, last tick.
 var water_mass := 0.0
@@ -88,15 +91,20 @@ var work_us := 0.0
 
 
 ## A boat of seed `sd` at `at`, its ghost in `ghost_hulls` (a GhostHulls);
-## `lost`: the bricks it has no more (SpaceStation.gone, as it was put away).
-static func launch(parent: Node, sd: int, at: Transform3D, ghost_hulls, lost := PackedInt32Array()) -> Boat:
+## `lost`: the bricks it has no more (SpaceStation.gone, as it was put away);
+## `model`: which boat (BoatBuild.MODELS).
+static func launch(parent: Node, sd: int, at: Transform3D, ghost_hulls, lost := PackedInt32Array(), model := "") -> Boat:
 	var d := OrbitalData.new()
 	d.kind = "boat"
 	d.layout = "generated"
 	d.orbital_name = "boat %d" % sd
 	d.orbital_seed = sd
+	d.model = model
 	d.gravity_on = false
 	var b := Boat.new()
+	var size := BoatBuild.size_of(model)
+	b.long = size.x
+	b.wide = size.y
 	b.ghosts = ghost_hulls
 	# A brick hull is not airtight: the air a hole under the water would trap goes
 	# out at its seams (Docs/Hulls.md 5.2), so a holed hold floods, lists and sinks.

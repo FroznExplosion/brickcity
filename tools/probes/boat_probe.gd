@@ -2,7 +2,7 @@ extends SceneTree
 ## A boat (Docs/Hulls.md 7, step 7): BoatBuild's hull laid as a ship is, floated by
 ## buoyancy on the sea's wave function (Boat), its crew on its ghost.
 ##
-##     godot --headless --path . --script res://tools/probes/boat_probe.gd
+##     godot --headless --path . --script res://tools/probes/boat_probe.gd [-- small]
 ##
 ##   built     laid in bricks, its hold sealed air, its mass under what its hull
 ##             displaces
@@ -79,7 +79,8 @@ func _physics_process(delta: float) -> bool:
 			BrickWave.set_wave_gain(0.0001)
 			_ghosts = GhostHulls.new()
 			var sea := BrickWave.get_sea_level()
-			_boat = Boat.launch(root, 1, Transform3D(Basis(Vector3.UP, 0.4), Vector3(0, sea + 1.0, 0)), _ghosts)
+			_boat = Boat.launch(root, 1, Transform3D(Basis(Vector3.UP, 0.4), Vector3(0, sea + 1.0, 0)), _ghosts,
+					PackedInt32Array(), "small" if _small() else "")
 			_stage = 1
 		1:
 			if not _boat.bricked:
@@ -100,6 +101,8 @@ func _physics_process(delta: float) -> bool:
 					inside > 0 and _boat.mass < held * Boat.WATER,
 					"%d bricks, %.0f kg, hull %.1f m3 (%d cells of hold air), calm draft %.2f m" % [
 					_boat.bricks.get_alive_block_count(_boat.chunk), _boat.mass, held, inside, _boat.calm_draft()])
+			var parts: Array = _boat.bricks.get_components(_boat.chunk)
+			_ok("one part: no brick of it is joined to nothing", parts.size() == 1, "%d" % parts.size())
 			ShipRays.ships.clear()
 			ShipRays.ships.append(_boat)
 			_t = 0.0
@@ -173,13 +176,13 @@ func _physics_process(delta: float) -> bool:
 			var wet := 0
 			var rooms := 0
 			for comp in _boat.air.compartments():
-				if int(comp.cells) < 100:
+				if int(comp.cells) < (50 if _small() else 100):
 					continue
 				rooms += 1
 				if _boat.hull_water.in_compartment(int(comp.id)) > 1.0:
 					wet += 1
 			_ok("holds: its bulkheads keep the water to the holed stretch, and it floats",
-					rooms >= 2 and wet == 1 and _deck_under() < 0.0,
+					rooms >= 2 and wet == 1 and _deck_under() < (AWASH if _small() else 0.0),
 					"%d of %d stretches wet, %.0f kg of water aboard, tilt %.1f deg, the deck %.2f m over" % [
 					wet, rooms, _boat.water_mass, _tilt(), -_deck_under()])
 			# A hole in every other stretch.
@@ -196,10 +199,11 @@ func _physics_process(delta: float) -> bool:
 		6:
 			_t += delta
 			var deck_under := _deck_under()
-			if deck_under < 0.0 and _t < SINK:
+			var sunk := AWASH * 2.0 if _small() else 0.0
+			if deck_under < sunk and _t < SINK:
 				return false
 			_ok("sinks: left open, the flooded hull goes down until its deck is under",
-					deck_under >= 0.0, "%.0f kg of water aboard, the deck %.2f m under after %.0f s" % [
+					deck_under >= sunk, "%.0f kg of water aboard, the deck %.2f m under after %.0f s" % [
 					_boat.water_mass, deck_under, _t])
 			# Patched, and pumped.
 			var at: Vector3 = _boat.global_transform * _hole_local
@@ -220,6 +224,15 @@ func _physics_process(delta: float) -> bool:
 			return true
 	_peak_water = maxf(_peak_water, _boat.water_mass if _boat != null else 0.0)
 	return false
+
+
+## The small boat has two stretches: with one full it lies swamped, its deck this
+## far under at its low end at most, and goes down with both.
+const AWASH := 0.4
+
+
+func _small() -> bool:
+	return OS.get_cmdline_user_args().has("small")
 
 
 const LIST := 15.0
