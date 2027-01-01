@@ -381,7 +381,7 @@ bool g_simulate = true;
 int g_mask_version = 0;
 
 struct Cmd {
-    int type = 0;     // 0 terrain, 1 place, 2 remove, 3 raw, 4 mesh request, 5 reset frozen, 12 rain, 14 pack a tile's tops, 15 is a tile cold
+    int type = 0;     // 0 terrain, 1 place, 2 remove, 3 raw, 4 mesh request, 5 reset frozen, 12 rain, 14 pack a tile's tops, 15 is a tile cold, 16 make the save
     Vector3i a, b;
     int fluid = 0, kind = 0, amount = 0;
     uint8_t st = 0, amt = 0, aux = 0;
@@ -1488,7 +1488,93 @@ void drain_cmd(const Cmd &c) {
     }
 }
 
+// Save: every cell that differs from the generated world, 15 bytes each:
+// int32 x, course, z; uint8 st, amt, aux. Header "BCFL", format 2 (amt in
+// units; format 1 counted plates and is read doubled).
+/// The difference from gen_fluid, cell by cell (MineWater.md 11). Never waits
+/// for a running tick: the worker writes cells only under g_state, which is
+/// held here, and columns it is still sampling are not ready yet (skipped:
+/// nothing there was changed). Sections with nothing wet and no generated
+/// fluid are skipped whole.
+void save_records(std::vector<uint8_t> &buf) {
+    buf.clear();
+    const char *magic = "BCFL";
+    buf.insert(buf.end(), magic, magic + 4);
+    buf.push_back(2);
+    auto put32 = [&](int32_t v) {
+        for (int i = 0; i < 4; ++i) buf.push_back((uint8_t)((uint32_t)v >> (8 * i)));
+    };
+    for (const auto &e : g_sec) {
+        const Section &s = *e.second;
+        if (!s.written) continue;
+        for (int lb = 0; lb < SB; ++lb) {
+            for (int lz = 0; lz < SX; ++lz) {
+                for (int lx = 0; lx < SX; ++lx) {
+                    if (!s.ready[lx + SX * lz]) continue;
+                    const Cell &c = s.c[Section::idx(lx, lb, lz)];
+                    Cell g = c;
+                    gen_fluid(g, s.sx * SX + lx, s.sb * SB + lb, s.sz * SX + lz, s.gtop[lx + SX * lz],
+                            s.spring[lx + SX * lz], s.lake[lx + SX * lz]);
+                    const uint8_t aux = c.aux & 0x7F;
+                    if (c.st == g.st && c.amt == g.amt) continue;
+                    put32(s.sx * SX + lx);
+                    put32(s.sb * SB + lb);
+                    put32(s.sz * SX + lz);
+                    buf.push_back(c.st);
+                    buf.push_back(c.amt);
+                    buf.push_back(aux);
+                }
+            }
+        }
+    }
+    // A section back from parking: the changed cells of columns not yet
+    // sampled are still in `pending`.
+    for (const auto &e : g_sec) {
+        const Section &s = *e.second;
+        for (const Diff &d : s.pending) {
+            if (s.ready[diff_col(d)]) continue;
+            const int lx = d.i % SX, lz = (d.i / SX) % SX, lb = d.i / SCOL;
+            put32(s.sx * SX + lx);
+            put32(s.sb * SB + lb);
+            put32(s.sz * SX + lz);
+            buf.push_back(d.st);
+            buf.push_back(d.amt);
+            buf.push_back((uint8_t)(d.aux & 0x7F));
+        }
+    }
+    // Parked sections: their changed cells are the save's records already.
+    for (const auto &e : g_parked) {
+        int sx, sb, sz;
+        unpack3(e.first, sx, sb, sz);
+        for (const Diff &d : e.second) {
+            const int lx = d.i % SX, lz = (d.i / SX) % SX, lb = d.i / SCOL;
+            put32(sx * SX + lx);
+            put32(sb * SB + lb);
+            put32(sz * SX + lz);
+            buf.push_back(d.st);
+            buf.push_back(d.amt);
+            buf.push_back((uint8_t)(d.aux & 0x7F));
+        }
+    }
+}
+
+/// The save, asked for by the main thread (request_save) and made by the
+/// water's own thread at the start of a tick: no other thread writes sections,
+/// so it needs no lock and no frame waits. On the main thread it was 4-110 ms
+/// of an autosave (Docs/FrameHunt.md 4).
+std::mutex g_save_mx;
+std::vector<uint8_t> g_save_out;    ///< empty: none ready
+int64_t g_save_count = 0;           ///< change_count as it was made
+
 void apply_cmd(const Cmd &c) {
+    if (c.type == 16) {
+        std::vector<uint8_t> buf;
+        save_records(buf);
+        std::lock_guard<std::mutex> ls(g_save_mx);
+        g_save_out.swap(buf);
+        g_save_count = g_writes.load();
+        return;
+    }
     if (c.type == 12) {
         rain_cmd(c);
         return;
@@ -2733,6 +2819,10 @@ void evict_far() {
         }
         kept.emplace_back(k, std::move(keep));
     }
+    // Freed once the lock is let go (declared before it): ~90 KB each, hundreds
+    // at once kept the main thread waiting 17-49 ms (Docs/FrameHunt.md 11).
+    std::vector<std::unique_ptr<Section>> dead;
+    dead.reserve(kept.size());
     const auto th = std::chrono::steady_clock::now();
     std::lock_guard<std::recursive_mutex> lk(g_state);
     for (auto &e : kept) {
@@ -2752,6 +2842,7 @@ void evict_far() {
             v.erase(std::remove(v.begin(), v.end(), s->sb), v.end());
             if (v.empty()) g_tile_secs.erase(ts);
         }
+        dead.push_back(std::move(it->second));
         g_sec.erase(it);
         ++g_evicted;
     }
@@ -3145,6 +3236,10 @@ double BrickFluid::reset(double sea_m, bool sea_on) {
     {
         std::lock_guard<std::mutex> lc(g_cmd_mx);
         g_cmds.clear();
+    }
+    {
+        std::lock_guard<std::mutex> ls(g_save_mx);
+        g_save_out.clear();
     }
     g_out_meshes.clear();
     g_out_terrain.clear();
@@ -4116,78 +4211,41 @@ int64_t BrickFluid::still_units(int fluid) {
     return n;
 }
 
-// Save: every cell that differs from the generated world, 15 bytes each:
-// int32 x, course, z; uint8 st, amt, aux. Header "BCFL", format 2 (amt in
-// units; format 1 counted plates and is read doubled).
-/// The difference from gen_fluid, cell by cell (MineWater.md 11). Never waits
-/// for a running tick: the worker writes cells only under g_state, which is
-/// held here, and columns it is still sampling are not ready yet (skipped:
-/// nothing there was changed). Sections with nothing wet and no generated
-/// fluid are skipped whole.
 PackedByteArray BrickFluid::get_save() {
     MainLock lk;
     std::vector<uint8_t> buf;
-    const char *magic = "BCFL";
-    buf.insert(buf.end(), magic, magic + 4);
-    buf.push_back(2);
-    auto put32 = [&](int32_t v) {
-        for (int i = 0; i < 4; ++i) buf.push_back((uint8_t)((uint32_t)v >> (8 * i)));
-    };
-    for (const auto &e : g_sec) {
-        const Section &s = *e.second;
-        if (!s.written) continue;
-        for (int lb = 0; lb < SB; ++lb) {
-            for (int lz = 0; lz < SX; ++lz) {
-                for (int lx = 0; lx < SX; ++lx) {
-                    if (!s.ready[lx + SX * lz]) continue;
-                    const Cell &c = s.c[Section::idx(lx, lb, lz)];
-                    Cell g = c;
-                    gen_fluid(g, s.sx * SX + lx, s.sb * SB + lb, s.sz * SX + lz, s.gtop[lx + SX * lz],
-                            s.spring[lx + SX * lz], s.lake[lx + SX * lz]);
-                    const uint8_t aux = c.aux & 0x7F;
-                    if (c.st == g.st && c.amt == g.amt) continue;
-                    put32(s.sx * SX + lx);
-                    put32(s.sb * SB + lb);
-                    put32(s.sz * SX + lz);
-                    buf.push_back(c.st);
-                    buf.push_back(c.amt);
-                    buf.push_back(aux);
-                }
-            }
-        }
-    }
-    // A section back from parking: the changed cells of columns not yet
-    // sampled are still in `pending`.
-    for (const auto &e : g_sec) {
-        const Section &s = *e.second;
-        for (const Diff &d : s.pending) {
-            if (s.ready[diff_col(d)]) continue;
-            const int lx = d.i % SX, lz = (d.i / SX) % SX, lb = d.i / SCOL;
-            put32(s.sx * SX + lx);
-            put32(s.sb * SB + lb);
-            put32(s.sz * SX + lz);
-            buf.push_back(d.st);
-            buf.push_back(d.amt);
-            buf.push_back((uint8_t)(d.aux & 0x7F));
-        }
-    }
-    // Parked sections: their changed cells are the save's records already.
-    for (const auto &e : g_parked) {
-        int sx, sb, sz;
-        unpack3(e.first, sx, sb, sz);
-        for (const Diff &d : e.second) {
-            const int lx = d.i % SX, lz = (d.i / SX) % SX, lb = d.i / SCOL;
-            put32(sx * SX + lx);
-            put32(sb * SB + lb);
-            put32(sz * SX + lz);
-            buf.push_back(d.st);
-            buf.push_back(d.amt);
-            buf.push_back((uint8_t)(d.aux & 0x7F));
-        }
-    }
+    save_records(buf);
     PackedByteArray out;
     out.resize((int64_t)buf.size());
     std::copy(buf.begin(), buf.end(), out.ptrw());
+    return out;
+}
+
+void BrickFluid::request_save() {
+    {
+        std::lock_guard<std::mutex> ls(g_save_mx);
+        g_save_out.clear();
+    }
+    Cmd c;
+    c.type = 16;
+    push_cmd(c);
+}
+
+Dictionary BrickFluid::take_save() {
+    Dictionary out;
+    std::vector<uint8_t> buf;
+    int64_t count = 0;
+    {
+        std::lock_guard<std::mutex> ls(g_save_mx);
+        if (g_save_out.empty()) return out;
+        buf.swap(g_save_out);
+        count = g_save_count;
+    }
+    PackedByteArray bytes;
+    bytes.resize((int64_t)buf.size());
+    std::copy(buf.begin(), buf.end(), bytes.ptrw());
+    out["bytes"] = bytes;
+    out["count"] = count;
     return out;
 }
 
@@ -4284,5 +4342,7 @@ void BrickFluid::_bind_methods() {
     ClassDB::bind_static_method("BrickFluid", D_METHOD("section_count"), &BrickFluid::section_count);
     ClassDB::bind_static_method("BrickFluid", D_METHOD("still_units", "fluid"), &BrickFluid::still_units);
     ClassDB::bind_static_method("BrickFluid", D_METHOD("get_save"), &BrickFluid::get_save);
+    ClassDB::bind_static_method("BrickFluid", D_METHOD("request_save"), &BrickFluid::request_save);
+    ClassDB::bind_static_method("BrickFluid", D_METHOD("take_save"), &BrickFluid::take_save);
     ClassDB::bind_static_method("BrickFluid", D_METHOD("set_save", "bytes"), &BrickFluid::set_save);
 }
