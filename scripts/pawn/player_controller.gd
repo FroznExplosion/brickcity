@@ -49,6 +49,10 @@ var view: PlayerView
 ## over a tenth of a second instead of dropping it a brick in one frame.
 var _eye_h := 0.0
 const EYE_EASE := 14.0
+## The eye over a step: late, not thrown up it in a tick.
+var _steps := StepEase.new()
+## The pawn's eye snaps taken so far (Pawn.eye_snapped_interpolated).
+var _snapped := 0.0
 
 
 func possess(p: Pawn, cam: Camera3D) -> void:
@@ -174,7 +178,9 @@ func _sync_look() -> void:
 
 func _follow(delta: float) -> void:
 	var h := pawn.eye_height()
-	_eye_h += pawn.take_eye_snap()
+	var snapped_now := pawn.eye_snapped_interpolated()
+	_eye_h += snapped_now - _snapped
+	_snapped = snapped_now
 	_eye_h = h if delta <= 0.0 else lerpf(_eye_h, h, 1.0 - exp(-EYE_EASE * delta))
 	var up := pawn.up
 	if pawn.ghost != null and is_instance_valid(pawn.ghost):
@@ -183,8 +189,13 @@ func _follow(delta: float) -> void:
 		var now: Vector3 = pawn.ghost.ghost_up()
 		if now.dot(up) > 0.97:
 			up = now
-	var middle := pawn.feet_interpolated() + pawn.up * pawn.height_now() * 0.5
-	camera.global_position = _to_view() * (middle + up * (_eye_h - pawn.height_now() * 0.5))
+	if delta <= 0.0:
+		_steps.reset(pawn.stepped_interpolated())
+	else:
+		_steps.step(pawn.stepped_interpolated(), delta)
+	var half := pawn.height_interpolated() * 0.5
+	var middle := pawn.feet_interpolated() + pawn.up * half
+	camera.global_position = _to_view() * (middle + up * (_eye_h - half - _steps.lag))
 
 
 ## Aboard, on the flat world: how the real ship is turned over its slot, round the

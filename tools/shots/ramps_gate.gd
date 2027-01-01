@@ -65,6 +65,9 @@ func _run() -> void:
 	var foot: Vector2i = hill[0]
 	var up: Vector2i = hill[1]
 	var tag := "after" if BrickTerrain.get_ramps() else "before"
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--tag="):
+			tag = a.trim_prefix("--tag=")   # the pictures' name, for other A/Bs
 	print("[ramps] %s: --hill=%d,%d,%d,%d" % [tag, foot.x, foot.y, up.x, up.y])
 	var side := Vector2i(up.y, up.x)
 	var mid := foot + up * 12
@@ -72,6 +75,10 @@ func _run() -> void:
 	var cost := "--cost" in OS.get_cmdline_user_args()
 	if cost or ab:
 		_flat_out()
+	if "--on-foot" in OS.get_cmdline_user_args():
+		await _on_foot(foot, up)
+		w.get_tree().quit()
+		return
 	# [name, eye column, metres over its ground, column looked at]
 	for v: Array in [["foot", foot - up * 8 + side * 3, 1.6, mid],
 			["close", foot + up * 3, 1.5, foot + up * 9 + side * 3],
@@ -89,6 +96,7 @@ func _run() -> void:
 		await _walk(foot, up, tag)
 		_tiles(mid, tag)
 	_count(mid, tag)
+	_bumps(foot, tag)
 	print("[ramps] done")
 	w.get_tree().quit()
 
@@ -305,6 +313,94 @@ func _score(c: Vector2i, d: Vector2i, grass: int) -> float:
 			s += 1.0 if h1 - h == 3 else (0.0 if h1 == h else -2.0)
 			h = h1
 	return s
+
+
+## `--on-foot`: the player walked 12 s up the hill's way and 12 s across it by
+## the real controls, the camera and the feet each drawn frame (StepEase,
+## Docs/TerrainGen2.md 32): how fast each goes up and down.
+func _on_foot(foot: Vector2i, up: Vector2i) -> void:
+	var w := _w
+	w.player.drive_uncaptured = true
+	for d: Vector2i in [up, Vector2i(up.y, up.x)]:
+		var at := _at(foot, 0.1)
+		w._streamer.settle(Vector2(at.x, at.z))
+		w._fly_to(at, Vector3(d.x, 0, d.y))
+		w.set_on_foot(true, at)
+		await _seconds(1.5)
+		Input.action_press(&"move_forward")
+		var cam: Camera3D = w.get_viewport().get_camera_3d()
+		var eye: Array[float] = []
+		var feet: Array[float] = []
+		var t0 := Time.get_ticks_usec()
+		var was := t0
+		var ey := cam.global_position.y
+		var fy: float = w.pawn.feet_interpolated().y
+		var from: Vector3 = w.pawn.feet()
+		while Time.get_ticks_usec() - t0 < 12e6:
+			await RenderingServer.frame_pre_draw   # the camera and the feet of one frame
+			var now := Time.get_ticks_usec()
+			var dt := (now - was) / 1e6
+			was = now
+			eye.append(absf(cam.global_position.y - ey) / dt)
+			feet.append(absf(w.pawn.feet_interpolated().y - fy) / dt)
+			ey = cam.global_position.y
+			fy = w.pawn.feet_interpolated().y
+		Input.action_release(&"move_forward")
+		eye.sort()
+		feet.sort()
+		var n := eye.size()
+		print("[on-foot] %s: %.1f m in 12 s, %d frames; up-and-down speed m/s: feet p99 %.1f most %.1f, eye p99 %.1f most %.1f" % [
+				d, w.pawn.feet().distance_to(from), n, feet[int(n * 0.99)], feet[-1], eye[int(n * 0.99)], eye[-1]])
+
+
+## How bumpy the land is, over 256 x 256 studs round `c`: the share of
+## neighbouring columns on different heights; columns standing over, or sunk
+## under, three or four of their neighbours; and walking straight across it,
+## how often a step up is undone within 3 studs (or a step down), in 10 m.
+func _bumps(c: Vector2i, tag: String) -> void:
+	const N := 256
+	var h := PackedInt32Array()
+	h.resize(N * N)
+	for z in N:
+		for x in N:
+			h[x + N * z] = BrickTerrain.surface_plate(c.x + x - N / 2, c.y + z - N / 2)
+	var steps := 0
+	var pairs := 0
+	var lone := 0
+	var undone := 0
+	# The land from above, 3 pixels a column: light by height (a course each
+	# way is a shade), red where a step is undone.
+	var img := Image.create(N * 3, N * 3, false, Image.FORMAT_RGB8)
+	for z in N:
+		for x in N:
+			@warning_ignore("integer_division")
+			var shade := 0.35 + 0.1 * posmod(h[x + N * z] / 3, 6)
+			img.fill_rect(Rect2i(x * 3, z * 3, 3, 3), Color(shade, shade, shade))
+	for z in range(1, N - 1):
+		for x in range(1, N - 1):
+			var i := x + N * z
+			var over := 0
+			var under := 0
+			for j: int in [i - 1, i + 1, i - N, i + N]:
+				over += int(h[i] > h[j])
+				under += int(h[i] < h[j])
+			lone += int(over >= 3 or under >= 3)
+			for d: int in [1, N]:
+				pairs += 1
+				if h[i + d] == h[i]:
+					continue
+				steps += 1
+				for k in range(2, 5):
+					if (x if d == 1 else z) + k >= N:
+						break
+					if (h[i + d * k] - h[i + d]) * (h[i + d] - h[i]) < 0:
+						undone += 1
+						img.fill_rect(Rect2i(x * 3, z * 3, 3, 3), Color.RED)
+						break
+	img.save_png(UserPaths.DEV + "ramps_bumps_%s.png" % tag)
+	var tens := pairs * BrickWorld.get_stud_metres() / 10.0
+	print("[bumps] neighbours on different heights %.1f %%; lone columns %.2f %%; a step undone within 3 studs %.2f times in 10 m (of %.2f steps)" % [
+			100.0 * steps / pairs, 100.0 * lone / ((N - 2) * (N - 2)), undone / tens, steps / tens])
 
 
 func _count(c: Vector2i, tag: String) -> void:

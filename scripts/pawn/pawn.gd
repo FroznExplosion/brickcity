@@ -47,6 +47,8 @@ const GRAVITY := 20.0
 ## and a body that stops dead on any of them cannot cross its own debris -- so a
 ## step up to one course is walked over rather than jumped.
 const STEP_HEIGHT := BRICK_M + 0.03
+## Two courses: a drop walked off without a thought.
+const DROP_EASED := STEP_HEIGHT * 2.0
 ## Coming into a new down (Docs/RoomModules.md 7.12) the body rights itself at
 ## this many rad/s, crouched REORIENT_CROUCH times faster (zylanntest's player).
 const REORIENT_RATE := 4.0
@@ -151,11 +153,24 @@ var _jump_gain := 0.0
 ## How far the legs are pulled up in the air (a head-anchored crouch or tuck):
 ## the feet rose that much without the body rising, so a fall does not count it.
 var _tuck := 0.0
-## Eye height changes the camera must take at once rather than ease: a crouch in
-## the air keeps the head where it is, so the eye's height over the feet jumps
-## while the eye itself does not move. PlayerController takes it (take_eye_snap).
+## Eye height changes the camera must take rather than ease, all so far: a crouch
+## in the air keeps the head where it is, so the eye's height over the feet jumps
+## while the eye itself does not move. PlayerController adds them
+## (eye_snapped_interpolated), in time with the feet: taken at once, a tick before
+## the feet got there, the view jumped 17 cm down and back (2027-01-01).
 var _eye_snap := 0.0
+var _eye_snap_was := 0.0
+## The height at the last physics tick, for the same reason.
+var _height_was := BODY_HEIGHT
 var _placed := false
+## The height gained by steps so far, downs taken off: what the camera eases
+## over (StepEase). Only what was walked up or down on a floor in steps, and the
+## first DROP_EASED of a drop walked off; not a slope, a lift, a jump or the rest
+## of a longer fall.
+var stepped := 0.0
+var _stepped_was := 0.0
+## What is left of that drop to count; 0 on a floor or in a jump.
+var _drop_left := 0.0
 ## How far the last landing dropped, for the probe.
 var last_fall := 0.0
 ## Up where the body stands (Gravity.up_at; +Y in the flat game), refreshed
@@ -295,6 +310,8 @@ func place(at_feet: Vector3) -> void:
 	body.velocity = Vector3.ZERO
 	if moves != null:
 		moves.placed()
+	_drop_left = 0.0
+	_settle_ticks()
 	body.reset_physics_interpolation()
 
 
@@ -378,9 +395,43 @@ func _origin_interpolated() -> Vector3:
 	return o
 
 
-## The feet between physics ticks, at the body's present height.
+## The feet between physics ticks.
 func feet_interpolated() -> Vector3:
-	return _origin_interpolated() - up * _height * 0.5
+	return _origin_interpolated() - up * height_interpolated() * 0.5
+
+
+func height_interpolated() -> float:
+	return _between(_height_was, _height)
+
+
+static func _between(was: float, now: float) -> float:
+	return lerpf(was, now, clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0))
+
+
+## `stepped` between physics ticks, in time with feet_interpolated.
+func stepped_interpolated() -> float:
+	return _between(_stepped_was, stepped)
+
+
+## What of this tick's rise was a step: from `from`, on a floor (`on_floor`) or
+## off one, walked off and not jumped.
+func _note_step(from: Vector3, normal: Vector3, on_floor: bool, delta: float) -> void:
+	if floating or ladder != null:
+		_drop_left = 0.0
+		return
+	if not on_floor or not body.is_on_floor():
+		if on_floor:
+			_drop_left = DROP_EASED if Gravity.vert(body.velocity, up) <= 0.0 else 0.0
+		var fell := clampf((from - feet_here()).dot(up), 0.0, _drop_left)
+		stepped -= fell
+		_drop_left = 0.0 if body.is_on_floor() else _drop_left - fell
+		return
+	var n := body.get_floor_normal()
+	if n.dot(up) < 0.995 and n.dot(normal) > 0.995:
+		return   # along a slope
+	var rise := (feet_here() - from).dot(up) - body.get_platform_velocity().dot(up) * delta
+	if absf(rise) <= STEP_HEIGHT + 0.05:
+		stepped += rise
 
 
 ## Its height now, crouched or not.
@@ -410,6 +461,7 @@ func _physics_process(delta: float) -> void:
 	if body == null or not body.is_inside_tree():
 		return
 	stagger_left = maxf(stagger_left - delta, 0.0)
+	_settle_ticks()
 	var at := body.global_position
 	var aboard: bool = ghost != null and is_instance_valid(ghost)
 	floating = not ghost.ghost_pulls() if aboard else not Gravity.pulls_at(at)
@@ -527,7 +579,9 @@ func step(delta: float) -> void:
 	# Stand if there is room to, crouch if there is not, and let the brain ask
 	# for it either way. The test is along the motion rather than in place, so
 	# walking at a beam ducks under it instead of stopping dead in front of it.
-	var probe := wish * WALK_SPEED * delta
+	# Not coming down off a step: the next one up is in front of the feet then, and
+	# a walk over rough ground ducked and stood again at every other brick.
+	var probe := wish * WALK_SPEED * delta if _drop_left <= 0.0 else Vector3.ZERO
 	# A mantle owns the body's height from start to finish: it chose the height
 	# that fits where it is going, and a stand-up half way would move the body.
 	if moves == null or not moves.owns_height():
@@ -555,12 +609,19 @@ func step(delta: float) -> void:
 		speed = RUN_SPEED
 	speed *= speed_mult * move_mult * floor_speed
 
+	var on_floor := body.is_on_floor() and (moves == null or not moves.owns_height())
+	var from := feet_here()
+	var normal := body.get_floor_normal() if on_floor else up
 	if moves != null:
 		moves.step(delta, wish, speed)
 	elif ladder != null:
 		_ladder_walk()
 	else:
 		_walk(delta, wish, speed)
+	if moves == null or not moves.owns_height():
+		_note_step(from, normal, on_floor, delta)
+	else:
+		_drop_left = 0.0
 	if floor_move != Vector3.ZERO and body.is_on_floor():
 		# Carried by a turning part: moved with it, walls stopping it.
 		body.move_and_collide(floor_move * delta)
@@ -698,11 +759,16 @@ func _track_fall() -> void:
 	_was_on_floor = on_floor
 
 
-## What the camera must add to its eye height at once (see _eye_snap).
-func take_eye_snap() -> float:
-	var s := _eye_snap
-	_eye_snap = 0.0
-	return s
+## What the camera has had to add to its eye height so far (see _eye_snap).
+func eye_snapped_interpolated() -> float:
+	return _between(_eye_snap_was, _eye_snap)
+
+
+## What the camera blends from: a tick begins here, or it was just put here.
+func _settle_ticks() -> void:
+	_stepped_was = stepped
+	_eye_snap_was = _eye_snap
+	_height_was = _height
 
 
 ## Resize the capsule with the FEET planted. A capsule grows about its centre, so

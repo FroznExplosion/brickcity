@@ -54,6 +54,8 @@ func _init() -> void:
 const STARTS := 8
 const STEP_X := -85.0
 var _steppers: Array = []   # [pawn, how, courses, z past the wall]
+## For each of them, each tick: [feet's height, Pawn.stepped].
+var _heights: Array = []
 
 
 func _build_steps() -> void:
@@ -77,6 +79,7 @@ func _build_steps() -> void:
 				if how == "player":
 					p.moves = PawnMoves.new(p)
 				_steppers.append([p, how, courses, z + 5.0])
+				_heights.append([])
 
 
 func _drive_steps(t: int) -> void:
@@ -98,6 +101,38 @@ func _check_steps() -> void:
 					high += 1
 		_ok("a course of brick is gone over: %s" % how, over == STARTS, "%d of %d" % [over, STARTS])
 		_ok("and two are not", high == 0, "%d went over" % high)
+
+
+## The eye over that course of brick (StepEase), drawn at 120 frames a second
+## between the recorded ticks as the player's camera is: no faster up or down
+## than EYE_MOST, where the feet go at 12.6 m/s, and back at its height after.
+const EYE_MOST := 3.0
+
+
+func _check_eye() -> void:
+	for how in ["walk", "run", "player"]:
+		var feet_most := 0.0
+		var eye_most := 0.0
+		var left := 0.0
+		for i in _steppers.size():
+			if _steppers[i][1] != how or _steppers[i][2] != 1:
+				continue
+			var ease := StepEase.new()
+			ease.reset(_heights[i][11][1])
+			var was := NAN
+			for t in range(12, _heights[i].size()):
+				var a: Array = _heights[i][t - 1]
+				var b: Array = _heights[i][t]
+				feet_most = maxf(feet_most, absf(b[0] - a[0]) * 30.0)
+				for k in 4:
+					var f := (k + 1) / 4.0
+					var y := lerpf(a[0], b[0], f) - ease.step(lerpf(a[1], b[1], f), 1.0 / 120.0)
+					if not is_nan(was):
+						eye_most = maxf(eye_most, absf(y - was) * 120.0)
+					was = y
+			left = maxf(left, absf(ease.lag))
+		_ok("the eye is eased over a step: %s" % how, eye_most < EYE_MOST and left < 0.01,
+				"eye %.1f m/s at most, feet %.1f; %.3f m behind at the end" % [eye_most, feet_most, left])
 
 
 ## The "brain": walk forward over the kerb, run, crouch, strafe, jump.
@@ -124,6 +159,9 @@ func _tick_script() -> void:
 		_drive(_pawns[i], _tick)
 		_path[i].append(_pawns[i].feet() - Vector3(i * APART, 0.0, 0.0))
 	_drive_steps(_tick)
+	for i in _steppers.size():
+		var p: Pawn = _steppers[i][0]
+		_heights[i].append([p.feet().y, p.stepped])
 	if _tick == 95:
 		_ok("a crouch request crouches", _pawns[0].is_crouched())
 	if _tick == SCRIPT_TICKS:
@@ -150,6 +188,7 @@ func _finish() -> void:
 	_ok("with health, found where a bullet looks for it",
 			a.health != null and a.body.get_node_or_null(^"HealthPool") == a.health)
 	_check_steps()
+	_check_eye()
 	print("\n%d passed, %d failed" % [_pass, _fail])
 	quit(1 if _fail > 0 else 0)
 

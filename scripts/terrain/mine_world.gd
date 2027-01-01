@@ -701,6 +701,7 @@ func generate(s: Dictionary) -> void:
 		settings.gen["spaghetti_squash"] = 1.4
 		settings.gen["spaghetti_pinch"] = 0.5
 	BrickTerrain.set_gen_params(settings.gen)
+	BrickTerrain.set_surface_slopes(bool(settings.get("slopes", true)))
 	# What the player drew over it (Docs/WorldDesigner.md), before any column.
 	BrickTerrain.set_design(settings.design)
 	if boats == null:

@@ -199,6 +199,9 @@ static func complete(d: Dictionary) -> Dictionary:
 		# Trap dungeons under the ground in some regions (Docs/MineWiring.md
 		# 46.10): off for a world from before, as towns and temples.
 		"dungeons": bool(d.get("dungeons", false)),
+		# The slopes and corners along the surface's steps (Docs/TerrainGen2.md
+		# 32): off for plain steps. Drawn only: no part of a save's name.
+		"slopes": bool(d.get("slopes", true)),
 		"spawn": d.get("spawn", null),
 		"bricks": complete_bricks(d.get("bricks", {})),
 	}

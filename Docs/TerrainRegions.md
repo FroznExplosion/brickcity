@@ -2140,7 +2140,8 @@ under a ramp, over the 5 x 5 tiles round the hill:
 
 **Seen in them**: the hill reads as a slope, with studded ledges along it;
 the brick sides show again at those ledges only.
-**Open**, if it is wanted: collision, breaking
+**The user, 2027-01-01: not sold on ramps.** They stay off; the land itself
+is smoothed instead (TerrainGen2.md 32). **Open**, if it is wanted: collision, breaking
 and items; inside corners as pieces (two ramps in one cell is not a legal
 build); the change to steps at the near tiles' edge.
 

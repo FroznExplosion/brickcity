@@ -1582,3 +1582,74 @@ two alternated rounds, quiet machine): a new tile 25.8 / 25.8 ms old,
 26.3 / 25.7 new; a deep section 16.5 / 16.4 old, 16.2 / 15.8 new. None.
 Probes: edge_slopes `--fitted`, mine_world, terrain_collapse,
 terrain_bricks, terrain_audit, jut, terrain_nav, fluid, cave_sight pass.
+
+## 32. Smooth land, and walking over steps (2027-01-01)
+
+The user, after the ramps (TerrainRegions.md 14.13): not sold on ramps at
+all; "we really need to smooth out the terrain as we have so many jagged
+features"; walking over a tile throws the camera up and drops it again.
+Bricks stay bricks: nothing changes shape because its neighbour went.
+
+### 32.1 What was jagged
+
+Measured by `--gate=ramps` (tools/shots/ramps_gate.gd `_bumps`): 256 x 256
+studs, how often a step is undone within 3 studs, in 10 m walked straight.
+A map of where: `user://dev/ramps_bumps_<tag>.png`.
+
+| | seed 7, a lowland | seed 11, a river valley |
+|---|---|---|
+| the default | 0.55 | 0.66 |
+| jagged surface off | 0.48 | - |
+| overhangs off | 0.16 | 0.48 |
+| cliffs 0.3 (not 0.85) | 0.06 | 0.66 |
+| all of Smooth (32.2) | 0.01 | 0.24 |
+
+- **Cliffs over ~all land** (TerrainRegions.md 15.11) and the **overhang
+  band** on them and on every mountain flank: most of it on low land.
+- **The brick-jagged surface**: teeth a stud or two out of every step's edge.
+- **Rills**: cuts a stud or two wide down the hillsides.
+- The height's own noise was NOT it: averaging it alone changed little.
+- What is left in the valley is the river's stepped water and its banks.
+- `ground_grid` 2 (24) made no visible difference; not used.
+
+### 32.2 The preset "Smooth"
+
+content/base/worldgen/smooth.json: `smooth_ground` 2, `cliff_amount` 0.3,
+`rills` off, `bricks.jagged_surface` off, `slopes` off. The other presets and
+every world already made are as they were.
+
+- **`smooth_ground`** (GenParams, 0-4, 0 off): the height a cubic B-spline
+  over every n-th node (4 studs each), before the terraces; and overhangs at
+  the cliffs only, not whole mountain flanks.
+- **Written in the settings only when on.** A plain world's saves are named by
+  a hash of its `gen` settings: a key more in the defaults would lose every
+  older world its edits. Any new GenParams key must do the same.
+- **`slopes`** (a world's setting, not `gen`: drawn only): the surface's own
+  slopes and corners; `BrickTerrain.set_surface_slopes`. The caves keep theirs.
+- The menu's Continents tab has both ("Smooth land").
+- Try it: `terrain_test.tscn -- --preset=Smooth` (`--seed=` after it).
+
+### 32.3 Walking over steps
+
+The body goes over a course in one physics tick: 0.42 m in 1/30 s, with the
+eye fixed to it. Now the eye is late (`StepEase`): `Pawn.stepped` sums what
+was walked up or down in steps, and the first two courses of a drop walked
+off, and the camera makes it up on a critically damped spring. Slopes, lifts,
+jumps and landings are as before; so are the body and where it can walk.
+
+Two more found by walking the real player (`--gate=ramps --on-foot`):
+- Coming down off a step the body **ducked in the air** (the next brick was in
+  front of its feet) and stood again. It no longer does.
+- An air crouch's eye snap was taken a tick before the feet moved: the view
+  **jumped 17 cm down and back**. Snap and height are now blended with them.
+
+Fastest the eye goes up or down, walking Smooth (seed 7): 10.7 -> 2.0 m/s up
+the hill, 6.0 -> 3.0 across it (the feet: up to 14). pawn_probe checks a step.
+
+**Checks**: pawn, pawn_weight, planet_walk, boat, float, mine_world, edge_slopes
+(also `--fitted`), terrain, terrain_bricks, terrain_collapse, terrain_audit (the
+three also `--fitted --no-jagged-surface`), jut, terrain_nav, fluid, aim_assist,
+loadout, inventory, kit_save, content_packs pass. `--gate=collapse --seed=7`
+fails "pieces draw their studs" on Smooth (44 of 63) and on the default ground
+(47 of 58, and four more): not this change's, not looked into.
+**Not measured**: frame times.
