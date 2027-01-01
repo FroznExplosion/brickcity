@@ -2092,6 +2092,87 @@ cliffs on, so the baseline is higher than 14.10's.
 Option 4 (no nodes at all): Docs/HandoffDetailNodes.md -- not recommended
 for now.
 
+### 14.13 Ramps that follow the land: a look test (2026-12-31; OFF, `-- --ramps`)
+
+The user asked whether the terrain test should go to an SDF, as Brickadia's
+new terrain looks. It is not one up close: voxels, turned into bricks and
+ramps near the player and a smooth surface-nets mesh far off (their Devlog
+9; their first prototype was an SDF raymarcher, dropped for its look near
+to). So: the same voxels, with ramps as part of how a hillside is laid.
+
+`BrickTerrain.set_ramps` (off; only the mine world asks for it, by
+`-- --ramps`; needs the edge slopes on; in the region cache's key) puts these
+in place of the SURFACE's edge slopes and corners. The caves keep theirs.
+
+- **Every step of 1 to 3 courses** has a ramp, as long as the level ground in
+  front of it but for the outer row: up to 4 studs for one course, 2 for two,
+  1 for three. Ground longer than that is the hill's foot: 2 studs at most.
+  The least over 2 cells either way along the step.
+- **Studs** (the user, 2026-12-31: "add studs"). The outer row of each level
+  stays flat and studded, as a slope brick's does. Steep ground (a stud a
+  course) has no such row: there one course in three is left a plain studded
+  step, which one shifting from place to place by a slow noise, so the steps
+  run a way along the hill and stop. One in two was tried: hardly more studs
+  to see, and a staircase again.
+- **No studs under a ramp** (a slope keeps its own, for when it breaks): one
+  showed through the front of a 4-stud ramp. They must come back with breaking.
+- **Outside corners** as deep as the shorter of the two ramps they join.
+  **Inside corners** are the two ramps crossing: no piece of their own.
+- **Heights only**, read up to 12 cells out, so a ramp may cross a tile's
+  edge and both tiles know of it. None starts at, or counts as level, a
+  column that was dug or built on, as far as the tile's own sample reaches;
+  past it (2 cells) an edit is not seen as one.
+- **Drawn only** (`TerrainTile.RAMP_LAYERS`, apart from `DETAIL_KINDS`): no
+  collision, hits, breaking or items. You walk on the steps under them.
+- Drawn to 42 m at Medium (the slopes: 21 m); past the near tiles the steps
+  come back.
+
+Pictures: `--gate=ramps --seed=7` with and without `--ramps`
+(tools/shots/ramps_gate.gd): the same hillside from four places. That
+hillside's middle tile: 523 ramps and 66 corners, against 77 slopes and 22
+corners. The gate also counts the studs showing and fails (`FAIL`) on one
+under a ramp, over the 5 x 5 tiles round the hill:
+
+| Studs showing | No ramps | Ramps, no studs kept | Now |
+|---|---|---|---|
+| The hill's tile | 839 | 187 | 306 |
+| 25 tiles round it | 20 648 | 10 371 | 12 303 |
+
+**Seen in them**: the hill reads as a slope, with studded ledges along it;
+the brick sides show again at those ledges only.
+**Open**, if it is wanted: collision, breaking
+and items; inside corners as pieces (two ramps in one cell is not a legal
+build); the change to steps at the near tiles' edge.
+
+**Cost (2026-12-31**, BEFORE the studs were kept; 1280x720, the user's video settings, flat out, debug
+library, editor closed): small. `--gate=ramps --ab` and `--ab=on` switch ramps
+inside one run, 6 one-second windows a side over the two (medians; p10 is a
+window's undisturbed frames, as other chats' runs came and went):
+
+| View | Frame p10, off -> on | GPU, off -> on | Draws, off -> on |
+|---|---|---|---|
+| foot | 1.97 -> 2.10 ms | 1.28 -> 1.34 ms | 479 -> 619 |
+| close | 1.89 -> 1.97 ms | 1.61 -> 1.68 ms | 517 -> 658 |
+| along | 2.39 -> 2.43 ms | 2.10 -> 2.16 ms | 667 -> 806 |
+| hill | 1.90 -> 2.01 ms | 1.57 -> 1.57 ms | 590 -> 751 |
+
+- So 0.04 to 0.14 ms a frame (2 to 7 %), mostly the CPU's: some 140 to 160
+  more draw calls (a layer a tile for each ramp size), 0.05 to 0.07 M triangles.
+- A tile takes about 0.5 ms longer to build (6.0 -> 6.6 ms, on workers in
+  play). Memory: +15 MB, video memory +1 MB.
+- Walking 120 m of new ground at 8 m/s (`--cost`, whole runs; the three that
+  read as undisturbed): median 2.00 -> 2.06 and 2.07 ms, p99 5.5 -> 5.9 and
+  6.1 ms. Over all 14 runs 3 or 4 frames passed 16.7 ms with ramps off, 4 or 5
+  with them on; the worst averaged 31.5 -> 33.3 ms. Those hitches are there
+  without ramps; most of those runs had other load, so the difference is only
+  a hint.
+- Not in it: collision, hits and breaking, which ramps do not have yet.
+- **With the studs kept: frame times not measured.** Two runs were taken with
+  2 to 18 other Godot processes going and mean nothing. What does not depend
+  on load: the draw calls are as in the table (+140 to +153), and the
+  triangles are now 0.04 to 0.07 M FEWER than without ramps (no studs are
+  drawn under them), where they were as many more.
+
 ## 15. The running bond and the brick-jagged surface (2026-12-04; both OFF)
 
 The user's plan of 2026-12-03 after 13.4 (most bricks up close look 1x1 and
