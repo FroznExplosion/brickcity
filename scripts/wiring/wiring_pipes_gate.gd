@@ -275,7 +275,9 @@ func _part_c(x0: int, z0: int, y: int, _top: int) -> void:
 	w.walker.pitch = -0.7
 	await w._frames(4)
 	# --- the outlet: the pond made full again (the jet sprayed some of it
-	# away), the valve opened, water out onto the ground.
+	# away), the valve opened, water out onto the ground. The jet goes first:
+	# it emptied the pond again while the pressure was waited for.
+	wr.remove_device(jet, false)
 	await _fill_pond(a, b, course, true)
 	for i in 60:
 		await w._frames(4)
