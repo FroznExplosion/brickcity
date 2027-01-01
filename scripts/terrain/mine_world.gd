@@ -1006,7 +1006,7 @@ func toggle_waypoints() -> String:
 
 
 ## TEMPLES (Docs/MinePuzzles.md 21.11): a world with "temples" on lays a
-## puzzle temple in some regions as the player comes near, a piece a half
+## puzzle temple in some regions as the player comes near, a piece a quarter
 ## second (PuzzleTemple.tend_world). Never in a gate.
 var _temple_in := 1.0
 
@@ -1017,7 +1017,7 @@ func _tend_temples(delta: float, eye: Vector3) -> void:
 	_temple_in -= delta
 	if _temple_in > 0.0:
 		return
-	_temple_in = 0.5 if not PuzzleTemple.queue.is_empty() else 2.0
+	_temple_in = 0.25 if not PuzzleTemple.queue.is_empty() else 2.0
 	var stud := BrickWorld.get_stud_metres()
 	var sea := floori(float(settings.gen.get("sea_m", 20.0)) / BrickWorld.get_plate_metres())
 	if PuzzleTemple.tend_world(wiring, int(settings.seed), Vector2i(floori(eye.x / stud), floori(eye.z / stud)), sea):

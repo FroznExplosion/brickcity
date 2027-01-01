@@ -154,10 +154,10 @@ static func _lay(n: Dictionary, u0: int, v: int, cables: Array) -> int:
 	return u
 
 
-static func make(w, s: Dictionary, rng: RandomNumberGenerator) -> void:
-	var dif := int(s.difficulty)
+## The circuit worked out, {} if there is none (any thread: PuzzleSites.prepare).
+static func deal(kind: String, _sd: int, dif: int, rng: RandomNumberGenerator) -> Dictionary:
 	var k: int = [3, 4, 5][clampi(dif, 0, 2)]
-	var fix := str(s.kind) == "circuit_fix"
+	var fix := kind == "circuit_fix"
 	for attempt in 300:
 		var tree := _tree(k, rng)
 		if _width(tree) > PuzzleSites.SIZE - 2 or _height(tree) > 12:
@@ -197,9 +197,15 @@ static func make(w, s: Dictionary, rng: RandomNumberGenerator) -> void:
 					break
 			if not ok:
 				continue
-		_lay_out(w, s, tree, k, sockets, start_ops)
-		return
+		return {"tree": tree, "k": k, "sockets": sockets, "start_ops": start_ops}
 	push_warning("PuzzleCircuits: no circuit in 300 tries")
+	return {}
+
+
+static func make(w, s: Dictionary, rng: RandomNumberGenerator) -> void:
+	var d := PuzzleSites.dealt(s, rng, deal)
+	if not d.is_empty():
+		_lay_out(w, s, d.tree, d.k, d.sockets, d.start_ops)
 
 
 ## Does the circuit with `ops` for its sockets light the lamp exactly as the

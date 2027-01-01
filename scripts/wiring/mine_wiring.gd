@@ -359,6 +359,86 @@ var pipe_load := {}
 ## bottom cell -> {"item", "on", "facing", "setting", "timer", "out", "lit",
 ## "prev", "queue", "node"}
 var devices := {}
+## WHERE THE PARTS ARE (Docs/FrameHunt.md 12): the cells of `devices` and of
+## `cables` by block of 16 x 16 studs, and the observers and gate tiles by
+## themselves. Every edit of the ground asked every part in the world five times
+## over whether it stood near (`check`, `_poke`), and every part placed asked
+## them all again: 0.15 ms each with a few temples laid, and a dig pays it too.
+## Kept by `_index` / `_unindex`, called where the two tables are written.
+const NEAR_SHIFT := 4
+var _devices_in := {}
+var _cables_in := {}
+var _observers := {}
+var _gatetiles := {}
+
+
+static func _index(where: Dictionary, c: Vector3i) -> void:
+	var b := Vector2i(c.x >> NEAR_SHIFT, c.z >> NEAR_SHIFT)
+	if where.has(b):
+		where[b][c] = true
+	else:
+		where[b] = {c: true}
+
+
+static func _unindex(where: Dictionary, c: Vector3i) -> void:
+	var b := Vector2i(c.x >> NEAR_SHIFT, c.z >> NEAR_SHIFT)
+	if where.has(b):
+		where[b].erase(c)
+		if where[b].is_empty():
+			where.erase(b)
+
+
+func _index_device(c: Vector3i, item: StringName) -> void:
+	_index(_devices_in, c)
+	match str(DEVICES[item].kind):
+		"observer":
+			_observers[c] = true
+		"gatetile":
+			_gatetiles[c] = true
+
+
+func _unindex_device(c: Vector3i) -> void:
+	_unindex(_devices_in, c)
+	_observers.erase(c)
+	_gatetiles.erase(c)
+
+
+## Probes: "" when the blocks and lists hold the tables' cells, no more, no fewer.
+func index_wrong() -> String:
+	for pair: Array in [["devices", devices, _devices_in], ["cables", cables, _cables_in]]:
+		var n := 0
+		for b in pair[2]:
+			for c in pair[2][b]:
+				n += 1
+				if not pair[1].has(c):
+					return "%s: %s is in the index only" % [pair[0], c]
+		if n != pair[1].size():
+			return "%s: %d in the index, %d in the table" % [pair[0], n, pair[1].size()]
+	for c in devices:
+		var k := str(DEVICES[devices[c].item].kind)
+		if _observers.has(c) != (k == "observer") or _gatetiles.has(c) != (k == "gatetile"):
+			return "%s at %s is in the wrong list" % [devices[c].item, c]
+	return ""
+
+
+## The cells of `table` (kept in `where`) in the box lo..hi, a list of their own.
+static func _cells_in(where: Dictionary, table: Dictionary, lo: Vector3i, hi: Vector3i) -> Array:
+	var x0 := lo.x >> NEAR_SHIFT
+	var x1 := hi.x >> NEAR_SHIFT
+	var z0 := lo.z >> NEAR_SHIFT
+	var z1 := hi.z >> NEAR_SHIFT
+	var out: Array = []
+	if (x1 - x0 + 1) * (z1 - z0 + 1) > where.size():
+		for c in table:
+			if _inside(c, lo, hi):
+				out.append(c)
+		return out
+	for bx in range(x0, x1 + 1):
+		for bz in range(z0, z1 + 1):
+			for c in where.get(Vector2i(bx, bz), {}):
+				if _inside(c, lo, hi):
+					out.append(c)
+	return out
 ## The parts the tick walks: `devices` less those of the temples asleep far
 ## from every player (WiringSleep, section 48); the same dictionaries.
 var awake := {}
@@ -452,6 +532,8 @@ var _light_todo: Array[Vector3i] = []
 ## world, so a temple hall's forty cost 120 ms in one frame
 ## (MinePuzzles.md 21.13). PuzzleTemple turns it on while it lays.
 var defer_light := false
+## On: who places a part shows it, once its own extras are set (PuzzleSites._put).
+var show_after := false
 var _light_later: Array = []
 const LIGHT_LATER_US := 4000
 var _light_queued := {}
@@ -529,9 +611,8 @@ static func wire_shader(sky: bool) -> Shader:
 ## edit's box take their levels again (MineSkyLit.REACH).
 func _relight(lo: Vector3i, hi: Vector3i) -> void:
 	var r := Vector3i(16, 16 * COURSE, 16)
-	for c in cables:
-		if lo.x == -WHOLE or _inside(c, lo - r, hi + r):
-			_queue_light(c)
+	for c in (cables.keys() if lo.x == -WHOLE else _cells_in(_cables_in, cables, lo - r, hi + r)):
+		_queue_light(c)
 	for c in pairs:
 		if lo.x == -WHOLE or _inside(c, lo - r, hi + r):
 			_queue_light(c)
@@ -922,9 +1003,7 @@ func _watched(c: Vector3i) -> Array:
 ## Something changed in the plate cells lo..hi: the observers watching any of
 ## them give their pulse.
 func _poke(lo: Vector3i, hi: Vector3i) -> void:
-	for c in devices:
-		if str(DEVICES[devices[c].item].kind) != "observer":
-			continue
+	for c in _observers:
 		var w := _watched(c)
 		var a: Vector3i = w[0]
 		var b: Vector3i = w[1]
@@ -990,6 +1069,7 @@ func place_cable(c: Vector3i, force := false, pipe := false) -> bool:
 	if not force and not can_place_cable(c):
 		return false
 	cables[c] = true
+	_index(_cables_in, c)
 	if pipe:
 		pipes[c] = true
 	leaks.erase(c)   # a pipe laid in a leak mends it
@@ -1028,6 +1108,7 @@ func place_device(c0: Vector3i, item: StringName, on := false, force := false, f
 		_light_device(node)
 	devices[c] = {"item": item, "on": on, "facing": f, "setting": st, "timer": 0,
 			"out": 0, "lit": false, "prev": 0, "queue": [], "step": 0, "node": node}
+	_index_device(c, item)
 	_wake_part(c)
 	for k in cells_of(c, item, f):
 		_occupied[k] = c
@@ -1045,7 +1126,8 @@ func place_device(c0: Vector3i, item: StringName, on := false, force := false, f
 	WiringDungeon.on_place(self, c, devices[c], force)
 	if not sites.is_empty() and not force:
 		PuzzleSites.reseal(self)   # a receiver put on a site's channel is sealed with it
-	_show_device(c)
+	if not show_after:
+		_show_device(c)
 	_poke_cells(c)
 	_logic_dirty = true
 	_pairs_dirty = true
@@ -1188,6 +1270,7 @@ func remove_cable(c: Vector3i, drop := true, leak := false) -> bool:
 	if leak and pipes.has(c) and level_at(c) > 0:
 		leaks[c] = {}
 	cables.erase(c)
+	_unindex(_cables_in, c)
 	var was_pipe := pipes.erase(c)
 	cell_light.erase(c)
 	_changed_cells.append(c)
@@ -1220,6 +1303,7 @@ func remove_device(c: Vector3i, drop := true) -> bool:
 	if lamp_light_of.has(c):
 		_lamps_dirty = true   # its light goes to the next nearest
 	devices.erase(c)
+	_unindex_device(c)
 	_drop_part(c)
 	if is_instance_valid(d.node):
 		(d.node as Node).queue_free()
@@ -1461,14 +1545,14 @@ func check(lo := Vector3i(-WHOLE, -WHOLE, -WHOLE), hi := Vector3i(WHOLE, WHOLE, 
 	var hi2 := hi + Vector3i(1, 1, 1)
 	var gone := 0
 	var riding := _riding() if not _moves.is_empty() else {}
-	for c in cables.keys():
-		if riding.has(c):
+	for c in _cells_in(_cables_in, cables, lo2, hi2):
+		if riding.has(c) or not cables.has(c):
 			continue
-		if _inside(c, lo2, hi2) and (_solid(c) or not _solid(c + Vector3i.DOWN)):
+		if (_solid(c) or not _solid(c + Vector3i.DOWN)):
 			remove_cable(c, true, true)
 			gone += 1
-	for c in devices.keys():
-		if not _inside(c, lo2, hi2) or riding.has(c):
+	for c in _cells_in(_devices_in, devices, lo2, hi2):
+		if riding.has(c) or not devices.has(c):
 			continue
 		var d: Dictionary = devices[c]
 		var bad := not _supported(c, d.item, int(d.facing))
@@ -1510,9 +1594,7 @@ func check(lo := Vector3i(-WHOLE, -WHOLE, -WHOLE), hi := Vector3i(WHOLE, WHOLE, 
 func drop_unheld_gatetiles(riding := {}) -> int:
 	_gatetiles_dirty = false
 	var tiles: Array[Vector3i] = []
-	for c in devices:
-		if str(DEVICES[devices[c].item].kind) == "gatetile":
-			tiles.append(c)
+	tiles.assign(_gatetiles.keys())
 	if tiles.is_empty():
 		return 0
 	var held := {}
@@ -1566,6 +1648,9 @@ func clear() -> void:
 			(devices[c].node as Node).queue_free()
 		WiringLaser.on_remove(self, c, devices[c])   # its beam's boxes
 	devices.clear()
+	_devices_in.clear()
+	_observers.clear()
+	_gatetiles.clear()
 	awake.clear()
 	asleep.clear()
 	asleep_nets.clear()
@@ -1586,6 +1671,7 @@ func clear() -> void:
 	puzzle_chan = {}
 	PuzzleSites.boxes = []
 	cables.clear()
+	_cables_in.clear()
 	pipes.clear()
 	leaks.clear()
 	pipe_feed.clear()
@@ -2819,6 +2905,7 @@ func _shift_riders(m: Dictionary) -> void:
 	for c in m.get("cables", []):
 		if cables.has(c):
 			cables.erase(c)
+			_unindex(_cables_in, c)
 			if pipes.erase(c):
 				moved_pipes[c] = true
 			_changed_cells.append(c)
@@ -2826,6 +2913,7 @@ func _shift_riders(m: Dictionary) -> void:
 	for c in moved_cables:
 		var to := _map(m, c)
 		cables[to] = true
+		_index(_cables_in, to)
 		if moved_pipes.has(c):
 			pipes[to] = true
 		_changed_cells.append(to)
@@ -2838,6 +2926,7 @@ func _shift_riders(m: Dictionary) -> void:
 			if _occupied.get(k, null) == dc:
 				_occupied.erase(k)
 		devices.erase(dc)
+		_unindex_device(dc)
 		_drop_part(dc)
 		var turn := int(m.get("turn", 0))
 		if turn != 0 and has_facing(d.item):
@@ -2846,6 +2935,7 @@ func _shift_riders(m: Dictionary) -> void:
 	for nc in moved:
 		var d: Dictionary = moved[nc]
 		devices[nc] = d
+		_index_device(nc, d.item)
 		_wake_part(nc)
 		for k in cells_of(nc, d.item, int(d.facing)):
 			_occupied[k] = nc

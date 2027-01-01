@@ -138,8 +138,9 @@ static func _col(n: int, i: int) -> Vector2i:
 	return Vector2i(u0 + i, V0 + posmod(n - 1 - i, 2))
 
 
-static func make(w, s: Dictionary, rng: RandomNumberGenerator) -> void:
-	var dif := clampi(int(s.difficulty), 0, 2)
+## The lock worked out, {} if there is none (any thread: PuzzleSites.prepare).
+static func deal(_kind: String, _sd: int, difficulty: int, rng: RandomNumberGenerator) -> Dictionary:
+	var dif := clampi(difficulty, 0, 2)
 	var n: int = SIZES[dif][0]
 	var e: int = SIZES[dif][1]
 	if rng.randf() < 0.5:
@@ -159,7 +160,7 @@ static func make(w, s: Dictionary, rng: RandomNumberGenerator) -> void:
 		found = answers(n, m, t)
 	if found.is_empty():
 		push_warning("PuzzleGears: no answer for %d columns, 2^%d" % [n, e])
-		return
+		return {}
 	var fixed := {}
 	if dif >= 2:
 		# Two pegs fixed from one answer (a gear or a large one, never a shaft).
@@ -177,6 +178,19 @@ static func make(w, s: Dictionary, rng: RandomNumberGenerator) -> void:
 	for st in found:
 		if _gears_in(st) < _gears_in(best):
 			best = st
+	return {"n": n, "mi": mi, "m": m, "t": t, "fixed": fixed, "best": best, "found": found.size(), "e": e}
+
+
+static func make(w, s: Dictionary, rng: RandomNumberGenerator) -> void:
+	var d := PuzzleSites.dealt(s, rng, deal)
+	if d.is_empty():
+		return
+	var n: int = d.n
+	var mi: int = d.mi
+	var m: float = d.m
+	var t: float = d.t
+	var fixed: Dictionary = d.fixed
+	var best: Array = d.best
 	# The way round (K6): the tablet's (+1 anticlockwise from above, the
 	# kinetics' + about up), and the motor's to start (half the time wrong).
 	var way := 1 if rng.randf() < 0.5 else -1
@@ -203,8 +217,8 @@ static func make(w, s: Dictionary, rng: RandomNumberGenerator) -> void:
 	PuzzleSites._put(w, s, PuzzleSites.at(w, s, p0.x - 1, p0.y), &"lever", 0, 0, {"held": true, "on": true})
 	var pl := _col(n, n - 1)
 	PuzzleSites._put(w, s, PuzzleSites.at(w, s, pl.x, pl.y - 1), &"number_display", back_f, 0, {})
-	s.data = {"n": n, "m": int(m), "t": int(t), "e": e, "fixed": fixed.keys(), "cells": cells,
-			"answer": best, "answers": found.size(), "held": 0, "way": way, "need": need}
+	s.data = {"n": n, "m": int(m), "t": int(t), "e": int(d.e), "fixed": fixed.keys(), "cells": cells,
+			"answer": best, "answers": int(d.found), "held": 0, "way": way, "need": need}
 	PuzzleSites._put(w, s, PuzzleSites.at(w, s, 9, CLUE_V), &"clue_tile", back_f, 0, {"text":
 			"TURN THE LAST SHAFT AT %d RPM, %s SEEN FROM ABOVE.\nTHE MOTOR GIVES %d (SHIFT + RMB: ITS WAY ROUND).\nRMB A PEG: SHAFT, COG, LARGE COG.\nA LARGE COG TURNS A COG A DIAGONAL AWAY\nTWICE AS FAST, THE OTHER WAY. TWO THAT DISAGREE JAM." % [
 			int(t), way_name(way), int(m)]})
