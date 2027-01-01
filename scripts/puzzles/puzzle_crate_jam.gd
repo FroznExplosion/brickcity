@@ -165,13 +165,32 @@ static func solve(pieces: Array, entrance: int, exit: int, limit := 200000) -> A
 
 static func table() -> Array:
 	if _table.is_empty():
-		var path := ContentPacks.resolve(TABLE)
-		if path != "":
-			var data = JSON.parse_string(FileAccess.get_file_as_string(path))
-			if data is Dictionary:
-				for b in data.get("boards", []):
-					_table.append(PuzzleSites._ints(b))
+		_table = _read_table(ContentPacks.resolve(TABLE))
 	return _table
+
+
+## Any thread.
+static func _read_table(path: String) -> Array:
+	var out: Array = []
+	if path != "":
+		var data = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if data is Dictionary:
+			for b in data.get("boards", []):
+				out.append(PuzzleSites._ints(b))
+	return out
+
+
+## Read already? If not, a worker reads it (PuzzleSites.prepare).
+static func table_ready() -> bool:
+	if not _table.is_empty():
+		return true
+	var got = GenWarm.take(TABLE)
+	if got != null:
+		_table = got
+		return true   # (an empty one too: `make` says so)
+	var path := ContentPacks.resolve(TABLE)
+	GenWarm.ask(TABLE, func() -> Array: return _read_table(path))
+	return false
 
 
 ## The boards of a difficulty (all of them when it has none).

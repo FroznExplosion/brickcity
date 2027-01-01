@@ -100,6 +100,11 @@ var _placed := {}
 
 
 func _ok(what: String, cond: bool, detail: String = "") -> void:
+	# The parts' index (MineWiring._index) right after every step, pushes and turns too.
+	for n in root.get_children():
+		if n is MineWiring and (n as MineWiring).index_wrong() != "":
+			_fail += 1
+			print("  FAIL the parts' index, at: %s -- %s" % [what, (n as MineWiring).index_wrong()])
 	if cond:
 		_pass += 1
 		print("  ok   %s" % what)
