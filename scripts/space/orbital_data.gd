@@ -22,6 +22,8 @@ extends Resource
 ## `orbital_seed` (Docs/RoomModules.md 7.3), fx/fz/courses then only its box
 ## until it is grown.
 @export var layout := "tower"
+## A boat's: which of BoatBuild.MODELS ("" the big one).
+@export var model := ""
 ## A station's module, as a tower's (TowerRecipe): footprint in studs, courses.
 @export var fx := 40
 @export var fz := 40

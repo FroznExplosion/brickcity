@@ -18,10 +18,36 @@ const BULWARK_BRICKS := 1
 const BOW := 12
 ## Walls across its hold, evenly along it: one more watertight stretch each.
 const BULKHEADS := 3
+## The boats there are: studs long and across, studs of its length that taper,
+## bricks its sides are high under the deck, walls across its hold, benches on deck;
+## m/s flat out and radians a second (MineBoats). "small" is a low one for ponds and
+## narrow rivers (Docs/WorldDesigner.md 10). Its length is odd for a reason: the
+## plates of an even one, 8 across, leave its stem clicked to nothing (boat_probe
+## checks that each is one part).
+const MODELS := {
+	"": {"length": 40, "beam": 14, "bow": BOW, "hold": HOLD_BRICKS, "bulkheads": BULKHEADS, "benches": false, "speed": 9.0, "turn": 0.55},
+	"small": {"length": 17, "beam": 8, "bow": 7, "hold": 2, "bulkheads": 1, "benches": true, "speed": 5.5, "turn": 1.0},
+}
+
+
+static func of(name: String) -> Dictionary:
+	return MODELS.get(name, MODELS[""])
+
+
+## How long and how wide a model is, metres: x its length, y its beam.
+static func size_of(name: String) -> Vector2:
+	var m := of(name)
+	return Vector2(int(m.length), int(m.beam)) * BrickWorld.get_stud_metres()
+
+
+static func model(sd: int, name: String) -> Dictionary:
+	var m := of(name)
+	return make(sd, m.length, m.beam, m.bulkheads, m.bow, m.hold, m.benches)
 
 
 ## A boat `length` x `beam` studs. `seed` picks its colours.
-static func make(sd: int, length := 40, beam := 14, bulkheads := BULKHEADS) -> Dictionary:
+static func make(sd: int, length := 40, beam := 14, bulkheads := BULKHEADS, bow := BOW, hold := HOLD_BRICKS,
+		benches := false) -> Dictionary:
 	var r := BuildRecipe.new()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("boat %d" % sd)
@@ -30,15 +56,15 @@ static func make(sd: int, length := 40, beam := 14, bulkheads := BULKHEADS) -> D
 	var trim := 15
 	var keel := 0
 	var y_hold := KEEL_PLATES
-	var y_deck := y_hold + HOLD_BRICKS * 3
+	var y_deck := y_hold + hold * 3
 	var y_wall := y_deck + DECK_PLATES
 	var hw := func(x: int) -> int:
 		# Half its beam at row x: full aft, down to 1 at the bow.
-		var into := x - (length - BOW)
+		var into := x - (length - bow)
 		if into < 0:
 			@warning_ignore("integer_division")
 			return beam / 2
-		return maxi(1, int(round(lerpf(float(beam) / 2.0, 1.0, float(into) / float(BOW - 1)))))
+		return maxi(1, int(round(lerpf(float(beam) / 2.0, 1.0, float(into) / float(bow - 1)))))
 	var inside := func(x: int, z: int) -> bool:
 		var h: int = hw.call(x)
 		@warning_ignore("integer_division")
@@ -92,7 +118,7 @@ static func make(sd: int, length := 40, beam := 14, bulkheads := BULKHEADS) -> D
 					or not inside.call(x, z - 1) or not inside.call(x, z + 1)
 			if not rim:
 				continue
-			for k in HOLD_BRICKS:
+			for k in hold:
 				r.add("brick_1x1", Vector3i(x, y_hold + k * 3, z), hull)
 			for k in BULWARK_BRICKS:
 				r.add("brick_1x1", Vector3i(x, y_wall + k * 3, z), trim)
@@ -111,12 +137,19 @@ static func make(sd: int, length := 40, beam := 14, bulkheads := BULKHEADS) -> D
 					or not inside.call(x, z - 1) or not inside.call(x, z + 1)
 			if not inside.call(x, z) or rim:
 				continue
-			for j in HOLD_BRICKS:
+			for j in hold:
 				r.add("brick_1x1", Vector3i(x, y_hold + j * 3, z), hull)
 	# The deck: two plate layers over the hold, crossed as the keel's are, inside
 	# the sides (it rests on their tops at its rim).
 	for k in DECK_PLATES:
 		layer.call(y_deck + k, k, deck)
+	# Its benches, over the stern and in the bow: the deck between is clear.
+	for x in length if benches else 0:
+		if x > 2 and x < length - 4:
+			continue
+		for z in beam:
+			if inside.call(x, z) and inside.call(x - 1, z) and inside.call(x + 1, z) and inside.call(x, z - 1) and inside.call(x, z + 1):
+				r.add("brick_1x1", Vector3i(x, y_wall, z), 11)   # tan
 	var n := r.size()
 	var b: Array = r.bounds()
 	var lo: Vector3i = b[0]

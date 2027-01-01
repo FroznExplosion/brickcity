@@ -31,8 +31,7 @@ extends Node
 
 const NEAR := 170.0         ## metres: made
 const FAR := 320.0          ## ... and put away
-const SPEED := 9.0          ## m/s ahead, flat out
-const TURN := 0.55          ## radians a second, under way
+## (How fast each goes and turns: BoatBuild.MODELS.)
 const SUNK := 5.0
 const SUNK_AFTER := 12.0    ## seconds under before it is given up
 ## Wood a brick mended takes, and how many go in a press.
@@ -46,7 +45,7 @@ const LAVA_PUSH := 0.55
 
 var host: Node
 ## [{"key", "at": Transform3D (the world's own frame), "home": the same, "gone":
-## its bricks lost, "own": the player's, "seed", "wait": sunk, till they go away}]
+## its bricks lost, "own": the player's, "model", "seed", "wait": sunk, till they go away}]
 var berths: Array = []
 var live := {}              ## key -> Boat
 var ghosts: GhostHulls = null
@@ -87,11 +86,11 @@ func open(p_host: Node, design: Dictionary, path: String) -> void:
 	for b: Dictionary in design.get("boats", []):
 		var key := "%d,%d" % [int(b.x), int(b.z)]
 		var home := Transform3D(facing(float(b.get("yaw", 0.0))), Vector3(int(b.x) * 0.35, 0, int(b.z) * 0.35))
-		berths.append({"key": key, "at": home, "home": home, "own": false, "seed": absi(key.hash()) % 97 + 1, "gone": PackedInt32Array()})
+		berths.append({"key": key, "at": home, "home": home, "own": false, "model": "", "seed": absi(key.hash()) % 97 + 1, "gone": PackedInt32Array()})
 		_as_left(berths.back(), left.get(key))
 	for key: String in left:
 		if left[key] is Dictionary and bool(left[key].get("own", false)):
-			berths.append({"key": key, "at": Transform3D.IDENTITY, "home": Transform3D.IDENTITY, "own": true,
+			berths.append({"key": key, "at": Transform3D.IDENTITY, "home": Transform3D.IDENTITY, "own": true, "model": str(left[key].get("model", "")),
 					"seed": int(left[key].get("seed", 1)), "gone": PackedInt32Array()})
 			_as_left(berths.back(), left[key])
 
@@ -134,6 +133,8 @@ func save(path: String) -> void:
 		if b.own:
 			e["own"] = true
 			e["seed"] = b.seed
+			if b.model != "":
+				e["model"] = b.model
 		out[b.key] = e
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f != null:
@@ -174,8 +175,9 @@ func _liquid(xf: Transform3D, pts: PackedVector3Array) -> PackedFloat32Array:
 ## A boat lies over the stud (x, z).
 func lies_over(x: int, z: int) -> bool:
 	for key in live:
-		var p: Vector3 = host.to_local((live[key] as Boat).global_position)
-		if Vector2(p.x - x * 0.35, p.z - z * 0.35).length() < 9.0:
+		var boat: Boat = live[key]
+		var p: Vector3 = host.to_local(boat.global_position)
+		if Vector2(p.x - x * 0.35, p.z - z * 0.35).length() < boat.long * 0.5 + 2.0:
 			return true
 	return false
 
@@ -208,7 +210,7 @@ func _make(b: Dictionary) -> void:
 	var high := bool(b.get("high", false))
 	at = Transform3D(Basis(Vector3.UP, _yaw(at.basis)), Vector3(at.origin.x, at.origin.y if high else BrickWave.get_sea_level() - 0.2, at.origin.z))
 	b.at = at
-	var boat := Boat.launch(host, int(b.seed), host.global_transform * at, ghosts, b.gone)
+	var boat := Boat.launch(host, int(b.seed), host.global_transform * at, ghosts, b.gone, b.model)
 	boat.name = "Boat"
 	# On the waves that are drawn: a clock of its own had it down in a trough
 	# where the sea showed a crest, the water over its deck (2026-12-31).
@@ -247,33 +249,40 @@ func _berth_of(boat: Boat) -> Dictionary:
 ## (the world's frame) meets -- any, on the open sea a little way off too -- or as
 ## near to there as it has room. Lying across the way they look, to be stepped
 ## onto. False, and why (`hint`), if none.
-func put_down(from: Vector3, dir: Vector3) -> bool:
+func put_down(from: Vector3, dir: Vector3, model := "") -> bool:
+	var size := BoatBuild.size_of(model)
+	var near := size.y * 0.5 + 1.5      # its side, and its stern, clear of them
+	var behind := size.x * 0.5 + 3.0
 	var hit: Dictionary = BrickFluid.ray_cell(from, dir, PUT_REACH)
 	if int(hit.get("fluid", 0)) != 0 and not bool(hit.get("ocean", false)):
-		return _put_on(from, dir, hit.position)
+		return _put_on(from, dir, hit.position, model)
 	var sea := BrickWave.get_sea_level()
 	var flat := Vector3(dir.x, 0, dir.z).normalized()
 	var far := 6.0
 	if dir.y < -0.02:
-		far = clampf((from.y - sea) / -dir.y * Vector2(dir.x, dir.z).length(), 5.0, 14.0)
+		far = clampf((from.y - sea) / -dir.y * Vector2(dir.x, dir.z).length(), near + 1.0, 14.0)
 	var ahead := atan2(-flat.z, flat.x)
 	for d in [far, far + 2.0, far - 2.0, far + 4.0, far + 7.0]:
-		if d < 4.0:
+		if d < near:
 			continue
 		for turn in [PI * 0.5, PI * 0.25, -PI * 0.25, 0.0]:
-			if turn == 0.0 and d < 10.0:
+			if turn == 0.0 and d < behind:
 				continue   # (its stern would be on them)
 			var at := Transform3D(facing(ahead + turn), Vector3(from.x + flat.x * d, 0, from.z + flat.z * d))
-			if has_room(at):
-				_new_own(at, false)
+			if has_room(at, size):
+				_new_own(at, false, model)
 				return true
-	say("Look at water or lava to put the boat on it: it needs 15 m clear." if int(hit.get("fluid", 0)) == 0
-			else "No room for a boat here: it needs 15 m clear along the water.")
+	say("Look at water or lava to put the boat on it: it needs %d m clear." % ceili(size.x + 0.5) if int(hit.get("fluid", 0)) == 0
+			else _no_room(size))
 	return false
 
 
-func _new_own(at: Transform3D, high: bool) -> void:
-	var b := {"key": "own%d" % (randi() & 0x3FFFFFFF), "at": at, "home": at, "own": true, "seed": randi() % 97 + 1,
+func _no_room(size: Vector2) -> String:
+	return "No room for this boat here: it needs %d m clear along the water." % ceili(size.x + 0.5)
+
+
+func _new_own(at: Transform3D, high: bool, model: String) -> void:
+	var b := {"key": "own%d" % (randi() & 0x3FFFFFFF), "at": at, "home": at, "own": true, "model": model, "seed": randi() % 97 + 1,
 			"gone": PackedInt32Array(), "high": high}
 	berths.append(b)
 	_make(b)
@@ -284,47 +293,50 @@ func _new_own(at: Transform3D, high: bool) -> void:
 ## there, the one with most liquid under it. It may be shallow, and smaller than
 ## the boat (its ends then lie on the banks); it needs the liquid under its middle
 ## and nothing standing in its way.
-func _put_on(from: Vector3, dir: Vector3, spot: Vector3) -> bool:
+func _put_on(from: Vector3, dir: Vector3, spot: Vector3, model: String) -> bool:
+	var size := BoatBuild.size_of(model)
+	var near := size.y * 0.5 + 1.5
+	var k := size.x / 14.0
 	var flat := Vector3(dir.x, 0, dir.z)
 	flat = Vector3.FORWARD if flat.length() < 0.01 else flat.normalized()
 	var ahead := atan2(-flat.z, flat.x)
-	var to := maxf(4.0, Vector2(spot.x - from.x, spot.z - from.z).length())
+	var to := maxf(near, Vector2(spot.x - from.x, spot.z - from.z).length())
 	var level := NAN
 	var best := {}
-	for d in [0.0, 1.5, 3.0, 5.0, 7.0, -1.5]:
-		for aside in [0.0, 2.0, -2.0, 5.0, -5.0]:
-			if to + d < 4.0:
+	for d: float in [0.0, 1.5 * k, 3.0 * k, 5.0 * k, 7.0 * k, -1.5 * k]:
+		for aside: float in [0.0, 2.0 * k, -2.0 * k, 5.0 * k, -5.0 * k]:
+			if to + d < near:
 				continue
 			var c: Vector3 = Vector3(from.x, spot.y + 0.2, from.z) + flat * (to + d) + Vector3(-flat.z, 0, flat.x) * aside
 			for turn in [PI * 0.5, PI * 0.25, -PI * 0.25, 0.0]:
-				if turn == 0.0 and to + d < 10.0:
+				if turn == 0.0 and to + d < size.x * 0.5 + 3.0:
 					continue   # (its stern would be on them)
 				var at := Transform3D(facing(ahead + turn), c)
-				var f := _fits(at)
+				var f := _fits(at, size)
 				if not f.is_empty() and float(f.wet) > float(best.get("wet", 0.0)) + 0.03:
 					best = f
 					level = f.level
 					best["at"] = Transform3D(at.basis, Vector3(c.x, f.keel, c.z))
 	if is_nan(level):
-		say("No room for a boat here: it needs 15 m clear along the water.")
+		say(_no_room(size))
 		return false
-	_new_own(best.at, true)
+	_new_own(best.at, true, model)
 	return true
 
 
 ## Whether a boat can lie at `at`, a little over some liquid's top: {level, wet
 ## (the share of it over liquid), keel (how high its bottom goes)}, or {}.
-func _fits(at: Transform3D) -> Dictionary:
+func _fits(at: Transform3D, size: Vector2) -> Dictionary:
 	var pts := PackedVector3Array()
 	for i in 21:
 		for k in 7:
-			pts.append(Vector3((k - 3) * 0.85, 0, (i - 10) * 0.72))
+			pts.append(Vector3((k - 3) * size.y * 0.174, 0, (i - 10) * size.x * 0.0515))
 	var u := BrickFluid.under(at, pts, 2.6, 2.0, true)
 	var mid := 73 * 3   # (10 along, 3 across: its middle)
 	if int(u[mid + 1]) <= 0:
 		return {}
 	var level := u[mid]
-	var keel := level - 0.5
+	var keel := level - (0.5 if size.x > 10.0 else 0.3)
 	var wet := 0
 	for i in pts.size():
 		if u[i * 3 + 2] > level + 0.3:
@@ -332,26 +344,27 @@ func _fits(at: Transform3D) -> Dictionary:
 		keel = maxf(keel, u[i * 3 + 2] + 0.01)
 		wet += int(int(u[i * 3 + 1]) > 0 and absf(u[i * 3] - level) < 0.3)
 	for key in live:
-		if host.to_local((live[key] as Boat).global_position).distance_to(Vector3(at.origin.x, level, at.origin.z)) < 13.0:
+		if host.to_local((live[key] as Boat).global_position).distance_to(Vector3(at.origin.x, level, at.origin.z)) < ((live[key] as Boat).long + size.x) * 0.5 - 1.0:
 			return {}
 	return {"level": level, "wet": float(wet) / pts.size(), "keel": keel}
 
 
 ## Water to float it all along its length, air over it, no other boat in it.
-func has_room(at: Transform3D) -> bool:
+func has_room(at: Transform3D, size: Vector2) -> bool:
 	var sea := BrickWave.get_sea_level()
-	for along in [-7.2, -3.6, 0.0, 3.6, 7.2]:
-		for across in [-2.7, 0.0, 2.7]:
-			var p: Vector3 = at * Vector3(across, 0, along)
+	var deep := [-1.8, -1.2, -0.5] if size.x > 10.0 else [-0.9, -0.5]
+	for along: float in [-1.0, -0.5, 0.0, 0.5, 1.0]:
+		for across: float in [-1.0, 0.0, 1.0]:
+			var p: Vector3 = at * Vector3(across * (size.y * 0.5 + 0.25), 0, along * (size.x * 0.5 + 0.2))
 			var x := floori(p.x / 0.35)
 			var z := floori(p.z / 0.35)
-			for y in [-1.8, -1.2, -0.5, 0.5, 1.5, 3.0]:
+			for y: float in deep + [0.5, 1.5, 3.0]:
 				if BrickTerrain.solid_at(x, floori((sea + y) / 0.14), z) != 0:
 					return false
 			if int(BrickFluid.fluid_at(Vector3(p.x, sea - 0.6, p.z))) != 1:
 				return false
 	for key in live:
-		if host.to_local((live[key] as Boat).global_position).distance_to(Vector3(at.origin.x, sea, at.origin.z)) < 13.0:
+		if host.to_local((live[key] as Boat).global_position).distance_to(Vector3(at.origin.x, sea, at.origin.z)) < ((live[key] as Boat).long + size.x) * 0.5 - 1.0:
 			return false
 	return true
 
@@ -524,6 +537,7 @@ func _give_up_sunk() -> void:
 
 ## Engine and rudder, and a keel: it goes the way it points.
 func _sail(boat: Boat, dt: float) -> void:
+	var how := BoatBuild.of(boat.data.model)
 	var fwd := bow(boat.global_basis)
 	var side := Vector3(-fwd.z, 0, fwd.x)
 	var ahead := boat.vel.dot(fwd)
@@ -541,18 +555,18 @@ func _sail(boat: Boat, dt: float) -> void:
 	if boat.floats != null and boat.liquid.is_valid():
 		var dense := boat.density()
 		grip = clampf(1.5 * boat.last_submerged * dense / boat.floats.wet_ref, 0.0, 1.0) * (LAVA_PUSH if dense > 1.0 else 1.0)
-	boat.vel += fwd * go * SPEED * grip * (1.0 - clampf(float(_steep.get(boat, 0.0)) * 2.6, 0.0, 0.65)) * HullFloat.DRAG * dt
+	boat.vel += fwd * go * float(how.speed) * grip * (1.0 - clampf(float(_steep.get(boat, 0.0)) * 2.6, 0.0, 0.65)) * HullFloat.DRAG * dt
 	boat.vel -= side * boat.vel.dot(side) * minf(1.0, 1.6 * dt)
 	if go == 0.0 and boat != steering:
 		# Moored where it was left: the swell rocks it and does not carry it off.
 		boat.vel.x *= exp(-1.5 * dt)
 		boat.vel.z *= exp(-1.5 * dt)
-	var want := turn * TURN * clampf(absf(ahead) / 3.0, 0.25, 1.0) * (-1.0 if ahead < -0.5 else 1.0)
+	var want := turn * float(how.turn) * clampf(absf(ahead) / 3.0, 0.25, 1.0) * (-1.0 if ahead < -0.5 else 1.0)
 	boat.ang.y = lerpf(boat.ang.y, want, minf(1.0, 2.5 * dt * grip))
 	# Running water takes a boat with a crew along (one left alone stays put).
 	if (boat == steering or aboard() == boat) and boat.wet > 0.0 and boat.kind & 4 == 0:
 		var run := Vector3.ZERO
-		for e in [-4.0, 0.0, 4.0]:
+		for e: float in [-0.28 * boat.long, 0.0, 0.28 * boat.long]:
 			var p: Vector3 = host.to_local(boat.global_position + fwd * e)
 			run += BrickFluid.flow_at(Vector3(p.x, boat.level - host.global_position.y - 0.05, p.z)) / 3.0
 		run.y = 0.0
@@ -579,9 +593,11 @@ func _ride(boat: Boat, dt: float) -> void:
 		return
 	var fwd := bow(boat.global_basis)
 	var side := Vector3(-fwd.z, 0, fwd.x)
+	var l := boat.long / 14.0
+	var w := boat.wide / 4.9
 	var at := PackedVector2Array()
 	for e: Vector2 in [Vector2(-5.5, 0), Vector2(-2.7, 0), Vector2.ZERO, Vector2(2.7, 0), Vector2(5.5, 0), Vector2(0, 2), Vector2(0, -2)]:
-		var p := boat.global_position + fwd * e.x + side * e.y - boat.wave_from
+		var p := boat.global_position + fwd * e.x * l + side * e.y * w - boat.wave_from
 		at.append(Vector2(p.x, p.z))
 	var sea := BrickWave.get_sea_level() if sea_here else boat.level
 	var now := BrickWave.sample_heights(at, boat.wave_t)
@@ -599,8 +615,8 @@ func _ride(boat: Boat, dt: float) -> void:
 		h += y / at.size()
 		rise += (0.0 if is_nan(next[i]) or is_nan(now[i]) else (next[i] - now[i]) * 10.0 * (1.0 - boat.calm)) / at.size()
 	# (`rise` where it stands; and what it climbs by going on.)
-	var slope := (ys[4] - ys[0]) / 11.0
-	var across := (ys[5] - ys[6]) / 4.0
+	var slope := (ys[4] - ys[0]) / (11.0 * l)
+	var across := (ys[5] - ys[6]) / (4.0 * w)
 	rise += slope * boat.vel.dot(fwd)
 	_steep[boat] = lerpf(float(_steep.get(boat, 0.0)), absf(slope), minf(1.0, dt * 1.5))
 	var want := clampf(rise + (h - boat.calm_draft() - boat.global_position.y) * 4.0, -9.0, 9.0)
@@ -625,13 +641,15 @@ func _shore(boat: Boat) -> void:
 	if boat.recipe == null:
 		return
 	var m: Dictionary = boat.recipe.meta.boat
-	var long := float(m.length) * 0.35
-	var wide := float(m.beam) * 0.35
+	var long := boat.long
+	var wide := boat.wide
+	var foot := 0.27
+	var high := minf(1.22, (int(m.deck_y) + 3) * 0.14 - 0.05 - foot)
 	if _box == null:
 		_box = BoxShape3D.new()
 	var state: PhysicsDirectSpaceState3D = host.get_world_3d().direct_space_state
 	# (From two plates over its bottom up: lower ground it rides over, HullFloat.rest.)
-	var mid := boat.global_transform * (boat.cell_point(Vector3i(floori(int(m.length) * 0.5), 6, floori(int(m.beam) * 0.5))) + Vector3.UP * 0.04)
+	var mid := boat.global_transform * (boat.cell_point(Vector3i(floori(int(m.length) * 0.5), 0, floori(int(m.beam) * 0.5))) + Vector3.UP * (foot + high * 0.5))
 	var g := boat.global_basis.orthonormalized()
 	var b := Basis(-g.z, g.y, g.x)   # its length, up, its beam
 	var push := Vector3.ZERO
@@ -641,7 +659,7 @@ func _shore(boat: Boat) -> void:
 	if host.pawn != null and is_instance_valid(host.pawn):
 		skip.append(host.pawn.body.get_rid())
 	for part: Array in [[-0.32, 1.0], [0.05, 1.0], [0.36, 0.55]]:   # stern, middle, bow
-		_box.size = Vector3(long * 0.34, 1.22, wide * float(part[1]))
+		_box.size = Vector3(long * 0.34, high, wide * float(part[1]))
 		var q := PhysicsShapeQueryParameters3D.new()
 		q.shape = _box
 		q.collision_mask = 1

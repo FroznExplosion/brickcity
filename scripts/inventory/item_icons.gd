@@ -547,6 +547,17 @@ static func _model(d: Dictionary) -> Node3D:
 				_part(inner, _box(Vector3(0.06, 0.5, 0.8)), iron, Vector3(x, 0.45, 0))
 				for z in [-0.3, 0.3]:
 					_part(inner, _cyl(0.12, 0.12, 0.06), _mat(Color(0.12, 0.12, 0.13), 0.7), Vector3(x * 0.6, 0.1, z), Basis(Vector3.RIGHT, PI * 0.5))
+		"boat" when str(d.get("boat", "")) == "small":
+			# A short open hull with two benches.
+			var side := _mat(col, 0.6)
+			var wood := _mat(Color(0.8, 0.68, 0.45), 0.7)
+			_part(inner, _box(Vector3(0.6, 0.1, 0.44)), side, Vector3(-0.1, 0.05, 0))
+			_part(inner, _box(Vector3(0.34, 0.3, 0.34)), side, Vector3(0.24, 0.15, 0), Basis(Vector3.UP, PI * 0.25))
+			for z in [-0.23, 0.23]:
+				_part(inner, _box(Vector3(0.64, 0.3, 0.06)), side, Vector3(-0.1, 0.15, z))
+			_part(inner, _box(Vector3(0.06, 0.3, 0.44)), side, Vector3(-0.4, 0.15, 0))
+			for x in [-0.28, 0.06]:
+				_part(inner, _box(Vector3(0.12, 0.05, 0.42)), wood, Vector3(x, 0.25, 0))
 		"boat":
 			# A hull with a pointed bow, its deck and a bulwark.
 			var hull := _mat(col, 0.6)
