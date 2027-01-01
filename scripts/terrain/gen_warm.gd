@@ -52,6 +52,14 @@ static func take(key: String) -> Variant:
 	return job[1][0]
 
 
+## `key`'s answer no longer wanted: waited for (its worker reads the asker) and
+## dropped. Loads and teardown only.
+static func drop(key: String) -> void:
+	if _asked.has(key):
+		WorkerThreadPool.wait_for_task_completion(_asked[key][0])
+		_asked.erase(key)
+
+
 ## True when every river network and rill patch over `rect` (studs) is built.
 static func ready(rect: Rect2i) -> bool:
 	var s := int(BrickTerrain.get_seed())
