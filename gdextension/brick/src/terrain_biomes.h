@@ -218,6 +218,10 @@ struct GenParams {
     /// (2) or per column (1): a step's edge then runs along brick seams,
     /// no one-column bump or one-stud ridge (TerrainGen2.md 24; tried, off:
     /// lake shores and the spawn's field broke).
+    /// Smooth land (TerrainGen2.md 32): the height averaged over this many
+    /// nodes' width (4 studs each) before terraces and courses, and overhangs
+    /// at cliffs only, not on whole mountain flanks. 0: as the noise is.
+    int smooth_ground = 0;
     int ground_grid = 1;
     int rill_cells = 40;              ///< drainage a rill starts at, cells of 4x4 studs (was 20: TerrainGen2.md 23)
     bool far_lands = false;

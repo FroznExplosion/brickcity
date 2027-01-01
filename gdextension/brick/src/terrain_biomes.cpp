@@ -389,6 +389,7 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     GP_BOOL("rills", rills)
     GP_INT("rill_cells", rill_cells)
     GP_INT("ground_grid", ground_grid)
+    GP_INT("smooth_ground", smooth_ground)
     GP_BOOL("far_lands", far_lands)
     GP_FLOAT("far_lands_intensity", far_lands_intensity)
     GP_FLOAT("cliff_amount", cliff_amount)
@@ -478,6 +479,7 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     p.stream_valley_m = clampf(p.stream_valley_m, 0.0f, 100.0f);
     p.rill_cells = std::min(std::max(p.rill_cells, 2), 2000);
     p.ground_grid = p.ground_grid >= 2 ? 2 : 1;
+    p.smooth_ground = std::min(std::max(p.smooth_ground, 0), 4);
     p.biome_scale_m = std::max(p.biome_scale_m, 50.0f);
     p.cliff_step_m = std::max(p.cliff_step_m, 1.0f);
     p.overhang_size_m = clampf(p.overhang_size_m, 0.0f, 30.0f);
@@ -647,6 +649,12 @@ Dictionary gen_params_to_dict(const GenParams &p) {
     d["rills"] = p.rills;
     d["rill_cells"] = p.rill_cells;
     d["ground_grid"] = p.ground_grid;
+    if (p.smooth_ground > 0) {
+        // Only when on: a world's saves are named by a hash of these settings
+        // (mine_world.gd save_path), and a key more would lose every older
+        // world its edits.
+        d["smooth_ground"] = p.smooth_ground;
+    }
     d["far_lands"] = p.far_lands;
     d["far_lands_intensity"] = p.far_lands_intensity;
     d["cliff_amount"] = p.cliff_amount;
@@ -1403,6 +1411,32 @@ static const ColNodeE &col_node(const GenParams &p, uint32_t seed, int nx, int n
     return e;
 }
 
+/// The height at a column averaged over the nodes round it: a cubic B-spline on
+/// every `k`-th node (smooth_ground), so nothing narrower than about 8k studs is
+/// left in it to cross a course and back on the way up a hill.
+static float smooth_height(const GenParams &p, uint32_t seed, int x, int z) {
+    const int g = COL_G * p.smooth_ground;
+    const int nx = fdiv(x, g), nz = fdiv(z, g);
+    auto weights = [](float t, float *w) {
+        const float u = 1.0f - t;
+        w[0] = u * u * u / 6.0f;
+        w[1] = (3.0f * t * t * t - 6.0f * t * t + 4.0f) / 6.0f;
+        w[2] = (3.0f * u * u * u - 6.0f * u * u + 4.0f) / 6.0f;
+        w[3] = t * t * t / 6.0f;
+    };
+    float wx[4], wz[4];
+    weights((float)(x - nx * g) / (float)g, wx);
+    weights((float)(z - nz * g) / (float)g, wz);
+    float h = 0.0f;
+    for (int j = 0; j < 4; ++j) {
+        for (int i = 0; i < 4; ++i) {
+            h += wx[i] * wz[j]
+                    * col_node(p, seed, (nx + i - 1) * p.smooth_ground, (nz + j - 1) * p.smooth_ground).v[COLF_H];
+        }
+    }
+    return h;
+}
+
 static BColumn column_base_raw(const GenParams &p, uint32_t seed, int x, int z, float *h_out, bool bare) {
     const float fx = (float)x * STUD_M;
     const float fz = (float)z * STUD_M;
@@ -1436,7 +1470,7 @@ static BColumn column_base_raw(const GenParams &p, uint32_t seed, int x, int z, 
     lf.badlands = v[COLF_LBAD];
     lf.cliffs = v[COLF_LCLIFFS];
     float mt = clampf(lf.mountain * smoothstep(12.0f, 35.0f, v[COLF_HMT]), 0.0f, 1.0f);
-    float h = v[COLF_H];
+    float h = p.smooth_ground > 0 ? smooth_height(p, seed, x, z) : v[COLF_H];
     const float cm_raw = v[COLF_CM];
     // Everywhere (TerrainRegions.md 15.11): from cliff_floor_m over the sea
     // line (fully 3 m higher), by the biome's cliffs (blended by climate, the
@@ -1538,7 +1572,7 @@ static BColumn column_base_raw(const GenParams &p, uint32_t seed, int x, int z, 
     // --- overhangs: cliffs and mountain flanks get a 3D band above the surface
     float oh = 0.0f;
     if (!col.basin && id != B_BEACH && id != B_RIVER && id != B_SNOWY_BEACH) {
-        oh = std::max(cliff_edge, mt * 0.8f * raised);
+        oh = p.smooth_ground > 0 ? cliff_edge : std::max(cliff_edge, mt * 0.8f * raised);
     }
     col.amp = (int)std::lround(p.overhang_amount * oh * (1.0f - da.flat) * p.overhang_size_m / BRICK_M);
     col.bound_p = (col.sb + col.amp + 1) * PLATES_PER_CELL - 1;

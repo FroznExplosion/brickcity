@@ -384,6 +384,10 @@ func _build_shape_tab() -> void:
 	_section(p, "Islands")
 	_float_slider(p, "Islands in the ocean", g, "island_amount", 0, 1, 0.01)
 	_float_slider(p, "Island cell size (m)", g, "island_size_m", 100, 5000, 50)
+	_section(p, "Smooth land")
+	_float_slider(p, "Smooth land (0: off)", g, "smooth_ground", 0, 4, 1)
+	_check(p, "Slopes along the steps", s, "slopes")
+	p.add_child(_note("Smooth land: the hills without their small bumps, and overhangs at cliffs only."))
 	_section(p, "Cliffs and overhangs")
 	_float_slider(p, "Cliff amount", g, "cliff_amount", 0, 1, 0.01)
 	_float_slider(p, "Cliff step (m)", g, "cliff_step_m", 1, 20, 0.5)
@@ -1061,8 +1065,8 @@ func _whole() -> Dictionary:
 func unapplied() -> bool:
 	var a := _whole()
 	var b: Dictionary = host.settings
-	return var_to_str([a.seed, a.gen, a.design, a.get("towns"), a.get("temples", false), a.get("dungeons", false)]) != var_to_str([b.get("seed"), b.get("gen"),
-			Design.complete(b.get("design", {})), b.get("towns"), b.get("temples", false), b.get("dungeons", false)])
+	return var_to_str([a.seed, a.gen, a.design, a.get("towns"), a.get("temples", false), a.get("dungeons", false), a.get("slopes", true)]) != var_to_str([b.get("seed"), b.get("gen"),
+			Design.complete(b.get("design", {})), b.get("towns"), b.get("temples", false), b.get("dungeons", false), b.get("slopes", true)])
 
 
 ## GENERATE: the world of these settings. The same as the one built: that one
