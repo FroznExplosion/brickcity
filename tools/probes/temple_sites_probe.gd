@@ -61,5 +61,34 @@ func _run() -> void:
 	var line0 := PuzzleTemple.readout(int(s.seed), Vector2i.ZERO, sea, stud)
 	print("  the readout at the origin: %s" % line0)
 	var ok := not laid.is_empty() and line0.begins_with("temple  %.0f m" % (float(laid[0][0]) * stud))
+	# The game's way, ground looked at on a worker: never wrong on the way, the
+	# same line in the end, and no call that does the looking itself.
+	PuzzleTemple._sites.clear()
+	var worst := 0.0
+	var line1 := ""
+	for i in 600:
+		var u0 := Time.get_ticks_usec()
+		line1 = PuzzleTemple.readout(int(s.seed), Vector2i.ZERO, sea, stud, true)
+		worst = maxf(worst, (Time.get_ticks_usec() - u0) / 1000.0)
+		if PuzzleTemple._looking == "":
+			break
+		await create_timer(0.02).timeout
+	var same := line1 == line0
+	print("  on a worker: %s, the slowest call %.1f ms: %s" % [line1, worst, "ok" if same else "FAIL, not the same"])
+	# A world left while it looks: nothing stale, and it looks again.
+	PuzzleTemple._sites.clear()
+	PuzzleTemple.readout(int(s.seed), Vector2i.ZERO, sea, stud, true)
+	GenWarm.finish()
+	PuzzleTemple.readout(int(s.seed), Vector2i(1 << 20, 0), sea, stud, true)
+	var again := PuzzleTemple._sites.size() <= 25 and (PuzzleTemple._looking == "" or GenWarm.asking(PuzzleTemple._look_key()))
+	print("  left while looking: %s" % ("ok" if again else "FAIL"))
+	# The design changed while it looks: the old answer is not taken.
+	PuzzleTemple.set_design({"off": PuzzleTemple.off, "extra": PuzzleTemple.extra})
+	PuzzleTemple.sites_near(int(s.seed), Vector2i.ZERO, sea, 2, true)
+	var fresh := PuzzleTemple._sites.is_empty() and GenWarm.asking(PuzzleTemple._look_key())
+	print("  design changed while looking: %s" % ("ok" if fresh else "FAIL"))
+	again = again and fresh
+	GenWarm.finish()
+	ok = ok and same and again
 	print("TEMPLE-SITES %s" % ("PASS" if ok else "FAIL"))
 	quit(0 if ok else 1)

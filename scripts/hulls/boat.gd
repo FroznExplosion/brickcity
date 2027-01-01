@@ -52,7 +52,21 @@ var sea := 0.0
 ## mine world shifts it), and how still the water is: 1 a cave's, no swell.
 var wave_from := Vector3.ZERO
 var calm := 0.0
+## What it stands in, where that is more than the city's one sea: called with a
+## transform and points in it, BrickFluid.under's answer (world heights). Not
+## valid: the sea everywhere. With it, the top of the liquid it is in, what that is
+## (1 water, 2 lava, + 4 the open sea), the share of it over liquid, and seconds
+## since it last touched ground.
+var liquid := Callable()
+var level := 0.0
+var kind := 5
+var wet := 1.0
+var aground := 100.0
+var _bottoms := PackedVector3Array()
 var afloat := true
+## Its length and beam, metres.
+var long := 14.0
+var wide := 4.9
 var last_submerged := 0.0
 ## Water aboard, kg, last tick.
 var water_mass := 0.0
@@ -77,15 +91,20 @@ var work_us := 0.0
 
 
 ## A boat of seed `sd` at `at`, its ghost in `ghost_hulls` (a GhostHulls);
-## `lost`: the bricks it has no more (SpaceStation.gone, as it was put away).
-static func launch(parent: Node, sd: int, at: Transform3D, ghost_hulls, lost := PackedInt32Array()) -> Boat:
+## `lost`: the bricks it has no more (SpaceStation.gone, as it was put away);
+## `model`: which boat (BoatBuild.MODELS).
+static func launch(parent: Node, sd: int, at: Transform3D, ghost_hulls, lost := PackedInt32Array(), model := "") -> Boat:
 	var d := OrbitalData.new()
 	d.kind = "boat"
 	d.layout = "generated"
 	d.orbital_name = "boat %d" % sd
 	d.orbital_seed = sd
+	d.model = model
 	d.gravity_on = false
 	var b := Boat.new()
+	var size := BoatBuild.size_of(model)
+	b.long = size.x
+	b.wide = size.y
 	b.ghosts = ghost_hulls
 	# A brick hull is not airtight: the air a hole under the water would trap goes
 	# out at its seams (Docs/Hulls.md 5.2), so a holed hold floods, lists and sinks.
@@ -155,7 +174,17 @@ func _on_piece(arrays: Array, at: Transform3D, local_com: Vector3, count: int, m
 
 
 ## How far world point `p` is under its sea's surface (the wave there), metres.
+## Over dry ground, in a world with other liquids: just over it.
 func _sea_depth(p: Vector3) -> float:
+	if liquid.is_valid():
+		var t: PackedFloat32Array = liquid.call(Transform3D(Basis(), p), PackedVector3Array([Vector3.ZERO]))
+		var what := int(t[1])
+		if what == 0:
+			return -1.0
+		if what < 0 and kind & 4 == 0:
+			return level - p.y
+		if what > 0 and what & 4 == 0:
+			return t[0] - p.y
 	var h := BrickWave.sample_heights(PackedVector2Array([Vector2(p.x - wave_from.x, p.z - wave_from.z)]), wave_t)
 	var y: float = h[0] if h.size() > 0 and not is_nan(h[0]) else sea
 	return lerpf(y, sea, calm) - p.y
@@ -192,6 +221,52 @@ func ghost_holds(g: Vector3) -> bool:
 			and l.z < data.fz * stud + 0.5 and l.y < height + HEADROOM
 
 
+# --- drawn between the ticks ---------------------------------------------------
+#
+# It moves a physics tick at a time (30 a second), and is drawn every frame. The
+# engine's own interpolation draws its bricks between two ticks and leaves its
+# node AT the last one, which is what the crew's view (ghost_to_real), the sea cut
+# out of it (HullMasks) and its rays go by: ridden, the view shook 15 cm a frame
+# against the deck (2026-12-31). So its node itself is put between the ticks for
+# the frames (`_process`), and back where it really is before each tick. In its
+# parent's space: a shift of the world's origin is no move.
+
+var _tick_was := Transform3D()
+var _tick_is := Transform3D()
+var _shown_at := Transform3D()
+var _shown := false
+
+
+func _enter_tree() -> void:
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	process_priority = -1   # before the view, the masks
+	if not get_tree().physics_frame.is_connected(_to_tick):
+		get_tree().physics_frame.connect(_to_tick)
+
+
+## A tick begins (before any node's): its node back where the last one left it.
+func _to_tick() -> void:
+	if _shown:
+		_shown = false
+		if transform.is_equal_approx(_shown_at):
+			transform = _tick_is
+		# (Else something put it elsewhere since: from there.)
+	_tick_was = transform
+
+
+func _process(delta: float) -> void:
+	if riding:
+		if _shown and not transform.is_equal_approx(_shown_at):
+			_shown = false
+			_tick_was = transform
+		if not _shown:
+			_tick_is = transform
+			_shown = true
+		transform = _tick_was.interpolate_with(_tick_is, Engine.get_physics_interpolation_fraction())
+		_shown_at = transform
+	super(delta)
+
+
 func _physics_process(delta: float) -> void:
 	if chunk < 0 or not bricked or air == null:
 		return
@@ -226,13 +301,19 @@ func _measure() -> void:
 	inertia = floats.inertia
 	columns = floats.columns
 	column_cells = floats.column_cells
+	_bottoms = floats.bottoms()
 	_cell_v = floats.cell_v
 	_cw_step = -1
 
 
 ## Where its keel would ride on a calm sea, metres under the surface.
 func calm_draft() -> float:
-	return floats.calm_draft() if floats != null else 0.0
+	return floats.calm_draft(density()) if floats != null else 0.0
+
+
+## How heavy what it is in is, over water's.
+func density() -> float:
+	return HullFloat.DENSITY[kind & 3]
 
 
 ## One tick afloat: the swell's lift at each column, gravity at its centre, the
@@ -269,6 +350,8 @@ func _float_threaded(dt: float) -> void:
 
 
 func _exit_tree() -> void:
+	if get_tree().physics_frame.is_connected(_to_tick):
+		get_tree().physics_frame.disconnect(_to_tick)
 	# Its job reads this boat: let it finish before the boat goes (teardown, not play).
 	if _job >= 0:
 		WorkerThreadPool.wait_for_task_completion(_job)
@@ -282,8 +365,13 @@ func _snapshot(t: float) -> Dictionary:
 	if hull_water != null and hull_water.any():
 		_column_water(0)
 		water = _cw.duplicate()
-	return {"xf": global_transform, "vel": vel, "ang": ang, "t": t, "sea": sea, "water": water,
+	var sn := {"xf": global_transform, "vel": vel, "ang": ang, "t": t, "sea": sea, "water": water,
 			"from": Vector2(wave_from.x, wave_from.z), "calm": calm}
+	if liquid.is_valid():
+		sn["tops"] = liquid.call(global_transform, _bottoms)
+		sn["level"] = level
+		sn["kind"] = kind
+	return sn
 
 
 ## The forces on it at snapshot `sn` (HullFloat.forces), here: the probe's check
@@ -298,9 +386,40 @@ func _integrate(dt: float, f: Dictionary) -> void:
 	water_mass = float(f.aboard)
 	afloat = last_submerged > 0.0
 	var next := floats.integrate(dt, f, global_transform, vel, ang)
+	if f.has("tops"):
+		var tops: PackedFloat32Array = f.tops
+		level = float(f.level)
+		wet = float(f.get("wet", 0.0))
+		if int(f.kind) != kind:
+			kind = int(f.kind)
+			_look_of_water()
+		aground += dt
+		if tops.size() == columns.size() * 3 + 1 and tops[-1] > -0.6:
+			next = floats.rest(next[0], next[1], next[2], tops, dt)
+			if next[3]:
+				aground = 0.0
 	global_transform = next[0]
 	vel = next[1]
 	ang = next[2]
+
+
+## What is in its hold is drawn as what it is in.
+func _water_node() -> void:
+	super()
+	_look_of_water()
+
+
+static var _lava_material: ShaderMaterial
+
+
+func _look_of_water() -> void:
+	if water_mesh == null:
+		return
+	if kind & 3 == 2 and _lava_material == null:
+		_lava_material = ShaderMaterial.new()
+		_lava_material.shader = HULL_WATER_SHADER
+		_lava_material.set_shader_parameter("lava", true)
+	water_mesh.material_override = _lava_material if kind & 3 == 2 else _water_material
 
 
 var _cw := PackedFloat32Array()

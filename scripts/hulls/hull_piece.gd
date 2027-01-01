@@ -26,6 +26,11 @@ var vel := Vector3.ZERO
 var ang := Vector3.ZERO
 var bricks := 0
 var sea := 0.0
+## What it is in (Boat.liquid): not valid, the sea everywhere.
+var liquid := Callable()
+var level := 0.0
+var kind := 5
+var _bottoms := PackedVector3Array()
 ## The sea's clock (its boat's, while that lasts).
 var wave_t := 0.0
 var age := 0.0
@@ -50,6 +55,9 @@ static func make(boat, c: int, arrays: Array, at: Transform3D, local_com: Vector
 	p._boat = boat
 	p.sea = boat.sea
 	p.wave_t = boat.wave_t
+	p.liquid = boat.liquid
+	p.level = boat.level
+	p.kind = boat.kind
 	# Its cells: bricks, and the air they still shut in (HullAir's fills, on its
 	# own grid, no doors).
 	var a := HullAir.new()
@@ -57,6 +65,7 @@ static func make(boat, c: int, arrays: Array, at: Transform3D, local_com: Vector
 	a.state = HullFlow.air_regrid(PackedByteArray(), boat.bricks.get_solid_cells(c), -1, -1)
 	a._fill()
 	p.floats = HullFloat.measure(a.dims, a.state, Transform3D(Basis(), -local_com))
+	p._bottoms = p.floats.bottoms()
 	# It leaves moving as that part of the boat moved.
 	var b_vel: Vector3 = boat.vel
 	var b_ang: Vector3 = boat.ang
@@ -93,13 +102,22 @@ func _physics_process(dt: float) -> void:
 	wave_t = float(_boat.wave_t) if _boat != null and is_instance_valid(_boat) else wave_t + dt
 	var sn := {"xf": global_transform, "vel": vel, "ang": ang, "t": wave_t, "sea": sea,
 			"water": PackedFloat32Array()}
+	if liquid.is_valid():
+		sn["tops"] = liquid.call(global_transform, _bottoms)
+		sn["level"] = level
+		sn["kind"] = kind
 	floats.forces(sn)
 	last_submerged = float(sn.sub)
 	var next := floats.integrate(dt, sn, global_transform, vel, ang)
+	if liquid.is_valid():
+		level = float(sn.level)
+		kind = int(sn.kind)
+		if (sn.tops as PackedFloat32Array)[-1] > -0.6:
+			next = floats.rest(next[0], next[1], next[2], sn.tops, dt)
 	global_transform = next[0]
 	vel = next[1]
 	ang = next[2]
-	if _dying < 0.0 and (sea - global_position.y > SUNK or _far() > FAR):
+	if _dying < 0.0 and ((sea if kind & 4 or not liquid.is_valid() else level) - global_position.y > SUNK or _far() > FAR):
 		_dying = 0.0
 	if _dying >= 0.0:
 		_dying += dt

@@ -640,7 +640,10 @@ const DECK_UNDER := 2.0
 
 
 func _depth_aboard(feet: Vector3) -> float:
-	var depth := float(Pawn.water_probe.call(feet + Vector3.UP * 0.05)) - feet.y
+	# The sea's height there with its waves, as the ship floats on it: the world's
+	# own answer is never under its calm level, and a deck in a trough is.
+	var sea: Callable = pawn.ghost.get("water_depth")
+	var depth := float(sea.call(feet)) if sea.is_valid() else float(Pawn.water_probe.call(feet + Vector3.UP * 0.05)) - feet.y
 	return 0.0 if depth < DECK_UNDER or HullMasks.dry_at(feet + Vector3.UP * 0.3) else depth
 
 

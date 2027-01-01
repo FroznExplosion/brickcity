@@ -381,7 +381,7 @@ bool g_simulate = true;
 int g_mask_version = 0;
 
 struct Cmd {
-    int type = 0;     // 0 terrain, 1 place, 2 remove, 3 raw, 4 mesh request, 5 reset frozen, 12 rain
+    int type = 0;     // 0 terrain, 1 place, 2 remove, 3 raw, 4 mesh request, 5 reset frozen, 12 rain, 14 pack a tile's tops, 15 is a tile cold, 16 make the save
     Vector3i a, b;
     int fluid = 0, kind = 0, amount = 0;
     uint8_t st = 0, amt = 0, aux = 0;
@@ -1333,11 +1333,24 @@ int rain_top(int x, int z) {
     return pk->top[(size_t)(x - tx * SX) + (size_t)SX * (size_t)(z - tz * SX)];
 }
 
+/// rain_top without packing a tile that is not kept (~30 ms): false then, the
+/// main thread's way (freeze_scan). `*top` as rain_top's.
+bool rain_top_kept(int x, int z, int *top) {
+    const int tx = fdiv(x, SX), tz = fdiv(z, SX);
+    const PartScope part(part_at(x, INT_MAX, z));
+    const std::shared_ptr<const TileTops> pk = packed_tops_kept(tx, tz);
+    if (!pk) return false;
+    *top = pk->top.size() < (size_t)(SX * SX) ? INT_MIN
+            : (int)pk->top[(size_t)(x - tx * SX) + (size_t)SX * (size_t)(z - tz * SX)];
+    return true;
+}
+
 /// SNOW AND ICE (Docs/MineWaterNext.md 10): a column is cold where the
 /// generator lays snow on it (a snowy biome's top, or over the snow line).
 /// Rain there falls as snow and leaves no water; calm water there freezes.
 bool g_cold_test = false;   ///< every column cold (probes)
 std::unordered_map<int64_t, bool> g_cold_tiles;   ///< tile -> cold (its middle column)
+std::vector<int64_t> g_freeze_first;   ///< tiles freeze_scan asked the worker to pack: looked at first next time
 bool cold_column(int x, int z) {
     if (g_cold_test) return true;
     if (!biomes_on()) return false;
@@ -1475,13 +1488,116 @@ void drain_cmd(const Cmd &c) {
     }
 }
 
+// Save: every cell that differs from the generated world, 15 bytes each:
+// int32 x, course, z; uint8 st, amt, aux. Header "BCFL", format 2 (amt in
+// units; format 1 counted plates and is read doubled).
+/// The difference from gen_fluid, cell by cell (MineWater.md 11). Never waits
+/// for a running tick: the worker writes cells only under g_state, which is
+/// held here, and columns it is still sampling are not ready yet (skipped:
+/// nothing there was changed). Sections with nothing wet and no generated
+/// fluid are skipped whole.
+void save_records(std::vector<uint8_t> &buf) {
+    buf.clear();
+    const char *magic = "BCFL";
+    buf.insert(buf.end(), magic, magic + 4);
+    buf.push_back(2);
+    auto put32 = [&](int32_t v) {
+        for (int i = 0; i < 4; ++i) buf.push_back((uint8_t)((uint32_t)v >> (8 * i)));
+    };
+    for (const auto &e : g_sec) {
+        const Section &s = *e.second;
+        if (!s.written) continue;
+        for (int lb = 0; lb < SB; ++lb) {
+            for (int lz = 0; lz < SX; ++lz) {
+                for (int lx = 0; lx < SX; ++lx) {
+                    if (!s.ready[lx + SX * lz]) continue;
+                    const Cell &c = s.c[Section::idx(lx, lb, lz)];
+                    Cell g = c;
+                    gen_fluid(g, s.sx * SX + lx, s.sb * SB + lb, s.sz * SX + lz, s.gtop[lx + SX * lz],
+                            s.spring[lx + SX * lz], s.lake[lx + SX * lz]);
+                    const uint8_t aux = c.aux & 0x7F;
+                    if (c.st == g.st && c.amt == g.amt) continue;
+                    put32(s.sx * SX + lx);
+                    put32(s.sb * SB + lb);
+                    put32(s.sz * SX + lz);
+                    buf.push_back(c.st);
+                    buf.push_back(c.amt);
+                    buf.push_back(aux);
+                }
+            }
+        }
+    }
+    // A section back from parking: the changed cells of columns not yet
+    // sampled are still in `pending`.
+    for (const auto &e : g_sec) {
+        const Section &s = *e.second;
+        for (const Diff &d : s.pending) {
+            if (s.ready[diff_col(d)]) continue;
+            const int lx = d.i % SX, lz = (d.i / SX) % SX, lb = d.i / SCOL;
+            put32(s.sx * SX + lx);
+            put32(s.sb * SB + lb);
+            put32(s.sz * SX + lz);
+            buf.push_back(d.st);
+            buf.push_back(d.amt);
+            buf.push_back((uint8_t)(d.aux & 0x7F));
+        }
+    }
+    // Parked sections: their changed cells are the save's records already.
+    for (const auto &e : g_parked) {
+        int sx, sb, sz;
+        unpack3(e.first, sx, sb, sz);
+        for (const Diff &d : e.second) {
+            const int lx = d.i % SX, lz = (d.i / SX) % SX, lb = d.i / SCOL;
+            put32(sx * SX + lx);
+            put32(sb * SB + lb);
+            put32(sz * SX + lz);
+            buf.push_back(d.st);
+            buf.push_back(d.amt);
+            buf.push_back((uint8_t)(d.aux & 0x7F));
+        }
+    }
+}
+
+/// The save, asked for by the main thread (request_save) and made by the
+/// water's own thread at the start of a tick: no other thread writes sections,
+/// so it needs no lock and no frame waits. On the main thread it was 4-110 ms
+/// of an autosave (Docs/FrameHunt.md 4).
+std::mutex g_save_mx;
+std::vector<uint8_t> g_save_out;    ///< empty: none ready
+int64_t g_save_count = 0;           ///< change_count as it was made
+
 void apply_cmd(const Cmd &c) {
+    if (c.type == 16) {
+        std::vector<uint8_t> buf;
+        save_records(buf);
+        std::lock_guard<std::mutex> ls(g_save_mx);
+        g_save_out.swap(buf);
+        g_save_count = g_writes.load();
+        return;
+    }
     if (c.type == 12) {
         rain_cmd(c);
         return;
     }
     if (c.type == 13) {
         drain_cmd(c);
+        return;
+    }
+    if (c.type == 14) {
+        rain_top(c.a.x, c.a.z);   // packs its tile, and keeps it
+        return;
+    }
+    if (c.type == 15) {
+        // The generator asked outside the lock: ~1 ms in ground not built yet.
+        const bool cold = cold_column(c.a.x * SX + SX / 2, c.a.z * SX + SX / 2);
+        std::lock_guard<std::recursive_mutex> lk(g_state);
+        g_cold_tiles[tkey(c.a.x, c.a.z)] = cold;
+        return;
+    }
+    if (c.type == 16) {
+        // A column a boat asked about (BrickFluid::under): read from the field.
+        for (int b = c.b.x; b <= c.b.y; b += SB) wcell(c.a.x, b, c.a.z);
+        wcell(c.a.x, c.b.y, c.a.z);
         return;
     }
     if (c.type == 0) {
@@ -2703,6 +2819,10 @@ void evict_far() {
         }
         kept.emplace_back(k, std::move(keep));
     }
+    // Freed once the lock is let go (declared before it): ~90 KB each, hundreds
+    // at once kept the main thread waiting 17-49 ms (Docs/FrameHunt.md 11).
+    std::vector<std::unique_ptr<Section>> dead;
+    dead.reserve(kept.size());
     const auto th = std::chrono::steady_clock::now();
     std::lock_guard<std::recursive_mutex> lk(g_state);
     for (auto &e : kept) {
@@ -2722,6 +2842,7 @@ void evict_far() {
             v.erase(std::remove(v.begin(), v.end(), s->sb), v.end());
             if (v.empty()) g_tile_secs.erase(ts);
         }
+        dead.push_back(std::move(it->second));
         g_sec.erase(it);
         ++g_evicted;
     }
@@ -3116,6 +3237,10 @@ double BrickFluid::reset(double sea_m, bool sea_on) {
         std::lock_guard<std::mutex> lc(g_cmd_mx);
         g_cmds.clear();
     }
+    {
+        std::lock_guard<std::mutex> ls(g_save_mx);
+        g_save_out.clear();
+    }
     g_out_meshes.clear();
     g_out_terrain.clear();
     g_have_results = false;
@@ -3166,6 +3291,7 @@ int64_t BrickFluid::rain_soaked() { return g_rain_soaked; }
 bool BrickFluid::cold_at(int x, int z) { return cold_column(x, z); }
 
 void BrickFluid::set_cold_test(bool on) {
+    std::lock_guard<std::recursive_mutex> lk(g_state);
     g_cold_test = on;
     g_cold_tiles.clear();
 }
@@ -3180,6 +3306,8 @@ PackedInt32Array BrickFluid::freeze_scan(int tiles, int max_out) {
     std::unordered_map<int64_t, bool> &cold_tiles = g_cold_tiles;
     if (cold_tiles.size() > 4096) cold_tiles.clear();
     std::vector<int64_t> wet;
+    constexpr int COLD_ASKS = 16;   // a look: a tick of the water's stays short
+    int asked = 0;
     for (const auto &e : g_tile_secs) {
         const int tx = (int)((int32_t)((uint32_t)(e.first >> 28) << 4) >> 4);
         const int tz = (int)((int32_t)((uint32_t)(e.first & 0xFFFFFFF) << 4) >> 4);
@@ -3191,7 +3319,18 @@ PackedInt32Array BrickFluid::freeze_scan(int tiles, int max_out) {
         }
         if (!any) continue;
         auto ct = cold_tiles.find(e.first);
-        if (ct == cold_tiles.end()) ct = cold_tiles.emplace(e.first, cold_column(tx * SX + SX / 2, tz * SX + SX / 2)).first;
+        if (ct == cold_tiles.end()) {
+            // Not known yet: the worker finds out, for the next look. Asked here
+            // it was ~1.2 ms a tile, up to 85 of them in one frame.
+            if (asked < COLD_ASKS) {
+                ++asked;
+                Cmd w;
+                w.type = 15;
+                w.a = Vector3i(tx, 0, tz);
+                push_cmd(w);
+            }
+            continue;
+        }
         if (ct->second) wet.push_back(e.first);
     }
     if (wet.empty()) return out;
@@ -3199,6 +3338,14 @@ PackedInt32Array BrickFluid::freeze_scan(int tiles, int max_out) {
     std::vector<Cand> cand;
     // Distinct tiles, at random.
     for (size_t i = wet.size(); i > 1; --i) std::swap(wet[i - 1], wet[hmix(++g_rain_seq * 0x27D4EB2FU) % i]);
+    // The tiles the last look had packed come first: their tops are kept now.
+    size_t front = 0;
+    for (int64_t k : g_freeze_first) {
+        for (size_t i = front; i < wet.size(); ++i) {
+            if (wet[i] == k) { std::swap(wet[front++], wet[i]); break; }
+        }
+    }
+    g_freeze_first.clear();
     for (int t = 0; t < tiles && t < (int)wet.size(); ++t) {
         const int64_t key = wet[t];
         const int tx = (int)((int32_t)((uint32_t)(key >> 28) << 4) >> 4);
@@ -3219,8 +3366,6 @@ PackedInt32Array BrickFluid::freeze_scan(int tiles, int max_out) {
                         const int x = tx * SX + lx, z = tz * SX + lz, b = sb * SB + lb;
                         const Cell a = rcell(x, b + 1, z);
                         if (c_wet(a)) break;
-                        // Under the sky: nothing solid over it.
-                        if (rain_top(x, z) >= (b + 1) * 3) break;
                         const int f_pl = floor_u(c.solid) / U;
                         const int top_pl = (floor_u(c.solid) + c.amt) / U;
                         if (top_pl > f_pl) cand.push_back({ x, b * 3 + f_pl, b * 3 + top_pl - 1, z });
@@ -3230,14 +3375,35 @@ PackedInt32Array BrickFluid::freeze_scan(int tiles, int max_out) {
             }
         }
     }
-    for (int i = 0; i < max_out && !cand.empty(); ++i) {
+    // Under the sky (nothing solid over it) is asked of the cells picked, not
+    // of every open top, FREEZE_LOOKS for each one wanted. A tile whose tops
+    // are not kept is packed by the worker and looked at first next time
+    // (~30 ms here, Docs/FrameHunt.md).
+    constexpr int FREEZE_LOOKS = 8;
+    int picked = 0;
+    for (int look = 0; look < max_out * FREEZE_LOOKS && picked < max_out && !cand.empty(); ++look) {
         const size_t j = hmix(++g_rain_seq * 0x165667B1U) % cand.size();
-        out.push_back(cand[j].x);
-        out.push_back(cand[j].lo);
-        out.push_back(cand[j].hi);
-        out.push_back(cand[j].z);
+        const Cand q = cand[j];
         cand[j] = cand.back();
         cand.pop_back();
+        int top = 0;
+        if (!rain_top_kept(q.x, q.z, &top)) {
+            const int64_t key = tkey(fdiv(q.x, SX), fdiv(q.z, SX));
+            if (std::find(g_freeze_first.begin(), g_freeze_first.end(), key) == g_freeze_first.end()) {
+                g_freeze_first.push_back(key);
+                Cmd w;
+                w.type = 14;
+                w.a = Vector3i(q.x, 0, q.z);
+                push_cmd(w);
+            }
+            continue;
+        }
+        if (top >= (fdiv(q.lo, 3) + 1) * 3) continue;
+        out.push_back(q.x);
+        out.push_back(q.lo);
+        out.push_back(q.hi);
+        out.push_back(q.z);
+        ++picked;
     }
     return out;
 }
@@ -3713,6 +3879,86 @@ double BrickFluid::surface_at(Vector3 p) {
     return top;
 }
 
+PackedFloat32Array BrickFluid::under(Transform3D xf, const PackedVector3Array &pts, double up_m, double down_m, bool exact) {
+    PackedFloat32Array out;
+    const int n = (int)pts.size();
+    out.resize(n * 3 + 1);
+    float *w = out.ptrw();
+    const Vector3 *pp = pts.ptr();
+    const double course = PLATE_M * 3.0;
+    std::vector<Cmd> ask;
+    float worst = -1.0e9f;
+    float amp = -1.0f;      // the lake's wave: one height for the whole hull
+    {
+        MainLock lk;
+        for (int i = 0; i < n; ++i) {
+            const Vector3 p = xf.xform(pp[i]);
+            const int x = (int)std::floor(p.x / STUD_M), z = (int)std::floor(p.z / STUD_M);
+            const int hi = (int)std::floor((p.y + up_m) / course);
+            const int lo = std::min(hi, (int)std::floor((p.y - down_m) / course));
+            float *o = w + i * 3;
+            o[0] = NAN;
+            o[1] = 0.0f;
+            o[2] = -1.0e9f;
+            if (!exact) {
+                // Never made here: a column not read yet is asked for, and is
+                // the caller's to guess till the water's thread has it.
+                bool have = true;
+                for (int sb = fdiv(lo, SB); sb <= fdiv(hi, SB) && have; ++sb) {
+                    const int sx = fdiv(x, SX), sz = fdiv(z, SX);
+                    const Section *s = sec_find(sx, sb, sz);
+                    have = s != nullptr && s->ready[(x - sx * SX) + SX * (z - sz * SX)] != 0;
+                }
+                if (!have) {
+                    o[1] = -1.0f;
+                    if (ask.size() < 256 && dist2_centre(x, z) < g_sim_r * g_sim_r) {
+                        Cmd c;
+                        c.type = 16;
+                        c.a = Vector3i(x, 0, z);
+                        c.b = Vector3i(lo, hi, 0);
+                        ask.push_back(c);
+                    }
+                    continue;
+                }
+            }
+            // The liquid: from over the hull down to the first that stands
+            // (a waterfall's falling water holds nothing up), or up to its top.
+            int b = hi;
+            Cell c = rcell(x, b, z);
+            auto stands = [](const Cell &k) { return c_wet(k) && c_kind(k) != K_FALL; };
+            if (stands(c)) {
+                for (int k = 0; k < 400; ++k) {
+                    const Cell a = rcell(x, b + 1, z);
+                    if (!stands(a) || c_fluid(a) != c_fluid(c)) break;
+                    c = a;
+                    ++b;
+                }
+            } else {
+                while (b > lo && !stands(c) && c.solid == 0) c = rcell(x, --b, z);
+            }
+            if (stands(c)) {
+                double top = (double)(b * CU + floor_u(c.solid) + c.amt) * UNIT_M;
+                if (!c_ocean(c) && c_fluid(c) == F_WATER && c_kind(c) == K_SOURCE) {
+                    if (amp < 0.0f) amp = lake_amp(rcell, x, b, z);
+                    if (amp > 0.0f) top += amp * lake_wave((x + 0.5) * STUD_M, (z + 0.5) * STUD_M, g_wave_t);
+                }
+                o[0] = (float)top;
+                o[1] = (float)(c_fluid(c) + (c_ocean(c) ? 4 : 0));
+            }
+            // The ground under it: a bed, or dry land.
+            if (b > hi) { b = hi; c = rcell(x, b, z); }
+            while (b > lo && c.solid == 0) c = rcell(x, --b, z);
+            if (c.solid != 0) {
+                o[2] = (float)((double)(b * CU + floor_u(c.solid)) * UNIT_M);
+                worst = std::max(worst, o[2] - (float)p.y);
+            }
+        }
+    }
+    w[n * 3] = worst;
+    for (const Cmd &c : ask) push_cmd(c);
+    return out;
+}
+
 Vector3 BrickFluid::flow_at(Vector3 p) {
     const Vector3i k = cell_of(p);
     MainLock lk;
@@ -3965,78 +4211,41 @@ int64_t BrickFluid::still_units(int fluid) {
     return n;
 }
 
-// Save: every cell that differs from the generated world, 15 bytes each:
-// int32 x, course, z; uint8 st, amt, aux. Header "BCFL", format 2 (amt in
-// units; format 1 counted plates and is read doubled).
-/// The difference from gen_fluid, cell by cell (MineWater.md 11). Never waits
-/// for a running tick: the worker writes cells only under g_state, which is
-/// held here, and columns it is still sampling are not ready yet (skipped:
-/// nothing there was changed). Sections with nothing wet and no generated
-/// fluid are skipped whole.
 PackedByteArray BrickFluid::get_save() {
     MainLock lk;
     std::vector<uint8_t> buf;
-    const char *magic = "BCFL";
-    buf.insert(buf.end(), magic, magic + 4);
-    buf.push_back(2);
-    auto put32 = [&](int32_t v) {
-        for (int i = 0; i < 4; ++i) buf.push_back((uint8_t)((uint32_t)v >> (8 * i)));
-    };
-    for (const auto &e : g_sec) {
-        const Section &s = *e.second;
-        if (!s.written) continue;
-        for (int lb = 0; lb < SB; ++lb) {
-            for (int lz = 0; lz < SX; ++lz) {
-                for (int lx = 0; lx < SX; ++lx) {
-                    if (!s.ready[lx + SX * lz]) continue;
-                    const Cell &c = s.c[Section::idx(lx, lb, lz)];
-                    Cell g = c;
-                    gen_fluid(g, s.sx * SX + lx, s.sb * SB + lb, s.sz * SX + lz, s.gtop[lx + SX * lz],
-                            s.spring[lx + SX * lz], s.lake[lx + SX * lz]);
-                    const uint8_t aux = c.aux & 0x7F;
-                    if (c.st == g.st && c.amt == g.amt) continue;
-                    put32(s.sx * SX + lx);
-                    put32(s.sb * SB + lb);
-                    put32(s.sz * SX + lz);
-                    buf.push_back(c.st);
-                    buf.push_back(c.amt);
-                    buf.push_back(aux);
-                }
-            }
-        }
-    }
-    // A section back from parking: the changed cells of columns not yet
-    // sampled are still in `pending`.
-    for (const auto &e : g_sec) {
-        const Section &s = *e.second;
-        for (const Diff &d : s.pending) {
-            if (s.ready[diff_col(d)]) continue;
-            const int lx = d.i % SX, lz = (d.i / SX) % SX, lb = d.i / SCOL;
-            put32(s.sx * SX + lx);
-            put32(s.sb * SB + lb);
-            put32(s.sz * SX + lz);
-            buf.push_back(d.st);
-            buf.push_back(d.amt);
-            buf.push_back((uint8_t)(d.aux & 0x7F));
-        }
-    }
-    // Parked sections: their changed cells are the save's records already.
-    for (const auto &e : g_parked) {
-        int sx, sb, sz;
-        unpack3(e.first, sx, sb, sz);
-        for (const Diff &d : e.second) {
-            const int lx = d.i % SX, lz = (d.i / SX) % SX, lb = d.i / SCOL;
-            put32(sx * SX + lx);
-            put32(sb * SB + lb);
-            put32(sz * SX + lz);
-            buf.push_back(d.st);
-            buf.push_back(d.amt);
-            buf.push_back((uint8_t)(d.aux & 0x7F));
-        }
-    }
+    save_records(buf);
     PackedByteArray out;
     out.resize((int64_t)buf.size());
     std::copy(buf.begin(), buf.end(), out.ptrw());
+    return out;
+}
+
+void BrickFluid::request_save() {
+    {
+        std::lock_guard<std::mutex> ls(g_save_mx);
+        g_save_out.clear();
+    }
+    Cmd c;
+    c.type = 16;
+    push_cmd(c);
+}
+
+Dictionary BrickFluid::take_save() {
+    Dictionary out;
+    std::vector<uint8_t> buf;
+    int64_t count = 0;
+    {
+        std::lock_guard<std::mutex> ls(g_save_mx);
+        if (g_save_out.empty()) return out;
+        buf.swap(g_save_out);
+        count = g_save_count;
+    }
+    PackedByteArray bytes;
+    bytes.resize((int64_t)buf.size());
+    std::copy(buf.begin(), buf.end(), bytes.ptrw());
+    out["bytes"] = bytes;
+    out["count"] = count;
     return out;
 }
 
@@ -4107,6 +4316,8 @@ void BrickFluid::_bind_methods() {
     ClassDB::bind_static_method("BrickFluid", D_METHOD("cell_of", "p"), &BrickFluid::cell_of);
     ClassDB::bind_static_method("BrickFluid", D_METHOD("fluid_at", "p"), &BrickFluid::fluid_at);
     ClassDB::bind_static_method("BrickFluid", D_METHOD("surface_at", "p"), &BrickFluid::surface_at);
+    ClassDB::bind_static_method("BrickFluid", D_METHOD("under", "xf", "points", "up_m", "down_m", "exact"), &BrickFluid::under,
+            DEFVAL(1.5), DEFVAL(2.5), DEFVAL(false));
     ClassDB::bind_static_method("BrickFluid", D_METHOD("flow_at", "p"), &BrickFluid::flow_at);
     ClassDB::bind_static_method("BrickFluid", D_METHOD("ray_cell", "from", "dir", "max_metres"), &BrickFluid::ray_cell);
     ClassDB::bind_static_method("BrickFluid", D_METHOD("request_far_mesh", "tx", "tz"), &BrickFluid::request_far_mesh);
@@ -4131,5 +4342,7 @@ void BrickFluid::_bind_methods() {
     ClassDB::bind_static_method("BrickFluid", D_METHOD("section_count"), &BrickFluid::section_count);
     ClassDB::bind_static_method("BrickFluid", D_METHOD("still_units", "fluid"), &BrickFluid::still_units);
     ClassDB::bind_static_method("BrickFluid", D_METHOD("get_save"), &BrickFluid::get_save);
+    ClassDB::bind_static_method("BrickFluid", D_METHOD("request_save"), &BrickFluid::request_save);
+    ClassDB::bind_static_method("BrickFluid", D_METHOD("take_save"), &BrickFluid::take_save);
     ClassDB::bind_static_method("BrickFluid", D_METHOD("set_save", "bytes"), &BrickFluid::set_save);
 }

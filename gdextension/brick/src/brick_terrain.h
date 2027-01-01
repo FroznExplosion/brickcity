@@ -707,6 +707,8 @@ struct TileTops {
 /// and top bricks (the collapse's survey, rain, the pickaxe): a kept tile
 /// costs a lookup; one not kept is sampled and packed (~8 ms).
 std::shared_ptr<const TileTops> packed_tops(int tx, int tz, bool *packed = nullptr);
+/// packed_tops if the tile is kept, else null: never packs (the main thread).
+std::shared_ptr<const TileTops> packed_tops_kept(int tx, int tz);
 /// From a sample already taken (`ver`: the tile's version read before it):
 /// the pack kept as packed_tile keeps it, `tops_out` its tops; and the tops
 /// alone, kept or packed from `s` -- a find samples its tile once, not twice

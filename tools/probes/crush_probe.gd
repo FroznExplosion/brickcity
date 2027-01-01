@@ -156,5 +156,35 @@ func _run() -> void:
 	_ok("one that comes down in it is frozen outside it", falls.is_valid() and falls.settled
 			and in_it > 0 and _in(falls, big) == 0, "%d in it on the way, %d at rest, settled %s" % [
 			in_it, _in(falls, big) if falls.is_valid() else -1, falls.settled])
+	# In a building that stands (IslandManager.standing_in): the piece breaks, the
+	# building does not.
+	var stump: int = _build(_w, _palette, 12, 12, 6)[0]
+	_w.set_chunk_transform(stump, Transform3D(Basis(), Vector3(40.0, 0.0, 0.0)))
+	var on := _piece(m, 8, 8, 9, Vector3(38.9, 0.05, 1.1), 1005)
+	var in_stump := func() -> int:
+		return _w.overlapping_blocks(on.chunk, on.chunk_transform(), stump, _w.get_chunk_transform(stump),
+				IslandManager.CRUSH_SHARE).size()
+	var were: int = in_stump.call()
+	var stood := _w.get_alive_block_count(stump)
+	_ok("with no word of buildings it is not asked", not m._crush_overlap(on))
+	m.standing_in = func(at: AABB) -> PackedInt32Array:
+		return PackedInt32Array([stump]) if at.intersects(AABB(Vector3(40.0, 0.0, 0.0), Vector3(4.2, 3.0, 4.2))) \
+				else PackedInt32Array()
+	_ok("one lying through a standing building's wall breaks there", were > 0 and m._crush_overlap(on)
+			and in_stump.call() == 0 and _w.get_alive_block_count(stump) == stood,
+			"%d in it, then %d; the building %d -> %d" % [were, in_stump.call(), stood, _w.get_alive_block_count(stump)])
+
+	# Every try used: still not frozen with bricks in the other.
+	var tired := _piece(m, 8, 8, 9, Vector3(-5.1, 0.05, -1.0), 1006)
+	tired.body.add_collision_exception_with(big.body)
+	tired.crushes = IslandManager.CRUSH_TRIES
+	var had_in := _in(tired, big)
+	for t in 300:
+		await physics_frame
+		m.tick()
+		if not tired.is_valid() or tired.settled:
+			break
+	_ok("one past its tries is frozen, with none of it in the other", had_in > 0 and tired.is_valid()
+			and tired.settled and _in(tired, big) == 0, "%d in it, then %d" % [had_in, _in(tired, big)])
 	print("\n%d passed, %d failed" % [_pass, _fail])
 	quit(1 if _fail > 0 else 0)

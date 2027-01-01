@@ -988,7 +988,7 @@ func place_target() -> bool:
 		if rmb_repeat or host.get("boats") == null:
 			return false
 		var ec: Camera3D = host._eye_camera()
-		var put: bool = host.boats.put_down(host.to_local(ec.global_position), -ec.global_transform.basis.z)
+		var put: bool = host.boats.put_down(host.to_local(ec.global_position), -ec.global_transform.basis.z, str(hand_def().get("boat", "")))
 		if put:
 			inv.consume_hand(1)
 			placed += 1
@@ -1213,10 +1213,12 @@ func _use_boat(boat) -> bool:
 	if not is_instance_valid(boat):
 		return false
 	if hand_kind() == "boat":
+		# (Either boat's item takes either: what comes back is the one it was.)
+		var item: StringName = &"small_boat" if boat.data.model == "small" else &"boat"
 		if rmb_repeat or not host.boats.take_up(boat):
 			return false
 		if not inv.creative:
-			inv.add_item(ItemStack.make(&"boat", 1))
+			inv.add_item(ItemStack.make(item, 1))
 		broken += 1
 		log_blocks.append("take boat")
 		return true

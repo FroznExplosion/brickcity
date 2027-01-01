@@ -943,6 +943,15 @@ func _run() -> void:
 	_settle(50)
 	var pond_near := _region_units(6009, 6011, -1, 1, W)
 	var save_near := BrickFluid.get_save().size()
+	# The autosave's: asked for, made by the water's thread with its next tick.
+	_ok("no save is ready before one is asked for", BrickFluid.take_save().is_empty())
+	BrickFluid.request_save()
+	BrickFluid.tick_now(1)
+	var asked: Dictionary = BrickFluid.take_save()
+	_ok("the save the water's thread makes is the same, byte for byte", save_near > 5
+			and asked.get("bytes", PackedByteArray()) == BrickFluid.get_save()
+			and int(asked.get("count", -1)) == BrickFluid.change_count(), "%d bytes" % save_near)
+	_ok("and is handed over once", BrickFluid.take_save().is_empty())
 	var mem0: Dictionary = BrickFluid.memory_stats()
 	# The player 2 km away, a small sim radius: past it, the pond parks.
 	BrickFluid.set_centre(Vector3(-2000, 0, 0), 60.0)
@@ -954,6 +963,10 @@ func _run() -> void:
 			and BrickFluid.get_save().size() == save_near,
 			"%d units (want %d), save %d bytes (want %d)" % [_region_units(6009, 6011, -1, 1, W), pond_near,
 			BrickFluid.get_save().size(), save_near])
+	BrickFluid.request_save()
+	BrickFluid.tick_now(1)
+	_ok("parked, the water's thread saves it the same too",
+			BrickFluid.take_save().get("bytes", PackedByteArray()) == BrickFluid.get_save())
 	BrickFluid.set_centre(Vector3(0, 0, 0), 100000.0)
 	BrickFluid.place(Vector3i(6010, W, 0), 1, BrickFluid.STILL, 0)
 	BrickFluid.tick_now(5)
@@ -1226,7 +1239,12 @@ func _run() -> void:
 			"lake hole kind %d, %d units; pond hole kind %d, %d units" % [int(_info(8215, W + 1, 1).kind),
 			_amt(8215, W + 1, 1), int(_info(8205, W, 1).kind), _amt(8205, W, 1)])
 	BrickFluid.set_cold_test(false)
-	var warm := BrickFluid.freeze_scan(10, 64)
+	# Looked at a few times: whether a tile is cold, and its tops, are the
+	# worker's to find out, so the first look at one never freezes anything.
+	var warm := PackedInt32Array()
+	for i in 6:
+		warm.append_array(BrickFluid.freeze_scan(10, 64))
+		BrickFluid.tick_now(1)
 	_ok("nothing freezes where it is not cold", warm.is_empty(), "%d cells" % (warm.size() / 4))
 
 	# Drain a box (MinePuzzles.md 21.8): a puzzle site's cleared box emptied

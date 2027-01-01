@@ -4,6 +4,9 @@
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
+#include <godot_cpp/variant/packed_float32_array.hpp>
+#include <godot_cpp/variant/packed_vector3_array.hpp>
+#include <godot_cpp/variant/transform3d.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 #include <godot_cpp/variant/vector3i.hpp>
 
@@ -158,6 +161,16 @@ public:
     static int fluid_at(Vector3 p);
     /// The top of the fluid the point is in, metres; -INF when not in fluid.
     static double surface_at(Vector3 p);
+    /// WHAT A HULL STANDS IN (Docs/WorldDesigner.md 10): for each of `points`
+    /// (its frame, `xf` into the water's) three floats -- the top of the liquid
+    /// there, metres (NAN: none), looked for from `up_m` over the point (and on
+    /// up) to `down_m` under it; what it is (0 none, 1 water, 2 lava, + 4 the
+    /// open sea, whose waves are not in the top; -1 not read yet: asked for);
+    /// the ground's top under it (-1e9: none that near) -- and last, the most
+    /// the ground stands over a point. `exact` reads what is not there yet
+    /// from the field, now: for a handful of points, not every tick.
+    static PackedFloat32Array under(Transform3D xf, const PackedVector3Array &points, double up_m = 1.5,
+            double down_m = 2.5, bool exact = false);
     /// Push of flowing water at a point, m/s.
     static Vector3 flow_at(Vector3 p);
     /// The first fluid or ground cell along a ray: {cell: Vector3i (stud,
@@ -197,6 +210,11 @@ public:
     /// The water's difference from the generated world (cells: x, course, z
     /// as int32, then st, amt, aux bytes). Never waits on a running tick.
     static PackedByteArray get_save();
+    /// The same, made by the water's thread with its next tick: ask, then
+    /// take_save each frame until it is not empty: {bytes, count: change_count
+    /// as it was made}. The autosave's (nothing waits).
+    static void request_save();
+    static Dictionary take_save();
     /// Load it (after the terrain's edits): applied with the next tick, every
     /// cell woken, so running water runs on. Returns the cells read.
     static int set_save(const PackedByteArray &bytes);

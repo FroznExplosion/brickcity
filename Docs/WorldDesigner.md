@@ -119,14 +119,13 @@ keeps the river networks (`Design::same_ground`), so it does not wait for them.
     --headless --script res://tools/probes/world_design_probe.gd
     --headless --script res://tools/probes/world_shapes_probe.gd [-- --only=sea|land|bridge|stamp|roof]
     scenes/terrain_test.tscn -- --gate=design [--part=draw|world]
-    scenes/terrain_test.tscn -- --gate=shapes [--part=tools|sea|land|bridges|sites|boat]
+    scenes/terrain_test.tscn -- --gate=shapes [--part=tools|sea|land|bridges|sites|boat|pool|drain|small|lava|lake]
 
 ## 8. Not done
 
 - No roads through towns, no signposts; a town's houses come from its seed.
 - Raising free-standing ground in 3D: Raise, a bridge or a hill does it.
 - A cave's opening shows on the full-detail ground (~90 m) and not on the far tier.
-- A boat is only for the sea (and sea caves), not lakes or rivers.
 - Edits do not move up or down with the ground.
 
 ## 9. Big shapes (2026-12-31, the user: a cave to drive a boat into, "like some pirate movies have")
@@ -174,6 +173,17 @@ water is calm. Where it was left is kept (`<world>.boats`).
   (`PawnMoves._depth_aboard`).
 - **On the drawn waves**: `wave_clock` is the near sea's time, as the city's boat has
   it. On a clock of its own the sea stood up to 0.75 m over the deck.
+- **Drawn between the ticks** (the user: "the boats look like they jitter like crazy
+  while ridden in"). Physics runs at 30 a second; the bricks were drawn between two
+  ticks and the view went by the last one, 15 cm apart a frame. `Boat._process` puts
+  the node itself between them, `_to_tick` puts it back before a tick; the masks are
+  set in `_process` too. The gate measures it (`_smooth`): under 2 mm.
+- **In a swell** (`_ride`): the ocean's waves are up to 6 m, the hull's own floating was
+  made for the city's sea and threw it into the air. Dry and whole it follows the
+  water's height under its length and lies along its slope, slower into steep seas.
+- **On its deck**: the eye's up is the deck's of the frame; the view turns with the
+  boat; forward goes where the player looks (a body keeps no turn from boarding:
+  `GhostHulls._straight`); put somewhere in the world (`Pawn.place`) they are off it.
 - **Damage is kept.** `<world>.boats`: `{key: {at [x, z, turn], gone (base64 of
   brick ids), own, seed}}`; the old `[x, z, turn]` is read. `Boat.launch(..., lost)`.
 - **The boat item** (`boat`: 240 wood and 4 iron at a workbench, Travel tab): used at
@@ -182,6 +192,32 @@ water is calm. Where it was left is kept (`<world>.boats`).
   used on a hull, lays its bricks back (`mend`, 4 wood a brick).
 - **Sunk** 5 m under for 12 s with nobody aboard: the design's lies whole at its
   berth when the player has been 190 m away; the player's own is lost.
+- **On any liquid** (the user, 2026-12-31: "boats work on any liquid ... source bricks and
+  finite bricks even if lava or water"): the sea, a lake or river, water or lava poured by
+  hand, at any height. `BrickFluid.under` gives, for each of the hull's columns, the
+  liquid's top, what it is and the ground under it (a column not read yet is asked of the
+  water's worker, never made on the main thread; falling water holds nothing up).
+  `Boat.liquid` is that; not set, as in the city, the one sea. The sea's waves are used only
+  on columns of open sea.
+  - Lava is three times as heavy: a boat rides 0.30 m deep in it (0.58 in water), has 55% of
+    its engine there, and holed fills with lava. Its crew does not burn through the hull.
+  - `HullFloat.rest`: the ground holds it. Shallower than it rides it drags on the bed; drained,
+    it comes down on the floor; poured again, it rises. Two plates are ridden over, more is
+    a wall (`_shore`). On dry land its engine does nothing.
+  - `put_down`: the item is aimed at the liquid. It takes the way of lying with most liquid
+    under it; a pool may be smaller than the boat, its middle must be over liquid.
+  - `<world>.boats`: `at` has a fourth number, its height, when it is not on the open sea.
+  - The fluid mesher's water and lava are cut out of the hull too (`hull_mask.gdshaderinc`),
+    and calm water under a boat does not freeze.
+- **The small boat** (`small_boat`: 60 wood and 1 iron; the user: "yes lets add small boat"):
+  6.0 x 2.8 m for ponds, narrow rivers and poured pools; it needs 7 m clear. Both boats are
+  `BoatBuild.MODELS` (size, hold, speed, turning); an item says which (`"boat": "small"`), a
+  boat's `data.model`, a berth's `model` in `<world>.boats`. 5.5 m/s. It rides 0.68 m deep (0.34 in lava) under a sealed deck as the big one does.
+  - One part: its length is odd because the plates of an even one, 8 studs across, left the
+    stem clicked to nothing, and the first hit took the bow off. `boat_probe` checks both.
+  - Two stretches of hold: with one holed it lies swamped at the surface and can be mended;
+    with both it sinks. (Three: one blast opened two, and it sank at once.)
+  - The designer's Boat tool still places the big one only.
 
 ## 11. Walk here
 
