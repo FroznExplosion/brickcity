@@ -1,3 +1,4 @@
-{"name": "Smooth", "seed": 20261116, "temples": true, "slopes": false,
- "gen": {"smooth_ground": 2, "cliff_amount": 0.3, "rills": false},
+{"name": "Smooth", "seed": 20261116, "temples": true, "slopes": false, "patches": 0.8,
+ "gen": {"smooth_ground": 2, "cliff_amount": 0.3, "rills": false,
+  "shelves": 0.9, "shelf_m": 3.36, "steep_rock": true},
  "bricks": {"jagged_surface": false}}

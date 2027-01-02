@@ -1383,6 +1383,10 @@ public:
     /// plain steps. Spikes and what a player puts down stay.
     static void set_world_slopes(bool on);
     static bool get_world_slopes();
+    /// Drifts of lighter, darker and warmer green over the grass, 0-1 (0: off;
+    /// Docs/TerrainGen2.md 34). Drawn only.
+    static void set_green_patches(double amount);
+    static double get_green_patches();
     static bool get_calm_ground();
     /// A detail piece's name (Docs/TerrainRegions.md 14.4): its kind (the
     /// DetailKind / TerrainTile.DETAIL_KINDS order), world origin, Y and Z.

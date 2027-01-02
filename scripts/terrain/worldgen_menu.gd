@@ -388,6 +388,11 @@ func _build_shape_tab() -> void:
 	_float_slider(p, "Smooth land (0: off)", g, "smooth_ground", 0, 4, 1)
 	_check(p, "Slopes on steps and in caves", s, "slopes")
 	p.add_child(_note("Smooth land: the hills without their small bumps, and overhangs at cliffs only."))
+	_float_slider(p, "Shelves on hillsides (0: off)", g, "shelves", 0, 1, 0.05)
+	_float_slider(p, "Shelf height (m)", g, "shelf_m", 0.84, 6.72, 0.42, 1.68)
+	p.add_child(_note("Shelves: level ground with short banks between, on smooth land. The steepest hillsides keep their even steps."))
+	_check(p, "Rock where hills are steep", g, "steep_rock")
+	_float_slider(p, "Patches of other greens in the grass", s, "patches", 0, 1, 0.05)
 	_section(p, "Cliffs and overhangs")
 	_float_slider(p, "Cliff amount", g, "cliff_amount", 0, 1, 0.01)
 	_float_slider(p, "Cliff step (m)", g, "cliff_step_m", 1, 20, 0.5)
@@ -787,7 +792,7 @@ func _button(p: Control, t: String, f: Callable) -> Button:
 
 
 func _float_slider(p: Control, t: String, d: Dictionary, key: String, lo: float, hi: float,
-		step: float) -> void:
+		step: float, unset := NAN) -> void:
 	var r := _row(p, t)
 	var sl := HSlider.new()
 	sl.min_value = lo
@@ -802,7 +807,8 @@ func _float_slider(p: Control, t: String, d: Dictionary, key: String, lo: float,
 	box.step = step
 	box.allow_greater = true
 	box.allow_lesser = true
-	var v := float(d.get(key, lo))
+	# (`unset`: what a setting not in the dictionary stands for, if not `lo`.)
+	var v := float(d.get(key, lo if is_nan(unset) else unset))
 	sl.value = v
 	box.value = v
 	sl.value_changed.connect(func(x: float) -> void:
@@ -1058,6 +1064,7 @@ func _whole() -> Dictionary:
 	var out := s.duplicate(true)
 	out["design"] = Design.complete(s.design)
 	out.design["tiles"] = pv.get_tiles()
+	Presets.tidy_gen(out.gen)
 	return out
 
 
@@ -1065,8 +1072,8 @@ func _whole() -> Dictionary:
 func unapplied() -> bool:
 	var a := _whole()
 	var b: Dictionary = host.settings
-	return var_to_str([a.seed, a.gen, a.design, a.get("towns"), a.get("temples", false), a.get("dungeons", false), a.get("slopes", true)]) != var_to_str([b.get("seed"), b.get("gen"),
-			Design.complete(b.get("design", {})), b.get("towns"), b.get("temples", false), b.get("dungeons", false), b.get("slopes", true)])
+	return var_to_str([a.seed, a.gen, a.design, a.get("towns"), a.get("temples", false), a.get("dungeons", false), a.get("slopes", true), a.get("patches", 0.0)]) != var_to_str([b.get("seed"), b.get("gen"),
+			Design.complete(b.get("design", {})), b.get("towns"), b.get("temples", false), b.get("dungeons", false), b.get("slopes", true), b.get("patches", 0.0)])
 
 
 ## GENERATE: the world of these settings. The same as the one built: that one

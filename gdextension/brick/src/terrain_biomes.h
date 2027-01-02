@@ -222,6 +222,13 @@ struct GenParams {
     /// nodes' width (4 studs each) before terraces and courses, and overhangs
     /// at cliffs only, not on whole mountain flanks. 0: as the noise is.
     int smooth_ground = 0;
+    /// Shelves (TerrainGen2.md 34; only with smooth_ground): how much of an
+    /// even hillside is gathered into level ground and short banks, 0-1. 0: none.
+    float shelves = 0.0f;
+    float shelf_m = 1.68f;            ///< a bank's height (4 courses)
+    /// The rock and gravel in windswept grass where the ground is steep, not
+    /// in round patches anywhere (TerrainGen2.md 34; only with smooth_ground).
+    bool steep_rock = false;
     int ground_grid = 1;
     int rill_cells = 40;              ///< drainage a rill starts at, cells of 4x4 studs (was 20: TerrainGen2.md 23)
     bool far_lands = false;
