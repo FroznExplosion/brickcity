@@ -1625,7 +1625,9 @@ every world already made are as they were.
   a hash of its `gen` settings: a key more in the defaults would lose every
   older world its edits. Any new GenParams key must do the same.
 - **`slopes`** (a world's setting, not `gen`: drawn only): the surface's own
-  slopes and corners; `BrickTerrain.set_surface_slopes`. The caves keep theirs.
+  slopes and corners; `BrickTerrain.set_world_slopes`. The caves' too since
+  later that day (the user: "Remove cave slopes"); their spikes are the same
+  ones with it on or off, and a slope the player puts down is drawn.
 - The menu's Continents tab has both ("Smooth land").
 - **The terrain test starts in it** since 2027-01-01 (the user). Gates and
   the plain scene keep Default, whose places and numbers they were made for;
