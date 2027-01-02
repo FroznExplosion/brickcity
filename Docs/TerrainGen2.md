@@ -1725,3 +1725,30 @@ break_hole, step_light, mine_world and terrain_audit pass with all three on.
 
 Pictures: `--gate=ramps --contact --wide --hill=0,0,0,1` with `--preset=Smooth`
 and `"--preset=Smooth (old)"`.
+
+## 35. Caves: cramped and sharp (2027-01-02; measured, nothing changed yet)
+
+The user: "the caves feel very cramped and sharp ... much wider and larger or
+less jagged?" `--gate=caves` (new) measures every place to stand 5-45 m down
+within 220 studs of the spawn. Smooth, seed 20261116:
+
+| | width 20 % / middle / 80 % (m) | height, middle | walls' roughness | air |
+|---|---|---|---|---|
+| now | 3.1 / 5.6 / 10.1 | 5.5 | 1.16 m | 19.0 % |
+| `jagged_caves` off | 2.8 / 5.2 / 10.1 | 5.9 | 0.50 m | 19.1 % |
+| tunnels 42 m, caverns 52 m | 4.9 / 8.0 / 14.3 | 7.6 | 1.55 m | 20.4 % |
+| both | 4.5 / 8.0 / 13.3 | 8.8 | 0.46 m | 20.4 % |
+
+Sharp is the brick-jagged rule (TerrainRegions.md 14.9: whole bricks left
+sticking out); cramped is the size. Bigger alone is rougher, so the size wants
+the rule off. The sizes are `gen`: a save of its own. `jagged_caves` is a
+`bricks` setting, no part of the save's name: the same save, its cave walls
+other than they were round what was dug. Half of "sharp" was the
+light (Lighting.md 10: white outlines), fixed.
+
+`--gate=caves --preset=Smooth --tag=both --no-jagged
+--gen-set=spaghetti_size_m=42,cheese_size_m=52`.
+
+Seen in the pictures, old and new, not looked into: some cave pools hang over
+dry air, seen from below as a blue ceiling; the sky shows through far gaps past
+the drawn caves.
