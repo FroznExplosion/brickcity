@@ -1656,3 +1656,32 @@ loadout, inventory, kit_save, content_packs pass. `--gate=collapse --seed=7`
 fails "pieces draw their studs" on Smooth (44 of 63) and on the default ground
 (47 of 58, and four more): not this change's, not looked into.
 **Not measured**: frame times.
+
+## 33. "Something feels off": black corners on the steps (2027-01-01)
+
+The user, on Smooth: better, "but just feels off, im unsure if its the lighting
+or the generation". Pictures with one thing changed at a time
+(`--gate=ramps --preset=Smooth --hill=0,0,0,1 --feel`, morning and 9:36):
+
+- **The ground casting sun shadows** (off since MineWorld.md 11): little
+  change; the steps are one brick high. Left off.
+- **Contact shade** (SSAO, Options > Global Illumination): a clear gain in
+  depth; the player already has it on.
+- **Dark smudges in the inner corners of steps, in every picture**: a fault.
+  A piece's side was drawn whole if any of it showed; the end inside the next
+  brick read no light, and the black ran out over the part in view. Now only
+  the stretches with air in front are drawn (`shown`, build_tile), the laid
+  plates' lips too. `step_light_probe` (new), six tiles of Smooth: open side
+  triangles with a dark corner 588 of 5486 -> 77, near bricks' faces 346 of
+  2399 -> 44. The rest was beside ground one brick thick with a cave
+  under it (the spawn is over one): the corner's blend took in the cave's
+  cell past the edge. A corner now blends only the cells joined to the one
+  before its own face (`corner_cells_seen`): 0 and 0.
+
+Of the generation: every slope is one-brick steps at an even pitch in one
+green, so hills read as contour lines. Not changed.
+
+**Cost** of this and TerrainRegions.md 15.15 together (2027-01-01,
+`terrain_stream_bench_probe -- --fitted --sky --no-jagged-surface`, three
+alternating rounds, no other Godot): a new tile 21.7-21.9 -> 22.4-22.6 ms mean,
+worst 127-128 -> 128-129.

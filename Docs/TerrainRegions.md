@@ -2679,3 +2679,31 @@ is two rings of coarse blocks, whose blocky cells are few, and a smooth
 block pays a vertex a sample and its skirt. The whole far tier costs about
 0.2-0.4 ms of GPU, so there is nothing for it to win. Left blocky; the flag
 stays for a later look (High detail, a wider `far_tiles`).
+
+### 15.15 A break leaves a clean hole, its neighbours as they were (2027-01-01)
+
+The user: "i broke a 2x4 brick but inside of it was a few 1x1 tiles", and the
+day before: bricks act as bricks, and do not change because the one next to
+them is deleted. `break_hole_probe` (new) breaks 320 drawn bricks on 8 tiles
+one after another and looks at each next bake. Before, in the Smooth world:
+67 holes had a loose plate or tile in them, 353 of 7416 bricks round the
+holes were cut anew (2x4s into 1x1s), 13 went from studded to smooth. Causes:
+
+- **The laid plates** (pack_tile's second course) are a roll by the brick's
+  corner; what a break uncovered was rolled for as well. Now only ground as
+  generated: no plate on a piece an edit made (`edit_pieces`).
+- **An uncovered cell** became its column's top course, so the surface
+  packer laid it again, apart from the rest of its brick still under the
+  ground. `brick::dug_cell`: such a cell stays the body's (BondView::group),
+  and its top piece carries the body brick's whole outline, as a brick across
+  a step does (15.8). Studded: a brick stood on it. Bricks 2-3 courses tall
+  (the quota bond) as before.
+- **A brick across a step** was whole only while nothing over it was edited;
+  now only its own course counts, and nothing built on its top cells.
+- **Held** (studded because a brick stands on it): a cell an edit took still
+  counts, so a brick does not turn smooth when the one over it goes.
+
+After: none of any, in Smooth, Default and Highlands (320 breaks each).
+Not covered: a block by hand or a blast cuts through bricks by cells, and a
+brick built ON a generated brick still cuts that one under it (26 of 26 tried).
+
