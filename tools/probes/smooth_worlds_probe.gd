@@ -34,7 +34,10 @@ func _initialize() -> void:
 	_check("Smooth has one of its own (%s)" % _save(now), _save(now) != OLD_SAVE)
 	_check("Smooth has the three hill settings on", float(now.gen.get("shelves", 0.0)) > 0.0
 			and bool(now.gen.get("steep_rock", false)) and float(now.patches) > 0.0)
-	var off: Dictionary = now.duplicate(true)
+	_check("Smooth has the wider caves, without the jagged walls", float(now.gen.spaghetti_size_m) > float(old.gen.spaghetti_size_m)
+			and float(now.gen.cheese_size_m) > float(old.gen.cheese_size_m) and not bool(now.bricks.jagged_caves))
+	var off: Dictionary = old.duplicate(true)
+	off.gen["shelf_m"] = 3.36
 	off.gen["shelves"] = 0.0
 	off.gen["steep_rock"] = false
 	Presets.tidy_gen(off.gen)

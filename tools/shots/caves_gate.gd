@@ -103,6 +103,14 @@ func _run() -> void:
 	lamp.light_energy = 1.0
 	lamp.omni_attenuation = 1.2
 	w.add_child(lamp)
+	# `--cost`: the frame's time at those places instead, at the player's own
+	# video settings (in memory), nothing else running.
+	var cost = null
+	if "--cost" in OS.get_cmdline_user_args():
+		cost = preload("res://tools/shots/ramps_gate.gd").new()
+		cost._w = w
+		cost._flat_out()
+		cost._tiles(c0, tag)
 	var i := 0
 	for f: float in [0.2, 0.35, 0.5, 0.65, 0.8]:
 		var s: Dictionary
@@ -124,6 +132,12 @@ func _run() -> void:
 					break
 			if int(w.water.get("_under_mode")) == 0 and float(w.water.surface_at(p)) <= p.y:
 				break
+		if cost != null:
+			await w._frames(30)
+			var m: Dictionary = await cost._time_frames(1.5, func(_t: float) -> void: pass)
+			print("[caves-cost] %s %d%% by width: gpu %.2f ms, frame p10 %.2f p50 %.2f p99 %.2f worst %.1f, draw %.2f, draws %.2fk, tris %.2fM" % [
+					tag, int(f * 100), m.gpu50, m.p10, m.p50, m.p99, m.worst, m.draw, m.draws_k, m.tris_M])
+			continue
 		await w._shot(UserPaths.DEV + "caves_%s_%d.png" % [tag, i])
 		print("[caves] %s picture %d: %.1f m wide, %.1f tall, sees %.0f m" % [tag, i, s.wide, s.tall, s.long])
 		i += 1

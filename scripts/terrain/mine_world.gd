@@ -8689,11 +8689,15 @@ func _run_deep_gate() -> void:
 				air += 1
 			if air < 22 or yp <= BrickTerrain.get_bedrock_plate():
 				continue
-			# A floor, not a ledge: the same top over 5 x 5 studs.
+			# A floor, not a ledge: the same top over 5 x 5 studs, and two
+			# bricks thick: _deep_lava digs one beside it, and a slab one brick
+			# thick came down with the walker on it.
 			var flat := true
 			for dz in range(-2, 3):
 				for dx in range(-2, 3):
-					if BrickTerrain.solid_at(x + dx, yp, z + dz) == 0 							or BrickTerrain.solid_at(x + dx, yp + 1, z + dz) != 0 							or BrickTerrain.solid_at(x + dx, yp + 14, z + dz) != 0:
+					if BrickTerrain.solid_at(x + dx, yp, z + dz) == 0 \
+							or BrickTerrain.solid_at(x + dx, yp - 3, z + dz) == 0 \
+							or BrickTerrain.solid_at(x + dx, yp + 1, z + dz) != 0 							or BrickTerrain.solid_at(x + dx, yp + 14, z + dz) != 0:
 						flat = false
 			if not flat:
 				continue
@@ -8808,7 +8812,9 @@ func _run_deep_gate() -> void:
 	var t1 := to_local(pawn.feet())
 	print("[mine-deep] walker at %s, pawn put at %s, ended at %s, floor %s" % [wat, t_land, t1, found])
 	print("[mine-deep] landed: feet %.2f m over the floor after 200 ticks (lowest %.2f) -- %s"
-			% [t1.y - found.y, low - found.y, "STANDING" if absf(t1.y - found.y) < 0.6 and low > found.y - 1.0 else "FELL"])
+			% [t1.y - found.y, low - found.y, "STANDING" if absf(t1.y - found.y) < 0.6 and low > found.y - 1.0
+			else ("SWIMMING (a flooded cave)" if low > found.y - 0.1 and float(water.surface_at(found + Vector3(0, 0.5, 0))) > found.y + 1.0
+			else "FELL")])
 	if cross != Vector3.INF:
 		set_on_foot(false)
 		_fly_to(cross + Vector3(-3.0, -1.0, -3.0), Vector3(1, 0, 1).normalized())

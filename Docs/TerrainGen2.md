@@ -1714,7 +1714,7 @@ Smooth from before is the preset **"Smooth (old)"** (`smooth_old.json`), with
 the very settings it had, because they name its save (`20261116_355f80dc`):
 do not add a key to it. `smooth_worlds_probe` holds both to that. The menu has
 the four settings under Smooth land (Continents tab); turned off they leave no
-key behind (`worldgen_presets.gd` `tidy_gen`), so the world is the one it was.
+key behind (`worldgen_presets.gd` `tidy_gen`), so the world is the one it was before them.
 The shelves need `smooth_ground` on.
 
 Seed 20261116's spawn, 256 x 256 studs: a step undone within 3 studs 0.02 ->
@@ -1726,7 +1726,7 @@ break_hole, step_light, mine_world and terrain_audit pass with all three on.
 Pictures: `--gate=ramps --contact --wide --hill=0,0,0,1` with `--preset=Smooth`
 and `"--preset=Smooth (old)"`.
 
-## 35. Caves: cramped and sharp (2027-01-02; measured, nothing changed yet)
+## 35. Caves: cramped and sharp (2027-01-02; both changes on in Smooth)
 
 The user: "the caves feel very cramped and sharp ... much wider and larger or
 less jagged?" `--gate=caves` (new) measures every place to stand 5-45 m down
@@ -1748,6 +1748,18 @@ light (Lighting.md 10: white outlines), fixed.
 
 `--gate=caves --preset=Smooth --tag=both --no-jagged
 --gen-set=spaghetti_size_m=42,cheese_size_m=52`.
+
+**In Smooth since 2027-01-02** (the user: "yes option 2"): `spaghetti_size_m`
+42, `cheese_size_m` 52, `jagged_caves` off. A new save; the one from the
+morning of that day (section 34's) is not kept as a preset (the user's word).
+"Smooth (old)" stays as it was.
+
+Walkable (`cave_walk_probe -- --preset=Smooth --more=24`, 27 places; its usual
+three are too few for caves this size and said otherwise): standing room in
+walks over 10 m2 82.8 -> 84.6 %, air the walker fits 89.9 -> 97.5 %. Frames
+in five caves, old and new in turn twice, nothing else running
+(`--gate=caves --cost`): GPU 2.34 -> 2.48 ms mean; a new ground tile 11.7-12.1
+-> 8.7-10.2 ms.
 
 Seen in the pictures, old and new, not looked into: some cave pools hang over
 dry air, seen from below as a blue ceiling; the sky shows through far gaps past
