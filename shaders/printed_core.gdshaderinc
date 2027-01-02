@@ -323,7 +323,7 @@ float sky_schlick(float u) {
 }
 
 // The terrain shader's light() (SKY_LIGHT): the engine's own lighting, the
-// sun scaled by the sky light; any other light as the engine draws it.
+// sun scaled by the sky light; any other light as the engine draws it (but the rim: below).
 void light() {
     float k = LIGHT_IS_DIRECTIONAL ? l_sun : 1.0;
     float cNdotL = max(dot(NORMAL, LIGHT), 0.0);
@@ -337,7 +337,8 @@ void light() {
     float fdl = 1.0 + fd90 * sky_schlick(cNdotL);
     DIFFUSE_LIGHT += LIGHT_COLOR * ((1.0 / PI) * fdv * fdl * cNdotL) * ATTENUATION * k;
     float rim_light = pow(max(1e-4, 1.0 - cNdotV), max(0.0, (1.0 - rough) * 16.0));
-    DIFFUSE_LIGHT += rim_light * l_rim * mix(vec3(1.0), ALBEDO, 0.4) * LIGHT_COLOR * k;
+    DIFFUSE_LIGHT += rim_light * l_rim * mix(vec3(1.0), ALBEDO, 0.4) * LIGHT_COLOR * k
+            * ATTENUATION;   // the engine leaves it out: edges glowed in shade and far from any lamp
     if (rough > 0.0) {
         float a = rough * rough;
         float dh = cNdotH * a;

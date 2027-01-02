@@ -1503,6 +1503,9 @@ static func instance_material() -> ShaderMaterial:
 	if _instance_material == null:
 		_instance_material = ShaderMaterial.new()
 		_instance_material.shader = load("res://shaders/printed.gdshader")
+		# The engine's rim light takes no notice of shadows: pebbles and grass
+		# in a hill's shade glowed as if in the sun (Docs/Lighting.md 10).
+		_instance_material.set_shader_parameter("surface_rim", 0.0)
 		WeatherFx.register(_instance_material)   # wet in rain (Disasters.md 19)
 	return _instance_material
 
@@ -1559,6 +1562,7 @@ static func tuft_material() -> ShaderMaterial:
 	if _tuft_material == null:
 		_tuft_material = ShaderMaterial.new()
 		_tuft_material.shader = load("res://shaders/printed_double.gdshader")
+		_tuft_material.set_shader_parameter("surface_rim", 0.0)
 		WeatherFx.register(_tuft_material)
 	return _tuft_material
 

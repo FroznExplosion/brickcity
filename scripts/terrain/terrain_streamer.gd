@@ -383,6 +383,11 @@ func follow(camera_xz: Vector2) -> void:
 				absi(c.x - cx) <= shadow_radius and absi(c.y - cz) <= shadow_radius)
 
 
+## shadow_radius changed: every tile's choice made again at the next follow.
+func refresh_shadows() -> void:
+	_shadow_centre = Vector2i(1 << 30, 0)
+
+
 ## Build everything the camera wants, now, blocking. For captures and
 ## benchmarks, which must not photograph a half-built world.
 func settle(camera_xz: Vector2, rounds := 4000) -> void:

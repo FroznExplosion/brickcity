@@ -376,6 +376,8 @@ func _ready() -> void:
 		if a.begins_with("--sky-debug="):
 			_mat.set_shader_parameter("sky_debug", int(a.get_slice("=", 1)))
 	_brick_mat = ShaderMaterial.new()
+	# No rim: the engine's takes no notice of shadows (Docs/Lighting.md 10).
+	_brick_mat.set_shader_parameter("surface_rim", 0.0)
 	_brick_mat.shader = load("res://shaders/brick.gdshader")
 	WeatherFx.register(_brick_mat)
 	if _sky_light_on:
@@ -518,6 +520,14 @@ func _ready() -> void:
 		elif "--gate=ramps" in OS.get_cmdline_user_args():
 			# One hillside, for ramps on and off (Docs/TerrainRegions.md 14.13).
 			_farm_gate = preload("res://tools/shots/ramps_gate.gd").new()
+			_farm_gate.run(self)
+		elif "--gate=light" in OS.get_cmdline_user_args():
+			# The daylight, one thing changed at a time (Docs/Lighting.md 14).
+			_farm_gate = preload("res://tools/shots/light_gate.gd").new()
+			_farm_gate.run(self)
+		elif "--gate=caves" in OS.get_cmdline_user_args():
+			# Caves: how wide, how tall, pictures (Docs/TerrainGen2.md 35).
+			_farm_gate = preload("res://tools/shots/caves_gate.gd").new()
 			_farm_gate.run(self)
 		elif "--gate=looks" in OS.get_cmdline_user_args():
 			# The picture options side by side (Docs/RenderPlan.md 9).
@@ -824,12 +834,9 @@ func generate(s: Dictionary) -> void:
 		_streamer.occluders = true
 		get_viewport().use_occlusion_culling = true
 	_streamer.world_half = 1 << 20
-	# The ground never casts into the sun's shadow map. It did (the sun moves,
-	# so it cannot be baked as the heightfield test bakes it), and a brick top
-	# shadowing itself drew a fine diagonal grain over every lit surface --
-	# the "fuzzy, blurry bricks" (Docs/MineWorld.md 11). Trees, the player and
-	# debris still cast onto it; underground the sun fades instead (_day_night).
-	_streamer.shadow_radius = -1
+	# The ground's sun shadows (_apply_ground_shadows); underground the sun
+	# fades instead (the cells' sky light).
+	_streamer.shadow_radius = 99 if _ground_shadows() else -1
 	# Grass and pebbles only on tiles whose centre can come within their
 	# draw range (TerrainTile.SCATTER_RANGE + RANGE_FADE): the outer ring of
 	# the near square made scatter nobody could see.
@@ -1175,6 +1182,7 @@ func _apply_shadow_reach() -> void:
 		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 		# The first cascade ~12 m either way: a tenth of 120, a quarter of ~48.
 		sun.directional_shadow_split_1 = 0.1 if mode >= 2 else clampf(12.0 / reach, 0.1, 0.5)
+	_apply_ground_shadows()
 
 
 func _camera_far() -> float:
@@ -3103,8 +3111,9 @@ func _day_night(delta: float, eye: Vector3) -> void:
 	var height := sin(a)
 	var seen := clampf(height * 6.0 + 0.4, 0.0, 1.0)
 	var day := clampf(height * 2.5 + 0.4, 0.0, 1.0)
-	_rig.set_sun(to_sun, seen, deg_to_rad(LightRig.DAY_SUN_ANGLE * 0.5), 1.0, 0.002)
+	_rig.set_sun(to_sun, seen, deg_to_rad(LightRig.DAY_SUN_ANGLE * 0.5), 1.0, 0.0)
 	_rig.set_sky(day, 1.0, LightRig.HOME_ATMO, maxf(height, 0.0), Vector3.UP)
+	_daylight(day)
 	# What set_sky wrote, kept: it writes only when the sky changes (every
 	# few seconds, or never at a fixed hour), so the cave factor below is
 	# applied to these, not to last frame's already-faded values. It was
@@ -3147,6 +3156,100 @@ func _day_night(delta: float, eye: Vector3) -> void:
 			* clampf((cave - 0.12) / 0.88, 0.0, 1.0)
 	_mat.set_shader_parameter("sun_dir", -_rig.sun.global_transform.basis.z)
 	_rig.expose(eye, delta)
+
+
+## THE DAYLIGHT'S LOOK (Docs/Lighting.md 10; the user, 2027-01-02: "all the
+## lighting feels very flat"). The rig's own day has the even light from
+## everywhere (ambient 1.2) as strong as the sun (1.1), so a brick's shaded
+## side is nearly as bright as its lit one. Here, over the rig's numbers:
+## a stronger, warmer sun; a weaker, bluer fill, more of it from the sky
+## itself (so tops and sides differ) over a darker ground; a little more
+## contrast and colour. By `day`: the night stays the rig's.
+## `-- --old-light`: the rig's day, for an A/B.
+const DAY_LOOK := {
+	"sun": 1.7, "sun_tint": Color(1.0, 0.94, 0.84),
+	"fill": 0.72, "fill_tint": Color(0.97, 0.99, 1.05), "sky_share": 0.5,
+	"ground": Color(0.20, 0.24, 0.16), "top": Color(0.32, 0.51, 0.80),
+	"exposure": 0.88, "contrast": 1.45, "saturation": 1.1,
+}
+var day_look := {} if "--old-light" in OS.get_cmdline_user_args() else DAY_LOOK
+var _day_look_writes := -1
+var _agx_contrast := -1.0
+
+
+func _daylight(day: float) -> void:
+	var env := _rig.env
+	if _agx_contrast < 0.0:
+		_agx_contrast = env.tonemap_agx_contrast
+	if _sky_sun != null:
+		_sky_sun.light_energy = _rig.sun.light_energy
+		_sky_sun.light_color = _rig.sun.light_color
+		_sky_sun.visible = _rig.sun.visible
+		# The light itself turns every frame, or crisp shadows tick along; the
+		# sky's disc in steps: each redraws the sky's light map.
+		if _sky_sun.global_basis.z.angle_to(_rig.sun.global_basis.z) > 0.002:
+			_sky_sun.global_basis = _rig.sun.global_basis
+	_rig.sun.light_energy *= lerpf(1.0, float(day_look.get("sun", 1.0)), day)
+	_rig.sun.light_color *= Color.WHITE.lerp(day_look.get("sun_tint", Color.WHITE), day)
+	env.tonemap_exposure = lerpf(1.0, float(day_look.get("exposure", 1.0)), day)
+	env.tonemap_agx_contrast = lerpf(_agx_contrast, float(day_look.get("contrast", _agx_contrast)), day)
+	# Under water (or lava) the fill and the colour are the water's (MineDive).
+	if water == null or int(water.get("_under_mode")) == 0:
+		env.ambient_light_energy *= lerpf(1.0, float(day_look.get("fill", 1.0)), day)
+		env.ambient_light_color *= Color.WHITE.lerp(day_look.get("fill_tint", Color.WHITE), day)
+		env.ambient_light_sky_contribution = lerpf(LightRig.AMBIENT_SKY,
+				float(day_look.get("sky_share", LightRig.AMBIENT_SKY)), day)
+		var sat := lerpf(1.0, float(day_look.get("saturation", 1.0)), day)
+		env.adjustment_enabled = sat != 1.0
+		env.adjustment_saturation = sat
+		env.adjustment_brightness = 1.0
+	# The sky's own colours only when the rig wrote them (each write draws the
+	# sky's light map again).
+	if _rig.sky_writes == _day_look_writes:
+		return
+	_day_look_writes = _rig.sky_writes
+	if day_look.has("ground"):
+		_rig.sky_mat.ground_bottom_color = _rig.sky_mat.ground_bottom_color.lerp(day_look.ground, day)
+	if day_look.has("top"):
+		_rig.sky_mat.sky_top_color = _rig.sky_mat.sky_top_color.lerp(day_look.top, day)
+
+
+## THE GROUND'S SUN SHADOWS (Lighting.md 10): a hill shades what is behind it.
+## They were off (Docs/MineWorld.md 11: a fine grain on every lit brick). The
+## grain was the soft edge: a low sun's shadow over brick steps is all edge,
+## and a soft edge is drawn in dots. So here the sun casts crisp shadows (its
+## size 0), and the disc in the sky, whose size that is too, is a light of its
+## own that lights nothing. World view's cheaper Sun shadows choice, and
+## `-- --no-ground-shadows`: the ground casts none, as before.
+var _sky_sun: DirectionalLight3D = null
+
+
+func _ground_shadows() -> bool:
+	return int(WorldView.get_value("sun_shadows")) != 1 \
+			and not "--no-ground-shadows" in OS.get_cmdline_user_args()
+
+
+func _apply_ground_shadows() -> void:
+	var on := _ground_shadows()
+	var sun := _rig.sun
+	if _sky_sun == null:
+		_sky_sun = DirectionalLight3D.new()
+		_sky_sun.name = "SkySun"
+		_sky_sun.sky_mode = DirectionalLight3D.SKY_MODE_SKY_ONLY
+		_sky_sun.light_angular_distance = sun.light_angular_distance
+		_sky_sun.top_level = true   # turned in steps (_daylight)
+		sun.add_child(_sky_sun)
+		sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+	sun.light_angular_distance = 0.0 if on else _rig.sun_angle
+	# Soft: a caster further up the sun's way than this is drawn flat on the
+	# shadow map's near side, and the soft edge, worked out from its distance,
+	# spread over the whole shadow as dots (a floating island's, 130 m off).
+	sun.directional_shadow_pancake_size = 20.0 if on else 300.0
+	if _streamer != null:
+		var r := 99 if on else -1
+		if _streamer.shadow_radius != r:
+			_streamer.shadow_radius = r
+			_streamer.refresh_shadows()
 
 
 ## The light at the eye (Docs/MineWorld.md 18). The environment stays the open

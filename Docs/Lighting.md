@@ -525,3 +525,39 @@ Soft shadows' cost (2026-11-03, editor closed, no other runs, the gate's
 outdoor view at noon, 1280x720): GPU draw 15.65 / 15.55 ms with the sun at
 2.29 deg, 15.59 / 16.28 ms hard -- no cost above the noise. The windowed
 gate prints it again each run ("GPU draw").
+
+## 10. The mine world's daylight (2027-01-02)
+
+The user: "all the lighting feels very flat, in caves the lighting does feel
+much better because its dark". Three causes, all in the mine world only now
+(`mine_world.gd`; the other scenes keep the rig's day):
+
+- **The fill was as strong as the sun**: ambient 1.2 against the sun's 1.1, so a
+  shaded side was nearly as bright as a lit one. `DAY_LOOK`: sun x 1.7 and
+  warmer, fill x 0.72 and a little bluer, half of it from the sky itself over a
+  darker ground (tops and sides differ), AgX contrast 1.25 -> 1.45, saturation
+  1.1, exposure 0.88. By day only; the night is the rig's. `-- --old-light`.
+- **The ground cast no sun shadow** (MineWorld.md 11: a grain on every lit
+  brick). The grain was the SOFT edge, not the bias: with `light_angular_distance`
+  over 0 Godot works the blur out from the caster's depth, and a caster past the
+  pancake distance (20 m; a floating island 130 m up the sun's way) is drawn on
+  the near side of the map, so the "edge" spread over the whole shadow as dots.
+  Bias did nothing for it. Now the sun's size is 0 (crisp) and the ground casts;
+  the disc in the sky is a light of its own (`SkySun`, sky only), turned in steps
+  while the sun turns every frame. World view's "Near, cheaper": the ground
+  casts none, soft edges, pancake 300 m.
+- **The rim light takes no notice of shadow or distance** (the engine's own
+  code). In shade every grazing face glowed, and in a cave every far brick had a
+  white outline by any lamp. x ATTENUATION in our three `light()`s (terrain,
+  printed_core, sky_lit); pebbles, grass and the plain brick material, which
+  the engine lights, have rim 0.
+
+Cost, three ways in turn in one run (`--gate=light --cost`, 2027-01-02, the
+player's settings at 1280x720; another project's game was open, so the
+differences are to be trusted more than the totals): GPU +0.10 to 0.15 ms of
+1.7-1.8, draw (CPU) +0.1 ms, all of it the ground in the shadow map.
+
+Gate: `scenes/terrain_test.tscn -- --gate=light --preset=Smooth
+[--views=foot,wide,along,back] [--hours=0.30,0.42,0.72] [--only=old,new]`;
+`--trace` marches cells toward the sun, to tell a real shadow from a false one.
+Tried, not taken: SDFGI (good bounce, its cost in RenderPlan.md 2.1).

@@ -368,6 +368,9 @@ unless that is inside the ground, then on top of it.
 
 ## 11. Why the bricks looked fuzzy
 
+(2027-01-02: the ground casts again. The grain was the soft edge, not the
+bias: Lighting.md 10.)
+
 Not a texture, and not the printed-plastic pattern: SHADOW ACNE. The mine
 world let the ground cast into the sun's shadow map (the sun moves, so its
 shadow cannot be baked into the ground as the heightfield test bakes it), and

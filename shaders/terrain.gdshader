@@ -1144,7 +1144,8 @@ void light() {
     float fdl = 1.0 + fd90 * sky_schlick(cNdotL);
     DIFFUSE_LIGHT += LIGHT_COLOR * ((1.0 / PI) * fdv * fdl * cNdotL) * ATTENUATION * k;
     float rim_light = pow(max(1e-4, 1.0 - cNdotV), max(0.0, (1.0 - rough) * 16.0));
-    DIFFUSE_LIGHT += rim_light * l_rim * mix(vec3(1.0), ALBEDO, 0.4) * LIGHT_COLOR * k;
+    DIFFUSE_LIGHT += rim_light * l_rim * mix(vec3(1.0), ALBEDO, 0.4) * LIGHT_COLOR * k
+            * ATTENUATION;   // the engine leaves it out: edges glowed in shade and far from any lamp
     if (rough > 0.0) {
         float a = rough * rough;
         float dh = cNdotH * a;
