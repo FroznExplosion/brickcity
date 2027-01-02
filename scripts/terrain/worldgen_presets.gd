@@ -181,6 +181,7 @@ static func complete(d: Dictionary) -> Dictionary:
 				if str(have.get("name", "")) == str(row.get("name", "")):
 					for k in row:
 						have[k] = row[k]
+	tidy_gen(gen)
 	var trees := DEFAULT_TREES.duplicate()
 	var t: Dictionary = d.get("trees", {})
 	for k in t:
@@ -208,6 +209,17 @@ static func complete(d: Dictionary) -> Dictionary:
 		"spawn": d.get("spawn", null),
 		"bricks": complete_bricks(d.get("bricks", {})),
 	}
+
+
+## The hill settings (TerrainGen2.md 34) taken out of `gen` when they are off,
+## as the generator leaves them: a plain world's save is named by its `gen`, so
+## one turned on and off again in the menu must be the world it was.
+static func tidy_gen(gen: Dictionary) -> void:
+	if float(gen.get("shelves", 0.0)) <= 0.0:
+		gen.erase("shelves")
+		gen.erase("shelf_m")
+	if not bool(gen.get("steep_rock", false)):
+		gen.erase("steep_rock")
 
 
 ## DEFAULT_BRICKS under whatever `b` says; `shapes` and `bands`, when given,

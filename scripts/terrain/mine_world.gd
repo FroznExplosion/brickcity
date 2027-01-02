@@ -4537,6 +4537,37 @@ func _run_menu_gate() -> void:
 			float(Time.get_ticks_usec() - t_open) / 1000.0, _menu.call(&"map_drawing"),
 			(_menu.get("_status") as Label).text])
 	await _frames(10)
+	# Opening the menu changes nothing; nor does a hill setting put to none and
+	# back (Docs/TerrainGen2.md 34: a stray key would be another world's save).
+	var clean: bool = not _menu.call(&"unapplied")
+	var g: Dictionary = (_menu.get("s") as Dictionary).gen
+	var was := g.duplicate(true)
+	g["shelves"] = 0.5
+	var seen: bool = _menu.call(&"unapplied")
+	g["shelves"] = 0.0
+	g["steep_rock"] = false
+	var none: bool = not _menu.call(&"unapplied") or was.has("shelves")
+	g.erase("shelves")
+	g.erase("steep_rock")
+	g.merge(was, true)
+	print("[mine-menu] hill settings: unchanged as opened %s, a change seen %s, off again unchanged %s: %s" % [
+			clean, seen, none, "PASS" if clean and seen and none else "FAIL"])
+	var tabs: TabContainer = _menu.get("_tabs")
+	for i in tabs.get_tab_count():
+		if tabs.get_tab_title(i) == "Continents":
+			tabs.current_tab = i
+	await _frames(5)
+	for l in tabs.find_children("*", "Label", true, false):
+		if (l as Label).text == "Rock where hills are steep":
+			var up: Node = l
+			while up != null and not up is ScrollContainer:
+				up = up.get_parent()
+			if up != null:
+				(up as ScrollContainer).ensure_control_visible(l)
+	await _frames(5)
+	await _shot(UserPaths.DEV + "mine_menu_hills.png")
+	tabs.current_tab = 0
+	await _frames(5)
 	var zoom: Button = null
 	for b in _menu.find_children("*", "Button", true, false):
 		if (b as Button).text == "Zoom in":

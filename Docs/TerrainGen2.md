@@ -1688,7 +1688,7 @@ green, so hills read as contour lines. Not changed.
 alternating rounds, no other Godot): a new tile 21.7-21.9 -> 22.4-22.6 ms mean,
 worst 127-128 -> 128-129.
 
-## 34. Hills that are not contour maps (2027-01-01; a look test, all OFF)
+## 34. Hills that are not contour maps (2027-01-01; on in Smooth since 2027-01-02)
 
 The user, after 33: "please see what could be done about generation". An even
 hillside is one-brick steps at an even pitch, in one green, with round gravel
@@ -1706,9 +1706,16 @@ patches that take no notice of the land. Three things, each on its own:
   ground's too. Towards blue as well it went mint.
 
 All in the settings only when on, so no older world's save changes its name;
-every other preset bakes byte for byte as before. Turning the first two on in
-Smooth gives it other ground, so a new save: what was dug there stays in the
-old one.
+every other preset bakes byte for byte as before.
+
+**In Smooth since 2027-01-02** (the user: "yes please all three"): shelves 0.9,
+shelf_m 3.36, steep_rock, patches 0.8. Other ground, so a save of its own. The
+Smooth from before is the preset **"Smooth (old)"** (`smooth_old.json`), with
+the very settings it had, because they name its save (`20261116_355f80dc`):
+do not add a key to it. `smooth_worlds_probe` holds both to that. The menu has
+the four settings under Smooth land (Continents tab); turned off they leave no
+key behind (`worldgen_presets.gd` `tidy_gen`), so the world is the one it was.
+The shelves need `smooth_ground` on.
 
 Seed 20261116's spawn, 256 x 256 studs: a step undone within 3 studs 0.02 ->
 0.03 times in 10 m (still smooth to walk); level runs between steps 5.6 -> 4.9
@@ -1716,5 +1723,5 @@ studs, their spread 1.35 -> 2.08 of the mean. A tile's bake: no difference out
 of the noise (three runs each way, 24.8-33.9 ms with, 26.8-28.5 without).
 break_hole, step_light, mine_world and terrain_audit pass with all three on.
 
-Pictures: `--gate=ramps --preset=Smooth --contact --wide --hill=0,0,0,1
---gen-set=shelves=0.9,shelf_m=3.36,steep_rock=true --patches=0.8`.
+Pictures: `--gate=ramps --contact --wide --hill=0,0,0,1` with `--preset=Smooth`
+and `"--preset=Smooth (old)"`.
