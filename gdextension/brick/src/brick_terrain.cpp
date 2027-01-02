@@ -1076,6 +1076,31 @@ bool placed_at(int x, int course, int z, int &rx, int &rz, int &rsx, int &rsz) {
 
 extern bool g_bond_top;   // the bond's top course (set_bond_top), defined below
 
+/// A CELL AN EDIT UNCOVERED (Docs/TerrainRegions.md 15.15): generated under
+/// its column's top course, its own course untouched, now that column's top.
+/// It stays the body brick's it always was -- asked of a column's top course
+/// only. Without this it became the surface packer's, which laid it again: a
+/// 2x4 half under a broken brick turned into a piece and two 1x1s (the user,
+/// 2027-01-01: a brick does not change because the one next to it is gone).
+/// A brick 2 or 3 courses tall has no outline as a top piece: as before.
+bool dug_cell(PatternView &pat, int x, int course, int z) {
+    if (g_edits.size() == 0 || !g_bond_top || !pat.on() || !fit_top_enabled()) {
+        return false;
+    }
+    int plate = 0, mat = 0;
+    if (!generated_top(x, z, plate, mat) || floor_div(plate, PLATES_PER_CELL) <= course) {
+        return false;
+    }
+    for (int p = course * PLATES_PER_CELL; p < (course + 1) * PLATES_PER_CELL; ++p) {
+        if (edit_at(pack_cell(x, p, z)) >= 0) {
+            return false;
+        }
+    }
+    int a, b, c, d;
+    FitBrick fb;
+    return !placed_at(x, course, z, a, b, c, d) && pat.brick(x, course, z, fb) && fb.h == 1;
+}
+
 bool step_brick(PatternView &pat, int x, int course, int z, const std::function<int(int, int)> &bond,
         std::unordered_map<int64_t, int8_t> &memo, FitBrick &out) {
     // The bond's top course only (the mine world's look): the ladder's top
@@ -1112,8 +1137,10 @@ bool step_brick(PatternView &pat, int x, int course, int z, const std::function<
                 ++covered;
             }
             if (ok && edits) {
-                // As generated from this course to the course over the top.
-                for (int p = course * PLATES_PER_CELL; p < (tc + 2) * PLATES_PER_CELL && ok; ++p) {
+                // As generated: this course, and nothing built on a top cell.
+                // (A covered cell dug bare stays this brick's: dug_cell.)
+                const int to = tc == course ? tc + 2 : course + 1;
+                for (int p = course * PLATES_PER_CELL; p < to * PLATES_PER_CELL && ok; ++p) {
                     ok = edit_at(pack_cell(xx, p, zz)) < 0;
                 }
             }
@@ -2838,6 +2865,16 @@ static float slope_profile(float s, int len, float top, float yf, bool straight 
 }
 
 
+} // namespace brick
+namespace {
+static bool scatter_ground_ok(const brick::TileSample &s, int gx, int gz, int lx, int lz);
+}
+namespace brick {
+
+/// The body's brick of a bond cell, as the walls draw it (BondView, below);
+/// `view` keeps the reader between calls.
+static BondRect body_rect(const TileSample &s, std::shared_ptr<void> &view, int x, int c, int z);
+
 void pack_tile(const Field &f, const TileSample &s, std::vector<Piece> &out,
         std::vector<int32_t> &owner) {
     out.clear();
@@ -2845,6 +2882,10 @@ void pack_tile(const Field &f, const TileSample &s, std::vector<Piece> &out,
     // Pieces of a brick across a step (Docs/TerrainRegions.md 15.8): their
     // outline runs under the course above, so no plate is laid on them.
     std::vector<int> step_pieces;
+    // Pieces an edit made (uncovered, or what is left of a cut brick).
+    std::vector<int> edit_pieces;
+    const bool edits = g_edits.size() != 0;
+    std::shared_ptr<void> body_view;
 
     const uint32_t seed = f.seed;
     const int gx0 = s.tx * TILE;
@@ -3214,18 +3255,47 @@ void pack_tile(const Field &f, const TileSample &s, std::vector<Piece> &out,
                             && !placed_at(x, qc, z, a, b2, c2, d2))
                             ? BOND_STRONG : BOND_NONE;
                 };
+                // UNCOVERED BY AN EDIT: still the body's brick (dug_cell),
+                // this tile's part of it, with the whole brick's outline.
+                // Studded: a brick stood on it.
+                if (!q_placed && fit_top_on && qtp == qc * PLATES_PER_CELL + PLATES_PER_CELL - 1
+                        && brick::dug_cell(step_pat, gx0 + lx, qc, gz0 + lz)) {
+                    const BondRect b = body_rect(s, body_view, gx0 + lx, qc, gz0 + lz);
+                    auto same = [&](int x, int z) {
+                        if (x >= TILE || z >= TILE || x >= b.x - gx0 + b.sx || z >= b.z - gz0 + b.sz
+                                || owner[x + TILE * z] >= 0) {
+                            return false;
+                        }
+                        const TopCell &t = top_at(x, z);
+                        return t.free && t.tp == qtp && t.mat == qmat && t.col == qcol
+                                && brick::dug_cell(step_pat, gx0 + x, qc, gz0 + z);
+                    };
+                    int w = 1, d = 1;
+                    while (same(lx + w, lz)) {
+                        ++w;
+                    }
+                    for (bool row = true; row;) {
+                        for (int k = 0; k < w && row; ++k) {
+                            row = same(lx + k, lz + d);
+                        }
+                        d += row ? 1 : 0;
+                    }
+                    edit_pieces.push_back((int)out.size());
+                    emit(lx, lz, w, d, PIECE_BRICK, 255, b.x - gx0, b.z - gz0, b.sx, b.sz, true);
+                    continue;
+                }
                 // A placed block is the brick the player laid, whatever the
                 // bond would have cut it into.
                 BondRect r = q_placed ? BondRect{ px, pz, psx, psz }
                         : BondRect{ gx0 + lx, gz0 + lz, 1, 1 };
-                bool fitted = false;
                 bool stepped = false;
+                bool cut = false;   // what an edit left of a fitted brick
                 BondRect outline{ 0, 0, 0, 0 };
                 if (!q_placed && fit_top_on) {
                     brick::FitBrick fb;
+                    fb.sx = 0;
                     if (fitted_top(gx0 + lx, gz0 + lz, fb)) {
                         r = BondRect{ fb.x, fb.z, fb.sx, fb.sz };
-                        fitted = true;
                         brick::FitBrick sb;
                         if (brick::step_brick(step_pat, gx0 + lx, qc, gz0 + lz,
                                     [&](int x, int z) { return course_bond(x, qc, z); }, step_memo, sb)) {
@@ -3235,6 +3305,7 @@ void pack_tile(const Field &f, const TileSample &s, std::vector<Piece> &out,
                     } else {
                         // Not as generated, or its fitted brick cut: the old
                         // pattern among the cells no whole fitted brick holds.
+                        cut = fb.sx > 0;
                         r = bond_rect(gx0 + lx, qc, gz0 + lz, [&](int x, int z) {
                             brick::FitBrick q2;
                             return fitted_top(x, z, q2) ? (int)BOND_NONE : group(x, z);
@@ -3290,10 +3361,18 @@ void pack_tile(const Field &f, const TileSample &s, std::vector<Piece> &out,
                     for (int z = fp.z; z < fp.z + fp.sz && !held; ++z) {
                         for (int x = fp.x; x < fp.x + fp.sx && !held; ++x) {
                             const TopCell &t = top_at(x - gx0, z - gz0);
-                            held = t.tp >= above && solid_g(x, above, z)
-                                    && solid_g(x, above - 1, z);
+                            // (A cell an edit took counts as there: the
+                            // brick does not turn smooth because one over or
+                            // beside it was broken.)
+                            auto was = [&](int yp) {
+                                return solid_g(x, yp, z) || (edits && edit_at(brick::pack_cell(x, yp, z)) == MAT_AIR);
+                            };
+                            held = (t.tp >= above || edits) && was(above) && was(above - 1);
                         }
                     }
+                }
+                if (cut || (edits && !scatter_ground_ok(s, gx0 + lx, gz0 + lz, lx, lz))) {
+                    edit_pieces.push_back((int)out.size());
                 }
                 if (!stepped) {
                     outline = r;
@@ -3319,6 +3398,12 @@ void pack_tile(const Field &f, const TileSample &s, std::vector<Piece> &out,
     // covered piece would have to keep its top and pay for both.
     std::vector<uint8_t> is_step(out.size(), 0);
     for (int i : step_pieces) {
+        is_step[(size_t)i] = 1;
+    }
+    // NOR ON A PIECE AN EDIT MADE: the roll for a laid plate is the ground's as
+    // generated. Rolled again for what a break uncovered, it put loose plates
+    // and tiles in the hole (the user, 2027-01-01).
+    for (int i : edit_pieces) {
         is_step[(size_t)i] = 1;
     }
     for (size_t pi = 0; pi < out.size(); ++pi) {
@@ -3463,11 +3548,12 @@ struct BondView {
         int g = bond_group(material(x, c, z));
         if (g != BOND_NONE && tops && c >= floor_div(top_plate(x, z), PLATES_PER_CELL)) {
             // The top course: the packer's piece -- but for a brick across a
-            // step (Docs/TerrainRegions.md 15.8), whole with its covered cells.
+            // step (Docs/TerrainRegions.md 15.8), whole with its covered cells,
+            // and a cell an edit uncovered, still the body's (dug_cell).
             brick::FitBrick sb;
             if (!(c == floor_div(top_plate(x, z), PLATES_PER_CELL)
-                        && brick::step_brick(pat, x, c, z,
-                                [&](int xx, int zz) { return bond_group(material(xx, c, zz)); }, step_memo, sb))) {
+                        && (brick::dug_cell(pat, x, c, z) || brick::step_brick(pat, x, c, z,
+                                [&](int xx, int zz) { return bond_group(material(xx, c, zz)); }, step_memo, sb)))) {
                 g = BOND_NONE;
             }
         }
@@ -3550,6 +3636,17 @@ struct BondView {
         return r;
     }
 };
+
+} // namespace
+
+static BondRect brick::body_rect(const TileSample &s, std::shared_ptr<void> &view, int x, int c, int z) {
+    if (!view) {
+        view = std::make_shared<BondView>(s, true);
+    }
+    return static_cast<BondView *>(view.get())->rect(x, c, z);
+}
+
+namespace {
 
 /// clear_runs' runs for a top-course piece's whole brick (tile `s`'s piece;
 /// its brick may reach into the next tile, whose tops the view reads).
@@ -11533,6 +11630,72 @@ struct SkyCorner {
 };
 static thread_local std::vector<SkyCorner> t_sky_corners;
 
+/// WHICH OF A CORNER'S EIGHT CELLS ITS FACE CAN SEE (Docs/TerrainGen2.md 33):
+/// `opq` the opaque ones, `own` the one before the face itself. The cells
+/// joined to it through open ones that count (a weight over 1 %). A cell that
+/// only touches it across an edge, both cells between them solid, is another
+/// room: over a cave with a roof one brick thick, half the cave's dark was
+/// blended into the corners of the steps on top. 255 when `own` is opaque or
+/// not known (-1): all of them, as before.
+static uint8_t corner_cells_seen(uint8_t opq, float fx, float fy, float fz, int own) {
+    if (own < 0 || ((opq >> own) & 1) != 0) {
+        return 255;
+    }
+    uint8_t in = 0;
+    for (int k = 0; k < 8; ++k) {
+        const float w = ((k & 1) ? fx : 1.0f - fx) * (((k >> 1) & 1) ? fy : 1.0f - fy)
+                * (((k >> 2) & 1) ? fz : 1.0f - fz);
+        if (((opq >> k) & 1) == 0 && w > 0.01f) {
+            in |= (uint8_t)(1u << k);
+        }
+    }
+    uint8_t seen = (uint8_t)(1u << own);
+    for (int step = 0; step < 3; ++step) {
+        uint8_t next = seen;
+        for (int k = 0; k < 8; ++k) {
+            if ((seen >> k) & 1) {
+                next |= (uint8_t)((1u << (k ^ 1)) | (1u << (k ^ 2)) | (1u << (k ^ 4)));
+            }
+        }
+        seen = (uint8_t)(seen | (next & in));
+    }
+    return seen;
+}
+
+/// The cell before a face's corner: the corner `pos` of a face with normal
+/// `nrm`, moved a little way `in` along the face (towards its middle).
+static int corner_own(const Vector3 &pos, const Vector3 &nrm, const Vector3 &in, int gx0, int gz0,
+        int ix, int iy, int iz) {
+    const Vector3 q = pos + Vector3(nrm.x * STUD_M, nrm.y * BRICK_M, nrm.z * STUD_M) * 0.5f + in;
+    const int ox = (int)std::floor(q.x / STUD_M) + gx0 - ix;
+    const int oy = (int)std::floor(q.y / BRICK_M) - iy;
+    const int oz = (int)std::floor(q.z / STUD_M) + gz0 - iz;
+    return ((ox | oy | oz) & ~1) != 0 ? -1 : (ox | (oy << 1) | (oz << 2));
+}
+
+/// Towards the middle of the flat quad a vertex is a corner of, 2 cm each way
+/// along it; zero for anything else (a triangle, a curve, a slope). Quads are
+/// pushed four vertices at a time, a b c d round (MeshBuf::raw_quad).
+static void quad_inward(const Vector3 *v, const Vector3 *nr, int n, std::vector<Vector3> &out) {
+    out.assign((size_t)n, Vector3());
+    for (int i = 0; i + 3 < n;) {
+        const Vector3 &nn = nr[i];
+        const bool flat = nr[i + 1] == nn && nr[i + 2] == nn && nr[i + 3] == nn
+                && std::fabs(nn.x) + std::fabs(nn.y) + std::fabs(nn.z) < 1.001f;
+        if (!flat || ((v[i] + v[i + 2]) - (v[i + 1] + v[i + 3])).length_squared() > 1e-6f) {
+            ++i;
+            continue;
+        }
+        const Vector3 mid = (v[i] + v[i + 2]) * 0.5f;
+        for (int k = 0; k < 4; ++k) {
+            const Vector3 d = mid - v[i + k];
+            auto s = [](float a) { return a > 1e-4f ? 0.02f : a < -1e-4f ? -0.02f : 0.0f; };
+            out[(size_t)(i + k)] = Vector3(s((float)d.x), s((float)d.y), s((float)d.z));
+        }
+        i += 4;
+    }
+}
+
 static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictionary &out,
         PackedFloat32Array *studs = nullptr, LightSegs *segs = nullptr, const std::function<void()> *notes = nullptr) {
     if (!g_sky_light.load(std::memory_order_relaxed)) {
@@ -11671,6 +11834,14 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
     };
     static const Vector3 NRM[6] = { Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 1, 0),
         Vector3(0, -1, 0), Vector3(0, 0, 1), Vector3(0, 0, -1) };
+    // Towards the middle of each vertex's quad, and of a near brick's face
+    // from its corner `c` (brick_point's).
+    std::vector<Vector3> inward;
+    quad_inward(v, nr, n, inward);
+    auto brick_inward = [](int f, int c) {
+        const float u = (c & 1) ? -0.02f : 0.02f, w = (c & 2) ? -0.02f : 0.02f;
+        return f < 2 ? Vector3(0.0f, w, u) : f < 4 ? Vector3(u, 0.0f, w) : Vector3(u, w, 0.0f);
+    };
     std::vector<OutBrick *> obs;
     std::vector<Vector3> bpts;
     std::vector<Vector3> bnrm;
@@ -11747,6 +11918,15 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
     if (rec) {
         segs->bq.assign((size_t)n, Vector3());
     }
+    // The cell before vertex i's own face (corner_own); -1 for a behind
+    // vertex, whose light is read past the brick in front of it.
+    auto own_at = [&](int i, int ix, int iy, int iz) -> int {
+        const Vector3 &in = inward[(size_t)i];
+        if (c0[(size_t)i * 4 + 2] == BEHIND_FACE || in == Vector3()) {
+            return -1;
+        }
+        return corner_own(v[i], nr[i], in, gx0, gz0, ix, iy, iz);
+    };
     auto corners = [&](int i, int &ix, int &iy, int &iz, float &fx, float &fy, float &fz) {
         if (c0[(size_t)i * 4 + 2] == BEHIND_FACE && (t_behind != nullptr || rec)) {
             const Vector3 q = t_behind != nullptr ? behind_at(i) : v[i];
@@ -11899,10 +12079,16 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
             const int sg = item - first;
             KeptLight kk;
             bool dk = false;
-            auto blend = [&](int ix, int iy, int iz, float fx, float fy, float fz, float &sum, float &wsum) {
+            auto blend = [&](int ix, int iy, int iz, float fx, float fy, float fz, float &sum, float &wsum,
+                    int own = -1) {
+                uint8_t opq = 0;
+                for (int k = 0; k < 8 && own >= 0; ++k) {
+                    opq |= (uint8_t)((kk.at(ix + (k & 1), iy + ((k >> 1) & 1), iz + ((k >> 2) & 1)) == LIGHT_OPAQUE ? 1u : 0u) << k);
+                }
+                const uint8_t seen = corner_cells_seen(opq, fx, fy, fz, own);
                 for (int k = 0; k < 8; ++k) {
                     const int x = ix + (k & 1), c = iy + ((k >> 1) & 1), z = iz + ((k >> 2) & 1);
-                    if (kk.at(x, c, z) == LIGHT_OPAQUE) {
+                    if (kk.at(x, c, z) == LIGHT_OPAQUE || ((seen >> k) & 1) == 0) {
                         continue;
                     }
                     const float w = ((k & 1) ? fx : 1.0f - fx) * (((k >> 1) & 1) ? fy : 1.0f - fy)
@@ -11946,7 +12132,7 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
                 corners_at(q, nr[i], ix, iy, iz, fx, fy, fz);
                 seg_note(sg, ix, iy, iz);
                 float sum = 0.0f, wsum = 0.0f;
-                blend(ix, iy, iz, fx, fy, fz, sum, wsum);
+                blend(ix, iy, iz, fx, fy, fz, sum, wsum, own_at(i, ix, iy, iz));
                 float lv = 0.0f;
                 if (wsum > 1e-5f) {
                     lv = sum / wsum;
@@ -11989,6 +12175,16 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
         return bounds ? ((p.sky >> k) & 1) != 0 : SKY(x, c, z);
     };
     const SkyCorner none_pc{};
+    auto seen_of = [&](const SkyCorner &p, int ix, int iy, int iz, float fx, float fy, float fz, int own) -> uint8_t {
+        if (own < 0) {
+            return 255;
+        }
+        uint8_t opq = 0;
+        for (int k = 0; k < 8; ++k) {
+            opq |= (uint8_t)((opq_k(p, k, ix + (k & 1), iy + ((k >> 1) & 1), iz + ((k >> 2) & 1)) ? 1u : 0u) << k);
+        }
+        return corner_cells_seen(opq, fx, fy, fz, own);
+    };
     for (int i = 0; !split && i < n; ++i) {
         int ix, iy, iz;
         float fx, fy, fz;
@@ -12008,9 +12204,10 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
         }
         seg_note(sg, ix, iy, iz);
         float sum = 0.0f, wsum = 0.0f;
+        const uint8_t seen = seen_of(p, ix, iy, iz, fx, fy, fz, own_at(i, ix, iy, iz));
         for (int k = 0; k < 8; ++k) {
             const int x = ix + (k & 1), c = iy + ((k >> 1) & 1), z = iz + ((k >> 2) & 1);
-            if (opq_k(p, k, x, c, z)) {
+            if (((seen >> k) & 1) == 0 || opq_k(p, k, x, c, z)) {
                 continue;
             }
             const float w = ((k & 1) ? fx : 1.0f - fx) * (((k >> 1) & 1) ? fy : 1.0f - fy)
@@ -12116,11 +12313,20 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
                         ++np;
                         int ix, iy, iz;
                         float fx, fy, fz;
-                        corners_at(brick_point(ob, f, cc), NRM[f], ix, iy, iz, fx, fy, fz);
+                        const Vector3 bp = brick_point(ob, f, cc);
+                        corners_at(bp, NRM[f], ix, iy, iz, fx, fy, fz);
                         float sum = 0.0f, wsum = 0.0f;
+                        int lvs[8];
+                        uint8_t opq = 0;
                         for (int c8 = 0; c8 < 8; ++c8) {
-                            const int lv = (int)kk.at(ix + (c8 & 1), iy + ((c8 >> 1) & 1), iz + ((c8 >> 2) & 1));
-                            if (lv == LIGHT_OPAQUE) {
+                            lvs[c8] = (int)kk.at(ix + (c8 & 1), iy + ((c8 >> 1) & 1), iz + ((c8 >> 2) & 1));
+                            opq |= (uint8_t)((lvs[c8] == LIGHT_OPAQUE ? 1u : 0u) << c8);
+                        }
+                        const uint8_t seen = corner_cells_seen(opq, fx, fy, fz,
+                                corner_own(bp, NRM[f], brick_inward(f, cc), gx0, gz0, ix, iy, iz));
+                        for (int c8 = 0; c8 < 8; ++c8) {
+                            const int lv = lvs[c8];
+                            if (lv == LIGHT_OPAQUE || ((seen >> c8) & 1) == 0) {
                                 continue;
                             }
                             const float w = ((c8 & 1) ? fx : 1.0f - fx) * (((c8 >> 1) & 1) ? fy : 1.0f - fy)
@@ -12161,9 +12367,12 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
         }
         const int sg = -1;
         float sum = 0.0f, wsum = 0.0f, bs = 0.0f;
+        const int of = bref[(size_t)k][1];
+        const uint8_t seen = seen_of(p, ix, iy, iz, fx, fy, fz, corner_own(bpts[(size_t)k], bnrm[(size_t)k],
+                brick_inward(of, bref[(size_t)k][2]), gx0, gz0, ix, iy, iz));
         for (int c8 = 0; c8 < 8; ++c8) {
             const int x = ix + (c8 & 1), c = iy + ((c8 >> 1) & 1), z = iz + ((c8 >> 2) & 1);
-            if (opq_k(p, c8, x, c, z)) {
+            if (((seen >> c8) & 1) == 0 || opq_k(p, c8, x, c, z)) {
                 continue;
             }
             const float w = ((c8 & 1) ? fx : 1.0f - fx) * (((c8 >> 1) & 1) ? fy : 1.0f - fy)
@@ -14890,6 +15099,42 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         const Vector2 bface(bx1 - bx0, bz1 - bz0);
         const Vector2 uv0(x0 - bx0, z0 - bz0);
 
+        // WHAT OF A SIDE SHOWS (Docs/TerrainGen2.md 33): the stretches of side
+        // `f` (face_index) with any air in front, plates lo to hi, as [a, b)
+        // studs from the piece's low corner. A side was drawn whole if any of
+        // it showed; the part inside the next brick read no light there, and
+        // that black ran out over the part you see (dark smudges in the
+        // corners of every step).
+        auto shown = [&](int f, int lo, int hi, auto &&draw) {
+            const bool along_z = f < 2;
+            const int len = along_z ? p.sz : p.sx;
+            auto open = [&](int k) {
+                const int nx = along_z ? (f == 0 ? p.ox + p.sx : p.ox - 1) : p.ox + k;
+                const int nz = along_z ? p.oz + k : (f == 4 ? p.oz + p.sz : p.oz - 1);
+                const int i = TileSample::idx(nx, nz);
+                if (s.smooth[i] || s.ramp[i] != 255 || (!s.sl_r.empty() && s.sl_r[i] != 255)) {
+                    return true;   // not a whole brick there: no saying what it hides
+                }
+                for (int yp = lo; yp <= hi; ++yp) {
+                    if (!s.in_y(yp) || !s.solid(nx, yp, nz)) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            for (int a = 0; a < len;) {
+                if (!open(a)) {
+                    ++a;
+                    continue;
+                }
+                int b = a + 1;
+                while (b < len && open(b)) {
+                    ++b;
+                }
+                draw(a, b);
+                a = b;
+            }
+        };
         if (p.kind == PIECE_SLOPE) {
             emit_slope(m, s, p, col);
         } else if (p.kind == PIECE_RAMP) {
@@ -14925,10 +15170,14 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                 const int az0 = gz0 + p.oz, az1 = gz0 + p.oz + p.sz;
                 const int lp = p.top + 1;
                 note_face(bx, bz, lp, 2, ax0, az0, ax1, az1);
-                note_face(bx, bz, lp, 1, az0, lp, az1, lp + 1);
-                note_face(bx, bz, lp, 0, az0, lp, az1, lp + 1);
-                note_face(bx, bz, lp, 5, ax0, lp, ax1, lp + 1);
-                note_face(bx, bz, lp, 4, ax0, lp, ax1, lp + 1);
+                (void)ax1;
+                (void)az1;
+                for (const int f : { 1, 0 }) {
+                    shown(f, lp, lp, [&](int a, int b) { note_face(bx, bz, lp, f, az0 + a, lp, az0 + b, lp + 1); });
+                }
+                for (const int f : { 5, 4 }) {
+                    shown(f, lp, lp, [&](int a, int b) { note_face(bx, bz, lp, f, ax0 + a, lp, ax0 + b, lp + 1); });
+                }
             }
             // The top's bevel runs down onto the overlay's OWN lip walls
             // (always drawn), so it needs nobody else; the lips are square.
@@ -14939,28 +15188,30 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
             const uint8_t LIP_SQ = 0xF;
             // V runs UP the lip, as up every other side: the shader finds a
             // face's brick from UV (terrain.gdshader overlay_holes).
-            // The lip: four one-plate walls round the overlay, always drawn,
-            // because a neighbour at the same brick height still sits a plate
-            // lower unless it carries an overlay too.
+            // The lip: one-plate walls round the overlay, drawn against a
+            // neighbour at the same brick height (a plate lower unless it
+            // carries an overlay too), not inside a higher one.
             const float lb = top;
+            const int lp1 = p.top + 1;
             const Vector2 lip(face.x, OVERLAY_M);
             const Vector2 lip_z(face.y, OVERLAY_M);
-            m.quad(Vector3(0, 0, -1), col, lip,
-                Vector3(x0, lb, z0), Vector3(x1, lb, z0),
-                Vector3(x1, oy, z0), Vector3(x0, oy, z0),
-                Vector2(0, 0), Vector2(lip.x, 0), Vector2(lip.x, lip.y), Vector2(0, lip.y), 0, LIP_SQ);
-            m.quad(Vector3(0, 0, 1), col, lip,
-                Vector3(x1, lb, z1), Vector3(x0, lb, z1),
-                Vector3(x0, oy, z1), Vector3(x1, oy, z1),
-                Vector2(0, 0), Vector2(lip.x, 0), Vector2(lip.x, lip.y), Vector2(0, lip.y), 0, LIP_SQ);
-            m.quad(Vector3(-1, 0, 0), col, lip_z,
-                Vector3(x0, lb, z1), Vector3(x0, lb, z0),
-                Vector3(x0, oy, z0), Vector3(x0, oy, z1),
-                Vector2(0, 0), Vector2(lip_z.x, 0), Vector2(lip_z.x, lip_z.y), Vector2(0, lip_z.y), 0, LIP_SQ);
-            m.quad(Vector3(1, 0, 0), col, lip_z,
-                Vector3(x1, lb, z0), Vector3(x1, lb, z1),
-                Vector3(x1, oy, z1), Vector3(x1, oy, z0),
-                Vector2(0, 0), Vector2(lip_z.x, 0), Vector2(lip_z.x, lip_z.y), Vector2(0, lip_z.y), 0, LIP_SQ);
+            auto wall = [&](const Vector3 &n, const Vector2 &f, float xa, float za, float xb, float zb, float u) {
+                const float l = std::fabs(xb - xa) + std::fabs(zb - za);
+                m.quad(n, col, f, Vector3(xa, lb, za), Vector3(xb, lb, zb), Vector3(xb, oy, zb), Vector3(xa, oy, za),
+                    Vector2(u, 0), Vector2(u + l, 0), Vector2(u + l, OVERLAY_M), Vector2(u, OVERLAY_M), 0, LIP_SQ);
+            };
+            shown(5, lp1, lp1, [&](int a, int b) {
+                wall(Vector3(0, 0, -1), lip, x0 + a * STUD_M, z0, x0 + b * STUD_M, z0, a * STUD_M);
+            });
+            shown(4, lp1, lp1, [&](int a, int b) {
+                wall(Vector3(0, 0, 1), lip, x0 + b * STUD_M, z1, x0 + a * STUD_M, z1, (p.sx - b) * STUD_M);
+            });
+            shown(1, lp1, lp1, [&](int a, int b) {
+                wall(Vector3(-1, 0, 0), lip_z, x0, z0 + b * STUD_M, x0, z0 + a * STUD_M, (p.sz - b) * STUD_M);
+            });
+            shown(0, lp1, lp1, [&](int a, int b) {
+                wall(Vector3(1, 0, 0), lip_z, x1, z0 + a * STUD_M, x1, z0 + b * STUD_M, a * STUD_M);
+            });
             if (boxed) {
                 m.facet = 0;
             }
@@ -15111,21 +15362,30 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                         m.facet = 0;
                     }
                 };
+                const int plo = p.top - (PLATES_PER_CELL - 1);
                 if (lo_xm) {
-                    side(Vector3(-1, 0, 0), 3, 0, x0, z1, x0, z0, top,
-                            bz1 - z1, bface.y);
+                    shown(1, plo, p.top, [&](int a, int b) {
+                        const float za = z0 + b * STUD_M;
+                        side(Vector3(-1, 0, 0), 3, 0, x0, za, x0, z0 + a * STUD_M, top, bz1 - za, bface.y);
+                    });
                 }
                 if (lo_xp) {
-                    side(Vector3(1, 0, 0), 1, 2, x1, z0, x1, z1, top,
-                            z0 - bz0, bface.y);
+                    shown(0, plo, p.top, [&](int a, int b) {
+                        const float za = z0 + a * STUD_M;
+                        side(Vector3(1, 0, 0), 1, 2, x1, za, x1, z0 + b * STUD_M, top, za - bz0, bface.y);
+                    });
                 }
                 if (lo_zm) {
-                    side(Vector3(0, 0, -1), 0, 1, x0, z0, x1, z0, top,
-                            x0 - bx0, bface.x);
+                    shown(5, plo, p.top, [&](int a, int b) {
+                        const float xa = x0 + a * STUD_M;
+                        side(Vector3(0, 0, -1), 0, 1, xa, z0, x0 + b * STUD_M, z0, top, xa - bx0, bface.x);
+                    });
                 }
                 if (lo_zp) {
-                    side(Vector3(0, 0, 1), 2, 3, x1, z1, x0, z1, top,
-                            bx1 - x1, bface.x);
+                    shown(4, plo, p.top, [&](int a, int b) {
+                        const float xa = x0 + b * STUD_M;
+                        side(Vector3(0, 0, 1), 2, 3, xa, z1, x0 + a * STUD_M, z1, top, bx1 - xa, bface.x);
+                    });
                 }
             }
         }

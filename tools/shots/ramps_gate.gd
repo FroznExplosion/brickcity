@@ -22,6 +22,10 @@ extends RefCounted
 ## `--ab`: the same comparison inside ONE run, for a machine that will not stay
 ## quiet: ramps switched off, on, on, off ... with the ground built again each
 ## time, and a second timed on each side, so both have the same other load.
+## `--feel` (Docs/TerrainGen2.md 33): the same views with one thing of the
+## LIGHTING changed at a time -- as it is, the ground casting sun shadows,
+## contact shade (SSAO), both -- to tell a lighting fault from the ground's own.
+## ramps_feel_<view>_<hour>_<variant>_<tag>.png.
 ## `--ab=on`: on first. Compare p10 (a window's undisturbed frames; other load only adds time).
 
 const LEN := 24
@@ -75,6 +79,10 @@ func _run() -> void:
 	var cost := "--cost" in OS.get_cmdline_user_args()
 	if cost or ab:
 		_flat_out()
+	if "--feel" in OS.get_cmdline_user_args():
+		await _feel(foot, up, tag)
+		w.get_tree().quit()
+		return
 	if "--on-foot" in OS.get_cmdline_user_args():
 		await _on_foot(foot, up)
 		w.get_tree().quit()
@@ -452,3 +460,29 @@ func _count(c: Vector2i, tag: String) -> void:
 	print("[ramps] %s: %d studs on 25 tiles, %d on the hill's" % [tag, studs,
 			(d.get("studs", PackedFloat32Array()) as PackedFloat32Array).size() / stride])
 	print("[ramps] %s, tile %s (%.1f ms): %s" % [tag, tile, ms, line])
+
+
+# --- --feel -----------------------------------------------------------------
+
+func _feel(foot: Vector2i, up: Vector2i, tag: String) -> void:
+	var w := _w
+	var side := Vector2i(up.y, up.x)
+	var mid := foot + up * 12
+	var sun: DirectionalLight3D = w._rig.sun
+	var bias := [sun.shadow_normal_bias, sun.shadow_bias]
+	for v: Array in [["hill", foot - up * 26 + side * 12, 7.0, mid], ["foot", foot - up * 8 + side * 3, 1.6, mid]]:
+		for hour: float in [0.40, 0.31]:
+			w._time = hour
+			await _go(v[1], v[2], v[3], 200 if hour == 0.40 else 60)
+			for k in 4:
+				var shade: bool = k == 1 or k == 3
+				w._streamer.shadow_radius = 99 if shade else -1
+				for t: TerrainTile in w._streamer._tiles.values():
+					t.set_casts_shadow(shade)
+				# No grain on a brick's own top: the map is read a little off the face.
+				sun.shadow_normal_bias = 2.5 if shade else bias[0]
+				sun.shadow_bias = 0.06 if shade else bias[1]
+				LightRig.set_gi(LightRig.GI_SCREEN if k >= 2 else LightRig.GI_OFF)
+				await w._frames(12)
+				await w._shot(UserPaths.DEV + "ramps_feel_%s_%d_%s_%s.png" % [v[0], int(hour * 100.0),
+						["now", "shadow", "contact", "both"][k], tag])

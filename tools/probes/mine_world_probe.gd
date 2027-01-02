@@ -342,7 +342,8 @@ func _check_sky_light() -> void:
 				deep_floors += 1
 				if cu[i * 4 + 3] < 40:
 					deep_dark += 1
-					if dark_spot.x == 1 << 30:
+					# A spot with its floor: a corner's cell may be the gap beside it.
+					if dark_spot.x == 1 << 30 and BrickTerrain.solid_at(x, yp - 1, z) != 0:
 						dark_spot = Vector3i(x, yp, z)
 	print("[mine] sky light: tiles %.1f ms off, %.1f ms on (the pass %.2f ms, %d of %d tiles had dark cells); open tops full %d of %d; enclosed floors 8 m+ under dark %d of %d"
 			% [off_ms / tiles.size(), on_ms / tiles.size(), sky_ms / tiles.size(), dark_tiles, tiles.size(),
@@ -412,7 +413,7 @@ func _check_sky_light() -> void:
 		# Dig a shaft from the sky down to that floor: lit once baked again.
 		var c := dark_spot
 		var top := BrickTerrain.surface_plate(c.x, c.z)
-		BrickTerrain.fill_box(Vector3i(c.x - 1, c.y + 1, c.z - 1), Vector3i(c.x + 1, top + 3, c.z + 1), 0, false)
+		BrickTerrain.fill_box(Vector3i(c.x - 1, c.y, c.z - 1), Vector3i(c.x + 1, top + 3, c.z + 1), 0, false)
 		var tx := floori(float(c.x) / 32.0)
 		var tz := floori(float(c.z) / 32.0)
 		var d: Dictionary = BrickTerrain.build_tile(tx, tz)
@@ -421,10 +422,13 @@ func _check_sky_light() -> void:
 		var vs: PackedVector3Array = m[Mesh.ARRAY_VERTEX]
 		var ns: PackedVector3Array = m[Mesh.ARRAY_NORMAL]
 		var cu: PackedByteArray = m[Mesh.ARRAY_CUSTOM0]
-		var want := Vector3((c.x - tx * 32 + 0.5) * stud, (c.y + 1) * plate, (c.z - tz * 32 + 0.5) * stud)
+		var want := Vector3((c.x - tx * 32 + 0.5) * stud, c.y * plate, (c.z - tz * 32 + 0.5) * stud)
 		for i in vs.size():
-			if ns[i].y > 0.9 and absf(vs[i].y - want.y) < 0.01 and absf(vs[i].x - want.x) <= stud \
-					and absf(vs[i].z - want.z) <= stud:
+			# Any corner in the 3 x 3 shaft: its floor is the bricks that were
+			# there, whole (TerrainRegions.md 15.15), no longer 1x1s with a
+			# corner near the middle.
+			if ns[i].y > 0.9 and absf(vs[i].y - want.y) < 0.01 and absf(vs[i].x - want.x) <= stud * 1.55 \
+					and absf(vs[i].z - want.z) <= stud * 1.55:
 				lit = maxi(lit, cu[i * 4 + 3])
 		var eye_after := BrickTerrain.sky_light_at(in_cave)
 		print("[mine] sky light after a shaft dug to it: floor %d of 255, eye %.0f" % [lit, eye_after])
