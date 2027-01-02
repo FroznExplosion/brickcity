@@ -11842,8 +11842,17 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
         Vector3(0, -1, 0), Vector3(0, 0, 1), Vector3(0, 0, -1) };
     // Towards the middle of each vertex's quad, and of a near brick's face
     // from its corner `c` (brick_point's).
-    std::vector<Vector3> inward;
-    quad_inward(v, nr, n, inward);
+    // (Worked out at the first corner that has a dark cell: none in most
+    // open tiles. Regions side by side: before they start.)
+    static thread_local std::vector<Vector3> inward_buf;
+    std::vector<Vector3> &inward = inward_buf;
+    bool inward_made = false;
+    auto make_inward = [&]() {
+        if (!inward_made) {
+            quad_inward(v, nr, n, inward);
+            inward_made = true;
+        }
+    };
     auto brick_inward = [](int f, int c) {
         const float u = (c & 1) ? -0.02f : 0.02f, w = (c & 2) ? -0.02f : 0.02f;
         return f < 2 ? Vector3(0.0f, w, u) : f < 4 ? Vector3(u, 0.0f, w) : Vector3(u, w, 0.0f);
@@ -11926,13 +11935,14 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
     }
     // The cell before vertex i's own face (corner_own); -1 for a behind
     // vertex, whose light is read past the brick in front of it.
-    auto own_at = [&](int i, int ix, int iy, int iz) -> int {
-        const Vector3 &in = inward[(size_t)i];
+    auto own_from = [&](const Vector3 *in_a, int i, int ix, int iy, int iz) -> int {
+        const Vector3 &in = in_a[i];
         if (c0[(size_t)i * 4 + 2] == BEHIND_FACE || in == Vector3()) {
             return -1;
         }
         return corner_own(v[i], nr[i], in, gx0, gz0, ix, iy, iz);
     };
+    auto own_at = [&](int i, int ix, int iy, int iz) { return own_from(inward.data(), i, ix, iy, iz); };
     auto corners = [&](int i, int &ix, int &iy, int &iz, float &fx, float &fy, float &fz) {
         if (c0[(size_t)i * 4 + 2] == BEHIND_FACE && (t_behind != nullptr || rec)) {
             const Vector3 q = t_behind != nullptr ? behind_at(i) : v[i];
@@ -12073,6 +12083,8 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
     // cache of its own. The same arithmetic as below, the same bytes.
     // (`split`, above; with the notes, one region is shared out too.)
     if (split) {
+        make_inward();   // the crew's threads read this one's
+        const Vector3 *in_at = inward.data();
         const std::vector<uint8_t> *tbh = t_behind;
         float *sp = ns > 0 ? studs->ptrw() : nullptr;
         std::vector<uint8_t> dark_k((size_t)nseg, 0);
@@ -12138,7 +12150,7 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
                 corners_at(q, nr[i], ix, iy, iz, fx, fy, fz);
                 seg_note(sg, ix, iy, iz);
                 float sum = 0.0f, wsum = 0.0f;
-                blend(ix, iy, iz, fx, fy, fz, sum, wsum, own_at(i, ix, iy, iz));
+                blend(ix, iy, iz, fx, fy, fz, sum, wsum, own_from(in_at, i, ix, iy, iz));
                 float lv = 0.0f;
                 if (wsum > 1e-5f) {
                     lv = sum / wsum;
@@ -12210,7 +12222,12 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
         }
         seg_note(sg, ix, iy, iz);
         float sum = 0.0f, wsum = 0.0f;
-        const uint8_t seen = seen_of(p, ix, iy, iz, fx, fy, fz, own_at(i, ix, iy, iz));
+        // All its open cells in full light: whichever it sees, the same.
+        uint8_t seen = 255;
+        if (!bounds || (p.opq | p.sky) != 255) {
+            make_inward();
+            seen = seen_of(p, ix, iy, iz, fx, fy, fz, own_at(i, ix, iy, iz));
+        }
         for (int k = 0; k < 8; ++k) {
             const int x = ix + (k & 1), c = iy + ((k >> 1) & 1), z = iz + ((k >> 2) & 1);
             if (((seen >> k) & 1) == 0 || opq_k(p, k, x, c, z)) {
@@ -12374,8 +12391,9 @@ static void sky_light_pass(MeshBuf &m, const TileSample &s, bool surface, Dictio
         const int sg = -1;
         float sum = 0.0f, wsum = 0.0f, bs = 0.0f;
         const int of = bref[(size_t)k][1];
-        const uint8_t seen = seen_of(p, ix, iy, iz, fx, fy, fz, corner_own(bpts[(size_t)k], bnrm[(size_t)k],
-                brick_inward(of, bref[(size_t)k][2]), gx0, gz0, ix, iy, iz));
+        const uint8_t seen = bounds && (p.opq | p.sky) == 255 ? (uint8_t)255
+                : seen_of(p, ix, iy, iz, fx, fy, fz, corner_own(bpts[(size_t)k], bnrm[(size_t)k],
+                        brick_inward(of, bref[(size_t)k][2]), gx0, gz0, ix, iy, iz));
         for (int c8 = 0; c8 < 8; ++c8) {
             const int x = ix + (c8 & 1), c = iy + ((c8 >> 1) & 1), z = iz + ((c8 >> 2) & 1);
             if (((seen >> c8) & 1) == 0 || opq_k(p, c8, x, c, z)) {
