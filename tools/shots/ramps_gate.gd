@@ -46,6 +46,8 @@ func _run() -> void:
 	vp.msaa_3d = Viewport.MSAA_4X
 	vp.use_taa = false
 	w._time = 0.40
+	if "--contact" in OS.get_cmdline_user_args():
+		LightRig.set_gi(LightRig.GI_SCREEN)   # the contact shade, as the player has it
 	w.set_on_foot(false)
 	w.view.process_mode = Node.PROCESS_MODE_DISABLED
 	w.view.rig.visible = false
@@ -88,10 +90,13 @@ func _run() -> void:
 		w.get_tree().quit()
 		return
 	# [name, eye column, metres over its ground, column looked at]
-	for v: Array in [["foot", foot - up * 8 + side * 3, 1.6, mid],
+	var views := [["foot", foot - up * 8 + side * 3, 1.6, mid],
 			["close", foot + up * 3, 1.5, foot + up * 9 + side * 3],
 			["along", mid - side * 14, 2.2, mid + side * 6],
-			["hill", foot - up * 26 + side * 12, 7.0, mid]]:
+			["hill", foot - up * 26 + side * 12, 7.0, mid]]
+	if "--wide" in OS.get_cmdline_user_args():   # the land, from a hilltop's height
+		views = [["wide", foot - up * 50 + side * 20, 20.0, mid + up * 20], ["wideb", foot + up * 60, 14.0, foot + up * 60 + side * 60], views[0], views[3]]
+	for v: Array in views:
 		if ab:
 			await _pairs(v[0], v[1], v[2], v[3])
 		elif cost:
@@ -406,6 +411,27 @@ func _bumps(c: Vector2i, tag: String) -> void:
 						img.fill_rect(Rect2i(x * 3, z * 3, 3, 3), Color.RED)
 						break
 	img.save_png(UserPaths.DEV + "ramps_bumps_%s.png" % tag)
+	# THE TREADS' LENGTHS (TerrainGen2.md 34): level runs between two steps the
+	# same way. An even hillside's are all alike (a contour map); spread over
+	# mean says how alike.
+	var treads := PackedFloat32Array()
+	for z in N:
+		var last := -1
+		var way := 0
+		for x in range(1, N):
+			var d := h[x + N * z] - h[x - 1 + N * z]
+			if d != 0:
+				if last >= 0 and signi(d) == way:
+					treads.append(x - last)
+				last = x
+				way = signi(d)
+	var mean := 0.0
+	for v in treads:
+		mean += v / treads.size()
+	var spread := 0.0
+	for v in treads:
+		spread += (v - mean) * (v - mean) / treads.size()
+	print("[bumps] level runs between steps: %.1f studs on average, spread %.2f of that" % [mean, sqrt(spread) / maxf(mean, 0.01)])
 	var tens := pairs * BrickWorld.get_stud_metres() / 10.0
 	print("[bumps] neighbours on different heights %.1f %%; lone columns %.2f %%; a step undone within 3 studs %.2f times in 10 m (of %.2f steps)" % [
 			100.0 * steps / pairs, 100.0 * lone / ((N - 2) * (N - 2)), undone / tens, steps / tens])

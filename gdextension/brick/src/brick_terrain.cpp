@@ -1478,6 +1478,27 @@ bool g_ramps = false;
 // for plain steps (the preset's "slopes"). What a player puts down is drawn.
 bool g_world_slopes = true;
 
+// GREEN PATCHES (Docs/TerrainGen2.md 34; a world's "patches"): every grass
+// brick was one green, +-4 % a brick, so a hillside had only its steps to look
+// at. A drift some 15 m across and a wider one under it, lighter to darker, and
+// a third towards straw; and the bricks a little less alike. Greens
+// only (the grass, moss): rock and sand have their own variety.
+float g_green_patches = 0.0f;
+Color green_patch(const Color &c, uint32_t seed, int x, int z) {
+    if (g_green_patches <= 0.0f || c.g <= c.r || c.g <= c.b) {
+        return c;
+    }
+    const float fx = (float)x, fz = (float)z;
+    const float lo = value_noise(fx / 90.0f, fz / 90.0f, seed + 2201U);
+    const float hi = value_noise(fx / 22.0f, fz / 22.0f, seed + 2202U);
+    // Towards straw only: the other way the grass went mint.
+    const float hue = 0.5f + 0.5f * value_noise(fx / 38.0f, fz / 38.0f, seed + 2203U);
+    const float one = hashf(x, z, (int32_t)(seed ^ 0x6A31U)) - 0.5f;
+    const float k = g_green_patches;
+    const float t = 1.0f + k * (0.10f * lo + 0.14f * hi + 0.12f * one);
+    return Color(c.r * t * (1.0f + k * 0.55f * hue), c.g * t * (1.0f + k * 0.05f * hue), c.b * t * (1.0f - k * 0.30f * hue), c.a);
+}
+
 
 /// THE GROUND'S DETAIL LAYER (Docs/TerrainRegions.md 14): pieces placed by
 /// the ground's shape, drawn as instanced layers that fade with distance.
@@ -6051,7 +6072,8 @@ void piece_brick(MeshBuf &m, const Color &col, float x0, float y0, float z0,
 /// so one flag a piece is exact rather than an approximation.
 Color piece_colour(const TileSample &s, int ox, int oz, int mat, bool studded) {
     const int painted = s.col[TileSample::idx(ox, oz)];
-    Color c = filament_colour(painted != 0xFF ? painted : material_filament(mat));
+    const Color c = brick::green_patch(filament_colour(painted != 0xFF ? painted : material_filament(mat)),
+            g_field.seed, s.tx * TILE + ox, s.tz * TILE + oz);
     const float t = piece_tint(g_field.seed, s.tx * TILE + ox, s.tz * TILE + oz);
     return Color(c.r * t, c.g * t, c.b * t, studded ? 1.0f : 0.0f);
 }
@@ -6987,7 +7009,8 @@ void mask_faces(MeshBuf &m, const TileSample &s, const std::vector<int32_t> &own
         const int mat = s.voxel(lx, yp, lz);
         const bool inside = lx >= -MARGIN && lz >= -MARGIN && lx < TILE + MARGIN && lz < TILE + MARGIN;
         const int painted = inside ? s.col[TileSample::idx(lx, lz)] : 0xFF;
-        Color c = filament_colour(painted != 0xFF ? painted : material_filament(mat));
+        const Color c = brick::green_patch(filament_colour(painted != 0xFF ? painted : material_filament(mat)),
+                seed, s.tx * TILE + lx, s.tz * TILE + lz);
         const float t = piece_tint(seed, s.tx * TILE + lx, s.tz * TILE + lz);
         return Color(c.r * t, c.g * t, c.b * t, 0.0f);
     };
@@ -8162,6 +8185,8 @@ void BrickTerrain::set_ramps(bool on) { brick::g_ramps = on; }
 bool BrickTerrain::get_ramps() { return brick::g_ramps; }
 void BrickTerrain::set_world_slopes(bool on) { brick::g_world_slopes = on; }
 bool BrickTerrain::get_world_slopes() { return brick::g_world_slopes; }
+void BrickTerrain::set_green_patches(double a) { brick::g_green_patches = (float)std::max(0.0, std::min(a, 1.0)); }
+double BrickTerrain::get_green_patches() { return brick::g_green_patches; }
 int64_t BrickTerrain::detail_key(int kind, Vector3 world_origin, Vector3 y_axis, Vector3 z_axis) {
     return ::detail_key(kind, world_origin, y_axis, z_axis);
 }
@@ -8517,7 +8542,8 @@ static Dictionary build_coarse_plain(int tx0, int tz0, int span, int step, uint6
             int mat = MAT_GRASS;
             far_plain_top(seed, px, pz, &mat);
             const int painted = layer_colour(px, pz);
-            Color col = filament_colour(painted != 0xFF ? painted : material_filament(mat));
+            Color col = brick::green_patch(filament_colour(painted != 0xFF ? painted : material_filament(mat)),
+                    g_field.seed, px, pz);
             if (wet[(size_t)cx + (size_t)N * cz]) {
                 const Color w = wet_col[(size_t)cx + (size_t)N * cz];
                 col = Color(w.r, w.g, w.b, col.a);
@@ -8650,7 +8676,8 @@ static Dictionary build_coarse_smooth(int tx0, int tz0, int span, int step, uint
             const int mat = g_field.material_at(px, pz,
                     floor_div(ground_plate(px, pz), PLATES_PER_CELL));
             const int painted = layer_colour(px, pz);
-            Color col = filament_colour(painted != 0xFF ? painted : material_filament(mat));
+            Color col = brick::green_patch(filament_colour(painted != 0xFF ? painted : material_filament(mat)),
+                    g_field.seed, px, pz);
             if (wet[(size_t)cx + (size_t)N * cz]) {
                 const Color w = wet_col[(size_t)cx + (size_t)N * cz];
                 col = Color(w.r, w.g, w.b, col.a);
@@ -8921,7 +8948,8 @@ Dictionary BrickTerrain::build_coarse(int tx0, int tz0, int span, int step) {
             const int mat = g_field.material_at(px, pz,
                     floor_div(ground_plate(px, pz), PLATES_PER_CELL));
             const int painted_c = layer_colour(px, pz);
-            Color col = filament_colour(painted_c != 0xFF ? painted_c : material_filament(mat));
+            Color col = brick::green_patch(filament_colour(painted_c != 0xFF ? painted_c : material_filament(mat)),
+                    g_field.seed, px, pz);
             float water_m = INFINITY;
             col = far_river_tint(px, pz, step, col, &water_m);
             float &ch = cell[(size_t)cx + (size_t)N * cz];
@@ -13751,7 +13779,8 @@ static uint64_t region_global_hash(int tx, int tz, bool behind_baked, bool tops,
             | (tops ? 4u : 0u) | (g_bond_top ? 8u : 0u) | ((uint64_t)mat0 << 8)
             | ((uint64_t)stud_stride() << 16) | ((uint64_t)(uint32_t)brick::fit_square_offset() << 32)
             | ((uint64_t)(g_edge_slopes ? 1u : 0u) << 24) | ((uint64_t)(g_calm_ground ? 1u : 0u) << 25)
-            | ((uint64_t)(g_ramps ? 1u : 0u) << 26) | ((uint64_t)(g_world_slopes ? 0u : 1u) << 27));
+            | ((uint64_t)(g_ramps ? 1u : 0u) << 26) | ((uint64_t)(g_world_slopes ? 0u : 1u) << 27)
+            | ((uint64_t)(uint32_t)(g_green_patches * 100.0f + 0.5f) << 48));
     h.u64(g_edge_slopes && BrickFluid::get_sea_on() ? (uint64_t)(uint32_t)BrickFluid::get_sea_course() : ~0ULL);
     h.u64(detail_rm_serial(tx, tz));
     return h.h;
@@ -18945,6 +18974,10 @@ void BrickTerrain::_bind_methods() {
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_ramps"), &BrickTerrain::get_ramps);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_world_slopes", "on"),
         &BrickTerrain::set_world_slopes);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_green_patches", "amount"),
+        &BrickTerrain::set_green_patches);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_green_patches"),
+        &BrickTerrain::get_green_patches);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_world_slopes"),
         &BrickTerrain::get_world_slopes);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_calm_ground", "on"),

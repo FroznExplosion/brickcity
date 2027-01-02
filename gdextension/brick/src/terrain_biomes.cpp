@@ -390,6 +390,9 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     GP_INT("rill_cells", rill_cells)
     GP_INT("ground_grid", ground_grid)
     GP_INT("smooth_ground", smooth_ground)
+    GP_FLOAT("shelves", shelves)
+    GP_FLOAT("shelf_m", shelf_m)
+    GP_BOOL("steep_rock", steep_rock)
     GP_BOOL("far_lands", far_lands)
     GP_FLOAT("far_lands_intensity", far_lands_intensity)
     GP_FLOAT("cliff_amount", cliff_amount)
@@ -480,6 +483,8 @@ void apply_gen_dict(GenParams &p, const Dictionary &d) {
     p.rill_cells = std::min(std::max(p.rill_cells, 2), 2000);
     p.ground_grid = p.ground_grid >= 2 ? 2 : 1;
     p.smooth_ground = std::min(std::max(p.smooth_ground, 0), 4);
+    p.shelves = clampf(p.shelves, 0.0f, 1.0f);
+    p.shelf_m = clampf(p.shelf_m, 0.42f, 12.0f);
     p.biome_scale_m = std::max(p.biome_scale_m, 50.0f);
     p.cliff_step_m = std::max(p.cliff_step_m, 1.0f);
     p.overhang_size_m = clampf(p.overhang_size_m, 0.0f, 30.0f);
@@ -654,6 +659,13 @@ Dictionary gen_params_to_dict(const GenParams &p) {
         // (mine_world.gd save_path), and a key more would lose every older
         // world its edits.
         d["smooth_ground"] = p.smooth_ground;
+    }
+    if (p.shelves > 0.0f) {   // ...and these, for the same reason
+        d["shelves"] = p.shelves;
+        d["shelf_m"] = p.shelf_m;
+    }
+    if (p.steep_rock) {
+        d["steep_rock"] = true;
     }
     d["far_lands"] = p.far_lands;
     d["far_lands_intensity"] = p.far_lands_intensity;
@@ -1414,7 +1426,8 @@ static const ColNodeE &col_node(const GenParams &p, uint32_t seed, int nx, int n
 /// The height at a column averaged over the nodes round it: a cubic B-spline on
 /// every `k`-th node (smooth_ground), so nothing narrower than about 8k studs is
 /// left in it to cross a course and back on the way up a hill.
-static float smooth_height(const GenParams &p, uint32_t seed, int x, int z) {
+/// `slope`: how steep that is there, metres a metre (its own derivative).
+static float smooth_height(const GenParams &p, uint32_t seed, int x, int z, float *slope = nullptr) {
     const int g = COL_G * p.smooth_ground;
     const int nx = fdiv(x, g), nz = fdiv(z, g);
     auto weights = [](float t, float *w) {
@@ -1427,14 +1440,51 @@ static float smooth_height(const GenParams &p, uint32_t seed, int x, int z) {
     float wx[4], wz[4];
     weights((float)(x - nx * g) / (float)g, wx);
     weights((float)(z - nz * g) / (float)g, wz);
-    float h = 0.0f;
+    auto rates = [](float t, float *w) {
+        const float u = 1.0f - t;
+        w[0] = -0.5f * u * u;
+        w[1] = 1.5f * t * t - 2.0f * t;
+        w[2] = -1.5f * u * u + 2.0f * u;
+        w[3] = 0.5f * t * t;
+    };
+    float rx[4], rz[4];
+    rates((float)(x - nx * g) / (float)g, rx);
+    rates((float)(z - nz * g) / (float)g, rz);
+    float h = 0.0f, dx = 0.0f, dz = 0.0f;
     for (int j = 0; j < 4; ++j) {
         for (int i = 0; i < 4; ++i) {
-            h += wx[i] * wz[j]
-                    * col_node(p, seed, (nx + i - 1) * p.smooth_ground, (nz + j - 1) * p.smooth_ground).v[COLF_H];
+            const float v = col_node(p, seed, (nx + i - 1) * p.smooth_ground, (nz + j - 1) * p.smooth_ground).v[COLF_H];
+            h += wx[i] * wz[j] * v;
+            dx += rx[i] * wz[j] * v;
+            dz += wx[i] * rz[j] * v;
         }
     }
+    if (slope != nullptr) {
+        *slope = std::sqrt(dx * dx + dz * dz) / ((float)g * STUD_M);
+    }
     return h;
+}
+
+/// SHELVES (Docs/TerrainGen2.md 34): an even hillside is one-brick steps at an
+/// even pitch, the same lines over every hill. Here each `shelf_m` of height is
+/// level ground and one bank up to the next, and where in it the bank comes
+/// wanders with a slow noise, so the banks cross the slope instead of following
+/// it, run together and part. Steep ground is left as it is (a bank there would
+/// be a wall), and so are shores.
+/// `slope` comes back as the ground's own there (a bank steeper, a shelf level).
+static float shelve(const GenParams &p, uint32_t seed, float fx, float fz, float h, float &slope) {
+    const float k = p.shelves * smoothstep(1.0f, 4.0f, h) * (1.0f - smoothstep(0.65f, 1.15f, slope));
+    if (k <= 0.0f) {
+        return h;
+    }
+    constexpr float BANK = 0.50f;   // of a shelf's rise, where the whole rise is made
+    const float q = std::floor(h / p.shelf_m), f = h / p.shelf_m - q;
+    const float n = clampf(0.5f + 1.1f * pfbm2(fx / 30.0f, fz / 30.0f, seed + 1717U, 2), 0.0f, 1.0f);
+    const float at = n * (1.0f - BANK);
+    const bool bank = f > at && f < at + BANK;
+    slope *= (1.0f - k) + (bank ? k / BANK : 0.0f);
+    const float shelved = (q + clampf((f - at) / BANK, 0.0f, 1.0f)) * p.shelf_m;
+    return h + (shelved - h) * k;
 }
 
 static BColumn column_base_raw(const GenParams &p, uint32_t seed, int x, int z, float *h_out, bool bare) {
@@ -1470,7 +1520,11 @@ static BColumn column_base_raw(const GenParams &p, uint32_t seed, int x, int z, 
     lf.badlands = v[COLF_LBAD];
     lf.cliffs = v[COLF_LCLIFFS];
     float mt = clampf(lf.mountain * smoothstep(12.0f, 35.0f, v[COLF_HMT]), 0.0f, 1.0f);
-    float h = p.smooth_ground > 0 ? smooth_height(p, seed, x, z) : v[COLF_H];
+    float slope = 0.0f;
+    float h = p.smooth_ground > 0 ? smooth_height(p, seed, x, z, &slope) : v[COLF_H];
+    if (p.shelves > 0.0f && p.smooth_ground > 0) {
+        h = shelve(p, seed, fx, fz, h, slope);
+    }
     const float cm_raw = v[COLF_CM];
     // Everywhere (TerrainRegions.md 15.11): from cliff_floor_m over the sea
     // line (fully 3 m higher), by the biome's cliffs (blended by climate, the
@@ -1560,7 +1614,15 @@ static BColumn column_base_raw(const GenParams &p, uint32_t seed, int x, int z, 
     // Windswept hills and stony shores show rock through the grass in patches.
     if (id == B_HILLS || id == B_SHORE) {
         const float pn = value_noise(fx * 0.09f, fz * 0.09f, seed + 1313U);
-        if (pn > 0.12f) {
+        if (p.steep_rock && p.smooth_ground > 0 && id == B_HILLS) {
+            // Where the ground is steep: bare rock on the banks that are, a
+            // little gravel at the edge of it, grass on the rest.
+            const float bare = slope + 0.45f * pn;
+            if (bare > 1.02f) {
+                col.top = bare > 1.10f ? MAT_STONE : MAT_GRAVEL;
+                col.under = MAT_STONE;
+            }
+        } else if (pn > 0.12f) {
             col.top = pn > 0.35f ? MAT_GRAVEL : MAT_STONE;
             col.under = MAT_STONE;
         }

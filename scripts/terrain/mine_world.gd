@@ -627,6 +627,8 @@ func _exit_tree() -> void:
 	BrickTerrain.set_coarse_smooth_step(8)
 	BrickTerrain.set_coarse_plain(false)
 	BrickTerrain.set_bond_top(false)
+	BrickTerrain.set_world_slopes(true)
+	BrickTerrain.set_green_patches(0.0)
 	BrickTerrain.set_sky_light(false)
 	BrickTerrain.set_behind_faces(false)
 	BrickTerrain.set_collider_region(0)
@@ -707,6 +709,11 @@ func generate(s: Dictionary) -> void:
 		settings.gen["spaghetti_pinch"] = 0.5
 	BrickTerrain.set_gen_params(settings.gen)
 	BrickTerrain.set_world_slopes(bool(settings.get("slopes", true)))
+	# `-- --patches=0.8`: the grass's drifts of colour for one run (A/B).
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--patches="):
+			settings["patches"] = float(a.get_slice("=", 1))
+	BrickTerrain.set_green_patches(float(settings.get("patches", 0.0)))
 	# What the player drew over it (Docs/WorldDesigner.md), before any column.
 	BrickTerrain.set_design(settings.design)
 	if boats == null:

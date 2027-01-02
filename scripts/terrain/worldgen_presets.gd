@@ -202,6 +202,9 @@ static func complete(d: Dictionary) -> Dictionary:
 		# The slopes and corners along steps, the caves' too (Docs/TerrainGen2.md
 		# 32): off for plain steps. Drawn only: no part of a save's name.
 		"slopes": bool(d.get("slopes", true)),
+		# Drifts of lighter, darker and warmer green over the grass, 0-1
+		# (TerrainGen2.md 34). Drawn only, as the slopes.
+		"patches": float(d.get("patches", 0.0)),
 		"spawn": d.get("spawn", null),
 		"bricks": complete_bricks(d.get("bricks", {})),
 	}
