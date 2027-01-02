@@ -68,7 +68,7 @@ func _initialize() -> void:
 	BrickTerrain.set_skin_depth(5.0)
 	BrickTerrain.reset_gen_params()
 	BrickTerrain.set_gen_params(s.gen)
-	BrickTerrain.set_surface_slopes(bool(s.get("slopes", true)))
+	BrickTerrain.set_world_slopes(bool(s.get("slopes", true)))
 	TerrainFit.configure(s.bricks)
 	TerrainFit.set_enabled(true)
 	stud = BrickWorld.get_stud_metres()

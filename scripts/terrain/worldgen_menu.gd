@@ -386,7 +386,7 @@ func _build_shape_tab() -> void:
 	_float_slider(p, "Island cell size (m)", g, "island_size_m", 100, 5000, 50)
 	_section(p, "Smooth land")
 	_float_slider(p, "Smooth land (0: off)", g, "smooth_ground", 0, 4, 1)
-	_check(p, "Slopes along the steps", s, "slopes")
+	_check(p, "Slopes on steps and in caves", s, "slopes")
 	p.add_child(_note("Smooth land: the hills without their small bumps, and overhangs at cliffs only."))
 	_section(p, "Cliffs and overhangs")
 	_float_slider(p, "Cliff amount", g, "cliff_amount", 0, 1, 0.01)

@@ -1379,10 +1379,10 @@ public:
     /// test: in place of the surface's edge slopes, which must be on. OFF.
     static void set_ramps(bool on);
     static bool get_ramps();
-    /// The surface's own slopes and corners (on): off for plain steps; the
-    /// caves keep theirs.
-    static void set_surface_slopes(bool on);
-    static bool get_surface_slopes();
+    /// The world's own slopes and corners, steps' and caves' (on): off for
+    /// plain steps. Spikes and what a player puts down stay.
+    static void set_world_slopes(bool on);
+    static bool get_world_slopes();
     static bool get_calm_ground();
     /// A detail piece's name (Docs/TerrainRegions.md 14.4): its kind (the
     /// DetailKind / TerrainTile.DETAIL_KINDS order), world origin, Y and Z.

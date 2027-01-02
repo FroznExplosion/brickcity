@@ -481,6 +481,42 @@ func _check_caves(tiles: Array[Vector2i]) -> void:
 	var inv_n := int(inv.get("slope_corners_inv_in", 0)) + int(inv.get("slope_corners_inv_out", 0))
 	_expect(inv_n > 0 and inv_dark * 2 > inv_n, "inverted corners carry the cave's darkness (%d of %d)" % [inv_dark, inv_n])
 	_check_shared_corners(tiles)
+	_check_no_slopes(tiles)
+
+
+## A world without slopes (the Smooth preset's "slopes": false; TerrainGen2
+## 32.2): no slope or corner on the surface or in the caves, every other piece
+## -- the spikes above all -- and the mesh as they are with them.
+func _check_no_slopes(tiles: Array[Vector2i]) -> void:
+	var left := 0
+	var gone := 0
+	var spikes := 0
+	var other := 0
+	for t in tiles:
+		var sy := floori(float(BrickTerrain.deep_top(t.x, t.y) - 1) / BrickTerrain.get_deep_section_plates())
+		for k in range(-1, 3):   # -1: the surface tile
+			var got := []
+			for on in [true, false]:
+				BrickTerrain.set_world_slopes(on)
+				got.append(BrickTerrain.build_tile(t.x, t.y) if k < 0 else BrickTerrain.build_section(t.x, sy - k, t.y))
+			for key in KEYS:
+				var a: PackedFloat32Array = got[0].get(key, PackedFloat32Array())
+				var b: PackedFloat32Array = got[1].get(key, PackedFloat32Array())
+				if key.begins_with("slope"):
+					gone += a.size()
+					left += b.size()
+				elif k < 0 and key in ["detail_tiles", "shore_tiles", "shore_plates", "round_plates"]:
+					pass   # these may take a surface step a slope had
+				elif a != b:
+					other += 1
+					print("    slopes off: ", key, " ", t, " ", "surface" if k < 0 else "section", " ", a.size(), " -> ", b.size())
+				if key == "spikes":
+					spikes += b.size()
+			if got[0].get("mesh", []) != got[1].get("mesh", []):
+				other += 1
+	BrickTerrain.set_world_slopes(true)
+	_expect(gone > 0 and left == 0, "slopes off: none on the surface or in the caves (%d floats with them, %d without)" % [gone, left])
+	_expect(spikes > 0 and other == 0, "slopes off: the same spikes, other pieces and mesh (%d differ)" % other)
 
 
 ## One node for two kinds (TerrainRegions.md 14.12): an inverted corner is

@@ -1473,9 +1473,10 @@ bool g_calm_ground = true;
 // are. The mine world's `-- --ramps` turns it on. Drawn only.
 bool g_ramps = false;
 
-// The SURFACE's own slopes and corners (the edge slopes; the caves keep
-// theirs). Off in a world that asks for plain steps (the preset's "slopes").
-bool g_surface_slopes = true;
+// The world's own slopes and corners, on the surface's steps and in the caves
+// (the edge slopes; spikes, tiles and the rest stay). Off in a world that asks
+// for plain steps (the preset's "slopes"). What a player puts down is drawn.
+bool g_world_slopes = true;
 
 
 /// THE GROUND'S DETAIL LAYER (Docs/TerrainRegions.md 14): pieces placed by
@@ -8050,7 +8051,10 @@ static void place_voxel_details(const TileSample &s, int x0, int z0, int x1, int
                     (float)((sgn > 0 ? c + 1 : c) * PLATES_PER_CELL) * PLATE_M,
                     ((float)lz + 0.5f + 0.5f * DZ[r]) * STUD_M);
             const DetailKind kind = k == 1 ? DK_SLOPE1 : (k == 2 ? DK_TALL2 : DK_TALL3);
-            push_detail_k(d, kind, Y.cross(Z), Y, Z, o, colour(wx, c + sgn, wz));
+            // Off, its place stays taken: the spikes are the same either way.
+            if (g_world_slopes) {
+                push_detail_k(d, kind, Y.cross(Z), Y, Z, o, colour(wx, c + sgn, wz));
+            }
             return true;
         }
         return false;
@@ -8069,7 +8073,9 @@ static void place_voxel_details(const TileSample &s, int x0, int z0, int x1, int
         }
         const Vector3 o(((float)lx + (sx > 0 ? 0.0f : 1.0f)) * STUD_M, (float)(c * PLATES_PER_CELL) * PLATE_M,
                 ((float)lz + (sz > 0 ? 0.0f : 1.0f)) * STUD_M);
-        push_detail_k(d, kind, X, Vector3(0.0f, -1.0f, 0.0f), Z, o, col);
+        if (g_world_slopes) {
+            push_detail_k(d, kind, X, Vector3(0.0f, -1.0f, 0.0f), Z, o, col);
+        }
     };
     auto roof_corner = [&](int lx, int lz, int c) -> bool {
         int rise[4];
@@ -8154,8 +8160,8 @@ void BrickTerrain::set_calm_ground(bool on) { brick::g_calm_ground = on; }
 bool BrickTerrain::get_calm_ground() { return brick::g_calm_ground; }
 void BrickTerrain::set_ramps(bool on) { brick::g_ramps = on; }
 bool BrickTerrain::get_ramps() { return brick::g_ramps; }
-void BrickTerrain::set_surface_slopes(bool on) { brick::g_surface_slopes = on; }
-bool BrickTerrain::get_surface_slopes() { return brick::g_surface_slopes; }
+void BrickTerrain::set_world_slopes(bool on) { brick::g_world_slopes = on; }
+bool BrickTerrain::get_world_slopes() { return brick::g_world_slopes; }
 int64_t BrickTerrain::detail_key(int kind, Vector3 world_origin, Vector3 y_axis, Vector3 z_axis) {
     return ::detail_key(kind, world_origin, y_axis, z_axis);
 }
@@ -13727,7 +13733,7 @@ static uint64_t region_global_hash(int tx, int tz, bool behind_baked, bool tops,
             | (tops ? 4u : 0u) | (g_bond_top ? 8u : 0u) | ((uint64_t)mat0 << 8)
             | ((uint64_t)stud_stride() << 16) | ((uint64_t)(uint32_t)brick::fit_square_offset() << 32)
             | ((uint64_t)(g_edge_slopes ? 1u : 0u) << 24) | ((uint64_t)(g_calm_ground ? 1u : 0u) << 25)
-            | ((uint64_t)(g_ramps ? 1u : 0u) << 26) | ((uint64_t)(g_surface_slopes ? 0u : 1u) << 27));
+            | ((uint64_t)(g_ramps ? 1u : 0u) << 26) | ((uint64_t)(g_world_slopes ? 0u : 1u) << 27));
     h.u64(g_edge_slopes && BrickFluid::get_sea_on() ? (uint64_t)(uint32_t)BrickFluid::get_sea_course() : ~0ULL);
     h.u64(detail_rm_serial(tx, tz));
     return h.h;
@@ -15760,7 +15766,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
         // each in front of that corner. If either side's run has pieces, the
         // corner takes the outside corner and both sides a steep slope (as an
         // inside corner takes either run's), so the turn is whole.
-        for (int lz = R.z0; lz < R.z1 && !g_ramps && g_surface_slopes; ++lz) {
+        for (int lz = R.z0; lz < R.z1 && !g_ramps && g_world_slopes; ++lz) {
             for (int lx = R.x0; lx < R.x1; ++lx) {
                 const int tp = s.tp[TileSample::idx(lx, lz)];
                 if (!lower_ok(lx, lz, tp)) {
@@ -15788,7 +15794,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
                 }
             }
         }
-        for (int lz = R.z0; lz < R.z1 && !g_ramps && g_surface_slopes; ++lz) {
+        for (int lz = R.z0; lz < R.z1 && !g_ramps && g_world_slopes; ++lz) {
             for (int lx = R.x0; lx < R.x1; ++lx) {
                 const int tp = s.tp[TileSample::idx(lx, lz)];
                 if (!lower_ok(lx, lz, tp)) {
@@ -15849,7 +15855,7 @@ static Dictionary build_tile_impl(int tx, int tz, bool use_cache) {
             return s.tp[j] == tp + rise * PLATES_PER_CELL && !s.smooth[j] && s.ramp[j] == 255
                     && s.mat[j] != MAT_ROAD && as_made(wx, wz);
         };
-        for (int lz = R.z0; lz < R.z1 && !g_ramps && g_surface_slopes; ++lz) {
+        for (int lz = R.z0; lz < R.z1 && !g_ramps && g_world_slopes; ++lz) {
             for (int lx = R.x0; lx < R.x1; ++lx) {
                 const int tp = s.tp[TileSample::idx(lx, lz)];
                 if (!lower_ok(lx, lz, tp)) {
@@ -18919,10 +18925,10 @@ void BrickTerrain::_bind_methods() {
         &BrickTerrain::get_edge_slopes);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_ramps", "on"), &BrickTerrain::set_ramps);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_ramps"), &BrickTerrain::get_ramps);
-    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_surface_slopes", "on"),
-        &BrickTerrain::set_surface_slopes);
-    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_surface_slopes"),
-        &BrickTerrain::get_surface_slopes);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_world_slopes", "on"),
+        &BrickTerrain::set_world_slopes);
+    ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_world_slopes"),
+        &BrickTerrain::get_world_slopes);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("set_calm_ground", "on"),
         &BrickTerrain::set_calm_ground);
     ClassDB::bind_static_method("BrickTerrain", D_METHOD("get_calm_ground"),
