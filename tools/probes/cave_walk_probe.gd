@@ -22,6 +22,8 @@ extends SceneTree
 ##     floor, a spot is a stud squared).
 ## `--set=cheese:0` and so on: a generator parameter for this run (several
 ## allowed), to see each cave family alone.
+## `--preset=Smooth`: that world's settings. `--more=N`: N places more, spread
+## round the spawn (big caves: three places are too few to tell by).
 ## `--no-fit`: the noise caves without the pattern bricks (no jagged caves).
 
 const Presets = preload("res://scripts/terrain/worldgen_presets.gd")
@@ -37,6 +39,16 @@ var _y0 := 0
 
 func _initialize() -> void:
 	var s: Dictionary = Presets.load_settings("res://content/base/worldgen/default.json")
+	var places: Array = PLACES.duplicate()
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--preset="):
+			for q in Presets.list():
+				if str(q.name) == a.get_slice("=", 1):
+					s = Presets.load_settings(q.path)
+		elif a.begins_with("--more="):
+			for k in int(a.get_slice("=", 1)):
+				var at := Vector2.from_angle(k * 2.4) * 160.0 * sqrt(k + 1.0)
+				places.append(Vector2i(at))
 	BrickTerrain.set_flat_mode(false)
 	BrickTerrain.clear_terrain_edits()
 	BrickTerrain.configure(int(s.seed))
@@ -53,17 +65,17 @@ func _initialize() -> void:
 	BrickTerrain.set_gen_params(gen)
 	var fit := not ("--no-fit" in OS.get_cmdline_user_args())
 	if fit:
-		TerrainFit.configure(Presets.complete_bricks(Presets.fit_top_flag()))
+		TerrainFit.configure((s.bricks as Dictionary).merged(Presets.fit_top_flag(), true))
 		TerrainFit.set_enabled(true)
 	var p: Dictionary = BrickTerrain.get_gen_params()
 	print("[cave-walk] %s; spaghetti %.2f width %.2f size %.0f m, noodles %.2f, cheese %.2f size %.0f m from %.0f m; %s" % [
-			"pattern bricks, jagged caves" if fit else "noise caves", p.get("spaghetti", 0.0), p.get("spaghetti_width", 0.0),
+			("pattern bricks, jagged caves %s" % TerrainFit.get_configured().get("jagged_caves")) if fit else "noise caves", p.get("spaghetti", 0.0), p.get("spaghetti_width", 0.0),
 			p.get("spaghetti_size_m", 0.0), p.get("noodles", 0.0), p.get("cheese", 0.0), p.get("cheese_size_m", 0.0),
 			p.get("cheese_from_m", 0.0), sets])
 	var t0 := Time.get_ticks_msec()
 	var tot := {"cells": 0, "air": 0, "fits": 0, "roomy": 0, "spots": 0, "pocket": 0, "mid": 0, "big": 0}
 	var biggest := 0
-	for pl: Vector2i in PLACES:
+	for pl: Vector2i in places:
 		var r := _place(pl)
 		for k in tot:
 			tot[k] += int(r[k])
